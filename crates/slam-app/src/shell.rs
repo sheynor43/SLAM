@@ -105,6 +105,7 @@ mod mod_presets;
 mod mod_settings;
 mod ui_sounds;
 use menu_music::{MenuMusic, Picked, Want};
+mod hud_layouts;
 mod otd;
 mod output;
 mod player_loader;
@@ -295,6 +296,8 @@ pub enum AppScreen {
     Loader(slam_ui::player_loader::PlayerLoader),
     /// The skin builder (ADR-0193).
     SkinBuilder(Box<slam_ui::skin_builder::SkinBuilder>),
+    /// The HUD layouts (ADR-0195).
+    HudLayouts(Box<slam_ui::hud_layouts_screen::LayoutsScreen>),
 }
 
 /// What the draw thread needs to draw a screen.
@@ -315,6 +318,8 @@ pub enum ScreenView {
         images: skin_builder::PreviewImages,
         seq: u32,
     },
+    /// The HUD layouts (ADR-0195).
+    HudLayouts(slam_ui::hud_layouts_screen::LayoutsFrame),
 }
 
 /// The settings panel as drawn (ADR-0095). Its snapshot is large (roughly 1 KB), but it is
@@ -397,6 +402,12 @@ pub struct ShellState {
     /// The skin builder's thread and what it last answered (ADR-0193).
     builder_link: crate::skin_builder::BuilderLink,
     builder: skin_builder::BuilderSide,
+    /// The HUD layouts' layout, thread and last list (ADR-0195).
+    layouts_layout: slam_ui::hud_layouts_screen::LayoutsLayout,
+    layouts_link: crate::hud_layouts::worker::LayoutsLink,
+    layouts: hud_layouts::LayoutsSide,
+    /// The settings' HUD layouts button was pressed: the screen opens after the input.
+    layouts_request: bool,
     /// The update tick the builder's snapshot carries.
     builder_seq: u32,
     /// The settings' skin builder button was pressed: the builder opens after the input.
@@ -608,6 +619,10 @@ impl ShellState {
             builder_layout: slam_ui::skin_builder::BuilderLayout::new(width, height, &theme),
             builder_link: crate::skin_builder::BuilderLink::none(),
             builder: skin_builder::BuilderSide::default(),
+            layouts_layout: slam_ui::hud_layouts_screen::LayoutsLayout::new(width, height, &theme),
+            layouts_link: crate::hud_layouts::worker::LayoutsLink::none(),
+            layouts: hud_layouts::LayoutsSide::default(),
+            layouts_request: false,
             builder_seq: 0,
             builder_request: false,
             ranking_art: None,
@@ -1833,6 +1848,8 @@ impl ShellState {
             ResultsLayout::new_for(width, height, &self.theme, self.ranking_art.as_ref());
         self.settings_layout = panel_layout(width, height, &self.theme);
         self.builder_layout = slam_ui::skin_builder::BuilderLayout::new(width, height, &self.theme);
+        self.layouts_layout =
+            slam_ui::hud_layouts_screen::LayoutsLayout::new(width, height, &self.theme);
     }
 
     /// The beatmap whose music plays in the menus, as set and difficulty (ADR-0119).
@@ -2379,6 +2396,10 @@ impl ShellState {
             self.builder_type(text, now_ns);
             return;
         }
+        if matches!(self.stack.top(), AppScreen::HudLayouts(_)) {
+            self.layouts_type(text, now_ns);
+            return;
+        }
         if !matches!(self.stack.top(), AppScreen::SongSelect) {
             return;
         }
@@ -2477,6 +2498,12 @@ impl ShellState {
             {
                 self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
                 self.builder_request = true;
+            }
+            Some(SettingsAction::Pressed { row })
+                if Row::ALL.get(row) == Some(&Row::HudLayouts) =>
+            {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                self.layouts_request = true;
             }
             Some(SettingsAction::Pressed { row })
                 if Row::ALL.get(row).and_then(|row| row.feedback()).is_some() =>
@@ -2710,6 +2737,7 @@ impl ShellState {
                 AppScreen::Play(_) => None,
                 AppScreen::Loader(_) => self.loader_input(input),
                 AppScreen::SkinBuilder(_) => self.builder_input(input, now_ns),
+                AppScreen::HudLayouts(_) => self.layouts_input(input, now_ns),
             };
             if open_panel {
                 self.open_settings(now_ns);
@@ -2749,7 +2777,11 @@ impl ShellState {
         if std::mem::take(&mut self.builder_request) {
             self.open_skin_builder(now_ns);
         }
+        if std::mem::take(&mut self.layouts_request) {
+            self.open_hud_layouts(now_ns);
+        }
         self.builder_seq = self.tick_skin_builder(now_ns);
+        self.tick_hud_layouts(now_ns);
         self.tick_volume(now_ns, snapshot);
         self.tick_toolbar(now_ns, snapshot);
         self.tick_loader(now_ns);
@@ -2952,6 +2984,7 @@ impl ShellState {
                         images: self.builder_images(),
                         seq: self.builder_seq,
                     },
+                    AppScreen::HudLayouts(screen) => ScreenView::HudLayouts(screen.frame()),
                     AppScreen::Play(id) if std::ptr::eq(screen, top) => ScreenView::Play(*id),
                     AppScreen::Play(_) => return None,
                 };
@@ -4149,7 +4182,7 @@ impl PlayHost {
                     .unwrap_or(Want::Keep),
                 AppScreen::Menu(_) => Want::Menu,
                 // The music of the screen it opened over plays on (ADR-0193).
-                AppScreen::SkinBuilder(_) => Want::Keep,
+                AppScreen::SkinBuilder(_) | AppScreen::HudLayouts(_) => Want::Keep,
             }
         };
         // The background behind the menu follows the music (ADR-0119).
@@ -4532,7 +4565,9 @@ impl Shell {
         };
         let menu_shown = self.host.as_ref().is_some_and(PlayHost::menu_shown);
         let scene = match self.state.stack.top() {
-            AppScreen::Menu(_) | AppScreen::SkinBuilder(_) => Scene::Menu,
+            AppScreen::Menu(_) | AppScreen::SkinBuilder(_) | AppScreen::HudLayouts(_) => {
+                Scene::Menu
+            }
             AppScreen::SongSelect => Scene::SongSelect,
             AppScreen::Results(_) => Scene::Results,
             AppScreen::Loader(_) => Scene::SongSelect,
@@ -4878,6 +4913,9 @@ struct View<B: render::Backend> {
     loader: slam_ui::player_loader::PlayerLoaderView,
     /// The skin builder (ADR-0193), its previews' textures and the profile row's dropdowns.
     builder: slam_ui::skin_builder::SkinBuilderView,
+    /// The HUD layouts screen (ADR-0195) and the layout row's dropdowns.
+    hud_layouts: slam_ui::hud_layouts_screen::LayoutsView,
+    layout_views: Option<crate::hud_layouts::worker::LayoutViews>,
     builder_textures: crate::skin_builder::BuilderTextures,
     profile_views: Option<crate::skin_builder::ProfileViews>,
     /// Views laid out in a language switched to (ADR-0091).
@@ -5059,6 +5097,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             std::mem::swap(&mut self.toolbar, &mut views.toolbar);
             std::mem::swap(&mut self.loader, &mut views.loader);
             std::mem::swap(&mut self.builder, &mut views.builder);
+            std::mem::swap(&mut self.hud_layouts, &mut views.hud_layouts);
             self.theme = views.theme;
             languages.give_back(views);
         }
@@ -5085,6 +5124,12 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             && let Some(mut view) = views.take()
         {
             self.settings.swap_dropdown(rows::profile_row(), &mut view);
+            views.give_back(view);
+        }
+        if let Some(views) = &mut self.layout_views
+            && let Some(mut view) = views.take()
+        {
+            self.settings.swap_dropdown(rows::layout_row(), &mut view);
             views.give_back(view);
         }
         // On every screen: releases queued during a play would otherwise fill the queue.
@@ -5417,6 +5462,20 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         &mut self.text,
                         &mut self.glyphs,
                         &frame,
+                        &layout,
+                        layer.pose.opacity,
+                        r.white,
+                        info.wait.woke_ns,
+                    );
+                }
+                ScreenView::HudLayouts(frame) => {
+                    let layout =
+                        slam_ui::hud_layouts_screen::LayoutsLayout::new(width, height, &self.theme);
+                    self.hud_layouts.push(
+                        &mut self.shapes,
+                        &mut self.text,
+                        &mut self.glyphs,
+                        frame,
                         &layout,
                         layer.pose.opacity,
                         r.white,
@@ -6199,6 +6258,7 @@ fn run_with<B: render::Backend>(
         toolbar: mut toolbar_view,
         loader: loader_view,
         builder: builder_view,
+        hud_layouts: hud_layouts_view,
         ..
     } = language::interface_views(&registry, theme, &localizer, state.rows(), &settings);
     // Its first showing would otherwise lay out and grow its lines in a frame (ADR-0145).
@@ -6354,6 +6414,28 @@ fn run_with<B: render::Backend>(
             tracing::warn!("menu cursor: cannot start the loader: {e}");
             None
         }
+    };
+    // The HUD layouts thread (ADR-0195); it ends once the update side drops its link.
+    let layout_views = match Dirs::detect() {
+        Some(dirs) => {
+            let (registry, localizer) = (Arc::clone(&registry), Arc::clone(&localizer));
+            let dropdown: crate::hud_layouts::worker::LayoutDropdown = Box::new(move |own| {
+                let options = rows::layout_options(&localizer, own);
+                DropdownView::new(Arc::clone(&registry), theme, &options)
+            });
+            let store = crate::hud_layouts::LayoutStore::in_data_dir(&dirs);
+            match crate::hud_layouts::worker::LayoutsLink::spawn(store, dropdown) {
+                Ok((link, views)) => {
+                    state = state.with_layouts_link(link);
+                    Some(views)
+                }
+                Err(e) => {
+                    tracing::warn!("HUD layouts: cannot start the thread: {e}");
+                    None
+                }
+            }
+        }
+        None => None,
     };
     // The skin builder's thread (ADR-0193); it ends once the update side drops its link.
     let mut builder_thread = None;
@@ -6647,6 +6729,8 @@ fn run_with<B: render::Backend>(
         toolbar: toolbar_view,
         loader: loader_view,
         builder: builder_view,
+        hud_layouts: hud_layouts_view,
+        layout_views,
         builder_textures: crate::skin_builder::BuilderTextures::new(builder_uploads, builder_shown),
         profile_views,
         languages: language_views,

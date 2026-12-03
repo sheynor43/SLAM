@@ -1,0 +1,253 @@
+//! The HUD layouts screen on the update thread (ADR-0195): its input, the requests it sends
+//! to the `slam-hud-layouts` thread and the list that comes back.
+
+use std::sync::Arc;
+
+use slam_ui::hud_layout::Builtin;
+use slam_ui::hud_layouts_screen::{LayoutRow, LayoutsEvent, LayoutsScreen, Message};
+use slam_ui::i18n::FluentArgs;
+use slam_ui::screen::Nav;
+use slam_ui::settings_screen::SettingsInput;
+
+use super::{AppScreen, ScreenInput, ShellState, rows, settings_input};
+use crate::hud_layouts::worker::{Reply, Request};
+use crate::hud_layouts::{LayoutEntry, LayoutId, unique_copy_name};
+
+/// The layout the settings fall back to when the active one goes.
+const FALLBACK: &str = "builtin:stable";
+
+/// The update side's view of the layouts: the last list from the thread.
+#[derive(Default)]
+pub struct LayoutsSide {
+    pub(super) entries: Vec<LayoutEntry>,
+    /// The layout a delete request is out for.
+    deleting: Option<LayoutId>,
+}
+
+impl ShellState {
+    /// A shell whose layouts thread is `link` (ADR-0195); asks it for the list at once.
+    pub fn with_layouts_link(
+        mut self,
+        link: crate::hud_layouts::worker::LayoutsLink,
+    ) -> ShellState {
+        self.layouts_link = link;
+        self.layouts_link.send(Request::List);
+        self
+    }
+
+    /// The name a layout is shown by.
+    fn layout_title(&self, entry: &LayoutEntry) -> String {
+        match (Builtin::from_id(entry.id.as_str()), &self.localizer) {
+            (Some(builtin), Some(l)) => l
+                .format(rows::builtin_layout_key(builtin), None)
+                .into_owned(),
+            _ => entry.name.clone(),
+        }
+    }
+
+    /// The rows of the screen and the active one: the layout in the settings, or the stable
+    /// one when it is not listed (the play falls back to it too).
+    fn layout_rows(&self) -> (Arc<[LayoutRow]>, Option<usize>) {
+        let rows: Arc<[LayoutRow]> = self
+            .layouts
+            .entries
+            .iter()
+            .map(|e| LayoutRow {
+                name: self.layout_title(e),
+                builtin: e.builtin,
+            })
+            .collect();
+        let id = self.settings.hud.layout.as_str();
+        let entries = &self.layouts.entries;
+        let active = entries
+            .iter()
+            .position(|e| e.id.as_str() == id)
+            .or_else(|| entries.iter().position(|e| e.id.as_str() == FALLBACK));
+        (rows, active)
+    }
+
+    /// Opens the HUD layouts screen over the screen shown. Not over a play: its layout row
+    /// applies there. Allocates, as a navigation.
+    pub(super) fn open_hud_layouts(&mut self, now_ns: u64) {
+        if self.playing() || matches!(self.stack.top(), AppScreen::HudLayouts(_)) {
+            return;
+        }
+        self.close_settings(now_ns);
+        let mut screen = LayoutsScreen::new();
+        screen.set_hold_ns((self.settings.gameplay.hold_to_confirm_ms * 1e6) as u64);
+        let (rows, active) = self.layout_rows();
+        let selected = active.unwrap_or(0);
+        screen.set_rows(rows, active, selected);
+        // The disk may have changed since the last list.
+        self.layouts_link.send(Request::List);
+        self.stack.set_origin(Some(self.cursor));
+        self.stack
+            .navigate(Nav::Push(AppScreen::HudLayouts(Box::new(screen))), now_ns);
+    }
+
+    /// The screen's input; the navigation it asks for.
+    pub(super) fn layouts_input(
+        &mut self,
+        input: ScreenInput,
+        now_ns: u64,
+    ) -> Option<Nav<AppScreen>> {
+        // The Delete key would start the delete hold, but its release does not reach the
+        // screen: deleting is by the pointer only.
+        if matches!(input, ScreenInput::Clear) {
+            return None;
+        }
+        let input = settings_input(input)?;
+        let layout = self.layouts_layout;
+        let AppScreen::HudLayouts(screen) = self.stack.top_mut() else {
+            return None;
+        };
+        let event = screen.input(input, &layout, now_ns)?;
+        self.layouts_event(event)
+    }
+
+    /// Text typed while the screen renames a layout.
+    pub(super) fn layouts_type(&mut self, text: &str, now_ns: u64) {
+        let layout = self.layouts_layout;
+        let AppScreen::HudLayouts(screen) = self.stack.top_mut() else {
+            return;
+        };
+        for c in text.chars() {
+            let _ = screen.input(SettingsInput::Type(c), &layout, now_ns);
+        }
+    }
+
+    /// The name of a copy of `name`: "<name> (copy)", numbered when taken.
+    fn copy_name(&self, name: &str, taken: &[String]) -> String {
+        let format = |number: Option<u32>| -> String {
+            let Some(l) = &self.localizer else {
+                return match number {
+                    None => format!("{name} (copy)"),
+                    Some(n) => format!("{name} (copy {n})"),
+                };
+            };
+            let mut args = FluentArgs::new();
+            args.set("name", name);
+            match number {
+                None => l.format("hud-layouts-copy", Some(&args)).into_owned(),
+                Some(n) => {
+                    args.set("number", n);
+                    l.format("hud-layouts-copy-numbered", Some(&args))
+                        .into_owned()
+                }
+            }
+        };
+        unique_copy_name(format, |candidate| {
+            let lower = candidate.to_lowercase();
+            taken.contains(&lower)
+        })
+    }
+
+    fn layouts_event(&mut self, event: LayoutsEvent) -> Option<Nav<AppScreen>> {
+        match event {
+            LayoutsEvent::Back => return Some(Nav::Pop),
+            LayoutsEvent::Activate(i) => {
+                let id = self.layouts.entries.get(i)?.id.as_str().to_owned();
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                self.set_active_layout(id);
+                let (_, active) = self.layout_rows();
+                if let AppScreen::HudLayouts(screen) = self.stack.top_mut() {
+                    screen.set_active(active);
+                }
+            }
+            LayoutsEvent::Duplicate(i) => {
+                let from = self.layouts.entries.get(i)?.id.clone();
+                let AppScreen::HudLayouts(screen) = self.stack.top() else {
+                    return None;
+                };
+                let rows = screen.rows();
+                let name = rows.get(i)?.name.clone();
+                let taken: Vec<String> = rows.iter().map(|r| r.name.to_lowercase()).collect();
+                let name = self.copy_name(&name, &taken);
+                self.layouts_link.send(Request::Duplicate { from, name });
+            }
+            LayoutsEvent::Rename(i, name) => {
+                let id = self.layouts.entries.get(i)?.id.clone();
+                self.layouts_link.send(Request::Rename { id, name });
+            }
+            LayoutsEvent::Delete(i) => {
+                let id = self.layouts.entries.get(i)?.id.clone();
+                self.layouts.deleting = Some(id.clone());
+                self.layouts_link.send(Request::Delete(id));
+            }
+        }
+        None
+    }
+
+    /// Makes `id` the layout of the settings and saves them.
+    fn set_active_layout(&mut self, id: String) {
+        if self.settings.hud.layout != id {
+            self.settings.hud.layout = id;
+            self.save_request = Some(Box::new(self.settings.clone()));
+        }
+    }
+
+    /// Takes what the thread answered and the screen's own timed events. Allocates only
+    /// when an answer comes (on the player's actions).
+    pub(super) fn tick_hud_layouts(&mut self, now_ns: u64) {
+        while let Some(reply) = self.layouts_link.poll() {
+            match reply {
+                Reply::Listed { entries, select } => self.take_layout_list(entries, select),
+                Reply::NameTaken => {
+                    if let AppScreen::HudLayouts(screen) = self.stack.top_mut() {
+                        screen.set_message(Some(Message::NameTaken));
+                    }
+                }
+                Reply::Failed => {
+                    self.layouts.deleting = None;
+                    if let AppScreen::HudLayouts(screen) = self.stack.top_mut() {
+                        screen.set_message(Some(Message::Failed));
+                    }
+                }
+            }
+        }
+        let event = match self.stack.top_mut() {
+            AppScreen::HudLayouts(screen) => screen.poll(now_ns),
+            _ => None,
+        };
+        if let Some(event) = event {
+            let _ = self.layouts_event(event);
+        }
+    }
+
+    fn take_layout_list(&mut self, entries: Vec<LayoutEntry>, select: Option<LayoutId>) {
+        // A deleted layout in use is replaced by the stable one (ADR-0195).
+        if let Some(gone) = self.layouts.deleting.take()
+            && !entries.iter().any(|e| e.id == gone)
+            && self.settings.hud.layout == gone.as_str()
+        {
+            self.set_active_layout(FALLBACK.to_owned());
+        }
+        let own: Vec<(String, String)> = entries
+            .iter()
+            .filter(|e| !e.builtin)
+            .map(|e| (e.id.as_str().to_owned(), e.name.clone()))
+            .collect();
+        self.layouts.entries = entries;
+        self.rows.set_layouts(own);
+        if let Some(panel) = &mut self.panel {
+            let settings = self.editing.as_ref().unwrap_or(&self.settings);
+            let (options, selected) = self.rows.layout_choice(settings);
+            panel
+                .screen
+                .set_dropdown(rows::layout_row(), options, selected);
+        }
+        let (rows, active) = self.layout_rows();
+        let selected = select
+            .and_then(|id| self.layouts.entries.iter().position(|e| e.id == id))
+            .or_else(|| match self.stack.top() {
+                AppScreen::HudLayouts(screen) => Some(screen.selected()),
+                _ => None,
+            });
+        if let AppScreen::HudLayouts(screen) = self.stack.top_mut() {
+            screen.set_rows(rows, active, selected.unwrap_or(0));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

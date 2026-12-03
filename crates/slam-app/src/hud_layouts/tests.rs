@@ -169,3 +169,36 @@ fn slug_rules() {
     assert_eq!(slug("--a   b--"), "a-b");
     assert_eq!(slug(&"a".repeat(80)).len(), 48);
 }
+
+#[test]
+fn rename_refuses_a_taken_name_but_allows_a_case_change() {
+    let (store, root) = temp_store("taken");
+    let a = store.duplicate(&id("builtin:stable"), "Alpha").unwrap();
+    let b = store.duplicate(&id("builtin:stable"), "Beta").unwrap();
+    assert!(matches!(
+        store.rename(&b, "alpha"),
+        Err(StoreError::NameTaken)
+    ));
+    assert!(matches!(
+        store.rename(&b, "Stable"),
+        Err(StoreError::NameTaken)
+    ));
+    store.rename(&a, "ALPHA").unwrap();
+    assert!(store.name_taken("beta", None));
+    assert!(!store.name_taken("beta", Some(&b)));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_copy_name_is_numbered_only_when_taken() {
+    let name = |n: Option<u32>| match n {
+        None => "Mine (copy)".to_owned(),
+        Some(n) => format!("Mine (copy {n})"),
+    };
+    assert_eq!(unique_copy_name(name, |_| false), "Mine (copy)");
+    let taken = ["Mine (copy)", "Mine (copy 2)"];
+    assert_eq!(
+        unique_copy_name(name, |n| taken.contains(&n)),
+        "Mine (copy 3)"
+    );
+}

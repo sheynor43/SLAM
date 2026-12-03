@@ -4,6 +4,7 @@ pub mod anim;
 pub mod cursor;
 pub mod curtain;
 pub mod hud_layout;
+pub mod hud_layouts_screen;
 pub mod i18n;
 pub mod intro;
 pub mod layout_swap;
