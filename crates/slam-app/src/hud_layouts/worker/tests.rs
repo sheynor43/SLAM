@@ -1,0 +1,125 @@
+use std::time::{Duration, Instant};
+
+use std::sync::Arc;
+
+use slam_text::FontRegistry;
+use slam_ui::theme::Theme;
+
+use super::*;
+use crate::hud_layouts::LayoutId;
+
+fn store(tag: &str) -> (LayoutStore, std::path::PathBuf) {
+    let root =
+        std::env::temp_dir().join(format!("slam-layouts-worker-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    (LayoutStore::new(root.join("hud-layouts")), root)
+}
+
+fn id(s: &str) -> LayoutId {
+    LayoutId::parse(s).unwrap()
+}
+
+fn names(reply: &Reply) -> Vec<String> {
+    match reply {
+        Reply::Listed { entries, .. } => entries.iter().map(|e| e.name.clone()).collect(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_duplicate_is_listed_and_selected() {
+    let (store, root) = store("dup");
+    let reply = handle(
+        &store,
+        Request::Duplicate {
+            from: id("builtin:lazer"),
+            name: "Mine".into(),
+        },
+    );
+    assert_eq!(names(&reply), ["stable", "lazer", "slam", "Mine"]);
+    let Reply::Listed { select, .. } = reply else {
+        unreachable!()
+    };
+    assert_eq!(select, Some(id("mine")));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rename_and_delete_answer_with_the_new_list() {
+    let (store, root) = store("rd");
+    let a = store.duplicate(&id("builtin:stable"), "a").unwrap();
+    store.duplicate(&id("builtin:stable"), "b").unwrap();
+    let reply = handle(
+        &store,
+        Request::Rename {
+            id: a.clone(),
+            name: "z".into(),
+        },
+    );
+    assert_eq!(names(&reply), ["stable", "lazer", "slam", "b", "z"]);
+    assert_eq!(
+        handle(
+            &store,
+            Request::Rename {
+                id: a.clone(),
+                name: "B".into()
+            }
+        ),
+        Reply::NameTaken
+    );
+    let reply = handle(&store, Request::Delete(a.clone()));
+    assert_eq!(names(&reply), ["stable", "lazer", "slam", "b"]);
+    assert_eq!(handle(&store, Request::Delete(a)), Reply::Failed);
+    assert_eq!(
+        handle(&store, Request::Delete(id("builtin:slam"))),
+        Reply::Failed
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_thread_answers_in_order() {
+    let (store, root) = store("thread");
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let dropdown: LayoutDropdown = Box::new(move |own| {
+        let options: Vec<String> = own.iter().map(|(_, name)| name.clone()).collect();
+        DropdownView::new(Arc::clone(&registry), Theme::default(), &options)
+    });
+    let (link, mut views) = LayoutsLink::spawn(store, dropdown).unwrap();
+    assert!(link.is_running());
+    link.send(Request::List);
+    link.send(Request::Duplicate {
+        from: id("builtin:slam"),
+        name: "Copy".into(),
+    });
+    let mut replies = Vec::new();
+    let start = Instant::now();
+    while replies.len() < 2 && start.elapsed() < Duration::from_secs(10) {
+        match link.poll() {
+            Some(r) => replies.push(r),
+            None => std::thread::sleep(Duration::from_millis(2)),
+        }
+    }
+    assert_eq!(replies.len(), 2);
+    assert_eq!(names(&replies[0]).len(), 3);
+    assert_eq!(names(&replies[1]).len(), 4);
+    // The first list has no own layouts and the second one copy: two dropdowns, and the
+    // newest is the one taken.
+    let start = Instant::now();
+    let mut view = None;
+    while view.is_none() && start.elapsed() < Duration::from_secs(10) {
+        view = views.take();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(view.is_some());
+    views.give_back(view.unwrap());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_link_without_a_thread_does_nothing() {
+    let link = LayoutsLink::none();
+    link.send(Request::List);
+    assert!(!link.is_running());
+    assert_eq!(link.poll(), None);
+}

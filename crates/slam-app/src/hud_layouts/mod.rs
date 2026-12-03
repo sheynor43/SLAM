@@ -1,10 +1,11 @@
 //! The store of HUD layouts: built-in presets plus user layouts in `<data>/hud-layouts/`.
 //!
 //! A user layout is `<root>/<id>/layout.json` with a `sprites/` folder next to it
-//! (ADR-0109). Everything here is cold-path file work. Not wired into the settings UI yet;
-//! layout selection is a follow-up.
+//! (ADR-0109). Everything here is cold-path file work; the layouts screen (ADR-0195) runs
+//! it on its own thread.
 
 pub mod migrate;
+pub mod worker;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -65,6 +66,8 @@ pub enum StoreError {
     NotFound(LayoutId),
     ReadOnly(LayoutId),
     InvalidId,
+    /// Another layout already has the name.
+    NameTaken,
 }
 
 impl fmt::Display for StoreError {
@@ -75,6 +78,7 @@ impl fmt::Display for StoreError {
             Self::NotFound(id) => write!(f, "layout `{id}` not found"),
             Self::ReadOnly(id) => write!(f, "layout `{id}` is built in and read-only"),
             Self::InvalidId => write!(f, "invalid layout id"),
+            Self::NameTaken => write!(f, "another layout has this name"),
         }
     }
 }
@@ -282,8 +286,19 @@ impl LayoutStore {
             return Err(StoreError::ReadOnly(id.clone()));
         }
         let mut layout = self.read_user(id)?;
+        if self.name_taken(new_name, Some(id)) {
+            return Err(StoreError::NameTaken);
+        }
         layout.name = new_name.to_owned();
         self.save(id, &layout)
+    }
+
+    /// Whether a layout other than `except` has `name` (ignoring case).
+    pub fn name_taken(&self, name: &str, except: Option<&LayoutId>) -> bool {
+        let lower = name.to_lowercase();
+        self.list()
+            .iter()
+            .any(|e| Some(&e.id) != except && e.name.to_lowercase() == lower)
     }
 
     pub fn delete(&self, id: &LayoutId) -> Result<()> {
@@ -301,6 +316,22 @@ impl LayoutStore {
     pub fn sprites_dir(&self, id: &LayoutId) -> Option<PathBuf> {
         (!id.is_builtin()).then(|| self.dir(id).join(SPRITES_DIR))
     }
+}
+
+/// The first of `candidate(None)`, `candidate(Some(2))`, `candidate(Some(3))`, ... that
+/// `taken` does not refuse: the name of a copy, numbered only when it has to be.
+pub fn unique_copy_name(
+    mut candidate: impl FnMut(Option<u32>) -> String,
+    taken: impl Fn(&str) -> bool,
+) -> String {
+    let first = candidate(None);
+    if !taken(&first) {
+        return first;
+    }
+    (2u32..)
+        .map(|n| candidate(Some(n)))
+        .find(|name| !taken(name))
+        .expect("an unbounded range always yields")
 }
 
 /// Writes through a temp file in the same folder and renames it over `path`.

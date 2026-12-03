@@ -26,6 +26,7 @@ use crate::settings::{
 };
 use crate::update::Channel;
 use slam_ui::cursor::CursorStyle;
+use slam_ui::hud_layout::Builtin;
 use slam_ui::screen::TransitionStyle;
 use slam_ui::song_select::DifficultyInfo;
 use slam_ui::theme::{ColourScheme, MAX_SKEW_DEGREES, UI_SCALE_RANGE};
@@ -185,6 +186,33 @@ pub fn profile_options(localizer: &Localizer, profiles: &[String]) -> Vec<String
     .collect()
 }
 
+/// The key of a built-in layout's name.
+pub fn builtin_layout_key(builtin: Builtin) -> &'static str {
+    match builtin {
+        Builtin::Stable => "hud-layout-builtin-stable",
+        Builtin::Lazer => "hud-layout-builtin-lazer",
+        Builtin::Slam => "hud-layout-builtin-slam",
+    }
+}
+
+/// The layout row's option labels for the player's own layouts `own` (`(id, name)`): the
+/// built-ins by their localised names, then `own` as given (ADR-0195).
+pub fn layout_options(localizer: &Localizer, own: &[(String, String)]) -> Vec<String> {
+    Builtin::ALL
+        .iter()
+        .map(|b| localizer.format(builtin_layout_key(*b), None).into_owned())
+        .chain(own.iter().map(|(_, name)| name.clone()))
+        .collect()
+}
+
+/// The index of the HUD layout row.
+pub fn layout_row() -> usize {
+    Row::ALL
+        .iter()
+        .position(|row| *row == Row::HudLayout)
+        .expect("Row::ALL lists every row")
+}
+
 /// The index of the skin profile row.
 pub fn profile_row() -> usize {
     Row::ALL
@@ -314,6 +342,10 @@ pub enum Row {
     SkinProfile,
     /// Opens the skin builder (ADR-0193); not in a play.
     SkinBuilder,
+    /// The active HUD layout (ADR-0195): the built-ins, then the player's own.
+    HudLayout,
+    /// Opens the HUD layouts screen (ADR-0195); not in a play.
+    HudLayouts,
     /// Whether the screen before play shows (ADR-0190).
     PlayerLoader,
     BeatmapSkins,
@@ -425,7 +457,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 125] = [
+    pub const ALL: [Row; 127] = [
         Row::MasterVolume,
         Row::MusicVolume,
         Row::MenuMusic,
@@ -485,6 +517,8 @@ impl Row {
         Row::Skin,
         Row::SkinProfile,
         Row::SkinBuilder,
+        Row::HudLayout,
+        Row::HudLayouts,
         Row::PlayerLoader,
         Row::BeatmapSkins,
         Row::BeatmapSkinOverProfile,
@@ -637,6 +671,8 @@ impl Row {
                 Row::Skin
                     | Row::SkinProfile
                     | Row::SkinBuilder
+                    | Row::HudLayout
+                    | Row::HudLayouts
                     | Row::Device
                     | Row::Display
                     | Row::FullscreenSize
@@ -716,6 +752,8 @@ impl Row {
             Row::Skin
             | Row::SkinProfile
             | Row::SkinBuilder
+            | Row::HudLayout
+            | Row::HudLayouts
             | Row::BeatmapSkins
             | Row::BeatmapSkinOverProfile
             | Row::BeatmapColours
@@ -900,6 +938,8 @@ impl Row {
             Row::Skin => "settings-gameplay-skin",
             Row::SkinProfile => "settings-skin-profile",
             Row::SkinBuilder => "settings-skin-builder",
+            Row::HudLayout => "settings-skin-hud-layout",
+            Row::HudLayouts => "settings-skin-hud-layouts",
             Row::SongsFolder => "settings-library-songs-folder",
             Row::FeedbackHome => "settings-feedback-home",
             Row::FeedbackBug => "settings-feedback-bug",
@@ -943,6 +983,9 @@ pub struct Rows {
     /// The skin profiles in `skin-profiles`; option `i + 1` of the profile row is
     /// `profiles[i]`, option 0 no profile (ADR-0193).
     profiles: Vec<String>,
+    /// The player's own HUD layouts as `(id, name)`; option `i + 3` of the layout row is
+    /// `layouts[i]`, the first three the built-ins (ADR-0195).
+    layouts: Vec<(String, String)>,
     /// The displays and their resolutions; empty until the first list arrives (ADR-0072).
     displays: Box<DisplayLists>,
     /// Height of the window's title bar in points, as the window last reported it
@@ -1230,6 +1273,7 @@ impl Rows {
                 .map(|(name, _)| name)
                 .collect(),
             profiles: Vec::new(),
+            layouts: Vec::new(),
             displays: Box::default(),
             title_bar: 0,
         }
@@ -1328,6 +1372,44 @@ impl Rows {
         (self.profiles.len() + 1, selected)
     }
 
+    /// The layout row's option count and the option `settings` choose. An id that is not
+    /// listed plays as the stable layout, so that is what shows.
+    pub fn layout_choice(&self, settings: &Settings) -> (usize, usize) {
+        let id = settings.hud.layout.as_str();
+        let selected = Builtin::ALL
+            .iter()
+            .position(|b| b.id() == id)
+            .or_else(|| {
+                self.layouts
+                    .iter()
+                    .position(|(own, _)| own == id)
+                    .map(|i| i + Builtin::ALL.len())
+            })
+            .unwrap_or(0);
+        (Builtin::ALL.len() + self.layouts.len(), selected)
+    }
+
+    /// The id of option `i` of the layout row.
+    fn layout_id(&self, i: usize) -> Option<String> {
+        match Builtin::ALL.get(i) {
+            Some(b) => Some(b.id().to_owned()),
+            None => self
+                .layouts
+                .get(i - Builtin::ALL.len())
+                .map(|(id, _)| id.clone()),
+        }
+    }
+
+    /// The player's own layouts the layout row lists after the built-ins.
+    pub fn layouts(&self) -> &[(String, String)] {
+        &self.layouts
+    }
+
+    /// Takes a new list of the player's own layouts (ADR-0195).
+    pub fn set_layouts(&mut self, layouts: Vec<(String, String)>) {
+        self.layouts = layouts;
+    }
+
     /// The profile names the profile row lists after "none".
     pub fn profiles(&self) -> &[String] {
         &self.profiles
@@ -1412,7 +1494,8 @@ impl Rows {
             | Row::UpdatesInstall
             | Row::UpdatesRestart
             | Row::UpdatesPage
-            | Row::SkinBuilder => RowKind::Button,
+            | Row::SkinBuilder
+            | Row::HudLayouts => RowKind::Button,
             Row::UpdatesCheck => RowKind::Toggle {
                 value: s.updates.check,
             },
@@ -1795,6 +1878,10 @@ impl Rows {
                 let (options, selected) = self.profile_choice(s);
                 choice(options, Some(selected))
             }
+            Row::HudLayout => {
+                let (options, selected) = self.layout_choice(s);
+                choice(options, Some(selected))
+            }
             Row::ScreenMode => choice(
                 WindowMode::ALL.len(),
                 WindowMode::ALL.iter().position(|m| *m == s.window.mode),
@@ -1989,6 +2076,11 @@ impl Rows {
                     }
                 }
             },
+            (Row::HudLayout, RowValue::Choice(i)) => {
+                if let Some(id) = self.layout_id(i) {
+                    settings.hud.layout = id;
+                }
+            }
             (Row::Intro, RowValue::Toggle(v)) => settings.general.intro = v,
             (Row::DiscordPresence, RowValue::Toggle(v)) => settings.general.discord_presence = v,
             (Row::UpdatesCheck, RowValue::Toggle(v)) => settings.updates.check = v,
@@ -2395,6 +2487,7 @@ impl Rows {
                         .collect(),
                     Row::Skin => skin_options(localizer, &self.skins),
                     Row::SkinProfile => profile_options(localizer, &self.profiles),
+                    Row::HudLayout => layout_options(localizer, &self.layouts),
                     // Each language by its own name, as lazer.
                     Row::Language => BUILTIN_LANGUAGES
                         .iter()
@@ -2453,6 +2546,7 @@ impl Rows {
                     Row::UpdatesRestart => text("settings-updates-restart-button"),
                     Row::UpdatesPage => text("settings-updates-page-button"),
                     Row::SkinBuilder => text("settings-skin-builder-button"),
+                    Row::HudLayouts => text("settings-skin-hud-layouts-button"),
                     _ => String::new(),
                 };
                 // Lazer shows the stereo separation at zero as "Disabled".
@@ -3396,6 +3490,34 @@ mod tests {
             RowKind::Dropdown { options, selected } => (options, selected),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn the_layout_row_offers_the_builtins_then_own_layouts() {
+        let (mut rows, mut s) = with_skins(&[], None);
+        rows.set_layouts(vec![
+            ("mine".into(), "Mine".into()),
+            ("other".into(), "Other".into()),
+        ]);
+        assert_eq!(Row::HudLayout.section(), section::SKIN);
+        assert_eq!(Row::HudLayouts.section(), section::SKIN);
+        assert_eq!(rows.specs(&s)[index(Row::HudLayouts)].kind, RowKind::Button);
+        // The default is the first built-in.
+        assert_eq!(rows.layout_choice(&s), (5, 0));
+        rows.apply(&mut s, index(Row::HudLayout), RowValue::Choice(1));
+        assert_eq!(s.hud.layout, "builtin:lazer");
+        assert_eq!(rows.layout_choice(&s), (5, 1));
+        rows.apply(&mut s, index(Row::HudLayout), RowValue::Choice(4));
+        assert_eq!(s.hud.layout, "other");
+        assert_eq!(rows.layout_choice(&s), (5, 4));
+        // Out of range changes nothing.
+        rows.apply(&mut s, index(Row::HudLayout), RowValue::Choice(9));
+        assert_eq!(s.hud.layout, "other");
+        // An id that is not listed shows as the stable layout and stays saved.
+        s.hud.layout = "gone".into();
+        assert_eq!(rows.layout_choice(&s), (5, 0));
+        rows.apply(&mut s, index(Row::HudLayout), RowValue::Choice(2));
+        assert_eq!(s.hud.layout, "builtin:slam");
     }
 
     #[test]
