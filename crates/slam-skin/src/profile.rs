@@ -190,6 +190,24 @@ impl SkinProfile {
         serde_json::to_string_pretty(&out).expect("a skin profile always converts to JSON")
     }
 
+    /// Sets the source of element `id`; `None` removes its override, so the element comes
+    /// from the base skin again.
+    pub fn set_source(&mut self, id: &str, source: Option<ElementSource>) {
+        match source {
+            Some(source) => {
+                self.overrides.insert(id.to_owned(), source);
+            }
+            None => {
+                self.overrides.remove(id);
+            }
+        }
+    }
+
+    /// The source of element `id`, `None` when it comes from the base skin.
+    pub fn source(&self, id: &str) -> Option<&ElementSource> {
+        self.overrides.get(id)
+    }
+
     /// Reads the profile file at `path`.
     pub fn load(path: &Path) -> Result<(Self, Vec<String>), ProfileError> {
         let text = fs::read_to_string(path)?;

@@ -174,6 +174,25 @@ pub fn skin_options(localizer: &Localizer, skins: &[String]) -> Vec<String> {
     .collect()
 }
 
+/// The profile row's option labels for `profiles`: none, then the profiles (ADR-0193).
+pub fn profile_options(localizer: &Localizer, profiles: &[String]) -> Vec<String> {
+    std::iter::once(
+        localizer
+            .format("settings-option-no-profile", None)
+            .into_owned(),
+    )
+    .chain(profiles.iter().cloned())
+    .collect()
+}
+
+/// The index of the skin profile row.
+pub fn profile_row() -> usize {
+    Row::ALL
+        .iter()
+        .position(|row| *row == Row::SkinProfile)
+        .expect("Row::ALL lists every row")
+}
+
 /// The number of sections.
 pub const SECTIONS: usize = SECTION_KEYS.len();
 
@@ -291,6 +310,10 @@ pub enum Row {
     /// Skew of the buttons and rows; applies live (ADR-0130).
     Skew,
     Skin,
+    /// The skin profile (ADR-0192, ADR-0193): none, then the profiles in `skin-profiles`.
+    SkinProfile,
+    /// Opens the skin builder (ADR-0193); not in a play.
+    SkinBuilder,
     /// Whether the screen before play shows (ADR-0190).
     PlayerLoader,
     BeatmapSkins,
@@ -402,7 +425,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 123] = [
+    pub const ALL: [Row; 125] = [
         Row::MasterVolume,
         Row::MusicVolume,
         Row::MenuMusic,
@@ -460,6 +483,8 @@ impl Row {
         Row::GameScale,
         Row::Skew,
         Row::Skin,
+        Row::SkinProfile,
+        Row::SkinBuilder,
         Row::PlayerLoader,
         Row::BeatmapSkins,
         Row::BeatmapSkinOverProfile,
@@ -610,6 +635,8 @@ impl Row {
             && !matches!(
                 self,
                 Row::Skin
+                    | Row::SkinProfile
+                    | Row::SkinBuilder
                     | Row::Device
                     | Row::Display
                     | Row::FullscreenSize
@@ -687,6 +714,8 @@ impl Row {
             // Everything that takes its look or sound from the skin, or is about the
             // cursor (ADR-0133). The rows show in the order of `Row::ALL`.
             Row::Skin
+            | Row::SkinProfile
+            | Row::SkinBuilder
             | Row::BeatmapSkins
             | Row::BeatmapSkinOverProfile
             | Row::BeatmapColours
@@ -869,6 +898,8 @@ impl Row {
             Row::HoldToConfirm => "settings-gameplay-hold-to-confirm",
             Row::RestartAnimation => "settings-gameplay-restart-animation",
             Row::Skin => "settings-gameplay-skin",
+            Row::SkinProfile => "settings-skin-profile",
+            Row::SkinBuilder => "settings-skin-builder",
             Row::SongsFolder => "settings-library-songs-folder",
             Row::FeedbackHome => "settings-feedback-home",
             Row::FeedbackBug => "settings-feedback-bug",
@@ -909,6 +940,9 @@ pub struct Rows {
     /// The folder names in `Skins`; option `i + 1` of the skin row is `skins[i]`, option 0
     /// the default skin.
     skins: Vec<String>,
+    /// The skin profiles in `skin-profiles`; option `i + 1` of the profile row is
+    /// `profiles[i]`, option 0 no profile (ADR-0193).
+    profiles: Vec<String>,
     /// The displays and their resolutions; empty until the first list arrives (ADR-0072).
     displays: Box<DisplayLists>,
     /// Height of the window's title bar in points, as the window last reported it
@@ -1195,6 +1229,7 @@ impl Rows {
                 .into_iter()
                 .map(|(name, _)| name)
                 .collect(),
+            profiles: Vec::new(),
             displays: Box::default(),
             title_bar: 0,
         }
@@ -1280,6 +1315,29 @@ impl Rows {
         (self.skins.len() + 1, selected)
     }
 
+    /// The profile row's option count and the option `settings` choose. A saved profile
+    /// that is no longer there shows as none, and stays saved until the player picks
+    /// another.
+    pub fn profile_choice(&self, settings: &Settings) -> (usize, usize) {
+        let selected = settings
+            .skin
+            .profile
+            .as_ref()
+            .and_then(|name| self.profiles.iter().position(|n| n == name))
+            .map_or(0, |i| i + 1);
+        (self.profiles.len() + 1, selected)
+    }
+
+    /// The profile names the profile row lists after "none".
+    pub fn profiles(&self) -> &[String] {
+        &self.profiles
+    }
+
+    /// Takes a new list of profile names (ADR-0193).
+    pub fn set_profiles(&mut self, profiles: Vec<String>) {
+        self.profiles = profiles;
+    }
+
     /// The skin folder names the skin row lists after the default skin.
     pub fn skins(&self) -> &[String] {
         &self.skins
@@ -1353,7 +1411,8 @@ impl Rows {
             | Row::UpdatesStatus
             | Row::UpdatesInstall
             | Row::UpdatesRestart
-            | Row::UpdatesPage => RowKind::Button,
+            | Row::UpdatesPage
+            | Row::SkinBuilder => RowKind::Button,
             Row::UpdatesCheck => RowKind::Toggle {
                 value: s.updates.check,
             },
@@ -1732,6 +1791,10 @@ impl Rows {
                 let (options, selected) = self.skin_choice(s);
                 choice(options, Some(selected))
             }
+            Row::SkinProfile => {
+                let (options, selected) = self.profile_choice(s);
+                choice(options, Some(selected))
+            }
             Row::ScreenMode => choice(
                 WindowMode::ALL.len(),
                 WindowMode::ALL.iter().position(|m| *m == s.window.mode),
@@ -1908,6 +1971,14 @@ impl Rows {
                 _ => {
                     if let Some(name) = self.skins.get(i - 1) {
                         settings.skin.name = Some(name.clone());
+                    }
+                }
+            },
+            (Row::SkinProfile, RowValue::Choice(i)) => match i {
+                0 => settings.skin.profile = None,
+                _ => {
+                    if let Some(name) = self.profiles.get(i - 1) {
+                        settings.skin.profile = Some(name.clone());
                     }
                 }
             },
@@ -2316,6 +2387,7 @@ impl Rows {
                         .map(|screens| text(screens_key(*screens)))
                         .collect(),
                     Row::Skin => skin_options(localizer, &self.skins),
+                    Row::SkinProfile => profile_options(localizer, &self.profiles),
                     // Each language by its own name, as lazer.
                     Row::Language => BUILTIN_LANGUAGES
                         .iter()
@@ -2373,6 +2445,7 @@ impl Rows {
                     Row::UpdatesInstall => text("settings-updates-install-button"),
                     Row::UpdatesRestart => text("settings-updates-restart-button"),
                     Row::UpdatesPage => text("settings-updates-page-button"),
+                    Row::SkinBuilder => text("settings-skin-builder-button"),
                     _ => String::new(),
                 };
                 // Lazer shows the stereo separation at zero as "Disabled".
@@ -3316,6 +3389,26 @@ mod tests {
             RowKind::Dropdown { options, selected } => (options, selected),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn the_profile_row_offers_none_and_the_profiles() {
+        let (mut rows, mut s) = with_skins(&[], None);
+        rows.set_profiles(vec!["Mine".into(), "Other".into()]);
+        assert_eq!(Row::SkinProfile.section(), section::SKIN);
+        assert_eq!(Row::SkinBuilder.section(), section::SKIN);
+        assert_eq!(rows.profile_choice(&s), (3, 0));
+        rows.apply(&mut s, index(Row::SkinProfile), RowValue::Choice(2));
+        assert_eq!(s.skin.profile.as_deref(), Some("Other"));
+        assert_eq!(rows.profile_choice(&s), (3, 2));
+        rows.apply(&mut s, index(Row::SkinProfile), RowValue::Choice(9));
+        assert_eq!(s.skin.profile.as_deref(), Some("Other"));
+        rows.apply(&mut s, index(Row::SkinProfile), RowValue::Choice(0));
+        assert_eq!(s.skin.profile, None);
+        assert_eq!(
+            rows.specs(&s)[index(Row::SkinBuilder)].kind,
+            RowKind::Button
+        );
     }
 
     #[test]

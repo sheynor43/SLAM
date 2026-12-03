@@ -69,5 +69,153 @@ pub fn user_chain(
     SkinChain::new(user, default)
 }
 
+/// The profiles in `profiles_dir`: the names of its `.json` files, sorted without regard to
+/// case. A missing folder has none; names that are not UTF-8 are skipped.
+pub fn list(profiles_dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(profiles_dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().is_file())
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let stem = name.strip_suffix(".json")?;
+            is_profile_name(stem).then(|| stem.to_owned())
+        })
+        .collect();
+    names.sort_by_cached_key(|name| (name.to_lowercase(), name.clone()));
+    names
+}
+
+/// Whether `name` can name a profile: a plain file name, not empty, without path separators
+/// or characters Windows refuses in file names.
+pub fn is_profile_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    !trimmed.is_empty()
+        && trimmed == name
+        && name != "."
+        && name != ".."
+        && !name.ends_with('.')
+        && !name.chars().any(|c| {
+            c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+        })
+}
+
+/// Creates an empty profile over `base` (ADR-0193) under the first free name `"{stem} N"`
+/// (N from 1) and returns that name.
+pub fn create(profiles_dir: &Path, stem: &str, base: Option<&str>) -> std::io::Result<String> {
+    let existing = list(profiles_dir);
+    let taken = |name: &str| {
+        existing.iter().any(|e| e.eq_ignore_ascii_case(name))
+            || profile_file(profiles_dir, name).exists()
+            || files_dir(&profile_file(profiles_dir, name)).exists()
+    };
+    let name = (1u32..)
+        .map(|n| format!("{stem} {n}"))
+        .find(|name| !taken(name))
+        .expect("an unbounded range always has a free name");
+    let profile = SkinProfile {
+        base: base.map(str::to_owned),
+        ..SkinProfile::default()
+    };
+    profile
+        .save(&profile_file(profiles_dir, &name))
+        .map_err(std::io::Error::other)?;
+    Ok(name)
+}
+
+/// Renames profile `from` to `to`, together with its files folder. Fails when `to` is not a
+/// valid name or is taken (case is ignored, as on Windows).
+pub fn rename(profiles_dir: &Path, from: &str, to: &str) -> std::io::Result<()> {
+    if !is_profile_name(to) {
+        return Err(std::io::Error::other(format!(
+            "not a valid profile name: {to:?}"
+        )));
+    }
+    if from == to {
+        return Ok(());
+    }
+    let old = profile_file(profiles_dir, from);
+    let new = profile_file(profiles_dir, to);
+    let case_only = from.eq_ignore_ascii_case(to);
+    if !case_only && (new.exists() || files_dir(&new).exists()) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("a skin profile named {to:?} already exists"),
+        ));
+    }
+    std::fs::rename(&old, &new)?;
+    let (old_files, new_files) = (files_dir(&old), files_dir(&new));
+    if old_files.is_dir()
+        && let Err(e) = std::fs::rename(&old_files, &new_files)
+    {
+        // Put the profile back so that its files are not orphaned.
+        let _ = std::fs::rename(&new, &old);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Deletes profile `name` and its files folder.
+pub fn delete(profiles_dir: &Path, name: &str) -> std::io::Result<()> {
+    let file = profile_file(profiles_dir, name);
+    let files = files_dir(&file);
+    if files.is_dir() {
+        std::fs::remove_dir_all(&files)?;
+    }
+    match std::fs::remove_file(&file) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Copies the dropped file `source` into the files folder of profile `name` as a file of
+/// `element` (ADR-0193) and makes the profile take `element` from its own files. Returns the
+/// name the copy got; `None` when the file is neither an image nor a sample of the element.
+pub fn add_own_file(
+    profiles_dir: &Path,
+    name: &str,
+    element: &slam_skin::registry::ElementDef,
+    source: &Path,
+) -> std::io::Result<Option<String>> {
+    let Some(dropped) = source.file_name().and_then(|n| n.to_str()) else {
+        return Ok(None);
+    };
+    let Some(copy) = slam_skin::registry::own_file_name(element, dropped) else {
+        return Ok(None);
+    };
+    let file = profile_file(profiles_dir, name);
+    let (mut profile, _) = SkinProfile::load(&file).map_err(std::io::Error::other)?;
+    let files = files_dir(&file);
+    let target = files.join(&copy);
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::copy(source, &target)?;
+    profile.set_source(element.id, Some(slam_skin::profile::ElementSource::Files));
+    profile.save(&file).map_err(std::io::Error::other)?;
+    Ok(Some(copy))
+}
+
+/// Whether the files folder of profile `name` holds a file of `element`.
+pub fn has_own_files(
+    profiles_dir: &Path,
+    name: &str,
+    element: &slam_skin::registry::ElementDef,
+) -> bool {
+    let files = files_dir(&profile_file(profiles_dir, name));
+    let Ok(entries) = std::fs::read_dir(files) else {
+        return false;
+    };
+    entries.filter_map(Result::ok).any(|entry| {
+        entry.file_name().to_str().is_some_and(|n| {
+            slam_skin::registry::texture_element(n)
+                .or_else(|| slam_skin::registry::sample_element(n))
+                .is_some_and(|e| e.id == element.id)
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests;
