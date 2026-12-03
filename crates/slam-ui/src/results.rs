@@ -11,10 +11,13 @@ use std::sync::Arc;
 use crate::anim::{Towards, ease_out_quad, ease_out_quint};
 use crate::menu::Rect;
 use crate::theme::Theme;
+use placement::{BlockMap, place_rect, union};
 
+mod placement;
 pub mod stable;
 pub mod view;
 
+pub use placement::ResultsPlacement;
 pub use view::{ResultsLabels, ResultsView};
 
 /// The longest mod list shown; further mods are dropped.
@@ -465,6 +468,11 @@ pub struct ResultsLayout {
     /// packs the shown ones from the top, see [`ResultsLayout::stat_row`].
     stats_top: f32,
     stats_x: f32,
+    /// Distance between, width and height of the right column's rows (the theme's, times
+    /// the placement's scale).
+    stats_pitch: f32,
+    stats_width: f32,
+    stats_height: f32,
     pub row_height: f32,
     pub panel_width: f32,
     pub buttons: [Rect; 2],
@@ -474,6 +482,9 @@ pub struct ResultsLayout {
     /// Pixels the content scrolls over its range; 0 when the screen does not scroll (only
     /// the stable look does, ADR-0161).
     pub scroll_area: f32,
+    /// What the layout's `results` section does to the parts (ADR-0199): already applied to
+    /// the rectangles; the draw side reads the text scale, alpha and visibility from it.
+    pub placement: ResultsPlacement,
 }
 
 impl ResultsLayout {
@@ -528,6 +539,9 @@ impl ResultsLayout {
             info,
             stats_top: top,
             stats_x: right,
+            stats_pitch: row_height,
+            stats_width: panel_width,
+            stats_height: row_height - 4.0 * scale,
             row_height,
             panel_width,
             buttons,
@@ -539,6 +553,49 @@ impl ResultsLayout {
             },
             scale,
             scroll_area: 0.0,
+            placement: ResultsPlacement::default(),
+        }
+    }
+
+    /// This layout with `placement` applied to the parts' rectangles on a `width` x
+    /// `height` window (ADR-0199). Call it once on a layout without a placement; the
+    /// default placement changes nothing. Hidden buttons are no longer hit.
+    pub fn placed(mut self, placement: ResultsPlacement, width: f32, height: f32) -> ResultsLayout {
+        self.placement = placement;
+        self.title = place_rect(&placement.title, self.title, width, height);
+        self.rank = place_rect(&placement.rank, self.rank, width, height);
+        self.hint = place_rect(&placement.hint, self.hint, width, height);
+        if let Some(block) = union(&self.info) {
+            let map = BlockMap::new(&placement.info, block, width, height);
+            self.info = self.info.map(|row| map.rect(row));
+        }
+        let rows = StatKind::COUNT as f32;
+        let slot = Rect {
+            x: self.stats_x,
+            y: self.stats_top,
+            width: self.stats_width,
+            height: (rows - 1.0) * self.stats_pitch + self.stats_height,
+        };
+        let map = BlockMap::new(&placement.stats, slot, width, height);
+        let top_left = map.point([slot.x, slot.y]);
+        self.stats_x = top_left[0];
+        self.stats_top = top_left[1];
+        let first = map.rect(Rect {
+            height: self.stats_height,
+            ..slot
+        });
+        self.stats_width = first.width;
+        self.stats_height = first.height;
+        self.stats_pitch *= placement.stats.scale[1];
+        self.place_buttons(width, height);
+        self
+    }
+
+    /// Applies the buttons' placement to `self.buttons`, which hold the style's own.
+    fn place_buttons(&mut self, width: f32, height: f32) {
+        if let Some(block) = union(&self.buttons) {
+            let map = BlockMap::new(&self.placement.buttons, block, width, height);
+            self.buttons = self.buttons.map(|button| map.rect(button));
         }
     }
 
@@ -548,6 +605,7 @@ impl ResultsLayout {
     pub fn stable(mut self, width: f32, height: f32, art: &stable::StableArt) -> ResultsLayout {
         let geometry = stable::geometry(width, height, art);
         self.buttons = [geometry.retry, geometry.back];
+        self.place_buttons(width, height);
         self.scroll_area = geometry.scroll_area;
         self
     }
@@ -570,9 +628,9 @@ impl ResultsLayout {
     pub fn stat_row(&self, n: usize) -> Rect {
         Rect {
             x: self.stats_x,
-            y: self.stats_top + n as f32 * self.row_height,
-            width: self.panel_width,
-            height: self.row_height - 4.0 * self.scale,
+            y: self.stats_top + n as f32 * self.stats_pitch,
+            width: self.stats_width,
+            height: self.stats_height,
         }
     }
 
@@ -583,6 +641,9 @@ impl ResultsLayout {
     /// [`button_at`](Self::button_at) with the content scrolled `scrolled` pixels up: in the
     /// stable look Retry scrolls with it, Back stays.
     pub fn button_at_scrolled(&self, x: f32, y: f32, scrolled: f32) -> Option<ResultsButton> {
+        if !self.placement.buttons.visible {
+            return None;
+        }
         let stable = self.scroll_area > 0.0;
         ResultsButton::ALL
             .into_iter()

@@ -500,6 +500,24 @@ pub fn health_segments(
     }
 }
 
+/// Which part of a layout's `results` section a sprite belongs to (ADR-0199).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    /// The translucent panel behind the numbers: only alpha and visibility apply.
+    Background,
+    /// The title image (the bar and its texts follow it).
+    Title,
+    /// The big rank letter.
+    Rank,
+    /// Score, max combo, accuracy, their labels, the full-combo banner and the mods.
+    Info,
+    /// The hit icons and their counts.
+    Stats,
+}
+
+/// Number of [`Slot`]s.
+pub const SLOT_COUNT: usize = 5;
+
 /// What a placed sprite is, for tests and for callers that tint parts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -526,6 +544,7 @@ pub enum Item<'a> {
     Bar { height: f32 },
     Sprite {
         part: Part,
+        slot: Slot,
         sprite: &'a StableSprite,
         centre: [f32; 2],
         size: [f32; 2],
@@ -638,6 +657,7 @@ struct Pen<'a, 'b, F: FnMut(Item<'a>)> {
     sink: &'b mut F,
     font: &'a [Option<StableSprite>; GLYPHS],
     part: fn(Glyph) -> Part,
+    slot: Slot,
     /// Digit advance in pixels (width of the font's `0` times `scale`).
     advance: f32,
     scale: f32,
@@ -651,6 +671,7 @@ impl<'a, F: FnMut(Item<'a>)> Pen<'a, '_, F> {
         if let Some(sprite) = &self.font[glyph.index()] {
             (self.sink)(Item::Sprite {
                 part: (self.part)(glyph),
+                slot: self.slot,
                 sprite,
                 centre: [centre_x, self.cy],
                 size: [sprite.size[0] * self.scale, sprite.size[1] * self.scale],
@@ -701,6 +722,7 @@ fn score_pen<'a, 'b, F: FnMut(Item<'a>)>(
         sink,
         font,
         part: Part::Score,
+        slot: Slot::Info,
         advance: zero.size[0] * scale,
         scale,
         spacing: spacing * scale,
@@ -728,8 +750,9 @@ pub fn lay_out<'a>(
     let images = &skin.images;
     let modern = skin.modern;
     let sprite_item =
-        |part, sprite: &'a StableSprite, centre: [f32; 2], size: [f32; 2]| Item::Sprite {
+        |part, slot, sprite: &'a StableSprite, centre: [f32; 2], size: [f32; 2]| Item::Sprite {
             part,
+            slot,
             sprite,
             centre,
             size,
@@ -761,6 +784,7 @@ pub fn lay_out<'a>(
         ];
         sink(sprite_item(
             Part::Panel,
+            Slot::Background,
             panel,
             [panel_x + size[0] / 2.0, panel_y + size[1] / 2.0],
             size,
@@ -818,6 +842,7 @@ pub fn lay_out<'a>(
                 let scale = hit_scale / sprite.density;
                 sink(sprite_item(
                     Part::Hit(i),
+                    Slot::Stats,
                     sprite,
                     [
                         panel_x + m.ui(start[0] + 200.0 * column),
@@ -833,6 +858,7 @@ pub fn lay_out<'a>(
                 sink: &mut sink,
                 font: &images.score_font,
                 part: Part::Combo,
+                slot: Slot::Stats,
                 advance: combo_advance * scale17,
                 scale: scale17,
                 spacing: combo_spacing * scale17,
@@ -851,6 +877,7 @@ pub fn lay_out<'a>(
             sink: &mut sink,
             font: &images.score_font,
             part: Part::Combo,
+            slot: Slot::Info,
             advance: combo_advance * scale17,
             scale: scale17,
             spacing: combo_spacing * scale17,
@@ -865,6 +892,7 @@ pub fn lay_out<'a>(
             let size = [label.size[0] * scale, label.size[1] * scale];
             sink(sprite_item(
                 Part::MaxComboLabel,
+                Slot::Info,
                 label,
                 [
                     panel_x + size[0] * 0.5 + m.ui(4.0),
@@ -895,6 +923,7 @@ pub fn lay_out<'a>(
             let size = [label.size[0] * scale, label.size[1] * scale];
             sink(sprite_item(
                 Part::AccuracyLabel,
+                Slot::Info,
                 label,
                 [
                     panel_x + size[0] * 0.5 + m.ui(183.0),
@@ -915,6 +944,7 @@ pub fn lay_out<'a>(
         let y = panel_y + (m.ui(430.0) + global_y) * 0.97;
         sink(sprite_item(
             Part::Perfect,
+            Slot::Info,
             sprite,
             [x, y - base[1] * scale * 0.5],
             [sprite.size[0] * scale, sprite.size[1] * scale],
@@ -928,6 +958,7 @@ pub fn lay_out<'a>(
         let size = [sprite.size[0] * scale, sprite.size[1] * scale];
         sink(sprite_item(
             Part::Grade,
+            Slot::Rank,
             sprite,
             [
                 rankings_width - m.ui(120.0),
@@ -945,6 +976,7 @@ pub fn lay_out<'a>(
             let size = [sprite.size[0] * scale, sprite.size[1] * scale];
             sink(sprite_item(
                 Part::Mod(i),
+                Slot::Info,
                 sprite,
                 [x - size[0] / 2.0, m.ui(260.0)],
                 size,
@@ -957,6 +989,7 @@ pub fn lay_out<'a>(
     if let Some((sprite, size)) = title {
         sink(sprite_item(
             Part::Title,
+            Slot::Title,
             sprite,
             [title_left + size[0] / 2.0, size[1] / 2.0],
             size,

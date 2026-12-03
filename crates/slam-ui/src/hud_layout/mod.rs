@@ -33,7 +33,7 @@ use serde_json::{Map, Value};
 
 mod place;
 
-pub use place::{SCREEN_UNITS, unit_scale};
+pub use place::{SCREEN_UNITS, SlotPlacement, unit_scale};
 
 /// The layout format version this build reads and writes.
 pub const LAYOUT_VERSION: u32 = 1;
@@ -67,6 +67,32 @@ pub enum ComponentKind {
     KeyCounter,
     PpCounter,
     ModDisplay,
+    /// The pause and fail menus' dim and stable's background image (ADR-0199).
+    PauseBackground,
+    /// The menu's title.
+    PauseTitle,
+    /// The menu's column of buttons.
+    PauseButtons,
+    /// The retries, progress and accuracy lines.
+    PauseInfo,
+    /// The fail menu's button that saves the replay.
+    PauseSaveReplay,
+    /// The results screen's background (ADR-0199).
+    ResultsBackground,
+    /// The beatmap's title.
+    ResultsTitle,
+    /// The rank letter.
+    ResultsRank,
+    /// The left column: score, accuracy, combo, mods, hit error, unstable rate.
+    ResultsInfo,
+    /// The right column of judgement counts.
+    ResultsStats,
+    /// The health graph.
+    ResultsGraph,
+    /// The retry and back buttons.
+    ResultsButtons,
+    /// The key hint above the buttons.
+    ResultsHint,
     /// A kind this build does not know.
     Unknown(String),
 }
@@ -86,6 +112,19 @@ impl ComponentKind {
             Self::KeyCounter => "key_counter",
             Self::PpCounter => "pp_counter",
             Self::ModDisplay => "mod_display",
+            Self::PauseBackground => "pause_background",
+            Self::PauseTitle => "pause_title",
+            Self::PauseButtons => "pause_buttons",
+            Self::PauseInfo => "pause_info",
+            Self::PauseSaveReplay => "pause_save_replay",
+            Self::ResultsBackground => "results_background",
+            Self::ResultsTitle => "results_title",
+            Self::ResultsRank => "results_rank",
+            Self::ResultsInfo => "results_info",
+            Self::ResultsStats => "results_stats",
+            Self::ResultsGraph => "results_graph",
+            Self::ResultsButtons => "results_buttons",
+            Self::ResultsHint => "results_hint",
             Self::Unknown(s) => s,
         }
     }
@@ -103,6 +142,19 @@ impl ComponentKind {
             "key_counter" => Self::KeyCounter,
             "pp_counter" => Self::PpCounter,
             "mod_display" => Self::ModDisplay,
+            "pause_background" => Self::PauseBackground,
+            "pause_title" => Self::PauseTitle,
+            "pause_buttons" => Self::PauseButtons,
+            "pause_info" => Self::PauseInfo,
+            "pause_save_replay" => Self::PauseSaveReplay,
+            "results_background" => Self::ResultsBackground,
+            "results_title" => Self::ResultsTitle,
+            "results_rank" => Self::ResultsRank,
+            "results_info" => Self::ResultsInfo,
+            "results_stats" => Self::ResultsStats,
+            "results_graph" => Self::ResultsGraph,
+            "results_buttons" => Self::ResultsButtons,
+            "results_hint" => Self::ResultsHint,
             other => Self::Unknown(other.to_owned()),
         }
     }

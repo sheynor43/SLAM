@@ -518,3 +518,122 @@ fn the_wheel_pulls_the_content_past_the_top_and_it_springs_back() {
     screen.input(ResultsInput::Scroll { delta: 1.0 }, &layout, 3_000_000_000);
     assert!(screen.snapshot().scroll_target() > 0.0);
 }
+
+fn placement_with(f: impl FnOnce(&mut ResultsPlacement)) -> ResultsPlacement {
+    let mut placement = ResultsPlacement::default();
+    f(&mut placement);
+    placement
+}
+
+#[test]
+fn the_stock_layouts_place_nothing() {
+    use crate::hud_layout::Builtin;
+    for builtin in [Builtin::Stable, Builtin::Lazer, Builtin::Slam] {
+        assert_eq!(
+            ResultsPlacement::from_section(&builtin.layout().results),
+            ResultsPlacement::default()
+        );
+    }
+    assert_eq!(
+        ResultsPlacement::from_section(&[]),
+        ResultsPlacement::default()
+    );
+}
+
+#[test]
+fn from_section_takes_the_first_element_of_a_kind() {
+    use crate::hud_layout::{Anchor, ComponentKind, LayoutElement};
+    let mut first = LayoutElement::new(ComponentKind::ResultsButtons, Anchor::Centre, [5.0, 6.0]);
+    first.visible = false;
+    let second = LayoutElement::new(ComponentKind::ResultsButtons, Anchor::Centre, [9.0, 9.0]);
+    let placement = ResultsPlacement::from_section(&[first, second]);
+    assert!(!placement.buttons.visible);
+    assert_eq!(placement.buttons.position, [5.0, 6.0]);
+    assert_eq!(placement.hint, Default::default());
+}
+
+#[test]
+fn the_default_placement_leaves_both_looks_unchanged() {
+    let theme = Theme::default();
+    for (w, h) in [(1280.0, 720.0), (1024.0, 768.0)] {
+        let plain = ResultsLayout::new(w, h, &theme);
+        assert_eq!(plain.placed(ResultsPlacement::default(), w, h), plain);
+        let stable = ResultsLayout::new_for(w, h, &theme, Some(&art()));
+        let placed = ResultsLayout::new(w, h, &theme)
+            .placed(ResultsPlacement::default(), w, h)
+            .stable(w, h, &art());
+        assert_eq!(placed, stable);
+    }
+}
+
+#[test]
+fn an_offset_and_scale_move_the_buttons_and_their_hit_test() {
+    let theme = Theme::default();
+    let (w, h) = (1280.0, 720.0);
+    let plain = ResultsLayout::new(w, h, &theme);
+    let placement = placement_with(|p| {
+        p.buttons.position = [0.0, -100.0];
+        p.buttons.scale = [2.0, 2.0];
+    });
+    let placed = plain.placed(placement, w, h);
+    // Twice as big in both directions.
+    for (before, after) in plain.buttons.iter().zip(&placed.buttons) {
+        assert!((after.width - before.width * 2.0).abs() < 1e-3);
+        assert!((after.height - before.height * 2.0).abs() < 1e-3);
+    }
+    let before = plain.buttons[0].centre();
+    let after = placed.buttons[0].centre();
+    // The block moved up 100 units about its own centre; Retry (left) also moved further
+    // left because the block doubled.
+    assert!(after[1] < before[1]);
+    assert!(after[0] < before[0]);
+    // The hit test follows the new rect: its centre hits, the old centre is no longer on it.
+    assert_eq!(
+        placed.button_at(after[0], after[1]),
+        Some(ResultsButton::Retry)
+    );
+    assert!(!placed.buttons[0].contains(before[0], before[1]));
+    assert_eq!(placed.button_at(before[0], before[1]), None);
+}
+
+#[test]
+fn hidden_buttons_are_not_hit_but_keys_still_work() {
+    let theme = Theme::default();
+    let (w, h) = (1280.0, 720.0);
+    for art in [None, Some(art())] {
+        let plain = ResultsLayout::new_for(w, h, &theme, art.as_ref());
+        let placement = placement_with(|p| p.buttons.visible = false);
+        let hidden = ResultsLayout::new(w, h, &theme).placed(placement, w, h);
+        let hidden = match &art {
+            Some(art) => hidden.stable(w, h, art),
+            None => hidden,
+        };
+        let [x, y] = plain.buttons[1].centre();
+        assert_eq!(plain.button_at(x, y), Some(ResultsButton::Back));
+        assert_eq!(hidden.button_at(x, y), None);
+        let mut screen = Results::new(data([ResultsStat::default(); StatKind::COUNT]));
+        assert_eq!(
+            screen.input(ResultsInput::PointerPress { x, y }, &hidden, 0),
+            None
+        );
+        assert_eq!(
+            screen.input(ResultsInput::Back, &hidden, 0),
+            Some(ResultsAction::Back)
+        );
+    }
+}
+
+#[test]
+fn the_stats_column_scales_about_its_slot() {
+    let theme = Theme::default();
+    let (w, h) = (1280.0, 720.0);
+    let plain = ResultsLayout::new(w, h, &theme);
+    let placed = plain.placed(placement_with(|p| p.stats.scale = [1.5, 2.0]), w, h);
+    let (a, b) = (placed.stat_row(0), placed.stat_row(1));
+    let (a0, b0) = (plain.stat_row(0), plain.stat_row(1));
+    assert!((a.width - a0.width * 1.5).abs() < 1e-3);
+    assert!((a.height - a0.height * 2.0).abs() < 1e-3);
+    assert!(((b.y - a.y) - (b0.y - a0.y) * 2.0).abs() < 1e-3);
+    // Scaled about the column's centre: the first row moves up and left.
+    assert!(a.x < a0.x && a.y < a0.y);
+}

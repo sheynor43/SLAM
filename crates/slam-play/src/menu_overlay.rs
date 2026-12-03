@@ -11,6 +11,9 @@
 //! saves the failed attempt's replay (ADR-0084), labelled rather than an icon. The menus'
 //! sounds (ADR-0157): the session plays the `pause-loop` ([`crate::pause_loop`]); the button
 //! sounds go to the host as [`MenuCues`].
+//!
+//! The active HUD layout's `pause` section moves, scales, fades and hides the parts each
+//! style lays out ([`MenuPlacement`], ADR-0199).
 
 use std::sync::Arc;
 
@@ -24,6 +27,7 @@ use slam_text::{
     FamilyId, FontRegistry, GlyphCache, GlyphKey, HEADING_FAMILY, Layout, LayoutContext, TextStats,
     TextStyle, UI_FAMILY, push_layout,
 };
+use slam_ui::hud_layout::{ComponentKind, LayoutElement, SlotPlacement};
 use slam_ui::theme::{ColourScheme, Theme};
 use slam_ui::widgets::{Look, draw};
 
@@ -258,6 +262,53 @@ pub fn song_progress(time: f64, first: f64, last: f64) -> u8 {
     ((time - first) / length * 100.0).clamp(0.0, 100.0) as u8
 }
 
+/// Where the menus' parts go relative to the slots their style lays out: the active HUD
+/// layout's `pause` section (ADR-0199). Fixed size.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct MenuPlacement {
+    /// The dim and stable's background image: only alpha and visibility.
+    pub background: SlotPlacement,
+    pub title: SlotPlacement,
+    /// The column of buttons as a whole.
+    pub buttons: SlotPlacement,
+    /// The retries, progress and accuracy lines as a block.
+    pub info: SlotPlacement,
+    /// The fail menu's save button; the footer follows only its alpha and visibility.
+    pub save: SlotPlacement,
+}
+
+impl MenuPlacement {
+    /// The placement the first element of each kind in `section` gives; a part without one
+    /// stays where its style puts it.
+    pub fn from_section(section: &[LayoutElement]) -> MenuPlacement {
+        let find = |kind| SlotPlacement::find(section, &kind);
+        MenuPlacement {
+            background: find(ComponentKind::PauseBackground),
+            title: find(ComponentKind::PauseTitle),
+            buttons: find(ComponentKind::PauseButtons),
+            info: find(ComponentKind::PauseInfo),
+            save: find(ComponentKind::PauseSaveReplay),
+        }
+    }
+}
+
+/// The smallest text scale texts are laid out at: a part scaled to nothing is not drawn.
+const MIN_TEXT_SCALE: f32 = 0.01;
+
+/// The scale `part`'s texts are laid out at.
+fn text_scale(part: &SlotPlacement) -> f32 {
+    part.text_scale().max(MIN_TEXT_SCALE)
+}
+
+/// `alpha` times the part's own, 0 when it is hidden.
+fn part_alpha(part: &SlotPlacement, alpha: f32) -> f32 {
+    if part.visible {
+        alpha * part.alpha
+    } else {
+        0.0
+    }
+}
+
 /// Where the menu's parts are on a window: lazer's grid of the title, the buttons, the
 /// information and the footer, in the interface scaled to fit 1024×768.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -279,6 +330,15 @@ pub struct MenuLayout {
     skew: f32,
     /// Top of the footer: the window's bottom when there is none.
     pub footer_top: f32,
+    /// How many buttons the menu has.
+    buttons: usize,
+    /// Left edge and width of the buttons as the style lays them out, before the layout's
+    /// placement: SLAM's backing stays there.
+    style_buttons: [f32; 2],
+    /// The window's size.
+    window: [f32; 2],
+    /// The layout's placement of the parts (ADR-0199), applied by [`MenuLayout::of`].
+    pub placement: MenuPlacement,
 }
 
 impl MenuLayout {
@@ -308,6 +368,10 @@ impl MenuLayout {
             button_step: (BUTTON_HEIGHT + BUTTON_SPACING) * scale,
             skew: 0.0,
             footer_top: height - footer,
+            buttons: kind.buttons().len(),
+            style_buttons: [padding, (width - 2.0 * padding).max(0.0)],
+            window: [width, height],
+            placement: MenuPlacement::default(),
         }
     }
 
@@ -330,18 +394,76 @@ impl MenuLayout {
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/FailOverlay.cs (load)
     /// Top left and size of the fail menu's save button, centred in the footer.
+    /// The layout's placement moves and scales it from there (ADR-0199).
     pub fn save_button(&self, width: f32) -> ([f32; 2], [f32; 2]) {
         let [w, h] = SAVE_BUTTON_SIZE.map(|v| v * self.scale);
         let footer = FAIL_FOOTER_HEIGHT * self.scale;
-        (
+        self.placement.save.place(
             [(width - w) / 2.0, self.footer_top + (footer - h) / 2.0],
             [w, h],
+            self.window[0],
+            self.window[1],
         )
+    }
+
+    /// Top left of a text of `size` laid out at `part`'s text scale, which its style centres
+    /// on `centre` (ADR-0199); `None` when the part is hidden or scaled to nothing.
+    pub fn place_text(
+        &self,
+        part: &SlotPlacement,
+        centre: [f32; 2],
+        size: [f32; 2],
+    ) -> Option<[f32; 2]> {
+        if !part.visible || part.text_scale() <= 0.0 {
+            return None;
+        }
+        let s = text_scale(part);
+        let slot = [size[0] / s, size[1] / s];
+        let uniform = SlotPlacement {
+            scale: [s, s],
+            ..*part
+        };
+        let top_left = [centre[0] - slot[0] / 2.0, centre[1] - slot[1] / 2.0];
+        Some(
+            uniform
+                .place(top_left, slot, self.window[0], self.window[1])
+                .0,
+        )
+    }
+
+    /// This layout with the buttons' column placed by `placement` (ADR-0199): the column
+    /// moves and scales as a whole, each button's height and step with its vertical scale.
+    fn placed(self, placement: MenuPlacement) -> MenuLayout {
+        let part = placement.buttons;
+        let count = self.buttons as f32;
+        let block = self.button_step * (count - 1.0).max(0.0) + self.button_height;
+        let ([x, y], [w, _]) = part.place(
+            [self.button_x, self.buttons_top],
+            [self.button_width, block],
+            self.window[0],
+            self.window[1],
+        );
+        MenuLayout {
+            button_x: x,
+            button_width: w,
+            buttons_top: y,
+            button_height: self.button_height * part.scale[1],
+            button_step: self.button_step * part.scale[1],
+            style_buttons: [self.button_x, self.button_width],
+            placement,
+            ..self
+        }
     }
 
     /// The layout of `menu` on a window of `width` × `height` units in its style: SLAM's
     /// buttons are narrower and centred, the rest as lazer's.
+    /// The layout's `pause` section then places the parts (ADR-0199).
     pub fn of(width: f32, height: f32, menu: &MenuSnapshot) -> MenuLayout {
+        Self::styled(width, height, menu).placed(menu.placement)
+    }
+
+    /// [`MenuLayout::of`] before the layout's placement.
+    fn styled(width: f32, height: f32, menu: &MenuSnapshot) -> MenuLayout {
         let layout = MenuLayout::new(width, height, menu.kind, menu.ui_scale);
         match menu.style {
             MenuStyle::Slam => {
@@ -383,8 +505,11 @@ impl MenuLayout {
         }
     }
 
-    /// The button of `buttons` under `at`, if any.
+    /// The button of `buttons` under `at`, if any; none while the layout hides them.
     pub fn button_at(&self, at: Vec2, buttons: usize) -> Option<usize> {
+        if !self.placement.buttons.visible {
+            return None;
+        }
         (0..buttons).find(|&index| {
             let ([x, y], [w, h]) = self.button(index);
             // A skewed button's rows shift about its middle, top to the right.
@@ -401,8 +526,9 @@ fn contains(([left, top], [width, height]): ([f32; 2], [f32; 2]), at: Vec2) -> b
 
 impl MenuLayout {
     /// Whether `at` is over the save button of the fail menu on a window `width` units wide.
+    /// Never while the layout hides it.
     pub fn over_save_button(&self, at: Vec2, width: f32) -> bool {
-        contains(self.save_button(width), at)
+        self.placement.save.visible && contains(self.save_button(width), at)
     }
 }
 
@@ -477,6 +603,8 @@ pub struct MenuSnapshot {
     /// The display sizes of the skin's stable buttons (continue, retry, back) the stable
     /// style lays out (ADR-0122).
     pub stable_sizes: [[f32; 2]; 3],
+    /// Where the layout puts the parts (ADR-0199).
+    pub placement: MenuPlacement,
 }
 
 impl Default for MenuSnapshot {
@@ -498,6 +626,7 @@ impl Default for MenuSnapshot {
             scheme: ColourScheme::default(),
             effects: true,
             stable_sizes: [[0.0; 2]; 3],
+            placement: MenuPlacement::default(),
         }
     }
 }
@@ -560,6 +689,11 @@ impl GameplayMenu {
         self.state.style = style;
         self.state.scheme = scheme;
         self.state.stable_sizes = stable;
+    }
+
+    /// Places the parts as the active HUD layout's `pause` section says (ADR-0199).
+    pub fn set_placement(&mut self, placement: MenuPlacement) {
+        self.state.placement = placement;
     }
 
     /// Turns SLAM's style's glow and sheen on or off (ADR-0123).
@@ -854,9 +988,10 @@ pub struct MenuView {
     ui: FamilyId,
     heading: FamilyId,
     context: LayoutContext,
-    /// The window size the layouts are for.
     /// Window size and interface scale the texts are laid out for.
     frame: [f32; 3],
+    /// The placement the texts are laid out for (their sizes follow its scales).
+    placement: MenuPlacement,
     /// The information the number layouts show, the accuracy as bits (NaN equals itself);
     /// `None` lays them out on the next update.
     info_shown: Option<(u32, u8, u64)>,
@@ -892,6 +1027,7 @@ impl MenuView {
             heading,
             context: LayoutContext::new(),
             frame: [0.0; 3],
+            placement: MenuPlacement::default(),
             info_shown: None,
             titles: [text(&labels.paused), text(&labels.failed)],
             buttons: [
@@ -910,7 +1046,7 @@ impl MenuView {
                 InfoLine::new(&labels.accuracy),
             ],
         };
-        view.lay_out_texts(1.0);
+        view.lay_out_texts(1.0, &MenuPlacement::default());
         let bold = TextStyle::new(view.ui, BOLD, INFO_SIZE);
         for line in &mut view.info {
             view.context
@@ -921,24 +1057,30 @@ impl MenuView {
         view
     }
 
-    /// Lays out the texts that do not change at interface scale `scale`.
-    fn lay_out_texts(&mut self, scale: f32) {
-        let title = TextStyle::new(self.heading, TITLE_WEIGHT, TITLE_SIZE * scale);
+    /// Lays out the texts that do not change at interface scale `scale`, each part's at its
+    /// placement's text scale.
+    fn lay_out_texts(&mut self, scale: f32, placement: &MenuPlacement) {
+        let size = |part: &SlotPlacement, size: f32| size * scale * text_scale(part);
+        let title = TextStyle::new(
+            self.heading,
+            TITLE_WEIGHT,
+            size(&placement.title, TITLE_SIZE),
+        );
         for (text, layout) in &mut self.titles {
             self.context
                 .layout_into(&self.registry, text, &title, layout);
         }
-        let button = TextStyle::new(self.ui, BOLD, BUTTON_TEXT_SIZE * scale);
+        let button = TextStyle::new(self.ui, BOLD, size(&placement.buttons, BUTTON_TEXT_SIZE));
         for (text, layout) in &mut self.buttons {
             self.context
                 .layout_into(&self.registry, text, &button, layout);
         }
-        let save = TextStyle::new(self.ui, BOLD, SAVE_TEXT_SIZE * scale);
+        let save = TextStyle::new(self.ui, BOLD, size(&placement.save, SAVE_TEXT_SIZE));
         for (text, layout) in &mut self.save {
             self.context
                 .layout_into(&self.registry, text, &save, layout);
         }
-        let info = TextStyle::new(self.ui, INFO_WEIGHT, INFO_SIZE * scale);
+        let info = TextStyle::new(self.ui, INFO_WEIGHT, size(&placement.info, INFO_SIZE));
         for line in &mut self.info {
             self.context.layout_into(
                 &self.registry,
@@ -976,10 +1118,11 @@ impl MenuView {
     /// Allocation-free.
     pub fn update(&mut self, width: f32, height: f32, menu: &MenuSnapshot) {
         let scale = MenuLayout::scale(width, height, menu.ui_scale);
-        if self.frame != [width, height, menu.ui_scale] {
+        if self.frame != [width, height, menu.ui_scale] || self.placement != menu.placement {
             self.frame = [width, height, menu.ui_scale];
+            self.placement = menu.placement;
             self.info_shown = None;
-            self.lay_out_texts(scale);
+            self.lay_out_texts(scale, &menu.placement);
         }
         let info = menu.info;
         let key = (info.retries, info.progress, info.accuracy.to_bits());
@@ -992,7 +1135,11 @@ impl MenuView {
             number_text(format_args!("{}%", menu.info.progress)),
             format_accuracy(menu.info.accuracy),
         ];
-        let bold = TextStyle::new(self.ui, BOLD, INFO_SIZE * scale);
+        let bold = TextStyle::new(
+            self.ui,
+            BOLD,
+            INFO_SIZE * scale * text_scale(&menu.placement.info),
+        );
         for (line, number) in self.info.iter_mut().zip(&numbers) {
             self.context
                 .layout_into(&self.registry, number.as_str(), &bold, &mut line.number);
@@ -1020,7 +1167,7 @@ impl MenuView {
             MenuStyle::Lazer => self.push_lazer(batch, menu, now_ns, white, alpha, &layout),
             MenuStyle::Slam => push_slam(batch, menu, now_ns, white, alpha, &layout, width),
             MenuStyle::Stable => {
-                push_stable(batch, menu, now_ns, white, alpha, pause, [width, height]);
+                push_stable(batch, menu, now_ns, white, alpha, pause, &layout);
             }
         }
         if menu.kind == MenuKind::Fail && menu.style != MenuStyle::Lazer {
@@ -1044,16 +1191,20 @@ impl MenuView {
             sprite.colour = colour;
             batch.push(&sprite);
         };
-        rect(
-            [0.0, 0.0],
-            [width, height],
-            Color {
-                a: BACKGROUND_ALPHA * alpha,
-                ..Color::BLACK
-            },
-        );
+        let dim = part_alpha(&layout.placement.background, alpha);
+        if dim > 0.0 {
+            rect(
+                [0.0, 0.0],
+                [width, height],
+                Color {
+                    a: BACKGROUND_ALPHA * dim,
+                    ..Color::BLACK
+                },
+            );
+        }
         let buttons = menu.kind.buttons();
-        for (index, button) in buttons.iter().enumerate() {
+        let button_alpha = part_alpha(&layout.placement.buttons, alpha);
+        for (index, button) in buttons.iter().enumerate().filter(|_| button_alpha > 0.0) {
             let ([x, y], [w, h]) = layout.button(index);
             let part = menu.widths[index].value_at(now_ns);
             let coloured = w * part;
@@ -1061,7 +1212,7 @@ impl MenuView {
                 [x + (w - coloured) / 2.0, y],
                 [coloured, h],
                 Color {
-                    a: alpha,
+                    a: button_alpha,
                     ..button.colour()
                 },
             );
@@ -1091,10 +1242,6 @@ impl MenuView {
             stats.drawn += s.drawn;
             stats.pending += s.pending;
         };
-        let white = Color {
-            a: alpha,
-            ..Color::WHITE
-        };
         let buttons = menu.kind.buttons();
         let layout = MenuLayout::of(width, height, menu);
         // Stable's images carry their own words; only the save button is ours.
@@ -1107,20 +1254,28 @@ impl MenuView {
             MenuStyle::Slam => Theme::new(menu.scheme, 1.0).accent,
             MenuStyle::Lazer | MenuStyle::Stable => YELLOW,
         };
-        if !stable {
+        let placement = &layout.placement;
+        let title_at = layout.place_text(
+            &placement.title,
+            [width / 2.0, layout.title_y],
+            [title.width(), title.height()],
+        );
+        if let Some(at) = title_at.filter(|_| !stable) {
             text(
                 title,
-                [
-                    (width - title.width()) / 2.0,
-                    layout.title_y - title.height() / 2.0,
-                ],
+                at,
                 Color {
-                    a: alpha,
+                    a: part_alpha(&placement.title, alpha),
                     ..title_colour
                 },
             );
         }
-        for (index, button) in buttons.iter().enumerate().filter(|_| !stable) {
+        let button_text = Color {
+            a: part_alpha(&placement.buttons, alpha),
+            ..Color::WHITE
+        };
+        let show_buttons = !stable && button_text.a > 0.0;
+        for (index, button) in buttons.iter().enumerate().filter(|_| show_buttons) {
             let label = &self.buttons[*button as usize].1;
             let ([x, y], [w, h]) = layout.button(index);
             text(
@@ -1129,10 +1284,11 @@ impl MenuView {
                     x + (w - label.width()) / 2.0,
                     y + (h - label.height()) / 2.0,
                 ],
-                white,
+                button_text,
             );
         }
-        if menu.kind == MenuKind::Fail {
+        let save_alpha = part_alpha(&placement.save, alpha);
+        if menu.kind == MenuKind::Fail && save_alpha > 0.0 {
             let label = &self.save[menu.replay_save.index()].1;
             let ([x, y], [w, h]) = layout.save_button(width);
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/UserInterface/OsuAnimatedButton.cs (DimColour)
@@ -1146,18 +1302,32 @@ impl MenuView {
                     x + (w - label.width()) / 2.0,
                     y + (h - label.height()) / 2.0,
                 ],
-                Color { a: alpha, ..colour },
+                Color {
+                    a: save_alpha,
+                    ..colour
+                },
             );
         }
         if stable {
             return stats;
         }
         let total: f32 = self.info.iter().map(InfoLine::height).sum();
-        let mut y = layout.info_y - total / 2.0;
+        let widest = self.info.iter().map(InfoLine::width).fold(0.0, f32::max);
+        let Some([left, mut y]) = layout.place_text(
+            &placement.info,
+            [width / 2.0, layout.info_y],
+            [widest, total],
+        ) else {
+            return stats;
+        };
+        let info = Color {
+            a: part_alpha(&placement.info, alpha),
+            ..Color::WHITE
+        };
         for line in &self.info {
-            let mut x = (width - line.width()) / 2.0;
+            let mut x = left + (widest - line.width()) / 2.0;
             for part in [&line.prefix, &line.number, &line.suffix] {
-                text(part, [x, y], white);
+                text(part, [x, y], info);
                 x += part.width();
             }
             y += line.height();
@@ -1200,24 +1370,35 @@ fn push_slam(
         width,
         height: layout.footer_top,
     };
+    // The backing goes with the dim: the style's, not following the placed parts.
+    let background = part_alpha(&layout.placement.background, alpha);
     let dim = Color {
-        a: BACKGROUND_ALPHA * alpha,
+        a: BACKGROUND_ALPHA * background,
         ..Color::BLACK
     };
-    draw(batch, white, &full, dim, Look::Plain, &theme, layout.scale);
+    if background > 0.0 {
+        draw(batch, white, &full, dim, Look::Plain, &theme, layout.scale);
+    }
     let scale = layout.scale;
     let pad = 32.0 * scale;
+    let [button_x, button_width] = layout.style_buttons;
     let backing = slam_ui::menu::Rect {
-        x: layout.button_x - pad,
+        x: button_x - pad,
         y: (layout.title_y - TITLE_SIZE * scale).max(0.0),
-        width: layout.button_width + 2.0 * pad,
+        width: button_width + 2.0 * pad,
         height: (layout.info_y + 2.0 * INFO_SIZE * scale) - (layout.title_y - TITLE_SIZE * scale),
     };
     let panel = Color {
-        a: theme.menu_panel_fill.a * alpha,
+        a: theme.menu_panel_fill.a * background,
         ..theme.menu_panel_fill
     };
-    draw(batch, white, &backing, panel, Look::Panel, &theme, scale);
+    if background > 0.0 {
+        draw(batch, white, &backing, panel, Look::Panel, &theme, scale);
+    }
+    let button_alpha = part_alpha(&layout.placement.buttons, alpha);
+    if button_alpha <= 0.0 {
+        return;
+    }
     for index in 0..menu.kind.buttons().len() {
         let ([x, y], [w, h]) = layout.button(index);
         let t = selection(menu, index, now_ns);
@@ -1231,10 +1412,10 @@ fn push_slam(
         let look = Look::Button {
             highlighted: t > 0.5,
             seed: index as f32 * 0.37,
-            fade: alpha,
+            fade: button_alpha,
         };
         let fill = Color {
-            a: fill.a * alpha,
+            a: fill.a * button_alpha,
             ..fill
         };
         draw(batch, white, &rect, fill, look, &theme, scale);
@@ -1252,33 +1433,40 @@ fn push_stable(
     white: AtlasRegion,
     alpha: f32,
     pause: &PauseTextures,
-    [width, height]: [f32; 2],
+    layout: &MenuLayout,
 ) {
+    let [width, height] = layout.window;
+    let background = part_alpha(&layout.placement.background, alpha);
     let mut sprite = Sprite::new(white.texture, white.uv, [0.0, 0.0], [width, height]);
     sprite.colour = Color {
-        a: STABLE_DIM_ALPHA * alpha,
+        a: STABLE_DIM_ALPHA * background,
         ..Color::rgb(STABLE_DIM_GREY, STABLE_DIM_GREY, STABLE_DIM_GREY)
     };
-    batch.push(&sprite);
-    let background = match menu.kind {
+    if background > 0.0 {
+        batch.push(&sprite);
+    }
+    let background_image = match menu.kind {
         MenuKind::Pause => pause.images[0],
         MenuKind::Fail => pause.images[1],
     };
-    if let Some(image) = background {
+    if let Some(image) = background_image.filter(|_| background > 0.0) {
         // As stable sizes skin images, by the window's height over 768 and centred: a
         // 1366×768 overlay fills a 16:9 window, a smaller one stays in the middle. McOsu
         // stretches it to fill the window, which blows small overlays up past the edges.
         let (position, size) = stable_background([width, height], [image.size.x, image.size.y]);
         let mut sprite = Sprite::new(image.texture, image.uv, position, size);
         sprite.colour = Color {
-            a: alpha,
+            a: background,
             ..Color::WHITE
         };
         batch.push(&sprite);
     }
     let unit = stable_unit(width, height, menu.ui_scale);
-    let layout = MenuLayout::of(width, height, menu);
-    let button_alpha = 1.0 - (1.0 - alpha).powi(3);
+    let part = layout.placement.buttons;
+    let button_alpha = part_alpha(&part, 1.0 - (1.0 - alpha).powi(3));
+    if button_alpha <= 0.0 {
+        return;
+    }
     let first = match menu.kind {
         MenuKind::Pause => 0,
         MenuKind::Fail => 1,
@@ -1290,7 +1478,10 @@ fn push_stable(
         let centre = [x + w / 2.0, y + h / 2.0];
         // A button grows as it is selected, from lazer's tween (McOsu: 0.09 s linear).
         let grown = 1.0 + (STABLE_HOVER_SCALE - 1.0) * selection(menu, index, now_ns);
-        let size = [image.size.x * unit * grown, image.size.y * unit * grown];
+        let size = [
+            image.size.x * unit * grown * part.scale[0],
+            image.size.y * unit * grown * part.scale[1],
+        ];
         let mut sprite = Sprite::new(
             image.texture,
             image.uv,
@@ -1318,6 +1509,10 @@ fn push_save_button(
     height: f32,
     rounded: bool,
 ) {
+    let alpha = part_alpha(&layout.placement.save, alpha);
+    if alpha <= 0.0 {
+        return;
+    }
     let theme = Theme::new(menu.scheme, 1.0);
     let look = if rounded { Look::Round } else { Look::Plain };
     let footer = slam_ui::menu::Rect {
@@ -1382,6 +1577,7 @@ impl MenuInfo {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use slam_ui::hud_layout::Anchor;
 
     /// The menus' texts in English.
     pub(crate) fn labels() -> MenuLabels {
@@ -1787,5 +1983,165 @@ pub(crate) mod tests {
         assert_eq!(view.info[2].number.glyphs().len(), 6);
         assert!(view.info[0].prefix.width() > 0.0);
         assert_eq!(view.info[0].suffix.glyphs().len(), 0);
+    }
+
+    fn snapshot(kind: MenuKind, style: MenuStyle, placement: MenuPlacement) -> MenuSnapshot {
+        MenuSnapshot {
+            kind,
+            style,
+            stable_sizes: [[300.0, 90.0]; 3],
+            placement,
+            ..MenuSnapshot::default()
+        }
+    }
+
+    #[test]
+    fn the_builtin_pause_sections_keep_every_style() {
+        for builtin in [
+            slam_ui::hud_layout::Builtin::Stable,
+            slam_ui::hud_layout::Builtin::Lazer,
+            slam_ui::hud_layout::Builtin::Slam,
+        ] {
+            let placement = MenuPlacement::from_section(&builtin.layout().pause);
+            assert_eq!(placement, MenuPlacement::default());
+            for style in [MenuStyle::Slam, MenuStyle::Lazer, MenuStyle::Stable] {
+                for kind in [MenuKind::Pause, MenuKind::Fail] {
+                    let menu = snapshot(kind, style, placement);
+                    let styled = MenuLayout::styled(1280.0, 720.0, &menu);
+                    // The style's own buttons, which SLAM's backing keeps.
+                    let styled = MenuLayout {
+                        style_buttons: [styled.button_x, styled.button_width],
+                        ..styled
+                    };
+                    let placed = MenuLayout::of(1280.0, 720.0, &menu);
+                    assert_eq!(placed, styled, "{style:?} {kind:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_layout_moves_and_scales_the_buttons_and_their_clicks() {
+        // 1280x960: two pixels per screen unit.
+        let placement = MenuPlacement {
+            buttons: SlotPlacement {
+                position: [40.0, 0.0],
+                scale: [1.0, 2.0],
+                ..SlotPlacement::default()
+            },
+            ..MenuPlacement::default()
+        };
+        for style in [MenuStyle::Slam, MenuStyle::Lazer, MenuStyle::Stable] {
+            let menu = snapshot(MenuKind::Pause, style, MenuPlacement::default());
+            let styled = MenuLayout::of(1280.0, 960.0, &menu);
+            let placed = MenuLayout::of(1280.0, 960.0, &MenuSnapshot { placement, ..menu });
+            let ([x0, top0], [w0, h0]) = styled.button(0);
+            let ([x2, _], [_, h2]) = styled.button(2);
+            let block = styled.button(2).0[1] + h2 - top0;
+            let ([x, top], [w, h]) = placed.button(0);
+            assert_eq!([x, w, h], [x0 + 80.0, w0, 2.0 * h0], "{style:?}");
+            // The column grows about its middle.
+            assert!((top - (top0 - block / 2.0)).abs() < 1e-3, "{style:?}");
+            assert_eq!(placed.button(2).0[0], x2 + 80.0);
+            let centre = Vec2::new(x + w / 2.0, top + h / 2.0);
+            assert_eq!(placed.button_at(centre, 3), Some(0), "{style:?}");
+            let left = Vec2::new(x0 + 1.0, top0 + h0 / 2.0);
+            assert_eq!(placed.button_at(left, 3), None, "{style:?}");
+        }
+    }
+
+    #[test]
+    fn hidden_buttons_and_save_button_take_no_clicks() {
+        let hidden = SlotPlacement {
+            visible: false,
+            ..SlotPlacement::default()
+        };
+        let placement = MenuPlacement {
+            buttons: hidden,
+            save: hidden,
+            ..MenuPlacement::default()
+        };
+        let menu = snapshot(MenuKind::Fail, MenuStyle::Lazer, placement);
+        let layout = MenuLayout::of(SIZE[0], SIZE[1], &menu);
+        let ([x, y], [w, h]) = layout.button(0);
+        assert_eq!(
+            layout.button_at(Vec2::new(x + w / 2.0, y + h / 2.0), 2),
+            None
+        );
+        let ([x, y], _) = layout.save_button(SIZE[0]);
+        assert!(!layout.over_save_button(Vec2::new(x + 1.0, y + 1.0), SIZE[0]));
+        let mut gameplay = GameplayMenu::default();
+        gameplay.set_placement(placement);
+        gameplay.show(MenuKind::Fail, info(), 0, SIZE);
+        assert_eq!(
+            key(&mut gameplay, MenuKey::SelectNext, 1),
+            (None, true),
+            "the keys still select"
+        );
+        assert_eq!(gameplay.selected(), Some(0));
+    }
+
+    #[test]
+    fn the_layout_moves_the_save_button() {
+        let placement = MenuPlacement {
+            save: SlotPlacement {
+                anchor: Anchor::TopCentre,
+                origin: Anchor::BottomCentre,
+                scale: [2.0, 2.0],
+                ..SlotPlacement::default()
+            },
+            ..MenuPlacement::default()
+        };
+        let menu = snapshot(MenuKind::Fail, MenuStyle::Lazer, MenuPlacement::default());
+        let styled = MenuLayout::of(SIZE[0], SIZE[1], &menu);
+        let placed = MenuLayout::of(SIZE[0], SIZE[1], &MenuSnapshot { placement, ..menu });
+        let ([x0, y0], [w0, h0]) = styled.save_button(SIZE[0]);
+        let ([x, y], [w, h]) = placed.save_button(SIZE[0]);
+        assert_eq!([w, h], [2.0 * w0, 2.0 * h0]);
+        assert_eq!([x, y + h], [x0 - w0 / 2.0, y0], "it now stands on the slot");
+        assert!(placed.over_save_button(Vec2::new(x + 1.0, y + 1.0), SIZE[0]));
+    }
+
+    #[test]
+    fn texts_take_their_part_s_scale_and_place() {
+        let registry = Arc::new(FontRegistry::with_builtin());
+        let mut view = MenuView::new(registry, &labels());
+        let mut menu = GameplayMenu::default();
+        menu.show(MenuKind::Pause, info(), 0, SIZE);
+        view.update(SIZE[0], SIZE[1], &menu.snapshot());
+        let title = view.titles[0].1.height();
+        let info_height = view.info[0].height();
+        let placement = MenuPlacement {
+            title: SlotPlacement {
+                scale: [1.0, 2.0],
+                ..SlotPlacement::default()
+            },
+            ..MenuPlacement::default()
+        };
+        menu.set_placement(placement);
+        view.update(SIZE[0], SIZE[1], &menu.snapshot());
+        assert!((view.titles[0].1.height() / title - 2.0).abs() < 0.05);
+        assert_eq!(view.info[0].height(), info_height);
+        let layout = MenuLayout::of(SIZE[0], SIZE[1], &menu.snapshot());
+        let size = [100.0, 40.0];
+        // A neutral part stays centred; a hidden one is not placed.
+        assert_eq!(
+            layout.place_text(&SlotPlacement::default(), [500.0, 300.0], size),
+            Some([450.0, 280.0])
+        );
+        let hidden = SlotPlacement {
+            visible: false,
+            ..SlotPlacement::default()
+        };
+        assert_eq!(layout.place_text(&hidden, [500.0, 300.0], size), None);
+        // Text laid out twice as large is centred where its slot was.
+        let double = SlotPlacement {
+            scale: [2.0, 2.0],
+            ..SlotPlacement::default()
+        };
+        assert_eq!(
+            layout.place_text(&double, [500.0, 300.0], [200.0, 80.0]),
+            Some([400.0, 260.0])
+        );
     }
 }

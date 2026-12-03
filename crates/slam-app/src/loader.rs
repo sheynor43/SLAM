@@ -301,8 +301,9 @@ pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTras
                     config.settings.always_play_first_combo_break =
                         options.always_play_first_combo_break;
                     config.settings.service = options.service;
-                    config.settings.hud_layout =
-                        resolve(config.hud_layouts.as_ref(), &options.hud_layout).gameplay;
+                    let layout = resolve(config.hud_layouts.as_ref(), &options.hud_layout);
+                    config.settings.hud_layout = layout.gameplay;
+                    config.settings.pause_layout = layout.pause;
                     config.settings.hud_sprites = config.hud_layouts.as_ref().and_then(|store| {
                         store.sprites_dir(&LayoutId::parse(&options.hud_layout)?)
                     });

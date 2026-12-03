@@ -86,3 +86,94 @@ impl LayoutElement {
         }
     }
 }
+
+/// What an element of the `pause` or `results` section does to the part of the screen it
+/// names (ADR-0199): the screen's style lays the part out in its slot, and the element
+/// places the part from a point of that slot. Fixed size, so a menu can carry it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SlotPlacement {
+    /// The point of the slot the offset is measured from.
+    pub anchor: Anchor,
+    /// The point of the part that lands there.
+    pub origin: Anchor,
+    /// Offset in 640x480 screen units.
+    pub position: [f32; 2],
+    /// Non-negative: a placed part is never mirrored.
+    pub scale: [f32; 2],
+    pub alpha: f32,
+    pub visible: bool,
+}
+
+impl Default for SlotPlacement {
+    /// The part where its style puts it.
+    fn default() -> Self {
+        SlotPlacement {
+            anchor: Anchor::Centre,
+            origin: Anchor::Centre,
+            position: [0.0, 0.0],
+            scale: [1.0, 1.0],
+            alpha: 1.0,
+            visible: true,
+        }
+    }
+}
+
+impl SlotPlacement {
+    /// What `element` does; its rotation, perspective, sprite and attachment are not
+    /// applied to a slot.
+    pub fn of(element: &LayoutElement) -> SlotPlacement {
+        SlotPlacement {
+            anchor: element.anchor,
+            origin: element.origin,
+            position: element.position,
+            scale: element.scale.map(f32::abs),
+            alpha: element.alpha,
+            visible: element.visible,
+        }
+    }
+
+    /// What the first element of `kind` in `section` does; the style's own placement when
+    /// there is none.
+    pub fn find(section: &[LayoutElement], kind: &super::ComponentKind) -> SlotPlacement {
+        section
+            .iter()
+            .find(|e| &e.component == kind)
+            .map(SlotPlacement::of)
+            .unwrap_or_default()
+    }
+
+    /// Whether the part stays in its slot: no offset, scale 1 and the origin on the anchor.
+    pub fn keeps_the_slot(&self) -> bool {
+        self.anchor == self.origin && self.position == [0.0, 0.0] && self.scale == [1.0, 1.0]
+    }
+
+    /// The factor text of the part is laid out at: the vertical scale.
+    pub fn text_scale(&self) -> f32 {
+        self.scale[1]
+    }
+
+    /// Top left and size of a part whose slot has top left `position` and size `size` (at
+    /// scale 1) on a window of `width` × `height` pixels: its origin lands on the slot's
+    /// anchor point plus the offset, its size times the scale.
+    pub fn place(
+        &self,
+        position: [f32; 2],
+        size: [f32; 2],
+        width: f32,
+        height: f32,
+    ) -> ([f32; 2], [f32; 2]) {
+        // Exactly the slot, not the slot give or take a rounding: the style's own layout.
+        if self.keeps_the_slot() {
+            return (position, size);
+        }
+        let unit = unit_scale(width, height);
+        let anchor = self.anchor.fraction();
+        let origin = self.origin.fraction();
+        let placed = [size[0] * self.scale[0], size[1] * self.scale[1]];
+        let at = |axis: usize| {
+            position[axis] + anchor[axis] * size[axis] + self.position[axis] * unit
+                - origin[axis] * placed[axis]
+        };
+        ([at(0), at(1)], placed)
+    }
+}

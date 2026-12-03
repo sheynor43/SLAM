@@ -378,6 +378,8 @@ pub struct ShellSnapshot {
     /// The menu skin's results screen images (ADR-0158) and the tick that made them.
     pub ranking: crate::ranking_skin::RankingSkin,
     pub ranking_seq: u32,
+    /// Where the active HUD layout puts the results screen's parts (ADR-0199).
+    pub results_placement: slam_ui::results::ResultsPlacement,
     /// The volume overlay over the screens and the play (ADR-0145).
     pub volume: VolumeFrame,
     /// The replay toast (ADR-0154).
@@ -611,7 +613,7 @@ impl ShellState {
         song_select.set_list(Arc::clone(&empty.0), SongFilter::default());
         song_select.set_scanning_text(Arc::clone(&empty.2));
         *song_select.mods_mut() = ModSelect::new(mod_columns());
-        ShellState {
+        let mut state = ShellState {
             stack: ScreenStack::new(AppScreen::Menu(MainMenu::new())),
             layout: MenuLayout::new(width, height, &theme),
             song_layout: SongSelectLayout::new(width, height, &theme)
@@ -715,7 +717,10 @@ impl ShellState {
             intro: None,
             intro_gate: Arc::new(AtomicBool::new(false)),
             intro_events: IntroEvents::default(),
-        }
+        };
+        // The default layout's results section, so that the first ticks do not read it.
+        state.follow_results_section();
+        state
     }
 
     /// A shell that opens with the startup intro over the menu (ADR-0114); its clock
@@ -1844,14 +1849,25 @@ impl ShellState {
         &self.files
     }
 
+    /// Lays the results screen out for the window, the skin's look and the active layout's
+    /// results section (ADR-0199).
+    fn lay_out_results(&mut self) {
+        let [width, height] = self.size;
+        self.results_layout =
+            ResultsLayout::new_for(width, height, &self.theme, self.ranking_art.as_ref()).placed(
+                self.layouts.results_placement,
+                width,
+                height,
+            );
+    }
+
     /// Lays the screens out for a window of `width` × `height` pixels.
     pub fn set_size(&mut self, width: f32, height: f32) {
         self.size = [width, height];
         self.layout = MenuLayout::new(width, height, &self.theme);
         self.song_layout =
             SongSelectLayout::new(width, height, &self.theme).with_mod_columns(&mod_columns());
-        self.results_layout =
-            ResultsLayout::new_for(width, height, &self.theme, self.ranking_art.as_ref());
+        self.lay_out_results();
         self.settings_layout = panel_layout(width, height, &self.theme);
         self.builder_layout = slam_ui::skin_builder::BuilderLayout::new(width, height, &self.theme);
         self.layouts_layout =
@@ -2963,13 +2979,9 @@ impl ShellState {
         let ranking_art = snapshot.ranking.stable().then_some(snapshot.ranking.art);
         if ranking_art != self.ranking_art {
             self.ranking_art = ranking_art;
-            self.results_layout = ResultsLayout::new_for(
-                self.size[0],
-                self.size[1],
-                &self.theme,
-                self.ranking_art.as_ref(),
-            );
+            self.lay_out_results();
         }
+        snapshot.results_placement = self.layouts.results_placement;
         // The beatmap's background behind stable's results is grey 0x99, as McOsu's.
         if self.ranking_art.is_some() && matches!(self.stack.top(), AppScreen::Results(_)) {
             snapshot.background_dim = 1.0 - 0x99 as f32 / 255.0;
@@ -3970,6 +3982,7 @@ impl PlayHost {
         style_menu(&mut game.session, self.pause_menu, game.stable_pause);
         let (skip_element, skip_size) = scene.skip_button();
         game.session.set_skip_button(skip_element, skip_size);
+        game.session.set_menu_placement(scene.menu_placement());
         game.session.set_skip_style(scene.skip_style());
         game.session.set_service_options(scene.service_options());
         game.session.set_hold_ns(self.hold_ns);
@@ -4428,6 +4441,7 @@ impl PlayHost {
         let mut session = session;
         let stable_pause = scene.stable_pause_sizes();
         style_menu(&mut session, self.pause_menu, stable_pause);
+        session.set_menu_placement(scene.menu_placement());
         let (skip_element, skip_size) = scene.skip_button();
         session.set_skip_button(skip_element, skip_size);
         session.set_skip_style(scene.skip_style());
@@ -5375,6 +5389,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                 layer_from = (self.shapes.len(), self.text.len());
                             }
                             self.results.set_time(info.wait.woke_ns);
+                            self.results.set_placement(snapshot.results_placement);
                             self.results.push_stable(
                                 &mut self.shapes,
                                 &mut self.text,
@@ -5387,16 +5402,19 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                 &skin,
                             );
                         }
-                        None => self.results.push(
-                            &mut self.shapes,
-                            &mut self.text,
-                            &mut self.glyphs,
-                            width,
-                            height,
-                            results,
-                            layer.pose,
-                            r.white,
-                        ),
+                        None => {
+                            self.results.set_placement(snapshot.results_placement);
+                            self.results.push(
+                                &mut self.shapes,
+                                &mut self.text,
+                                &mut self.glyphs,
+                                width,
+                                height,
+                                results,
+                                layer.pose,
+                                r.white,
+                            );
+                        }
                     }
                 }
                 ScreenView::Loader(frame) => {
