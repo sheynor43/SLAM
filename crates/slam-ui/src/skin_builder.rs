@@ -20,7 +20,7 @@ use crate::widgets::DropdownLayout;
 
 mod view;
 
-pub use view::{BuilderLabels, SkinBuilderView};
+pub use view::{BuilderLabels, NAME_SLOT, SkinBuilderView};
 
 /// How many elements the registry has.
 pub const ELEMENT_COUNT: usize = ELEMENTS.len();
@@ -66,8 +66,9 @@ pub enum Preview {
 pub enum BuilderEvent {
     /// The profile at this index of the list was picked.
     SelectProfile(usize),
-    /// The base skin: `None` is the built-in default skin.
-    SetBase(Option<usize>),
+    /// "Save as skin" was clicked: the application turns the profile into a skin folder and
+    /// answers with [`SkinBuilder::set_notice`].
+    SaveAsSkin,
     NewProfile,
     /// The rename field was confirmed. The field stays open until the application calls
     /// [`SkinBuilder::set_profiles`] (done) or [`SkinBuilder::set_name_taken`] (refused).
@@ -89,6 +90,14 @@ pub enum BuilderEvent {
     /// A click on a sample preview of the element.
     PlaySample(&'static str),
     Back,
+}
+
+/// What the line under the bar says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// The profile was saved as a skin folder of this name.
+    Saved(NameBuf),
+    SaveFailed,
 }
 
 /// A name being typed, kept inline so typing does not allocate.
@@ -183,7 +192,6 @@ impl Column {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListKind {
     Profile,
-    Base,
 }
 
 /// An open list: the highlighted option and the first one shown.
@@ -199,7 +207,7 @@ pub struct OpenList {
 pub enum Hover {
     None,
     ProfileBox,
-    BaseBox,
+    SaveAsSkin,
     New,
     Rename,
     Delete,
@@ -220,7 +228,11 @@ pub struct BuilderLayout {
     scale: f32,
     pub title: Rect,
     pub profile_box: Rect,
+    /// The read-only box with the base skin's name.
     pub base_box: Rect,
+    pub save_button: Rect,
+    /// The line of the notice under the bar.
+    pub notice: Rect,
     pub new_button: Rect,
     pub rename_button: Rect,
     pub delete_button: Rect,
@@ -253,8 +265,8 @@ impl BuilderLayout {
             height: row,
         };
         let bar_y = title.y + title.height + gap + caption;
-        let weights = [2.4, 2.4, 1.1, 1.3, 1.6, 1.0];
-        let unit = ((avail - gap * 5.0) / weights.iter().sum::<f32>()).max(0.0);
+        let weights = [2.4, 2.4, 1.1, 1.3, 1.7, 1.6, 1.0];
+        let unit = ((avail - gap * 6.0) / weights.iter().sum::<f32>()).max(0.0);
         let mut x = m;
         let mut next = |i: usize| {
             let r = Rect {
@@ -271,10 +283,17 @@ impl BuilderLayout {
             base_box,
             new_button,
             rename_button,
+            save_button,
             delete_button,
             back_button,
-        ] = [0, 1, 2, 3, 4, 5].map(&mut next);
-        let top = bar_y + row + gap * 2.0;
+        ] = [0, 1, 2, 3, 4, 5, 6].map(&mut next);
+        let notice = Rect {
+            x: m,
+            y: bar_y + row + gap / 2.0,
+            width: avail,
+            height: caption,
+        };
+        let top = notice.y + caption + gap;
         let body = Rect {
             x: m,
             y: top,
@@ -331,6 +350,8 @@ impl BuilderLayout {
             title,
             profile_box,
             base_box,
+            save_button,
+            notice,
             new_button,
             rename_button,
             delete_button,
@@ -398,7 +419,6 @@ impl BuilderLayout {
     fn list(&self, kind: ListKind, count: usize, scroll: usize) -> DropdownLayout {
         let bounds = match kind {
             ListKind::Profile => self.profile_box,
-            ListKind::Base => self.base_box,
         };
         DropdownLayout::new(bounds, count, self.scale)
             .within(self.window[1])
@@ -412,7 +432,9 @@ pub struct BuilderFrame {
     pub profiles: Arc<[String]>,
     pub profile: Option<usize>,
     pub skins: Arc<[String]>,
-    pub base: Option<usize>,
+    /// The base skin's name; `None` is the built-in default skin.
+    pub base: Option<Arc<str>>,
+    pub notice: Option<Notice>,
     /// The override of each element, in the registry's order.
     pub sources: [Option<SourceChoice>; ELEMENT_COUNT],
     pub files_available: bool,
@@ -476,7 +498,8 @@ pub struct SkinBuilder {
     profiles: Arc<[String]>,
     profile: Option<usize>,
     skins: Arc<[String]>,
-    base: Option<usize>,
+    base: Option<Arc<str>>,
+    notice: Option<Notice>,
     sources: [Option<SourceChoice>; ELEMENT_COUNT],
     files_available: bool,
     now: Preview,
@@ -509,6 +532,7 @@ impl SkinBuilder {
             profile: None,
             skins: Arc::from(Vec::new()),
             base: None,
+            notice: None,
             sources: [None; ELEMENT_COUNT],
             files_available: false,
             now: Preview::None,
@@ -551,9 +575,15 @@ impl SkinBuilder {
         self.sync_cursor();
     }
 
-    /// The base skin: an index into the skins, `None` for the built-in default.
-    pub fn set_base(&mut self, base: Option<usize>) {
-        self.base = base.filter(|&i| i < self.skins.len());
+    /// The name the base skin box shows; `None` is the built-in default skin. A name, not an
+    /// index: the base may not be in the skins list.
+    pub fn set_base_name(&mut self, base: Option<Arc<str>>) {
+        self.base = base;
+    }
+
+    /// The line under the bar; cleared by any other event the screen emits.
+    pub fn set_notice(&mut self, notice: Option<Notice>) {
+        self.notice = notice;
     }
 
     /// The profile's override of an element; unknown ids are ignored.
@@ -670,7 +700,8 @@ impl SkinBuilder {
             profiles: Arc::clone(&self.profiles),
             profile: self.profile,
             skins: Arc::clone(&self.skins),
-            base: self.base,
+            base: self.base.clone(),
+            notice: self.notice,
             sources: self.sources,
             files_available: self.files_available,
             now: self.now,
@@ -720,6 +751,19 @@ impl SkinBuilder {
     /// One input at `now_ns`. `Clear` (the Delete key) holds the delete; the application
     /// lets it go with [`SkinBuilder::hold_delete`].
     pub fn input(
+        &mut self,
+        input: SettingsInput,
+        layout: &BuilderLayout,
+        now_ns: u64,
+    ) -> Option<BuilderEvent> {
+        let event = self.handle(input, layout, now_ns);
+        if event.is_some() && event != Some(BuilderEvent::SaveAsSkin) {
+            self.notice = None;
+        }
+        event
+    }
+
+    fn handle(
         &mut self,
         input: SettingsInput,
         layout: &BuilderLayout,
@@ -813,21 +857,15 @@ impl SkinBuilder {
         None
     }
 
-    fn base_count(&self) -> usize {
-        1 + self.skins.len()
-    }
-
     fn list_count(&self, kind: ListKind) -> usize {
         match kind {
             ListKind::Profile => self.profiles.len(),
-            ListKind::Base => self.base_count(),
         }
     }
 
     fn open_list_at(&mut self, kind: ListKind, layout: &BuilderLayout) {
         let highlight = match kind {
             ListKind::Profile => self.profile.unwrap_or(0),
-            ListKind::Base => self.base.map_or(0, |i| i + 1),
         };
         self.open = Some(OpenList {
             kind,
@@ -856,7 +894,6 @@ impl SkinBuilder {
             ListKind::Profile => {
                 (i < self.profiles.len()).then_some(BuilderEvent::SelectProfile(i))
             }
-            ListKind::Base => Some(BuilderEvent::SetBase(i.checked_sub(1))),
         }
     }
 
@@ -1018,10 +1055,10 @@ impl SkinBuilder {
         let buttons = [
             (layout.new_button, Hover::New, true),
             (layout.rename_button, Hover::Rename, has),
+            (layout.save_button, Hover::SaveAsSkin, has),
             (layout.delete_button, Hover::Delete, has),
             (layout.back_button, Hover::Back, true),
             (layout.profile_box, Hover::ProfileBox, has),
-            (layout.base_box, Hover::BaseBox, has),
         ];
         if let Some((_, hover, _)) = buttons
             .iter()
@@ -1091,10 +1128,7 @@ impl SkinBuilder {
                 self.open_list_at(ListKind::Profile, layout);
                 None
             }
-            Hover::BaseBox => {
-                self.open_list_at(ListKind::Base, layout);
-                None
-            }
+            Hover::SaveAsSkin => Some(BuilderEvent::SaveAsSkin),
             Hover::Category(i) => {
                 self.column = Column::Category;
                 self.select_category(i)

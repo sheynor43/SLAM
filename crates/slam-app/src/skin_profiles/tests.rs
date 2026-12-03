@@ -135,3 +135,15 @@ fn a_dropped_file_becomes_the_element_s_own_file() {
     std::fs::write(&text, b"t").unwrap();
     assert_eq!(add_own_file(&dir, &name, cursor, &text).unwrap(), None);
 }
+
+#[test]
+fn presets_are_listed_under_their_skin() {
+    let dir = temp_dir().join("skin-profiles");
+    create(&dir, "A", Some("Rafis")).unwrap();
+    create(&dir, "B", None).unwrap();
+    create(&dir, "C", Some("Rafis")).unwrap();
+    std::fs::write(dir.join("broken.json"), "{").unwrap();
+    assert_eq!(list_for(&dir, Some("Rafis")), ["A 1", "C 1"]);
+    assert_eq!(list_for(&dir, None), ["B 1"]);
+    assert!(list_for(&dir, Some("Other")).is_empty());
+}

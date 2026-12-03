@@ -88,6 +88,18 @@ pub fn list(profiles_dir: &Path) -> Vec<String> {
     names
 }
 
+/// The presets of skin `base` (`None`: the bundled default skin) in `profiles_dir`
+/// (ADR-0194), sorted as [`list`] sorts them. A file that cannot be read is left out.
+pub fn list_for(profiles_dir: &Path, base: Option<&str>) -> Vec<String> {
+    list(profiles_dir)
+        .into_iter()
+        .filter(|name| {
+            SkinProfile::load(&profile_file(profiles_dir, name))
+                .is_ok_and(|(profile, _)| profile.base.as_deref() == base)
+        })
+        .collect()
+}
+
 /// Whether `name` can name a profile: a plain file name, not empty, without path separators
 /// or characters Windows refuses in file names.
 pub fn is_profile_name(name: &str) -> bool {

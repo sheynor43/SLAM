@@ -68,6 +68,7 @@ fn open(worker: &mut Worker, requests: &mut TextureRequests, root: &Path) -> Bui
         Request::Open {
             profiles_dir: root.join("skin-profiles"),
             songs: Some(songs),
+            skin: Some("Base".into()),
             selected: None,
         },
     ))
@@ -159,8 +160,24 @@ fn profiles_are_created_edited_renamed_and_deleted() {
     let (saved, _) = SkinProfile::load(&file).unwrap();
     assert_eq!(&saved, profile, "every change is saved at once");
 
-    let based = state(worker.handle(&mut requests, Request::SetBase(None)));
-    assert_eq!(based.open.as_ref().unwrap().1.base, None);
+    let listed = worker.handle(
+        &mut requests,
+        Request::ListFor {
+            profiles_dir: root.join("skin-profiles"),
+            skin: Some("Other".into()),
+        },
+    );
+    assert!(
+        matches!(&listed, Some(Reply::Profiles(p)) if p.is_empty()),
+        "another skin has no presets"
+    );
+    worker.handle(
+        &mut requests,
+        Request::ListFor {
+            profiles_dir: root.join("skin-profiles"),
+            skin: Some("Base".into()),
+        },
+    );
 
     assert!(matches!(
         worker.handle(&mut requests, Request::Rename("a/b".into())),
@@ -270,4 +287,40 @@ fn a_link_releases_previews_after_the_draw_thread_moved_on() {
     shown.set(seq + 1);
     link.tick();
     assert!(matches!(commands_rx.pop(), Ok(Request::Release(h)) if h == handle));
+}
+
+#[test]
+fn a_preset_is_saved_as_a_skin() {
+    let root = temp_dir();
+    let mut requests = requests();
+    let mut worker = Worker::new();
+    open(&mut worker, &mut requests, &root);
+    worker.handle(
+        &mut requests,
+        Request::New {
+            stem: "Profile".into(),
+            base: Some("Base".into()),
+        },
+    );
+    worker.handle(
+        &mut requests,
+        Request::SetSource {
+            element: "cursor",
+            source: Some(ElementSource::Skin("Other".into())),
+        },
+    );
+    let Some(Reply::Saved(Some(folder))) = worker.handle(&mut requests, Request::SaveAsSkin) else {
+        panic!("the preset is saved");
+    };
+    assert_eq!(folder, "Profile 1");
+    let out = root.join("Skins").join("Profile 1");
+    assert!(
+        out.join("cursor@2x.png").is_file(),
+        "the other skin's cursor"
+    );
+    assert!(!out.join("cursor.png").exists(), "the base's cursor goes");
+    assert!(
+        out.join("hitcircle.png").is_file(),
+        "the rest is the base's"
+    );
 }

@@ -33,6 +33,7 @@ pub mod screenshot;
 pub mod settings;
 pub mod shell;
 pub mod skin_builder;
+pub mod skin_export;
 pub mod skin_profiles;
 pub mod songs;
 pub mod stars;

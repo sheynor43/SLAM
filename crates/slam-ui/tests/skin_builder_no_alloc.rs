@@ -15,6 +15,7 @@ fn input_and_frame_do_not_allocate() {
     let mut b = SkinBuilder::new();
     b.set_skins(names(&["S1", "S2"]));
     b.set_profiles(names(&["A", "B"]), Some(0));
+    b.set_base_name(Some(Arc::from("S1")));
     b.set_files_available(true);
     b.set_previews(Preview::Sample, Preview::None);
     b.set_source("hitcircle", Some(SourceChoice::Default));
@@ -41,6 +42,7 @@ fn input_and_frame_do_not_allocate() {
             ] {
                 std::hint::black_box(b.input(input, &layout, round));
             }
+            b.set_notice(Some(slam_ui::skin_builder::Notice::SaveFailed));
             b.hold_delete(false, round);
             std::hint::black_box(b.poll(round));
             std::hint::black_box(b.frame());

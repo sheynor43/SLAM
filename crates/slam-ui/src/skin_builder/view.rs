@@ -10,8 +10,8 @@ use slam_skin::registry::BUILDER_CATEGORIES;
 use slam_text::{FontRegistry, GlyphCache};
 
 use super::{
-    BuilderFrame, BuilderLayout, Column, ELEMENT_COUNT, Hover, ListKind, Preview, SourceChoice,
-    element_of, is_sound,
+    BuilderFrame, BuilderLayout, Column, ELEMENT_COUNT, Hover, ListKind, Notice, Preview,
+    SourceChoice, element_of, is_sound,
 };
 use crate::i18n::Localizer;
 use crate::menu::Rect;
@@ -19,6 +19,9 @@ use crate::menu::view::{Line, Typesetter, push_centred};
 use crate::theme::{Theme, faded};
 use crate::typing::push_caret;
 use crate::widgets::{Look, draw, push_left};
+
+/// Stands for `$name` in [`BuilderLabels::saved`].
+pub const NAME_SLOT: &str = "\u{1}";
 
 /// The texts of the screen, localised; the application builds them again when the language
 /// changes ([`BuilderLabels::from_localizer`]).
@@ -41,6 +44,11 @@ pub struct BuilderLabels {
     pub play_sample: String,
     pub no_image: String,
     pub name_taken: String,
+    pub save_as_skin: String,
+    /// `skin-builder-saved` formatted with [`NAME_SLOT`] for `$name`; the view puts the
+    /// skin's name in its place.
+    pub saved: String,
+    pub save_failed: String,
     /// The first option of the base list: `settings-option-default-skin`.
     pub default_skin: String,
     /// One per entry of `BUILDER_CATEGORIES`: `skin-category-<key>`.
@@ -71,6 +79,13 @@ impl BuilderLabels {
             play_sample: text("skin-builder-play-sample"),
             no_image: text("skin-builder-no-image"),
             name_taken: text("skin-builder-name-taken"),
+            save_as_skin: text("skin-builder-save-as-skin"),
+            saved: {
+                let mut args = crate::i18n::FluentArgs::new();
+                args.set("name", NAME_SLOT);
+                loc.format("skin-builder-saved", Some(&args)).into_owned()
+            },
+            save_failed: text("skin-builder-save-failed"),
             default_skin: text("settings-option-default-skin"),
             categories: BUILDER_CATEGORIES
                 .iter()
@@ -103,6 +118,8 @@ struct Fixed {
     play_sample: Line,
     no_image: Line,
     name_taken: Line,
+    save_as_skin: Line,
+    save_failed: Line,
     default_skin: Line,
 }
 
@@ -146,6 +163,10 @@ pub struct SkinBuilderView {
     profiles: Names,
     skins: Names,
     typed: Line,
+    base_name: Line,
+    notice: Line,
+    notice_for: Option<Notice>,
+    saved_pattern: String,
 }
 
 impl SkinBuilderView {
@@ -177,6 +198,8 @@ impl SkinBuilderView {
                 play_sample: line(&labels.play_sample),
                 no_image: line(&labels.no_image),
                 name_taken: line(&labels.name_taken),
+                save_as_skin: line(&labels.save_as_skin),
+                save_failed: line(&labels.save_failed),
                 default_skin: line(&labels.default_skin),
             },
             categories: labels.categories.iter().map(|s| line(s)).collect(),
@@ -184,6 +207,10 @@ impl SkinBuilderView {
             profiles: Names::default(),
             skins: Names::default(),
             typed: line(""),
+            base_name: line(""),
+            notice: line(""),
+            notice_for: None,
+            saved_pattern: labels.saved.clone(),
         }
     }
 
@@ -212,6 +239,8 @@ impl SkinBuilderView {
                 &mut f.play_sample,
                 &mut f.no_image,
                 &mut f.default_skin,
+                &mut f.save_as_skin,
+                &mut f.save_failed,
             ] {
                 ts.lay_out_face(line, face);
             }
@@ -234,9 +263,39 @@ impl SkinBuilderView {
                 ts.lay_out_face(line, face);
             }
             self.scale = scale;
+            self.base_name.text.clear();
+            self.notice_for = None;
         }
         self.profiles.sync(&frame.profiles, fresh, ts, face);
         self.skins.sync(&frame.skins, fresh, ts, face);
+        let base: &str = frame
+            .base
+            .as_deref()
+            .unwrap_or(&self.fixed.default_skin.text);
+        if self.base_name.text != base {
+            self.base_name.text.clear();
+            self.base_name.text.push_str(base);
+            ts.lay_out_face(&mut self.base_name, face);
+        } else if fresh {
+            ts.lay_out_face(&mut self.base_name, face);
+        }
+        if self.notice_for != frame.notice {
+            self.notice_for = frame.notice;
+            match frame.notice {
+                Some(Notice::Saved(name)) => {
+                    self.notice.text.clear();
+                    let (head, tail) = self
+                        .saved_pattern
+                        .split_once(NAME_SLOT)
+                        .unwrap_or((&self.saved_pattern, ""));
+                    self.notice.text.push_str(head);
+                    self.notice.text.push_str(name.as_str());
+                    self.notice.text.push_str(tail);
+                    ts.lay_out_face(&mut self.notice, theme.caption_face(scale));
+                }
+                Some(Notice::SaveFailed) | None => {}
+            }
+        }
         if let Some(name) = &frame.rename
             && self.typed.text != name.as_str()
         {
@@ -359,19 +418,41 @@ impl SkinBuilderView {
 
         // The profile and the base skin.
         push_left(text, &f.base, &layout.captions[1], 0.0, dim, glyphs);
-        let base_line = frame
-            .base
-            .and_then(|i| this.skins.lines.get(i))
-            .unwrap_or(&f.default_skin);
+        // Read-only: the base is fixed when the profile is made.
+        let r = layout.base_box;
+        draw(
+            shapes,
+            white,
+            &r,
+            faded(theme.button_fill, 0.6 * opacity),
+            Look::Round,
+            &theme,
+            scale,
+        );
+        push_left(text, &this.base_name, &r, pad, dim, glyphs);
         button(
             shapes,
             text,
             glyphs,
-            &layout.base_box,
-            base_line,
-            frame.hover == Hover::BaseBox,
-            5.0,
+            &layout.save_button,
+            &f.save_as_skin,
+            frame.hover == Hover::SaveAsSkin,
+            7.0,
         );
+        match frame.notice {
+            Some(Notice::Saved(_)) => {
+                push_left(text, &this.notice, &layout.notice, 0.0, ink, glyphs)
+            }
+            Some(Notice::SaveFailed) => push_left(
+                text,
+                &f.save_failed,
+                &layout.notice,
+                0.0,
+                faded(theme.accent, opacity),
+                glyphs,
+            ),
+            None => {}
+        }
         if let Some(name) = &frame.rename {
             let caption = if frame.name_taken {
                 &f.name_taken
@@ -591,16 +672,14 @@ impl SkinBuilderView {
         if let Some(open) = frame.open {
             let (lines, count) = match open.kind {
                 ListKind::Profile => (&this.profiles.lines[..], frame.profiles.len()),
-                ListKind::Base => (&this.skins.lines[..], frame.skins.len() + 1),
             };
             let list = layout.list(open.kind, count, open.scroll);
             let first = list.first();
+            #[allow(clippy::needless_range_loop)]
             for i in first..(first + list.visible()).min(count) {
                 let rect = list.option(i);
                 let line = match open.kind {
                     ListKind::Profile => &lines[i],
-                    ListKind::Base if i == 0 => &f.default_skin,
-                    ListKind::Base => &lines[i - 1],
                 };
                 let lit = i == open.highlight;
                 let fill = if lit {

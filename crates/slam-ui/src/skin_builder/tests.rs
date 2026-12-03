@@ -293,22 +293,41 @@ fn lists_open_pick_and_close() {
         Some(BuilderEvent::SelectProfile(1))
     );
     assert!(b.open_list().is_none());
-    click(&mut b, l.base_box, T0);
-    key(&mut b, SettingsInput::Down);
-    assert_eq!(
-        key(&mut b, SettingsInput::Activate),
-        Some(BuilderEvent::SetBase(Some(0)))
-    );
-    click(&mut b, l.base_box, T0);
-    assert_eq!(key(&mut b, SettingsInput::Back), None);
+    // The base box is read-only.
+    assert_eq!(click(&mut b, l.base_box, T0), None);
     assert!(b.open_list().is_none());
-    // Index 0 of the base list is the built-in skin.
-    click(&mut b, l.base_box, T0);
-    key(&mut b, SettingsInput::Up);
+    assert_eq!(b.frame().hover, Hover::None);
+}
+
+#[test]
+fn save_as_skin_emits_and_needs_a_profile() {
+    let mut b = builder();
+    let l = layout();
     assert_eq!(
-        key(&mut b, SettingsInput::Activate),
-        Some(BuilderEvent::SetBase(Some(1)))
+        click(&mut b, l.save_button, T0),
+        Some(BuilderEvent::SaveAsSkin)
     );
+    let mut none = SkinBuilder::new();
+    assert_eq!(click(&mut none, l.save_button, T0), None);
+}
+
+#[test]
+fn notice_shows_until_another_event() {
+    let mut b = builder();
+    let l = layout();
+    let name = NameBuf::from_text("Skin 2");
+    b.set_notice(Some(Notice::Saved(name)));
+    assert_eq!(b.frame().notice, Some(Notice::Saved(name)));
+    // Save again keeps it; moving without an event keeps it.
+    click(&mut b, l.save_button, T0);
+    assert!(b.frame().notice.is_some());
+    // Another event clears it.
+    key(&mut b, SettingsInput::Down);
+    assert_eq!(b.frame().notice, None);
+    b.set_notice(Some(Notice::SaveFailed));
+    assert_eq!(b.frame().notice, Some(Notice::SaveFailed));
+    b.set_base_name(Some(Arc::from("S1")));
+    assert_eq!(b.frame().base.as_deref(), Some("S1"));
 }
 
 #[test]
@@ -356,6 +375,9 @@ fn every_label_key_exists_in_en_and_ru() {
         "skin-builder-title".to_owned(),
         "skin-builder-profile".to_owned(),
         "skin-builder-base".to_owned(),
+        "skin-builder-save-as-skin".to_owned(),
+        "skin-builder-saved".to_owned(),
+        "skin-builder-save-failed".to_owned(),
         "skin-builder-new".to_owned(),
         "skin-builder-rename".to_owned(),
         "skin-builder-delete".to_owned(),

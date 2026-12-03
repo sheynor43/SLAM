@@ -1966,14 +1966,21 @@ impl Rows {
             (Row::AutoCursorSize, RowValue::Toggle(v)) => {
                 settings.gameplay.auto_cursor_size = v;
             }
-            (Row::Skin, RowValue::Choice(i)) => match i {
-                0 => settings.skin.name = None,
-                _ => {
-                    if let Some(name) = self.skins.get(i - 1) {
-                        settings.skin.name = Some(name.clone());
+            (Row::Skin, RowValue::Choice(i)) => {
+                let before = settings.skin.name.clone();
+                match i {
+                    0 => settings.skin.name = None,
+                    _ => {
+                        if let Some(name) = self.skins.get(i - 1) {
+                            settings.skin.name = Some(name.clone());
+                        }
                     }
                 }
-            },
+                // A preset belongs to its skin (ADR-0194).
+                if settings.skin.name != before {
+                    settings.skin.profile = None;
+                }
+            }
             (Row::SkinProfile, RowValue::Choice(i)) => match i {
                 0 => settings.skin.profile = None,
                 _ => {
@@ -3409,6 +3416,13 @@ mod tests {
             rows.specs(&s)[index(Row::SkinBuilder)].kind,
             RowKind::Button
         );
+        // A preset belongs to its skin: another skin drops it, the same one keeps it.
+        let (rows, mut s) = with_skins(&["Alpha", "beta"], None);
+        s.skin.profile = Some("Mine".into());
+        rows.apply(&mut s, index(Row::Skin), RowValue::Choice(0));
+        assert_eq!(s.skin.profile.as_deref(), Some("Mine"));
+        rows.apply(&mut s, index(Row::Skin), RowValue::Choice(1));
+        assert_eq!(s.skin.profile, None);
     }
 
     #[test]

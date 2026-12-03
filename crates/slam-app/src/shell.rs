@@ -2445,6 +2445,10 @@ impl ShellState {
                 } else if let Some(editing) = &mut self.editing {
                     self.rows.apply(editing, row, value);
                     self.rows.refresh(screen, editing);
+                    if row == rows::skin_row() {
+                        let skin = editing.skin.name.clone();
+                        self.list_presets_for(skin);
+                    }
                 }
             }
             Some(SettingsAction::Pressed { row }) if otd::OtdRow::at(row).is_some() => {
@@ -6163,7 +6167,12 @@ fn run_with<B: render::Backend>(
         .with_settings(settings.clone())
         .with_profiles(
             crate::settings::Dirs::detect()
-                .map(|dirs| crate::skin_profiles::list(&dirs.skin_profiles()))
+                .map(|dirs| {
+                    crate::skin_profiles::list_for(
+                        &dirs.skin_profiles(),
+                        settings.skin.name.as_deref(),
+                    )
+                })
                 .unwrap_or_default(),
         )
         .with_devices(output_devices(&settings.audio));

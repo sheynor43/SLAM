@@ -43,8 +43,17 @@ pub enum Request {
         profiles_dir: PathBuf,
         /// The songs folder: `Skins` is next to it (ADR-0051).
         songs: Option<PathBuf>,
+        /// The skin whose presets are listed (ADR-0194); `None` the default skin.
+        skin: Option<String>,
         selected: Option<String>,
     },
+    /// Lists the presets of another skin, for the settings' profile row (ADR-0194).
+    ListFor {
+        profiles_dir: PathBuf,
+        skin: Option<String>,
+    },
+    /// Saves the open preset as a skin folder in `Skins` (ADR-0194).
+    SaveAsSkin,
     /// Opens another profile.
     Select(String),
     /// Creates a profile `"{stem} N"` over `base` and opens it.
@@ -53,8 +62,6 @@ pub enum Request {
     Rename(String),
     /// Deletes the open profile.
     Delete,
-    /// Sets the open profile's base skin.
-    SetBase(Option<String>),
     /// Sets the source of an element of the open profile; `None` is the base skin.
     SetSource {
         element: &'static str,
@@ -111,6 +118,10 @@ pub enum Failure {
 #[derive(Debug)]
 pub enum Reply {
     State(Box<BuilderState>),
+    /// The presets of the skin [`Request::ListFor`] asked about.
+    Profiles(Arc<[String]>),
+    /// The folder the preset was saved as; `None` when saving failed.
+    Saved(Option<String>),
     Now(Preview),
     Candidate(Preview),
     Failed(Failure),
@@ -244,6 +255,8 @@ struct Worker {
     files: Option<Option<Skin>>,
     state: BuilderState,
     shown: Option<&'static str>,
+    /// The skin whose presets are listed (ADR-0194).
+    skin: Option<String>,
 }
 
 impl Worker {
@@ -256,6 +269,7 @@ impl Worker {
             files: None,
             state: BuilderState::default(),
             shown: None,
+            skin: None,
         }
     }
 
@@ -352,9 +366,10 @@ impl Worker {
         }
     }
 
-    /// Lists the profiles again and opens `name` (none if it is gone).
+    /// Lists the presets of the skin again and opens `name` (none if it is gone).
     fn reopen(&mut self, name: Option<&str>) {
-        self.state.profiles = skin_profiles::list(&self.profiles_dir).into();
+        self.state.profiles =
+            skin_profiles::list_for(&self.profiles_dir, self.skin.as_deref()).into();
         self.files = None;
         self.state.open = name.and_then(|name| {
             let file = skin_profiles::profile_file(&self.profiles_dir, name);
@@ -395,9 +410,11 @@ impl Worker {
             Request::Open {
                 profiles_dir,
                 songs,
+                skin,
                 selected,
             } => {
                 self.profiles_dir = profiles_dir;
+                self.skin = skin;
                 self.state.skins = songs
                     .as_deref()
                     .map(crate::settings::skins::skin_dirs)
@@ -412,6 +429,36 @@ impl Worker {
                 self.reopen(selected.as_deref());
             }
             Request::Select(name) => self.reopen(Some(&name)),
+            Request::ListFor { profiles_dir, skin } => {
+                self.profiles_dir = profiles_dir;
+                self.skin = skin;
+                self.state.profiles =
+                    skin_profiles::list_for(&self.profiles_dir, self.skin.as_deref()).into();
+                return Some(Reply::Profiles(Arc::clone(&self.state.profiles)));
+            }
+            Request::SaveAsSkin => {
+                let (name, profile) = self.state.open.clone()?;
+                let file = skin_profiles::profile_file(&self.profiles_dir, &name);
+                let saved = match (&self.skins_root, crate::default_skin::dir()) {
+                    (Some(root), Ok(default_dir)) => crate::skin_export::export(
+                        &profile,
+                        &name,
+                        &crate::skin_export::ExportDirs {
+                            skins_root: root,
+                            files_dir: &skin_profiles::files_dir(&file),
+                            default_dir: &default_dir,
+                        },
+                    )
+                    .inspect_err(|e| tracing::warn!("skin builder: save as skin: {e}"))
+                    .ok(),
+                    _ => None,
+                };
+                if saved.is_some() {
+                    // The new folder is a skin like the others now.
+                    self.skins.clear();
+                }
+                return Some(Reply::Saved(saved));
+            }
             Request::New { stem, base } => {
                 match skin_profiles::create(&self.profiles_dir, &stem, base.as_deref()) {
                     Ok(name) => self.reopen(Some(&name)),
@@ -434,13 +481,6 @@ impl Worker {
                     return Some(failed(e));
                 }
                 self.reopen(None);
-            }
-            Request::SetBase(base) => {
-                let (_, profile) = self.state.open.as_mut()?;
-                profile.base = base;
-                if let Err(failure) = self.save() {
-                    return Some(Reply::Failed(failure));
-                }
             }
             Request::SetSource { element, source } => {
                 let (_, profile) = self.state.open.as_mut()?;

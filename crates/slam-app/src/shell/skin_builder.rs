@@ -76,6 +76,7 @@ impl ShellState {
         self.builder_link.send(Request::Open {
             profiles_dir: dirs.skin_profiles(),
             songs: self.settings.paths.songs.clone(),
+            skin: self.settings.skin.name.clone(),
             selected: self.settings.skin.profile.clone(),
         });
         self.stack.set_origin(Some(self.cursor));
@@ -124,9 +125,7 @@ impl ShellState {
             BuilderEvent::SelectProfile(i) => {
                 Request::Select(self.builder.state.profiles.get(i)?.clone())
             }
-            BuilderEvent::SetBase(base) => {
-                Request::SetBase(base.and_then(|i| skins.get(i).cloned()))
-            }
+            BuilderEvent::SaveAsSkin => Request::SaveAsSkin,
             BuilderEvent::NewProfile => {
                 let stem = self.localizer.as_ref().map_or_else(
                     || "Profile".to_owned(),
@@ -223,6 +222,23 @@ impl ShellState {
         while let Some(reply) = self.builder_link.poll() {
             match reply {
                 Reply::State(state) => self.take_builder_state(*state),
+                Reply::Profiles(profiles) => self.take_profile_list(&profiles),
+                Reply::Saved(folder) => {
+                    use slam_ui::skin_builder::{NameBuf, Notice};
+                    let notice = match &folder {
+                        Some(name) => Notice::Saved(NameBuf::from_text(name)),
+                        None => Notice::SaveFailed,
+                    };
+                    if let AppScreen::SkinBuilder(builder) = self.stack.top_mut() {
+                        builder.set_notice(Some(notice));
+                    }
+                    // The settings' skin row lists the new folder (ADR-0194).
+                    if folder.is_some()
+                        && let Some(songs) = &mut self.songs
+                    {
+                        songs.rescan();
+                    }
+                }
                 Reply::Now(preview) => {
                     self.retire_previews(true, false);
                     self.builder.now = Some(preview);
@@ -275,9 +291,9 @@ impl ShellState {
             let base = state
                 .open
                 .as_ref()
-                .and_then(|(_, p)| p.base.as_ref())
-                .and_then(|name| state.skins.iter().position(|s| s == name));
-            builder.set_base(base);
+                .and_then(|(_, p)| p.base.as_deref())
+                .map(Arc::from);
+            builder.set_base_name(base);
             builder.clear_sources();
             if let Some((_, profile)) = &state.open {
                 for (id, source) in &profile.overrides {
@@ -290,6 +306,28 @@ impl ShellState {
             builder.set_name_taken(false);
         }
         self.builder.state = state;
+    }
+
+    /// Takes the presets of the skin the settings show (ADR-0194).
+    fn take_profile_list(&mut self, profiles: &[String]) {
+        self.rows.set_profiles(profiles.to_vec());
+        if let Some(panel) = &mut self.panel {
+            let settings = self.editing.as_ref().unwrap_or(&self.settings);
+            let (options, selected) = self.rows.profile_choice(settings);
+            panel
+                .screen
+                .set_dropdown(super::rows::profile_row(), options, selected);
+        }
+    }
+
+    /// Asks for the presets of the skin `skin` (ADR-0194): the settings' skin row changed.
+    pub(super) fn list_presets_for(&mut self, skin: Option<String>) {
+        if let Some(dirs) = crate::settings::Dirs::detect() {
+            self.builder_link.send(Request::ListFor {
+                profiles_dir: dirs.skin_profiles(),
+                skin,
+            });
+        }
     }
 
     /// The previews' images, for the snapshot.
