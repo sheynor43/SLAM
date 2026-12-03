@@ -899,6 +899,79 @@ pub const ELEMENTS: &[ElementDef] = &[
     },
 ];
 
+/// The categories the skin builder shows, in its order (ADR-0193): every category but
+/// [`Category::Interface`], whose elements are not drawn in a play.
+pub const BUILDER_CATEGORIES: [Category; 11] = [
+    Category::HitCircle,
+    Category::Slider,
+    Category::Spinner,
+    Category::Cursor,
+    Category::Judgement,
+    Category::Hitsounds,
+    Category::Hud,
+    Category::GameplayMenus,
+    Category::Countdown,
+    Category::Results,
+    Category::Effects,
+];
+
+impl Category {
+    /// The category's name in localisation keys: `skin-category-<key>` (ADR-0193).
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::HitCircle => "hit-circle",
+            Self::Slider => "slider",
+            Self::Spinner => "spinner",
+            Self::Cursor => "cursor",
+            Self::Judgement => "judgement",
+            Self::Hitsounds => "hitsounds",
+            Self::Hud => "hud",
+            Self::GameplayMenus => "gameplay-menus",
+            Self::Countdown => "countdown",
+            Self::Results => "results",
+            Self::Effects => "effects",
+            Self::Interface => "interface",
+        }
+    }
+}
+
+/// The elements of `category`, in registry order.
+pub fn elements_in(category: Category) -> impl Iterator<Item = &'static ElementDef> {
+    ELEMENTS.iter().filter(move |e| e.category == category)
+}
+
+/// The name a file dropped on the skin builder takes in the profile's files folder when it
+/// becomes part of `element` (ADR-0193), or `None` when the file is neither an image nor a
+/// sample the element has.
+///
+/// A file whose name already belongs to the element (any frame, with or without `@2x`) keeps
+/// its name. Any other image becomes the element's first image, keeping `@2x`; any other
+/// sample becomes the element's first sample. Only the last path component of `dropped` is
+/// used; the extension is kept in lower case.
+pub fn own_file_name(element: &ElementDef, dropped: &str) -> Option<String> {
+    let last = dropped.rsplit(['/', '\\']).next().unwrap_or(dropped);
+    let lower = last.to_ascii_lowercase();
+    let (stem, ext) = lower.rsplit_once('.')?;
+    let dotted = format!(".{ext}");
+    if TEXTURE_EXTENSIONS.contains(&dotted.as_str()) {
+        if texture_element(&lower).is_some_and(|e| e.id == element.id) {
+            return Some(lower);
+        }
+        let first = element.textures.first()?;
+        let name = first.expand(&FontPrefixes::default()).into_iter().next()?;
+        let hd = if stem.ends_with("@2x") { "@2x" } else { "" };
+        Some(format!("{name}{hd}{dotted}"))
+    } else if SAMPLE_EXTENSIONS.contains(&dotted.as_str()) {
+        if sample_element(&lower).is_some_and(|e| e.id == element.id) {
+            return Some(lower);
+        }
+        let first = element.samples.first()?;
+        Some(format!("{}{dotted}", first.name))
+    } else {
+        None
+    }
+}
+
 /// The element with this identifier.
 pub fn element(id: &str) -> Option<&'static ElementDef> {
     ELEMENTS.iter().find(|e| e.id == id)

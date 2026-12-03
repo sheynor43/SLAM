@@ -110,6 +110,7 @@ mod output;
 mod player_loader;
 pub(crate) mod results;
 mod rows;
+mod skin_builder;
 mod toolbar;
 mod updates;
 
@@ -292,6 +293,8 @@ pub enum AppScreen {
     Results(Results),
     /// The screen before play (ADR-0190), while the play is prepared.
     Loader(slam_ui::player_loader::PlayerLoader),
+    /// The skin builder (ADR-0193).
+    SkinBuilder(Box<slam_ui::skin_builder::SkinBuilder>),
 }
 
 /// What the draw thread needs to draw a screen.
@@ -306,6 +309,12 @@ pub enum ScreenView {
     Results(ResultsSnapshot),
     /// The screen before play; its card is [`ShellSnapshot::loader_card`].
     Loader(slam_ui::player_loader::LoaderFrame),
+    /// The skin builder (ADR-0193), its previews' images and the update tick that made it.
+    SkinBuilder {
+        frame: slam_ui::skin_builder::BuilderFrame,
+        images: skin_builder::PreviewImages,
+        seq: u32,
+    },
 }
 
 /// The settings panel as drawn (ADR-0095). Its snapshot is large (roughly 1 KB), but it is
@@ -383,6 +392,15 @@ pub struct ShellState {
     layout: MenuLayout,
     song_layout: SongSelectLayout,
     results_layout: ResultsLayout,
+    /// The skin builder's layout (ADR-0193).
+    builder_layout: slam_ui::skin_builder::BuilderLayout,
+    /// The skin builder's thread and what it last answered (ADR-0193).
+    builder_link: crate::skin_builder::BuilderLink,
+    builder: skin_builder::BuilderSide,
+    /// The update tick the builder's snapshot carries.
+    builder_seq: u32,
+    /// The settings' skin builder button was pressed: the builder opens after the input.
+    builder_request: bool,
     /// The sizes of the skin's results images when the results are in the skin's look: their
     /// buttons are elsewhere then and the screen scrolls (ADR-0161).
     ranking_art: Option<StableArt>,
@@ -587,6 +605,11 @@ impl ShellState {
             song_layout: SongSelectLayout::new(width, height, &theme)
                 .with_mod_columns(&mod_columns()),
             results_layout: ResultsLayout::new(width, height, &theme),
+            builder_layout: slam_ui::skin_builder::BuilderLayout::new(width, height, &theme),
+            builder_link: crate::skin_builder::BuilderLink::none(),
+            builder: skin_builder::BuilderSide::default(),
+            builder_seq: 0,
+            builder_request: false,
             ranking_art: None,
             settings_layout: panel_layout(width, height, &theme),
             song_select,
@@ -822,6 +845,11 @@ impl ShellState {
     }
 
     /// A shell that follows the menu skin's results screen (ADR-0158).
+    pub fn with_builder_link(mut self, link: crate::skin_builder::BuilderLink) -> ShellState {
+        self.builder_link = link;
+        self
+    }
+
     pub fn with_ranking_link(mut self, link: crate::ranking_skin::RankingLink) -> ShellState {
         self.ranking_link = Some(link);
         self
@@ -1804,6 +1832,7 @@ impl ShellState {
         self.results_layout =
             ResultsLayout::new_for(width, height, &self.theme, self.ranking_art.as_ref());
         self.settings_layout = panel_layout(width, height, &self.theme);
+        self.builder_layout = slam_ui::skin_builder::BuilderLayout::new(width, height, &self.theme);
     }
 
     /// The beatmap whose music plays in the menus, as set and difficulty (ADR-0119).
@@ -2243,12 +2272,21 @@ impl ShellState {
     /// and shows the outcome of the imports that finished; a new beatmap or skin makes the
     /// library list its folders again (ADR-0169).
     fn receive_imports(&mut self, now_ns: u64) {
-        let Some(imports) = &self.imports else {
-            return;
-        };
         // Files dropped during a play wait in the queue for the way out (ADR-0169).
         let playing = matches!(self.stack.top(), AppScreen::Play(_));
-        while !playing && let Some(path) = imports.drops.poll() {
+        while !playing
+            && let Some(path) = self
+                .imports
+                .as_ref()
+                .and_then(|imports| imports.drops.poll())
+        {
+            // Over the skin builder, images and sounds go to the profile (ADR-0193).
+            if self.builder_drop(&path) {
+                continue;
+            }
+            let Some(imports) = &self.imports else {
+                return;
+            };
             let targets = crate::import::Targets {
                 songs: self.settings.paths.songs.clone(),
                 replays: imports.replays.clone(),
@@ -2257,6 +2295,9 @@ impl ShellState {
                 .importer
                 .submit(crate::import::Job { path, targets });
         }
+        let Some(imports) = &self.imports else {
+            return;
+        };
         let mut rescan = false;
         while let Some(report) = imports.importer.poll() {
             rescan |= matches!(
@@ -2323,7 +2364,7 @@ impl ShellState {
 
     /// Types `text` into the open settings panel's search (ADR-0095), else the song
     /// select's (ADR-0065); other screens take no text.
-    fn type_text(&mut self, text: &str) {
+    fn type_text(&mut self, text: &str, now_ns: u64) {
         if self.settings_open() {
             if let Some(panel) = &mut self.panel {
                 for c in text.chars() {
@@ -2332,6 +2373,10 @@ impl ShellState {
                         .input(SettingsInput::Type(c), &self.settings_layout);
                 }
             }
+            return;
+        }
+        if matches!(self.stack.top(), AppScreen::SkinBuilder(_)) {
+            self.builder_type(text, now_ns);
             return;
         }
         if !matches!(self.stack.top(), AppScreen::SongSelect) {
@@ -2400,6 +2445,10 @@ impl ShellState {
                 } else if let Some(editing) = &mut self.editing {
                     self.rows.apply(editing, row, value);
                     self.rows.refresh(screen, editing);
+                    if row == rows::skin_row() {
+                        let skin = editing.skin.name.clone();
+                        self.list_presets_for(skin);
+                    }
                 }
             }
             Some(SettingsAction::Pressed { row }) if otd::OtdRow::at(row).is_some() => {
@@ -2422,6 +2471,12 @@ impl ShellState {
                 if Row::ALL.get(row) == Some(&Row::SongsFolder) =>
             {
                 self.pick_folder();
+            }
+            Some(SettingsAction::Pressed { row })
+                if Row::ALL.get(row) == Some(&Row::SkinBuilder) =>
+            {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                self.builder_request = true;
             }
             Some(SettingsAction::Pressed { row })
                 if Row::ALL.get(row).and_then(|row| row.feedback()).is_some() =>
@@ -2505,7 +2560,7 @@ impl ShellState {
                 continue;
             }
             if let InputKind::Text(text) = event.kind {
-                self.type_text(text.as_str());
+                self.type_text(text.as_str(), now_ns);
                 continue;
             }
             let Some(input) = self.screen_input(event.kind) else {
@@ -2654,6 +2709,7 @@ impl ShellState {
                 // The play takes its input from the window's play host.
                 AppScreen::Play(_) => None,
                 AppScreen::Loader(_) => self.loader_input(input),
+                AppScreen::SkinBuilder(_) => self.builder_input(input, now_ns),
             };
             if open_panel {
                 self.open_settings(now_ns);
@@ -2690,6 +2746,10 @@ impl ShellState {
         self.receive_otd(now_ns);
         self.receive_updates(now_ns);
         let navigated = self.handle(events, now_ns);
+        if std::mem::take(&mut self.builder_request) {
+            self.open_skin_builder(now_ns);
+        }
+        self.builder_seq = self.tick_skin_builder(now_ns);
         self.tick_volume(now_ns, snapshot);
         self.tick_toolbar(now_ns, snapshot);
         self.tick_loader(now_ns);
@@ -2887,6 +2947,11 @@ impl ShellState {
                     AppScreen::SongSelect => ScreenView::SongSelect(self.song_select.snapshot()),
                     AppScreen::Results(results) => ScreenView::Results(results.snapshot()),
                     AppScreen::Loader(loader) => ScreenView::Loader(loader.frame()),
+                    AppScreen::SkinBuilder(builder) => ScreenView::SkinBuilder {
+                        frame: builder.frame(),
+                        images: self.builder_images(),
+                        seq: self.builder_seq,
+                    },
                     AppScreen::Play(id) if std::ptr::eq(screen, top) => ScreenView::Play(*id),
                     AppScreen::Play(_) => return None,
                 };
@@ -4083,6 +4148,8 @@ impl PlayHost {
                     })
                     .unwrap_or(Want::Keep),
                 AppScreen::Menu(_) => Want::Menu,
+                // The music of the screen it opened over plays on (ADR-0193).
+                AppScreen::SkinBuilder(_) => Want::Keep,
             }
         };
         // The background behind the menu follows the music (ADR-0119).
@@ -4465,7 +4532,7 @@ impl Shell {
         };
         let menu_shown = self.host.as_ref().is_some_and(PlayHost::menu_shown);
         let scene = match self.state.stack.top() {
-            AppScreen::Menu(_) => Scene::Menu,
+            AppScreen::Menu(_) | AppScreen::SkinBuilder(_) => Scene::Menu,
             AppScreen::SongSelect => Scene::SongSelect,
             AppScreen::Results(_) => Scene::Results,
             AppScreen::Loader(_) => Scene::SongSelect,
@@ -4809,6 +4876,10 @@ struct View<B: render::Backend> {
     toolbar: slam_ui::toolbar::ToolbarView,
     /// The screen before play (ADR-0190).
     loader: slam_ui::player_loader::PlayerLoaderView,
+    /// The skin builder (ADR-0193), its previews' textures and the profile row's dropdowns.
+    builder: slam_ui::skin_builder::SkinBuilderView,
+    builder_textures: crate::skin_builder::BuilderTextures,
+    profile_views: Option<crate::skin_builder::ProfileViews>,
     /// Views laid out in a language switched to (ADR-0091).
     languages: Option<LanguageViews>,
     /// The curtain over a language switch and the views it waits for.
@@ -4987,6 +5058,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             std::mem::swap(&mut self.toast, &mut views.toast);
             std::mem::swap(&mut self.toolbar, &mut views.toolbar);
             std::mem::swap(&mut self.loader, &mut views.loader);
+            std::mem::swap(&mut self.builder, &mut views.builder);
             self.theme = views.theme;
             languages.give_back(views);
         }
@@ -5007,6 +5079,14 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         self.menu_cursor.process(&mut r.device, &mut r.textures);
         self.ranking.process(&mut r.device, &mut r.textures);
         self.ranking.acknowledge(snapshot.ranking_seq);
+        self.builder_textures
+            .process(&mut r.device, &mut r.textures);
+        if let Some(views) = &mut self.profile_views
+            && let Some(mut view) = views.take()
+        {
+            self.settings.swap_dropdown(rows::profile_row(), &mut view);
+            views.give_back(view);
+        }
         // On every screen: releases queued during a play would otherwise fill the queue.
         if let Some(shown) = &self.thumb_shown {
             shown.set(snapshot.thumbnails.seq);
@@ -5301,6 +5381,46 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         layer.pose.opacity,
                         info.wait.woke_ns,
                         r.white,
+                    );
+                }
+                ScreenView::SkinBuilder { frame, images, seq } => {
+                    self.builder_textures.acknowledge(*seq);
+                    // The previews' textures are put in once uploaded; the clone shares
+                    // the frame's lists.
+                    let mut frame = frame.clone();
+                    let sprite = |image: &Option<crate::menu_cursor::SkinImage>| {
+                        let image = (*image)?;
+                        match self.builder_textures.get(image)? {
+                            TextureState::Ready(region) => {
+                                Some(slam_ui::skin_builder::Preview::Image(
+                                    slam_ui::skin_builder::PreviewSprite {
+                                        texture: region.texture,
+                                        uv: region.uv,
+                                        size: [region.size.width as f32, region.size.height as f32],
+                                        density: image.scale,
+                                    },
+                                ))
+                            }
+                            TextureState::Pending | TextureState::Failed(_) => None,
+                        }
+                    };
+                    if let Some(now) = sprite(&images[0]) {
+                        frame.now = now;
+                    }
+                    if let Some(selected) = sprite(&images[1]) {
+                        frame.selected = selected;
+                    }
+                    let layout =
+                        slam_ui::skin_builder::BuilderLayout::new(width, height, &self.theme);
+                    self.builder.push(
+                        &mut self.shapes,
+                        &mut self.text,
+                        &mut self.glyphs,
+                        &frame,
+                        &layout,
+                        layer.pose.opacity,
+                        r.white,
+                        info.wait.woke_ns,
                     );
                 }
                 // Drawn whole, without the transition's slide.
@@ -6045,6 +6165,16 @@ fn run_with<B: render::Backend>(
     let localizer = Arc::new(interface_localizer(&settings)?);
     let mut state = ShellState::new(theme, pixels_w as f32, pixels_h as f32, pixels_per_point)
         .with_settings(settings.clone())
+        .with_profiles(
+            crate::settings::Dirs::detect()
+                .map(|dirs| {
+                    crate::skin_profiles::list_for(
+                        &dirs.skin_profiles(),
+                        settings.skin.name.as_deref(),
+                    )
+                })
+                .unwrap_or_default(),
+        )
         .with_devices(output_devices(&settings.audio));
     state.set_localizer(Arc::clone(&localizer));
     // The intro flies into the menu's title, in the language the menu opens in (ADR-0114).
@@ -6068,6 +6198,7 @@ fn run_with<B: render::Backend>(
         toast: mut toast_view,
         toolbar: mut toolbar_view,
         loader: loader_view,
+        builder: builder_view,
         ..
     } = language::interface_views(&registry, theme, &localizer, state.rows(), &settings);
     // Its first showing would otherwise lay out and grow its lines in a frame (ADR-0145).
@@ -6222,6 +6353,31 @@ fn run_with<B: render::Backend>(
         Err(e) => {
             tracing::warn!("menu cursor: cannot start the loader: {e}");
             None
+        }
+    };
+    // The skin builder's thread (ADR-0193); it ends once the update side drops its link.
+    let mut builder_thread = None;
+    let mut builder_shown = None;
+    let mut profile_views = None;
+    let builder_uploads = {
+        let (registry, localizer) = (Arc::clone(&registry), Arc::clone(&localizer));
+        let dropdown: crate::skin_builder::ProfileDropdown = Box::new(move |names| {
+            let options = rows::profile_options(&localizer, names);
+            DropdownView::new(Arc::clone(&registry), theme, &options)
+        });
+        let profiles: Arc<[String]> = state.rows().profiles().into();
+        match crate::skin_builder::spawn(&TextureLoaderConfig::new(limits), profiles, dropdown) {
+            Ok((link, uploads, shown, views, thread)) => {
+                state = state.with_builder_link(link);
+                builder_thread = Some(thread);
+                builder_shown = Some(shown);
+                profile_views = Some(views);
+                Some(uploads)
+            }
+            Err(e) => {
+                tracing::warn!("skin builder: cannot start the loader: {e}");
+                None
+            }
         }
     };
     // The skin's results screen images; it ends once the update side drops its link.
@@ -6490,6 +6646,9 @@ fn run_with<B: render::Backend>(
         toast: toast_view,
         toolbar: toolbar_view,
         loader: loader_view,
+        builder: builder_view,
+        builder_textures: crate::skin_builder::BuilderTextures::new(builder_uploads, builder_shown),
+        profile_views,
         languages: language_views,
         swap: LanguageSwap::default(),
         backgrounds,
@@ -6598,6 +6757,9 @@ fn run_with<B: render::Backend>(
         let _ = thread.join();
     }
     if let Some(thread) = ranking_thread {
+        let _ = thread.join();
+    }
+    if let Some(thread) = builder_thread {
         let _ = thread.join();
     }
     if let Some(thread) = saver_thread {

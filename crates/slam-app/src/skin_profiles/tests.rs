@@ -74,3 +74,76 @@ fn an_unreadable_profile_falls_back_to_the_skin() {
     assert!(chain.base().beatmap_first());
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn list_create_rename_and_delete_profiles() {
+    let dir = temp_dir().join("skin-profiles");
+    assert!(list(&dir).is_empty());
+    let a = create(&dir, "Profile", Some("Rafis")).unwrap();
+    let b = create(&dir, "Profile", None).unwrap();
+    assert_eq!((a.as_str(), b.as_str()), ("Profile 1", "Profile 2"));
+    assert_eq!(list(&dir), ["Profile 1", "Profile 2"]);
+    let (loaded, _) = SkinProfile::load(&profile_file(&dir, &a)).unwrap();
+    assert_eq!(loaded.base.as_deref(), Some("Rafis"));
+
+    std::fs::create_dir_all(dir.join("Profile 1")).unwrap();
+    std::fs::write(dir.join("Profile 1").join("cursor.png"), b"x").unwrap();
+    assert!(
+        rename(&dir, "Profile 1", "Profile 2").is_err(),
+        "name taken"
+    );
+    assert!(rename(&dir, "Profile 1", "a/b").is_err(), "not a name");
+    rename(&dir, "Profile 1", "Mine").unwrap();
+    assert_eq!(list(&dir), ["Mine", "Profile 2"]);
+    assert!(dir.join("Mine").join("cursor.png").is_file());
+    assert!(!dir.join("Profile 1").exists());
+
+    delete(&dir, "Mine").unwrap();
+    assert_eq!(list(&dir), ["Profile 2"]);
+    assert!(!dir.join("Mine").exists());
+    delete(&dir, "Gone").unwrap();
+}
+
+#[test]
+fn profile_names() {
+    assert!(is_profile_name("My skin 2"));
+    for bad in [
+        "", " a", "a ", ".", "..", "a.", "a/b", "a\\b", "c:", "a?", "a|b",
+    ] {
+        assert!(!is_profile_name(bad), "{bad:?}");
+    }
+}
+
+#[test]
+fn a_dropped_file_becomes_the_element_s_own_file() {
+    let root = temp_dir();
+    let dir = root.join("skin-profiles");
+    let name = create(&dir, "Profile", None).unwrap();
+    let cursor = slam_skin::registry::element("cursor").unwrap();
+    assert!(!has_own_files(&dir, &name, cursor));
+    let dropped = root.join("art@2x.png");
+    std::fs::write(&dropped, b"png").unwrap();
+    let copy = add_own_file(&dir, &name, cursor, &dropped).unwrap();
+    assert_eq!(copy.as_deref(), Some("cursor@2x.png"));
+    assert!(has_own_files(&dir, &name, cursor));
+    let (profile, _) = SkinProfile::load(&profile_file(&dir, &name)).unwrap();
+    assert_eq!(
+        profile.source("cursor"),
+        Some(&slam_skin::profile::ElementSource::Files)
+    );
+    let text = root.join("readme.txt");
+    std::fs::write(&text, b"t").unwrap();
+    assert_eq!(add_own_file(&dir, &name, cursor, &text).unwrap(), None);
+}
+
+#[test]
+fn presets_are_listed_under_their_skin() {
+    let dir = temp_dir().join("skin-profiles");
+    create(&dir, "A", Some("Rafis")).unwrap();
+    create(&dir, "B", None).unwrap();
+    create(&dir, "C", Some("Rafis")).unwrap();
+    std::fs::write(dir.join("broken.json"), "{").unwrap();
+    assert_eq!(list_for(&dir, Some("Rafis")), ["A 1", "C 1"]);
+    assert_eq!(list_for(&dir, None), ["B 1"]);
+    assert!(list_for(&dir, Some("Other")).is_empty());
+}
