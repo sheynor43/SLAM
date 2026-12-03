@@ -378,12 +378,23 @@ fn menu_ignores_song_select_keys() {
 }
 
 #[test]
-fn songs_flag() {
-    let parse = |args: &[&str]| parse_songs(args.iter().map(|s| s.to_string()));
-    assert_eq!(parse(&[]), Ok(None));
-    assert_eq!(parse(&["--songs", "S"]), Ok(Some(PathBuf::from("S"))));
+fn songs_flag_and_files() {
+    let parse = |args: &[&str]| parse_args(args.iter().map(|s| s.to_string()));
+    assert_eq!(parse(&[]), Ok(GameArgs::default()));
+    assert_eq!(
+        parse(&["--songs", "S"]).map(|a| a.songs),
+        Ok(Some(PathBuf::from("S")))
+    );
     assert!(parse(&["--songs"]).is_err());
     assert!(parse(&["--what"]).is_err());
+    assert!(parse(&["notes.txt"]).is_err());
+    assert_eq!(
+        parse(&["/x/a.SLAMHUD", "--songs", "S", "b.osz"]),
+        Ok(GameArgs {
+            songs: Some(PathBuf::from("S")),
+            open: vec![PathBuf::from("/x/a.SLAMHUD"), PathBuf::from("b.osz")],
+        })
+    );
 }
 
 /// A shell in the song select at rest over two published sets.

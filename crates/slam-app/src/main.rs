@@ -119,8 +119,8 @@ fn run_game(args: Vec<String>) -> ExitCode {
     let log = logging::init_with_file(dirs.as_ref().map(logging::log_dir).as_deref());
     logging::install_panic_hook();
     logging::log_start(&args);
-    let songs = match shell::parse_songs(args) {
-        Ok(songs) => songs,
+    let parsed = match shell::parse_args(args) {
+        Ok(parsed) => parsed,
         Err(e) => {
             eprintln!("{e}\n{}", shell::USAGE);
             return ExitCode::FAILURE;
@@ -128,7 +128,7 @@ fn run_game(args: Vec<String>) -> ExitCode {
     };
     let ended = std::panic::catch_unwind(move || {
         logging::debug_panic();
-        shell::run(shell::load_settings(songs))
+        shell::run(shell::load_settings(parsed.songs), parsed.open)
     });
     let error = match ended {
         Ok(Ok(())) => return ExitCode::SUCCESS,

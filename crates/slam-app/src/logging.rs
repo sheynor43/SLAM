@@ -92,7 +92,10 @@ pub fn starts_the_game(args: &[String]) -> bool {
     match args.first().map(String::as_str) {
         None => true,
         Some("--help" | "-h") => false,
-        Some(arg) => arg.starts_with("--"),
+        // A file to import (ADR-0197): no command has an import extension.
+        Some(arg) => {
+            arg.starts_with("--") || crate::import::classify(std::path::Path::new(arg)).is_some()
+        }
     }
 }
 

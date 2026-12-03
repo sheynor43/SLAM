@@ -134,11 +134,12 @@ pub fn pinnable_setting_names() -> impl Iterator<Item = String> {
 pub use rows::{Row, Rows, SECTIONS, round_for_save};
 pub use updates::TOAST_READY as TOAST_UPDATE_READY;
 
-pub const USAGE: &str = "usage: slam-app [--songs DIR]\n\
+pub const USAGE: &str = "usage: slam-app [--songs DIR] [FILE...]\n\
                          slam-app [bench|click|click-analyze|play|i18n] ...\n\
                          without a command, opens the window with the main menu; --songs is \
                          the folder of beatmap sets (as stable's Songs) and overrides \
-                         paths.songs of slam.toml";
+                         paths.songs of slam.toml; each FILE (.osz, .olz, .osk, .osr, \
+                         .slamhud) is imported as if dropped on the window";
 
 /// Textures of the draw thread: the white square, the glyph pages and the song select's
 /// backgrounds.
@@ -1574,9 +1575,11 @@ impl ShellState {
                 down: true,
             } if self.toast.press(x, y, &layout, now_ns) => {
                 // One copy per click, as opening a link (ADR-0154).
-                if self.toast.frame().variant == slam_ui::toast::REPLAY_SAVED
-                    && let Some(path) = &self.toast_path
-                {
+                let shows_file = matches!(
+                    self.toast.frame().variant,
+                    slam_ui::toast::REPLAY_SAVED | crate::import::TOAST_LAYOUT_EXPORTED
+                );
+                if shows_file && let Some(path) = &self.toast_path {
                     crate::reveal::reveal(path.clone());
                 }
                 let variant = self.toast.frame().variant;
@@ -2307,6 +2310,7 @@ impl ShellState {
             let targets = crate::import::Targets {
                 songs: self.settings.paths.songs.clone(),
                 replays: imports.replays.clone(),
+                hud_layouts: imports.hud_layouts.clone(),
             };
             imports
                 .importer
@@ -2316,16 +2320,23 @@ impl ShellState {
             return;
         };
         let mut rescan = false;
+        let mut layouts = false;
         while let Some(report) = imports.importer.poll() {
             rescan |= matches!(
                 report.result,
                 Ok(crate::import::Kind::Beatmap | crate::import::Kind::Skin)
             );
+            layouts |= matches!(report.result, Ok(crate::import::Kind::HudLayout));
             self.toast
                 .show_variant(crate::import::variant(&report.result), now_ns);
         }
         if rescan && let Some(songs) = &mut self.songs {
             songs.rescan();
+        }
+        // The new layout shows in the settings and on the layouts screen (ADR-0197).
+        if layouts {
+            self.layouts_link
+                .send(crate::hud_layouts::worker::Request::List);
         }
     }
 
@@ -6047,16 +6058,27 @@ fn results_label_key(kind: StatKind) -> &'static str {
 }
 
 /// Parses the arguments of the window: `--songs DIR`.
-pub fn parse_songs<I: IntoIterator<Item = String>>(args: I) -> Result<Option<PathBuf>, String> {
-    let mut songs = None;
+/// The game's command line: the songs folder and the files to import (ADR-0197).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct GameArgs {
+    pub songs: Option<PathBuf>,
+    /// Files with an import extension, imported as if dropped on the window.
+    pub open: Vec<PathBuf>,
+}
+
+pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<GameArgs, String> {
+    let mut parsed = GameArgs::default();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--songs" => songs = Some(args.next().ok_or("--songs needs a value")?.into()),
+            "--songs" => parsed.songs = Some(args.next().ok_or("--songs needs a value")?.into()),
+            _ if crate::import::classify(Path::new(&arg)).is_some() => {
+                parsed.open.push(arg.into());
+            }
             _ => return Err(format!("unexpected argument {arg}")),
         }
     }
-    Ok(songs)
+    Ok(parsed)
 }
 
 /// The settings of `slam.toml` in the settings folder, created with the defaults if missing;
@@ -6125,7 +6147,7 @@ fn with_songs(mut settings: Settings, songs: Option<PathBuf>) -> Settings {
 
 /// Opens the window with the main menu and runs until it is closed. With a songs folder, the
 /// song select lists the beatmap sets of that folder.
-pub fn run(settings: Settings) -> Result<(), String> {
+pub fn run(settings: Settings, open: Vec<PathBuf>) -> Result<(), String> {
     // Read once, before SDL starts; a change at runtime waits for a restart (ADR-0097).
     slam_input::set_video_driver(settings.window.video_driver);
     let (state, position) = (settings.window.state(), settings.window.windowed_position);
@@ -6140,17 +6162,17 @@ pub fn run(settings: Settings) -> Result<(), String> {
         settings.window.renderer.to_backend(),
         slam_input::PriorityRequest::High,
         window,
-        App(settings),
+        App(settings, open),
     )?
 }
 
-struct App(Settings);
+struct App(Settings, Vec<PathBuf>);
 
 impl WithBackend for App {
     type Output = Result<(), String>;
 
     fn run<B: render::Backend>(self, window: InputWindow, opened: Opened<B>) -> Self::Output {
-        run_with(self.0, window, opened)
+        run_with(self.0, self.1, window, opened)
     }
 }
 
@@ -6203,6 +6225,7 @@ pub fn interface_theme(live: &Settings, committed: &Settings) -> Theme {
 
 fn run_with<B: render::Backend>(
     settings: Settings,
+    open: Vec<PathBuf>,
     mut window: InputWindow,
     opened: Opened<B>,
 ) -> Result<(), String> {
@@ -6480,12 +6503,17 @@ fn run_with<B: render::Backend>(
     // Files dropped on the window are imported on a thread of their own (ADR-0169).
     match crate::import::Importer::spawn() {
         Ok(importer) => {
-            let (drops, callback) = crate::import::drop_queue();
+            let (drops, mut callback) = crate::import::drop_queue();
+            // Files from the command line wait in the queue as dropped ones (ADR-0197).
+            for path in open {
+                callback(path);
+            }
             window.set_drop_callback(callback);
             state = state.with_imports(crate::import::Imports {
                 drops,
                 importer,
                 replays: Dirs::detect().map(|dirs| dirs.replays()),
+                hud_layouts: Dirs::detect().map(|dirs| dirs.hud_layouts()),
             });
         }
         Err(e) => tracing::warn!("import: cannot start the thread: {e}"),
