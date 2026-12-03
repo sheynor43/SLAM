@@ -80,6 +80,8 @@ pub struct PlayOptions {
     pub game_scale: f32,
     /// The chosen skin's folder (ADR-0051); `None` plays on the default skin.
     pub skin: Option<PathBuf>,
+    /// The chosen skin profile (ADR-0192), played instead of `skin` when it reads.
+    pub skin_profile: Option<crate::skin_profiles::ProfileChoice>,
     /// The mods the player selected; the settings' fixed field is replaced by this.
     pub mods: ModSet,
 }
@@ -315,6 +317,7 @@ pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTras
                     config.settings.cursor_scheme = options.cursor_scheme;
                     config.settings.positional_hitsounds_level = options.positional_hitsounds_level;
                     config.settings.skin = options.skin;
+                    config.settings.skin_profile = options.skin_profile;
                     config.settings.mods = options.mods;
                     // The generation first: a switch while laying out shows next time.
                     let current = config.localizer.generation();
@@ -392,6 +395,7 @@ mod tests {
             hud_layout: "builtin:stable".into(),
             game_scale: 1.0,
             skin: None,
+            skin_profile: None,
             mods: ModSet::default(),
         }
     }

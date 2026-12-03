@@ -584,7 +584,7 @@ impl JudgementView {
             style: JudgementStyle {
                 // The version the skin source gives: the first skin that has one (not the
                 // beatmap's).
-                miss_falls: VersionRules::of_chain(skins).miss_falls,
+                miss_falls: VersionRules::of_view(skins.element("judgements")).miss_falls,
                 hit_lighting,
             },
             colours,
@@ -806,9 +806,19 @@ const SLOT_RESULTS: [HitResult; PIECE_SLOTS] = [
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacySkin.cs (GetDrawableComponent, getParticleTexture, getJudgementAnimation)
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Skinning/Legacy/OsuLegacySkinTransformer.cs (GetDrawableComponent)
 pub fn piece_sources(skins: &SkinChain) -> [PieceSource; PIECE_SLOTS] {
+    // With a skin profile (ADR-0192) slider ticks and ends, and their misses, follow the
+    // source of the slider point element; the other results that of the judgements.
+    let judgements = skins.element("judgements");
+    let points = skins.element("slider-point-judgements");
     SLOT_RESULTS.map(|result| {
-        skins
-            .sources()
+        let view = match result {
+            HitResult::LargeTickHit
+            | HitResult::SliderTailHit
+            | HitResult::LargeTickMiss
+            | HitResult::IgnoreMiss => points,
+            _ => judgements,
+        };
+        view.sources()
             .find_map(|(_, skin)| piece_source(skin, result))
             .unwrap_or_default()
     })

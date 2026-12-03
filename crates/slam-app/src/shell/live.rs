@@ -184,6 +184,18 @@ fn service_options(gameplay: &crate::settings::Gameplay) -> slam_play::service::
     }
 }
 
+/// The skin profile of `settings` (ADR-0192): its file in the data folder and the `Skins`
+/// folder next to the songs folder; `None` without a profile name, data folder or songs folder.
+pub fn skin_profile(settings: &Settings) -> Option<crate::skin_profiles::ProfileChoice> {
+    let name = settings.skin.profile.as_deref()?;
+    let profiles = crate::settings::Dirs::detect()?.skin_profiles();
+    Some(crate::skin_profiles::ProfileChoice {
+        file: crate::skin_profiles::profile_file(&profiles, name),
+        skins_root: skins::skins_root(settings.paths.songs.as_deref()?)?,
+        beatmap_first: settings.gameplay.beatmap_skin_over_profile,
+    })
+}
+
 /// What the next play takes from the settings, prepared on the loader thread.
 pub fn play_options(settings: &Settings) -> PlayOptions {
     PlayOptions {
@@ -219,6 +231,7 @@ pub fn play_options(settings: &Settings) -> PlayOptions {
             settings.paths.songs.as_deref(),
             settings.skin.name.as_deref(),
         ),
+        skin_profile: skin_profile(settings),
         mods: ModSet::default(),
     }
 }
@@ -455,6 +468,7 @@ mod tests {
                 hud_layout: "my-hud".into(),
                 game_scale: 1.0,
                 skin: None,
+                skin_profile: None,
                 mods: ModSet::default(),
             }
         );

@@ -234,12 +234,13 @@ impl CursorSkinConfig {
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/UI/Cursor/OsuCursor.cs (SkinChanged)
     pub fn new(skins: &SkinChain) -> Self {
         let sources = CursorSources::new(skins);
-        let cursor = sources.cursor.map(|s| skins.skin(s));
-        let trail = sources.trail.map(|s| skins.skin(s));
+        let cursor_view = skins.element("cursor");
+        let cursor = sources.cursor.map(|s| cursor_view.skin(s));
+        let trail = sources.trail.map(|s| skins.element("cursor-trail").skin(s));
         CursorSkinConfig {
             centre: cursor.is_none_or(|s| s.cursor_centre()),
             rotate: cursor.is_none_or(|s| s.cursor_rotate()),
-            expand: skins
+            expand: cursor_view
                 .config(|s| s.setting_bool("CursorExpand"))
                 .is_none_or(|f| f.value),
             trail_rotate: trail.is_none_or(|s| s.cursor_trail_rotate()),
@@ -248,6 +249,7 @@ impl CursorSkinConfig {
             disjoint: cursor.is_none_or(|s| s.texture("cursormiddle").is_none()),
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Skinning/Legacy/LegacyCursorParticles.cs (load)
             star_colour: skins
+                .element("cursor-particles")
                 .config(|s| s.custom_colour("StarBreakAdditive"))
                 .map_or(crate::particles::DEFAULT_STAR_COLOUR, |f| {
                     crate::spinners::rgba(f.value)
@@ -268,8 +270,12 @@ pub struct CursorSources {
 impl CursorSources {
     pub fn new(skins: &SkinChain) -> Self {
         CursorSources {
-            cursor: skins.find_provider(|s| s.texture("cursor").is_some()),
-            trail: skins.find_provider(|s| s.texture("cursortrail").is_some()),
+            cursor: skins
+                .element("cursor")
+                .find_provider(|s| s.texture("cursor").is_some()),
+            trail: skins
+                .element("cursor-trail")
+                .find_provider(|s| s.texture("cursortrail").is_some()),
         }
     }
 }

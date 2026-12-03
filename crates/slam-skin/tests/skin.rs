@@ -876,3 +876,148 @@ fn font_keys_in_other_ruleset_sections_are_ignored() {
     assert_eq!(skin.combo_overlap(), 3.0);
     assert_eq!(skin.hit_circle_prefix(), "default");
 }
+
+#[test]
+fn element_view_takes_files_keys_and_version_from_its_source() {
+    let base = TempSkin::new()
+        .with(&["cursor.png", "hitcircle.png", "hitcircleoverlay.png"])
+        .ini("[General]\nVersion: 1.0\nCursorExpand: 1\n");
+    let other = TempSkin::new()
+        .with(&["cursor.png"])
+        .ini("[General]\nVersion: 2.5\nCursorExpand: 0\n");
+    let default = TempSkin::new().with(&["cursor.png", "cursortrail.png", "hitcircle.png"]);
+    let mut chain = SkinChain::new(Some(base.load()), default.load());
+    assert!(chain.set_override("cursor", Some(other.load())));
+
+    let cursor = chain.element("cursor");
+    let found = cursor.texture("cursor").unwrap();
+    assert_eq!(found.source, SkinSource::User);
+    assert!(found.value.path.starts_with(&other.0));
+    // Missing in the source: the default skin, not the base skin.
+    assert_eq!(
+        cursor.texture("cursortrail").unwrap().source,
+        SkinSource::Default
+    );
+    assert!(
+        !cursor
+            .config(|s| s.setting_bool("CursorExpand"))
+            .unwrap()
+            .value
+    );
+    assert_eq!(
+        cursor.skin(SkinSource::User).version(),
+        SkinVersion::new(25, 1)
+    );
+
+    // Other elements and the base view stay on the base skin; the chain finds the element
+    // that owns a texture name.
+    let circle = chain.element("hitcircle").texture("hitcircle").unwrap();
+    assert!(circle.value.path.starts_with(&base.0));
+    assert!(
+        chain
+            .base()
+            .texture("cursor")
+            .unwrap()
+            .value
+            .path
+            .starts_with(&base.0)
+    );
+    assert!(
+        chain
+            .texture("cursor")
+            .unwrap()
+            .value
+            .path
+            .starts_with(&other.0)
+    );
+    assert_eq!(chain.skin(SkinSource::User).version(), SkinVersion::V1);
+    assert_eq!(chain.overridden().collect::<Vec<_>>(), ["cursor"]);
+}
+
+#[test]
+fn element_from_the_default_skin_and_unknown_ids() {
+    let base = TempSkin::new().with(&["hitcircle.png"]);
+    let default = TempSkin::new().with(&["hitcircle.png"]);
+    let mut chain = SkinChain::new(Some(base.load()), default.load());
+    assert!(!chain.set_override("no-such-element", None));
+    assert!(chain.set_override("hitcircle", None));
+    let found = chain.element("hitcircle").texture("hitcircle").unwrap();
+    assert_eq!(found.source, SkinSource::Default);
+    assert!(found.value.path.starts_with(&default.0));
+}
+
+#[test]
+fn beatmap_skin_order_with_a_profile() {
+    let base = TempSkin::new().with(&["hitcircle.png"]);
+    let beatmap = TempSkin::new().with(&["hitcircle.png"]);
+    let default = TempSkin::new().with(&["hitcircle.png"]);
+    let map_skin = || Some(Skin::load_beatmap(&beatmap.0, b"osu file format v14\n").unwrap());
+    let first = SkinChain::new(Some(base.load()), default.load()).with_beatmap(map_skin());
+    assert_eq!(
+        first.texture("hitcircle").unwrap().source,
+        SkinSource::Beatmap
+    );
+    let after = SkinChain::new(Some(base.load()), default.load())
+        .with_beatmap(map_skin())
+        .with_beatmap_first(false);
+    assert_eq!(after.texture("hitcircle").unwrap().source, SkinSource::User);
+    let order: Vec<_> = after.sources().map(|(s, _)| s).collect();
+    assert_eq!(
+        order,
+        [SkinSource::User, SkinSource::Beatmap, SkinSource::Default]
+    );
+}
+
+#[test]
+fn samples_follow_the_element_that_owns_them() {
+    assert_eq!(
+        registry::sample_element("Gameplay/normal-hitclap2.wav").map(|e| e.id),
+        Some("hitsounds-normal")
+    );
+    assert_eq!(
+        registry::sample_element("SOFT-HITNORMAL").map(|e| e.id),
+        Some("hitsounds-soft")
+    );
+    assert!(registry::sample_element("nothing-like-this").is_none());
+
+    let base = TempSkin::new().with(&["normal-hitnormal.wav", "soft-hitnormal.wav"]);
+    let other = TempSkin::new().with(&["normal-hitnormal.wav"]);
+    let default = TempSkin::new().with(&["normal-hitnormal.wav"]);
+    let mut chain = SkinChain::new(Some(base.load()), default.load());
+    chain.set_override("hitsounds-normal", Some(other.load()));
+    assert!(
+        chain
+            .sample("normal-hitnormal")
+            .unwrap()
+            .value
+            .starts_with(&other.0)
+    );
+    assert!(
+        chain
+            .sample("soft-hitnormal")
+            .unwrap()
+            .value
+            .starts_with(&base.0)
+    );
+}
+
+#[test]
+fn textures_follow_the_element_that_owns_them() {
+    let owner = |name| registry::texture_element(name).map(|e| e.id);
+    assert_eq!(owner("CURSOR@2x.png"), Some("cursor"));
+    assert_eq!(owner("sliderb7"), Some("slider-ball"));
+    assert_eq!(owner("followpoint-3"), Some("follow-point"));
+    assert_eq!(owner("spinner-middle2"), Some("spinner-new-style"));
+    assert_eq!(owner("default-1"), None);
+
+    let base = TempSkin::new().with(&["sliderb0.png", "pause-overlay.png"]);
+    let other = TempSkin::new().with(&["sliderb0.png", "sliderb1.png"]);
+    let default = TempSkin::new().with(&["sliderb0.png"]);
+    let mut chain = SkinChain::new(Some(base.load()), default.load());
+    chain.set_override("slider-ball", Some(other.load()));
+    let ball = chain.animation("sliderb", anim_opts("")).unwrap();
+    assert_eq!(ball.value.frames.len(), 2);
+    assert!(ball.value.frames[0].path.starts_with(&other.0));
+    let pause = chain.texture("pause-overlay").unwrap();
+    assert!(pause.value.path.starts_with(&base.0));
+}

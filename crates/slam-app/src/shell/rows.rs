@@ -294,6 +294,8 @@ pub enum Row {
     /// Whether the screen before play shows (ADR-0190).
     PlayerLoader,
     BeatmapSkins,
+    /// With a skin profile, the beatmap's skin before it (ADR-0192).
+    BeatmapSkinOverProfile,
     BeatmapColours,
     BeatmapHitsounds,
     /// The cursor of the menus; applies live (ADR-0124).
@@ -400,7 +402,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 122] = [
+    pub const ALL: [Row; 123] = [
         Row::MasterVolume,
         Row::MusicVolume,
         Row::MenuMusic,
@@ -460,6 +462,7 @@ impl Row {
         Row::Skin,
         Row::PlayerLoader,
         Row::BeatmapSkins,
+        Row::BeatmapSkinOverProfile,
         Row::BeatmapColours,
         Row::BeatmapHitsounds,
         Row::MenuCursor,
@@ -685,6 +688,7 @@ impl Row {
             // cursor (ADR-0133). The rows show in the order of `Row::ALL`.
             Row::Skin
             | Row::BeatmapSkins
+            | Row::BeatmapSkinOverProfile
             | Row::BeatmapColours
             | Row::BeatmapHitsounds
             | Row::MenuCursor
@@ -838,6 +842,7 @@ impl Row {
             Row::SongSelectThumbnails => "settings-song-select-thumbnails",
             Row::SongSelectThumbnailStyle => "settings-song-select-thumbnail-style",
             Row::BeatmapSkins => "settings-gameplay-beatmap-skins",
+            Row::BeatmapSkinOverProfile => "settings-gameplay-beatmap-skin-over-profile",
             Row::BeatmapColours => "settings-gameplay-beatmap-colours",
             Row::BeatmapHitsounds => "settings-gameplay-beatmap-hitsounds",
             Row::AlwaysPlayFirstComboBreak => "settings-gameplay-always-play-first-combo-break",
@@ -1663,6 +1668,9 @@ impl Rows {
             Row::BeatmapSkins => RowKind::Toggle {
                 value: s.gameplay.beatmap_skins,
             },
+            Row::BeatmapSkinOverProfile => RowKind::Toggle {
+                value: s.gameplay.beatmap_skin_over_profile,
+            },
             Row::PlayerLoader => RowKind::Toggle {
                 value: s.gameplay.player_loader,
             },
@@ -1838,6 +1846,9 @@ impl Rows {
             }
             (Row::ShowFps, RowValue::Toggle(v)) => settings.frame.show_fps = v,
             (Row::BeatmapSkins, RowValue::Toggle(v)) => settings.gameplay.beatmap_skins = v,
+            (Row::BeatmapSkinOverProfile, RowValue::Toggle(v)) => {
+                settings.gameplay.beatmap_skin_over_profile = v;
+            }
             (Row::PlayerLoader, RowValue::Toggle(v)) => settings.gameplay.player_loader = v,
             (Row::BeatmapColours, RowValue::Toggle(v)) => settings.gameplay.beatmap_colours = v,
             (Row::BeatmapHitsounds, RowValue::Toggle(v)) => settings.gameplay.beatmap_hitsounds = v,
@@ -3145,6 +3156,11 @@ mod tests {
         rows.apply(&mut s, index(Row::Dim), RowValue::Slider(7.0));
         rows.apply(&mut s, index(Row::GlobalOffset), RowValue::Slider(-3.0));
         rows.apply(&mut s, index(Row::BeatmapSkins), RowValue::Toggle(false));
+        rows.apply(
+            &mut s,
+            index(Row::BeatmapSkinOverProfile),
+            RowValue::Toggle(true),
+        );
         rows.apply(&mut s, index(Row::BeatmapColours), RowValue::Toggle(false));
         rows.apply(&mut s, index(Row::SnakingIn), RowValue::Toggle(true));
         rows.apply(&mut s, index(Row::SnakingOut), RowValue::Toggle(true));
@@ -3198,6 +3214,7 @@ mod tests {
         assert_eq!(s.gameplay.dim, 0.07);
         assert_eq!(s.timing.global_offset_ms, -3.0);
         assert!(!s.gameplay.beatmap_skins);
+        assert!(s.gameplay.beatmap_skin_over_profile);
         assert!(!s.gameplay.beatmap_colours);
         assert!(s.gameplay.snaking_in);
         assert!(s.gameplay.snaking_out);
@@ -3501,6 +3518,7 @@ mod tests {
         for row in [
             Row::Skin,
             Row::BeatmapSkins,
+            Row::BeatmapSkinOverProfile,
             Row::BeatmapColours,
             Row::BeatmapHitsounds,
             Row::MenuCursor,

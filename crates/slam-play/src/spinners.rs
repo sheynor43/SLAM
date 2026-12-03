@@ -29,7 +29,7 @@ use slam_osu::{Beatmap, Vec2};
 use slam_render::atlas::UvRect;
 use slam_render::sprite::{Sprite, SpriteBatch};
 use slam_render::{Blend, Color};
-use slam_skin::{Rgba, SkinChain, SkinSource};
+use slam_skin::{Rgba, SkinChain, SkinSource, SkinView};
 
 use crate::circles::{CircleMods, Easing, Kind, SkinSprite, Track, centred, to_linear, to_srgb};
 use crate::fail::FailFrame;
@@ -520,11 +520,19 @@ impl SpinnerStyle {
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Skinning/Legacy/LegacyNewStyleSpinner.cs (load, Update)
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Skinning/Legacy/LegacyOldStyleSpinner.cs (load)
     pub fn new(mods: CircleMods, skins: &SkinChain) -> Self {
+        // A skin profile may take the old and the new style from different skins (ADR-0192):
+        // each layer is asked in turn, the old style in its view, the new style in its own.
+        let old = skins.element("spinner-old-style");
+        let new = skins.element("spinner-new-style");
         // Each skin's transformer is asked in turn, and looks only at its own textures.
-        let kind = skins.sources().find_map(|(_, skin)| {
-            if skin.texture("spinner-background").is_some() {
+        let kind = old.order().into_iter().find_map(|source| {
+            let has = |view: SkinView<'_>, name: &str| {
+                view.layer(source)
+                    .is_some_and(|s| s.texture(name).is_some())
+            };
+            if has(old, "spinner-background") {
                 Some(SpinnerKind::OldStyle)
-            } else if skin.texture("spinner-top").is_some() {
+            } else if has(new, "spinner-top") {
                 Some(SpinnerKind::NewStyle)
             } else {
                 None
@@ -532,28 +540,29 @@ impl SpinnerStyle {
         });
         let approach = match kind {
             Some(SpinnerKind::OldStyle) => true,
-            Some(SpinnerKind::NewStyle) => skins
+            Some(SpinnerKind::NewStyle) => new
                 .find_provider(|s| s.texture("spinner-top").is_some())
                 .is_some_and(|source| source != SkinSource::Default),
             None => false,
         };
-        let background = skins
+        let background = old
             .config(|s| s.custom_colour("SpinnerBackground"))
             .map_or(Rgba::rgb(100, 100, 100), |f| f.value);
         SpinnerStyle {
             kind,
             approach,
-            blink: !skins
+            blink: !old
                 .config(|s| s.setting_bool("SpinnerNoBlink"))
                 .is_some_and(|f| f.value),
             background: rgba(background),
-            turn_ratio: if skins.texture("spinner-middle2").is_some() {
+            turn_ratio: if new.texture("spinner-middle2").is_some() {
                 0.5
             } else {
                 1.0
             },
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacySkinExtensions.cs (GetFontOverlap)
             score_overlap: skins
+                .element("score-font")
                 .config(|s| s.setting_f32("ScoreOverlap"))
                 .map_or(0.0, |f| f.value),
             mods,
@@ -1325,5 +1334,46 @@ mod tests {
             assert_eq!(r, frame_random(1000.0 + f64::from(i) * 0.37, 3));
         }
         assert_ne!(frame_random(1000.0, 3), frame_random(1000.0, 4));
+    }
+
+    #[test]
+    fn a_profile_takes_the_spinner_style_from_each_style_source() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let folder = |files: &[&str]| {
+            let dir = std::env::temp_dir().join(format!(
+                "slam-spinner-profile-{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            for f in files {
+                std::fs::write(dir.join(f), b"x").unwrap();
+            }
+            dir
+        };
+        let base = folder(&["spinner-top.png"]);
+        let old = folder(&["spinner-background.png"]);
+        let default = folder(&[]);
+        let mods = CircleMods {
+            hidden: None,
+            traceable: false,
+            fade_early: false,
+        };
+        let load = |dir: &std::path::Path| slam_skin::Skin::load(dir).unwrap();
+        let mut chain = SkinChain::new(Some(load(&base)), load(&default));
+        assert_eq!(
+            SpinnerStyle::new(mods, &chain).kind,
+            Some(SpinnerKind::NewStyle)
+        );
+        // The old style's source has a background: the user layer draws the old style.
+        chain.set_override("spinner-old-style", Some(load(&old)));
+        assert_eq!(
+            SpinnerStyle::new(mods, &chain).kind,
+            Some(SpinnerKind::OldStyle)
+        );
+        for dir in [base, old, default] {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }

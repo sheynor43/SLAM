@@ -35,6 +35,7 @@ impl LegacyBodyColours {
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Skinning/Legacy/LegacySliderBody.cs (GetBorderColour, GetBodyAccentColour)
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/SkinProvidingContainer.cs (DisableableSkinSource.GetConfig)
     pub fn new(combo: Colour4, skins: &SkinChain) -> Self {
+        let skins = skins.element("slider-body");
         let lookup = |get: fn(&Skin) -> Option<Rgba>| skins.config(get).map(|found| found.value);
         let [r, g, b, _] = lookup(Skin::slider_track_override).map_or(combo, colour4);
         Self {

@@ -329,6 +329,7 @@ settings-song-select-thumbnail-style = Вид миниатюр в списке
 settings-option-thumbnail-style-left = Маленькая, слева
 settings-option-thumbnail-style-full = На всю плашку
 settings-gameplay-beatmap-skins = Скины карт
+settings-gameplay-beatmap-skin-over-profile = Скин карты поверх профиля скина
 settings-gameplay-beatmap-colours = Цвета карты
 settings-gameplay-beatmap-hitsounds = Хитсаунды карты
 settings-gameplay-always-play-first-combo-break = Всегда играть звук первого обрыва комбо

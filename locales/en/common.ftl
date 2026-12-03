@@ -325,6 +325,7 @@ settings-song-select-thumbnail-style = Song list thumbnail style
 settings-option-thumbnail-style-left = Small, left
 settings-option-thumbnail-style-full = Full plate
 settings-gameplay-beatmap-skins = Beatmap skins
+settings-gameplay-beatmap-skin-over-profile = Beatmap skin over skin profile
 settings-gameplay-beatmap-colours = Beatmap colours
 settings-gameplay-beatmap-hitsounds = Beatmap hitsounds
 settings-gameplay-always-play-first-combo-break = Always play first combo break sound

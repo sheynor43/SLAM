@@ -904,6 +904,50 @@ pub fn element(id: &str) -> Option<&'static ElementDef> {
     ELEMENTS.iter().find(|e| e.id == id)
 }
 
+/// The element that owns sample `name`: the name as a skin is asked for it, optionally with a
+/// folder (`Gameplay/normal-hitnormal`), a custom bank number (`normal-hitnormal2`) or an
+/// extension. Case is ignored.
+pub fn sample_element(name: &str) -> Option<&'static ElementDef> {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let stem = SAMPLE_EXTENSIONS
+        .iter()
+        .find_map(|e| last.strip_suffix(e))
+        .unwrap_or(last);
+    let owns = |stem: &str| {
+        ELEMENTS
+            .iter()
+            .find(|e| e.samples.iter().any(|s| s.name.eq_ignore_ascii_case(stem)))
+    };
+    owns(stem).or_else(|| strip_digits(stem).and_then(owns))
+}
+
+/// The element that owns texture `name`: an image name as a skin is asked for it, with or
+/// without `@2x` and an extension, or a frame of an animated image (`sliderb0`,
+/// `followpoint-3`). Font glyphs depend on a skin's prefixes and are not matched. Case is
+/// ignored.
+pub fn texture_element(name: &str) -> Option<&'static ElementDef> {
+    let stem = TEXTURE_EXTENSIONS
+        .iter()
+        .find_map(|e| name.strip_suffix(e))
+        .unwrap_or(name);
+    let stem = stem.strip_suffix("@2x").unwrap_or(stem);
+    let find = |want: &dyn Fn(&TextureDef) -> bool| {
+        ELEMENTS
+            .iter()
+            .find(|e| e.textures.iter().any(|t| t.glyphs.is_none() && want(t)))
+    };
+    find(&|t| t.name.eq_ignore_ascii_case(stem)).or_else(|| {
+        let base = strip_digits(stem)?;
+        find(&|t| match t.animation {
+            Some("") => t.name.eq_ignore_ascii_case(base),
+            Some(sep) => base
+                .strip_suffix(sep)
+                .is_some_and(|b| t.name.eq_ignore_ascii_case(b)),
+            None => false,
+        })
+    })
+}
+
 /// Image extensions the texture loader accepts.
 const TEXTURE_EXTENSIONS: [&str; 2] = [".png", ".jpg"];
 /// Sample extensions the sample store accepts.

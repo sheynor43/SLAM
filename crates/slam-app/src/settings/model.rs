@@ -371,6 +371,10 @@ pub struct SkinSettings {
     /// skin.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Skin profile name, a file in `skin-profiles` of the data folder (ADR-0192); when set and
+    /// readable it is played instead of `name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
 }
 
 /// Audio output and volumes.
@@ -962,6 +966,9 @@ pub struct Gameplay {
     /// Beatmap skin textures and configuration (lazer's `BeatmapSkins`): skin elements from the
     /// beatmap's folder. Colours stay under `beatmap_colours`, samples under `beatmap_hitsounds`.
     pub beatmap_skins: bool,
+    /// With a skin profile, the beatmap's skin comes before the profile, as without one
+    /// (ADR-0192); off: the profile comes first.
+    pub beatmap_skin_over_profile: bool,
     /// Whether the screen before play (beatmap info and quick settings, ADR-0190) shows before a
     /// beatmap starts.
     pub player_loader: bool,
@@ -1043,6 +1050,7 @@ impl Default for Gameplay {
         Gameplay {
             dim: BackgroundSettings::default().dim_level,
             beatmap_skins: true,
+            beatmap_skin_over_profile: false,
             player_loader: true,
             beatmap_colours: true,
             beatmap_hitsounds: true,

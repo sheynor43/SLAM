@@ -225,7 +225,8 @@ impl CircleStyle {
             mods,
             ok_window: windows.window_for(HitResult::Ok),
             meh_window: windows.window_for(HitResult::Meh),
-            number_short_fade: VersionRules::of_chain(skins).number_short_fade,
+            number_short_fade: VersionRules::of_view(skins.element("combo-numbers"))
+                .number_short_fade,
         }
     }
 }
@@ -769,9 +770,11 @@ impl CircleSkinConfig {
     pub fn new(skins: &SkinChain) -> Self {
         CircleSkinConfig {
             overlay_above_number: skins
+                .element("hitcircle")
                 .config(|s| s.setting_bool("HitCircleOverlayAboveNumber"))
                 .is_none_or(|f| f.value),
             overlap: skins
+                .element("combo-numbers")
                 .config(|s| s.setting_f32("HitCircleOverlap"))
                 .map_or(-2.0, |f| f.value),
         }
