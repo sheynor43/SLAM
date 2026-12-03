@@ -83,6 +83,125 @@
       ]
     }
   ],
-  "pause": [],
-  "results": []
+  "pause": [
+    {
+      "component": "pause_background",
+      "anchor": "centre",
+      "origin": "centre",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "component": "pause_title",
+      "anchor": "centre",
+      "origin": "centre",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "component": "pause_buttons",
+      "anchor": "centre",
+      "origin": "centre",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "component": "pause_info",
+      "anchor": "centre",
+      "origin": "centre",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "component": "pause_save_replay",
+      "anchor": "centre",
+      "origin": "centre",
+      "position": [
+        0,
+        0
+      ]
+    }
+  ],
+  "results": [
+    {
+      "component": "results_background",
+      "anchor": "centre",
+      "origin": "centre",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "component": "results_title",
+      "anchor": "centre",
+      "origin": "centre",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "component": "results_rank",
+      "anchor": "centre",
+      "origin": "centre",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "component": "results_info",
+      "anchor": "centre",
+      "origin": "centre",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "component": "results_stats",
+      "anchor": "centre",
+      "origin": "centre",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "component": "results_graph",
+      "anchor": "centre",
+      "origin": "centre",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "component": "results_buttons",
+      "anchor": "centre",
+      "origin": "centre",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "component": "results_hint",
+      "anchor": "centre",
+      "origin": "centre",
+      "position": [
+        0,
+        0
+      ]
+    }
+  ]
 }

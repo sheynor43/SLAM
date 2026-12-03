@@ -290,3 +290,93 @@ fn the_game_scale_grows_an_element_about_its_anchor() {
     assert!((corner[0] - (1280.0 - 15.0 * unit)).abs() < 1e-3);
     assert!((corner[1] - 7.5 * unit).abs() < 1e-3);
 }
+
+#[test]
+fn builtins_fill_the_pause_and_results_sections() {
+    for builtin in [Builtin::Stable, Builtin::Lazer, Builtin::Slam] {
+        let layout = builtin.layout();
+        let pause: Vec<_> = layout.pause.iter().map(|e| e.component.clone()).collect();
+        assert_eq!(
+            pause,
+            [
+                ComponentKind::PauseBackground,
+                ComponentKind::PauseTitle,
+                ComponentKind::PauseButtons,
+                ComponentKind::PauseInfo,
+                ComponentKind::PauseSaveReplay,
+            ]
+        );
+        assert_eq!(layout.results.len(), 8);
+        for element in layout.pause.iter().chain(&layout.results) {
+            assert!(!matches!(element.component, ComponentKind::Unknown(_)));
+            assert_eq!(SlotPlacement::of(element), SlotPlacement::default());
+        }
+    }
+}
+
+#[test]
+fn pause_and_results_kinds_round_trip_by_name() {
+    let text = r#"{"version": 1, "name": "n",
+        "pause": [{"component": "pause_buttons", "anchor": "centre", "origin": "centre", "position": [0, 0]}],
+        "results": [{"component": "results_hint", "anchor": "centre", "origin": "centre", "position": [0, 0]}]}"#;
+    let layout = from_json(text).unwrap();
+    assert_eq!(layout.pause[0].component, ComponentKind::PauseButtons);
+    assert_eq!(layout.results[0].component, ComponentKind::ResultsHint);
+    assert_eq!(from_json(&to_json(&layout)).unwrap(), layout);
+}
+
+#[test]
+fn a_neutral_slot_placement_keeps_the_slot() {
+    let slot = ([100.0, 50.0], [200.0, 80.0]);
+    assert_eq!(
+        SlotPlacement::default().place(slot.0, slot.1, 1280.0, 960.0),
+        slot
+    );
+    let corner = SlotPlacement {
+        anchor: Anchor::BottomRight,
+        origin: Anchor::BottomRight,
+        ..SlotPlacement::default()
+    };
+    assert_eq!(corner.place(slot.0, slot.1, 1280.0, 960.0), slot);
+}
+
+#[test]
+fn a_slot_placement_moves_and_scales_about_the_origin() {
+    // 1280x960: two pixels per screen unit.
+    let moved = SlotPlacement {
+        position: [10.0, -5.0],
+        scale: [2.0, 0.5],
+        ..SlotPlacement::default()
+    };
+    let (at, size) = moved.place([100.0, 50.0], [200.0, 80.0], 1280.0, 960.0);
+    assert_eq!(size, [400.0, 40.0]);
+    // The centre (200, 90) moves by (20, -10).
+    assert_eq!(at, [220.0 - 200.0, 80.0 - 20.0]);
+    let below = SlotPlacement {
+        anchor: Anchor::BottomCentre,
+        origin: Anchor::TopCentre,
+        ..SlotPlacement::default()
+    };
+    assert_eq!(
+        below.place([100.0, 50.0], [200.0, 80.0], 1280.0, 960.0),
+        ([100.0, 130.0], [200.0, 80.0])
+    );
+}
+
+#[test]
+fn a_slot_placement_takes_the_first_element_and_drops_the_mirror() {
+    let mut first = LayoutElement::new(ComponentKind::PauseTitle, Anchor::TopLeft, [1.0, 2.0]);
+    first.scale = [-2.0, 3.0];
+    first.alpha = 0.5;
+    first.visible = false;
+    let second = LayoutElement::new(ComponentKind::PauseTitle, Anchor::Centre, [9.0, 9.0]);
+    let found = SlotPlacement::find(&[first, second], &ComponentKind::PauseTitle);
+    assert_eq!(found.anchor, Anchor::TopLeft);
+    assert_eq!(found.scale, [2.0, 3.0]);
+    assert_eq!(found.text_scale(), 3.0);
+    assert!(!found.visible && found.alpha == 0.5);
+    assert_eq!(
+        SlotPlacement::find(&[], &ComponentKind::PauseInfo),
+        SlotPlacement::default()
+    );
+}

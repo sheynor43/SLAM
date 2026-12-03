@@ -2954,6 +2954,33 @@ fn menu_frames_do_not_allocate() {
             menus.push(menu.snapshot());
         }
     }
+    // The same menus with every part moved and scaled by a layout (ADR-0199).
+    let moved = slam_ui::hud_layout::SlotPlacement {
+        position: [12.0, -8.0],
+        scale: [1.5, 0.75],
+        ..Default::default()
+    };
+    let placement = slam_play::menu_overlay::MenuPlacement {
+        title: moved,
+        buttons: moved,
+        info: moved,
+        save: moved,
+        ..Default::default()
+    };
+    let placed: Vec<MenuSnapshot> = menus
+        .iter()
+        .map(|menu| MenuSnapshot { placement, ..*menu })
+        .collect();
+    assert_no_alloc(|| {
+        for (index, menu) in placed.iter().cycle().take(18).enumerate() {
+            let height = [720.0, 1080.0][index % 2];
+            view.update(1280.0, height, menu);
+            batch.clear();
+            text.clear();
+            view.push_shapes(&mut batch, menu, 100 * MS, WHITE, &pause);
+            view.push_text(&mut text, menu, 100 * MS, &mut glyphs);
+        }
+    });
     assert_no_alloc(|| {
         for (index, menu) in menus.iter().cycle().take(36).enumerate() {
             let height = [720.0, 1080.0, 1.0, 0.0][index % 4];

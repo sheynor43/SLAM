@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use slam_ui::hud_layout::LayoutElement;
 use slam_ui::widgets::DropdownView;
 
 use super::{LayoutEntry, LayoutId, LayoutStore, StoreError};
@@ -38,10 +39,12 @@ pub enum Request {
         dir: PathBuf,
         skin: String,
     },
+    /// Reads the results section of layout `id` (ADR-0199).
+    Results(LayoutId),
 }
 
 /// What the thread answers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Reply {
     /// The layouts as they are now, and the one to select (the copy just made, the one just
     /// renamed).
@@ -66,6 +69,11 @@ pub enum Reply {
     NoLazerLayout,
     /// The lazer layout could not be imported.
     LazerFailed,
+    /// The results section of layout `id`; stable's when it cannot be read (ADR-0199).
+    Results {
+        id: LayoutId,
+        section: Vec<LayoutElement>,
+    },
 }
 
 /// Does one request on `store`.
@@ -99,6 +107,10 @@ pub fn handle(store: &LayoutStore, request: Request) -> Reply {
                 Some(_) => Reply::LazerOffer { dir, skin },
                 None => Reply::NoLazerLayout,
             };
+        }
+        Request::Results(id) => {
+            let section = super::migrate::resolve(Some(store), id.as_str()).results;
+            return Reply::Results { id, section };
         }
         Request::ImportLazer { dir, skin } => {
             return match store.import_lazer(&dir, &skin) {

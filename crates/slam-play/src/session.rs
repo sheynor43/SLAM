@@ -748,6 +748,12 @@ impl PlaySession {
         self.menu.set_style(style, scheme, stable);
     }
 
+    /// Places the pause and fail menus' parts as the active HUD layout's `pause` section
+    /// says (ADR-0199).
+    pub fn set_menu_placement(&mut self, placement: crate::menu_overlay::MenuPlacement) {
+        self.menu.set_placement(placement);
+    }
+
     /// Turns the menus' glow and sheen on or off (ADR-0123).
     pub fn set_menu_effects(&mut self, effects: bool) {
         self.menu.set_effects(effects);

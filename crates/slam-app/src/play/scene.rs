@@ -93,6 +93,8 @@ pub struct PlaySettings {
     pub dim: f64,
     /// The gameplay elements of the active HUD layout (ADR-0109).
     pub hud_layout: Vec<LayoutElement>,
+    /// The pause and fail menus' section of the active HUD layout (ADR-0199).
+    pub pause_layout: Vec<LayoutElement>,
     /// The active layout's `sprites/` folder; `None` for built-in layouts (ADR-0196).
     pub hud_sprites: Option<PathBuf>,
     /// The in-game interface scale the HUD's elements take (ADR-0118).
@@ -139,6 +141,7 @@ impl Default for PlaySettings {
             mods: ModSet::default(),
             dim: BackgroundSettings::default().dim_level,
             hud_layout: Builtin::Stable.layout().gameplay,
+            pause_layout: Builtin::Stable.layout().pause,
             hud_sprites: None,
             game_scale: 1.0,
             snaking: Snaking::default(),
@@ -534,6 +537,9 @@ pub fn prepare(
             .find(|e| e.component == ComponentKind::SkipButton)
             .cloned(),
         skip_style: settings.skip_style,
+        menu_placement: slam_play::menu_overlay::MenuPlacement::from_section(
+            &settings.pause_layout,
+        ),
     };
     Ok(Prepared {
         audio: loaded.audio,
@@ -608,6 +614,8 @@ pub struct PlayScene {
     skip_element: Option<LayoutElement>,
     /// How the skip button looks, as set (ADR-0160).
     skip_style: slam_play::skip::SkipStyle,
+    /// Where the layout puts the pause and fail menus' parts (ADR-0199).
+    menu_placement: slam_play::menu_overlay::MenuPlacement,
     /// The time left in a break (ADR-0142).
     break_countdown: slam_play::break_countdown::BreakCountdownView,
     /// Which service elements the play shows (ADR-0142).
@@ -991,6 +999,12 @@ impl PlayScene {
     /// pause menu needs them (ADR-0122).
     pub fn stable_pause_sizes(&self) -> Option<[[f32; 2]; 3]> {
         self.textures.stable_pause_sizes()
+    }
+
+    /// Where the active layout puts the pause and fail menus' parts, for
+    /// [`slam_play::session::PlaySession::set_menu_placement`] (ADR-0199).
+    pub fn menu_placement(&self) -> slam_play::menu_overlay::MenuPlacement {
+        self.menu_placement
     }
 
     /// Which service elements the play shows, for

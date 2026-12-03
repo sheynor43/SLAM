@@ -10,9 +10,10 @@ use slam_render::textures::TextureId;
 use slam_render::{Extent, Limits, Origin};
 use slam_testkit::assert_no_alloc;
 use slam_text::{FontRegistry, GlyphAtlasConfig, glyph_atlas};
+use slam_ui::hud_layout::SlotPlacement;
 use slam_ui::results::{
     Rank, Results, ResultsData, ResultsInput, ResultsLabels, ResultsLayout, ResultsMods,
-    ResultsStat, ResultsView, StatKind,
+    ResultsPlacement, ResultsStat, ResultsView, StatKind,
 };
 use slam_ui::screen::Pose;
 use slam_ui::theme::Theme;
@@ -151,8 +152,30 @@ fn view_pushes_without_allocating_once_warm() {
 }
 
 #[test]
-#[allow(clippy::field_reassign_with_default, clippy::needless_range_loop)]
 fn stable_view_pushes_without_allocating_once_warm() {
+    stable_view_without_allocating(ResultsPlacement::default());
+}
+
+#[test]
+fn a_placed_stable_view_pushes_without_allocating_once_warm() {
+    let moved = SlotPlacement {
+        position: [12.0, -8.0],
+        scale: [1.5, 0.75],
+        ..SlotPlacement::default()
+    };
+    stable_view_without_allocating(ResultsPlacement {
+        title: moved,
+        rank: moved,
+        info: moved,
+        stats: moved,
+        graph: moved,
+        buttons: moved,
+        ..ResultsPlacement::default()
+    });
+}
+
+#[allow(clippy::field_reassign_with_default, clippy::needless_range_loop)]
+fn stable_view_without_allocating(placement: ResultsPlacement) {
     use slam_render::atlas::UvRect as Uv;
     use slam_ui::results::stable::{Glyph, StableImages, StableSkin, StableSprite};
 
@@ -187,10 +210,12 @@ fn stable_view_pushes_without_allocating_once_warm() {
     let registry = Arc::new(FontRegistry::with_builtin());
     let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
     let mut view = ResultsView::new(registry, Theme::default(), &labels());
+    view.set_placement(placement);
     let mut shapes = ShapeBatch::with_capacity(512);
     let mut text = SpriteBatch::with_capacity(8192);
     // Half scrolled, the pointer over Back.
-    let layout = ResultsLayout::new_for(1280.0, 720.0, &Theme::default(), Some(&skin.art()));
+    let layout = ResultsLayout::new_for(1280.0, 720.0, &Theme::default(), Some(&skin.art()))
+        .placed(placement, 1280.0, 720.0);
     let mut screen = Results::new(data(1));
     screen.input(ResultsInput::Scroll { delta: 3.0 }, &layout, 0);
     let [x, y] = layout.buttons[1].centre();
@@ -225,4 +250,87 @@ fn stable_view_pushes_without_allocating_once_warm() {
     assert!(shapes.len() > 20);
     // The health line and the arrows add many sprites.
     assert!(shapes.len() > 250);
+}
+
+fn view_sprites(placement: ResultsPlacement) -> usize {
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
+    let mut view = ResultsView::new(registry, Theme::default(), &labels());
+    view.set_placement(placement);
+    let mut shapes = ShapeBatch::with_capacity(256);
+    let mut text = SpriteBatch::with_capacity(8192);
+    let snapshot = Results::new(data(1)).snapshot();
+    // Glyphs are not rasterised here, so only the shapes (plates, buttons) count.
+    for _ in 0..2 {
+        shapes.clear();
+        text.clear();
+        view.push(
+            &mut shapes,
+            &mut text,
+            &mut glyphs,
+            1280.0,
+            720.0,
+            &snapshot,
+            Pose::SHOWN,
+            white(),
+        );
+    }
+    shapes.len()
+}
+
+#[test]
+fn hidden_parts_draw_nothing() {
+    let all = view_sprites(ResultsPlacement::default());
+    for part in 0..3 {
+        let mut placement = ResultsPlacement::default();
+        let slot = match part {
+            0 => &mut placement.info,
+            1 => &mut placement.stats,
+            _ => &mut placement.buttons,
+        };
+        slot.visible = false;
+        assert!(view_sprites(placement) < all, "part {part} still drawn");
+    }
+    let mut none = ResultsPlacement::default();
+    for slot in [&mut none.info, &mut none.stats, &mut none.buttons] {
+        slot.visible = false;
+    }
+    assert_eq!(view_sprites(none), 0);
+}
+
+#[test]
+fn a_placed_view_pushes_without_allocating_once_warm() {
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
+    let mut view = ResultsView::new(registry, Theme::default(), &labels());
+    let mut placement = ResultsPlacement::default();
+    placement.info.scale = [1.2, 1.2];
+    placement.info.position = [10.0, -20.0];
+    placement.buttons.alpha = 0.5;
+    view.set_placement(placement);
+    let mut shapes = ShapeBatch::with_capacity(256);
+    let mut text = SpriteBatch::with_capacity(8192);
+    let snapshot = Results::new(data(1)).snapshot();
+    let mut frame = || {
+        shapes.clear();
+        text.clear();
+        view.set_placement(placement);
+        view.push(
+            &mut shapes,
+            &mut text,
+            &mut glyphs,
+            1280.0,
+            720.0,
+            &snapshot,
+            Pose::SHOWN,
+            white(),
+        );
+    };
+    frame();
+    frame();
+    assert_no_alloc(|| {
+        for _ in 0..10 {
+            frame();
+        }
+    });
 }

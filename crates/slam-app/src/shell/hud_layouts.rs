@@ -6,6 +6,7 @@ use std::sync::Arc;
 use slam_ui::hud_layout::Builtin;
 use slam_ui::hud_layouts_screen::{LayoutRow, LayoutsEvent, LayoutsScreen, Message};
 use slam_ui::i18n::FluentArgs;
+use slam_ui::results::ResultsPlacement;
 use slam_ui::screen::Nav;
 use slam_ui::settings_screen::SettingsInput;
 
@@ -24,6 +25,10 @@ pub struct LayoutsSide {
     deleting: Option<LayoutId>,
     /// The skin folder and name whose lazer layout the toast offers (ADR-0198).
     lazer_offer: Option<(std::path::PathBuf, String)>,
+    /// The layout whose results section was asked for (ADR-0199).
+    results_for: Option<String>,
+    /// Where the active layout puts the results screen's parts.
+    pub(super) results_placement: ResultsPlacement,
 }
 
 impl ShellState {
@@ -222,8 +227,15 @@ impl ShellState {
     /// Takes what the thread answered and the screen's own timed events. Allocates only
     /// when an answer comes (on the player's actions).
     pub(super) fn tick_hud_layouts(&mut self, now_ns: u64) {
+        self.follow_results_section();
         while let Some(reply) = self.layouts_link.poll() {
             match reply {
+                // Only while the layout is still the active one.
+                Reply::Results { id, section } => {
+                    if self.layouts.results_for.as_deref() == Some(id.as_str()) {
+                        self.set_results_placement(ResultsPlacement::from_section(&section));
+                    }
+                }
                 // A press on the toast shows the file (ADR-0197).
                 Reply::Exported(path) => {
                     self.toast
@@ -274,6 +286,33 @@ impl ShellState {
         };
         if let Some(event) = event {
             let _ = self.layouts_event(event);
+        }
+    }
+
+    /// Asks for the results section of the active layout once it changes (ADR-0199): a
+    /// built-in one at once, the player's own from the layouts thread. Allocates only then.
+    pub(super) fn follow_results_section(&mut self) {
+        let active = self.live_settings().hud.layout.as_str();
+        if self.layouts.results_for.as_deref() == Some(active) {
+            return;
+        }
+        let active = active.to_owned();
+        match LayoutId::parse(&active) {
+            Some(id) if id.builtin().is_none() && self.layouts_link.is_running() => {
+                self.layouts_link.send(Request::Results(id));
+            }
+            _ => {
+                let section = crate::hud_layouts::migrate::resolve(None, &active).results;
+                self.set_results_placement(ResultsPlacement::from_section(&section));
+            }
+        }
+        self.layouts.results_for = Some(active);
+    }
+
+    fn set_results_placement(&mut self, placement: ResultsPlacement) {
+        if self.layouts.results_placement != placement {
+            self.layouts.results_placement = placement;
+            self.lay_out_results();
         }
     }
 
