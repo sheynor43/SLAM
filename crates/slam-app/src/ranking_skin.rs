@@ -78,7 +78,7 @@ pub struct RankingFiles {
 // Ported from McOsu db2add2: src/App/Osu/OsuSkin.cpp (load)
 pub fn ranking_files(skins: &SkinChain) -> Option<RankingFiles> {
     let panel = skins.texture("ranking-panel")?;
-    let config = skins.skin(panel.source);
+    let config = skins.element("ranking-panel").skin(panel.source);
     let file = |name: &str| skins.texture(name).map(|t| (t.value.path, t.value.scale));
     let first_frame = |name: &str| {
         let options = AnimationOptions {

@@ -142,11 +142,16 @@ pub fn cursor_files(skins: &SkinChain) -> CursorFiles {
             config: CursorSkinConfig::new(skins),
         };
     };
-    let skin = skins.skin(source);
+    let skin = skins.element("cursor").skin(source);
     let file = |name: &str| skin.texture(name).map(|t| (t.path, t.scale));
     let trail = sources
         .trail
-        .and_then(|source| skins.skin(source).texture("cursortrail"))
+        .and_then(|source| {
+            skins
+                .element("cursor-trail")
+                .skin(source)
+                .texture("cursortrail")
+        })
         .map(|t| (t.path, t.scale));
     CursorFiles {
         cursor: file("cursor"),

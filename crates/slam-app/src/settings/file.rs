@@ -476,9 +476,13 @@ fn from_table(mut table: Table) -> Loaded {
 
     let mut skin = cx.section(&mut table, "skin");
     cx.opt(&mut skin, "skin", "name", &mut settings.skin.name);
-    // An empty name is the default skin.
+    cx.opt(&mut skin, "skin", "profile", &mut settings.skin.profile);
+    // An empty name is the default skin, an empty profile none.
     if settings.skin.name.as_deref() == Some("") {
         settings.skin.name = None;
+    }
+    if settings.skin.profile.as_deref() == Some("") {
+        settings.skin.profile = None;
     }
     cx.unknown(&skin, "skin");
 
@@ -653,6 +657,13 @@ fn from_table(mut table: Table) -> Loaded {
         "gameplay",
         "beatmap_skins",
         &mut settings.gameplay.beatmap_skins,
+        |_| Ok(()),
+    );
+    cx.field(
+        &mut gameplay,
+        "gameplay",
+        "beatmap_skin_over_profile",
+        &mut settings.gameplay.beatmap_skin_over_profile,
         |_| Ok(()),
     );
     cx.field(

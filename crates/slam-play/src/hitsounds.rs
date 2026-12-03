@@ -59,18 +59,29 @@ pub struct SampleSkins<'a> {
 }
 
 impl<'a> SampleSkins<'a> {
-    /// Skins in lookup order, with whether each requires custom sample bank suffixes
-    /// (`UseCustomSampleBanks`: only the beatmap's skin).
-    fn sources(self) -> impl Iterator<Item = (SampleSource, &'a Skin, bool)> {
-        self.beatmap
-            .map(|s| (SampleSource::Beatmap, s, true))
+    /// Skins in lookup order for sample `name`, with whether each requires custom sample bank
+    /// suffixes (`UseCustomSampleBanks`: only the beatmap's skin). The user layer is the
+    /// source of the element that owns `name` (ADR-0192); with a skin profile the beatmap's
+    /// samples come after it unless the chain puts the beatmap's skin first.
+    fn sources(self, name: &str) -> impl Iterator<Item = (SampleSource, &'a Skin, bool)> {
+        let view = self.chain.for_sample(name);
+        // The chain's beatmap layer is gated by `BeatmapSkins`; samples by `beatmap`. With a
+        // profile it sits between the element's source and the default skin.
+        let beatmap = self.beatmap.map(|s| (SampleSource::Beatmap, s, true));
+        let (before, after) = if view.beatmap_first() {
+            (beatmap, None)
+        } else {
+            (None, beatmap)
+        };
+        let user = view
+            .layer(SkinSource::User)
+            .map(|s| (SampleSource::User, s, false));
+        let default = (SampleSource::Default, view.skin(SkinSource::Default), false);
+        before
             .into_iter()
-            .chain(
-                // The chain's beatmap layer is gated by `BeatmapSkins`; samples by `beatmap`.
-                self.chain
-                    .skin_sources()
-                    .map(|(source, s)| (source.into(), s, false)),
-            )
+            .chain(user)
+            .chain(after)
+            .chain(std::iter::once(default))
     }
 }
 
@@ -164,7 +175,15 @@ pub fn lookup_names(sample: &HitSample, custom_sample_banks: bool) -> Vec<String
 /// fails to decode does not continue the lookup: lazer's `SampleStore` returns a sample for any
 /// file, and BASS plays nothing for a broken one.
 pub fn lookup(sample: &HitSample, skins: SampleSkins<'_>) -> Lookup {
-    for (source, skin, custom_sample_banks) in skins.sources() {
+    // The bank's name (`soft-hitnormal`) finds the element the sample belongs to.
+    // Spinner sounds have no bank in their names (`spinnerspin`).
+    let banked = format!("{}-{}", bank_name(sample.bank), sample.name.as_str());
+    let route = if slam_skin::registry::sample_element(&banked).is_some() {
+        banked.as_str()
+    } else {
+        sample.name.as_str()
+    };
+    for (source, skin, custom_sample_banks) in skins.sources(route) {
         if sample.is_layered && !skin.layered_hit_sounds() {
             return Lookup::Silenced(source);
         }
@@ -185,7 +204,7 @@ pub fn lookup(sample: &HitSample, skins: SampleSkins<'_>) -> Lookup {
 /// through the skins: the first file found wins. No bank or layering rules apply, and the
 /// beatmap's skin takes part (when beatmap hitsounds are on).
 pub fn lookup_effect(name: &str, skins: SampleSkins<'_>) -> Lookup {
-    for (source, skin, _) in skins.sources() {
+    for (source, skin, _) in skins.sources(name) {
         if let Some(path) = skin.sample(name) {
             return Lookup::Found { source, path };
         }
@@ -567,5 +586,67 @@ mod tests {
         assert_eq!(sample_gain(60), 0.6);
         assert_eq!(sample_gain(100), 1.0);
         assert_eq!(sample_gain(250), 1.0);
+    }
+
+    /// A folder with empty-content sample files, removed on drop.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(files: &[&str]) -> Folder {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static N: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "slam-hitsounds-profile-{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir_all(&dir).unwrap();
+            for f in files {
+                fs::write(dir.join(f), b"x").unwrap();
+            }
+            Folder(dir)
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn found(lookup: Lookup) -> (SampleSource, PathBuf) {
+        match lookup {
+            Lookup::Found { source, path } => (source, path),
+            other => panic!("not found: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn with_a_profile_beatmap_samples_come_before_the_default_skin() {
+        let base = Folder::new(&["skin.ini"]);
+        let default = Folder::new(&["normal-hitnormal.wav", "spinnerspin.wav"]);
+        let map = Folder::new(&["normal-hitnormal2.wav", "normal-hitwhistle.wav"]);
+        let other = Folder::new(&["spinnerspin.wav"]);
+        let beatmap = Skin::load_beatmap(&map.0, b"osu file format v14\n").unwrap();
+        let mut chain = SkinChain::new(
+            Some(Skin::load(&base.0).unwrap()),
+            Skin::load(&default.0).unwrap(),
+        )
+        .with_beatmap_first(false);
+        chain.set_override("spinner-sounds", Some(Skin::load(&other.0).unwrap()));
+        let skins = SampleSkins {
+            beatmap: Some(&beatmap),
+            chain: &chain,
+        };
+        // A custom sample bank of the beatmap, then a sample only the beatmap has.
+        let custom = sample(SampleName::Normal, Bank::Normal, Some(2));
+        assert_eq!(found(lookup(&custom, skins)).0, SampleSource::Beatmap);
+        let effect = found(lookup_effect("normal-hitwhistle", skins));
+        assert_eq!(effect.0, SampleSource::Beatmap);
+        // A bankless spinner sound follows the source of `spinner-sounds`.
+        let spin = sample(SampleName::SpinnerSpin, Bank::Soft, None);
+        let (source, path) = found(lookup(&spin, skins));
+        assert_eq!(source, SampleSource::User);
+        assert!(path.starts_with(&other.0));
     }
 }

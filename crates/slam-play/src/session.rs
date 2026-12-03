@@ -26,7 +26,7 @@ use slam_render::upload::{
     TextureHandle, TextureKind, TextureRequests, TextureState, TextureUploads,
 };
 use slam_render::{Color, Extent};
-use slam_skin::{AnimationOptions, ImageCheck, SIXTY_FRAME_TIME, SkinChain, TextureFile};
+use slam_skin::{AnimationOptions, ImageCheck, SIXTY_FRAME_TIME, SkinChain, SkinView, TextureFile};
 use slam_ui::hud_layout::LayoutElement;
 
 use crate::auto::{AutoInput, AutoMode};
@@ -2261,7 +2261,7 @@ struct RequestedPiece {
 /// it: when the skin that provides `hitcircle` has it, otherwise the piece falls back to
 /// `hitcircle`, overlay included.
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Skinning/Legacy/LegacyMainCirclePiece.cs (load)
-fn uses_prefix(skins: &SkinChain, prefix: &str) -> bool {
+fn uses_prefix(skins: SkinView<'_>, prefix: &str) -> bool {
     match skins.find_provider(|s| s.texture("hitcircle").is_some()) {
         Some(provider) => skins.skin(provider).texture(prefix).is_some(),
         None => skins.texture(prefix).is_some(),
@@ -2278,13 +2278,21 @@ impl PlayTextures {
         limits: ImageLimits,
     ) -> Result<PlayTextures, RequestError> {
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacySkinExtensions.cs (GetFontPrefix)
-        let prefix = skins
+        // Each element is looked up in its own view of the chain: a skin profile may take it
+        // from another skin (ADR-0192).
+        let numbers = skins.element("combo-numbers");
+        let prefix = numbers
             .config(|s| s.setting("HitCirclePrefix").map(str::to_owned))
             .map_or_else(|| "default".to_owned(), |f| f.value);
-        let head_prefix = uses_prefix(skins, "sliderstartcircle");
-        let tail_prefix = uses_prefix(skins, "sliderendcircle");
-        let ball_skin = BallStyle::provider(skins).map(|p| skins.skin(p));
+        let heads = skins.element("slider-start-circle");
+        let tails = skins.element("slider-end-circle");
+        let head_prefix = uses_prefix(heads, "sliderstartcircle");
+        let tail_prefix = uses_prefix(tails, "sliderendcircle");
+        let ball_view = skins.element("slider-ball");
+        let ball_skin = BallStyle::provider(skins).map(|p| ball_view.skin(p));
         let cursor_sources = CursorSources::new(skins);
+        let cursor_view = skins.element("cursor");
+        let trail_view = skins.element("cursor-trail");
         let mut requested = [None; ELEMENTS.len()];
         for (slot, element) in requested.iter_mut().zip(ELEMENTS) {
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Skinning/Legacy/LegacySliderBall.cs (load)
@@ -2296,14 +2304,20 @@ impl PlayTextures {
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Skinning/Legacy/LegacyCursor.cs (load)
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Skinning/Legacy/LegacyCursorTrail.cs (load)
             let cursor_piece = match element {
-                Element::Cursor => Some((cursor_sources.cursor, "cursor")),
-                Element::CursorMiddle => Some((cursor_sources.cursor, "cursormiddle")),
-                Element::CursorTrail => Some((cursor_sources.trail, "cursortrail")),
+                Element::Cursor => {
+                    Some((cursor_sources.cursor.map(|s| cursor_view.skin(s)), "cursor"))
+                }
+                Element::CursorMiddle => Some((
+                    cursor_sources.cursor.map(|s| cursor_view.skin(s)),
+                    "cursormiddle",
+                )),
+                Element::CursorTrail => Some((
+                    cursor_sources.trail.map(|s| trail_view.skin(s)),
+                    "cursortrail",
+                )),
                 _ => None,
             };
-            let layer = ball_layer
-                .map(|name| (ball_skin, name))
-                .or(cursor_piece.map(|(source, name)| (source.map(|s| skins.skin(s)), name)));
+            let layer = ball_layer.map(|name| (ball_skin, name)).or(cursor_piece);
             if let Some((skin, name)) = layer {
                 if let Some(file) = skin.and_then(|skin| skin.texture(name)) {
                     *slot = Some(request_file(requests, &file)?);
@@ -2336,7 +2350,13 @@ impl PlayTextures {
                 Element::Digit(d) => format!("{prefix}-{d}"),
                 Element::Spinner(part) => part.name().to_owned(),
             };
-            let Some(found) = skins.texture(&name) else {
+            // Digits are looked up in their element's view; other names find their element in
+            // the registry (`SkinChain::texture`).
+            let found = match element {
+                Element::Digit(_) => numbers.texture(&name),
+                _ => skins.texture(&name),
+            };
+            let Some(found) = found else {
                 continue;
             };
             *slot = Some(request_file(requests, &found.value)?);
@@ -2713,7 +2733,7 @@ impl FontRequests {
     /// whole chain (`LegacyGlyphStore`).
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacySpriteText.cs (LegacyGlyphStore.Get)
     fn request(
-        skins: &SkinChain,
+        skins: SkinView<'_>,
         requests: &mut TextureRequests,
         prefix: &str,
         overlap: f32,
@@ -2809,6 +2829,7 @@ impl HealthRequests {
         skins: &SkinChain,
         requests: &mut TextureRequests,
     ) -> Result<HealthRequests, RequestError> {
+        let skins = skins.element("health-bar");
         let Some(provider) = skins.find_provider(|s| s.texture("scorebar-bg").is_some()) else {
             return Ok(HealthRequests::default());
         };
@@ -2924,25 +2945,33 @@ impl HudRequests {
         requests: &mut TextureRequests,
         limits: ImageLimits,
     ) -> Result<HudRequests, RequestError> {
-        let setting = |key: &str, default: &str| {
-            skins
-                .config(|s| s.setting(key).map(str::to_owned))
+        // The score and combo fonts are separate elements of a skin profile (ADR-0192).
+        let score_view = skins.element("score-font");
+        let combo_view = skins.element("combo-font");
+        let setting = |view: SkinView<'_>, key: &str, default: &str| {
+            view.config(|s| s.setting(key).map(str::to_owned))
                 .map_or_else(|| default.to_owned(), |f| f.value)
         };
-        let overlap = |key: &str| {
-            skins
-                .config(|s| s.setting_f32(key))
-                .map_or(0.0, |f| f.value)
+        let overlap = |view: SkinView<'_>, key: &str| {
+            view.config(|s| s.setting_f32(key)).map_or(0.0, |f| f.value)
         };
-        let score_prefix = setting("ScorePrefix", "score");
-        let combo_prefix = setting("ComboPrefix", "score");
-        let score = FontRequests::request(skins, requests, &score_prefix, overlap("ScoreOverlap"))?;
-        let combo_overlap = overlap("ComboOverlap");
-        let combo = if combo_prefix == score_prefix {
+        let score_prefix = setting(score_view, "ScorePrefix", "score");
+        let combo_prefix = setting(combo_view, "ComboPrefix", "score");
+        let score = FontRequests::request(
+            score_view,
+            requests,
+            &score_prefix,
+            overlap(score_view, "ScoreOverlap"),
+        )?;
+        let combo_overlap = overlap(combo_view, "ComboOverlap");
+        let own_fonts = skins
+            .overridden()
+            .any(|id| id == "score-font" || id == "combo-font");
+        let combo = if combo_prefix == score_prefix && !own_fonts {
             None
         } else {
             Some(FontRequests::request(
-                skins,
+                combo_view,
                 requests,
                 &combo_prefix,
                 combo_overlap,
@@ -2959,6 +2988,7 @@ impl HudRequests {
         let key_background = texture(requests, "inputoverlay-background")?;
         let key = texture(requests, "inputoverlay-key")?;
         let key_text = skins
+            .element("key-overlay")
             .config(|s| s.custom_colour("InputOverlayText"))
             .map(|f| crate::spinners::rgba(f.value));
         // Ported from McOsu db2add2: src/App/Osu/OsuSkin.cpp (play-skip, animatable)

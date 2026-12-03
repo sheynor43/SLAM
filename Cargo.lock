@@ -2056,6 +2056,8 @@ dependencies = [
 name = "slam-skin"
 version = "0.1.5-alpha"
 dependencies = [
+ "serde",
+ "serde_json",
  "slam-formats",
  "thiserror",
  "tracing",

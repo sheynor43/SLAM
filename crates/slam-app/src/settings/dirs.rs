@@ -114,6 +114,11 @@ impl Dirs {
         self.data.join("replays")
     }
 
+    /// Where skin profiles are kept (ADR-0192).
+    pub fn skin_profiles(&self) -> PathBuf {
+        self.data.join("skin-profiles")
+    }
+
     /// Where local scores are saved, a file per beatmap (ADR-0125).
     pub fn scores(&self) -> PathBuf {
         self.data.join("scores")

@@ -40,7 +40,7 @@
 //! `OsuUIRankingScreenRankingPanel.cpp`); those rules belong to those
 //! screens when they are skinned.
 
-use crate::{Skin, SkinChain, SkinVersion};
+use crate::{Skin, SkinChain, SkinVersion, SkinView};
 
 /// `2.0`, the first version without stable's slider score points.
 const V2: SkinVersion = SkinVersion::new(2, 0);
@@ -98,6 +98,12 @@ impl VersionRules {
     /// The rules of the version a chain lookup gives: the first skin with a version, which
     /// skips the beatmap's skin.
     pub fn of_chain(skins: &SkinChain) -> Self {
+        Self::of_view(skins.base())
+    }
+
+    /// [`VersionRules::of_chain`] in the view of one element ([`SkinChain::element`]): the
+    /// version of the element's source when a skin profile gives it one (ADR-0192).
+    pub fn of_view(skins: SkinView<'_>) -> Self {
         Self::new(skins.config(Skin::config_version).map(|f| f.value))
     }
 }

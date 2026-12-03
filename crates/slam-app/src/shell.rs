@@ -6311,6 +6311,7 @@ fn run_with<B: render::Backend>(
                 cursor_scheme: options.cursor_scheme,
                 positional_hitsounds_level: options.positional_hitsounds_level,
                 skin: options.skin,
+                skin_profile: options.skin_profile,
                 ..PlaySettings::default()
             }
         },

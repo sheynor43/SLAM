@@ -672,8 +672,9 @@ impl ArrowStyle {
     /// The style of the reverse arrows drawn with `skins`.
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Skinning/Legacy/LegacyReverseArrow.cs (load)
     pub fn new(skins: &SkinChain) -> Self {
+        let skins = skins.element("reverse-arrow");
         ArrowStyle {
-            rotate: VersionRules::of_chain(skins).reverse_arrow_rotates,
+            rotate: VersionRules::of_view(skins).reverse_arrow_rotates,
             default_texture: skins
                 .texture("reversearrow")
                 .is_some_and(|f| f.source == SkinSource::Default),
@@ -900,7 +901,9 @@ impl BallStyle {
     /// The skin of `skins` that draws the slider ball: the first with `sliderb` or `sliderb0`.
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Skinning/Legacy/OsuLegacySkinTransformer.cs (SliderBall)
     pub fn provider(skins: &SkinChain) -> Option<SkinSource> {
-        skins.find_provider(|s| s.texture("sliderb").is_some() || s.texture("sliderb0").is_some())
+        skins
+            .element("slider-ball")
+            .find_provider(|s| s.texture("sliderb").is_some() || s.texture("sliderb0").is_some())
     }
 
     /// The ball's style with `skins`; the ball reads the configuration of its own skin only.
@@ -909,7 +912,7 @@ impl BallStyle {
         let Some(provider) = Self::provider(skins) else {
             return BallStyle::default();
         };
-        let skin = skins.skin(provider);
+        let skin = skins.element("slider-ball").skin(provider);
         let c = skin.slider_ball_colour();
         BallStyle {
             colour: Color {

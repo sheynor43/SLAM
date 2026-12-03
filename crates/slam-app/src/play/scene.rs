@@ -75,6 +75,8 @@ const MAX_MENU_SPRITES: usize =
 pub struct PlaySettings {
     /// User skin folder; without it, the default skin.
     pub skin: Option<PathBuf>,
+    /// The chosen skin profile (ADR-0192), played instead of `skin` when it reads.
+    pub skin_profile: Option<crate::skin_profiles::ProfileChoice>,
     /// Use the beatmap's own skin textures and configuration (lazer's `BeatmapSkins`).
     pub beatmap_skins: bool,
     /// Take colours from the beatmap's skin (lazer's `BeatmapColours`).
@@ -126,6 +128,7 @@ impl Default for PlaySettings {
     fn default() -> Self {
         Self {
             skin: None,
+            skin_profile: None,
             beatmap_skins: true,
             beatmap_colours: true,
             beatmap_hitsounds: true,
@@ -191,18 +194,17 @@ pub(crate) fn load(map: &Path, settings: &PlaySettings) -> Result<Loaded, String
     let default_dir = crate::default_skin::dir()?;
     let default = Skin::load_default(&default_dir)
         .map_err(|e| format!("default skin {}: {e}", default_dir.display()))?;
-    // A skin that does not load is not worth cancelling the play: play on the default one.
-    let user = settings.skin.as_ref().and_then(|dir| {
-        Skin::load(dir)
-            .inspect_err(|e| {
-                tracing::warn!("skin {}: {e}, playing on the default skin", dir.display());
-            })
-            .ok()
-    });
-    // `BeatmapSkins` puts the beatmap's textures and configuration in front of the skins; its
-    // combo colours and samples keep their own settings and read `beatmap_skin`.
-    let skins = SkinChain::new(user, default)
-        .with_beatmap(settings.beatmap_skins.then(|| beatmap_skin.clone()));
+    // A skin or profile that does not load is not worth cancelling the play: play on the
+    // skin, or on the default one.
+    let skins = crate::skin_profiles::user_chain(
+        settings.skin_profile.as_ref(),
+        settings.skin.as_deref(),
+        default,
+    );
+    // `BeatmapSkins` puts the beatmap's textures and configuration in front of the skins (with a
+    // profile: after it, unless asked otherwise); its combo colours and samples keep their own
+    // settings and read `beatmap_skin`.
+    let skins = skins.with_beatmap(settings.beatmap_skins.then(|| beatmap_skin.clone()));
     Ok(Loaded {
         beatmap,
         mods,
