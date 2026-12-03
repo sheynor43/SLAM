@@ -14,8 +14,8 @@ use slam_render::Limits;
 use slam_text::FontRegistry;
 use slam_ui::i18n::Localizer;
 
-use crate::hud_layouts::LayoutStore;
 use crate::hud_layouts::migrate::resolve;
+use crate::hud_layouts::{LayoutId, LayoutStore};
 use crate::play::scene::{PlayScene, PlaySettings, Prepared, prepare};
 use crate::replays::ReplayJob;
 
@@ -303,6 +303,9 @@ pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTras
                     config.settings.service = options.service;
                     config.settings.hud_layout =
                         resolve(config.hud_layouts.as_ref(), &options.hud_layout).gameplay;
+                    config.settings.hud_sprites = config.hud_layouts.as_ref().and_then(|store| {
+                        store.sprites_dir(&LayoutId::parse(&options.hud_layout)?)
+                    });
                     config.settings.game_scale = options.game_scale;
                     config.settings.snaking = options.snaking();
                     config.settings.hit_lighting = options.hit_lighting;

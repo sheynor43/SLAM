@@ -15,7 +15,7 @@ use slam_play::circles::{
     HitCircles, LiveCircles, PieceTextures, SkinSprite,
 };
 use slam_play::fail::FailFrame;
-use slam_play::session::skin_image_check;
+use slam_play::session::{HudLayers, skin_image_check};
 use slam_play::shake::ObjectShakes;
 use slam_play::slider_body::Snaking;
 use slam_play::sliders::{
@@ -33,6 +33,7 @@ use slam_render::upload::{TextureLoaderConfig, texture_loader};
 use slam_render::{Blend, Color};
 use slam_skin::{Skin, SkinChain};
 use slam_testkit::assert_no_alloc;
+use slam_ui::hud_layout::ComponentKind;
 
 slam_testkit::install_counting_allocator!();
 
@@ -930,6 +931,15 @@ fn found_checked(user: &[&str], default: &[&str]) -> usize {
 }
 
 fn found_with(user: &[&str], default: &[&str], check: Option<ImageLimits>) -> usize {
+    found_layers(user, default, check, &HudLayers::default())
+}
+
+fn found_layers(
+    user: &[&str],
+    default: &[&str],
+    check: Option<ImageLimits>,
+    layers: &HudLayers,
+) -> usize {
     let (user_dir, default_dir) = (
         common::skin::SampleDir::new(&[]),
         common::skin::SampleDir::new(&[]),
@@ -956,7 +966,7 @@ fn found_with(user: &[&str], default: &[&str], check: Option<ImageLimits>) -> us
         ..TextureLoaderConfig::new(LIMITS)
     };
     let (mut requests, _uploads) = texture_loader(&config).unwrap();
-    PlayTextures::request(&chain, &mut requests, config.image_limits())
+    PlayTextures::request(&chain, layers, &mut requests, config.image_limits())
         .unwrap()
         .found()
 }
@@ -2233,4 +2243,79 @@ fn kiai_beats_flash_circles_and_slider_heads_tails_and_repeats_in_play() {
         None,
     );
     assert!(additive(&batch).is_empty());
+}
+
+/// A HUD layout sprite folder (ADR-0196) with `good` images and `broken` files, checked
+/// like a skin's.
+fn layer(good: &[&str], broken: &[&str]) -> (common::skin::SampleDir, Skin) {
+    let dir = common::skin::SampleDir::new(&[]);
+    for (names, bytes) in [(good, &PNG[..]), (broken, &b"not a png"[..])] {
+        for name in names {
+            fs::write(dir.0.join(format!("{name}.png")), bytes).unwrap();
+        }
+    }
+    let skin = Skin::load(&dir.0)
+        .unwrap()
+        .with_image_check(skin_image_check(
+            TextureLoaderConfig::new(LIMITS).image_limits(),
+        ));
+    (dir, skin)
+}
+
+#[test]
+fn hud_layout_sprite_folders_come_before_the_skin() {
+    let limits = Some(TextureLoaderConfig::new(LIMITS).image_limits());
+    // Without folders the accuracy and combo share the score font: one glyph.
+    assert_eq!(found_with(&[], &["score-1"], limits), 1);
+
+    // The score's folder gives `score-0`; its broken `score-1` falls back to the skin. The
+    // accuracy and combo then ask the skin for their own fonts.
+    let (_dir, score) = layer(&["score-0"], &["score-1"]);
+    let mut layers = HudLayers::default();
+    assert!(layers.set(&ComponentKind::Score, score.clone()));
+    // Only the first folder of a kind counts.
+    assert!(!layers.set(&ComponentKind::Score, score));
+    assert_eq!(found_layers(&[], &["score-1"], limits, &layers), 2 + 1 + 1);
+
+    // The skip button's frames, `@2x` as in a skin.
+    let (_skip_dir, skip) = layer(&["play-skip-0@2x", "play-skip-1@2x"], &[]);
+    let mut layers = HudLayers::default();
+    assert!(layers.set(&ComponentKind::SkipButton, skip));
+    assert_eq!(found_layers(&[], &["play-skip"], limits, &layers), 2);
+
+    // Kinds without skin textures take no folder.
+    let (_other, other) = layer(&["score-0"], &[]);
+    assert!(!HudLayers::takes(&ComponentKind::UnstableRate));
+    assert!(!HudLayers::default().set(&ComponentKind::UnstableRate, other));
+}
+
+#[test]
+fn hud_layout_folders_follow_the_fonts_and_health_bar_rules() {
+    let limits = Some(TextureLoaderConfig::new(LIMITS).image_limits());
+    let with = |kind: ComponentKind, skin: Skin| {
+        let mut layers = HudLayers::default();
+        assert!(layers.set(&kind, skin));
+        layers
+    };
+
+    // Only the combo's folder: the combo asks for its own font, the accuracy keeps the
+    // score's.
+    let (_c, combo) = layer(&["score-1"], &[]);
+    let layers = with(ComponentKind::Combo, combo);
+    assert_eq!(found_layers(&[], &["score-1"], limits, &layers), 1 + 1);
+    // Only the accuracy's: the accuracy asks for its own, the combo keeps the score's.
+    let (_a, accuracy) = layer(&["score-1"], &[]);
+    let layers = with(ComponentKind::Accuracy, accuracy);
+    assert_eq!(found_layers(&[], &["score-1"], limits, &layers), 1 + 1);
+
+    // The health bar comes whole from the first layer with `scorebar-bg`: a folder without
+    // it changes nothing, one with it gives every part, none from the skin.
+    let skin = ["scorebar-bg", "scorebar-colour"];
+    assert_eq!(found_with(&[], &skin, limits), 2);
+    let (_h, partial) = layer(&["scorebar-colour", "scorebar-marker"], &[]);
+    let layers = with(ComponentKind::Health, partial);
+    assert_eq!(found_layers(&[], &skin, limits, &layers), 2);
+    let (_b, background) = layer(&["scorebar-bg"], &[]);
+    let layers = with(ComponentKind::Health, background);
+    assert_eq!(found_layers(&[], &skin, limits, &layers), 1);
 }

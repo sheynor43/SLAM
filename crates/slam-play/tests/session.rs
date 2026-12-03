@@ -2658,6 +2658,7 @@ fn skinned_hud() -> HudTextures {
     health.fill[1] = sprite(6, 500.0, 10.0);
     HudTextures {
         score: font,
+        accuracy: font,
         combo: font,
         health,
         disc: Some(WHITE),
@@ -2730,6 +2731,47 @@ fn a_skinned_hud_animates_and_draws_without_allocating() {
         }
     });
     assert!(most > 0 && most <= MAX_HUD_SHAPES, "{most}");
+}
+
+#[test]
+fn accuracy_draws_in_its_own_font() {
+    // A layout sprite folder may give the accuracy a font of its own (ADR-0196).
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let stable = Builtin::Stable.layout();
+    let mut hud = hud_view(registry, &beatmap(), &stable.gameplay);
+    let mut textures = skinned_hud();
+    let mut accuracy = textures.score;
+    for (index, digit) in accuracy.digits.iter_mut().enumerate() {
+        if let Some(sprite) = digit {
+            sprite.texture = TextureId(200 + index as u32);
+        }
+    }
+    textures.accuracy = accuracy;
+    let snapshot = PlaySnapshot {
+        hud: HudValues {
+            score: 0,
+            accuracy: 0.5,
+            combo: 0,
+            hits: 1,
+        },
+        ..PlaySnapshot::default()
+    };
+    hud.update(1280.0, 720.0, &snapshot.hud, 0.0);
+    hud.animate(&snapshot, 10_000 * MS);
+    let mut batch = SpriteBatch::with_capacity(MAX_HUD_SHAPES);
+    hud.push_shapes(
+        &mut batch,
+        &snapshot,
+        10_000 * MS,
+        Some(WHITE),
+        None,
+        &textures,
+    );
+    let ids: Vec<u32> = batch.batches().iter().map(|b| b.texture.0).collect();
+    // The score's zeros in the score font, the accuracy's `50.00` in its own.
+    assert!(ids.contains(&100), "{ids:?}");
+    assert!(ids.contains(&205), "{ids:?}");
+    assert!(!ids.contains(&105), "{ids:?}");
 }
 
 #[test]

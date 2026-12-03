@@ -93,6 +93,8 @@ pub struct PlaySettings {
     pub dim: f64,
     /// The gameplay elements of the active HUD layout (ADR-0109).
     pub hud_layout: Vec<LayoutElement>,
+    /// The active layout's `sprites/` folder; `None` for built-in layouts (ADR-0196).
+    pub hud_sprites: Option<PathBuf>,
     /// The in-game interface scale the HUD's elements take (ADR-0118).
     pub game_scale: f32,
     /// Snaking of slider bodies (ADR-0085), off by default unlike lazer.
@@ -137,6 +139,7 @@ impl Default for PlaySettings {
             mods: ModSet::default(),
             dim: BackgroundSettings::default().dim_level,
             hud_layout: Builtin::Stable.layout().gameplay,
+            hud_sprites: None,
             game_scale: 1.0,
             snaking: Snaking::default(),
             hit_lighting: true,
@@ -273,6 +276,48 @@ pub fn hud_labels(localizer: &Localizer) -> HudLabels {
     }
 }
 
+/// The own sprite folders of `layout`'s elements in `sprites` (ADR-0196), loaded as skins
+/// with `check`: the folder of the first element of each kind that draws skin textures and
+/// names one. A folder that cannot be read is left out with a warning, and elements of its
+/// kind draw from the skin.
+fn hud_layers(
+    layout: &[LayoutElement],
+    sprites: Option<&Path>,
+    check: slam_skin::ImageCheck,
+) -> slam_play::session::HudLayers {
+    let mut layers = slam_play::session::HudLayers::default();
+    let mut tried: Vec<&ComponentKind> = Vec::new();
+    for element in layout {
+        let Some(name) = &element.sprite else {
+            continue;
+        };
+        if !slam_play::session::HudLayers::takes(&element.component)
+            || tried.contains(&&element.component)
+        {
+            continue;
+        }
+        tried.push(&element.component);
+        let Some(sprites) = sprites else {
+            tracing::warn!(
+                "hud: a built-in layout has the sprite folder `{name}`, drawing from the skin"
+            );
+            continue;
+        };
+        let dir = sprites.join(name);
+        match slam_skin::Skin::load(&dir) {
+            Ok(skin) => {
+                layers.set(&element.component, skin.with_image_check(check.clone()));
+            }
+            Err(e) => tracing::warn!(
+                "hud: sprite folder {} of `{}`: {e}, drawing from the skin",
+                dir.display(),
+                element.component.as_str()
+            ),
+        }
+    }
+    layers
+}
+
 /// Reads and builds a play of `map`: beatmap, skins, hitsounds, visuals, slider meshes, and
 /// a texture loader of its own that starts loading the play's images. Call it off the hot
 /// paths; `limits` are the draw device's.
@@ -393,8 +438,14 @@ pub fn prepare(
 
     let (mut requests, uploads): (TextureRequests, TextureUploads) =
         texture_loader(&config).map_err(|e| e.to_string())?;
-    let textures = PlayTextures::request(&loaded.skins, &mut requests, config.image_limits())
-        .map_err(|e| e.to_string())?;
+    let layers = hud_layers(
+        &settings.hud_layout,
+        settings.hud_sprites.as_deref(),
+        slam_play::session::skin_image_check(config.image_limits()),
+    );
+    let textures =
+        PlayTextures::request(&loaded.skins, &layers, &mut requests, config.image_limits())
+            .map_err(|e| e.to_string())?;
     let background_name = loaded.background.as_ref().map(|(name, _)| name.clone());
     // The background is optional: a refused request plays without it.
     let background = loaded.background.and_then(|(name, bytes)| {
@@ -1019,4 +1070,46 @@ fn service_samples(
     samples.section_pass = effect("sectionpass", cache);
     samples.section_fail = effect("sectionfail", cache);
     samples
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slam_ui::hud_layout::Anchor;
+
+    fn element(kind: ComponentKind, sprite: Option<&str>) -> LayoutElement {
+        LayoutElement {
+            sprite: sprite.map(str::to_owned),
+            ..LayoutElement::new(kind, Anchor::TopLeft, [0.0, 0.0])
+        }
+    }
+
+    #[test]
+    fn hud_layers_load_the_first_folder_of_each_kind() {
+        let root = std::env::temp_dir().join(format!("slam-hud-layers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("digits")).unwrap();
+        std::fs::write(root.join("digits/score-0.png"), b"x").unwrap();
+        let check = slam_skin::ImageCheck::new(|_| true);
+        let layout = [
+            element(ComponentKind::Score, Some("digits")),
+            // Only the first folder of a kind is used.
+            element(ComponentKind::Score, Some("gone")),
+            // A missing folder: elements of its kind draw from the skin, even when a later
+            // one names a folder that exists.
+            element(ComponentKind::Combo, Some("gone")),
+            element(ComponentKind::Combo, Some("digits")),
+            // A kind without skin textures takes none.
+            element(ComponentKind::UnstableRate, Some("digits")),
+            element(ComponentKind::Accuracy, None),
+        ];
+        let layers = hud_layers(&layout, Some(&root), check.clone());
+        assert!(layers.has(&ComponentKind::Score));
+        assert!(!layers.has(&ComponentKind::Combo));
+        assert!(!layers.has(&ComponentKind::UnstableRate));
+        assert!(!layers.has(&ComponentKind::Accuracy));
+        // A built-in layout has no folder to look in.
+        assert!(!hud_layers(&layout, None, check).has(&ComponentKind::Score));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
