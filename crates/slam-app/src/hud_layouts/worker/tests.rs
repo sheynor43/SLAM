@@ -146,3 +146,40 @@ fn export_answers_with_the_file() {
     assert_eq!(missing, Reply::Failed);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_skin_with_a_lazer_layout_is_offered_and_imported() {
+    let (store, root) = store("lazer");
+    let skin = root.join("Skins/Cool");
+    std::fs::create_dir_all(&skin).unwrap();
+    let offer = Request::OfferLazer {
+        dir: skin.clone(),
+        skin: "Cool".into(),
+    };
+    assert_eq!(handle(&store, offer.clone()), Reply::NoLazerLayout);
+    let import = Request::ImportLazer {
+        dir: skin.clone(),
+        skin: "Cool".into(),
+    };
+    assert_eq!(handle(&store, import.clone()), Reply::LazerFailed);
+
+    std::fs::write(
+        skin.join("MainHUDComponents.json"),
+        include_str!("../../../../slam-formats/tests/data/lazer_hud/classic-layout-version-0.json"),
+    )
+    .unwrap();
+    assert_eq!(
+        handle(&store, offer),
+        Reply::LazerOffer {
+            dir: skin.clone(),
+            skin: "Cool".into(),
+        }
+    );
+    let Reply::LazerImported { entries, id } = handle(&store, import) else {
+        panic!("not imported");
+    };
+    let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["stable", "lazer", "slam", "Cool"]);
+    assert_eq!(entries[3].id, id);
+    let _ = std::fs::remove_dir_all(&root);
+}

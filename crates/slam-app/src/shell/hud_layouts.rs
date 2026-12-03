@@ -22,6 +22,8 @@ pub struct LayoutsSide {
     pub(super) entries: Vec<LayoutEntry>,
     /// The layout a delete request is out for.
     deleting: Option<LayoutId>,
+    /// The skin folder and name whose lazer layout the toast offers (ADR-0198).
+    lazer_offer: Option<(std::path::PathBuf, String)>,
 }
 
 impl ShellState {
@@ -183,6 +185,32 @@ impl ShellState {
         None
     }
 
+    /// Asks the layouts thread whether the skin just chosen in the settings has a lazer HUD
+    /// layout to offer (ADR-0198). On the player's action only.
+    pub(super) fn offer_lazer_layout(&mut self) {
+        self.layouts.lazer_offer = None;
+        let settings = self.editing.as_ref().unwrap_or(&self.settings);
+        let Some(skin) = settings.skin.name.clone() else {
+            return;
+        };
+        let Some(dir) =
+            crate::settings::skins::skin_path(settings.paths.songs.as_deref(), Some(&skin))
+        else {
+            return;
+        };
+        self.layouts_link.send(Request::OfferLazer { dir, skin });
+    }
+
+    /// A press on the offer toast: imports the offered layout (ADR-0198). Returns whether
+    /// there was one.
+    pub(super) fn accept_lazer_offer(&mut self) -> bool {
+        let Some((dir, skin)) = self.layouts.lazer_offer.take() else {
+            return false;
+        };
+        self.layouts_link.send(Request::ImportLazer { dir, skin });
+        true
+    }
+
     /// Makes `id` the layout of the settings and saves them.
     fn set_active_layout(&mut self, id: String) {
         if self.settings.hud.layout != id {
@@ -203,6 +231,30 @@ impl ShellState {
                     self.toast_path = Some(path);
                 }
                 Reply::Listed { entries, select } => self.take_layout_list(entries, select),
+                // Offered only while the skin is still the one chosen (ADR-0198).
+                Reply::LazerOffer { dir, skin } => {
+                    let settings = self.editing.as_ref().unwrap_or(&self.settings);
+                    if settings.skin.name.as_deref() == Some(skin.as_str()) {
+                        self.layouts.lazer_offer = Some((dir, skin));
+                        self.toast
+                            .show_variant(crate::import::TOAST_LAYOUT_OFFER, now_ns);
+                    }
+                }
+                Reply::NoLazerLayout => {}
+                // The import becomes the active layout, in the open panel's draft too.
+                Reply::LazerImported { entries, id } => {
+                    if let Some(editing) = &mut self.editing {
+                        editing.hud.layout = id.as_str().to_owned();
+                    }
+                    self.set_active_layout(id.as_str().to_owned());
+                    self.take_layout_list(entries, Some(id));
+                    self.toast
+                        .show_variant(crate::import::TOAST_LAYOUT_IMPORTED, now_ns);
+                }
+                Reply::LazerFailed => {
+                    self.toast
+                        .show_variant(crate::import::TOAST_IMPORT_FAILED, now_ns);
+                }
                 Reply::NameTaken => {
                     if let AppScreen::HudLayouts(screen) = self.stack.top_mut() {
                         screen.set_message(Some(Message::NameTaken));

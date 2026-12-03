@@ -4,6 +4,7 @@
 //! (ADR-0109). Everything here is cold-path file work; the layouts screen (ADR-0195) runs
 //! it on its own thread.
 
+pub mod lazer;
 pub mod migrate;
 pub mod package;
 pub mod worker;

@@ -271,6 +271,11 @@ pub fn toast_keys() -> &'static [(&'static str, Option<&'static str>)] {
         // `TOAST_LAYOUT_EXPORTED`, `TOAST_LAYOUT_IMPORTED` (ADR-0197).
         ("hud-layouts-exported", Some("hud-layouts-exported-hint")),
         ("import-hud-layout-imported", None),
+        // `TOAST_LAYOUT_OFFER` (ADR-0198).
+        (
+            "hud-layouts-lazer-offer",
+            Some("hud-layouts-lazer-offer-hint"),
+        ),
     ]
 }
 
@@ -281,6 +286,10 @@ pub const TOAST_PIN_FULL: u8 = 8;
 /// The toast of an exported HUD layout: a press shows the file (ADR-0197).
 pub const TOAST_LAYOUT_EXPORTED: u8 = 11;
 pub const TOAST_LAYOUT_IMPORTED: u8 = 12;
+/// The toast offering a chosen skin's lazer HUD layout: a press imports it (ADR-0198).
+pub const TOAST_LAYOUT_OFFER: u8 = 13;
+/// The toast of a failed import.
+pub const TOAST_IMPORT_FAILED: u8 = 4;
 
 /// The toast variant telling the outcome of an import.
 pub fn variant(result: &Result<Kind, ImportError>) -> u8 {
@@ -290,7 +299,7 @@ pub fn variant(result: &Result<Kind, ImportError>) -> u8 {
         Ok(Kind::Replay) => 3,
         Ok(Kind::HudLayout) => TOAST_LAYOUT_IMPORTED,
         Err(ImportError::Unsupported) => 5,
-        Err(_) => 4,
+        Err(_) => TOAST_IMPORT_FAILED,
     }
 }
 
@@ -590,10 +599,14 @@ pub(crate) mod tests {
 
     #[test]
     fn every_variant_has_toast_keys() {
-        assert_eq!(toast_keys().len(), 13);
+        assert_eq!(toast_keys().len(), 14);
         assert_eq!(usize::from(TOAST_PIN_FULL), 8);
         assert_eq!(usize::from(crate::shell::TOAST_UPDATE_READY), 10);
-        assert_eq!(usize::from(TOAST_LAYOUT_IMPORTED), toast_keys().len() - 1);
+        assert_eq!(usize::from(TOAST_LAYOUT_OFFER), toast_keys().len() - 1);
+        assert_eq!(
+            toast_keys()[usize::from(TOAST_IMPORT_FAILED)].0,
+            "import-failed"
+        );
         assert_eq!(variant(&Ok(Kind::HudLayout)), TOAST_LAYOUT_IMPORTED);
         assert_eq!(
             toast_keys()[usize::from(TOAST_LAYOUT_EXPORTED)].0,

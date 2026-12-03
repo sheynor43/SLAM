@@ -1,0 +1,138 @@
+[
+  {
+    "Type": "osu.Game.Skinning.LegacyComboCounter, osu.Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "Position": {
+      "x": 0.0,
+      "y": 0.0
+    },
+    "Rotation": 0.0,
+    "Scale": {
+      "x": 1.28,
+      "y": 1.28
+    },
+    "Anchor": 12,
+    "Origin": 12,
+    "UsesFixedAnchor": false,
+    "Settings": {},
+    "Children": []
+  },
+  {
+    "Type": "osu.Game.Skinning.LegacyScoreCounter, osu.Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "Position": {
+      "x": 0.0,
+      "y": 0.0
+    },
+    "Rotation": 0.0,
+    "Scale": {
+      "x": 0.96,
+      "y": 0.96
+    },
+    "Anchor": 33,
+    "Origin": 33,
+    "UsesFixedAnchor": false,
+    "Settings": {},
+    "Children": []
+  },
+  {
+    "Type": "osu.Game.Skinning.LegacyAccuracyCounter, osu.Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "Position": {
+      "x": 0.0,
+      "y": 53.75992
+    },
+    "Rotation": 0.0,
+    "Scale": {
+      "x": 0.6,
+      "y": 0.6
+    },
+    "Anchor": 33,
+    "Origin": 33,
+    "UsesFixedAnchor": false,
+    "Settings": {},
+    "Children": []
+  },
+  {
+    "Type": "osu.Game.Skinning.LegacyHealthDisplay, osu.Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "Position": {
+      "x": 0.0,
+      "y": 0.0
+    },
+    "Rotation": 0.0,
+    "Scale": {
+      "x": 1.0,
+      "y": 1.0
+    },
+    "Anchor": 9,
+    "Origin": 9,
+    "UsesFixedAnchor": false,
+    "Settings": {},
+    "Children": []
+  },
+  {
+    "Type": "osu.Game.Skinning.LegacySongProgress, osu.Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "Position": {
+      "x": -144.39996,
+      "y": 75.959854
+    },
+    "Rotation": 0.0,
+    "Scale": {
+      "x": 1.0,
+      "y": 1.0
+    },
+    "Anchor": 33,
+    "Origin": 34,
+    "UsesFixedAnchor": false,
+    "Settings": {},
+    "Children": []
+  },
+  {
+    "Type": "osu.Game.Screens.Play.HUD.HitErrorMeters.BarHitErrorMeter, osu.Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "Position": {
+      "x": 0.0,
+      "y": 0.0
+    },
+    "Rotation": -90.0,
+    "Scale": {
+      "x": 1.0,
+      "y": 1.0
+    },
+    "Anchor": 20,
+    "Origin": 10,
+    "UsesFixedAnchor": false,
+    "Settings": {},
+    "Children": []
+  },
+  {
+    "Type": "osu.Game.Screens.Play.HUD.UnstableRateCounter, osu.Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "Position": {
+      "x": 104.184326,
+      "y": 61.535675
+    },
+    "Rotation": 0.0,
+    "Scale": {
+      "x": 5.737882,
+      "y": 5.737887
+    },
+    "Anchor": 9,
+    "Origin": 17,
+    "UsesFixedAnchor": false,
+    "Settings": {},
+    "Children": []
+  },
+  {
+    "Type": "osu.Game.Screens.Play.HUD.HitErrorMeters.ColourHitErrorMeter, osu.Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+    "Position": {
+      "x": 17.861488,
+      "y": -0.33720398
+    },
+    "Rotation": 0.0,
+    "Scale": {
+      "x": 4.3937874,
+      "y": 4.393789
+    },
+    "Anchor": 10,
+    "Origin": 10,
+    "UsesFixedAnchor": false,
+    "Settings": {},
+    "Children": []
+  }
+]
