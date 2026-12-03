@@ -175,3 +175,69 @@ fn a_refused_action_shows_a_message_and_back_pops() {
     ));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A shell whose songs folder has a `Skins/Cool` with a lazer HUD layout (ADR-0198).
+fn shell_with_lazer_skin(tag: &str) -> (ShellState, std::path::PathBuf) {
+    let (mut s, root) = shell(tag, "builtin:stable");
+    let skin = root.join("Skins/Cool");
+    std::fs::create_dir_all(&skin).unwrap();
+    std::fs::create_dir_all(root.join("Skins/Plain")).unwrap();
+    std::fs::write(
+        skin.join("MainHUDComponents.json"),
+        include_str!(
+            "../../../../slam-formats/tests/data/lazer_hud/modified-classic-20260806.json"
+        ),
+    )
+    .unwrap();
+    s.settings.paths.songs = Some(root.join("Songs"));
+    (s, root)
+}
+
+#[test]
+fn choosing_a_skin_with_a_lazer_layout_offers_it_and_a_press_makes_it_active() {
+    let (mut s, root) = shell_with_lazer_skin("lazer-offer");
+    let mut editing = s.settings.clone();
+    editing.skin.name = Some("Cool".into());
+    s.editing = Some(editing);
+    s.offer_lazer_layout();
+    pump(&mut s, |s| s.layouts.lazer_offer.is_some());
+    assert_eq!(s.toast.frame().variant, crate::import::TOAST_LAYOUT_OFFER);
+    // Nothing changes before the press (ADR-0061).
+    assert_eq!(s.settings.hud.layout, "builtin:stable");
+
+    assert!(s.accept_lazer_offer());
+    pump(&mut s, |s| s.settings.hud.layout != "builtin:stable");
+    assert_eq!(s.settings.hud.layout, "cool");
+    assert_eq!(s.editing.as_ref().unwrap().hud.layout, "cool");
+    assert_eq!(
+        s.save_request.as_ref().map(|x| x.hud.layout.as_str()),
+        Some("cool")
+    );
+    assert_eq!(
+        s.toast.frame().variant,
+        crate::import::TOAST_LAYOUT_IMPORTED
+    );
+    assert_eq!(s.rows.layouts(), [("cool".to_owned(), "Cool".to_owned())]);
+    // The offer is used up.
+    assert!(!s.accept_lazer_offer());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_skin_without_a_lazer_layout_or_one_changed_since_is_not_offered() {
+    let (mut s, root) = shell_with_lazer_skin("lazer-none");
+    s.settings.skin.name = Some("Plain".into());
+    s.offer_lazer_layout();
+    // An answer for a skin no longer chosen is dropped.
+    s.settings.skin.name = Some("Cool".into());
+    s.offer_lazer_layout();
+    s.settings.skin.name = Some("Plain".into());
+    // Both requests are answered in order; a list request after them marks the end.
+    s.layouts_link.send(Request::List);
+    let before = s.layouts.entries.len();
+    s.layouts.entries.clear();
+    pump(&mut s, |s| s.layouts.entries.len() == before);
+    assert!(s.layouts.lazer_offer.is_none());
+    assert_ne!(s.toast.frame().variant, crate::import::TOAST_LAYOUT_OFFER);
+    let _ = std::fs::remove_dir_all(&root);
+}

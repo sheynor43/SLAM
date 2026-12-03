@@ -35,6 +35,8 @@ pub enum PackageError {
     /// No `layout.json` in the archive.
     NoLayout,
     Layout(LayoutError),
+    /// A lazer skin's layout file that does not parse (ADR-0198).
+    Lazer(String),
     Archive(ArchiveError),
     Store(StoreError),
     Io {
@@ -50,6 +52,7 @@ impl fmt::Display for PackageError {
             Self::TooManyFiles => write!(f, "the layout file has too many files"),
             Self::NoLayout => write!(f, "no {LAYOUT_FILE} in the layout file"),
             Self::Layout(e) => write!(f, "{e}"),
+            Self::Lazer(e) => write!(f, "{e}"),
             Self::Archive(e) => write!(f, "archive: {e}"),
             Self::Store(e) => write!(f, "{e}"),
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
@@ -317,7 +320,7 @@ impl LayoutStore {
     }
 
     /// Creates a new empty folder for an import to fill.
-    fn claim_temp(&self) -> Result<PathBuf> {
+    pub(super) fn claim_temp(&self) -> Result<PathBuf> {
         for n in 0..10_000u32 {
             let dir = self
                 .root
@@ -335,7 +338,7 @@ impl LayoutStore {
     }
 
     /// Renames the filled folder `temp` to the first free id from `base`.
-    fn settle(&self, temp: &Path, base: &str) -> Result<LayoutId> {
+    pub(super) fn settle(&self, temp: &Path, base: &str) -> Result<LayoutId> {
         for n in 1..=10_000u32 {
             let candidate = if n == 1 {
                 base.to_owned()

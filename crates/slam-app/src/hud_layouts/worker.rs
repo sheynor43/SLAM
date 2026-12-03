@@ -28,6 +28,16 @@ pub enum Request {
         id: LayoutId,
         title: String,
     },
+    /// Asks whether the skin `skin` in `dir` has a lazer HUD layout (ADR-0198).
+    OfferLazer {
+        dir: PathBuf,
+        skin: String,
+    },
+    /// Imports the lazer HUD layout of the skin `skin` in `dir` as a new layout.
+    ImportLazer {
+        dir: PathBuf,
+        skin: String,
+    },
 }
 
 /// What the thread answers.
@@ -45,6 +55,17 @@ pub enum Reply {
     Exported(PathBuf),
     /// The disk refused.
     Failed,
+    /// The skin `skin` in `dir` has a lazer HUD layout to offer (ADR-0198).
+    LazerOffer { dir: PathBuf, skin: String },
+    /// The lazer layout was imported as `id`; the layouts as they are now.
+    LazerImported {
+        entries: Vec<LayoutEntry>,
+        id: LayoutId,
+    },
+    /// The skin has no lazer HUD layout.
+    NoLazerLayout,
+    /// The lazer layout could not be imported.
+    LazerFailed,
 }
 
 /// Does one request on `store`.
@@ -71,6 +92,27 @@ pub fn handle(store: &LayoutStore, request: Request) -> Reply {
                     Reply::Exported(path)
                 }
                 Err(e) => failed(&e),
+            };
+        }
+        Request::OfferLazer { dir, skin } => {
+            return match super::lazer::find_file(&dir) {
+                Some(_) => Reply::LazerOffer { dir, skin },
+                None => Reply::NoLazerLayout,
+            };
+        }
+        Request::ImportLazer { dir, skin } => {
+            return match store.import_lazer(&dir, &skin) {
+                Ok(id) => {
+                    tracing::info!(%id, skin, "HUD layouts: imported the skin's lazer layout");
+                    Reply::LazerImported {
+                        entries: store.list(),
+                        id,
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(skin, "HUD layouts: lazer layout import: {e}");
+                    Reply::LazerFailed
+                }
             };
         }
     };
@@ -127,7 +169,7 @@ impl Dropdowns {
     /// ones.
     fn follow(&mut self, reply: &Reply) {
         while self.old.pop().is_ok() {}
-        let Reply::Listed { entries, .. } = reply else {
+        let (Reply::Listed { entries, .. } | Reply::LazerImported { entries, .. }) = reply else {
             return;
         };
         let own: Vec<(String, String)> = entries

@@ -1,0 +1,447 @@
+use super::*;
+
+const CLASSIC_V0: &str = include_str!("../../tests/data/lazer_hud/classic-layout-version-0.json");
+const MODIFIED_CLASSIC_20220801: &str =
+    include_str!("../../tests/data/lazer_hud/modified-classic-20220801.json");
+const MODIFIED_CLASSIC_20260806: &str =
+    include_str!("../../tests/data/lazer_hud/modified-classic-20260806.json");
+const MODIFIED_ARGON_20250809: &str =
+    include_str!("../../tests/data/lazer_hud/modified-argon-20250809.json");
+const MODIFIED_DEFAULT_20241207: &str =
+    include_str!("../../tests/data/lazer_hud/modified-default-20241207.json");
+const ARGON_INVALID: &str = include_str!("../../tests/data/lazer_hud/argon-invalid-drawable.json");
+const ARGON_V0: &str = include_str!("../../tests/data/lazer_hud/argon-layout-version-0.json");
+
+fn parse_ok(text: &str) -> LazerHudLayout {
+    match parse(text) {
+        Ok(layout) => layout,
+        Err(error) => panic!("parse failed: {error}"),
+    }
+}
+
+fn short_names(layout: &LazerHudLayout) -> Vec<&str> {
+    layout
+        .drawables
+        .iter()
+        .map(LazerDrawable::short_name)
+        .collect()
+}
+
+fn find<'a>(layout: &'a LazerHudLayout, short_name: &str) -> &'a LazerDrawable {
+    layout
+        .drawables
+        .iter()
+        .find(|drawable| drawable.short_name() == short_name)
+        .unwrap_or_else(|| panic!("no \"{short_name}\" in {:?}", short_names(layout)))
+}
+
+#[test]
+fn classic_layout_version_0() {
+    let layout = parse_ok(CLASSIC_V0);
+    assert_eq!(layout.version, 0);
+    assert!(layout.warnings.is_empty(), "{:?}", layout.warnings);
+    assert_eq!(layout.drawables.len(), 7);
+
+    let first = &layout.drawables[0];
+    assert_eq!(first.short_name(), "LegacyDefaultComboCounter");
+    assert_eq!(
+        first.type_name,
+        "osu.Game.Skinning.LegacyDefaultComboCounter"
+    );
+    assert_eq!(first.position, [1.2921143, -143.42458]);
+    assert_eq!(first.rotation, 0.0);
+    assert_eq!(first.scale, [1.28, 1.28]);
+    assert_eq!(first.width, None);
+    assert_eq!(first.height, None);
+    assert_eq!(first.anchor, LazerAnchor::BottomLeft);
+    assert_eq!(first.origin, LazerAnchor::BottomLeft);
+    assert!(!first.uses_fixed_anchor);
+    assert!(first.settings.is_empty());
+
+    let names = short_names(&layout);
+    assert!(names.contains(&"LegacyScoreCounter"), "{names:?}");
+    // `osu.Game.Skinning.LegacyComboCounter` is renamed before the drawable is returned.
+    assert!(names.contains(&"LegacyDefaultComboCounter"), "{names:?}");
+    assert!(!names.contains(&"LegacyComboCounter"), "{names:?}");
+}
+
+#[test]
+fn modified_classic_20220801_bare_array() {
+    let layout = parse_ok(MODIFIED_CLASSIC_20220801);
+    assert_eq!(layout.version, 0);
+    assert!(layout.warnings.is_empty(), "{:?}", layout.warnings);
+    assert_eq!(layout.drawables.len(), 8);
+
+    let names = short_names(&layout);
+    for expected in [
+        "TrianglesUnstableRateCounter",
+        "ColourHitErrorMeter",
+        "LegacySongProgress",
+    ] {
+        assert!(names.contains(&expected), "{expected} not in {names:?}");
+    }
+    assert_eq!(
+        find(&layout, "TrianglesUnstableRateCounter").type_name,
+        "osu.Game.Skinning.Triangles.TrianglesUnstableRateCounter"
+    );
+}
+
+#[test]
+fn modified_classic_20260806() {
+    let layout = parse_ok(MODIFIED_CLASSIC_20260806);
+    assert_eq!(layout.version, 1);
+    assert!(layout.warnings.is_empty(), "{:?}", layout.warnings);
+    // 5 of the "global" section, then 4 of the "osu" section.
+    assert_eq!(layout.drawables.len(), 9);
+    assert_eq!(
+        layout
+            .drawables
+            .iter()
+            .filter(|d| d.short_name() == "LegacyScoreCounter")
+            .count(),
+        1
+    );
+
+    let score = &layout.drawables[0];
+    assert_eq!(score.short_name(), "LegacyScoreCounter");
+    assert_eq!(score.scale, [0.96, 0.96]);
+    assert_eq!(score.anchor, LazerAnchor::TopRight);
+    assert_eq!(score.origin, LazerAnchor::TopRight);
+    assert!(score.uses_fixed_anchor);
+
+    let accuracy = find(&layout, "LegacyAccuracyCounter");
+    assert_eq!(accuracy.position, [0.0, 44.159996]);
+    assert_eq!(
+        accuracy.settings.get("accuracy_display"),
+        Some(&serde_json::Value::from(0))
+    );
+    assert_eq!(accuracy.settings.len(), 1);
+
+    let hit_error = find(&layout, "LegacyBarHitErrorMeter");
+    assert_eq!(hit_error.rotation, -90.0);
+    assert_eq!(hit_error.height, Some(19.2));
+    assert_eq!(hit_error.width, None);
+    assert_eq!(hit_error.anchor, LazerAnchor::CentreLeft);
+    assert_eq!(hit_error.origin, LazerAnchor::BottomCentre);
+    assert!(hit_error.uses_fixed_anchor);
+
+    // The "osu" section follows the "global" one.
+    let names = short_names(&layout);
+    assert_eq!(names[4], "LegacyHealthDisplay");
+    assert_eq!(names[5], "LegacyDefaultComboCounter");
+}
+
+#[test]
+fn modified_argon_20250809_ignores_other_rulesets() {
+    let layout = parse_ok(MODIFIED_ARGON_20250809);
+    assert_eq!(layout.version, 1);
+    assert!(layout.warnings.is_empty(), "{:?}", layout.warnings);
+    // 12 global drawables; the 3 of the "taiko" section are dropped.
+    assert_eq!(layout.drawables.len(), 12);
+    assert_eq!(short_names(&layout)[0], "ArgonWedgePiece");
+    assert!(short_names(&layout).contains(&"ArgonScoreCounter"));
+}
+
+#[test]
+fn modified_default_20241207_ignores_other_rulesets() {
+    let layout = parse_ok(MODIFIED_DEFAULT_20241207);
+    assert_eq!(layout.version, 1);
+    assert!(layout.warnings.is_empty(), "{:?}", layout.warnings);
+    // 12 global drawables; the "fruits" section is dropped.
+    assert_eq!(layout.drawables.len(), 12);
+}
+
+#[test]
+fn argon_invalid_drawable_is_kept_as_written() {
+    // Unknown classes are not dropped here: resolving them is the skin loader's job.
+    let layout = parse_ok(ARGON_INVALID);
+    assert!(layout.warnings.is_empty(), "{:?}", layout.warnings);
+    assert_eq!(layout.drawables.len(), 12);
+    assert_eq!(
+        layout.drawables[0].type_name,
+        "osu.Game.Screens.Menu.StarFountain"
+    );
+}
+
+#[test]
+fn argon_layout_version_0() {
+    let layout = parse_ok(ARGON_V0);
+    assert_eq!(layout.version, 0);
+    assert!(layout.warnings.is_empty(), "{:?}", layout.warnings);
+    assert_eq!(layout.drawables.len(), 12);
+}
+
+#[test]
+fn bom_is_accepted() {
+    let text = format!("\u{feff}{MODIFIED_CLASSIC_20260806}");
+    let layout = parse_ok(&text);
+    assert_eq!(layout.version, 1);
+    assert_eq!(layout.drawables.len(), 9);
+}
+
+#[test]
+fn type_renames() {
+    let types = [
+        "osu.Game.Screens.Play.SongProgress",
+        "osu.Game.Screens.Play.HUD.LegacyComboCounter",
+        "osu.Game.Skinning.LegacyComboCounter",
+        "osu.Game.Screens.Play.HUD.PerformancePointsCounter",
+        "osu.Game.Screens.Play.HUD.UnstableRateCounter",
+    ];
+    let elements: Vec<String> = types
+        .iter()
+        .map(|ty| format!(r#"{{"Type": "{ty}, osu.Game, Version=0.0.0.0"}}"#))
+        .collect();
+    let text = format!("[{}]", elements.join(", "));
+
+    let layout = parse_ok(&text);
+    assert_eq!(
+        short_names(&layout),
+        [
+            "DefaultSongProgress",
+            "LegacyDefaultComboCounter",
+            "LegacyDefaultComboCounter",
+            "TrianglesPerformancePointsCounter",
+            "TrianglesUnstableRateCounter",
+        ]
+    );
+}
+
+#[test]
+fn newer_version_warns() {
+    let layout = parse_ok(r#"{"Version": 7, "DrawableInfo": {}}"#);
+    assert_eq!(layout.version, 7);
+    assert_eq!(layout.warnings, [LazerHudWarning::NewerVersion(7)]);
+    assert!(layout.drawables.is_empty());
+}
+
+#[test]
+fn missing_version_is_zero() {
+    let layout = parse_ok(r#"{"DrawableInfo": {"global": []}}"#);
+    assert_eq!(layout.version, 0);
+    assert!(layout.warnings.is_empty());
+}
+
+#[test]
+fn not_a_layout() {
+    for text in [
+        r#"{"foo": 1}"#,
+        "42",
+        r#""text""#,
+        "null",
+        r#"{"DrawableInfo": []}"#,
+    ] {
+        assert!(
+            matches!(parse(text), Err(LazerHudError::NotALayout)),
+            "{text}"
+        );
+    }
+    assert!(matches!(parse("{"), Err(LazerHudError::Json(_))));
+}
+
+#[test]
+fn bad_element_is_skipped() {
+    let layout = parse_ok(
+        r#"{"DrawableInfo": {"global": [{"Anchor": 64}, 5],
+            "osu": [{"Type": "osu.Game.Skinning.LegacyScoreCounter, osu.Game"}]}}"#,
+    );
+    assert_eq!(
+        layout.warnings,
+        [
+            LazerHudWarning::BadElement {
+                section: "global".to_owned(),
+                index: 0
+            },
+            LazerHudWarning::BadElement {
+                section: "global".to_owned(),
+                index: 1
+            },
+        ]
+    );
+    assert_eq!(layout.drawables.len(), 1);
+    assert_eq!(layout.drawables[0].short_name(), "LegacyScoreCounter");
+
+    // A non-array section is ignored entirely.
+    let layout = parse_ok(r#"{"DrawableInfo": {"global": {"a": 1}, "osu": []}}"#);
+    assert!(layout.drawables.is_empty());
+    assert!(layout.warnings.is_empty());
+}
+
+#[test]
+fn invalid_anchor_warns() {
+    let layout = parse_ok(
+        r#"{"DrawableInfo": {"global": [
+            {"Type": "osu.Game.Foo, osu.Game", "Anchor": 64, "Origin": 1}]}}"#,
+    );
+    assert_eq!(
+        layout.warnings,
+        [
+            LazerHudWarning::InvalidAnchor {
+                type_name: "osu.Game.Foo".to_owned(),
+                value: "64".to_owned()
+            },
+            LazerHudWarning::InvalidAnchor {
+                type_name: "osu.Game.Foo".to_owned(),
+                value: "1".to_owned()
+            },
+        ]
+    );
+    assert_eq!(layout.drawables[0].anchor, LazerAnchor::TopLeft);
+    assert_eq!(layout.drawables[0].origin, LazerAnchor::TopLeft);
+}
+
+#[test]
+fn anchor_as_name() {
+    let layout = parse_ok(
+        r#"[{"Type": "osu.Game.Foo, osu.Game", "Anchor": "BottomRight", "Origin": "Centre"}]"#,
+    );
+    assert!(layout.warnings.is_empty(), "{:?}", layout.warnings);
+    assert_eq!(layout.drawables[0].anchor, LazerAnchor::BottomRight);
+    assert_eq!(layout.drawables[0].origin, LazerAnchor::Centre);
+
+    // A misspelt name is invalid, like a bad flag value.
+    let layout = parse_ok(r#"[{"Type": "osu.Game.Foo, osu.Game", "Anchor": "bottomright"}]"#);
+    assert_eq!(
+        layout.warnings,
+        [LazerHudWarning::InvalidAnchor {
+            type_name: "osu.Game.Foo".to_owned(),
+            value: "bottomright".to_owned()
+        }]
+    );
+    assert_eq!(layout.drawables[0].anchor, LazerAnchor::TopLeft);
+}
+
+#[test]
+fn children_are_skipped() {
+    let layout = parse_ok(
+        r#"[{"Type": "osu.Game.Foo, osu.Game", "Children": [{"Type": "osu.Game.Bar, osu.Game"}]}]"#,
+    );
+    assert_eq!(
+        layout.warnings,
+        [LazerHudWarning::SkippedChildren {
+            type_name: "osu.Game.Foo".to_owned(),
+            count: 1
+        }]
+    );
+    assert_eq!(layout.drawables.len(), 1);
+
+    let layout = parse_ok(r#"[{"Type": "osu.Game.Foo, osu.Game", "Children": []}]"#);
+    assert!(layout.warnings.is_empty());
+}
+
+#[test]
+fn defaults_of_a_minimal_drawable() {
+    let layout = parse_ok(r#"[{"Type": " osu.Game.Foo, osu.Game "}]"#);
+    let drawable = &layout.drawables[0];
+    assert_eq!(drawable.type_name, "osu.Game.Foo");
+    assert_eq!(drawable.position, [0.0, 0.0]);
+    assert_eq!(drawable.rotation, 0.0);
+    assert_eq!(drawable.scale, [1.0, 1.0]);
+    assert_eq!(drawable.width, None);
+    assert_eq!(drawable.height, None);
+    assert_eq!(drawable.anchor, LazerAnchor::TopLeft);
+    assert_eq!(drawable.origin, LazerAnchor::TopLeft);
+    assert!(!drawable.uses_fixed_anchor);
+    assert!(drawable.settings.is_empty());
+    assert_eq!(drawable.short_name(), "Foo");
+}
+
+#[test]
+fn integers_are_accepted_as_floats() {
+    let layout = parse_ok(
+        r#"[{"Type": "osu.Game.Foo, osu.Game", "Position": {"x": 3, "y": -4},
+            "Rotation": 45, "Scale": {"x": 2}, "Width": 10, "Height": 0}]"#,
+    );
+    let drawable = &layout.drawables[0];
+    assert_eq!(drawable.position, [3.0, -4.0]);
+    assert_eq!(drawable.rotation, 45.0);
+    assert_eq!(drawable.scale, [2.0, 1.0]);
+    assert_eq!(drawable.width, Some(10.0));
+    assert_eq!(drawable.height, Some(0.0));
+}
+
+#[test]
+fn short_name_of_unqualified_type() {
+    let layout = parse_ok(r#"[{"Type": "Foo"}]"#);
+    assert_eq!(layout.drawables[0].type_name, "Foo");
+    assert_eq!(layout.drawables[0].short_name(), "Foo");
+}
+
+#[test]
+fn anchor_from_flags() {
+    let all = [
+        (9, LazerAnchor::TopLeft),
+        (17, LazerAnchor::TopCentre),
+        (33, LazerAnchor::TopRight),
+        (10, LazerAnchor::CentreLeft),
+        (18, LazerAnchor::Centre),
+        (34, LazerAnchor::CentreRight),
+        (12, LazerAnchor::BottomLeft),
+        (20, LazerAnchor::BottomCentre),
+        (36, LazerAnchor::BottomRight),
+    ];
+    for (flags, anchor) in all {
+        assert_eq!(LazerAnchor::from_flags(flags), Some(anchor), "{flags}");
+        assert_eq!(LazerAnchor::from_name(anchor_name(anchor)), Some(anchor));
+    }
+    for flags in [0, 1, 8, 64, 11, 100, u64::MAX] {
+        assert_eq!(LazerAnchor::from_flags(flags), None, "{flags}");
+    }
+    assert_eq!(LazerAnchor::from_name("topLeft"), None);
+    assert_eq!(LazerAnchor::from_name("Custom"), None);
+    assert_eq!(LazerAnchor::from_name(""), None);
+}
+
+fn anchor_name(anchor: LazerAnchor) -> &'static str {
+    match anchor {
+        LazerAnchor::TopLeft => "TopLeft",
+        LazerAnchor::TopCentre => "TopCentre",
+        LazerAnchor::TopRight => "TopRight",
+        LazerAnchor::CentreLeft => "CentreLeft",
+        LazerAnchor::Centre => "Centre",
+        LazerAnchor::CentreRight => "CentreRight",
+        LazerAnchor::BottomLeft => "BottomLeft",
+        LazerAnchor::BottomCentre => "BottomCentre",
+        LazerAnchor::BottomRight => "BottomRight",
+    }
+}
+
+#[test]
+fn constants_and_warning_text() {
+    assert_eq!(FILE_NAME, "MainHUDComponents.json");
+    assert_eq!(LATEST_VERSION, 1);
+    for warning in [
+        LazerHudWarning::NewerVersion(3),
+        LazerHudWarning::BadElement {
+            section: "osu".to_owned(),
+            index: 2,
+        },
+        LazerHudWarning::InvalidAnchor {
+            type_name: "osu.Game.Foo".to_owned(),
+            value: "64".to_owned(),
+        },
+        LazerHudWarning::SkippedChildren {
+            type_name: "osu.Game.Foo".to_owned(),
+            count: 2,
+        },
+    ] {
+        assert!(!warning.to_string().is_empty(), "{warning:?}");
+    }
+    assert_eq!(
+        LazerHudError::NotALayout.to_string(),
+        "not a lazer HUD layout"
+    );
+}
+
+#[test]
+fn numbers_out_of_f32_range_take_the_default() {
+    let layout = parse_ok(
+        r#"[{"Type": "osu.Game.Foo, osu.Game", "Position": {"x": 1e300, "y": 2},
+            "Rotation": -1e300, "Scale": {"x": 1e39, "y": 3}, "Width": 1e300}]"#,
+    );
+    let drawable = &layout.drawables[0];
+    assert_eq!(drawable.position, [0.0, 2.0]);
+    assert_eq!(drawable.rotation, 0.0);
+    assert_eq!(drawable.scale, [1.0, 3.0]);
+    assert_eq!(drawable.width, None);
+}

@@ -1583,6 +1583,9 @@ impl ShellState {
                     crate::reveal::reveal(path.clone());
                 }
                 let variant = self.toast.frame().variant;
+                if variant == crate::import::TOAST_LAYOUT_OFFER {
+                    self.accept_lazer_offer();
+                }
                 if matches!(variant, updates::TOAST_AVAILABLE | updates::TOAST_READY)
                     && self.updates.answer_toast(variant)
                 {
@@ -2480,6 +2483,7 @@ impl ShellState {
                     if row == rows::skin_row() {
                         let skin = editing.skin.name.clone();
                         self.list_presets_for(skin);
+                        self.offer_lazer_layout();
                     }
                 }
             }
