@@ -159,7 +159,8 @@ pub struct LayoutElement {
     /// Perspective tilt; stored only, applied in M5.
     #[serde(default = "zero_pair")]
     pub perspective: [f32; 2],
-    /// File name inside the layout's `sprites/` folder.
+    /// The name of this element's own sprite folder inside the layout's `sprites/` folder,
+    /// looked up before the skin (ADR-0196).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sprite: Option<String>,
     /// Placed from a point of an earlier element instead of the screen's `anchor`

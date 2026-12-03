@@ -56,16 +56,26 @@ fn duplicating_twice_suffixes_the_id() {
 }
 
 #[test]
-fn duplicate_copies_sprites_but_not_folders() {
+fn duplicate_copies_sprite_folders_whole() {
     let (store, root) = temp_store("sprites");
     let a = store.duplicate(&id("builtin:stable"), "a").unwrap();
     let dir = store.sprites_dir(&a).unwrap();
     std::fs::write(dir.join("s.png"), b"png").unwrap();
-    std::fs::create_dir(dir.join("nested")).unwrap();
+    // An element's sprite folder (ADR-0196) and a folder inside it.
+    std::fs::create_dir_all(dir.join("digits/fonts")).unwrap();
+    std::fs::write(dir.join("digits/score-0.png"), b"zero").unwrap();
+    std::fs::write(dir.join("digits/fonts/score-1.png"), b"one").unwrap();
     let b = store.duplicate(&a, "b").unwrap();
     let copy = store.sprites_dir(&b).unwrap();
     assert_eq!(std::fs::read(copy.join("s.png")).unwrap(), b"png");
-    assert!(!copy.join("nested").exists());
+    assert_eq!(
+        std::fs::read(copy.join("digits/score-0.png")).unwrap(),
+        b"zero"
+    );
+    assert_eq!(
+        std::fs::read(copy.join("digits/fonts/score-1.png")).unwrap(),
+        b"one"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 

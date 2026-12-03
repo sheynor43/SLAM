@@ -264,15 +264,9 @@ impl LayoutStore {
     fn fill_copy(&self, from: &LayoutId, dir: &Path, layout: &HudLayout) -> Result<()> {
         let sprites = dir.join(SPRITES_DIR);
         io(&sprites, std::fs::create_dir(&sprites))?;
-        if let Some(src) = self.sprites_dir(from)
-            && let Ok(read) = std::fs::read_dir(&src)
-        {
-            for entry in read.flatten() {
-                if entry.file_type().is_ok_and(|t| t.is_file()) {
-                    let to = sprites.join(entry.file_name());
-                    io(&to, std::fs::copy(entry.path(), &to))?;
-                }
-            }
+        // The elements' sprite folders (ADR-0196) come along whole.
+        if let Some(src) = self.sprites_dir(from) {
+            copy_tree(&src, &sprites)?;
         }
         write_atomic(
             &dir.join(LAYOUT_FILE),
@@ -316,6 +310,27 @@ impl LayoutStore {
     pub fn sprites_dir(&self, id: &LayoutId) -> Option<PathBuf> {
         (!id.is_builtin()).then(|| self.dir(id).join(SPRITES_DIR))
     }
+}
+
+/// Copies the files and folders in `from` into the existing folder `to`. Symbolic links
+/// are left out, so a link cannot pull in files from outside or loop.
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    let Ok(read) = std::fs::read_dir(from) else {
+        return Ok(());
+    };
+    for entry in read.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let target = to.join(entry.file_name());
+        if kind.is_file() {
+            io(&target, std::fs::copy(entry.path(), &target))?;
+        } else if kind.is_dir() {
+            io(&target, std::fs::create_dir(&target))?;
+            copy_tree(&entry.path(), &target)?;
+        }
+    }
+    Ok(())
 }
 
 /// The first of `candidate(None)`, `candidate(Some(2))`, `candidate(Some(3))`, ... that

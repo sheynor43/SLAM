@@ -1021,3 +1021,83 @@ fn textures_follow_the_element_that_owns_them() {
     let pause = chain.texture("pause-overlay").unwrap();
     assert!(pause.value.path.starts_with(&base.0));
 }
+
+#[test]
+fn layout_layer_comes_first_per_texture() {
+    let layer = TempSkin::new().with(&["play-skip-0@2x.png", "play-skip-1@2x.png", "score-1.png"]);
+    let user = TempSkin::new().with(&["play-skip-0.png", "score-1.png", "score-2.png"]);
+    let default = TempSkin::new().with(&["score-3.png"]);
+    let layer_skin = layer.load();
+    let chain = SkinChain::new(Some(user.load()), default.load());
+    let view = chain.base().with_layer(Some(&layer_skin));
+
+    let one = view.texture("score-1").unwrap();
+    assert_eq!(one.source, SkinSource::Layout);
+    assert!(one.value.path.starts_with(&layer.0));
+    // What the layer lacks falls back per texture.
+    assert_eq!(view.texture("score-2").unwrap().source, SkinSource::User);
+    assert_eq!(view.texture("score-3").unwrap().source, SkinSource::Default);
+
+    // The whole animation comes from the layer, `@2x` as in a skin.
+    let skip = view.animation("play-skip", anim_opts("-")).unwrap();
+    assert_eq!(skip.source, SkinSource::Layout);
+    assert_eq!(skip.value.frames.len(), 2);
+    assert_eq!(skip.value.frames[0].scale, 2.0);
+    assert!(std::ptr::eq(view.skin(SkinSource::Layout), &layer_skin));
+    assert!(std::ptr::eq(
+        view.layer(SkinSource::Layout).unwrap(),
+        &layer_skin
+    ));
+
+    // Without a layer the view is the chain's.
+    let plain = chain.base().with_layer(None);
+    assert_eq!(plain.texture("score-1").unwrap().source, SkinSource::User);
+    assert!(plain.layer(SkinSource::Layout).is_none());
+    assert!(std::ptr::eq(
+        plain.skin(SkinSource::Layout),
+        plain.skin(SkinSource::User)
+    ));
+}
+
+#[test]
+fn layout_layer_config_comes_first_only_when_set() {
+    let with_ini = TempSkin::new().ini("[Fonts]\nScorePrefix: pink\n");
+    let without_ini = TempSkin::new().with(&["score-0.png"]);
+    let user = TempSkin::new().ini("[Fonts]\nScorePrefix: fonts/score\n");
+    let default = TempSkin::new();
+    let (a, b) = (with_ini.load(), without_ini.load());
+    let chain = SkinChain::new(Some(user.load()), default.load());
+    let prefix = |layer: &Skin| {
+        chain
+            .base()
+            .with_layer(Some(layer))
+            .config(|s| s.setting("ScorePrefix").map(str::to_owned))
+            .unwrap()
+    };
+    let found = prefix(&a);
+    assert_eq!(
+        (found.source, found.value.as_str()),
+        (SkinSource::Layout, "pink")
+    );
+    let found = prefix(&b);
+    assert_eq!(
+        (found.source, found.value.as_str()),
+        (SkinSource::User, "fonts/score")
+    );
+}
+
+#[test]
+fn broken_layout_file_falls_back_to_the_chain() {
+    let layer = TempSkin::new().with(&["score-1.png"]);
+    layer.write("score-2.png", BROKEN);
+    let user = TempSkin::new().with(&["score-2.png"]);
+    let default = TempSkin::new();
+    let (check, _) = broken_check();
+    let layer_skin = layer.load().with_image_check(check);
+    let chain = SkinChain::new(Some(user.load()), default.load());
+    let view = chain.base().with_layer(Some(&layer_skin));
+    assert_eq!(view.texture("score-1").unwrap().source, SkinSource::Layout);
+    let two = view.texture("score-2").unwrap();
+    assert_eq!(two.source, SkinSource::User);
+    assert!(two.value.path.starts_with(&user.0));
+}

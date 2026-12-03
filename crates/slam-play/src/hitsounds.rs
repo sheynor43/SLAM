@@ -42,7 +42,9 @@ impl From<SkinSource> for SampleSource {
     fn from(source: SkinSource) -> SampleSource {
         match source {
             SkinSource::Beatmap => SampleSource::Beatmap,
-            SkinSource::User => SampleSource::User,
+            // Samples are never looked up in a HUD layout's sprite folder (ADR-0196); like
+            // a user file, it is not the default skin's.
+            SkinSource::User | SkinSource::Layout => SampleSource::User,
             SkinSource::Default => SampleSource::Default,
         }
     }

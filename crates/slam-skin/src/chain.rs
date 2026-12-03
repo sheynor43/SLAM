@@ -17,6 +17,8 @@ pub enum SkinSource {
     User,
     /// The bundled default skin.
     Default,
+    /// A HUD layout element's own sprite folder ([`SkinView::with_layer`], ADR-0196).
+    Layout,
 }
 
 /// A lookup result together with the skin that provided it.
@@ -147,6 +149,7 @@ impl SkinChain {
             user: self.user.as_ref(),
             default: &self.default,
             beatmap_first: self.beatmap_first,
+            layer: None,
         }
     }
 
@@ -236,25 +239,44 @@ pub struct SkinView<'a> {
     user: Option<&'a Skin>,
     default: &'a Skin,
     beatmap_first: bool,
+    /// Looked up before every other layer ([`SkinView::with_layer`]).
+    layer: Option<&'a Skin>,
 }
 
 impl<'a> SkinView<'a> {
+    /// The view with `layer` looked up before all its skins: a HUD layout element's own
+    /// sprite folder (ADR-0196). Textures, animations and configuration come from it first;
+    /// samples do not. `None` leaves the view as it is.
+    pub fn with_layer(mut self, layer: Option<&'a Skin>) -> Self {
+        if layer.is_some() {
+            self.layer = layer;
+        }
+        self
+    }
+
     /// The skin behind a source. `User` falls back to the default when the view has no user
-    /// skin, `Beatmap` to the user skin (or the default) when it has no beatmap skin.
+    /// skin, `Beatmap` to the user skin (or the default) when it has no beatmap skin, `Layout`
+    /// to the user skin (or the default) when it has no layer.
     pub fn skin(&self, source: SkinSource) -> &'a Skin {
+        if source == SkinSource::Layout
+            && let Some(layer) = self.layer
+        {
+            return layer;
+        }
         let beatmap = match source {
             SkinSource::Beatmap => self.beatmap,
             _ => None,
         };
         let user = match source {
-            SkinSource::Beatmap | SkinSource::User => self.user,
+            SkinSource::Beatmap | SkinSource::User | SkinSource::Layout => self.user,
             SkinSource::Default => None,
         };
         beatmap.or(user).unwrap_or(self.default)
     }
 
-    /// Skins in lookup order with their sources.
+    /// Skins in lookup order with their sources; the layer ([`SkinView::with_layer`]) first.
     pub fn sources(&self) -> impl Iterator<Item = (SkinSource, &'a Skin)> + use<'a> {
+        let layer = self.layer.map(|s| (SkinSource::Layout, s));
         let beatmap = self.beatmap.map(|s| (SkinSource::Beatmap, s));
         let user = self.user.map(|s| (SkinSource::User, s));
         let (first, second) = if self.beatmap_first {
@@ -262,8 +284,9 @@ impl<'a> SkinView<'a> {
         } else {
             (user, beatmap)
         };
-        first
+        layer
             .into_iter()
+            .chain(first)
             .chain(second)
             .chain(std::iter::once((SkinSource::Default, self.default)))
     }
@@ -276,7 +299,8 @@ impl<'a> SkinView<'a> {
             .chain(std::iter::once((SkinSource::Default, self.default)))
     }
 
-    /// The layer order of [`SkinView::sources`], including layers the view does not have.
+    /// The layer order of [`SkinView::sources`], including layers the view does not have,
+    /// without the layer of [`SkinView::with_layer`].
     pub fn order(&self) -> [SkinSource; 3] {
         if self.beatmap_first {
             [SkinSource::Beatmap, SkinSource::User, SkinSource::Default]
@@ -291,6 +315,7 @@ impl<'a> SkinView<'a> {
             SkinSource::Beatmap => self.beatmap,
             SkinSource::User => self.user,
             SkinSource::Default => Some(self.default),
+            SkinSource::Layout => self.layer,
         }
     }
 

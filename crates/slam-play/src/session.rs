@@ -26,8 +26,10 @@ use slam_render::upload::{
     TextureHandle, TextureKind, TextureRequests, TextureState, TextureUploads,
 };
 use slam_render::{Color, Extent};
-use slam_skin::{AnimationOptions, ImageCheck, SIXTY_FRAME_TIME, SkinChain, SkinView, TextureFile};
-use slam_ui::hud_layout::LayoutElement;
+use slam_skin::{
+    AnimationOptions, ImageCheck, SIXTY_FRAME_TIME, Skin, SkinChain, SkinView, TextureFile,
+};
+use slam_ui::hud_layout::{ComponentKind, LayoutElement};
 
 use crate::auto::{AutoInput, AutoMode};
 use crate::circles::{
@@ -2272,8 +2274,10 @@ impl PlayTextures {
     /// Reads the textures of hit circles, slider heads, tails, ticks, reverse arrows, balls and
     /// follow circles, follow points, legacy spinners and the cursor from `skins` and queues them for upload
     /// with a white image for the HUD. Missing ones are not drawn. Does file I/O: call it off the hot paths.
+    /// `layers` are the HUD layout's own sprite folders (ADR-0196).
     pub fn request(
         skins: &SkinChain,
+        layers: &HudLayers,
         requests: &mut TextureRequests,
         limits: ImageLimits,
     ) -> Result<PlayTextures, RequestError> {
@@ -2441,7 +2445,7 @@ impl PlayTextures {
         let gradient = requests.load_pixels(gradient_image(), TextureKind::Atlas)?;
         let triangle = requests.load_pixels(triangle_image(), TextureKind::Atlas)?;
         let ring = requests.load_pixels(ring_image(), TextureKind::Atlas)?;
-        let hud = HudRequests::request(skins, requests, limits)?;
+        let hud = HudRequests::request(skins, layers, requests, limits)?;
         let mut pause = [None; PAUSE_IMAGES.len()];
         let mut pause_sizes = [None; 3];
         for (index, (slot, name)) in pause.iter_mut().zip(PAUSE_IMAGES).enumerate() {
@@ -2825,11 +2829,11 @@ enum HealthMarkerRequests {
 
 impl HealthRequests {
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacyHealthDisplay.cs (load, LegacyFill, LegacyOldStyleMarker, LegacyNewStyleMarker)
+    /// `skins` is the view of the `health-bar` element.
     fn request(
-        skins: &SkinChain,
+        skins: SkinView<'_>,
         requests: &mut TextureRequests,
     ) -> Result<HealthRequests, RequestError> {
-        let skins = skins.element("health-bar");
         let Some(provider) = skins.find_provider(|s| s.texture("scorebar-bg").is_some()) else {
             return Ok(HealthRequests::default());
         };
@@ -2932,22 +2936,97 @@ struct HudRequests {
     /// The display size of the first frame, if it decodes.
     skip_size: Option<[f32; 2]>,
     score: FontRequests,
+    /// `None` when the accuracy font is the score font.
+    accuracy: Option<FontRequests>,
     /// `None` when the combo font is the score font.
     combo: Option<FontRequests>,
     combo_overlap: f32,
     health: HealthRequests,
 }
 
+/// The own sprite folders of a HUD layout's elements, loaded as skins (ADR-0196): each is
+/// looked up before the skin chain for the textures and configuration of its kind of element.
+#[derive(Debug, Clone, Default)]
+pub struct HudLayers {
+    score: Option<Skin>,
+    accuracy: Option<Skin>,
+    combo: Option<Skin>,
+    health: Option<Skin>,
+    keys: Option<Skin>,
+    skip: Option<Skin>,
+}
+
+impl HudLayers {
+    /// Whether elements of `kind` draw skin textures that a sprite folder can replace.
+    pub fn takes(kind: &ComponentKind) -> bool {
+        matches!(
+            kind,
+            ComponentKind::Score
+                | ComponentKind::Accuracy
+                | ComponentKind::Combo
+                | ComponentKind::Health
+                | ComponentKind::KeyCounter
+                | ComponentKind::SkipButton
+        )
+    }
+
+    /// Gives elements of `kind` the folder `skin` unless they already have one; returns
+    /// whether it was taken ([`HudLayers::takes`] and the first for its kind).
+    pub fn set(&mut self, kind: &ComponentKind, skin: Skin) -> bool {
+        let slot = match kind {
+            ComponentKind::Score => &mut self.score,
+            ComponentKind::Accuracy => &mut self.accuracy,
+            ComponentKind::Combo => &mut self.combo,
+            ComponentKind::Health => &mut self.health,
+            ComponentKind::KeyCounter => &mut self.keys,
+            ComponentKind::SkipButton => &mut self.skip,
+            _ => return false,
+        };
+        if slot.is_some() {
+            return false;
+        }
+        *slot = Some(skin);
+        true
+    }
+
+    /// Whether elements of `kind` have a folder.
+    pub fn has(&self, kind: &ComponentKind) -> bool {
+        self.get(kind).is_some()
+    }
+
+    fn get(&self, kind: &ComponentKind) -> Option<&Skin> {
+        match kind {
+            ComponentKind::Score => self.score.as_ref(),
+            ComponentKind::Accuracy => self.accuracy.as_ref(),
+            ComponentKind::Combo => self.combo.as_ref(),
+            ComponentKind::Health => self.health.as_ref(),
+            ComponentKind::KeyCounter => self.keys.as_ref(),
+            ComponentKind::SkipButton => self.skip.as_ref(),
+            _ => None,
+        }
+    }
+}
+
 impl HudRequests {
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacySkinExtensions.cs (GetFontPrefix, GetFontOverlap)
     fn request(
         skins: &SkinChain,
+        layers: &HudLayers,
         requests: &mut TextureRequests,
         limits: ImageLimits,
     ) -> Result<HudRequests, RequestError> {
-        // The score and combo fonts are separate elements of a skin profile (ADR-0192).
-        let score_view = skins.element("score-font");
-        let combo_view = skins.element("combo-font");
+        // The score and combo fonts are separate elements of a skin profile (ADR-0192); each
+        // HUD element may put its layout's sprite folder before them (ADR-0196).
+        let layer = |kind: ComponentKind| layers.get(&kind);
+        let score_view = skins
+            .element("score-font")
+            .with_layer(layer(ComponentKind::Score));
+        let accuracy_view = skins
+            .element("score-font")
+            .with_layer(layer(ComponentKind::Accuracy));
+        let combo_view = skins
+            .element("combo-font")
+            .with_layer(layer(ComponentKind::Combo));
         let setting = |view: SkinView<'_>, key: &str, default: &str| {
             view.config(|s| s.setting(key).map(str::to_owned))
                 .map_or_else(|| default.to_owned(), |f| f.value)
@@ -2963,10 +3042,24 @@ impl HudRequests {
             &score_prefix,
             overlap(score_view, "ScoreOverlap"),
         )?;
+        let own_layers = layers.score.is_some() || layers.accuracy.is_some();
+        let accuracy = if own_layers {
+            let prefix = setting(accuracy_view, "ScorePrefix", "score");
+            Some(FontRequests::request(
+                accuracy_view,
+                requests,
+                &prefix,
+                overlap(accuracy_view, "ScoreOverlap"),
+            )?)
+        } else {
+            None
+        };
         let combo_overlap = overlap(combo_view, "ComboOverlap");
         let own_fonts = skins
             .overridden()
-            .any(|id| id == "score-font" || id == "combo-font");
+            .any(|id| id == "score-font" || id == "combo-font")
+            || layers.score.is_some()
+            || layers.combo.is_some();
         let combo = if combo_prefix == score_prefix && !own_fonts {
             None
         } else {
@@ -2979,8 +3072,11 @@ impl HudRequests {
         };
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacyKeyCounterDisplay.cs (load)
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacySkin.cs (InputOverlayText)
+        let keys_layer = layer(ComponentKind::KeyCounter);
         let texture = |requests: &mut TextureRequests, name: &str| {
             skins
+                .for_texture(name)
+                .with_layer(keys_layer)
                 .texture(name)
                 .map(|f| request_file(requests, &f.value))
                 .transpose()
@@ -2989,6 +3085,7 @@ impl HudRequests {
         let key = texture(requests, "inputoverlay-key")?;
         let key_text = skins
             .element("key-overlay")
+            .with_layer(keys_layer)
             .config(|s| s.custom_colour("InputOverlayText"))
             .map(|f| crate::spinners::rgba(f.value));
         // Ported from McOsu db2add2: src/App/Osu/OsuSkin.cpp (play-skip, animatable)
@@ -2998,7 +3095,10 @@ impl HudRequests {
             apply_config_frame_rate: true,
             separator: "-",
         };
-        let skip_animation = skins.animation("play-skip", skip_options);
+        let skip_animation = skins
+            .for_texture("play-skip")
+            .with_layer(layer(ComponentKind::SkipButton))
+            .animation("play-skip", skip_options);
         let skip_frame_length = skip_animation
             .as_ref()
             .map_or(SIXTY_FRAME_TIME, |a| a.value.frame_length_ms);
@@ -3018,14 +3118,24 @@ impl HudRequests {
             skip_frame_length,
             skip_size,
             score,
+            accuracy,
             combo,
             combo_overlap,
-            health: HealthRequests::request(skins, requests)?,
+            health: HealthRequests::request(
+                skins
+                    .element("health-bar")
+                    .with_layer(layer(ComponentKind::Health)),
+                requests,
+            )?,
         })
     }
 
     fn resolve(&self, uploads: &TextureUploads) -> HudTextures {
         let score = self.score.resolve(uploads);
+        let accuracy = self
+            .accuracy
+            .as_ref()
+            .map_or(score, |accuracy| accuracy.resolve(uploads));
         let combo = match &self.combo {
             Some(combo) => combo.resolve(uploads),
             None => FontSprites {
@@ -3053,6 +3163,7 @@ impl HudRequests {
         skip.count = if ready { self.skip.len() } else { 0 };
         HudTextures {
             score,
+            accuracy,
             combo,
             health: self.health.resolve(uploads),
             keys: KeyOverlayTextures {
@@ -3070,6 +3181,7 @@ impl HudRequests {
             + usize::from(self.key.is_some())
             + self.skip.len()
             + self.score.found()
+            + self.accuracy.as_ref().map_or(0, FontRequests::found)
             + self.combo.as_ref().map_or(0, FontRequests::found)
             + self.health.found()
     }

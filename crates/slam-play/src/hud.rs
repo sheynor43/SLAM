@@ -370,8 +370,11 @@ fn meter_style(element: &LayoutElement) -> HitErrorStyle {
 /// The HUD's skin textures for one frame.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct HudTextures {
-    /// The score font (`ScorePrefix`), for score and accuracy.
+    /// The score font (`ScorePrefix`).
     pub score: FontSprites,
+    /// The accuracy's font: the score font unless a layout sprite folder sets either
+    /// (ADR-0196).
+    pub accuracy: FontSprites,
     /// The combo font (`ComboPrefix`).
     pub combo: FontSprites,
     pub health: HealthTextures,
@@ -453,7 +456,8 @@ impl HudTextures {
     /// The font `part` draws in, if it is a counter and the font's textures are loaded.
     fn font(&self, part: Part) -> Option<LegacyFont<'_>> {
         let (sprites, fixed) = match part {
-            Part::Score | Part::Accuracy => (&self.score, true),
+            Part::Score => (&self.score, true),
+            Part::Accuracy => (&self.accuracy, true),
             Part::Combo => (&self.combo, false),
             _ => return None,
         };
@@ -1905,6 +1909,7 @@ mod tests {
         health.fill[0] = skin_sprite(2, 500.0, 10.0);
         HudTextures {
             score: font,
+            accuracy: font,
             combo: font,
             health,
             ..HudTextures::default()
