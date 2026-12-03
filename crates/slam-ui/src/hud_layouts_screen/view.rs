@@ -23,6 +23,7 @@ pub struct LayoutsLabels {
     pub activate: String,
     pub duplicate: String,
     pub rename: String,
+    pub export: String,
     pub delete: String,
     pub back: String,
     pub active: String,
@@ -40,6 +41,7 @@ impl LayoutsLabels {
             activate: text("hud-layouts-activate"),
             duplicate: text("hud-layouts-duplicate"),
             rename: text("hud-layouts-rename"),
+            export: text("hud-layouts-export"),
             delete: text("hud-layouts-delete"),
             back: text("hud-layouts-back"),
             active: text("hud-layouts-active"),
@@ -61,18 +63,18 @@ pub struct LayoutsView {
     theme: Theme,
     type_setter: Typesetter,
     scale: f32,
-    labels: [Line; 10],
+    labels: [Line; 11],
     names: Names,
     typed: Line,
 }
 
 const TITLE: usize = 0;
-/// The first of the five button labels, in [`Button::ALL`] order.
+/// The first of the six button labels, in [`Button::ALL`] order.
 const ACTIVATE: usize = 1;
-const ACTIVE: usize = 6;
-const NAME_TAKEN: usize = 7;
-const NAME_EMPTY: usize = 8;
-const FAILED: usize = 9;
+const ACTIVE: usize = 7;
+const NAME_TAKEN: usize = 8;
+const NAME_EMPTY: usize = 9;
+const FAILED: usize = 10;
 
 impl LayoutsView {
     pub fn new(registry: Arc<FontRegistry>, theme: Theme, labels: &LayoutsLabels) -> LayoutsView {
@@ -86,6 +88,7 @@ impl LayoutsView {
                 line(&labels.activate),
                 line(&labels.duplicate),
                 line(&labels.rename),
+                line(&labels.export),
                 line(&labels.delete),
                 line(&labels.back),
                 line(&labels.active),

@@ -114,6 +114,11 @@ impl Dirs {
         self.data.join("replays")
     }
 
+    /// The user's HUD layouts (ADR-0109).
+    pub fn hud_layouts(&self) -> PathBuf {
+        self.data.join("hud-layouts")
+    }
+
     /// Where skin profiles are kept (ADR-0192).
     pub fn skin_profiles(&self) -> PathBuf {
         self.data.join("skin-profiles")

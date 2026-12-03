@@ -93,6 +93,8 @@ fn only_the_game_writes_a_log_file() {
     assert!(!starts_the_game(&args(&["-h"])));
     assert!(!starts_the_game(&args(&["screenshot", "--out", "a.png"])));
     assert!(!starts_the_game(&args(&["bench"])));
+    assert!(starts_the_game(&args(&["/x/My HUD.slamhud"])));
+    assert!(starts_the_game(&args(&["a.osz", "--songs", "/x"])));
 }
 
 #[test]

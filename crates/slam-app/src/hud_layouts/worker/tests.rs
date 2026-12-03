@@ -123,3 +123,26 @@ fn a_link_without_a_thread_does_nothing() {
     assert!(!link.is_running());
     assert_eq!(link.poll(), None);
 }
+
+#[test]
+fn export_answers_with_the_file() {
+    let (store, root) = store("export");
+    let reply = handle(
+        &store,
+        Request::Export {
+            id: id("builtin:slam"),
+            title: "SLAM".into(),
+        },
+    );
+    assert_eq!(reply, Reply::Exported(root.join("exports/SLAM.slamhud")));
+    assert!(root.join("exports/SLAM.slamhud").is_file());
+    let missing = handle(
+        &store,
+        Request::Export {
+            id: id("gone"),
+            title: "gone".into(),
+        },
+    );
+    assert_eq!(missing, Reply::Failed);
+    let _ = std::fs::remove_dir_all(&root);
+}

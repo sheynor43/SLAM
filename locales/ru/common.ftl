@@ -470,6 +470,9 @@ hud-layouts-title = Раскладки HUD
 hud-layouts-activate = Сделать активной
 hud-layouts-duplicate = Дублировать
 hud-layouts-rename = Переименовать
+hud-layouts-export = Экспорт
+hud-layouts-exported = Раскладка экспортирована
+hud-layouts-exported-hint = Нажмите, чтобы показать файл
 hud-layouts-delete = Удалить (удерживайте)
 hud-layouts-back = Назад
 hud-layouts-active = Активна
@@ -609,6 +612,7 @@ toast-replay-saved-hint = Нажмите, чтобы показать файл
 import-beatmap-imported = Карта импортирована
 import-skin-imported = Скин импортирован
 import-replay-imported = Реплей импортирован
+import-hud-layout-imported = Раскладка HUD импортирована
 import-failed = Не удалось импортировать
 import-unsupported = Файл не поддерживается
 

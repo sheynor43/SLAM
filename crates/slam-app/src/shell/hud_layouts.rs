@@ -169,6 +169,11 @@ impl ShellState {
                 let id = self.layouts.entries.get(i)?.id.clone();
                 self.layouts_link.send(Request::Rename { id, name });
             }
+            LayoutsEvent::Export(i) => {
+                let entry = self.layouts.entries.get(i)?;
+                let (id, title) = (entry.id.clone(), self.layout_title(entry));
+                self.layouts_link.send(Request::Export { id, title });
+            }
             LayoutsEvent::Delete(i) => {
                 let id = self.layouts.entries.get(i)?.id.clone();
                 self.layouts.deleting = Some(id.clone());
@@ -191,6 +196,12 @@ impl ShellState {
     pub(super) fn tick_hud_layouts(&mut self, now_ns: u64) {
         while let Some(reply) = self.layouts_link.poll() {
             match reply {
+                // A press on the toast shows the file (ADR-0197).
+                Reply::Exported(path) => {
+                    self.toast
+                        .show_variant(crate::import::TOAST_LAYOUT_EXPORTED, now_ns);
+                    self.toast_path = Some(path);
+                }
                 Reply::Listed { entries, select } => self.take_layout_list(entries, select),
                 Reply::NameTaken => {
                     if let AppScreen::HudLayouts(screen) = self.stack.top_mut() {

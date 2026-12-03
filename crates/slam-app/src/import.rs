@@ -21,6 +21,8 @@ pub enum Kind {
     Skin,
     /// `.osr`: a replay.
     Replay,
+    /// `.slamhud`: a HUD layout (ADR-0197).
+    HudLayout,
 }
 
 /// The kind of file `path` is, `None` for an extension that is not imported.
@@ -30,6 +32,7 @@ pub fn classify(path: &Path) -> Option<Kind> {
         "osz" | "olz" => Some(Kind::Beatmap),
         "osk" => Some(Kind::Skin),
         "osr" => Some(Kind::Replay),
+        crate::hud_layouts::package::EXTENSION => Some(Kind::HudLayout),
         _ => None,
     }
 }
@@ -45,6 +48,8 @@ pub enum ImportError {
     UnsafeName(String),
     Archive(ArchiveError),
     Io(io::Error),
+    /// A `.slamhud` that is not imported (ADR-0197).
+    HudLayout(crate::hud_layouts::package::PackageError),
 }
 
 impl std::fmt::Display for ImportError {
@@ -56,6 +61,7 @@ impl std::fmt::Display for ImportError {
             ImportError::UnsafeName(name) => write!(f, "unsafe name in the archive: {name}"),
             ImportError::Archive(e) => write!(f, "archive: {e}"),
             ImportError::Io(e) => write!(f, "{e}"),
+            ImportError::HudLayout(e) => write!(f, "HUD layout: {e}"),
         }
     }
 }
@@ -80,6 +86,8 @@ pub struct Targets {
     /// The songs folder; the skins go to the `Skins` folder next to it.
     pub songs: Option<PathBuf>,
     pub replays: Option<PathBuf>,
+    /// The HUD layouts folder.
+    pub hud_layouts: Option<PathBuf>,
 }
 
 /// The outcome of one dropped file.
@@ -96,7 +104,8 @@ pub struct Job {
     pub targets: Targets,
 }
 
-/// Imports the file at `path`; on success the file is deleted, on failure it stays.
+/// Imports the file at `path`; on success the file is deleted (a `.slamhud` is kept), on
+/// failure it stays.
 pub fn import(path: &Path, targets: &Targets) -> Result<Kind, ImportError> {
     let kind = classify(path).ok_or(ImportError::Unsupported)?;
     match kind {
@@ -115,6 +124,22 @@ pub fn import(path: &Path, targets: &Targets) -> Result<Kind, ImportError> {
         Kind::Replay => {
             let replays = targets.replays.as_deref().ok_or(ImportError::NoFolder)?;
             copy_unique(path, replays)?;
+        }
+        Kind::HudLayout => {
+            let root = targets
+                .hud_layouts
+                .as_deref()
+                .ok_or(ImportError::NoFolder)?;
+            let store = crate::hud_layouts::LayoutStore::new(root.to_path_buf());
+            // The texture loader's own limits are not known here; the play checks again
+            // with them (ADR-0110).
+            let limits = slam_render::image::ImageLimits::default();
+            let image_ok = |bytes: &[u8]| slam_render::image::decode_image(bytes, limits).is_ok();
+            store
+                .import(path, &image_ok)
+                .map_err(ImportError::HudLayout)?;
+            // A layout file is kept: it is made to be shared, not a download.
+            return Ok(kind);
         }
     }
     if let Err(e) = fs::remove_file(path) {
@@ -243,6 +268,9 @@ pub fn toast_keys() -> &'static [(&'static str, Option<&'static str>)] {
             Some("update-toast-available-hint"),
         ),
         ("update-toast-ready", Some("update-toast-ready-hint")),
+        // `TOAST_LAYOUT_EXPORTED`, `TOAST_LAYOUT_IMPORTED` (ADR-0197).
+        ("hud-layouts-exported", Some("hud-layouts-exported-hint")),
+        ("import-hud-layout-imported", None),
     ]
 }
 
@@ -250,6 +278,9 @@ pub fn toast_keys() -> &'static [(&'static str, Option<&'static str>)] {
 pub const TOAST_PINNED: u8 = 6;
 pub const TOAST_UNPINNED: u8 = 7;
 pub const TOAST_PIN_FULL: u8 = 8;
+/// The toast of an exported HUD layout: a press shows the file (ADR-0197).
+pub const TOAST_LAYOUT_EXPORTED: u8 = 11;
+pub const TOAST_LAYOUT_IMPORTED: u8 = 12;
 
 /// The toast variant telling the outcome of an import.
 pub fn variant(result: &Result<Kind, ImportError>) -> u8 {
@@ -257,6 +288,7 @@ pub fn variant(result: &Result<Kind, ImportError>) -> u8 {
         Ok(Kind::Beatmap) => 1,
         Ok(Kind::Skin) => 2,
         Ok(Kind::Replay) => 3,
+        Ok(Kind::HudLayout) => TOAST_LAYOUT_IMPORTED,
         Err(ImportError::Unsupported) => 5,
         Err(_) => 4,
     }
@@ -335,10 +367,12 @@ pub struct Imports {
     pub importer: Importer,
     /// Where dropped replays go, found once at start: the update tick touches no files.
     pub replays: Option<PathBuf>,
+    /// The HUD layouts folder, found once at start.
+    pub hud_layouts: Option<PathBuf>,
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     struct Temp(PathBuf);
@@ -371,7 +405,7 @@ mod tests {
     }
 
     /// A zip of stored entries with the names as given, without any name checks.
-    fn raw_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    pub(crate) fn raw_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let mut out = Vec::new();
         let mut central = Vec::new();
         for (name, data) in entries {
@@ -417,6 +451,7 @@ mod tests {
         Targets {
             songs: Some(root.join("osu").join("Songs")),
             replays: Some(root.join("replays")),
+            hud_layouts: Some(root.join("hud-layouts")),
         }
     }
 
@@ -555,11 +590,14 @@ mod tests {
 
     #[test]
     fn every_variant_has_toast_keys() {
-        assert_eq!(toast_keys().len(), 11);
+        assert_eq!(toast_keys().len(), 13);
         assert_eq!(usize::from(TOAST_PIN_FULL), 8);
+        assert_eq!(usize::from(crate::shell::TOAST_UPDATE_READY), 10);
+        assert_eq!(usize::from(TOAST_LAYOUT_IMPORTED), toast_keys().len() - 1);
+        assert_eq!(variant(&Ok(Kind::HudLayout)), TOAST_LAYOUT_IMPORTED);
         assert_eq!(
-            usize::from(crate::shell::TOAST_UPDATE_READY),
-            toast_keys().len() - 1
+            toast_keys()[usize::from(TOAST_LAYOUT_EXPORTED)].0,
+            "hud-layouts-exported"
         );
         assert_eq!(variant(&Err(ImportError::Unsupported)), 5);
         assert_eq!(variant(&Err(ImportError::Empty)), 4);

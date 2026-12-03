@@ -2,6 +2,7 @@
 //! `slam-hud-layouts` thread and the answers that come back. The update thread never
 //! touches the store itself.
 
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use slam_ui::widgets::DropdownView;
@@ -22,6 +23,11 @@ pub enum Request {
         name: String,
     },
     Delete(LayoutId),
+    /// Writes `id` to a `.slamhud` file named after `title` (ADR-0197).
+    Export {
+        id: LayoutId,
+        title: String,
+    },
 }
 
 /// What the thread answers.
@@ -35,6 +41,8 @@ pub enum Reply {
     },
     /// The rename was refused: the name is taken.
     NameTaken,
+    /// The layout was written to this file.
+    Exported(PathBuf),
     /// The disk refused.
     Failed,
 }
@@ -56,6 +64,15 @@ pub fn handle(store: &LayoutStore, request: Request) -> Reply {
             Ok(()) => None,
             Err(e) => return failed(&e),
         },
+        Request::Export { id, title } => {
+            return match store.export(&id, &title, &store.exports_dir()) {
+                Ok(path) => {
+                    tracing::info!(path = %path.display(), "HUD layouts: exported `{id}`");
+                    Reply::Exported(path)
+                }
+                Err(e) => failed(&e),
+            };
+        }
     };
     Reply::Listed {
         entries: store.list(),
@@ -63,7 +80,7 @@ pub fn handle(store: &LayoutStore, request: Request) -> Reply {
     }
 }
 
-fn failed(e: &StoreError) -> Reply {
+fn failed(e: &dyn std::fmt::Display) -> Reply {
     tracing::warn!("HUD layouts: {e}");
     Reply::Failed
 }

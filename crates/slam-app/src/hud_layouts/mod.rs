@@ -5,6 +5,7 @@
 //! it on its own thread.
 
 pub mod migrate;
+pub mod package;
 pub mod worker;
 
 use std::fmt;
@@ -148,7 +149,7 @@ impl LayoutStore {
     }
 
     pub fn in_data_dir(dirs: &Dirs) -> Self {
-        Self::new(dirs.data.join("hud-layouts"))
+        Self::new(dirs.hud_layouts())
     }
 
     fn dir(&self, id: &LayoutId) -> PathBuf {
@@ -178,6 +179,13 @@ impl LayoutStore {
                 continue;
             }
             let file_name = entry.file_name();
+            // An import still unpacking (ADR-0197).
+            if file_name
+                .to_str()
+                .is_some_and(|n| n.starts_with(package::IMPORT_PREFIX))
+            {
+                continue;
+            }
             let Some(id) = file_name.to_str().and_then(LayoutId::parse) else {
                 tracing::warn!(dir = %entry.path().display(), "skipping layout folder with an invalid id");
                 continue;
@@ -304,6 +312,12 @@ impl LayoutStore {
             return Err(StoreError::NotFound(id.clone()));
         }
         io(&dir, std::fs::remove_dir_all(&dir))
+    }
+
+    /// Where exported layouts go: `exports` next to the store root, `<data>/exports`
+    /// (ADR-0197).
+    pub fn exports_dir(&self) -> PathBuf {
+        self.root.parent().unwrap_or(&self.root).join("exports")
     }
 
     /// The sprites folder of a user layout; `None` for built-ins.

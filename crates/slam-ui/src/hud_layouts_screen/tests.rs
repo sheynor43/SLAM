@@ -123,6 +123,8 @@ fn keyboard_focus_reaches_buttons_but_not_delete() {
     );
     key(&mut s, SettingsInput::Right);
     key(&mut s, SettingsInput::Right);
+    assert_eq!(s.focus(), Focus::Button(Button::Export));
+    key(&mut s, SettingsInput::Right);
     assert_eq!(s.focus(), Focus::Button(Button::Back));
     assert_eq!(
         key(&mut s, SettingsInput::Activate),
@@ -233,7 +235,7 @@ fn the_frame_reports_hold_progress_and_enabled_buttons() {
     point(&mut s, button_rect(Button::Delete), true, T0);
     let f = s.frame();
     assert_eq!(f.hold_progress(T0 + 500), 0.5);
-    assert_eq!(f.enabled, [true, true, true, true, true]);
+    assert_eq!(f.enabled, [true; 6]);
     assert_eq!(f.active, Some(0));
 }
 
@@ -252,4 +254,26 @@ fn the_list_scrolls_with_the_wheel_and_the_selection() {
     key(&mut s, SettingsInput::Up);
     assert_eq!(s.selected(), 59);
     assert!(s.frame().scroll > 3);
+}
+
+#[test]
+fn any_layout_can_be_exported() {
+    let mut s = screen();
+    // A built-in one.
+    assert!(s.enabled(Button::Export));
+    assert_eq!(
+        point(&mut s, button_rect(Button::Export), true, T0),
+        Some(LayoutsEvent::Export(0))
+    );
+    // An own one, by the keyboard: the focus reaches the button after Rename.
+    s.set_rows(rows(), Some(0), 3);
+    let mut seen = None;
+    for _ in 0..6 {
+        key(&mut s, SettingsInput::Right);
+        if s.focus() == Focus::Button(Button::Export) {
+            seen = key(&mut s, SettingsInput::Activate);
+            break;
+        }
+    }
+    assert_eq!(seen, Some(LayoutsEvent::Export(3)));
 }

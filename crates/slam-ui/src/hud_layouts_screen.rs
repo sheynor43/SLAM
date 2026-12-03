@@ -1,5 +1,5 @@
 //! The "HUD layouts" screen (ADR-0195): the list of layouts and the actions on the
-//! selected one (make active, duplicate, rename, delete by holding).
+//! selected one (make active, duplicate, rename, export, delete by holding).
 //!
 //! The model ([`LayoutsScreen`]) knows nothing of the disk: the application feeds it the
 //! rows and does what the returned [`LayoutsEvent`]s ask. The draw side is
@@ -32,15 +32,18 @@ pub enum Button {
     Activate,
     Duplicate,
     Rename,
+    /// Writes the layout to a `.slamhud` file (ADR-0197).
+    Export,
     Delete,
     Back,
 }
 
 impl Button {
-    pub const ALL: [Button; 5] = [
+    pub const ALL: [Button; 6] = [
         Button::Activate,
         Button::Duplicate,
         Button::Rename,
+        Button::Export,
         Button::Delete,
         Button::Back,
     ];
@@ -66,6 +69,7 @@ pub enum LayoutsEvent {
     /// The rename field was confirmed. It stays open until the application calls
     /// [`LayoutsScreen::set_rows`] (done) or [`LayoutsScreen::set_message`] (refused).
     Rename(usize, String),
+    Export(usize),
     /// The delete button was held long enough.
     Delete(usize),
     Back,
@@ -95,7 +99,7 @@ pub struct LayoutsLayout {
     pub row_height: f32,
     /// The line of the message, or the rename field in its place.
     pub input: Rect,
-    pub buttons: [Rect; 5],
+    pub buttons: [Rect; 6],
 }
 
 impl LayoutsLayout {
@@ -112,8 +116,8 @@ impl LayoutsLayout {
             height: row,
         };
         let buttons_y = (height - m - row).max(title.y + row);
-        let weights = [1.6, 1.4, 1.4, 1.8, 1.0];
-        let unit = ((avail - gap * 4.0) / weights.iter().sum::<f32>()).max(0.0);
+        let weights = [1.6, 1.4, 1.4, 1.2, 1.8, 1.0];
+        let unit = ((avail - gap * 5.0) / weights.iter().sum::<f32>()).max(0.0);
         let mut x = m;
         let buttons = weights.map(|w| {
             let r = Rect {
@@ -128,7 +132,7 @@ impl LayoutsLayout {
         let input = Rect {
             x: m,
             y: (buttons_y - gap - row).max(title.y + row),
-            width: avail.min(unit * 5.6),
+            width: avail.min(unit * 6.8),
             height: row,
         };
         let top = title.y + title.height + gap;
@@ -187,7 +191,7 @@ pub struct LayoutsFrame {
     pub scroll: usize,
     pub hover: Hover,
     pub focus: Focus,
-    pub enabled: [bool; 5],
+    pub enabled: [bool; 6],
     pub rename: Option<NameBuf>,
     pub message: Option<Message>,
     pub hold_since: Option<u64>,
@@ -308,7 +312,7 @@ impl LayoutsScreen {
         };
         match button {
             Button::Activate => self.active != Some(self.selected),
-            Button::Duplicate | Button::Back => true,
+            Button::Duplicate | Button::Export | Button::Back => true,
             Button::Rename | Button::Delete => !row.builtin,
         }
     }
@@ -504,6 +508,7 @@ impl LayoutsScreen {
         match button {
             Button::Activate => Some(LayoutsEvent::Activate(self.selected)),
             Button::Duplicate => Some(LayoutsEvent::Duplicate(self.selected)),
+            Button::Export => Some(LayoutsEvent::Export(self.selected)),
             Button::Rename => {
                 let name = self.rows.get(self.selected)?.name.as_str();
                 self.rename = Some(NameBuf::from_text(name));
@@ -541,11 +546,12 @@ impl LayoutsScreen {
     }
 
     fn move_focus(&mut self, forward: bool) {
-        let order: [Focus; 5] = [
+        let order: [Focus; 6] = [
             Focus::List,
             Focus::Button(Button::Activate),
             Focus::Button(Button::Duplicate),
             Focus::Button(Button::Rename),
+            Focus::Button(Button::Export),
             Focus::Button(Button::Back),
         ];
         let at = order.iter().position(|f| *f == self.focus).unwrap_or(0);

@@ -466,6 +466,9 @@ hud-layouts-title = HUD layouts
 hud-layouts-activate = Make active
 hud-layouts-duplicate = Duplicate
 hud-layouts-rename = Rename
+hud-layouts-export = Export
+hud-layouts-exported = Layout exported
+hud-layouts-exported-hint = Click to show the file
 hud-layouts-delete = Hold to delete
 hud-layouts-back = Back
 hud-layouts-active = Active
@@ -605,6 +608,7 @@ toast-replay-saved-hint = Click to show the file
 import-beatmap-imported = Beatmap imported
 import-skin-imported = Skin imported
 import-replay-imported = Replay imported
+import-hud-layout-imported = HUD layout imported
 import-failed = Import failed
 import-unsupported = Unsupported file
 
