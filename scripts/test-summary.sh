@@ -4,11 +4,12 @@
 set -uo pipefail
 mkdir -p target
 LOG=target/test-output.log
+LP="$(dirname "$0")/lowprio.sh"
 
 if command -v cargo-nextest &>/dev/null; then
-  cargo nextest run --workspace --no-fail-fast "$@" >"$LOG" 2>&1
+  "$LP" cargo nextest run --workspace --no-fail-fast "$@" >"$LOG" 2>&1
 else
-  cargo test --workspace --no-fail-fast "$@" >"$LOG" 2>&1
+  "$LP" cargo test --workspace --no-fail-fast "$@" >"$LOG" 2>&1
 fi
 STATUS=$?
 
