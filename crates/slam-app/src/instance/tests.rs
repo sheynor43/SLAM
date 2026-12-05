@@ -1,4 +1,6 @@
+#[cfg(unix)]
 use std::sync::mpsc::{Receiver, channel};
+#[cfg(unix)]
 use std::time::Duration;
 
 use super::*;
@@ -65,8 +67,11 @@ fn channel_name_is_stable_and_per_folder() {
     assert_eq!(fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c);
 }
 
+// The socket tests below are Unix-only: the named pipe is checked on Windows by hand.
+#[cfg(unix)]
 struct Temp(PathBuf);
 
+#[cfg(unix)]
 impl Temp {
     fn new(name: &str) -> Temp {
         let dir = std::env::temp_dir().join(format!("slam-inst-{name}-{}", std::process::id()));
@@ -76,12 +81,14 @@ impl Temp {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Temp {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
+#[cfg(unix)]
 fn receive(rx: &Receiver<PathBuf>, count: usize) -> Vec<PathBuf> {
     (0..count)
         .map(|_| rx.recv_timeout(Duration::from_secs(5)).unwrap())
