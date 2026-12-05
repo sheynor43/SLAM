@@ -2013,15 +2013,29 @@ version = "0.1.5-alpha"
 dependencies = [
  "criterion",
  "libc",
- "pipewire",
+ "libloading",
  "rtrb",
  "rubato",
  "signalsmith-stretch",
+ "slam-audio-abi",
  "slam-testkit",
  "symphonia",
  "thiserror",
  "tracing",
  "windows",
+]
+
+[[package]]
+name = "slam-audio-abi"
+version = "0.1.5-alpha"
+
+[[package]]
+name = "slam-audio-pw"
+version = "0.1.5-alpha"
+dependencies = [
+ "pipewire",
+ "slam-audio-abi",
+ "slam-testkit",
 ]
 
 [[package]]

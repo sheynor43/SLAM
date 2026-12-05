@@ -1,0 +1,25 @@
+[package]
+name = "slam-audio-pw"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Loaded by slam-audio at run time (ADR-0205); the only crate linking libpipewire.
+# The rlib is for this crate's own tests: linked into a test binary, the plugin uses its
+# counting allocator (tests/process_no_alloc.rs).
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+slam-audio-abi = { path = "../slam-audio-abi" }
+
+[dev-dependencies]
+slam-testkit = { path = "../slam-testkit" }
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+pipewire.workspace = true

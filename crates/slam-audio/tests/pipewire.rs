@@ -1,6 +1,9 @@
 //! Real PipeWire output stream. Needs a running PipeWire server and plays a quiet tone
 //! for about a second, so it is ignored by default:
-//! `cargo test -p slam-audio --test pipewire -- --ignored`.
+//! build the plugin first (ADR-0205), then
+//! `cargo build -p slam-audio-pw && cargo test -p slam-audio --test pipewire -- --ignored`.
+//! Allocations inside the plugin (its own copy of the allocator) are not counted here;
+//! `slam-audio-pw/tests/process_no_alloc.rs` checks those.
 #![cfg(target_os = "linux")]
 
 mod common;

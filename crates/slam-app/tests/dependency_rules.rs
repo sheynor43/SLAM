@@ -26,7 +26,9 @@ const ALLOWED: &[(&str, Option<&[&str]>)] = &[
     ("slam-input", Some(&[])),
     ("slam-render", Some(&[])),
     ("slam-text", Some(&["slam-render"])),
-    ("slam-audio", Some(&[])),
+    ("slam-audio", Some(&["slam-audio-abi"])),
+    ("slam-audio-abi", Some(&[])),
+    ("slam-audio-pw", Some(&["slam-audio-abi"])),
     (
         "slam-engine",
         Some(&["slam-input", "slam-render", "slam-audio"]),
