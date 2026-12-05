@@ -118,7 +118,9 @@ impl AutoInput {
         if self.cursor.current_time().partial_cmp(&time) != Some(std::cmp::Ordering::Less) {
             return None;
         }
+        let frame_before = self.cursor.frame_index();
         let at = self.cursor.set_frame_from_time(&self.frames, time);
+        let frame = self.cursor.frame_index() != frame_before;
         let state = self.cursor.collect(&self.frames);
         self.moved_to(state.position);
         let buffer: &mut [ActionEvent; MAX_STEP_EVENTS] = (&mut self.events[..MAX_STEP_EVENTS])
@@ -130,6 +132,7 @@ impl AutoInput {
             position: state.position,
             held: state.held,
             events: state.events(at, buffer),
+            frame,
         })
     }
 
@@ -151,6 +154,7 @@ impl AutoInput {
             position,
             held: live.held,
             events: &self.events[..len],
+            frame: live.frame,
         }
     }
 
@@ -198,6 +202,7 @@ impl AutoInput {
             position: live.position,
             held,
             events: &self.events[..len],
+            frame: live.frame,
         }
     }
 
@@ -263,6 +268,7 @@ SliderTickRate:1
             position,
             held: Actions::NONE,
             events: &[],
+            frame: true,
         }
     }
 

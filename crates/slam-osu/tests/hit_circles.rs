@@ -394,6 +394,7 @@ fn presses_see_the_objects_alive_at_the_previous_update() {
                 position: Vec2::new(100.0, 100.0),
                 held: NONE,
                 events,
+                frame: true,
             },
             log,
         );

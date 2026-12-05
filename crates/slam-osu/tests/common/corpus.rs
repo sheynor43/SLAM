@@ -86,6 +86,11 @@ pub struct RawEntry {
     pub notes: Option<String>,
     #[serde(default)]
     pub ci: bool,
+    /// The ScoreV1 score of a stable entry is compared strictly too. Off by default: spinner
+    /// counts are a half spin off in some replays and some plays still differ in the combo the
+    /// score multiplies (ADR-0150).
+    #[serde(default)]
+    pub score: bool,
     /// A lazer mismatch investigated and found to be an artefact of the recording (ADR-0029).
     /// Such an entry does not fail the run while its counts differ exactly as recorded here.
     pub known_divergence: Option<KnownDivergence>,
@@ -138,6 +143,9 @@ pub enum Divergence {
     Undershoot,
     /// Counts and max combo match; only the score, its rank or both differ.
     ScoreOnly,
+    /// Counts, max combo and score match; only the health differs (stable: its graph or a
+    /// fail).
+    HealthOnly,
 }
 
 impl fmt::Display for Divergence {
@@ -171,6 +179,7 @@ impl fmt::Display for Divergence {
                 f.write_str("undershoot, no object exceeds its expected count")
             }
             Divergence::ScoreOnly => f.write_str("score only: counts and max combo match"),
+            Divergence::HealthOnly => f.write_str("health only: counts, max combo and score match"),
         }
     }
 }
@@ -316,7 +325,7 @@ impl fmt::Display for Report {
         if self.stable_entries() > 0 {
             writeln!(
                 f,
-                "stable: 300/100/50/miss and max combo compared exactly (strict for ci entries); the ScoreV1 score too, never strict yet"
+                "stable: 300/100/50/miss and max combo compared exactly (strict for ci entries); the ScoreV1 score too (strict for entries with score = true); health: no fail, life bar within 0.015 (never strict yet)"
             )?;
         }
         if self.too_many_within_tolerance() {
@@ -473,6 +482,9 @@ pub struct Simulated {
     pub score: Option<ScoreProcessor>,
     /// Time of the failing judgement, if the play failed.
     pub failed_at: Option<f64>,
+    /// The health (0..=1) at each of the `life_times` given, at the first step at or after it;
+    /// fewer if the play ended first.
+    pub life: Vec<f64>,
 }
 
 /// Steps the simulation to its end, failing if it does not finish within a generous cap.
@@ -485,6 +497,7 @@ pub fn simulate<R: Rules>(
     rules: R,
     health: Option<(HealthProcessor, ModSet)>,
     score: Option<ScoreProcessor>,
+    life_times: &[i32],
 ) -> Result<Simulated, String> {
     let frames = input.frames().len() as u64;
     let mut sim = Simulator::new(beatmap, input, rules);
@@ -503,10 +516,16 @@ pub fn simulate<R: Rules>(
     let cap = frames + (end_time / UPDATE_INTERVAL * 2.0) as u64 + STEP_CAP_SLACK;
     // The steps of a real play must not allocate (ARCHITECTURE §18): the check runs on every
     // replay of the corpus.
+    let mut life = Vec::with_capacity(life_times.len());
     let (finished, allocs) = slam_testkit::count_allocs(|| {
         while sim.step() {
             if sim.steps() > cap {
                 return false;
+            }
+            while let Some(&t) = life_times.get(life.len())
+                && sim.time() >= f64::from(t)
+            {
+                life.push(sim.health().map_or(1.0, HealthProcessor::health));
             }
         }
         true
@@ -531,6 +550,7 @@ pub fn simulate<R: Rules>(
         log,
         score: sim.score().cloned(),
         failed_at,
+        life,
     })
 }
 
@@ -631,16 +651,29 @@ fn run_entry(dir: &Path, manifest_source: Source, entry: &RawEntry) -> Result<Ou
         )
     });
     // A lazer score was played by lazer's `Player`, which fails as soon as a fail condition
-    // is met: its statistics stop at the fail. Stable never saves a failed play, and its
-    // health differs from lazer's legacy processor, so stable replays run without health.
-    let health = info
-        .as_ref()
-        .map(|_| (HealthProcessor::for_play(&beatmap, &mods), mods.clone()));
+    // is met: its statistics stop at the fail. Stable never saves a failed play: its replays
+    // run with stable's health, which must not fail and must follow the life bar graph.
+    let health = match info {
+        Some(_) => HealthProcessor::for_play(&beatmap, &mods),
+        None => HealthProcessor::for_profile(&beatmap, &mods, RulesProfile::Stable),
+    };
+    let life_times: Vec<i32> = match info {
+        Some(_) => Vec::new(),
+        None => replay.life_bar_points().iter().map(|p| p.time).collect(),
+    };
     let Simulated {
         log,
         score,
         failed_at,
-    } = simulate(&beatmap, input, rules, health, score)?;
+        life,
+    } = simulate(
+        &beatmap,
+        input,
+        rules,
+        Some((health, mods.clone())),
+        score,
+        &life_times,
+    )?;
     // A wrong fail cuts the log short; name it rather than leave only the count diffs.
     if let (Some(info), Some(time)) = (&info, failed_at)
         && let Some(rank) = &info.rank
@@ -666,10 +699,18 @@ fn run_entry(dir: &Path, manifest_source: Source, entry: &RawEntry) -> Result<Ou
             for j in log.events() {
                 v1.apply(j);
             }
-            // The score does not fail a strict entry yet: spinner rotation and a few sliders
-            // still differ from stable by a little (ADR-0150).
+            // The score fails only entries marked for it: spinner counts and the combo of a few
+            // plays still differ from stable by a little (ADR-0150).
             let outcome = strict_if_ci(compare_stable(&replay, &log), entry.ci);
-            Ok(with_stable_score(outcome, &replay, &v1))
+            let outcome = strict_if_ci(with_stable_score(outcome, &replay, &v1), entry.score);
+            // The health is compared but never strict yet: stable's drain is not settled
+            // (ADR-0150). A wrong fail cuts the counts short, which a strict entry catches.
+            Ok(with_stable_health(
+                outcome,
+                &replay,
+                &life,
+                failed_at.is_some(),
+            ))
         }
     }
 }
@@ -1077,10 +1118,55 @@ pub fn with_stable_score(outcome: Outcome, replay: &Replay, score: &ScoreV1) -> 
         expected,
         got,
     };
+    with_stable_diff(outcome, diff, Divergence::ScoreOnly)
+}
+
+/// How far the health of a life bar point may be from the header's, which stable rounds to
+/// hundredths.
+pub const LIFE_TOLERANCE: f64 = 0.015;
+
+/// Adds the health to a stable comparison: a stable replay never failed (stable does not save
+/// failed plays), and the health `life` at the life bar's times is within [`LIFE_TOLERANCE`]
+/// of the header's.
+pub fn with_stable_health(
+    outcome: Outcome,
+    replay: &Replay,
+    life: &[f64],
+    failed: bool,
+) -> Outcome {
+    let mut outcome = outcome;
+    if failed {
+        let diff = Diff {
+            name: "failed".into(),
+            expected: 0,
+            got: 1,
+        };
+        outcome = with_stable_diff(outcome, diff, Divergence::HealthOnly);
+    }
+    let points = replay.life_bar_points();
+    let off = points
+        .iter()
+        .zip(life)
+        .filter(|(p, h)| (p.hp - **h).abs() > LIFE_TOLERANCE)
+        .count();
+    if off > 0 {
+        let diff = Diff {
+            name: format!("life points off (of {})", points.len()),
+            expected: 0,
+            got: off as i64,
+        };
+        outcome = with_stable_diff(outcome, diff, Divergence::HealthOnly);
+    }
+    outcome
+}
+
+/// Adds a difference to a stable comparison; a match becomes a mismatch that diverges as
+/// `divergence`.
+fn with_stable_diff(outcome: Outcome, diff: Diff, divergence: Divergence) -> Outcome {
     match outcome {
         Outcome::Match => Outcome::StableMismatch {
             diffs: vec![diff],
-            first_divergence: Divergence::ScoreOnly,
+            first_divergence: divergence,
         },
         Outcome::StableMismatch {
             mut diffs,

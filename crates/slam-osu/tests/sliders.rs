@@ -1257,6 +1257,7 @@ fn live_sliders_report_tracking_until_the_slider_expires() {
             position: Vec2::new(0.0, 0.0),
             held: NONE,
             events: &[],
+            frame: true,
         };
         rules.update(&step, &mut log);
     };
@@ -1315,6 +1316,7 @@ fn live_sliders_report_when_tracking_last_started() {
             position: Vec2::new(0.0, 0.0),
             held,
             events: &[],
+            frame: true,
         };
         rules.update(&step, &mut log);
     }

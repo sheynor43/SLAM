@@ -372,6 +372,8 @@ pub struct OsuRules {
     last_pressed: Option<Actions>,
     /// The cursor position after the last update; none before the first.
     position: Option<Vec2>,
+    /// Time of the last input frame (`StepInput::frame`); none before the first.
+    last_frame_time: Option<f64>,
     /// Objects before this index are dead for good: judged and expired, or never judged.
     head: usize,
     /// Objects not judged yet.
@@ -478,6 +480,7 @@ impl OsuRules {
             held: Actions::NONE,
             last_pressed: None,
             position: None,
+            last_frame_time: None,
             head: 0,
             skipped: 0,
             shakes: [Shake {
@@ -1184,7 +1187,14 @@ impl OsuRules {
     /// their windows are missed, sliders track and judge their nested objects and then
     /// themselves, spinners accumulate rotation and are judged once their end time passes.
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableHitCircle.cs (CheckForResult, not userTriggered)
-    fn update_objects(&mut self, time: f64, elapsed: f64, held: Actions, log: &mut JudgementLog) {
+    fn update_objects(
+        &mut self,
+        time: f64,
+        elapsed: f64,
+        held: Actions,
+        frame: Option<spinner::SpinFrame>,
+        log: &mut JudgementLog,
+    ) {
         while let Some(o) = self.objects.get(self.head)
             && o.lifetime_end <= time
         {
@@ -1218,7 +1228,9 @@ impl OsuRules {
                 }
                 Kind::Slider(s) => self.update_slider(i, s, time, held, log),
                 Kind::Spinner(s) => {
-                    if let Some(result) = self.spinners[s].update(i, time, elapsed, held, log) {
+                    if let Some(result) =
+                        self.spinners[s].update(i, time, elapsed, held, frame, log)
+                    {
                         self.mark_judged(i, time, spinner::JUDGED_LIFETIME);
                         self.record(i, time, result, HitResult::Great, log);
                     }
@@ -1365,9 +1377,22 @@ impl Rules for OsuRules {
             }
         }
 
+        // Stable's spinners count rotation on input frames, over the time since the previous
+        // frame (a frame time before the first).
+        let frame = step.frame.then(|| {
+            let elapsed = self
+                .last_frame_time
+                .map_or(spinner::STABLE_FRAME_TIME, |last| step.time - last);
+            self.last_frame_time = Some(step.time);
+            spinner::SpinFrame {
+                elapsed,
+                position: step.position,
+            }
+        });
+
         let elapsed = step.time - self.time;
         self.time = step.time;
-        self.update_objects(step.time, elapsed, step.held, log);
+        self.update_objects(step.time, elapsed, step.held, frame, log);
     }
 
     fn is_complete(&self) -> bool {
@@ -1530,6 +1555,7 @@ mod tests {
             position,
             held: Actions::NONE,
             events: if tap { &events } else { &[] },
+            frame: true,
         };
         rules.update(&step, log);
     }

@@ -28,6 +28,9 @@ pub struct ReplayRecorder {
     /// Actions held after the previous step.
     held: Actions,
     overflowed: bool,
+    /// Records the input frames (`StepInput::frame`) only, see
+    /// [`ReplayRecorder::input_frames_only`].
+    input_frames_only: bool,
 }
 
 impl ReplayRecorder {
@@ -54,6 +57,20 @@ impl ReplayRecorder {
             interval,
             held: Actions::NONE,
             overflowed: false,
+            input_frames_only: false,
+        }
+    }
+
+    /// This recorder, recording exactly the steps that take an input frame
+    /// (`StepInput::frame`), each as one frame at the step's time with the step's position and
+    /// actions; the presses and releases of a step go into its frame (a press released within
+    /// the step gets a frame of its own, so that it is not lost). The stable profile
+    /// records this way: its spinners count rotation on input frames, so a replay of these
+    /// frames counts as the play did (ADR-0207).
+    pub fn input_frames_only(self) -> ReplayRecorder {
+        ReplayRecorder {
+            input_frames_only: true,
+            ..self
         }
     }
 
@@ -62,6 +79,40 @@ impl ReplayRecorder {
     /// records on every `NewResult`); otherwise it is dropped if the previous frame is closer
     /// than the recording interval.
     pub fn record_step(&mut self, step: &StepInput<'_>, judged: bool) {
+        if self.input_frames_only {
+            // A press released within the same step would vanish from the step's frame: it
+            // gets a frame of its own at its time.
+            let mut held = self.held;
+            for event in step.events {
+                held = if event.pressed {
+                    held | event.action
+                } else {
+                    held.difference(event.action)
+                };
+                if event.pressed && !step.held.contains(event.action) {
+                    self.record(
+                        InputFrame {
+                            time: event.time,
+                            position: event.position,
+                            actions: held,
+                        },
+                        true,
+                    );
+                }
+            }
+            if step.frame {
+                self.record(
+                    InputFrame {
+                        time: step.time,
+                        position: step.position,
+                        actions: step.held,
+                    },
+                    true,
+                );
+            }
+            self.held = step.held;
+            return;
+        }
         let mut held = self.held;
         for event in step.events {
             held = if event.pressed {
@@ -127,6 +178,7 @@ impl ReplayRecorder {
             interval: self.interval,
             held: Actions::NONE,
             overflowed: false,
+            input_frames_only: self.input_frames_only,
         }
     }
 
@@ -150,6 +202,7 @@ mod tests {
             position: Vec2::new(x, 0.0),
             held,
             events,
+            frame: true,
         }
     }
 
@@ -286,5 +339,37 @@ mod tests {
         r.clear();
         assert!(r.frames().is_empty());
         assert!(!r.overflowed());
+    }
+
+    #[test]
+    fn input_frames_only_keeps_the_frame_steps_and_taps() {
+        let mut r = ReplayRecorder::new(1000.0, 1.0, 0).input_frames_only();
+        let tap = [
+            event(10.2, 5.0, Actions::LEFT, true),
+            event(10.6, 6.0, Actions::LEFT, false),
+        ];
+        let press = [event(20.4, 7.0, Actions::RIGHT, true)];
+        r.record_step(&step(5.0, 1.0, Actions::NONE, &[]), false);
+        r.record_step(
+            &StepInput {
+                frame: false,
+                ..step(6.0, 2.0, Actions::NONE, &[])
+            },
+            true,
+        );
+        r.record_step(&step(11.0, 3.0, Actions::NONE, &tap), false);
+        r.record_step(&step(21.0, 4.0, Actions::RIGHT, &press), false);
+        let frames: Vec<(f64, Actions)> = r.frames().iter().map(|f| (f.time, f.actions)).collect();
+        assert_eq!(
+            frames,
+            [
+                (5.0, Actions::NONE),
+                // The tap, then its step.
+                (10.2, Actions::LEFT),
+                (11.0, Actions::NONE),
+                // A press held at the end of its step goes into the step's frame.
+                (21.0, Actions::RIGHT),
+            ]
+        );
     }
 }

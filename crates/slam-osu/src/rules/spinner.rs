@@ -20,29 +20,28 @@ use crate::replay::Actions;
 /// after the last transform, as a slider does.
 pub(super) const JUDGED_LIFETIME: f64 = 240.0 + 1.0;
 
-/// The step of stable's rotation counting: 60 Hz, in ms.
-const STABLE_STEP: f64 = 1000.0 / 60.0;
+/// Stable's frame time, in ms: the frame time its spin counting assumes, and the time it
+/// takes for the frame before the first.
+pub(super) const STABLE_FRAME_TIME: f64 = 1000.0 / 60.0;
 
-/// The most steps stable averages its rotation over.
-const STABLE_MAX_STORED_STEPS: usize = 48;
+/// Stable's highest counted spin speed, in radians per ms (about 477 rpm).
+const STABLE_MAX_VELOCITY: f64 = 0.05;
 
-// Ported from McOsu db2add20: src/App/Osu/OsuSpinner.cpp (OsuSpinner: m_iMaxStoredDeltaAngles)
-/// The steps stable averages the rotation of a spinner lasting `duration` over: 12 up to
-/// 2 s, growing to 48 at 5 s.
-fn stable_stored_steps(duration: f64) -> usize {
-    const MIN_VEL: i64 = 12;
-    const MAX_VEL: i64 = 48;
-    const MIN_TIME: i64 = 2000;
-    const MAX_TIME: i64 = 5000;
-    // Whole milliseconds, as McOsu's `long`s; saturating for absurd durations.
-    let duration = duration.trunc() as i64;
-    let steps = duration
-        .saturating_sub(MIN_TIME)
-        .saturating_mul(MAX_VEL - MIN_VEL)
-        / (MAX_TIME - MIN_TIME)
-        + MIN_VEL;
-    // Within 12..=48, which fits a usize.
-    steps.clamp(MIN_VEL, MAX_VEL) as usize
+/// An input frame, as stable's spinners count it (see `StepInput::frame`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct SpinFrame {
+    /// Gameplay time since the previous input frame, in ms.
+    pub elapsed: f64,
+    /// The cursor position of the frame.
+    pub position: Vec2,
+}
+
+// Ported from danser-go 7cd90328: app/rulesets/osu/spinner.go (Init: maxAcceleration)
+/// The fastest stable lets the counted spin speed of a spinner from `start` to `end` change,
+/// in radians per ms²: more for spinners shorter than 5 s (in whole milliseconds).
+fn stable_max_acceleration(start: f64, end: f64) -> f64 {
+    let duration = end.trunc() - start.trunc();
+    0.00008 + f64::max(0.0, (5000.0 - duration) / 1000.0 / 2000.0)
 }
 
 /// .NET's `float.RadiansToDegrees`.
@@ -179,11 +178,33 @@ pub(super) struct SpinnerState {
     stable: Option<StableSpin>,
 }
 
-/// Stable's counting of a spinner (ADR-0150): in half spins.
+/// Stable's counting of a spinner (ADR-0150), in half spins.
+///
+/// The counted spin speed follows the cursor's with a limited acceleration and is capped at
+/// [`STABLE_MAX_VELOCITY`]; the rotation is its integral over the input frames. Each change of
+/// the whole number of half spins scores one half spin.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct StableSpin {
     /// Half spins needed to clear the spinner.
     half_spins_required: i32,
+    /// See [`stable_max_acceleration`].
+    max_acceleration: f64,
+    /// The cursor angle at the last frame in the spinner's time, in radians; none before it.
+    last_angle: Option<f64>,
+    /// The smoothed time between frames, in ms (`frameVariance`).
+    frame_variance: f64,
+    /// The speed the cursor spins at, in radians per ms (`theoreticalVelocity`).
+    theoretical_velocity: f64,
+    /// The counted speed, in radians per ms (`currentVelocity`).
+    velocity: f64,
+    /// Frames in a row the cursor angle did not change.
+    zero_count: u32,
+    /// The counted rotation, in half spins (`rotationCountF`).
+    rotation: f32,
+    /// The whole half spins of `rotation` at the last change.
+    last_rotation_count: i32,
+    /// Half spins scored (`scoringRotationCount`).
+    half_spins: i32,
     /// Half spins already turned into ticks (or passed over).
     completed_half_spins: i32,
     /// Bonus ticks hit so far.
@@ -192,17 +213,6 @@ struct StableSpin {
     bonus_ticks: u32,
     /// When the last bonus tick was hit.
     last_bonus_hit: Option<f64>,
-    /// The rotation not yet spread over steps (McOsu's `m_fDeltaOverflow`, in ms, and
-    /// `m_fDeltaAngleOverflow`, in degrees).
-    overflow_time: f64,
-    overflow_angle: f32,
-    /// The rotation of the last steps (`m_storedDeltaAngles`), `stored_len` of them used.
-    stored: [f32; STABLE_MAX_STORED_STEPS],
-    stored_index: usize,
-    stored_len: usize,
-    stored_sum: f32,
-    /// The counted rotation: the sum of the smoothed rotation of each step, in degrees.
-    total: f32,
 }
 
 impl SpinnerState {
@@ -222,16 +232,18 @@ impl SpinnerState {
         let tick_count = usize::try_from(tick_count).unwrap_or(0);
         let stable = stable.then(|| StableSpin {
             half_spins_required: spinner.stable_half_spins_required,
+            max_acceleration: stable_max_acceleration(object.start_time, spinner.end_time),
+            last_angle: None,
+            frame_variance: STABLE_FRAME_TIME,
+            theoretical_velocity: 0.0,
+            velocity: 0.0,
+            zero_count: 0,
+            rotation: 0.0,
+            last_rotation_count: 0,
+            half_spins: 0,
             completed_half_spins: 0,
             bonus_hits: 0,
             last_bonus_hit: None,
-            overflow_time: 0.0,
-            overflow_angle: 0.0,
-            stored: [0.0; STABLE_MAX_STORED_STEPS],
-            stored_index: 0,
-            stored_len: stable_stored_steps(spinner.duration),
-            stored_sum: 0.0,
-            total: 0.0,
             bonus_ticks: (1..=spinner.stable_max_half_spins)
                 .filter(|&i| spinner.stable_tick_at(i) == Some(true))
                 .count() as u32,
@@ -277,13 +289,6 @@ impl SpinnerState {
         self.mouse = Some(position);
     }
 
-    /// The rotation stable counts, in degrees: the smoothed one under stable's rules.
-    fn stable_total(&self) -> f32 {
-        self.stable
-            .as_ref()
-            .map_or_else(|| self.total_rotation(), |s| s.total)
-    }
-
     /// The scoring rotation so far, in degrees.
     pub(super) fn total_rotation(&self) -> f32 {
         self.history.total_rotation()
@@ -303,7 +308,7 @@ impl SpinnerState {
             return if stable.half_spins_required <= 0 {
                 1.0
             } else {
-                self.stable_total() / 180.0 / stable.half_spins_required as f32
+                stable.half_spins as f32 / stable.half_spins_required as f32
             };
         }
         if self.spins_required == 0 {
@@ -399,9 +404,10 @@ impl SpinnerState {
     }
 
     /// Updates the alive, unjudged spinner (object `index`) at `time`, `elapsed` after the
-    /// previous update, with `held` actions, in its drawable order: tracking, then the rotation
-    /// tracker, then the judgement and the ticks of the whole spins. Returns the spinner's
-    /// result once it is judged.
+    /// previous update, with `held` actions and the input `frame` the update takes, if any, in
+    /// its drawable order: tracking, then the rotation tracker (stable's counting), then the
+    /// judgement and the ticks of the whole spins. Returns the spinner's result once it is
+    /// judged.
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableSpinner.cs (Update, correctButtonPressed, UpdateAfterChildren)
     pub(super) fn update(
         &mut self,
@@ -409,6 +415,7 @@ impl SpinnerState {
         time: f64,
         elapsed: f64,
         held: Actions,
+        frame: Option<SpinFrame>,
         log: &mut JudgementLog,
     ) -> Option<HitResult> {
         // The spinner has no result yet, or it would not be updated.
@@ -416,7 +423,9 @@ impl SpinnerState {
             && (held.contains(Actions::LEFT) || held.contains(Actions::RIGHT));
 
         self.update_tracker(time, elapsed);
-        self.update_stable_rotation(time, elapsed);
+        if let Some(frame) = frame {
+            self.update_stable_rotation(time, held, frame);
+        }
 
         // `DrawableHitObject.UpdateAfterChildren` checks for a result before the bonus.
         let result = self.check_for_result(index, time, log);
@@ -482,9 +491,8 @@ impl SpinnerState {
         // Lazer first moves `currentRotation` to the drawn `Rotation`, which has followed it
         // and so is still 0 here.
         // Spinning at a faster rate covers less gameplay time, so the rotation is scaled up.
-        let delta = if let Some(stable) = &mut self.stable {
-            // Stable does not scale it, and smooths it before counting it.
-            stable.overflow_angle += delta;
+        let delta = if self.stable.is_some() {
+            // Stable does not scale it (it is only drawn: stable counts its own rotation).
             delta
         } else {
             (f64::from(delta) * self.rate.abs()) as f32
@@ -493,46 +501,92 @@ impl SpinnerState {
         self.history.report_delta(time, delta);
     }
 
-    // Ported from McOsu db2add20: src/App/Osu/OsuSpinner.cpp (update: user spin, rotate)
-    /// Stable's counting of the rotation added since the last update: from the start time,
-    /// it is spread over steps of [`STABLE_STEP`]; each step's rotation is averaged with the
-    /// steps before it, and the average counts, whatever its direction. Rotation added in
-    /// the last steps before the end is not counted in full.
+    // Ported from danser-go 7cd90328: app/rulesets/osu/spinner.go (processStable)
+    /// Stable's counting of an input `frame` at `time` with `held` actions, strictly within the
+    /// spinner's time. First the counted speed moves towards the cursor's speed of the
+    /// previous frame, by at most the acceleration limit over the frame's real time, and is
+    /// capped; then the cursor's speed is taken from this frame: its angle change over stable's
+    /// frame time, or over the frame's real time once frames come slower than 60 Hz on average.
+    /// A frame without an angle change cuts it to a third, a second one to zero; without a
+    /// button held it is zero. The counted speed over the frame's gameplay time adds to the
+    /// rotation.
     ///
-    /// McOsu steps by its frame time, so the count depends on the frame rate; fixed 60 Hz
-    /// steps match the stable replay corpus best (its ScoreV1 spinner bonus) and make the
-    /// count independent of the frame rate. The steps are cut in `f64` (McOsu: `float`), the
-    /// rotation of the update at the end time counts, and McOsu's threshold of 0.0001 on the
-    /// average is left out: each moves the count by a hair at most.
-    fn update_stable_rotation(&mut self, time: f64, elapsed: f64) {
+    /// Stable's own code is not public; this is danser-go's reconstruction of it, which matches
+    /// the ScoreV1 spinner bonus of 71 of 84 stable replays exactly (the rest are a half spin
+    /// off, within the replays' whole-millisecond frame times).
+    fn update_stable_rotation(&mut self, time: f64, held: Actions, frame: SpinFrame) {
+        use std::f64::consts::PI;
+
+        let rate = self.rate;
         let Some(stable) = &mut self.stable else {
             return;
         };
-        if time < self.start_time {
+        if !(time > self.start_time && time < self.end_time) {
             return;
         }
-        // Only the time since the start counts; the first update's elapsed time is infinite.
-        let elapsed = elapsed.min(time - self.start_time);
-        if elapsed.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) || !elapsed.is_finite() {
+        // Time never runs backwards between frames, and a stopped clock spins nothing.
+        let elapsed = frame.elapsed.max(0.0);
+        if rate.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) || !elapsed.is_finite() {
             return;
         }
-        stable.overflow_time += elapsed;
-        let spinning = self.tracking;
-        while stable.overflow_time >= STABLE_STEP {
-            // Without a button held, a step turns nothing and the rotation waits.
-            let step_angle = if spinning {
-                (f64::from(stable.overflow_angle) * STABLE_STEP / stable.overflow_time) as f32
+        // The acceleration limit and the cursor's speed are in real time.
+        let max_acceleration = stable.max_acceleration * elapsed / rate;
+        let towards = stable.theoretical_velocity - stable.velocity;
+        stable.velocity += if towards > 0.0 {
+            f64::min(towards, max_acceleration)
+        } else {
+            f64::max(towards, -max_acceleration)
+        };
+        stable.velocity = stable
+            .velocity
+            .clamp(-STABLE_MAX_VELOCITY, STABLE_MAX_VELOCITY);
+
+        let offset = frame.position - self.position;
+        let angle = f64::from(math::atan2f(offset.y, offset.x));
+        let last_angle = *stable.last_angle.get_or_insert(angle);
+        let mut angle_diff = angle - last_angle;
+        if angle - last_angle < -PI {
+            angle_diff = 2.0 * PI + angle - last_angle;
+        } else if last_angle - angle < -PI {
+            angle_diff = -2.0 * PI - last_angle + angle;
+        }
+
+        let decay = math::pow(0.999, elapsed);
+        stable.frame_variance = decay * stable.frame_variance + (1.0 - decay) * elapsed;
+
+        if angle_diff == 0.0 {
+            stable.zero_count = stable.zero_count.saturating_add(1);
+            if stable.zero_count < 2 {
+                stable.theoretical_velocity /= 3.0;
             } else {
+                stable.theoretical_velocity = 0.0;
+            }
+        } else {
+            stable.zero_count = 0;
+            if !(held.contains(Actions::LEFT) || held.contains(Actions::RIGHT)) {
+                angle_diff = 0.0;
+            }
+            stable.theoretical_velocity = if angle_diff.abs() >= PI {
                 0.0
+            } else if stable.frame_variance / rate > STABLE_FRAME_TIME * 1.04 {
+                if elapsed > 0.0 {
+                    angle_diff / (elapsed / rate)
+                } else {
+                    0.0
+                }
+            } else {
+                angle_diff / STABLE_FRAME_TIME
             };
-            stable.overflow_angle -= step_angle;
-            stable.overflow_time -= STABLE_STEP;
-            stable.stored_sum -= stable.stored[stable.stored_index];
-            stable.stored_sum += step_angle;
-            stable.stored[stable.stored_index] = step_angle;
-            stable.stored_index = (stable.stored_index + 1) % stable.stored_len;
-            let rotation = stable.stored_sum / stable.stored_len as f32;
-            stable.total += rotation.abs();
+        }
+        stable.last_angle = Some(angle);
+
+        let addition = stable.velocity * elapsed;
+        stable.rotation += (f64::from((addition as f32).abs()) / PI) as f32;
+        // A C# `(int)` cast, like `as`.
+        let count = stable.rotation as i32;
+        if count != stable.last_rotation_count {
+            stable.half_spins = stable.half_spins.saturating_add(1);
+            stable.last_rotation_count = count;
         }
     }
 
@@ -645,8 +699,7 @@ impl SpinnerState {
     /// Stable's ticks: every half spin since the last update that scores judges the next tick,
     /// a spin or a bonus spin. Half spins past the last tick only play a sample.
     fn update_stable_ticks(&mut self, index: usize, time: f64, log: &mut JudgementLog) {
-        // A C# `(int)` cast, like `as`.
-        let half_spins = (self.stable_total() / 180.0) as i32;
+        let half_spins = self.stable.as_ref().map_or(0, |s| s.half_spins);
         let full_spins = half_spins / 2;
         if full_spins != self.completed_full_spins {
             self.completed_full_spins = full_spins;
@@ -781,17 +834,6 @@ mod tests {
                 "spins {spin1}, {spin2}, {spin3}"
             );
         }
-    }
-
-    #[test]
-    fn stable_averages_over_12_to_48_steps() {
-        assert_eq!(stable_stored_steps(-100.0), 12);
-        assert_eq!(stable_stored_steps(1000.0), 12);
-        assert_eq!(stable_stored_steps(2000.0), 12);
-        // (3500 - 2000) * 36 / 3000 + 12.
-        assert_eq!(stable_stored_steps(3500.0), 30);
-        assert_eq!(stable_stored_steps(5000.0), 48);
-        assert_eq!(stable_stored_steps(60_000.0), 48);
     }
 
     #[test]

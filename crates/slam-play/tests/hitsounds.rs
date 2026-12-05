@@ -409,6 +409,7 @@ fn spinner_sounds() {
             position: Vec2::new(0.0, 0.0),
             held: Actions::NONE,
             events: &[],
+            frame: true,
         };
         rules.update(&step, &mut log);
     }

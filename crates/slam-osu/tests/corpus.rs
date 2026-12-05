@@ -44,7 +44,8 @@ fn repo_sample() {
     let report = run_corpus(&root, "", false);
     println!("{report}");
     assert!(report.stable_entries() >= 5, "{report}");
-    // Counts and max combo match exactly; the ScoreV1 score may still differ (never strict).
+    // Counts and max combo match exactly; the ScoreV1 score may still differ where it is not
+    // strict, and the health graph (never strict yet).
     let counts_match = report
         .entries
         .iter()
@@ -53,13 +54,16 @@ fn repo_sample() {
                 e.outcome,
                 Outcome::Match
                     | Outcome::StableMismatch {
-                        first_divergence: Divergence::ScoreOnly,
+                        first_divergence: Divergence::ScoreOnly | Divergence::HealthOnly,
                         ..
                     }
             )
         })
         .count();
     assert_eq!(counts_match, report.entries.len(), "{report}");
+    // No sample play fails under stable's health.
+    let text = report.to_string();
+    assert!(!text.contains("  failed "), "{text}");
 }
 
 // ---- Harness self-tests ----
@@ -414,7 +418,10 @@ fn stable_is_exact_and_never_fails_unless_ci() {
     assert!(!report.failed());
     let text = report.to_string();
     assert!(text.contains("stable mismatched 2"), "{text}");
-    assert!(text.contains("ScoreV1 score too, never strict"), "{text}");
+    assert!(
+        text.contains("strict for entries with score = true"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -430,6 +437,43 @@ fn stable_ci_entry_is_strict() {
     assert!(matches!(
         report.entries[0].outcome,
         Outcome::Mismatch { .. }
+    ));
+    assert!(report.failed());
+}
+
+#[test]
+fn stable_score_is_strict_only_when_marked() {
+    let f = Fixture::new("stable-score");
+    let sha = f.map("stable");
+    // The counts match; the header's total score (the fixture's) does not, as nothing scored.
+    let replay = Replay {
+        total_score: 1234,
+        ..stable_replay(0, 0)
+    };
+    f.replay("stable", "replays/a.osr", &replay);
+    f.replay("stable", "replays/b.osr", &replay);
+    f.manifest(
+        "stable",
+        &[
+            entry("replays/a.osr", &sha, "stable", "ci = true"),
+            entry("replays/b.osr", &sha, "stable", "ci = true\nscore = true"),
+        ]
+        .concat(),
+    );
+    let report = f.run("", false);
+    assert!(matches!(
+        report.entries[0].outcome,
+        Outcome::StableMismatch {
+            first_divergence: Divergence::ScoreOnly,
+            ..
+        }
+    ));
+    assert!(matches!(
+        report.entries[1].outcome,
+        Outcome::Mismatch {
+            first_divergence: Divergence::ScoreOnly,
+            ..
+        }
     ));
     assert!(report.failed());
 }
@@ -1094,7 +1138,7 @@ impl Rules for Never {
 fn step_cap_stops_endless_rules() {
     let beatmap = common::beatmap();
     let input = slam_osu::replay::ReplayInput::from_replay(&common::replay(&[], 14), 14);
-    let e = harness::simulate(&beatmap, input, Never, None, None).unwrap_err();
+    let e = harness::simulate(&beatmap, input, Never, None, None, &[]).unwrap_err();
     assert!(e.contains("did not finish"), "{e}");
 
     let input = slam_osu::replay::ReplayInput::from_replay(&common::replay(&[], 14), 14);
@@ -1104,6 +1148,7 @@ fn step_cap_stops_endless_rules() {
         slam_osu::replay::NoRules::new(&beatmap),
         None,
         None,
+        &[],
     )
     .unwrap();
     assert!(log.events().is_empty());

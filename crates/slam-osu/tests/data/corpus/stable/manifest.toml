@@ -1,4 +1,5 @@
-# Small stable sample of the replay corpus: replays SLAM judges exactly, strict in CI.
+# Small stable sample of the replay corpus: replays SLAM judges exactly, strict in CI
+# (`score = true`: the ScoreV1 score too).
 # Played by the SLAM author in osu!stable; maps by their mappers, for testing only.
 
 [[replay]]
@@ -16,6 +17,7 @@ source = "stable"
 client_version = "20260924"
 notes = "NM; player SheynOR"
 ci = true
+score = true
 
 [[replay]]
 file = "replays/idola-no-circus-hr.osr"
@@ -24,6 +26,7 @@ source = "stable"
 client_version = "20260924"
 notes = "HR; player SheynOR"
 ci = true
+score = true
 
 [[replay]]
 file = "replays/el-mismo-sol-hr.osr"
@@ -32,6 +35,7 @@ source = "stable"
 client_version = "20260924"
 notes = "HR; player SheynOR"
 ci = true
+score = true
 
 [[replay]]
 file = "replays/tetoris-hr.osr"
@@ -40,3 +44,4 @@ source = "stable"
 client_version = "20260924"
 notes = "HR; player SheynOR"
 ci = true
+score = true

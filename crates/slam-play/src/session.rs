@@ -618,9 +618,9 @@ impl PlaySession {
     /// `track` controls. `mods` must be ones `profile` offers
     /// ([`RulesProfile::offered_mods`]). Call it off the hot paths.
     ///
-    /// The stable profile has stable's note lock, timing, sliders and spinners
-    /// ([`OsuRules::for_profile`]); its health and the score shown still follow lazer's rules
-    /// until those parts of the stable rules land (ADR-0150).
+    /// The stable profile has stable's note lock, timing, sliders, spinners
+    /// ([`OsuRules::for_profile`]) and health ([`HealthProcessor::for_profile`]); the score
+    /// shown still follows lazer's rules until that part of the stable rules lands (ADR-0150).
     pub fn new(
         beatmap: &Beatmap,
         mods: &ModSet,
@@ -637,7 +637,7 @@ impl PlaySession {
         );
         let rules = OsuRules::for_profile(beatmap, mods, profile);
         let log = JudgementLog::with_capacity(rules.max_judgements());
-        let health = HealthProcessor::for_play(beatmap, mods);
+        let health = HealthProcessor::for_profile(beatmap, mods, profile);
         let score = ScoreProcessor::for_profile(beatmap, mods, profile);
         // A play whose rules judge fewer times than the simulated perfect play never passes.
         debug_assert_eq!(
@@ -670,6 +670,11 @@ impl PlaySession {
             speed.rate,
             rules.max_judgements(),
         );
+        // Stable's spinners count rotation on input frames: the replay keeps exactly those.
+        let recorder = match profile {
+            RulesProfile::Lazer => recorder,
+            RulesProfile::Stable => recorder.input_frames_only(),
+        };
         PlaySession {
             profile,
             clock: GameClock::new(track),

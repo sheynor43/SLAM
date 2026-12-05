@@ -8,7 +8,7 @@
 use slam_audio::ClockSnapshot;
 use slam_input::{InputEvent, InputKind, MouseButton};
 use slam_osu::Vec2;
-use slam_osu::replay::{ActionEvent, Actions, StepInput};
+use slam_osu::replay::{ActionEvent, Actions, LIVE_FRAME_INTERVAL_NS, StepInput};
 
 use crate::cursor::CursorPath;
 use crate::playfield::PlayfieldLayout;
@@ -167,6 +167,8 @@ pub struct LiveInput {
     key_presses: [u32; crate::key_overlay::SLOTS],
     /// Time of the previous step: no event of a later step is earlier.
     last_time: f64,
+    /// Real time of the last input frame (see `StepInput::frame`), none before the first.
+    last_frame_ns: Option<u64>,
     /// Events not delivered yet because a step was full, oldest first (a ring).
     pending: [InputEvent; MAX_PENDING_EVENTS],
     pending_start: usize,
@@ -217,6 +219,7 @@ impl LiveInput {
             held: Actions::NONE,
             key_presses: [0; crate::key_overlay::SLOTS],
             last_time: f64::NEG_INFINITY,
+            last_frame_ns: None,
             pending: [no_event; MAX_PENDING_EVENTS],
             pending_start: 0,
             pending_len: 0,
@@ -515,11 +518,20 @@ impl LiveInput {
         }
 
         self.last_time = step_time;
+        // A frame at stable's frame rate in real time, and at every press or release.
+        let frame = len > 0
+            || self
+                .last_frame_ns
+                .is_none_or(|last| now_ns.saturating_sub(last) >= LIVE_FRAME_INTERVAL_NS);
+        if frame {
+            self.last_frame_ns = Some(now_ns);
+        }
         StepInput {
             time: step_time,
             position: self.position,
             held: self.held,
             events: &self.events[..len],
+            frame,
         }
     }
 
@@ -756,6 +768,25 @@ mod tests {
             .iter()
             .map(|e| (e.time, e.action, e.pressed))
             .collect()
+    }
+
+    #[test]
+    fn frames_come_at_60_hz_of_real_time_and_at_every_press() {
+        let mut input = live();
+        let mut frames = Vec::new();
+        for t in 0..=50 {
+            let events = if t == 20 {
+                vec![key(19.5, SCANCODE_Z, true)]
+            } else {
+                Vec::new()
+            };
+            if input.step(&events, ms(f64::from(t)), &Linear).frame {
+                frames.push(t);
+            }
+        }
+        // The first step, then every 16.67 ms from the last frame; the press is a frame and
+        // restarts the interval.
+        assert_eq!(frames, [0, 17, 20, 37]);
     }
 
     #[test]
