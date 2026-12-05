@@ -17,6 +17,7 @@ use slam_osu::judgement::{HitResult, Judgement, JudgementLog, Statistics};
 use slam_osu::mods::{FIRST_LAZER_VERSION, MultiplierVersion};
 use slam_osu::replay::{ReplayInput, Rules, Simulator, UPDATE_INTERVAL};
 use slam_osu::rules::OsuRules;
+use slam_osu::score_v1::ScoreV1;
 use slam_osu::scoring::{ScoreProcessor, ScoringOptions};
 use slam_osu::{Beatmap, GameplayMod, HealthProcessor, ModSet, RulesProfile};
 
@@ -315,7 +316,7 @@ impl fmt::Display for Report {
         if self.stable_entries() > 0 {
             writeln!(
                 f,
-                "stable: 300/100/50/miss and max combo compared exactly; the ScoreV1 score is not compared yet (no ScoreV1 in SLAM)"
+                "stable: 300/100/50/miss and max combo compared exactly (strict for ci entries); the ScoreV1 score too, never strict yet"
             )?;
         }
         if self.too_many_within_tolerance() {
@@ -617,7 +618,7 @@ fn run_entry(dir: &Path, manifest_source: Source, entry: &RawEntry) -> Result<Ou
         return Err("stable replay without Classic".into());
     }
     let rules = rules_for(&beatmap, &mods, source);
-    // Stable replays carry a ScoreV1 score, which SLAM does not compute.
+    // Stable replays carry a ScoreV1 score, compared after the simulation.
     let compare_score_of = info
         .as_ref()
         .filter(|_| replay.version >= FIRST_COMBO_EXPONENT_VERSION);
@@ -660,7 +661,16 @@ fn run_entry(dir: &Path, manifest_source: Source, entry: &RawEntry) -> Result<Ou
             let outcome = with_score_diffs(outcome, score_diffs, has_tolerated_misses(&log));
             with_known_divergence(outcome, entry.known_divergence.as_ref())
         }
-        None => Ok(strict_if_ci(compare_stable(&replay, &log), entry.ci)),
+        None => {
+            let mut v1 = ScoreV1::new(&beatmap, &mods);
+            for j in log.events() {
+                v1.apply(j);
+            }
+            // The score does not fail a strict entry yet: spinner rotation and a few sliders
+            // still differ from stable by a little (ADR-0150).
+            let outcome = strict_if_ci(compare_stable(&replay, &log), entry.ci);
+            Ok(with_stable_score(outcome, &replay, &v1))
+        }
     }
 }
 
@@ -1052,6 +1062,47 @@ pub fn compare_stable(replay: &Replay, log: &JudgementLog) -> Outcome {
     Outcome::StableMismatch {
         diffs,
         first_divergence,
+    }
+}
+
+/// Adds the ScoreV1 score to a stable comparison: the header's total score, exactly.
+pub fn with_stable_score(outcome: Outcome, replay: &Replay, score: &ScoreV1) -> Outcome {
+    let expected = i64::from(replay.total_score);
+    let got = score.total_score();
+    if expected == got {
+        return outcome;
+    }
+    let diff = Diff {
+        name: "score v1".into(),
+        expected,
+        got,
+    };
+    match outcome {
+        Outcome::Match => Outcome::StableMismatch {
+            diffs: vec![diff],
+            first_divergence: Divergence::ScoreOnly,
+        },
+        Outcome::StableMismatch {
+            mut diffs,
+            first_divergence,
+        } => {
+            diffs.push(diff);
+            Outcome::StableMismatch {
+                diffs,
+                first_divergence,
+            }
+        }
+        Outcome::Mismatch {
+            mut diffs,
+            first_divergence,
+        } => {
+            diffs.push(diff);
+            Outcome::Mismatch {
+                diffs,
+                first_divergence,
+            }
+        }
+        other => other,
     }
 }
 

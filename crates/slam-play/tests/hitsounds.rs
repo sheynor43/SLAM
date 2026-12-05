@@ -491,6 +491,7 @@ fn only_hits_play() {
         time: 500.0,
         result,
         max_result: HitResult::Great,
+        keeps_combo: false,
     };
     assert_eq!(r.sounds.for_judgement(&judgement(HitResult::Meh)).len(), 1);
     assert!(

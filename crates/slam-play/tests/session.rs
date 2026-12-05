@@ -4781,8 +4781,8 @@ fn autoplay_plays_the_map_perfectly_without_input() {
 
 #[test]
 fn a_perfect_play_in_the_stable_profile_gets_full_accuracy_and_score() {
-    // Health and scoring take their slider behaviour from the mods, so must the rules: a
-    // perfect play on a map with sliders reaches the maximum.
+    // Scoring knows the profile's sliders and spinners, as the rules do: a perfect play on a
+    // map with sliders and a spinner reaches the maximum.
     let map = beatmap();
     let autoplay = mods(vec![slam_osu::mods::Mod::Autoplay]);
     let mut scores = Vec::new();
@@ -4797,8 +4797,9 @@ fn a_perfect_play_in_the_stable_profile_gets_full_accuracy_and_score() {
         assert_eq!(score.rank(&autoplay), slam_osu::scoring::ScoreRank::X);
         scores.push(score.total_score_without_mods());
     }
-    // Full score (with the spinner's bonus) in both profiles.
-    assert_eq!(scores[0], scores[1]);
+    // Full score in both profiles, plus the spinner's bonus, which differs: the stable
+    // profile's spinner has stable's ticks.
+    assert!(scores.iter().all(|&s| s > 1_000_000), "{scores:?}");
 }
 
 /// The default binding of the smoke key, pressed or released at `time_ns`.

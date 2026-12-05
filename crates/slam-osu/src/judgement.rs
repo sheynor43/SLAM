@@ -236,6 +236,10 @@ pub struct Judgement {
     pub result: HitResult,
     /// The best result the object could get; scoring and accuracy count against it.
     pub max_result: HitResult,
+    /// Whether the result leaves the combo as it is even when it would change it. Stable's
+    /// slider result counts towards accuracy and score while the slider's parts carry its
+    /// combo (ADR-0150).
+    pub keeps_combo: bool,
 }
 
 /// Counts per result and combo, as lazer's `ScoreProcessor` keeps them.
@@ -258,10 +262,23 @@ impl Statistics {
     /// Records a result.
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Scoring/ScoreProcessor.cs (ApplyResultInternal)
     pub fn apply(&mut self, result: HitResult) {
+        self.apply_with(result, false);
+    }
+
+    /// Records a judgement's result, leaving the combo as it is if the judgement keeps it
+    /// ([`Judgement::keeps_combo`]).
+    pub fn apply_judgement(&mut self, judgement: &Judgement) {
+        self.apply_with(judgement.result, judgement.keeps_combo);
+    }
+
+    /// Records a result; with `keeps_combo`, leaves the combo as it is.
+    pub fn apply_with(&mut self, result: HitResult, keeps_combo: bool) {
         debug_assert!(result != HitResult::None, "judgement without a result");
         self.counts[result.index()] += 1;
 
-        if result.increases_combo() {
+        if keeps_combo {
+            // Not even a miss resets it.
+        } else if result.increases_combo() {
             self.combo += 1;
         } else if result.breaks_combo() {
             self.combo = 0;
@@ -297,7 +314,7 @@ impl JudgementLog {
             "judgement log over its capacity"
         );
         self.events.push(judgement);
-        self.statistics.apply(judgement.result);
+        self.statistics.apply_judgement(&judgement);
     }
 
     /// All judgements so far, in order.
@@ -428,6 +445,7 @@ mod tests {
             time: f64::from(i),
             result: HitResult::Great,
             max_result: HitResult::Great,
+            keeps_combo: false,
         };
         log.apply(j(0));
         log.apply(j(1));

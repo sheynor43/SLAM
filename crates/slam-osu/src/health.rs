@@ -500,7 +500,7 @@ impl HealthProcessor {
     fn simulate_autoplay(&self, beatmap: &Beatmap, options: HealthOptions) -> Vec<(f64, f64)> {
         let classic = options.classic_slider_behaviour;
         let mut increases = Vec::new();
-        autoplay::for_each_judgement(beatmap, |time, target| {
+        autoplay::for_each_judgement(beatmap, false, |time, target| {
             let result = target.max_result(classic);
             if !result.is_bonus() {
                 // While simulating, the combo is not tracked.

@@ -39,6 +39,7 @@ fn judgement(
         time: 0.0,
         result,
         max_result,
+        keeps_combo: false,
     }
 }
 

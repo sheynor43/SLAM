@@ -147,6 +147,7 @@ fn scores_match_lazer() {
         let beatmap = beatmap(&name, map, &timing, &objects);
         let options = ScoringOptions {
             classic_slider_behaviour: classic == "1",
+            stable: false,
             score_multiplier: bits(multiplier),
         };
         let mods = if hidden == "1" {
@@ -223,6 +224,7 @@ fn scores_match_lazer() {
                     time: 0.0,
                     result: r,
                     max_result: max,
+                    keeps_combo: false,
                 };
                 p.apply(&judgement, failed_from >= 0 && i as i64 >= failed_from);
                 states.push(state(i, &p, &mods));
