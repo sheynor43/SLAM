@@ -1,10 +1,14 @@
 //! Health: drain over time, the change each judgement makes, and failing.
 //!
 //! Lazer's `OsuHealthProcessor`, or `OsuLegacyHealthProcessor` when Classic's classic health is
-//! on. The drain rate is computed once from the beatmap; [`HealthProcessor::update`] drains and
+//! on; stable's health under the stable profile (see [`stable`]). The drain rate is computed once from the beatmap; [`HealthProcessor::update`] drains and
 //! [`HealthProcessor::apply`] applies judgements without allocating.
 
+mod stable;
+
 use std::ops::Range;
+
+use stable::StableHealth;
 
 use crate::autoplay;
 use crate::beatmap::Beatmap;
@@ -14,6 +18,7 @@ use crate::judgement::{HitResult, Judgement, Target};
 use crate::mods::{Mod, ModSet};
 use crate::objects::{OsuHitObject, OsuHitObjectKind};
 use crate::precision::DOUBLE_EPSILON;
+use crate::profile::RulesProfile;
 use crate::rules::RulesOptions;
 
 use slam_formats::osu::Break;
@@ -53,6 +58,12 @@ pub enum HealthKind {
     /// `OsuLegacyHealthProcessor` (Classic's classic health): stable's drain rate search and
     /// health multiplier.
     Legacy,
+    /// Stable's health (the stable profile, ADR-0150): its own drain rate search, gains,
+    /// combo-end bonuses and drain periods; `half_time` drains slower.
+    Stable {
+        /// Half Time or Daycore is on.
+        half_time: bool,
+    },
 }
 
 /// How to build a [`HealthProcessor`].
@@ -86,6 +97,24 @@ impl HealthOptions {
             // Lazer indexes the first object and throws on an empty beatmap; an empty beatmap
             // never drains, so any time does.
             drain_start_time: beatmap.hit_objects.first().map_or(0.0, |o| o.start_time),
+        }
+    }
+
+    /// The options a play of `beatmap` with `mods` uses under `profile`: lazer's, or stable's
+    /// health.
+    pub fn for_profile(beatmap: &Beatmap, mods: &ModSet, profile: RulesProfile) -> HealthOptions {
+        let options = HealthOptions::for_play(beatmap, mods);
+        match profile {
+            RulesProfile::Lazer => options,
+            RulesProfile::Stable => HealthOptions {
+                kind: HealthKind::Stable {
+                    half_time: mods
+                        .mods()
+                        .iter()
+                        .any(|m| matches!(m, Mod::HalfTime(_) | Mod::Daycore { .. })),
+                },
+                ..options
+            },
         }
     }
 }
@@ -175,12 +204,19 @@ pub struct HealthProcessor {
     has_failed: bool,
     combo_result: ComboResult,
     last_update_time: Option<f64>,
+    /// Stable's health, under [`HealthKind::Stable`].
+    stable: Option<StableHealth>,
 }
 
 impl HealthProcessor {
     /// The health processor of a play of `beatmap` with `mods`.
     pub fn for_play(beatmap: &Beatmap, mods: &ModSet) -> HealthProcessor {
         HealthProcessor::new(beatmap, HealthOptions::for_play(beatmap, mods))
+    }
+
+    /// The health processor of a play of `beatmap` with `mods` under `profile`.
+    pub fn for_profile(beatmap: &Beatmap, mods: &ModSet, profile: RulesProfile) -> HealthProcessor {
+        HealthProcessor::new(beatmap, HealthOptions::for_profile(beatmap, mods, profile))
     }
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Scoring/DrainingHealthProcessor.cs (ApplyBeatmap, Reset)
@@ -252,6 +288,7 @@ impl HealthProcessor {
             has_failed: false,
             combo_result: ComboResult::Perfect,
             last_update_time: None,
+            stable: None,
         };
 
         processor.drain_rate = match options.kind {
@@ -268,6 +305,13 @@ impl HealthProcessor {
                 )
             }
             HealthKind::Legacy => processor.compute_legacy_drain_rate(beatmap, options),
+            HealthKind::Stable { half_time } => {
+                let stable = StableHealth::new(beatmap, half_time);
+                processor.hp_multiplier_normal = stable.hp_multiplier_normal();
+                let rate = stable.drain_rate();
+                processor.stable = Some(stable);
+                rate
+            }
         };
         processor
     }
@@ -280,6 +324,9 @@ impl HealthProcessor {
     /// Sets the health, clamped to 0..=1 (lazer's `Health.Value`).
     pub fn set_health(&mut self, health: f64) {
         self.health = dotnet::clamp(health, 0.0, 1.0);
+        if let Some(stable) = &mut self.stable {
+            stable.set_health(self.health);
+        }
     }
 
     /// The drain rate: health lost per millisecond.
@@ -310,6 +357,11 @@ impl HealthProcessor {
     /// The first update does not drain, as in lazer, whose `FrameStabilityContainer` processes
     /// an extra frame on its first update to zero the elapsed time (`applyFrameStability`).
     pub fn update(&mut self, time: f64) {
+        if let Some(stable) = &mut self.stable {
+            stable.update(time);
+            self.health = stable.health();
+            return;
+        }
         let elapsed = self.last_update_time.map_or(0.0, |last| time - last);
         self.last_update_time = Some(time);
 
@@ -342,6 +394,11 @@ impl HealthProcessor {
             return;
         }
 
+        if self.stable.is_some() {
+            self.apply_stable(judgement, mods);
+            return;
+        }
+
         let (target, info) = self.target(judgement);
         // Nested objects have the combo information interface too, but never start or end a
         // combo.
@@ -354,6 +411,42 @@ impl HealthProcessor {
             || mods.meets_fail_condition(judgement, target)
         {
             self.trigger_failure(mods);
+        }
+    }
+
+    // Ported from danser-go 7cd90328: app/rulesets/osu/ruleset.go (SendResult, failInternal)
+    /// Stable's judgement: the play fails when the judgement leaves it without health, or on
+    /// a mod's fail condition, unless a mod prevents it. Easy's extra lives give back 80 %.
+    fn apply_stable(&mut self, judgement: &Judgement, mods: &mut ModSet) {
+        let (target, _) = self.target(judgement);
+        let Some(stable) = &mut self.stable else {
+            return;
+        };
+        let no_health = stable.apply(judgement, target);
+        self.health = stable.health();
+        let condition = mods.meets_fail_condition(judgement, target);
+        if !no_health && !condition {
+            return;
+        }
+        // No Fail, and in stable Relax and Autopilot, never fail.
+        if mods
+            .mods()
+            .iter()
+            .any(|m| matches!(m, Mod::NoFail | Mod::Relax | Mod::Autopilot))
+        {
+            return;
+        }
+        // Sudden Death and Perfect fail past Easy's lives.
+        if condition {
+            self.has_failed = true;
+            return;
+        }
+        let mut health = self.health;
+        if mods.perform_fail(&mut health) {
+            self.has_failed = true;
+        } else {
+            // A life used: stable gives back less than lazer's full health.
+            self.set_health(stable::EASY_RECOVERY / stable::MAX_HP);
         }
     }
 
@@ -418,6 +511,8 @@ impl HealthProcessor {
                 self.standard_increase_with_combo(target, result, new_combo, last_in_combo)
             }
             HealthKind::Legacy => self.legacy_increase(target, result),
+            // Stable judgements go through `apply_stable`.
+            HealthKind::Stable { .. } => 0.0,
         }
     }
 
@@ -827,5 +922,56 @@ mod tests {
         assert_eq!(sign(-0.5), -1.0);
         assert_eq!(sign(0.0), 0.0);
         assert_eq!(sign(-0.0), 0.0);
+    }
+}
+
+/// The gameplay time between two points of a [`LifeGraph`], in ms: stable's life bar graph
+/// has a point about every 2 s.
+pub const LIFE_GRAPH_INTERVAL: f64 = 2000.0;
+
+/// The life bar graph of a replay header (`time|health,`): the health every
+/// [`LIFE_GRAPH_INTERVAL`] of gameplay. [`LifeGraph::record`] does not allocate; points past
+/// the room given are dropped.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LifeGraph {
+    points: Vec<(i32, f64)>,
+    next: f64,
+}
+
+impl LifeGraph {
+    /// A graph with room for a play spanning `span` ms of gameplay. Call it off the hot paths.
+    pub fn new(span: f64) -> LifeGraph {
+        let room = (span.max(0.0) / LIFE_GRAPH_INTERVAL).ceil() as usize + 2;
+        LifeGraph {
+            points: Vec::with_capacity(room),
+            next: f64::NEG_INFINITY,
+        }
+    }
+
+    /// Records the `health` (0..=1) at `time`, if a point is due.
+    pub fn record(&mut self, time: f64, health: f64) {
+        if time < self.next || self.points.len() == self.points.capacity() || !time.is_finite() {
+            return;
+        }
+        // Whole milliseconds, saturating like `as`.
+        self.points.push((time as i32, health.clamp(0.0, 1.0)));
+        self.next = time + LIFE_GRAPH_INTERVAL;
+    }
+
+    /// The points recorded: whole-millisecond times and health.
+    pub fn points(&self) -> &[(i32, f64)] {
+        &self.points
+    }
+
+    /// The graph as a replay header stores it: `time|health,` for each point, the health to
+    /// hundredths without trailing zeros, as stable writes it.
+    pub fn to_header_text(&self) -> String {
+        let mut text = String::new();
+        for &(time, health) in &self.points {
+            let health = format!("{health:.2}");
+            let health = health.trim_end_matches('0').trim_end_matches('.');
+            text.push_str(&format!("{time}|{health},"));
+        }
+        text
     }
 }

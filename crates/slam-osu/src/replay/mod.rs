@@ -11,4 +11,4 @@ pub use input::{
     ActionEvent, Actions, InputFrame, InputState, MAX_STEP_EVENTS, ReplayCursor, ReplayInput,
 };
 pub use record::{RECORD_FRAME_RATE, ReplayRecorder};
-pub use sim::{NoRules, Rules, Simulator, StepInput, UPDATE_INTERVAL};
+pub use sim::{LIVE_FRAME_INTERVAL_NS, NoRules, Rules, Simulator, StepInput, UPDATE_INTERVAL};

@@ -34,7 +34,16 @@ pub struct StepInput<'a> {
     /// A replay step delivers them all at the step's time; live input carries each event's
     /// own timestamp.
     pub events: &'a [ActionEvent],
+    /// Whether the step takes a new input frame: on replay playback, the step at a replay
+    /// frame (each frame gets one); live, a sample of the input at stable's frame rate (see
+    /// [`LIVE_FRAME_INTERVAL_NS`]). Only stable's spinners read it: they count rotation on
+    /// input frames, as stable does with its replay frames (ADR-0150).
+    pub frame: bool,
 }
+
+/// The real time between two live input frames: stable's 60 Hz frame time, in nanoseconds.
+/// A press or release is a frame too.
+pub const LIVE_FRAME_INTERVAL_NS: u64 = 1_000_000_000 / 60;
 
 /// The object rules, driven by the simulator (and later by the engine's update loop).
 ///
@@ -207,6 +216,7 @@ impl<R: Rules> Simulator<R> {
             current + UPDATE_INTERVAL
         };
 
+        let frame_before = self.cursor.frame_index();
         let time = self.cursor.set_frame_from_time(&self.input, proposed);
         let state = self.cursor.collect(&self.input);
         let step = StepInput {
@@ -214,6 +224,7 @@ impl<R: Rules> Simulator<R> {
             position: state.position,
             held: state.held,
             events: state.events(time, &mut self.events),
+            frame: self.cursor.frame_index() != frame_before,
         };
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/Player.cs (LoadComponents)
         // The health processor is a frame-stable component ahead of the playfield: it drains

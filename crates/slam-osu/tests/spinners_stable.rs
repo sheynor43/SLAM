@@ -1,5 +1,5 @@
 //! Spinner judgement under the stable profile (ADR-0150) through the replay simulator: half
-//! spins, stable's spin and bonus ticks, the smoothed rotation and the result thresholds.
+//! spins, stable's spin and bonus ticks, the counted rotation and the result thresholds.
 
 use slam_formats::osu::{Vec2, decode_str};
 use slam_osu::judgement::{HitResult, Judgement};
@@ -92,16 +92,60 @@ fn spins_and_bonus_spins_score_by_half_spin() {
     );
 }
 
+/// Stable's frame time: its replays have a frame about every 16.67 ms.
+const FRAME: f64 = 1000.0 / 60.0;
+
+/// The half spins a play scored: its spin and bonus ticks, and the half spins between them
+/// that score nothing are not counted.
+fn scored(judgements: &[Judgement]) -> (usize, usize) {
+    (count(judgements, SmallBonus), count(judgements, LargeBonus))
+}
+
 #[test]
 fn spinning_fast_clears_the_spinner_with_bonus() {
     let map = spinner_map();
-    // 300 rpm for 3 s: 15 spins, 30 half spins, less what the smoothing keeps at the end.
-    let judgements = play(&map, spin(300.0, 5.0));
+    // 300 rpm for 3 s: 15 spins, 30 half spins, less the speeding up at the start.
+    let judgements = play(&map, spin(300.0, FRAME));
     let last = judgements.last().unwrap();
     assert_eq!(last.object.nested, None);
     assert_eq!(last.result, Great);
-    assert!(count(&judgements, LargeBonus) >= 4, "{judgements:?}");
-    assert!(count(&judgements, SmallBonus) >= 9);
+    // Half spins 2..=18 score 9 spins; the bonus takes every other one from 19.
+    let (spins, bonus) = scored(&judgements);
+    assert_eq!(spins, 9, "{judgements:?}");
+    assert!((5..=6).contains(&bonus), "{judgements:?}");
+}
+
+#[test]
+fn the_counted_speed_is_capped_at_477_rpm() {
+    let map = spinner_map();
+    // Far beyond the cap, below half a turn a frame (a faster cursor would seem to turn back).
+    let judgements = play(&map, spin(1500.0, FRAME));
+    let (spins, bonus) = scored(&judgements);
+    // 0.05 rad/ms for at most 3 s: 47.7 half spins, of which the bonus takes 15 from 19.
+    assert_eq!(spins, 9);
+    assert!((13..=15).contains(&bonus), "{bonus}");
+}
+
+#[test]
+fn updates_between_frames_count_nothing() {
+    let map = spinner_map();
+    // Frames every 50 ms: the simulator updates every millisecond between them, but only the
+    // frames count; slower than 60 Hz, a frame's angle change is over its own time.
+    let slow = scored(&play(&map, spin(240.0, 50.0)));
+    let fast = scored(&play(&map, spin(240.0, FRAME)));
+    // 240 rpm for 3 s: 24 half spins less the speeding up; the slow frames speed up as fast.
+    assert_eq!(slow.0, fast.0);
+    assert!(slow.1.abs_diff(fast.1) <= 1, "{slow:?} {fast:?}");
+}
+
+#[test]
+fn frames_faster_than_60_hz_count_as_60_hz_frames() {
+    let map = spinner_map();
+    // Stable takes the angle change of a frame over its frame time while frames come at
+    // 60 Hz or faster: at 200 Hz the cursor seems to spin 3.3 times slower.
+    let (spins, bonus) = scored(&play(&map, spin(300.0, 5.0)));
+    assert!((3..=5).contains(&spins), "{spins}");
+    assert_eq!(bonus, 0);
 }
 
 #[test]
@@ -116,24 +160,10 @@ fn not_spinning_misses() {
 }
 
 #[test]
-fn the_count_does_not_depend_on_the_frame_rate() {
-    let map = spinner_map();
-    let hits = |interval: f64| {
-        let judgements = play(&map, spin(240.0, interval));
-        (
-            count(&judgements, SmallBonus),
-            count(&judgements, LargeBonus),
-            judgements.last().unwrap().result,
-        )
-    };
-    assert_eq!(hits(2.0), hits(8.0));
-}
-
-#[test]
 fn a_play_starting_inside_the_spinner_ends() {
     let map = spinner_map();
-    // The first frame is past the start: the first update's elapsed time is infinite.
-    let frames: Vec<_> = spin(300.0, 5.0)
+    // The first frame is past the start: it takes a frame time since the frame before.
+    let frames: Vec<_> = spin(300.0, FRAME)
         .into_iter()
         .filter(|f| f.time >= 1500.0)
         .collect();
@@ -161,4 +191,58 @@ fn an_even_requirement_alternates_spins_and_bonus_spins() {
             Some(false)
         ]
     );
+}
+
+#[test]
+fn autoplay_clears_a_stable_spinner_with_bonus() {
+    let map = spinner_map();
+    let frames = slam_osu::auto::generate(&map, &ModSet::default());
+    let judgements = play(&map, frames);
+    assert_eq!(judgements.last().unwrap().result, Great);
+    let (spins, bonus) = scored(&judgements);
+    assert_eq!(spins, 9);
+    assert!(bonus > 0, "{judgements:?}");
+}
+
+#[test]
+fn a_recorded_live_play_counts_its_spinner_as_played() {
+    use slam_osu::judgement::JudgementLog;
+    use slam_osu::replay::{ReplayRecorder, StepInput};
+
+    let map = spinner_map();
+    let centre = Vec2::new(256.0, 192.0);
+    let mut rules = OsuRules::for_profile(&map, &ModSet::default(), RulesProfile::Stable);
+    let mut log = JudgementLog::with_capacity(rules.max_judgements());
+    let mut recorder = ReplayRecorder::new(5000.0, 1.0, rules.max_judgements()).input_frames_only();
+    // Live play: an update every millisecond, an input frame every 17 (stable's 60 Hz), the
+    // cursor circling at 400 rpm, the button held from 1000 to 3500.
+    let mut held = Actions::NONE;
+    for t in 900..=4200 {
+        let time = f64::from(t);
+        let angle = ((time - 900.0) / 60_000.0 * 400.0 * std::f64::consts::TAU) as f32;
+        let position = centre + Vec2::new(60.0 * pxfm::f_cosf(angle), 60.0 * pxfm::f_sinf(angle));
+        let now = if (1000..3500).contains(&t) {
+            Actions::LEFT
+        } else {
+            Actions::NONE
+        };
+        let changed = now != held;
+        held = now;
+        let step = StepInput {
+            time,
+            position,
+            held,
+            events: &[],
+            frame: changed || (t - 900) % 17 == 0,
+        };
+        rules.update(&step, &mut log);
+        recorder.record_step(&step, false);
+    }
+    let live: Vec<_> = log.events().to_vec();
+    let replayed = play(&map, recorder.frames().to_vec());
+    let spinner = |j: &[Judgement]| -> Vec<(Option<u32>, HitResult)> {
+        j.iter().map(|j| (j.object.nested, j.result)).collect()
+    };
+    assert!(scored(&live).0 > 0);
+    assert_eq!(spinner(&replayed), spinner(&live));
 }
