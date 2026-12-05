@@ -276,6 +276,8 @@ pub fn toast_keys() -> &'static [(&'static str, Option<&'static str>)] {
             "hud-layouts-lazer-offer",
             Some("hud-layouts-lazer-offer-hint"),
         ),
+        // `TOAST_SKIN`: the hint line is the skin's name, given when shown (ADR-0201).
+        ("toast-skin-switched", None),
     ]
 }
 
@@ -288,6 +290,8 @@ pub const TOAST_LAYOUT_EXPORTED: u8 = 11;
 pub const TOAST_LAYOUT_IMPORTED: u8 = 12;
 /// The toast offering a chosen skin's lazer HUD layout: a press imports it (ADR-0198).
 pub const TOAST_LAYOUT_OFFER: u8 = 13;
+/// The toast of a skin switched by a key; its hint line is the skin's name (ADR-0201).
+pub const TOAST_SKIN: u8 = 14;
 /// The toast of a failed import.
 pub const TOAST_IMPORT_FAILED: u8 = 4;
 
@@ -599,10 +603,11 @@ pub(crate) mod tests {
 
     #[test]
     fn every_variant_has_toast_keys() {
-        assert_eq!(toast_keys().len(), 14);
+        assert_eq!(toast_keys().len(), 15);
+        assert_eq!(usize::from(TOAST_SKIN), toast_keys().len() - 1);
         assert_eq!(usize::from(TOAST_PIN_FULL), 8);
         assert_eq!(usize::from(crate::shell::TOAST_UPDATE_READY), 10);
-        assert_eq!(usize::from(TOAST_LAYOUT_OFFER), toast_keys().len() - 1);
+        assert_eq!(usize::from(TOAST_LAYOUT_OFFER), toast_keys().len() - 2);
         assert_eq!(
             toast_keys()[usize::from(TOAST_IMPORT_FAILED)].0,
             "import-failed"

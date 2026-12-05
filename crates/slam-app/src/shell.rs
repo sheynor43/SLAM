@@ -112,6 +112,7 @@ mod player_loader;
 pub(crate) mod results;
 mod rows;
 mod skin_builder;
+mod skin_keys;
 mod toolbar;
 mod updates;
 
@@ -384,6 +385,8 @@ pub struct ShellSnapshot {
     pub volume: VolumeFrame,
     /// The replay toast (ADR-0154).
     pub toast: slam_ui::toast::ToastFrame,
+    /// The text of a toast that carries its own (ADR-0201).
+    pub toast_text: slam_ui::toast::ToastText,
     /// The menus' toolbar (ADR-0168).
     pub toolbar: slam_ui::toolbar::ToolbarFrame,
     /// The texts of the playing track, for the toolbar's player (ADR-0178).
@@ -476,6 +479,9 @@ pub struct ShellState {
     /// The toast of the last saved replay and its file (ADR-0154).
     toast: slam_ui::toast::Toast,
     toast_path: Option<PathBuf>,
+    /// What the skin toast says, and the xorshift that picks the random skin (ADR-0201).
+    toast_text: slam_ui::toast::ToastText,
+    skin_rng: u64,
     /// The menus' toolbar (ADR-0168), whether its popup edits a copy of the settings
     /// (`editing`) to commit on closing, and the clock it shows: minutes into the local day,
     /// read again at `clock_at_ns`.
@@ -558,7 +564,19 @@ pub struct ShellState {
     /// The chosen skin's folder, for its menu background, and the songs folder and skin
     /// name it was made from (ADR-0119).
     menu_skin: Option<Arc<Path>>,
-    menu_skin_of: (Option<PathBuf>, Option<String>),
+    menu_skin_of: (Option<PathBuf>, Option<String>, u64),
+    /// Watches the `Skins` folder (ADR-0200); `None` without the thread.
+    skin_watch: Option<crate::skin_watch::SkinWatch>,
+    /// What the watch's target was made from: songs folder, skin and profile names.
+    skin_watch_of: (Option<PathBuf>, Option<String>, Option<String>),
+    /// Counts the reloads of the skins in use (ADR-0200): a new value loads the menu's skin
+    /// again and prepares a running play again.
+    skin_generation: u64,
+    /// The `Skins` folder changed and the library thread was not asked to list it yet.
+    skins_unlisted: bool,
+    /// The skin changed by a key while the panel was closed: its presets are asked for when
+    /// it opens (ADR-0201).
+    presets_due: bool,
     /// Interface sounds noted this tick (ADR-0120).
     ui_sounds: ui_sounds::UiSoundQueue,
     /// Whether the mod select overlay was open at the last tick.
@@ -656,6 +674,8 @@ impl ShellState {
             volume: VolumeMixer::new(),
             toast: slam_ui::toast::Toast::new(&theme),
             toast_path: None,
+            toast_text: slam_ui::toast::ToastText::default(),
+            skin_rng: now_ns() | 1,
             toolbar: slam_ui::toolbar::Toolbar::new(),
             popup_editing: false,
             loader_editing: false,
@@ -705,7 +725,12 @@ impl ShellState {
             menu_skin: None,
             skin_cursor: None,
             ranking_link: None,
-            menu_skin_of: (None, None),
+            menu_skin_of: (None, None, 0),
+            skin_watch: None,
+            skin_watch_of: (None, None, None),
+            skin_generation: 0,
+            skins_unlisted: false,
+            presets_due: false,
             ui_sounds: ui_sounds::UiSoundQueue::default(),
             ui_mods_open: false,
             ui_seen: (1, slam_ui::menu::MenuItem::ALL[0], None, false, 0),
@@ -885,6 +910,65 @@ impl ShellState {
     pub fn with_thumbnails(mut self, thumbnails: crate::thumbnails::Thumbnails) -> ShellState {
         self.thumbnails = Some(thumbnails);
         self
+    }
+
+    /// A shell that follows the `Skins` folder with this thread's help (ADR-0200).
+    pub fn with_skin_watch(mut self, watch: crate::skin_watch::SkinWatch) -> ShellState {
+        self.skin_watch = Some(watch);
+        self
+    }
+
+    /// What the next play takes from the settings (ADR-0048), with the skins' reload count
+    /// (ADR-0200).
+    pub fn play_options(&self) -> PlayOptions {
+        PlayOptions {
+            skin_generation: self.skin_generation,
+            ..live::play_options(self.settings())
+        }
+    }
+
+    /// Keeps the skin watch's target on the skin in use and takes what changed on disk
+    /// (ADR-0200): a new list goes to the library thread to be read, a changed skin is
+    /// loaded again by the menu and prepared again for a running play. Allocates only
+    /// when the songs folder, skin or profile changes.
+    fn follow_skins(&mut self) {
+        let Some(watch) = &mut self.skin_watch else {
+            return;
+        };
+        let settings = self.editing.as_ref().unwrap_or(&self.settings);
+        let songs = settings.paths.songs.as_deref();
+        let name = settings.skin.name.as_deref();
+        let profile = settings.skin.profile.as_deref();
+        if (
+            self.skin_watch_of.0.as_deref(),
+            self.skin_watch_of.1.as_deref(),
+            self.skin_watch_of.2.as_deref(),
+        ) != (songs, name, profile)
+        {
+            self.skin_watch_of = (
+                songs.map(Path::to_path_buf),
+                name.map(str::to_owned),
+                profile.map(str::to_owned),
+            );
+            watch.set_target(crate::skin_watch::Target {
+                root: songs.and_then(crate::settings::skins::skins_root),
+                skin: name.map(str::to_owned),
+                profile: live::skin_profile(settings).map(|choice| choice.file),
+            });
+        }
+        let changes = watch.poll();
+        // With the library's command ring full, asked again on the next tick.
+        self.skins_unlisted |= changes.list;
+        if self.skins_unlisted
+            && let Some(songs) = &mut self.songs
+        {
+            self.skins_unlisted = !songs.refresh_skins();
+        }
+        if changes.skin {
+            self.skin_generation = self.skin_generation.wrapping_add(1);
+            // A running play is prepared again and takes the new look in its pause.
+            self.settings_changed = true;
+        }
     }
 
     /// A shell whose song select shows what the library thread publishes; without a
@@ -1341,10 +1425,18 @@ impl ShellState {
 
     /// Watches for the hotkeys of the whole window while the play has the input: they
     /// reach the play too, which has no binding on them (ADR-0060).
-    pub fn watch_hotkeys(&mut self, events: &[InputEvent]) {
+    pub fn watch_hotkeys(&mut self, events: &[InputEvent], now_ns: u64) {
         for event in events {
-            if self.hotkey(event.kind) == Some(KeySlot::ToggleFps) {
-                self.toggle_fps();
+            match self.hotkey(event.kind) {
+                Some(KeySlot::ToggleFps) => self.toggle_fps(),
+                // Not while a key row listens: the open panel takes the input then, and
+                // this is only called over the play itself.
+                Some(slot) => {
+                    if let Some(switch) = skin_switch_of(slot) {
+                        self.switch_skin(switch, now_ns);
+                    }
+                }
+                None => {}
             }
         }
     }
@@ -1397,6 +1489,9 @@ impl ShellState {
     /// Opens the settings panel with the settings in force to edit, or turns a closing one
     /// back. Allocates.
     fn open_settings(&mut self, now_ns: u64) {
+        if std::mem::take(&mut self.presets_due) {
+            self.list_presets_for(self.settings.skin.name.clone());
+        }
         // A toolbar popup's edits are committed first: the panel starts from the settings
         // in force (ADR-0168).
         self.close_popup();
@@ -1551,6 +1646,7 @@ impl ShellState {
         snapshot.volume = self.volume.frame(edge, style, &self.volume_levels());
         self.toast.tick(now_ns);
         snapshot.toast = self.toast.frame();
+        snapshot.toast_text.clone_from(&self.toast_text);
     }
 
     /// Shows the toast for the replay saved at `path` (ADR-0154); returns the path it
@@ -1893,7 +1989,7 @@ impl ShellState {
     }
 
     /// The skin folder whose menu background the menu shows; made again only when the
-    /// songs folder or the skin changes (allocates then).
+    /// songs folder or the skin changes, or the skin is reloaded (allocates then).
     pub(crate) fn menu_skin(&mut self) -> Option<&Arc<Path>> {
         let settings = self.editing.as_ref().unwrap_or(&self.settings);
         let songs = settings.paths.songs.as_deref();
@@ -1901,9 +1997,16 @@ impl ShellState {
         if (
             self.menu_skin_of.0.as_deref(),
             self.menu_skin_of.1.as_deref(),
-        ) != (songs, name)
+            self.menu_skin_of.2,
+        ) != (songs, name, self.skin_generation)
         {
-            self.menu_skin_of = (songs.map(Path::to_path_buf), name.map(str::to_owned));
+            // A new `Arc` even for the same folder: the menu's loaders compare it by pointer,
+            // so a reload (ADR-0200) loads the skin again.
+            self.menu_skin_of = (
+                songs.map(Path::to_path_buf),
+                name.map(str::to_owned),
+                self.skin_generation,
+            );
             self.menu_skin = crate::settings::skins::skin_path(songs, name).map(Arc::from);
         }
         self.menu_skin.as_ref()
@@ -2092,7 +2195,21 @@ impl ShellState {
         match self.hotkey(kind) {
             Some(KeySlot::ToggleFps) => return Some(ScreenInput::ToggleFps),
             Some(KeySlot::ToggleSettings) => return Some(ScreenInput::ToggleSettings),
+            Some(slot) if let Some(switch) = skin_switch_of(slot) => {
+                return Some(ScreenInput::SkinKey(switch));
+            }
             _ => {}
+        }
+        // A skin key held past its press does not walk the screens either.
+        if let InputKind::KeyRepeat { scancode } = kind
+            && self
+                .hotkey(InputKind::Key {
+                    scancode,
+                    down: true,
+                })
+                .is_some_and(|slot| skin_switch_of(slot).is_some())
+        {
+            return None;
         }
         // The letters are the mod hotkeys on the song select, and Retry on the results;
         // the open settings panel has them instead.
@@ -2632,6 +2749,10 @@ impl ShellState {
                 self.toggle_settings(now_ns);
                 continue;
             }
+            if let ScreenInput::SkinKey(switch) = input {
+                self.switch_skin(switch, now_ns);
+                continue;
+            }
             if self.settings_open() {
                 self.panel_input(input, now_ns);
                 continue;
@@ -2792,6 +2913,7 @@ impl ShellState {
         snapshot: &mut ShellSnapshot,
     ) -> Navigated {
         self.stack.tick(now_ns);
+        self.follow_skins();
         if let Some(intro) = &mut self.intro
             && !intro.is_started()
             && self.intro_gate.load(Ordering::Acquire)
@@ -3069,6 +3191,8 @@ enum ScreenInput {
     ToggleSettings,
     /// A main menu button's key (ADR-0186).
     MenuHotkey(slam_ui::menu::MenuItem),
+    /// A skin key, on any screen the scope allows (ADR-0201).
+    SkinKey(skin_keys::SkinSwitch),
 }
 
 impl ScreenInput {
@@ -3115,6 +3239,7 @@ fn settings_input(input: ScreenInput) -> Option<SettingsInput> {
         | ScreenInput::Rescan
         | ScreenInput::ToggleFps
         | ScreenInput::ToggleSettings
+        | ScreenInput::SkinKey(_)
         | ScreenInput::MenuHotkey(_) => {
             return None;
         }
@@ -3197,6 +3322,16 @@ fn mods_of(modifiers: u8) -> Mods {
     mods
 }
 
+/// The skin switch a hotkey slot makes, if it is one of the skin keys.
+fn skin_switch_of(slot: KeySlot) -> Option<skin_keys::SkinSwitch> {
+    match slot {
+        KeySlot::PreviousSkin => Some(skin_keys::SkinSwitch::Previous),
+        KeySlot::NextSkin => Some(skin_keys::SkinSwitch::Next),
+        KeySlot::RandomSkin => Some(skin_keys::SkinSwitch::Random),
+        _ => None,
+    }
+}
+
 /// The hotkey of `settings` that `kind` presses with `modifiers` held: the modifiers must
 /// be exactly the hotkey's (ADR-0095).
 fn hotkey_of(settings: &Settings, modifiers: u8, kind: InputKind) -> Option<KeySlot> {
@@ -3239,6 +3374,7 @@ fn results_input(input: ScreenInput) -> Option<ResultsInput> {
         | ScreenInput::Rescan
         | ScreenInput::ToggleFps
         | ScreenInput::ToggleSettings
+        | ScreenInput::SkinKey(_)
         | ScreenInput::MenuHotkey(_) => {
             return None;
         }
@@ -3507,6 +3643,9 @@ struct PlayHost {
     hold_ns: u64,
     /// `gameplay.restart_animation` (ADR-0164).
     restart_animation: bool,
+    /// A running play takes a look prepared again at once, not in its menu
+    /// (`skin.apply_in_play`, ADR-0202). Applies live.
+    reskin_now: bool,
     /// Whether the interface effects are on (ADR-0123).
     effects: bool,
 }
@@ -3640,6 +3779,7 @@ impl PlayHost {
         self.effects = settings.general.effects;
         self.hold_ns = hold_ns(settings);
         self.restart_animation = settings.gameplay.restart_animation;
+        self.reskin_now = settings.skin.apply_in_play == crate::settings::model::ReskinTiming::Now;
         if let Some(game) = &mut self.game {
             style_menu(&mut game.session, self.pause_menu, game.stable_pause);
             game.session.set_menu_effects(self.effects);
@@ -3746,7 +3886,7 @@ impl PlayHost {
                 Some(map) if self.game.is_none() && !self.switching && !self.no_output => {
                     let options = PlayOptions {
                         mods: state.selected_mods().clone(),
-                        ..live::play_options(state.settings())
+                        ..state.play_options()
                     };
                     self.play_requested = Some((self.next_request, options.clone()));
                     self.loader
@@ -3870,12 +4010,15 @@ impl PlayHost {
     /// Asks the loader for the running play again when the settings panel closed with
     /// changes to what it was prepared with (ADR-0096). Allocates, on that event only.
     fn ask_reskin(&mut self, state: &mut ShellState) {
-        if !state.take_settings_changed() {
+        // Kept until a play is on: one still loading may have read the skin before it
+        // changed on disk (ADR-0200), and compares what it was prepared with once it starts.
+        if !state.settings_changed {
             return;
         }
         let Some(game) = &self.game else {
             return;
         };
+        state.settings_changed = false;
         let (Some(map), Some(loaded_with)) = (&game.map, &game.options) else {
             return;
         };
@@ -3884,7 +4027,7 @@ impl PlayHost {
         }
         let options = PlayOptions {
             mods: loaded_with.mods.clone(),
-            ..live::play_options(state.settings())
+            ..state.play_options()
         };
         if options == *loaded_with {
             // Back to the play's own look: what was coming or waiting is not wanted. A
@@ -3943,16 +4086,25 @@ impl PlayHost {
         }
     }
 
-    /// Gives the running play the scene and samples prepared again, once it shows its
-    /// pause or fail menu (ADR-0096); the rest goes back to the loader to free. Allocates
-    /// as the scene goes to the draw thread, on that event only.
+    /// Gives the running play the scene and samples prepared again, at once or once it
+    /// shows its pause or fail menu by `skin.apply_in_play` (ADR-0096, ADR-0202); the rest
+    /// goes back to the loader to free. Allocates as the scene goes to the draw thread, on
+    /// that event only.
     fn apply_reskin(&mut self) {
         let stale = matches!(&self.reskin, Reskin::Ready(_, _, id)
             if self.game.as_ref().is_none_or(|g| g.id != *id));
+        // In the middle of the play only with `skin.apply_in_play = now` (ADR-0202), and not
+        // for a play on its way out.
+        let now = self.menu_shown()
+            || (self.reskin_now
+                && self
+                    .game
+                    .as_ref()
+                    .is_some_and(|g| g.ending == Ending::Playing));
         // The scene and the samples change together: without room for the scene, neither
         // does until the draw thread takes the last one.
         if !matches!(self.reskin, Reskin::Ready(..))
-            || (!stale && (!self.menu_shown() || self.scenes.slots() == 0))
+            || (!stale && (!now || self.scenes.slots() == 0))
         {
             return;
         }
@@ -3970,14 +4122,19 @@ impl PlayHost {
             mods,
             audio,
             mut sounds,
-            scene,
+            mut scene,
             background_name,
             beatmap_hash,
         } = *prepared;
-        // A full mixer queue leaves a looping voice to the pause's own stops.
+        // A full mixer queue leaves a looping voice to the next update's retried stops.
         let _ = game
             .session
             .replace_samples(&mut sounds, &mut self.audio.mixer);
+        // The play goes on behind the new look: its background stays at its dim instead of
+        // fading in from white again (ADR-0202). The looping voices stopped here start again
+        // on the next update with the new samples, as the rules keep them alive.
+        scene.settle_background();
+        scene.settle_hud();
         game.stable_pause = scene.stable_pause_sizes();
         style_menu(&mut game.session, self.pause_menu, game.stable_pause);
         let (skip_element, skip_size) = scene.skip_button();
@@ -4745,7 +4902,7 @@ impl Update for Shell {
                 let cues = host.tick_game(now, events, &mut snapshot.play);
                 self.state.note_menu_cues(cues);
                 self.state.follow_pointer(events);
-                self.state.watch_hotkeys(events);
+                self.state.watch_hotkeys(events, now);
                 self.state.watch_volume(events, now);
                 self.state.tick(now, &[], snapshot)
             }
@@ -4923,6 +5080,10 @@ struct View<B: render::Backend> {
     /// Scenes of plays the update thread starts, and the one shown with its GPU resources.
     scenes: Option<rtrb::Consumer<(u64, PlayScene)>>,
     scene: Option<(u64, PlayScene, SceneGpu<B::Device>)>,
+    /// A shown play's new look (ADR-0202) loading behind `scene`, with when it came: it
+    /// takes over once its images and glyphs are in, so the play never shows a scene
+    /// without textures.
+    incoming: Option<(u64, PlayScene, SceneGpu<B::Device>, u64)>,
     /// `scene` was on a layer: a snapshot without it now means it went (the scene arrives
     /// before the snapshot that shows it).
     scene_shown: bool,
@@ -4971,6 +5132,20 @@ fn scene_on_layers(snapshot: &ShellSnapshot, id: u64) -> bool {
         .iter()
         .flatten()
         .any(|layer| matches!(layer.view, ScreenView::Play(shown) if shown == id))
+}
+
+/// The longest a shown play's new look loads behind its old one before it takes over
+/// whatever is missing (ADR-0202).
+const INCOMING_MAX_WAIT_NS: u64 = 2_000_000_000;
+
+/// Frees the new look still loading, if any, as [`retire`].
+fn retire_incoming<D: Device>(
+    incoming: &mut Option<(u64, PlayScene, SceneGpu<D>, u64)>,
+    trash: &mut Option<SceneTrash>,
+    device: &mut D,
+) {
+    let mut scene = incoming.take().map(|(id, scene, gpu, _)| (id, scene, gpu));
+    retire(&mut scene, trash, device);
 }
 
 /// Destroys `scene`'s GPU resources and hands it to the loader. Navigation.
@@ -5064,11 +5239,35 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             // A play's new look (ADR-0096) is shown as its old scene was: if the play has
             // gone meanwhile, it goes at once instead of waiting for the next play.
             let shown = self.scene_shown && self.scene.as_ref().is_some_and(|(old, ..)| *old == id);
-            retire(&mut self.scene, &mut self.scene_trash, &mut r.device);
             // The glyphs come in over the first frames; the lead-in runs meanwhile.
             let gpu = scene.start(&mut r.device, Duration::ZERO, None);
-            self.scene = Some((id, scene, gpu));
-            self.scene_shown = shown;
+            if shown {
+                // The shown play's new look loads behind the old one (ADR-0202); a newer
+                // one replaces one still loading.
+                retire_incoming(&mut self.incoming, &mut self.scene_trash, &mut r.device);
+                self.incoming = Some((id, scene, gpu, info.wait.woke_ns));
+            } else {
+                retire_incoming(&mut self.incoming, &mut self.scene_trash, &mut r.device);
+                retire(&mut self.scene, &mut self.scene_trash, &mut r.device);
+                self.scene = Some((id, scene, gpu));
+                self.scene_shown = false;
+            }
+        }
+        if let Some((id, scene, gpu, since)) = &mut self.incoming {
+            scene.load(gpu, &mut r.device);
+            let current = self.scene.as_ref().is_some_and(|(old, ..)| old == id);
+            let waited = info.wait.woke_ns.saturating_sub(*since) >= INCOMING_MAX_WAIT_NS;
+            if !current {
+                // The play went while its new look loaded: it goes too, now.
+                retire_incoming(&mut self.incoming, &mut self.scene_trash, &mut r.device);
+            } else if scene.loaded() || waited {
+                retire(&mut self.scene, &mut self.scene_trash, &mut r.device);
+                self.scene = self
+                    .incoming
+                    .take()
+                    .map(|(id, scene, gpu, _)| (id, scene, gpu));
+                // `scene_shown` stays: the play is shown, now with its new look.
+            }
         }
         if let Some((id, _, _)) = &self.scene {
             match (scene_on_layers(snapshot, *id), self.scene_shown) {
@@ -5665,6 +5864,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             &mut self.text,
             &mut self.glyphs,
             &snapshot.toast,
+            &snapshot.toast_text,
             width,
             height,
             info.wait.woke_ns,
@@ -5809,6 +6009,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             slot.blur.destroy(&mut device);
         }
         retire(&mut self.scene, &mut self.scene_trash, &mut device);
+        retire_incoming(&mut self.incoming, &mut self.scene_trash, &mut device);
         renderer.destroy(&mut device);
         text_renderer.destroy(&mut device);
         outline_renderer.destroy(&mut device);
@@ -6443,6 +6644,12 @@ fn run_with<B: render::Backend>(
         )
         .map_err(|e| e.to_string())?;
         state = state.with_songs(link);
+        // The settings follow skin folders added or removed, the menu and a play the files
+        // of the skin in use (ADR-0200).
+        match crate::skin_watch::SkinWatch::spawn() {
+            Ok(watch) => state = state.with_skin_watch(watch),
+            Err(e) => tracing::warn!("skin watch: cannot start the thread: {e}"),
+        }
         (Some(skin_views), thread, fade)
     };
     // The skin's cursor for the menus; it ends once the update side drops its link.
@@ -6688,6 +6895,7 @@ fn run_with<B: render::Backend>(
                 settings.general.colour_scheme,
             ),
             effects: settings.general.effects,
+            reskin_now: settings.skin.apply_in_play == crate::settings::model::ReskinTiming::Now,
             hold_ns: hold_ns(&settings),
             restart_animation: settings.gameplay.restart_animation,
         }
@@ -6761,6 +6969,7 @@ fn run_with<B: render::Backend>(
         shown,
         scenes: Some(scene_rx),
         scene: None,
+        incoming: None,
         scene_shown: false,
         scene_trash: Some(scene_trash),
         surface_size,

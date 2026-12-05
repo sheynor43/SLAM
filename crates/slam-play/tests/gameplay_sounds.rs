@@ -561,6 +561,67 @@ fn stop_all_reports_stops_still_owed() {
     );
 }
 
+/// A new look in the middle of a slide (ADR-0202): the old sliding voice stops, the slide
+/// starts again once with the new skin's sample, and no judgement sounds twice.
+#[test]
+fn new_samples_mid_slide_restart_the_slide_once_and_replay_no_judgement() {
+    let input = || frames(holding_slider_until(SLIDER_END + 100.0));
+    let (baseline, _) = run(input(), &ModSet::default());
+    let map = beatmap();
+    let settings = SoundSettings::for_mods(&ModSet::default());
+    let (sounds, samples) = hitsounds(&map, &SAMPLES);
+    let mut sounds = GameplaySounds::new(&map, sounds, settings);
+    let mut recorder = Recorder::new(samples, 0);
+    let mut sim = Simulator::new(&map, input(), OsuRules::new(&map, &ModSet::default()));
+    while sim.time() < 2500.0 && sim.step() {
+        recorder.time = sim.time();
+        sounds.update(sim.time(), sim.log(), sim.rules(), &mut recorder);
+    }
+    let before = recorder.commands.len();
+    let (new_sounds, new_samples) = hitsounds(&map, &SAMPLES);
+    let mut new_sounds = GameplaySounds::new(&map, new_sounds, settings);
+    assert!(sounds.replace_samples(&mut new_sounds, &mut recorder));
+    // From here on only the new skin's samples may play: an old one is unknown.
+    recorder.samples = new_samples;
+    while sim.step() {
+        recorder.time = sim.time();
+        sounds.update(sim.time(), sim.log(), sim.rules(), &mut recorder);
+    }
+    assert!(sim.is_finished());
+    assert!(sounds.stop_all(&mut recorder));
+    let after = &recorder.commands[before..];
+    let slide_starts: Vec<&Command> = after
+        .iter()
+        .filter(|c| matches!(c, Command::Play { looping: true, .. }))
+        .collect();
+    assert_eq!(slide_starts.len(), 1, "{after:?}");
+    // At once, on the next update, not at the slider's end.
+    assert!(
+        matches!(slide_starts[0], Command::Play { time, .. } if *time <= 2502.0),
+        "{slide_starts:?}"
+    );
+    assert!(
+        matches!(after.first(), Some(Command::Stop { .. })),
+        "the old slide stops first: {after:?}"
+    );
+    // The hits are those of the play without a new look.
+    let hits = |commands: &[Command]| -> Vec<(f64, &'static str)> {
+        commands
+            .iter()
+            .filter_map(|c| match c {
+                Command::Play {
+                    time,
+                    sample,
+                    looping: false,
+                    ..
+                } => Some((*time, *sample)),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(hits(&recorder.commands), hits(&baseline));
+}
+
 #[test]
 fn updates_do_not_allocate() {
     let map = common::beatmap();

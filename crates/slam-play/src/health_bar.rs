@@ -222,6 +222,8 @@ pub struct HealthBar {
     /// Off: the bar shows the health at once, without the fill-up, the easing, the bulge
     /// and the flash.
     animated: bool,
+    /// The first health is taken at once ([`HealthBar::settle`]).
+    settled: bool,
 }
 
 impl Default for HealthBar {
@@ -245,7 +247,14 @@ impl HealthBar {
             bulge: None,
             flash: None,
             animated,
+            settled: false,
         }
+    }
+
+    /// Takes the next health at once, without the initial fill from empty: a new look of a
+    /// play under way (ADR-0202) goes on from the health shown. Animates again after it.
+    pub fn settle(&mut self) {
+        self.settled = true;
     }
 
     /// Takes `health` (0..=1) and the count of `hits` (results that are hits, ignored ones
@@ -260,7 +269,7 @@ impl HealthBar {
         } else {
             health.clamp(0.0, 1.0)
         };
-        if !self.animated {
+        if !self.animated || (self.last_time.is_none() && std::mem::take(&mut self.settled)) {
             self.last_time = Some(time);
             self.current = health;
             self.last_value = health;
@@ -641,6 +650,18 @@ mod tests {
         // A new attempt counts from zero again without a flash.
         bar.update(1.0, 0, 4000.0);
         assert_eq!(bar.flash.unwrap().start, 3000.0);
+    }
+
+    #[test]
+    fn a_settled_bar_takes_the_health_at_once_then_animates() {
+        let mut bar = HealthBar::new(true);
+        bar.settle();
+        bar.update(0.7, 5, 1000.0);
+        assert_eq!((bar.current, bar.fill()), (0.7, 0.7));
+        assert_eq!(bar.increase, None, "no initial fill from empty");
+        // Later changes animate as usual.
+        bar.update(0.9, 6, 1010.0);
+        assert!(bar.fill() < 0.9);
     }
 
     #[test]

@@ -509,6 +509,8 @@ pub struct HudView {
     health_bar: HealthBar,
     /// The attempt the animations are of ([`PlaySnapshot::restarts`]).
     restarts: u32,
+    /// The next frame takes the attempt's state at once ([`HudView::settle`]).
+    settle: bool,
     /// The HUD's clock at the last [`HudView::animate`], in milliseconds.
     time: f64,
     score: Counter,
@@ -645,6 +647,7 @@ impl HudView {
             combo_counter: None,
             health_bar: HealthBar::new(setup.animations),
             restarts: 0,
+            settle: false,
             time: 0.0,
             score: Counter::new(SCORE_SIZE),
             accuracy: Counter::new(ACCURACY_SIZE),
@@ -795,6 +798,12 @@ impl HudView {
         set(&mut self.combo, u64::from(combo), format_combo(combo));
     }
 
+    /// Takes the attempt's state at once on the next frame instead of animating in from
+    /// empty: the HUD of a play's new look (ADR-0202). Counters already start at rest.
+    pub fn settle(&mut self) {
+        self.settle = true;
+    }
+
     /// Moves the animations to engine time `now_ns`: the hit error meters take the new
     /// judgements of `snapshot` and drop what expired, the combo counter and the health bar
     /// take its values. A restart starts them over. Call once a frame. Allocation-free.
@@ -813,6 +822,9 @@ impl HudView {
             // A new attempt's counters start at its values.
             self.score_roll = None;
             self.accuracy_roll = None;
+        }
+        if std::mem::take(&mut self.settle) {
+            self.health_bar.settle();
         }
         let combo = snapshot.hud.combo;
         match &mut self.combo_counter {
