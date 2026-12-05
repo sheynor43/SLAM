@@ -1,4 +1,4 @@
-//! PipeWire backend (ADR-0022).
+//! PipeWire backend (ADR-0022), moved into the plugin by ADR-0205.
 //!
 //! The PipeWire main loop runs on its own thread (`slam-audio-pw`). The stream uses
 //! `RT_PROCESS`, so [`process`] runs on PipeWire's real-time data thread, whose priority
@@ -6,9 +6,14 @@
 //!
 //! The reported latency adds the ALSA driver delay that PipeWire does not see
 //! (ADR-0026): the main loop polls it and [`process`] reads it from an atomic.
+//!
+//! The host's callback, playback position and counters live behind [`HostStream`]:
+//! [`process`] hands each buffer to `HostStream::process` (null when it has none), and
+//! a stream failure after connect goes to `HostStream::failed`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ffi::c_void;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
@@ -22,10 +27,10 @@ use pw::spa::param::audio::{AudioFormat, AudioInfoRaw, MAX_CHANNELS};
 use pw::spa::pod::{Object, Pod, Value, serialize::PodSerializer};
 use pw::stream::{StreamFlags, StreamState};
 
+use slam_audio_abi::{CallbackInfo, HostStream, Str};
+
 use crate::alsa_delay::{AlsaPcm, DriverDelayTracker, POLL_INTERVAL};
-use crate::hal::{AudioCallback, AudioError, CallbackInfo, DeviceInfo, StreamConfig};
-use crate::hal::{StreamCounters, StreamHandle};
-use crate::position::{AudioPosition, PositionSnapshot};
+use crate::{AudioError, DeviceInfo, StreamConfig};
 
 /// How long `open_output` waits for the stream to connect and `devices` waits for the
 /// registry.
@@ -247,8 +252,6 @@ pub(crate) struct PwStream {
     thread: Option<JoinHandle<()>>,
 }
 
-impl StreamHandle for PwStream {}
-
 impl Drop for PwStream {
     fn drop(&mut self) {
         // Fails only if the loop thread already exited.
@@ -259,12 +262,22 @@ impl Drop for PwStream {
     }
 }
 
-pub(crate) fn open_output(
-    config: &StreamConfig,
-    callback: Box<dyn AudioCallback>,
-    position: Arc<AudioPosition>,
-    counters: Arc<StreamCounters>,
-) -> Result<PwStream, AudioError> {
+/// Copyable handle to `HostStream::failed` for the state listener on the loop thread.
+#[derive(Clone, Copy)]
+struct HostFailure {
+    user: *mut c_void,
+    failed: unsafe extern "C" fn(user: *mut c_void, message: Str),
+}
+
+impl HostFailure {
+    fn report(self, message: &str) {
+        // SAFETY: `user` is valid until the stream is closed (`HostStream` contract), and
+        // this runs on the loop thread, which `PwStream::drop` joins before returning.
+        unsafe { (self.failed)(self.user, Str::new(message)) }
+    }
+}
+
+pub(crate) fn open_output(config: &StreamConfig, host: HostStream) -> Result<PwStream, AudioError> {
     let (ready_tx, ready_rx) = mpsc::sync_channel(1);
     let (quit_tx, quit_rx) = pw::channel::channel();
     let config = config.clone();
@@ -272,18 +285,20 @@ pub(crate) fn open_output(
         .name("slam-audio-pw".to_owned())
         .spawn(move || {
             let driver_delay = Arc::new(AtomicU64::new(0));
+            let failure = HostFailure {
+                user: host.user,
+                failed: host.failed,
+            };
             let state = Process {
                 driver_delay: Arc::clone(&driver_delay),
-                callback,
-                position,
-                counters: Arc::clone(&counters),
+                host,
                 frame: 0,
                 sample_rate: config.sample_rate,
                 channels: config.channels,
                 quantum: config.buffer_frames,
             };
             let tracker = DriverDelayTracker::new(driver_delay);
-            if let Err(err) = run(&config, state, tracker, counters, quit_rx, ready_tx.clone()) {
+            if let Err(err) = run(&config, state, tracker, failure, quit_rx, ready_tx.clone()) {
                 let _ = ready_tx.send(Err(err));
             }
         })
@@ -314,7 +329,7 @@ fn run(
     config: &StreamConfig,
     state: Process,
     tracker: DriverDelayTracker,
-    counters: Arc<StreamCounters>,
+    failure: HostFailure,
     quit: pw::channel::Receiver<()>,
     ready: mpsc::SyncSender<Result<(), AudioError>>,
 ) -> Result<(), AudioError> {
@@ -390,20 +405,17 @@ fn run(
                     let _ = ready.send(Ok(()));
                 }
             }
-            StreamState::Error(message) => {
-                counters.failed.store(true, Ordering::Relaxed);
-                match ready.take() {
-                    Some(ready) => {
-                        let _ = ready.send(Err(AudioError::Stream(message)));
-                    }
-                    None => tracing::error!(%message, "PipeWire stream failed"),
+            StreamState::Error(message) => match ready.take() {
+                Some(ready) => {
+                    let _ = ready.send(Err(AudioError::Stream(message)));
                 }
-            }
+                None => failure.report(&message),
+            },
             StreamState::Unconnected => {
                 // After a successful connect this means the server dropped the stream
                 // (or we are closing it).
                 if ready.is_none() {
-                    counters.failed.store(true, Ordering::Relaxed);
+                    failure.report("");
                 }
             }
             StreamState::Connecting => {}
@@ -520,11 +532,10 @@ fn channel_layout(channels: u16) -> &'static [u32] {
 
 /// State owned by the real-time process callback.
 struct Process {
-    callback: Box<dyn AudioCallback>,
+    /// The host's callback, position and counters (ADR-0205).
+    host: HostStream,
     /// ALSA driver delay in nanoseconds, published by the main loop (ADR-0026).
     driver_delay: Arc<AtomicU64>,
-    position: Arc<AudioPosition>,
-    counters: Arc<StreamCounters>,
     /// Stream frames written so far.
     frame: u64,
     sample_rate: u32,
@@ -547,15 +558,15 @@ fn frames_to_write(requested: usize, quantum: u32, capacity_bytes: usize, stride
 }
 
 /// Real-time process callback: fill one buffer. No allocations, locks or system calls.
+/// Calls `HostStream::process` exactly once: with the buffer, or with null on a miss.
 fn process(stream: &pw::stream::Stream, st: &mut Process) {
-    st.counters.callbacks.fetch_add(1, Ordering::Relaxed);
     let Some(mut buffer) = stream.dequeue_buffer() else {
-        st.counters.missed_buffers.fetch_add(1, Ordering::Relaxed);
+        st.missed();
         return;
     };
     let requested = buffer.requested() as usize;
     let Some(data) = buffer.datas_mut().first_mut() else {
-        st.counters.missed_buffers.fetch_add(1, Ordering::Relaxed);
+        st.missed();
         return;
     };
     let stride = SAMPLE_BYTES * usize::from(st.channels);
@@ -574,7 +585,7 @@ fn process(stream: &pw::stream::Stream, st: &mut Process) {
             let (head, samples, _) = unsafe { bytes[..frames * stride].align_to_mut::<f32>() };
             // PipeWire maps buffers page-aligned, so this always holds in practice; the
             // check keeps the whole-frames contract if `align_to_mut` ever returns less.
-            if head.is_empty() && samples.len() == frames * usize::from(st.channels) {
+            if frames > 0 && head.is_empty() && samples.len() == frames * usize::from(st.channels) {
                 let (timestamp_ns, latency_ns) = timing.unwrap_or((0, 0));
                 let info = CallbackInfo {
                     frame: st.frame,
@@ -583,7 +594,11 @@ fn process(stream: &pw::stream::Stream, st: &mut Process) {
                     sample_rate: st.sample_rate,
                     channels: st.channels,
                 };
-                st.callback.process(samples, &info);
+                // SAFETY: `user` is valid until the stream closes (`HostStream` contract);
+                // `samples` and `info` outlive the call; this is the only caller.
+                unsafe {
+                    (st.host.process)(st.host.user, samples.as_mut_ptr(), samples.len(), &info);
+                }
                 frames
             } else {
                 0
@@ -592,7 +607,7 @@ fn process(stream: &pw::stream::Stream, st: &mut Process) {
         None => 0,
     };
     if frames == 0 {
-        st.counters.missed_buffers.fetch_add(1, Ordering::Relaxed);
+        st.missed();
     }
 
     // Cannot panic: PipeWire always attaches a chunk to mapped buffer data.
@@ -601,18 +616,18 @@ fn process(stream: &pw::stream::Stream, st: &mut Process) {
     *chunk.stride_mut() = stride as i32;
     *chunk.size_mut() = (frames * stride) as u32;
 
-    if frames > 0
-        && let Some((timestamp_ns, latency_ns)) = timing
-    {
-        st.position.publish(PositionSnapshot {
-            frame: st.frame,
-            timestamp_ns,
-            latency_ns,
-            sample_rate: st.sample_rate,
-        });
-    }
     st.frame += frames as u64;
     // `buffer` drops here and is queued back to the stream.
+}
+
+impl Process {
+    /// Reports a callback that delivered no audio.
+    fn missed(&self) {
+        // SAFETY: as in `process`; null `out` and `info` mark the miss.
+        unsafe {
+            (self.host.process)(self.host.user, std::ptr::null_mut(), 0, std::ptr::null());
+        }
+    }
 }
 
 /// `(timestamp_ns, latency_ns)` of the buffer being filled: when the report was taken
@@ -725,7 +740,14 @@ mod tests {
 
     #[test]
     fn format_pod_parses() {
-        let bytes = format_pod(&StreamConfig::default()).unwrap();
+        let config = StreamConfig {
+            device: None,
+            name: "SLAM".to_owned(),
+            sample_rate: 48_000,
+            channels: 2,
+            buffer_frames: 128,
+        };
+        let bytes = format_pod(&config).unwrap();
         assert!(Pod::from_bytes(&bytes).is_some());
     }
 }

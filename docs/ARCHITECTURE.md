@@ -81,6 +81,8 @@ graph TD
   text --> render
   engine --> render
   engine --> audio[slam-audio]
+  audio --> abi[slam-audio-abi]
+  pw[slam-audio-pw] --> abi
   engine --> input[slam-input]
   plugins --> osu[slam-osu]
   library --> formats[slam-formats]
@@ -107,7 +109,9 @@ graph TD
 | `slam-input` | Окно и ввод (SDL3), таймстемпы событий, input-поток | — |
 | `slam-render` | HAL рендера и бэкенды, батчер спрайтов, меши слайдеров, рендер-таргеты | — |
 | `slam-text` | Реестр шрифтов, шейпинг, MSDF-атласы | `slam-render` |
-| `slam-audio` | HAL аудио и бэкенды, микшер, декодирование, ресемплинг, time-stretch, аудиоклок | — |
+| `slam-audio` | HAL аудио и бэкенды, микшер, декодирование, ресемплинг, time-stretch, аудиоклок; загружает плагин PipeWire ([ADR-0205](adr/0205-pipewire-plugin.md)) | `slam-audio-abi` |
+| `slam-audio-abi` | C-ABI между `slam-audio` и плагином PipeWire: `#[repr(C)]`-типы, указатели на функции, версия ([ADR-0205](adr/0205-pipewire-plugin.md)) | — |
+| `slam-audio-pw` | Плагин `cdylib` с бэкендом PipeWire; единственный, кто линкуется с libpipewire; загружается во время работы, в Cargo от него никто не зависит ([ADR-0205](adr/0205-pipewire-plugin.md)) | `slam-audio-abi` |
 | `slam-engine` | Потоки, клоки, кадровый пайплайн, лимитер, обмен снапшотами | `slam-input`, `slam-render`, `slam-audio` |
 | `slam-skin` | Загрузка скинов, реестр элементов, слоистая сборка, фолбэки | `slam-formats` |
 | `slam-library` | Хранилище, SQLite, снапшот, импорт, поиск и сортировка, кеш звёзд и миниатюр, профили | `slam-formats`, `slam-osu` |
@@ -189,11 +193,11 @@ graph TD
 
 ## 6. Аудио
 
-Подробности — [ADR-0004], интерфейс HAL и PipeWire — [ADR-0022](adr/0022-audio-hal-and-pipewire.md), микшер хитсаундов — [ADR-0023](adr/0023-hitsound-mixer.md), отчёты о старте голосов — [ADR-0025](adr/0025-mixer-voice-start-reports.md), управляемые голоса — [ADR-0039](adr/0039-mixer-voice-control.md), группы громкости — [ADR-0046](adr/0046-mixer-volume-groups.md), задержка хитсаундов — [ADR-0077](adr/0077-hitsound-delay.md) и [ADR-0078](adr/0078-delayed-voice-stop.md), уровень позиционных хитсаундов — [ADR-0087](adr/0087-positional-hitsounds-level.md), смена выхода без перезапуска — [ADR-0089](adr/0089-live-audio-output.md), частота устройства — [ADR-0102](adr/0102-device-sample-rate.md), музыка в меню — [ADR-0090](adr/0090-menu-music.md), задержка драйвера ALSA под PipeWire — [ADR-0026](adr/0026-pipewire-alsa-driver-delay.md), бэкенд WASAPI — [ADR-0027](adr/0027-wasapi-backend.md), музыкальный поток — [ADR-0033](adr/0033-music-stream.md), скорость трека — [ADR-0036](adr/0036-music-time-stretch.md), частота и фильтры трека — [ADR-0054](adr/0054-fail-animation.md).
+Подробности — [ADR-0004], интерфейс HAL и PipeWire — [ADR-0022](adr/0022-audio-hal-and-pipewire.md), микшер хитсаундов — [ADR-0023](adr/0023-hitsound-mixer.md), отчёты о старте голосов — [ADR-0025](adr/0025-mixer-voice-start-reports.md), управляемые голоса — [ADR-0039](adr/0039-mixer-voice-control.md), группы громкости — [ADR-0046](adr/0046-mixer-volume-groups.md), задержка хитсаундов — [ADR-0077](adr/0077-hitsound-delay.md) и [ADR-0078](adr/0078-delayed-voice-stop.md), уровень позиционных хитсаундов — [ADR-0087](adr/0087-positional-hitsounds-level.md), смена выхода без перезапуска — [ADR-0089](adr/0089-live-audio-output.md), частота устройства — [ADR-0102](adr/0102-device-sample-rate.md), музыка в меню — [ADR-0090](adr/0090-menu-music.md), задержка драйвера ALSA под PipeWire — [ADR-0026](adr/0026-pipewire-alsa-driver-delay.md), PipeWire как загружаемая библиотека — [ADR-0205](adr/0205-pipewire-plugin.md), бэкенд WASAPI — [ADR-0027](adr/0027-wasapi-backend.md), музыкальный поток — [ADR-0033](adr/0033-music-stream.md), скорость трека — [ADR-0036](adr/0036-music-time-stretch.md), частота и фильтры трека — [ADR-0054](adr/0054-fail-animation.md).
 
 - Свой HAL с бэкендами:
   - **Windows / WASAPI**: shared; shared low-latency (`IAudioClient3`, минимальный период драйвера); **exclusive** (обход системного микшера). Режим — часть бэкенда (`Backend::Wasapi(WasapiMode)`), неподдерживаемый откатывается exclusive → low-latency → shared, фактический режим и период сообщает открытый поток. Короткий период exclusive проверяется после старта и при недогрузках переоткрывается с измеренным шагом событий драйвера ([ADR-0101](adr/0101-wasapi-exclusive-period-calibration.md), [ADR-0103](adr/0103-wasapi-exclusive-stalling-driver.md)). Свой поток с MMCSS «Pro Audio», event-driven; задержка — по `IAudioClock::GetPosition` (QPC). ASIO — опционально, позже.
-  - **Linux**: PipeWire (квантум через `node.latency`, например `128/48000`); ALSA `hw:` как запасной вариант.
+  - **Linux**: PipeWire (квантум через `node.latency`, например `128/48000`); ALSA `hw:` как запасной вариант. Бэкенд PipeWire живёт в плагине `libslam_audio_pw.so` рядом с исполняемым файлом: `slam-audio` загружает его через `libloading`, колбэк и позиция идут через C-ABI; без плагина или libpipewire игра работает без звука ([ADR-0205](adr/0205-pipewire-plugin.md)).
   - Задержка PipeWire не включает задержку драйвера ALSA сверх кольцевого буфера (очередь URB у USB-устройств, 10–15 мс). Бэкенд добавляет её сам: поток цикла PipeWire опрашивает `/proc/asound/.../status` синка и сглаживает значение, колбэк читает его из атомика.
 - Настройки: бэкенд, режим, устройство, размер буфера в сэмплах с подписью в мс, кнопка теста.
 - Аудиопоток с повышенным приоритетом (MMCSS «Pro Audio» на Windows). В колбэке нет аллокаций, блокировок, системных вызовов.

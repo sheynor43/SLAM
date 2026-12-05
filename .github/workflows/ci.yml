@@ -35,8 +35,8 @@ jobs:
             libwayland-dev wayland-protocols libdecor-0-dev \
             libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev \
             libdbus-1-dev
-      # slam-audio: PipeWire headers; pipewire-sys generates bindings with bindgen
-      # (libclang).
+      # slam-audio-pw (the PipeWire plugin, ADR-0205): PipeWire headers; pipewire-sys
+      # generates bindings with bindgen (libclang).
       - name: Install PipeWire build dependencies
         timeout-minutes: 10
         run: |
@@ -59,8 +59,20 @@ jobs:
         run: cargo clippy -p slam-engine --all-targets --features tracy -- -D warnings
       - name: Clippy (Windows)
         run: cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings
+      # Nothing depends on the PipeWire plugin in Cargo, so tests do not build its .so;
+      # the binary check below needs it (ADR-0205).
+      - name: Build the PipeWire plugin
+        run: cargo build -p slam-audio-pw
       - name: Test
         run: cargo test --workspace
+      # The game must start without libpipewire; only the plugin links it (ADR-0205).
+      - name: Binary does not link libpipewire
+        run: |
+          test -f target/debug/libslam_audio_pw.so
+          if readelf -d target/debug/slam | grep -q libpipewire; then
+            echo "slam links libpipewire directly" >&2
+            exit 1
+          fi
       - name: Localization check
         run: cargo run -p slam-app -- i18n check
       # Gameplay math compiles other code paths with the fma target feature (as on aarch64);

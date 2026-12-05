@@ -10,7 +10,8 @@ use crate::position::AudioPosition;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Backend {
-    /// PipeWire, Linux. The quantum is requested through `node.latency`.
+    /// PipeWire, Linux. The quantum is requested through `node.latency`. Lives in the
+    /// plugin `libslam_audio_pw.so` (ADR-0205); without it the backend is unavailable.
     #[cfg(target_os = "linux")]
     PipeWire,
     /// WASAPI, Windows, in the given mode (ADR-0027). An unsupported mode falls back to
@@ -254,7 +255,7 @@ fn validate(config: &StreamConfig) -> Result<(), AudioError> {
 pub fn devices(backend: Backend) -> Result<Vec<DeviceInfo>, AudioError> {
     match backend {
         #[cfg(target_os = "linux")]
-        Backend::PipeWire => crate::pipewire::devices(),
+        Backend::PipeWire => crate::pw_plugin::devices(),
         #[cfg(windows)]
         Backend::Wasapi(_) => crate::wasapi::devices(),
     }
@@ -275,7 +276,7 @@ pub fn device_rate(backend: Backend, device: Option<&str>) -> Result<Option<u32>
         Backend::PipeWire => {
             // The graph rate is global.
             let _ = device;
-            crate::pipewire::device_rate()
+            crate::pw_plugin::device_rate()
         }
         #[cfg(windows)]
         Backend::Wasapi(_) => crate::wasapi::device_rate(device),
@@ -303,7 +304,7 @@ pub fn open_output(
     let (handle, backend): (Box<dyn StreamHandle>, Backend) = match backend {
         #[cfg(target_os = "linux")]
         Backend::PipeWire => (
-            Box::new(crate::pipewire::open_output(
+            Box::new(crate::pw_plugin::open_output(
                 &config,
                 callback,
                 Arc::clone(&position),

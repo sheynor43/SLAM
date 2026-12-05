@@ -1,16 +1,14 @@
 //! Audio HAL and backends, mixer, decoding, resampling, time-stretch, audio clock.
 
-#[cfg(target_os = "linux")]
-mod alsa_delay;
 mod fade;
 mod filter;
 mod game_clock;
 mod hal;
 mod mixer;
 mod music;
-#[cfg(target_os = "linux")]
-mod pipewire;
 mod position;
+#[cfg(target_os = "linux")]
+mod pw_plugin;
 mod sample;
 mod seqlock;
 mod spectrum;

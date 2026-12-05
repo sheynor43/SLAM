@@ -41,8 +41,9 @@ jobs:
             libdbus-1-dev libpipewire-0.3-dev libclang-dev
       - name: Install toolchain
         run: rustup toolchain install
+      # The PipeWire backend is a plugin next to the binary (ADR-0205).
       - name: Build
-        run: cargo build --release -p slam-app --locked
+        run: cargo build --release -p slam-app -p slam-audio-pw --locked
       - name: Fetch appimagetool
         run: |
           curl -fsSL -o appimagetool "$APPIMAGETOOL_URL"
@@ -59,6 +60,12 @@ jobs:
           app=SLAM.AppDir
           mkdir -p "$app/usr/bin" "$app/usr/share/doc/slam" "$app/usr/share/mime/packages"
           cp target/release/slam "$app/usr/bin/slam"
+          cp target/release/libslam_audio_pw.so "$app/usr/bin/"
+          # The game must start without libpipewire: only the plugin may link it.
+          if readelf -d "$app/usr/bin/slam" | grep -q 'libpipewire'; then
+            echo "slam links libpipewire directly" >&2
+            exit 1
+          fi
           cp packaging/linux/slam.desktop "$app/slam.desktop"
           cp packaging/linux/slam-mime.xml "$app/usr/share/mime/packages/slam.xml"
           cp packaging/linux/AppRun "$app/AppRun"

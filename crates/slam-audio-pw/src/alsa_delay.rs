@@ -272,9 +272,6 @@ impl DriverDelayTracker {
             self.window.clear();
             self.hw_params = None;
             self.published.store(0, Ordering::Relaxed);
-            if let Some((id, pcm)) = sink {
-                tracing::debug!(node = id, ?pcm, "audio sink is an ALSA PCM");
-            }
         }
         let Some((_, pcm)) = self.current else {
             return;

@@ -46,14 +46,17 @@ clean:
 
 [positional-arguments]
 run *ARGS:
+    {{lp}} cargo build -p slam-audio-pw --release
     {{lp}} cargo run -p slam-app --release -- "$@"
 
 # Тестовый тон 440 Гц через аудио-HAL: just tone [--backend ИМЯ] [секунды] [кадры_буфера] [устройство]
 tone *ARGS:
+    {{lp}} cargo build -p slam-audio-pw --release
     {{lp}} cargo run -p slam-audio --release --example tone -- {{ARGS}}
 
 # Хитсаунд через микшер по Enter: just hitsound [файл] [кадры_буфера]
 hitsound *ARGS:
+    {{lp}} cargo build -p slam-audio-pw --release
     {{lp}} cargo run -p slam-audio --release --example hitsound -- {{ARGS}}
 
 # Скриншот-тесты скинов на программном рендере Mesa llvmpipe (ADR-0111); при расхождении кадры и разница - в target/tmp/screenshots
