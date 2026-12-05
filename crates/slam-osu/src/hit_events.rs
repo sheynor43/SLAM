@@ -380,6 +380,7 @@ mod tests {
             time,
             result,
             max_result: HitResult::Great,
+            keeps_combo: false,
         }
     }
 

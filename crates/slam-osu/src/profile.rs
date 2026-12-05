@@ -2,8 +2,9 @@
 //!
 //! The profile is a setting for the whole game, not a mod: it is chosen before a play and
 //! does not change during it. The stable profile has stable's note lock and timing of circles
-//! and slider heads ([`crate::rules::HitPolicy::Stable`]); its sliders, spinners, health and
-//! score follow lazer's rules until those parts of the stable rules land.
+//! and slider heads, and stable's slider and spinner judgement
+//! ([`crate::rules::HitPolicy::Stable`]); stable's score is [`crate::score_v1::ScoreV1`]. Its
+//! health follows lazer's rules until stable's lands.
 
 use crate::mods::{GameplayMod, ModSet};
 

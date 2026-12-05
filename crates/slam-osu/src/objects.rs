@@ -586,6 +586,14 @@ pub const SPINNER_CLEAR_RPM_RANGE: DifficultyRange = DifficultyRange::new(90.0, 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Objects/Spinner.cs (COMPLETE_RPM_RANGE)
 pub const SPINNER_COMPLETE_RPM_RANGE: DifficultyRange = DifficultyRange::new(250.0, 380.0, 430.0);
 
+// Ported from McOsu db2add20: src/App/Osu/OsuGameRules.h (getSpinnerSpinsPerSecond)
+/// Stable's half spins per second needed to clear a spinner, by overall difficulty.
+pub const STABLE_SPINNER_RPS_RANGE: DifficultyRange = DifficultyRange::new(3.0, 5.0, 7.5);
+
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Difficulty/OsuLegacyScoreSimulator.cs (maximum_rotations_per_second)
+/// Stable's fastest spin: 477 rpm.
+pub const STABLE_SPINNER_MAX_RPS: f64 = 477.0 / 60.0;
+
 /// The spins between clearing a spinner and the first bonus spin.
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Objects/Spinner.cs (bonus_spins_gap)
 pub const SPINNER_BONUS_SPINS_GAP: i32 = 2;
@@ -606,6 +614,12 @@ pub struct Spinner {
     /// [`spins_required`](Self::spins_required) and the gap. Set by
     /// [`Spinner::apply_defaults`].
     pub maximum_bonus_spins: i32,
+    /// Stable's half spins needed to clear the spinner (the stable profile, ADR-0150). Set by
+    /// [`Spinner::apply_defaults`].
+    pub stable_half_spins_required: i32,
+    /// The most half spins stable counts: at 477 rpm for the whole duration. Set by
+    /// [`Spinner::apply_defaults`].
+    pub stable_max_half_spins: i32,
 }
 
 impl Spinner {
@@ -617,6 +631,8 @@ impl Spinner {
             duration,
             spins_required: 1,
             maximum_bonus_spins: 1,
+            stable_half_spins_required: 0,
+            stable_max_half_spins: 0,
         }
     }
 
@@ -643,6 +659,29 @@ impl Spinner {
                 .wrapping_sub(self.spins_required)
                 .wrapping_sub(SPINNER_BONUS_SPINS_GAP),
         );
+
+        // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Difficulty/OsuLegacyScoreSimulator.cs (simulateHit: Spinner)
+        // Stable counts half spins, in whole milliseconds.
+        let seconds_duration = self.duration.trunc() / 1000.0;
+        self.stable_half_spins_required =
+            (seconds_duration * STABLE_SPINNER_RPS_RANGE.value(od)) as i32;
+        self.stable_max_half_spins = (seconds_duration * STABLE_SPINNER_MAX_RPS * 2.0) as i32;
+    }
+
+    /// The number of nested ticks under stable's rules: one per half spin that scores (see
+    /// [`Spinner::stable_tick_at`]), up to [`Spinner::stable_max_half_spins`].
+    pub fn stable_tick_count(&self) -> i32 {
+        (1..=self.stable_max_half_spins)
+            .filter(|&i| self.stable_tick_at(i).is_some())
+            .count() as i32
+    }
+
+    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Difficulty/OsuLegacyScoreSimulator.cs (simulateHit: Spinner)
+    /// What half spin `i` (from 1) scores under stable's rules: `Some(true)` a bonus spin
+    /// (1100), `Some(false)` a spin (100), `None` nothing. A spin scores every whole spin from
+    /// the first; once 1.5 spins past the required ones, every whole spin is a bonus.
+    pub fn stable_tick_at(&self, i: i32) -> Option<bool> {
+        stable_spinner_tick_at(self.stable_half_spins_required, i)
     }
 
     /// The number of nested ticks: one per spin up to the last bonus spin.
@@ -666,6 +705,20 @@ impl Spinner {
         let total_spins = self.tick_count();
         // The fraction is a float division, as in lazer.
         start_time + f64::from((i + 1) as f32 / total_spins as f32) * self.duration
+    }
+}
+
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Difficulty/OsuLegacyScoreSimulator.cs (simulateHit: Spinner)
+/// What half spin `i` (from 1) of a spinner needing `half_spins_required` scores under
+/// stable's rules (see [`Spinner::stable_tick_at`]).
+pub fn stable_spinner_tick_at(half_spins_required: i32, i: i32) -> Option<bool> {
+    let before_bonus = half_spins_required.saturating_add(3);
+    if i > before_bonus && (i - before_bonus) % 2 == 0 {
+        Some(true)
+    } else if i > 1 && i % 2 == 0 {
+        Some(false)
+    } else {
+        None
     }
 }
 

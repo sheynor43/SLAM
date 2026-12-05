@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use slam_audio::Sample;
 use slam_osu::Beatmap;
-use slam_osu::judgement::Judgement;
+use slam_osu::judgement::{HitResult, Judgement};
 use slam_osu::objects::OsuHitObjectKind;
 use slam_osu::samples::{
     Bank, HitSample, SampleName, sliding_samples, spinner_bonus_max_sample, spinner_bonus_sample,
@@ -477,10 +477,25 @@ impl Hitsounds {
             return &[];
         }
         let object = judgement.object;
-        match object.nested {
-            None => self.get(object.index, Sound::Hit),
-            Some(k) => self.get(object.index, Sound::Nested(k)),
+        match (object.nested, judgement.result) {
+            (None, _) => self.get(object.index, Sound::Hit),
+            // A spinner's ticks play by their kind, not their number: stable's profile lays
+            // them out differently from lazer's.
+            (Some(_), HitResult::LargeBonus) => self.spinner_bonus(object.index),
+            (Some(_), HitResult::SmallBonus) => &[],
+            (Some(k), _) => self.get(object.index, Sound::Nested(k)),
         }
+    }
+}
+
+impl Hitsounds {
+    /// The samples of a spinner's bonus tick (`spinnerbonus`).
+    fn spinner_bonus(&self, index: u32) -> &[Hitsound] {
+        let Some(object) = self.objects.get(index as usize) else {
+            return &[];
+        };
+        let span = object.bonus;
+        &self.voices[span.start as usize..(span.start + span.len) as usize]
     }
 }
 

@@ -44,7 +44,22 @@ fn repo_sample() {
     let report = run_corpus(&root, "", false);
     println!("{report}");
     assert!(report.stable_entries() >= 5, "{report}");
-    assert_eq!(report.matched(), report.entries.len(), "{report}");
+    // Counts and max combo match exactly; the ScoreV1 score may still differ (never strict).
+    let counts_match = report
+        .entries
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.outcome,
+                Outcome::Match
+                    | Outcome::StableMismatch {
+                        first_divergence: Divergence::ScoreOnly,
+                        ..
+                    }
+            )
+        })
+        .count();
+    assert_eq!(counts_match, report.entries.len(), "{report}");
 }
 
 // ---- Harness self-tests ----
@@ -151,6 +166,7 @@ fn judgement(index: u32, nested: Option<u32>, time: f64, result: HitResult) -> J
         time,
         result,
         max_result: HitResult::Great,
+        keeps_combo: false,
     }
 }
 
@@ -398,7 +414,7 @@ fn stable_is_exact_and_never_fails_unless_ci() {
     assert!(!report.failed());
     let text = report.to_string();
     assert!(text.contains("stable mismatched 2"), "{text}");
-    assert!(text.contains("ScoreV1 score is not compared"), "{text}");
+    assert!(text.contains("ScoreV1 score too, never strict"), "{text}");
 }
 
 #[test]

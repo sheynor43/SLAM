@@ -24,6 +24,7 @@ pub mod profile;
 pub mod replay;
 pub mod rules;
 pub mod samples;
+pub mod score_v1;
 pub mod scoring;
 pub mod stacking;
 pub mod stars;

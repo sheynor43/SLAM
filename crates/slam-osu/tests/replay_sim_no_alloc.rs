@@ -31,6 +31,7 @@ fn simulation_steps_do_not_allocate() {
                 hittable_range: 400.0,
             },
         ),
+        OsuRules::with_policy(&map, HitPolicy::Stable),
     ] {
         let mut sim = Simulator::new(&map, input.clone(), rules);
         assert_no_alloc(|| sim.run());

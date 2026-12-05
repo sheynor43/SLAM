@@ -34,13 +34,24 @@ impl Target {
             Target::SpinnerBonusTick => HitResult::LargeBonus,
         }
     }
+
+    /// The best result of the target under stable's slider rules, and whether it keeps the
+    /// combo ([`crate::judgement::Judgement::keeps_combo`]): a slider's parts are judged as
+    /// with classic behaviour, but its end carries a combo and its result does not.
+    pub(crate) fn stable_max_result(self) -> (HitResult, bool) {
+        match self {
+            Target::SliderTail => (HitResult::SliderTailHit, false),
+            Target::Slider => (HitResult::Great, true),
+            _ => (self.max_result(true), false),
+        }
+    }
 }
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Scoring/JudgementProcessor.cs (SimulateAutoplay, EnumerateHitObjects)
 /// Calls `f(time, target)` for every judgement of a perfect play, in lazer's simulation order:
 /// each object's nested objects in start time order, then the object. `time` is the judged
-/// object's end time.
-pub(crate) fn for_each_judgement(beatmap: &Beatmap, mut f: impl FnMut(f64, Target)) {
+/// object's end time. `stable` gives spinners stable's ticks.
+pub(crate) fn for_each_judgement(beatmap: &Beatmap, stable: bool, mut f: impl FnMut(f64, Target)) {
     for object in &beatmap.hit_objects {
         match &object.kind {
             OsuHitObjectKind::Slider(slider) => {
@@ -48,6 +59,17 @@ pub(crate) fn for_each_judgement(beatmap: &Beatmap, mut f: impl FnMut(f64, Targe
                     f(n.start_time, Target::of_nested(&n.kind));
                 }
                 f(object.end_time(), Target::Slider);
+            }
+            OsuHitObjectKind::Spinner(spinner) if stable => {
+                for i in 1..=spinner.stable_max_half_spins {
+                    let target = match spinner.stable_tick_at(i) {
+                        Some(true) => Target::SpinnerBonusTick,
+                        Some(false) => Target::SpinnerTick,
+                        None => continue,
+                    };
+                    f(object.end_time(), target);
+                }
+                f(object.end_time(), Target::Spinner);
             }
             OsuHitObjectKind::Spinner(spinner) => {
                 for i in 0..spinner.tick_count().max(0) {

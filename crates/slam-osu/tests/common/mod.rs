@@ -98,6 +98,7 @@ impl PressRules {
             time,
             result,
             max_result: HitResult::Great,
+            keeps_combo: false,
         });
         self.next += 1;
     }

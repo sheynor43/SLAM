@@ -41,6 +41,7 @@ fn judgement(index: u32, nested: Option<u32>, time: f64, result: HitResult) -> J
         time,
         result,
         max_result: HitResult::Great,
+        keeps_combo: false,
     }
 }
 
