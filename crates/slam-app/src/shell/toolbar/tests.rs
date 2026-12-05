@@ -109,8 +109,10 @@ fn a_right_click_on_a_row_pins_it_and_again_unpins_it() {
     s.tick(0, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
     assert!(s.settings_open());
     s.tick(TRANSITION_NS, &[], &mut snap);
+    // Tab leaves the General section for the Audio one.
+    s.tick(TRANSITION_NS * 10, &[key(KEY_TAB)], &mut snap);
     let panel = s.panel.as_ref().unwrap();
-    // The first row of the first section: the master volume.
+    // The first row of the Audio section: the master volume.
     let row = s.settings_layout.row(panel.screen.slot(0)).centre();
     let right = |down| button(MouseButton::Right, down);
     s.tick(

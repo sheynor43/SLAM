@@ -465,6 +465,9 @@ pub struct ShellState {
     /// A Feedback row was pressed: the page to open, not yet taken by
     /// [`ShellState::take_feedback_request`].
     feedback_request: Option<crate::feedback::Kind>,
+    /// The game's data folder, opened by the General section's button; none when the
+    /// platform has no data directory.
+    data_dir: Option<std::path::PathBuf>,
     /// The settings in force: what the file said, then what the settings screen committed.
     settings: Settings,
     /// The options of the settings screen's dropdowns, fixed for the run.
@@ -669,6 +672,7 @@ impl ShellState {
             track_stop: false,
             device_list_request: false,
             feedback_request: None,
+            data_dir: Dirs::detect().map(|dirs| dirs.data),
             settings: Settings::default(),
             rows: Rows::new(&Settings::default()),
             otd: otd::OtdSection::new(Dirs::detect().map(|dirs| otd::presets::file_in(&dirs.data))),
@@ -1006,6 +1010,21 @@ impl ShellState {
     pub fn with_displays(mut self, displays: ListsLink) -> ShellState {
         self.displays = Some(displays);
         self
+    }
+
+    /// A shell that opens `data_dir` from the General section's button.
+    #[cfg(test)]
+    fn with_data_dir(mut self, data_dir: Option<std::path::PathBuf>) -> ShellState {
+        self.data_dir = data_dir;
+        self
+    }
+
+    /// Opens the data folder in the file manager; without a known folder it only warns.
+    fn open_data_folder(&self) {
+        match &self.data_dir {
+            Some(dir) => crate::reveal::open_folder(dir.clone()),
+            None => tracing::warn!("the data folder is unknown: nothing to open"),
+        }
     }
 
     /// A shell for a window started with `settings`.
@@ -2667,6 +2686,12 @@ impl ShellState {
                 self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
                 self.press_updates(Row::ALL[row]);
                 self.refresh_updates();
+            }
+            Some(SettingsAction::Pressed { row })
+                if Row::ALL.get(row) == Some(&Row::OpenDataFolder) =>
+            {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                self.open_data_folder();
             }
             Some(SettingsAction::Pressed { row })
                 if Row::ALL.get(row) == Some(&Row::SongsFolder) =>

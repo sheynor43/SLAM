@@ -33,7 +33,8 @@ use slam_ui::theme::{ColourScheme, MAX_SKEW_DEGREES, UI_SCALE_RANGE};
 use slam_ui::volume::{Edge, MeterStyle};
 
 /// Sections, in order; the keys of their names are in [`SECTION_KEYS`].
-const SECTION_KEYS: [&str; 10] = [
+const SECTION_KEYS: [&str; 11] = [
+    "settings-section-general",
     "settings-section-audio",
     "settings-section-offset",
     "settings-section-keys",
@@ -49,17 +50,18 @@ const SECTION_KEYS: [&str; 10] = [
 /// the same order. A new row goes to the section of its `Row::section` arm, and shows among
 /// its section's rows in the order of `Row::ALL`.
 mod section {
-    pub const AUDIO: usize = 0;
-    pub const OFFSET: usize = 1;
-    pub const KEYS: usize = 2;
-    pub const LAYOUT: usize = 3;
-    pub const SKIN: usize = 4;
-    pub const FRAME: usize = 5;
-    pub const GAMEPLAY: usize = 6;
-    pub const LIBRARY: usize = 7;
+    pub const GENERAL: usize = 0;
+    pub const AUDIO: usize = 1;
+    pub const OFFSET: usize = 2;
+    pub const KEYS: usize = 3;
+    pub const LAYOUT: usize = 4;
+    pub const SKIN: usize = 5;
+    pub const FRAME: usize = 6;
+    pub const GAMEPLAY: usize = 7;
+    pub const LIBRARY: usize = 8;
     /// OpenTabletDriver (ADR-0166): its rows follow `Row::ALL`, see `super::otd`.
-    pub const TABLET: usize = 8;
-    pub const FEEDBACK: usize = 9;
+    pub const TABLET: usize = 9;
+    pub const FEEDBACK: usize = 10;
 }
 const _: () = assert!(section::TABLET == super::otd::SECTION);
 
@@ -258,6 +260,8 @@ const PLATFORM_WARNING: bool = cfg!(any(target_os = "linux", target_os = "macos"
 /// A row of the screen; the screen's row index is the position in [`Row::ALL`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
+    /// Opens the game's data folder in the file manager.
+    OpenDataFolder,
     MasterVolume,
     MusicVolume,
     MenuMusic,
@@ -469,7 +473,8 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 134] = [
+    pub const ALL: [Row; 135] = [
+        Row::OpenDataFolder,
         Row::MasterVolume,
         Row::MusicVolume,
         Row::MenuMusic,
@@ -838,6 +843,7 @@ impl Row {
             | Row::PauseMenuScale
             | Row::HoldToConfirm
             | Row::RestartAnimation => section::GAMEPLAY,
+            Row::OpenDataFolder => section::GENERAL,
             Row::SongsFolder => section::LIBRARY,
             Row::FeedbackHome
             | Row::FeedbackBug
@@ -976,6 +982,7 @@ impl Row {
             Row::SkinBuilder => "settings-skin-builder",
             Row::HudLayout => "settings-skin-hud-layout",
             Row::HudLayouts => "settings-skin-hud-layouts",
+            Row::OpenDataFolder => "settings-general-data-folder",
             Row::SongsFolder => "settings-library-songs-folder",
             Row::FeedbackHome => "settings-feedback-home",
             Row::FeedbackBug => "settings-feedback-bug",
@@ -1540,6 +1547,7 @@ impl Rows {
         }
         match row {
             Row::ResetKeys
+            | Row::OpenDataFolder
             | Row::SongsFolder
             | Row::FeedbackHome
             | Row::FeedbackBug
@@ -2632,6 +2640,7 @@ impl Rows {
                 };
                 let button = match row {
                     Row::ResetKeys => text("settings-keys-reset-button"),
+                    Row::OpenDataFolder => text("settings-general-data-folder-button"),
                     // The placeholder of an empty folder.
                     Row::SongsFolder => text("settings-library-songs-folder-none"),
                     Row::FeedbackHome => text("settings-feedback-home-button"),
@@ -2849,7 +2858,7 @@ mod tests {
     #[test]
     fn the_screen_mode_row_sets_the_mode_and_warns_outside_fullscreen() {
         let (rows, mut s) = rows();
-        assert_eq!(Row::ScreenMode.section(), 3);
+        assert_eq!(Row::ScreenMode.section(), section::LAYOUT);
         for (i, mode) in WindowMode::ALL.iter().enumerate() {
             rows.apply(&mut s, index(Row::ScreenMode), RowValue::Choice(i));
             assert_eq!(s.window.mode, *mode);
@@ -3054,7 +3063,7 @@ mod tests {
                 .contains("latency")
         );
         assert_eq!(labels.rows[index(Row::FullscreenSize)].label, "Resolution");
-        assert_eq!(labels.sections[3], "Layout");
+        assert_eq!(labels.sections[section::LAYOUT], "Layout");
     }
 
     #[test]
@@ -3116,7 +3125,7 @@ mod tests {
             Row::ALL[index(Row::HitsoundDelay) + 1],
             Row::PositionalHitsoundsLevel
         );
-        assert_eq!(Row::PositionalHitsoundsLevel.section(), 0);
+        assert_eq!(Row::PositionalHitsoundsLevel.section(), section::AUDIO);
         assert_eq!(
             specs[index(Row::CursorSize)].kind,
             RowKind::Slider {
@@ -3217,7 +3226,7 @@ mod tests {
     #[test]
     fn the_device_row_offers_the_default_then_the_listed_devices_and_sets_the_id() {
         let mut s = Settings::default();
-        assert_eq!(Row::Device.section(), 0);
+        assert_eq!(Row::Device.section(), section::AUDIO);
         assert_eq!(Row::ALL[index(Row::Backend) + 1], Row::Device);
         let mut rows = Rows::new(&s);
         rows.set_devices(
@@ -3264,7 +3273,7 @@ mod tests {
     #[test]
     fn the_language_row_lists_languages_by_their_own_names_and_sets_the_tag() {
         let (rows, mut s) = rows();
-        assert_eq!(Row::Language.section(), 3);
+        assert_eq!(Row::Language.section(), section::LAYOUT);
         assert_eq!(Row::ALL[index(Row::Language) + 1], Row::ScreenMode);
         // No language in the file is English.
         assert_eq!(dropdown(&opened(&rows, &s), Row::Language), (2, 0));
@@ -3291,7 +3300,7 @@ mod tests {
     fn the_interface_rows_edit_their_settings() {
         let (rows, mut s) = rows();
         let specs = rows.specs(&s);
-        assert_eq!(Row::ColourScheme.section(), 3);
+        assert_eq!(Row::ColourScheme.section(), section::LAYOUT);
         assert_eq!(Row::MenuSounds.section(), section::SKIN);
         assert_eq!(
             specs[index(Row::MenuScale)].kind,
@@ -3391,7 +3400,7 @@ mod tests {
         assert!(!s.gameplay.player_loader);
         assert_eq!(Row::PlayerLoader.section(), Row::Dim.section());
         rows.apply(&mut s, index(Row::Transitions), RowValue::Choice(2));
-        assert_eq!(Row::Transitions.section(), 3);
+        assert_eq!(Row::Transitions.section(), section::LAYOUT);
         assert!(matches!(
             rows.specs(&s)[index(Row::Transitions)].kind,
             RowKind::Dropdown { selected: 2, .. }
@@ -3908,6 +3917,23 @@ mod tests {
     }
 
     #[test]
+    fn the_data_folder_button_leads_the_first_section() {
+        assert_eq!(Row::ALL[0], Row::OpenDataFolder);
+        assert_eq!(Row::OpenDataFolder.section(), section::GENERAL);
+        assert_eq!(section::GENERAL, 0);
+        assert_eq!(SECTION_KEYS[0], "settings-section-general");
+        let first = Row::ALL.iter().find(|row| row.section() == 0);
+        assert_eq!(first, Some(&Row::OpenDataFolder));
+        let s = Settings::default();
+        let rows = Rows::new(&s);
+        assert_eq!(rows.specs(&s)[0].kind, RowKind::Button);
+        let labels = rows.labels(&Localizer::builtin().unwrap());
+        assert_eq!(labels.sections[0], "General");
+        assert_eq!(labels.rows[0].label, "Game folder");
+        assert_eq!(labels.rows[0].button, "Open");
+    }
+
+    #[test]
     fn the_songs_folder_row_is_a_button_in_its_own_section() {
         let (rows, s) = rows();
         assert_eq!(Row::SongsFolder.section(), SECTIONS - 3);
@@ -4167,7 +4193,7 @@ mod tests {
             RowKind::Slider { min, max, step, value }
                 if min == 0.1 && max == 10.0 && step == 0.01 && value == 2.25
         ));
-        assert_eq!(specs[index(Row::Sensitivity)].section, 2);
+        assert_eq!(specs[index(Row::Sensitivity)].section, section::KEYS);
         rows.apply(
             &mut settings,
             index(Row::Sensitivity),
