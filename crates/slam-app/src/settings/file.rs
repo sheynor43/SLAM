@@ -484,6 +484,33 @@ fn from_table(mut table: Table) -> Loaded {
     if settings.skin.profile.as_deref() == Some("") {
         settings.skin.profile = None;
     }
+    let mut scope: Option<String> = None;
+    cx.opt(&mut skin, "skin", "hotkeys_scope", &mut scope);
+    if let Some(name) = scope {
+        match crate::settings::model::SkinHotkeyScope::from_name(&name) {
+            Some(scope) => settings.skin.hotkeys_scope = scope,
+            None => cx.warn(format!(
+                "skin.hotkeys_scope: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
+    cx.field(
+        &mut skin,
+        "skin",
+        "hotkey_toast",
+        &mut settings.skin.hotkey_toast,
+        |_| Ok(()),
+    );
+    let mut timing: Option<String> = None;
+    cx.opt(&mut skin, "skin", "apply_in_play", &mut timing);
+    if let Some(name) = timing {
+        match crate::settings::model::ReskinTiming::from_name(&name) {
+            Some(timing) => settings.skin.apply_in_play = timing,
+            None => cx.warn(format!(
+                "skin.apply_in_play: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
     cx.unknown(&skin, "skin");
 
     let mut audio = cx.section(&mut table, "audio");

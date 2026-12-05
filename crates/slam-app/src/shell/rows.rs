@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use super::keybinds;
 use crate::displays::{DisplayLists, DisplayViews};
-use crate::settings::model::ModHotkeyStyle;
+use crate::settings::model::{ModHotkeyStyle, ReskinTiming, SkinHotkeyScope};
 use crate::settings::{
     BreakDisplay, DrawRate, FpsScreens, HitsoundDelay, InputSettings, KeyOverlayAnimation, KeySlot,
     MenuBackground, MenuSounds, MenuStyle, PauseMenuStyle, RendererChoice, ResultsStyle, Settings,
@@ -288,6 +288,9 @@ pub enum Row {
     VolumePreviousKey,
     VolumeNextKey,
     ToggleMuteKey,
+    PreviousSkinKey,
+    NextSkinKey,
+    RandomSkinKey,
     ResetKeys,
     /// The interface language, applied as it is picked (ADR-0088, ADR-0091).
     Language,
@@ -340,6 +343,12 @@ pub enum Row {
     Skin,
     /// The skin profile (ADR-0192, ADR-0193): none, then the profiles in `skin-profiles`.
     SkinProfile,
+    /// Where the skin keys act (ADR-0201).
+    SkinHotkeysScope,
+    /// Whether a switch by the skin keys shows a toast (ADR-0201).
+    SkinHotkeyToast,
+    /// When a running play takes its new look (ADR-0202).
+    SkinApplyInPlay,
     /// Opens the skin builder (ADR-0193); not in a play.
     SkinBuilder,
     /// The active HUD layout (ADR-0195): the built-ins, then the player's own.
@@ -457,7 +466,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 127] = [
+    pub const ALL: [Row; 133] = [
         Row::MasterVolume,
         Row::MusicVolume,
         Row::MenuMusic,
@@ -487,6 +496,9 @@ impl Row {
         Row::VolumePreviousKey,
         Row::VolumeNextKey,
         Row::ToggleMuteKey,
+        Row::PreviousSkinKey,
+        Row::NextSkinKey,
+        Row::RandomSkinKey,
         Row::ResetKeys,
         Row::Language,
         Row::ScreenMode,
@@ -516,6 +528,9 @@ impl Row {
         Row::Skew,
         Row::Skin,
         Row::SkinProfile,
+        Row::SkinHotkeysScope,
+        Row::SkinHotkeyToast,
+        Row::SkinApplyInPlay,
         Row::SkinBuilder,
         Row::HudLayout,
         Row::HudLayouts,
@@ -624,6 +639,9 @@ impl Row {
             Row::VolumePreviousKey => KeySlot::VolumePrevious,
             Row::VolumeNextKey => KeySlot::VolumeNext,
             Row::ToggleMuteKey => KeySlot::ToggleMute,
+            Row::PreviousSkinKey => KeySlot::PreviousSkin,
+            Row::NextSkinKey => KeySlot::NextSkin,
+            Row::RandomSkinKey => KeySlot::RandomSkin,
             _ => return None,
         })
     }
@@ -720,6 +738,9 @@ impl Row {
             | Row::VolumePreviousKey
             | Row::VolumeNextKey
             | Row::ToggleMuteKey
+            | Row::PreviousSkinKey
+            | Row::NextSkinKey
+            | Row::RandomSkinKey
             | Row::ResetKeys => section::KEYS,
             Row::Language
             | Row::ScreenMode
@@ -751,6 +772,9 @@ impl Row {
             // cursor (ADR-0133). The rows show in the order of `Row::ALL`.
             Row::Skin
             | Row::SkinProfile
+            | Row::SkinHotkeysScope
+            | Row::SkinHotkeyToast
+            | Row::SkinApplyInPlay
             | Row::SkinBuilder
             | Row::HudLayout
             | Row::HudLayouts
@@ -854,6 +878,9 @@ impl Row {
             Row::VolumePreviousKey => "settings-keys-volume-previous",
             Row::VolumeNextKey => "settings-keys-volume-next",
             Row::ToggleMuteKey => "settings-keys-toggle-mute",
+            Row::PreviousSkinKey => "settings-keys-previous-skin",
+            Row::NextSkinKey => "settings-keys-next-skin",
+            Row::RandomSkinKey => "settings-keys-random-skin",
             Row::ResetKeys => "settings-keys-reset",
             Row::Language => "settings-layout-language",
             Row::Intro => "settings-general-intro",
@@ -937,6 +964,9 @@ impl Row {
             Row::RestartAnimation => "settings-gameplay-restart-animation",
             Row::Skin => "settings-gameplay-skin",
             Row::SkinProfile => "settings-skin-profile",
+            Row::SkinHotkeysScope => "settings-skin-hotkeys-scope",
+            Row::SkinHotkeyToast => "settings-skin-hotkey-toast",
+            Row::SkinApplyInPlay => "settings-skin-apply-in-play",
             Row::SkinBuilder => "settings-skin-builder",
             Row::HudLayout => "settings-skin-hud-layout",
             Row::HudLayouts => "settings-skin-hud-layouts",
@@ -1124,6 +1154,23 @@ fn difficulty_info_key(info: DifficultyInfo) -> &'static str {
         DifficultyInfo::Stars => "settings-song-select-difficulty-info-stars",
         DifficultyInfo::Pp => "settings-song-select-difficulty-info-pp",
         DifficultyInfo::StarsAndPp => "settings-song-select-difficulty-info-stars-and-pp",
+    }
+}
+
+/// The Fluent key of a skin keys' scope option (ADR-0201).
+fn skin_scope_key(scope: SkinHotkeyScope) -> &'static str {
+    match scope {
+        SkinHotkeyScope::Everywhere => "settings-option-skin-keys-everywhere",
+        SkinHotkeyScope::OutsidePlay => "settings-option-skin-keys-outside-play",
+        SkinHotkeyScope::Menus => "settings-option-skin-keys-menus",
+    }
+}
+
+/// The Fluent key of a new look's timing option (ADR-0202).
+fn reskin_timing_key(timing: ReskinTiming) -> &'static str {
+    match timing {
+        ReskinTiming::Now => "settings-option-reskin-now",
+        ReskinTiming::Pause => "settings-option-reskin-pause",
     }
 }
 
@@ -1878,6 +1925,21 @@ impl Rows {
                 let (options, selected) = self.profile_choice(s);
                 choice(options, Some(selected))
             }
+            Row::SkinHotkeysScope => choice(
+                SkinHotkeyScope::ALL.len(),
+                SkinHotkeyScope::ALL
+                    .iter()
+                    .position(|scope| *scope == s.skin.hotkeys_scope),
+            ),
+            Row::SkinHotkeyToast => RowKind::Toggle {
+                value: s.skin.hotkey_toast,
+            },
+            Row::SkinApplyInPlay => choice(
+                ReskinTiming::ALL.len(),
+                ReskinTiming::ALL
+                    .iter()
+                    .position(|timing| *timing == s.skin.apply_in_play),
+            ),
             Row::HudLayout => {
                 let (options, selected) = self.layout_choice(s);
                 choice(options, Some(selected))
@@ -1915,7 +1977,10 @@ impl Rows {
             | Row::VolumeDownKey
             | Row::VolumePreviousKey
             | Row::VolumeNextKey
-            | Row::ToggleMuteKey => RowKind::Button,
+            | Row::ToggleMuteKey
+            | Row::PreviousSkinKey
+            | Row::NextSkinKey
+            | Row::RandomSkinKey => RowKind::Button,
         }
     }
 
@@ -2066,6 +2131,17 @@ impl Rows {
                 // A preset belongs to its skin (ADR-0194).
                 if settings.skin.name != before {
                     settings.skin.profile = None;
+                }
+            }
+            (Row::SkinHotkeysScope, RowValue::Choice(i)) => {
+                if let Some(scope) = SkinHotkeyScope::ALL.get(i) {
+                    settings.skin.hotkeys_scope = *scope;
+                }
+            }
+            (Row::SkinHotkeyToast, RowValue::Toggle(v)) => settings.skin.hotkey_toast = v,
+            (Row::SkinApplyInPlay, RowValue::Choice(i)) => {
+                if let Some(timing) = ReskinTiming::ALL.get(i) {
+                    settings.skin.apply_in_play = *timing;
                 }
             }
             (Row::SkinProfile, RowValue::Choice(i)) => match i {
@@ -2487,6 +2563,14 @@ impl Rows {
                         .collect(),
                     Row::Skin => skin_options(localizer, &self.skins),
                     Row::SkinProfile => profile_options(localizer, &self.profiles),
+                    Row::SkinHotkeysScope => SkinHotkeyScope::ALL
+                        .iter()
+                        .map(|scope| text(skin_scope_key(*scope)))
+                        .collect(),
+                    Row::SkinApplyInPlay => ReskinTiming::ALL
+                        .iter()
+                        .map(|timing| text(reskin_timing_key(*timing)))
+                        .collect(),
                     Row::HudLayout => layout_options(localizer, &self.layouts),
                     // Each language by its own name, as lazer.
                     Row::Language => BUILTIN_LANGUAGES

@@ -364,8 +364,81 @@ impl MenuSounds {
     }
 }
 
+/// Where the skin keys act (ADR-0201).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SkinHotkeyScope {
+    /// Menus, the pause and fail menus and the play itself.
+    #[default]
+    Everywhere,
+    /// Not in the play itself.
+    OutsidePlay,
+    /// Only while no play is on.
+    Menus,
+}
+
+impl SkinHotkeyScope {
+    pub const ALL: [SkinHotkeyScope; 3] = [
+        SkinHotkeyScope::Everywhere,
+        SkinHotkeyScope::OutsidePlay,
+        SkinHotkeyScope::Menus,
+    ];
+
+    /// The name in settings files.
+    pub fn name(self) -> &'static str {
+        match self {
+            SkinHotkeyScope::Everywhere => "everywhere",
+            SkinHotkeyScope::OutsidePlay => "outside_play",
+            SkinHotkeyScope::Menus => "menus",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<SkinHotkeyScope> {
+        SkinHotkeyScope::ALL.into_iter().find(|s| s.name() == name)
+    }
+}
+
+/// When a play takes a look prepared again while it is on (ADR-0202).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReskinTiming {
+    /// As soon as it is prepared, in the middle of the play too, as lazer.
+    #[default]
+    Now,
+    /// In the next pause or fail menu (ADR-0096).
+    Pause,
+}
+
+impl ReskinTiming {
+    pub const ALL: [ReskinTiming; 2] = [ReskinTiming::Now, ReskinTiming::Pause];
+
+    /// The name in settings files.
+    pub fn name(self) -> &'static str {
+        match self {
+            ReskinTiming::Now => "now",
+            ReskinTiming::Pause => "pause",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<ReskinTiming> {
+        ReskinTiming::ALL.into_iter().find(|t| t.name() == name)
+    }
+}
+
+fn serialize_reskin_timing<S: Serializer>(
+    timing: &ReskinTiming,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(timing.name())
+}
+
+fn serialize_skin_scope<S: Serializer>(
+    scope: &SkinHotkeyScope,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(scope.name())
+}
+
 /// Skin choice (ADR-0051).
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SkinSettings {
     /// Folder name inside `Skins`, next to the songs folder; `None` plays on the default
     /// skin.
@@ -375,6 +448,26 @@ pub struct SkinSettings {
     /// readable it is played instead of `name`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// Where the skin keys (previous, next, random) act (ADR-0201).
+    #[serde(serialize_with = "serialize_skin_scope")]
+    pub hotkeys_scope: SkinHotkeyScope,
+    /// Whether a switch by those keys shows a toast with the skin's name (ADR-0201).
+    pub hotkey_toast: bool,
+    /// When a running play takes its new look (ADR-0202).
+    #[serde(serialize_with = "serialize_reskin_timing")]
+    pub apply_in_play: ReskinTiming,
+}
+
+impl Default for SkinSettings {
+    fn default() -> Self {
+        SkinSettings {
+            name: None,
+            profile: None,
+            hotkeys_scope: SkinHotkeyScope::default(),
+            hotkey_toast: true,
+            apply_in_play: ReskinTiming::default(),
+        }
+    }
 }
 
 /// Audio output and volumes.
@@ -1508,6 +1601,8 @@ const KEY_LEFT: u16 = 80;
 const KEY_DOWN: u16 = 81;
 const KEY_UP: u16 = 82;
 const KEY_M: u16 = 16;
+/// R, the random skin's key with Ctrl+Shift (ADR-0201).
+const KEY_R: u16 = 21;
 
 /// Keys of the whole window, outside the gameplay bindings (ADR-0060, ADR-0095).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -1546,6 +1641,14 @@ pub struct Hotkeys {
     /// default.
     #[serde(serialize_with = "serialize_combo")]
     pub toggle_mute: Option<Combo>,
+    /// The previous, next and random skin of the list (ADR-0201). Always written, an empty
+    /// name when unbound: left out each would come back as the default.
+    #[serde(serialize_with = "serialize_combo")]
+    pub previous_skin: Option<Combo>,
+    #[serde(serialize_with = "serialize_combo")]
+    pub next_skin: Option<Combo>,
+    #[serde(serialize_with = "serialize_combo")]
+    pub random_skin: Option<Combo>,
 }
 
 impl Default for Hotkeys {
@@ -1575,6 +1678,18 @@ impl Default for Hotkeys {
             toggle_mute: Some(Combo {
                 mods: Mods::CTRL,
                 input: Input::Key(KEY_M),
+            }),
+            previous_skin: Some(Combo {
+                mods: Mods::CTRL.with(Mods::SHIFT),
+                input: Input::Key(KEY_LEFT),
+            }),
+            next_skin: Some(Combo {
+                mods: Mods::CTRL.with(Mods::SHIFT),
+                input: Input::Key(KEY_RIGHT),
+            }),
+            random_skin: Some(Combo {
+                mods: Mods::CTRL.with(Mods::SHIFT),
+                input: Input::Key(KEY_R),
             }),
         }
     }
@@ -1608,11 +1723,14 @@ pub enum KeySlot {
     VolumePrevious,
     VolumeNext,
     ToggleMute,
+    PreviousSkin,
+    NextSkin,
+    RandomSkin,
 }
 
 impl KeySlot {
     /// The hotkey slots.
-    pub const HOTKEYS: [KeySlot; 7] = [
+    pub const HOTKEYS: [KeySlot; 10] = [
         KeySlot::ToggleFps,
         KeySlot::ToggleSettings,
         KeySlot::VolumeUp,
@@ -1620,10 +1738,13 @@ impl KeySlot {
         KeySlot::VolumePrevious,
         KeySlot::VolumeNext,
         KeySlot::ToggleMute,
+        KeySlot::PreviousSkin,
+        KeySlot::NextSkin,
+        KeySlot::RandomSkin,
     ];
 
     /// The hotkeys with their names in settings files, in [`KeySlot::HOTKEYS`] order.
-    pub const HOTKEY_NAMES: [(&'static str, KeySlot); 7] = [
+    pub const HOTKEY_NAMES: [(&'static str, KeySlot); 10] = [
         ("toggle_fps", KeySlot::ToggleFps),
         ("toggle_settings", KeySlot::ToggleSettings),
         ("volume_up", KeySlot::VolumeUp),
@@ -1631,6 +1752,9 @@ impl KeySlot {
         ("volume_previous", KeySlot::VolumePrevious),
         ("volume_next", KeySlot::VolumeNext),
         ("toggle_mute", KeySlot::ToggleMute),
+        ("previous_skin", KeySlot::PreviousSkin),
+        ("next_skin", KeySlot::NextSkin),
+        ("random_skin", KeySlot::RandomSkin),
     ];
 
     /// Whether it is a hotkey, which takes modifiers.
@@ -1692,6 +1816,9 @@ impl Settings {
             KeySlot::VolumePrevious => self.hotkeys.volume_previous,
             KeySlot::VolumeNext => self.hotkeys.volume_next,
             KeySlot::ToggleMute => self.hotkeys.toggle_mute,
+            KeySlot::PreviousSkin => self.hotkeys.previous_skin,
+            KeySlot::NextSkin => self.hotkeys.next_skin,
+            KeySlot::RandomSkin => self.hotkeys.random_skin,
         }
     }
 
@@ -1705,6 +1832,9 @@ impl Settings {
             KeySlot::VolumePrevious => Some(&mut self.hotkeys.volume_previous),
             KeySlot::VolumeNext => Some(&mut self.hotkeys.volume_next),
             KeySlot::ToggleMute => Some(&mut self.hotkeys.toggle_mute),
+            KeySlot::PreviousSkin => Some(&mut self.hotkeys.previous_skin),
+            KeySlot::NextSkin => Some(&mut self.hotkeys.next_skin),
+            KeySlot::RandomSkin => Some(&mut self.hotkeys.random_skin),
         }
     }
 

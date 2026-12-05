@@ -29,6 +29,18 @@ pub struct ToastFrame {
     pub hover: bool,
     /// Which entry of [`ToastLabels`] it shows: [`REPLAY_SAVED`] or an import notice.
     pub variant: u8,
+    /// The hint line is the text given when the toast was shown ([`ToastText`]), not the
+    /// entry's own.
+    pub dynamic: bool,
+}
+
+/// The text a toast shows in place of its entry's hint line; cloning it shares the string.
+/// It rides next to the [`ToastFrame`], which stays `Copy`.
+#[derive(Clone, Debug, Default)]
+pub struct ToastText {
+    /// Changes with each text: the draw side lays it out again when it does.
+    pub key: u64,
+    pub text: Arc<str>,
 }
 
 /// The variant of the replay toast; the others are notices of the app (ADR-0169).
@@ -85,6 +97,18 @@ impl Toast {
 
     /// Shows the entry `variant` of the labels at `now_ns`, again if it is shown.
     pub fn show_variant(&mut self, variant: u8, now_ns: u64) {
+        self.frame.dynamic = false;
+        self.show_entry(variant, now_ns);
+    }
+
+    /// Shows the entry `variant` with the hint line replaced by a [`ToastText`] the caller
+    /// puts into the snapshot, at `now_ns`, again if it is shown.
+    pub fn show_dynamic(&mut self, variant: u8, now_ns: u64) {
+        self.frame.dynamic = true;
+        self.show_entry(variant, now_ns);
+    }
+
+    fn show_entry(&mut self, variant: u8, now_ns: u64) {
         self.frame.variant = variant;
         self.frame.visible = true;
         self.frame.since_ns = now_ns;
@@ -153,6 +177,9 @@ pub struct ToastView {
     scale: f32,
     title: Vec<Line>,
     hint: Vec<Line>,
+    /// The hint line of a dynamic toast and the text it was laid out from.
+    body: Line,
+    body_seen: Option<(u64, Arc<str>)>,
 }
 
 impl std::fmt::Debug for ToastView {
@@ -168,6 +195,8 @@ impl ToastView {
             scale: 0.0,
             title: labels.entries.iter().map(|e| Line::new(&e.title)).collect(),
             hint: labels.entries.iter().map(|e| Line::new(&e.hint)).collect(),
+            body: Line::new(""),
+            body_seen: None,
             theme,
         };
         view.lay_out(1.0);
@@ -188,6 +217,7 @@ impl ToastView {
         self.title
             .iter()
             .chain(&self.hint)
+            .chain(std::iter::once(&self.body))
             .flat_map(|l| l.layout.glyphs())
             .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
             .count()
@@ -203,6 +233,28 @@ impl ToastView {
             self.type_setter
                 .lay_out_face(hint, self.theme.note_face(scale));
         }
+        self.lay_out_body();
+    }
+
+    fn lay_out_body(&mut self) {
+        self.type_setter
+            .lay_out_face(&mut self.body, self.theme.note_face(self.scale));
+    }
+
+    /// Lays the dynamic text out again when it is not the one laid out. Allocates once per
+    /// new text, as the toolbar's clock.
+    fn follow(&mut self, words: &ToastText) {
+        let same = self
+            .body_seen
+            .as_ref()
+            .is_some_and(|(key, text)| *key == words.key && Arc::ptr_eq(text, &words.text));
+        if same {
+            return;
+        }
+        self.body_seen = Some((words.key, Arc::clone(&words.text)));
+        self.body.text.clear();
+        self.body.text.push_str(&words.text);
+        self.lay_out_body();
     }
 
     /// Draws the toast of `frame` at `now_ns` on a `width` x `height` window. Does not
@@ -214,6 +266,7 @@ impl ToastView {
         text: &mut SpriteBatch,
         glyphs: &mut GlyphCache,
         frame: &ToastFrame,
+        words: &ToastText,
         width: f32,
         height: f32,
         now_ns: u64,
@@ -234,9 +287,16 @@ impl ToastView {
         if layout.scale != self.scale {
             self.lay_out(layout.scale);
         }
+        if frame.dynamic {
+            self.follow(words);
+        }
         let variant = usize::from(frame.variant);
-        let (Some(title), Some(hint_line)) = (self.title.get(variant), self.hint.get(variant))
-        else {
+        let hint_of = if frame.dynamic {
+            Some(&self.body)
+        } else {
+            self.hint.get(variant)
+        };
+        let (Some(title), Some(hint_line)) = (self.title.get(variant), hint_of) else {
             return;
         };
         let theme = &self.theme;
@@ -344,6 +404,20 @@ mod tests {
         assert!(toast.press(x, y, &layout, 3 * MS));
         assert!(!toast.is_shown());
         assert_eq!(toast.frame().since_ns, 3 * MS);
+    }
+
+    #[test]
+    fn a_dynamic_toast_is_marked_and_a_plain_one_clears_the_mark() {
+        let mut toast = Toast::new(&Theme::default());
+        toast.show_dynamic(14, MS);
+        assert!(toast.is_shown());
+        assert!(toast.frame().dynamic);
+        assert_eq!(toast.frame().variant, 14);
+        toast.show_variant(1, 2 * MS);
+        assert!(!toast.frame().dynamic);
+        toast.show(3 * MS);
+        assert_eq!(toast.frame().variant, REPLAY_SAVED);
+        assert!(!toast.frame().dynamic);
     }
 
     #[test]

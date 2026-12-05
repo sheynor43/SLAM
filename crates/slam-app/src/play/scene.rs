@@ -635,6 +635,11 @@ impl PlayScene {
         self.background_view.settle();
     }
 
+    /// The HUD goes on from the play's state instead of animating in (ADR-0202).
+    pub(crate) fn settle_hud(&mut self) {
+        self.hud.settle();
+    }
+
     /// The background dim the scene was prepared with.
     #[cfg(test)]
     pub(crate) fn dim(&self) -> f64 {
@@ -1027,6 +1032,16 @@ impl PlayScene {
     /// for [`slam_play::session::PlaySession::set_skip_button`] (ADR-0141).
     pub fn skip_button(&self) -> (Option<&LayoutElement>, Option<[f32; 2]>) {
         (self.skip_element.as_ref(), self.textures.skip_size())
+    }
+
+    /// Uploads what has been decoded and asks for the HUD's and menu's glyphs, without
+    /// drawing: a new look loads behind the play's old one until it is complete
+    /// ([`PlayScene::loaded`], ADR-0202). Allocates only as uploads and glyphs come in.
+    pub fn load<D: Device>(&mut self, r: &mut SceneGpu<D>, device: &mut D) {
+        self.uploads.process(device, &mut r.textures);
+        self.hud.request_glyphs(&mut self.glyphs);
+        self.menu.request_glyphs(&mut self.glyphs);
+        self.glyphs.process(device, &mut r.textures);
     }
 
     /// Whether every image of the play is uploaded (or failed) and every glyph drawn so far

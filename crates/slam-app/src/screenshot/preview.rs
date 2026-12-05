@@ -466,12 +466,14 @@ impl State {
                     since_ns: 1,
                     hover: true,
                     variant: slam_ui::toast::REPLAY_SAVED,
+                    dynamic: false,
                 };
                 self.views.toast.push(
                     &mut self.shapes,
                     &mut self.text,
                     &mut self.glyphs,
                     &frame,
+                    &slam_ui::toast::ToastText::default(),
                     width,
                     height,
                     5_000_000_000,

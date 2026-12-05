@@ -800,6 +800,9 @@ fn host(name: &str, with_track: bool) -> HostFixture {
         effects: true,
         hold_ns: slam_play::hotkeys::HOLD_NS,
         restart_animation: true,
+        // The reskin tests wait for the menu (ADR-0096); a play that takes it at once sets
+        // this (ADR-0202).
+        reskin_now: false,
     };
     HostFixture {
         host,
@@ -1233,6 +1236,46 @@ fn a_skin_changed_on_disk_is_a_new_menu_skin() {
         s.skin_watch.as_ref().unwrap().target().skin.as_deref(),
         Some("Other")
     );
+}
+
+#[test]
+fn a_new_look_goes_into_the_running_play_at_once_when_asked() {
+    let mut fixture = host("reskin-now", true);
+    fixture.host.reskin_now = true;
+    let (mut s, mut snap) = listing(&fixture);
+    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    let now = advance_until(&mut fixture, &mut s, TRANSITION_NS + 1, |_, s| s.playing());
+    let (id, _) = fixture.scenes.pop().expect("the play's scene");
+    s.settings.gameplay.hit_lighting = !s.settings.gameplay.hit_lighting;
+    s.settings_changed = true;
+    // No menu shown: the play takes the new scene as soon as it is prepared (ADR-0202).
+    assert!(!fixture.host.menu_shown);
+    let wanted = s.settings.gameplay.hit_lighting;
+    let now = advance_until(&mut fixture, &mut s, now + 1, |h, _| {
+        matches!(h.reskin, Reskin::Idle)
+            && h.game
+                .as_ref()
+                .and_then(|g| g.options.as_ref())
+                .is_some_and(|o| o.hit_lighting == wanted)
+    });
+    let (again, _) = fixture
+        .scenes
+        .pop()
+        .expect("the new scene, in the middle of the play");
+    assert_eq!(again, id);
+    let game = fixture.host.game.as_ref().unwrap();
+    assert_eq!(game.id, id);
+    assert_eq!(game.ending, Ending::Playing);
+    // With the menu timing it waits again.
+    fixture.host.reskin_now = false;
+    s.settings.gameplay.hit_lighting = !s.settings.gameplay.hit_lighting;
+    s.settings_changed = true;
+    let now = advance_until(&mut fixture, &mut s, now + 1, |h, _| {
+        matches!(h.reskin, Reskin::Ready(..))
+    });
+    fixture.host.advance(now + 1, &mut s);
+    assert!(matches!(fixture.host.reskin, Reskin::Ready(..)));
+    assert!(fixture.scenes.pop().is_err());
 }
 
 /// A play on its way to a reskin that is ready: returns the time and the play's id.

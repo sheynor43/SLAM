@@ -18,9 +18,9 @@ use super::dirs::{Os, resolve};
 use super::file::{self, LoadStatus};
 use super::keys;
 use super::model::{
-    BreakDisplay, Combo, DrawRate, FpsScreens, Frame, HitsoundDelay, InputSettings,
+    BreakDisplay, Combo, DrawRate, FpsScreens, Frame, HitsoundDelay, Hotkeys, InputSettings,
     KeyOverlayAnimation, KeySlot, MenuBackground, MenuSounds, Mods, PauseMenuStyle, RendererChoice,
-    Settings, Window,
+    Settings, SkinHotkeyScope, SkinSettings, Window,
 };
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -2248,4 +2248,73 @@ fn player_loader_defaults_on_and_round_trips() {
     settings.gameplay.player_loader = false;
     let again = file::from_toml_str(&file::to_toml_string(&settings).unwrap());
     assert!(!again.settings.gameplay.player_loader);
+}
+
+#[test]
+fn the_skin_keys_default_to_ctrl_shift_arrows_and_r() {
+    let h = Hotkeys::default();
+    let ctrl_shift = |name: &str| Combo {
+        mods: Mods::CTRL.with(Mods::SHIFT),
+        input: key(name),
+    };
+    assert_eq!(h.previous_skin, Some(ctrl_shift("Left")));
+    assert_eq!(h.next_skin, Some(ctrl_shift("Right")));
+    assert_eq!(h.random_skin, Some(ctrl_shift("R")));
+    let skin = SkinSettings::default();
+    assert_eq!(skin.hotkeys_scope, SkinHotkeyScope::Everywhere);
+    assert!(skin.hotkey_toast);
+    // No two hotkeys share a combo, so each default is reachable.
+    let s = Settings::default();
+    for slot in KeySlot::HOTKEYS {
+        let Some(combo) = s.key(slot) else { continue };
+        assert_eq!(s.hotkey(combo), Some(slot), "{slot:?}");
+        assert_eq!(s.key_conflict(slot, combo), None, "{slot:?}");
+        assert!(Settings::key_allowed(slot, combo), "{slot:?}");
+    }
+}
+
+#[test]
+fn the_new_look_timing_defaults_to_now_and_round_trips() {
+    use crate::settings::model::ReskinTiming;
+    assert_eq!(SkinSettings::default().apply_in_play, ReskinTiming::Now);
+    let mut s = Settings::default();
+    s.skin.apply_in_play = ReskinTiming::Pause;
+    let text = toml::to_string_pretty(&s).unwrap();
+    assert!(text.contains("apply_in_play = \"pause\""), "{text}");
+    let loaded = file::from_toml_str(&text);
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    assert_eq!(loaded.settings.skin.apply_in_play, ReskinTiming::Pause);
+    let loaded = file::from_toml_str("[skin]\napply_in_play = \"later\"\n");
+    assert_eq!(loaded.status, LoadStatus::Recovered);
+    assert_eq!(loaded.settings.skin.apply_in_play, ReskinTiming::Now);
+}
+
+#[test]
+fn the_skin_keys_and_settings_round_trip() {
+    let mut s = Settings::default();
+    s.hotkeys.next_skin = Some(plain("F9"));
+    s.hotkeys.random_skin = None;
+    s.skin.hotkeys_scope = SkinHotkeyScope::Menus;
+    s.skin.hotkey_toast = false;
+    let text = toml::to_string_pretty(&s).unwrap();
+    assert!(text.contains("random_skin = \"\""), "{text}");
+    assert!(text.contains("hotkeys_scope = \"menus\""), "{text}");
+    assert!(text.contains("hotkey_toast = false"), "{text}");
+    let loaded = file::from_toml_str(&text);
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    assert_eq!(loaded.settings.hotkeys.next_skin, Some(plain("F9")));
+    assert_eq!(loaded.settings.hotkeys.random_skin, None);
+    assert_eq!(
+        loaded.settings.hotkeys.previous_skin,
+        Hotkeys::default().previous_skin
+    );
+    assert_eq!(loaded.settings.skin.hotkeys_scope, SkinHotkeyScope::Menus);
+    assert!(!loaded.settings.skin.hotkey_toast);
+
+    let loaded = file::from_toml_str("[skin]\nhotkeys_scope = \"nowhere\"\n");
+    assert_eq!(loaded.status, LoadStatus::Recovered);
+    assert_eq!(
+        loaded.settings.skin.hotkeys_scope,
+        SkinHotkeyScope::Everywhere
+    );
 }

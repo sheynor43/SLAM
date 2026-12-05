@@ -707,7 +707,7 @@ fn without_a_hotkey_nothing_toggles() {
 #[test]
 fn the_fps_hotkey_is_watched_while_the_play_has_the_input() {
     let mut s = with_fps_hotkey();
-    s.watch_hotkeys(&[key(KEY_Q), key(KEY_F12)]);
+    s.watch_hotkeys(&[key(KEY_Q), key(KEY_F12)], 0);
     assert!(s.settings().frame.show_fps);
     assert!(s.take_save_request().is_some());
 }
@@ -1397,7 +1397,7 @@ fn the_panel_opens_over_a_play_only_with_its_menu() {
     s.tick(t, &[], &mut snap);
 
     s.follow_pointer(&[key(KEY_LCTRL)]);
-    s.watch_hotkeys(&[key(KEY_O)]);
+    s.watch_hotkeys(&[key(KEY_O)], 0);
     s.tick(t + 1, &[key(KEY_O)], &mut snap);
     assert!(!s.settings_open());
     assert!(!s.settings_allowed());
@@ -1567,4 +1567,145 @@ fn the_screen_slides_right_with_the_panel_and_back_when_it_closes() {
     // Closed: back at rest.
     s.tick(settled + LATER + PANEL_NS * 3, &[], &mut snap);
     assert_eq!(offset(&snap), 0.0);
+}
+
+/// A menu shell with the skin folders `names`, past its start.
+fn with_skins(names: &[&str]) -> (ShellState, ShellSnapshot) {
+    let mut s = state();
+    s.rows
+        .swap_skins(&mut names.iter().map(|n| (*n).to_owned()).collect());
+    let mut snap = ShellSnapshot::default();
+    s.tick(LATER, &[], &mut snap);
+    (s, snap)
+}
+
+/// Holds Ctrl and Shift, presses `scancode` and lets go of it.
+fn skin_key(s: &mut ShellState, snap: &mut ShellSnapshot, scancode: u16, t: u64) {
+    s.tick(
+        t,
+        &[
+            key(KEY_LCTRL),
+            key(KEY_LSHIFT),
+            key(scancode),
+            key_up(scancode),
+        ],
+        snap,
+    );
+}
+
+#[test]
+fn the_skin_keys_walk_the_list_around_and_reset_the_profile() {
+    let (mut s, mut snap) = with_skins(&["A", "B"]);
+    s.settings.skin.profile = Some("preset".into());
+    assert!(s.take_save_request().is_none());
+    skin_key(&mut s, &mut snap, KEY_RIGHT, LATER);
+    assert_eq!(s.settings().skin.name.as_deref(), Some("A"));
+    assert_eq!(s.settings().skin.profile, None);
+    assert!(s.take_save_request().is_some());
+    assert!(s.take_settings_changed());
+    skin_key(&mut s, &mut snap, KEY_RIGHT, LATER + 1);
+    assert_eq!(s.settings().skin.name.as_deref(), Some("B"));
+    skin_key(&mut s, &mut snap, KEY_RIGHT, LATER + 2);
+    assert_eq!(s.settings().skin.name, None);
+    skin_key(&mut s, &mut snap, KEY_LEFT, LATER + 3);
+    assert_eq!(s.settings().skin.name.as_deref(), Some("B"));
+    skin_key(&mut s, &mut snap, KEY_LEFT, LATER + 4);
+    assert_eq!(s.settings().skin.name.as_deref(), Some("A"));
+}
+
+#[test]
+fn the_random_skin_key_changes_the_skin_each_time() {
+    let (mut s, mut snap) = with_skins(&["A", "B", "C"]);
+    for i in 0..30 {
+        let before = s.settings().skin.name.clone();
+        skin_key(&mut s, &mut snap, KEY_R, LATER + i);
+        assert_ne!(s.settings().skin.name, before);
+    }
+}
+
+#[test]
+fn the_skin_keys_do_nothing_with_one_skin() {
+    let (mut s, mut snap) = with_skins(&[]);
+    for scancode in [KEY_RIGHT, KEY_LEFT, KEY_R] {
+        skin_key(&mut s, &mut snap, scancode, LATER);
+    }
+    assert_eq!(s.settings().skin.name, None);
+    assert!(s.take_save_request().is_none());
+    assert!(!s.take_settings_changed());
+    assert!(!snap.toast.visible);
+}
+
+#[test]
+fn the_skin_toast_names_the_skin_and_follows_its_setting() {
+    let (mut s, mut snap) = with_skins(&["A", "B"]);
+    skin_key(&mut s, &mut snap, KEY_RIGHT, LATER);
+    assert!(snap.toast.visible && snap.toast.dynamic);
+    assert_eq!(snap.toast.variant, crate::import::TOAST_SKIN);
+    assert_eq!(&*snap.toast_text.text, "A");
+    let key = snap.toast_text.key;
+    skin_key(&mut s, &mut snap, KEY_RIGHT, LATER + 1);
+    assert_eq!(&*snap.toast_text.text, "B");
+    assert_ne!(snap.toast_text.key, key);
+
+    let (mut s, mut snap) = with_skins(&["A", "B"]);
+    s.settings.skin.hotkey_toast = false;
+    skin_key(&mut s, &mut snap, KEY_RIGHT, LATER);
+    assert_eq!(s.settings().skin.name.as_deref(), Some("A"));
+    assert!(!snap.toast.visible);
+}
+
+#[test]
+fn a_skin_key_does_not_repeat_into_the_screens() {
+    let (mut s, mut snap) = with_skins(&["A", "B"]);
+    skin_key(&mut s, &mut snap, KEY_RIGHT, LATER);
+    let repeat = InputEvent {
+        time_ns: 0,
+        kind: InputKind::KeyRepeat {
+            scancode: KEY_RIGHT,
+        },
+    };
+    s.tick(LATER + 1, &[repeat], &mut snap);
+    assert_eq!(s.settings().skin.name.as_deref(), Some("A"));
+}
+
+#[test]
+fn the_skin_keys_change_the_open_panels_edits_and_survive_closing_it() {
+    let (mut s, mut snap) = with_skins(&["A", "B"]);
+    opened(&mut s, &mut snap);
+    skin_key(&mut s, &mut snap, KEY_RIGHT, LATER);
+    assert_eq!(s.settings().skin.name.as_deref(), Some("A"));
+    assert_eq!(s.live_settings().skin.name.as_deref(), Some("A"));
+    s.tick(LATER + 1, &[key(KEY_ESCAPE)], &mut snap);
+    assert!(!s.settings_open());
+    assert_eq!(s.settings().skin.name.as_deref(), Some("A"));
+}
+
+#[test]
+fn the_scope_keeps_the_skin_keys_out_of_a_play() {
+    use crate::settings::model::SkinHotkeyScope;
+    let cases = [
+        // (scope, play menu shown, acts)
+        (SkinHotkeyScope::Everywhere, false, true),
+        (SkinHotkeyScope::OutsidePlay, false, false),
+        (SkinHotkeyScope::OutsidePlay, true, true),
+        (SkinHotkeyScope::Menus, false, false),
+        (SkinHotkeyScope::Menus, true, false),
+    ];
+    for (scope, menu, acts) in cases {
+        let (mut s, mut snap, _producer) = super::tests::in_song_select();
+        s.rows.swap_skins(&mut vec!["A".to_owned(), "B".to_owned()]);
+        s.settings.skin.hotkeys_scope = scope;
+        let t = super::tests::at(1);
+        s.tick(t, &[key(KEY_ENTER)], &mut snap);
+        let start = 2 * TRANSITION_NS;
+        s.finish_loading(start, Some(1));
+        assert_eq!(*s.stack().top(), AppScreen::Play(1));
+        s.tick(start + TRANSITION_NS, &[], &mut snap);
+        s.set_play_menu(menu);
+        s.follow_pointer(&[key(KEY_LCTRL), key(KEY_LSHIFT)]);
+        s.watch_hotkeys(&[key(KEY_RIGHT)], start + TRANSITION_NS + 1);
+        let name = s.settings().skin.name.as_deref();
+        assert_eq!(name, acts.then_some("A"), "{scope:?} menu {menu}");
+        assert_eq!(s.take_settings_changed(), acts);
+    }
 }
