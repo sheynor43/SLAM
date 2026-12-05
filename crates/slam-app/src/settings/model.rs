@@ -165,6 +165,12 @@ pub struct General {
     pub menu_style: MenuStyle,
     /// Whether the Discord status shows what the player does (ADR-0170). Applies live.
     pub discord_presence: bool,
+    /// Whether SLAM is registered as the opener of osu! files (ADR-0204). Turning it on or
+    /// off registers or removes the associations on a thread of its own.
+    pub file_associations: bool,
+    /// Whether the start-up offer to register the associations was shown (ADR-0204): it is
+    /// shown once.
+    pub file_associations_offered: bool,
     /// The names of the settings rows pinned to the menus' toolbar, in the order they show
     /// (ADR-0168), at most [`General::MAX_PINNED`]. Unknown names are dropped on read.
     pub pinned_settings: Vec<String>,
@@ -205,6 +211,8 @@ impl Default for General {
             results_style: ResultsStyle::default(),
             menu_style: MenuStyle::default(),
             discord_presence: true,
+            file_associations: false,
+            file_associations_offered: false,
             pinned_settings: Vec::new(),
         }
     }

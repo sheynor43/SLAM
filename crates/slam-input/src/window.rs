@@ -10,7 +10,7 @@ use sdl3_sys::events::{
     SDL_EVENT_WINDOW_FOCUS_GAINED, SDL_EVENT_WINDOW_FOCUS_LOST, SDL_EVENT_WINDOW_LEAVE_FULLSCREEN,
     SDL_EVENT_WINDOW_MOUSE_ENTER, SDL_EVENT_WINDOW_MOUSE_LEAVE, SDL_EVENT_WINDOW_MOVED,
     SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, SDL_EVENT_WINDOW_RESIZED, SDL_Event, SDL_EventType,
-    SDL_HasEvents, SDL_PushEvent, SDL_QuitEvent, SDL_RegisterEvents, SDL_WaitEvent,
+    SDL_HasEvents, SDL_PushEvent, SDL_QuitEvent, SDL_RegisterEvents, SDL_UserEvent, SDL_WaitEvent,
 };
 use sdl3_sys::hints::{
     SDL_HINT_INVALID_PARAM_CHECKS, SDL_HINT_MOUSE_AUTO_CAPTURE, SDL_HINT_OVERRIDE,
@@ -26,10 +26,11 @@ use sdl3_sys::timer::SDL_GetTicksNS;
 use sdl3_sys::video::{
     SDL_CreateWindow, SDL_DestroyWindow, SDL_DisplayID, SDL_GetCurrentVideoDriver,
     SDL_GetDisplayForWindow, SDL_GetWindowBordersSize, SDL_GetWindowFlags, SDL_GetWindowPosition,
-    SDL_GetWindowSize, SDL_GetWindowSizeInPixels, SDL_SetWindowFullscreen, SDL_ShowWindow,
-    SDL_WINDOW_FULLSCREEN, SDL_WINDOW_HIDDEN, SDL_WINDOW_HIGH_PIXEL_DENSITY,
-    SDL_WINDOW_INPUT_FOCUS, SDL_WINDOW_MAXIMIZED, SDL_WINDOW_MINIMIZED, SDL_WINDOW_MOUSE_FOCUS,
-    SDL_WINDOW_OPENGL, SDL_WINDOW_RESIZABLE, SDL_Window, SDL_WindowFlags,
+    SDL_GetWindowSize, SDL_GetWindowSizeInPixels, SDL_RaiseWindow, SDL_RestoreWindow,
+    SDL_SetWindowFullscreen, SDL_ShowWindow, SDL_WINDOW_FULLSCREEN, SDL_WINDOW_HIDDEN,
+    SDL_WINDOW_HIGH_PIXEL_DENSITY, SDL_WINDOW_INPUT_FOCUS, SDL_WINDOW_MAXIMIZED,
+    SDL_WINDOW_MINIMIZED, SDL_WINDOW_MOUSE_FOCUS, SDL_WINDOW_OPENGL, SDL_WINDOW_RESIZABLE,
+    SDL_Window, SDL_WindowFlags,
 };
 
 use crate::dialog::{self, FolderDialog};
@@ -210,6 +211,42 @@ impl QuitHandle {
         let mut event = SDL_Event {
             quit: SDL_QuitEvent {
                 r#type: SDL_EVENT_QUIT,
+                ..Default::default()
+            },
+        };
+        // SAFETY: SDL is initialised while `alive` is set, and the window's drop
+        // waits for this lock before shutting SDL down. SDL_PushEvent is thread-safe.
+        unsafe { SDL_PushEvent(&mut event) }
+    }
+}
+
+/// The `code` of a wake event that also raises the window ([`RaiseHandle`]); a
+/// [`WindowSettings`] wake-up leaves it 0.
+const RAISE_CODE: i32 = 1;
+
+/// Asks the window to come to the front, from any thread: a second launch of the game
+/// handed it files (ADR-0204). Outliving the window is harmless.
+#[derive(Clone)]
+pub struct RaiseHandle {
+    alive: Arc<Mutex<bool>>,
+    wake_event: u32,
+}
+
+impl RaiseHandle {
+    /// Queues the request. Returns whether it was queued. Takes a lock: not for hot paths.
+    /// The window manager may refuse to raise (Wayland without an activation token).
+    pub fn request(&self) -> bool {
+        if self.wake_event == 0 {
+            return false;
+        }
+        let alive = self.alive.lock().unwrap_or_else(PoisonError::into_inner);
+        if !*alive {
+            return false;
+        }
+        let mut event = SDL_Event {
+            user: SDL_UserEvent {
+                r#type: self.wake_event,
+                code: RAISE_CODE,
                 ..Default::default()
             },
         };
@@ -909,6 +946,14 @@ impl InputWindow {
         }
     }
 
+    /// A handle that brings this window to the front from any thread (ADR-0204).
+    pub fn raise_handle(&self) -> RaiseHandle {
+        RaiseHandle {
+            alive: Arc::clone(&self.alive),
+            wake_event: self.wake_event,
+        }
+    }
+
     /// A handle that shows the OS folder picker over this window (ADR-0064).
     pub fn folder_dialog(&self) -> FolderDialog {
         FolderDialog::new(Arc::clone(&self.alive), self.dialog_event)
@@ -976,7 +1021,20 @@ impl InputWindow {
             }
             // SAFETY: `type` is the common prefix of every SDL_Event variant.
             if self.wake_event != 0 && unsafe { event.r#type } == self.wake_event {
-                // A WindowSettings wake-up: the new state is applied at the loop's top.
+                // A WindowSettings wake-up (its new state is applied at the loop's top) or a
+                // RaiseHandle request.
+                // SAFETY: events of this registered type are pushed only as `user` events.
+                if unsafe { event.user.code } == RAISE_CODE {
+                    // A minimised window (fullscreen after alt-tab) is restored first: raising
+                    // alone does not show it on every backend.
+                    // SAFETY: `self.window` is valid; this is the thread that owns it.
+                    unsafe {
+                        if SDL_GetWindowFlags(self.window).0 & SDL_WINDOW_MINIMIZED.0 != 0 {
+                            SDL_RestoreWindow(self.window);
+                        }
+                        SDL_RaiseWindow(self.window);
+                    }
+                }
                 continue;
             }
             // SAFETY: `type` is the common prefix of every SDL_Event variant.

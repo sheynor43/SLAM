@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-osu-skin-archive">
+    <comment>osu! skin archive</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.osk" weight="60"/>
+  </mime-type>
+  <mime-type type="application/x-osu-beatmap-archive">
+    <comment>osu! beatmap archive</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.osz" weight="60"/>
+    <glob pattern="*.olz" weight="60"/>
+  </mime-type>
+  <mime-type type="application/x-osu-replay">
+    <comment>osu! replay</comment>
+    <glob pattern="*.osr" weight="60"/>
+  </mime-type>
+  <mime-type type="application/x-slam-hud-layout">
+    <comment>SLAM HUD layout</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.slamhud" weight="60"/>
+  </mime-type>
+</mime-info>

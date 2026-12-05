@@ -2,7 +2,8 @@
 Type=Application
 Name=SLAM
 Comment=Rhythm game client for osu!standard beatmaps
-Exec=slam
+Exec=slam %F
 Icon=slam
 Categories=Game;
 Terminal=false
+MimeType=application/x-osu-skin-archive;application/x-osu-beatmap-archive;application/x-osu-replay;application/x-slam-hud-layout;

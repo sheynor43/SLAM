@@ -105,6 +105,7 @@ mod mod_presets;
 mod mod_settings;
 mod ui_sounds;
 use menu_music::{MenuMusic, Picked, Want};
+mod file_assoc;
 mod hud_layouts;
 mod otd;
 mod output;
@@ -508,6 +509,8 @@ pub struct ShellState {
     music_commands: toolbar::MusicCommands,
     /// Files dropped on the window and the thread that imports them (ADR-0169).
     imports: Option<crate::import::Imports>,
+    /// The file associations' thread and offer (ADR-0204).
+    assoc: file_assoc::AssocSide,
     /// The self-updater's state (ADR-0185).
     updates: updates::UpdatesSection,
     /// An install finished: the window closes and the new build starts.
@@ -691,6 +694,7 @@ impl ShellState {
             now_key: None,
             music_commands: toolbar::MusicCommands::default(),
             imports: None,
+            assoc: file_assoc::AssocSide::default(),
             updates: updates::UpdatesSection::new(None),
             quit_request: false,
             // An empty set is always compatible; the capacity keeps a toggle from allocating.
@@ -1094,11 +1098,13 @@ impl ShellState {
 
     /// Commits the edits of a settings screen still open, as closing it does.
     pub fn commit_editing(&mut self) {
+        let associations = self.settings.general.file_associations;
         let _ = commit_settings(
             &mut self.settings,
             &mut self.editing,
             &mut self.save_request,
         );
+        self.follow_file_associations(associations);
     }
 
     /// Whether a play is on a visible layer, in a transition too (ADR-0047).
@@ -1525,6 +1531,7 @@ impl ShellState {
             return;
         };
         panel.motion.close(now_ns);
+        let associations = self.settings.general.file_associations;
         if commit_settings(
             &mut self.settings,
             &mut self.editing,
@@ -1532,6 +1539,7 @@ impl ShellState {
         ) {
             self.settings_changed = true;
         }
+        self.follow_file_associations(associations);
     }
 
     /// Whether the settings panel closed with changes since last asked: a play running takes
@@ -1686,6 +1694,9 @@ impl ShellState {
                 let variant = self.toast.frame().variant;
                 if variant == crate::import::TOAST_LAYOUT_OFFER {
                     self.accept_lazer_offer();
+                }
+                if variant == crate::import::TOAST_ASSOC_OFFER {
+                    self.accept_file_assoc_offer();
                 }
                 if matches!(variant, updates::TOAST_AVAILABLE | updates::TOAST_READY)
                     && self.updates.answer_toast(variant)
@@ -2956,6 +2967,7 @@ impl ShellState {
         }
         self.builder_seq = self.tick_skin_builder(now_ns);
         self.tick_hud_layouts(now_ns);
+        self.tick_file_assoc(now_ns);
         self.tick_volume(now_ns, snapshot);
         self.tick_toolbar(now_ns, snapshot);
         self.tick_loader(now_ns);
@@ -6751,9 +6763,19 @@ fn run_with<B: render::Backend>(
         }
     };
     // Files dropped on the window are imported on a thread of their own (ADR-0169).
+    // Held until the game ends: dropping it closes the channel of a second launch (ADR-0204).
+    let mut _instance_listener = None;
     match crate::import::Importer::spawn() {
         Ok(importer) => {
-            let (drops, mut callback) = crate::import::drop_queue();
+            let (drops, mut callback, sender) = crate::import::drop_queue_with_sender();
+            // Files that a second launch hands over join the drops (the update thread polls
+            // them every tick), and the window comes to the front.
+            let raise = window.raise_handle();
+            _instance_listener = Dirs::detect().and_then(|dirs| {
+                crate::instance::Listener::start(&dirs.data, sender, move || {
+                    raise.request();
+                })
+            });
             // Files from the command line wait in the queue as dropped ones (ADR-0197).
             for path in open {
                 callback(path);
@@ -6774,6 +6796,12 @@ fn run_with<B: render::Backend>(
             Ok(updater) => state = state.with_updater(updater),
             Err(e) => tracing::warn!("update: cannot start the thread: {e}"),
         }
+    }
+    // Registers or removes the file associations off the update tick (ADR-0204); the thread
+    // ends once the update side drops its link.
+    match crate::file_assoc::FileAssocLink::spawn() {
+        Ok(link) => state = state.with_file_assoc(link),
+        Err(e) => tracing::warn!("file associations: cannot start the thread: {e}"),
     }
     // Joined when `run` returns, after the engine. Without the thread the settings screen
     // hides the display and resolution rows.

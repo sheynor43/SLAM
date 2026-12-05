@@ -360,6 +360,20 @@ fn from_table(mut table: Table) -> Loaded {
         &mut settings.general.discord_presence,
         |_| Ok(()),
     );
+    cx.field(
+        &mut general,
+        "general",
+        "file_associations",
+        &mut settings.general.file_associations,
+        |_| Ok(()),
+    );
+    cx.field(
+        &mut general,
+        "general",
+        "file_associations_offered",
+        &mut settings.general.file_associations_offered,
+        |_| Ok(()),
+    );
     let mut pinned: Option<Vec<String>> = None;
     cx.opt(&mut general, "general", "pinned_settings", &mut pinned);
     for name in pinned.into_iter().flatten() {
