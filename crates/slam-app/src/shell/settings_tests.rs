@@ -35,6 +35,9 @@ fn opened(s: &mut ShellState, snap: &mut ShellSnapshot) {
     s.tick(0, &[key(KEY_DOWN), key(KEY_ENTER)], snap);
     assert!(s.settings_open());
     s.tick(TRANSITION_NS, &[], snap);
+    // The General section's button holds the focus first; Tab goes on to the first Audio row,
+    // where the tests below start.
+    s.tick(LATER, &[key(KEY_TAB)], snap);
 }
 
 const LATER: u64 = 10 * TRANSITION_NS;
@@ -565,12 +568,14 @@ fn a_click_starts_listening_and_the_next_press_of_any_button_is_captured() {
     let mut s = state();
     let mut snap = ShellSnapshot::default();
     on_keys(&mut s, &mut snap);
+    // Let the scroll to the focused row settle: the click lands where the layout says.
+    s.tick(LATER * 2, &[], &mut snap);
     let screen = settings_screen(&s);
     let layout = s.settings_layout.scrolled(screen.shown_scroll());
     let widget = layout.widget(screen.slot(Row::LeftKey2 as usize));
     let (x, y) = (widget.x + 4.0, widget.y + 4.0);
     s.tick(
-        LATER,
+        LATER * 2,
         &[
             move_to(x, y),
             mouse(MouseButton::Left, true),
@@ -837,7 +842,7 @@ fn the_songs_folder_row_shows_the_folder_and_opens_the_picker() {
     assert_eq!(&*view.value_text, "/games/osu/Songs");
     // The library section is the third from the end (Tablet and Feedback follow); its only row
     // is the focused one.
-    let tabs = [key(KEY_TAB); SECTIONS - 3];
+    let tabs = [key(KEY_TAB); SECTIONS - 4];
     s.tick(LATER, &tabs, &mut snap);
     assert_eq!(settings_screen(&s).focus(), Row::SongsFolder as usize);
     s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
@@ -1144,7 +1149,7 @@ fn held_arrows_walk_and_step_the_settings_but_not_the_language() {
         &[repeat(KEY_PAGE_DOWN), repeat(KEY_PAGE_DOWN)],
         &mut snap,
     );
-    assert_eq!(settings_screen(&s).section(), 2);
+    assert_eq!(settings_screen(&s).section(), 3);
     s.tick(LATER, &[key(KEY_TAB)], &mut snap);
     assert_eq!(settings_screen(&s).focus(), Row::Language as usize);
     // A held arrow would switch the language behind the curtain again and again.
@@ -1469,8 +1474,9 @@ fn pressing_a_feedback_row_asks_to_open_its_page_once() {
     let mut s = state();
     let mut snap = ShellSnapshot::default();
     opened(&mut s, &mut snap);
-    // The Feedback section is the last: Tab walks to it and focuses its first row.
-    let tabs = [key(KEY_TAB); SECTIONS - 1];
+    // The Feedback section is the last: Tab walks to it (the hidden Tablet section is skipped)
+    // and focuses its first row.
+    let tabs = [key(KEY_TAB); SECTIONS - 3];
     s.tick(LATER, &tabs, &mut snap);
     assert_eq!(settings_screen(&s).focus(), Row::FeedbackHome as usize);
     assert_eq!(s.take_feedback_request(), None);
@@ -1545,17 +1551,18 @@ fn the_sideways_wheel_over_the_panel_moves_its_texts_and_not_the_song_select() {
         },
     };
     // The cursor starts at the window's corner, over the panel.
+    let scroll = settings_screen(&s).scroll();
     s.tick(
         LATER,
         &[wheel(1.0, 0.0), shift(true), wheel(0.0, -1.0)],
         &mut snap,
     );
     assert_eq!(settings_screen(&s).snapshot().text.wheel, 2.0);
-    assert_eq!(settings_screen(&s).scroll(), 0.0);
+    assert_eq!(settings_screen(&s).scroll(), scroll);
     // Shift + wheel is consumed: no scroll of the list. A plain one scrolls it.
     s.tick(LATER, &[shift(false), wheel(0.0, -1.0)], &mut snap);
     assert_eq!(settings_screen(&s).snapshot().text.wheel, 2.0);
-    assert!(settings_screen(&s).scroll() > 0.0);
+    assert!(settings_screen(&s).scroll() > scroll);
 }
 
 #[test]
@@ -1719,4 +1726,21 @@ fn the_scope_keeps_the_skin_keys_out_of_a_play() {
         assert_eq!(name, acts.then_some("A"), "{scope:?} menu {menu}");
         assert_eq!(s.take_settings_changed(), acts);
     }
+}
+
+#[test]
+fn pressing_the_data_folder_row_reaches_the_open_call() {
+    let mut s = state().with_data_dir(Some(std::path::PathBuf::from("/data/slam")));
+    let mut snap = ShellSnapshot::default();
+    s.tick(0, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
+    s.tick(TRANSITION_NS, &[], &mut snap);
+    // The General section is the first: its button holds the focus when the panel opens.
+    assert_eq!(settings_screen(&s).focus(), Row::OpenDataFolder as usize);
+    // The open call is a no-op under test; pressing must go through it without a panic, with
+    // and without a known folder.
+    s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+    let mut none = state().with_data_dir(None);
+    none.tick(0, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
+    none.tick(TRANSITION_NS, &[], &mut snap);
+    none.tick(LATER, &[key(KEY_ENTER)], &mut snap);
 }

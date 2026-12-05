@@ -31,7 +31,7 @@ use presets::Preset;
 pub mod presets;
 
 /// The index of the section: before the feedback section, the last.
-pub const SECTION: usize = 8;
+pub const SECTION: usize = 9;
 /// The section's name key.
 pub const SECTION_KEY: &str = "settings-section-tablet";
 /// The first row's index on the screen.
