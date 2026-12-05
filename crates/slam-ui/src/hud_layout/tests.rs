@@ -252,6 +252,25 @@ fn stable_hangs_the_accuracy_and_the_progress_off_the_score() {
     }
 }
 
+/// Lazer's `LegacyScoreCounter` keeps `Margin.Horizontal = 10` scaled by its 0.96: 9.6 lazer
+/// pixels, 1.6 to a layout unit, so 6 units from the right edge (1920 × 1080: 13.5 pixels, as
+/// stable and lazer place the score).
+#[test]
+fn stable_score_keeps_lazers_margin() {
+    for b in [Builtin::Stable, Builtin::Slam] {
+        let layout = b.layout();
+        let score = layout
+            .gameplay
+            .iter()
+            .find(|e| e.component == ComponentKind::Score)
+            .unwrap();
+        assert_eq!(
+            (score.anchor, score.position),
+            (Anchor::TopRight, [-6.0, 0.0])
+        );
+    }
+}
+
 #[test]
 fn transform_from_places_the_origin_at_the_point_plus_the_offset() {
     let mut element =
