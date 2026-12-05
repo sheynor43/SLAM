@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use slam_osu::Beatmap;
 use slam_osu::statistics::BeatmapStatistics;
+use slam_osu::{Beatmap, RulesProfile};
 use slam_ui::song_select::LocalScores;
 use slam_ui::song_select::beat::{BeatPoint, BeatTiming};
 
@@ -27,6 +27,8 @@ pub struct DetailsRequest {
     pub files: Arc<SongFiles>,
     pub set: usize,
     pub difficulty: usize,
+    /// Whose scores the local leaderboard shows (ADR-0150).
+    pub profile: RulesProfile,
 }
 
 /// The library thread's answer: `None` when the file does not read or decode.
@@ -63,6 +65,8 @@ pub fn link() -> (DetailsPicker, DetailsReader) {
             details: Details::default(),
             scores_written: &crate::scores::SCORES_WRITTEN,
             scores_seen: crate::scores::SCORES_WRITTEN.load(Ordering::Acquire),
+            profile: RulesProfile::default(),
+            profile_asked: RulesProfile::default(),
         },
         DetailsReader {
             requests: requests_rx,
@@ -107,6 +111,10 @@ pub struct DetailsPicker {
     scores_written: &'static AtomicU32,
     /// Its count when `asked` was asked for.
     scores_seen: u32,
+    /// The rules profile the leaderboard follows.
+    profile: RulesProfile,
+    /// The rules profile the newest request was for.
+    profile_asked: RulesProfile,
 }
 
 impl DetailsPicker {
@@ -119,7 +127,9 @@ impl DetailsPicker {
         now_ns: u64,
         files: &Arc<SongFiles>,
         selected: Option<(usize, usize)>,
+        profile: RulesProfile,
     ) -> Details {
+        self.profile = profile;
         while let Ok(reply) = self.replies.pop() {
             if reply.generation == self.generation {
                 self.details = Details {
@@ -154,7 +164,10 @@ impl DetailsPicker {
         let asked_at = self.asked.as_ref().and_then(Selected::file);
         let Some(seen) = &self.seen else { return };
         let written = self.scores_written.load(Ordering::Acquire);
-        if seen.file() == asked_at && written == self.scores_seen {
+        if seen.file() == asked_at
+            && written == self.scores_seen
+            && self.profile == self.profile_asked
+        {
             return;
         }
         let renew = seen.file() == asked_at;
@@ -165,6 +178,7 @@ impl DetailsPicker {
                 files: Arc::clone(&seen.files),
                 set,
                 difficulty,
+                profile: self.profile,
             };
             if self.requests.push(request).is_err() {
                 return;
@@ -177,6 +191,7 @@ impl DetailsPicker {
         }
         self.asked = self.seen.clone();
         self.scores_seen = written;
+        self.profile_asked = self.profile;
     }
 }
 
@@ -234,6 +249,7 @@ impl DetailsReader {
                                 dir,
                                 &hash,
                                 slam_ui::song_select::MAX_LOCAL_SCORES,
+                                request.profile,
                             ))
                         }),
                     )

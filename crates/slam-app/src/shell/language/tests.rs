@@ -21,8 +21,13 @@ fn russian() -> Settings {
 fn a_new_language_switches_the_localizer_and_asks_for_views() {
     let (link, _views, (mut requests, _out, _old)) = rings();
     let localizer = localizer();
-    let mut applied =
-        AppliedLanguage::new(Arc::clone(&localizer), None, Some(link), Theme::default());
+    let mut applied = AppliedLanguage::new(
+        Arc::clone(&localizer),
+        None,
+        Some(link),
+        Theme::default(),
+        slam_osu::RulesProfile::default(),
+    );
     let settings = Settings::default();
     let rows = Rows::new(&settings);
     applied.apply(&settings, &rows, theme_of(&settings));
@@ -45,8 +50,13 @@ fn a_new_language_switches_the_localizer_and_asks_for_views() {
 fn another_colour_scheme_or_menu_scale_asks_for_views() {
     let (link, _views, (mut requests, _out, _old)) = rings();
     let localizer = localizer();
-    let mut applied =
-        AppliedLanguage::new(Arc::clone(&localizer), None, Some(link), Theme::default());
+    let mut applied = AppliedLanguage::new(
+        Arc::clone(&localizer),
+        None,
+        Some(link),
+        Theme::default(),
+        slam_osu::RulesProfile::default(),
+    );
     let mut settings = Settings::default();
     let rows = Rows::new(&settings);
     settings.general.colour_scheme = slam_ui::theme::ColourScheme::Blue;
@@ -74,6 +84,7 @@ fn back_to_no_language_is_english() {
         Some("ru".to_owned()),
         None,
         Theme::default(),
+        slam_osu::RulesProfile::default(),
     );
     let settings = Settings::default();
     applied.apply(&settings, &Rows::new(&settings), theme_of(&settings));
@@ -83,7 +94,13 @@ fn back_to_no_language_is_english() {
 #[test]
 fn a_request_the_full_ring_refuses_goes_next_tick() {
     let (link, _views, (mut requests, _out, _old)) = rings();
-    let mut applied = AppliedLanguage::new(localizer(), None, Some(link), Theme::default());
+    let mut applied = AppliedLanguage::new(
+        localizer(),
+        None,
+        Some(link),
+        Theme::default(),
+        slam_osu::RulesProfile::default(),
+    );
     let rows = Rows::new(&Settings::default());
     // Two switches fill the ring; the third waits.
     let mut settings = russian();
@@ -174,8 +191,13 @@ fn take_keeps_the_newest_views_and_gives_the_older_back() {
 fn an_unknown_language_asks_for_no_views() {
     let (link, _views, (mut requests, _out, _old)) = rings();
     let localizer = localizer();
-    let mut applied =
-        AppliedLanguage::new(Arc::clone(&localizer), None, Some(link), Theme::default());
+    let mut applied = AppliedLanguage::new(
+        Arc::clone(&localizer),
+        None,
+        Some(link),
+        Theme::default(),
+        slam_osu::RulesProfile::default(),
+    );
     let mut settings = Settings::default();
     settings.general.language = Some("de".to_owned());
     applied.apply(&settings, &Rows::new(&settings), theme_of(&settings));

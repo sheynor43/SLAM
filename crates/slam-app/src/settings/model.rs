@@ -225,6 +225,13 @@ fn serialize_transitions<S: Serializer>(
     serializer.serialize_str(style.name())
 }
 
+fn serialize_rules_profile<S: Serializer>(
+    profile: &slam_osu::RulesProfile,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(profile.name())
+}
+
 fn serialize_cursor_style<S: Serializer>(
     style: &CursorStyle,
     serializer: S,
@@ -1062,6 +1069,9 @@ impl Thumbnails {
 /// Gameplay options.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Gameplay {
+    /// The rules profile plays follow (ADR-0150).
+    #[serde(serialize_with = "serialize_rules_profile")]
+    pub rules: slam_osu::RulesProfile,
     /// Background dim, 0 ..= 1.
     pub dim: f64,
     /// Beatmap skin textures and configuration (lazer's `BeatmapSkins`): skin elements from the
@@ -1149,6 +1159,7 @@ impl Gameplay {
 impl Default for Gameplay {
     fn default() -> Gameplay {
         Gameplay {
+            rules: slam_osu::RulesProfile::default(),
             dim: BackgroundSettings::default().dim_level,
             beatmap_skins: true,
             beatmap_skin_over_profile: false,

@@ -3,7 +3,7 @@
 //! (ADR-0032).
 
 use slam_osu::mods::{MultiplierContext, MultiplierVersion};
-use slam_osu::{Difficulty, GameplayMod, Mod, ModSet};
+use slam_osu::{Difficulty, GameplayMod, Mod, ModSet, RulesProfile};
 
 /// The difficulty a multiplier is computed against when the beatmap is not known: only
 /// Difficulty Adjust looks at it.
@@ -34,7 +34,7 @@ pub fn default_mod(acronym: &str) -> &'static Mod {
     use std::sync::OnceLock;
     static MODS: OnceLock<HashMap<&'static str, Mod>> = OnceLock::new();
     let mods = MODS.get_or_init(|| {
-        crate::shell::mod_columns()
+        crate::shell::mod_columns(RulesProfile::Lazer)
             .iter()
             .flat_map(|column| column.iter())
             .map(|&acronym| (acronym, Mod::from_acronym(acronym)))

@@ -33,6 +33,7 @@ fn record(total_score: i64) -> Record {
         ]),
         player: "Guest".into(),
         replay: Some("map (1).osr".into()),
+        rules: "lazer".into(),
     }
 }
 
@@ -43,7 +44,7 @@ fn records_round_trip_through_json() {
     let text = std::fs::read_to_string(t.0.join(format!("{HASH}.json"))).unwrap();
     assert!(text.contains("\"version\": 1"), "{text}");
     assert!(text.contains("\"great\": 300"), "{text}");
-    assert_eq!(load_top(&t.0, HASH, 10), [record(5)]);
+    assert_eq!(load_top(&t.0, HASH, 10, RulesProfile::Lazer), [record(5)]);
     assert!(!t.0.join(format!("{HASH}.json.tmp")).exists());
 }
 
@@ -55,7 +56,7 @@ fn a_record_without_a_replay_keeps_null() {
     append(&t.0, HASH, r.clone()).unwrap();
     let text = std::fs::read_to_string(t.0.join(format!("{HASH}.json"))).unwrap();
     assert!(text.contains("\"replay\": null"), "{text}");
-    assert_eq!(load_top(&t.0, HASH, 10), [r]);
+    assert_eq!(load_top(&t.0, HASH, 10, RulesProfile::Lazer), [r]);
 }
 
 #[test]
@@ -64,18 +65,18 @@ fn appending_keeps_the_old_records_and_the_top_is_best_first() {
     for score in [30, 10, 50, 20, 40] {
         append(&t.0, HASH, record(score)).unwrap();
     }
-    let top: Vec<_> = load_top(&t.0, HASH, 3)
+    let top: Vec<_> = load_top(&t.0, HASH, 3, RulesProfile::Lazer)
         .iter()
         .map(|r| r.total_score)
         .collect();
     assert_eq!(top, [50, 40, 30]);
-    assert_eq!(load_top(&t.0, HASH, 10).len(), 5);
+    assert_eq!(load_top(&t.0, HASH, 10, RulesProfile::Lazer).len(), 5);
 }
 
 #[test]
 fn a_missing_file_has_no_scores() {
     let t = TempDir::new("missing");
-    assert!(load_top(&t.0, HASH, 10).is_empty());
+    assert!(load_top(&t.0, HASH, 10, RulesProfile::Lazer).is_empty());
 }
 
 #[test]
@@ -84,14 +85,14 @@ fn an_unreadable_file_is_kept_aside_and_a_new_one_started() {
     std::fs::create_dir_all(&t.0).unwrap();
     let path = t.0.join(format!("{HASH}.json"));
     std::fs::write(&path, "{ not json").unwrap();
-    assert!(load_top(&t.0, HASH, 10).is_empty());
+    assert!(load_top(&t.0, HASH, 10, RulesProfile::Lazer).is_empty());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
     append(&t.0, HASH, record(7)).unwrap();
     assert_eq!(
         std::fs::read_to_string(t.0.join(format!("{HASH}.json.bad"))).unwrap(),
         "{ not json"
     );
-    assert_eq!(load_top(&t.0, HASH, 10), [record(7)]);
+    assert_eq!(load_top(&t.0, HASH, 10, RulesProfile::Lazer), [record(7)]);
 }
 
 #[test]
@@ -100,10 +101,10 @@ fn a_file_of_another_version_is_kept_aside() {
     std::fs::create_dir_all(&t.0).unwrap();
     let path = t.0.join(format!("{HASH}.json"));
     std::fs::write(&path, r#"{"version": 2, "scores": []}"#).unwrap();
-    assert!(load_top(&t.0, HASH, 10).is_empty());
+    assert!(load_top(&t.0, HASH, 10, RulesProfile::Lazer).is_empty());
     append(&t.0, HASH, record(7)).unwrap();
     assert!(t.0.join(format!("{HASH}.json.bad")).exists());
-    assert_eq!(load_top(&t.0, HASH, 10).len(), 1);
+    assert_eq!(load_top(&t.0, HASH, 10, RulesProfile::Lazer).len(), 1);
 }
 
 #[test]
@@ -122,7 +123,7 @@ fn only_a_lowercase_md5_names_a_file() {
     let t = TempDir::new("hash");
     assert!(append(&t.0, "../escape", record(1)).is_err());
     assert!(!t.0.exists() || std::fs::read_dir(&t.0).unwrap().next().is_none());
-    assert!(load_top(&t.0, "../escape", 10).is_empty());
+    assert!(load_top(&t.0, "../escape", 10, RulesProfile::Lazer).is_empty());
 }
 
 #[test]
@@ -202,4 +203,38 @@ fn a_record_saved_without_the_perfect_counts_still_reads() {
     assert!(record.maximum_statistics.is_empty());
     let row = rows_of(&[record]).rows[0].unwrap();
     assert_eq!((row.maximum_combo, row.maximums), (0, [0; StatKind::COUNT]));
+}
+
+#[test]
+fn a_record_saved_without_a_rules_profile_reads_as_lazer() {
+    let json = r#"{"date":1,"total_score":5,"accuracy":0.5,"max_combo":3,"rank":"A",
+        "mods":[],"statistics":{"great":3},"player":"Guest","replay":null}"#;
+    let record: Record = serde_json::from_str(json).unwrap();
+    assert_eq!(record.rules, "lazer");
+}
+
+#[test]
+fn the_top_scores_are_kept_apart_by_rules_profile() {
+    let t = TempDir::new("profiles");
+    let stable = |score| Record {
+        rules: "stable".into(),
+        ..record(score)
+    };
+    let unknown = Record {
+        rules: "fancy".into(),
+        ..record(99)
+    };
+    for r in [record(5), stable(7), record(3), stable(1), unknown] {
+        append(&t.0, HASH, r).unwrap();
+    }
+    let lazer: Vec<_> = load_top(&t.0, HASH, 10, RulesProfile::Lazer)
+        .iter()
+        .map(|r| r.total_score)
+        .collect();
+    let stable: Vec<_> = load_top(&t.0, HASH, 10, RulesProfile::Stable)
+        .iter()
+        .map(|r| r.total_score)
+        .collect();
+    assert_eq!(lazer, [5, 3]);
+    assert_eq!(stable, [7, 1]);
 }

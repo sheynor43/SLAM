@@ -22,12 +22,12 @@ use slam_input::{
     CursorVisibility, InputEvent, InputKind, InputWindow, MouseButton, MouseSettings, TextInput,
     TickMapper, WinKeyBlock, WindowScale, WindowSettings, WindowState, event_ring, sdl_ticks_ns,
 };
-use slam_osu::Difficulty;
 use slam_osu::mods::{
     APPROACH_RATE_STEP, Mod, ModSet, ModType, SPEED_STEP, SliderBounds, SpeedHotkeys,
     change_approach_rate, mods_for,
 };
 use slam_osu::statistics::{adjusted_display_difficulty, round_bpm};
+use slam_osu::{Difficulty, RulesProfile};
 use slam_play::input::Input;
 use slam_play::menu_overlay::MenuCues;
 use slam_play::{
@@ -267,15 +267,31 @@ fn mod_hotkey(scancode: u16) -> Option<SongSelectInput> {
         })
 }
 
-/// The columns of the mod select panel: lazer's mod types, with the mods SLAM has.
-pub fn mod_columns() -> ModColumns {
+/// The Conversion column without Classic, for the stable profile (ADR-0150). Must stay in step
+/// with `mods_for(ModType::Conversion)`; a test checks that.
+const CONVERSION_WITHOUT_CLASSIC: &[&str] = &["DA", "MR"];
+
+/// The columns of the mod select panel: lazer's mod types, with the mods SLAM has and the
+/// profile offers.
+pub fn mod_columns(profile: RulesProfile) -> ModColumns {
     [
         mods_for(ModType::DifficultyReduction),
         mods_for(ModType::DifficultyIncrease),
         mods_for(ModType::Automation),
-        mods_for(ModType::Conversion),
+        match profile {
+            RulesProfile::Lazer => mods_for(ModType::Conversion),
+            RulesProfile::Stable => CONVERSION_WITHOUT_CLASSIC,
+        },
         mods_for(ModType::Fun),
     ]
+}
+
+/// The panel's mods with default settings, by column and tile, for `profile`.
+fn mod_templates(profile: RulesProfile) -> Vec<Vec<Mod>> {
+    mod_columns(profile)
+        .iter()
+        .map(|c| c.iter().map(|a| Mod::from_acronym(a)).collect())
+        .collect()
 }
 
 /// The mods the player can have selected at the most (every tile of the panel).
@@ -520,6 +536,9 @@ pub struct ShellState {
     quit_request: bool,
     /// The mods the next play takes: they outlast a play and the results, and are not saved.
     selected_mods: ModSet,
+    /// The rules profile the mod panel is laid out for (ADR-0150): the settings' choice, followed
+    /// by [`ShellState::sync_rules`]. A play in progress keeps the one it started with.
+    rules: RulesProfile,
     /// The panel's mods with default settings, by column and tile: a toggle clones one
     /// (`Mod::from_acronym` allocates).
     mod_templates: Vec<Vec<Mod>>,
@@ -636,12 +655,12 @@ impl ShellState {
         let mut song_select = SongSelect::new();
         song_select.set_list(Arc::clone(&empty.0), SongFilter::default());
         song_select.set_scanning_text(Arc::clone(&empty.2));
-        *song_select.mods_mut() = ModSelect::new(mod_columns());
+        *song_select.mods_mut() = ModSelect::new(mod_columns(RulesProfile::default()));
         let mut state = ShellState {
             stack: ScreenStack::new(AppScreen::Menu(MainMenu::new())),
             layout: MenuLayout::new(width, height, &theme),
             song_layout: SongSelectLayout::new(width, height, &theme)
-                .with_mod_columns(&mod_columns()),
+                .with_mod_columns(&mod_columns(RulesProfile::default())),
             results_layout: ResultsLayout::new(width, height, &theme),
             builder_layout: slam_ui::skin_builder::BuilderLayout::new(width, height, &theme),
             builder_link: crate::skin_builder::BuilderLink::none(),
@@ -705,10 +724,8 @@ impl ShellState {
             selected_mods: ModSet::new(Vec::with_capacity(SELECTED_MODS_CAPACITY))
                 .unwrap_or_default(),
             preset_mods: Vec::new(),
-            mod_templates: mod_columns()
-                .iter()
-                .map(|c| c.iter().map(|a| Mod::from_acronym(a)).collect())
-                .collect(),
+            rules: RulesProfile::default(),
+            mod_templates: mod_templates(RulesProfile::default()),
             mod_buffer: Vec::with_capacity(SELECTED_MODS_CAPACITY),
             speed_hotkeys: SpeedHotkeys::default(),
             slider_bounds: SliderBounds::default(),
@@ -856,7 +873,7 @@ impl ShellState {
         let read = self
             .details
             .as_mut()
-            .map(|details| details.tick(now_ns, &self.files, followed))
+            .map(|details| details.tick(now_ns, &self.files, followed, self.rules))
             .unwrap_or_default();
         let (statistics, scores) = (read.statistics, read.scores);
         self.beat_timing = read.timing;
@@ -1031,9 +1048,41 @@ impl ShellState {
     pub fn with_settings(mut self, settings: Settings) -> ShellState {
         self.rows = Rows::new(&settings);
         self.settings = settings;
+        self.sync_rules();
         self.refresh_pins();
         self.sync_presets();
         self
+    }
+
+    /// The rules profile of the next play: what the mod panel is laid out for.
+    pub fn rules(&self) -> RulesProfile {
+        self.rules
+    }
+
+    /// Follows the settings' rules profile (the settings screen's edits count at once): lays the
+    /// mod panel out for it and drops the mods it does not offer from the selection, keeping
+    /// the others. A change while a play runs affects the next play only: the play holds the
+    /// mods it started with. Allocates, on that change only.
+    pub fn sync_rules(&mut self) {
+        let rules = self.live_settings().gameplay.rules;
+        if rules == self.rules {
+            return;
+        }
+        self.rules = rules;
+        let was_open = self.song_select.mods().is_open();
+        *self.song_select.mods_mut() = ModSelect::new(mod_columns(rules));
+        if was_open {
+            self.song_select.mods_mut().open();
+        }
+        self.mod_templates = mod_templates(rules);
+        let [width, height] = self.size;
+        self.song_layout =
+            SongSelectLayout::new(width, height, &self.theme).with_mod_columns(&mod_columns(rules));
+        let offered = rules.offered_mods(&self.selected_mods);
+        if offered != self.selected_mods {
+            self.selected_mods.apply_selection(offered.mods());
+        }
+        self.sync_mod_flags();
     }
 
     /// A shell whose settings screen offers the output devices the backend lists (#286).
@@ -1991,8 +2040,8 @@ impl ShellState {
     pub fn set_size(&mut self, width: f32, height: f32) {
         self.size = [width, height];
         self.layout = MenuLayout::new(width, height, &self.theme);
-        self.song_layout =
-            SongSelectLayout::new(width, height, &self.theme).with_mod_columns(&mod_columns());
+        self.song_layout = SongSelectLayout::new(width, height, &self.theme)
+            .with_mod_columns(&mod_columns(self.rules));
         self.lay_out_results();
         self.settings_layout = panel_layout(width, height, &self.theme);
         self.builder_layout = slam_ui::skin_builder::BuilderLayout::new(width, height, &self.theme);
@@ -3673,8 +3722,10 @@ struct PlayHost {
     /// The track still has to be given its plain sound after a play.
     track_reset: bool,
     next_request: u64,
-    /// The options of the play asked of the loader, as request id.
-    play_requested: Option<(u64, PlayOptions)>,
+    /// The options and rules profile of the play asked of the loader, as request id. The
+    /// session takes the profile asked with its request (ADR-0150), so a settings change
+    /// meanwhile affects the next play only.
+    play_requested: Option<(u64, PlayOptions, RulesProfile)>,
     /// The running play prepared again with changed settings (ADR-0096).
     reskin: Reskin,
     /// The window in points, as gameplay input takes it.
@@ -3942,11 +3993,12 @@ impl PlayHost {
             let asked = match map {
                 // A play started on a closed output would never hear its track.
                 Some(map) if self.game.is_none() && !self.switching && !self.no_output => {
+                    // The mods the profile offers, before they reach the beatmap.
                     let options = PlayOptions {
-                        mods: state.selected_mods().clone(),
+                        mods: state.rules().offered_mods(state.selected_mods()),
                         ..state.play_options()
                     };
-                    self.play_requested = Some((self.next_request, options.clone()));
+                    self.play_requested = Some((self.next_request, options.clone(), state.rules()));
                     self.loader
                         .request(self.next_request, map, options, self.audio.sample_rate)
                 }
@@ -4638,9 +4690,16 @@ impl PlayHost {
             PlayfieldLayout::new(self.points[0], self.points[1]),
         );
         input.set_mouse_buttons_disabled(!self.input.mouse_buttons);
+        // The profile asked with this play's request; a play without one (none is known)
+        // takes lazer's, which offers every mod.
+        let profile = match &self.play_requested {
+            Some((request, _, profile)) if *request == id => *profile,
+            _ => RulesProfile::Lazer,
+        };
         let session = Box::new(PlaySession::new(
             &beatmap,
             &mods,
+            profile,
             &self.audio.player,
             input,
             sounds,
@@ -4681,7 +4740,7 @@ impl PlayHost {
             options: self
                 .play_requested
                 .take()
-                .and_then(|(request, options)| (request == id).then_some(options)),
+                .and_then(|(request, options, _)| (request == id).then_some(options)),
         });
     }
 }
@@ -4829,7 +4888,8 @@ impl Shell {
 
     /// Asks for the draw rate the visible screens call for, hands changed settings to the
     /// threads that use them (ADR-0048) and to the saver. Neither blocks nor touches the
-    /// disk; allocates only to ask for another output (ADR-0089).
+    /// disk; allocates only to ask for another output (ADR-0089) and when the rules profile
+    /// changes ([`ShellState::sync_rules`]).
     fn apply_settings(&mut self, now_ns: u64) {
         let settings = self.state.settings();
         self.update_rate.sync(settings);
@@ -4840,6 +4900,7 @@ impl Shell {
         if let Some(host) = &mut self.host {
             host.apply_settings(settings, self.state.volume_muted());
         }
+        self.state.sync_rules();
         let theme = interface_theme(self.state.live_settings(), self.state.settings());
         if self
             .language
@@ -7021,6 +7082,7 @@ fn run_with<B: render::Backend>(
             settings.general.language.clone(),
             language_link,
             theme,
+            settings.gameplay.rules,
         ),
     };
     let draw = View {
