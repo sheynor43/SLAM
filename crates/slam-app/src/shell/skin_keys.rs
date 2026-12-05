@@ -76,6 +76,27 @@ impl ShellState {
             .checked_sub(1)
             .and_then(|i| self.rows.skins().get(i))
             .cloned();
+        self.select_skin(name.clone());
+        if self.settings.skin.hotkey_toast {
+            let shown = name.unwrap_or_else(|| {
+                self.localizer
+                    .as_ref()
+                    .map(|l| l.format("settings-option-default-skin", None).into_owned())
+                    .unwrap_or_default()
+            });
+            self.toast_text = slam_ui::toast::ToastText {
+                key: self.toast_text.key.wrapping_add(1),
+                text: Arc::from(shown),
+            };
+            self.toast.show_dynamic(crate::import::TOAST_SKIN, now_ns);
+        }
+    }
+
+    /// Makes `name` (`None`: the default skin) the skin in use: sets it on the settings
+    /// (a preset belongs to its skin and goes, ADR-0194), has an open settings panel show
+    /// the choice and its presets, and saves the settings. Allocates: a rare action of the
+    /// player.
+    pub(super) fn select_skin(&mut self, name: Option<String>) {
         for settings in std::iter::once(&mut self.settings).chain(self.editing.as_mut()) {
             if settings.skin.name != name {
                 settings.skin.name.clone_from(&name);
@@ -91,25 +112,12 @@ impl ShellState {
                 .screen
                 .set_dropdown(rows::skin_row(), options, selected);
             self.rows.refresh(&mut panel.screen, live);
-            self.list_presets_for(name.clone());
+            self.list_presets_for(name);
         } else {
             self.presets_due = true;
         }
         self.save_request = Some(Box::new(self.settings.clone()));
         self.settings_changed = true;
-        if self.settings.skin.hotkey_toast {
-            let shown = name.unwrap_or_else(|| {
-                self.localizer
-                    .as_ref()
-                    .map(|l| l.format("settings-option-default-skin", None).into_owned())
-                    .unwrap_or_default()
-            });
-            self.toast_text = slam_ui::toast::ToastText {
-                key: self.toast_text.key.wrapping_add(1),
-                text: Arc::from(shown),
-            };
-            self.toast.show_dynamic(crate::import::TOAST_SKIN, now_ns);
-        }
     }
 }
 

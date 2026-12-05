@@ -50,6 +50,10 @@ pub enum ImportError {
     Io(io::Error),
     /// A `.slamhud` that is not imported (ADR-0197).
     HudLayout(crate::hud_layouts::package::PackageError),
+    /// A skin archive with more files than [`SKIN_MAX_FILES`] (ADR-0203).
+    TooManyFiles(usize),
+    /// A skin archive that declares more than [`SKIN_MAX_BYTES`] unpacked (ADR-0203).
+    TooLarge(u64),
 }
 
 impl std::fmt::Display for ImportError {
@@ -62,6 +66,8 @@ impl std::fmt::Display for ImportError {
             ImportError::Archive(e) => write!(f, "archive: {e}"),
             ImportError::Io(e) => write!(f, "{e}"),
             ImportError::HudLayout(e) => write!(f, "HUD layout: {e}"),
+            ImportError::TooManyFiles(n) => write!(f, "too many files in the archive: {n}"),
+            ImportError::TooLarge(n) => write!(f, "the archive unpacks to {n} bytes, too large"),
         }
     }
 }
@@ -95,6 +101,8 @@ pub struct Targets {
 pub struct Report {
     pub path: PathBuf,
     pub result: Result<Kind, ImportError>,
+    /// The folder a skin was imported into (ADR-0203); `None` for the other kinds.
+    pub skin: Option<String>,
 }
 
 /// A file to import, with where it goes.
@@ -107,11 +115,17 @@ pub struct Job {
 /// Imports the file at `path`; on success the file is deleted (a `.slamhud` is kept), on
 /// failure it stays.
 pub fn import(path: &Path, targets: &Targets) -> Result<Kind, ImportError> {
+    import_named(path, targets).map(|(kind, _)| kind)
+}
+
+/// Like [`import`], and tells the name of the skin folder a skin went into.
+pub fn import_named(path: &Path, targets: &Targets) -> Result<(Kind, Option<String>), ImportError> {
     let kind = classify(path).ok_or(ImportError::Unsupported)?;
+    let mut skin = None;
     match kind {
         Kind::Beatmap => {
             let songs = targets.songs.as_deref().ok_or(ImportError::NoFolder)?;
-            extract(path, songs)?;
+            extract(path, songs, false)?;
         }
         Kind::Skin => {
             let skins = targets
@@ -119,7 +133,8 @@ pub fn import(path: &Path, targets: &Targets) -> Result<Kind, ImportError> {
                 .as_deref()
                 .and_then(skins_root)
                 .ok_or(ImportError::NoFolder)?;
-            extract(path, &skins)?;
+            let dir = extract(path, &skins, true)?;
+            skin = dir.file_name().and_then(|n| n.to_str()).map(str::to_owned);
         }
         Kind::Replay => {
             let replays = targets.replays.as_deref().ok_or(ImportError::NoFolder)?;
@@ -139,13 +154,70 @@ pub fn import(path: &Path, targets: &Targets) -> Result<Kind, ImportError> {
                 .import(path, &image_ok)
                 .map_err(ImportError::HudLayout)?;
             // A layout file is kept: it is made to be shared, not a download.
-            return Ok(kind);
+            return Ok((kind, None));
         }
     }
     if let Err(e) = fs::remove_file(path) {
         tracing::warn!("import: cannot delete {}: {e}", path.display());
     }
-    Ok(kind)
+    Ok((kind, skin))
+}
+
+/// The most files a skin archive may hold (ADR-0203).
+pub const SKIN_MAX_FILES: usize = 10_000;
+/// The most unpacked bytes a skin archive may declare (ADR-0203).
+pub const SKIN_MAX_BYTES: u64 = 1 << 30;
+/// The longest skin folder name, in characters.
+const SKIN_NAME_MAX_CHARS: usize = 100;
+
+/// The folder name a skin gets from `name`, made safe on Windows and Unix (ADR-0203):
+/// reserved characters become `_`, spaces and dots at both ends go, a device name gets a
+/// `_`, at most [`SKIN_NAME_MAX_CHARS`] characters. `None` when nothing is left.
+pub fn skin_folder_name(name: &str) -> Option<String> {
+    let mapped: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let edge = |c: char| c == ' ' || c == '.';
+    let trimmed = mapped.trim_matches(edge);
+    let cut: String = trimmed.chars().take(SKIN_NAME_MAX_CHARS).collect();
+    let mut out = cut.trim_end_matches(edge).to_owned();
+    if out.is_empty() {
+        return None;
+    }
+    let device = out.split('.').next().unwrap_or("").to_ascii_uppercase();
+    let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((device.starts_with("COM") || device.starts_with("LPT"))
+            && device.len() == 4
+            && device.as_bytes()[3].is_ascii_digit());
+    if reserved {
+        if out.chars().count() >= SKIN_NAME_MAX_CHARS {
+            out = out.chars().take(SKIN_NAME_MAX_CHARS - 1).collect();
+        }
+        out.push('_');
+    }
+    Some(out)
+}
+
+/// The folder every entry lies in, when there is one: all names start with the same
+/// top-level folder and none is at the root (ADR-0203).
+fn common_root(names: &[&str]) -> Option<String> {
+    let mut root: Option<&str> = None;
+    for name in names {
+        let (top, _) = name.split_once('/')?;
+        match root {
+            None => root = Some(top),
+            Some(r) if r == top => {}
+            Some(_) => return None,
+        }
+    }
+    root.map(str::to_owned)
 }
 
 /// The name of the folder an archive extracts into: its file name without the extension.
@@ -182,8 +254,10 @@ fn create_unique_dir(parent: &Path, stem: &str) -> io::Result<PathBuf> {
 
 /// Extracts the zip `archive` into a new folder in `parent`; returns the folder. The names
 /// come from [`ArchiveReader`] (ADR-0030), which drops unsafe ones; each is checked again
-/// before it is joined onto the folder. A failed extraction removes the folder.
-fn extract(archive: &Path, parent: &Path) -> Result<PathBuf, ImportError> {
+/// before it is joined onto the folder. A failed extraction removes the folder. With `skin`
+/// the archive is a skin (ADR-0203): its limits are checked first, a single common top
+/// folder is stripped and the folder is named by the `skin.ini`'s `Name`.
+fn extract(archive: &Path, parent: &Path, skin: bool) -> Result<PathBuf, ImportError> {
     let mut reader = ArchiveReader::new(BufReader::new(File::open(archive)?))?;
     let entries = reader.entries().to_vec();
     if entries.is_empty() {
@@ -197,10 +271,41 @@ fn extract(archive: &Path, parent: &Path) -> Result<PathBuf, ImportError> {
             return Err(ImportError::UnsafeName(entry.name.clone()));
         }
     }
-    let dir = create_unique_dir(parent, &stem_of(archive))?;
+    let mut strip = 0;
+    let mut stem = stem_of(archive);
+    if skin {
+        if entries.len() > SKIN_MAX_FILES {
+            return Err(ImportError::TooManyFiles(entries.len()));
+        }
+        let total = entries
+            .iter()
+            .fold(0u64, |sum, e| sum.saturating_add(e.size));
+        if total > SKIN_MAX_BYTES {
+            return Err(ImportError::TooLarge(total));
+        }
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        if let Some(root) = common_root(&names) {
+            strip = root.len() + 1;
+        }
+        let ini = entries
+            .iter()
+            .find(|e| e.name[strip..].eq_ignore_ascii_case("skin.ini"));
+        let named = ini
+            .and_then(|e| reader.read_entry(e).ok())
+            .map(|bytes| slam_formats::skin_ini::decode(&bytes).skin.name)
+            .and_then(|name| skin_folder_name(&name));
+        if let Some(name) = named {
+            stem = name;
+        } else if let Some(name) = skin_folder_name(&stem) {
+            stem = name;
+        } else {
+            stem = "skin".to_owned();
+        }
+    }
+    let dir = create_unique_dir(parent, &stem)?;
     let result = (|| -> Result<(), ImportError> {
         for entry in &entries {
-            let dest = dir.join(&entry.name);
+            let dest = dir.join(&entry.name[strip..]);
             if let Some(folder) = dest.parent() {
                 fs::create_dir_all(folder)?;
             }
@@ -322,7 +427,10 @@ impl Importer {
             .name("slam-import".to_owned())
             .spawn(move || {
                 while let Ok(job) = job_rx.recv() {
-                    let result = import(&job.path, &job.targets);
+                    let (result, skin) = match import_named(&job.path, &job.targets) {
+                        Ok((kind, skin)) => (Ok(kind), skin),
+                        Err(e) => (Err(e), None),
+                    };
                     match &result {
                         Ok(kind) => tracing::info!("import: {kind:?} {}", job.path.display()),
                         Err(e) => tracing::warn!("import: {}: {e}", job.path.display()),
@@ -330,6 +438,7 @@ impl Importer {
                     let report = Report {
                         path: job.path,
                         result,
+                        skin,
                     };
                     if report_tx.send(report).is_err() {
                         break;
@@ -514,6 +623,140 @@ pub(crate) mod tests {
         let t = targets(&temp.0);
         assert!(matches!(import(&archive, &t), Ok(Kind::Skin)));
         assert!(temp.0.join("osu/Skins/Cool/skin.ini").exists());
+    }
+
+    fn skin_import(temp: &Temp, archive: &str, entries: &[(&str, &[u8])]) -> (Targets, PathBuf) {
+        let file = temp.0.join(archive);
+        fs::write(&file, raw_zip(entries)).unwrap();
+        let t = targets(&temp.0);
+        let skins = temp.0.join("osu/Skins");
+        let (kind, name) = import_named(&file, &t).unwrap();
+        assert_eq!(kind, Kind::Skin);
+        let dir = skins.join(name.unwrap());
+        (t, dir)
+    }
+
+    #[test]
+    fn one_top_folder_of_a_skin_is_stripped() {
+        let temp = Temp::new("osk-strip");
+        let (_, dir) = skin_import(
+            &temp,
+            "x.osk",
+            &[
+                ("MySkin/skin.ini", b"[General]"),
+                ("MySkin/sub/a.png", b"p"),
+            ],
+        );
+        assert!(dir.join("skin.ini").exists());
+        assert!(dir.join("sub/a.png").exists());
+        assert!(!dir.join("MySkin").exists());
+    }
+
+    #[test]
+    fn a_root_file_cancels_the_strip() {
+        let temp = Temp::new("osk-nostrip");
+        let (_, dir) = skin_import(
+            &temp,
+            "x.osk",
+            &[("skin.ini", b"[General]"), ("MySkin/a.png", b"p")],
+        );
+        assert!(dir.join("MySkin/a.png").exists());
+        let (_, dir) = skin_import(&temp, "y.osk", &[("A/a.png", b"p"), ("B/b.png", b"p")]);
+        assert!(dir.join("A/a.png").exists());
+    }
+
+    #[test]
+    fn the_folder_is_named_by_the_skin_ini() {
+        let temp = Temp::new("osk-name");
+        let (_, dir) = skin_import(
+            &temp,
+            "final.osk",
+            &[("Folder/Skin.INI", b"[General]\nName: Fancy Skin\n")],
+        );
+        assert_eq!(dir.file_name().unwrap(), "Fancy Skin");
+        assert!(dir.join("Skin.INI").exists());
+    }
+
+    #[test]
+    fn a_skin_name_is_made_safe() {
+        let temp = Temp::new("osk-safe");
+        let (_, dir) = skin_import(
+            &temp,
+            "a.osk",
+            &[("skin.ini", b"[General]\nName: ..a<b>:c/d?  \n")],
+        );
+        assert_eq!(dir.file_name().unwrap(), "a_b__c_d_");
+        let (_, dir) = skin_import(&temp, "b.osk", &[("skin.ini", b"[General]\nName: nul\n")]);
+        assert_eq!(dir.file_name().unwrap(), "nul_");
+        assert_eq!(skin_folder_name("COM1.x").as_deref(), Some("COM1.x_"));
+        assert_eq!(skin_folder_name(" . "), None);
+        let long = "é".repeat(150);
+        assert_eq!(skin_folder_name(&long).unwrap().chars().count(), 100);
+    }
+
+    #[test]
+    fn without_a_name_the_archive_stem_is_used() {
+        let temp = Temp::new("osk-stem");
+        let (_, dir) = skin_import(&temp, "Cool.osk", &[("a.png", b"p")]);
+        assert_eq!(dir.file_name().unwrap(), "Cool");
+        let (_, dir) = skin_import(&temp, "Warm.osk", &[("skin.ini", b"[General]\nName:\n")]);
+        assert_eq!(dir.file_name().unwrap(), "Warm");
+    }
+
+    #[test]
+    fn a_taken_skin_name_gets_a_suffix() {
+        let temp = Temp::new("osk-taken");
+        let ini: &[u8] = b"[General]\nName: Same\n";
+        let (_, first) = skin_import(&temp, "a.osk", &[("skin.ini", ini)]);
+        let (_, second) = skin_import(&temp, "b.osk", &[("skin.ini", ini)]);
+        assert_eq!(first.file_name().unwrap(), "Same");
+        assert_eq!(second.file_name().unwrap(), "Same (2)");
+    }
+
+    #[test]
+    fn a_huge_skin_is_rejected_whole() {
+        let temp = Temp::new("osk-limits");
+        let t = targets(&temp.0);
+        let skins = temp.0.join("osu/Skins");
+        let many: Vec<String> = (0..=SKIN_MAX_FILES).map(|i| format!("f{i}.png")).collect();
+        let entries: Vec<(&str, &[u8])> = many.iter().map(|n| (n.as_str(), &b""[..])).collect();
+        let archive = temp.0.join("many.osk");
+        fs::write(&archive, raw_zip(&entries)).unwrap();
+        let result = import(&archive, &t);
+        assert!(
+            matches!(result, Err(ImportError::TooManyFiles(_))),
+            "{result:?}"
+        );
+        assert!(archive.exists());
+        assert!(!skins.join("many").exists());
+        // A declared size over the limit: patch the central directory's sizes.
+        let mut bytes = raw_zip(&[("a.png", b"xx")]);
+        let central = bytes.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        // Uncompressed size sits at offset 24 of the central header.
+        bytes[central + 24..central + 28].copy_from_slice(&u32::MAX.to_le_bytes());
+        let big = temp.0.join("big.osk");
+        fs::write(&big, &bytes).unwrap();
+        let result = import(&big, &t);
+        assert!(
+            matches!(result, Err(ImportError::TooLarge(_))),
+            "{result:?}"
+        );
+        assert!(big.exists());
+        assert!(!skins.join("big").exists());
+        assert!(
+            skins.read_dir().map_or(true, |mut d| d.next().is_none()),
+            "no folder is left"
+        );
+    }
+
+    #[test]
+    fn a_beatmap_with_one_top_folder_is_not_stripped() {
+        let temp = Temp::new("osz-nostrip");
+        let archive = temp.0.join("set.osz");
+        fs::write(&archive, raw_zip(&[("Folder/a.osu", b"x")])).unwrap();
+        let t = targets(&temp.0);
+        assert!(matches!(import(&archive, &t), Ok(Kind::Beatmap)));
+        assert!(t.songs.unwrap().join("set/Folder/a.osu").exists());
     }
 
     #[test]
