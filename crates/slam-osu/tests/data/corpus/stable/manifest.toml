@@ -1,0 +1,42 @@
+# Small stable sample of the replay corpus: replays SLAM judges exactly, strict in CI.
+# Played by the SLAM author in osu!stable; maps by their mappers, for testing only.
+
+[[replay]]
+file = "replays/pekorap-hr.osr"
+map_sha256 = "c079882feac1cca798a47423b8e3e7607c422fed8d8cdf57ef474903057feb1c"
+source = "stable"
+client_version = "20260924"
+notes = "HR; player SheynOR"
+ci = true
+
+[[replay]]
+file = "replays/dead-end-nm.osr"
+map_sha256 = "77db4f2203f5d0a3698c03217e72ba9e6c06f7e6ef4615d37efa4efcb6841e8f"
+source = "stable"
+client_version = "20260924"
+notes = "NM; player SheynOR"
+ci = true
+
+[[replay]]
+file = "replays/idola-no-circus-hr.osr"
+map_sha256 = "77643273d8d8bcd064a0dd38774e54eaa0f0d070137edcd9fffa803720803fa0"
+source = "stable"
+client_version = "20260924"
+notes = "HR; player SheynOR"
+ci = true
+
+[[replay]]
+file = "replays/el-mismo-sol-hr.osr"
+map_sha256 = "301304ccd812fe16822b6927c9e6f99c9490d8c81364ef9a6fca1b9642aa5e1b"
+source = "stable"
+client_version = "20260924"
+notes = "HR; player SheynOR"
+ci = true
+
+[[replay]]
+file = "replays/tetoris-hr.osr"
+map_sha256 = "924cdd29a0f8d5077b93f94458116471c700404a24953a0ee752b607783923d6"
+source = "stable"
+client_version = "20260924"
+notes = "HR; player SheynOR"
+ci = true

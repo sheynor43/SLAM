@@ -13,7 +13,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use slam_formats::osr::{self, Replay, ScoreRank};
 use slam_formats::osu;
-use slam_osu::judgement::{HitResult, JudgementLog, Statistics};
+use slam_osu::judgement::{HitResult, Judgement, JudgementLog, Statistics};
 use slam_osu::mods::{FIRST_LAZER_VERSION, MultiplierVersion};
 use slam_osu::replay::{ReplayInput, Rules, Simulator, UPDATE_INTERVAL};
 use slam_osu::rules::OsuRules;
@@ -193,11 +193,12 @@ pub enum Outcome {
         diffs: Vec<Diff>,
         first_divergence: Divergence,
     },
-    StableWithinTolerance {
+    /// Stable replay whose counts or max combo differ from its header. Never fails the run
+    /// until SLAM has the stable rules (ADR-0150); a `ci = true` stable entry is strict and
+    /// mismatches as [`Outcome::Mismatch`] instead.
+    StableMismatch {
         diffs: Vec<Diff>,
-    },
-    StableOutsideTolerance {
-        diffs: Vec<Diff>,
+        first_divergence: Divergence,
     },
     /// Not comparable; the reason is shown. Never fails the run.
     Skipped(String),
@@ -245,12 +246,16 @@ impl Report {
         self.count(|o| matches!(o, Outcome::Skipped(_)))
     }
 
-    pub fn stable_within(&self) -> usize {
-        self.count(|o| matches!(o, Outcome::StableWithinTolerance { .. }))
+    pub fn stable_mismatched(&self) -> usize {
+        self.count(|o| matches!(o, Outcome::StableMismatch { .. }))
     }
 
-    pub fn stable_outside(&self) -> usize {
-        self.count(|o| matches!(o, Outcome::StableOutsideTolerance { .. }))
+    /// Stable entries in the report, whatever their outcome.
+    pub fn stable_entries(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|e| e.name.starts_with("stable/"))
+            .count()
     }
 
     /// Lazer entries compared: matched, within tolerance, known or mismatched.
@@ -278,8 +283,8 @@ impl Report {
         within > WITHIN_TOLERANCE_SLACK && within * 4 > self.lazer_compared()
     }
 
-    /// Any lazer mismatch, any error, or too many entries within tolerance; stable differences
-    /// never fail the run.
+    /// Any mismatch (lazer, or a strict stable entry), any error, or too many entries within
+    /// tolerance; [`Outcome::StableMismatch`] never fails the run.
     pub fn failed(&self) -> bool {
         self.mismatched() > 0 || self.errors() > 0 || self.too_many_within_tolerance()
     }
@@ -297,17 +302,22 @@ impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(
             f,
-            "corpus: total {}, matched {}, within tolerance {}, known divergences {}, mismatched {}, errors {}, stable within tolerance {}, stable outside tolerance {}, skipped {}",
+            "corpus: total {}, matched {}, within tolerance {}, known divergences {}, mismatched {}, errors {}, stable mismatched {}, skipped {}",
             self.entries.len(),
             self.matched(),
             self.within_tolerance(),
             self.known(),
             self.mismatched(),
             self.errors(),
-            self.stable_within(),
-            self.stable_outside(),
+            self.stable_mismatched(),
             self.skipped(),
         )?;
+        if self.stable_entries() > 0 {
+            writeln!(
+                f,
+                "stable: 300/100/50/miss and max combo compared exactly; the ScoreV1 score is not compared yet (no ScoreV1 in SLAM)"
+            )?;
+        }
         if self.too_many_within_tolerance() {
             writeln!(
                 f,
@@ -347,13 +357,13 @@ impl fmt::Display for Report {
                     write_diffs(f, diffs)?;
                     writeln!(f, "  earliest provable divergence: {first_divergence}")?;
                 }
-                Outcome::StableWithinTolerance { diffs } => {
-                    writeln!(f, "\n{}: stable, within tolerance", e.name)?;
+                Outcome::StableMismatch {
+                    diffs,
+                    first_divergence,
+                } => {
+                    writeln!(f, "\n{}: stable mismatch", e.name)?;
                     write_diffs(f, diffs)?;
-                }
-                Outcome::StableOutsideTolerance { diffs } => {
-                    writeln!(f, "\n{}: stable, OUTSIDE tolerance", e.name)?;
-                    write_diffs(f, diffs)?;
+                    writeln!(f, "  earliest provable divergence: {first_divergence}")?;
                 }
                 Outcome::Skipped(reason) => writeln!(f, "\n{}: skipped, {reason}", e.name)?,
                 Outcome::Error(msg) => writeln!(f, "\n{}: ERROR {msg}", e.name)?,
@@ -369,8 +379,9 @@ fn rules_for(beatmap: &Beatmap, mods: &ModSet) -> OsuRules {
     OsuRules::new(beatmap, mods)
 }
 
-/// Runs the corpus under `root`. `filter` is a case-sensitive substring of an entry's `file`
-/// (empty selects all); `ci_only` keeps only entries with `ci = true`.
+/// Runs the corpus under `root`. `filter` is a case-sensitive substring of an entry's
+/// `source/file` path (empty selects all, `stable/` only the stable corpus); `ci_only` keeps
+/// only entries with `ci = true`.
 pub fn run_corpus(root: &Path, filter: &str, ci_only: bool) -> Report {
     let mut report = Report::default();
     for source in [Source::Lazer, Source::Stable] {
@@ -401,11 +412,15 @@ pub fn run_corpus(root: &Path, filter: &str, ci_only: bool) -> Report {
             }
         };
         for entry in entries {
-            if !entry.file.contains(filter) || (ci_only && !entry.ci) {
+            let name = format!("{}/{}", source.dir(), entry.file);
+            if !name.contains(filter) || (ci_only && !entry.ci) {
                 continue;
             }
-            let name = format!("{}/{}", source.dir(), entry.file);
             let outcome = match run_entry(&dir, source, &entry) {
+                // A strict entry guards a known result: it must be compared, not skipped.
+                Ok(Outcome::Skipped(reason)) if entry.ci && source == Source::Stable => {
+                    Outcome::Error(format!("strict ci entry skipped: {reason}"))
+                }
                 Ok(o) => o,
                 Err(e) => Outcome::Error(e),
             };
@@ -593,6 +608,10 @@ fn run_entry(dir: &Path, manifest_source: Source, entry: &RawEntry) -> Result<Ou
     if mods.has_automation() {
         return Ok(Outcome::Skipped("automation mods".to_owned()));
     }
+    // `compare_stable` folds top-level results, which only Classic gives sliders and spinners.
+    if source == Source::Stable && !mods.mods().iter().any(|m| m.acronym() == "CL") {
+        return Err("stable replay without Classic".into());
+    }
     let rules = rules_for(&beatmap, &mods);
     // Stable replays carry a ScoreV1 score, which SLAM does not compute.
     let compare_score_of = info
@@ -637,7 +656,7 @@ fn run_entry(dir: &Path, manifest_source: Source, entry: &RawEntry) -> Result<Ou
             let outcome = with_score_diffs(outcome, score_diffs, has_tolerated_misses(&log));
             with_known_divergence(outcome, entry.known_divergence.as_ref())
         }
-        None => Ok(compare_stable(&replay, &log)),
+        None => Ok(strict_if_ci(compare_stable(&replay, &log), entry.ci)),
     }
 }
 
@@ -966,53 +985,105 @@ fn first_divergence(expected: &[i64; HitResult::COUNT], log: &JudgementLog) -> D
     Divergence::Undershoot
 }
 
-/// Informational comparison against the legacy counts of a stable replay.
+/// A `ci = true` stable entry is strict: its mismatch fails the run. Such entries are chosen
+/// among the replays SLAM already judges exactly, so they guard against regressions.
+pub fn strict_if_ci(outcome: Outcome, ci: bool) -> Outcome {
+    match outcome {
+        Outcome::StableMismatch {
+            diffs,
+            first_divergence,
+        } if ci => Outcome::Mismatch {
+            diffs,
+            first_divergence,
+        },
+        other => other,
+    }
+}
+
+/// The stable verdict: exact comparison of the 300/100/50/miss counts and max combo with the
+/// replay header (ADR-0150).
 ///
 /// Stable replays are played with Classic (added by `ModSet::from_replay_parts` for versions
 /// below `FIRST_LAZER_VERSION`), and `rules_for` must honour the mods. The fold assumes that
 /// sliders and spinners get a top-level Great/Ok/Meh/Miss, as Classic gives.
 pub fn compare_stable(replay: &Replay, log: &JudgementLog) -> Outcome {
-    let mut got = [0i64; 4]; // 300, 100, 50, miss
-    for j in log.events().iter().filter(|j| j.object.nested.is_none()) {
-        match j.result {
-            HitResult::Great => got[0] += 1,
-            HitResult::Ok => got[1] += 1,
-            HitResult::Meh => got[2] += 1,
-            HitResult::Miss => got[3] += 1,
-            _ => {}
+    let mut got = [0i64; 4];
+    for j in top_level(log) {
+        if let Some(i) = stable_slot(j.result) {
+            got[i] += 1;
         }
     }
-    // (name, expected, got, relative tolerance in percent, absolute minimum)
-    let rows = [
-        ("300", i64::from(replay.count_300), got[0], 1, 1),
-        ("100", i64::from(replay.count_100), got[1], 1, 1),
-        ("50", i64::from(replay.count_50), got[2], 1, 1),
-        ("miss", i64::from(replay.count_miss), got[3], 1, 1),
-        (
-            "max combo",
-            i64::from(replay.max_combo),
-            i64::from(log.statistics().max_combo),
-            2,
-            2,
-        ),
+    let expected = [
+        i64::from(replay.count_300),
+        i64::from(replay.count_100),
+        i64::from(replay.count_50),
+        i64::from(replay.count_miss),
     ];
     let mut diffs = Vec::new();
-    let mut within = true;
-    for (name, expected, got, percent, minimum) in rows {
-        if expected == got {
-            continue;
+    for (i, name) in ["300", "100", "50", "miss"].into_iter().enumerate() {
+        if expected[i] != got[i] {
+            diffs.push(Diff {
+                name: name.into(),
+                expected: expected[i],
+                got: got[i],
+            });
         }
-        let tolerance = minimum.max((expected * percent + 99) / 100);
-        within &= (expected - got).abs() <= tolerance;
+    }
+    let counts_match = diffs.is_empty();
+    let got_combo = i64::from(log.statistics().max_combo);
+    if i64::from(replay.max_combo) != got_combo {
         diffs.push(Diff {
-            name: name.into(),
-            expected,
-            got,
+            name: "max combo".into(),
+            expected: i64::from(replay.max_combo),
+            got: got_combo,
         });
     }
-    match (diffs.is_empty(), within) {
-        (true, _) => Outcome::Match,
-        (false, true) => Outcome::StableWithinTolerance { diffs },
-        (false, false) => Outcome::StableOutsideTolerance { diffs },
+    if diffs.is_empty() {
+        return Outcome::Match;
     }
+    let first_divergence = if counts_match {
+        combo_divergence(u32::from(replay.max_combo), log)
+    } else {
+        stable_first_divergence(&expected, log)
+    };
+    Outcome::StableMismatch {
+        diffs,
+        first_divergence,
+    }
+}
+
+/// The judgements of top-level objects: the only ones a stable header counts.
+fn top_level(log: &JudgementLog) -> impl Iterator<Item = &Judgement> {
+    log.events().iter().filter(|j| j.object.nested.is_none())
+}
+
+/// The header count a top-level result goes to: 300, 100, 50, miss.
+fn stable_slot(result: HitResult) -> Option<usize> {
+    match result {
+        HitResult::Great => Some(0),
+        HitResult::Ok => Some(1),
+        HitResult::Meh => Some(2),
+        HitResult::Miss => Some(3),
+        _ => None,
+    }
+}
+
+/// The first top-level judgement pushing a header count over its expected total.
+fn stable_first_divergence(expected: &[i64; 4], log: &JudgementLog) -> Divergence {
+    let mut running = [0i64; 4];
+    for j in top_level(log) {
+        let Some(i) = stable_slot(j.result) else {
+            continue;
+        };
+        running[i] += 1;
+        if running[i] > expected[i] {
+            return Divergence::Object {
+                index: j.object.index,
+                nested: None,
+                time: j.time,
+                result: j.result,
+            };
+        }
+    }
+    Divergence::Undershoot
 }

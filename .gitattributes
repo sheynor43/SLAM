@@ -1,2 +1,4 @@
 # Linux packaging files are read by Linux tools and compared byte for byte in tests.
 packaging/linux/** text eol=lf
+# Corpus maps are hashed byte for byte: keep their line endings.
+crates/slam-osu/tests/data/corpus/** -text
