@@ -252,6 +252,14 @@ fn create_unique_dir(parent: &Path, stem: &str) -> io::Result<PathBuf> {
     ))
 }
 
+/// Whether an archive entry is macOS Finder metadata: anything under a top-level
+/// `__MACOSX/` folder.
+fn is_macos_metadata(name: &str) -> bool {
+    name.split('/')
+        .next()
+        .is_some_and(|top| top.eq_ignore_ascii_case("__MACOSX"))
+}
+
 /// Extracts the zip `archive` into a new folder in `parent`; returns the folder. The names
 /// come from [`ArchiveReader`] (ADR-0030), which drops unsafe ones; each is checked again
 /// before it is joined onto the folder. A failed extraction removes the folder. With `skin`
@@ -259,7 +267,12 @@ fn create_unique_dir(parent: &Path, stem: &str) -> io::Result<PathBuf> {
 /// folder is stripped and the folder is named by the `skin.ini`'s `Name`.
 fn extract(archive: &Path, parent: &Path, skin: bool) -> Result<PathBuf, ImportError> {
     let mut reader = ArchiveReader::new(BufReader::new(File::open(archive)?))?;
-    let entries = reader.entries().to_vec();
+    let mut entries = reader.entries().to_vec();
+    if skin {
+        // macOS Finder adds resource forks under `__MACOSX/`; they are not part of the
+        // skin and would keep its wrapping folder from being stripped (ADR-0203).
+        entries.retain(|e| !is_macos_metadata(&e.name));
+    }
     if entries.is_empty() {
         return Err(ImportError::Empty);
     }
@@ -747,6 +760,24 @@ pub(crate) mod tests {
             skins.read_dir().map_or(true, |mut d| d.next().is_none()),
             "no folder is left"
         );
+    }
+
+    #[test]
+    fn macos_metadata_is_left_out_of_a_skin() {
+        let temp = Temp::new("osk-macosx");
+        let (_, dir) = skin_import(
+            &temp,
+            "x.osk",
+            &[
+                ("MySkin/skin.ini", b"[General]\nName: Mac\n"),
+                ("MySkin/a.png", b"p"),
+                ("__MACOSX/MySkin/._a.png", b"r"),
+            ],
+        );
+        assert_eq!(dir.file_name().unwrap(), "Mac");
+        assert!(dir.join("a.png").exists());
+        assert!(!dir.join("__MACOSX").exists());
+        assert!(!dir.join("MySkin").exists());
     }
 
     #[test]
