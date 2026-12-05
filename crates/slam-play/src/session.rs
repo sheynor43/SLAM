@@ -16,7 +16,7 @@ use slam_osu::hit_events::{HitErrorSummary, HitEvents};
 use slam_osu::judgement::{HitResult, JudgementLog, Statistics};
 use slam_osu::lead_in::{IntroSkip, earliest_start_time, gameplay_start_time};
 use slam_osu::replay::{ActionEvent, Actions, InputFrame, ReplayRecorder, Rules, StepInput};
-use slam_osu::rules::OsuRules;
+use slam_osu::rules::{OsuRules, RulesOptions};
 use slam_osu::scoring::{ScoreProcessor, ScoreRank};
 use slam_osu::{Beatmap, HealthProcessor, ModSet, RulesProfile, Vec2};
 use slam_render::atlas::AtlasRegion;
@@ -618,7 +618,9 @@ impl PlaySession {
     /// `track` controls. `mods` must be ones `profile` offers
     /// ([`RulesProfile::offered_mods`]). Call it off the hot paths.
     ///
-    /// Until the stable rules land, the stable profile judges by lazer's rules (ADR-0150).
+    /// The stable profile has stable's note lock and timing ([`OsuRules::for_profile`]); its
+    /// sliders, spinners, health and score still follow lazer's rules until those parts of
+    /// the stable rules land (ADR-0150).
     pub fn new(
         beatmap: &Beatmap,
         mods: &ModSet,
@@ -633,7 +635,7 @@ impl PlaySession {
             *mods,
             "mods the profile does not offer"
         );
-        let rules = OsuRules::new(beatmap, mods);
+        let rules = OsuRules::for_profile(beatmap, mods, profile);
         let log = JudgementLog::with_capacity(rules.max_judgements());
         let health = HealthProcessor::for_play(beatmap, mods);
         let score = ScoreProcessor::for_play(beatmap, mods);
@@ -791,6 +793,12 @@ impl PlaySession {
     /// The rules profile of the play, fixed when it was made.
     pub fn profile(&self) -> RulesProfile {
         self.profile
+    }
+
+    /// The options the play's rules judge by: those of its profile and mods
+    /// ([`RulesOptions::for_profile`]).
+    pub fn rules_options(&self) -> RulesOptions {
+        self.rules.options()
     }
 
     /// Game time the clock starts at: 0, or earlier for the first object's fade-in and the

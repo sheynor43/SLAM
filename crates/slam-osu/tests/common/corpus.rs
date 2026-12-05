@@ -18,7 +18,7 @@ use slam_osu::mods::{FIRST_LAZER_VERSION, MultiplierVersion};
 use slam_osu::replay::{ReplayInput, Rules, Simulator, UPDATE_INTERVAL};
 use slam_osu::rules::OsuRules;
 use slam_osu::scoring::{ScoreProcessor, ScoringOptions};
-use slam_osu::{Beatmap, GameplayMod, HealthProcessor, ModSet};
+use slam_osu::{Beatmap, GameplayMod, HealthProcessor, ModSet, RulesProfile};
 
 /// Steps allowed on top of the replay's frames and twice the update steps of the map's length.
 ///
@@ -373,10 +373,14 @@ impl fmt::Display for Report {
     }
 }
 
-/// The rules the corpus is simulated with. They honour `mods` (Classic included: stable
-/// replays get it from `ModSet::from_replay_parts`).
-fn rules_for(beatmap: &Beatmap, mods: &ModSet) -> OsuRules {
-    OsuRules::new(beatmap, mods)
+/// The rules the corpus is simulated with: stable replays by the stable profile (ADR-0150),
+/// lazer replays by the lazer profile, which honours `mods` (Classic included).
+fn rules_for(beatmap: &Beatmap, mods: &ModSet, source: Source) -> OsuRules {
+    let profile = match source {
+        Source::Lazer => RulesProfile::Lazer,
+        Source::Stable => RulesProfile::Stable,
+    };
+    OsuRules::for_profile(beatmap, mods, profile)
 }
 
 /// Runs the corpus under `root`. `filter` is a case-sensitive substring of an entry's
@@ -612,7 +616,7 @@ fn run_entry(dir: &Path, manifest_source: Source, entry: &RawEntry) -> Result<Ou
     if source == Source::Stable && !mods.mods().iter().any(|m| m.acronym() == "CL") {
         return Err("stable replay without Classic".into());
     }
-    let rules = rules_for(&beatmap, &mods);
+    let rules = rules_for(&beatmap, &mods, source);
     // Stable replays carry a ScoreV1 score, which SLAM does not compute.
     let compare_score_of = info
         .as_ref()
@@ -1003,9 +1007,8 @@ pub fn strict_if_ci(outcome: Outcome, ci: bool) -> Outcome {
 /// The stable verdict: exact comparison of the 300/100/50/miss counts and max combo with the
 /// replay header (ADR-0150).
 ///
-/// Stable replays are played with Classic (added by `ModSet::from_replay_parts` for versions
-/// below `FIRST_LAZER_VERSION`), and `rules_for` must honour the mods. The fold assumes that
-/// sliders and spinners get a top-level Great/Ok/Meh/Miss, as Classic gives.
+/// Stable replays are played by the stable profile (`rules_for`), whose sliders, like
+/// Classic's, and spinners get a top-level Great/Ok/Meh/Miss, which the fold assumes.
 pub fn compare_stable(replay: &Replay, log: &JudgementLog) -> Outcome {
     let mut got = [0i64; 4];
     for j in top_level(log) {

@@ -1,8 +1,9 @@
 //! The rules profile: which game's rules a play follows (ADR-0150).
 //!
 //! The profile is a setting for the whole game, not a mod: it is chosen before a play and
-//! does not change during it. Until the stable rules land, a play in the stable profile is
-//! judged by lazer's rules without Classic.
+//! does not change during it. The stable profile has stable's note lock and timing of circles
+//! and slider heads ([`crate::rules::HitPolicy::Stable`]); its sliders, spinners, health and
+//! score follow lazer's rules until those parts of the stable rules land.
 
 use crate::mods::{GameplayMod, ModSet};
 

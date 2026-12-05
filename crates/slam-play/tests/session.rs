@@ -4013,7 +4013,6 @@ fn a_layout_with_two_meters_draws_without_allocating() {
 #[test]
 fn the_profile_is_kept_by_the_play_and_its_attempt() {
     let map = beatmap();
-    let mut results = Vec::new();
     for profile in RulesProfile::ALL {
         let track = Track::default();
         let session = session_with_profile(
@@ -4031,13 +4030,10 @@ fn the_profile_is_kept_by_the_play_and_its_attempt() {
             T0,
         );
         let (mut session, _, _) = run_events(&events, session, track, MS, end, |_| {});
-        let played = session.results().expect("the play passed");
+        assert!(session.results().is_some(), "the play passed");
         let attempt = session.take_finished_attempt().expect("the play passed");
         assert_eq!(attempt.profile(), profile);
-        results.push((played.score, played.statistics));
     }
-    // Until the stable rules land, the stable profile judges by lazer's rules (ADR-0150).
-    assert_eq!(results[0], results[1]);
 }
 
 #[test]
@@ -4053,6 +4049,27 @@ fn the_stable_profile_refuses_classic() {
         Offsets::default(),
         mods(vec![classic]),
         RulesProfile::Stable,
+    );
+}
+
+#[test]
+fn the_play_judges_by_the_rules_of_its_profile() {
+    use slam_osu::rules::{HitPolicy, RulesOptions};
+
+    let map = beatmap();
+    let track = Track::default();
+    let stable = session_with_profile(
+        &map,
+        &track,
+        Offsets::default(),
+        ModSet::default(),
+        RulesProfile::Stable,
+    );
+    assert_eq!(stable.rules_options().policy, HitPolicy::Stable);
+    let lazer = session(&map, &track);
+    assert_eq!(
+        lazer.rules_options(),
+        RulesOptions::for_mods(&ModSet::default())
     );
 }
 
@@ -4760,6 +4777,28 @@ fn autoplay_plays_the_map_perfectly_without_input() {
         // The game moved the cursor.
         assert!(cursors.windows(2).any(|w| w[0] != w[1]));
     }
+}
+
+#[test]
+fn a_perfect_play_in_the_stable_profile_gets_full_accuracy_and_score() {
+    // Health and scoring take their slider behaviour from the mods, so must the rules: a
+    // perfect play on a map with sliders reaches the maximum.
+    let map = beatmap();
+    let autoplay = mods(vec![slam_osu::mods::Mod::Autoplay]);
+    let mut scores = Vec::new();
+    for profile in RulesProfile::ALL {
+        let track = Track::default();
+        let session =
+            session_with_profile(&map, &track, Offsets::default(), autoplay.clone(), profile);
+        let end = end_ns(&map, session.start_time());
+        let (session, _, _) = run_events(&[], session, track, MS, end, |_| {});
+        let score = session.score();
+        assert_eq!(score.accuracy(), 1.0, "{profile:?}");
+        assert_eq!(score.rank(&autoplay), slam_osu::scoring::ScoreRank::X);
+        scores.push(score.total_score_without_mods());
+    }
+    // Full score (with the spinner's bonus) in both profiles.
+    assert_eq!(scores[0], scores[1]);
 }
 
 /// The default binding of the smoke key, pressed or released at `time_ns`.
