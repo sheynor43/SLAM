@@ -126,6 +126,28 @@ fn run_game(args: Vec<String>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // A second launch with files hands them to the running game and leaves (ADR-0204).
+    #[cfg(windows)]
+    if !parsed.open.is_empty() {
+        // Explorer gave this process the right to take the foreground; passing it on lets
+        // the running game raise its window instead of only flashing its taskbar button.
+        // SAFETY: no pointers; a failure only leaves the window behind.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(
+                windows_sys::Win32::UI::WindowsAndMessaging::ASFW_ANY,
+            )
+        };
+    }
+    if !parsed.open.is_empty()
+        && let Some(dirs) = dirs.as_ref()
+        && slam_app::instance::try_forward(&dirs.data, &parsed.open)
+    {
+        tracing::info!(
+            "instance: handed {} file(s) to the running game",
+            parsed.open.len()
+        );
+        return ExitCode::SUCCESS;
+    }
     let ended = std::panic::catch_unwind(move || {
         logging::debug_panic();
         shell::run(shell::load_settings(parsed.songs), parsed.open)

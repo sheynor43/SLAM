@@ -396,6 +396,12 @@ pub fn toast_keys() -> &'static [(&'static str, Option<&'static str>)] {
         ),
         // `TOAST_SKIN`: the hint line is the skin's name, given when shown (ADR-0201).
         ("toast-skin-switched", None),
+        // The file associations' (ADR-0204), `TOAST_ASSOC_*`; the failure's hint line is the
+        // reason, given when shown.
+        ("file-assoc-offer", Some("file-assoc-offer-hint")),
+        ("file-assoc-on", None),
+        ("file-assoc-off", None),
+        ("file-assoc-failed", None),
     ]
 }
 
@@ -410,6 +416,13 @@ pub const TOAST_LAYOUT_IMPORTED: u8 = 12;
 pub const TOAST_LAYOUT_OFFER: u8 = 13;
 /// The toast of a skin switched by a key; its hint line is the skin's name (ADR-0201).
 pub const TOAST_SKIN: u8 = 14;
+/// The toast offering to open osu! files with SLAM: a press turns it on (ADR-0204).
+pub const TOAST_ASSOC_OFFER: u8 = 15;
+/// The toast of finished registration and removal of the associations.
+pub const TOAST_ASSOC_ON: u8 = 16;
+pub const TOAST_ASSOC_OFF: u8 = 17;
+/// The toast of a failed one; its hint line is the reason.
+pub const TOAST_ASSOC_FAILED: u8 = 18;
 /// The toast of a failed import.
 pub const TOAST_IMPORT_FAILED: u8 = 4;
 
@@ -476,16 +489,28 @@ impl Importer {
 /// thread polls.
 pub struct Drops(Receiver<PathBuf>);
 
+/// The window thread's callback that fills the drop queue.
+pub type DropCallback = Box<dyn FnMut(PathBuf)>;
+
 /// A drop queue and the callback that fills it, for
 /// [`slam_input::InputWindow::set_drop_callback`].
 pub fn drop_queue() -> (Drops, Box<dyn FnMut(PathBuf)>) {
+    let (drops, callback, _) = drop_queue_with_sender();
+    (drops, callback)
+}
+
+/// [`drop_queue`] plus a sender into the same queue, for the thread that receives files from
+/// a second instance (ADR-0204).
+pub fn drop_queue_with_sender() -> (Drops, DropCallback, Sender<PathBuf>) {
     let (tx, rx) = channel();
+    let sender = tx.clone();
     (
         Drops(rx),
         Box::new(move |path| {
             // The receiver is gone only when the shell is.
             let _ = tx.send(path);
         }),
+        sender,
     )
 }
 
@@ -877,11 +902,21 @@ pub(crate) mod tests {
 
     #[test]
     fn every_variant_has_toast_keys() {
-        assert_eq!(toast_keys().len(), 15);
-        assert_eq!(usize::from(TOAST_SKIN), toast_keys().len() - 1);
+        assert_eq!(toast_keys().len(), 19);
+        assert_eq!(usize::from(TOAST_SKIN), 14);
+        assert_eq!(usize::from(TOAST_ASSOC_FAILED), toast_keys().len() - 1);
+        assert_eq!(
+            toast_keys()[usize::from(TOAST_ASSOC_OFFER)].0,
+            "file-assoc-offer"
+        );
+        assert_eq!(toast_keys()[usize::from(TOAST_ASSOC_ON)].0, "file-assoc-on");
+        assert_eq!(
+            toast_keys()[usize::from(TOAST_ASSOC_OFF)].0,
+            "file-assoc-off"
+        );
         assert_eq!(usize::from(TOAST_PIN_FULL), 8);
         assert_eq!(usize::from(crate::shell::TOAST_UPDATE_READY), 10);
-        assert_eq!(usize::from(TOAST_LAYOUT_OFFER), toast_keys().len() - 2);
+        assert_eq!(usize::from(TOAST_LAYOUT_OFFER), 13);
         assert_eq!(
             toast_keys()[usize::from(TOAST_IMPORT_FAILED)].0,
             "import-failed"

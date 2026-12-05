@@ -447,6 +447,9 @@ pub enum Row {
     FeedbackFeature,
     /// Whether the Discord status shows what the player does; applies live (ADR-0170).
     DiscordPresence,
+    /// Whether SLAM opens osu! files by double click; registers or removes the OS
+    /// associations when the panel closes (ADR-0204).
+    FileAssociations,
     /// Whether SLAM looks for a newer version at start (ADR-0185).
     UpdatesCheck,
     /// Which releases are offered (ADR-0185).
@@ -466,7 +469,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 133] = [
+    pub const ALL: [Row; 134] = [
         Row::MasterVolume,
         Row::MusicVolume,
         Row::MenuMusic,
@@ -594,6 +597,7 @@ impl Row {
         Row::FeedbackBug,
         Row::FeedbackFeature,
         Row::DiscordPresence,
+        Row::FileAssociations,
         Row::UpdatesCheck,
         Row::UpdatesChannel,
         Row::UpdatesStatus,
@@ -697,6 +701,7 @@ impl Row {
                     | Row::WindowedSize
                     | Row::Language
                     | Row::Sensitivity
+                    | Row::FileAssociations
                     | Row::UpdatesCheck
                     | Row::UpdatesChannel
                     | Row::UpdatesStatus
@@ -838,6 +843,7 @@ impl Row {
             | Row::FeedbackBug
             | Row::FeedbackFeature
             | Row::DiscordPresence
+            | Row::FileAssociations
             | Row::UpdatesCheck
             | Row::UpdatesChannel
             | Row::UpdatesStatus
@@ -975,6 +981,7 @@ impl Row {
             Row::FeedbackBug => "settings-feedback-bug",
             Row::FeedbackFeature => "settings-feedback-feature",
             Row::DiscordPresence => "settings-feedback-discord",
+            Row::FileAssociations => "settings-feedback-file-associations",
             Row::UpdatesCheck => "settings-updates-check",
             Row::UpdatesChannel => "settings-updates-channel",
             Row::UpdatesStatus => "settings-updates-status",
@@ -1553,6 +1560,9 @@ impl Rows {
             Row::NotFullscreenNote => RowKind::Note,
             Row::DiscordPresence => RowKind::Toggle {
                 value: s.general.discord_presence,
+            },
+            Row::FileAssociations => RowKind::Toggle {
+                value: s.general.file_associations,
             },
             Row::MasterVolume => percent(s.audio.master_volume),
             Row::MusicVolume => percent(s.audio.music_volume),
@@ -2159,6 +2169,7 @@ impl Rows {
             }
             (Row::Intro, RowValue::Toggle(v)) => settings.general.intro = v,
             (Row::DiscordPresence, RowValue::Toggle(v)) => settings.general.discord_presence = v,
+            (Row::FileAssociations, RowValue::Toggle(v)) => settings.general.file_associations = v,
             (Row::UpdatesCheck, RowValue::Toggle(v)) => settings.updates.check = v,
             (Row::UpdatesChannel, RowValue::Choice(i)) => {
                 if let Some(channel) = Channel::ALL.get(i) {
@@ -2396,6 +2407,7 @@ impl Rows {
                     screen.set_hidden(i, !shown || options <= 1);
                 }
                 Row::HighPrecisionMouse => screen.set_hint(i, PLATFORM_WARNING && high_precision),
+                Row::FileAssociations => screen.set_hint(i, true),
                 Row::Sensitivity => {
                     screen.set_disabled(i, !high_precision);
                     screen.set_hint(i, !high_precision);
@@ -2643,6 +2655,7 @@ impl Rows {
                         text("settings-input-high-precision-warning")
                     }
                     Row::Sensitivity => text("settings-input-sensitivity-hint"),
+                    Row::FileAssociations => text("settings-feedback-file-associations-hint"),
                     _ => String::new(),
                 };
                 RowLabels {
@@ -3077,6 +3090,7 @@ mod tests {
             (Row::RestartAnimation, true),
             (Row::Intro, true),
             (Row::DiscordPresence, true),
+            (Row::FileAssociations, false),
             (Row::Effects, true),
             (Row::AlwaysPlayFirstComboBreak, true),
             (Row::WarningArrows, true),

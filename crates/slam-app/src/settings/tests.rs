@@ -2111,6 +2111,24 @@ fn the_discord_presence_setting_defaults_on_and_round_trips() {
 }
 
 #[test]
+fn the_file_association_settings_default_off_and_round_trip() {
+    let defaults = Settings::default();
+    assert!(!defaults.general.file_associations);
+    assert!(!defaults.general.file_associations_offered);
+    let loaded = file::from_toml_str(
+        "[general]\nfile_associations = true\nfile_associations_offered = true\n",
+    );
+    assert!(loaded.settings.general.file_associations);
+    assert!(loaded.settings.general.file_associations_offered);
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    let mut settings = Settings::default();
+    settings.general.file_associations = true;
+    let text = file::to_toml_string(&settings).unwrap();
+    assert!(text.contains("file_associations = true"), "{text}");
+    assert!(text.contains("file_associations_offered = false"), "{text}");
+}
+
+#[test]
 fn pinned_settings_default_to_none_and_round_trip_in_order() {
     assert!(Settings::default().general.pinned_settings.is_empty());
     let mut settings = Settings::default();

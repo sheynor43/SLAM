@@ -55,9 +55,10 @@ jobs:
           ARCH: x86_64
         run: |
           app=SLAM.AppDir
-          mkdir -p "$app/usr/bin" "$app/usr/share/doc/slam"
+          mkdir -p "$app/usr/bin" "$app/usr/share/doc/slam" "$app/usr/share/mime/packages"
           cp target/release/slam "$app/usr/bin/slam"
           cp packaging/linux/slam.desktop "$app/slam.desktop"
+          cp packaging/linux/slam-mime.xml "$app/usr/share/mime/packages/slam.xml"
           cp packaging/linux/AppRun "$app/AppRun"
           chmod +x "$app/AppRun"
           cp assets/icon/slam.png "$app/slam.png"
