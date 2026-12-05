@@ -1115,6 +1115,126 @@ fn changed_settings_reskin_the_running_play_in_its_menu() {
     assert_eq!(game.id, id);
 }
 
+#[test]
+fn a_skin_changed_on_disk_reskins_the_running_play_in_its_menu() {
+    use crate::skin_watch::{Changes, SkinWatch};
+    let mut fixture = host("reskin-disk", true);
+    let (s, mut snap) = listing(&fixture);
+    let mut s = s.with_skin_watch(SkinWatch::detached());
+    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    let now = advance_until(&mut fixture, &mut s, TRANSITION_NS + 1, |_, s| s.playing());
+    let (id, _) = fixture.scenes.pop().expect("the play's scene");
+    let loaded_with = fixture.host.game.as_ref().unwrap().options.clone().unwrap();
+    // Nothing changed on disk: nothing is asked.
+    s.follow_skins();
+    fixture.host.advance(now + 1, &mut s);
+    assert!(matches!(fixture.host.reskin, Reskin::Idle));
+    // A file of the skin changed, nothing in the settings: prepared again all the same.
+    s.skin_watch.as_ref().unwrap().bump(Changes {
+        list: false,
+        skin: true,
+    });
+    s.follow_skins();
+    let now = advance_until(&mut fixture, &mut s, now + 2, |h, _| {
+        matches!(h.reskin, Reskin::Ready(..))
+    });
+    assert!(fixture.scenes.pop().is_err(), "waits for the menu");
+    fixture.host.menu_shown = true;
+    fixture.host.advance(now + 1, &mut s);
+    assert!(matches!(fixture.host.reskin, Reskin::Idle));
+    let (again, _) = fixture.scenes.pop().expect("the new scene");
+    assert_eq!(again, id);
+    let options = fixture.host.game.as_ref().unwrap().options.clone().unwrap();
+    assert_eq!(options.skin_generation, loaded_with.skin_generation + 1);
+    assert_eq!(
+        options,
+        PlayOptions {
+            skin_generation: options.skin_generation,
+            ..loaded_with
+        }
+    );
+    // Taken: the panel closing with nothing changed asks for nothing more.
+    s.settings_changed = true;
+    fixture.host.advance(now + 2, &mut s);
+    assert!(matches!(fixture.host.reskin, Reskin::Idle));
+}
+
+#[test]
+fn a_skin_changed_while_the_play_loads_reskins_it_once_on() {
+    use crate::skin_watch::{Changes, SkinWatch};
+    let mut fixture = host("reskin-loading", true);
+    let (s, mut snap) = listing(&fixture);
+    let mut s = s.with_skin_watch(SkinWatch::detached());
+    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    // The play is asked for with the skin as it was...
+    fixture.host.advance(TRANSITION_NS + 1, &mut s);
+    let asked = fixture.host.play_requested.clone();
+    assert_eq!(asked.map(|(_, o)| o.skin_generation), Some(0));
+    // ...and the skin changes before it is on.
+    s.skin_watch.as_ref().unwrap().bump(Changes {
+        list: false,
+        skin: true,
+    });
+    s.follow_skins();
+    let now = advance_until(&mut fixture, &mut s, TRANSITION_NS + 2, |_, s| s.playing());
+    let _ = fixture.scenes.pop();
+    advance_until(
+        &mut fixture,
+        &mut s,
+        now + 1,
+        |h, _| matches!(h.reskin, Reskin::Ready(_, ref o, _) if o.skin_generation == 1),
+    );
+}
+
+#[test]
+fn a_skin_changed_on_disk_is_a_new_menu_skin() {
+    use crate::skin_watch::{Changes, SkinWatch, Target};
+    let mut s = ShellState::new(Theme::default(), 1280.0, 720.0, 1.0)
+        .with_skin_watch(SkinWatch::detached());
+    s.settings.paths.songs = Some(PathBuf::from("/osu/Songs"));
+    s.settings.skin.name = Some("Mine".to_owned());
+    s.follow_skins();
+    assert_eq!(
+        s.skin_watch.as_ref().unwrap().target(),
+        &Target {
+            root: Some(PathBuf::from("/osu/Skins")),
+            skin: Some("Mine".to_owned()),
+            profile: None,
+        }
+    );
+    let first = s.menu_skin().cloned().unwrap();
+    s.follow_skins();
+    let same = s.menu_skin().cloned().unwrap();
+    assert!(
+        Arc::ptr_eq(&first, &same),
+        "nothing changed: the same folder"
+    );
+    // A new list alone does not reload the skin.
+    s.skin_watch.as_ref().unwrap().bump(Changes {
+        list: true,
+        skin: false,
+    });
+    s.follow_skins();
+    assert!(Arc::ptr_eq(&first, s.menu_skin().unwrap()));
+    assert!(!s.settings_changed);
+    s.skin_watch.as_ref().unwrap().bump(Changes {
+        list: false,
+        skin: true,
+    });
+    s.follow_skins();
+    let reloaded = s.menu_skin().cloned().unwrap();
+    assert!(!Arc::ptr_eq(&first, &reloaded), "reloaded: a new folder");
+    assert_eq!(first, reloaded);
+    assert!(s.take_settings_changed());
+    // Another skin is watched instead.
+    s.settings.skin.name = Some("Other".to_owned());
+    s.follow_skins();
+    assert_eq!(
+        s.skin_watch.as_ref().unwrap().target().skin.as_deref(),
+        Some("Other")
+    );
+}
+
 /// A play on its way to a reskin that is ready: returns the time and the play's id.
 fn ready_reskin(fixture: &mut HostFixture, s: &mut ShellState, snap: &mut ShellSnapshot) -> u64 {
     s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], snap);

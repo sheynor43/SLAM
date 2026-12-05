@@ -84,6 +84,9 @@ pub struct PlayOptions {
     pub skin_profile: Option<crate::skin_profiles::ProfileChoice>,
     /// The mods the player selected; the settings' fixed field is replaced by this.
     pub mods: ModSet,
+    /// How many times the skins in use changed on disk (ADR-0200): a new count prepares a
+    /// running play again even when nothing else changed.
+    pub skin_generation: u64,
 }
 
 impl PlayOptions {
@@ -401,6 +404,7 @@ mod tests {
             skin: None,
             skin_profile: None,
             mods: ModSet::default(),
+            skin_generation: 0,
         }
     }
 

@@ -558,7 +558,16 @@ pub struct ShellState {
     /// The chosen skin's folder, for its menu background, and the songs folder and skin
     /// name it was made from (ADR-0119).
     menu_skin: Option<Arc<Path>>,
-    menu_skin_of: (Option<PathBuf>, Option<String>),
+    menu_skin_of: (Option<PathBuf>, Option<String>, u64),
+    /// Watches the `Skins` folder (ADR-0200); `None` without the thread.
+    skin_watch: Option<crate::skin_watch::SkinWatch>,
+    /// What the watch's target was made from: songs folder, skin and profile names.
+    skin_watch_of: (Option<PathBuf>, Option<String>, Option<String>),
+    /// Counts the reloads of the skins in use (ADR-0200): a new value loads the menu's skin
+    /// again and prepares a running play again.
+    skin_generation: u64,
+    /// The `Skins` folder changed and the library thread was not asked to list it yet.
+    skins_unlisted: bool,
     /// Interface sounds noted this tick (ADR-0120).
     ui_sounds: ui_sounds::UiSoundQueue,
     /// Whether the mod select overlay was open at the last tick.
@@ -705,7 +714,11 @@ impl ShellState {
             menu_skin: None,
             skin_cursor: None,
             ranking_link: None,
-            menu_skin_of: (None, None),
+            menu_skin_of: (None, None, 0),
+            skin_watch: None,
+            skin_watch_of: (None, None, None),
+            skin_generation: 0,
+            skins_unlisted: false,
             ui_sounds: ui_sounds::UiSoundQueue::default(),
             ui_mods_open: false,
             ui_seen: (1, slam_ui::menu::MenuItem::ALL[0], None, false, 0),
@@ -885,6 +898,65 @@ impl ShellState {
     pub fn with_thumbnails(mut self, thumbnails: crate::thumbnails::Thumbnails) -> ShellState {
         self.thumbnails = Some(thumbnails);
         self
+    }
+
+    /// A shell that follows the `Skins` folder with this thread's help (ADR-0200).
+    pub fn with_skin_watch(mut self, watch: crate::skin_watch::SkinWatch) -> ShellState {
+        self.skin_watch = Some(watch);
+        self
+    }
+
+    /// What the next play takes from the settings (ADR-0048), with the skins' reload count
+    /// (ADR-0200).
+    pub fn play_options(&self) -> PlayOptions {
+        PlayOptions {
+            skin_generation: self.skin_generation,
+            ..live::play_options(self.settings())
+        }
+    }
+
+    /// Keeps the skin watch's target on the skin in use and takes what changed on disk
+    /// (ADR-0200): a new list goes to the library thread to be read, a changed skin is
+    /// loaded again by the menu and prepared again for a running play. Allocates only
+    /// when the songs folder, skin or profile changes.
+    fn follow_skins(&mut self) {
+        let Some(watch) = &mut self.skin_watch else {
+            return;
+        };
+        let settings = self.editing.as_ref().unwrap_or(&self.settings);
+        let songs = settings.paths.songs.as_deref();
+        let name = settings.skin.name.as_deref();
+        let profile = settings.skin.profile.as_deref();
+        if (
+            self.skin_watch_of.0.as_deref(),
+            self.skin_watch_of.1.as_deref(),
+            self.skin_watch_of.2.as_deref(),
+        ) != (songs, name, profile)
+        {
+            self.skin_watch_of = (
+                songs.map(Path::to_path_buf),
+                name.map(str::to_owned),
+                profile.map(str::to_owned),
+            );
+            watch.set_target(crate::skin_watch::Target {
+                root: songs.and_then(crate::settings::skins::skins_root),
+                skin: name.map(str::to_owned),
+                profile: live::skin_profile(settings).map(|choice| choice.file),
+            });
+        }
+        let changes = watch.poll();
+        // With the library's command ring full, asked again on the next tick.
+        self.skins_unlisted |= changes.list;
+        if self.skins_unlisted
+            && let Some(songs) = &mut self.songs
+        {
+            self.skins_unlisted = !songs.refresh_skins();
+        }
+        if changes.skin {
+            self.skin_generation = self.skin_generation.wrapping_add(1);
+            // A running play is prepared again and takes the new look in its pause.
+            self.settings_changed = true;
+        }
     }
 
     /// A shell whose song select shows what the library thread publishes; without a
@@ -1893,7 +1965,7 @@ impl ShellState {
     }
 
     /// The skin folder whose menu background the menu shows; made again only when the
-    /// songs folder or the skin changes (allocates then).
+    /// songs folder or the skin changes, or the skin is reloaded (allocates then).
     pub(crate) fn menu_skin(&mut self) -> Option<&Arc<Path>> {
         let settings = self.editing.as_ref().unwrap_or(&self.settings);
         let songs = settings.paths.songs.as_deref();
@@ -1901,9 +1973,16 @@ impl ShellState {
         if (
             self.menu_skin_of.0.as_deref(),
             self.menu_skin_of.1.as_deref(),
-        ) != (songs, name)
+            self.menu_skin_of.2,
+        ) != (songs, name, self.skin_generation)
         {
-            self.menu_skin_of = (songs.map(Path::to_path_buf), name.map(str::to_owned));
+            // A new `Arc` even for the same folder: the menu's loaders compare it by pointer,
+            // so a reload (ADR-0200) loads the skin again.
+            self.menu_skin_of = (
+                songs.map(Path::to_path_buf),
+                name.map(str::to_owned),
+                self.skin_generation,
+            );
             self.menu_skin = crate::settings::skins::skin_path(songs, name).map(Arc::from);
         }
         self.menu_skin.as_ref()
@@ -2792,6 +2871,7 @@ impl ShellState {
         snapshot: &mut ShellSnapshot,
     ) -> Navigated {
         self.stack.tick(now_ns);
+        self.follow_skins();
         if let Some(intro) = &mut self.intro
             && !intro.is_started()
             && self.intro_gate.load(Ordering::Acquire)
@@ -3746,7 +3826,7 @@ impl PlayHost {
                 Some(map) if self.game.is_none() && !self.switching && !self.no_output => {
                     let options = PlayOptions {
                         mods: state.selected_mods().clone(),
-                        ..live::play_options(state.settings())
+                        ..state.play_options()
                     };
                     self.play_requested = Some((self.next_request, options.clone()));
                     self.loader
@@ -3870,12 +3950,15 @@ impl PlayHost {
     /// Asks the loader for the running play again when the settings panel closed with
     /// changes to what it was prepared with (ADR-0096). Allocates, on that event only.
     fn ask_reskin(&mut self, state: &mut ShellState) {
-        if !state.take_settings_changed() {
+        // Kept until a play is on: one still loading may have read the skin before it
+        // changed on disk (ADR-0200), and compares what it was prepared with once it starts.
+        if !state.settings_changed {
             return;
         }
         let Some(game) = &self.game else {
             return;
         };
+        state.settings_changed = false;
         let (Some(map), Some(loaded_with)) = (&game.map, &game.options) else {
             return;
         };
@@ -3884,7 +3967,7 @@ impl PlayHost {
         }
         let options = PlayOptions {
             mods: loaded_with.mods.clone(),
-            ..live::play_options(state.settings())
+            ..state.play_options()
         };
         if options == *loaded_with {
             // Back to the play's own look: what was coming or waiting is not wanted. A
@@ -6443,6 +6526,12 @@ fn run_with<B: render::Backend>(
         )
         .map_err(|e| e.to_string())?;
         state = state.with_songs(link);
+        // The settings follow skin folders added or removed, the menu and a play the files
+        // of the skin in use (ADR-0200).
+        match crate::skin_watch::SkinWatch::spawn() {
+            Ok(watch) => state = state.with_skin_watch(watch),
+            Err(e) => tracing::warn!("skin watch: cannot start the thread: {e}"),
+        }
         (Some(skin_views), thread, fade)
     };
     // The skin's cursor for the menus; it ends once the update side drops its link.

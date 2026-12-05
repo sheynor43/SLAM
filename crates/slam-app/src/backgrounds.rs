@@ -144,10 +144,23 @@ enum Selected {
 }
 
 /// What tells two backgrounds apart.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 enum Key<'a> {
     Beatmap(&'a Path, &'a str),
-    Skin(&'a Path),
+    /// Told apart by the `Arc`, not the path: a reloaded skin (ADR-0200) is a new one.
+    Skin(&'a Arc<Path>),
+}
+
+impl PartialEq for Key<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Key::Beatmap(dir, name), Key::Beatmap(other_dir, other_name)) => {
+                dir == other_dir && name == other_name
+            }
+            (Key::Skin(skin), Key::Skin(other)) => Arc::ptr_eq(skin, other),
+            _ => false,
+        }
+    }
 }
 
 impl Selected {
@@ -168,7 +181,7 @@ impl Selected {
                 let (dir, name) = background_of(files, set, difficulty)?;
                 Some(Key::Beatmap(dir, name))
             }
-            Selected::Skin(skin) => skin.as_deref().map(Key::Skin),
+            Selected::Skin(skin) => skin.as_ref().map(Key::Skin),
         }
     }
 }
@@ -181,7 +194,7 @@ impl BackgroundSource<'_> {
                 let (dir, name) = background_of(files, set, difficulty)?;
                 Some(Key::Beatmap(dir, name))
             }
-            BackgroundSource::Skin(skin) => skin.map(|s| Key::Skin(s)),
+            BackgroundSource::Skin(skin) => skin.map(Key::Skin),
         }
     }
 }

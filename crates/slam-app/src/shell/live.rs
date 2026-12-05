@@ -233,6 +233,7 @@ pub fn play_options(settings: &Settings) -> PlayOptions {
         ),
         skin_profile: skin_profile(settings),
         mods: ModSet::default(),
+        skin_generation: 0,
     }
 }
 
@@ -470,6 +471,7 @@ mod tests {
                 skin: None,
                 skin_profile: None,
                 mods: ModSet::default(),
+                skin_generation: 0,
             }
         );
         // The skin is a folder of `Skins`, next to the songs folder.

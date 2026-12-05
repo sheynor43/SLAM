@@ -366,7 +366,7 @@ impl RankingLink {
         let same = self
             .asked
             .as_ref()
-            .is_some_and(|asked| asked.as_deref() == skin.map(|s| &**s));
+            .is_some_and(|asked| crate::skin_watch::same_folder(asked.as_ref(), skin));
         if !same {
             if self.asked.take().is_some() {
                 // An answer still on its way is released as it comes.

@@ -136,6 +136,8 @@ pub enum Command {
     /// List the songs folder again, keeping the list shown until the new one is complete,
     /// and list the skins again too (ADR-0169).
     Rescan,
+    /// List only the `Skins` folder again: a skin folder came or went (ADR-0200).
+    RefreshSkins,
     /// Free the old values of a change, off the update thread.
     Retire(Box<FolderChange>),
 }
@@ -264,6 +266,12 @@ impl SongsLink {
     /// whether the command was queued. Neither blocks nor allocates.
     pub fn rescan(&mut self) -> bool {
         self.commands.push(Command::Rescan).is_ok()
+    }
+
+    /// Asks the library thread to list the `Skins` folder again (ADR-0200), not the songs.
+    /// Returns whether the command was queued. Neither blocks nor allocates.
+    pub fn refresh_skins(&mut self) -> bool {
+        self.commands.push(Command::RefreshSkins).is_ok()
     }
 
     /// Hands search buffers back to the library thread to free. With the command ring full
@@ -893,6 +901,7 @@ fn run(
             match command {
                 Command::PickFolder => library.pick_folder(),
                 Command::Rescan => library.rescan(),
+                Command::RefreshSkins => library.refresh_skins(),
                 Command::Retire(old) => drop(old),
             }
         }
@@ -943,7 +952,10 @@ fn run(
             && last_publish.is_none_or(|at| at.elapsed() >= every);
         let scanning = matches!(library.status, SongSelectStatus::Scanning { .. });
         let due = !scanning || last_publish.is_none_or(|at| at.elapsed() >= PUBLISH_EVERY);
-        if (library.dirty || stars_due) && due && ends.published.slots() > 0 {
+        // Skins listed again on their own (ADR-0200) go out with the same library, not in a
+        // play: the update thread filters the whole list again.
+        let skins_due = library.change.is_some() && !ends.playing.paused();
+        if (library.dirty || stars_due || skins_due) && due && ends.published.slots() > 0 {
             sort_sets(&mut library.sets);
             library.sort_by_stars();
             let text = match library.status {
@@ -1444,6 +1456,45 @@ mod tests {
         let change = done.change.take().expect("the skins are listed again");
         assert_eq!(change.skins, ["rescanned"]);
         assert_eq!(change.songs.as_deref(), Some(root.0.as_path()));
+        link.retire(change);
+    }
+
+    #[test]
+    fn skins_listed_again_go_out_with_the_same_library() {
+        let root = TempDir(
+            std::env::temp_dir().join(format!("slam-app-songs-skins-{}", std::process::id())),
+        );
+        write_set(&root.0, "1 first", "First");
+        let listed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = Arc::clone(&listed);
+        let mut folders = no_folders();
+        folders.skins = Box::new(move |_| SkinList {
+            names: vec![format!("skin {}", count.fetch_add(1, Ordering::Relaxed))],
+            view: None,
+        });
+        let (mut link, _views, _thread) = spawn(
+            Some(root.0.clone()),
+            folders,
+            Box::new(|n| format!("{n} sets")),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let mut first = wait_for(&mut link, |p| p.status == SongSelectStatus::Ready);
+        if let Some(change) = first.change.take() {
+            link.retire(change);
+        }
+        let before = listed.load(Ordering::Relaxed);
+
+        assert!(link.refresh_skins());
+        let mut again = wait_for(&mut link, |p| p.change.is_some());
+        let change = again.change.take().unwrap();
+        assert_eq!(change.skins, [format!("skin {before}")]);
+        assert_eq!(change.songs.as_deref(), Some(root.0.as_path()));
+        // Not a new scan: the song select keeps its place.
+        assert!(again.refresh);
+        assert_eq!(again.list.sets.len(), 1);
         link.retire(change);
     }
 
