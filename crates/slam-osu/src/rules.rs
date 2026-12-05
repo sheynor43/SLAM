@@ -17,6 +17,7 @@ use crate::hit_windows::{HitWindows, MISS_WINDOW};
 use crate::judgement::{HitResult, Judgement, JudgementLog, ObjectRef};
 use crate::mods::{Mod, ModSet};
 use crate::objects::{OBJECT_RADIUS, OsuHitObjectKind};
+use crate::profile::RulesProfile;
 use crate::replay::{ActionEvent, Actions, Rules, StepInput};
 
 use slider::SliderState;
@@ -80,7 +81,27 @@ pub enum HitPolicy {
         /// The farthest a hit may be from the object's start time, exclusive.
         hittable_range: f64,
     },
+    /// The stable profile (ADR-0150): stable's note lock (McOsu's `osu_notelock_type` 2), and
+    /// with it stable's timing of circles and slider heads: whole-millisecond offsets,
+    /// `trunc(time) - trunc(start_time)`, as stable's `long` times.
+    ///
+    /// The windows are lazer's ([`HitWindows::new`]), which the stable replay corpus confirms:
+    /// a whole offset equal to a truncated window falls outside it, and the windows are mapped
+    /// in `f64`. McOsu differs on both (`|delta| <= (long)window`, mapped in `f32`), and with
+    /// its windows the corpus gets more 300s than stable recorded.
+    ///
+    /// An object is blocked while an earlier object is not finished (a slider until it is
+    /// judged as a whole), except after a spinner, or a slider whose head is judged, when the
+    /// object after it starts within its end plus [`STABLE_NOTE_LOCK_TOLERANCE`]. A blocked
+    /// circle shakes, a blocked slider ignores the press, and the press goes on to later
+    /// objects; so does a press too early for an object (beyond its miss window).
+    Stable,
 }
+
+// Ported from McOsu db2add20: src/App/Osu/OsuBeatmap.cpp (osu_notelock_stable_tolerance2b)
+/// How far past the end of a spinner, or a slider with its head judged, the next object may
+/// start and still not be blocked by it, in milliseconds.
+pub const STABLE_NOTE_LOCK_TOLERANCE: f64 = 3.0;
 
 impl HitPolicy {
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModClassic.cs (ApplyToDrawableRuleset)
@@ -123,6 +144,25 @@ impl RulesOptions {
             classic_slider_behaviour: classic.is_some_and(|c| c.no_slider_head_accuracy),
             block_input_under_slider_heads: classic.is_some_and(|c| c.classic_note_lock),
             rate: mods.true_gameplay_rate(),
+        }
+    }
+
+    /// The options of a play in `profile` with `mods`. The lazer profile follows the mods
+    /// ([`RulesOptions::for_mods`]). The stable profile has stable's note lock and timing
+    /// ([`HitPolicy::Stable`]); its sliders keep the behaviour the mods select until stable's
+    /// own slider rules land, as health and scoring take it from the mods too (lazer's in a
+    /// play, where the profile offers no Classic; Classic's for a stable replay, which carries
+    /// it).
+    pub fn for_profile(profile: RulesProfile, mods: &ModSet) -> RulesOptions {
+        let options = RulesOptions::for_mods(mods);
+        match profile {
+            RulesProfile::Lazer => options,
+            RulesProfile::Stable => RulesOptions {
+                policy: HitPolicy::Stable,
+                // Stable's note lock blocks objects under a slider by itself.
+                block_input_under_slider_heads: false,
+                ..options
+            },
         }
     }
 
@@ -346,6 +386,12 @@ impl OsuRules {
         OsuRules::with_options(beatmap, RulesOptions::for_mods(mods))
     }
 
+    /// Rules for a beatmap played with `mods` in `profile` ([`RulesOptions::for_profile`]).
+    /// Panics like [`OsuRules::with_options`].
+    pub fn for_profile(beatmap: &Beatmap, mods: &ModSet, profile: RulesProfile) -> OsuRules {
+        OsuRules::with_options(beatmap, RulesOptions::for_profile(profile, mods))
+    }
+
     /// Rules with an explicit hit policy and lazer's default slider behaviour.
     pub fn with_policy(beatmap: &Beatmap, policy: HitPolicy) -> OsuRules {
         OsuRules::with_options(beatmap, RulesOptions::with_policy(policy))
@@ -451,9 +497,9 @@ impl OsuRules {
     pub fn relax_wants(&self, time: f64, position: Vec2) -> RelaxWants {
         let mut wants = RelaxWants::default();
         let alive_time = self.time;
-        let hittable_under = |o: &ObjectState| {
+        let hittable_under = |i: usize, o: &ObjectState| {
             hit_area_contains(o.position, o.scale, position)
-                && self.hit_windows.can_be_hit(time - o.start_time)
+                && self.hit_windows.can_be_hit(self.time_offset(i, time))
         };
         for i in self.live_range(alive_time) {
             let o = &self.objects[i];
@@ -471,14 +517,14 @@ impl OsuRules {
                 continue;
             }
             match o.kind {
-                Kind::Circle => wants.hit |= hittable_under(o),
+                Kind::Circle => wants.hit |= hittable_under(i, o),
                 Kind::Slider(s) => {
                     let slider = &self.sliders[s];
                     let head_hit = slider
                         .head_judgement()
                         .is_some_and(|(_, result)| result.is_hit());
                     if !head_hit {
-                        wants.hit |= hittable_under(o);
+                        wants.hit |= hittable_under(i, o);
                     }
                     wants.hold |= slider.follow_area_contains(position, time);
                 }
@@ -513,9 +559,23 @@ impl OsuRules {
         self.shake_count += 1;
     }
 
-    /// The hit windows of circles and slider heads.
+    /// The hit windows of circles and slider heads. Under [`HitPolicy::Stable`] they judge
+    /// whole-millisecond offsets.
     pub fn hit_windows(&self) -> &HitWindows {
         &self.hit_windows
+    }
+
+    // Ported from McOsu db2add20: src/App/Osu/OsuCircle.cpp (onClickEvent, update)
+    /// How long after the start of object `i` `time` is, as the hit windows judge it: under
+    /// [`HitPolicy::Stable`] in whole milliseconds, as stable's `long` times
+    /// (`(long)musicPos - (long)m_iTime`).
+    fn time_offset(&self, i: usize, time: f64) -> f64 {
+        let start_time = self.objects[i].start_time;
+        if self.options.policy == HitPolicy::Stable {
+            time.trunc() - start_time.trunc()
+        } else {
+            time - start_time
+        }
     }
 
     /// The sliders alive at the last update, in start time order, with their tracking state
@@ -677,6 +737,10 @@ impl OsuRules {
         if !(event.action == Actions::LEFT || event.action == Actions::RIGHT) {
             return;
         }
+        if self.options.policy == HitPolicy::Stable {
+            self.press_stable(event, held, log);
+            return;
+        }
         let alive_time = self.time;
         for i in self.live_range(alive_time) {
             let o = &self.objects[i];
@@ -712,9 +776,7 @@ impl OsuRules {
     /// A press on circle `i` at `time`: judged if the time is within its windows and the policy
     /// allows it.
     fn try_hit(&mut self, i: usize, time: f64, alive_time: f64, log: &mut JudgementLog) {
-        let result = self
-            .hit_windows
-            .result_for(time - self.objects[i].start_time);
+        let result = self.hit_windows.result_for(self.time_offset(i, time));
         let action = self.check_hittable(i, false, time, result, alive_time);
         if action == ClickAction::Shake {
             self.shake(i, time);
@@ -743,10 +805,8 @@ impl OsuRules {
         self.sliders[s].set_mouse(event.position);
         if !self.sliders[s].head_judged() {
             let time = event.time;
-            let result = self.sliders[s].head_result_for(
-                self.hit_windows
-                    .result_for(time - self.objects[i].start_time),
-            );
+            let result = self.sliders[s]
+                .head_result_for(self.hit_windows.result_for(self.time_offset(i, time)));
             let action = self.check_hittable(i, true, time, result, alive_time);
             // `DrawableSliderHead.Shake` shakes the head and the slider.
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableSliderHead.cs (Shake)
@@ -848,6 +908,8 @@ impl OsuRules {
             HitPolicy::Legacy { hittable_range } => {
                 self.check_legacy(i, head, time, result, alive_time, hittable_range)
             }
+            // `press_stable` has decided already: it only passes on presses that judge.
+            HitPolicy::Stable => ClickAction::Hit,
         }
     }
 
@@ -941,6 +1003,95 @@ impl OsuRules {
         }
     }
 
+    // Ported from McOsu db2add20: src/App/Osu/OsuBeatmap.cpp (update: notelock (1), (2.1), (2.2), click events)
+    // Ported from McOsu db2add20: src/App/Osu/OsuCircle.cpp (onClickEvent)
+    // Ported from McOsu db2add20: src/App/Osu/OsuSlider.cpp (onClickEvent)
+    /// Handles one press under [`HitPolicy::Stable`]. Stable updates its objects in order
+    /// before handing them the press, so circles whose 50 window has passed by the press are
+    /// missed first. Then the press goes through the alive objects in order, each blocked or
+    /// not by the ones before it, until one judges by it.
+    ///
+    /// A slider head past its 50 window still takes the press, as a miss: the slider's
+    /// tracking follows lazer's until stable's slider rules land, and it needs the press. A
+    /// head judged without a press (missed by time) has no hit action, so any action tracks.
+    fn press_stable(&mut self, event: &ActionEvent, held: Actions, log: &mut JudgementLog) {
+        let alive_time = self.time;
+        let time = event.time;
+        self.miss_passed_circles(time, alive_time, log);
+
+        let mut block = false;
+        for i in self.live_range(alive_time) {
+            let o = &self.objects[i];
+            if !o.is_alive(alive_time) || o.judged {
+                continue;
+            }
+            let blocked = block;
+            block = !self.stable_unblocks_next(i);
+
+            let under = hit_area_contains(o.position, o.scale, event.position);
+            match self.objects[i].kind {
+                Kind::Circle if under => {
+                    if blocked {
+                        self.shake(i, time);
+                        continue;
+                    }
+                    let result = self.hit_windows.result_for(self.time_offset(i, time));
+                    if result != HitResult::None {
+                        self.judge(i, time, result, alive_time, log);
+                        return;
+                    }
+                }
+                Kind::Slider(s) if under && !blocked => {
+                    let slider = &self.sliders[s];
+                    if slider.head_alive(alive_time)
+                        && !slider.head_judged()
+                        && self.hit_windows.result_for(self.time_offset(i, time)) != HitResult::None
+                    {
+                        self.press_head(i, s, event, held, alive_time, log);
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // Ported from McOsu db2add20: src/App/Osu/OsuBeatmap.cpp (update: notelock (1))
+    /// Whether unfinished object `i` lets the objects after it be hit under
+    /// [`HitPolicy::Stable`]: only a spinner, or a slider whose head is judged, and only when
+    /// the next object starts within its end plus [`STABLE_NOTE_LOCK_TOLERANCE`].
+    fn stable_unblocks_next(&self, i: usize) -> bool {
+        let o = &self.objects[i];
+        let releases = match o.kind {
+            Kind::Circle => false,
+            Kind::Slider(s) => self.sliders[s].head_judged(),
+            Kind::Spinner(_) => true,
+        };
+        // Stable's `getTime() + getDuration()`, in whole milliseconds.
+        let end = o.start_time.trunc() + (o.end_time - o.start_time).trunc();
+        releases
+            && self
+                .objects
+                .get(i + 1)
+                .is_some_and(|next| next.start_time.trunc() <= end + STABLE_NOTE_LOCK_TOLERANCE)
+    }
+
+    // Ported from McOsu db2add20: src/App/Osu/OsuCircle.cpp (update)
+    /// Misses the alive circles whose 50 window has passed at `time`, in object order, as
+    /// stable's update does before its objects take a press.
+    fn miss_passed_circles(&mut self, time: f64, alive_time: f64, log: &mut JudgementLog) {
+        for i in self.live_range(alive_time) {
+            let o = &self.objects[i];
+            if o.kind == Kind::Circle
+                && o.is_alive(alive_time)
+                && !o.judged
+                && !self.hit_windows.can_be_hit(self.time_offset(i, time))
+            {
+                self.judge(i, time, HitResult::Miss, alive_time, log);
+            }
+        }
+    }
+
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/UI/StartTimeOrderedHitPolicy.cs (HandleHit)
     /// Lazer's `IHitPolicy.HandleHit` after the circle or slider head of object `i` is judged.
     /// The default policy misses every earlier unjudged circle and head; their own `HandleHit`
@@ -1005,7 +1156,7 @@ impl OsuRules {
             o.lifetime_end = f64::INFINITY;
             match o.kind {
                 Kind::Circle => {
-                    if !self.hit_windows.can_be_hit(time - o.start_time) {
+                    if !self.hit_windows.can_be_hit(self.time_offset(i, time)) {
                         self.judge(i, time, HitResult::Miss, time, log);
                     }
                 }
@@ -1039,9 +1190,7 @@ impl OsuRules {
         let slider = &self.sliders[s];
         if slider.head_alive(time)
             && !slider.head_judged()
-            && !self
-                .hit_windows
-                .can_be_hit(time - self.objects[i].start_time)
+            && !self.hit_windows.can_be_hit(self.time_offset(i, time))
         {
             let miss = slider.head_max_result().min_result();
             self.judge_head(i, s, time, miss, time, log);
@@ -1236,6 +1385,192 @@ mod tests {
             }
         );
         assert_eq!(rules.dropped_shakes(), 2);
+    }
+
+    /// A beatmap with OD 0, AR 5 (preempt 1200), CS 5, one beat a second and these objects.
+    fn map(objects: &str) -> Beatmap {
+        let text = format!(
+            "osu file format v14\n\n[Difficulty]\nCircleSize:5\nOverallDifficulty:0\n\
+             ApproachRate:5\nSliderMultiplier:1\n\n[TimingPoints]\n0,1000,4,2,0,100,1,0\n\n\
+             [HitObjects]\n{objects}"
+        );
+        Beatmap::from_file(decode_str(&text).unwrap().beatmap).unwrap()
+    }
+
+    fn stable_rules(map: &Beatmap) -> OsuRules {
+        OsuRules::for_profile(map, &ModSet::default(), RulesProfile::Stable)
+    }
+
+    /// One update at `time` with the cursor at object `at` of `map`, pressing and releasing
+    /// the left button there if `tap`.
+    fn update_at(
+        rules: &mut OsuRules,
+        log: &mut JudgementLog,
+        map: &Beatmap,
+        time: f64,
+        at: usize,
+        tap: bool,
+    ) {
+        let position = map.hit_objects[at].stacked_position();
+        let event = |pressed| ActionEvent {
+            time,
+            position,
+            action: Actions::LEFT,
+            pressed,
+        };
+        let events = [event(true), event(false)];
+        let step = StepInput {
+            time,
+            position,
+            held: Actions::NONE,
+            events: if tap { &events } else { &[] },
+        };
+        rules.update(&step, log);
+    }
+
+    /// The top-level judgements of object `i`.
+    fn results(log: &JudgementLog, i: u32) -> Vec<(HitResult, f64)> {
+        log.events()
+            .iter()
+            .filter(|j| j.object.index == i && j.object.nested.is_none())
+            .map(|j| (j.result, j.time))
+            .collect()
+    }
+
+    const TWO_CIRCLES: &str = "100,100,1000,1,0\n300,100,1100,1,0\n";
+
+    #[test]
+    fn stable_profile_options() {
+        let options = RulesOptions::for_profile(RulesProfile::Stable, &ModSet::default());
+        assert_eq!(options.policy, HitPolicy::Stable);
+        assert!(!options.classic_slider_behaviour);
+        assert!(!options.block_input_under_slider_heads);
+        let classic = ModSet::new(vec![Mod::Classic(ClassicSettings::default())]).unwrap();
+        // A stable replay carries Classic: its sliders keep Classic's behaviour, its note lock
+        // is stable's.
+        let replay = RulesOptions::for_profile(RulesProfile::Stable, &classic);
+        assert_eq!(replay.policy, HitPolicy::Stable);
+        assert!(replay.classic_slider_behaviour);
+        assert!(!replay.block_input_under_slider_heads);
+        assert_eq!(
+            RulesOptions::for_profile(RulesProfile::Lazer, &classic),
+            RulesOptions::for_mods(&classic)
+        );
+    }
+
+    #[test]
+    fn stable_note_lock_blocks_until_the_earlier_circle_is_judged() {
+        let map = map(TWO_CIRCLES);
+        let mut rules = stable_rules(&map);
+        let mut log = JudgementLog::with_capacity(rules.max_judgements());
+        update_at(&mut rules, &mut log, &map, 0.0, 0, false);
+        // The first circle is still within its windows: the second shakes, unjudged (lazer's
+        // default policy would judge it and miss the first).
+        update_at(&mut rules, &mut log, &map, 1050.0, 1, true);
+        assert_eq!(
+            rules.shakes(),
+            &[Shake {
+                index: 1,
+                time: 1050.0
+            }]
+        );
+        assert!(log.events().is_empty());
+        update_at(&mut rules, &mut log, &map, 1060.0, 0, true);
+        assert_eq!(results(&log, 0), [(HitResult::Great, 1060.0)]);
+        update_at(&mut rules, &mut log, &map, 1070.0, 1, true);
+        assert!(rules.shakes().is_empty());
+        assert_eq!(results(&log, 1), [(HitResult::Great, 1070.0)]);
+    }
+
+    #[test]
+    fn stable_early_press_within_the_miss_window_misses() {
+        let map = map(TWO_CIRCLES);
+        let mut rules = stable_rules(&map);
+        let mut log = JudgementLog::with_capacity(rules.max_judgements());
+        update_at(&mut rules, &mut log, &map, 0.0, 0, false);
+        // 401 ms early: nothing happens.
+        update_at(&mut rules, &mut log, &map, 599.0, 0, true);
+        assert!(log.events().is_empty());
+        assert!(rules.shakes().is_empty());
+        update_at(&mut rules, &mut log, &map, 600.0, 0, true);
+        assert_eq!(results(&log, 0), [(HitResult::Miss, 600.0)]);
+    }
+
+    #[test]
+    fn stable_press_after_the_50_window_misses_the_circle_and_goes_on() {
+        let map = map(TWO_CIRCLES);
+        let mut rules = stable_rules(&map);
+        let mut log = JudgementLog::with_capacity(rules.max_judgements());
+        update_at(&mut rules, &mut log, &map, 0.0, 0, false);
+        // At 1200 the first circle's 50 window (below 200 ms at OD 0) has passed: it is
+        // missed, and the press hits the second circle, 100 ms late.
+        update_at(&mut rules, &mut log, &map, 1200.0, 1, true);
+        assert_eq!(results(&log, 0), [(HitResult::Miss, 1200.0)]);
+        assert_eq!(results(&log, 1), [(HitResult::Ok, 1200.0)]);
+    }
+
+    #[test]
+    fn stable_judges_whole_milliseconds() {
+        let map = map(TWO_CIRCLES);
+        for (time, result) in [(1079.9, HitResult::Great), (1080.2, HitResult::Ok)] {
+            let mut rules = stable_rules(&map);
+            let mut log = JudgementLog::with_capacity(rules.max_judgements());
+            update_at(&mut rules, &mut log, &map, 0.0, 0, false);
+            update_at(&mut rules, &mut log, &map, time, 0, true);
+            assert_eq!(results(&log, 0), [(result, time)], "press at {time}");
+        }
+        // Lazer's rules take the fraction: 79.9 ms is outside the great window.
+        let mut rules = OsuRules::new(&map, &ModSet::default());
+        let mut log = JudgementLog::with_capacity(rules.max_judgements());
+        update_at(&mut rules, &mut log, &map, 0.0, 0, false);
+        update_at(&mut rules, &mut log, &map, 1079.9, 0, true);
+        assert_eq!(results(&log, 0), [(HitResult::Ok, 1079.9)]);
+    }
+
+    #[test]
+    fn stable_spinner_releases_an_object_starting_by_its_end_plus_3_ms() {
+        for (circle_time, judged) in [(2003, true), (2004, false)] {
+            let map = map(&format!(
+                "256,192,1000,12,0,2000\n100,100,{circle_time},1,0\n"
+            ));
+            let mut rules = stable_rules(&map);
+            let mut log = JudgementLog::with_capacity(rules.max_judgements());
+            update_at(&mut rules, &mut log, &map, 0.0, 1, false);
+            update_at(&mut rules, &mut log, &map, 1980.0, 1, false);
+            update_at(&mut rules, &mut log, &map, 1990.0, 1, true);
+            assert_eq!(
+                !results(&log, 1).is_empty(),
+                judged,
+                "circle at {circle_time}"
+            );
+            assert_eq!(rules.shakes().is_empty(), judged, "circle at {circle_time}");
+        }
+    }
+
+    #[test]
+    fn stable_slider_blocks_until_its_head_is_judged_and_then_by_its_end() {
+        // The slider runs from 1000 to 2000.
+        for (circle_time, judged) in [(2003, true), (2004, false)] {
+            let map = map(&format!(
+                "100,100,1000,2,0,L|200:100,1,100\n400,300,{circle_time},1,0\n"
+            ));
+            assert_eq!(map.hit_objects[0].end_time(), 2000.0);
+            let mut rules = stable_rules(&map);
+            let mut log = JudgementLog::with_capacity(rules.max_judgements());
+            // The circle comes alive at 803.
+            update_at(&mut rules, &mut log, &map, 1000.0, 0, false);
+            // Before the head is judged, the circle is blocked: it shakes even this early.
+            update_at(&mut rules, &mut log, &map, 1100.0, 1, true);
+            assert_eq!(rules.shakes().len(), 1);
+            update_at(&mut rules, &mut log, &map, 1105.0, 0, true);
+            assert!(rules.live_sliders().next().unwrap().head.is_some());
+            update_at(&mut rules, &mut log, &map, 1990.0, 1, true);
+            assert_eq!(
+                !results(&log, 1).is_empty(),
+                judged,
+                "circle at {circle_time}"
+            );
+        }
     }
 
     #[test]
