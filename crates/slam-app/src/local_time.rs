@@ -11,6 +11,22 @@ pub fn now_text() -> String {
     text_at(seconds)
 }
 
+/// The local time now as `YYYY-MM-DD_hh-mm-ss`, for file names (ADR-0206); UTC where the
+/// zone is not known.
+pub fn file_stamp_now() -> String {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    file_stamp_at(seconds)
+}
+
+/// [`file_stamp_now`] for the Unix time `seconds`.
+pub fn file_stamp_at(seconds: i64) -> String {
+    format_seconds(seconds + utc_offset(seconds).unwrap_or(0))
+        .replace(' ', "_")
+        .replace(':', "-")
+}
+
 /// The local time of day now as minutes since midnight, for the toolbar's clock
 /// (ADR-0168): in UTC where the zone is not known. Does not allocate.
 pub fn minute_now() -> u16 {
@@ -103,6 +119,16 @@ fn utc_offset(_seconds: i64) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_stamps_have_no_spaces_or_colons() {
+        let stamp = file_stamp_at(1_795_211_712);
+        let shape: Vec<char> = stamp
+            .chars()
+            .map(|c| if c.is_ascii_digit() { '9' } else { c })
+            .collect();
+        assert_eq!(shape.into_iter().collect::<String>(), "9999-99-99_99-99-99");
+    }
 
     #[test]
     fn dates_read_as_on_a_calendar() {

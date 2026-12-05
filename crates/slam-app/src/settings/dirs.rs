@@ -114,6 +114,11 @@ impl Dirs {
         self.data.join("replays")
     }
 
+    /// Where screenshots are saved (ADR-0206).
+    pub fn screenshots(&self) -> PathBuf {
+        self.data.join("screenshots")
+    }
+
     /// The user's HUD layouts (ADR-0109).
     pub fn hud_layouts(&self) -> PathBuf {
         self.data.join("hud-layouts")

@@ -14,11 +14,12 @@ pub mod stable;
 pub use dirs::{Dirs, Os};
 pub use file::{CURRENT_VERSION, LoadStatus, Loaded, load, load_or_create, save};
 pub use model::{
-    Audio, BINDING_SLOTS, BindingEntry, BreakDisplay, Combo, DrawRate, FpsScreens, Frame, Gameplay,
-    HitsoundDelay, Hotkeys, HudSettings, InputSettings, KeyOverlayAnimation, KeySlot,
-    MenuBackground, MenuSounds, MenuStyle, Mods, Paths, PauseMenuStyle, RendererChoice,
-    ResultsStyle, STABLE_HITSOUND_DELAY_MS, Settings, SkinSettings, SkipButtonStyle,
-    ThumbnailStyle, Thumbnails, Timing, Updates, corner_from_name, corner_name,
+    Audio, BINDING_SLOTS, BindingEntry, BreakDisplay, Combo, DEFAULT_SCREENSHOT_QUALITY, DrawRate,
+    FpsScreens, Frame, Gameplay, HitsoundDelay, Hotkeys, HudSettings, InputSettings,
+    KeyOverlayAnimation, KeySlot, MenuBackground, MenuSounds, MenuStyle, Mods, Paths,
+    PauseMenuStyle, RendererChoice, ResultsStyle, STABLE_HITSOUND_DELAY_MS, ScreenshotFormat,
+    Settings, SkinSettings, SkipButtonStyle, ThumbnailStyle, Thumbnails, Timing, Updates,
+    corner_from_name, corner_name,
 };
 
 /// File name of the settings file inside the config directory.

@@ -21,8 +21,8 @@ use crate::displays::{DisplayLists, DisplayViews};
 use crate::settings::model::{ModHotkeyStyle, ReskinTiming, SkinHotkeyScope};
 use crate::settings::{
     BreakDisplay, DrawRate, FpsScreens, HitsoundDelay, InputSettings, KeyOverlayAnimation, KeySlot,
-    MenuBackground, MenuSounds, MenuStyle, PauseMenuStyle, RendererChoice, ResultsStyle, Settings,
-    SkipButtonStyle, ThumbnailStyle, Thumbnails, Timing, skins,
+    MenuBackground, MenuSounds, MenuStyle, PauseMenuStyle, RendererChoice, ResultsStyle,
+    ScreenshotFormat, Settings, SkipButtonStyle, ThumbnailStyle, Thumbnails, Timing, skins,
 };
 use crate::update::Channel;
 use slam_osu::RulesProfile;
@@ -296,6 +296,11 @@ pub enum Row {
     PreviousSkinKey,
     NextSkinKey,
     RandomSkinKey,
+    ScreenshotKey,
+    /// The file format of screenshots (ADR-0206).
+    ScreenshotFormat,
+    /// The JPEG quality of screenshots; hidden for PNG (ADR-0206).
+    ScreenshotQuality,
     ResetKeys,
     /// The interface language, applied as it is picked (ADR-0088, ADR-0091).
     Language,
@@ -476,7 +481,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 136] = [
+    pub const ALL: [Row; 139] = [
         Row::OpenDataFolder,
         Row::MasterVolume,
         Row::MusicVolume,
@@ -510,6 +515,9 @@ impl Row {
         Row::PreviousSkinKey,
         Row::NextSkinKey,
         Row::RandomSkinKey,
+        Row::ScreenshotKey,
+        Row::ScreenshotFormat,
+        Row::ScreenshotQuality,
         Row::ResetKeys,
         Row::Language,
         Row::ScreenMode,
@@ -655,6 +663,7 @@ impl Row {
             Row::PreviousSkinKey => KeySlot::PreviousSkin,
             Row::NextSkinKey => KeySlot::NextSkin,
             Row::RandomSkinKey => KeySlot::RandomSkin,
+            Row::ScreenshotKey => KeySlot::Screenshot,
             _ => return None,
         })
     }
@@ -755,6 +764,9 @@ impl Row {
             | Row::PreviousSkinKey
             | Row::NextSkinKey
             | Row::RandomSkinKey
+            | Row::ScreenshotKey
+            | Row::ScreenshotFormat
+            | Row::ScreenshotQuality
             | Row::ResetKeys => section::KEYS,
             Row::Language
             | Row::ScreenMode
@@ -898,6 +910,9 @@ impl Row {
             Row::PreviousSkinKey => "settings-keys-previous-skin",
             Row::NextSkinKey => "settings-keys-next-skin",
             Row::RandomSkinKey => "settings-keys-random-skin",
+            Row::ScreenshotKey => "settings-keys-screenshot",
+            Row::ScreenshotFormat => "settings-general-screenshot-format",
+            Row::ScreenshotQuality => "settings-general-screenshot-quality",
             Row::ResetKeys => "settings-keys-reset",
             Row::Language => "settings-layout-language",
             Row::Intro => "settings-general-intro",
@@ -1131,6 +1146,13 @@ fn menu_style_key(style: MenuStyle) -> &'static str {
     match style {
         MenuStyle::Lazer => "settings-option-menu-style-lazer",
         MenuStyle::Stable => "settings-option-menu-style-stable",
+    }
+}
+
+fn screenshot_format_key(format: ScreenshotFormat) -> &'static str {
+    match format {
+        ScreenshotFormat::Jpeg => "settings-option-screenshot-format-jpeg",
+        ScreenshotFormat::Png => "settings-option-screenshot-format-png",
     }
 }
 
@@ -1654,6 +1676,18 @@ impl Rows {
                     value: (f64::from(scale) * 100.0).round(),
                 }
             }
+            Row::ScreenshotFormat => choice(
+                ScreenshotFormat::ALL.len(),
+                ScreenshotFormat::ALL
+                    .iter()
+                    .position(|f| *f == s.general.screenshot_format),
+            ),
+            Row::ScreenshotQuality => RowKind::Slider {
+                min: 1.0,
+                max: 100.0,
+                step: 1.0,
+                value: f64::from(s.general.screenshot_quality),
+            },
             Row::Skew => RowKind::Slider {
                 min: 0.0,
                 max: f64::from(MAX_SKEW_DEGREES),
@@ -2017,7 +2051,8 @@ impl Rows {
             | Row::ToggleMuteKey
             | Row::PreviousSkinKey
             | Row::NextSkinKey
-            | Row::RandomSkinKey => RowKind::Button,
+            | Row::RandomSkinKey
+            | Row::ScreenshotKey => RowKind::Button,
         }
     }
 
@@ -2231,6 +2266,14 @@ impl Rows {
             (Row::GameScale, RowValue::Slider(v)) => {
                 settings.general.game_scale = scale_from_percent(v);
             }
+            (Row::ScreenshotFormat, RowValue::Choice(i)) => {
+                if let Some(format) = ScreenshotFormat::ALL.get(i) {
+                    settings.general.screenshot_format = *format;
+                }
+            }
+            (Row::ScreenshotQuality, RowValue::Slider(v)) => {
+                settings.general.screenshot_quality = v.round().clamp(1.0, 100.0) as u8;
+            }
             (Row::Skew, RowValue::Slider(v)) => {
                 settings.general.skew = v.round().clamp(0.0, f64::from(MAX_SKEW_DEGREES)) as f32;
             }
@@ -2418,6 +2461,12 @@ impl Rows {
                 Row::Renderer => screen.set_hidden(i, !RENDERER_ROW),
                 // The idle spin is gone (ADR-0167); the key stays readable in old files.
                 Row::MenuCursorSpin => screen.set_hidden(i, true),
+                Row::ScreenshotQuality => {
+                    screen.set_hidden(
+                        i,
+                        settings.general.screenshot_format != ScreenshotFormat::Jpeg,
+                    );
+                }
                 Row::Display | Row::FullscreenSize | Row::WindowedSize => {
                     let (options, selected) = self.display_choice(*row, settings);
                     if let Some(RowWidget::Dropdown(dropdown)) = screen.widget(i)
@@ -2519,6 +2568,10 @@ impl Rows {
                     Row::SkipButton => SkipButtonStyle::ALL
                         .iter()
                         .map(|style| text(skip_button_key(*style)))
+                        .collect(),
+                    Row::ScreenshotFormat => ScreenshotFormat::ALL
+                        .iter()
+                        .map(|format| text(screenshot_format_key(*format)))
                         .collect(),
                     Row::ResultsStyle => ResultsStyle::ALL
                         .iter()
@@ -3053,6 +3106,52 @@ mod tests {
         rows.apply(&mut s, index(Row::Display), RowValue::Choice(2));
         rows.apply(&mut s, index(Row::WindowedSize), RowValue::Choice(9));
         assert_eq!((s.window.display, s.window.windowed_size), (0, [1366, 768]));
+    }
+
+    #[test]
+    fn the_screenshot_format_and_quality_rows_edit_the_settings() {
+        let (rows, mut s) = rows();
+        assert_eq!(
+            Row::ScreenshotFormat.section(),
+            Row::ScreenshotKey.section()
+        );
+        assert_eq!(
+            Row::ScreenshotQuality.section(),
+            Row::ScreenshotKey.section()
+        );
+        assert_eq!(s.general.screenshot_format, ScreenshotFormat::Jpeg);
+        rows.apply(&mut s, index(Row::ScreenshotFormat), RowValue::Choice(1));
+        assert_eq!(s.general.screenshot_format, ScreenshotFormat::Png);
+        rows.apply(&mut s, index(Row::ScreenshotFormat), RowValue::Choice(9));
+        assert_eq!(s.general.screenshot_format, ScreenshotFormat::Png);
+        assert_eq!(s.general.screenshot_quality, 90);
+        rows.apply(
+            &mut s,
+            index(Row::ScreenshotQuality),
+            RowValue::Slider(55.4),
+        );
+        assert_eq!(s.general.screenshot_quality, 55);
+        rows.apply(
+            &mut s,
+            index(Row::ScreenshotQuality),
+            RowValue::Slider(500.0),
+        );
+        assert_eq!(s.general.screenshot_quality, 100);
+        rows.apply(
+            &mut s,
+            index(Row::ScreenshotQuality),
+            RowValue::Slider(-4.0),
+        );
+        assert_eq!(s.general.screenshot_quality, 1);
+        assert_eq!(
+            rows.specs(&s)[index(Row::ScreenshotQuality)].kind,
+            RowKind::Slider {
+                min: 1.0,
+                max: 100.0,
+                step: 1.0,
+                value: 1.0
+            }
+        );
     }
 
     #[test]

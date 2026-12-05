@@ -32,6 +32,7 @@ pub mod replays;
 pub mod reveal;
 pub mod scores;
 pub mod screenshot;
+pub mod screenshots;
 pub mod settings;
 pub mod shell;
 pub mod skin_builder;

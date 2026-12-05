@@ -402,6 +402,11 @@ pub fn toast_keys() -> &'static [(&'static str, Option<&'static str>)] {
         ("file-assoc-on", None),
         ("file-assoc-off", None),
         ("file-assoc-failed", None),
+        // The screenshots', `TOAST_SCREENSHOT_*` (ADR-0206); the saved one's hint line is the
+        // file's name, given when shown.
+        ("toast-screenshot-saved", None),
+        ("toast-screenshot-failed", None),
+        ("toast-screenshot-unsupported", None),
     ]
 }
 
@@ -423,6 +428,10 @@ pub const TOAST_ASSOC_ON: u8 = 16;
 pub const TOAST_ASSOC_OFF: u8 = 17;
 /// The toast of a failed one; its hint line is the reason.
 pub const TOAST_ASSOC_FAILED: u8 = 18;
+/// The toast of a saved screenshot; its hint line is the file's name (ADR-0206).
+pub const TOAST_SCREENSHOT_SAVED: u8 = 19;
+pub const TOAST_SCREENSHOT_FAILED: u8 = 20;
+pub const TOAST_SCREENSHOT_UNSUPPORTED: u8 = 21;
 /// The toast of a failed import.
 pub const TOAST_IMPORT_FAILED: u8 = 4;
 
@@ -902,9 +911,17 @@ pub(crate) mod tests {
 
     #[test]
     fn every_variant_has_toast_keys() {
-        assert_eq!(toast_keys().len(), 19);
+        assert_eq!(toast_keys().len(), 22);
         assert_eq!(usize::from(TOAST_SKIN), 14);
-        assert_eq!(usize::from(TOAST_ASSOC_FAILED), toast_keys().len() - 1);
+        assert_eq!(usize::from(TOAST_ASSOC_FAILED), 18);
+        assert_eq!(
+            usize::from(TOAST_SCREENSHOT_UNSUPPORTED),
+            toast_keys().len() - 1
+        );
+        assert_eq!(
+            toast_keys()[usize::from(TOAST_SCREENSHOT_SAVED)].0,
+            "toast-screenshot-saved"
+        );
         assert_eq!(
             toast_keys()[usize::from(TOAST_ASSOC_OFFER)].0,
             "file-assoc-offer"

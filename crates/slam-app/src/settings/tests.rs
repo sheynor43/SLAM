@@ -78,7 +78,7 @@ fn round_trip_non_default() {
     s.frame.fps_corner = FpsCorner::TopLeft;
     s.frame.fps_screens = FpsScreens::Gameplay;
     s.frame.fps_mode = slam_play::FpsMode::Full;
-    s.hotkeys.toggle_fps = Some(plain("F12"));
+    s.hotkeys.toggle_fps = Some(plain("F9"));
     s.gameplay.dim = 0.3;
     s.gameplay.beatmap_skins = false;
     s.gameplay.beatmap_colours = false;
@@ -888,12 +888,12 @@ fn the_fps_mode_defaults_to_lazers_counter_and_is_read_by_name() {
 fn fps_counter_values_are_read_by_name() {
     let loaded = file::from_toml_str(
         "[frame]\nfps_corner = \"top_right\"\nfps_screens = \"menus\"\n\
-         [hotkeys]\ntoggle_fps = \"f12\"\n",
+         [hotkeys]\ntoggle_fps = \"f9\"\n",
     );
     assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
     assert_eq!(loaded.settings.frame.fps_corner, FpsCorner::TopRight);
     assert_eq!(loaded.settings.frame.fps_screens, FpsScreens::Menus);
-    assert_eq!(loaded.settings.hotkeys.toggle_fps, Some(plain("F12")));
+    assert_eq!(loaded.settings.hotkeys.toggle_fps, Some(plain("F9")));
 
     let loaded = file::from_toml_str(
         "[frame]\nfps_corner = \"middle\"\nfps_screens = 3\n[hotkeys]\ntoggle_fps = \"Nope\"\n",
@@ -935,15 +935,15 @@ fn hotkeys_and_gameplay_keys_conflict_both_ways() {
         s.key_conflict(fps, Combo::plain(Input::Mouse(MouseButton::Right))),
         Some(KeySlot::Play(Actions::RIGHT, 1))
     );
-    assert_eq!(s.key_conflict(fps, plain("F12")), None);
-    assert!(s.bind_key(fps, plain("F12")));
-    assert_eq!(s.key(fps), Some(plain("F12")));
+    assert_eq!(s.key_conflict(fps, plain("F9")), None);
+    assert!(s.bind_key(fps, plain("F9")));
+    assert_eq!(s.key(fps), Some(plain("F9")));
     assert_eq!(
-        s.key_conflict(KeySlot::Play(Actions::SMOKE, 1), plain("F12")),
+        s.key_conflict(KeySlot::Play(Actions::SMOKE, 1), plain("F9")),
         Some(fps)
     );
     // Taking the hotkey's input for gameplay unbinds the hotkey, and the other way round.
-    assert!(s.bind_key(KeySlot::Play(Actions::SMOKE, 1), plain("F12")));
+    assert!(s.bind_key(KeySlot::Play(Actions::SMOKE, 1), plain("F9")));
     assert_eq!(s.key(fps), None);
     assert!(s.bind_key(fps, plain("Z")));
     assert_eq!(s.key(fps), Some(plain("Z")));
@@ -961,7 +961,7 @@ fn hotkeys_and_gameplay_keys_conflict_both_ways() {
 
     s.clear_key(fps);
     assert_eq!(s.key(fps), None);
-    s.bind_key(fps, plain("F12"));
+    s.bind_key(fps, plain("F9"));
     s.reset_keys();
     assert_eq!(s.key(fps), None);
     assert_eq!(s.bindings(), Bindings::default());
@@ -987,7 +987,7 @@ fn a_hotkey_cannot_take_menu_or_gameplay_screen_keys() {
             "{button:?}"
         );
     }
-    assert!(Settings::key_allowed(fps, plain("F12")));
+    assert!(Settings::key_allowed(fps, plain("F9")));
     assert!(Settings::key_allowed(fps, plain("Q")));
     // F11 cycles the window mode (ADR-0070): no slot takes it.
     assert!(!Settings::key_allowed(fps, plain("F11")));
@@ -1406,9 +1406,9 @@ fn a_hotkey_with_modifiers_does_not_conflict_with_the_gameplay_key() {
         Some(KeySlot::Play(Actions::LEFT, 0))
     );
     // The gameplay key meets a plain hotkey only.
-    assert!(s.bind_key(fps, plain("F12")));
+    assert!(s.bind_key(fps, plain("F9")));
     assert_eq!(
-        s.key_conflict(KeySlot::Play(Actions::SMOKE, 1), plain("F12")),
+        s.key_conflict(KeySlot::Play(Actions::SMOKE, 1), plain("F9")),
         Some(fps)
     );
 }
@@ -2362,5 +2362,86 @@ fn an_unknown_rules_profile_falls_back_to_lazer_with_a_warning() {
         loaded.warnings.iter().any(|w| w.contains("gameplay.rules")),
         "{:?}",
         loaded.warnings
+    );
+}
+
+#[test]
+fn the_screenshot_key_defaults_to_f12_and_round_trips() {
+    let mut s = Settings::default();
+    assert_eq!(s.hotkeys.screenshot, Some(plain("F12")));
+    let text = toml::to_string_pretty(&s).unwrap();
+    assert!(text.contains("screenshot = \"F12\""), "{text}");
+    s.hotkeys.screenshot = Some(plain("F8"));
+    let loaded = file::from_toml_str(&toml::to_string_pretty(&s).unwrap());
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    assert_eq!(loaded.settings.hotkeys.screenshot, Some(plain("F8")));
+    s.hotkeys.screenshot = None;
+    let text = toml::to_string_pretty(&s).unwrap();
+    assert!(text.contains("screenshot = \"\""), "{text}");
+    let loaded = file::from_toml_str(&text);
+    assert_eq!(loaded.settings.hotkeys.screenshot, None);
+    // Absent from the file: the default.
+    let loaded = file::from_toml_str("");
+    assert_eq!(loaded.settings.hotkeys.screenshot, Some(plain("F12")));
+}
+
+#[test]
+fn another_hotkey_on_f12_conflicts_with_the_screenshot_key() {
+    let s = Settings::default();
+    assert_eq!(
+        s.key_conflict(KeySlot::ToggleMute, plain("F12")),
+        Some(KeySlot::Screenshot)
+    );
+    // A file that sets both to F12 explicitly: the first in HOTKEY_NAMES order that finds
+    // the conflict unbinds itself; toggle_fps comes first, so it is the one left unbound.
+    let loaded = file::from_toml_str("[hotkeys]\ntoggle_fps = \"F12\"\nscreenshot = \"F12\"\n");
+    assert_eq!(loaded.status, LoadStatus::Recovered);
+    let h = loaded.settings.hotkeys;
+    assert!(h.toggle_fps.is_none());
+    assert_eq!(h.screenshot, Some(plain("F12")));
+}
+
+#[test]
+fn a_file_without_the_screenshot_key_keeps_its_own_f12_hotkey() {
+    let loaded = file::from_toml_str("[hotkeys]\ntoggle_fps = \"F12\"\n");
+    assert_eq!(loaded.status, LoadStatus::Ok);
+    let h = loaded.settings.hotkeys;
+    assert_eq!(h.toggle_fps, Some(plain("F12")));
+    assert!(h.screenshot.is_none());
+}
+
+#[test]
+fn the_screenshot_format_and_quality_default_round_trip_and_clamp() {
+    use crate::settings::ScreenshotFormat;
+
+    let d = Settings::default();
+    assert_eq!(d.general.screenshot_format, ScreenshotFormat::Jpeg);
+    assert_eq!(d.general.screenshot_quality, 90);
+
+    let mut s = Settings::default();
+    s.general.screenshot_format = ScreenshotFormat::Png;
+    s.general.screenshot_quality = 42;
+    let text = file::to_toml_string(&s).unwrap();
+    assert!(text.contains("screenshot_format = \"png\""), "{text}");
+    let loaded = file::from_toml_str(&text);
+    assert_eq!(loaded.status, LoadStatus::Ok);
+    assert_eq!(
+        loaded.settings.general.screenshot_format,
+        ScreenshotFormat::Png
+    );
+    assert_eq!(loaded.settings.general.screenshot_quality, 42);
+
+    for (written, expected) in [(0, 1), (500, 100), (-3, 1), (100, 100)] {
+        let loaded = file::from_toml_str(&format!("[general]\nscreenshot_quality = {written}\n"));
+        assert_eq!(
+            loaded.settings.general.screenshot_quality, expected,
+            "{written}"
+        );
+    }
+    let bad = file::from_toml_str("[general]\nscreenshot_format = \"bmp\"\n");
+    assert_eq!(bad.status, LoadStatus::Recovered);
+    assert_eq!(
+        bad.settings.general.screenshot_format,
+        ScreenshotFormat::Jpeg
     );
 }

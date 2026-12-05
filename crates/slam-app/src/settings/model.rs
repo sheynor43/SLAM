@@ -171,6 +171,10 @@ pub struct General {
     /// Whether the start-up offer to register the associations was shown (ADR-0204): it is
     /// shown once.
     pub file_associations_offered: bool,
+    /// The file format of screenshots (ADR-0206). Read when a screenshot is taken.
+    pub screenshot_format: ScreenshotFormat,
+    /// JPEG quality of screenshots, 1..=100 (ADR-0206); not used for PNG.
+    pub screenshot_quality: u8,
     /// The names of the settings rows pinned to the menus' toolbar, in the order they show
     /// (ADR-0168), at most [`General::MAX_PINNED`]. Unknown names are dropped on read.
     pub pinned_settings: Vec<String>,
@@ -213,7 +217,48 @@ impl Default for General {
             discord_presence: true,
             file_associations: false,
             file_associations_offered: false,
+            screenshot_format: ScreenshotFormat::default(),
+            screenshot_quality: DEFAULT_SCREENSHOT_QUALITY,
             pinned_settings: Vec::new(),
+        }
+    }
+}
+
+/// The default JPEG quality of screenshots.
+pub const DEFAULT_SCREENSHOT_QUALITY: u8 = 90;
+
+/// The file format of screenshots (ADR-0206).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenshotFormat {
+    /// Small files, as stable's.
+    #[default]
+    Jpeg,
+    /// Lossless, for an exact comparison of skins and the HUD.
+    Png,
+}
+
+impl ScreenshotFormat {
+    pub const ALL: [ScreenshotFormat; 2] = [ScreenshotFormat::Jpeg, ScreenshotFormat::Png];
+
+    /// The name in the settings file.
+    pub fn name(self) -> &'static str {
+        match self {
+            ScreenshotFormat::Jpeg => "jpeg",
+            ScreenshotFormat::Png => "png",
+        }
+    }
+
+    /// The value called `name`.
+    pub fn from_name(name: &str) -> Option<ScreenshotFormat> {
+        ScreenshotFormat::ALL.into_iter().find(|f| f.name() == name)
+    }
+
+    /// The extension of the files, without the dot.
+    pub fn extension(self) -> &'static str {
+        match self {
+            ScreenshotFormat::Jpeg => "jpg",
+            ScreenshotFormat::Png => "png",
         }
     }
 }
@@ -1668,6 +1713,10 @@ pub struct Hotkeys {
     pub next_skin: Option<Combo>,
     #[serde(serialize_with = "serialize_combo")]
     pub random_skin: Option<Combo>,
+    /// Saves a screenshot of the next frame (ADR-0206). Always written, an empty name when
+    /// unbound: left out it would come back as F12.
+    #[serde(serialize_with = "serialize_combo")]
+    pub screenshot: Option<Combo>,
 }
 
 impl Default for Hotkeys {
@@ -1710,6 +1759,7 @@ impl Default for Hotkeys {
                 mods: Mods::CTRL.with(Mods::SHIFT),
                 input: Input::Key(KEY_R),
             }),
+            screenshot: Some(Combo::plain(Input::Key(KEY_F12))),
         }
     }
 }
@@ -1729,6 +1779,8 @@ const KEY_TAB: u16 = 43;
 const KEY_DELETE: u16 = 76;
 /// Cycles the window mode, alone or with Alt+Enter; the window takes it (ADR-0070).
 const KEY_F11: u16 = 68;
+/// The default of the screenshot hotkey (ADR-0206).
+const KEY_F12: u16 = 69;
 
 /// A key the settings screen edits: a gameplay binding slot or a hotkey.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1745,11 +1797,12 @@ pub enum KeySlot {
     PreviousSkin,
     NextSkin,
     RandomSkin,
+    Screenshot,
 }
 
 impl KeySlot {
     /// The hotkey slots.
-    pub const HOTKEYS: [KeySlot; 10] = [
+    pub const HOTKEYS: [KeySlot; 11] = [
         KeySlot::ToggleFps,
         KeySlot::ToggleSettings,
         KeySlot::VolumeUp,
@@ -1760,10 +1813,11 @@ impl KeySlot {
         KeySlot::PreviousSkin,
         KeySlot::NextSkin,
         KeySlot::RandomSkin,
+        KeySlot::Screenshot,
     ];
 
     /// The hotkeys with their names in settings files, in [`KeySlot::HOTKEYS`] order.
-    pub const HOTKEY_NAMES: [(&'static str, KeySlot); 10] = [
+    pub const HOTKEY_NAMES: [(&'static str, KeySlot); 11] = [
         ("toggle_fps", KeySlot::ToggleFps),
         ("toggle_settings", KeySlot::ToggleSettings),
         ("volume_up", KeySlot::VolumeUp),
@@ -1774,6 +1828,7 @@ impl KeySlot {
         ("previous_skin", KeySlot::PreviousSkin),
         ("next_skin", KeySlot::NextSkin),
         ("random_skin", KeySlot::RandomSkin),
+        ("screenshot", KeySlot::Screenshot),
     ];
 
     /// Whether it is a hotkey, which takes modifiers.
@@ -1838,6 +1893,7 @@ impl Settings {
             KeySlot::PreviousSkin => self.hotkeys.previous_skin,
             KeySlot::NextSkin => self.hotkeys.next_skin,
             KeySlot::RandomSkin => self.hotkeys.random_skin,
+            KeySlot::Screenshot => self.hotkeys.screenshot,
         }
     }
 
@@ -1854,6 +1910,7 @@ impl Settings {
             KeySlot::PreviousSkin => Some(&mut self.hotkeys.previous_skin),
             KeySlot::NextSkin => Some(&mut self.hotkeys.next_skin),
             KeySlot::RandomSkin => Some(&mut self.hotkeys.random_skin),
+            KeySlot::Screenshot => Some(&mut self.hotkeys.screenshot),
         }
     }
 

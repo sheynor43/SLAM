@@ -233,6 +233,27 @@ fn from_table(mut table: Table) -> Loaded {
             )),
         }
     }
+    let mut format: Option<String> = None;
+    cx.opt(&mut general, "general", "screenshot_format", &mut format);
+    if let Some(name) = format {
+        match crate::settings::ScreenshotFormat::from_name(&name) {
+            Some(format) => settings.general.screenshot_format = format,
+            None => cx.warn(format!(
+                "general.screenshot_format: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
+    let mut quality: Option<i64> = None;
+    cx.opt(&mut general, "general", "screenshot_quality", &mut quality);
+    if let Some(quality) = quality {
+        let clamped = quality.clamp(1, 100);
+        if clamped != quality {
+            cx.warn(format!(
+                "general.screenshot_quality: {quality} is outside [1, 100], clamped"
+            ));
+        }
+        settings.general.screenshot_quality = clamped as u8;
+    }
     let mut menu_style: Option<String> = None;
     cx.opt(&mut general, "general", "menu_style", &mut menu_style);
     if let Some(name) = menu_style {
@@ -1175,10 +1196,12 @@ fn from_table(mut table: Table) -> Loaded {
     cx.unknown(&input, "input");
 
     let mut hotkeys = cx.section(&mut table, "hotkeys");
+    let mut screenshot_set = false;
     for (name, slot) in KeySlot::HOTKEY_NAMES {
         let mut value: Option<String> = None;
         cx.opt(&mut hotkeys, "hotkeys", name, &mut value);
         let Some(value) = value else { continue };
+        screenshot_set |= slot == KeySlot::Screenshot;
         let combo = if value.trim().is_empty() {
             None
         } else {
@@ -1195,6 +1218,16 @@ fn from_table(mut table: Table) -> Loaded {
         settings.set_hotkey(slot, combo);
     }
     cx.unknown(&hotkeys, "hotkeys");
+    // A file from before the screenshot key leaves it on its F12 default: a hotkey the
+    // player already put there wins, and the new one stays unbound, silently.
+    if !screenshot_set
+        && let Some(combo) = settings.key(KeySlot::Screenshot)
+        && KeySlot::HOTKEYS
+            .into_iter()
+            .any(|other| other != KeySlot::Screenshot && settings.key(other) == Some(combo))
+    {
+        settings.clear_key(KeySlot::Screenshot);
+    }
     // A hotkey on a gameplay or menu key, or on another hotkey's, would do both: the other
     // wins, as the settings screen cannot write it so.
     for (name, slot) in KeySlot::HOTKEY_NAMES {

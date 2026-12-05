@@ -554,6 +554,11 @@ settings-keys-toggle-mute = Mute
 settings-keys-previous-skin = Previous skin
 settings-keys-next-skin = Next skin
 settings-keys-random-skin = Random skin
+settings-keys-screenshot = Take screenshot
+settings-general-screenshot-format = Screenshot format
+settings-option-screenshot-format-jpeg = JPEG (smaller)
+settings-option-screenshot-format-png = PNG (lossless)
+settings-general-screenshot-quality = JPEG quality
 settings-keys-toggle-settings = Toggle settings
 settings-keys-reset = Key bindings
 settings-keys-reset-button = Reset to defaults
@@ -626,6 +631,9 @@ volume-meter-muted = MUTED
 toast-replay-saved = Replay saved
 toast-replay-saved-hint = Click to show the file
 toast-skin-switched = Skin
+toast-screenshot-saved = Screenshot saved
+toast-screenshot-failed = Couldn't save the screenshot
+toast-screenshot-unsupported = Screenshots aren't supported by this renderer
 
 # The toast after a dropped file was imported (ADR-0169).
 import-beatmap-imported = Beatmap imported

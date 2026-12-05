@@ -170,7 +170,7 @@ mod d3d11 {
     use slam_engine::d3d11::SdlNativeWindow;
     use slam_input::{InputWindow, PriorityOutcome, PriorityRequest};
     use slam_render::d3d11::{D3d11Adapter, D3d11Debug, D3d11Device, SwapchainSurface};
-    use slam_render::{Device, DeviceError};
+    use slam_render::{Device, DeviceError, Extent};
 
     use super::{Backend, Opened, WindowKind};
 
@@ -221,6 +221,21 @@ mod d3d11 {
 
         fn finish(device: &mut Self::Device) {
             device.finish();
+        }
+
+        /// The swapchain's back buffer read through a staging texture (ADR-0206). A failed
+        /// read is an empty image, not `None`: the renderer can read frames, this one just
+        /// failed, and the screenshot reports a failure (its size does not match).
+        fn read_frame(device: &mut Self::Device, _: Extent) -> Option<Vec<u8>> {
+            let read = device
+                .surface()
+                .back_buffer()
+                .ok_or_else(|| "no back buffer".to_owned())
+                .and_then(|texture| device.read_texture(&texture).map_err(|e| e.to_string()));
+            Some(read.unwrap_or_else(|e| {
+                tracing::warn!("reading the frame back failed: {e}");
+                Vec::new()
+            }))
         }
     }
 }

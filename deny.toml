@@ -127,6 +127,9 @@ exceptions = [
     #{ allow = ["Zlib"], crate = "adler32" },
     # The CA root certificate data of the self-updater's TLS (ADR-0185): permissive.
     { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
+    # The JPEG encoder of screenshots (ADR-0206): the IJG licence is free and
+    # GPL-compatible (FSF); its notice is in THIRD_PARTY_NOTICES.
+    { allow = ["IJG"], crate = "jpeg-encoder" },
 ]
 
 # Some crates don't have (easily) machine readable licensing information,

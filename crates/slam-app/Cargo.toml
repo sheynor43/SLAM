@@ -39,6 +39,7 @@ toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 png.workspace = true
+jpeg-encoder.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
@@ -55,3 +56,4 @@ workspace = true
 [dev-dependencies]
 cargo_metadata = "0.23.1"
 slam-testkit = { path = "../slam-testkit" }
+zune-jpeg.workspace = true

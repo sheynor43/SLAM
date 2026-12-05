@@ -869,3 +869,26 @@ fn the_toolbar_and_its_popup_do_not_allocate_while_dragged() {
     });
     assert!(snapshot.toolbar.popup.is_some());
 }
+
+#[test]
+fn idle_ticks_and_frames_with_screenshots_connected_do_not_allocate() {
+    let dir = std::env::temp_dir().join(format!("slam-noalloc-shots-{}", std::process::id()));
+    let (link, grabber, thread) = slam_app::screenshots::start(dir).unwrap();
+    let mut state = ShellState::new(Theme::default(), 1280.0, 720.0, 1.0).with_screenshots(link);
+    let mut snapshot = ShellSnapshot::default();
+    let moves = [InputEvent {
+        time_ns: 0,
+        kind: InputKind::MouseMove { x: 5.0, y: 5.0 },
+    }];
+    // The first tick takes the settings and may allocate.
+    state.tick(0, &[], &mut snapshot);
+    assert_no_alloc(|| {
+        for now in 1..200 {
+            // The update side polls for outcomes; the draw side checks for a request.
+            state.tick(now, &moves, &mut snapshot);
+            assert!(!grabber.requested());
+        }
+    });
+    drop(grabber);
+    thread.join().unwrap();
+}
