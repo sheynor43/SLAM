@@ -2457,17 +2457,38 @@ impl ShellState {
         };
         let mut rescan = false;
         let mut layouts = false;
+        let mut imported_skin = None;
         while let Some(report) = imports.importer.poll() {
             rescan |= matches!(
                 report.result,
                 Ok(crate::import::Kind::Beatmap | crate::import::Kind::Skin)
             );
             layouts |= matches!(report.result, Ok(crate::import::Kind::HudLayout));
+            if matches!(report.result, Ok(crate::import::Kind::Skin))
+                && let Some(name) = report.skin
+            {
+                // The name is the second line of the toast (ADR-0203).
+                self.toast_text = slam_ui::toast::ToastText {
+                    key: self.toast_text.key.wrapping_add(1),
+                    text: Arc::from(name.as_str()),
+                };
+                self.toast
+                    .show_dynamic(crate::import::variant(&report.result), now_ns);
+                imported_skin = Some(name);
+                continue;
+            }
             self.toast
                 .show_variant(crate::import::variant(&report.result), now_ns);
         }
         if rescan && let Some(songs) = &mut self.songs {
             songs.rescan();
+        }
+        // The new skin is the one in use (ADR-0203). The skin row lists it once the
+        // rescan above (it lists the skins too) has come back: `change_folder` then builds
+        // the dropdown again from the settings, which already name the skin.
+        if let Some(name) = imported_skin {
+            self.skins_unlisted = true;
+            self.select_skin(Some(name));
         }
         // The new layout shows in the settings and on the layouts screen (ADR-0197).
         if layouts {

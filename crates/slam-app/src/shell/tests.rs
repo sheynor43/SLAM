@@ -3552,3 +3552,42 @@ fn ctrl_f5_rescans_the_library_and_f5_alone_does_not() {
     });
     assert!(matches!(s.screen_input(f5), Some(ScreenInput::Rescan)));
 }
+
+#[test]
+fn an_imported_skin_becomes_the_skin_in_use() {
+    let dir = std::env::temp_dir().join(format!("slam-shell-osk-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let archive = dir.join("pack.osk");
+    std::fs::write(
+        &archive,
+        crate::import::tests::raw_zip(&[("Dir/skin.ini", b"[General]\nName: Fresh\n")]),
+    )
+    .unwrap();
+    let mut s = state();
+    s.settings.paths.songs = Some(dir.join("osu").join("Songs"));
+    s.settings.skin.name = Some("Old".to_owned());
+    s.settings.skin.profile = Some("preset".to_owned());
+    let (drops, mut callback) = crate::import::drop_queue();
+    s = s.with_imports(crate::import::Imports {
+        drops,
+        importer: crate::import::Importer::spawn().unwrap(),
+        replays: None,
+        hud_layouts: None,
+    });
+    callback(archive);
+    for n in 0..2000u64 {
+        s.receive_imports(n);
+        if s.settings.skin.name.as_deref() == Some("Fresh") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(s.settings.skin.name.as_deref(), Some("Fresh"));
+    assert_eq!(s.settings.skin.profile, None);
+    assert!(s.save_request.is_some());
+    assert!(dir.join("osu/Skins/Fresh/skin.ini").exists());
+    assert!(s.toast.frame().dynamic);
+    assert_eq!(&*s.toast_text.text, "Fresh");
+    let _ = std::fs::remove_dir_all(&dir);
+}
