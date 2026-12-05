@@ -17,7 +17,7 @@ use slam_osu::judgement::{HitResult, JudgementLog};
 use slam_osu::replay::{Actions, Rules};
 use slam_osu::rules::OsuRules;
 use slam_osu::scoring::ScoreProcessor;
-use slam_osu::{Beatmap, ModSet, Vec2};
+use slam_osu::{Beatmap, ModSet, RulesProfile, Vec2};
 use slam_play::circles::{
     CircleMods, CircleSettings, CircleSkinConfig, CircleStyle, CircleVisuals, HitCircles,
     SkinSprite,
@@ -425,10 +425,21 @@ fn session_with(map: &Beatmap, track: &Track, offsets: Offsets) -> PlaySession {
 }
 
 fn session_with_mods(map: &Beatmap, track: &Track, offsets: Offsets, mods: ModSet) -> PlaySession {
+    session_with_profile(map, track, offsets, mods, RulesProfile::Lazer)
+}
+
+fn session_with_profile(
+    map: &Beatmap,
+    track: &Track,
+    offsets: Offsets,
+    mods: ModSet,
+    profile: RulesProfile,
+) -> PlaySession {
     let (sounds, _) = hitsounds(map, &["normal-hitnormal.wav", "soft-hitnormal.wav"]);
     PlaySession::new(
         map,
         &mods,
+        profile,
         track,
         LiveInput::new(Bindings::default(), layout()),
         GameplaySounds::new(map, sounds, SoundSettings::for_mods(&mods)),
@@ -1454,6 +1465,7 @@ impl Driver {
         let session = PlaySession::new(
             map,
             &mods,
+            RulesProfile::Lazer,
             &track,
             LiveInput::new(Bindings::default(), layout()),
             GameplaySounds::new(map, sounds, SoundSettings::for_mods(&mods))
@@ -3999,6 +4011,52 @@ fn a_layout_with_two_meters_draws_without_allocating() {
 // ---- Replay recording ----
 
 #[test]
+fn the_profile_is_kept_by_the_play_and_its_attempt() {
+    let map = beatmap();
+    let mut results = Vec::new();
+    for profile in RulesProfile::ALL {
+        let track = Track::default();
+        let session = session_with_profile(
+            &map,
+            &track,
+            Offsets::default(),
+            mods(vec![slam_osu::mods::Mod::NoFail]),
+            profile,
+        );
+        assert_eq!(session.profile(), profile);
+        let end = end_ns(&map, session.start_time());
+        let events = shifted(
+            common::play_with_jitter(&map, 3, 0),
+            session.start_time(),
+            T0,
+        );
+        let (mut session, _, _) = run_events(&events, session, track, MS, end, |_| {});
+        let played = session.results().expect("the play passed");
+        let attempt = session.take_finished_attempt().expect("the play passed");
+        assert_eq!(attempt.profile(), profile);
+        results.push((played.score, played.statistics));
+    }
+    // Until the stable rules land, the stable profile judges by lazer's rules (ADR-0150).
+    assert_eq!(results[0], results[1]);
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "mods the profile does not offer")]
+fn the_stable_profile_refuses_classic() {
+    let map = beatmap();
+    let track = Track::default();
+    let classic = slam_osu::mods::Mod::from_acronym("CL");
+    session_with_profile(
+        &map,
+        &track,
+        Offsets::default(),
+        mods(vec![classic]),
+        RulesProfile::Stable,
+    );
+}
+
+#[test]
 fn a_passed_play_replays_to_the_same_score() {
     use slam_osu::replay::{PlayScore, ReplayInfo, ReplayInput, Simulator, replay_of_play};
 
@@ -4495,6 +4553,7 @@ fn the_countdown_shows_and_sounds_each_step_once() {
     let session = PlaySession::new(
         &map,
         &mods,
+        RulesProfile::Lazer,
         &track,
         LiveInput::new(Bindings::default(), layout()),
         GameplaySounds::new(&map, hitsounds, SoundSettings::for_mods(&mods))
@@ -4614,6 +4673,7 @@ fn the_skip_button_clicks_with_gameplay_mouse_buttons_off() {
     let mut session = PlaySession::new(
         &map,
         &mods,
+        RulesProfile::Lazer,
         &track,
         input,
         GameplaySounds::new(&map, sounds, SoundSettings::for_mods(&mods)),

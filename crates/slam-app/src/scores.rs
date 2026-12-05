@@ -13,6 +13,7 @@ use std::time::UNIX_EPOCH;
 use crate::replays::ReplayJob;
 use crate::shell::results::hit_result;
 use serde::{Deserialize, Serialize};
+use slam_osu::RulesProfile;
 use slam_osu::scoring::ScoreRank;
 use slam_play::FinishedAttempt;
 use slam_ui::results::StatKind;
@@ -43,6 +44,14 @@ pub struct Record {
     pub player: String,
     /// The `.osr` file's name in `replays/`, if it was saved.
     pub replay: Option<String>,
+    /// The rules profile of the play, [`slam_osu::RulesProfile::name`] (ADR-0150); records
+    /// saved before it was kept are lazer's.
+    #[serde(default = "default_rules")]
+    pub rules: String,
+}
+
+fn default_rules() -> String {
+    slam_osu::RulesProfile::Lazer.name().to_owned()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -77,6 +86,7 @@ impl Record {
             },
             player: crate::replays::PLAYER_NAME.to_owned(),
             replay,
+            rules: attempt.profile().name().to_owned(),
         }
     }
 }
@@ -149,9 +159,10 @@ pub fn append(dir: &Path, hash: &str, record: Record) -> std::io::Result<()> {
     std::fs::rename(&temporary, &path)
 }
 
-/// The best `count` records of the beatmap by total score, best first. A missing or
+/// The best `count` records of the beatmap played under `profile` by total score, best first.
+/// Records of another profile, or of a name no profile has, are left out. A missing or
 /// unreadable file gives none.
-pub fn load_top(dir: &Path, hash: &str, count: usize) -> Vec<Record> {
+pub fn load_top(dir: &Path, hash: &str, count: usize, profile: RulesProfile) -> Vec<Record> {
     let Some(path) = file_of(dir, hash) else {
         return Vec::new();
     };
@@ -162,6 +173,7 @@ pub fn load_top(dir: &Path, hash: &str, count: usize) -> Vec<Record> {
             Vec::new()
         }
     };
+    scores.retain(|r| r.rules == profile.name());
     scores.sort_by_key(|r| std::cmp::Reverse(r.total_score));
     scores.truncate(count);
     scores

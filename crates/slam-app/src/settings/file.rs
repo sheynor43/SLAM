@@ -881,6 +881,16 @@ fn from_table(mut table: Table) -> Loaded {
             )),
         }
     }
+    let mut rules: Option<String> = None;
+    cx.opt(&mut gameplay, "gameplay", "rules", &mut rules);
+    if let Some(name) = rules {
+        match slam_osu::RulesProfile::from_name(&name) {
+            Some(profile) => settings.gameplay.rules = profile,
+            None => cx.warn(format!(
+                "gameplay.rules: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
     let mut style: Option<String> = None;
     cx.opt(&mut gameplay, "gameplay", "pause_menu_style", &mut style);
     if let Some(name) = style {

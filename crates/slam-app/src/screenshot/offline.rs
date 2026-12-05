@@ -212,7 +212,15 @@ impl OfflinePlay {
     ) -> Self {
         let track = Track::new();
         let input = LiveInput::new(Bindings::default(), layout);
-        let session = PlaySession::new(beatmap, mods, &track, input, sounds, Offsets::default());
+        let session = PlaySession::new(
+            beatmap,
+            mods,
+            slam_osu::RulesProfile::Lazer,
+            &track,
+            input,
+            sounds,
+            Offsets::default(),
+        );
         let events = autoplay(beatmap, &layout, session.start_time());
         let mut play = Self {
             session,

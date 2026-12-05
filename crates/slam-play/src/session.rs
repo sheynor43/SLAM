@@ -18,7 +18,7 @@ use slam_osu::lead_in::{IntroSkip, earliest_start_time, gameplay_start_time};
 use slam_osu::replay::{ActionEvent, Actions, InputFrame, ReplayRecorder, Rules, StepInput};
 use slam_osu::rules::OsuRules;
 use slam_osu::scoring::{ScoreProcessor, ScoreRank};
-use slam_osu::{Beatmap, HealthProcessor, ModSet, Vec2};
+use slam_osu::{Beatmap, HealthProcessor, ModSet, RulesProfile, Vec2};
 use slam_render::atlas::AtlasRegion;
 use slam_render::image::{Image, ImageLimits, decode_image};
 use slam_render::sprite::SpriteBatch;
@@ -202,6 +202,7 @@ fn hits(statistics: &Statistics) -> u32 {
 pub struct FinishedAttempt {
     recorder: ReplayRecorder,
     mods: ModSet,
+    profile: RulesProfile,
     score: i64,
     score_without_mods: i64,
     accuracy: f64,
@@ -213,10 +214,11 @@ pub struct FinishedAttempt {
 impl FinishedAttempt {
     /// An attempt slot recording into `recorder`, filled when an attempt passes or its fail
     /// is saved.
-    fn spare(recorder: ReplayRecorder, mods: ModSet) -> FinishedAttempt {
+    fn spare(recorder: ReplayRecorder, mods: ModSet, profile: RulesProfile) -> FinishedAttempt {
         FinishedAttempt {
             recorder,
             mods,
+            profile,
             score: 0,
             score_without_mods: 0,
             accuracy: 1.0,
@@ -234,6 +236,11 @@ impl FinishedAttempt {
     /// The mods played with (their settings; state such as Easy's lives used is not kept).
     pub fn mods(&self) -> &ModSet {
         &self.mods
+    }
+
+    /// The rules profile played by.
+    pub fn profile(&self) -> RulesProfile {
+        self.profile
     }
 
     /// Total score with the mods' multiplier.
@@ -448,6 +455,8 @@ struct Initial {
 /// The update side of a play.
 #[derive(Debug)]
 pub struct PlaySession {
+    /// The rules profile, fixed for the play (ADR-0150).
+    profile: RulesProfile,
     clock: GameClock,
     offsets: Offsets,
     start_time: f64,
@@ -605,16 +614,25 @@ const NO_EVENT: ActionEvent = ActionEvent {
 };
 
 impl PlaySession {
-    /// A play of `beatmap` (with `mods` applied) on the track `track` controls. Call it off
-    /// the hot paths.
+    /// A play of `beatmap` (with `mods` applied) by the rules of `profile` on the track
+    /// `track` controls. `mods` must be ones `profile` offers
+    /// ([`RulesProfile::offered_mods`]). Call it off the hot paths.
+    ///
+    /// Until the stable rules land, the stable profile judges by lazer's rules (ADR-0150).
     pub fn new(
         beatmap: &Beatmap,
         mods: &ModSet,
+        profile: RulesProfile,
         track: &impl TrackControl,
         input: LiveInput,
         sounds: GameplaySounds,
         offsets: Offsets,
     ) -> PlaySession {
+        debug_assert_eq!(
+            profile.offered_mods(mods),
+            *mods,
+            "mods the profile does not offer"
+        );
         let rules = OsuRules::new(beatmap, mods);
         let log = JudgementLog::with_capacity(rules.max_judgements());
         let health = HealthProcessor::for_play(beatmap, mods);
@@ -651,6 +669,7 @@ impl PlaySession {
             rules.max_judgements(),
         );
         PlaySession {
+            profile,
             clock: GameClock::new(track),
             offsets,
             start_time,
@@ -725,6 +744,7 @@ impl PlaySession {
             spare_attempt: Some(Box::new(FinishedAttempt::spare(
                 recorder.spare(),
                 mods.clone(),
+                profile,
             ))),
             finished_attempt: None,
             failed_replay_saved: false,
@@ -766,6 +786,11 @@ impl PlaySession {
         if !on {
             self.restart_ns = None;
         }
+    }
+
+    /// The rules profile of the play, fixed when it was made.
+    pub fn profile(&self) -> RulesProfile {
+        self.profile
     }
 
     /// Game time the clock starts at: 0, or earlier for the first object's fade-in and the
@@ -1756,6 +1781,7 @@ impl PlaySession {
             self.spare_attempt = Some(Box::new(FinishedAttempt::spare(
                 self.recorder.spare(),
                 self.initial.mods.clone(),
+                self.profile,
             )));
         }
         self.input.reset();

@@ -20,6 +20,7 @@ pub mod mods;
 pub mod objects;
 pub mod path;
 mod precision;
+pub mod profile;
 pub mod replay;
 pub mod rules;
 pub mod samples;
@@ -32,6 +33,7 @@ pub use beatmap::{Beatmap, BeatmapError, Difficulty};
 pub use health::HealthProcessor;
 pub use mods::{GameplayMod, Mod, ModSet};
 pub use path::SliderPath;
+pub use profile::RulesProfile;
 pub use scoring::ScoreProcessor;
 /// Positions in osu!pixels, as gameplay uses them.
 pub use slam_formats::osu::Vec2;

@@ -2,6 +2,7 @@ use std::path::Path;
 
 use slam_osu::mods::GameplayMod as _;
 use slam_osu::replay::Actions;
+use slam_osu::{Mod, ModSet, RulesProfile};
 use slam_ui::screen::TRANSITION_NS;
 
 use super::*;
@@ -1172,7 +1173,7 @@ fn a_skin_changed_while_the_play_loads_reskins_it_once_on() {
     // The play is asked for with the skin as it was...
     fixture.host.advance(TRANSITION_NS + 1, &mut s);
     let asked = fixture.host.play_requested.clone();
-    assert_eq!(asked.map(|(_, o)| o.skin_generation), Some(0));
+    assert_eq!(asked.map(|(_, o, _)| o.skin_generation), Some(0));
     // ...and the skin changes before it is on.
     s.skin_watch.as_ref().unwrap().bump(Changes {
         list: false,
@@ -2214,15 +2215,77 @@ fn a_play_takes_the_selected_mods() {
 }
 
 #[test]
+fn the_stable_panel_has_no_classic_and_the_lazer_panel_is_unchanged() {
+    let lazer = mod_columns(RulesProfile::Lazer);
+    let stable = mod_columns(RulesProfile::Stable);
+    assert_eq!(lazer[3], mods_for(ModType::Conversion));
+    assert!(lazer[3].contains(&"CL"));
+    assert!(!stable.iter().flat_map(|c| c.iter()).any(|a| *a == "CL"));
+    let without: Vec<_> = mods_for(ModType::Conversion)
+        .iter()
+        .copied()
+        .filter(|a| *a != "CL")
+        .collect();
+    assert_eq!(stable[3], without);
+    for column in [0, 1, 2, 4] {
+        assert_eq!(stable[column], lazer[column]);
+    }
+}
+
+#[test]
+fn switching_to_stable_drops_classic_and_keeps_the_other_mods() {
+    let mut s = state();
+    assert_eq!(s.rules(), RulesProfile::Lazer);
+    s.selected_mods
+        .apply_selection(&[Mod::from_acronym("CL"), Mod::from_acronym("HD")]);
+    s.sync_mod_flags();
+    assert_eq!(acronyms(&s), ["CL", "HD"]);
+    let mut settings = s.settings().clone();
+    settings.gameplay.rules = RulesProfile::Stable;
+    s.editing = Some(settings);
+    s.sync_rules();
+    assert_eq!(s.rules(), RulesProfile::Stable);
+    assert_eq!(acronyms(&s), ["HD"]);
+    assert!(
+        s.song_select
+            .mods()
+            .iter()
+            .all(|(_, _, acronym, _)| acronym != "CL")
+    );
+    // Back to lazer: the tile is there again, unselected.
+    s.editing = None;
+    s.sync_rules();
+    assert_eq!(s.rules(), RulesProfile::Lazer);
+    assert_eq!(acronyms(&s), ["HD"]);
+    assert!(
+        s.song_select
+            .mods()
+            .iter()
+            .any(|(_, _, acronym, active)| acronym == "CL" && !active)
+    );
+}
+
+#[test]
+fn a_shell_started_in_stable_offers_no_classic_to_a_play() {
+    let mut settings = crate::settings::Settings::default();
+    settings.gameplay.rules = RulesProfile::Stable;
+    let s = ShellState::new(Theme::default(), 1280.0, 720.0, 1.0).with_settings(settings);
+    let asked = ModSet::new(vec![Mod::from_acronym("CL"), Mod::from_acronym("DT")]).unwrap();
+    let offered = s.rules().offered_mods(&asked);
+    let names: Vec<_> = offered.mods().iter().map(|m| m.acronym()).collect();
+    assert_eq!(names, ["DT"]);
+}
+
+#[test]
 fn the_panel_shows_every_difficulty_increase_mod() {
-    let columns = mod_columns();
+    let columns = mod_columns(RulesProfile::Lazer);
     assert_eq!(columns[1], mods_for(ModType::DifficultyIncrease));
     assert!(columns[1].contains(&"TC"));
 }
 
 #[test]
 fn the_panel_columns_follow_lazer_and_the_third_hotkey_row_is_automation() {
-    let columns = mod_columns();
+    let columns = mod_columns(RulesProfile::Lazer);
     let types = [
         ModType::DifficultyReduction,
         ModType::DifficultyIncrease,
@@ -2556,6 +2619,7 @@ fn a_passed_play_saves_its_replay_before_the_results() {
         &fixture.dir.join("scores"),
         &crate::replays::md5_hex(&map),
         10,
+        RulesProfile::Lazer,
     );
     assert_eq!(top.len(), 1);
     assert_eq!(top[0].replay.as_deref(), Some(name.as_str()));
@@ -3403,6 +3467,18 @@ fn a_preset_with_nothing_known_applies_nothing() {
     s.sync_presets();
     s.apply_preset(0);
     assert!(acronyms(&s).is_empty());
+    s.tick(at(1), &[], &mut snap);
+}
+
+#[test]
+fn a_preset_with_classic_applies_without_it_in_the_stable_profile() {
+    let (mut s, mut snap, _producer) = in_song_select();
+    s.settings.song_select.mod_presets = vec!["CL HD".to_owned()];
+    s.sync_presets();
+    s.settings.gameplay.rules = RulesProfile::Stable;
+    s.sync_rules();
+    s.apply_preset(0);
+    assert_eq!(acronyms(&s), ["HD"]);
     s.tick(at(1), &[], &mut snap);
 }
 

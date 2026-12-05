@@ -106,6 +106,7 @@ fn round_trip_non_default() {
     s.general.menu_background = MenuBackground::Skin;
     s.general.transitions = TransitionStyle::Iris;
     s.gameplay.pause_menu_style = PauseMenuStyle::Stable;
+    s.gameplay.rules = slam_osu::RulesProfile::Stable;
     s.gameplay.pause_menu_scale = 1.25;
     s.general.menu_cursor = CursorStyle::System;
     s.gameplay.cursor_style = CursorStyle::Slam;
@@ -2334,5 +2335,32 @@ fn the_skin_keys_and_settings_round_trip() {
     assert_eq!(
         loaded.settings.skin.hotkeys_scope,
         SkinHotkeyScope::Everywhere
+    );
+}
+
+#[test]
+fn the_rules_profile_loads_saves_and_defaults_to_lazer() {
+    use slam_osu::RulesProfile;
+    assert_eq!(Settings::default().gameplay.rules, RulesProfile::Lazer);
+    let loaded = file::from_toml_str("[gameplay]\nrules = \"stable\"\n");
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    assert_eq!(loaded.settings.gameplay.rules, RulesProfile::Stable);
+    let mut settings = Settings::default();
+    settings.gameplay.rules = RulesProfile::Stable;
+    let text = file::to_toml_string(&settings).unwrap();
+    assert!(text.contains("rules = \"stable\""), "{text}");
+    let again = file::from_toml_str(&text);
+    assert_eq!(again.settings.gameplay.rules, RulesProfile::Stable);
+}
+
+#[test]
+fn an_unknown_rules_profile_falls_back_to_lazer_with_a_warning() {
+    use slam_osu::RulesProfile;
+    let loaded = file::from_toml_str("[gameplay]\nrules = \"fancy\"\n");
+    assert_eq!(loaded.settings.gameplay.rules, RulesProfile::Lazer);
+    assert!(
+        loaded.warnings.iter().any(|w| w.contains("gameplay.rules")),
+        "{:?}",
+        loaded.warnings
     );
 }
