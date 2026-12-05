@@ -43,6 +43,8 @@ rosu-pp = "=4.0.1"
 png = "0.18.1"
 # JPEG backgrounds and skin images (ADR-0040).
 zune-jpeg = "0.5.15"
+# Screenshot JPEG encoding (ADR-0206).
+jpeg-encoder = "0.7.1"
 # JSON of the lazer score-info block in .osr replays; insertion order is kept to write fields back as read.
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 # Offline resampling of hitsounds to the device rate.

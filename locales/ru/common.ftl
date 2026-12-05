@@ -558,6 +558,11 @@ settings-keys-toggle-mute = Выключить звук
 settings-keys-previous-skin = Предыдущий скин
 settings-keys-next-skin = Следующий скин
 settings-keys-random-skin = Случайный скин
+settings-keys-screenshot = Сделать снимок экрана
+settings-general-screenshot-format = Формат снимков
+settings-option-screenshot-format-jpeg = JPEG (меньше)
+settings-option-screenshot-format-png = PNG (без потерь)
+settings-general-screenshot-quality = Качество JPEG
 settings-keys-toggle-settings = Открыть/закрыть настройки
 settings-keys-reset = Привязки клавиш
 settings-keys-reset-button = Сбросить по умолчанию
@@ -630,6 +635,9 @@ volume-meter-muted = БЕЗ ЗВУКА
 toast-replay-saved = Реплей сохранён
 toast-replay-saved-hint = Нажмите, чтобы показать файл
 toast-skin-switched = Скин
+toast-screenshot-saved = Снимок сохранён
+toast-screenshot-failed = Не удалось сохранить снимок
+toast-screenshot-unsupported = Снимки не поддерживаются этим рендером
 
 # Уведомление после импорта перетащенного файла (ADR-0169).
 import-beatmap-imported = Карта импортирована

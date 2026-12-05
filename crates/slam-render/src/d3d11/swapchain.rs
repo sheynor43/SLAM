@@ -196,6 +196,14 @@ impl<W: NativeWindow> SwapchainSurface<W> {
         Ok(())
     }
 
+    /// The current back buffer: the frame drawn so far, before `present` shows it, for
+    /// [`D3d11Device::read_texture`](super::D3d11Device::read_texture) (screenshots,
+    /// ADR-0206). `None` if the swapchain cannot hand it out.
+    pub fn back_buffer(&self) -> Option<ID3D11Texture2D> {
+        // SAFETY: buffer 0 of a flip-discard swapchain is the current back buffer.
+        unsafe { self.swapchain.GetBuffer(0) }.ok()
+    }
+
     /// Wraps up a frame that has no buffer: `present` then reports `error`, if any,
     /// and shows nothing.
     fn no_frame(

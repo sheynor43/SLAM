@@ -677,11 +677,11 @@ fn the_reset_button_restores_the_default_bindings() {
     assert!(s.take_save_request().is_none());
 }
 
-const KEY_F12: u16 = 69;
+const KEY_F9: u16 = 66;
 
 fn with_fps_hotkey() -> ShellState {
     let mut s = state();
-    s.settings.hotkeys.toggle_fps = Some(Combo::plain(Input::Key(KEY_F12)));
+    s.settings.hotkeys.toggle_fps = Some(Combo::plain(Input::Key(KEY_F9)));
     s
 }
 
@@ -691,12 +691,12 @@ fn the_fps_hotkey_toggles_the_counter_on_the_menu_and_saves() {
     let mut snap = ShellSnapshot::default();
     s.tick(0, &[], &mut snap);
     assert!(!snap.fps.show);
-    s.tick(LATER, &[key(KEY_F12)], &mut snap);
+    s.tick(LATER, &[key(KEY_F9)], &mut snap);
     assert!(snap.fps.show);
     assert!(matches!(s.stack().top(), AppScreen::Menu(_)));
     let saved = s.take_save_request().expect("a save is asked for");
     assert!(saved.frame.show_fps);
-    s.tick(LATER, &[key(KEY_F12)], &mut snap);
+    s.tick(LATER, &[key(KEY_F9)], &mut snap);
     assert!(!snap.fps.show);
     assert!(!s.settings().frame.show_fps);
 }
@@ -705,7 +705,7 @@ fn the_fps_hotkey_toggles_the_counter_on_the_menu_and_saves() {
 fn without_a_hotkey_nothing_toggles() {
     let mut s = state();
     let mut snap = ShellSnapshot::default();
-    s.tick(0, &[key(KEY_F12)], &mut snap);
+    s.tick(0, &[key(KEY_F9)], &mut snap);
     assert!(!snap.fps.show);
     assert!(s.take_save_request().is_none());
 }
@@ -713,7 +713,7 @@ fn without_a_hotkey_nothing_toggles() {
 #[test]
 fn the_fps_hotkey_is_watched_while_the_play_has_the_input() {
     let mut s = with_fps_hotkey();
-    s.watch_hotkeys(&[key(KEY_Q), key(KEY_F12)], 0);
+    s.watch_hotkeys(&[key(KEY_Q), key(KEY_F9)], 0);
     assert!(s.settings().frame.show_fps);
     assert!(s.take_save_request().is_some());
 }
@@ -729,7 +729,7 @@ fn the_snapshot_follows_the_edited_fps_settings() {
     assert_eq!(snap.fps.corner, slam_play::FpsCorner::TopLeft);
     assert_eq!(snap.fps.screens, crate::settings::FpsScreens::Menus);
     // The hotkey changes the setting in force, the edited one and the row.
-    s.tick(LATER, &[key(KEY_F12)], &mut snap);
+    s.tick(LATER, &[key(KEY_F9)], &mut snap);
     assert!(snap.fps.show);
     assert!(s.settings().frame.show_fps);
     assert!(edited(&s).frame.show_fps);
@@ -747,10 +747,10 @@ fn the_fps_hotkey_row_captures_a_key_and_a_gameplay_key_asks() {
     let downs = [key(KEY_DOWN); Row::ToggleFpsKey as usize - Row::LeftKey1 as usize];
     s.tick(LATER, &downs, &mut snap);
     assert_eq!(settings_screen(&s).focus(), Row::ToggleFpsKey as usize);
-    s.tick(LATER, &[key(KEY_ENTER), key(KEY_F12)], &mut snap);
+    s.tick(LATER, &[key(KEY_ENTER), key(KEY_F9)], &mut snap);
     assert_eq!(
         edited(&s).hotkeys.toggle_fps,
-        Some(Combo::plain(Input::Key(KEY_F12)))
+        Some(Combo::plain(Input::Key(KEY_F9)))
     );
     // Captured, not toggled: the hotkey in force is still unbound.
     assert!(!edited(&s).frame.show_fps);
@@ -758,12 +758,12 @@ fn the_fps_hotkey_row_captures_a_key_and_a_gameplay_key_asks() {
     s.tick(LATER, &[key(KEY_ENTER), key(KEY_SPACE)], &mut snap);
     assert_eq!(
         edited(&s).hotkeys.toggle_fps,
-        Some(Combo::plain(Input::Key(KEY_F12)))
+        Some(Combo::plain(Input::Key(KEY_F9)))
     );
     let Some(RowWidget::Key(row)) = settings_screen(&s).widget(Row::ToggleFpsKey as usize) else {
         panic!("a key row");
     };
-    assert_eq!(row.value(), KeyValue::Key(KEY_F12));
+    assert_eq!(row.value(), KeyValue::Key(KEY_F9));
     s.tick(
         LATER,
         &[key(KEY_ENTER), mouse(MouseButton::Left, true)],
@@ -771,7 +771,7 @@ fn the_fps_hotkey_row_captures_a_key_and_a_gameplay_key_asks() {
     );
     assert_eq!(
         edited(&s).hotkeys.toggle_fps,
-        Some(Combo::plain(Input::Key(KEY_F12)))
+        Some(Combo::plain(Input::Key(KEY_F9)))
     );
     assert!(settings_screen(&s).conflict().is_none());
     // Z is the left key: the screen asks before taking it.
@@ -782,7 +782,7 @@ fn the_fps_hotkey_row_captures_a_key_and_a_gameplay_key_asks() {
     );
     assert_eq!(
         edited(&s).hotkeys.toggle_fps,
-        Some(Combo::plain(Input::Key(KEY_F12)))
+        Some(Combo::plain(Input::Key(KEY_F9)))
     );
 }
 
@@ -1743,4 +1743,97 @@ fn pressing_the_data_folder_row_reaches_the_open_call() {
     none.tick(0, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
     none.tick(TRANSITION_NS, &[], &mut snap);
     none.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+}
+
+const KEY_F12: u16 = 69;
+
+#[test]
+fn the_screenshot_key_asks_the_draw_thread_for_a_frame_in_menus_and_plays() {
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    s.tick(0, &[], &mut snap);
+    assert!(!s.screenshot_request.load(Ordering::Relaxed));
+    s.tick(LATER, &[key(KEY_Q)], &mut snap);
+    assert!(!s.screenshot_request.load(Ordering::Relaxed));
+    s.tick(LATER, &[key(KEY_F12)], &mut snap);
+    assert!(s.screenshot_request.swap(false, Ordering::Relaxed));
+    // The screen under it did not take the key.
+    assert!(matches!(s.stack().top(), AppScreen::Menu(_)));
+    s.watch_hotkeys(&[key(KEY_Q), key(KEY_F12)], 0);
+    assert!(s.screenshot_request.swap(false, Ordering::Relaxed));
+}
+
+#[test]
+fn an_unbound_screenshot_key_asks_for_nothing() {
+    let mut s = state();
+    s.settings.hotkeys.screenshot = None;
+    let mut snap = ShellSnapshot::default();
+    s.tick(0, &[], &mut snap);
+    s.tick(LATER, &[key(KEY_F12)], &mut snap);
+    assert!(!s.screenshot_request.load(Ordering::Relaxed));
+}
+
+#[test]
+fn the_screenshot_outcomes_show_as_toasts() {
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = TempDir(
+        std::env::temp_dir().join(format!("slam-shell-shots-{}-{nanos}", std::process::id())),
+    );
+    let (link, grabber, thread) = crate::screenshots::start(dir.0.clone()).unwrap();
+    let mut s = state().with_screenshots(link);
+    let mut snap = ShellSnapshot::default();
+    s.tick(0, &[], &mut snap);
+    // The key raises the flag the draw side holds.
+    s.tick(LATER, &[key(KEY_F12)], &mut snap);
+    assert!(grabber.requested());
+    grabber.submit(None);
+    s.tick(LATER + 1, &[], &mut snap);
+    assert!(snap.toast.visible);
+    assert_eq!(
+        snap.toast.variant,
+        crate::import::TOAST_SCREENSHOT_UNSUPPORTED
+    );
+    grabber.submit(Some(crate::screenshot::Frame {
+        width: 1,
+        height: 1,
+        pixels: vec![0, 0, 0, 255],
+    }));
+    let mut tick = LATER + 2;
+    while snap.toast.variant != crate::import::TOAST_SCREENSHOT_SAVED && tick < LATER + 2000 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        s.tick(tick, &[], &mut snap);
+        tick += 1;
+    }
+    assert_eq!(snap.toast.variant, crate::import::TOAST_SCREENSHOT_SAVED);
+    assert!(snap.toast.dynamic);
+    assert!(snap.toast_text.text.starts_with("slam-"));
+    drop(grabber);
+    thread.join().unwrap();
+}
+
+#[test]
+fn the_screenshot_row_edits_the_screenshot_slot() {
+    assert_eq!(Row::ScreenshotKey.key_slot(), Some(KeySlot::Screenshot));
+    assert!(Row::ALL.contains(&Row::ScreenshotKey));
+    assert!(KeySlot::HOTKEYS.contains(&KeySlot::Screenshot));
+    // The default F12 is taken: another hotkey cannot bind it without unbinding this one.
+    let mut settings = Settings::default();
+    assert_eq!(
+        settings.key(KeySlot::Screenshot),
+        Some(Combo::plain(Input::Key(KEY_F12)))
+    );
+    assert_eq!(
+        settings.key_conflict(KeySlot::ToggleFps, Combo::plain(Input::Key(KEY_F12))),
+        Some(KeySlot::Screenshot)
+    );
+    assert!(settings.bind_key(KeySlot::ToggleFps, Combo::plain(Input::Key(KEY_F12))));
+    assert_eq!(settings.key(KeySlot::Screenshot), None);
 }

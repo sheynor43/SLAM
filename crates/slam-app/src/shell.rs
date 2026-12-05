@@ -484,6 +484,12 @@ pub struct ShellState {
     /// The game's data folder, opened by the General section's button; none when the
     /// platform has no data directory.
     data_dir: Option<std::path::PathBuf>,
+    /// Raised by the screenshot hotkey, taken by the draw thread (ADR-0206).
+    screenshot_request: Arc<AtomicBool>,
+    /// The format and quality the draw side reads with the request (ADR-0206).
+    screenshot_encoding: Arc<std::sync::atomic::AtomicU32>,
+    /// What became of the screenshots; none without the saver thread.
+    screenshots: Option<crate::screenshots::Link>,
     /// The settings in force: what the file said, then what the settings screen committed.
     settings: Settings,
     /// The options of the settings screen's dropdowns, fixed for the run.
@@ -692,6 +698,9 @@ impl ShellState {
             device_list_request: false,
             feedback_request: None,
             data_dir: Dirs::detect().map(|dirs| dirs.data),
+            screenshot_request: Arc::default(),
+            screenshot_encoding: Arc::default(),
+            screenshots: None,
             settings: Settings::default(),
             rows: Rows::new(&Settings::default()),
             otd: otd::OtdSection::new(Dirs::detect().map(|dirs| otd::presets::file_in(&dirs.data))),
@@ -1015,6 +1024,50 @@ impl ShellState {
     /// once.
     pub fn take_quit_request(&mut self) -> bool {
         std::mem::take(&mut self.quit_request)
+    }
+
+    /// A shell whose screenshot hotkey asks `link`'s draw side for a frame and which shows
+    /// the outcomes (ADR-0206).
+    pub fn with_screenshots(mut self, link: crate::screenshots::Link) -> ShellState {
+        self.screenshot_request = link.request();
+        self.screenshot_encoding = link.encoding();
+        self.screenshots = Some(link);
+        self
+    }
+
+    /// Asks the draw thread for a screenshot of its next frame (ADR-0206).
+    fn request_screenshot(&self) {
+        let general = &self.editing.as_ref().unwrap_or(&self.settings).general;
+        let encoding = crate::screenshots::Encoding {
+            format: general.screenshot_format,
+            quality: general.screenshot_quality,
+        };
+        self.screenshot_encoding
+            .store(encoding.pack(), Ordering::Release);
+        self.screenshot_request.store(true, Ordering::Release);
+    }
+
+    /// Shows the outcome of the screenshots that finished. Allocates only on one.
+    fn receive_screenshots(&mut self, now_ns: u64) {
+        use crate::screenshots::Outcome;
+        while let Some(outcome) = self.screenshots.as_ref().and_then(|link| link.poll()) {
+            match outcome {
+                Outcome::Saved(name) => {
+                    self.toast_text = slam_ui::toast::ToastText {
+                        key: self.toast_text.key.wrapping_add(1),
+                        text: Arc::from(name.as_str()),
+                    };
+                    self.toast
+                        .show_dynamic(crate::import::TOAST_SCREENSHOT_SAVED, now_ns);
+                }
+                Outcome::Failed => self
+                    .toast
+                    .show_variant(crate::import::TOAST_SCREENSHOT_FAILED, now_ns),
+                Outcome::Unsupported => self
+                    .toast
+                    .show_variant(crate::import::TOAST_SCREENSHOT_UNSUPPORTED, now_ns),
+            }
+        }
     }
 
     /// A shell that imports the files dropped on the window (ADR-0169).
@@ -1503,6 +1556,7 @@ impl ShellState {
         for event in events {
             match self.hotkey(event.kind) {
                 Some(KeySlot::ToggleFps) => self.toggle_fps(),
+                Some(KeySlot::Screenshot) => self.request_screenshot(),
                 // Not while a key row listens: the open panel takes the input then, and
                 // this is only called over the play itself.
                 Some(slot) => {
@@ -2273,6 +2327,7 @@ impl ShellState {
         }
         match self.hotkey(kind) {
             Some(KeySlot::ToggleFps) => return Some(ScreenInput::ToggleFps),
+            Some(KeySlot::Screenshot) => return Some(ScreenInput::Screenshot),
             Some(KeySlot::ToggleSettings) => return Some(ScreenInput::ToggleSettings),
             Some(slot) if let Some(switch) = skin_switch_of(slot) => {
                 return Some(ScreenInput::SkinKey(switch));
@@ -2851,6 +2906,10 @@ impl ShellState {
                 self.toggle_fps();
                 continue;
             }
+            if input == ScreenInput::Screenshot {
+                self.request_screenshot();
+                continue;
+            }
             if input == ScreenInput::ToggleSettings {
                 self.toggle_settings(now_ns);
                 continue;
@@ -3029,6 +3088,7 @@ impl ShellState {
         }
         self.receive_songs();
         self.receive_imports(now_ns);
+        self.receive_screenshots(now_ns);
         self.receive_displays();
         self.receive_otd(now_ns);
         self.receive_updates(now_ns);
@@ -3294,6 +3354,8 @@ enum ScreenInput {
     Rescan,
     /// The FPS counter's hotkey, on any screen (ADR-0060).
     ToggleFps,
+    /// The screenshot hotkey, on any screen (ADR-0206).
+    Screenshot,
     /// The settings panel's hotkey (ADR-0095).
     ToggleSettings,
     /// A main menu button's key (ADR-0186).
@@ -3345,6 +3407,7 @@ fn settings_input(input: ScreenInput) -> Option<SettingsInput> {
         | ScreenInput::ApproachRate(_)
         | ScreenInput::Rescan
         | ScreenInput::ToggleFps
+        | ScreenInput::Screenshot
         | ScreenInput::ToggleSettings
         | ScreenInput::SkinKey(_)
         | ScreenInput::MenuHotkey(_) => {
@@ -3480,6 +3543,7 @@ fn results_input(input: ScreenInput) -> Option<ResultsInput> {
         | ScreenInput::ApproachRate(_)
         | ScreenInput::Rescan
         | ScreenInput::ToggleFps
+        | ScreenInput::Screenshot
         | ScreenInput::ToggleSettings
         | ScreenInput::SkinKey(_)
         | ScreenInput::MenuHotkey(_) => {
@@ -5173,6 +5237,8 @@ fn blur_backgrounds<D: Device>(
 struct View<B: render::Backend> {
     /// Saves the tour's screens (`crate::tour`).
     camera: Option<crate::tour::Camera>,
+    /// Takes the frame a screenshot was asked for (ADR-0206).
+    screenshots: Option<crate::screenshots::Grabber>,
     surface: Option<B>,
     resources: Option<Resources<B::Device>>,
     theme: Theme,
@@ -6110,6 +6176,15 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         {
             camera.save(name, size.width, size.height, pixels);
         }
+        // One atomic load in a frame without a request (ADR-0206).
+        // Not on a frame without a surface (minimised): the request waits for a real one.
+        if let Some(grabber) = &self.screenshots
+            && size.width > 0
+            && size.height > 0
+            && grabber.requested()
+        {
+            grabber.grab::<B>(&mut r.device, size);
+        }
         let _ = r.device.present();
         self.shown.store(true, Ordering::Release);
     }
@@ -7044,6 +7119,19 @@ fn run_with<B: render::Backend>(
     let draw_rate = DrawRateControl::new();
     let update_rate = UpdateRateControl::new();
     let counters = Arc::<slam_engine::EngineCounters>::default();
+    // The saver thread ends once the draw side drops its grabber.
+    let (screenshots, screenshot_saver) =
+        match Dirs::detect().map(|dirs| crate::screenshots::start(dirs.screenshots())) {
+            Some(Ok((link, grabber, thread))) => {
+                state = state.with_screenshots(link);
+                (Some(grabber), Some(thread))
+            }
+            Some(Err(e)) => {
+                tracing::warn!("screenshots: cannot start the thread: {e}");
+                (None, None)
+            }
+            None => (None, None),
+        };
     let (tour, camera) = crate::tour::Tour::from_env().unzip();
     let shell = Shell {
         state,
@@ -7087,6 +7175,7 @@ fn run_with<B: render::Backend>(
     };
     let draw = View {
         camera,
+        screenshots,
         surface: Some(surface),
         resources: None,
         theme,
@@ -7196,6 +7285,10 @@ fn run_with<B: render::Backend>(
     } = engine.shutdown();
     // The surface goes before the window.
     drop(draw);
+    // The grabber went with the view: the saver finishes the PNG it writes and ends.
+    if let Some(thread) = screenshot_saver {
+        let _ = thread.join();
+    }
     // A play still on: its sounds stop before the output closes.
     if let Some(host) = &mut shell.host
         && let Some(game) = &mut host.game
