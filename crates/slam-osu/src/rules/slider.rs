@@ -4,6 +4,10 @@
 //! The head is judged like a hit circle by [`super::OsuRules`], under the hit policy. Ticks,
 //! repeats and the tail are judged by tracking: the cursor in the follow area with a valid
 //! action held. The slider itself is judged once its tail is and its end time has passed.
+//!
+//! Under the stable profile (ADR-0150) a slider follows stable's rules instead ([`Stable`]):
+//! its parts are judged in whole milliseconds by a per-update check of the held key and a
+//! follow radius with hysteresis, and its result is the fraction of parts hit.
 
 use std::cmp::Ordering;
 
@@ -19,6 +23,37 @@ use crate::replay::Actions;
 /// How far the expanded follow area reaches, in radii.
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableSliderBall.cs (FOLLOW_AREA)
 const FOLLOW_AREA: f32 = 2.4;
+
+// Ported from McOsu db2add20: src/App/Osu/OsuSlider.cpp (osu_slider_end_inside_check_offset)
+/// How long before its end stable checks that a slider is held to the end, in ms.
+const STABLE_END_CHECK_OFFSET: f64 = 36.0;
+
+/// Stable's judgement state of a slider (McOsu's `OsuSlider`), in whole milliseconds.
+#[derive(Debug, Clone, PartialEq)]
+struct Stable {
+    /// `m_iTime`: the start time, truncated.
+    start: f64,
+    /// `m_iObjectDuration`: the duration, truncated.
+    duration: f64,
+    /// When being held to the end is checked: 36 ms before the end, but not before the middle.
+    end_check: f64,
+    /// When each nested object is judged: the whole-millisecond times of ticks and repeats.
+    times: Vec<f64>,
+    /// `m_bCursorLeft`: the follow radius is the circle's after the cursor left the follow
+    /// area or tracking stopped, and the larger follow circle's while tracking.
+    cursor_left: bool,
+    /// `m_bCursorInside` at the last update.
+    cursor_inside: bool,
+    /// The follow radius of the last update.
+    follow_radius: f32,
+    /// `m_iDownKey`: the key the head was judged with, the only one that tracks until the
+    /// other key is released; `None` lets any key track.
+    down_key: Option<Actions>,
+    /// `m_bHeldTillEndForLenienceHack`.
+    held_till_end: bool,
+    /// `m_bHeldTillEndForLenienceHackCheck`: the end check is done.
+    end_checked: bool,
+}
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableSlider.cs (UpdateHitStateTransforms)
 // Ported from osu-framework 2026.921.1: osu.Framework/Graphics/Transforms/Transformable.cs (LatestTransformEndTime)
@@ -94,6 +129,8 @@ pub(super) struct SliderState {
     last_pressed: Actions,
     /// The last cursor position the slider received; none before it has seen input.
     mouse: Option<Vec2>,
+    /// Stable's state, under the stable profile.
+    stable: Option<Stable>,
 }
 
 /// `Vector2.LengthSquared`.
@@ -102,8 +139,16 @@ fn length_squared(v: Vec2) -> f32 {
 }
 
 impl SliderState {
-    /// The state of `object`, which is `slider`, before anything is judged.
-    pub(super) fn new(object: &OsuHitObject, slider: &Slider, classic: bool) -> SliderState {
+    /// The state of `object`, which is `slider`, before anything is judged; `stable` follows
+    /// stable's slider rules.
+    pub(super) fn new(
+        object: &OsuHitObject,
+        slider: &Slider,
+        classic: bool,
+        stable: bool,
+    ) -> SliderState {
+        // Stable's sliders count their parts like Classic's.
+        let classic = classic || stable;
         let nested: Vec<Nested> = slider
             .nested
             .iter()
@@ -117,6 +162,8 @@ impl SliderState {
                     NestedKind::Head => (Role::Head, HitResult::Great),
                     NestedKind::Tick { .. } => (Role::Tick, HitResult::LargeTickHit),
                     NestedKind::Repeat { .. } => (Role::Repeat, HitResult::LargeTickHit),
+                    // Stable's end carries the combo.
+                    NestedKind::Tail { .. } if stable => (Role::Tail, HitResult::SliderTailHit),
                     NestedKind::Tail { .. } if classic => (Role::Tail, HitResult::SmallTickHit),
                     NestedKind::Tail { .. } => (Role::Tail, HitResult::SliderTailHit),
                 };
@@ -156,7 +203,13 @@ impl SliderState {
             time_to_accept_any_key_after: None,
             last_pressed: Actions::NONE,
             mouse: None,
+            stable: stable.then(|| Stable::new(object.start_time, slider)),
         }
+    }
+
+    /// Whether the slider follows stable's rules.
+    pub(super) fn is_stable(&self) -> bool {
+        self.stable.is_some()
     }
 
     /// The number of judgements the slider produces: its nested objects and itself.
@@ -322,6 +375,7 @@ impl SliderState {
             time,
             result,
             max_result: n.max_result,
+            keeps_combo: false,
         });
     }
 
@@ -600,5 +654,231 @@ impl SliderState {
             return action == hit_action;
         }
         action == Actions::LEFT || action == Actions::RIGHT
+    }
+}
+
+impl Stable {
+    // Ported from McOsu db2add20: src/App/Osu/OsuSlider.cpp (OsuSlider, update)
+    /// Stable's state of `slider` starting at `start_time`. Its times are whole milliseconds,
+    /// as stable's `long`s: the start and duration truncated, and each tick or repeat at the
+    /// truncated start of its span plus its truncated offset in the span.
+    ///
+    /// The positions of ticks along the path and the span duration are lazer's (`f64`);
+    /// stable computes them in `f32`, which only moves a time across a whole millisecond in
+    /// rare cases.
+    fn new(start_time: f64, slider: &Slider) -> Stable {
+        let start = start_time.trunc();
+        let span_duration = slider.span_duration(start_time);
+        // `m_iObjectDuration = (long)m_fSliderTime`, forced to 1 if negative.
+        let duration = slider.duration(start_time).trunc();
+        let duration = if duration >= 0.0 { duration } else { 1.0 };
+        // Integer division by 2 of a non-negative duration.
+        let end_check =
+            (start + (duration / 2.0).trunc()).max(start + duration - STABLE_END_CHECK_OFFSET);
+        let times = slider
+            .nested
+            .iter()
+            .map(|n| match n.kind {
+                NestedKind::Tick {
+                    span_index,
+                    path_progress,
+                    ..
+                } => {
+                    // Ticks of a reversed span are reached from the path's end.
+                    let time_progress = if span_index % 2 == 1 {
+                        1.0 - path_progress
+                    } else {
+                        path_progress
+                    };
+                    start
+                        + (span_duration * f64::from(span_index)).trunc()
+                        + (time_progress * span_duration).trunc()
+                }
+                NestedKind::Repeat { repeat_index, .. } => {
+                    start + (span_duration * f64::from(repeat_index + 1)).trunc()
+                }
+                NestedKind::Head => start,
+                NestedKind::Tail { .. } => start + duration,
+            })
+            .collect();
+        Stable {
+            start,
+            duration,
+            end_check,
+            times,
+            cursor_left: true,
+            cursor_inside: false,
+            follow_radius: 0.0,
+            down_key: None,
+            held_till_end: false,
+            end_checked: false,
+        }
+    }
+
+    /// The end time: `m_iTime + m_iObjectDuration`.
+    fn end(&self) -> f64 {
+        self.start + self.duration
+    }
+
+    // Ported from McOsu db2add20: src/App/Osu/OsuSlider.cpp (isClickHeldSlider)
+    /// Whether `held` holds the slider: the head's key while it is the only one accepted,
+    /// any key otherwise.
+    fn is_click_held(&self, held: Actions) -> bool {
+        match self.down_key {
+            Some(key) => held.contains(key),
+            None => held.contains(Actions::LEFT) || held.contains(Actions::RIGHT),
+        }
+    }
+}
+
+impl SliderState {
+    /// Whether a stable slider's end has come at `time`; never for other sliders.
+    pub(super) fn stable_ended(&self, time: f64) -> bool {
+        self.stable.as_ref().is_some_and(|s| time >= s.end())
+    }
+
+    // Ported from McOsu db2add20: src/App/Osu/OsuSlider.cpp (onHit: remember which key this slider was started with)
+    /// Records the key the head is judged with under stable's rules: `last_pressed`, the last
+    /// key pressed, if `held` still holds it.
+    pub(super) fn stable_set_down_key(&mut self, last_pressed: Option<Actions>, held: Actions) {
+        if let Some(stable) = &mut self.stable {
+            stable.down_key = last_pressed.filter(|&key| held.contains(key));
+        }
+    }
+
+    // Ported from McOsu db2add20: src/App/Osu/OsuSlider.cpp (update: reset sliding key, handle dynamic followradius)
+    /// The first part of a stable update at `time` with `held` actions: the head's key stops
+    /// being the only one once the other key is up, and the cursor is tested against the
+    /// follow radius (the circle's after it left, the follow circle's while inside).
+    pub(super) fn stable_begin_update(&mut self, time: f64, held: Actions) {
+        let Some(stable) = &self.stable else {
+            return;
+        };
+        let mut down_key = stable.down_key;
+        if let Some(key) = down_key {
+            let other = if key == Actions::RIGHT {
+                Actions::LEFT
+            } else {
+                Actions::RIGHT
+            };
+            if !held.contains(other) {
+                down_key = None;
+            }
+        }
+        let radius = if stable.cursor_left {
+            self.radius
+        } else {
+            self.radius * FOLLOW_AREA
+        };
+        // `clamp<long>(curPos - m_iTime, 0, m_iObjectDuration) / m_fSliderTime`, in whole
+        // milliseconds as stable's `curPos`.
+        let elapsed = (time.trunc() - stable.start).clamp(0.0, stable.duration);
+        let progress = if self.duration > 0.0 {
+            (elapsed / self.duration).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let ball = curve_position_at(&self.path, self.span_count, progress);
+        // `(cursor - point).length() < followRadius`.
+        let inside = self
+            .mouse
+            .is_some_and(|mouse| length_squared(mouse - self.position - ball) < radius * radius);
+        let stable = self.stable.as_mut().expect("checked above");
+        stable.down_key = down_key;
+        stable.cursor_inside = inside;
+        stable.cursor_left = !inside;
+        stable.follow_radius = radius;
+    }
+
+    // Ported from McOsu db2add20: src/App/Osu/OsuSlider.cpp (update: handle slider end, repeats, ticks)
+    /// The rest of a stable update at `time` with `held` actions, after the head: tracking,
+    /// the check of being held to the end, and the ticks and repeats whose time has come,
+    /// each hit if the slider is held with the cursor inside. Ticks and repeats do not wait
+    /// for the head. Returns whether the slider's end has come: then the head must be judged
+    /// (missed if it is not yet) and [`SliderState::stable_finish`] called.
+    pub(super) fn stable_update_nested(
+        &mut self,
+        index: usize,
+        time: f64,
+        held: Actions,
+        log: &mut JudgementLog,
+    ) -> bool {
+        let Some(stable) = &mut self.stable else {
+            return false;
+        };
+        let click_held = stable.is_click_held(held);
+        let tracking = click_held && stable.cursor_inside;
+        if tracking {
+            if time >= stable.end_check && !stable.end_checked {
+                stable.end_checked = true;
+                stable.held_till_end = true;
+            }
+        } else {
+            stable.cursor_left = true;
+        }
+        if time >= stable.end_check {
+            stable.end_checked = true;
+        }
+        let end = stable.end();
+        self.tracking = tracking;
+
+        for k in 0..self.nested.len() {
+            let n = &self.nested[k];
+            if !matches!(n.role, Role::Tick | Role::Repeat) || n.judged() {
+                continue;
+            }
+            let stable = self.stable.as_ref().expect("checked above");
+            // Not "less than", so that a NaN time is never due.
+            if time
+                .partial_cmp(&stable.times[k])
+                .is_none_or(|o| o == std::cmp::Ordering::Less)
+            {
+                continue;
+            }
+            // The stable corpus: the cursor is tested against the tick's or repeat's own place
+            // on the path, not the ball's at the update (McOsu's `m_bCursorInside`); the ball
+            // at a whole millisecond trails it by a fraction of a millisecond, enough to keep a
+            // cursor leaving the follow circle inside it.
+            let progress = if self.duration > 0.0 {
+                ((n.start_time - self.start_time) / self.duration).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let place = curve_position_at(&self.path, self.span_count, progress);
+            let radius = stable.follow_radius;
+            let inside = self.mouse.is_some_and(|mouse| {
+                length_squared(mouse - self.position - place) < radius * radius
+            });
+            self.judge_nested_forcefully(index, k, time, click_held && inside, log);
+        }
+        time >= end
+    }
+
+    // Ported from McOsu db2add20: src/App/Osu/OsuSlider.cpp (update: handle endcircle, handle total slider result)
+    /// Judges the end at `time`, held or not, and returns the slider's result by the fraction
+    /// of its parts hit (head, ticks, repeats, end): 300 from 0.999, 100 from 0.5, 50 above
+    /// none. The head must be judged.
+    pub(super) fn stable_finish(
+        &mut self,
+        index: usize,
+        time: f64,
+        log: &mut JudgementLog,
+    ) -> HitResult {
+        debug_assert!(self.head_judged(), "stable slider finished before its head");
+        let held = self.stable.as_ref().is_some_and(|s| s.held_till_end);
+        self.judge_nested_forcefully(index, self.tail, time, held, log);
+        // Counts fit in an f32 exactly, as stable's `float`s.
+        let max_hits = self.nested.len() as f32;
+        let hits = self.nested.iter().filter(|n| n.result.is_hit()).count() as f32;
+        let percent = hits / max_hits;
+        if percent >= 0.999 {
+            HitResult::Great
+        } else if percent >= 0.5 {
+            HitResult::Ok
+        } else if percent > 0.0 {
+            HitResult::Meh
+        } else {
+            HitResult::Miss
+        }
     }
 }

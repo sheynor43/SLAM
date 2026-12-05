@@ -9,6 +9,7 @@ use crate::dotnet;
 use crate::judgement::{HitResult, Judgement, Statistics};
 use crate::math;
 use crate::mods::{GameplayMod, ModSet, MultiplierContext, MultiplierVersion};
+use crate::profile::RulesProfile;
 use crate::rules::RulesOptions;
 
 use slam_formats::osr;
@@ -115,6 +116,9 @@ impl HitResult {
 pub struct ScoringOptions {
     /// Lazer's `Slider.ClassicSliderBehaviour`, which decides the best results of sliders.
     pub classic_slider_behaviour: bool,
+    /// Stable's rules (the stable profile, ADR-0150), which decide the best results of sliders
+    /// and the ticks of spinners instead.
+    pub stable: bool,
     /// The mods' score multiplier.
     pub score_multiplier: f64,
 }
@@ -126,6 +130,15 @@ impl ScoringOptions {
         ScoringOptions::with_multipliers(beatmap, mods, MultiplierVersion::V2)
     }
 
+    /// The options of a play in `profile` with these mods: the stable profile judges sliders
+    /// and spinners by stable's rules.
+    pub fn for_profile(beatmap: &Beatmap, mods: &ModSet, profile: RulesProfile) -> ScoringOptions {
+        ScoringOptions {
+            stable: profile == RulesProfile::Stable,
+            ..ScoringOptions::for_play(beatmap, mods)
+        }
+    }
+
     /// The options of a play with these mods and a given table of multipliers: a score set
     /// before the rebalance of the multipliers was scored with [`MultiplierVersion::V1`].
     pub fn with_multipliers(
@@ -135,6 +148,7 @@ impl ScoringOptions {
     ) -> ScoringOptions {
         ScoringOptions {
             classic_slider_behaviour: RulesOptions::for_mods(mods).classic_slider_behaviour,
+            stable: false,
             score_multiplier: mods.score_multiplier(&MultiplierContext {
                 version,
                 difficulty_without_mods: &beatmap.difficulty_without_mods,
@@ -185,6 +199,12 @@ impl ScoreProcessor {
         ScoreProcessor::new(beatmap, ScoringOptions::for_play(beatmap, mods))
     }
 
+    /// A processor for a play of `beatmap` in `profile` with these mods (see
+    /// [`ScoringOptions::for_profile`]).
+    pub fn for_profile(beatmap: &Beatmap, mods: &ModSet, profile: RulesProfile) -> ScoreProcessor {
+        ScoreProcessor::new(beatmap, ScoringOptions::for_profile(beatmap, mods, profile))
+    }
+
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Scoring/ScoreProcessor.cs (ApplyBeatmap, Reset)
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Scoring/JudgementProcessor.cs (ApplyBeatmap, SimulateAutoplay)
     /// A processor for `beatmap` before the first judgement, with its maxima settled by a
@@ -192,9 +212,13 @@ impl ScoreProcessor {
     pub fn new(beatmap: &Beatmap, options: ScoringOptions) -> ScoreProcessor {
         let mut processor = ScoreProcessor::empty(options.score_multiplier);
         let classic = options.classic_slider_behaviour;
-        autoplay::for_each_judgement(beatmap, |_, target| {
-            let max_result = target.max_result(classic);
-            processor.apply_result(max_result, max_result);
+        autoplay::for_each_judgement(beatmap, options.stable, |_, target| {
+            let (max_result, keeps_combo) = if options.stable {
+                target.stable_max_result()
+            } else {
+                (target.max_result(classic), false)
+            };
+            processor.apply_result(max_result, max_result, keeps_combo);
             processor.max_hits += 1;
         });
         processor.store_maxima();
@@ -267,14 +291,18 @@ impl ScoreProcessor {
         if failed {
             return;
         }
-        self.apply_result(judgement.result, judgement.max_result);
+        self.apply_result(
+            judgement.result,
+            judgement.max_result,
+            judgement.keeps_combo,
+        );
         self.update_score();
     }
 
     /// The accounting of `ApplyResultInternal`, without updating the score (as while lazer
     /// simulates).
-    fn apply_result(&mut self, result: HitResult, max_result: HitResult) {
-        self.statistics.apply(result);
+    fn apply_result(&mut self, result: HitResult, max_result: HitResult, keeps_combo: bool) {
+        self.statistics.apply_with(result, keeps_combo);
 
         if max_result.affects_accuracy() {
             self.current_maximum_base_score += f64::from(max_result.base_score());
@@ -514,7 +542,7 @@ mod tests {
     fn processor(max_results: &[HitResult], score_multiplier: f64) -> ScoreProcessor {
         let mut p = ScoreProcessor::empty(score_multiplier);
         for &m in max_results {
-            p.apply_result(m, m);
+            p.apply_result(m, m, false);
             p.max_hits += 1;
         }
         p.store_maxima();
@@ -540,6 +568,7 @@ mod tests {
             time,
             result,
             max_result,
+            keeps_combo: false,
         };
         p.apply(&judgement, failed);
     }
@@ -652,6 +681,7 @@ mod tests {
             time: 0.0,
             result: Great,
             max_result: Great,
+            keeps_combo: false,
         };
         p.apply(&judgement, true);
         assert_eq!(p.total_score(), before.total_score());

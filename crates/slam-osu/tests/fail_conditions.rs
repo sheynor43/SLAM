@@ -25,6 +25,7 @@ fn judgement(result: HitResult, max_result: HitResult) -> Judgement {
         time: 0.0,
         result,
         max_result,
+        keeps_combo: false,
     }
 }
 

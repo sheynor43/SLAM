@@ -95,6 +95,12 @@ pub enum HitPolicy {
     /// object after it starts within its end plus [`STABLE_NOTE_LOCK_TOLERANCE`]. A blocked
     /// circle shakes, a blocked slider ignores the press, and the press goes on to later
     /// objects; so does a press too early for an object (beyond its miss window).
+    ///
+    /// Sliders follow stable's rules too: their parts are judged by holding them in whole
+    /// milliseconds, their result is the fraction of parts hit, and the parts carry the combo
+    /// (see `rules::slider`). Spinners count half spins of a smoothed rotation, score a tick
+    /// per whole spin and a bonus past the required spins, and are judged by the fraction of
+    /// the required half spins (see `rules::spinner`).
     Stable,
 }
 
@@ -148,11 +154,9 @@ impl RulesOptions {
     }
 
     /// The options of a play in `profile` with `mods`. The lazer profile follows the mods
-    /// ([`RulesOptions::for_mods`]). The stable profile has stable's note lock and timing
-    /// ([`HitPolicy::Stable`]); its sliders keep the behaviour the mods select until stable's
-    /// own slider rules land, as health and scoring take it from the mods too (lazer's in a
-    /// play, where the profile offers no Classic; Classic's for a stable replay, which carries
-    /// it).
+    /// ([`RulesOptions::for_mods`]). The stable profile has stable's note lock, timing and
+    /// sliders ([`HitPolicy::Stable`]); `classic_slider_behaviour` still follows the mods for
+    /// health and scoring, which take it from them until stable's own land.
     pub fn for_profile(profile: RulesProfile, mods: &ModSet) -> RulesOptions {
         let options = RulesOptions::for_mods(mods);
         match profile {
@@ -364,6 +368,8 @@ pub struct OsuRules {
     time: f64,
     /// Actions held after the last update.
     held: Actions,
+    /// The last action pressed (stable's `isLastKeyDownKey1`).
+    last_pressed: Option<Actions>,
     /// The cursor position after the last update; none before the first.
     position: Option<Vec2>,
     /// Objects before this index are dead for good: judged and expired, or never judged.
@@ -414,11 +420,21 @@ impl OsuRules {
                 let kind = match &o.kind {
                     OsuHitObjectKind::Circle => Kind::Circle,
                     OsuHitObjectKind::Slider(s) => {
-                        sliders.push(SliderState::new(o, s, options.classic_slider_behaviour));
+                        sliders.push(SliderState::new(
+                            o,
+                            s,
+                            options.classic_slider_behaviour,
+                            options.policy == HitPolicy::Stable,
+                        ));
                         Kind::Slider(sliders.len() - 1)
                     }
                     OsuHitObjectKind::Spinner(s) => {
-                        spinners.push(SpinnerState::new(o, s, options.rate));
+                        spinners.push(SpinnerState::new(
+                            o,
+                            s,
+                            options.rate,
+                            options.policy == HitPolicy::Stable,
+                        ));
                         Kind::Spinner(spinners.len() - 1)
                     }
                 };
@@ -460,6 +476,7 @@ impl OsuRules {
             options,
             time: f64::NEG_INFINITY,
             held: Actions::NONE,
+            last_pressed: None,
             position: None,
             head: 0,
             skipped: 0,
@@ -815,7 +832,11 @@ impl OsuRules {
             }
             if result != HitResult::None && action == ClickAction::Hit {
                 self.judge_head(i, s, time, result, alive_time, log);
-                self.sliders[s].post_process_head_judgement(i, time, held, log);
+                if self.sliders[s].is_stable() {
+                    self.sliders[s].stable_set_down_key(Some(event.action), held);
+                } else {
+                    self.sliders[s].post_process_head_judgement(i, time, held, log);
+                }
             }
         }
         self.sliders[s].set_head_hit_action(event.action);
@@ -888,6 +909,7 @@ impl OsuRules {
             time,
             result,
             max_result,
+            keeps_combo: false,
         });
     }
 
@@ -1011,13 +1033,12 @@ impl OsuRules {
     /// missed first. Then the press goes through the alive objects in order, each blocked or
     /// not by the ones before it, until one judges by it.
     ///
-    /// A slider head past its 50 window still takes the press, as a miss: the slider's
-    /// tracking follows lazer's until stable's slider rules land, and it needs the press. A
-    /// head judged without a press (missed by time) has no hit action, so any action tracks.
+    /// Slider heads whose 50 window has passed are missed with the circles, so they take no
+    /// press.
     fn press_stable(&mut self, event: &ActionEvent, held: Actions, log: &mut JudgementLog) {
         let alive_time = self.time;
         let time = event.time;
-        self.miss_passed_circles(time, alive_time, log);
+        self.miss_passed_circles(time, alive_time, held, log);
 
         let mut block = false;
         for i in self.live_range(alive_time) {
@@ -1077,19 +1098,54 @@ impl OsuRules {
     }
 
     // Ported from McOsu db2add20: src/App/Osu/OsuCircle.cpp (update)
-    /// Misses the alive circles whose 50 window has passed at `time`, in object order, as
-    /// stable's update does before its objects take a press.
-    fn miss_passed_circles(&mut self, time: f64, alive_time: f64, log: &mut JudgementLog) {
+    // Ported from McOsu db2add20: src/App/Osu/OsuSlider.cpp (update: wait for a miss)
+    /// Misses the alive circles and slider heads whose 50 window has passed at `time`, and the
+    /// heads of sliders whose end has come, in object order, as stable's update does before
+    /// its objects take a press.
+    fn miss_passed_circles(
+        &mut self,
+        time: f64,
+        alive_time: f64,
+        held: Actions,
+        log: &mut JudgementLog,
+    ) {
         for i in self.live_range(alive_time) {
             let o = &self.objects[i];
-            if o.kind == Kind::Circle
-                && o.is_alive(alive_time)
-                && !o.judged
-                && !self.hit_windows.can_be_hit(self.time_offset(i, time))
+            // A stable slider whose end has come misses its head as well: stable updates it
+            // to its end before the press could reach the head.
+            let ended = matches!(o.kind, Kind::Slider(s) if self.sliders[s].stable_ended(time));
+            if !o.is_alive(alive_time)
+                || o.judged
+                || (self.hit_windows.can_be_hit(self.time_offset(i, time)) && !ended)
             {
-                self.judge(i, time, HitResult::Miss, alive_time, log);
+                continue;
+            }
+            match o.kind {
+                Kind::Circle => self.judge(i, time, HitResult::Miss, alive_time, log),
+                Kind::Slider(s) => self.miss_stable_head(i, s, time, alive_time, held, log),
+                Kind::Spinner(_) => {}
             }
         }
+    }
+
+    /// Misses the head of stable slider `i` (state `s`) at `time` if it is alive and not
+    /// judged yet; the key `held` then, if it was the last pressed, becomes the head's key.
+    fn miss_stable_head(
+        &mut self,
+        i: usize,
+        s: usize,
+        time: f64,
+        alive_time: f64,
+        held: Actions,
+        log: &mut JudgementLog,
+    ) {
+        let slider = &self.sliders[s];
+        if !slider.is_stable() || !slider.head_alive(alive_time) || slider.head_judged() {
+            return;
+        }
+        let miss = slider.head_max_result().min_result();
+        self.judge_head(i, s, time, miss, alive_time, log);
+        self.sliders[s].stable_set_down_key(self.last_pressed, held);
     }
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/UI/StartTimeOrderedHitPolicy.cs (HandleHit)
@@ -1184,7 +1240,12 @@ impl OsuRules {
         held: Actions,
         log: &mut JudgementLog,
     ) {
+        // Stable sliders keep the drawable's view of tracking too, for the follow circle.
         self.sliders[s].begin_update(time, false);
+        if self.sliders[s].is_stable() {
+            self.update_stable_slider(i, s, time, held, log);
+            return;
+        }
         self.sliders[s].update_nested(i, time, held, false, log);
 
         let slider = &self.sliders[s];
@@ -1202,6 +1263,48 @@ impl OsuRules {
             self.mark_judged(i, time, slider::JUDGED_LIFETIME);
             self.record(i, time, result, max_result, log);
         }
+    }
+}
+
+impl OsuRules {
+    // Ported from McOsu db2add20: src/App/Osu/OsuSlider.cpp (update)
+    /// Updates alive, unjudged stable slider `i` (state `s`) at `time` with `held` actions, in
+    /// stable's order: the key and the cursor, the head (missed once its 50 window has
+    /// passed), ticks and repeats, then at the end the end and the slider itself. A head not
+    /// judged by the end is missed then.
+    fn update_stable_slider(
+        &mut self,
+        i: usize,
+        s: usize,
+        time: f64,
+        held: Actions,
+        log: &mut JudgementLog,
+    ) {
+        self.sliders[s].stable_begin_update(time, held);
+        if !self.hit_windows.can_be_hit(self.time_offset(i, time)) {
+            self.miss_stable_head(i, s, time, time, held, log);
+        }
+        if !self.sliders[s].stable_update_nested(i, time, held, log) {
+            return;
+        }
+        if !self.sliders[s].head_judged() {
+            let miss = self.sliders[s].head_max_result().min_result();
+            self.judge_head(i, s, time, miss, time, log);
+        }
+        let result = self.sliders[s].stable_finish(i, time, log);
+        self.mark_judged(i, time, slider::JUDGED_LIFETIME);
+        self.objects[i].result = Some(result);
+        // The slider's parts carry its combo: the result only counts.
+        log.apply(Judgement {
+            object: ObjectRef {
+                index: i as u32,
+                nested: None,
+            },
+            time,
+            result,
+            max_result: HitResult::Great,
+            keeps_combo: true,
+        });
     }
 }
 
@@ -1232,6 +1335,9 @@ impl Rules for OsuRules {
             // Lazer's key binding container updates the held actions before propagating.
             if event.pressed {
                 held = held | event.action;
+                if event.action == Actions::LEFT || event.action == Actions::RIGHT {
+                    self.last_pressed = Some(event.action);
+                }
                 self.press(event, held, log);
             } else {
                 held = held.difference(event.action);

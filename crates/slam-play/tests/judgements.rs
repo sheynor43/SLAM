@@ -264,6 +264,7 @@ fn judgement(index: u32, nested: Option<u32>, result: HitResult) -> Judgement {
         time: 1000.0,
         result,
         max_result: HitResult::Great,
+        keeps_combo: false,
     }
 }
 

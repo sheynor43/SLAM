@@ -11,7 +11,7 @@ use slam_formats::osu::Vec2;
 use crate::dotnet;
 use crate::judgement::{HitResult, Judgement, JudgementLog, ObjectRef};
 use crate::math;
-use crate::objects::{OsuHitObject, Spinner};
+use crate::objects::{OsuHitObject, Spinner, stable_spinner_tick_at};
 use crate::replay::Actions;
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableSpinner.cs (fade_out_duration, UpdateHitStateTransforms)
@@ -19,6 +19,31 @@ use crate::replay::Actions;
 /// How long a spinner stays alive after its judgement: it fades out over 240 ms and expires 1 ms
 /// after the last transform, as a slider does.
 pub(super) const JUDGED_LIFETIME: f64 = 240.0 + 1.0;
+
+/// The step of stable's rotation counting: 60 Hz, in ms.
+const STABLE_STEP: f64 = 1000.0 / 60.0;
+
+/// The most steps stable averages its rotation over.
+const STABLE_MAX_STORED_STEPS: usize = 48;
+
+// Ported from McOsu db2add20: src/App/Osu/OsuSpinner.cpp (OsuSpinner: m_iMaxStoredDeltaAngles)
+/// The steps stable averages the rotation of a spinner lasting `duration` over: 12 up to
+/// 2 s, growing to 48 at 5 s.
+fn stable_stored_steps(duration: f64) -> usize {
+    const MIN_VEL: i64 = 12;
+    const MAX_VEL: i64 = 48;
+    const MIN_TIME: i64 = 2000;
+    const MAX_TIME: i64 = 5000;
+    // Whole milliseconds, as McOsu's `long`s; saturating for absurd durations.
+    let duration = duration.trunc() as i64;
+    let steps = duration
+        .saturating_sub(MIN_TIME)
+        .saturating_mul(MAX_VEL - MIN_VEL)
+        / (MAX_TIME - MIN_TIME)
+        + MIN_VEL;
+    // Within 12..=48, which fits a usize.
+    steps.clamp(MIN_VEL, MAX_VEL) as usize
+}
 
 /// .NET's `float.RadiansToDegrees`.
 fn radians_to_degrees(radians: f32) -> f32 {
@@ -150,12 +175,67 @@ pub(super) struct SpinnerState {
     /// The last cursor position the tracker received; none before it has seen input.
     mouse: Option<Vec2>,
     last_angle: Option<f32>,
+    /// Stable's counting, under the stable profile.
+    stable: Option<StableSpin>,
+}
+
+/// Stable's counting of a spinner (ADR-0150): in half spins.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct StableSpin {
+    /// Half spins needed to clear the spinner.
+    half_spins_required: i32,
+    /// Half spins already turned into ticks (or passed over).
+    completed_half_spins: i32,
+    /// Bonus ticks hit so far.
+    bonus_hits: u32,
+    /// Bonus ticks the spinner has room for.
+    bonus_ticks: u32,
+    /// When the last bonus tick was hit.
+    last_bonus_hit: Option<f64>,
+    /// The rotation not yet spread over steps (McOsu's `m_fDeltaOverflow`, in ms, and
+    /// `m_fDeltaAngleOverflow`, in degrees).
+    overflow_time: f64,
+    overflow_angle: f32,
+    /// The rotation of the last steps (`m_storedDeltaAngles`), `stored_len` of them used.
+    stored: [f32; STABLE_MAX_STORED_STEPS],
+    stored_index: usize,
+    stored_len: usize,
+    stored_sum: f32,
+    /// The counted rotation: the sum of the smoothed rotation of each step, in degrees.
+    total: f32,
 }
 
 impl SpinnerState {
-    /// The state of `object`, which is `spinner`, played at `rate`.
-    pub(super) fn new(object: &OsuHitObject, spinner: &Spinner, rate: f64) -> SpinnerState {
-        let tick_count = usize::try_from(spinner.tick_count()).unwrap_or(0);
+    /// The state of `object`, which is `spinner`, played at `rate`; `stable` counts and judges
+    /// by stable's rules.
+    pub(super) fn new(
+        object: &OsuHitObject,
+        spinner: &Spinner,
+        rate: f64,
+        stable: bool,
+    ) -> SpinnerState {
+        let tick_count = if stable {
+            spinner.stable_tick_count()
+        } else {
+            spinner.tick_count()
+        };
+        let tick_count = usize::try_from(tick_count).unwrap_or(0);
+        let stable = stable.then(|| StableSpin {
+            half_spins_required: spinner.stable_half_spins_required,
+            completed_half_spins: 0,
+            bonus_hits: 0,
+            last_bonus_hit: None,
+            overflow_time: 0.0,
+            overflow_angle: 0.0,
+            stored: [0.0; STABLE_MAX_STORED_STEPS],
+            stored_index: 0,
+            stored_len: stable_stored_steps(spinner.duration),
+            stored_sum: 0.0,
+            total: 0.0,
+            bonus_ticks: (1..=spinner.stable_max_half_spins)
+                .filter(|&i| spinner.stable_tick_at(i) == Some(true))
+                .count() as u32,
+        });
         SpinnerState {
             start_time: object.start_time,
             end_time: spinner.end_time,
@@ -178,6 +258,7 @@ impl SpinnerState {
             tracking: false,
             mouse: None,
             last_angle: None,
+            stable,
         }
     }
 
@@ -196,6 +277,13 @@ impl SpinnerState {
         self.mouse = Some(position);
     }
 
+    /// The rotation stable counts, in degrees: the smoothed one under stable's rules.
+    fn stable_total(&self) -> f32 {
+        self.stable
+            .as_ref()
+            .map_or_else(|| self.total_rotation(), |s| s.total)
+    }
+
     /// The scoring rotation so far, in degrees.
     pub(super) fn total_rotation(&self) -> f32 {
         self.history.total_rotation()
@@ -209,6 +297,15 @@ impl SpinnerState {
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableSpinner.cs (progressUnclamped)
     /// The fraction of the required spins done, past 1 once spun beyond them.
     pub(super) fn progress_unclamped(&self) -> f32 {
+        if let Some(stable) = &self.stable {
+            // McOsu's `m_fRatio`, in half spins. A spinner too short to require a half spin is
+            // cleared, as in lazer (McOsu divides by zero: a miss unless spun at all).
+            return if stable.half_spins_required <= 0 {
+                1.0
+            } else {
+                self.stable_total() / 180.0 / stable.half_spins_required as f32
+            };
+        }
         if self.spins_required == 0 {
             // Spinners too short to require a whole spin are implicitly hit.
             1.0
@@ -256,6 +353,9 @@ impl SpinnerState {
 
     /// When the last bonus tick hit so far was judged.
     pub(super) fn last_bonus_hit(&self) -> Option<f64> {
+        if let Some(stable) = &self.stable {
+            return stable.last_bonus_hit;
+        }
         let first_bonus = usize::try_from(self.spins_required_for_bonus).unwrap_or(0);
         self.tick_hits.get(first_bonus..)?.last().copied()
     }
@@ -275,6 +375,13 @@ impl SpinnerState {
     /// Lazer's `CurrentBonusScore` and `MaximumBonusScore`: the score of the bonus ticks hit so
     /// far, and of all of them.
     pub(super) fn bonus_score(&self) -> (f64, f64) {
+        if let Some(stable) = &self.stable {
+            // Stable shows the 1000 points of each bonus spin.
+            return (
+                1000.0 * f64::from(stable.bonus_hits),
+                1000.0 * f64::from(stable.bonus_ticks),
+            );
+        }
         let score_per_tick = HitResult::LargeBonus.base_score();
         let spins = (self.completed_full_spins - self.spins_required_for_bonus)
             .clamp(0, self.maximum_bonus_spins.max(0));
@@ -309,6 +416,7 @@ impl SpinnerState {
             && (held.contains(Actions::LEFT) || held.contains(Actions::RIGHT));
 
         self.update_tracker(time, elapsed);
+        self.update_stable_rotation(time, elapsed);
 
         // `DrawableHitObject.UpdateAfterChildren` checks for a result before the bonus.
         let result = self.check_for_result(index, time, log);
@@ -374,9 +482,58 @@ impl SpinnerState {
         // Lazer first moves `currentRotation` to the drawn `Rotation`, which has followed it
         // and so is still 0 here.
         // Spinning at a faster rate covers less gameplay time, so the rotation is scaled up.
-        let delta = (f64::from(delta) * self.rate.abs()) as f32;
+        let delta = if let Some(stable) = &mut self.stable {
+            // Stable does not scale it, and smooths it before counting it.
+            stable.overflow_angle += delta;
+            delta
+        } else {
+            (f64::from(delta) * self.rate.abs()) as f32
+        };
         self.current_rotation += delta;
         self.history.report_delta(time, delta);
+    }
+
+    // Ported from McOsu db2add20: src/App/Osu/OsuSpinner.cpp (update: user spin, rotate)
+    /// Stable's counting of the rotation added since the last update: from the start time,
+    /// it is spread over steps of [`STABLE_STEP`]; each step's rotation is averaged with the
+    /// steps before it, and the average counts, whatever its direction. Rotation added in
+    /// the last steps before the end is not counted in full.
+    ///
+    /// McOsu steps by its frame time, so the count depends on the frame rate; fixed 60 Hz
+    /// steps match the stable replay corpus best (its ScoreV1 spinner bonus) and make the
+    /// count independent of the frame rate. The steps are cut in `f64` (McOsu: `float`), the
+    /// rotation of the update at the end time counts, and McOsu's threshold of 0.0001 on the
+    /// average is left out: each moves the count by a hair at most.
+    fn update_stable_rotation(&mut self, time: f64, elapsed: f64) {
+        let Some(stable) = &mut self.stable else {
+            return;
+        };
+        if time < self.start_time {
+            return;
+        }
+        // Only the time since the start counts; the first update's elapsed time is infinite.
+        let elapsed = elapsed.min(time - self.start_time);
+        if elapsed.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) || !elapsed.is_finite() {
+            return;
+        }
+        stable.overflow_time += elapsed;
+        let spinning = self.tracking;
+        while stable.overflow_time >= STABLE_STEP {
+            // Without a button held, a step turns nothing and the rotation waits.
+            let step_angle = if spinning {
+                (f64::from(stable.overflow_angle) * STABLE_STEP / stable.overflow_time) as f32
+            } else {
+                0.0
+            };
+            stable.overflow_angle -= step_angle;
+            stable.overflow_time -= STABLE_STEP;
+            stable.stored_sum -= stable.stored[stable.stored_index];
+            stable.stored_sum += step_angle;
+            stable.stored[stable.stored_index] = step_angle;
+            stable.stored_index = (stable.stored_index + 1) % stable.stored_len;
+            let rotation = stable.stored_sum / stable.stored_len as f32;
+            stable.total += rotation.abs();
+        }
     }
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableSpinner.cs (CheckForResult)
@@ -405,6 +562,21 @@ impl SpinnerState {
             self.judge_tick(index, time, false, log);
         }
 
+        if self.stable.is_some() {
+            // Ported from McOsu db2add20: src/App/Osu/OsuSpinner.cpp (onHit)
+            let ratio = self.progress_unclamped();
+            let result = if ratio >= 1.0 {
+                HitResult::Great
+            } else if ratio >= 0.9 {
+                HitResult::Ok
+            } else if ratio >= 0.75 {
+                HitResult::Meh
+            } else {
+                HitResult::Miss
+            };
+            return Some(result);
+        }
+
         let progress = self.progress();
         let result = if progress >= 1.0 {
             HitResult::Great
@@ -423,6 +595,10 @@ impl SpinnerState {
     /// Judges a tick hit for every whole spin since the last update. Spins past the last tick
     /// only play a sample: they are counted in `bonus_max_spins`.
     fn update_bonus_score(&mut self, index: usize, time: f64, log: &mut JudgementLog) {
+        if self.stable.is_some() {
+            self.update_stable_ticks(index, time, log);
+            return;
+        }
         if self.tick_count == 0 {
             return;
         }
@@ -456,12 +632,64 @@ impl SpinnerState {
     /// Judges the next tick, with its best result if `hit` and its worst otherwise.
     fn judge_tick(&mut self, index: usize, time: f64, hit: bool, log: &mut JudgementLog) {
         let k = self.ticks_judged;
-        // `k < tick_count`, which came from an i32.
-        let max_result = if k as i32 >= self.spins_required_for_bonus {
+        // `k < tick_count`, which came from an i32. Stable's ticks left at the end are spins.
+        let max_result = if self.stable.is_none() && k as i32 >= self.spins_required_for_bonus {
             HitResult::LargeBonus
         } else {
             HitResult::SmallBonus
         };
+        self.judge_tick_as(index, time, hit, max_result, log);
+    }
+
+    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Difficulty/OsuLegacyScoreSimulator.cs (simulateHit: Spinner)
+    /// Stable's ticks: every half spin since the last update that scores judges the next tick,
+    /// a spin or a bonus spin. Half spins past the last tick only play a sample.
+    fn update_stable_ticks(&mut self, index: usize, time: f64, log: &mut JudgementLog) {
+        // A C# `(int)` cast, like `as`.
+        let half_spins = (self.stable_total() / 180.0) as i32;
+        let full_spins = half_spins / 2;
+        if full_spins != self.completed_full_spins {
+            self.completed_full_spins = full_spins;
+            self.full_spins_changed = Some(time);
+        }
+        loop {
+            let Some(stable) = &mut self.stable else {
+                return;
+            };
+            if stable.completed_half_spins >= half_spins {
+                return;
+            }
+            stable.completed_half_spins += 1;
+            let Some(bonus) =
+                stable_spinner_tick_at(stable.half_spins_required, stable.completed_half_spins)
+            else {
+                continue;
+            };
+            if self.ticks_judged >= self.tick_count {
+                self.bonus_max_spins += 1;
+                continue;
+            }
+            let max_result = if bonus {
+                stable.bonus_hits += 1;
+                stable.last_bonus_hit = Some(time);
+                HitResult::LargeBonus
+            } else {
+                HitResult::SmallBonus
+            };
+            self.judge_tick_as(index, time, true, max_result, log);
+        }
+    }
+
+    /// Judges the next tick with the best result `max_result`: hit or missed.
+    fn judge_tick_as(
+        &mut self,
+        index: usize,
+        time: f64,
+        hit: bool,
+        max_result: HitResult,
+        log: &mut JudgementLog,
+    ) {
+        let k = self.ticks_judged;
         let result = if hit {
             self.tick_hits.push(time);
             max_result
@@ -476,6 +704,7 @@ impl SpinnerState {
             time,
             result,
             max_result,
+            keeps_combo: false,
         });
         self.ticks_judged += 1;
     }
@@ -552,6 +781,17 @@ mod tests {
                 "spins {spin1}, {spin2}, {spin3}"
             );
         }
+    }
+
+    #[test]
+    fn stable_averages_over_12_to_48_steps() {
+        assert_eq!(stable_stored_steps(-100.0), 12);
+        assert_eq!(stable_stored_steps(1000.0), 12);
+        assert_eq!(stable_stored_steps(2000.0), 12);
+        // (3500 - 2000) * 36 / 3000 + 12.
+        assert_eq!(stable_stored_steps(3500.0), 30);
+        assert_eq!(stable_stored_steps(5000.0), 48);
+        assert_eq!(stable_stored_steps(60_000.0), 48);
     }
 
     #[test]
