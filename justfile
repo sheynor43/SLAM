@@ -75,7 +75,7 @@ skin-corpus FILTER="":
 skin-corpus-update FILTER="":
     SLAM_UPDATE_SCREENSHOTS=1 SLAM_SKIN_CORPUS_FILTER={{quote(FILTER)}} {{lp}} cargo test -p slam-app --test skin_corpus -- --ignored --nocapture
 
-# Корпусы реплеев; FILTER - подстрока пути реплея (путь к корпусу: SLAM_CORPUS, по умолчанию ../slam-corpus)
+# Корпусы реплеев; FILTER - подстрока пути «lazer/...» или «stable/...» (just corpus stable/ - только stable; путь к корпусу: SLAM_CORPUS, по умолчанию ../slam-corpus)
 corpus FILTER="":
     SLAM_CORPUS_FILTER={{quote(FILTER)}} {{lp}} cargo test -p slam-osu --release --test corpus -- --ignored --nocapture
 

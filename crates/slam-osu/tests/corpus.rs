@@ -36,6 +36,17 @@ fn ci_sample() {
     assert!(!report.failed(), "corpus sample failed");
 }
 
+/// The small stable sample kept in the repository (`tests/data/corpus`), so that CI judges real
+/// stable replays without the local corpus. Every entry is strict (`ci = true`).
+#[test]
+fn repo_sample() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/corpus");
+    let report = run_corpus(&root, "", false);
+    println!("{report}");
+    assert!(report.stable_entries() >= 5, "{report}");
+    assert_eq!(report.matched(), report.entries.len(), "{report}");
+}
+
 // ---- Harness self-tests ----
 
 const LAZER_VERSION: i32 = osr::VERSION_LAZER_BLOCK + 1;
@@ -352,10 +363,10 @@ fn divergence_is_first_overshoot() {
 }
 
 #[test]
-fn stable_tolerance_never_fails() {
+fn stable_is_exact_and_never_fails_unless_ci() {
     let f = Fixture::new("stable");
     let sha = f.map("stable");
-    // We judge nothing: 1 expected 300 is within max(1, ...), 50 is far outside.
+    // We judge nothing: a single expected 300 is a mismatch, as is a far one.
     f.replay("stable", "replays/near.osr", &stable_replay(1, 0));
     f.replay("stable", "replays/far.osr", &stable_replay(50, 40));
     f.replay("stable", "replays/exact.osr", &stable_replay(0, 0));
@@ -369,20 +380,155 @@ fn stable_tolerance_never_fails() {
         ),
     );
     let report = f.run("", false);
-    assert!(matches!(
-        report.entries[0].outcome,
-        Outcome::StableWithinTolerance { .. }
-    ));
-    assert!(matches!(
-        report.entries[1].outcome,
-        Outcome::StableOutsideTolerance { .. }
-    ));
+    for i in 0..2 {
+        assert!(
+            matches!(
+                report.entries[i].outcome,
+                Outcome::StableMismatch {
+                    first_divergence: Divergence::Undershoot,
+                    ..
+                }
+            ),
+            "{:?}",
+            report.entries[i]
+        );
+    }
     assert_eq!(report.entries[2].outcome, Outcome::Match);
-    assert_eq!((report.stable_within(), report.stable_outside()), (1, 1));
+    assert_eq!(report.stable_mismatched(), 2);
     assert!(!report.failed());
     let text = report.to_string();
-    assert!(text.contains("stable within tolerance 1"), "{text}");
-    assert!(text.contains("stable outside tolerance 1"), "{text}");
+    assert!(text.contains("stable mismatched 2"), "{text}");
+    assert!(text.contains("ScoreV1 score is not compared"), "{text}");
+}
+
+#[test]
+fn stable_ci_entry_is_strict() {
+    let f = Fixture::new("stable-ci");
+    let sha = f.map("stable");
+    f.replay("stable", "replays/near.osr", &stable_replay(1, 0));
+    f.manifest(
+        "stable",
+        &entry("replays/near.osr", &sha, "stable", "ci = true"),
+    );
+    let report = f.run("", false);
+    assert!(matches!(
+        report.entries[0].outcome,
+        Outcome::Mismatch { .. }
+    ));
+    assert!(report.failed());
+}
+
+#[test]
+fn stable_ci_entry_that_matches_stays_a_match() {
+    let f = Fixture::new("stable-ci-match");
+    let sha = f.map("stable");
+    f.replay("stable", "replays/exact.osr", &stable_replay(0, 0));
+    f.manifest(
+        "stable",
+        &entry("replays/exact.osr", &sha, "stable", "ci = true"),
+    );
+    let report = f.run("", false);
+    assert_eq!(report.entries[0].outcome, Outcome::Match);
+    assert!(!report.failed());
+}
+
+#[test]
+fn stable_counts_decide_the_divergence_when_combo_differs_too() {
+    let mut log = JudgementLog::with_capacity(2);
+    log.apply(judgement(0, None, 100.0, HitResult::Great));
+    log.apply(judgement(1, None, 200.0, HitResult::Great));
+    let replay = Replay {
+        count_300: 1,
+        count_100: 1,
+        max_combo: 1,
+        ..Default::default()
+    };
+    let Outcome::StableMismatch {
+        diffs,
+        first_divergence,
+    } = harness::compare_stable(&replay, &log)
+    else {
+        panic!("expected a stable mismatch");
+    };
+    assert_eq!(diffs.len(), 3);
+    assert!(matches!(
+        first_divergence,
+        Divergence::Object {
+            index: 1,
+            result: HitResult::Great,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn filter_selects_a_corpus_by_its_directory() {
+    let f = Fixture::new("filter-source");
+    f.replay("lazer", "replays/a.osr", &lazer_replay(vec![], 0));
+    f.replay("stable", "replays/a.osr", &stable_replay(0, 0));
+    let lazer_sha = f.map("lazer");
+    let stable_sha = f.map("stable");
+    f.manifest("lazer", &entry("replays/a.osr", &lazer_sha, "lazer", ""));
+    f.manifest("stable", &entry("replays/a.osr", &stable_sha, "stable", ""));
+    assert_eq!(f.run("", false).entries.len(), 2);
+    let stable = f.run("stable/", false);
+    assert_eq!(stable.entries.len(), 1);
+    assert_eq!(stable.entries[0].name, "stable/replays/a.osr");
+}
+
+#[test]
+fn stable_divergence_is_first_top_level_overshoot() {
+    let mut log = JudgementLog::with_capacity(4);
+    log.apply(judgement(0, None, 100.0, HitResult::Great));
+    log.apply(judgement(1, Some(0), 150.0, HitResult::Ok));
+    log.apply(judgement(1, None, 200.0, HitResult::Ok));
+    let replay = Replay {
+        count_300: 1,
+        count_100: 0,
+        count_50: 1,
+        max_combo: 3,
+        ..Default::default()
+    };
+    let Outcome::StableMismatch {
+        diffs,
+        first_divergence,
+    } = harness::compare_stable(&replay, &log)
+    else {
+        panic!("expected a stable mismatch");
+    };
+    assert_eq!(
+        first_divergence,
+        Divergence::Object {
+            index: 1,
+            nested: None,
+            time: 200.0,
+            result: HitResult::Ok
+        }
+    );
+    let names: Vec<&str> = diffs.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(names, ["100", "50"]);
+}
+
+#[test]
+fn stable_combo_only_divergence() {
+    let mut log = JudgementLog::with_capacity(2);
+    log.apply(judgement(0, None, 100.0, HitResult::Great));
+    log.apply(judgement(1, None, 200.0, HitResult::Great));
+    let replay = Replay {
+        count_300: 2,
+        max_combo: 1,
+        ..Default::default()
+    };
+    let Outcome::StableMismatch {
+        first_divergence, ..
+    } = harness::compare_stable(&replay, &log)
+    else {
+        panic!("expected a stable mismatch");
+    };
+    assert!(matches!(
+        first_divergence,
+        Divergence::ComboOnly { index: 1, .. }
+    ));
 }
 
 #[test]
