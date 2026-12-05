@@ -11,6 +11,7 @@ use slam_ui::song_select::{
 
 use super::mod_columns;
 use crate::songs::SongFile;
+use slam_osu::RulesProfile;
 
 /// The setting a row stands for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -113,7 +114,7 @@ fn choice_keys(key: &str) -> [&'static str; MAX_CHOICES] {
 
 /// The acronym of a panel tile equal to `acronym`, as a `'static` string.
 fn static_acronym(acronym: &str) -> Option<&'static str> {
-    mod_columns()
+    mod_columns(RulesProfile::Lazer)
         .iter()
         .flat_map(|c| c.iter())
         .find(|a| **a == acronym)

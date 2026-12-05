@@ -87,7 +87,15 @@ impl ShellState {
         let Some(mods) = self.preset_mods.get(index).filter(|m| !m.is_empty()) else {
             return;
         };
-        self.selected_mods.apply_selection(mods);
+        // A preset pinned in the other profile may hold mods this one does not offer.
+        let rules = self.rules;
+        self.mod_buffer.clear();
+        self.mod_buffer.extend(
+            mods.iter()
+                .filter(|m| rules.offers_mod(slam_osu::GameplayMod::acronym(*m)))
+                .cloned(),
+        );
+        self.selected_mods.apply_selection(&self.mod_buffer);
         self.sync_mod_flags();
     }
 

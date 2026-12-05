@@ -563,7 +563,16 @@ fn play<B: render::Backend>(
         ),
     );
     input.set_mouse_buttons_disabled(!options.mouse_buttons);
-    let session = PlaySession::new(&beatmap, &mods, &player, input, sounds, Offsets::default());
+    let session = PlaySession::new(
+        &beatmap,
+        &mods,
+        // The debug command reads no settings: lazer's rules.
+        slam_osu::RulesProfile::Lazer,
+        &player,
+        input,
+        sounds,
+        Offsets::default(),
+    );
     let exited = Arc::new(AtomicBool::new(false));
     let gameplay = Gameplay {
         session,

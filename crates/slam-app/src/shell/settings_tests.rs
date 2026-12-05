@@ -216,6 +216,7 @@ pub(super) fn shell_with(link: crate::settings::saver::SaveLink) -> Shell {
             None,
             None,
             Theme::default(),
+            slam_osu::RulesProfile::default(),
         ),
     }
 }
@@ -1069,8 +1070,13 @@ fn committed_settings_in_another_language_switch_the_interface() {
     let (link, _taken) = crate::settings::saver::detached(1);
     let mut shell = shell_with(link);
     let localizer = Arc::new(slam_ui::i18n::Localizer::builtin().unwrap());
-    shell.language =
-        super::language::AppliedLanguage::new(Arc::clone(&localizer), None, None, Theme::default());
+    shell.language = super::language::AppliedLanguage::new(
+        Arc::clone(&localizer),
+        None,
+        None,
+        Theme::default(),
+        slam_osu::RulesProfile::default(),
+    );
     shell.apply_settings(0);
     assert_eq!(localizer.generation(), 0);
     let mut settings = shell.state.settings().clone();
@@ -1087,8 +1093,13 @@ fn a_language_picked_on_the_open_settings_screen_switches_at_once() {
     let (link, _taken) = crate::settings::saver::detached(1);
     let mut shell = shell_with(link);
     let localizer = Arc::new(slam_ui::i18n::Localizer::builtin().unwrap());
-    shell.language =
-        super::language::AppliedLanguage::new(Arc::clone(&localizer), None, None, Theme::default());
+    shell.language = super::language::AppliedLanguage::new(
+        Arc::clone(&localizer),
+        None,
+        None,
+        Theme::default(),
+        slam_osu::RulesProfile::default(),
+    );
     let mut snap = ShellSnapshot::default();
     opened(&mut shell.state, &mut snap);
     shell.apply_settings(0);

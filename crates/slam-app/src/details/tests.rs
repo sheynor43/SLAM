@@ -65,7 +65,7 @@ impl Rig {
 
     fn tick(&mut self, now_ns: u64, selected: Option<(usize, usize)>) -> Option<u32> {
         self.picker
-            .tick(now_ns, &self.files, selected)
+            .tick(now_ns, &self.files, selected, RulesProfile::Lazer)
             .statistics
             .map(|s| s.circles)
     }
@@ -116,6 +116,23 @@ fn a_saved_score_asks_again_and_keeps_the_old_answer_meanwhile() {
     rig.reply(2, 8);
     assert_eq!(rig.tick(180 * MS, Some((0, 0))), Some(8));
     assert_eq!(rig.asked(), [], "asked once per save");
+}
+
+#[test]
+fn another_rules_profile_asks_again() {
+    let mut rig = Rig::new();
+    rig.tick(0, Some((0, 0)));
+    rig.tick(150 * MS, Some((0, 0)));
+    rig.reply(1, 7);
+    rig.tick(160 * MS, Some((0, 0)));
+    assert_eq!(rig.asked(), [(1, 0, 0)]);
+    let files = Arc::clone(&rig.files);
+    rig.picker
+        .tick(170 * MS, &files, Some((0, 0)), RulesProfile::Stable);
+    assert_eq!(rig.asked(), [(2, 0, 0)], "asked again for the profile");
+    rig.picker
+        .tick(180 * MS, &files, Some((0, 0)), RulesProfile::Stable);
+    assert_eq!(rig.asked(), [], "asked once per profile");
 }
 
 #[test]
@@ -175,6 +192,7 @@ fn the_reader_answers_the_newest_request_from_the_file() {
             files: Arc::clone(&files),
             set: 0,
             difficulty,
+            profile: RulesProfile::Lazer,
         };
         assert!(requests.push(request).is_ok());
     }
@@ -191,6 +209,7 @@ fn the_reader_answers_the_newest_request_from_the_file() {
         files: Arc::clone(&files),
         set: 0,
         difficulty: 1,
+        profile: RulesProfile::Lazer,
     };
     assert!(requests.push(request).is_ok());
     reader.poll();
@@ -228,10 +247,14 @@ fn the_pickers_answer_carries_the_scores_of_its_own_selection() {
         timing: None,
     };
     rig.replies.push(reply).unwrap();
-    let answer = rig.picker.tick(160 * MS, &rig.files, Some((0, 0)));
+    let answer = rig
+        .picker
+        .tick(160 * MS, &rig.files, Some((0, 0)), RulesProfile::Lazer);
     assert_eq!(answer.scores, Some(scores));
     // Another difficulty shows neither.
-    let answer = rig.picker.tick(170 * MS, &rig.files, Some((0, 1)));
+    let answer = rig
+        .picker
+        .tick(170 * MS, &rig.files, Some((0, 1)), RulesProfile::Lazer);
     assert_eq!(answer, Details::default());
 }
 
@@ -259,6 +282,7 @@ fn the_reader_lists_the_scores_found_under_the_files_hash() {
                 maximum_statistics: Default::default(),
                 player: "Guest".into(),
                 replay: None,
+                rules: "lazer".into(),
             },
         )
         .unwrap();
@@ -278,6 +302,7 @@ fn the_reader_lists_the_scores_found_under_the_files_hash() {
         files: Arc::clone(&files),
         set: 0,
         difficulty,
+        profile: RulesProfile::Lazer,
     };
     assert!(requests.push(ask(1, 0)).is_ok());
     reader.poll();

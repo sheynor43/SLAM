@@ -36,6 +36,7 @@ use crate::ranking_skin::{MAX_RANKING_TEXTURES, RankingSkin, RankingView, load_c
 use crate::settings::Settings;
 use crate::shell::language::{InterfaceViews, interface_views};
 use crate::shell::{Rows, SECTIONS};
+use slam_osu::RulesProfile;
 
 pub const USAGE: &str =
     "usage: slam-app ui-preview --out DIR [--size WxH] [--any-renderer] [--skin DIR]";
@@ -416,8 +417,9 @@ impl State {
             }
             Scene::Mods => {
                 let mut screen = self.song_select.clone();
-                *screen.mods_mut() =
-                    slam_ui::song_select::ModSelect::new(crate::shell::mod_columns());
+                *screen.mods_mut() = slam_ui::song_select::ModSelect::new(
+                    crate::shell::mod_columns(RulesProfile::Lazer),
+                );
                 screen.mods_mut().open();
                 screen.mods_mut().set_active(1, 0, true);
                 screen.mods_mut().set_active(1, 5, true);
@@ -878,7 +880,7 @@ fn sample_song_select(theme: &Theme, size: Extent) -> SongSelect {
     screen.set_list(list, filter);
     screen.set_status(SongSelectStatus::Ready);
     let layout = SongSelectLayout::new(size.width as f32, size.height as f32, theme)
-        .with_mod_columns(&crate::shell::mod_columns());
+        .with_mod_columns(&crate::shell::mod_columns(RulesProfile::Lazer));
     // The second set, its third difficulty.
     for input in [
         SongSelectInput::Right,

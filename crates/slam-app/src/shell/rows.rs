@@ -25,6 +25,7 @@ use crate::settings::{
     SkipButtonStyle, ThumbnailStyle, Thumbnails, Timing, skins,
 };
 use crate::update::Channel;
+use slam_osu::RulesProfile;
 use slam_ui::cursor::CursorStyle;
 use slam_ui::hud_layout::Builtin;
 use slam_ui::screen::TransitionStyle;
@@ -398,6 +399,8 @@ pub enum Row {
     FpsScreens,
     /// What the FPS counter shows (ADR-0138).
     FpsMode,
+    /// Which rules profile plays follow (ADR-0150).
+    Rules,
     Dim,
     SongSelectDim,
     /// Height of a set row in the song list (ADR-0149).
@@ -469,7 +472,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 134] = [
+    pub const ALL: [Row; 135] = [
         Row::MasterVolume,
         Row::MusicVolume,
         Row::MenuMusic,
@@ -566,6 +569,7 @@ impl Row {
         Row::FpsCorner,
         Row::FpsScreens,
         Row::FpsMode,
+        Row::Rules,
         Row::Dim,
         Row::SongSelectDim,
         Row::SongSelectSetHeight,
@@ -811,7 +815,8 @@ impl Row {
             | Row::FpsCorner
             | Row::FpsScreens
             | Row::FpsMode => section::FRAME,
-            Row::Dim
+            Row::Rules
+            | Row::Dim
             | Row::PlayerLoader
             | Row::SongSelectDim
             | Row::SongSelectSetHeight
@@ -961,6 +966,7 @@ impl Row {
             Row::CursorRipple => "settings-gameplay-cursor-ripple",
             Row::CursorSize => "settings-gameplay-cursor-size",
             Row::AutoCursorSize => "settings-gameplay-auto-cursor-size",
+            Row::Rules => "settings-gameplay-rules",
             Row::PauseMenuStyle => "settings-gameplay-pause-menu-style",
             Row::SkipButton => "settings-gameplay-skip-button",
             Row::ResultsStyle => "settings-general-results-style",
@@ -1125,6 +1131,13 @@ fn results_style_key(style: ResultsStyle) -> &'static str {
     match style {
         ResultsStyle::Skin => "settings-option-results-style-skin",
         ResultsStyle::Slam => "settings-option-results-style-slam",
+    }
+}
+
+fn rules_profile_key(profile: RulesProfile) -> &'static str {
+    match profile {
+        RulesProfile::Lazer => "settings-option-rules-lazer",
+        RulesProfile::Stable => "settings-option-rules-stable",
     }
 }
 
@@ -1777,6 +1790,12 @@ impl Rows {
                     .iter()
                     .position(|p| *p == s.general.results_style),
             ),
+            Row::Rules => choice(
+                RulesProfile::ALL.len(),
+                RulesProfile::ALL
+                    .iter()
+                    .position(|p| *p == s.gameplay.rules),
+            ),
             Row::PauseMenuStyle => choice(
                 PauseMenuStyle::ALL.len(),
                 PauseMenuStyle::ALL
@@ -2113,6 +2132,11 @@ impl Rows {
             (Row::ResultsStyle, RowValue::Choice(i)) => {
                 if let Some(style) = ResultsStyle::ALL.get(i) {
                     settings.general.results_style = *style;
+                }
+            }
+            (Row::Rules, RowValue::Choice(i)) => {
+                if let Some(profile) = RulesProfile::ALL.get(i) {
+                    settings.gameplay.rules = *profile;
                 }
             }
             (Row::PauseMenuStyle, RowValue::Choice(i)) => {
@@ -2500,6 +2524,10 @@ impl Rows {
                         .iter()
                         .map(|channel| text(channel_key(*channel)))
                         .collect(),
+                    Row::Rules => RulesProfile::ALL
+                        .iter()
+                        .map(|profile| text(rules_profile_key(*profile)))
+                        .collect(),
                     Row::PauseMenuStyle => PauseMenuStyle::ALL
                         .iter()
                         .map(|style| text(pause_menu_style_key(*style)))
@@ -2655,6 +2683,7 @@ impl Rows {
                         text("settings-input-high-precision-warning")
                     }
                     Row::Sensitivity => text("settings-input-sensitivity-hint"),
+                    Row::Rules => text("settings-gameplay-rules-hint"),
                     Row::FileAssociations => text("settings-feedback-file-associations-hint"),
                     _ => String::new(),
                 };
@@ -3354,6 +3383,9 @@ mod tests {
         assert_eq!(s.general.game_scale, 0.75);
         rows.apply(&mut s, index(Row::BreakDisplay), RowValue::Choice(2));
         assert_eq!(s.gameplay.break_display, BreakDisplay::Slam);
+        rows.apply(&mut s, index(Row::Rules), RowValue::Choice(1));
+        assert_eq!(s.gameplay.rules, RulesProfile::Stable);
+        assert_eq!(Row::Rules.section(), Row::Dim.section());
         rows.apply(&mut s, index(Row::PauseMenuStyle), RowValue::Choice(2));
         assert_eq!(s.gameplay.pause_menu_style, PauseMenuStyle::Stable);
         rows.apply(&mut s, index(Row::SkipButton), RowValue::Choice(1));

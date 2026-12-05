@@ -21,6 +21,7 @@ use slam_ui::volume::{Meter, VolumeLabels, VolumeView};
 use super::rows::Rows;
 use super::{mod_columns, mod_settings, results_label_key};
 use crate::settings::Settings;
+use slam_osu::RulesProfile;
 
 /// How long the thread sleeps between polls: a switch shows within this.
 const POLL: Duration = Duration::from_millis(10);
@@ -113,7 +114,7 @@ pub fn interface_views(
             accuracy: text("song-select-score-accuracy"),
             combo: text("song-select-score-combo"),
         },
-        mod_texts: mod_columns().map(|column| {
+        mod_texts: mod_columns(settings.gameplay.rules).map(|column| {
             column
                 .iter()
                 .map(|acronym| {
@@ -125,7 +126,7 @@ pub fn interface_views(
                 })
                 .collect()
         }),
-        mod_columns: mod_columns(),
+        mod_columns: mod_columns(settings.gameplay.rules),
     };
     let results = ResultsLabels {
         score: text("results-score-title"),
@@ -472,6 +473,8 @@ pub struct AppliedLanguage {
     switches: u64,
     /// The interface theme (colour scheme, menu scale) the views were last asked with.
     theme: Theme,
+    /// The rules profile the views were last asked with: it decides the mod panel's tiles.
+    rules: RulesProfile,
 }
 
 impl AppliedLanguage {
@@ -482,6 +485,7 @@ impl AppliedLanguage {
         applied: Option<String>,
         link: Option<LanguageLink>,
         theme: Theme,
+        rules: RulesProfile,
     ) -> AppliedLanguage {
         AppliedLanguage {
             localizer,
@@ -490,6 +494,7 @@ impl AppliedLanguage {
             pending: None,
             switches: 0,
             theme,
+            rules,
         }
     }
 
@@ -511,8 +516,9 @@ impl AppliedLanguage {
     /// Returns whether the language switched.
     pub fn apply(&mut self, settings: &Settings, rows: &Rows, theme: Theme) -> bool {
         let mut switched = false;
-        let restyled = theme != self.theme;
+        let restyled = theme != self.theme || settings.gameplay.rules != self.rules;
         self.theme = theme;
+        self.rules = settings.gameplay.rules;
         if settings.general.language != self.applied {
             self.applied.clone_from(&settings.general.language);
             let tag = self.applied.as_deref().unwrap_or(FALLBACK_LANGUAGE);
