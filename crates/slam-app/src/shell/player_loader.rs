@@ -12,9 +12,9 @@ use slam_osu::mods::GameplayMod;
 use slam_ui::player_loader::{
     LoaderCard, LoaderEvent, LoaderLayout, PlayerLoader, QuickGroup, QuickRow,
 };
-use slam_ui::screen::TransitionStyle;
 use slam_ui::settings_screen::{RowValue, SettingsInput};
 use slam_ui::song_select::ScoreMods;
+use slam_ui::theme::Animations;
 
 use super::rows::Row;
 use super::*;
@@ -228,17 +228,15 @@ impl ShellState {
     }
 
     /// The play comes in over the screen before play, in its place, out of the black the
-    /// screen went to (ADR-0191), or at once when transitions are off.
+    /// screen went to (ADR-0191): a plain fade, without the slide. At once when the
+    /// animations are off.
     pub(super) fn replace_loader(&mut self, play: AppScreen, now_ns: u64) {
-        let style = self.live_settings().general.transitions;
-        if style != TransitionStyle::None {
-            self.stack.set_style(TransitionStyle::Fade);
+        let length_ns = self.theme.transition_ns(slam_ui::screen::TRANSITION_NS);
+        if self.theme.animations != Animations::Off {
+            self.stack.set_animations(Animations::Reduced, length_ns);
         }
         self.stack.navigate(Nav::Replace(play), now_ns);
-        // The screen went to black itself: the play comes in from black (ADR-0191).
-        self.stack
-            .advance_transition(slam_ui::theme::transition::FADE_BLACK.1, now_ns);
-        self.stack.set_style(style);
+        self.stack.set_animations(self.theme.animations, length_ns);
     }
 
     /// The card of the screen before play, for the snapshot.

@@ -36,8 +36,6 @@ pub struct FooterState {
 pub struct FooterLayout {
     /// The strip along the bottom of the window.
     pub bar: Rect,
-    /// `tan` of the buttons' skew's angle is the lean; this is the angle in radians.
-    skew: f32,
     margin: f32,
     width: f32,
     top: f32,
@@ -58,7 +56,6 @@ pub struct FooterButtons {
     pub preset_count: usize,
     pub pin: Option<Rect>,
     pub reset: Option<Rect>,
-    skew: f32,
     bar: Rect,
 }
 
@@ -74,7 +71,6 @@ impl FooterLayout {
                 width,
                 height: bar_height,
             },
-            skew: theme.button_skew(),
             margin: theme.song_margin * scale,
             width,
             top: height - bar_height + (bar_height - button_height) / 2.0,
@@ -90,8 +86,6 @@ impl FooterLayout {
     /// The buttons of the bar showing `state`, left to right in the order of
     /// [`FooterButton`]. Presets past [`MAX_PRESETS`] are not shown.
     pub fn buttons(&self, state: FooterState) -> FooterButtons {
-        // Sheared buttons lean right at their top; the gap keeps their edges apart.
-        let lean = self.height * self.skew.tan();
         let mut x = self.margin;
         let mut place = |width: f32| {
             let rect = Rect {
@@ -100,14 +94,14 @@ impl FooterLayout {
                 width,
                 height: self.height,
             };
-            x += width + self.gap + lean;
+            x += width + self.gap;
             rect
         };
         let back = place(self.button_width);
         let mods = place(self.mods_width);
         // Presets that would run past the window (or over the pin and reset buttons) are
         // not shown; a narrow window shows fewer.
-        let step = self.gap + lean;
+        let step = self.gap;
         let tail = state.pin as u32 as f32 * (self.pin_width + step)
             + state.reset as u32 as f32 * (self.button_width + step);
         let room = self.width - self.margin - tail - (mods.x + mods.width + step);
@@ -130,7 +124,6 @@ impl FooterLayout {
             preset_count,
             pin,
             reset,
-            skew: self.skew,
             bar: self.bar,
         }
     }
@@ -141,8 +134,7 @@ impl FooterLayout {
     /// with presence `p` takes `p` of its place, so the ones after it slide as it opens or
     /// closes. For drawing only; hit testing uses [`FooterLayout::buttons`].
     pub fn animated(&self, presence: &FooterPresence) -> FooterButtons {
-        let lean = self.height * self.skew.tan();
-        let step = self.gap + lean;
+        let step = self.gap;
         let mut x = self.margin;
         let mut place = |width: f32, open: f32| {
             let rect = Rect {
@@ -175,7 +167,6 @@ impl FooterLayout {
             preset_count,
             pin,
             reset,
-            skew: self.skew,
             bar: self.bar,
         }
     }
@@ -184,7 +175,7 @@ impl FooterLayout {
 impl FooterButtons {
     /// The button under the point, if any.
     pub fn at(&self, x: f32, y: f32) -> Option<FooterButton> {
-        let hit = |r: &Rect| r.contains_skewed(x, y, self.skew);
+        let hit = |r: &Rect| r.contains(x, y);
         if hit(&self.back) {
             return Some(FooterButton::Back);
         }

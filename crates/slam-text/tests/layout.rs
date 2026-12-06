@@ -362,3 +362,105 @@ fn ui_font_falls_back_to_nunito_sans_for_missing_glyphs() {
     assert_eq!(fonts, [onest_font, nunito_font, onest_font]);
     assert!(l.glyphs().iter().all(|g| g.glyph_id != 0));
 }
+
+const LONG: &str = "The quick brown fox jumps over the lazy dog and keeps running far away";
+
+fn ends_with_ellipsis(reg: &FontRegistry, style: &TextStyle, l: &Layout, line: usize) -> bool {
+    let line = &l.lines()[line];
+    let ell = reg
+        .instance(reg.resolve(style.family, style.weight).unwrap())
+        .unwrap();
+    let gid = ell.charmap().map_unicode('\u{2026}').unwrap();
+    l.glyphs()[line.glyphs.clone()]
+        .last()
+        .is_some_and(|g| g.glyph_id == gid.to_u32() as u16)
+}
+
+#[test]
+fn ellipsis_fitting_text_is_unchanged() {
+    let (reg, mut style) = setup();
+    let plain = lay(&reg, "Short", &style);
+    style.max_width = Some(300.0);
+    let style = style.with_ellipsis(1);
+    let l = lay(&reg, "Short", &style);
+    assert_eq!(l.glyphs().len(), plain.glyphs().len());
+    assert_eq!(l.lines().len(), 1);
+    assert!(!ends_with_ellipsis(&reg, &style, &l, 0));
+}
+
+#[test]
+fn ellipsis_cuts_single_line_to_width() {
+    let (reg, mut style) = setup();
+    style.max_width = Some(150.0);
+    let style = style.with_ellipsis(1);
+    let l = lay(&reg, LONG, &style);
+    assert_eq!(l.lines().len(), 1);
+    assert!(l.lines()[0].width <= 150.0 + 0.01, "{}", l.lines()[0].width);
+    assert!(l.lines()[0].width > 100.0);
+    assert!(ends_with_ellipsis(&reg, &style, &l, 0));
+}
+
+#[test]
+fn ellipsis_on_second_line_of_wrapped_text() {
+    let (reg, mut style) = setup();
+    style.max_width = Some(150.0);
+    let style = style.with_ellipsis(2);
+    let l = lay(&reg, LONG, &style);
+    assert_eq!(l.lines().len(), 2);
+    assert!(!ends_with_ellipsis(&reg, &style, &l, 0));
+    assert!(ends_with_ellipsis(&reg, &style, &l, 1));
+    assert!(l.lines().iter().all(|ln| ln.width <= 150.0 + 0.01));
+    // Text that fits in two lines is not marked.
+    let l = lay(&reg, "The quick brown fox", &style);
+    assert_eq!(l.lines().len(), 2);
+    assert!(!ends_with_ellipsis(&reg, &style, &l, 1));
+}
+
+#[test]
+fn ellipsis_marks_dropped_paragraphs() {
+    let (reg, mut style) = setup();
+    style.max_width = Some(300.0);
+    let style = style.with_ellipsis(1);
+    let l = lay(&reg, "First\nSecond", &style);
+    assert_eq!(l.lines().len(), 1);
+    assert!(ends_with_ellipsis(&reg, &style, &l, 0));
+}
+
+#[test]
+fn ellipsis_very_narrow_width_does_not_panic() {
+    let (reg, mut style) = setup();
+    let ell_w = {
+        style.max_width = Some(1000.0);
+        let l = lay(&reg, "a", &style.with_ellipsis(1));
+        l.width()
+    };
+    assert!(ell_w > 0.0);
+    for w in [0.0, 1.0, 5.0, 12.0, 20.0] {
+        style.max_width = Some(w);
+        for lines in [1, 2] {
+            let l = lay(&reg, LONG, &style.with_ellipsis(lines));
+            assert!(l.lines().len() <= lines as usize);
+            // The last line honours the width; earlier lines keep at least one cluster.
+            assert!(l.lines().last().unwrap().width <= w + 0.01, "w={w}");
+        }
+    }
+    style.max_width = Some(0.5);
+    let l = lay(&reg, LONG, &style.with_ellipsis(1));
+    assert!(l.glyphs().is_empty());
+}
+
+#[test]
+fn warm_ellipsis_relayout_does_not_allocate() {
+    let (reg, mut style) = setup();
+    style.max_width = Some(150.0);
+    let style = style.with_ellipsis(2);
+    let mut ctx = LayoutContext::new();
+    let mut out = Layout::new();
+    for _ in 0..2 {
+        ctx.layout_into(&reg, LONG, &style, &mut out);
+    }
+    let (_, stats) = count_allocs(|| ctx.layout_into(&reg, LONG, &style, &mut out));
+    assert_eq!(stats.total(), 0, "{stats}");
+    let (_, stats) = count_allocs(|| ctx.layout_into(&reg, "Short", &style, &mut out));
+    assert_eq!(stats.total(), 0, "{stats}");
+}

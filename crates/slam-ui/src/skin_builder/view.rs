@@ -353,10 +353,10 @@ impl SkinBuilderView {
                 &theme,
                 scale,
             );
-            push_left(text, line, rect, pad, ink, glyphs);
+            push_left(text, line, rect, pad, ink, glyphs, &theme);
         };
 
-        push_left(text, &f.title, &layout.title, 0.0, ink, glyphs);
+        push_left(text, &f.title, &layout.title, 0.0, ink, glyphs, &theme);
         button(
             shapes,
             text,
@@ -377,7 +377,7 @@ impl SkinBuilderView {
         );
         if !has_profile {
             let c = layout.body.centre();
-            push_centred(text, &f.no_profile, c, dim, glyphs);
+            push_centred(text, &f.no_profile, c, dim, glyphs, &theme);
             return;
         }
         button(
@@ -417,7 +417,7 @@ impl SkinBuilderView {
         }
 
         // The profile and the base skin.
-        push_left(text, &f.base, &layout.captions[1], 0.0, dim, glyphs);
+        push_left(text, &f.base, &layout.captions[1], 0.0, dim, glyphs, &theme);
         // Read-only: the base is fixed when the profile is made.
         let r = layout.base_box;
         draw(
@@ -429,7 +429,7 @@ impl SkinBuilderView {
             &theme,
             scale,
         );
-        push_left(text, &this.base_name, &r, pad, dim, glyphs);
+        push_left(text, &this.base_name, &r, pad, dim, glyphs, &theme);
         button(
             shapes,
             text,
@@ -441,7 +441,7 @@ impl SkinBuilderView {
         );
         match frame.notice {
             Some(Notice::Saved(_)) => {
-                push_left(text, &this.notice, &layout.notice, 0.0, ink, glyphs)
+                push_left(text, &this.notice, &layout.notice, 0.0, ink, glyphs, &theme)
             }
             Some(Notice::SaveFailed) => push_left(
                 text,
@@ -450,6 +450,7 @@ impl SkinBuilderView {
                 0.0,
                 faded(theme.accent, opacity),
                 glyphs,
+                &theme,
             ),
             None => {}
         }
@@ -464,7 +465,15 @@ impl SkinBuilderView {
             } else {
                 dim
             };
-            push_left(text, caption, &layout.captions[0], 0.0, colour, glyphs);
+            push_left(
+                text,
+                caption,
+                &layout.captions[0],
+                0.0,
+                colour,
+                glyphs,
+                &theme,
+            );
             let r = layout.profile_box;
             draw(
                 shapes,
@@ -475,7 +484,7 @@ impl SkinBuilderView {
                 &theme,
                 scale,
             );
-            push_left(text, &this.typed, &r, pad, ink, glyphs);
+            push_left(text, &this.typed, &r, pad, ink, glyphs, &theme);
             let x = r.x
                 + pad
                 + if name.as_str().is_empty() {
@@ -495,7 +504,15 @@ impl SkinBuilderView {
                 scale,
             );
         } else {
-            push_left(text, &f.profile, &layout.captions[0], 0.0, dim, glyphs);
+            push_left(
+                text,
+                &f.profile,
+                &layout.captions[0],
+                0.0,
+                dim,
+                glyphs,
+                &theme,
+            );
             if let Some(line) = frame.profile.and_then(|i| this.profiles.lines.get(i)) {
                 button(
                     shapes,
@@ -631,6 +648,7 @@ impl SkinBuilderView {
                 0.0,
                 dim,
                 glyphs,
+                &theme,
             );
             let r = layout.previews[i];
             draw(
@@ -660,13 +678,15 @@ impl SkinBuilderView {
                     s.colour = faded(Color::WHITE, opacity);
                     shapes.push(&s);
                 }
-                Preview::Sample => push_centred(text, &f.play_sample, r.centre(), ink, glyphs),
-                Preview::None => push_centred(text, &f.no_image, r.centre(), dim, glyphs),
+                Preview::Sample => {
+                    push_centred(text, &f.play_sample, r.centre(), ink, glyphs, &theme)
+                }
+                Preview::None => push_centred(text, &f.no_image, r.centre(), dim, glyphs, &theme),
                 Preview::Pending => {}
             }
             let _ = sound;
         }
-        push_left(text, &f.drop_hint, &layout.hint, 0.0, dim, glyphs);
+        push_left(text, &f.drop_hint, &layout.hint, 0.0, dim, glyphs, &theme);
 
         // An open list goes over everything.
         if let Some(open) = frame.open {
@@ -696,7 +716,7 @@ impl SkinBuilderView {
                     &theme,
                     scale,
                 );
-                push_left(text, line, &rect, pad, ink, glyphs);
+                push_left(text, line, &rect, pad, ink, glyphs, &theme);
             }
         }
     }
@@ -752,6 +772,7 @@ impl SkinBuilderView {
             theme.widget_pad * scale,
             faded(colour, opacity),
             glyphs,
+            theme,
         );
     }
 

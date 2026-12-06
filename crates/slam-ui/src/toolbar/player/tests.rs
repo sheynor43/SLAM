@@ -205,26 +205,19 @@ fn the_frame_slides_fully_in_by_default() {
 }
 
 #[test]
-fn the_plate_and_buttons_are_hit_with_their_skew() {
+fn the_plate_and_buttons_are_hit_in_their_rectangles() {
     let (mut bar, layout) = open_bar(0);
-    let skew = layout.theme.button_skew();
-    assert!(skew > 0.0);
     let rects = layout.player_rects(0.0);
     let b = rects.buttons[0];
-    // The top edge leans right: just inside the top-right corner of the unskewed rectangle
-    // is outside a button, and just right of it is inside.
-    let shift = (b.height / 2.0) * skew.tan();
     let y = b.y + 1.0;
-    let (inside, outside) = (b.x + b.width + shift - 2.0, b.x + 1.0);
-    bar.pointer(inside, y, &layout);
+    bar.pointer(b.x + b.width - 1.0, y, &layout);
     assert_eq!(bar.frame(true, 0).player.unwrap().hover, Some(0));
-    bar.pointer(outside, y, &layout);
+    bar.pointer(b.x + b.width + 2.0, y, &layout);
     assert_eq!(bar.frame(true, 0).player.unwrap().hover, None);
-    // The same for the plate: a press at the top-left corner of its bounding rectangle
-    // is outside, so it closes the popup.
+    // A press outside the plate closes the popup.
     let p = rects.popup;
     assert_eq!(
-        bar.press(p.x + 1.0, p.y + 1.0, &layout),
+        bar.press(p.x - 1.0, p.y + 1.0, &layout),
         Some(ToolbarEvent::ClosePlayer)
     );
     assert!(!bar.player_open());
@@ -253,12 +246,11 @@ fn the_bar_knows_the_pointer_is_over_it() {
 }
 
 #[test]
-fn the_texts_and_bar_keep_inside_the_leaning_plate() {
+fn the_texts_and_bar_keep_inside_the_plate() {
     let layout = layout(0);
     let r = layout.player_rects(0.0);
-    let lean = r.popup.height * layout.theme.button_skew().tan() / 2.0;
-    assert!(r.title.x >= r.popup.x + lean);
-    assert!(r.bar.x + r.bar.width <= r.popup.x + r.popup.width - lean + 0.01);
+    assert!(r.title.x >= r.popup.x);
+    assert!(r.bar.x + r.bar.width <= r.popup.x + r.popup.width + 0.01);
 }
 
 fn region(id: u32) -> AtlasRegion {

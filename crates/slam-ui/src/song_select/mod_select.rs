@@ -65,7 +65,7 @@ pub struct ModSelectLayout {
     pub hint: Rect,
     /// The settings panel, as it stands before the player places it.
     pub customise: CustomisationLayout,
-    /// Left edge of each column at the columns' middle height, before the lean.
+    /// Left edge of each column.
     column_x: [f32; MAX_COLUMNS],
     /// Which columns are shown: those with tiles.
     shown: [bool; MAX_COLUMNS],
@@ -86,9 +86,6 @@ pub struct ModSelectLayout {
     tiles_top: f32,
     tile_height: f32,
     pitch: f32,
-    /// How far right a point of a column is per unit up (`tan` of the button skew): the
-    /// columns lean as lazer's sheared ones.
-    lean: f32,
 }
 
 impl ModSelectLayout {
@@ -138,7 +135,6 @@ impl ModSelectLayout {
             tiles_top: min_top + header_height + pad,
             tile_height: theme.mod_tile_height * scale,
             pitch: theme.mod_tile_pitch * scale,
-            lean: theme.button_skew().tan(),
         };
         layout.place([1; MAX_COLUMNS]);
         layout
@@ -157,9 +153,7 @@ impl ModSelectLayout {
         self.tiles_top = self.top + self.header_height + self.pad;
         let shown = counts.iter().filter(|&&n| n > 0).count();
         let gaps = self.gap * shown.saturating_sub(1) as f32;
-        // The lean pushes the top right and the bottom left: room for both.
-        let lean_room = (self.bottom - self.top) * self.lean;
-        let room = self.width - 2.0 * self.margin - gaps - lean_room;
+        let room = self.width - 2.0 * self.margin - gaps;
         self.tile_width = if shown == 0 {
             self.max_tile_width
         } else {
@@ -181,32 +175,13 @@ impl ModSelectLayout {
             let x = left + slot as f32 * (column_width + self.gap);
             slot += 1;
             self.column_x[column] = x;
-            self.column_titles[column] = self.leaned(Rect {
+            self.column_titles[column] = Rect {
                 x,
                 y: self.top,
                 width: column_width,
                 height: self.header_height,
-            });
+            };
         }
-    }
-
-    /// The height every column leans about: the middle of the tallest plate, so the whole
-    /// set shares one slanted line and the columns do not stagger.
-    fn lean_middle(&self) -> f32 {
-        self.top + (self.bottom - self.top) / 2.0
-    }
-
-    /// `rect` moved sideways by the lean at its middle height, about the common middle.
-    fn leaned(&self, rect: Rect) -> Rect {
-        Rect {
-            x: rect.x + (self.lean_middle() - (rect.y + rect.height / 2.0)) * self.lean,
-            ..rect
-        }
-    }
-
-    /// How far right the columns lean per unit up: draw their plates with it.
-    pub fn lean(&self) -> f32 {
-        self.lean
     }
 
     /// Whether `column` is shown.
@@ -229,12 +204,9 @@ impl ModSelectLayout {
     /// The plate of `column` holding `count` tiles, from the top of its header down to its
     /// last tile and a padding.
     pub fn column_rect(&self, column: usize, count: usize) -> Rect {
-        // The plate is drawn leaning about its own middle; shifting it by the difference
-        // to the common middle puts its edges on the shared slanted line.
         let height = self.column_height(count);
         Rect {
-            x: self.column_x[column.min(MAX_COLUMNS - 1)]
-                + (self.lean_middle() - (self.top + height / 2.0)) * self.lean,
+            x: self.column_x[column.min(MAX_COLUMNS - 1)],
             y: self.top,
             width: self.tile_width + 2.0 * self.pad,
             height,
@@ -246,14 +218,14 @@ impl ModSelectLayout {
         self.bottom
     }
 
-    /// The tile `index` of `column`, moved by the lean at its height.
+    /// The tile `index` of `column`.
     pub fn tile_rect(&self, column: usize, index: usize) -> Rect {
-        self.leaned(Rect {
+        Rect {
             x: self.column_x[column.min(MAX_COLUMNS - 1)] + self.pad,
             y: self.tiles_top + index as f32 * self.pitch,
             width: self.tile_width,
             height: self.tile_height,
-        })
+        }
     }
 
     /// The tile under the point, with `counts` tiles in each column.

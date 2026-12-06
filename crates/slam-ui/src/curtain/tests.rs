@@ -79,14 +79,37 @@ fn a_close_while_opening_closes_again_once_open() {
 #[test]
 fn the_centre_slats_lead_and_all_end_with_the_phase() {
     let centre = SLATS / 2;
-    assert!(slat(centre, 0, 50 * MS) > slat(0, 0, 50 * MS));
+    assert!(Curtain::new().slat(centre, 0, 50 * MS) > Curtain::new().slat(0, 0, 50 * MS));
     assert!(
-        slat(SLATS - 1, 0, 50 * MS) == slat(0, 0, 50 * MS),
+        Curtain::new().slat(SLATS - 1, 0, 50 * MS) == Curtain::new().slat(0, 0, 50 * MS),
         "symmetric"
     );
     for i in 0..SLATS {
-        assert_eq!(slat(i, 0, PHASE_NS), 1.0, "slat {i}");
-        assert_eq!(slat(i, 0, 0), 0.0, "slat {i}");
+        assert_eq!(Curtain::new().slat(i, 0, PHASE_NS), 1.0, "slat {i}");
+        assert_eq!(Curtain::new().slat(i, 0, 0), 0.0, "slat {i}");
+    }
+}
+
+#[test]
+fn the_default_lengths_are_the_themes() {
+    let theme = Theme::default();
+    assert_eq!(Theme::ns(theme.curtain_slat_ms), SLAT_NS);
+    assert_eq!(Theme::ns(theme.curtain_stagger_ms), STAGGER_NS);
+    assert_eq!(Curtain::new().phase_ns(), PHASE_NS);
+}
+
+#[test]
+fn the_theme_speeds_the_curtain_up_and_off_makes_it_instant() {
+    let mut curtain = Curtain::new();
+    curtain.set_motion(&Theme::default().with_animations(crate::theme::Animations::Full, 2.0));
+    assert_eq!(curtain.phase_ns(), PHASE_NS / 2);
+    curtain.set_motion(&Theme::default().with_animations(crate::theme::Animations::Off, 1.0));
+    assert!(curtain.phase_ns() <= 10_000);
+    curtain.close(0);
+    curtain.advance(curtain.phase_ns(), true);
+    assert!(curtain.is_closed());
+    for i in 0..SLATS {
+        assert_eq!(curtain.slat(i, 0, 100_000), 1.0);
     }
 }
 

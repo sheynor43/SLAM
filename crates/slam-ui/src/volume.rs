@@ -960,7 +960,7 @@ impl VolumeView {
             let lit = if muted {
                 Color {
                     a: tint.a,
-                    ..Color::rgb(0.55, 0.55, 0.58)
+                    ..theme.disabled_text
                 }
             } else {
                 tint
@@ -1021,8 +1021,24 @@ impl VolumeView {
             let value_box = place.rect(parts.value);
             let label_box = place.rect(parts.label);
             if layout.style == MeterStyle::Bar {
-                push_right(text, &self.values[i], &value_box, 0.0, value_colour, glyphs);
-                push_left(text, &self.labels[i], &label_box, 0.0, label_colour, glyphs);
+                push_right(
+                    text,
+                    &self.values[i],
+                    &value_box,
+                    0.0,
+                    value_colour,
+                    glyphs,
+                    &theme,
+                );
+                push_left(
+                    text,
+                    &self.labels[i],
+                    &label_box,
+                    0.0,
+                    label_colour,
+                    glyphs,
+                    &theme,
+                );
             } else {
                 push_centred(
                     text,
@@ -1030,6 +1046,7 @@ impl VolumeView {
                     value_box.centre(),
                     value_colour,
                     glyphs,
+                    &theme,
                 );
                 push_centred(
                     text,
@@ -1037,6 +1054,7 @@ impl VolumeView {
                     label_box.centre(),
                     label_colour,
                     glyphs,
+                    &theme,
                 );
             }
         }
@@ -1279,22 +1297,7 @@ fn push_gauge(
                     ..*gauge
                 }
             };
-            let bright = Color {
-                r: lit.r + (1.0 - lit.r) * 0.35,
-                g: lit.g + (1.0 - lit.g) * 0.35,
-                b: lit.b + (1.0 - lit.b) * 0.35,
-                a: lit.a,
-            };
-            // Brighter towards the tip.
-            let (from, to, gradient): (Color, Color, fn(Color) -> Gradient) = if vertical {
-                (bright, lit, Gradient::Vertical)
-            } else {
-                (lit, bright, Gradient::Horizontal)
-            };
-            let filled = Shape {
-                gradient: Some(gradient(faded(to, fade))),
-                ..shape(fill, round, faded(from, fade))
-            };
+            let filled = shape(fill, round, faded(lit, fade));
             if glow > 0.0 {
                 shapes.push_shape(&Shape {
                     glow: round * 2.5,

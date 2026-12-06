@@ -9,15 +9,13 @@ use slam_ui::settings_screen::{KeyValue, MouseKey, RowWidget};
 
 use super::*;
 
-/// A shell whose transitions last `TRANSITION_NS`: the default style is random.
+/// A shell with the default settings.
 fn state() -> ShellState {
     ShellState::new(Theme::default(), 1280.0, 720.0, 1.0).with_settings(test_settings())
 }
 
 fn test_settings() -> Settings {
-    let mut settings = Settings::default();
-    settings.general.transitions = slam_ui::screen::TransitionStyle::Simple;
-    settings
+    Settings::default()
 }
 
 fn key(scancode: u16) -> InputEvent {
@@ -1532,37 +1530,6 @@ fn the_volume_overlay_keeps_the_screens_edits_of_other_volumes() {
     assert_eq!(edited(&s).audio.master_volume, 0.51);
     assert_eq!(edited(&s).audio.hitsound_volume, 0.3);
     assert_eq!(s.settings().audio.hitsound_volume, 1.0);
-}
-
-#[test]
-fn the_sideways_wheel_over_the_panel_moves_its_texts_and_not_the_song_select() {
-    let mut s = state();
-    let mut snap = ShellSnapshot::default();
-    opened(&mut s, &mut snap);
-    let wheel = |x, y| InputEvent {
-        time_ns: 0,
-        kind: InputKind::MouseWheel { x, y },
-    };
-    let shift = |down| InputEvent {
-        time_ns: 0,
-        kind: InputKind::Key {
-            scancode: KEY_LEFT_SHIFT,
-            down,
-        },
-    };
-    // The cursor starts at the window's corner, over the panel.
-    let scroll = settings_screen(&s).scroll();
-    s.tick(
-        LATER,
-        &[wheel(1.0, 0.0), shift(true), wheel(0.0, -1.0)],
-        &mut snap,
-    );
-    assert_eq!(settings_screen(&s).snapshot().text.wheel, 2.0);
-    assert_eq!(settings_screen(&s).scroll(), scroll);
-    // Shift + wheel is consumed: no scroll of the list. A plain one scrolls it.
-    s.tick(LATER, &[shift(false), wheel(0.0, -1.0)], &mut snap);
-    assert_eq!(settings_screen(&s).snapshot().text.wheel, 2.0);
-    assert!(settings_screen(&s).scroll() > scroll);
 }
 
 #[test]

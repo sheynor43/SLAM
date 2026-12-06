@@ -10,9 +10,8 @@ use slam_input::VideoDriver;
 use slam_play::input::{Bindings, MAX_BINDINGS};
 use slam_ui::cursor::CursorStyle;
 use slam_ui::i18n::BUILTIN_LANGUAGES;
-use slam_ui::screen::TransitionStyle;
 use slam_ui::song_select::DifficultyInfo;
-use slam_ui::theme::{ColourScheme, UI_SCALE_RANGE};
+use slam_ui::theme::{Animations, ColourScheme, UI_SCALE_RANGE};
 use slam_ui::volume::{Edge, MeterStyle};
 use toml::{Table, Value};
 
@@ -223,6 +222,14 @@ fn from_table(mut table: Table) -> Loaded {
     }
 
     let mut general = cx.section(&mut table, "general");
+    // Retired keys (ADR-0210): the skew and the transition length are dropped silently, the
+    // transition style survives only as one migration, "none" to animations off.
+    general.remove("skew");
+    general.remove("transition_length");
+    let legacy_transitions_off = matches!(
+        general.remove("transitions"),
+        Some(Value::String(name)) if name == "none"
+    );
     let mut results_style: Option<String> = None;
     cx.opt(&mut general, "general", "results_style", &mut results_style);
     if let Some(name) = results_style {
@@ -299,10 +306,29 @@ fn from_table(mut table: Table) -> Loaded {
     cx.float(
         &mut general,
         "general",
-        "transition_length",
-        &mut settings.general.transition_length,
+        "animation_speed",
+        &mut settings.general.animation_speed,
         0.5..=2.0,
     );
+    cx.field(
+        &mut general,
+        "general",
+        "show_hotkey_hints",
+        &mut settings.general.show_hotkey_hints,
+        |_| Ok(()),
+    );
+    let mut animations: Option<String> = None;
+    cx.opt(&mut general, "general", "animations", &mut animations);
+    if let Some(name) = animations {
+        match Animations::from_name(&name) {
+            Some(mode) => settings.general.animations = mode,
+            None => cx.warn(format!(
+                "general.animations: unknown value \"{name}\", using the default"
+            )),
+        }
+    } else if legacy_transitions_off {
+        settings.general.animations = Animations::Off;
+    }
     cx.float(
         &mut general,
         "general",
@@ -473,25 +499,6 @@ fn from_table(mut table: Table) -> Loaded {
             f64::from(UI_SCALE_RANGE.0)..=f64::from(UI_SCALE_RANGE.1),
         );
         *slot = ((scale * 20.0).round() / 20.0) as f32;
-    }
-    let mut skew = f64::from(settings.general.skew);
-    cx.float(
-        &mut general,
-        "general",
-        "skew",
-        &mut skew,
-        0.0..=f64::from(slam_ui::theme::MAX_SKEW_DEGREES),
-    );
-    settings.general.skew = skew.round() as f32;
-    let mut transitions: Option<String> = None;
-    cx.opt(&mut general, "general", "transitions", &mut transitions);
-    if let Some(name) = transitions {
-        match TransitionStyle::from_name(&name) {
-            Some(style) => settings.general.transitions = style,
-            None => cx.warn(format!(
-                "general.transitions: unknown value \"{name}\", using the default"
-            )),
-        }
     }
     let mut background: Option<String> = None;
     cx.opt(&mut general, "general", "menu_background", &mut background);

@@ -606,11 +606,10 @@ fn a_small_move_is_still_a_click() {
 }
 
 #[test]
-fn a_sideways_drag_over_a_row_drags_its_text_and_does_not_select() {
+fn a_sideways_move_over_a_row_does_not_scroll_and_still_clicks() {
     let (mut s, l) = long_list();
     let (x, y) = centre_of(&l, &s, 6, 0.0);
     press(&mut s, I::PointerPress { x, y });
-    assert_eq!(s.snapshot().text.drag, None);
     press(
         &mut s,
         I::PointerMove {
@@ -618,8 +617,6 @@ fn a_sideways_drag_over_a_row_drags_its_text_and_does_not_select() {
             y: y + 2.0,
         },
     );
-    let drag = s.snapshot().text.drag.expect("a text drag");
-    assert_eq!((drag.press, drag.dx), ([x, y], -40.0));
     press(
         &mut s,
         I::PointerMove {
@@ -627,16 +624,14 @@ fn a_sideways_drag_over_a_row_drags_its_text_and_does_not_select() {
             y: y + 3.0,
         },
     );
-    assert_eq!(s.snapshot().text.drag.map(|d| d.dx), Some(-60.0));
-    // The list did not scroll, and the release is no click.
+    // The list did not scroll; the release over the pressed row is a click.
     assert_eq!(s.snapshot().scroll, 0.0);
-    assert_eq!(press(&mut s, I::PointerRelease), None);
-    assert_eq!(s.snapshot().text.drag, None);
-    assert_eq!(s.selected(), Some((0, 0)));
+    press(&mut s, I::PointerRelease);
+    assert_eq!(s.selected(), Some((5, 0)));
 }
 
 #[test]
-fn a_vertical_drag_still_scrolls_and_starts_no_text_drag() {
+fn a_vertical_drag_still_scrolls() {
     let (mut s, l) = long_list();
     let (x, y) = centre_of(&l, &s, 5, 0.0);
     press(&mut s, I::PointerPress { x, y });
@@ -654,23 +649,16 @@ fn a_vertical_drag_still_scrolls_and_starts_no_text_drag() {
             y: y - 12.0 - set_row(&l),
         },
     );
-    assert_eq!(s.snapshot().text.drag, None);
     assert!(s.snapshot().scroll > 0.5);
     assert_eq!(press(&mut s, I::PointerRelease), None);
     assert_eq!(s.selected(), Some((0, 0)));
 }
 
 #[test]
-fn the_pointer_and_the_sideways_wheel_reach_the_snapshot() {
-    let (mut s, l) = long_list();
+fn the_pointer_reaches_the_snapshot() {
+    let (mut s, _) = long_list();
     press(&mut s, I::PointerMove { x: 120.0, y: 90.0 });
-    s.scroll_text(1.5);
-    s.scroll_text(-0.5);
-    let text = s.snapshot().text;
-    assert_eq!((text.pointer, text.wheel), ([120.0, 90.0], 1.0));
-    // The wheel for the marquees does not scroll the list.
-    s.tick(0, &l);
-    assert_eq!(s.snapshot().scroll, 0.0);
+    assert_eq!(s.snapshot().pointer, [120.0, 90.0]);
 }
 
 #[test]
@@ -816,8 +804,7 @@ fn the_scroll_eases_towards_its_target_and_lands() {
 fn the_rows_follow_an_arc_and_hit_test_on_it() {
     let layout = layout();
     let middle = layout.list.y + layout.list.height / 2.0;
-    // No lean: the rows sit on lazer's arc instead (ADR-0172).
-    assert_eq!(layout.lean_x(middle), 0.0);
+    // The rows sit on lazer's arc (ADR-0172).
     assert_eq!(layout.arc_x(middle), 0.0);
     let top = layout.arc_x(layout.list.y);
     let bottom = layout.arc_x(layout.list.y + layout.list.height);
@@ -850,13 +837,6 @@ fn a_dragged_list_follows_the_hand_without_easing() {
 }
 
 #[test]
-fn the_list_does_not_lean() {
-    let theme = Theme::default();
-    let l = SongSelectLayout::new(1280.0, 720.0, &theme);
-    assert_eq!(l.lean, 0.0);
-}
-
-#[test]
 fn the_sizes_match_lazers_at_full_hd() {
     let theme = Theme::default();
     let l = SongSelectLayout::new(1920.0, 1080.0, &theme);
@@ -876,36 +856,27 @@ fn the_sizes_match_lazers_at_full_hd() {
     assert!(near(theme.song_info_detail_size * l.scale, 16.0));
 }
 
-/// The leaning list's reach, left of `list.x`, over all of its height.
-fn leftmost(l: &SongSelectLayout) -> f32 {
-    let top = l.header.y;
-    let bottom = l.footer.bar.y;
-    l.list.x + l.lean_x(top).min(l.lean_x(bottom))
-}
-
 #[test]
-fn the_panels_do_not_overlap_at_any_size_scale_or_skew() {
+fn the_panels_do_not_overlap_at_any_size_or_scale() {
     for (w, h) in [(1280.0, 720.0), (1920.0, 1080.0), (2560.0, 1440.0)] {
         for ui_scale in [0.75, 1.0, 1.25, 1.5] {
-            for degrees in [0.0, 10.0, 20.0] {
-                let theme = Theme::new(Default::default(), ui_scale).with_skew(degrees);
-                let l = SongSelectLayout::new(w, h, &theme);
-                let at = format!("{w}x{h} scale {ui_scale} skew {degrees}");
-                assert_eq!(l.header, l.search, "{at}");
-                assert!(l.search.y + l.search.height <= l.list.y, "{at}");
-                assert!(l.list.y + l.list.height <= l.footer.bar.y, "{at}");
-                assert!(l.list.height > set_row(&l) * 2.0, "{at}: {}", l.list.height);
-                assert!(l.info.x + l.info.width <= leftmost(&l), "{at}");
-                assert!(l.list.x + l.list.width <= w, "{at}");
-            }
+            let theme = Theme::new(Default::default(), ui_scale);
+            let l = SongSelectLayout::new(w, h, &theme);
+            let at = format!("{w}x{h} scale {ui_scale}");
+            assert_eq!(l.header, l.search, "{at}");
+            assert!(l.search.y + l.search.height <= l.list.y, "{at}");
+            assert!(l.list.y + l.list.height <= l.footer.bar.y, "{at}");
+            assert!(l.list.height > set_row(&l) * 2.0, "{at}: {}", l.list.height);
+            assert!(l.info.x + l.info.width <= l.list.x, "{at}");
+            assert!(l.list.x + l.list.width <= w, "{at}");
         }
     }
 }
 
 #[test]
-fn rows_hit_test_sanely_at_no_skew_and_at_the_largest() {
-    for degrees in [0.0, 20.0] {
-        let theme = Theme::default().with_skew(degrees);
+fn rows_hit_test_sanely() {
+    {
+        let theme = Theme::default();
         let l = SongSelectLayout::new(1920.0, 1080.0, &theme);
         let mut s = SongSelect::new();
         put(&mut s, list(&[(1, 1), (2, 1), (3, 1)]));
@@ -922,7 +893,7 @@ fn rows_hit_test_sanely_at_no_skew_and_at_the_largest() {
                     Row::Set(i) => i,
                     Row::Difficulty { set, .. } => set,
                 }),
-                "skew {degrees} row {index}"
+                "row {index}"
             );
         }
         // Left of the list at the row's height: no row.
@@ -931,7 +902,6 @@ fn rows_hit_test_sanely_at_no_skew_and_at_the_largest() {
             l.row_at(l.list.x - 10.0 + l.arc_x(cy), cy, 0.0, &filter, 0),
             None
         );
-        assert_eq!(l.lean, 0.0);
     }
 }
 

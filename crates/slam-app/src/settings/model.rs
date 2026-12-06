@@ -14,9 +14,8 @@ use slam_osu::replay::Actions;
 use slam_play::input::{Binding, Bindings, Input, MAX_BINDINGS};
 use slam_play::{BackgroundSettings, FpsCorner, FpsMode};
 use slam_ui::cursor::CursorStyle;
-use slam_ui::screen::TransitionStyle;
 use slam_ui::song_select::DifficultyInfo;
-use slam_ui::theme::ColourScheme;
+use slam_ui::theme::{Animations, ColourScheme};
 use slam_ui::volume::{Edge, MeterStyle};
 
 use super::keys;
@@ -128,12 +127,13 @@ pub struct General {
     pub menu_cursor_size: f64,
     /// The menu cursor sends a ring out at each press (ADR-0136). Applies live.
     pub cursor_ripple: bool,
-    /// How screens change (ADR-0126). Applies live.
-    #[serde(serialize_with = "serialize_transitions")]
-    pub transitions: TransitionStyle,
-    /// How long screen transitions take, as a share of their style's length, 0.5..=2.0
-    /// (ADR-0189). Applies live.
-    pub transition_length: f64,
+    /// How much the interface moves (ADR-0210). Applies live.
+    #[serde(serialize_with = "serialize_animations")]
+    pub animations: Animations,
+    /// Speed of the interface's animations, 0.5..=2.0 times (ADR-0210). Applies live.
+    pub animation_speed: f64,
+    /// Whether the keys' hints are shown next to the controls (ADR-0210). Applies live.
+    pub show_hotkey_hints: bool,
     /// The interface colour scheme (ADR-0117).
     #[serde(serialize_with = "serialize_colour_scheme")]
     pub colour_scheme: ColourScheme,
@@ -150,10 +150,6 @@ pub struct General {
     /// 0.05 (ADR-0118).
     #[serde(serialize_with = "serialize_scale")]
     pub game_scale: f32,
-    /// Skew of the buttons and rows in degrees, `0..=slam_ui::theme::MAX_SKEW_DEGREES` in
-    /// whole degrees (ADR-0130). Applies live.
-    #[serde(serialize_with = "serialize_skew")]
-    pub skew: f32,
     /// What the main menu shows behind its content (ADR-0119).
     pub menu_background: MenuBackground,
     /// The cursor of the menus, the pause menu and the results (ADR-0124). Applies live.
@@ -202,14 +198,14 @@ impl Default for General {
             cursor_trail: true,
             menu_cursor_size: 0.8,
             cursor_ripple: true,
-            transitions: TransitionStyle::default(),
-            transition_length: 1.0,
+            animations: Animations::Full,
+            animation_speed: 1.0,
+            show_hotkey_hints: true,
             colour_scheme: ColourScheme::default(),
             volume_overlay: Edge::Left,
             volume_meter: MeterStyle::Arc,
             menu_scale: 1.0,
             game_scale: 1.0,
-            skew: DEFAULT_SKEW_DEGREES,
             menu_background: MenuBackground::default(),
             menu_cursor: CursorStyle::Slam,
             results_style: ResultsStyle::default(),
@@ -263,11 +259,11 @@ impl ScreenshotFormat {
     }
 }
 
-fn serialize_transitions<S: Serializer>(
-    style: &TransitionStyle,
+fn serialize_animations<S: Serializer>(
+    mode: &Animations,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(style.name())
+    serializer.serialize_str(mode.name())
 }
 
 fn serialize_rules_profile<S: Serializer>(
@@ -343,14 +339,6 @@ fn serialize_difficulty_info<S: Serializer>(
 ) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(info.name())
 }
-
-/// Writes the skew as a whole number of degrees.
-fn serialize_skew<S: Serializer>(skew: &f32, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.serialize_f64(f64::from(*skew).round())
-}
-
-/// The skew the buttons and rows have by default, in degrees (ADR-0130).
-pub const DEFAULT_SKEW_DEGREES: f32 = 10.0;
 
 /// Writes a scale as a two-decimal number, so that the file holds `1.05` and not the
 /// `f32`'s widened `1.0499999523162842`.

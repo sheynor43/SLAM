@@ -264,8 +264,6 @@ const TITLE_RIGHT_MARGIN: f32 = 32.0;
 pub const GRAPH_AT: [f32; 2] = [256.0, 608.0];
 /// The most segments of the health line.
 pub const MAX_HEALTH_SEGMENTS: usize = 256;
-/// How long the Back button's highlight takes, in ns.
-pub const HOVER_NS: u64 = 100_000_000;
 /// How much brighter a hovered button's sprite gets at full hover: its colour is scaled
 /// by `1 + HOVER_GAIN` (no shape behind it, like stable).
 pub const HOVER_GAIN: f32 = 0.28;
@@ -312,9 +310,6 @@ pub fn details_metrics(
         height: fixed + rows * pitch,
     }
 }
-
-/// How long the scroll eases to its target, in ns.
-pub const SCROLL_NS: u64 = 200_000_000;
 
 /// Digits the score shows at least, with leading zeros (stable's `06848980`).
 const SCORE_DIGITS: usize = 8;

@@ -242,21 +242,13 @@ fn a_column_plate_holds_its_header_and_tiles() {
             continue;
         }
         let plate = l.column_rect(column, count);
-        // The plate leans about its middle: its edges at a height.
-        let middle = plate.y + plate.height / 2.0;
-        let edges = |y: f32| {
-            let x = plate.x + (middle - y) * l.lean();
-            (x, x + plate.width)
-        };
         let header = l.column_titles[column];
         assert_eq!(plate.y, header.y);
-        let (left, right) = edges(header.y + header.height / 2.0);
-        assert!((header.x - left).abs() < 0.01 && (header.x + header.width - right).abs() < 0.01);
+        assert!((header.x - plate.x).abs() < 0.01 && (header.width - plate.width).abs() < 0.01);
         for index in 0..count {
             let tile = l.tile_rect(column, index);
-            let (left, right) = edges(tile.y + tile.height / 2.0);
             assert!(
-                tile.x >= left && tile.x + tile.width <= right,
+                tile.x >= plate.x && tile.x + tile.width <= plate.x + plate.width,
                 "{column} {index}"
             );
         }
@@ -264,10 +256,9 @@ fn a_column_plate_holds_its_header_and_tiles() {
         assert!(plate.y + plate.height >= last.y + last.height);
         assert!(header.y + header.height <= l.tile_rect(column, 0).y);
     }
-    // The columns hang near the top, and lean.
+    // The columns hang near the top and stand straight.
     assert!(l.column_rect(0, 4).y < 720.0 * 0.3);
-    assert!(l.lean() > 0.0);
-    assert!(l.tile_rect(1, 0).x > l.tile_rect(1, 5).x);
+    assert_eq!(l.tile_rect(1, 0).x, l.tile_rect(1, 5).x);
 }
 
 #[test]
@@ -355,15 +346,16 @@ fn the_columns_are_as_tall_as_their_content_and_hang_under_the_header() {
 }
 
 #[test]
-fn the_columns_lean_on_one_common_line() {
+fn the_columns_stand_in_a_row() {
     let l = layout();
-    // Headers share a top, so the shared lean puts them at one x per column slot spacing:
-    // each column's left edge at the header is its slot's x plus the same offset.
     let counts = column_counts(&COLUMNS);
-    let shift = |c: usize| l.column_titles[c].x - l.column_rect(c, counts[c]).x;
-    // A taller plate leans further at the header; the plate and header edges agree.
-    assert!(shift(0) > 0.0);
-    // Tiles at the same height in different columns are one column pitch apart: no stagger.
+    // The header is as far right as its plate.
+    for (c, &count) in counts.iter().enumerate() {
+        if count > 0 {
+            assert_eq!(l.column_titles[c].x, l.column_rect(c, count).x);
+        }
+    }
+    // Tiles at the same height in different columns are one column pitch apart.
     let pitch = l.tile_rect(1, 0).x - l.tile_rect(0, 0).x;
     let pitch2 = l.tile_rect(2, 0).x - l.tile_rect(1, 0).x;
     assert!((pitch - pitch2).abs() < 0.01, "{pitch} vs {pitch2}");

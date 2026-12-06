@@ -734,6 +734,7 @@ impl PlayerLoaderView {
             [cx, y + heights[0] / 2.0],
             text_colour,
             glyphs,
+            &theme,
         );
         y += heights[0];
         push_centred(
@@ -742,12 +743,12 @@ impl PlayerLoaderView {
             [cx, y + heights[1] / 2.0],
             faded(text_colour, 0.85),
             glyphs,
+            &theme,
         );
         y += heights[1] + gap;
-        // The cover on a leaning plate, the loading ring or the held note on it.
+        // The cover on a plate, the loading ring or the held note on it.
         let plate = Shape {
             radius: theme.panel_radius * scale,
-            skew: theme.button_skew(),
             ..Shape::new(
                 white.texture,
                 white.uv,
@@ -782,6 +783,7 @@ impl PlayerLoaderView {
                 [cx, y + cover_size[1] / 2.0],
                 text_colour,
                 glyphs,
+                &theme,
             );
         } else if frame.loading {
             let side = cover_size[1] * 0.3;
@@ -820,6 +822,7 @@ impl PlayerLoaderView {
             [left + version_w / 2.0, y + small / 2.0],
             text_colour,
             glyphs,
+            &theme,
         );
         if let Some(stars) = self.star_value {
             let pill = Rect {
@@ -836,6 +839,7 @@ impl PlayerLoaderView {
                 pill.centre(),
                 star_colour::text_for_stars(stars),
                 glyphs,
+                &theme,
             );
         }
         y += small + gap;
@@ -849,13 +853,20 @@ impl PlayerLoaderView {
         for (label, value) in rows.into_iter().skip(skip) {
             let mid = y + line_h / 2.0;
             let label_pos = [cx - gap / 2.0 - label.layout.width() / 2.0, mid];
-            push_centred(text, label, label_pos, faded(text_colour, 0.65), glyphs);
+            push_centred(
+                text,
+                label,
+                label_pos,
+                faded(text_colour, 0.65),
+                glyphs,
+                &theme,
+            );
             let value_pos = [cx + gap / 2.0 + value.layout.width() / 2.0, mid];
-            push_centred(text, value, value_pos, text_colour, glyphs);
+            push_centred(text, value, value_pos, text_colour, glyphs, &theme);
             y += line_h;
         }
         y += gap;
-        // The mods, as leaning pills.
+        // The mods, as pills.
         if self.mod_count > 0 {
             let pad = small * 0.4;
             let widths = self.mods[..self.mod_count]
@@ -879,7 +890,7 @@ impl PlayerLoaderView {
                     &theme,
                     scale,
                 );
-                push_centred(text, line, pill.centre(), theme.text, glyphs);
+                push_centred(text, line, pill.centre(), theme.text, glyphs, &theme);
                 x += w + gap / 2.0;
             }
         }
@@ -923,6 +934,7 @@ impl PlayerLoaderView {
                 0.0,
                 faded(theme.text, alpha),
                 glyphs,
+                &theme,
             );
         }
         for (i, row) in frame.rows[..frame.count].iter().enumerate() {

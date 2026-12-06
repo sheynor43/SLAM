@@ -345,7 +345,15 @@ impl ToastView {
             y: rect.y + rect.height * 0.08,
             ..rect
         };
-        push_left(text, title, &half, pad, faded(theme.text, shown), glyphs);
+        push_left(
+            text,
+            title,
+            &half,
+            pad,
+            faded(theme.text, shown),
+            glyphs,
+            theme,
+        );
         let lower = Rect {
             y: rect.y + rect.height * 0.46,
             ..half
@@ -355,7 +363,15 @@ impl ToastView {
         } else {
             theme.disabled_text
         };
-        push_left(text, hint_line, &lower, pad, faded(hint, shown), glyphs);
+        push_left(
+            text,
+            hint_line,
+            &lower,
+            pad,
+            faded(hint, shown),
+            glyphs,
+            theme,
+        );
     }
 }
 

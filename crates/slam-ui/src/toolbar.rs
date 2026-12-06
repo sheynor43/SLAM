@@ -776,6 +776,7 @@ impl ToolbarView {
                 theme.toolbar_icon_share,
                 theme.text,
                 icon,
+                &theme,
             );
         };
         button(
@@ -816,6 +817,7 @@ impl ToolbarView {
                 theme.widget_pad * scale,
                 theme.text,
                 glyphs,
+                &theme,
             );
         }
         if let (Some(popup), true) = (frame.popup, popup_pin.is_some()) {
@@ -863,6 +865,7 @@ impl ToolbarView {
                             plate,
                             pad,
                             theme.text,
+                            &theme,
                         );
                     },
                     white,
@@ -877,7 +880,9 @@ impl ToolbarView {
             &layout,
             &rect,
             width,
-            |text, glyphs, plate, pad| push_left(text, line, plate, pad, theme.text, glyphs),
+            |text, glyphs, plate, pad| {
+                push_left(text, line, plate, pad, theme.text, glyphs, &theme)
+            },
             white,
         ))
     }

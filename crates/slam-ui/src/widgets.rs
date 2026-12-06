@@ -10,11 +10,11 @@ use slam_render::Color;
 use slam_render::atlas::AtlasRegion;
 use slam_render::shape::{Gradient, Shape, ShapeBatch, ShapeKind};
 use slam_render::sprite::{Sprite, SpriteBatch};
-use slam_text::{GlyphCache, push_layout};
+use slam_text::GlyphCache;
 
 use crate::menu::Rect;
 use crate::menu::view::Line;
-use crate::theme::{PatternLevel, Theme, faded};
+use crate::theme::{Theme, faded};
 
 pub mod dropdown;
 pub mod keybind;
@@ -33,8 +33,7 @@ pub use value_edit::{EDIT_CAPACITY, ValueEdit};
 /// Bytes reserved up front in every dynamic text buffer.
 pub(crate) const TEXT_CAPACITY: usize = 64;
 
-/// A button-like element (ADR-0116, ADR-0117, ADR-0136): rounded, skewed by the theme,
-/// layered over `fill` in its own colour `tint` (see [`push_button`]); highlighted, it also
+/// A button-like element (ADR-0116, ADR-0117, ADR-0136): rounded, layered over `fill` in its own colour `tint` (see [`push_button`]); highlighted, it also
 /// gets an outline of `tint`. `seed` offsets the pattern so neighbours differ; `opacity`
 /// fades the whole.
 #[allow(clippy::too_many_arguments)]
@@ -89,7 +88,6 @@ pub(crate) fn push_shadow(
     shapes.push_shape(&Shape {
         position: [shape.position[0], shape.position[1] + drop],
         glow: theme.shadow_radius * scale * (0.5 + 0.5 * strength),
-        sheen: 0.0,
         pattern: 0.0,
         gradient: None,
         blend: slam_render::Blend::Alpha,
@@ -101,21 +99,11 @@ pub(crate) fn push_shadow(
     });
 }
 
-/// `colour` with its red, green and blue multiplied by `factor`.
-fn shaded(colour: Color, factor: f32) -> Color {
-    Color {
-        r: colour.r * factor,
-        g: colour.g * factor,
-        b: colour.b * factor,
-        a: colour.a,
-    }
-}
-
 /// [`button`] with `fill` faded already and the highlight faded by `fade`, layered like
-/// lazer's beatmap panels (ADR-0136): a shadow; `fill` darkening to the right; a wash of
+/// lazer's beatmap panels (ADR-0136): a shadow; the flat `fill`, one colour (ADR-0210); a wash of
 /// `accent` fading out to the right; with the effects on (ADR-0123), outlined triangles
-/// floating up in `accent`, fading out downwards, faster and more of them when the button is
-/// lit by hover (a fill other than the idle one) or selected (ADR-0131). Selected, the button
+/// floating up in `accent`, fading out downwards (ADR-0131), only on the beat button, the
+/// song select's selected card (ADR-0210). Selected, the button
 /// also brightens towards the right in `accent`, gets an outline of it and, with the effects,
 /// glows: pulsing with the clock, or by `beat` (0 to 1, ADR-0167) when given.
 #[allow(clippy::too_many_arguments)]
@@ -132,16 +120,8 @@ fn push_button(
     accent: Color,
     beat: Option<f32>,
 ) {
-    let level = if highlighted {
-        PatternLevel::Selected
-    } else if fill.r != theme.button_fill.r || fill.g != theme.button_fill.g {
-        PatternLevel::Hover
-    } else {
-        PatternLevel::Button
-    };
     let shape = Shape {
         radius: theme.button_radius * scale,
-        skew: theme.button_skew(),
         phase: seed,
         ..Shape::new(
             white.texture,
@@ -156,38 +136,31 @@ fn push_button(
     if effects {
         // On the beat the glow flares from half to full, as lazer's pulsing panel goes
         // from 0.4 to 0.8 (`Panel.PulsatingBox`).
-        let (sheen, strength) = match beat {
+        let (pulse, strength) = match beat {
             Some(beat) => (0.0, 0.5 + 0.5 * beat.clamp(0.0, 1.0)),
             None => (theme.glow_pulse, 1.0),
         };
         shapes.push_shape(&Shape {
             glow: theme.glow_width * scale,
-            sheen,
+            sheen: pulse,
             colour: faded(accent, theme.glow_alpha * fade * strength),
             ..shape
         });
     }
-    shapes.push_shape(&Shape {
-        gradient: Some(Gradient::Horizontal(shaded(fill, theme.button_shade))),
-        ..shape
-    });
+    shapes.push_shape(&shape);
     shapes.push_shape(&Shape {
         colour: faded(accent, theme.button_tint_alpha * fade),
         gradient: Some(Gradient::Horizontal(faded(accent, 0.0))),
         ..shape
     });
-    // The triangles keep their number and pace whatever the state, so hover does not
-    // restart them; hover and selection only light them up (ADR-0136).
-    let strength = theme.pattern(PatternLevel::Button);
-    if strength > 0.0 {
+    // The triangles are the selected card's alone (ADR-0210).
+    let strength = theme.pattern();
+    if beat.is_some() && strength > 0.0 {
         shapes.push_shape(&Shape {
             kind: ShapeKind::PatternLayer,
             pattern: strength,
             pattern_seed: pattern_seed(seed),
-            colour: faded(
-                accent,
-                (theme.pattern_alpha * theme.pattern_gain(level)).min(1.0) * fade,
-            ),
+            colour: faded(accent, theme.pattern_alpha.min(1.0) * fade),
             gradient: Some(Gradient::Vertical(faded(accent, 0.0))),
             ..shape
         });
@@ -210,8 +183,7 @@ fn push_button(
     }
 }
 
-/// A panel (ADR-0116, ADR-0117): rounded, unskewed, `fill` lit faintly by the panel
-/// pattern.
+/// A panel (ADR-0116, ADR-0117): rounded, flat.
 pub(crate) fn panel(
     shapes: &mut ShapeBatch,
     white: AtlasRegion,
@@ -223,8 +195,6 @@ pub(crate) fn panel(
 ) {
     let shape = Shape {
         radius: theme.panel_radius * scale,
-        pattern: theme.pattern(PatternLevel::Panel),
-        pattern_seed: pattern_seed(rect.width),
         ..Shape::new(
             white.texture,
             white.uv,
@@ -237,7 +207,7 @@ pub(crate) fn panel(
     shapes.push_shape(&shape);
 }
 
-/// A rounded rectangle of `colour` without skew or pattern: tracks, knobs, boxes.
+/// A rounded rectangle of `colour` flat: tracks, knobs, boxes.
 pub(crate) fn rounded(
     shapes: &mut ShapeBatch,
     white: AtlasRegion,
@@ -285,17 +255,14 @@ pub enum Look {
         tint: Color,
         beat: f32,
     },
-    /// A thin strip leaning like the buttons, small corners, no pattern: the colour mark on
+    /// A thin strip with small corners: the colour mark on
     /// a difficulty row's left edge (ADR-0131).
     Strip,
-    /// [`panel`].
+    /// A flat rounded panel with a shadow that fades with the colour's alpha.
     Panel,
-    /// [`panel`] skewed by `lean` (`tan` of the angle): behind a leaning list (ADR-0121).
-    LeaningPanel { lean: f32 },
-    /// A panel after lazer's wedges (ADR-0136): skewed by `lean` (`tan` of the angle),
-    /// rounded, its fill fading towards the right, with a shadow and an outline of
-    /// `outline` (none when transparent).
-    Wedge { lean: f32, outline: Color },
+    /// A panel after lazer's wedges (ADR-0136): rounded, its fill fading towards the
+    /// right, with a shadow and an outline of `outline` (none when transparent).
+    Wedge { outline: Color },
     /// A five-pointed star filling the rectangle's smaller side (ADR-0136).
     Star,
     /// [`rounded`] with the button radius.
@@ -372,7 +339,6 @@ pub fn draw(
         ),
         Look::Strip => shapes.push_shape(&Shape {
             radius: (theme.button_radius * scale * 0.4).min(rect.width * 0.5),
-            skew: theme.button_skew(),
             ..Shape::new(
                 white.texture,
                 white.uv,
@@ -381,13 +347,9 @@ pub fn draw(
                 colour,
             )
         }),
-        Look::Panel => panel(shapes, white, rect, theme, scale, colour, 1.0),
-        Look::LeaningPanel { lean } => {
+        Look::Panel => {
             let shape = Shape {
                 radius: theme.panel_radius * scale,
-                skew: lean.atan(),
-                pattern: theme.pattern(PatternLevel::Panel),
-                pattern_seed: pattern_seed(rect.width),
                 ..Shape::new(
                     white.texture,
                     white.uv,
@@ -399,10 +361,9 @@ pub fn draw(
             push_shadow(shapes, &shape, theme, scale, colour.a.min(1.0));
             shapes.push_shape(&shape);
         }
-        Look::Wedge { lean, outline } => {
+        Look::Wedge { outline } => {
             let shape = Shape {
                 radius: theme.wedge_radius * scale,
-                skew: lean.atan(),
                 gradient: Some(Gradient::Horizontal(Color {
                     a: colour.a * theme.wedge_fade,
                     ..colour
@@ -473,12 +434,13 @@ pub(crate) fn push_left(
     pad: f32,
     colour: Color,
     glyphs: &mut GlyphCache,
+    theme: &Theme,
 ) {
     let position = [
         rect.x + pad,
         rect.y + (rect.height - line.layout.height()) / 2.0,
     ];
-    push_layout(batch, &line.layout, position, colour, glyphs);
+    crate::text::push_text(batch, &line.layout, position, colour, glyphs, theme);
 }
 
 /// Draws `line` inside `rect`, vertically centred, `pad` from the right edge.
@@ -489,12 +451,13 @@ pub(crate) fn push_right(
     pad: f32,
     colour: Color,
     glyphs: &mut GlyphCache,
+    theme: &Theme,
 ) {
     let position = [
         rect.x + rect.width - pad - line.layout.width(),
         rect.y + (rect.height - line.layout.height()) / 2.0,
     ];
-    push_layout(batch, &line.layout, position, colour, glyphs);
+    crate::text::push_text(batch, &line.layout, position, colour, glyphs, theme);
 }
 
 #[cfg(test)]
@@ -517,18 +480,18 @@ mod look_tests {
             fade: 0.25,
         };
         let quads = quads(&theme, Color::WHITE, look);
-        // The glow, the fill, the wash, the triangles, the brightening, the outline.
-        assert_eq!(quads.len(), 6, "{quads:?}");
+        // The glow, the fill, the wash, the brightening, the outline.
+        assert_eq!(quads.len(), 5, "{quads:?}");
         let glow = quads[0];
         assert!(glow.edge < 0.0, "a glow");
         assert!(
             (glow.colour[3] - theme.accent.a * theme.glow_alpha * 0.25).abs() < 1e-6,
             "{glow:?}"
         );
-        let outline = quads[5];
+        let outline = quads[4];
         assert!(outline.edge > 0.0);
         assert!((outline.colour[3] - theme.accent.a * 0.25).abs() < 1e-6);
-        // Without the effects: no glow, no sheen and no triangles.
+        // Without the effects: no glow.
         let flat = theme.with_effects(false);
         let quads = super::look_tests::quads(&flat, Color::WHITE, look);
         assert_eq!(quads.len(), 4, "{quads:?}");
@@ -562,7 +525,7 @@ mod look_tests {
     }
 
     #[test]
-    fn a_button_washes_in_its_tint_fading_to_the_right_and_its_fill_darkens() {
+    fn a_button_washes_in_its_tint_fading_to_the_right_and_its_fill_is_flat() {
         let theme = Theme::default().with_shadow(0.0);
         let tint = Color::rgb(0.9, 0.2, 0.3);
         let look = Look::TintedButton {
@@ -572,14 +535,13 @@ mod look_tests {
             tint,
         };
         let quads = quads(&theme, theme.button_fill, look);
-        let (fill, wash, triangles) = (quads[0], quads[1], quads[2]);
+        let (fill, wash) = (quads[0], quads[1]);
+        assert_eq!(quads.len(), 2, "flat: no triangles");
         // Corners: top left, top right, bottom right, bottom left.
-        assert!(fill.right_colour[0] < fill.colour[0]);
+        assert_eq!(fill.right_colour, fill.colour);
+        assert_eq!(fill.bottom_colour, fill.colour);
         assert_eq!(wash.colour[..3], [tint.r, tint.g, tint.b]);
         assert!(wash.colour[3] > wash.right_colour[3]);
-        assert_eq!(triangles.kind, ShapeKind::PatternLayer);
-        assert_eq!(triangles.colour[..3], [tint.r, tint.g, tint.b]);
-        assert!(triangles.colour[3] > triangles.bottom_colour[3]);
     }
 
     /// One quad as drawn: its kind, edge (negative: a glow), top-left colour, the colours of
@@ -653,45 +615,59 @@ mod look_tests {
     }
 
     #[test]
-    fn hover_and_selection_light_the_triangles_without_changing_their_pace() {
+    fn only_the_beat_button_has_the_triangles() {
         let theme = Theme::default();
         let button = |highlighted| Look::Button {
             highlighted,
             seed: 0.4,
             fade: 1.0,
         };
-        let idle = triangles_of(&theme, theme.button_fill, button(false));
-        let hover = triangles_of(&theme, theme.button_hover_fill, button(false));
-        let selected = triangles_of(&theme, theme.button_fill, button(true));
-        // The same strength: the same triangles at the same pace, so they do not jump.
-        assert!(idle.1 > 0.0);
-        assert_eq!(idle.1, hover.1);
-        assert_eq!(idle.1, selected.1);
-        assert!(idle.0 < hover.0 && hover.0 < selected.0);
-        let panel = pattern_of(&theme, theme.settings_panel_fill, Look::Panel);
-        assert!(panel > 0.0 && panel < idle.1);
-        // Plain shapes and the strip are left bare.
-        assert_eq!(pattern_of(&theme, Color::WHITE, Look::Strip), 0.0);
-        assert_eq!(pattern_of(&theme, Color::WHITE, Look::Round), 0.0);
+        for look in [
+            button(false),
+            button(true),
+            Look::Panel,
+            Look::Round,
+            Look::Strip,
+            Look::Wedge {
+                outline: Color::WHITE,
+            },
+        ] {
+            assert_eq!(pattern_of(&theme, theme.button_fill, look), 0.0, "{look:?}");
+        }
+        let beat = Look::BeatButton {
+            seed: 0.4,
+            fade: 1.0,
+            tint: Color::WHITE,
+            beat: 0.5,
+        };
+        let (alpha, strength) = triangles_of(&theme, theme.button_fill, beat);
+        // The shader's byte packing rounds it.
+        assert!((strength - theme.pattern_card).abs() < 0.01, "{strength}");
+        assert!(alpha > 0.0);
+        let quads = quads(&theme, theme.button_fill, beat);
+        let layer = quads
+            .iter()
+            .find(|q| q.kind == ShapeKind::PatternLayer)
+            .unwrap();
+        // They fade out downwards.
+        assert!(layer.colour[3] > layer.bottom_colour[3]);
     }
 
     #[test]
     fn without_effects_there_is_no_pattern() {
         let flat = Theme::default().with_effects(false);
-        assert_eq!(flat.pattern(PatternLevel::Selected), 0.0);
+        assert_eq!(flat.pattern(), 0.0);
         for look in [
             Look::Button {
                 highlighted: true,
                 seed: 0.4,
                 fade: 1.0,
             },
-            Look::Panel,
-            Look::LeaningPanel { lean: 0.1 },
-            Look::TintedButton {
-                highlighted: true,
+            Look::BeatButton {
                 seed: 0.1,
                 fade: 1.0,
                 tint: Color::WHITE,
+                beat: 1.0,
             },
         ] {
             assert_eq!(pattern_of(&flat, flat.button_hover_fill, look), 0.0);

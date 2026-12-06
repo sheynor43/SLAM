@@ -190,6 +190,7 @@ impl KeyBindView {
             pad,
             faded(theme.text, opacity),
             glyphs,
+            theme,
         );
     }
 }

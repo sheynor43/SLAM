@@ -28,9 +28,8 @@ use crate::update::Channel;
 use slam_osu::RulesProfile;
 use slam_ui::cursor::CursorStyle;
 use slam_ui::hud_layout::Builtin;
-use slam_ui::screen::TransitionStyle;
 use slam_ui::song_select::DifficultyInfo;
-use slam_ui::theme::{ColourScheme, MAX_SKEW_DEGREES, UI_SCALE_RANGE};
+use slam_ui::theme::{Animations, ColourScheme, UI_SCALE_RANGE};
 use slam_ui::volume::{Edge, MeterStyle};
 
 /// Sections, in order; the keys of their names are in [`SECTION_KEYS`].
@@ -340,16 +339,16 @@ pub enum Row {
     Shadows,
     /// The strength of the shadows; applies live (ADR-0136).
     ShadowStrength,
-    /// How screens change (ADR-0126).
-    Transitions,
-    /// How long the screen transitions take (ADR-0189); applies live.
-    TransitionLength,
+    /// How much the interface moves (ADR-0210); applies live.
+    Animations,
+    /// How fast the interface's animations run (ADR-0210); applies live.
+    AnimationSpeed,
+    /// Whether the keys' hints show next to the controls (ADR-0210); applies live.
+    ShowHotkeyHints,
     /// The scale of the menus (ADR-0118).
     MenuScale,
     /// The scale of the HUD and the pause and fail menus (ADR-0118).
     GameScale,
-    /// Skew of the buttons and rows; applies live (ADR-0130).
-    Skew,
     Skin,
     /// The skin profile (ADR-0192, ADR-0193): none, then the profiles in `skin-profiles`.
     SkinProfile,
@@ -540,11 +539,11 @@ impl Row {
         Row::BlurStrength,
         Row::Shadows,
         Row::ShadowStrength,
-        Row::Transitions,
-        Row::TransitionLength,
+        Row::Animations,
+        Row::AnimationSpeed,
+        Row::ShowHotkeyHints,
         Row::MenuScale,
         Row::GameScale,
-        Row::Skew,
         Row::Skin,
         Row::SkinProfile,
         Row::SkinHotkeysScope,
@@ -789,11 +788,11 @@ impl Row {
             | Row::BlurStrength
             | Row::Shadows
             | Row::ShadowStrength
-            | Row::Transitions
-            | Row::TransitionLength
+            | Row::Animations
+            | Row::AnimationSpeed
+            | Row::ShowHotkeyHints
             | Row::MenuScale
-            | Row::GameScale
-            | Row::Skew => section::LAYOUT,
+            | Row::GameScale => section::LAYOUT,
             // Everything that takes its look or sound from the skin, or is about the
             // cursor (ADR-0133). The rows show in the order of `Row::ALL`.
             Row::Skin
@@ -931,11 +930,11 @@ impl Row {
             Row::MenuCursorTrail => "settings-general-cursor-trail",
             Row::MenuCursorSize => "settings-menu-cursor-size",
             Row::MenuCursorRipple => "settings-general-cursor-ripple",
-            Row::Transitions => "settings-general-transitions",
-            Row::TransitionLength => "settings-general-transition-length",
+            Row::Animations => "settings-general-animations",
+            Row::AnimationSpeed => "settings-general-animation-speed",
+            Row::ShowHotkeyHints => "settings-general-show-hotkey-hints",
             Row::MenuScale => "settings-general-menu-scale",
             Row::GameScale => "settings-general-game-scale",
-            Row::Skew => "settings-general-skew",
             Row::MenuBackground => "settings-general-menu-background",
             Row::MenuCursor => "settings-general-menu-cursor",
             Row::CursorStyle => "settings-gameplay-cursor-style",
@@ -1688,12 +1687,6 @@ impl Rows {
                 step: 1.0,
                 value: f64::from(s.general.screenshot_quality),
             },
-            Row::Skew => RowKind::Slider {
-                min: 0.0,
-                max: f64::from(MAX_SKEW_DEGREES),
-                step: 1.0,
-                value: f64::from(s.general.skew).round(),
-            },
             Row::ColourScheme => choice(
                 ColourScheme::ALL.len(),
                 ColourScheme::ALL
@@ -1712,17 +1705,15 @@ impl Rows {
                     .iter()
                     .position(|m| *m == s.general.volume_meter),
             ),
-            Row::Transitions => choice(
-                TransitionStyle::ALL.len(),
-                TransitionStyle::ALL
+            Row::Animations => choice(
+                Animations::ALL.len(),
+                Animations::ALL
                     .iter()
-                    .position(|t| *t == s.general.transitions),
+                    .position(|a| *a == s.general.animations),
             ),
-            Row::TransitionLength => RowKind::Slider {
-                min: 50.0,
-                max: 200.0,
-                step: 10.0,
-                value: (s.general.transition_length * 100.0).round(),
+            Row::AnimationSpeed => percent_slider_between(s.general.animation_speed, 50.0),
+            Row::ShowHotkeyHints => RowKind::Toggle {
+                value: s.general.show_hotkey_hints,
             },
             Row::SongSelectDifficultyInfo => choice(
                 DifficultyInfo::ALL.len(),
@@ -2274,9 +2265,6 @@ impl Rows {
             (Row::ScreenshotQuality, RowValue::Slider(v)) => {
                 settings.general.screenshot_quality = v.round().clamp(1.0, 100.0) as u8;
             }
-            (Row::Skew, RowValue::Slider(v)) => {
-                settings.general.skew = v.round().clamp(0.0, f64::from(MAX_SKEW_DEGREES)) as f32;
-            }
             (Row::ColourScheme, RowValue::Choice(i)) => {
                 if let Some(scheme) = ColourScheme::ALL.get(i) {
                     settings.general.colour_scheme = *scheme;
@@ -2292,14 +2280,15 @@ impl Rows {
                     settings.general.volume_meter = *style;
                 }
             }
-            (Row::Transitions, RowValue::Choice(i)) => {
-                if let Some(style) = TransitionStyle::ALL.get(i) {
-                    settings.general.transitions = *style;
+            (Row::Animations, RowValue::Choice(i)) => {
+                if let Some(mode) = Animations::ALL.get(i) {
+                    settings.general.animations = *mode;
                 }
             }
-            (Row::TransitionLength, RowValue::Slider(v)) => {
-                settings.general.transition_length = (v / 100.0).clamp(0.5, 2.0);
+            (Row::AnimationSpeed, RowValue::Slider(v)) => {
+                settings.general.animation_speed = percent_from_slider(v).clamp(0.5, 2.0);
             }
+            (Row::ShowHotkeyHints, RowValue::Toggle(v)) => settings.general.show_hotkey_hints = v,
             (Row::SongSelectDifficultyInfo, RowValue::Choice(i)) => {
                 if let Some(info) = DifficultyInfo::ALL.get(i) {
                     settings.song_select.difficulty_info = *info;
@@ -2613,9 +2602,9 @@ impl Rows {
                         .iter()
                         .map(|style| text(style.label_key()))
                         .collect(),
-                    Row::Transitions => TransitionStyle::ALL
+                    Row::Animations => Animations::ALL
                         .iter()
-                        .map(|style| text(style.label_key()))
+                        .map(|mode| text(mode.label_key()))
                         .collect(),
                     Row::SongSelectDifficultyInfo => DifficultyInfo::ALL
                         .iter()
@@ -2704,7 +2693,7 @@ impl Rows {
                     | Row::HitsoundVolume
                     | Row::EffectsVolume
                     | Row::Parallax
-                    | Row::TransitionLength
+                    | Row::AnimationSpeed
                     | Row::BlurStrength
                     | Row::ShadowStrength
                     | Row::Dim
@@ -2713,7 +2702,6 @@ impl Rows {
                     | Row::GameScale
                     | Row::PauseMenuScale
                     | Row::PositionalHitsoundsLevel => text("settings-unit-percent"),
-                    Row::Skew => text("settings-unit-degrees"),
                     Row::Sensitivity | Row::CursorSize | Row::MenuCursorSize => {
                         text("settings-unit-times")
                     }
@@ -2788,8 +2776,13 @@ fn scale_from_percent(percent: f64) -> f32 {
 
 /// A 0 to 200 % slider in steps of 5 % for a strength of 0.0 to 2.0 (ADR-0136).
 fn percent_slider(strength: f64) -> RowKind {
+    percent_slider_between(strength, 0.0)
+}
+
+/// A percent slider from `min` percent to 200, in steps of 5 %.
+fn percent_slider_between(strength: f64, min: f64) -> RowKind {
     RowKind::Slider {
-        min: 0.0,
+        min,
         max: 200.0,
         step: 5.0,
         value: (strength * 100.0).round(),
@@ -2821,6 +2814,7 @@ pub fn round_for_save(settings: &mut Settings) {
         &mut settings.general.parallax,
         &mut settings.general.blur_strength,
         &mut settings.general.shadow_strength,
+        &mut settings.general.animation_speed,
     ] {
         *volume = round_to(*volume, 2);
     }
@@ -3443,7 +3437,7 @@ mod tests {
             specs[index(Row::ColourScheme)].kind,
             RowKind::Dropdown {
                 options: 6,
-                selected: 1
+                selected: 0
             }
         );
         rows.apply(&mut s, index(Row::ColourScheme), RowValue::Choice(5));
@@ -3472,19 +3466,6 @@ mod tests {
         assert_eq!(s.general.volume_meter, MeterStyle::Bar);
         rows.apply(&mut s, index(Row::VolumeMeter), RowValue::Choice(9));
         assert_eq!(s.general.volume_meter, MeterStyle::Bar);
-        rows.apply(&mut s, index(Row::Skew), RowValue::Slider(14.4));
-        assert_eq!(s.general.skew, 14.0);
-        rows.apply(&mut s, index(Row::Skew), RowValue::Slider(99.0));
-        assert_eq!(s.general.skew, 20.0);
-        assert_eq!(
-            rows.specs(&s)[index(Row::Skew)].kind,
-            RowKind::Slider {
-                min: 0.0,
-                max: 20.0,
-                step: 1.0,
-                value: 20.0
-            }
-        );
         rows.apply(&mut s, index(Row::MenuScale), RowValue::Slider(125.0));
         rows.apply(&mut s, index(Row::GameScale), RowValue::Slider(10.0));
         assert_eq!(s.general.menu_scale, 1.25);
@@ -3506,35 +3487,36 @@ mod tests {
         assert_eq!(s.general.menu_style, MenuStyle::Stable);
         rows.apply(&mut s, index(Row::PauseMenuScale), RowValue::Slider(150.0));
         assert_eq!(s.gameplay.pause_menu_scale, 1.5);
-        assert_eq!(s.general.transitions, TransitionStyle::Random);
-        rows.apply(&mut s, index(Row::Transitions), RowValue::Choice(2));
-        assert_eq!(s.general.transitions, TransitionStyle::Band);
-        rows.apply(&mut s, index(Row::Transitions), RowValue::Choice(9));
-        assert_eq!(s.general.transitions, TransitionStyle::Band);
-        rows.apply(&mut s, index(Row::Transitions), RowValue::Choice(7));
-        assert_eq!(s.general.transitions, TransitionStyle::Fade);
+        assert_eq!(s.general.animations, Animations::Full);
+        rows.apply(&mut s, index(Row::Animations), RowValue::Choice(2));
+        assert_eq!(s.general.animations, Animations::Off);
+        rows.apply(&mut s, index(Row::Animations), RowValue::Choice(9));
+        assert_eq!(s.general.animations, Animations::Off);
+        rows.apply(&mut s, index(Row::Animations), RowValue::Choice(1));
+        assert_eq!(s.general.animations, Animations::Reduced);
         assert!(matches!(
-            rows.specs(&s)[index(Row::TransitionLength)].kind,
-            RowKind::Slider { value, min, max, step } if value == 100.0 && min == 50.0 && max == 200.0 && step == 10.0
+            rows.specs(&s)[index(Row::AnimationSpeed)].kind,
+            RowKind::Slider { value, min, max, step } if value == 100.0 && min == 50.0 && max == 200.0 && step == 5.0
         ));
-        rows.apply(
-            &mut s,
-            index(Row::TransitionLength),
-            RowValue::Slider(150.0),
-        );
-        assert_eq!(s.general.transition_length, 1.5);
-        rows.apply(&mut s, index(Row::TransitionLength), RowValue::Slider(10.0));
-        assert_eq!(s.general.transition_length, 0.5);
-        assert_eq!(Row::TransitionLength.section(), Row::Transitions.section());
+        rows.apply(&mut s, index(Row::AnimationSpeed), RowValue::Slider(150.0));
+        assert_eq!(s.general.animation_speed, 1.5);
+        rows.apply(&mut s, index(Row::AnimationSpeed), RowValue::Slider(10.0));
+        assert_eq!(s.general.animation_speed, 0.5);
+        rows.apply(&mut s, index(Row::AnimationSpeed), RowValue::Slider(999.0));
+        assert_eq!(s.general.animation_speed, 2.0);
+        assert_eq!(Row::AnimationSpeed.section(), Row::Animations.section());
+        assert_eq!(Row::ShowHotkeyHints.section(), Row::Animations.section());
+        assert!(s.general.show_hotkey_hints);
+        rows.apply(&mut s, index(Row::ShowHotkeyHints), RowValue::Toggle(false));
+        assert!(!s.general.show_hotkey_hints);
         assert!(s.gameplay.player_loader);
         rows.apply(&mut s, index(Row::PlayerLoader), RowValue::Toggle(false));
         assert!(!s.gameplay.player_loader);
         assert_eq!(Row::PlayerLoader.section(), Row::Dim.section());
-        rows.apply(&mut s, index(Row::Transitions), RowValue::Choice(2));
-        assert_eq!(Row::Transitions.section(), section::LAYOUT);
+        assert_eq!(Row::Animations.section(), section::LAYOUT);
         assert!(matches!(
-            rows.specs(&s)[index(Row::Transitions)].kind,
-            RowKind::Dropdown { selected: 2, .. }
+            rows.specs(&s)[index(Row::Animations)].kind,
+            RowKind::Dropdown { selected: 1, .. }
         ));
         rows.apply(&mut s, index(Row::MenuCursor), RowValue::Choice(2));
         assert_eq!(s.general.menu_cursor, CursorStyle::System);

@@ -11,7 +11,7 @@ use slam_render::shape::ShapeBatch;
 use slam_render::sprite::{Sprite, SpriteBatch};
 
 use crate::widgets::Look;
-use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey, push_layout};
+use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
 use super::placement::{BlockMap, SlotMaps, moves, place_rect, union};
 use super::stable::{self, HeaderKind, Item, Metrics, Part, Slot, StableSkin, StableSprite};
@@ -607,12 +607,13 @@ impl ResultsView {
                 HeaderKind::Played => &self.stable_played,
             };
             let at = title_map.point([line_at.x, line_at.y]);
-            push_layout(
+            crate::text::push_text(
                 text,
                 &line.layout,
                 [at[0] + shift, at[1]],
                 tint_of(&pl.title),
                 glyphs,
+                &self.theme,
             );
         }
         if let Some(back) = &skin.images.back
@@ -731,7 +732,7 @@ impl ResultsView {
             y + (heading - self.details_title.layout.height()) / 2.0,
         ];
         if visible(at[1], &self.details_title) {
-            push_layout(text, &self.details_title.layout, at, strong, glyphs);
+            crate::text::push_text(text, &self.details_title.layout, at, strong, glyphs, theme);
         }
         y += heading;
 
@@ -745,14 +746,15 @@ impl ResultsView {
             let x = left + side as f32 * (column + theme.results_column_gap * scale) + shift;
             let ly = centred(&row.label, row_y);
             if visible(ly, &row.label) {
-                push_layout(text, &row.label.layout, [x, ly], dim, glyphs);
+                crate::text::push_text(text, &row.label.layout, [x, ly], dim, glyphs, theme);
                 let vx = x + column - row.value.layout.width();
-                push_layout(
+                crate::text::push_text(
                     text,
                     &row.value.layout,
                     [vx, centred(&row.value, row_y)],
                     strong,
                     glyphs,
+                    theme,
                 );
             }
         }
@@ -763,7 +765,7 @@ impl ResultsView {
         for line in &self.details {
             let ly = centred(line, y);
             if visible(ly, line) {
-                push_layout(text, &line.layout, [left + shift, ly], dim, glyphs);
+                crate::text::push_text(text, &line.layout, [left + shift, ly], dim, glyphs, theme);
             }
             y += metrics.pitch;
         }
@@ -900,12 +902,13 @@ impl ResultsView {
         };
         let mut place = |line: &Line, x: f32, centre_y: f32, colour: Color, alpha: f32| {
             let position = [x + shift, centre_y - line.layout.height() / 2.0];
-            push_layout(
+            crate::text::push_text(
                 text,
                 &line.layout,
                 position,
                 faded(colour, opacity * alpha),
                 glyphs,
+                theme,
             );
         };
 
@@ -1031,7 +1034,7 @@ impl ResultsView {
                 );
             }
         }
-        if pl.hint.visible {
+        if pl.hint.visible && theme.hotkey_hints {
             let c = layout.hint.centre();
             place(
                 &self.hint,

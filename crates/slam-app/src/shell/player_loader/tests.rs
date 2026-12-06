@@ -79,10 +79,10 @@ fn the_play_starts_after_the_delay_once_prepared_through_black() {
     s.finish_loading(leave + out(), Some(1));
     assert_eq!(*s.stack().top(), AppScreen::Play(1));
     assert_eq!(s.stack().depth(), depth, "in the screen's place");
-    let fx = s.stack().fx(leave + out() + 1).unwrap();
-    assert_eq!(fx.style, slam_ui::screen::TransitionStyle::Fade);
-    // It begins from black: the screen before play went there itself.
-    assert!(fx.linear >= slam_ui::theme::transition::FADE_BLACK.1 - 1e-3);
+    // It fades in without sliding.
+    let layers = s.stack().layers(leave + out() + 1);
+    assert!(layers.iter().flatten().all(|(_, pose)| pose.offset == 0.0));
+    assert!(s.stack().in_transition(leave + out() + 1));
 }
 
 #[test]

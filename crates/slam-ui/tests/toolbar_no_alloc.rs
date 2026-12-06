@@ -111,7 +111,7 @@ fn input_and_drawing_do_not_allocate_once_warm() {
     bar.set_pins(&[0, 1, 2]);
     let widgets = [0, 1, 2].map(|i| widget_of(specs()[i].kind));
     let mut now = 0_u64;
-    // A title too long for the popup rides as a marquee.
+    // A title too long for the popup is cut with an ellipsis.
     let words = NowPlayingText {
         key: 1,
         title: "A very long title that does not fit the popup of the player at all".into(),

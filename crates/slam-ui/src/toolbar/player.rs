@@ -22,7 +22,6 @@ use slam_text::GlyphCache;
 use self::anim::{PlayerAnim, Target as AnimTarget};
 use super::{Target, Toolbar, ToolbarEvent, ToolbarLayout};
 use crate::anim::{ease_out_cubic, ease_out_quint};
-use crate::marquee::{Marquee, MarqueeParams, push_marquee};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::settings_screen::icons;
@@ -132,13 +131,11 @@ impl ToolbarLayout {
             width,
             height,
         };
-        // The plate leans: texts and bar keep clear of the edge at its leaning corners.
-        let lean = popup.height * theme.button_skew().tan().abs() / 2.0;
-        let inner = popup.width - 2.0 * (pad + lean);
+        let inner = popup.width - 2.0 * pad;
         let title_h = theme.player_title_size * scale * 1.3;
         let artist_h = theme.player_artist_size * scale * 1.3;
         let title = Rect {
-            x: popup.x + pad + lean,
+            x: popup.x + pad,
             y: popup.y + pad,
             width: inner,
             height: title_h,
@@ -152,7 +149,7 @@ impl ToolbarLayout {
         let buttons_y = popup.y + popup.height - pad - side;
         let bar_h = theme.player_bar_height * scale;
         let bar = Rect {
-            x: popup.x + pad + lean,
+            x: popup.x + pad,
             y: (artist.y + artist_h + buttons_y) / 2.0 - bar_h / 2.0,
             width: inner,
             height: bar_h,
@@ -195,11 +192,9 @@ impl PlayerRects {
         }
     }
 
-    /// The button under the point; the buttons lean by `skew` radians like the plate.
-    fn button_at(&self, x: f32, y: f32, skew: f32) -> Option<usize> {
-        self.buttons
-            .iter()
-            .position(|b| b.contains_skewed(x, y, skew))
+    /// The button under the point.
+    fn button_at(&self, x: f32, y: f32) -> Option<usize> {
+        self.buttons.iter().position(|b| b.contains(x, y))
     }
 }
 
@@ -246,8 +241,7 @@ impl Toolbar {
     ) -> Option<ToolbarEvent> {
         let player = self.player.as_mut()?;
         let rects = layout.player_rects(0.0);
-        let skew = layout.theme.button_skew();
-        player.hover = rects.button_at(x, y, skew).map(|i| i as u8);
+        player.hover = rects.button_at(x, y).map(|i| i as u8);
         player.bar_hover = rects.bar_hit(layout.scale * 6.0).contains(x, y);
         player
             .seeking
@@ -262,8 +256,7 @@ impl Toolbar {
         layout: &ToolbarLayout,
     ) -> Option<ToolbarEvent> {
         let rects = layout.player_rects(0.0);
-        let skew = layout.theme.button_skew();
-        if !rects.popup.contains_skewed(x, y, skew) {
+        if !rects.popup.contains(x, y) {
             return None;
         }
         let player = self.player.as_mut()?;
@@ -274,7 +267,7 @@ impl Toolbar {
                 layout.seek_fraction(x),
             )));
         }
-        let hit = rects.button_at(x, y, skew);
+        let hit = rects.button_at(x, y);
         player.pressed = hit.map(|i| i as u8);
         Some(match hit {
             Some(0) => ToolbarEvent::Player(PlayerAction::Previous),
@@ -305,7 +298,7 @@ impl Toolbar {
     }
 }
 
-/// The draw side of the popup: its texts and their marquees, and the levels of its motion.
+/// The draw side of the popup: its texts, and the levels of its motion.
 pub(super) struct PlayerView {
     title: Line,
     artist: Line,
@@ -315,10 +308,8 @@ pub(super) struct PlayerView {
     has_old: bool,
     nothing: Line,
     seen: Option<(u64, Arc<str>, Arc<str>)>,
-    title_marquee: Marquee,
-    artist_marquee: Marquee,
-    old_title_marquee: Marquee,
-    old_artist_marquee: Marquee,
+    /// The widths (title, artist) the texts were cut to.
+    laid: [f32; 2],
     cover: Option<AtlasRegion>,
     old_cover: Option<AtlasRegion>,
     anim: PlayerAnim,
@@ -341,10 +332,7 @@ impl PlayerView {
             has_old: false,
             nothing: Line::new(nothing),
             seen: None,
-            title_marquee: Marquee::default(),
-            artist_marquee: Marquee::default(),
-            old_title_marquee: Marquee::default(),
-            old_artist_marquee: Marquee::default(),
+            laid: [0.0; 2],
             cover: None,
             old_cover: None,
             anim: PlayerAnim::default(),
@@ -370,13 +358,17 @@ impl PlayerView {
         type_setter: &mut Typesetter,
         theme: &Theme,
         text: &NowPlayingText,
-        now_ns: u64,
+        widths: [f32; 2],
         animate: bool,
     ) {
         let same = self.seen.as_ref().is_some_and(|(key, title, artist)| {
             *key == text.key && Arc::ptr_eq(title, &text.title) && Arc::ptr_eq(artist, &text.artist)
         });
+        if same && self.laid == widths {
+            return;
+        }
         if same {
+            self.lay_out_texts(type_setter, theme, widths);
             return;
         }
         // The texts shown go behind, to fade out; the first ones have nothing to replace,
@@ -384,8 +376,6 @@ impl PlayerView {
         if self.seen.is_some() && animate {
             std::mem::swap(&mut self.title, &mut self.old_title);
             std::mem::swap(&mut self.artist, &mut self.old_artist);
-            std::mem::swap(&mut self.title_marquee, &mut self.old_title_marquee);
-            std::mem::swap(&mut self.artist_marquee, &mut self.old_artist_marquee);
             self.has_old = true;
             self.anim.text_changed();
         } else {
@@ -396,17 +386,25 @@ impl PlayerView {
         self.title.text.push_str(&text.title);
         self.artist.text.clear();
         self.artist.text.push_str(&text.artist);
+        self.lay_out_texts(type_setter, theme, widths);
+    }
+
+    /// Lays the title and the artist out, each cut with an ellipsis at its width.
+    fn lay_out_texts(&mut self, type_setter: &mut Typesetter, theme: &Theme, widths: [f32; 2]) {
         let scale = self.scale;
-        type_setter.lay_out_face(
+        self.laid = widths;
+        type_setter.lay_out_ellipsis(
             &mut self.title,
             theme.heading_face(theme.player_title_size * scale),
+            widths[0],
+            1,
         );
-        type_setter.lay_out_face(
+        type_setter.lay_out_ellipsis(
             &mut self.artist,
             theme.regular_face(theme.player_artist_size * scale),
+            widths[1],
+            1,
         );
-        self.title_marquee.restart(now_ns);
-        self.artist_marquee.restart(now_ns);
     }
 
     /// Notes the cover shown: another picture fades in over the previous one, a first one
@@ -479,12 +477,17 @@ impl PlayerView {
         let first = (shapes.len(), text.len());
         let rects = layout.player_rects(0.0);
         if now.available {
-            self.follow(type_setter, &theme, words, now_ns, animate);
+            self.follow(
+                type_setter,
+                &theme,
+                words,
+                [rects.title.width, rects.artist.width],
+                animate,
+            );
         }
         self.follow_cover(cover, animate);
         let plate = Shape {
             radius: theme.panel_radius * scale,
-            skew: theme.button_skew(),
             ..Shape::new(
                 white.texture,
                 white.uv,
@@ -497,7 +500,7 @@ impl PlayerView {
         let tint = self.step_tint(&now, &theme, now_ns);
         self.push_glow(shapes, &plate, &theme, scale, &now, tint, now_ns);
         shapes.push_shape(&plate);
-        // The cover, cut by the plate's rounded and leaning edge, the previous one under
+        // The cover, cut by the plate's rounded edge, the previous one under
         // the one fading in (or fading out alone); then the dim, as strong as the cover.
         let mix = ease_out_cubic(self.anim.cover);
         if let Some(old) = self.old_cover.filter(|_| mix < 1.0) {
@@ -517,54 +520,45 @@ impl PlayerView {
                 ..plate
             });
         }
-        let params = MarqueeParams::new(&theme, scale);
         let swap = ease_out_cubic(self.anim.text);
         if now.available {
             if self.has_old && swap < 1.0 {
-                push_marquee(
+                push_left(
                     text,
                     &self.old_title,
                     &rects.title,
                     0.0,
                     faded(theme.text, 1.0 - swap),
                     glyphs,
-                    &mut self.old_title_marquee,
-                    &params,
-                    now_ns,
+                    &theme,
                 );
-                push_marquee(
+                push_left(
                     text,
                     &self.old_artist,
                     &rects.artist,
                     0.0,
                     faded(theme.text, 0.75 * (1.0 - swap)),
                     glyphs,
-                    &mut self.old_artist_marquee,
-                    &params,
-                    now_ns,
+                    &theme,
                 );
             }
-            push_marquee(
+            push_left(
                 text,
                 &self.title,
                 &rects.title,
                 0.0,
                 faded(theme.text, swap),
                 glyphs,
-                &mut self.title_marquee,
-                &params,
-                now_ns,
+                &theme,
             );
-            push_marquee(
+            push_left(
                 text,
                 &self.artist,
                 &rects.artist,
                 0.0,
                 faded(theme.text, 0.75 * swap),
                 glyphs,
-                &mut self.artist_marquee,
-                &params,
-                now_ns,
+                &theme,
             );
         } else {
             push_left(
@@ -574,6 +568,7 @@ impl PlayerView {
                 0.0,
                 faded(theme.text, 0.75),
                 glyphs,
+                &theme,
             );
         }
         // The outline in the difficulty's colour, over the cover's edge.
@@ -721,7 +716,6 @@ impl PlayerView {
         white: AtlasRegion,
     ) {
         let live = if now.available { 1.0 } else { 0.35 };
-        let skew = theme.button_skew();
         let swap = ease_out_cubic(self.anim.play);
         for (i, rect) in rects.buttons.iter().enumerate() {
             let hover = self.anim.hover[i];
@@ -739,7 +733,6 @@ impl PlayerView {
             let (base, lit) = (theme.button_fill, theme.button_hover_fill);
             let plate = Shape {
                 radius: theme.button_radius * scale,
-                skew,
                 ..Shape::new(
                     white.texture,
                     white.uv,
@@ -773,21 +766,29 @@ impl PlayerView {
                 let pause = faded(theme.text, live * (1.0 - swap));
                 let play = faded(theme.text, live * swap);
                 if swap < 1.0 {
-                    icons::push_icon(text, glyphs, &rect, share, pause, icons::PAUSE);
+                    icons::push_icon(text, glyphs, &rect, share, pause, icons::PAUSE, theme);
                 }
                 if swap > 0.0 {
-                    icons::push_icon(text, glyphs, &rect, share, play, icons::PLAY);
+                    icons::push_icon(text, glyphs, &rect, share, play, icons::PLAY, theme);
                 }
             } else {
                 let parts = if i == 0 { icons::PREV } else { icons::NEXT };
-                icons::push_icon(text, glyphs, &rect, share, faded(theme.text, live), parts);
+                icons::push_icon(
+                    text,
+                    glyphs,
+                    &rect,
+                    share,
+                    faded(theme.text, live),
+                    parts,
+                    theme,
+                );
             }
         }
     }
 }
 
-/// The part of `region` that covers `plate` (centre crop), cut by the plate's rounded,
-/// leaning edge with the picture upright, at `opacity`.
+/// The part of `region` that covers `plate` (centre crop), cut by the plate's rounded edge,
+/// at `opacity`.
 pub(crate) fn push_cover(
     shapes: &mut ShapeBatch,
     region: AtlasRegion,
@@ -796,13 +797,11 @@ pub(crate) fn push_cover(
 ) {
     let (iw, ih) = (region.size.width as f32, region.size.height as f32);
     let [w, h] = plate.size;
-    // An upright texture runs across the plate's bounding box.
-    let box_w = w + plate.skew_offset().abs();
-    if iw <= 0.0 || ih <= 0.0 || box_w <= 0.0 || h <= 0.0 {
+    if iw <= 0.0 || ih <= 0.0 || w <= 0.0 || h <= 0.0 {
         return;
     }
     // Share of the image's width and height the box shows.
-    let want = box_w / h;
+    let want = w / h;
     let have = iw / ih;
     let (share_w, share_h) = if have > want {
         (want / have, 1.0)
@@ -828,7 +827,6 @@ pub(crate) fn push_cover(
             b: 1.0,
             a: opacity,
         },
-        upright: true,
         ..*plate
     });
 }

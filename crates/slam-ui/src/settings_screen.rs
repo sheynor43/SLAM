@@ -8,7 +8,6 @@
 
 use std::sync::Arc;
 
-use crate::marquee::TextScroll;
 use crate::menu::Rect;
 use crate::scrollbar::{Scrollbar, ScrollbarDrag};
 use crate::song_select::filter::with_term_pairs;
@@ -577,8 +576,8 @@ pub struct SettingsSnapshot {
     pub searching: bool,
     /// Lines scrolled off the top as shown, eased ([`SettingsLayout::scrolled`]).
     pub scroll: f32,
-    /// The pointer, sideways wheel and text drags for the marquees (ADR-0148).
-    pub text: TextScroll,
+    /// The pointer, target pixels.
+    pub pointer: [f32; 2],
     /// Per row: the text that replaces the name of a row with
     /// [`RowLabels::dynamic_label`]; empty or missing keeps the static label.
     pub dynamic_labels: Arc<[Box<str>]>,
@@ -628,11 +627,8 @@ pub struct SettingsScreen {
     /// The scroll as shown (ADR-0121's easing).
     shown: f32,
     shown_ns: u64,
-    /// What the marquees take from the pointer (ADR-0148).
-    text: TextScroll,
-    /// Where the held press went down on a row's name: a sideways move past the drag
-    /// distance turns it into a text drag.
-    text_press: Option<[f32; 2]>,
+    /// Where the pointer last was.
+    pointer: [f32; 2],
     dynamic_labels: Arc<[Box<str>]>,
     dynamic_generation: u64,
     preview: AreaPreview,
@@ -759,8 +755,7 @@ impl SettingsScreen {
             scroll: 0.0,
             shown: 0.0,
             shown_ns: 0,
-            text: TextScroll::default(),
-            text_press: None,
+            pointer: [0.0; 2],
             dynamic_labels: Arc::from([]),
             dynamic_generation: 0,
             preview: AreaPreview::default(),
@@ -842,7 +837,7 @@ impl SettingsScreen {
             search: self.search,
             searching: self.searching(),
             scroll: self.shown,
-            text: self.text,
+            pointer: self.pointer,
             dynamic_labels: Arc::clone(&self.dynamic_labels),
             dynamic_generation: self.dynamic_generation,
             preview: self.preview,
@@ -850,12 +845,6 @@ impl SettingsScreen {
             scroll_view: self.visible_lines,
             scrollbar_held: self.bar.is_dragging(),
         }
-    }
-
-    /// Adds sideways wheel `notches` for the marquees under the pointer (positive: towards
-    /// the end of a text).
-    pub fn scroll_text(&mut self, notches: f32) {
-        self.text.wheel(notches);
     }
 
     /// Gives the search the text it looks in for each row, lowercased (a row without one
@@ -1430,7 +1419,7 @@ impl SettingsScreen {
             self.scroll = self.scroll.clamp(0.0, self.max_scroll());
             return None;
         }
-        self.track_text(input, &layout);
+        self.track_pointer(input);
         let was_editing = self.editing_row().is_some();
         let action = self.input_scrolled(input, &layout);
         if !was_editing
@@ -1475,11 +1464,11 @@ impl SettingsScreen {
                 {
                     return false;
                 }
-                self.text.pointer([x, y]);
+                self.pointer = [x, y];
                 self.bar.press(&bar, self.shown, x, y)
             }
             SettingsInput::PointerMove { x, y } if self.bar.is_dragging() => {
-                self.text.pointer([x, y]);
+                self.pointer = [x, y];
                 self.bar.drag(&bar, y)
             }
             SettingsInput::PointerRelease if self.bar.is_dragging() => {
@@ -1498,47 +1487,10 @@ impl SettingsScreen {
         true
     }
 
-    /// Keeps the marquees' view of the pointer: where it is, and a press on a row's name
-    /// that moves sideways past the drag distance, more than it moves along the list,
-    /// becomes a text drag. Rows whose widget acts on the press itself (a toggle takes the
-    /// whole row, a button too) do not start one.
-    fn track_text(&mut self, input: SettingsInput, layout: &SettingsLayout) {
-        use crate::song_select::drag::CLICK_DRAG_DISTANCE as DISTANCE;
-        match input {
-            SettingsInput::PointerMove { x, y } => {
-                self.text.pointer([x, y]);
-                let Some(press) = self.text_press else {
-                    return;
-                };
-                let (dx, dy) = ((x - press[0]).abs(), (y - press[1]).abs());
-                if dy > DISTANCE {
-                    self.text_press = None;
-                } else if dx > DISTANCE && dx > dy {
-                    self.text_press = None;
-                    self.text.start_drag(press);
-                }
-            }
-            SettingsInput::PointerPress { x, y } => {
-                self.text.pointer([x, y]);
-                let free = self.conflict.is_none()
-                    && self.listening_row().is_none()
-                    && self.open_dropdown().is_none();
-                self.text_press = self
-                    .row_at(layout, x, y)
-                    .filter(|row| {
-                        free && layout.label(self.slot(*row)).contains(x, y)
-                            && !matches!(
-                                self.widgets[*row],
-                                RowWidget::Toggle(_) | RowWidget::Button
-                            )
-                    })
-                    .map(|_| [x, y]);
-            }
-            SettingsInput::PointerRelease => {
-                self.text_press = None;
-                self.text.end_drag();
-            }
-            _ => {}
+    /// Keeps where the pointer is, for the hover looks.
+    fn track_pointer(&mut self, input: SettingsInput) {
+        if let SettingsInput::PointerMove { x, y } | SettingsInput::PointerPress { x, y } = input {
+            self.pointer = [x, y];
         }
     }
 

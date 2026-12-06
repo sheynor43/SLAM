@@ -14,14 +14,13 @@ use super::{
     SongSelectSnapshot,
 };
 use crate::anim::{Towards, ease_out_quint, progress};
-use crate::marquee::Marquee;
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::theme::{Theme, faded};
 use crate::widgets::Look;
 
 /// What the panel's values are made of; asked for up front.
-const CHARSET: &str = "0123456789.:-()\u{b7} ,%x/ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const CHARSET: &str = "0123456789.:-()\u{b7} ,%x/ABCDEFGHIJKLMNOPQRSTUVWXYZ\u{2026}";
 
 /// Separates the details of one line.
 const SEPARATOR: &str = "  \u{b7}  ";
@@ -57,8 +56,7 @@ pub struct InfoLayout {
     pub empty: Rect,
 }
 
-/// The listed local score at `(x, y)`, if any: the rows lean with the wedge as the panel
-/// draws them.
+/// The listed local score at `(x, y)`, if any.
 pub fn score_row_at(
     layout: &SongSelectLayout,
     scores: &LocalScores,
@@ -73,16 +71,7 @@ pub fn score_row_at(
         .count()
         .min(parts.row_count);
     shown.checked_sub(1)?;
-    // The rows' right ends follow the board's edge, leaning from its top (see `push`).
-    let anchor = parts.scores_title.y - layout.info_inset;
-    parts.rows[..shown].iter().position(|r| {
-        let reach = (anchor - (r.y + r.height / 2.0)) * layout.info_tan;
-        Rect {
-            width: (r.width + reach).max(0.0),
-            ..*r
-        }
-        .contains(x, y)
-    })
+    parts.rows[..shown].iter().position(|r| r.contains(x, y))
 }
 
 /// One difficulty bar: its name, the track and the number.
@@ -333,9 +322,12 @@ pub(super) struct InfoPanel {
     details_for: Option<Option<BeatmapDetails>>,
     scores: Vec<ScoreLines>,
     scores_for: Option<Option<LocalScores>>,
-    /// Rides of the name, the artist, the length and BPM and the counts when they do not
-    /// fit (ADR-0168).
-    marquees: [Marquee; 4],
+    /// Widths of the name, the artist, the length and BPM and the counts laid out whole:
+    /// what the auto width follows (ADR-0168).
+    natural: [f32; 4],
+    /// The widths those texts are cut to with an ellipsis (ADR-0210); NaN while laid
+    /// out whole.
+    cut: [f32; 4],
     /// The bars and colour moving to the selection's, and its texts fading in (ADR-0156).
     motion: InfoMotion,
 }
@@ -406,7 +398,8 @@ impl InfoPanel {
             details_for: None,
             scores: (0..MAX_LOCAL_SCORES).map(|_| ScoreLines::new()).collect(),
             scores_for: None,
-            marquees: [Marquee::default(); 4],
+            natural: [0.0; 4],
+            cut: [f32::NAN; 4],
             motion: InfoMotion::default(),
         }
     }
@@ -500,6 +493,9 @@ impl InfoPanel {
             type_setter.lay_out_face(&mut self.stars, theme.heading_face(detail));
             type_setter.lay_out_face(&mut self.name, theme.regular_face(title));
             type_setter.lay_out_face(&mut self.artist, theme.semibold_face(artist_size));
+            self.natural[0] = self.name.layout.width();
+            self.natural[1] = self.artist.layout.width();
+            self.cut[..2].fill(f32::NAN);
         }
         if self.details_for != Some(snapshot.details) {
             self.details_for = Some(snapshot.details);
@@ -510,6 +506,9 @@ impl InfoPanel {
             for line in &mut self.values {
                 type_setter.lay_out(line, detail);
             }
+            self.natural[2] = self.stats.layout.width();
+            self.natural[3] = self.counts.layout.width();
+            self.cut[2..].fill(f32::NAN);
         }
         let scores = snapshot.details.and_then(|d| d.scores);
         if self.scores_for != Some(scores) {
@@ -612,12 +611,56 @@ impl InfoPanel {
         }
     }
 
+    /// Lays the name, the artist, the length and BPM and the counts out cut with an
+    /// ellipsis to `widths`, where the width they are cut to changed. Allocation-free
+    /// once the lines have their room.
+    fn cut_to(
+        &mut self,
+        type_setter: &mut Typesetter,
+        theme: &Theme,
+        scale: f32,
+        widths: [f32; 4],
+    ) {
+        let (title, artist_size, detail) = (
+            theme.song_info_title_size * scale,
+            theme.song_info_artist_size * scale,
+            theme.song_info_detail_size * scale,
+        );
+        let faces = [
+            theme.regular_face(title),
+            theme.semibold_face(artist_size),
+            theme.regular_face(detail),
+            theme.regular_face(detail),
+        ];
+        let lines = [
+            &mut self.name,
+            &mut self.artist,
+            &mut self.stats,
+            &mut self.counts,
+        ];
+        for (i, line) in lines.into_iter().enumerate() {
+            let width = widths[i].max(0.0);
+            // A text that fits is left as laid out whole.
+            let wanted = if self.natural[i] <= width {
+                f32::INFINITY
+            } else {
+                width
+            };
+            if self.cut[i] != wanted {
+                self.cut[i] = wanted;
+                if wanted.is_infinite() {
+                    type_setter.lay_out_face(line, faces[i]);
+                } else {
+                    type_setter.lay_out_ellipsis(line, faces[i], wanted, 1);
+                }
+            }
+        }
+    }
+
     /// Draws the panel at the layer's `opacity`. `rect` fills (fading the colour by the
-    /// opacity), `left` draws a line left-aligned at `(x, centre_y)`, `ride` draws one in
-    /// a box of `avail` pixels from `x`, riding as its marquee says when it is wider
-    /// (arguments: line, marquee, avail, x, centre_y, colour).
+    /// opacity), `left` draws a line left-aligned at `(x, centre_y)`.
     /// Two wedges after lazer's (ADR-0136): the difficulty's, outlined in its star colour,
-    /// and the local scores' below it; each leans by the buttons' skew, and so does all on it.
+    /// and the local scores' below it.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn push(
         &mut self,
@@ -629,7 +672,6 @@ impl InfoPanel {
         now_ns: u64,
         rect: &mut impl FnMut(&Rect, Color, Look),
         left: &mut impl FnMut(&Line, f32, f32, Color),
-        ride: &mut impl FnMut(&Line, &mut Marquee, f32, f32, f32, Color),
     ) {
         let scale = layout.scale;
         let ms = |ms: f32| (ms.max(0.0) as f64 * 1e6) as u64;
@@ -642,10 +684,10 @@ impl InfoPanel {
         let room = layout.info.width;
         let wanted = if theme.song_info_auto_width {
             let content = [
-                self.name.layout.width() + pill_width(&self.stars, theme, scale),
-                self.artist.layout.width(),
-                self.stats.layout.width(),
-                self.counts.layout.width(),
+                self.natural[0] + pill_width(&self.stars, theme, scale),
+                self.natural[1],
+                self.natural[2],
+                self.natural[3],
             ]
             .into_iter()
             .fold(0.0_f32, f32::max);
@@ -665,7 +707,6 @@ impl InfoPanel {
             ..layout.info
         };
         let parts = InfoLayout::new(&info, theme, scale);
-        let tan = theme.button_skew().tan();
         let inset = theme.song_margin * scale / 2.0;
         // The rating's colour eases to a new rating (lazer: 750 ms OutQuint); its number
         // shows at once.
@@ -698,10 +739,7 @@ impl InfoPanel {
             // The first difficulty shows at once.
             motion.texts_since = if motion.shown.is_some() { now_ns } else { 0 };
             motion.shown = key;
-            // The texts start their rides over, the score rows come in again.
-            for marquee in &mut self.marquees {
-                marquee.restart(now_ns);
-            }
+            // The score rows come in again.
             motion.scores_key = key;
             motion.scores_rows = None;
         }
@@ -768,7 +806,6 @@ impl InfoPanel {
             height: parts.counts.y + parts.counts.height - info.y + 2.0 * inset,
         };
         let wedge_look = Look::Wedge {
-            lean: tan,
             outline: wedge_outline,
         };
         // The scores' wedge, down to the last row shown.
@@ -801,78 +838,46 @@ impl InfoPanel {
             height: self.motion.board.at(now_ns, board_ns, ease_out_quint) + 2.0 * inset,
         };
         let board_look = Look::Wedge {
-            lean: tan,
             outline: Color {
                 a: 0.0,
                 ..theme.accent
             },
         };
-        // The wedges' left edges run off the window; their right edges lean (ADR-0167).
+        // The wedges' left edges run off the window (ADR-0167).
         if !self.motion.sized {
             self.motion.width = Towards::rest(wanted, now_ns);
             self.motion.sized = true;
         }
-        // The wedges and the score rows lean along one line; the difficulty's texts and
-        // bars stand straight from the content margin, as lazer's (the wedge's left edge
-        // is off the window, only its right edge leans). `lean_on` is 1 while leaning
-        // shapes are drawn.
-        let lean_on = std::cell::Cell::new(1.0f32);
-        let anchor = std::cell::Cell::new(0.0f32);
-        let lean_of = |y: f32| (anchor.get() - y) * tan * lean_on.get();
-        let mut rect = |r: &Rect, colour: Color, look: Look| {
-            let moved = Rect {
-                x: r.x + lean_of(r.y + r.height / 2.0),
-                ..*r
-            };
-            rect(&moved, colour, look);
-        };
-        let mut left = |line: &Line, x: f32, centre_y: f32, colour: Color| {
-            left(line, x + lean_of(centre_y), centre_y, colour);
-        };
-        let mut ride = |line: &Line,
-                        marquee: &mut Marquee,
-                        avail: f32,
-                        x: f32,
-                        centre_y: f32,
-                        colour: Color| {
-            ride(
-                line,
-                marquee,
-                avail,
-                x + lean_of(centre_y),
-                centre_y,
-                colour,
-            );
-        };
-        let (rect, left, ride) = (&mut rect, &mut left, &mut ride);
-        // The wedges run off the window's left edge, as lazer's: only their right edge leans,
-        // and no gap opens at the top left (ADR-0136). Once leaned, the top left corner lies
-        // a corner radius past the edge.
+        // The wedges run off the window's left edge, as lazer's: the top left corner lies a
+        // corner radius past the edge (ADR-0136).
         let bleed = |r: &Rect| {
-            let x = -theme.wedge_radius * scale - lean_of(r.y);
+            let x = -theme.wedge_radius * scale;
             Rect {
                 x,
                 width: r.x + r.width - x,
                 ..*r
             }
         };
-        // Both wedges and the score rows lean along one line through the board's top, where
-        // the two wedges meet: their right edges run on from one another, and it does not
-        // move with the number of scores.
-        anchor.set(board.y);
         rect(&bleed(&wedge), theme.song_panel_fill, wedge_look);
         if snapshot.details.is_some() {
             rect(&bleed(&board), theme.song_panel_fill, board_look);
         }
-        lean_on.set(0.0);
         let centre = |r: &Rect| r.y + r.height / 2.0;
-        let [name_ride, artist_ride, stats_ride, counts_ride] = &mut self.marquees;
-        // The name rides in the room the star pill leaves.
+        // The name is cut in the room the star pill leaves.
         let name_room = (parts.name.width - pill_width(&self.stars, theme, scale)).max(0.0);
-        ride(
+        self.cut_to(
+            type_setter,
+            theme,
+            scale,
+            [
+                name_room,
+                parts.artist.width,
+                parts.stats.width,
+                parts.counts.width,
+            ],
+        );
+        left(
             &self.name,
-            name_ride,
-            name_room,
             parts.name.x,
             centre(&parts.name),
             ink(theme.text),
@@ -891,10 +896,8 @@ impl InfoPanel {
                 centre(&parts.name),
             );
         }
-        ride(
+        left(
             &self.artist,
-            artist_ride,
-            parts.artist.width,
             parts.artist.x,
             centre(&parts.artist),
             ink(theme.song_hint_text),
@@ -933,18 +936,14 @@ impl InfoPanel {
                 ink(theme.text),
             );
         }
-        ride(
+        left(
             &self.stats,
-            stats_ride,
-            parts.stats.width,
             parts.stats.x,
             centre(&parts.stats),
             ink(theme.text),
         );
-        ride(
+        left(
             &self.counts,
-            counts_ride,
-            parts.counts.width,
             parts.counts.x,
             centre(&parts.counts),
             ink(theme.text),
@@ -965,7 +964,6 @@ impl InfoPanel {
             );
             return;
         }
-        // The rows stand at the margin; only their right ends lean (below).
         // Rows come in one after another when a difficulty's scores arrive (ADR-0168); a
         // refreshed list of the same difficulty animates only the rows it gained.
         let rows_now = shown;
@@ -998,13 +996,8 @@ impl InfoPanel {
                 break;
             }
             let t = ease_out_quint(progress(self.motion.row_since[i], now_ns, enter_ns));
-            // The rows start at the content margin; only their right ends follow the
-            // board's leaning edge (from its top, see above), so a long list never runs off
-            // the window's left edge.
-            let reach = (board.y - centre(area)) * tan;
             let area = Rect {
                 x: area.x - offset * (1.0 - t),
-                width: (area.width + reach).max(0.0),
                 ..*area
             };
             let fade = |colour: Color| faded(colour, t);

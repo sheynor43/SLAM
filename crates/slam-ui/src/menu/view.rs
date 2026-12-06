@@ -9,7 +9,7 @@ use slam_render::shape::ShapeBatch;
 use slam_render::sprite::SpriteBatch;
 use slam_text::{
     FamilyId, FontRegistry, Glyph, GlyphCache, GlyphKey, Layout, LayoutContext, TextStyle,
-    UI_FAMILY, push_layout,
+    UI_FAMILY,
 };
 
 use slam_render::Color;
@@ -96,6 +96,37 @@ impl Typesetter {
         self.context
             .layout_into(&self.registry, &line.text, &style, &mut line.layout);
     }
+
+    /// Lays `line` out in `face` cut to `max_width` pixels: wrapped to at most
+    /// `max_lines` lines, the last one ending with an ellipsis if text is left out
+    /// (ADR-0210).
+    pub(crate) fn lay_out_ellipsis(
+        &mut self,
+        line: &mut Line,
+        face: Face,
+        max_width: f32,
+        max_lines: u32,
+    ) {
+        self.lay_out_ellipsis_spaced(line, face, max_width, max_lines, 1.0);
+    }
+
+    /// [`Typesetter::lay_out_ellipsis`] with the line advance scaled by `line_height`.
+    pub(crate) fn lay_out_ellipsis_spaced(
+        &mut self,
+        line: &mut Line,
+        face: Face,
+        max_width: f32,
+        max_lines: u32,
+        line_height: f32,
+    ) {
+        let mut style = TextStyle::new(self.family, face.weight, face.size);
+        style.width = face.width;
+        style.max_width = Some(max_width.max(0.0));
+        style.line_height = line_height;
+        style = style.with_ellipsis(max_lines);
+        self.context
+            .layout_into(&self.registry, &line.text, &style, &mut line.layout);
+    }
 }
 
 /// Draws `line` centred on `centre`.
@@ -105,12 +136,13 @@ pub(crate) fn push_centred(
     centre: [f32; 2],
     colour: slam_render::Color,
     glyphs: &mut GlyphCache,
+    theme: &Theme,
 ) {
     let position = [
         centre[0] - line.layout.width() / 2.0,
         centre[1] - line.layout.height() / 2.0,
     ];
-    push_layout(batch, &line.layout, position, colour, glyphs);
+    crate::text::push_text(batch, &line.layout, position, colour, glyphs, theme);
 }
 
 /// The window size the lines are laid out for.
@@ -523,7 +555,6 @@ impl MenuView {
                 MenuStyle::Lazer => {
                     // lazer's MainMenuButton: a flat wedge in its colour over a soft shadow,
                     // lit white by the pointer.
-                    let skew = theme.button_skew();
                     // Settings and play run on under the logo to its centre, so no gap shows
                     // behind it; as much as the button is out.
                     let out = (rect.width / (super::BUTTON_WIDTH * scale)).min(1.0);
@@ -544,7 +575,6 @@ impl MenuView {
                             [fill.width, fill.height],
                             colour,
                         );
-                        shape.skew = skew;
                         shape.glow = glow;
                         shape
                     };
@@ -587,15 +617,23 @@ impl MenuView {
                     // Icon a little above the middle, the label small below, as lazer's.
                     let side = theme.menu_lazer_icon_size * scale;
                     let [cx, cy] = rect.centre();
-                    slam_text::push_icon(
+                    crate::text::push_icon(
                         text,
                         glyphs,
                         ICONS[i],
                         [cx - side / 2.0, cy - side * 0.75],
                         side,
                         colour,
+                        theme,
                     );
-                    push_centred(text, &self.small[i], [cx, cy + side * 0.8], colour, glyphs);
+                    push_centred(
+                        text,
+                        &self.small[i],
+                        [cx, cy + side * 0.8],
+                        colour,
+                        glyphs,
+                        theme,
+                    );
                 }
                 MenuStyle::Stable => {
                     // The label right of the logo, the icon at the far end.
@@ -611,17 +649,19 @@ impl MenuView {
                         [left + line.layout.width() / 2.0, cy],
                         colour,
                         glyphs,
+                        theme,
                     );
                     let side = rect.height * 0.5;
                     let right = rect.x + rect.width - rect.height * 0.4;
                     if right - side > left + line.layout.width() {
-                        slam_text::push_icon(
+                        crate::text::push_icon(
                             text,
                             glyphs,
                             ICONS[i],
                             [right - side, cy - side / 2.0],
                             side,
                             colour,
+                            theme,
                         );
                     }
                 }

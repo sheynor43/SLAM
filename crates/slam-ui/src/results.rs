@@ -389,10 +389,37 @@ pub enum ResultsInput {
 /// Part of the scroll range one line of the wheel moves.
 const SCROLL_LINE: f32 = 0.15;
 
-/// How long a pull past the top takes to reach its furthest, in ns.
-const OVERSCROLL_OUT_NS: u64 = 100_000_000;
-/// How long the content then takes to spring back, in ns.
-const OVERSCROLL_BACK_NS: u64 = 500_000_000;
+/// The stable results' animation lengths in ns, the theme's tokens (ADR-0210): the layout
+/// carries them from the theme, the screen's state and its snapshots keep the last ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResultsMotion {
+    /// How long a pull past the top takes to reach its furthest.
+    pub overscroll_out_ns: u64,
+    /// How long the content then takes to spring back.
+    pub overscroll_back_ns: u64,
+    /// How long a button's highlight takes.
+    pub hover_ns: u64,
+    /// How long the scroll eases to its target.
+    pub scroll_ns: u64,
+}
+
+impl ResultsMotion {
+    pub fn from_theme(theme: &Theme) -> ResultsMotion {
+        ResultsMotion {
+            overscroll_out_ns: Theme::ns(theme.results_overscroll_out_ms),
+            overscroll_back_ns: Theme::ns(theme.results_overscroll_back_ms),
+            hover_ns: Theme::ns(theme.results_hover_ms),
+            scroll_ns: Theme::ns(theme.results_scroll_ms),
+        }
+    }
+}
+
+impl Default for ResultsMotion {
+    fn default() -> ResultsMotion {
+        ResultsMotion::from_theme(&Theme::default())
+    }
+}
+
 /// The furthest the content is pulled past the top, as a part of the scroll range.
 const MAX_OVERSCROLL: f32 = 0.75;
 
@@ -411,24 +438,24 @@ struct Overscroll {
 
 impl Overscroll {
     /// How far the content is pulled down at `now_ns`, as a part of the scroll range.
-    fn at(&self, now_ns: u64) -> f32 {
+    fn at(&self, now_ns: u64, motion: &ResultsMotion) -> f32 {
         if self.amount <= 0.0 {
             return 0.0;
         }
         let t = now_ns.saturating_sub(self.at_ns);
-        if t < OVERSCROLL_OUT_NS {
-            let out = ease_out_quint(t as f32 / OVERSCROLL_OUT_NS as f32);
+        if t < motion.overscroll_out_ns {
+            let out = ease_out_quint(t as f32 / motion.overscroll_out_ns as f32);
             self.from + (self.amount - self.from) * out
         } else {
-            let back = (t - OVERSCROLL_OUT_NS) as f32 / OVERSCROLL_BACK_NS as f32;
+            let back = (t - motion.overscroll_out_ns) as f32 / motion.overscroll_back_ns as f32;
             self.amount * (1.0 - ease_out_quint(back.min(1.0)))
         }
     }
 
     /// Pulls `lines` of the wheel further than the pull under way is heading.
-    fn pull(&mut self, lines: f32, now_ns: u64) {
-        let now = self.at(now_ns);
-        let rising = now_ns.saturating_sub(self.at_ns) < OVERSCROLL_OUT_NS;
+    fn pull(&mut self, lines: f32, now_ns: u64, motion: &ResultsMotion) {
+        let now = self.at(now_ns, motion);
+        let rising = now_ns.saturating_sub(self.at_ns) < motion.overscroll_out_ns;
         let base = if rising { self.amount } else { now };
         *self = Overscroll {
             from: now,
@@ -482,6 +509,8 @@ pub struct ResultsLayout {
     /// Pixels the content scrolls over its range; 0 when the screen does not scroll (only
     /// the stable look does, ADR-0161).
     pub scroll_area: f32,
+    /// The animation lengths, from the theme (ADR-0210).
+    pub motion: ResultsMotion,
     /// What the layout's `results` section does to the parts (ADR-0199): already applied to
     /// the rectangles; the draw side reads the text scale, alpha and visibility from it.
     pub placement: ResultsPlacement,
@@ -553,6 +582,7 @@ impl ResultsLayout {
             },
             scale,
             scroll_area: 0.0,
+            motion: ResultsMotion::from_theme(theme),
             placement: ResultsPlacement::default(),
         }
     }
@@ -669,6 +699,7 @@ pub struct ResultsSnapshot {
     scroll: Towards,
     target: f32,
     overscroll: Overscroll,
+    motion: ResultsMotion,
 }
 
 impl ResultsSnapshot {
@@ -681,6 +712,7 @@ impl ResultsSnapshot {
             scroll: Towards::default(),
             target: 0.0,
             overscroll: Overscroll::default(),
+            motion: ResultsMotion::default(),
         }
     }
 
@@ -694,13 +726,13 @@ impl ResultsSnapshot {
 
     /// How far `button`'s highlight has come at `now_ns`, 0 ..= 1.
     pub fn hover_amount(&self, button: ResultsButton, now_ns: u64) -> f32 {
-        self.hover[button as usize].at(now_ns, stable::HOVER_NS, ease_out_quad)
+        self.hover[button as usize].at(now_ns, self.motion.hover_ns, ease_out_quad)
     }
 
     /// The scroll position at `now_ns`, 0 (top) ..= 1 (bottom of the range), below 0 while
     /// the content is pulled past the top.
     pub fn scroll_at(&self, now_ns: u64) -> f32 {
-        scroll_at(&self.scroll, &self.overscroll, now_ns)
+        scroll_at(&self.scroll, &self.overscroll, &self.motion, now_ns)
     }
 
     /// Where the scroll is heading, 0 ..= 1.
@@ -710,11 +742,16 @@ impl ResultsSnapshot {
 }
 
 /// The scroll position at `now_ns` of `scroll`, less the pull past the top.
-fn scroll_at(scroll: &Towards, overscroll: &Overscroll, now_ns: u64) -> f32 {
+fn scroll_at(
+    scroll: &Towards,
+    overscroll: &Overscroll,
+    motion: &ResultsMotion,
+    now_ns: u64,
+) -> f32 {
     scroll
-        .at(now_ns, stable::SCROLL_NS, ease_out_quint)
+        .at(now_ns, motion.scroll_ns, ease_out_quint)
         .clamp(0.0, 1.0)
-        - overscroll.at(now_ns)
+        - overscroll.at(now_ns, motion)
 }
 
 /// The screen's state on the update thread.
@@ -726,6 +763,7 @@ pub struct Results {
     scroll: Towards,
     target: f32,
     overscroll: Overscroll,
+    motion: ResultsMotion,
 }
 
 impl Results {
@@ -737,6 +775,7 @@ impl Results {
             scroll: Towards::default(),
             target: 0.0,
             overscroll: Overscroll::default(),
+            motion: ResultsMotion::default(),
         }
     }
 
@@ -758,17 +797,19 @@ impl Results {
             scroll: self.scroll,
             target: self.target,
             overscroll: self.overscroll,
+            motion: self.motion,
         }
     }
 
     fn scroll_to(&mut self, target: f32, now_ns: u64) {
         self.target = target.clamp(0.0, 1.0);
         self.scroll
-            .aim(self.target, now_ns, stable::SCROLL_NS, ease_out_quint);
+            .aim(self.target, now_ns, self.motion.scroll_ns, ease_out_quint);
     }
 
     fn point(&mut self, x: f32, y: f32, layout: &ResultsLayout, now_ns: u64) {
-        let scrolled = scroll_at(&self.scroll, &self.overscroll, now_ns) * layout.scroll_area;
+        let scrolled =
+            scroll_at(&self.scroll, &self.overscroll, &self.motion, now_ns) * layout.scroll_area;
         self.hovered = layout.button_at_scrolled(x, y, scrolled);
         for button in ResultsButton::ALL {
             let to = if self.hovered == Some(button) {
@@ -776,7 +817,7 @@ impl Results {
             } else {
                 0.0
             };
-            self.hover[button as usize].aim(to, now_ns, stable::HOVER_NS, ease_out_quad);
+            self.hover[button as usize].aim(to, now_ns, self.motion.hover_ns, ease_out_quad);
         }
     }
 
@@ -788,6 +829,7 @@ impl Results {
         layout: &ResultsLayout,
         now_ns: u64,
     ) -> Option<ResultsAction> {
+        self.motion = layout.motion;
         let scrolls = layout.scroll_area > 0.0;
         match input {
             ResultsInput::Retry => Some(ResultsAction::Retry),
@@ -803,7 +845,7 @@ impl Results {
             ResultsInput::Scroll { delta } if scrolls => {
                 // Up at the top pulls the content past it, as stable does.
                 if delta < 0.0 && self.target <= 0.0 {
-                    self.overscroll.pull(-delta, now_ns);
+                    self.overscroll.pull(-delta, now_ns, &self.motion);
                 } else {
                     self.scroll_to(self.target + delta * SCROLL_LINE, now_ns);
                 }

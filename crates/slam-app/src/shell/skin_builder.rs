@@ -79,7 +79,6 @@ impl ShellState {
             skin: self.settings.skin.name.clone(),
             selected: self.settings.skin.profile.clone(),
         });
-        self.stack.set_origin(Some(self.cursor));
         self.stack
             .navigate(Nav::Push(AppScreen::SkinBuilder(Box::new(builder))), now_ns);
     }
