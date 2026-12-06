@@ -925,37 +925,46 @@ mod tests {
     }
 }
 
-/// The gameplay time between two points of a [`LifeGraph`], in ms: stable's life bar graph
-/// has a point about every 2 s.
+/// The least gameplay time between two points of a [`LifeGraph`], in ms: a point comes more
+/// than this after the previous one.
 pub const LIFE_GRAPH_INTERVAL: f64 = 2000.0;
 
-/// The life bar graph of a replay header (`time|health,`): the health every
-/// [`LIFE_GRAPH_INTERVAL`] of gameplay. [`LifeGraph::record`] does not allocate; points past
-/// the room given are dropped.
+/// The life bar graph of a replay header (`time|health,`), as stable records it (ADR-0208):
+/// a point on the first judgement of a whole object (a circle, a slider's own result, a
+/// spinner), then on the first such judgement more than [`LIFE_GRAPH_INTERVAL`] after the
+/// previous point, with the health after that judgement. [`LifeGraph::record`] does not
+/// allocate; points past the room given are dropped.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LifeGraph {
     points: Vec<(i32, f64)>,
-    next: f64,
+    last: Option<f64>,
 }
 
 impl LifeGraph {
-    /// A graph with room for a play spanning `span` ms of gameplay. Call it off the hot paths.
+    /// A graph with room for a play spanning `span` ms of gameplay (up to its last judgement,
+    /// which may come after the last object's end); points past the room are dropped. Call it
+    /// off the hot paths.
     pub fn new(span: f64) -> LifeGraph {
         let room = (span.max(0.0) / LIFE_GRAPH_INTERVAL).ceil() as usize + 2;
         LifeGraph {
             points: Vec::with_capacity(room),
-            next: f64::NEG_INFINITY,
+            last: None,
         }
     }
 
-    /// Records the `health` (0..=1) at `time`, if a point is due.
+    /// Records the `health` (0..=1) after a judgement of a whole object at `time`, if a point
+    /// is due. Judgements of slider heads, ticks, repeats and ends and of spinner ticks must
+    /// not be given.
     pub fn record(&mut self, time: f64, health: f64) {
-        if time < self.next || self.points.len() == self.points.capacity() || !time.is_finite() {
+        let due = self
+            .last
+            .is_none_or(|last| time > last + LIFE_GRAPH_INTERVAL);
+        if !due || self.points.len() == self.points.capacity() || !time.is_finite() {
             return;
         }
         // Whole milliseconds, saturating like `as`.
         self.points.push((time as i32, health.clamp(0.0, 1.0)));
-        self.next = time + LIFE_GRAPH_INTERVAL;
+        self.last = Some(time);
     }
 
     /// The points recorded: whole-millisecond times and health.

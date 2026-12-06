@@ -232,34 +232,46 @@ fn no_fail_keeps_a_stable_play_alive() {
 }
 
 #[test]
-fn the_life_graph_takes_a_point_every_two_seconds() {
+fn the_life_graph_takes_a_point_more_than_two_seconds_apart() {
     let mut graph = LifeGraph::new(10_000.0);
-    for t in 0..=10_000 {
+    // Judgements every 250 ms from 100 ms: a point at the first, then at the first more than
+    // 2000 ms after the previous point (one exactly 2000 ms after is skipped).
+    for k in 0..40 {
+        let t = 100 + k * 250;
         graph.record(f64::from(t), if t < 4000 { 1.0 } else { 0.456 });
     }
     let times: Vec<i32> = graph.points().iter().map(|p| p.0).collect();
-    let step = LIFE_GRAPH_INTERVAL as i32;
-    assert_eq!(times, (0..=5).map(|k| k * step).collect::<Vec<_>>());
+    assert_eq!(times, vec![100, 2350, 4600, 6850, 9100]);
     assert_eq!(
         graph.to_header_text(),
-        "0|1,2000|1,4000|0.46,6000|0.46,8000|0.46,10000|0.46,"
+        "100|1,2350|1,4600|0.46,6850|0.46,9100|0.46,"
     );
 }
 
 #[test]
+fn the_life_graph_follows_sparse_judgements() {
+    let mut graph = LifeGraph::new(10_000.0);
+    for t in [500.0, 2400.0, 2501.0, 2600.0, 7000.0, 9000.0, 9001.0] {
+        graph.record(t, 1.0);
+    }
+    let times: Vec<i32> = graph.points().iter().map(|p| p.0).collect();
+    assert_eq!(times, vec![500, 2501, 7000, 9001]);
+}
+
+#[test]
 fn the_life_graph_writes_zero_and_tenths_like_stable() {
-    let mut graph = LifeGraph::new(4000.0);
+    let mut graph = LifeGraph::new(5000.0);
     graph.record(0.0, 0.0);
-    graph.record(2000.0, 0.5);
-    graph.record(4000.0, 0.999);
-    assert_eq!(graph.to_header_text(), "0|0,2000|0.5,4000|1,");
+    graph.record(2001.0, 0.5);
+    graph.record(4002.0, 0.999);
+    assert_eq!(graph.to_header_text(), "0|0,2001|0.5,4002|1,");
 }
 
 #[test]
 fn the_life_graph_stops_when_full() {
     let mut graph = LifeGraph::new(0.0);
     for k in 0..10 {
-        graph.record(f64::from(k) * LIFE_GRAPH_INTERVAL, 1.0);
+        graph.record(f64::from(k) * (LIFE_GRAPH_INTERVAL + 1.0), 1.0);
     }
     assert_eq!(graph.points().len(), 2);
 }

@@ -1282,8 +1282,8 @@ impl OsuRules {
     // Ported from McOsu db2add20: src/App/Osu/OsuSlider.cpp (update)
     /// Updates alive, unjudged stable slider `i` (state `s`) at `time` with `held` actions, in
     /// stable's order: the key and the cursor, the head (missed once its 50 window has
-    /// passed), ticks and repeats, then at the end the end and the slider itself. A head not
-    /// judged by the end is missed then.
+    /// passed), ticks and repeats, the end at its check (ADR-0208), then at the end the slider
+    /// itself. A head not judged by the end is missed then.
     fn update_stable_slider(
         &mut self,
         i: usize,
