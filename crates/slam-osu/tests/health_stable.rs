@@ -151,21 +151,26 @@ fn health_drains_from_the_first_object_and_slower_in_spinners() {
     // Stable drains the millisecond before each update within a period, the start included.
     hp.update(1000.0);
     assert!(close(hp.health(), 1.0 - rate));
+    // The pause before the spinner drains from 720 ms before it, 0.6 of the 1200 ms preempt
+    // at AR 5.
+    hp.update(1279.0);
+    assert!(close(hp.health(), 1.0 - rate));
     hp.update(1500.0);
-    assert!(close(hp.health(), 1.0 - 501.0 * rate));
+    assert!(close(hp.health(), 1.0 - 222.0 * rate));
     // A quarter while the spinner is on (stable updates every millisecond).
     hp.update(1999.0);
     hp.update(2999.0);
     assert!(close(
         hp.health(),
-        1.0 - 1000.0 * rate - 1000.0 * rate * 0.25
+        1.0 - 721.0 * rate - 1000.0 * rate * 0.25
     ));
 }
 
 #[test]
 fn a_sparse_update_drains_only_within_the_periods() {
     // A break between 2000 and 6000: the drain stops at the object before it and starts at
-    // the object after it.
+    // the object after it. The pauses a second long drain from 720 ms before the next object
+    // (0.6 of the preempt at AR 5).
     let text = "osu file format v14\n\n[Difficulty]\nHPDrainRate:5\nOverallDifficulty:5\n\n\
                 [Events]\n2,2500,5500\n\n[HitObjects]\n100,100,1000,5,0\n100,100,2000,1,0\n\
                 100,100,6000,5,0\n100,100,7000,1,0\n";
@@ -173,9 +178,49 @@ fn a_sparse_update_drains_only_within_the_periods() {
     let mut hp = stable(&map);
     let rate = hp.drain_rate();
     hp.update(999.0);
-    // One update over the whole play: 1000..=2000 and 6000..=7000 drain, 1001 ms each.
+    // One update over the whole play: 1000, 1280..=2000, 6000 and 6280..=7000 drain.
     hp.update(8000.0);
-    assert!(close(hp.health(), 1.0 - 2002.0 * rate), "{}", hp.health());
+    assert!(close(hp.health(), 1.0 - 1444.0 * rate), "{}", hp.health());
+}
+
+#[test]
+fn a_pause_starts_after_the_latest_end_of_overlapping_objects() {
+    // A slider from 1000 to 4000 with a circle inside it at 1500, then a circle at 5000: the
+    // drain goes on to the slider's end and resumes 720 ms before the last circle.
+    let map = beatmap(
+        5.0,
+        "100,100,1000,6,0,L|520:100,1,420\n300,300,1500,1,0\n100,100,5000,5,0\n",
+    );
+    let mut hp = stable(&map);
+    let rate = hp.drain_rate();
+    // The slider's end in whole milliseconds (just under 4000: 420 px at 1.4 × 100 px a beat).
+    let slider_end = map.hit_objects[0].end_time().trunc();
+    assert!((3999.0..=4000.0).contains(&slider_end));
+    hp.update(999.0);
+    hp.update(6000.0);
+    // 1000..=slider end, then 4280..=5000.
+    let drained = (slider_end - 999.0) + 721.0;
+    assert!(
+        close(hp.health(), 1.0 - drained * rate),
+        "{}",
+        (1.0 - hp.health()) / rate
+    );
+}
+
+#[test]
+fn an_old_beatmap_stops_draining_at_the_break_and_splits_pauses() {
+    // Format version 7: the period before the break at 2500 ends at its start; the pauses a
+    // second long drain from 720 ms before the next circle.
+    let text = "osu file format v7\n\n[Difficulty]\nHPDrainRate:5\nOverallDifficulty:5\n\n\
+                [Events]\n2,2500,5500\n\n[HitObjects]\n100,100,1000,5,0\n100,100,2000,1,0\n\
+                100,100,6000,5,0\n100,100,7000,1,0\n";
+    let map = Beatmap::from_file(decode_str(text).unwrap().beatmap).unwrap();
+    let mut hp = stable(&map);
+    let rate = hp.drain_rate();
+    hp.update(999.0);
+    // 1000, 1280..=2500, 6000 and 6280..=7000.
+    hp.update(8000.0);
+    assert!(close(hp.health(), 1.0 - 1944.0 * rate), "{}", hp.health());
 }
 
 #[test]
@@ -186,7 +231,28 @@ fn half_time_drains_slower() {
     let rate = hp.drain_rate();
     hp.update(1000.0);
     hp.update(2000.0);
-    assert!(close(hp.health(), 1.0 - 1000.0 * rate * 0.75));
+    // The pause drains from 1280 (0.6 of the preempt before the next circle).
+    assert!(close(hp.health(), 1.0 - 721.0 * rate * 0.75));
+}
+
+#[test]
+fn a_pause_drains_only_shortly_before_the_next_object() {
+    // Two circles 3 s apart: the pause drains from 0.6 of the second's preempt before it,
+    // 720 ms at AR 5 (preempt 1200) and 360 ms at AR 9 (preempt 600).
+    for (ar, lead) in [(5.0, 720.0), (9.0, 360.0)] {
+        let text = format!(
+            "osu file format v14\n\n[Difficulty]\nHPDrainRate:5\nOverallDifficulty:5\n\
+             ApproachRate:{ar}\n\n[HitObjects]\n100,100,1000,5,0\n100,100,4000,1,0\n"
+        );
+        let map = Beatmap::from_file(decode_str(&text).unwrap().beatmap).unwrap();
+        let mut hp = stable(&map);
+        let rate = hp.drain_rate();
+        hp.update(1000.0);
+        hp.update(4000.0 - lead - 1.0);
+        assert_eq!(hp.health(), 1.0, "AR {ar}");
+        hp.update(4000.0);
+        assert!(close(hp.health(), 1.0 - (lead + 1.0) * rate), "AR {ar}");
+    }
 }
 
 #[test]
