@@ -151,21 +151,26 @@ fn health_drains_from_the_first_object_and_slower_in_spinners() {
     // Stable drains the millisecond before each update within a period, the start included.
     hp.update(1000.0);
     assert!(close(hp.health(), 1.0 - rate));
+    // The pause before the spinner drains from 720 ms before it, 0.6 of the 1200 ms preempt
+    // at AR 5.
+    hp.update(1279.0);
+    assert!(close(hp.health(), 1.0 - rate));
     hp.update(1500.0);
-    assert!(close(hp.health(), 1.0 - 501.0 * rate));
+    assert!(close(hp.health(), 1.0 - 222.0 * rate));
     // A quarter while the spinner is on (stable updates every millisecond).
     hp.update(1999.0);
     hp.update(2999.0);
     assert!(close(
         hp.health(),
-        1.0 - 1000.0 * rate - 1000.0 * rate * 0.25
+        1.0 - 721.0 * rate - 1000.0 * rate * 0.25
     ));
 }
 
 #[test]
 fn a_sparse_update_drains_only_within_the_periods() {
     // A break between 2000 and 6000: the drain stops at the object before it and starts at
-    // the object after it.
+    // the object after it. The pauses a second long drain from 720 ms before the next object
+    // (0.6 of the preempt at AR 5).
     let text = "osu file format v14\n\n[Difficulty]\nHPDrainRate:5\nOverallDifficulty:5\n\n\
                 [Events]\n2,2500,5500\n\n[HitObjects]\n100,100,1000,5,0\n100,100,2000,1,0\n\
                 100,100,6000,5,0\n100,100,7000,1,0\n";
@@ -173,9 +178,49 @@ fn a_sparse_update_drains_only_within_the_periods() {
     let mut hp = stable(&map);
     let rate = hp.drain_rate();
     hp.update(999.0);
-    // One update over the whole play: 1000..=2000 and 6000..=7000 drain, 1001 ms each.
+    // One update over the whole play: 1000, 1280..=2000, 6000 and 6280..=7000 drain.
     hp.update(8000.0);
-    assert!(close(hp.health(), 1.0 - 2002.0 * rate), "{}", hp.health());
+    assert!(close(hp.health(), 1.0 - 1444.0 * rate), "{}", hp.health());
+}
+
+#[test]
+fn a_pause_starts_after_the_latest_end_of_overlapping_objects() {
+    // A slider from 1000 to 4000 with a circle inside it at 1500, then a circle at 5000: the
+    // drain goes on to the slider's end and resumes 720 ms before the last circle.
+    let map = beatmap(
+        5.0,
+        "100,100,1000,6,0,L|520:100,1,420\n300,300,1500,1,0\n100,100,5000,5,0\n",
+    );
+    let mut hp = stable(&map);
+    let rate = hp.drain_rate();
+    // The slider's end in whole milliseconds (just under 4000: 420 px at 1.4 × 100 px a beat).
+    let slider_end = map.hit_objects[0].end_time().trunc();
+    assert!((3999.0..=4000.0).contains(&slider_end));
+    hp.update(999.0);
+    hp.update(6000.0);
+    // 1000..=slider end, then 4280..=5000.
+    let drained = (slider_end - 999.0) + 721.0;
+    assert!(
+        close(hp.health(), 1.0 - drained * rate),
+        "{}",
+        (1.0 - hp.health()) / rate
+    );
+}
+
+#[test]
+fn an_old_beatmap_stops_draining_at_the_break_and_splits_pauses() {
+    // Format version 7: the period before the break at 2500 ends at its start; the pauses a
+    // second long drain from 720 ms before the next circle.
+    let text = "osu file format v7\n\n[Difficulty]\nHPDrainRate:5\nOverallDifficulty:5\n\n\
+                [Events]\n2,2500,5500\n\n[HitObjects]\n100,100,1000,5,0\n100,100,2000,1,0\n\
+                100,100,6000,5,0\n100,100,7000,1,0\n";
+    let map = Beatmap::from_file(decode_str(text).unwrap().beatmap).unwrap();
+    let mut hp = stable(&map);
+    let rate = hp.drain_rate();
+    hp.update(999.0);
+    // 1000, 1280..=2500, 6000 and 6280..=7000.
+    hp.update(8000.0);
+    assert!(close(hp.health(), 1.0 - 1944.0 * rate), "{}", hp.health());
 }
 
 #[test]
@@ -186,7 +231,28 @@ fn half_time_drains_slower() {
     let rate = hp.drain_rate();
     hp.update(1000.0);
     hp.update(2000.0);
-    assert!(close(hp.health(), 1.0 - 1000.0 * rate * 0.75));
+    // The pause drains from 1280 (0.6 of the preempt before the next circle).
+    assert!(close(hp.health(), 1.0 - 721.0 * rate * 0.75));
+}
+
+#[test]
+fn a_pause_drains_only_shortly_before_the_next_object() {
+    // Two circles 3 s apart: the pause drains from 0.6 of the second's preempt before it,
+    // 720 ms at AR 5 (preempt 1200) and 360 ms at AR 9 (preempt 600).
+    for (ar, lead) in [(5.0, 720.0), (9.0, 360.0)] {
+        let text = format!(
+            "osu file format v14\n\n[Difficulty]\nHPDrainRate:5\nOverallDifficulty:5\n\
+             ApproachRate:{ar}\n\n[HitObjects]\n100,100,1000,5,0\n100,100,4000,1,0\n"
+        );
+        let map = Beatmap::from_file(decode_str(&text).unwrap().beatmap).unwrap();
+        let mut hp = stable(&map);
+        let rate = hp.drain_rate();
+        hp.update(1000.0);
+        hp.update(4000.0 - lead - 1.0);
+        assert_eq!(hp.health(), 1.0, "AR {ar}");
+        hp.update(4000.0);
+        assert!(close(hp.health(), 1.0 - (lead + 1.0) * rate), "AR {ar}");
+    }
 }
 
 #[test]
@@ -232,34 +298,46 @@ fn no_fail_keeps_a_stable_play_alive() {
 }
 
 #[test]
-fn the_life_graph_takes_a_point_every_two_seconds() {
+fn the_life_graph_takes_a_point_more_than_two_seconds_apart() {
     let mut graph = LifeGraph::new(10_000.0);
-    for t in 0..=10_000 {
+    // Judgements every 250 ms from 100 ms: a point at the first, then at the first more than
+    // 2000 ms after the previous point (one exactly 2000 ms after is skipped).
+    for k in 0..40 {
+        let t = 100 + k * 250;
         graph.record(f64::from(t), if t < 4000 { 1.0 } else { 0.456 });
     }
     let times: Vec<i32> = graph.points().iter().map(|p| p.0).collect();
-    let step = LIFE_GRAPH_INTERVAL as i32;
-    assert_eq!(times, (0..=5).map(|k| k * step).collect::<Vec<_>>());
+    assert_eq!(times, vec![100, 2350, 4600, 6850, 9100]);
     assert_eq!(
         graph.to_header_text(),
-        "0|1,2000|1,4000|0.46,6000|0.46,8000|0.46,10000|0.46,"
+        "100|1,2350|1,4600|0.46,6850|0.46,9100|0.46,"
     );
 }
 
 #[test]
+fn the_life_graph_follows_sparse_judgements() {
+    let mut graph = LifeGraph::new(10_000.0);
+    for t in [500.0, 2400.0, 2501.0, 2600.0, 7000.0, 9000.0, 9001.0] {
+        graph.record(t, 1.0);
+    }
+    let times: Vec<i32> = graph.points().iter().map(|p| p.0).collect();
+    assert_eq!(times, vec![500, 2501, 7000, 9001]);
+}
+
+#[test]
 fn the_life_graph_writes_zero_and_tenths_like_stable() {
-    let mut graph = LifeGraph::new(4000.0);
+    let mut graph = LifeGraph::new(5000.0);
     graph.record(0.0, 0.0);
-    graph.record(2000.0, 0.5);
-    graph.record(4000.0, 0.999);
-    assert_eq!(graph.to_header_text(), "0|0,2000|0.5,4000|1,");
+    graph.record(2001.0, 0.5);
+    graph.record(4002.0, 0.999);
+    assert_eq!(graph.to_header_text(), "0|0,2001|0.5,4002|1,");
 }
 
 #[test]
 fn the_life_graph_stops_when_full() {
     let mut graph = LifeGraph::new(0.0);
     for k in 0..10 {
-        graph.record(f64::from(k) * LIFE_GRAPH_INTERVAL, 1.0);
+        graph.record(f64::from(k) * (LIFE_GRAPH_INTERVAL + 1.0), 1.0);
     }
     assert_eq!(graph.points().len(), 2);
 }

@@ -792,9 +792,10 @@ impl SliderState {
 
     // Ported from McOsu db2add20: src/App/Osu/OsuSlider.cpp (update: handle slider end, repeats, ticks)
     /// The rest of a stable update at `time` with `held` actions, after the head: tracking,
-    /// the check of being held to the end, and the ticks and repeats whose time has come,
-    /// each hit if the slider is held with the cursor inside. Ticks and repeats do not wait
-    /// for the head. Returns whether the slider's end has come: then the head must be judged
+    /// the check of being held to the end, the ticks and repeats whose time has come, each
+    /// hit if the slider is held with the cursor inside, and the end once it is checked and
+    /// every tick and repeat is judged (ADR-0208). Ticks, repeats and the end do not wait for
+    /// the head. Returns whether the slider's end has come: then the head must be judged
     /// (missed if it is not yet) and [`SliderState::stable_finish`] called.
     pub(super) fn stable_update_nested(
         &mut self,
@@ -851,13 +852,29 @@ impl SliderState {
             });
             self.judge_nested_forcefully(index, k, time, click_held && inside, log);
         }
+        // Ported from danser-go 7cd90328: app/rulesets/osu/slider.go (processTicksStable)
+        // The end is judged once it is checked, 36 ms before the slider's end: its health
+        // comes then (the play may fail on a missed end a drain of 36 ms sooner), not with
+        // the slider's own result at the end. It is the last of the slider's points, judged in
+        // order: a tick or repeat due after the check comes first.
+        let tail = self.tail;
+        let nested_done =
+            self.nested.iter().enumerate().all(|(k, n)| {
+                k == tail || !matches!(n.role, Role::Tick | Role::Repeat) || n.judged()
+            });
+        let stable = self.stable.as_ref().expect("checked above");
+        if stable.end_checked && nested_done && !self.nested[tail].judged() {
+            let held = stable.held_till_end;
+            self.judge_nested_forcefully(index, self.tail, time, held, log);
+        }
         time >= end
     }
 
     // Ported from McOsu db2add20: src/App/Osu/OsuSlider.cpp (update: handle endcircle, handle total slider result)
-    /// Judges the end at `time`, held or not, and returns the slider's result by the fraction
-    /// of its parts hit (head, ticks, repeats, end): 300 from 0.999, 100 from 0.5, 50 above
-    /// none. The head must be judged.
+    /// Returns the slider's result by the fraction of its parts hit (head, ticks, repeats,
+    /// end): 300 from 0.999, 100 from 0.5, 50 above none. The head must be judged. The end is
+    /// judged at its check, never after the slider's end; it is judged here, held or not,
+    /// only if it somehow is not yet.
     pub(super) fn stable_finish(
         &mut self,
         index: usize,
@@ -865,8 +882,10 @@ impl SliderState {
         log: &mut JudgementLog,
     ) -> HitResult {
         debug_assert!(self.head_judged(), "stable slider finished before its head");
-        let held = self.stable.as_ref().is_some_and(|s| s.held_till_end);
-        self.judge_nested_forcefully(index, self.tail, time, held, log);
+        if !self.nested[self.tail].judged() {
+            let held = self.stable.as_ref().is_some_and(|s| s.held_till_end);
+            self.judge_nested_forcefully(index, self.tail, time, held, log);
+        }
         // Counts fit in an f32 exactly, as stable's `float`s.
         let max_hits = self.nested.len() as f32;
         let hits = self.nested.iter().filter(|n| n.result.is_hit()).count() as f32;

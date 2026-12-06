@@ -182,6 +182,10 @@ fn the_end_is_checked_36_ms_before_the_end() {
         assert_eq!(parts[4], (Part::Slider, result), "release at {release}");
         // A missed end does not break the combo.
         assert_eq!(combo, max_combo, "release at {release}");
+        // The end is judged when it is checked, hit or missed (its health comes then); the
+        // slider's own result at its end.
+        assert_eq!(judgements[3].time, 3964.0, "release at {release}");
+        assert_eq!(judgements[4].time, 4000.0, "release at {release}");
     }
 }
 
@@ -203,7 +207,31 @@ fn the_end_is_not_checked_before_the_middle() {
         );
         let parts = parts(&map, &judgements);
         assert_eq!(parts[1], (Part::Tail, end), "release at {release}");
+        assert_eq!(judgements[1].time, 1025.0, "release at {release}");
     }
+}
+
+#[test]
+fn the_end_waits_for_repeats_due_after_its_check() {
+    // Three 20 ms spans: the check at 1030 (the middle), repeats at 1020 and 1040. The end is
+    // the last point and comes with the second repeat.
+    let map = beatmap("", "100,100,1000,2,0,L|102:100,3,2");
+    let (judgements, _) = play(
+        &map,
+        follow(&map, 900.0, 1100.0, &[1030.0], on_ball, hold_until(1100.0)),
+    );
+    assert_eq!(
+        parts(&map, &judgements),
+        [
+            (Part::Head, LargeTickHit),
+            (Part::Repeat, LargeTickHit),
+            (Part::Repeat, LargeTickHit),
+            (Part::Tail, SliderTailHit),
+            (Part::Slider, Great),
+        ]
+    );
+    assert_eq!(judgements[2].time, 1040.0);
+    assert_eq!(judgements[3].time, 1040.0);
 }
 
 #[test]
@@ -404,17 +432,37 @@ fn a_head_missed_by_time_takes_the_key_held_then() {
 }
 
 #[test]
+fn a_press_between_the_check_and_the_end_hits_the_head_after_the_end() {
+    // 50 ms long: the end is checked (and missed, nothing held) at 1025; the head is still in
+    // its window and is hit at 1030, before the slider's end at 1050.
+    let map = beatmap("", "100,100,1000,2,0,L|105:100,1,5");
+    let keys = |t: f64| if t >= 1030.0 { LEFT } else { NONE };
+    let (judgements, max_combo) = play(&map, follow(&map, 900.0, 1100.0, &[1030.0], on_ball, keys));
+    assert_eq!(
+        parts(&map, &judgements),
+        [
+            (Part::Tail, IgnoreMiss),
+            (Part::Head, LargeTickHit),
+            (Part::Slider, Ok),
+        ]
+    );
+    assert_eq!(judgements[0].time, 1025.0);
+    assert_eq!(max_combo, 1);
+}
+
+#[test]
 fn a_press_after_the_end_of_a_short_slider_misses_its_head() {
     // 50 ms long, shorter than the 50 window (200 ms at OD 0): a press at 1060 is within the
-    // window but after the end, which stable reaches first.
+    // window but after the end, which stable reaches first. The end is judged at its check
+    // (1025), before the head is missed at the end.
     let map = beatmap("", "100,100,1000,2,0,L|105:100,1,5");
     let keys = |t: f64| if t >= 1060.0 { LEFT } else { NONE };
     let (judgements, _) = play(&map, follow(&map, 900.0, 1100.0, &[1060.0], on_ball, keys));
     assert_eq!(
         parts(&map, &judgements),
         [
-            (Part::Head, LargeTickMiss),
             (Part::Tail, IgnoreMiss),
+            (Part::Head, LargeTickMiss),
             (Part::Slider, Miss),
         ]
     );

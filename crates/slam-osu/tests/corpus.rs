@@ -1154,3 +1154,59 @@ fn step_cap_stops_endless_rules() {
     assert!(log.events().is_empty());
     assert!(score.is_none());
 }
+
+/// Stable writes a life bar graph point on a judgement of a whole object, more than 2 s after
+/// the previous point (ADR-0208): a graph recorded from the simulated judgements puts its
+/// points where the replays of the repository sample have theirs.
+#[test]
+fn stable_life_graph_points_fall_on_whole_object_judgements() {
+    use slam_osu::HealthProcessor;
+    use slam_osu::health::LifeGraph;
+    use slam_osu::profile::RulesProfile;
+    use slam_osu::rules::OsuRules;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/corpus/stable");
+    let text = std::fs::read_to_string(root.join("manifest.toml")).unwrap();
+    let (mut total, mut same) = (0usize, 0usize);
+    for entry in harness::parse_manifest(&text).unwrap() {
+        let replay = osr::decode(&std::fs::read(root.join(&entry.file)).unwrap())
+            .unwrap()
+            .replay;
+        let map =
+            std::fs::read(root.join("maps").join(format!("{}.osu", entry.map_sha256))).unwrap();
+        let p = harness::prepare(&replay, &map).unwrap();
+        let rules = OsuRules::for_profile(&p.beatmap, &p.mods, RulesProfile::Stable);
+        let health = HealthProcessor::for_profile(&p.beatmap, &p.mods, RulesProfile::Stable);
+        let sim = harness::simulate(
+            &p.beatmap,
+            p.input,
+            rules,
+            Some((health, p.mods.clone())),
+            None,
+            &[],
+        )
+        .unwrap();
+        let span = p.beatmap.hit_objects.last().map_or(0.0, |o| o.end_time());
+        let mut graph = LifeGraph::new(span);
+        for j in sim
+            .log
+            .events()
+            .iter()
+            .filter(|j| j.object.nested.is_none())
+        {
+            graph.record(j.time, 1.0);
+        }
+        let expected: Vec<i32> = replay.life_bar_points().iter().map(|p| p.time).collect();
+        let got: Vec<i32> = graph.points().iter().map(|p| p.0).collect();
+        total += expected.len();
+        same += expected
+            .iter()
+            .zip(&got)
+            .filter(|(e, g)| (*e - *g).abs() <= 1)
+            .count();
+    }
+    println!("life bar graph points: {same} of {total} at the same time");
+    assert!(total > 100, "{total} points");
+    // A judgement a millisecond off stable's shifts the rest of a graph by a point at most.
+    assert!(same * 100 >= total * 95, "{same} of {total} points");
+}

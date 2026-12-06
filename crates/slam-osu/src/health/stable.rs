@@ -2,10 +2,11 @@
 //!
 //! Health runs from 0 to 200. Each judgement adds or takes health; the last object of a combo
 //! adds a bonus by how the combo went (geki, katu or mu). Health drains over the drain periods
-//! (from the first object's start to the last object's end, without breaks), at a quarter of
-//! the rate while a spinner is on and at three quarters under Half Time. The drain rate and
-//! the multipliers of the gains are searched once from the beatmap so that a perfect play
-//! keeps enough health. A play fails only when a judgement leaves it without health.
+//! (from the first object's start to the last object's end, without breaks, and in a pause
+//! between objects only shortly before the next one), at a quarter of the rate while a spinner
+//! is on and at three quarters under Half Time. The drain rate and the multipliers of the gains
+//! are searched once from the beatmap so that a perfect play keeps enough health. A play fails
+//! only when a judgement leaves it without health.
 //!
 //! Stable's own code is not public; this follows danser-go's reconstruction of it.
 
@@ -221,9 +222,12 @@ impl StableHealth {
         let last = self.last_time.replace(time).unwrap_or(time);
         // Stable updates every millisecond and drains the millisecond before each update in a
         // period, ends included: between sparser updates, the time within the periods drains.
-        let drained: f64 = self
-            .drains
+        // The periods' starts and ends never decrease: only those ending after `last` and
+        // starting by `time` count, found without walking them all.
+        let first = self.drains.partition_point(|&(_, e)| e <= last);
+        let drained: f64 = self.drains[first..]
             .iter()
+            .take_while(|&&(s, _)| s - 1.0 < time)
             .map(|&(s, e)| f64::max(0.0, f64::min(time, e) - f64::max(last, s - 1.0)))
             .sum();
         if drained <= 0.0 {
@@ -454,13 +458,22 @@ impl StableHealth {
     }
 }
 
+/// How long before an object a pause between objects drains, in its preempts: the drain stops
+/// in a pause and starts again when the next object is due within this (ADR-0209).
+const DRAIN_LEAD_PREEMPTS: f64 = 0.6;
+
 // Ported from danser-go 7cd90328: app/rulesets/osu/healthprocessor.go (calculateDrainPeriods)
-/// When health drains: from the first object's start to the last object's end, split at the
-/// breaks (for beatmaps before format version 8, a period ends at the break's start).
+/// When health drains, in periods whose starts and ends never decrease: from the first
+/// object's start to the last object's end, split at the breaks (for beatmaps before format
+/// version 8, a period ends at the break's start) and at the pauses between objects, which
+/// drain only from [`DRAIN_LEAD_PREEMPTS`] of the next object's preempt before its start
+/// (ADR-0209).
 ///
-/// danser-go starts at the first object's appearance; the life bar graphs of the stable
-/// corpus are full until the first object (a map whose first object is at 65 ms), as lazer
-/// starts draining.
+/// danser-go starts at the first object's appearance and drains whole pauses; the life bar
+/// graphs of the stable corpus are full until the first object (a map whose first object is at
+/// 65 ms), as lazer starts draining, and stop draining in pauses (test maps with pauses of
+/// 150 to 2500 ms at AR 6, 7 and 9). A break counts after the last object's end, as in
+/// danser-go; a period and a pause reach the latest end of the objects so far.
 fn drain_periods(beatmap: &Beatmap) -> Vec<(f64, f64)> {
     let objects = &beatmap.hit_objects;
     let Some(first) = objects.first() else {
@@ -470,22 +483,73 @@ fn drain_periods(beatmap: &Beatmap) -> Vec<(f64, f64)> {
     let mut periods = Vec::with_capacity(breaks.len() + 1);
     let start = first.start_time.trunc();
     let mut drain_start = start;
-    let mut drain_end = start;
+    // danser-go's `lastDrainEnd`: the last object's end, which breaks are found after.
+    let mut last_end = start;
+    // The latest end so far, which a period reaches.
+    let mut reach = start;
     let mut break_number = 0;
     for o in objects {
         if let Some(b) = breaks.get(break_number)
-            && b.start >= drain_end
+            && b.start >= last_end
             && b.end <= o.start_time
         {
             break_number += 1;
-            if beatmap.format_version < 8 {
-                drain_end = b.start.trunc();
-            }
-            periods.push((drain_start, drain_end));
+            let end = if beatmap.format_version < 8 {
+                f64::max(b.start.trunc(), drain_start)
+            } else {
+                reach
+            };
+            periods.push((drain_start, end));
             drain_start = o.start_time.trunc();
+            reach = drain_start;
+        } else {
+            let lead = (o.start_time - DRAIN_LEAD_PREEMPTS * o.defaults.time_preempt).trunc();
+            if lead > reach {
+                periods.push((drain_start, reach));
+                drain_start = lead;
+            }
         }
-        drain_end = o.end_time().trunc();
+        last_end = o.end_time().trunc();
+        reach = f64::max(reach, last_end);
     }
-    periods.push((drain_start, drain_end));
+    periods.push((drain_start, reach));
     periods
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn map(text: &str) -> Beatmap {
+        Beatmap::from_file(slam_formats::osu::decode_str(text).unwrap().beatmap).unwrap()
+    }
+
+    /// `update` finds the periods by their ends and stops at their starts: neither may
+    /// decrease, whatever the breaks, the format version and overlapping objects.
+    #[test]
+    fn drain_periods_never_go_back() {
+        let objects = "100,100,1000,6,0,L|520:100,1,420\n300,300,1500,1,0\n\
+                       300,300,1500,1,0\n256,192,2000,12,0,9000\n100,100,9500,5,0\n\
+                       100,100,12000,1,0\n100,100,16000,5,0\n100,100,16100,1,0\n";
+        for version in [5, 7, 14] {
+            let text = format!(
+                "osu file format v{version}\n\n[Difficulty]\nHPDrainRate:5\n\
+                 OverallDifficulty:5\nSliderMultiplier:1.4\n\n[Events]\n2,1200,1400\n\
+                 2,12500,15500\n\n[TimingPoints]\n0,1000,4,2,0,100,1,0\n\n[HitObjects]\n\
+                 {objects}"
+            );
+            let periods = drain_periods(&map(&text));
+            assert!(periods.len() > 2, "v{version}: {periods:?}");
+            for w in periods.windows(2) {
+                assert!(
+                    w[0].0 <= w[1].0 && w[0].1 <= w[1].1,
+                    "v{version}: {periods:?}"
+                );
+            }
+            assert!(
+                periods.iter().all(|&(s, e)| s <= e),
+                "v{version}: {periods:?}"
+            );
+        }
+    }
 }
