@@ -377,25 +377,37 @@ fn hover_animates_over_a_tenth_of_a_second() {
     screen.input(ResultsInput::PointerMove { x, y }, &layout, 1_000);
     let snap = screen.snapshot();
     assert_eq!(snap.hover_amount(ResultsButton::Back, 1_000), 0.0);
-    let half = snap.hover_amount(ResultsButton::Back, 1_000 + stable::HOVER_NS / 2);
+    let half = snap.hover_amount(
+        ResultsButton::Back,
+        1_000 + ResultsMotion::default().hover_ns / 2,
+    );
     assert!(
         half > 0.5 && half < 1.0,
         "quad out is ahead of linear: {half}"
     );
     assert_eq!(
-        snap.hover_amount(ResultsButton::Back, 1_000 + stable::HOVER_NS),
+        snap.hover_amount(
+            ResultsButton::Back,
+            1_000 + ResultsMotion::default().hover_ns
+        ),
         1.0
     );
     assert_eq!(
-        snap.hover_amount(ResultsButton::Retry, 1_000 + stable::HOVER_NS),
+        snap.hover_amount(
+            ResultsButton::Retry,
+            1_000 + ResultsMotion::default().hover_ns
+        ),
         0.0
     );
     // Leaving brings it back.
-    let later = 1_000 + 10 * stable::HOVER_NS;
+    let later = 1_000 + 10 * ResultsMotion::default().hover_ns;
     screen.input(ResultsInput::PointerMove { x: 1.0, y: 1.0 }, &layout, later);
     let snap = screen.snapshot();
     assert_eq!(
-        snap.hover_amount(ResultsButton::Back, later + stable::HOVER_NS),
+        snap.hover_amount(
+            ResultsButton::Back,
+            later + ResultsMotion::default().hover_ns
+        ),
         0.0
     );
 }
@@ -415,7 +427,7 @@ fn scrolling_clamps_eases_and_has_no_arrow_button() {
     // Eased: not there at once, there after the duration.
     let snap = screen.snapshot();
     assert_eq!(snap.scroll_at(0), 0.0);
-    assert!((snap.scroll_at(stable::SCROLL_NS) - target).abs() < 1e-6);
+    assert!((snap.scroll_at(ResultsMotion::default().scroll_ns) - target).abs() < 1e-6);
     scroll(&mut screen, ResultsInput::Page { delta: 5.0 });
     assert_eq!(screen.snapshot().scroll_target(), 1.0);
     scroll(&mut screen, ResultsInput::Edge { bottom: false });
@@ -429,7 +441,7 @@ fn scrolling_clamps_eases_and_has_no_arrow_button() {
     assert_eq!(screen.snapshot().scroll_target(), 0.0);
     scroll(&mut screen, ResultsInput::Edge { bottom: true });
     let snap = screen.snapshot();
-    assert_eq!(snap.scroll_at(10 * stable::SCROLL_NS), 1.0);
+    assert_eq!(snap.scroll_at(10 * ResultsMotion::default().scroll_ns), 1.0);
     // The SLAM look does not scroll.
     let slam = ResultsLayout::new(1024.0, 768.0, &Theme::default());
     let mut flat = Results::new(data([ResultsStat::default(); StatKind::COUNT]));

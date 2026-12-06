@@ -312,6 +312,11 @@ impl<V: Numbered> LanguageSwap<V> {
         self.curtain.advance(now_ns, ready);
     }
 
+    /// Takes the curtain's animation lengths from `theme` (ADR-0210).
+    pub fn set_motion(&mut self, theme: &Theme) {
+        self.curtain.set_motion(theme);
+    }
+
     pub fn curtain(&self) -> &Curtain {
         &self.curtain
     }

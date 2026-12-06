@@ -11,7 +11,6 @@ const LATER: u64 = 10 * TRANSITION_NS;
 
 fn settings(pins: &[&str]) -> Settings {
     let mut settings = Settings::default();
-    settings.general.transitions = slam_ui::screen::TransitionStyle::Simple;
     settings.general.pinned_settings = pins.iter().map(|p| (*p).to_owned()).collect();
     settings
 }

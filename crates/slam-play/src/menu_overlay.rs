@@ -1,5 +1,5 @@
 //! The pause and fail menus: lazer's `GameplayMenuOverlay` with its `PauseOverlay` and
-//! `FailOverlay` (ADR-0052), drawn in one of three styles (ADR-0122): SLAM's skewed shapes,
+//! `FailOverlay` (ADR-0052), drawn in one of three styles (ADR-0122): SLAM's rounded shapes,
 //! lazer's, or stable's from the skin.
 //!
 //! The update side ([`GameplayMenu`]) belongs to the play session: which menu shows, which
@@ -326,8 +326,6 @@ pub struct MenuLayout {
     buttons_top: f32,
     button_height: f32,
     button_step: f32,
-    /// Skew of the buttons in radians, which hit tests follow (SLAM's style).
-    skew: f32,
     /// Top of the footer: the window's bottom when there is none.
     pub footer_top: f32,
     /// How many buttons the menu has.
@@ -366,7 +364,6 @@ impl MenuLayout {
             buttons_top: row,
             button_height: BUTTON_HEIGHT * scale,
             button_step: (BUTTON_HEIGHT + BUTTON_SPACING) * scale,
-            skew: 0.0,
             footer_top: height - footer,
             buttons: kind.buttons().len(),
             style_buttons: [padding, (width - 2.0 * padding).max(0.0)],
@@ -471,7 +468,6 @@ impl MenuLayout {
                 MenuLayout {
                     button_x: (width - w) / 2.0,
                     button_width: w,
-                    skew: Theme::new(menu.scheme, 1.0).button_skew(),
                     ..layout
                 }
             }
@@ -512,9 +508,7 @@ impl MenuLayout {
         }
         (0..buttons).find(|&index| {
             let ([x, y], [w, h]) = self.button(index);
-            // A skewed button's rows shift about its middle, top to the right.
-            let shift = (y + h / 2.0 - at.y) * self.skew.tan();
-            contains(([x + shift, y], [w, h]), at)
+            contains(([x, y], [w, h]), at)
         })
     }
 }
@@ -535,7 +529,7 @@ impl MenuLayout {
 /// How the menus look (ADR-0122).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MenuStyle {
-    /// SLAM's: narrower skewed, rounded buttons in the colour scheme's colours.
+    /// SLAM's: narrower rounded buttons in the colour scheme's colours.
     Slam,
     /// Lazer's `GameplayMenuOverlay` (ADR-0052).
     #[default]
@@ -1353,7 +1347,7 @@ fn mix(a: Color, b: Color, t: f32) -> Color {
 }
 
 /// SLAM's menu (ADR-0122): a dim, a backing under the title, buttons and information, and
-/// skewed buttons in the colour scheme's colours, lit as they are selected.
+/// rounded buttons in the colour scheme's colours, lit as they are selected.
 fn push_slam(
     batch: &mut ShapeBatch,
     menu: &MenuSnapshot,
@@ -1921,21 +1915,13 @@ pub(crate) mod tests {
             [1024.0, 768.0],
         );
         let slam = MenuLayout::of(1024.0, 768.0, &menu.snapshot());
-        let ([x, y], [w, h]) = slam.button(0);
+        let ([x, y], [w, _]) = slam.button(0);
         assert_eq!(w, SLAM_BUTTON_WIDTH);
         assert_eq!(x, (1024.0 - SLAM_BUTTON_WIDTH) / 2.0);
-        // The skewed top edge: right of the box's left edge it hits, left of it not.
-        let tan = Theme::default().button_skew().tan();
+        // The button is its rectangle: inside its left edge it hits, outside not.
         let near_top = y + 1.0;
-        let shift = (h / 2.0 - 1.0) * tan;
-        assert_eq!(
-            slam.button_at(Vec2::new(x + shift + 0.5, near_top), 3),
-            Some(0)
-        );
-        assert_eq!(
-            slam.button_at(Vec2::new(x + shift - 0.5, near_top), 3),
-            None
-        );
+        assert_eq!(slam.button_at(Vec2::new(x + 0.5, near_top), 3), Some(0));
+        assert_eq!(slam.button_at(Vec2::new(x - 0.5, near_top), 3), None);
 
         // Stable at 1024x768: unit 256/411; boxes as large as the largest image, the
         // first a third high less the box, the next a step down.

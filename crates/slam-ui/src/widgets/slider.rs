@@ -554,6 +554,7 @@ impl SliderView {
                 layout.value_pad,
                 faded(theme.text, opacity),
                 glyphs,
+                theme,
             );
             return;
         };
@@ -594,6 +595,7 @@ impl SliderView {
             layout.value_pad,
             faded(theme.text, opacity),
             glyphs,
+            theme,
         );
         // The value being edited is always in use.
         let caret_alpha = self.edit_type.caret_alpha(now_ns, theme, true);

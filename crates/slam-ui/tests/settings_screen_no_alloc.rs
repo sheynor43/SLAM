@@ -312,8 +312,7 @@ fn the_view_pushes_without_allocating_once_warm() {
                 screen.input(SettingsInput::Back, &layout);
                 screen.input(SettingsInput::PrevSection, &layout);
             }
-            // Texts that ride: wheel, then a sideways drag over a name, between frames.
-            screen.scroll_text(1.0);
+            // The pointer moves and presses between frames.
             screen.input(SettingsInput::PointerMove { x: 300.0, y: 200.0 }, &layout);
             screen.input(SettingsInput::PointerPress { x: 100.0, y: 150.0 }, &layout);
             screen.input(SettingsInput::PointerMove { x: 130.0, y: 152.0 }, &layout);
@@ -558,7 +557,7 @@ fn search_and_scroll_do_not_allocate() {
 }
 
 #[test]
-fn a_name_too_long_for_its_column_is_kept_whole_to_ride() {
+fn a_name_too_long_for_its_column_is_kept_whole_and_drawn_cut() {
     let registry = Arc::new(FontRegistry::with_builtin());
     let theme = Theme::default();
     let specs = rows();
@@ -571,14 +570,21 @@ fn a_name_too_long_for_its_column_is_kept_whole_to_ride() {
     let layout = SettingsLayout::new(640.0, 480.0, &theme);
     let column = layout.label(0).width;
     let (shown, width) = view.shown_label(0).unwrap();
-    // Not cut and not shrunk: it keeps its size and rides (ADR-0173). A bigger window
-    // scales the size and the column together, so it still overflows.
+    // The text is kept whole and its size is not shrunk; what is drawn is cut to the
+    // column with an ellipsis (ADR-0210). A bigger window scales both together.
     assert_eq!(shown, long);
-    assert!(width > column, "{width} <= {column}");
+    assert!(
+        width <= column && width > column * 0.5,
+        "{width} vs {column}"
+    );
     view.lay_out_for(3840.0, 2160.0);
     let (shown, width) = view.shown_label(0).unwrap();
     assert_eq!(shown, long);
-    assert!(width > SettingsLayout::new(3840.0, 2160.0, &theme).label(0).width);
+    let column = SettingsLayout::new(3840.0, 2160.0, &theme).label(0).width;
+    assert!(
+        width <= column && width > column * 0.5,
+        "{width} vs {column}"
+    );
 }
 
 /// Wheel scrolling, category clicks, the easing tick and the frames drawn along the way

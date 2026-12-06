@@ -11,7 +11,6 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::marquee::TextScroll;
 use crate::menu::Rect;
 use crate::scrollbar::{Scrollbar, ScrollbarDrag};
 use crate::theme::Theme;
@@ -332,8 +331,6 @@ pub struct SongSelectLayout {
     pub info_parts: info_panel::InfoLayout,
     /// How far the info panel's wedges reach past their content, in pixels.
     pub info_inset: f32,
-    /// `tan` of the buttons' skew: how the info panel's wedges lean.
-    pub info_tan: f32,
     /// Pitch of a set row in theme reference pixels: plate and gap (ADR-0149).
     pub set_pitch: f32,
     /// Pitch of a difficulty row in theme reference pixels.
@@ -344,9 +341,6 @@ pub struct SongSelectLayout {
     pub indent: f32,
     /// Pixels per reference unit.
     pub scale: f32,
-    /// How far the list leans (`tan` of half the buttons' skew): rows lower down sit
-    /// further left (ADR-0121). 0 since the rows follow an arc instead (ADR-0172).
-    pub lean: f32,
     /// Strength of the rows' arc (ADR-0172): 1 is lazer's, 0 a straight column.
     pub curve: f32,
     /// The window's right edge: the rows' plates run past it, as lazer's.
@@ -393,15 +387,9 @@ impl SongSelectLayout {
         };
         let gap = theme.song_row_gap;
         let set_pitch = theme.song_set_height + gap;
-        // The rows follow an arc now (ADR-0172), not a lean.
-        let lean = 0.0;
-        // The list's lowest and highest rows lean left of its edge by this much; the info
-        // panel keeps clear of them.
-        let lean_reach = (content_bottom - header.y) / 2.0 * lean;
         // The two panels' backings are `margin / 2` larger on every side; keep them apart by
         // as much.
-        // As wide as lazer's wedge at most (ADR-0136). The wedges lean by the buttons' skew
-        // from their bottom edge, so their top reaches right by their height's lean.
+        // As wide as lazer's wedge at most (ADR-0136).
         // Lazer's left column: half the window at most, 700 and a widescreen bonus at its
         // scale (ADR-0168); the user's multiplier comes on top.
         let aspect = width / height.max(1.0);
@@ -415,13 +403,10 @@ impl SongSelectLayout {
         let info_x = theme.song_wedge_content_margin * scale;
         let info_y = (theme.toolbar_height * scale + margin / 2.0).max(header.y);
         let info_height = (content_bottom - info_y).max(0.0);
-        let wedge_lean = (info_height + margin) * theme.button_skew().tan();
         let info = Rect {
             x: info_x,
             y: info_y,
-            width: (x - info_x - 3.0 * margin / 2.0 - lean_reach - wedge_lean)
-                .min(wanted)
-                .max(0.0),
+            width: (x - info_x - 3.0 * margin / 2.0).min(wanted).max(0.0),
             height: info_height,
         };
         let search = Rect {
@@ -460,13 +445,11 @@ impl SongSelectLayout {
             mods: ModSelectLayout::new(width, height, theme),
             info_parts: info_panel::InfoLayout::new(&info, theme, scale),
             info_inset: margin / 2.0,
-            info_tan: theme.button_skew().tan(),
             set_pitch,
             difficulty_pitch: theme.song_difficulty_height + gap,
             gap,
             indent: theme.song_indent * scale,
             scale,
-            lean,
             curve: theme.song_curve,
             window_right: width,
             scrollbar: Rect {
@@ -497,18 +480,9 @@ impl SongSelectLayout {
         (CIRCLE_RADIUS - discriminant.sqrt()) * half * self.curve
     }
 
-    /// Horizontal shift of the panel at height `y`: none at its middle, between the top
-    /// of the status line and the bottom of the hints (ADR-0121).
-    pub fn lean_x(&self, y: f32) -> f32 {
-        let middle = (self.header.y + self.footer.bar.y) / 2.0;
-        (middle - y) * self.lean
-    }
-
-    /// Whether the "choose folder" button, leaning with the panel, contains the point.
+    /// Whether the "choose folder" button contains the point.
     pub fn over_choose_folder(&self, x: f32, y: f32) -> bool {
-        let r = &self.choose_folder;
-        let shift = self.lean_x(r.y + r.height / 2.0);
-        r.contains_skewed(x - shift, y, self.lean.atan())
+        self.choose_folder.contains(x, y)
     }
 
     /// The list area's height in theme reference pixels, the unit of the scroll.
@@ -582,10 +556,6 @@ pub fn scrollbar_of(geometry: &RowGeometry, layout: &SongSelectLayout) -> Scroll
         layout.scrollbar_min_thumb,
     )
 }
-
-/// The list leans by this part of the buttons' skew: the full angle leaves a wide empty
-/// wedge at the bottom right of the window (ADR-0121).
-pub const LEAN_OF_SKEW: f32 = 0.5;
 
 /// Time constant of the list's scroll easing (ADR-0121): about 95 % of the way in three.
 pub const SCROLL_EASE_NS: f64 = 70_000_000.0;
@@ -671,8 +641,8 @@ pub struct SongSelectSnapshot {
     /// The "no audio output" message takes the hints' place, as
     /// [`SongSelect::set_no_audio`] set it.
     pub no_audio: bool,
-    /// The pointer, sideways wheel and text drags for the rows' marquees (ADR-0148).
-    pub text: TextScroll,
+    /// The pointer, target pixels.
+    pub pointer: [f32; 2],
     /// The scrollbar's thumb is held (ADR-0174).
     pub scrollbar_held: bool,
     /// The footer's pinned presets, as [`SongSelect::set_mod_presets`] gave them: their
@@ -949,11 +919,6 @@ pub struct SongSelect {
     logo_now_ns: u64,
     /// A play was refused for want of an audio output (#317).
     no_audio: bool,
-    /// What the rows' marquees take from the pointer (ADR-0148).
-    text: TextScroll,
-    /// Where the held press went down on a row: a sideways move past the drag distance
-    /// turns it into a text drag.
-    text_press: Option<[f32; 2]>,
     /// The list's scrollbar being dragged (ADR-0174).
     bar: ScrollbarDrag,
     /// The footer's pinned mod presets: their labels (ADR-0175).
@@ -1009,8 +974,6 @@ impl SongSelect {
             logo: crate::menu::LogoMotion::new(),
             logo_now_ns: 0,
             no_audio: false,
-            text: TextScroll::default(),
-            text_press: None,
             bar: ScrollbarDrag::new(),
             presets: Arc::from([]),
             current_preset: None,
@@ -1109,10 +1072,9 @@ impl SongSelect {
         }
     }
 
-    /// Adds sideways wheel `notches` for the marquees under the pointer (positive: towards
-    /// the end of a text).
-    pub fn scroll_text(&mut self, notches: f32) {
-        self.text.wheel(notches);
+    /// Takes the animation lengths of `theme` for the corner logo (ADR-0210).
+    pub fn set_logo_motion(&mut self, theme: &crate::theme::Theme) {
+        self.logo.set_motion(theme);
     }
 
     /// Advances the corner logo to `now_ns` on the preview's `audio` (ADR-0186).
@@ -1463,7 +1425,7 @@ impl SongSelect {
             beat: self.beat,
             logo: self.logo.snapshot(self.logo_now_ns),
             no_audio: self.no_audio,
-            text: self.text,
+            pointer: self.pointer.map_or([0.0; 2], |(x, y)| [x, y]),
             scrollbar_held: self.bar.is_dragging(),
             presets: Arc::clone(&self.presets),
             footer: self.footer_state(),
@@ -1696,9 +1658,7 @@ impl SongSelect {
             }
             I::PointerMove { x, y } => {
                 self.pointer = Some((x, y));
-                self.text.pointer([x, y]);
                 moved = false;
-                self.begin_text_drag(x, y);
                 let offset = self.drag.moved(x, y, layout.scale);
                 if offset != 0.0 {
                     self.scroll += offset;
@@ -1709,16 +1669,12 @@ impl SongSelect {
             }
             I::PointerPress { x, y } => {
                 self.pointer = Some((x, y));
-                self.text.pointer([x, y]);
                 moved = false;
                 self.drag.press(x, y);
                 self.pressed = self.pressed_at(x, y, layout);
-                self.text_press = matches!(self.pressed, Some(Pressed::Row(_))).then_some([x, y]);
             }
             I::PointerRelease => {
                 moved = false;
-                self.text_press = None;
-                self.text.end_drag();
                 let pressed = self.pressed.take();
                 if let Some(Release::Click { .. }) = self.drag.release()
                     && let Some((x, y)) = self.pointer
@@ -1755,16 +1711,13 @@ impl SongSelect {
                 let taken = self.bar.press(&bar, self.shown, x, y);
                 if taken.is_some() {
                     self.pointer = Some((x, y));
-                    self.text.pointer([x, y]);
                     self.drag.cancel();
                     self.pressed = None;
-                    self.text_press = None;
                 }
                 taken
             }
             SongSelectInput::PointerMove { x, y } if self.bar.is_dragging() => {
                 self.pointer = Some((x, y));
-                self.text.pointer([x, y]);
                 self.bar.drag(&bar, y)
             }
             SongSelectInput::PointerRelease if self.bar.is_dragging() => {
@@ -1779,24 +1732,6 @@ impl SongSelect {
         self.scroll = offset.clamp(0.0, self.max_scroll());
         self.shown = self.scroll;
         true
-    }
-
-    /// A press on a row that moves sideways past the drag distance, more than it moves
-    /// along the list, drags the row's text instead of the list; the release is no click.
-    fn begin_text_drag(&mut self, x: f32, y: f32) {
-        let Some(press) = self.text_press else {
-            return;
-        };
-        let (dx, dy) = ((x - press[0]).abs(), (y - press[1]).abs());
-        if dy > drag::CLICK_DRAG_DISTANCE {
-            // The list won.
-            self.text_press = None;
-        } else if dx > drag::CLICK_DRAG_DISTANCE && dx > dy {
-            self.text_press = None;
-            self.text.start_drag(press);
-            self.drag.cancel();
-            self.pressed = None;
-        }
     }
 
     fn update_hover(&mut self, layout: &SongSelectLayout) {

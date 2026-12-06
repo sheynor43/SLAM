@@ -1503,31 +1503,7 @@ fn a_long_hint_beside_a_toggle_stays_left_of_it() {
 }
 
 #[test]
-fn a_long_label_is_not_cut() {
-    use slam_text::FontRegistry;
-    let registry = Arc::new(FontRegistry::with_builtin());
-    let long = "A setting name that is far too long for the label column of the panel at any size";
-    let labels = SettingsLabels {
-        sections: vec!["A".to_owned()],
-        rows: vec![RowLabels {
-            label: long.to_owned(),
-            ..RowLabels::default()
-        }],
-        ..SettingsLabels::default()
-    };
-    let mut view = SettingsView::new(registry, theme(), &[slider(0, 1.0)], &labels);
-    view.lay_out_for_panel(1280.0, 720.0);
-    let (shown, width) = view.shown_label(0).unwrap();
-    assert_eq!(shown, long);
-    // It overflows its column: the view rides it.
-    let panel = super::panel::panel_width(1280.0, 720.0, &theme());
-    let layout = SettingsLayout::new(panel, 720.0, &theme());
-    assert!(width > layout.label(0).width);
-}
-
-#[test]
-fn a_long_label_keeps_its_size_and_rides_while_a_short_one_stands() {
-    use crate::marquee::MarqueeParams;
+fn a_long_label_is_cut_with_an_ellipsis_to_its_column() {
     use slam_text::FontRegistry;
     let registry = Arc::new(FontRegistry::with_builtin());
     let long = "A setting name that is far too long for the label column of the panel at any size";
@@ -1547,41 +1523,27 @@ fn a_long_label_keeps_its_size_and_rides_while_a_short_one_stands() {
     };
     let rows = [slider(0, 1.0), slider(0, 1.0)];
     let mut view = SettingsView::new(registry, theme(), &rows, &labels);
-    let s = SettingsScreen::new(&rows, 1);
-    push_view(&mut view, &s.snapshot());
-    let params = MarqueeParams::new(&theme(), 1.0);
-    let mut long_ride = *view.label_ride(0).unwrap();
-    let mut short_ride = *view.label_ride(1).unwrap();
-    assert!(long_ride.rides());
-    assert!(!short_ride.rides());
-    // It holds first (the pause), then moves; the short one never does.
-    assert_eq!(long_ride.offset(0, &params), 0.0);
-    let later = params.pause_ns + 2_000_000_000;
-    assert!(long_ride.offset(later, &params) > 0.0);
-    assert_eq!(short_ride.offset(later, &params), 0.0);
-    // One size per class: the long text is as wide per character as a short one (no
-    // shrink to fit).
-    let (_, long_width) = view.shown_label(0).unwrap();
+    view.lay_out_for_panel(1280.0, 720.0);
+    let panel = super::panel::panel_width(1280.0, 720.0, &theme());
+    let layout = SettingsLayout::new(panel, 720.0, &theme());
+    // The whole name is kept; the drawn one is cut to the column (ADR-0210).
+    let (shown, width) = view.shown_label(0).unwrap();
+    assert_eq!(shown, long);
+    assert!(width <= layout.label(0).width, "{width}");
+    assert!(width > layout.label(0).width * 0.5, "{width}");
+    // A short one stands whole.
     let (_, short_width) = view.shown_label(1).unwrap();
-    let per_long = long_width / long.chars().count() as f32;
-    let per_short = short_width / 5.0;
-    assert!(
-        (per_long / per_short - 1.0).abs() < 0.35,
-        "{per_long} {per_short}"
-    );
+    assert!(short_width < layout.label(0).width * 0.5);
 }
 
 #[test]
-fn a_sideways_drag_over_a_label_drags_its_text_and_acts_on_nothing() {
+fn the_pointer_reaches_the_snapshot() {
     let mut s = screen();
     let l = layout();
     let label = l.label(s.slot(0));
     let (x, y) = (label.x + 20.0, label.y + label.height / 2.0);
-    assert_eq!(input(&mut s, SettingsInput::PointerPress { x, y }), None);
-    assert_eq!(s.snapshot().text.drag, None);
-    // A small move is no drag.
-    input(&mut s, SettingsInput::PointerMove { x: x + 5.0, y });
-    assert_eq!(s.snapshot().text.drag, None);
+    input(&mut s, SettingsInput::PointerPress { x, y });
+    assert_eq!(s.snapshot().pointer, [x, y]);
     input(
         &mut s,
         SettingsInput::PointerMove {
@@ -1589,39 +1551,7 @@ fn a_sideways_drag_over_a_label_drags_its_text_and_acts_on_nothing() {
             y: y + 2.0,
         },
     );
-    let drag = s.snapshot().text.drag.expect("a text drag");
-    assert_eq!((drag.press, drag.dx), ([x, y], 30.0));
-    assert_eq!(s.snapshot().text.pointer, [x + 30.0, y + 2.0]);
-    assert_eq!(input(&mut s, SettingsInput::PointerRelease), None);
-    assert_eq!(s.snapshot().text.drag, None);
-    assert!(matches!(s.widget(0), Some(RowWidget::Slider(w)) if w.value() == 50.0));
-}
-
-#[test]
-fn a_vertical_move_from_a_label_starts_no_text_drag() {
-    let mut s = screen();
-    let l = layout();
-    let label = l.label(s.slot(0));
-    let (x, y) = (label.x + 20.0, label.y + label.height / 2.0);
-    input(&mut s, SettingsInput::PointerPress { x, y });
-    input(&mut s, SettingsInput::PointerMove { x, y: y + 15.0 });
-    input(
-        &mut s,
-        SettingsInput::PointerMove {
-            x: x + 40.0,
-            y: y + 15.0,
-        },
-    );
-    assert_eq!(s.snapshot().text.drag, None);
-    input(&mut s, SettingsInput::PointerRelease);
-}
-
-#[test]
-fn the_sideways_wheel_reaches_the_snapshot() {
-    let mut s = screen();
-    s.scroll_text(2.0);
-    s.scroll_text(-0.5);
-    assert_eq!(s.snapshot().text.wheel, 1.5);
+    assert_eq!(s.snapshot().pointer, [x + 30.0, y + 2.0]);
 }
 
 #[test]

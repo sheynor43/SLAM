@@ -7,13 +7,13 @@ use slam_render::Color;
 /// A built-in set of interface colours (ADR-0117).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ColourScheme {
-    #[default]
     Pink,
     Blue,
     Green,
     Orange,
     Mono,
-    /// The logo's purples and pinks (ADR-0186).
+    /// SLAM's violet (ADR-0210); the default for new profiles.
+    #[default]
     Slam,
 }
 
@@ -55,46 +55,88 @@ impl ColourScheme {
         }
     }
 
-    /// The scheme's colours: background, accent, the panels' base tint.
+    /// The scheme's colour tokens (ADR-0210): the background steps, the main colour and its
+    /// light shade, the controls' accent and the highlight.
     fn palette(self) -> Palette {
-        let rgb = Color::rgb;
         match self {
             ColourScheme::Pink => Palette {
-                background: rgb(0.07, 0.07, 0.10),
-                accent: rgb(1.0, 0.4, 0.7),
-                panel: rgb(0.07, 0.07, 0.10),
-                raised: rgb(0.12, 0.12, 0.16),
+                bg: [
+                    hex(0x121119),
+                    hex(0x18171f),
+                    hex(0x1f1e28),
+                    hex(0x282632),
+                    hex(0x34313f),
+                ],
+                primary: Color::rgb(1.0, 0.4, 0.7),
+                primary_light: hex(0xffb3d9),
+                control_accent: hex(0xffd166),
+                highlight: hex(0xff9a5c),
             },
             ColourScheme::Blue => Palette {
-                background: rgb(0.05, 0.07, 0.11),
-                accent: rgb(0.30, 0.62, 1.0),
-                panel: rgb(0.06, 0.08, 0.13),
-                raised: rgb(0.10, 0.13, 0.20),
+                bg: [
+                    hex(0x0d121c),
+                    hex(0x111622),
+                    hex(0x18202f),
+                    hex(0x202a3d),
+                    hex(0x2a364d),
+                ],
+                primary: hex(0x4d9eff),
+                primary_light: hex(0xa6ceff),
+                control_accent: hex(0xff6fb8),
+                highlight: hex(0xff9a5c),
             },
             ColourScheme::Green => Palette {
-                background: rgb(0.05, 0.08, 0.07),
-                accent: rgb(0.35, 0.85, 0.55),
-                panel: rgb(0.06, 0.09, 0.08),
-                raised: rgb(0.10, 0.15, 0.13),
+                bg: [
+                    hex(0x0d1412),
+                    hex(0x101815),
+                    hex(0x16211d),
+                    hex(0x1e2c27),
+                    hex(0x283832),
+                ],
+                primary: hex(0x59d98c),
+                primary_light: hex(0xace9c5),
+                control_accent: hex(0x5cb8ff),
+                highlight: hex(0xffd166),
             },
             ColourScheme::Orange => Palette {
-                background: rgb(0.09, 0.07, 0.05),
-                accent: rgb(1.0, 0.58, 0.22),
-                panel: rgb(0.10, 0.08, 0.06),
-                raised: rgb(0.16, 0.12, 0.09),
+                bg: [
+                    hex(0x17120d),
+                    hex(0x1a150f),
+                    hex(0x241c15),
+                    hex(0x2f251c),
+                    hex(0x3c3025),
+                ],
+                primary: hex(0xff9438),
+                primary_light: hex(0xffc999),
+                control_accent: hex(0x5cb8ff),
+                highlight: hex(0xffd166),
             },
             ColourScheme::Mono => Palette {
-                background: rgb(0.06, 0.06, 0.06),
-                accent: rgb(0.85, 0.85, 0.85),
-                panel: rgb(0.07, 0.07, 0.07),
-                raised: rgb(0.13, 0.13, 0.13),
+                bg: [
+                    hex(0x0f0f0f),
+                    hex(0x131313),
+                    hex(0x1b1b1b),
+                    hex(0x252525),
+                    hex(0x313131),
+                ],
+                primary: hex(0xd9d9d9),
+                primary_light: hex(0xf2f2f2),
+                control_accent: hex(0xffffff),
+                highlight: hex(0xff9a5c),
             },
-            // From the logo (`assets/icon/slam-logo.svg`): its pink mark on deep purple.
+            // ADR-0210: violet with its light shade, pink for the controls, coral for matches.
             ColourScheme::Slam => Palette {
-                background: rgb(0.06, 0.04, 0.10),
-                accent: rgb(0.878, 0.439, 0.894),
-                panel: rgb(0.08, 0.05, 0.13),
-                raised: rgb(0.14, 0.09, 0.21),
+                bg: [
+                    hex(0x0e0a16),
+                    hex(0x140f1f),
+                    hex(0x1c1529),
+                    hex(0x261d36),
+                    hex(0x322645),
+                ],
+                primary: hex(0xa46cf5),
+                primary_light: hex(0xd0b4fb),
+                control_accent: hex(0xff6fb8),
+                highlight: hex(0xff9a5c),
             },
         }
     }
@@ -103,7 +145,7 @@ impl ColourScheme {
     /// (ADR-0187): in SLAM's scheme the logo's violet and pink, in the others play takes the
     /// accent and exit a darker shade of it.
     fn menu_tints(self, p: &Palette) -> [Color; 3] {
-        let settings = lighter(p.raised, 0.22);
+        let settings = lighter(p.raised(), 0.22);
         if self == ColourScheme::Slam {
             return [
                 Color::rgb(0.486, 0.267, 0.878),
@@ -111,19 +153,12 @@ impl ColourScheme {
                 Color::rgb(0.878, 0.439, 0.894),
             ];
         }
-        [p.accent, settings, darker(p.accent, 0.4)]
+        [p.primary, settings, darker(p.primary, 0.4)]
     }
 
     /// The logo's colours in this scheme: its own in SLAM's, the accent's shades in the
     /// others.
     fn logo(self, accent: Color) -> LogoColours {
-        let hex = |v: u32| {
-            Color::rgb(
-                (v >> 16 & 255) as f32 / 255.0,
-                (v >> 8 & 255) as f32 / 255.0,
-                (v & 255) as f32 / 255.0,
-            )
-        };
         if self == ColourScheme::Slam {
             return LogoColours {
                 disc: [hex(0x3a2160), hex(0x160828)],
@@ -172,12 +207,38 @@ const fn darker(colour: Color, by: f32) -> Color {
 }
 
 struct Palette {
-    background: Color,
-    accent: Color,
+    /// The background steps, darkest first.
+    bg: [Color; 5],
+    primary: Color,
+    primary_light: Color,
+    control_accent: Color,
+    highlight: Color,
+}
+
+impl Palette {
+    fn background(&self) -> Color {
+        self.bg[0]
+    }
+
     /// Base of the translucent panels.
-    panel: Color,
+    fn panel(&self) -> Color {
+        self.bg[1]
+    }
+
     /// Base of popups and the curtain: a step lighter than the panels.
-    raised: Color,
+    fn raised(&self) -> Color {
+        self.bg[2]
+    }
+}
+
+/// The colour `0xRRGGBB`.
+const fn hex(v: u32) -> Color {
+    Color {
+        r: (v >> 16 & 255) as f32 / 255.0,
+        g: (v >> 8 & 255) as f32 / 255.0,
+        b: (v & 255) as f32 / 255.0,
+        a: 1.0,
+    }
 }
 
 /// `colour` moved `by` towards white.
@@ -418,6 +479,50 @@ pub struct Theme {
     /// colour take to move, and its texts to fade in.
     pub song_info_transition_ms: f32,
     pub song_info_text_fade_ms: f32,
+    /// The main menu's button hover, in lazer's style (ButtonSystem.cs / MainMenuButton.cs), ms.
+    pub menu_hover_ms: f32,
+    /// How long the lazer menu's buttons take to spread out or fold, ms.
+    pub menu_expand_ms: f32,
+    /// How long after the logo starts moving the lazer menu's buttons start to spread, ms.
+    pub menu_expand_delay_ms: f32,
+    /// The lazer menu's bar fade, ms.
+    pub menu_bar_fade_ms: f32,
+    /// The lazer menu's logo moving up to the bar, ms.
+    pub menu_logo_open_ms: f32,
+    /// The lazer menu's logo moving back to the centre, ms.
+    pub menu_logo_close_ms: f32,
+    /// The stable menu's logo sliding aside and the column opening (McOsu db2add20: 0.35 s), ms.
+    pub menu_stable_open_ms: f32,
+    /// The stable menu's column closing, ms at a fully open column.
+    pub menu_stable_close_ms: f32,
+    /// The stable menu's button hover, ms.
+    pub menu_stable_hover_ms: f32,
+    /// The logo growing under the pointer (lazer OsuLogo.cs), ms.
+    pub logo_hover_ms: f32,
+    /// The logo giving under a press (lazer OsuLogo.cs), ms.
+    pub logo_press_ms: f32,
+    /// The logo springing back after a press (lazer OsuLogo.cs), ms.
+    pub logo_release_ms: f32,
+    /// The logo's flash after a click (lazer OsuLogo.cs), ms.
+    pub logo_click_flash_ms: f32,
+    /// The side flashes fading in on a beat (lazer MenuSideFlashes.cs), ms.
+    pub logo_side_fade_in_ms: f32,
+    /// How long a triangle thrown out by the logo flies, ms.
+    pub logo_particle_ms: f32,
+    /// The language-switch curtain: how long one slat takes to slide, ms.
+    pub curtain_slat_ms: f32,
+    /// The curtain: how much later the outermost slats start than the centre ones, ms (a phase takes slat + stagger, 250 ms, ARCHITECTURE section 12).
+    pub curtain_stagger_ms: f32,
+    /// The stable results' pull past the top: how long it takes to reach its furthest, ms.
+    pub results_overscroll_out_ms: f32,
+    /// The stable results' pull past the top: how long the content then takes to spring back, ms.
+    pub results_overscroll_back_ms: f32,
+    /// The stable results' Back and Retry buttons' highlight, ms.
+    pub results_hover_ms: f32,
+    /// The stable results' scroll easing to its target, ms.
+    pub results_scroll_ms: f32,
+    /// How long the song select may go undrawn before its footer slides in again, ms.
+    pub song_footer_away_ms: f32,
     /// The highest the columns may reach, as a part of the window height. They are as tall
     /// as their content and stand in the lower part of the window, as lazer's (ADR-0152).
     pub mod_panel_top: f32,
@@ -462,14 +567,6 @@ pub struct Theme {
     pub caption_width: u16,
     /// Padding between a widget's edge and its text.
     pub widget_pad: f32,
-    /// Speed of a marquee text that does not fit, reference px per second (ADR-0148).
-    pub marquee_speed: f32,
-    /// How long a marquee text stays at each end, and after input, ms.
-    pub marquee_pause_ms: u32,
-    /// Width of the faded edge of a marquee text, reference px.
-    pub marquee_fade: f32,
-    /// How far one wheel notch moves a marquee text, reference px.
-    pub marquee_wheel_step: f32,
     /// Size of a toggle's track.
     pub widget_toggle_width: f32,
     pub widget_toggle_height: f32,
@@ -625,41 +722,53 @@ pub struct Theme {
     pub intro_backdrop: Color,
     /// The colour scheme the colours above come from (ADR-0117).
     pub scheme: ColourScheme,
-    /// The scheme's accent, opaque: outlines of selected elements.
+    /// The scheme's main colour, opaque (ADR-0210): fills of sliders, bars and progress,
+    /// outlines of selected elements. The same as [`Theme::primary`].
     pub accent: Color,
+    /// The scheme's background steps, darkest first (ADR-0210).
+    pub bg: [Color; 5],
+    /// The scheme's main colour and its light shade (ADR-0210).
+    pub primary: Color,
+    pub primary_light: Color,
+    /// The controls' accent (ADR-0210): the focus ring, the "changed" dot.
+    pub control_accent: Color,
+    /// The highlight (ADR-0210): search matches, counters.
+    pub highlight: Color,
+    /// The meaning colours every scheme shares (ADR-0210).
+    pub success: Color,
+    pub warning: Color,
+    pub error: Color,
+    pub info: Color,
+    /// How much the interface moves (ADR-0210) and how fast: the durations of the tokens
+    /// above are already scaled by [`Theme::with_animations`].
+    pub animations: Animations,
+    pub animation_speed: f32,
+    /// Whether the keys' hints are shown next to the controls (`general.show_hotkey_hints`,
+    /// ADR-0210). The key editor of the settings is not a hint.
+    pub hotkey_hints: bool,
     /// Multiplies [`Theme::scale`]: the interface scale setting (ADR-0118).
     pub ui_scale: f32,
     /// Corner radius of buttons, rows and widgets (ADR-0117).
     pub button_radius: f32,
     /// Corner radius of panels.
     pub panel_radius: f32,
-    /// Skew of buttons and rows in degrees, leaning right (`/`); adjustable, 0 to
-    /// [`MAX_SKEW_DEGREES`] (ADR-0117).
-    pub button_skew_degrees: f32,
     /// Width of the outline of a hovered or selected element.
     pub outline_width: f32,
-    /// Whether the effects are on (ADR-0123): glow, sheen, the background's blur and motion.
+    /// Whether the effects are on (ADR-0123): glow, the selected card's pattern, the background's blur and motion.
     pub effects: bool,
-    /// Strength of the sheen sweeping a selected button (0 to 1).
-    pub button_sheen: f32,
-    /// Sweeps of the sheen, and pulses of the glow, per second.
+    /// Pulses of the glow per second.
     pub effect_speed: f32,
     /// Width of the glow around a selected button, its alpha and how deep it pulses.
     pub glow_width: f32,
     pub glow_alpha: f32,
     pub glow_pulse: f32,
-    /// Strength of the pattern of triangles floating up buttons and panels (0 to 1;
-    /// ADR-0131, ADR-0136): more of them, rising faster. A lit (hovered) and a selected
-    /// button keep the button's strength and brighten its triangles by these factors.
-    pub pattern_button: f32,
-    pub pattern_panel: f32,
-    pub pattern_hover: f32,
-    pub pattern_selected: f32,
-    /// Layers of a button after lazer's beatmap panels (ADR-0136): how dark its fill gets
-    /// towards the right (a factor of the colour), the opacity at the left of the wash of its
-    /// colour, of the triangles at the top, and of the selected button's brightening at the
-    /// right.
-    pub button_shade: f32,
+    /// Strength of the pattern of triangles floating up the selected beatmap card of the
+    /// song select (0 to 1; ADR-0131, ADR-0210): more of them, rising faster. Nothing else
+    /// but the logo has the pattern.
+    pub pattern_card: f32,
+    /// Layers of a button after lazer's beatmap panels (ADR-0136): the opacity at the left
+    /// of the wash of its colour, of the selected card's triangles at the top, and of the
+    /// selected button's brightening at the right. The fill itself is flat (ADR-0210).
     pub button_tint_alpha: f32,
     pub pattern_alpha: f32,
     pub selection_alpha: f32,
@@ -767,6 +876,10 @@ pub struct Theme {
     pub shadow_alpha: f32,
     pub shadow_radius: f32,
     pub shadow_offset: f32,
+    /// The soft shadow of light text and icons (ADR-0210), see [`Theme::text_shadow`]: its
+    /// opacity at shadow strength 1 and its drop in reference pixels.
+    pub text_shadow_alpha: f32,
+    pub text_shadow_offset: f32,
     /// Which extras SLAM's menu cursor shows (ADR-0136).
     pub cursor_fx: CursorFx,
     /// The spin about the long axis: milliseconds of rest before it starts, of one turn,
@@ -846,60 +959,50 @@ impl Default for CursorFx {
     }
 }
 
-/// Tokens of the `fancy` screen transition (ADR-0126). The `simple` one keeps the
-/// constants in `screen`.
-pub mod transition {
-    /// Length of the transition.
-    pub const FANCY_NS: u64 = 450_000_000;
-    /// How far a screen slides, as a fraction of the window width.
-    pub const FANCY_SLIDE: f32 = 0.15;
-    /// Scale an incoming screen starts at.
-    pub const FANCY_SCALE_IN: f32 = 1.06;
-    /// Scale an outgoing screen ends at.
-    pub const FANCY_SCALE_OUT: f32 = 0.94;
-    /// Width of the accent band, as a fraction of the window width.
-    pub const BAND_WIDTH: f32 = 0.22;
-    /// Opacity of the band at the middle of the transition.
-    pub const BAND_PEAK_OPACITY: f32 = 0.55;
-
-    // The variants of ADR-0129.
-    /// Length of `slices`.
-    pub const SLICES_NS: u64 = 500_000_000;
-    /// Length of `iris`.
-    pub const IRIS_NS: u64 = 600_000_000;
-    /// Length of `shards`.
-    pub const SHARDS_NS: u64 = 600_000_000;
-    /// Length of `shutter`.
-    pub const SHUTTER_NS: u64 = 450_000_000;
-    /// Length of `fade` (ADR-0191): to black in under half of it, a short hold while the
-    /// screens swap, back in the rest.
-    pub const FADE_NS: u64 = 300_000_000;
-    /// Where `fade` is whole black: from `FADE_BLACK.0` to `FADE_BLACK.1` of its length.
-    pub const FADE_BLACK: (f32, f32) = (0.45, 0.55);
-    /// Slide of the screens in `slices`, as a fraction of the window width.
-    pub const SLICES_SLIDE: f32 = 0.06;
-    /// Scales of the incoming and outgoing screens in `iris`.
-    pub const IRIS_SCALE_IN: f32 = 0.92;
-    pub const IRIS_SCALE_OUT: f32 = 1.08;
-    /// Scales of the incoming and outgoing screens in `shards`.
-    pub const SHARDS_SCALE_IN: f32 = 1.04;
-    pub const SHARDS_SCALE_OUT: f32 = 0.96;
-    /// Scale of the outgoing screen in `shutter`.
-    pub const SHUTTER_SCALE_OUT: f32 = 0.97;
-    /// Bars of `slices`.
-    pub const SLICE_COUNT: usize = 5;
-    /// Columns and rows of the tiles of `shards`; at most 64 together.
-    pub const SHARD_COLS: usize = 8;
-    pub const SHARD_ROWS: usize = 5;
-    /// Longest stagger between the shapes of a covering transition, as a fraction of its
-    /// length; at most `0.5 - GROW`.
-    pub const MAX_DELAY: f32 = 0.2;
-    /// How long one shape takes to grow or shrink, as a fraction of the transition.
-    pub const GROW: f32 = 0.3;
+/// How much the interface moves (ADR-0210, `general.animations`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Animations {
+    /// All of it.
+    #[default]
+    Full,
+    /// No springs, slides or parallax: only short fades.
+    Reduced,
+    /// At once. Loading indicators and hold rings still move: they show time and state.
+    Off,
 }
 
-/// Largest skew [`Theme::button_skew_degrees`] takes.
-pub const MAX_SKEW_DEGREES: f32 = 20.0;
+impl Animations {
+    pub const ALL: [Animations; 3] = [Animations::Full, Animations::Reduced, Animations::Off];
+
+    /// The name in settings files.
+    pub fn name(self) -> &'static str {
+        match self {
+            Animations::Full => "full",
+            Animations::Reduced => "reduced",
+            Animations::Off => "off",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Animations> {
+        Animations::ALL.into_iter().find(|a| a.name() == name)
+    }
+
+    /// The localization key of the mode's name.
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Animations::Full => "settings-option-animations-full",
+            Animations::Reduced => "settings-option-animations-reduced",
+            Animations::Off => "settings-option-animations-off",
+        }
+    }
+}
+
+/// Range of the animation speed setting (ADR-0210).
+pub const ANIMATION_SPEED_RANGE: (f32, f32) = (0.5, 2.0);
+
+/// What an animation of the interface lasts with the animations off: short enough to be at
+/// once, not zero, so progress (`elapsed / length`) stays a number.
+pub const INSTANT_MS: f32 = 1e-3;
 
 /// Range of the interface scale settings (ADR-0118).
 pub const UI_SCALE_RANGE: (f32, f32) = (0.75, 1.5);
@@ -965,13 +1068,16 @@ impl Theme {
         } else {
             1.0
         };
+        // The meaning colours are the same in every scheme.
+        let (success, warning, error, info) =
+            (hex(0x5ad68c), hex(0xffc94d), hex(0xff5c6c), hex(0x5cb8ff));
         Theme {
-            background: p.background,
+            background: p.background(),
             // Dense enough to read over a beatmap background (ADR-0119).
-            button_fill: alpha(p.raised, 0.78),
+            button_fill: alpha(p.raised(), 0.78),
             // A step lighter than the idle fill, not the accent: the accent is the selected
             // button's wash and outline (ADR-0136).
-            button_hover_fill: alpha(lighter(p.raised, 0.10), 0.85),
+            button_hover_fill: alpha(lighter(p.raised(), 0.10), 0.85),
             text: Color::WHITE,
             disabled_text: Color {
                 r: 1.0,
@@ -1030,7 +1136,7 @@ impl Theme {
                 a: 0.18,
             },
             song_panel_ratio: 0.375,
-            song_panel_fill: alpha(p.panel, 0.78),
+            song_panel_fill: alpha(p.panel(), 0.78),
             song_search_fill: Color {
                 r: 1.0,
                 g: 1.0,
@@ -1100,30 +1206,43 @@ impl Theme {
             mod_tile_pitch: 62.0,
             mod_column_gap: 10.0,
             mod_tile_text_scale: 1.25,
-            mod_multiplier_up: Color {
-                r: 1.0,
-                g: 0.4,
-                b: 0.4,
-                a: 1.0,
-            },
-            mod_multiplier_down: Color {
-                r: 0.698,
-                g: 1.0,
-                b: 0.4,
-                a: 1.0,
-            },
+            // Harder, scores more: red; easier: green, as lazer's.
+            mod_multiplier_up: error,
+            mod_multiplier_down: success,
             mod_backdrop_fill: Color {
                 r: 0.0,
                 g: 0.0,
                 b: 0.0,
                 a: 0.55,
             },
-            mod_column_fill: alpha(p.panel, 0.94),
+            mod_column_fill: alpha(p.panel(), 0.94),
             mod_column_header_height: 42.0,
             mod_column_pad: 7.0,
             mod_panel_top: 0.12,
             song_info_transition_ms: 400.0,
             song_info_text_fade_ms: 250.0,
+            menu_hover_ms: 500.0,
+            menu_expand_ms: 500.0,
+            menu_expand_delay_ms: 150.0,
+            menu_bar_fade_ms: 300.0,
+            menu_logo_open_ms: 300.0,
+            menu_logo_close_ms: 800.0,
+            menu_stable_open_ms: 350.0,
+            menu_stable_close_ms: 500.0,
+            menu_stable_hover_ms: 200.0,
+            logo_hover_ms: 500.0,
+            logo_press_ms: 1000.0,
+            logo_release_ms: 500.0,
+            logo_click_flash_ms: 1500.0,
+            logo_side_fade_in_ms: 65.0,
+            logo_particle_ms: 1400.0,
+            curtain_slat_ms: 180.0,
+            curtain_stagger_ms: 70.0,
+            results_overscroll_out_ms: 100.0,
+            results_overscroll_back_ms: 500.0,
+            results_hover_ms: 100.0,
+            results_scroll_ms: 200.0,
+            song_footer_away_ms: 250.0,
             toast_width: 300.0,
             toast_height: 56.0,
             toast_strip: 5.0,
@@ -1151,10 +1270,6 @@ impl Theme {
             caption_weight: 500,
             caption_width: 100,
             widget_pad: 12.0,
-            marquee_speed: 50.0,
-            marquee_pause_ms: 1000,
-            marquee_fade: 12.0,
-            marquee_wheel_step: 40.0,
             widget_toggle_width: 52.0,
             widget_toggle_height: 28.0,
             widget_knob_pad: 3.0,
@@ -1163,8 +1278,8 @@ impl Theme {
             widget_knob_height: 26.0,
             widget_value_width: 96.0,
             widget_value_gap: 16.0,
-            widget_accent_fill: alpha(p.accent, 0.85),
-            widget_popup_fill: alpha(p.raised, 0.97),
+            widget_accent_fill: alpha(p.primary, 0.85),
+            widget_popup_fill: alpha(p.raised(), 0.97),
             settings_margin: 32.0,
             settings_title_size: 40.0,
             settings_tab_size: 48.0,
@@ -1174,7 +1289,7 @@ impl Theme {
             settings_marker_size: 14.0,
             settings_panel_width: 560.0,
             settings_screen_shift: 0.05,
-            settings_panel_fill: alpha(p.panel, 0.9),
+            settings_panel_fill: alpha(p.panel(), 0.9),
             settings_dim_fill: Color {
                 r: 0.0,
                 g: 0.0,
@@ -1206,7 +1321,7 @@ impl Theme {
             toolbar_height: 40.0,
             toolbar_icon_share: 0.5,
             toolbar_gap: 2.0,
-            toolbar_fill: alpha(p.panel, 0.88),
+            toolbar_fill: alpha(p.panel(), 0.88),
             toolbar_clock_size: 18.0,
             toolbar_popup_ms: 200.0,
             toolbar_popup_slide: 10.0,
@@ -1253,32 +1368,38 @@ impl Theme {
             loader_cover_height: 64.0,
             loader_reveal_zone: 48.0,
             loader_row_scale: 0.8,
-            curtain_fill: p.raised,
+            curtain_fill: p.raised(),
             curtain_edge: 4.0,
             intro_backdrop: Color::rgb(0.0, 0.0, 0.0),
             scheme,
-            accent: p.accent,
+            accent: p.primary,
+            bg: p.bg,
+            primary: p.primary,
+            primary_light: p.primary_light,
+            control_accent: p.control_accent,
+            highlight: p.highlight,
+            success,
+            warning,
+            error,
+            info,
+            animations: Animations::Full,
+            hotkey_hints: true,
+            animation_speed: 1.0,
             ui_scale,
             button_radius: 8.0,
             panel_radius: 14.0,
-            button_skew_degrees: 10.0,
             outline_width: 2.0,
             effects: true,
-            button_sheen: 0.35,
             effect_speed: 0.3,
             glow_width: 14.0,
             glow_alpha: 0.55,
             glow_pulse: 0.35,
-            pattern_button: 0.35,
-            pattern_panel: 0.04,
-            pattern_hover: 1.6,
-            pattern_selected: 2.4,
-            button_shade: 0.8,
+            pattern_card: 0.35,
             button_tint_alpha: 0.25,
             pattern_alpha: 0.25,
             selection_alpha: 0.5,
             menu_button_tints: [
-                p.accent,
+                p.primary,
                 Color::rgb(0.40, 0.80, 1.0),
                 Color::rgb(0.93, 0.27, 0.40),
             ],
@@ -1311,14 +1432,14 @@ impl Theme {
             parallax_half_life: 0.04,
             background_blur: 12.0,
             menu_background_dim: 0.5,
-            logo: scheme.logo(p.accent),
+            logo: scheme.logo(p.primary),
             menu_lazer_tints: scheme.menu_tints(&p),
             menu_bar_fill: alpha(Color::rgb(0.13, 0.13, 0.15), 0.85),
             menu_lazer_icon_size: 30.0,
             menu_lazer_label_size: 15.0,
             menu_particle_colours: [Color::rgb(1.0, 0.62, 0.94), Color::rgb(0.72, 0.96, 0.88)],
-            menu_side_flash: alpha(p.accent, 0.6),
-            menu_panel_fill: alpha(p.panel, 0.62),
+            menu_side_flash: alpha(p.primary, 0.6),
+            menu_panel_fill: alpha(p.panel(), 0.62),
             menu_panel_pad: 28.0,
             cursor_size: 30.0,
             // Dark with a light rim (ADR-0167).
@@ -1351,6 +1472,8 @@ impl Theme {
             shadow_alpha: 0.45,
             shadow_radius: 10.0,
             shadow_offset: 3.0,
+            text_shadow_alpha: 0.5,
+            text_shadow_offset: 1.5,
             cursor_fx: CursorFx::default(),
             cursor_spin_delay_ms: 1500.0,
             cursor_spin_period_ms: 2600.0,
@@ -1387,7 +1510,7 @@ impl Theme {
             volume_tints: [
                 Color::rgb(0.35, 0.78, 0.88),
                 Color::rgb(0.133, 0.6, 0.733),
-                p.accent,
+                p.primary,
                 Color::rgb(0.55, 0.45, 0.95),
             ],
             volume_spark_ms: 650.0,
@@ -1418,17 +1541,146 @@ impl Theme {
         Theme { cursor_fx, ..self }
     }
 
-    /// The same theme with the buttons' and rows' skew at `degrees` (ADR-0130), held to
-    /// `[0, MAX_SKEW_DEGREES]`; not a number means the default.
-    pub fn with_skew(self, degrees: f32) -> Theme {
-        let degrees = if degrees.is_finite() {
-            degrees.clamp(0.0, MAX_SKEW_DEGREES)
-        } else {
-            Theme::new(self.scheme, self.ui_scale).button_skew_degrees
-        };
+    /// The same theme with the keys' hints shown or hidden.
+    pub fn with_hotkey_hints(self, hotkey_hints: bool) -> Theme {
         Theme {
-            button_skew_degrees: degrees,
+            hotkey_hints,
             ..self
+        }
+    }
+
+    /// The same theme with the animations in `mode` at `speed` (ADR-0210; held to
+    /// [`ANIMATION_SPEED_RANGE`], not a number means 1): the interface's durations are
+    /// divided by the speed, `Off` makes them [`INSTANT_MS`], `Reduced` and `Off` drop the
+    /// slides, pops and parallax. The caret's blink, a toast's stay, the loader's wait and
+    /// the menu cursor (its own settings) keep their times. Applied once, to a theme from
+    /// [`Theme::new`].
+    pub fn with_animations(self, mode: Animations, speed: f32) -> Theme {
+        let speed = if speed.is_finite() {
+            speed.clamp(ANIMATION_SPEED_RANGE.0, ANIMATION_SPEED_RANGE.1)
+        } else {
+            1.0
+        };
+        let mut t = Theme {
+            animations: mode,
+            animation_speed: speed,
+            ..self
+        };
+        let length = |ms: f32| match mode {
+            Animations::Off => INSTANT_MS,
+            Animations::Full | Animations::Reduced => ms / speed,
+        };
+        macro_rules! scale {
+            ($($field:ident),* $(,)?) => { $( t.$field = length(t.$field); )* };
+        }
+        scale!(
+            type_in_ms,
+            erase_pop_ms,
+            caret_fade_ms,
+            scrollbar_fade_ms,
+            song_scrollbar_ease_ms,
+            settings_tab_fade_ms,
+            star_colour_ease_ms,
+            song_row_ease_ms,
+            song_shift_ms,
+            song_thumbnail_fade_ms,
+            song_plate_fade_ms,
+            song_expand_ms,
+            song_score_enter_delay_ms,
+            song_score_enter_stagger_ms,
+            song_score_enter_ms,
+            song_board_ms,
+            toast_in_ms,
+            toast_out_ms,
+            song_info_transition_ms,
+            song_info_text_fade_ms,
+            mod_panel_in_ms,
+            mod_panel_out_ms,
+            mod_column_stagger_ms,
+            settings_panel_ms,
+            footer_slide_ms,
+            footer_hover_ms,
+            footer_press_ms,
+            footer_release_ms,
+            footer_slot_ms,
+            footer_flash_ms,
+            toolbar_popup_ms,
+            toolbar_slide_ms,
+            player_open_ms,
+            player_close_ms,
+            player_hover_ms,
+            player_press_ms,
+            player_bar_ms,
+            player_fill_ms,
+            player_swap_ms,
+            player_cover_ms,
+            player_outline_ms,
+            loader_fade_ms,
+            loader_grow_ms,
+            loader_column_ms,
+            loader_out_ms,
+            volume_in_ms,
+            volume_out_ms,
+            volume_value_ms,
+            volume_select_ms,
+            volume_spark_ms,
+            menu_hover_ms,
+            menu_expand_ms,
+            menu_expand_delay_ms,
+            menu_bar_fade_ms,
+            menu_logo_open_ms,
+            menu_logo_close_ms,
+            menu_stable_open_ms,
+            menu_stable_close_ms,
+            menu_stable_hover_ms,
+            logo_hover_ms,
+            logo_press_ms,
+            logo_release_ms,
+            logo_click_flash_ms,
+            logo_side_fade_in_ms,
+            logo_particle_ms,
+            curtain_slat_ms,
+            curtain_stagger_ms,
+            results_overscroll_out_ms,
+            results_overscroll_back_ms,
+            results_hover_ms,
+            results_scroll_ms,
+            song_footer_away_ms,
+        );
+        if mode != Animations::Full {
+            t.type_slide = 0.0;
+            t.erase_pop = 0.0;
+            t.song_score_enter_offset = 0.0;
+            t.mod_panel_distance = 0.0;
+            t.footer_pop = 0.0;
+            t.toolbar_popup_slide = 0.0;
+            t.player_slide = 0.0;
+            t.player_scale_from = 1.0;
+            t.player_press_scale = 1.0;
+            t.loader_card_from = 1.0;
+            t.volume_select_scale = 1.0;
+            t.volume_sparks = 0;
+            t.background_motion = 0.0;
+            t.parallax_background = 0.0;
+            t.parallax_menu = 0.0;
+        }
+        t
+    }
+
+    /// A token's milliseconds as whole nanoseconds, at least one: a divisor that is never
+    /// zero, also with the animations off ([`INSTANT_MS`] is 1 microsecond).
+    pub fn ns(ms: f32) -> u64 {
+        (f64::from(ms) * 1e6).round().max(1.0) as u64
+    }
+
+    /// A screen transition's length in nanoseconds, `ns` at speed 1 (ADR-0210): divided by
+    /// the speed, none with the animations off.
+    pub fn transition_ns(&self, ns: u64) -> u64 {
+        match self.animations {
+            Animations::Off => 0,
+            Animations::Full | Animations::Reduced => {
+                (ns as f64 / f64::from(self.animation_speed)).round() as u64
+            }
         }
     }
 
@@ -1445,47 +1697,35 @@ impl Theme {
         height / self.reference_height * self.ui_scale
     }
 
-    /// The pattern's strength for a button that is idle, lit by hover or selected, or for a
-    /// panel (ADR-0131): 0 with the effects off, so the shader skips it.
-    pub fn pattern(&self, level: PatternLevel) -> f32 {
-        if !self.effects {
-            return 0.0;
-        }
-        match level {
-            // Lit buttons keep the idle triangles (ADR-0136): see `pattern_gain`.
-            PatternLevel::Button | PatternLevel::Hover | PatternLevel::Selected => {
-                self.pattern_button
-            }
-            PatternLevel::Panel => self.pattern_panel,
-        }
+    /// The pattern's strength on the selected beatmap card (ADR-0131, ADR-0210): 0 with the
+    /// effects off, so the shader skips it.
+    pub fn pattern(&self) -> f32 {
+        if self.effects { self.pattern_card } else { 0.0 }
     }
 
-    /// How much brighter than idle a button's triangles are when it is lit by hover or
-    /// selected (ADR-0136): their strength stays the idle one, so they keep their pace.
-    pub fn pattern_gain(&self, level: PatternLevel) -> f32 {
-        match level {
-            PatternLevel::Hover => self.pattern_hover,
-            PatternLevel::Selected => self.pattern_selected,
-            PatternLevel::Button | PatternLevel::Panel => 1.0,
+    /// The shadow of light text or an icon of `colour` (ADR-0210): `None` when the shadows
+    /// are off, the colour is dark (relative luminance of its sRGB-encoded channels under
+    /// 0.5; dark text on light plates gets none) or nearly transparent. Otherwise a black
+    /// colour as strong as the shadow setting and the text's own opacity, and its offset
+    /// in pixels at `scale` pixels per reference unit.
+    pub fn text_shadow(&self, colour: Color, scale: f32) -> Option<(Color, [f32; 2])> {
+        let luminance = 0.2126 * colour.r + 0.7152 * colour.g + 0.0722 * colour.b;
+        if self.shadow <= 0.0 || colour.a < TEXT_SHADOW_MIN_ALPHA || luminance < 0.5 {
+            return None;
         }
-    }
-
-    /// The skew of buttons and rows in radians, within `[0, MAX_SKEW_DEGREES]`.
-    pub fn button_skew(&self) -> f32 {
-        self.button_skew_degrees
-            .clamp(0.0, MAX_SKEW_DEGREES)
-            .to_radians()
+        let alpha = (self.text_shadow_alpha * self.shadow * colour.a).min(0.95);
+        Some((
+            Color {
+                a: alpha,
+                ..Color::BLACK
+            },
+            [0.0, self.text_shadow_offset * scale],
+        ))
     }
 }
 
-/// Which of the theme's pattern strengths an element takes ([`Theme::pattern`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PatternLevel {
-    Button,
-    Panel,
-    Hover,
-    Selected,
-}
+/// Text fainter than this has no shadow (see [`Theme::text_shadow`]).
+const TEXT_SHADOW_MIN_ALPHA: f32 = 0.05;
 
 /// `colour` with its alpha multiplied by `opacity`.
 pub fn faded(colour: Color, opacity: f32) -> Color {
@@ -1522,15 +1762,116 @@ mod tests {
     }
 
     #[test]
-    fn the_default_keeps_the_pink_colours() {
+    fn the_default_is_slams_violet() {
         let theme = Theme::default();
-        assert_eq!(theme.scheme, ColourScheme::Pink);
-        assert_eq!(theme.accent, Color::rgb(1.0, 0.4, 0.7));
-        assert_eq!(theme.menu_button_tints[0], theme.accent);
+        assert_eq!(theme.scheme, ColourScheme::Slam);
+        assert_eq!(theme.primary, hex(0xa46cf5));
+        assert_eq!(theme.primary_light, hex(0xd0b4fb));
+        assert_eq!(theme.control_accent, hex(0xff6fb8));
+        assert_eq!(theme.highlight, hex(0xff9a5c));
+        assert_eq!(theme.accent, theme.primary);
+        assert_eq!(theme.background, theme.bg[0]);
         // Hover lightens the fill instead of washing it in the accent (ADR-0136).
         assert!(theme.button_hover_fill.r < 0.3);
         assert!(theme.button_hover_fill.r > theme.button_fill.r);
-        assert_eq!(theme.background, Color::rgb(0.07, 0.07, 0.10));
+    }
+
+    #[test]
+    fn pink_keeps_its_colours() {
+        let theme = Theme::new(ColourScheme::Pink, 1.0);
+        assert_eq!(theme.accent, Color::rgb(1.0, 0.4, 0.7));
+        assert_eq!(theme.menu_button_tints[0], theme.accent);
+    }
+
+    #[test]
+    fn every_scheme_has_lightening_background_steps_and_shared_meaning_colours() {
+        let luma = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+        let slam = Theme::default();
+        for scheme in ColourScheme::ALL {
+            let theme = Theme::new(scheme, 1.0);
+            for pair in theme.bg.windows(2) {
+                assert!(luma(pair[0]) < luma(pair[1]), "{scheme:?}");
+            }
+            assert!(
+                luma(theme.primary) < luma(theme.primary_light),
+                "{scheme:?}"
+            );
+            assert_eq!(
+                [theme.success, theme.warning, theme.error, theme.info],
+                [slam.success, slam.warning, slam.error, slam.info]
+            );
+        }
+    }
+
+    #[test]
+    fn animation_names_round_trip() {
+        for mode in Animations::ALL {
+            assert_eq!(Animations::from_name(mode.name()), Some(mode));
+        }
+        assert_eq!(Animations::from_name("none"), None);
+    }
+
+    #[test]
+    fn the_animation_speed_divides_the_durations() {
+        let theme = Theme::default();
+        let fast = theme.with_animations(Animations::Full, 2.0);
+        assert_eq!(fast.settings_panel_ms, theme.settings_panel_ms / 2.0);
+        assert_eq!(fast.toast_in_ms, theme.toast_in_ms / 2.0);
+        assert_eq!(fast.transition_ns(400), 200);
+        // Times that are not motion keep theirs.
+        assert_eq!(fast.toast_show_ms, theme.toast_show_ms);
+        assert_eq!(fast.caret_blink_ms, theme.caret_blink_ms);
+        assert_eq!(fast.cursor_press_in_ms, theme.cursor_press_in_ms);
+        assert_eq!(fast.player_slide, theme.player_slide);
+        let slow = theme.with_animations(Animations::Full, 9.0);
+        assert_eq!(slow.animation_speed, ANIMATION_SPEED_RANGE.1);
+        let odd = theme.with_animations(Animations::Full, f32::NAN);
+        assert_eq!(odd, theme);
+    }
+
+    #[test]
+    fn reduced_animations_keep_the_fades_and_drop_the_motion() {
+        let theme = Theme::default();
+        let reduced = theme.with_animations(Animations::Reduced, 1.0);
+        assert_eq!(reduced.settings_panel_ms, theme.settings_panel_ms);
+        assert_eq!(reduced.player_slide, 0.0);
+        assert_eq!(reduced.player_scale_from, 1.0);
+        assert_eq!(reduced.parallax_background, 0.0);
+        assert_eq!(reduced.background_motion, 0.0);
+        assert_eq!(reduced.transition_ns(400), 400);
+    }
+
+    #[test]
+    fn animations_off_are_instant_but_finite() {
+        let off = Theme::default().with_animations(Animations::Off, 0.5);
+        assert_eq!(off.settings_panel_ms, INSTANT_MS);
+        assert_eq!(off.volume_in_ms, INSTANT_MS);
+        assert!((0.0 / off.mod_panel_in_ms).is_finite());
+        assert_eq!(off.transition_ns(400), 0);
+        assert_eq!(off.mod_panel_distance, 0.0);
+    }
+
+    #[test]
+    fn the_menu_logo_curtain_and_results_motion_follows_the_speed_and_the_mode() {
+        let theme = Theme::default();
+        let fast = theme.with_animations(Animations::Full, 2.0);
+        assert_eq!(fast.menu_hover_ms, theme.menu_hover_ms / 2.0);
+        assert_eq!(fast.logo_press_ms, theme.logo_press_ms / 2.0);
+        assert_eq!(fast.curtain_slat_ms, theme.curtain_slat_ms / 2.0);
+        assert_eq!(fast.results_scroll_ms, theme.results_scroll_ms / 2.0);
+        assert_eq!(fast.song_footer_away_ms, theme.song_footer_away_ms / 2.0);
+        let off = theme.with_animations(Animations::Off, 1.0);
+        for ms in [
+            off.menu_logo_open_ms,
+            off.menu_stable_close_ms,
+            off.logo_particle_ms,
+            off.curtain_stagger_ms,
+            off.results_overscroll_back_ms,
+            off.results_hover_ms,
+        ] {
+            assert_eq!(ms, INSTANT_MS);
+            assert_eq!(Theme::ns(ms), 1_000);
+        }
     }
 
     #[test]
@@ -1551,16 +1892,42 @@ mod tests {
         assert_eq!(Theme::new(ColourScheme::Pink, f32::NAN).ui_scale, 1.0);
         let game = Theme::default().with_ui_scale(0.8);
         assert_eq!(game.scale(768.0), 0.8);
-        assert_eq!(game.scheme, ColourScheme::Pink);
+        assert_eq!(game.scheme, ColourScheme::Slam);
     }
 
     #[test]
-    fn the_skew_is_held_to_its_range() {
+    fn light_text_gets_a_shadow_and_dark_text_none() {
+        let theme = Theme::default();
+        let (colour, offset) = theme.text_shadow(Color::WHITE, 2.0).unwrap();
+        assert_eq!((colour.r, colour.g, colour.b), (0.0, 0.0, 0.0));
+        assert!((colour.a - theme.text_shadow_alpha * theme.shadow).abs() < 1e-6);
+        assert_eq!(offset, [0.0, theme.text_shadow_offset * 2.0]);
+        let (faint, _) = theme.text_shadow(faded(Color::WHITE, 0.5), 1.0).unwrap();
+        assert!((faint.a - colour.a * 0.5).abs() < 1e-6);
+        assert!(theme.text_shadow(Color::BLACK, 1.0).is_none());
+        assert!(theme.text_shadow(theme.bg[0], 1.0).is_none());
+        assert!(theme.text_shadow(faded(Color::WHITE, 0.01), 1.0).is_none());
+        let mut flat = theme;
+        flat.shadow = 0.0;
+        assert!(flat.text_shadow(Color::WHITE, 1.0).is_none());
+    }
+
+    #[test]
+    fn hotkey_hints_are_on_by_default_and_can_be_turned_off() {
+        let theme = Theme::default();
+        assert!(theme.hotkey_hints);
+        let off = theme.with_hotkey_hints(false);
+        assert!(!off.hotkey_hints);
+        assert!(off.with_hotkey_hints(true).hotkey_hints);
+        // Nothing else changes with it.
+        assert_eq!(off.with_hotkey_hints(true), theme);
+    }
+
+    #[test]
+    fn the_card_pattern_follows_the_effects() {
         let mut theme = Theme::default();
-        assert!((theme.button_skew() - 10f32.to_radians()).abs() < 1e-6);
-        theme.button_skew_degrees = 45.0;
-        assert!((theme.button_skew() - MAX_SKEW_DEGREES.to_radians()).abs() < 1e-6);
-        theme.button_skew_degrees = -5.0;
-        assert_eq!(theme.button_skew(), 0.0);
+        assert_eq!(theme.pattern(), theme.pattern_card);
+        theme.effects = false;
+        assert_eq!(theme.pattern(), 0.0);
     }
 }

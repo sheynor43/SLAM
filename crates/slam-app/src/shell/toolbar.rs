@@ -354,7 +354,6 @@ impl ShellState {
             if matches!(self.stack.top(), AppScreen::Results(_)) {
                 self.track_stop = true;
             }
-            self.stack.set_origin(Some(self.cursor));
             self.stack.navigate(Nav::Pop, now_ns);
         }
     }

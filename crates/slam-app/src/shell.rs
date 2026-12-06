@@ -50,7 +50,7 @@ use slam_ui::results::{
     Results, ResultsAction, ResultsData, ResultsInput, ResultsLayout, ResultsMods, ResultsSnapshot,
     ResultsView, StatKind,
 };
-use slam_ui::screen::{MAX_LAYERS, Nav, Navigated, Pose, ScreenStack, TransitionFx};
+use slam_ui::screen::{MAX_LAYERS, Nav, Navigated, Pose, ScreenStack};
 use slam_ui::settings_screen::panel::{
     PanelMotion, panel_layout, panel_pose, panel_width, push_backdrop, screen_shift,
 };
@@ -156,7 +156,6 @@ const MAX_TEXTURES: usize = 16
 /// black (ADR-0114).
 const MAX_SHAPES: usize = 1024
     + crate::play::fps::MAX_FPS_SHAPES
-    + slam_ui::screen::MAX_FX_SHAPES
     + 1
     + 2 * MAX_LAYERS
     + slam_ui::curtain::MAX_SPRITES
@@ -385,8 +384,6 @@ pub struct ShellSnapshot {
     /// How many language switches asked for views so far: a new one closes the curtain
     /// (ADR-0091).
     pub language_switch: u64,
-    /// The shapes over the layers during a fancy screen transition (ADR-0126, ADR-0129).
-    pub fx: Option<TransitionFx>,
     /// The settings panel over the screens, while it shows.
     pub panel: Option<PanelView>,
     /// The startup intro over everything, while it shows (ADR-0114).
@@ -1494,7 +1491,6 @@ impl ShellState {
         self.set_loading(false);
         if let Some(id) = started {
             let play = AppScreen::Play(id);
-            self.stack.set_origin(Some(self.cursor));
             if matches!(self.stack.top(), AppScreen::Loader(_)) {
                 self.replace_loader(play, now_ns);
                 return;
@@ -1510,7 +1506,6 @@ impl ShellState {
         } else if matches!(self.stack.top(), AppScreen::Loader(_)) {
             // Not started: back to the song select.
             self.commit_loader_now();
-            self.stack.set_origin(Some(self.cursor));
             self.stack.navigate(Nav::Pop, now_ns);
         }
     }
@@ -1526,7 +1521,6 @@ impl ShellState {
         if self.playing() {
             // Navigation: the data nobody else holds goes now.
             self.held_results.retain(|data| Arc::strong_count(data) > 1);
-            self.stack.set_origin(Some(self.cursor));
             self.stack.navigate(after_play(results), now_ns);
             if let AppScreen::Results(results) = self.stack.top() {
                 self.held_results.push(results.share());
@@ -2835,39 +2829,6 @@ impl ShellState {
         }
     }
 
-    /// The sideways share of a wheel event (ADR-0148): the horizontal wheel and Shift +
-    /// the vertical wheel move the texts under the pointer, on the settings panel when it
-    /// is open and the pointer is over it, else on the song select when it is the top
-    /// screen. A sideways event does not also scroll vertically: Shift + wheel and a
-    /// purely horizontal event are consumed; a diagonal one without Shift scrolls on by
-    /// its `y`. Returns whether the event is consumed.
-    fn text_wheel(&mut self, x: f32, y: f32, now_ns: u64) -> bool {
-        let shift = self.mods().contains(Mods::SHIFT);
-        // Shift + wheel down moves towards the end, as in browsers.
-        let notches = if shift { x - y } else { x };
-        let over_panel = self.panel.as_ref().filter(|p| p.motion.is_open()).map(|p| {
-            let width = self.settings_layout.width();
-            self.cursor[0] < width + p.motion.shift(now_ns, width)
-        });
-        let song_select = matches!(self.stack.top(), AppScreen::SongSelect);
-        let target = match (over_panel, &mut self.panel) {
-            (Some(true), Some(panel)) => {
-                if notches != 0.0 {
-                    panel.screen.scroll_text(notches);
-                }
-                true
-            }
-            _ if song_select => {
-                if notches != 0.0 {
-                    self.song_select.scroll_text(notches);
-                }
-                true
-            }
-            _ => false,
-        };
-        y == 0.0 || (shift && target)
-    }
-
     pub fn handle(&mut self, events: &[InputEvent], now_ns: u64) -> Navigated {
         for event in events {
             // The shell takes window modes from the window itself (`Shell::sync_window`).
@@ -2885,11 +2846,6 @@ impl ShellState {
             // The toolbar over the menus, and the pin toggle of the settings rows
             // (ADR-0168).
             if self.toolbar_input(event.kind, now_ns) || self.pin_input(event.kind, now_ns) {
-                continue;
-            }
-            if let InputKind::MouseWheel { x, y } = event.kind
-                && self.text_wheel(x, y, now_ns)
-            {
                 continue;
             }
             if self.intro_input(event.kind, now_ns) {
@@ -3059,11 +3015,10 @@ impl ShellState {
             if open_panel {
                 self.open_settings(now_ns);
             }
-            if let Some(nav) = nav {
-                self.stack.set_origin(Some(self.cursor));
-                if self.stack.navigate(nav, now_ns) == Navigated::Exit {
-                    return Navigated::Exit;
-                }
+            if let Some(nav) = nav
+                && self.stack.navigate(nav, now_ns) == Navigated::Exit
+            {
+                return Navigated::Exit;
             }
         }
         Navigated::Stay
@@ -3175,6 +3130,7 @@ impl ShellState {
         let menu_style = self.live_settings().general.menu_style.ui();
         if let AppScreen::Menu(menu) = self.stack.top_mut() {
             menu.set_style(menu_style);
+            menu.set_motion(&self.theme);
             let audio = slam_ui::menu::LogoAudio {
                 track_ms: self.menu_track_ms,
                 timing: timing.as_ref().filter(|_| self.menu_track.is_some()),
@@ -3188,14 +3144,17 @@ impl ShellState {
             timing: timing.as_ref().filter(|_| own),
             spectrum,
         };
+        self.song_select.set_logo_motion(&self.theme);
         self.song_select.tick_logo(now_ns, &audio, effects);
         // The main menu shows the menu music's beatmap or the skin's background
         // (ADR-0119); the other screens the song select's selection.
         let live_general = &self.editing.as_ref().unwrap_or(&self.settings).general;
         let menu_background = live_general.menu_background;
-        // Transitions started from now on; one running keeps its style (ADR-0126).
-        self.stack.set_style(live_general.transitions);
-        self.stack.set_length(live_general.transition_length as f32);
+        // Transitions started from now on; one running keeps its length (ADR-0210).
+        self.stack.set_animations(
+            self.theme.animations,
+            self.theme.transition_ns(slam_ui::screen::TRANSITION_NS),
+        );
         let on_menu = matches!(self.stack.top(), AppScreen::Menu(_));
         snapshot.menu_background = menu_background != MenuBackground::None;
         snapshot.parallax = if live_general.parallax_enabled {
@@ -3221,7 +3180,6 @@ impl ShellState {
             );
             snapshot.background = backgrounds.tick_source(now_ns, source);
         }
-        snapshot.fx = self.stack.fx(now_ns);
         self.tick_thumbnails(&mut snapshot.thumbnails);
         // The cursor's style as edited in the settings screen counts at once (ADR-0124).
         let cursor_style = self
@@ -5514,6 +5472,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             self.theme = views.theme;
             languages.give_back(views);
         }
+        self.swap.set_motion(&self.theme);
         self.swap.advance(now, || {
             glyphs_pending(
                 &mut self.glyphs,
@@ -5994,13 +5953,6 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         }
         // Last, over every screen and the play (ADR-0060).
         let overlay_from = (self.shapes.len() as u32, self.text.len() as u32);
-        // A fancy transition's shapes cross over the layers; not without effects, except
-        // the black of a fade, which is the transition itself (ADR-0189).
-        if let Some(fx) = &snapshot.fx
-            && (self.theme.effects || fx.style == slam_ui::screen::TransitionStyle::Fade)
-        {
-            fx.push(&mut self.shapes, &self.theme, r.white, width, height);
-        }
         // Over every screen and the panel, under the curtain and the FPS counter; its
         // outlines are drawn last, over them, while the letters are outlined.
         if let (Some(view), Some(intro)) = (&self.intro, &snapshot.intro) {
@@ -6611,7 +6563,8 @@ pub fn interface_theme(live: &Settings, committed: &Settings) -> Theme {
     let general = &live.general;
     let mut theme = Theme::new(general.colour_scheme, committed.general.menu_scale)
         .with_effects(general.effects)
-        .with_skew(general.skew)
+        .with_animations(general.animations, general.animation_speed as f32)
+        .with_hotkey_hints(general.show_hotkey_hints)
         .with_shadow(if general.shadows {
             general.shadow_strength as f32
         } else {

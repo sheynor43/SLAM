@@ -13,12 +13,13 @@ use crate::theme::Theme;
 pub const SLATS: usize = 10;
 /// The most sprites [`Curtain::push`] writes: a body and an edge per slat.
 pub const MAX_SPRITES: usize = 2 * SLATS;
-/// How long one slat takes to slide.
+/// How long one slat takes to slide, at the theme's default (`Theme::curtain_slat_ms`).
 pub const SLAT_NS: u64 = 180_000_000;
 /// How much later the outermost slats start than the centre ones: closing or opening takes
-/// `SLAT_NS + STAGGER_NS` (250 ms, ARCHITECTURE §12).
+/// `SLAT_NS + STAGGER_NS` (250 ms, ARCHITECTURE §12); the theme's default
+/// (`Theme::curtain_stagger_ms`).
 pub const STAGGER_NS: u64 = 70_000_000;
-/// How long one phase, closing or opening, takes.
+/// How long one phase, closing or opening, takes, at the theme's defaults.
 pub const PHASE_NS: u64 = SLAT_NS + STAGGER_NS;
 /// The longest the curtain stays closed waiting: it opens then whatever is ready.
 pub const HOLD_LIMIT_NS: u64 = 1_000_000_000;
@@ -37,6 +38,9 @@ pub struct Curtain {
     phase: Phase,
     /// Asked to close while opening: closes again once open.
     close_again: bool,
+    /// The theme's slat and stagger lengths in ns (ADR-0210), see [`Curtain::set_motion`].
+    slat_ns: u64,
+    stagger_ns: u64,
 }
 
 impl Default for Curtain {
@@ -51,7 +55,21 @@ impl Curtain {
         Curtain {
             phase: Phase::Open,
             close_again: false,
+            slat_ns: SLAT_NS,
+            stagger_ns: STAGGER_NS,
         }
+    }
+
+    /// Takes the slat and stagger lengths of `theme` (ADR-0210), for the phases that
+    /// start from now on; an `Off` theme makes them a microsecond each.
+    pub fn set_motion(&mut self, theme: &Theme) {
+        self.slat_ns = Theme::ns(theme.curtain_slat_ms);
+        self.stagger_ns = Theme::ns(theme.curtain_stagger_ms);
+    }
+
+    /// How long one phase, closing or opening, takes now.
+    pub fn phase_ns(&self) -> u64 {
+        self.slat_ns + self.stagger_ns
     }
 
     /// Starts closing at `now_ns`. Closing or closed already, nothing changes; while opening,
@@ -70,7 +88,7 @@ impl Curtain {
         match self.phase {
             Phase::Open => {}
             Phase::Closing { from_ns } => {
-                if now_ns.saturating_sub(from_ns) >= PHASE_NS {
+                if now_ns.saturating_sub(from_ns) >= self.phase_ns() {
                     self.phase = Phase::Closed { since_ns: now_ns };
                 }
             }
@@ -80,7 +98,7 @@ impl Curtain {
                 }
             }
             Phase::Opening { from_ns } => {
-                if now_ns.saturating_sub(from_ns) >= PHASE_NS {
+                if now_ns.saturating_sub(from_ns) >= self.phase_ns() {
                     self.phase = Phase::Open;
                     if std::mem::take(&mut self.close_again) {
                         self.phase = Phase::Closing { from_ns: now_ns };
@@ -127,7 +145,7 @@ impl Curtain {
                 Phase::Closed { .. } => rect(x, 0.0, w, height, theme.curtain_fill),
                 Phase::Closing { from_ns } => {
                     // Down from the top: the leading edge at the bottom.
-                    let bottom = height * slat(i, from_ns, now_ns);
+                    let bottom = height * self.slat(i, from_ns, now_ns);
                     rect(x, 0.0, w, bottom, theme.curtain_fill);
                     rect(
                         x,
@@ -139,22 +157,22 @@ impl Curtain {
                 }
                 Phase::Opening { from_ns } => {
                     // On down and out: the leading edge at the top.
-                    let top = height * slat(i, from_ns, now_ns);
+                    let top = height * self.slat(i, from_ns, now_ns);
                     rect(x, top, w, height - top, theme.curtain_fill);
                     rect(x, top, w, edge.min(height - top), theme.widget_accent_fill);
                 }
             }
         }
     }
-}
 
-/// How far slat `i` of a phase that started at `from_ns` has slid at `now_ns`, 0 to 1,
-/// eased: the centre slats start first, the outer ones up to [`STAGGER_NS`] later.
-fn slat(i: usize, from_ns: u64, now_ns: u64) -> f32 {
-    let half = (SLATS - 1) as f32 / 2.0;
-    let off_centre = (i as f32 - half).abs() / half;
-    let delay = (STAGGER_NS as f32 * off_centre) as u64;
-    ease_out_cubic(progress(from_ns + delay, now_ns, SLAT_NS))
+    /// How far slat `i` of a phase that started at `from_ns` has slid at `now_ns`, 0 to 1,
+    /// eased: the centre slats start first, the outer ones up to the stagger later.
+    fn slat(&self, i: usize, from_ns: u64, now_ns: u64) -> f32 {
+        let half = (SLATS - 1) as f32 / 2.0;
+        let off_centre = (i as f32 - half).abs() / half;
+        let delay = (self.stagger_ns as f32 * off_centre) as u64;
+        ease_out_cubic(progress(from_ns + delay, now_ns, self.slat_ns))
+    }
 }
 
 #[cfg(test)]

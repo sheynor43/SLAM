@@ -14,7 +14,6 @@ use super::{
     RowSpec, RowWidget, SettingsLayout, SettingsScreen, SettingsSnapshot, icons,
 };
 use crate::anim::{Towards, ease_out_cubic};
-use crate::marquee::{Marquee, MarqueeParams, ScrollTracker, push_marquee};
 use crate::menu::Rect;
 use crate::menu::view::{Frame, Line, Typesetter};
 use crate::screen::Pose;
@@ -201,13 +200,14 @@ impl KeyLines {
         pad: f32,
         colour: Color,
         glyphs: &mut GlyphCache,
+        theme: &Theme,
     ) {
         let mut x = pad;
         for prefix in self.prefixes(value) {
-            push_left(text, prefix, rect, x, colour, glyphs);
+            push_left(text, prefix, rect, x, colour, glyphs, theme);
             x += prefix.layout.width();
         }
-        push_left(text, self.line(value), rect, x, colour, glyphs);
+        push_left(text, self.line(value), rect, x, colour, glyphs, theme);
     }
 }
 
@@ -374,11 +374,8 @@ pub struct SettingsView {
     views: Vec<RowView>,
     /// Per row: the lines of its hint, empty without one.
     hints: Vec<Vec<Line>>,
-    /// The ride of each row's name, and of each line of its hint (ADR-0148).
-    label_rides: Vec<Marquee>,
-    hint_rides: Vec<Vec<Marquee>>,
-    /// Applies the snapshot's sideways wheel and drags to the marquees.
-    scroll_tracker: ScrollTracker,
+    /// The width each row's name is cut to with an ellipsis (ADR-0210), pixels.
+    label_room: Vec<f32>,
     value: Option<ValueButton>,
     keys: KeyLines,
     /// The rows whose names can change, with their static labels.
@@ -540,16 +537,9 @@ impl SettingsView {
                         .collect()
                 })
                 .collect(),
-            label_rides: vec![Marquee::default(); rows.len()],
-            hint_rides: Vec::new(),
-            scroll_tracker: ScrollTracker::default(),
+            label_room: vec![f32::INFINITY; rows.len()],
             theme,
         };
-        view.hint_rides = view
-            .hints
-            .iter()
-            .map(|lines| vec![Marquee::default(); lines.len()])
-            .collect();
         view.lay_out();
         view.warm_dynamic();
         view
@@ -645,6 +635,7 @@ impl SettingsView {
             pad,
             faded(theme.text, opacity),
             glyphs,
+            &theme,
         );
         match (view, widget) {
             (RowView::Toggle(view), RowWidget::Toggle(toggle)) => {
@@ -717,6 +708,7 @@ impl SettingsView {
     }
 
     /// Draws row `row`'s name in `rect`, `pad` from its left edge.
+    #[allow(clippy::too_many_arguments)]
     pub fn push_label(
         &self,
         text: &mut SpriteBatch,
@@ -725,9 +717,10 @@ impl SettingsView {
         rect: &Rect,
         pad: f32,
         colour: Color,
+        theme: &Theme,
     ) {
         if let Some(line) = self.labels.get(row) {
-            push_left(text, line, rect, pad, colour, glyphs);
+            push_left(text, line, rect, pad, colour, glyphs, theme);
         }
     }
 
@@ -739,56 +732,13 @@ impl SettingsView {
             .map(|line| line.layout.width())
     }
 
-    /// Row `row`'s name ride, read-only. For tests.
-    #[doc(hidden)]
-    pub fn label_ride(&self, row: usize) -> Option<&Marquee> {
-        self.label_rides.get(row)
-    }
-
-    /// The ride of line `line` of row `row`'s hint, read-only. For tests.
-    #[doc(hidden)]
-    pub fn hint_ride(&self, row: usize, line: usize) -> Option<&Marquee> {
-        self.hint_rides.get(row)?.get(line)
-    }
-
-    /// The rides of the dropdown at `row` (its box's, then its options'), read-only. For
-    /// tests.
-    #[doc(hidden)]
-    pub fn dropdown_rides(&self, row: usize) -> Option<Vec<Marquee>> {
-        match self.views.get(row)? {
-            RowView::Dropdown(view) => Some(view.marquees().copied().collect()),
-            _ => None,
-        }
-    }
-
-    /// Forgets where the marquees were drawn, but for the dropdown of row `keep`: a text
-    /// not drawn again takes no input.
-    fn clear_ride_windows(&mut self, keep: Option<usize>) {
-        for ride in self
-            .label_rides
-            .iter_mut()
-            .chain(self.hint_rides.iter_mut().flatten())
-        {
-            ride.place(Rect::default());
-        }
-        for (i, view) in self.views.iter_mut().enumerate() {
-            if let RowView::Dropdown(view) = view
-                && keep != Some(i)
-            {
-                for ride in view.marquees_mut() {
-                    ride.place(Rect::default());
-                }
-            }
-        }
-    }
-
     fn lay_out(&mut self) {
         let Frame { width, height } = self.frame;
         self.layout = SettingsLayout::new(width, height, &self.theme);
         let scale = self.layout.scale;
         let text = self.theme.widget_text_size * scale;
-        // Every text class has one size: a name that does not fit its column rides
-        // (ADR-0148, ADR-0173).
+        // Every text class has one size: a name that does not fit its column is cut with
+        // an ellipsis (ADR-0173, ADR-0210).
         let caption = self.theme.caption_face(scale);
         for (line, whole) in self.labels.iter_mut().zip(&self.label_texts) {
             line.text.clone_from(whole);
@@ -827,6 +777,7 @@ impl SettingsView {
                     .lay_out_face(line, self.theme.heading_face(text));
             }
         }
+        self.cut_rows();
         if let Some(value) = &mut self.value {
             let mut probe = Line::new(&ELLIPSIS.to_string());
             self.type_setter
@@ -834,6 +785,30 @@ impl SettingsView {
             value.ellipsis = probe.layout.width();
         }
         self.lay_out_value();
+    }
+
+    /// Cuts every row's name and hint lines to their boxes with an ellipsis (ADR-0210):
+    /// the boxes are the same for every slot, so this runs when the layout changes.
+    fn cut_rows(&mut self) {
+        let scale = self.layout.scale;
+        let pad = self.theme.widget_pad * scale;
+        let (caption, note) = (self.theme.caption_face(scale), self.theme.note_face(scale));
+        for i in 0..self.labels.len() {
+            let boxes = self.row_boxes(&self.layout, i, 0);
+            let label = if matches!(self.views.get(i), Some(RowView::Note)) {
+                self.layout.row(0)
+            } else {
+                boxes.label
+            };
+            let room = (label.width - 2.0 * pad).max(0.0);
+            self.label_room[i] = room;
+            self.type_setter
+                .lay_out_ellipsis(&mut self.labels[i], caption, room, 1);
+            for (line, rect) in self.hints[i].iter_mut().zip(boxes.hints) {
+                let room = (rect.width - 2.0 * pad).max(0.0);
+                self.type_setter.lay_out_ellipsis(line, note, room, 1);
+            }
+        }
     }
 
     /// Copies the runtime names of the dynamic rows from the snapshot into their reserved
@@ -866,7 +841,8 @@ impl SettingsView {
                 whole.push(ELLIPSIS);
             }
             line.text.clone_from(whole);
-            self.type_setter.lay_out_face(line, caption);
+            let room = self.label_room.get(*row).copied().unwrap_or(f32::INFINITY);
+            self.type_setter.lay_out_ellipsis(line, caption, room, 1);
         }
     }
 
@@ -1033,34 +1009,6 @@ impl SettingsView {
             .scrolled(snapshot.scroll);
         let (theme, opacity) = (self.theme, pose.opacity);
         let pad = theme.widget_pad * layout.scale;
-        let params = MarqueeParams::new(&theme, layout.scale);
-        // The marquees take the sideways wheel and drags first, by the windows of the last
-        // frame; then the windows are cleared for this frame's texts to set. An open list
-        // covers the rows: only its own texts take input then.
-        let open = snapshot.widgets[..snapshot.len.min(MAX_ROWS)]
-            .iter()
-            .position(|w| matches!(w, RowWidget::Dropdown(d) if d.is_open()));
-        if open.is_some() {
-            self.clear_ride_windows(open);
-        }
-        self.scroll_tracker.apply(
-            &snapshot.text,
-            now_ns,
-            &params,
-            self.label_rides
-                .iter_mut()
-                .chain(self.hint_rides.iter_mut().flatten())
-                .chain(
-                    self.views
-                        .iter_mut()
-                        .flat_map(|view| match view {
-                            RowView::Dropdown(view) => Some(view.marquees_mut()),
-                            _ => None,
-                        })
-                        .flatten(),
-                ),
-        );
-        self.clear_ride_windows(None);
 
         let search = layout.search();
         let field = faded(theme.button_fill, opacity);
@@ -1081,6 +1029,7 @@ impl SettingsView {
                 pad,
                 faded(theme.disabled_text, opacity),
                 glyphs,
+                &theme,
             );
         } else {
             // The newest character slides in; an erase pops the text (ADR-0167).
@@ -1090,11 +1039,13 @@ impl SettingsView {
                 search.x + pad,
                 search.y + (search.height - line.layout.height()) / 2.0,
             ];
-            slam_text::push_layout_styled(
+            crate::text::push_text_styled(
                 text,
                 &line.layout,
                 position,
+                faded(theme.text, opacity),
                 glyphs,
+                &theme,
                 crate::typing::styler(&line.layout, faded(theme.text, opacity), pose),
             );
         }
@@ -1120,7 +1071,7 @@ impl SettingsView {
                 layout.scale,
             );
         }
-        let pointer = snapshot.text.pointer;
+        let pointer = snapshot.pointer;
         let mut hovered = None;
         let fade = (theme.settings_tab_fade_ms.max(0.0) * 1.0e6) as u64;
         for i in 0..self.tabs.len().min(MAX_SECTIONS) {
@@ -1174,6 +1125,7 @@ impl SettingsView {
                 theme.settings_tab_icon_share,
                 faded(theme.text, opacity * alpha),
                 icons::icon(i),
+                &theme,
             );
         }
         self.tabs_ready = true;
@@ -1236,6 +1188,7 @@ impl SettingsView {
                 pad,
                 faded(theme.text, opacity * fraction),
                 glyphs,
+                &theme,
             );
         }
         for i in 0..snapshot.len.min(self.meta.len()) {
@@ -1292,6 +1245,7 @@ impl SettingsView {
                     pad,
                     faded(theme.disabled_text, opacity),
                     glyphs,
+                    &theme,
                 );
                 continue;
             }
@@ -1317,16 +1271,14 @@ impl SettingsView {
             } else {
                 theme.text
             };
-            push_marquee(
+            push_left(
                 text,
                 &self.labels[i],
                 &label,
                 pad,
                 faded(label_colour, opacity),
                 glyphs,
-                &mut self.label_rides[i],
-                &params,
-                now_ns,
+                &theme,
             );
             let widget_opacity = if disabled {
                 opacity * DISABLED_OPACITY
@@ -1341,6 +1293,7 @@ impl SettingsView {
                     pad,
                     faded(theme.disabled_text, opacity),
                     glyphs,
+                    &theme,
                 );
             }
             let widget = layout.widget(slot);
@@ -1374,10 +1327,25 @@ impl SettingsView {
                     );
                     let text_colour = faded(theme.text, opacity);
                     if key.is_listening() {
-                        push_left(text, &self.keys.prompt, &widget, pad, text_colour, glyphs);
+                        push_left(
+                            text,
+                            &self.keys.prompt,
+                            &widget,
+                            pad,
+                            text_colour,
+                            glyphs,
+                            &theme,
+                        );
                     } else {
-                        self.keys
-                            .push(text, key.value(), &widget, pad, text_colour, glyphs);
+                        self.keys.push(
+                            text,
+                            key.value(),
+                            &widget,
+                            pad,
+                            text_colour,
+                            glyphs,
+                            &theme,
+                        );
                     }
                 }
                 // A hint takes the room of a button too.
@@ -1399,7 +1367,15 @@ impl SettingsView {
                         Some(value) if value.row == i && !value.seen.is_empty() => &value.line,
                         _ => &*line,
                     };
-                    push_left(text, line, &widget, pad, faded(theme.text, opacity), glyphs);
+                    push_left(
+                        text,
+                        line,
+                        &widget,
+                        pad,
+                        faded(theme.text, opacity),
+                        glyphs,
+                        &theme,
+                    );
                 }
                 (RowView::Toggle(view), RowWidget::Toggle(toggle)) => {
                     let bounds = ToggleLayout::new(layout.row(slot), &theme, layout.scale);
@@ -1435,20 +1411,15 @@ impl SettingsView {
             }
             if hinted {
                 let lines = &self.hints[i];
-                for (line, (ride, rect)) in lines
-                    .iter()
-                    .zip(self.hint_rides[i].iter_mut().zip(boxes.hints))
-                {
-                    push_marquee(
+                for (line, rect) in lines.iter().zip(boxes.hints) {
+                    push_left(
                         text,
                         line,
                         &rect,
                         pad,
                         faded(theme.disabled_text, opacity),
                         glyphs,
-                        ride,
-                        &params,
-                        now_ns,
+                        &theme,
                     );
                 }
             }
@@ -1461,6 +1432,7 @@ impl SettingsView {
                 pad,
                 faded(theme.disabled_text, opacity),
                 glyphs,
+                &theme,
             );
         }
         // The scrollbar over the rows, under an open list.
@@ -1475,7 +1447,7 @@ impl SettingsView {
             white,
             &bar,
             snapshot.scroll,
-            snapshot.text.pointer,
+            snapshot.pointer,
             snapshot.scrollbar_held,
             opacity,
             &theme,
@@ -1511,6 +1483,7 @@ impl SettingsView {
                 pad,
                 faded(theme.text, opacity),
                 glyphs,
+                &theme,
             );
             return Some(split);
         }
@@ -1549,6 +1522,7 @@ impl SettingsView {
             pad,
             colour,
             glyphs,
+            theme,
         );
         self.keys.push(
             text,
@@ -1557,9 +1531,18 @@ impl SettingsView {
             pad,
             colour,
             glyphs,
+            theme,
         );
         if let Some(other) = conflict.other.and_then(|row| self.labels.get(row)) {
-            push_left(text, other, &layout.dialog_row(2), pad, colour, glyphs);
+            push_left(
+                text,
+                other,
+                &layout.dialog_row(2),
+                pad,
+                colour,
+                glyphs,
+                theme,
+            );
         }
         let [keep, apply] = layout.conflict_buttons();
         for (rect, line, chosen) in [
@@ -1578,7 +1561,7 @@ impl SettingsView {
             };
             let fill_colour = faded(fill_colour, opacity);
             draw(shapes, white, &rect, fill_colour, look, theme, layout.scale);
-            push_left(text, line, &rect, pad, colour, glyphs);
+            push_left(text, line, &rect, pad, colour, glyphs, theme);
         }
     }
 }

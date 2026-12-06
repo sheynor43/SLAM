@@ -16,7 +16,7 @@ use slam_render::atlas::UvRect;
 use slam_render::shape::{Shape, ShapeBatch};
 use slam_render::sprite::SpriteBatch;
 use slam_render::upload::TextureHandle;
-use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey, push_layout};
+use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
 use super::info_panel::InfoPanel;
 use super::mod_select::{
@@ -27,7 +27,6 @@ use super::{
     FooterButton, FooterState, MAX_VISIBLE_ROWS, ModColumns, ModSelectSnapshot, Row, SearchQuery,
     SongList, SongSelectLayout, SongSelectSnapshot, SongSelectStatus, Thumbs, can_choose_folder,
 };
-use crate::marquee::{Marquee, MarqueeParams, ScrollTracker, push_marquee};
 use crate::menu::Rect;
 use crate::menu::view::{Face, Frame, Line, Typesetter};
 use crate::screen::Pose;
@@ -40,6 +39,9 @@ const ELLIPSIS: char = '\u{2026}';
 pub(super) const TEXT_CAPACITY: usize = 256;
 /// How much of its colour a dimmed element keeps: the mod tiles under the expanded settings
 /// panel, an inactive panel header.
+/// Line height of a two-line title: tighter than the font's own so that both lines and the
+/// mapper fit the fixed row height (ADR-0210).
+const TWO_LINE_HEIGHT: f32 = 0.9;
 const DIMMED: f32 = 0.35;
 /// Thumbnails whose fade-in start is remembered: the memory cache's size (ADR-0127).
 pub(crate) const FADES: usize = 64;
@@ -62,9 +64,6 @@ pub struct Splits {
     /// Under it the panel; over it the floating settings panel.
     pub popup: Option<(u32, u32)>,
 }
-
-/// How long the screen may go undrawn before its footer slides in again.
-const FOOTER_AWAY_NS: u64 = 250_000_000;
 
 /// The screen's localised texts, already formatted.
 #[derive(Clone)]
@@ -147,11 +146,11 @@ struct RowSlot {
     /// frame lays a text out again only when the number it rolls to changed.
     rolled_stars: i32,
     rolled_pp: i32,
-    /// Room of the text that rides (the mapper of a set, the name of a difficulty), as
-    /// filled.
+    /// Room of the texts cut with an ellipsis (the title and the mapper of a set, the name
+    /// of a difficulty), as filled.
     avail: f32,
-    /// The ride of that text (ADR-0148).
-    marquee: Marquee,
+    /// How many lines the set's title may take: 2 while the set is selected (ADR-0210).
+    title_lines: u32,
     /// Whether the texts' glyphs were asked of the cache since they were laid out, so a
     /// row about to scroll in has them ready.
     requested: bool,
@@ -172,7 +171,7 @@ impl RowSlot {
             rolled_stars: i32::MIN,
             rolled_pp: i32::MIN,
             avail: 0.0,
-            marquee: Marquee::default(),
+            title_lines: 1,
             requested: false,
         }
     }
@@ -285,8 +284,6 @@ pub struct SongSelectView {
     thumbs_on: bool,
     /// The list scrollbar's fades (ADR-0174).
     bar_look: crate::scrollbar::ScrollbarLook,
-    /// Applies the snapshot's sideways wheel and drags to the rows' marquees.
-    scroll_tracker: ScrollTracker,
 }
 
 impl std::fmt::Debug for SongSelectView {
@@ -333,7 +330,7 @@ impl ThumbGeometry {
 }
 
 /// The part of an image a full-plate thumbnail shows (ADR-0174): the image covers the
-/// shape's bounding box (`width` plus the skew's lean over `full_height`) as `cover` does,
+/// shape (`width` by `full_height`) as `cover` does,
 /// centred, and the shape shows the rows `top` to `bottom` (fractions of `full_height`,
 /// for a plate scrolled part-way out of the list). `uv` is the image's place in its
 /// texture and `image` its size in pixels. The scale stays the same whatever is cut off.
@@ -342,20 +339,16 @@ pub(crate) fn plate_uv(
     image: [f32; 2],
     width: f32,
     full_height: f32,
-    tan: f32,
     (top, bottom): (f32, f32),
 ) -> UvRect {
-    let lean = tan.abs();
-    let box_full = (width + lean * full_height).max(f32::EPSILON);
-    let box_cut = width + lean * full_height * (bottom - top).clamp(0.0, 1.0);
-    let target = box_full / full_height.max(f32::EPSILON);
+    let target = width.max(f32::EPSILON) / full_height.max(f32::EPSILON);
     let aspect = image[0] / image[1].max(1.0);
     let (keep_u, keep_v) = if aspect >= target {
         (target / aspect.max(f32::EPSILON), 1.0)
     } else {
         (1.0, aspect / target.max(f32::EPSILON))
     };
-    let du = (uv.u1 - uv.u0) * keep_u * box_cut / box_full;
+    let du = (uv.u1 - uv.u0) * keep_u;
     let dv = (uv.v1 - uv.v0) * keep_v;
     let (cu, cv) = ((uv.u0 + uv.u1) / 2.0, (uv.v0 + uv.v1) / 2.0);
     let v_top = cv - dv / 2.0;
@@ -381,7 +374,6 @@ pub(crate) fn plate_shape(
     theme: &Theme,
     scale: f32,
 ) -> Shape {
-    let tan = theme.button_skew().tan();
     let top = ((plate.y - full_top) / full_height.max(f32::EPSILON)).clamp(0.0, 1.0);
     let bottom =
         ((plate.y + plate.height - full_top) / full_height.max(f32::EPSILON)).clamp(top, 1.0);
@@ -393,8 +385,6 @@ pub(crate) fn plate_shape(
     };
     Shape {
         radius: theme.button_radius * scale,
-        skew: theme.button_skew(),
-        upright: true,
         gradient: Some(slam_render::shape::Gradient::Horizontal(dim(
             theme.song_plate_dim_right
         ))),
@@ -404,7 +394,6 @@ pub(crate) fn plate_shape(
             [image.size.width as f32, image.size.height as f32],
             plate.width,
             full_height,
-            tan,
             (top, bottom),
         ),
         ..Shape::new(
@@ -615,7 +604,6 @@ impl SongSelectView {
             fade_next: 0,
             thumbs_on: false,
             bar_look: crate::scrollbar::ScrollbarLook::new(),
-            scroll_tracker: ScrollTracker::default(),
             theme,
         };
         view.scanning.text.reserve(TEXT_CAPACITY);
@@ -722,10 +710,7 @@ impl SongSelectView {
         let tile = self.layout.mods.tile_rect(0, 0);
         // The multiplier at the tile's right end takes room from the texts.
         let multiplier_room = self.theme.note_size * text_scale * scale * MULTIPLIER_ROOM_EMS;
-        let room = (tile.width
-            - tile.height
-            - mod_text_gap(&self.theme, tile.height, scale)
-            - multiplier_room)
+        let room = (tile.width - tile.height - mod_text_gap(&self.theme, scale) - multiplier_room)
             .max(0.0);
         for (lines, texts) in self.mod_names.iter_mut().zip(&self.mod_texts) {
             for ((name, desc), (name_text, desc_text)) in lines.iter_mut().zip(texts) {
@@ -851,6 +836,23 @@ impl SongSelectView {
         }
     }
 
+    /// Lays a set's title out in `slot.avail` pixels over `slot.title_lines` lines, the
+    /// last one ending with an ellipsis if text is left out. A title that takes two lines
+    /// uses a tighter line height so that both fit the row beside the mapper (ADR-0210).
+    fn lay_out_title(slot: &mut RowSlot, type_setter: &mut Typesetter, theme: &Theme, scale: f32) {
+        let face = theme.heading_face(theme.song_title_size * scale);
+        type_setter.lay_out_ellipsis(&mut slot.primary, face, slot.avail, slot.title_lines);
+        if slot.primary.layout.lines().len() > 1 {
+            type_setter.lay_out_ellipsis_spaced(
+                &mut slot.primary,
+                face,
+                slot.avail,
+                slot.title_lines,
+                TWO_LINE_HEIGHT,
+            );
+        }
+    }
+
     /// Writes `row`'s texts into `slot` unless it already holds them.
     #[allow(clippy::too_many_arguments)]
     fn fill(
@@ -858,13 +860,11 @@ impl SongSelectView {
         type_setter: &mut Typesetter,
         theme: &Theme,
         layout: &SongSelectLayout,
-        ellipsis: [f32; 4],
         pp_suffix: &str,
         generation: u64,
         list: &SongList,
         row: Row,
         text_shift: f32,
-        now_ns: u64,
     ) -> bool {
         if slot.holds == Some((generation, row)) {
             return true;
@@ -937,28 +937,26 @@ impl SongSelectView {
         }
         let scale = layout.scale;
         if matches!(row, Row::Set(_)) {
-            // The set's title is Bold (lazer's Heading1, ADR-0174).
-            fit_face(
-                type_setter,
-                &mut slot.primary,
-                theme.heading_face(theme.song_title_size * scale),
-                avail,
-                ellipsis[0],
-            );
-            // The mapper is a note (lazer: 14 SemiBold); too long, it rides.
-            type_setter.lay_out_face(&mut slot.secondary, theme.note_face(scale));
+            // The set's title is Bold (lazer's Heading1, ADR-0174); a selected set's
+            // wraps to two lines (see `lay_out_title`).
+            slot.avail = avail;
+            slot.title_lines = 1;
+            Self::lay_out_title(slot, type_setter, theme, scale);
+            // The mapper is a note (lazer: 14 SemiBold); too long, it is cut.
+            type_setter.lay_out_ellipsis(&mut slot.secondary, theme.note_face(scale), avail, 1);
         } else {
             // The difficulty's name is SemiBold (ADR-0174).
-            type_setter.lay_out_face(
+            type_setter.lay_out_ellipsis(
                 &mut slot.primary,
                 Face {
                     weight: theme.semibold_weight,
                     ..theme.caption_face(scale)
                 },
+                avail,
+                1,
             );
         }
         slot.avail = avail;
-        slot.marquee.restart(now_ns);
         slot.requested = false;
         slot.holds = Some((generation, row));
         true
@@ -1033,9 +1031,9 @@ impl SongSelectView {
         // The footer slides in with the screen: from the first frame it shows, or the first
         // after the screen was away (ADR-0175).
         let entered = pose.opacity > 0.0
-            && self
-                .last_push
-                .is_none_or(|last| now.saturating_sub(last) > FOOTER_AWAY_NS);
+            && self.last_push.is_none_or(|last| {
+                now.saturating_sub(last) > Theme::ns(self.theme.song_footer_away_ms)
+            });
         if entered {
             self.footer_since = now;
         }
@@ -1076,56 +1074,17 @@ impl SongSelectView {
             let shapes = &mut **shape_target.borrow_mut();
             crate::widgets::draw(shapes, white, &moved, colour, look, theme, scale);
         };
-        let params = MarqueeParams::new(theme, scale);
         let now_ns = thumbs.now_ns;
-        // The rows' marquees take the sideways wheel and drags first, by the windows of
-        // the last frame; then the windows are cleared for this frame's rows to set.
-        self.scroll_tracker.apply(
-            &snapshot.text,
-            now_ns,
-            &params,
-            self.slots.iter_mut().map(|slot| &mut slot.marquee),
-        );
-        for slot in &mut self.slots {
-            slot.marquee.place(Rect::default());
-        }
         let target = std::cell::RefCell::new((&mut *text, &mut *glyphs));
         let mut left = |line: &Line, x: f32, centre_y: f32, colour: Color| {
             let position = [x + shift, centre_y - line.layout.height() / 2.0];
             let colour = faded(colour, opacity * row_alpha.get() * layer.get());
             let (text, glyphs) = &mut *target.borrow_mut();
-            push_layout(text, &line.layout, position, colour, glyphs);
+            crate::text::push_text(text, &line.layout, position, colour, glyphs, theme);
         };
-        // Draws a text that rides in `avail` pixels from `x`, centred on `centre_y`.
-        let ride = |line: &Line,
-                    marquee: &mut Marquee,
-                    avail: f32,
-                    x: f32,
-                    centre_y: f32,
-                    colour: Color| {
-            let height = line.layout.height();
-            let rect = Rect {
-                x: x + shift,
-                y: centre_y - height / 2.0,
-                width: avail,
-                height,
-            };
-            let colour = faded(colour, opacity * row_alpha.get() * layer.get());
-            let (text, glyphs) = &mut *target.borrow_mut();
-            push_marquee(
-                text, line, &rect, 0.0, colour, glyphs, marquee, &params, now_ns,
-            );
-        };
-
         // The list stays under the mod select panel, dimmed by its backdrop (ADR-0152).
         {
             layer.set(1.0);
-            // Everything on the panel leans with it (ADR-0121).
-            let lean = |x: f32, centre_y: f32| x + layout.lean_x(centre_y);
-            let leaned = |r: &Rect| Rect {
-                x: lean(r.x, r.y + r.height / 2.0),
-                ..*r
-            };
             let status_line = match snapshot.status {
                 SongSelectStatus::NoFolder => Some(&self.no_folder),
                 SongSelectStatus::Scanning { .. } => Some(&self.scanning),
@@ -1147,11 +1106,10 @@ impl SongSelectView {
                 now_ns,
                 &mut rect,
                 &mut left,
-                &mut |line, marquee, avail, x, y, colour| ride(line, marquee, avail, x, y, colour),
             );
             layer.set(1.0);
             // The search line.
-            let search = leaned(&layout.search);
+            let search = layout.search;
             // The box runs on to the window's right edge, past its rounded corners, as the
             // plates do; the text and caret keep to the list's width.
             let search_box = Rect {
@@ -1177,11 +1135,13 @@ impl SongSelectView {
                     search.y + search.height / 2.0 - line.layout.height() / 2.0,
                 ];
                 let (text, glyphs) = &mut *target.borrow_mut();
-                slam_text::push_layout_styled(
+                crate::text::push_text_styled(
                     text,
                     &line.layout,
                     position,
+                    colour,
                     glyphs,
+                    theme,
                     crate::typing::styler(&line.layout, colour, pose),
                 );
             }
@@ -1211,10 +1171,10 @@ impl SongSelectView {
             if list.sets.is_empty() {
                 if snapshot.status == SongSelectStatus::Ready {
                     let y = layout.list.y + theme.song_set_height * scale / 2.0;
-                    left(&self.empty, lean(layout.list.x, y), y, theme.disabled_text);
+                    left(&self.empty, layout.list.x, y, theme.disabled_text);
                 }
                 if can_choose_folder(list, snapshot.status) {
-                    let button = &leaned(&layout.choose_folder);
+                    let button = &layout.choose_folder;
                     let fill = if snapshot.folder_hovered {
                         theme.button_hover_fill
                     } else {
@@ -1241,7 +1201,7 @@ impl SongSelectView {
                     let y = layout.list.y + theme.song_set_height * scale / 2.0;
                     left(
                         &self.search_no_matches,
-                        lean(layout.list.x, y),
+                        layout.list.x,
                         y,
                         theme.disabled_text,
                     );
@@ -1290,15 +1250,23 @@ impl SongSelectView {
                         &mut self.type_setter,
                         theme,
                         layout,
-                        self.ellipsis,
                         &self.pp_suffix,
                         snapshot.generation,
                         list,
                         row,
                         text_shift,
-                        now_ns,
                     ) {
                         continue;
+                    }
+                    // The selected set's title wraps to two lines (ADR-0210).
+                    let title_lines = match row {
+                        Row::Set(set) if snapshot.selected.is_some_and(|(s, _)| s == set) => 2,
+                        _ => 1,
+                    };
+                    if slot.title_lines != title_lines {
+                        slot.title_lines = title_lines;
+                        slot.requested = false;
+                        Self::lay_out_title(slot, &mut self.type_setter, theme, scale);
                     }
                     if let Row::Difficulty { set, difficulty } = row
                         && let Some(d) = list
@@ -1327,7 +1295,6 @@ impl SongSelectView {
                     }
                     let (primary_line, secondary_line, pp_line) =
                         (&slot.primary, &slot.secondary, &slot.pp);
-                    let (avail, marquee) = (slot.avail, &mut slot.marquee);
                     let indent = match row {
                         Row::Set(_) => 0.0,
                         Row::Difficulty { .. } => layout.indent,
@@ -1496,7 +1463,6 @@ impl SongSelectView {
                             (area.x + thumb.inset + shift, area.y + thumb.inset);
                         let base = Shape {
                             radius: theme.button_radius * scale,
-                            skew: theme.button_skew(),
                             ..Shape::new(
                                 white.texture,
                                 white.uv,
@@ -1520,25 +1486,18 @@ impl SongSelectView {
                                 thumbs.now_ns,
                                 theme.song_thumbnail_fade_ms,
                             );
-                            // Upright in the leaning plate (ADR-0167): the image spans the
-                            // plate's bounding box, so it keeps its aspect by losing as much
-                            // of its height.
                             let uv = image.region.uv;
-                            let lean = (theme.button_skew().tan() * thumb.height).abs();
-                            let kept = thumb.width / (thumb.width + lean);
-                            let middle = (uv.v0 + uv.v1) / 2.0;
-                            let dv = (uv.v1 - uv.v0) * kept;
-                            let v0 = middle - dv / 2.0;
+                            let dv = uv.v1 - uv.v0;
+                            let v0 = uv.v0;
                             let cut = |at: f32| v0 + (at - full_top) / thumb.height * dv;
                             thumb_shapes[thumb_count] = Some(Shape {
-                                colour: faded(Color::rgb(1.0, 1.0, 1.0), alpha * opacity),
+                                colour: faded(Color::WHITE, alpha * opacity),
                                 texture: image.region.texture,
                                 uv: UvRect {
                                     v0: cut(top),
                                     v1: cut(bottom),
                                     ..uv
                                 },
-                                upright: true,
                                 ..base
                             });
                             thumb_count += 1;
@@ -1553,14 +1512,7 @@ impl SongSelectView {
                             left(primary_line, x, primary, theme.text);
                         }
                         if inside(secondary_line, secondary) {
-                            ride(
-                                secondary_line,
-                                marquee,
-                                avail,
-                                x,
-                                secondary,
-                                theme.disabled_text,
-                            );
+                            left(secondary_line, x, secondary, theme.disabled_text);
                         }
                     } else {
                         let centre = area.y + area.height / 2.0;
@@ -1576,7 +1528,7 @@ impl SongSelectView {
                             centre
                         };
                         if inside(primary_line, name_centre) {
-                            ride(primary_line, marquee, avail, x, name_centre, theme.text);
+                            left(primary_line, x, name_centre, theme.text);
                         }
                         if counter && let Some(stars) = stars {
                             let star_centre =
@@ -1669,7 +1621,7 @@ impl SongSelectView {
                     white,
                     &bar,
                     snapshot.shown_scroll,
-                    snapshot.text.pointer,
+                    snapshot.pointer,
                     snapshot.scrollbar_held,
                     opacity * layer.get(),
                     theme,
@@ -1747,26 +1699,25 @@ impl SongSelectView {
             left(&self.footer_back, x, y, theme.text);
             draw_button(buttons.mods, FooterButton::Mods, 0.2, 1.0, false);
             let selected = snapshot.mods.active != [0; MAX_COLUMNS];
-            let inset = buttons.mods.height * theme.button_skew().tan() / 2.0 + pad;
             // The new selection's text fades in as the button flashes.
             let text_in = 1.0 - flash;
             if selected {
                 left(
                     &self.mods_title,
-                    buttons.mods.x + inset,
+                    buttons.mods.x + pad,
                     buttons.mods.y + up + buttons.mods.height * 0.3,
                     theme.text,
                 );
                 left(
                     &self.mods_selected,
-                    buttons.mods.x + inset,
+                    buttons.mods.x + pad,
                     buttons.mods.y + up + buttons.mods.height * 0.71,
                     faded(tone_colour(theme, snapshot.mods.total_multiplier), text_in),
                 );
             } else {
                 left(
                     &self.mods_title,
-                    buttons.mods.x + inset,
+                    buttons.mods.x + pad,
                     buttons.mods.y + up + buttons.mods.height / 2.0,
                     theme.text,
                 );
@@ -1848,8 +1799,10 @@ impl SongSelectView {
             };
             let (x, y) = centred(&self.mods_title, &panel.title);
             left(&self.mods_title, x, y, theme.text);
-            let (x, y) = centred(&self.mods_hint, &panel.hint);
-            left(&self.mods_hint, x, y, theme.disabled_text);
+            if theme.hotkey_hints {
+                let (x, y) = centred(&self.mods_hint, &panel.hint);
+                left(&self.mods_hint, x, y, theme.disabled_text);
+            }
             // The selection's score multiplier at the left of the title's row.
             left(
                 &self.mods_multiplier,
@@ -1881,14 +1834,13 @@ impl SongSelectView {
                 // header in that colour, as lazer's `ModColumn`.
                 let tint = theme.mod_column_tints[column % theme.mod_column_tints.len()];
                 let count = self.mod_tiles[column].len();
-                let lean = panel.lean();
                 rect(
                     &down(panel.column_rect(column, count)),
                     faded(theme.mod_column_fill, dim),
-                    Look::LeaningPanel { lean },
+                    Look::Panel,
                 );
                 let header = down(panel.column_titles[column]);
-                rect(&header, faded(tint, dim), Look::LeaningPanel { lean });
+                rect(&header, faded(tint, dim), Look::Panel);
                 // The title from the left, as lazer's column headers.
                 let (x, y) = (
                     header.x + 2.0 * theme.widget_pad * scale,
@@ -1952,7 +1904,7 @@ impl SongSelectView {
                             area.x + area.width
                                 - theme.widget_pad * scale
                                 - line.layout.width()
-                                - mod_text_gap(theme, area.height, scale) * 0.5,
+                                - mod_text_gap(theme, scale) * 0.5,
                             area.y + area.height / 2.0,
                             faded(ink, dim),
                         );
@@ -1962,8 +1914,7 @@ impl SongSelectView {
                         .get(column)
                         .and_then(|names| names.get(index))
                     {
-                        // Clear of the switch's leaning top corner.
-                        let text_x = area.x + area.height + mod_text_gap(theme, area.height, scale);
+                        let text_x = area.x + area.height + mod_text_gap(theme, scale);
                         // Dark on an active tile's bright wash, as lazer's active panels.
                         let ink = Color {
                             a: 1.0,
@@ -2287,8 +2238,6 @@ impl SongSelectView {
     }
 }
 
-/// The room between a mod tile's switch and its texts: the switch leans with the tile, so its
-/// top corner reaches right by half its height times the skew; then a little padding.
 /// How many ems of the note face a tile's multiplier ("1.00x" and its padding) is given.
 const MULTIPLIER_ROOM_EMS: f32 = 3.6;
 
@@ -2315,8 +2264,9 @@ fn tone_colour(theme: &Theme, multiplier: f64) -> Color {
     }
 }
 
-fn mod_text_gap(theme: &Theme, tile_height: f32, scale: f32) -> f32 {
-    theme.button_skew().tan() * tile_height / 2.0 + theme.widget_pad * scale * 0.5
+/// The room between a mod tile's switch and its texts.
+fn mod_text_gap(theme: &Theme, scale: f32) -> f32 {
+    theme.widget_pad * scale * 0.5
 }
 
 /// `colour` darkened as osu-framework's `Color4.Darken`: each channel divided by
@@ -2865,6 +2815,58 @@ mod tests {
     }
 
     #[test]
+    fn a_long_title_is_cut_to_one_line_and_two_when_selected() {
+        use crate::song_select::{DifficultyRow, SearchSource, SetRow};
+        let theme = Theme::default();
+        let layout = SongSelectLayout::new(1280.0, 720.0, &theme);
+        let mut type_setter =
+            Typesetter::new(Arc::new(FontRegistry::with_builtin()), theme.font_weight);
+        let long = "A song title that is long enough to wrap onto a second line and then some more \
+                    words to run past it, and keep going so that even two lines cannot hold it";
+        let list = SongList {
+            sets: vec![SetRow {
+                key: 1,
+                artist: "Artist".to_owned(),
+                title: long.to_owned(),
+                creator: "mapper".to_owned(),
+                difficulties: vec![DifficultyRow::new(SearchSource::default())],
+            }],
+        };
+        let mut slot = RowSlot::new();
+        assert!(SongSelectView::fill(
+            &mut slot,
+            &mut type_setter,
+            &theme,
+            &layout,
+            "pp",
+            1,
+            &list,
+            Row::Set(0),
+            0.0,
+        ));
+        // The whole title is kept; one line is cut at the room.
+        assert!(slot.primary.text.ends_with(long));
+        assert_eq!(slot.primary.layout.lines().len(), 1);
+        assert!(slot.primary.layout.width() <= slot.avail + 0.01);
+        let one_line = slot.primary.layout.height();
+        // Selected, it takes two lines at a tighter line height, both inside the room.
+        slot.title_lines = 2;
+        SongSelectView::lay_out_title(&mut slot, &mut type_setter, &theme, layout.scale);
+        assert_eq!(slot.primary.layout.lines().len(), 2);
+        assert!(slot.primary.layout.width() <= slot.avail + 0.01);
+        assert!(slot.primary.layout.height() < 2.0 * one_line);
+        // The two lines and the mapper fit the row.
+        let mapper = slot.secondary.layout.height();
+        assert!(slot.primary.layout.height() + mapper <= theme.song_set_height * layout.scale);
+        // A short title stays on one line even when selected, at the normal line height.
+        slot.primary.text.clear();
+        slot.primary.text.push_str("Short");
+        SongSelectView::lay_out_title(&mut slot, &mut type_setter, &theme, layout.scale);
+        assert_eq!(slot.primary.layout.lines().len(), 1);
+        assert_eq!(slot.primary.layout.height(), one_line);
+    }
+
+    #[test]
     fn lazers_faces_are_used_per_element() {
         use crate::song_select::{DifficultyRow, SearchSource, SetRow};
         let theme = Theme::default();
@@ -2885,19 +2887,16 @@ mod tests {
         };
         let mut fill = |row: Row| {
             let mut slot = RowSlot::new();
-            let ellipsis = [0.0; 4];
             assert!(SongSelectView::fill(
                 &mut slot,
                 &mut type_setter,
                 &theme,
                 &layout,
-                ellipsis,
                 "pp",
                 1,
                 &list,
                 row,
                 0.0,
-                0,
             ));
             slot
         };
@@ -2961,9 +2960,8 @@ mod tests {
         let shape = plate_shape(thumb(700, 100), &plate, 40.0, 72.0, 3.0, 0.8, &theme, 1.0);
         assert_eq!(shape.position, [103.0, 40.0]);
         assert_eq!(shape.size, [500.0, 72.0]);
-        assert_eq!(shape.skew, theme.button_skew());
+        assert_eq!(shape.skew, 0.0);
         assert_eq!(shape.radius, theme.button_radius);
-        assert!(shape.upright);
         assert_eq!(shape.texture, slam_render::textures::TextureId(5));
         // Darker on the left than on the right, faded as a whole.
         assert_eq!(shape.colour.r, theme.song_plate_dim_left);
@@ -2979,18 +2977,18 @@ mod tests {
 
     #[test]
     fn a_full_plate_image_covers_the_plate_whatever_its_aspect() {
-        let (w, h, tan) = (500.0, 72.0, 0.2);
-        let box_aspect = (w + tan * h) / h;
+        let (w, h) = (500.0, 72.0);
+        let box_aspect = w / h;
         for (iw, ih) in [(1000.0, 100.0), (100.0, 1000.0), (1920.0, 1080.0)] {
-            let uv = plate_uv(UvRect::FULL, [iw, ih], w, h, tan, (0.0, 1.0));
+            let uv = plate_uv(UvRect::FULL, [iw, ih], w, h, (0.0, 1.0));
             let shown = ((uv.u1 - uv.u0) * iw) / ((uv.v1 - uv.v0) * ih);
             assert!((shown - box_aspect).abs() < 1e-3, "{iw}x{ih}: {shown}");
             assert!(uv.u0 >= -1e-6 && uv.u1 <= 1.0 + 1e-6, "{uv:?}");
             assert!(uv.v0 >= -1e-6 && uv.v1 <= 1.0 + 1e-6, "{uv:?}");
         }
         // A plate cut at the top shows the lower part of the same window, at the same scale.
-        let whole = plate_uv(UvRect::FULL, [1920.0, 1080.0], w, h, tan, (0.0, 1.0));
-        let cut = plate_uv(UvRect::FULL, [1920.0, 1080.0], w, h, tan, (0.5, 1.0));
+        let whole = plate_uv(UvRect::FULL, [1920.0, 1080.0], w, h, (0.0, 1.0));
+        let cut = plate_uv(UvRect::FULL, [1920.0, 1080.0], w, h, (0.5, 1.0));
         assert!((cut.v1 - whole.v1).abs() < 1e-6);
         assert!((cut.v0 - (whole.v0 + whole.v1) / 2.0).abs() < 1e-6);
     }

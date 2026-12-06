@@ -10,11 +10,10 @@ use super::*;
 /// The rate of the test mixers and outputs.
 const SAMPLE_RATE: u32 = slam_audio::DEFAULT_SAMPLE_RATE;
 
-/// A shell whose transitions last `TRANSITION_NS`: the default style is random. Plays
+/// A shell whose transitions last `TRANSITION_NS`. Plays
 /// start at once, without the screen before play (its tests turn it on).
 fn state() -> ShellState {
     let mut settings = crate::settings::Settings::default();
-    settings.general.transitions = slam_ui::screen::TransitionStyle::Simple;
     settings.gameplay.player_loader = false;
     ShellState::new(Theme::default(), 1280.0, 720.0, 1.0).with_settings(settings)
 }
@@ -2706,6 +2705,14 @@ fn going_in_and_out_of_screens_and_moving_the_selection_make_sounds() {
 }
 
 #[test]
+fn the_hotkey_hints_setting_reaches_the_theme() {
+    let mut live = Settings::default();
+    assert!(interface_theme(&live, &live).hotkey_hints);
+    live.general.show_hotkey_hints = false;
+    assert!(!interface_theme(&live, &Settings::default()).hotkey_hints);
+}
+
+#[test]
 fn the_song_row_heights_reach_the_theme() {
     let mut live = Settings::default();
     live.song_select.set_height = 90.0;
@@ -2736,14 +2743,17 @@ fn the_menu_scale_waits_for_the_settings_to_be_kept_and_the_scheme_does_not() {
 }
 
 #[test]
-fn the_skew_applies_live_like_the_scheme() {
+fn the_animations_apply_live_like_the_scheme() {
+    use slam_ui::theme::Animations;
     let committed = Settings::default();
     let mut live = committed.clone();
-    live.general.skew = 3.0;
+    live.general.animations = Animations::Reduced;
+    live.general.animation_speed = 2.0;
     let theme = interface_theme(&live, &committed);
-    assert!((theme.button_skew() - 3f32.to_radians()).abs() < 1e-6);
-    live.general.skew = 0.0;
-    assert_eq!(interface_theme(&live, &committed).button_skew(), 0.0);
+    assert_eq!(theme.animations, Animations::Reduced);
+    assert_eq!(theme.transition_ns(400), 200);
+    live.general.animations = Animations::Off;
+    assert_eq!(interface_theme(&live, &committed).transition_ns(400), 0);
 }
 
 #[test]
@@ -2855,7 +2865,6 @@ fn the_blur_shadow_and_cursor_settings_reach_the_theme_whatever_the_effects() {
 #[test]
 fn the_parallax_follows_its_own_switch_not_the_effects() {
     let mut settings = Settings::default();
-    settings.general.transitions = slam_ui::screen::TransitionStyle::Simple;
     settings.general.effects = false;
     settings.general.parallax = 1.5;
     let mut s =
@@ -2991,13 +3000,6 @@ fn wheel_xy(x: f32, y: f32) -> InputEvent {
     mouse(InputKind::MouseWheel { x, y })
 }
 
-fn shift(down: bool) -> InputEvent {
-    mouse(InputKind::Key {
-        scancode: KEY_LEFT_SHIFT,
-        down,
-    })
-}
-
 /// A shell on a song select with a list long enough to scroll.
 fn scrolling_song_select() -> (ShellState, ShellSnapshot) {
     let (mut producer, link) = crate::songs::link();
@@ -3024,44 +3026,6 @@ fn scrolling_song_select() -> (ShellState, ShellSnapshot) {
 }
 
 #[test]
-fn the_horizontal_wheel_and_shift_wheel_move_the_song_select_texts_not_the_list() {
-    let (mut s, mut snap) = scrolling_song_select();
-    let text = |s: &ShellState| s.song_select().snapshot().text.wheel;
-    let scroll = |s: &ShellState| s.song_select().snapshot().scroll;
-    // A horizontal wheel: right is towards the end of a text.
-    s.tick(2 * TRANSITION_NS, &[wheel_xy(2.0, 0.0)], &mut snap);
-    assert_eq!((text(&s), scroll(&s)), (2.0, 0.0));
-    s.tick(2 * TRANSITION_NS, &[wheel_xy(-0.5, 0.0)], &mut snap);
-    assert_eq!((text(&s), scroll(&s)), (1.5, 0.0));
-    // Shift + wheel down (negative y) is towards the end; wheel up towards the start.
-    s.tick(
-        2 * TRANSITION_NS,
-        &[shift(true), wheel_xy(0.0, -1.0)],
-        &mut snap,
-    );
-    assert_eq!((text(&s), scroll(&s)), (2.5, 0.0));
-    s.tick(2 * TRANSITION_NS, &[wheel_xy(0.0, 2.0)], &mut snap);
-    assert_eq!((text(&s), scroll(&s)), (0.5, 0.0));
-    // Without Shift the vertical wheel scrolls the list and leaves the texts.
-    s.tick(
-        2 * TRANSITION_NS,
-        &[shift(false), wheel_xy(0.0, -2.0)],
-        &mut snap,
-    );
-    assert_eq!(text(&s), 0.5);
-    assert!(scroll(&s) > 0.0);
-}
-
-#[test]
-fn a_diagonal_wheel_without_shift_moves_the_texts_and_scrolls_the_list() {
-    let (mut s, mut snap) = scrolling_song_select();
-    s.tick(2 * TRANSITION_NS, &[wheel_xy(1.0, -2.0)], &mut snap);
-    let song = s.song_select().snapshot();
-    assert_eq!(song.text.wheel, 1.0);
-    assert!(song.scroll > 0.0);
-}
-
-#[test]
 fn alt_wheel_is_still_the_volume_with_a_sideways_wheel_about() {
     let (mut s, mut snap) = scrolling_song_select();
     s.tick(
@@ -3070,7 +3034,6 @@ fn alt_wheel_is_still_the_volume_with_a_sideways_wheel_about() {
         &mut snap,
     );
     assert!(snap.volume.visible);
-    assert_eq!(s.song_select().snapshot().text.wheel, 0.0);
     assert_eq!(s.song_select().snapshot().scroll, 0.0);
     // A purely horizontal event does not touch the volume.
     let before = s.settings().audio.master_volume;
@@ -3080,7 +3043,6 @@ fn alt_wheel_is_still_the_volume_with_a_sideways_wheel_about() {
         &mut snap,
     );
     assert_eq!(s.settings().audio.master_volume, before);
-    assert_eq!(s.song_select().snapshot().text.wheel, 1.0);
 }
 
 /// Stable's mod keys (ADR-0155): one letter per mod, two mods on a letter stepped through,

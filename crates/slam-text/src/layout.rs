@@ -23,6 +23,22 @@ pub enum Align {
     Right,
 }
 
+/// What happens to text that does not fit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Overflow {
+    /// Wrap at `max_width` without a line limit.
+    #[default]
+    Wrap,
+    /// Wrap at `max_width` and keep at most `max_lines` lines (at least 1);
+    /// the last kept line is cut so that it ends with an ellipsis "…"
+    /// ("..." if the fonts lack U+2026) if anything was left out. That last
+    /// line is cut at the furthest cluster that fits, mid-word if need be.
+    Ellipsis {
+        /// Maximum number of lines.
+        max_lines: u32,
+    },
+}
+
 /// Parameters of a layout.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextStyle {
@@ -41,6 +57,8 @@ pub struct TextStyle {
     pub align: Align,
     /// Wrap width in pixels; `None` disables wrapping.
     pub max_width: Option<f32>,
+    /// Overflow handling; see [`Overflow`].
+    pub overflow: Overflow,
 }
 
 impl TextStyle {
@@ -54,7 +72,15 @@ impl TextStyle {
             line_height: 1.0,
             align: Align::Left,
             max_width: None,
+            overflow: Overflow::Wrap,
         }
+    }
+
+    /// Returns the style limited to `max_lines` lines with a trailing ellipsis.
+    #[must_use]
+    pub fn with_ellipsis(mut self, max_lines: u32) -> Self {
+        self.overflow = Overflow::Ellipsis { max_lines };
+        self
     }
 }
 
@@ -173,6 +199,17 @@ struct Scratch {
     breaks: Vec<(u32, bool)>,
     shaped: Vec<Shaped>,
     prefix: Vec<f32>,
+    /// Shaped ellipsis and its width.
+    ellipsis: Vec<Shaped>,
+    ellipsis_width: f32,
+}
+
+/// Line limit of an ellipsized layout.
+#[derive(Clone, Copy)]
+struct Limit {
+    max_lines: usize,
+    /// Non-empty text follows the paragraph being laid out.
+    more_text: bool,
 }
 
 /// Reusable shaping state: parsed face and shape plan caches, buffers and
@@ -312,6 +349,16 @@ impl LayoutContext {
         let advance = natural * style.line_height;
         let first_baseline = (advance - (asc - desc)) * 0.5 + asc;
 
+        let max_lines = match style.overflow {
+            Overflow::Wrap => None,
+            Overflow::Ellipsis { max_lines } => Some(max_lines.max(1) as usize),
+        };
+        sc.ellipsis.clear();
+        sc.ellipsis_width = 0.0;
+        if max_lines.is_some() {
+            sc.shape_ellipsis(slots);
+        }
+
         sc.breaks.clear();
         sc.breaks
             .extend(linebreaks(text).map(|(o, k)| (o as u32, k == BreakOpportunity::Mandatory)));
@@ -322,6 +369,7 @@ impl LayoutContext {
         let mut brk = 0usize;
         let mut last_terminated = false;
         let mut paragraphs = 0usize;
+        let mut stopped = false;
         while brk < sc.breaks.len() {
             let (off, mandatory) = sc.breaks[brk];
             brk += 1;
@@ -332,20 +380,29 @@ impl LayoutContext {
             let raw = &text[para_start..off];
             let body_len = trim_terminator(raw);
             last_terminated = body_len < raw.len();
-            sc.paragraph(
+            let limit = max_lines.map(|max_lines| Limit {
+                max_lines,
+                more_text: off < text.len(),
+            });
+            stopped = sc.paragraph(
                 text,
                 para_start..para_start + body_len,
                 slots,
                 container,
                 advance,
                 first_baseline,
+                limit,
                 out,
                 &mut widest,
             );
             paragraphs += 1;
             para_start = off;
+            if stopped {
+                break;
+            }
         }
-        if paragraphs == 0 || last_terminated {
+        let room = max_lines.is_none_or(|m| out.lines.len() < m);
+        if !stopped && room && (paragraphs == 0 || last_terminated) {
             sc.paragraph(
                 text,
                 text.len()..text.len(),
@@ -353,6 +410,7 @@ impl LayoutContext {
                 container,
                 advance,
                 first_baseline,
+                None,
                 out,
                 &mut widest,
             );
@@ -391,9 +449,10 @@ impl Scratch {
         container: f32,
         advance: f32,
         first_baseline: f32,
+        limit: Option<Limit>,
         out: &mut Layout,
         widest: &mut f32,
-    ) {
+    ) -> bool {
         self.shaped.clear();
         self.shape_paragraph(text, para.clone(), slots);
 
@@ -414,6 +473,8 @@ impl Scratch {
         let mut ls = 0usize; // line start (glyph index)
         let mut line_text_start = para.start;
         let mut last_ok: Option<usize> = None;
+        // Whether the next emitted line is the last one allowed.
+        let last_allowed = |out: &Layout| limit.is_some_and(|l| out.lines.len() + 1 >= l.max_lines);
 
         loop {
             // Next opportunity as a glyph index; the paragraph end is the last one.
@@ -432,6 +493,19 @@ impl Scratch {
             if fits {
                 last_ok = Some(cand);
                 if is_end {
+                    if last_allowed(out) && limit.is_some_and(|l| l.more_text) {
+                        self.emit_ellipsized(
+                            ls,
+                            line_text_start..para.end,
+                            para.end,
+                            container,
+                            advance,
+                            first_baseline,
+                            out,
+                            widest,
+                        );
+                        return true;
+                    }
                     self.emit_line(
                         ls..cand,
                         line_text_start..para.end,
@@ -440,10 +514,23 @@ impl Scratch {
                         out,
                         widest,
                     );
-                    return;
+                    return false;
                 }
                 bi += 1;
                 continue;
+            }
+            if last_allowed(out) {
+                self.emit_ellipsized(
+                    ls,
+                    line_text_start..para.end,
+                    para.end,
+                    container,
+                    advance,
+                    first_baseline,
+                    out,
+                    widest,
+                );
+                return true;
             }
             // Overfull: break at the last fitting opportunity, else inside the word.
             let end = match last_ok {
@@ -466,9 +553,97 @@ impl Scratch {
             line_text_start = next_start;
             last_ok = None;
             if ls >= n && is_end {
-                return;
+                return false;
             }
         }
+    }
+
+    /// Emits the rest of the paragraph (from glyph `ls`) cut to `container`
+    /// with a trailing ellipsis. The ellipsis alone is dropped if it does not fit.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_ellipsized(
+        &mut self,
+        ls: usize,
+        text: Range<usize>,
+        para_end: usize,
+        container: f32,
+        advance: f32,
+        first_baseline: f32,
+        out: &mut Layout,
+        widest: &mut f32,
+    ) {
+        let n = self.shaped.len();
+        let room = container - self.ellipsis_width;
+        // Largest cluster boundary whose text (without trailing spaces) leaves room.
+        let mut end = ls;
+        if room >= 0.0 {
+            for j in (ls + 1..=n).rev() {
+                let boundary = j == n || self.shaped[j].cluster != self.shaped[j - 1].cluster;
+                if boundary && self.trimmed_width(ls, j) <= room {
+                    end = j;
+                    break;
+                }
+            }
+        }
+        while end > ls && self.shaped[end - 1].space {
+            end -= 1;
+        }
+        let cut = self
+            .shaped
+            .get(end)
+            .map_or(para_end, |g| g.cluster as usize);
+        let first = out.glyphs.len();
+        self.emit_line(
+            ls..end,
+            text.start..cut.max(text.start),
+            advance,
+            first_baseline,
+            out,
+            widest,
+        );
+        let Some(line) = out.lines.last_mut() else {
+            return;
+        };
+        debug_assert_eq!(line.glyphs.start, first);
+        if room < 0.0 {
+            return;
+        }
+        let pen = line.width;
+        let baseline = line.baseline;
+        let mut acc = 0.0f32;
+        for g in &self.ellipsis {
+            out.glyphs.push(PositionedGlyph {
+                font: g.font,
+                weight: g.weight,
+                width: g.width,
+                glyph_id: g.glyph_id,
+                x: pen + acc + g.x_off,
+                y: baseline - g.y_off,
+                cluster: cut as u32,
+            });
+            acc += g.advance;
+        }
+        line.glyphs.end = out.glyphs.len();
+        line.width = pen + acc;
+        *widest = widest.max(line.width);
+    }
+
+    /// Shapes "…" (or "..." if no candidate font has it) into `self.ellipsis`.
+    fn shape_ellipsis(&mut self, slots: &[Option<Slot<'_>>]) {
+        let has = |text: &str| {
+            let i = pick_slot(slots, text);
+            slots[i]
+                .as_ref()
+                .is_some_and(|s| text.chars().all(|c| s.charmap.map_unicode(c).is_some()))
+        };
+        let text = if has("\u{2026}") { "\u{2026}" } else { "..." };
+        self.shaped.clear();
+        let slot = pick_slot(slots, text);
+        self.shape_run(text, 0..text.len(), &slots[slot]);
+        self.ellipsis.clear();
+        self.ellipsis.extend_from_slice(&self.shaped);
+        self.ellipsis_width = self.ellipsis.iter().map(|g| g.advance).sum();
+        self.shaped.clear();
     }
 
     /// Width of glyphs `a..b` without trailing whitespace.

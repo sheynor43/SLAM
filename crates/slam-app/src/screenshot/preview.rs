@@ -899,7 +899,7 @@ fn sample_song_select(theme: &Theme, size: Extent) -> SongSelect {
     let snap = screen.snapshot();
     let y = layout.row_y(&snap.geometry, hovered, snap.shown_scroll)
         + layout.plate_height(&snap.geometry, hovered) / 2.0;
-    let x = layout.list.x + layout.list.width / 2.0 + layout.lean_x(y);
+    let x = layout.list.x + layout.list.width / 2.0;
     screen.input(SongSelectInput::PointerMove { x, y }, &layout);
     screen.tick(NOW_NS, &layout);
     screen

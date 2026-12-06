@@ -167,7 +167,15 @@ impl LayoutsView {
         let ink = faded(theme.text, opacity);
         let dim = faded(theme.disabled_text, opacity);
 
-        push_left(text, &this.labels[TITLE], &layout.title, 0.0, ink, glyphs);
+        push_left(
+            text,
+            &this.labels[TITLE],
+            &layout.title,
+            0.0,
+            ink,
+            glyphs,
+            &theme,
+        );
 
         // The list.
         let visible = layout.visible_rows();
@@ -207,9 +215,9 @@ impl LayoutsView {
                 &theme,
                 scale,
             );
-            push_left(text, line, &inner, pad, ink, glyphs);
+            push_left(text, line, &inner, pad, ink, glyphs, &theme);
             if frame.active == Some(i) {
-                push_right(text, &this.labels[ACTIVE], &inner, pad, ink, glyphs);
+                push_right(text, &this.labels[ACTIVE], &inner, pad, ink, glyphs, &theme);
             }
         }
 
@@ -225,7 +233,7 @@ impl LayoutsView {
                 &theme,
                 scale,
             );
-            push_left(text, &this.typed, &r, pad, ink, glyphs);
+            push_left(text, &this.typed, &r, pad, ink, glyphs, &theme);
             let x = r.x
                 + pad
                 + if name.as_str().is_empty() {
@@ -261,7 +269,15 @@ impl LayoutsView {
             } else {
                 layout.input
             };
-            push_left(text, line, &rect, 0.0, faded(theme.accent, opacity), glyphs);
+            push_left(
+                text,
+                line,
+                &rect,
+                0.0,
+                faded(theme.accent, opacity),
+                glyphs,
+                &theme,
+            );
         }
 
         // The buttons.
@@ -312,6 +328,7 @@ impl LayoutsView {
                 pad,
                 if enabled { ink } else { dim },
                 glyphs,
+                &theme,
             );
         }
     }

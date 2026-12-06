@@ -5,6 +5,7 @@
 
 use crate::anim::{ease_out_elastic, ease_out_expo, ease_out_quad, ease_out_quint};
 use crate::song_select::beat::{Beat, BeatTiming};
+use crate::theme::Theme;
 
 /// Bars of one visualiser round.
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Menu/LogoVisualisation.cs
@@ -26,24 +27,17 @@ pub const BAR_ALPHA: f32 = 0.2;
 /// Beats come this early, so that the motion peaks on them.
 pub const EARLY_MS: f64 = 60.0;
 const HOVER_SCALE: f32 = 1.1;
-const HOVER_MS: f64 = 500.0;
 const PRESS_SCALE: f32 = 0.9;
-const PRESS_MS: f64 = 1000.0;
-const RELEASE_MS: f64 = 500.0;
 const CLICK_FLASH: f32 = 0.4;
-const CLICK_FLASH_MS: f64 = 1500.0;
 const SCALE_ADJUST_CUTOFF: f32 = 0.4;
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Menu/MenuSideFlashes.cs
 const SIDE_DEAD_ZONE: f32 = 0.25;
 const SIDE_ALPHA_MULT: f32 = (1.0 - SIDE_DEAD_ZONE) / 0.55;
 const SIDE_KIAI_MULT: f32 = (1.0 - SIDE_DEAD_ZONE * 0.95) / 0.8;
-const SIDE_FADE_IN_MS: f64 = 65.0;
 
 /// Triangles thrown out at once, at most.
 pub const PARTICLES: usize = 32;
-/// How long a triangle flies, ms.
-const PARTICLE_MS: f64 = 1400.0;
 
 /// What the logo hears: where the music is and what it sounds like.
 #[derive(Clone, Copy, Debug, Default)]
@@ -100,6 +94,30 @@ impl Default for LogoSnapshot {
             particles: [Particle::default(); PARTICLES],
             sides: [0.0; 2],
             hovered: false,
+        }
+    }
+}
+
+/// The logo's animation lengths in ms, the theme's tokens (ADR-0210).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LogoTimes {
+    hover: f64,
+    press: f64,
+    release: f64,
+    click_flash: f64,
+    side_fade_in: f64,
+    particle: f64,
+}
+
+impl LogoTimes {
+    fn from_theme(theme: &Theme) -> LogoTimes {
+        LogoTimes {
+            hover: f64::from(theme.logo_hover_ms),
+            press: f64::from(theme.logo_press_ms),
+            release: f64::from(theme.logo_release_ms),
+            click_flash: f64::from(theme.logo_click_flash_ms),
+            side_fade_in: f64::from(theme.logo_side_fade_in_ms),
+            particle: f64::from(theme.logo_particle_ms),
         }
     }
 }
@@ -196,6 +214,7 @@ pub struct LogoMotion {
     last_tick_ns: Option<u64>,
     flights: [Flight; PARTICLES],
     next_flight: usize,
+    times: LogoTimes,
 }
 
 impl Default for LogoMotion {
@@ -214,6 +233,7 @@ impl Default for LogoMotion {
             last_tick_ns: None,
             flights: [Flight::default(); PARTICLES],
             next_flight: 0,
+            times: LogoTimes::from_theme(&Theme::default()),
         }
     }
 }
@@ -235,6 +255,11 @@ fn unit(seed: u64) -> f32 {
 impl LogoMotion {
     pub fn new() -> LogoMotion {
         LogoMotion::default()
+    }
+
+    /// Takes the animation lengths of `theme` (ADR-0210), for what starts from now on.
+    pub fn set_motion(&mut self, theme: &Theme) {
+        self.times = LogoTimes::from_theme(theme);
     }
 
     /// Advances to `now_ns`: reacts to a new beat of `audio`, damps the scale to the
@@ -354,7 +379,7 @@ impl LogoMotion {
         if hovered != self.hovered {
             self.hovered = hovered;
             let to = if hovered { HOVER_SCALE } else { 1.0 };
-            self.hover.go(to, HOVER_MS, true, now_ns);
+            self.hover.go(to, self.times.hover, true, now_ns);
         }
     }
 
@@ -364,12 +389,12 @@ impl LogoMotion {
 
     /// The logo was pressed: it gives under the pointer.
     pub fn press(&mut self, now_ns: u64) {
-        self.press.go(PRESS_SCALE, PRESS_MS, false, now_ns);
+        self.press.go(PRESS_SCALE, self.times.press, false, now_ns);
     }
 
     /// The press ended: it springs back and flashes (a click).
     pub fn release(&mut self, now_ns: u64, clicked: bool) {
-        self.press.go(1.0, RELEASE_MS, true, now_ns);
+        self.press.go(1.0, self.times.release, true, now_ns);
         if clicked {
             self.click_ns = Some(now_ns);
         }
@@ -381,7 +406,7 @@ impl LogoMotion {
             from: PRESS_SCALE,
             to: 1.0,
             at_ns: now_ns,
-            ms: RELEASE_MS,
+            ms: self.times.release,
             elastic: true,
         };
         self.click_ns = Some(now_ns);
@@ -389,7 +414,7 @@ impl LogoMotion {
 
     fn flash_at(&self, now_ns: u64) -> f32 {
         let click = self.click_ns.map_or(0.0, |at| {
-            let t = (elapsed_ms(at, now_ns) / CLICK_FLASH_MS) as f32;
+            let t = (elapsed_ms(at, now_ns) / self.times.click_flash) as f32;
             CLICK_FLASH * (1.0 - ease_out_expo(t))
         });
         let kiai = self.hit.filter(|h| h.flash).map_or(0.0, |h| {
@@ -437,11 +462,11 @@ impl LogoMotion {
                 };
             }
             if hit.sides != 0 {
-                let alpha = if ms < SIDE_FADE_IN_MS {
-                    hit.side_alpha * (ms / SIDE_FADE_IN_MS) as f32
+                let alpha = if ms < self.times.side_fade_in {
+                    hit.side_alpha * (ms / self.times.side_fade_in) as f32
                 } else {
                     // FadeOut over the beat, Easing.In.
-                    let t = ((ms - SIDE_FADE_IN_MS) / hit.length.max(1.0)).min(1.0) as f32;
+                    let t = ((ms - self.times.side_fade_in) / hit.length.max(1.0)).min(1.0) as f32;
                     hit.side_alpha * (1.0 - t * t)
                 };
                 for (side, value) in snapshot.sides.iter_mut().enumerate() {
@@ -458,7 +483,7 @@ impl LogoMotion {
             if flight.size == 0.0 {
                 continue;
             }
-            let t = (elapsed_ms(flight.born_ns, now_ns) / PARTICLE_MS) as f32;
+            let t = (elapsed_ms(flight.born_ns, now_ns) / self.times.particle) as f32;
             if t >= 1.0 {
                 continue;
             }

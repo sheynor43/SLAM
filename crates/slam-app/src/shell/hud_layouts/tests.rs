@@ -23,7 +23,6 @@ fn shell(tag: &str, active: &str) -> (ShellState, std::path::PathBuf) {
     let (link, _views) = LayoutsLink::spawn(LayoutStore::new(root.join("hud-layouts")), dropdown)
         .expect("the thread starts");
     let mut settings = crate::settings::Settings::default();
-    settings.general.transitions = slam_ui::screen::TransitionStyle::Simple;
     settings.hud.layout = active.to_owned();
     let mut s = ShellState::new(Theme::default(), 1280.0, 720.0, 1.0)
         .with_settings(settings)

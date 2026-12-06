@@ -7,6 +7,7 @@ use slam_text::GlyphCache;
 pub use slam_text::Icon;
 
 use crate::menu::Rect;
+use crate::theme::Theme;
 
 /// Cog (the toolbar's settings button, ADR-0168).
 pub(crate) const GEAR: Icon = Icon::Gear;
@@ -52,9 +53,10 @@ pub fn push_icon(
     share: f32,
     colour: Color,
     icon: Icon,
+    theme: &Theme,
 ) {
     let side = rect.width.min(rect.height) * share;
     let x0 = rect.x + (rect.width - side) / 2.0;
     let y0 = rect.y + (rect.height - side) / 2.0;
-    slam_text::push_icon(text, glyphs, icon, [x0, y0], side, colour);
+    crate::text::push_icon(text, glyphs, icon, [x0, y0], side, colour, theme);
 }

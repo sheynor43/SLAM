@@ -98,13 +98,6 @@ impl Rect {
         x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }
 
-    /// Whether the rectangle sheared by `skew` radians about its centre line (top to the
-    /// right, as interface shapes are drawn, ADR-0116) contains the point.
-    pub fn contains_skewed(&self, x: f32, y: f32, skew: f32) -> bool {
-        let shift = (self.y + self.height / 2.0 - y) * skew.tan();
-        self.contains(x - shift, y)
-    }
-
     pub fn centre(&self) -> [f32; 2] {
         [self.x + self.width / 2.0, self.y + self.height / 2.0]
     }
@@ -115,24 +108,16 @@ impl Rect {
 pub(crate) const BUTTON_WIDTH: f32 = 140.0;
 const BAR_HEIGHT: f32 = 100.0;
 const HOVER_WIDTH: f32 = 1.5;
-const HOVER_MS: f64 = 500.0;
-const EXPAND_MS: f64 = 500.0;
-const EXPAND_DELAY_MS: f64 = 150.0;
-const BAR_FADE_MS: f64 = 300.0;
 /// The logo's size alone, and in the bar as a part of it (lazer: half, then the flow's).
 const LOGO_SIZE: f32 = 400.0;
 /// Stable's logo alone is larger: two thirds of the window's height (the user's stable
 /// recording, ADR-0186).
 const STABLE_LOGO_SIZE: f32 = 515.0;
 const LOGO_TOP_SCALE: f32 = 0.45;
-const LOGO_OPEN_MS: f64 = 300.0;
-const LOGO_CLOSE_MS: f64 = 800.0;
 
 // Ported from McOsu db2add20: src/App/Osu/OsuMainMenu.cpp (setMenuElementsVisible): the
 // logo slides aside in 0.35 s; the column closes after 6 s untouched. How far it slides
 // and the column's sizes follow the user's stable recording (ADR-0186).
-const STABLE_OPEN_MS: f64 = 350.0;
-const STABLE_CLOSE_MS: f64 = 500.0;
 const STABLE_IDLE_MS: f64 = 6000.0;
 /// The column's buttons: height and gap as parts of the logo, how far they reach past it,
 /// and how much further the hovered one slides.
@@ -141,7 +126,37 @@ const STABLE_BUTTON: f32 = 0.165;
 const STABLE_GAP: f32 = 0.035;
 const STABLE_REACH: f32 = 0.68;
 const STABLE_HOVER: f32 = 0.06;
-const STABLE_HOVER_MS: f64 = 200.0;
+
+/// The menu's animation lengths in ms, the theme's tokens (ADR-0210): the menu keeps the
+/// last ones it was given, see [`MainMenu::set_motion`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MenuMotion {
+    hover: f64,
+    expand: f64,
+    expand_delay: f64,
+    bar_fade: f64,
+    logo_open: f64,
+    logo_close: f64,
+    stable_open: f64,
+    stable_close: f64,
+    stable_hover: f64,
+}
+
+impl MenuMotion {
+    fn from_theme(theme: &Theme) -> MenuMotion {
+        MenuMotion {
+            hover: f64::from(theme.menu_hover_ms),
+            expand: f64::from(theme.menu_expand_ms),
+            expand_delay: f64::from(theme.menu_expand_delay_ms),
+            bar_fade: f64::from(theme.menu_bar_fade_ms),
+            logo_open: f64::from(theme.menu_logo_open_ms),
+            logo_close: f64::from(theme.menu_logo_close_ms),
+            stable_open: f64::from(theme.menu_stable_open_ms),
+            stable_close: f64::from(theme.menu_stable_close_ms),
+            stable_hover: f64::from(theme.menu_stable_hover_ms),
+        }
+    }
+}
 
 /// The menu's fixed geometry for a window: a pure function of its size and the theme,
 /// shared by input and drawing.
@@ -151,8 +166,6 @@ pub struct MenuLayout {
     pub height: f32,
     /// Pixels per reference unit.
     pub scale: f32,
-    /// Skew of the buttons in radians (ADR-0117): hit tests follow it.
-    pub skew: f32,
     /// The toolbar's height: lazer's bar centres in the room under it.
     pub toolbar: f32,
 }
@@ -163,7 +176,6 @@ impl MenuLayout {
             width,
             height,
             scale: theme.scale(height),
-            skew: theme.button_skew(),
             toolbar: theme.toolbar_height * theme.scale(height),
         }
     }
@@ -296,6 +308,7 @@ pub struct MainMenu {
     /// Last time the player touched the menu (stable closes after a while).
     touched_ns: u64,
     cue: Option<MenuCue>,
+    motion: MenuMotion,
 }
 
 impl Default for MainMenu {
@@ -312,6 +325,7 @@ impl Default for MainMenu {
             hover: [Swing::rest(0.0); 3],
             touched_ns: 0,
             cue: None,
+            motion: MenuMotion::from_theme(&Theme::default()),
         }
     }
 }
@@ -337,6 +351,13 @@ impl MainMenu {
     /// Follows `general.menu_style`.
     pub fn set_style(&mut self, style: MenuStyle) {
         self.style = style;
+    }
+
+    /// Takes the animation lengths of `theme` (ADR-0210), for the movements that start
+    /// from now on, the logo's too.
+    pub fn set_motion(&mut self, theme: &Theme) {
+        self.motion = MenuMotion::from_theme(theme);
+        self.logo.set_motion(theme);
     }
 
     /// The sound asked for since the last call.
@@ -367,20 +388,21 @@ impl MainMenu {
         self.touched_ns = now_ns;
         match self.style {
             MenuStyle::Lazer => {
-                self.logo_move.go(1.0, LOGO_OPEN_MS, now_ns, ease_out_quint);
+                self.logo_move
+                    .go(1.0, self.motion.logo_open, now_ns, ease_out_quint);
                 self.expand = Swing {
                     from: 0.0,
                     to: 1.0,
-                    at_ns: now_ns + (EXPAND_DELAY_MS * 1e6) as u64,
-                    ms: EXPAND_MS,
+                    at_ns: now_ns + (self.motion.expand_delay * 1e6) as u64,
+                    ms: self.motion.expand,
                 };
-                self.bar.go(1.0, BAR_FADE_MS, now_ns, linear);
+                self.bar.go(1.0, self.motion.bar_fade, now_ns, linear);
             }
             MenuStyle::Stable => {
                 self.logo_move
-                    .go(1.0, STABLE_OPEN_MS, now_ns, ease_in_out_quad);
+                    .go(1.0, self.motion.stable_open, now_ns, ease_in_out_quad);
                 self.expand
-                    .go(1.0, STABLE_OPEN_MS, now_ns, ease_in_out_quad);
+                    .go(1.0, self.motion.stable_open, now_ns, ease_in_out_quad);
             }
         }
     }
@@ -394,13 +416,15 @@ impl MainMenu {
         self.hovered = None;
         match self.style {
             MenuStyle::Lazer => {
-                self.logo_move.go(0.0, LOGO_CLOSE_MS, now_ns, ease_out_expo);
-                self.expand.go(0.0, EXPAND_MS, now_ns, ease_out_expo);
-                self.bar.go(0.0, BAR_FADE_MS, now_ns, linear);
+                self.logo_move
+                    .go(0.0, self.motion.logo_close, now_ns, ease_out_expo);
+                self.expand
+                    .go(0.0, self.motion.expand, now_ns, ease_out_expo);
+                self.bar.go(0.0, self.motion.bar_fade, now_ns, linear);
             }
             MenuStyle::Stable => {
-                let ms =
-                    STABLE_CLOSE_MS * f64::from(self.logo_move.value(now_ns, ease_in_out_quad));
+                let ms = self.motion.stable_close
+                    * f64::from(self.logo_move.value(now_ns, ease_in_out_quad));
                 self.logo_move.go(0.0, ms, now_ns, ease_in_out_quad);
                 self.expand.go(0.0, ms, now_ns, ease_in_out_quad);
             }
@@ -510,7 +534,7 @@ impl MainMenu {
         let (buttons, _) = self.buttons_at(layout, now_ns);
         buttons
             .iter()
-            .position(|b| b.alpha > 0.5 && b.rect.contains_skewed(x, y, layout.skew))
+            .position(|b| b.alpha > 0.5 && b.rect.contains(x, y))
             .filter(|&i| MenuItem::ALL[i].enabled())
     }
 
@@ -519,8 +543,8 @@ impl MainMenu {
             return;
         }
         let (ms, ease): (f64, fn(f32) -> f32) = match self.style {
-            MenuStyle::Lazer => (HOVER_MS, ease_out_elastic),
-            MenuStyle::Stable => (STABLE_HOVER_MS, ease_out_quint),
+            MenuStyle::Lazer => (self.motion.hover, ease_out_elastic),
+            MenuStyle::Stable => (self.motion.stable_hover, ease_out_quint),
         };
         if let Some(old) = self.hovered {
             self.hover[old].go(0.0, ms, now_ns, ease);

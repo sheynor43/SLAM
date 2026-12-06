@@ -372,7 +372,7 @@ graph TD
 - Встроенные цветовые схемы (`slam` по умолчанию, `pink`, `blue`, `green`, `orange`, `mono`) с одинаковым набором токенов — [ADR-0117](adr/0117-colour-schemes.md), набор и схема slam — [ADR-0210](adr/0210-ui-redesign-styles.md); плашки и кнопки рисует примитив фигур `ShapeBatch` + `ui_shape.wgsl` — [ADR-0116](adr/0116-ui-shape-primitive.md).
 - Масштаб: отдельные ползунки для меню и для HUD — [ADR-0118](adr/0118-interface-scale.md); меню паузы и провала — свой стиль (SLAM, лазер, stable из скина) и свой масштаб — [ADR-0122](adr/0122-pause-menu-styles.md); их звуки (`pause-loop`, кнопки) — [ADR-0157](adr/0157-pause-menu-sounds.md).
 - Оверлей громкости: Alt + колесо (в главном меню — и без Alt) и Alt + стрелки, как в лазере, выключение звука Ctrl+M (Ctrl+F4 занят AR на выборе песни); четыре громкости (хитсаунды, эффекты, общая, музыка), запись в `slam.toml` при скрытии — [ADR-0145](adr/0145-volume-overlay.md); вид — кольца или пилюля, `general.volume_overlay` — [ADR-0210](adr/0210-ui-redesign-styles.md).
-- Список карт наклонён по углу скоса и прокручивается плавно — [ADR-0121](adr/0121-song-list-lean-and-smooth-scroll.md).
+- Список карт прокручивается плавно — [ADR-0121](adr/0121-song-list-lean-and-smooth-scroll.md); наклона по скосу больше нет, плашки прямые ([ADR-0210](adr/0210-ui-redesign-styles.md)).
 - Фон главного меню — фон карты из музыки меню или фон скина ([ADR-0119](adr/0119-main-menu-background.md)); звуки меню свои или из скина ([ADR-0120](adr/0120-menu-sounds.md)).
 
 ### Экраны

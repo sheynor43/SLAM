@@ -10,8 +10,7 @@ use slam_osu::replay::Actions;
 use slam_play::input::{Binding, Bindings, Input, MAX_BINDINGS};
 use slam_play::{BackgroundSettings, FpsCorner};
 use slam_ui::cursor::CursorStyle;
-use slam_ui::screen::TransitionStyle;
-use slam_ui::theme::ColourScheme;
+use slam_ui::theme::{Animations, ColourScheme};
 use slam_ui::volume::{Edge, MeterStyle};
 
 use super::dirs::{Os, resolve};
@@ -102,9 +101,10 @@ fn round_trip_non_default() {
     s.general.colour_scheme = ColourScheme::Mono;
     s.general.menu_scale = 1.05;
     s.general.game_scale = 0.8;
-    s.general.skew = 14.0;
+    s.general.animations = Animations::Reduced;
+    s.general.animation_speed = 1.25;
+    s.general.show_hotkey_hints = false;
     s.general.menu_background = MenuBackground::Skin;
-    s.general.transitions = TransitionStyle::Iris;
     s.gameplay.pause_menu_style = PauseMenuStyle::Stable;
     s.gameplay.rules = slam_osu::RulesProfile::Stable;
     s.gameplay.pause_menu_scale = 1.25;
@@ -1539,7 +1539,7 @@ fn song_select_row_heights_out_of_range_or_nan_fall_back() {
 #[test]
 fn the_interface_settings_default_and_read_by_name() {
     let d = Settings::default();
-    assert_eq!(d.general.colour_scheme, ColourScheme::Pink);
+    assert_eq!(d.general.colour_scheme, ColourScheme::Slam);
     assert_eq!((d.general.menu_scale, d.general.game_scale), (1.0, 1.0));
     assert_eq!(d.general.menu_background, MenuBackground::Beatmap);
     assert_eq!(d.audio.menu_sounds, MenuSounds::Slam);
@@ -1710,32 +1710,86 @@ fn bad_pause_menu_settings_fall_back_with_a_warning() {
 }
 
 #[test]
-fn the_old_fancy_transition_reads_as_band_without_a_warning() {
-    let loaded = file::from_toml_str("[general]\ntransitions = \"fancy\"\n");
-    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
-    assert_eq!(loaded.settings.general.transitions, TransitionStyle::Band);
-}
-
-#[test]
-fn transitions_default_to_random_and_read_by_name() {
-    assert_eq!(
-        Settings::default().general.transitions,
-        TransitionStyle::Random
-    );
-    for style in TransitionStyle::ALL {
-        let loaded =
-            file::from_toml_str(&format!("[general]\ntransitions = \"{}\"\n", style.name()));
+fn animations_default_to_full_and_read_by_name() {
+    let g = Settings::default().general;
+    assert_eq!(g.animations, Animations::Full);
+    assert_eq!(g.animation_speed, 1.0);
+    assert!(g.show_hotkey_hints);
+    for mode in Animations::ALL {
+        let loaded = file::from_toml_str(&format!("[general]\nanimations = \"{}\"\n", mode.name()));
         assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
-        assert_eq!(loaded.settings.general.transitions, style);
+        assert_eq!(loaded.settings.general.animations, mode);
     }
-    let bad = file::from_toml_str("[general]\ntransitions = \"wild\"\n");
+    let bad = file::from_toml_str("[general]\nanimations = \"wild\"\n");
     assert_eq!(bad.status, LoadStatus::Recovered);
-    assert_eq!(bad.settings.general.transitions, TransitionStyle::Random);
+    assert_eq!(bad.settings.general.animations, Animations::Full);
     assert!(
         bad.warnings
             .iter()
-            .any(|w| w.starts_with("general.transitions"))
+            .any(|w| w.starts_with("general.animations"))
     );
+}
+
+#[test]
+fn transitions_none_migrates_to_animations_off() {
+    let loaded = file::from_toml_str("[general]\ntransitions = \"none\"\n");
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    assert_eq!(loaded.settings.general.animations, Animations::Off);
+    // Nothing of the old key is written back.
+    let text = file::to_toml_string(&loaded.settings).unwrap();
+    assert!(!text.contains("transitions"), "{text}");
+}
+
+#[test]
+fn other_transitions_are_ignored_without_a_warning() {
+    for name in ["band", "fancy", "random", "simple", "fade", "wild"] {
+        let loaded = file::from_toml_str(&format!("[general]\ntransitions = \"{name}\"\n"));
+        assert_eq!(
+            loaded.status,
+            LoadStatus::Ok,
+            "{name}: {:?}",
+            loaded.warnings
+        );
+        assert_eq!(
+            loaded.settings.general.animations,
+            Animations::Full,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_explicit_animations_key_wins_over_the_old_transitions() {
+    let loaded =
+        file::from_toml_str("[general]\ntransitions = \"none\"\nanimations = \"reduced\"\n");
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    assert_eq!(loaded.settings.general.animations, Animations::Reduced);
+}
+
+#[test]
+fn the_retired_skew_and_transition_length_are_ignored_silently() {
+    let loaded = file::from_toml_str("[general]\nskew = 14.0\ntransition_length = 1.5\n");
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    assert!(loaded.warnings.is_empty());
+    assert_eq!(loaded.settings, Settings::default());
+    let text = file::to_toml_string(&loaded.settings).unwrap();
+    assert!(
+        !text.contains("skew") && !text.contains("transition_length"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_new_interface_keys_round_trip() {
+    let mut settings = Settings::default();
+    settings.general.animations = Animations::Reduced;
+    settings.general.animation_speed = 1.5;
+    settings.general.show_hotkey_hints = false;
+    let text = file::to_toml_string(&settings).unwrap();
+    assert!(text.contains("animations = \"reduced\""), "{text}");
+    let again = file::from_toml_str(&text);
+    assert_eq!(again.status, LoadStatus::Ok, "{:?}", again.warnings);
+    assert_eq!(again.settings, settings);
 }
 
 #[test]
@@ -1840,28 +1894,6 @@ fn the_cursor_styles_default_read_by_name_and_round_trip() {
             .iter()
             .any(|w| w.starts_with("general.menu_cursor"))
     );
-}
-
-#[test]
-fn the_skew_defaults_snaps_to_degrees_and_falls_back() {
-    assert_eq!(Settings::default().general.skew, 10.0);
-    let loaded = file::from_toml_str("[general]\nskew = 7.4\n");
-    assert_eq!(loaded.settings.general.skew, 7.0);
-    let loaded = file::from_toml_str("[general]\nskew = 20.0\n");
-    assert_eq!(loaded.settings.general.skew, 20.0);
-    let loaded = file::from_toml_str("[general]\nskew = 45.0\n");
-    assert_eq!(loaded.settings.general.skew, 10.0);
-    assert!(
-        loaded
-            .warnings
-            .iter()
-            .any(|w| w.starts_with("general.skew"))
-    );
-    let mut settings = Settings::default();
-    settings.general.skew = 0.0;
-    let text = file::to_toml_string(&settings).unwrap();
-    assert!(text.contains("skew = 0.0"), "{text}");
-    assert_eq!(file::from_toml_str(&text).settings, settings);
 }
 
 #[test]
@@ -2241,20 +2273,21 @@ fn a_bad_update_channel_falls_back_with_a_warning() {
 }
 
 #[test]
-fn transition_length_defaults_full_and_round_trips() {
-    assert_eq!(Settings::default().general.transition_length, 1.0);
-    let loaded = file::from_toml_str("[general]\ntransition_length = 1.5\n");
-    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
-    assert_eq!(loaded.settings.general.transition_length, 1.5);
-    for text in ["2.5", "0.4", "nan"] {
-        let bad = file::from_toml_str(&format!("[general]\ntransition_length = {text}\n"));
-        assert_eq!(bad.status, LoadStatus::Recovered, "{text}");
-        assert_eq!(bad.settings.general.transition_length, 1.0, "{text}");
+fn animation_speed_stays_within_its_range() {
+    for text in ["0.5", "1.5", "2.0"] {
+        let loaded = file::from_toml_str(&format!("[general]\nanimation_speed = {text}\n"));
+        assert_eq!(loaded.status, LoadStatus::Ok, "{text}");
+        assert_eq!(
+            loaded.settings.general.animation_speed,
+            text.parse::<f64>().unwrap()
+        );
     }
-    let mut settings = Settings::default();
-    settings.general.transition_length = 0.5;
-    let again = file::from_toml_str(&file::to_toml_string(&settings).unwrap());
-    assert_eq!(again.settings.general.transition_length, 0.5);
+    // Out of range or not a number: the default, with a warning.
+    for text in ["2.5", "0.4", "nan"] {
+        let bad = file::from_toml_str(&format!("[general]\nanimation_speed = {text}\n"));
+        assert_eq!(bad.status, LoadStatus::Recovered, "{text}");
+        assert_eq!(bad.settings.general.animation_speed, 1.0, "{text}");
+    }
 }
 
 #[test]

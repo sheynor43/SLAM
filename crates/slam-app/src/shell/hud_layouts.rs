@@ -87,7 +87,6 @@ impl ShellState {
         screen.set_rows(rows, active, selected);
         // The disk may have changed since the last list.
         self.layouts_link.send(Request::List);
-        self.stack.set_origin(Some(self.cursor));
         self.stack
             .navigate(Nav::Push(AppScreen::HudLayouts(Box::new(screen))), now_ns);
     }

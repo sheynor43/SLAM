@@ -11,8 +11,7 @@ use slam_render::shape::ShapeBatch;
 use slam_render::sprite::SpriteBatch;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
-use super::{Look, draw};
-use crate::marquee::{Marquee, MarqueeParams, push_marquee};
+use super::{Look, draw, push_left};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::theme::{Theme, faded};
@@ -337,11 +336,9 @@ pub struct DropdownView {
     type_setter: Typesetter,
     scale: f32,
     options: Vec<Line>,
-    /// The ride of each option in the open list (ADR-0148).
-    rides: Vec<Marquee>,
-    /// The ride of the selected option in the box, and the option it is for.
-    header: Marquee,
-    header_for: Option<usize>,
+    /// The width the options are cut to with an ellipsis (ADR-0210), pixels; infinite
+    /// until the first draw.
+    width: f32,
 }
 
 impl std::fmt::Debug for DropdownView {
@@ -364,9 +361,7 @@ impl DropdownView {
             type_setter: Typesetter::new(registry, theme.font_weight),
             scale: 1.0,
             options: options.iter().map(|o| Line::new(o.as_ref())).collect(),
-            rides: vec![Marquee::default(); options.len()],
-            header: Marquee::default(),
-            header_for: None,
+            width: f32::INFINITY,
             theme,
         };
         view.lay_out();
@@ -384,25 +379,13 @@ impl DropdownView {
         self.theme = *theme;
     }
 
-    /// Lays the options out whole; one wider than the box rides (ADR-0148).
+    /// Lays the options out, one wider than the box cut with an ellipsis (ADR-0210).
     fn lay_out(&mut self) {
         let face = self.theme.caption_face(self.scale);
         for option in &mut self.options {
-            self.type_setter.lay_out_face(option, face);
+            self.type_setter
+                .lay_out_ellipsis(option, face, self.width, 1);
         }
-    }
-
-    /// The marquees, read-only, in the order of [`DropdownView::marquees_mut`]: the box's,
-    /// then the options'. For tests.
-    #[doc(hidden)]
-    pub fn marquees(&self) -> impl Iterator<Item = &Marquee> {
-        std::iter::once(&self.header).chain(self.rides.iter())
-    }
-
-    /// The marquees of the box and of the options, in a fixed order: for the owner's
-    /// [`crate::marquee::ScrollTracker`].
-    pub fn marquees_mut(&mut self) -> impl Iterator<Item = &mut Marquee> {
-        std::iter::once(&mut self.header).chain(self.rides.iter_mut())
     }
 
     /// Asks `glyphs` for every glyph of every option. Returns how many are not ready yet.
@@ -426,21 +409,13 @@ impl DropdownView {
         layout: &DropdownLayout,
         opacity: f32,
         white: AtlasRegion,
-        now_ns: u64,
+        _now_ns: u64,
     ) {
-        if layout.scale != self.scale {
+        let width = layout.bounds.width - 2.0 * self.theme.widget_pad * layout.scale;
+        if layout.scale != self.scale || width != self.width {
             self.scale = layout.scale;
+            self.width = width;
             self.lay_out();
-        }
-        let params = MarqueeParams::new(&self.theme, layout.scale);
-        // Only what is drawn takes the pointer.
-        self.header.place(Rect::default());
-        for ride in &mut self.rides {
-            ride.place(Rect::default());
-        }
-        if self.header_for != Some(state.selected) {
-            self.header_for = Some(state.selected);
-            self.header.restart(now_ns);
         }
         let layout = &layout.scrolled(state.scroll);
         let theme = &self.theme;
@@ -455,17 +430,7 @@ impl DropdownView {
         draw(shapes, white, &layout.bounds, boxed, Look::Round, theme, s);
         let colour = faded(theme.text, opacity);
         if let Some(line) = self.options.get(state.selected) {
-            push_marquee(
-                text,
-                line,
-                &layout.bounds,
-                pad,
-                colour,
-                glyphs,
-                &mut self.header,
-                &params,
-                now_ns,
-            );
+            push_left(text, line, &layout.bounds, pad, colour, glyphs, theme);
         }
         if !state.open {
             return;
@@ -473,21 +438,14 @@ impl DropdownView {
         let popup = faded(theme.widget_popup_fill, opacity);
         draw(shapes, white, &layout.list(), popup, Look::Panel, theme, s);
         let first = layout.first();
-        let shown = self
-            .options
-            .iter()
-            .zip(&mut self.rides)
-            .enumerate()
-            .skip(first);
-        for (i, (line, ride)) in shown.take(layout.visible().min(layout.count)) {
+        let shown = self.options.iter().enumerate().skip(first);
+        for (i, line) in shown.take(layout.visible().min(layout.count)) {
             let rect = layout.option(i);
             if i == state.highlight {
                 let hover = faded(theme.button_hover_fill, opacity);
                 draw(shapes, white, &rect, hover, Look::Round, theme, s);
             }
-            push_marquee(
-                text, line, &rect, pad, colour, glyphs, ride, &params, now_ns,
-            );
+            push_left(text, line, &rect, pad, colour, glyphs, theme);
         }
     }
 }
@@ -498,15 +456,27 @@ mod tests {
     use crate::theme::ColourScheme;
 
     #[test]
-    fn options_wider_than_the_box_are_not_cut() {
+    fn options_wider_than_the_box_end_with_an_ellipsis() {
         let registry = Arc::new(FontRegistry::with_builtin());
         let long = "0: Xiaomi Corporation - Mi Monitor - DP-2 (1920x1080)";
         let mut view = DropdownView::new(registry, Theme::default(), &[long, "Default"]);
         view.scale = 1.0;
+        view.width = 120.0;
         view.lay_out();
         assert_eq!(view.options[0].text, long);
         assert_eq!(view.options[1].text, "Default");
-        assert_eq!(view.marquees_mut().count(), 3);
+        let cut = &view.options[0].layout;
+        assert!(cut.width() <= 120.0 + 0.01);
+        assert!(cut.width() > 80.0);
+        assert_eq!(cut.lines().len(), 1);
+        // The short one is laid out whole.
+        let mut whole = Line::new("Default");
+        view.type_setter
+            .lay_out_face(&mut whole, view.theme.caption_face(1.0));
+        assert_eq!(
+            view.options[1].layout.glyphs().len(),
+            whole.layout.glyphs().len()
+        );
     }
 
     #[test]

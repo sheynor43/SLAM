@@ -127,7 +127,6 @@ impl Rig {
             0,
             &mut |_, _, _| rects += 1,
             &mut |line, _, _, _| texts.set(texts.get() + usize::from(!line.text.is_empty())),
-            &mut |line, _, _, _, _, _| texts.set(texts.get() + usize::from(!line.text.is_empty())),
         );
         (rects, texts.get())
     }
@@ -152,7 +151,6 @@ impl Rig {
                 }
             },
             &mut |_, _, _, _| {},
-            &mut |_, _, _, _, _, _| {},
         );
         found
     }
@@ -266,10 +264,9 @@ fn the_panel_fits_and_keeps_clear_of_the_list_at_common_sizes() {
                 parts.counts.y + parts.counts.height + inset < parts.scores_title.y - inset,
                 "{tag}"
             );
-            // Leaning from the bottom, the wedges' top right corner stays clear of the list.
-            let lean = (info.height + 2.0 * inset) * theme.button_skew().tan();
+            // The wedges' right edge stays clear of the list.
             assert!(
-                info.x + info.width + inset + lean <= layout.header.x - inset + 0.5,
+                info.x + info.width + inset <= layout.header.x - inset + 0.5,
                 "{tag}"
             );
             // At the largest scale the panel is shorter than its parts; every part shown
@@ -405,13 +402,12 @@ fn the_wedge_outline_fades_with_the_screen() {
 }
 
 #[test]
-fn the_wedges_run_off_the_left_edge_from_top_to_bottom() {
+fn the_wedges_run_off_the_left_edge() {
     let mut rig = Rig::new();
     let mut screen = rig.screen.clone();
     screen.set_details(Some(details(Some(LocalScores::default()))));
     let snapshot = screen.snapshot();
     let layout = SongSelectLayout::new(1280.0, 768.0, &rig.theme);
-    let tan = rig.theme.button_skew().tan();
     let mut lefts = Vec::new();
     rig.panel.push(
         &mut rig.type_setter,
@@ -421,33 +417,26 @@ fn the_wedges_run_off_the_left_edge_from_top_to_bottom() {
         1.0,
         0,
         &mut |r, _, look| {
-            if let Look::Wedge { lean, .. } = look {
-                assert_eq!(lean, tan);
-                // The sheared left edge at the top and at the bottom.
-                let centre = r.x + r.width / 2.0;
-                let top = centre - r.width / 2.0 + r.height / 2.0 * lean;
-                let bottom = centre - r.width / 2.0 - r.height / 2.0 * lean;
-                lefts.push((top, bottom));
+            if matches!(look, Look::Wedge { .. }) {
+                lefts.push(r.x);
             }
         },
         &mut |_, _, _, _| {},
-        &mut |_, _, _, _, _, _| {},
     );
     assert_eq!(lefts.len(), 2);
-    for (top, bottom) in lefts {
-        assert!(top <= 0.0 && bottom <= 0.0, "{top} {bottom}");
+    for left in lefts {
+        assert!(left <= 0.0, "{left}");
     }
 }
 
 #[test]
-fn the_difficulty_lines_keep_a_text_pad_from_the_leaning_edge() {
+fn the_difficulty_lines_stay_inside_the_wedge() {
     let mut rig = Rig::new();
     rig.show(details(Some(LocalScores::default())));
     let mut screen = rig.screen.clone();
     screen.set_details(Some(details(Some(LocalScores::default()))));
     let snapshot = screen.snapshot();
     let layout = SongSelectLayout::new(1280.0, 768.0, &rig.theme);
-    let pad = rig.theme.song_text_pad * layout.scale;
     let inset = rig.theme.song_margin * layout.scale / 2.0;
     let mut wedges = Vec::new();
     let lines = std::cell::RefCell::new(Vec::new());
@@ -459,8 +448,8 @@ fn the_difficulty_lines_keep_a_text_pad_from_the_leaning_edge() {
         1.0,
         0,
         &mut |r, _, look| {
-            if let Look::Wedge { lean, .. } = look {
-                wedges.push((*r, lean));
+            if matches!(look, Look::Wedge { .. }) {
+                wedges.push(*r);
             }
         },
         &mut |line, x, centre_y, _| {
@@ -470,18 +459,10 @@ fn the_difficulty_lines_keep_a_text_pad_from_the_leaning_edge() {
                     .push((x, x + line.layout.width(), centre_y));
             }
         },
-        &mut |line, marquee, avail, x, centre_y, _| {
-            if !line.text.is_empty() {
-                // The visible part: the room when the text rides.
-                let width = line.layout.width().min(avail);
-                assert!(marquee.overflow() >= 0.0);
-                lines.borrow_mut().push((x, x + width, centre_y));
-            }
-        },
     );
-    // The difficulty's wedge is the first; its right edge leans from its centre.
-    let (wedge, lean) = wedges[0];
-    let edge = |y: f32| wedge.x + wedge.width + (wedge.y + wedge.height / 2.0 - y) * lean;
+    // The difficulty's wedge is the first.
+    let wedge = wedges[0];
+    let edge = wedge.x + wedge.width;
     let inside: Vec<_> = lines
         .into_inner()
         .into_iter()
@@ -490,7 +471,7 @@ fn the_difficulty_lines_keep_a_text_pad_from_the_leaning_edge() {
     // The name, the artist, four bars of two lines and the two statistics lines.
     assert!(inside.len() >= 12, "{}", inside.len());
     for (left, right, y) in inside {
-        assert!(right <= edge(y) - pad, "{right} vs edge {} at {y}", edge(y));
+        assert!(right <= edge - inset + 0.5, "{right} vs edge {edge} at {y}");
         assert!(left >= inset, "{left} at {y}");
     }
 }
@@ -515,7 +496,6 @@ fn the_bars_move_to_new_values_and_the_first_shows_at_once() {
             now,
             &mut |_, _, _| {},
             &mut |_, _, _, _| {},
-            &mut |_, _, _, _, _, _| {},
         );
     };
     let duration = rig.theme.song_info_transition_ms as u64 * ms;
@@ -559,7 +539,6 @@ fn drawn_score_centres(
             }
         },
         &mut |_, _, _, _| {},
-        &mut |_, _, _, _, _, _| {},
     );
     centres
 }
@@ -627,7 +606,6 @@ fn the_hovered_score_row_takes_the_hover_fill() {
             }
         },
         &mut |_, _, _, _| {},
-        &mut |_, _, _, _, _, _| {},
     );
     assert_eq!(
         fills,
@@ -662,7 +640,6 @@ fn short_texts_narrow_the_panel_and_a_new_width_moves_there() {
                 }
             },
             &mut |_, _, _, _| {},
-            &mut |_, _, _, _, _, _| {},
         );
         edge
     };
@@ -673,6 +650,8 @@ fn short_texts_narrow_the_panel_and_a_new_width_moves_there() {
     rig.panel.name.text.push_str(" with a much longer name");
     rig.type_setter
         .lay_out(&mut rig.panel.name, rig.theme.song_info_title_size);
+    rig.panel.natural[0] = rig.panel.name.layout.width();
+    rig.panel.cut[0] = f32::NAN;
     let start = right_edge(&mut rig.panel, 1);
     let later = right_edge(&mut rig.panel, 200_000_000);
     let end = right_edge(&mut rig.panel, 2_000_000_000);
@@ -700,7 +679,6 @@ fn wedge_edge(rig: &mut Rig) -> f32 {
             }
         },
         &mut |_, _, _, _| {},
-        &mut |_, _, _, _, _, _| {},
     );
     edge
 }
@@ -750,21 +728,23 @@ fn the_height_multiplier_stretches_the_rows() {
 }
 
 #[test]
-fn texts_that_do_not_fit_ride_instead_of_being_cut() {
+fn texts_that_do_not_fit_end_with_an_ellipsis() {
     let mut rig = Rig::new();
     rig.show(details(None));
-    rig.panel.name.text = "A very long difficulty name that cannot fit the panel at all".into();
+    let long = "A very long difficulty name that cannot fit the panel at all";
+    rig.panel.name.text = long.into();
     rig.type_setter.lay_out_face(
         &mut rig.panel.name,
         rig.theme.regular_face(rig.theme.song_info_title_size),
     );
-    assert!(!rig.panel.name.text.contains('\u{2026}'));
+    // The panel keeps the text whole and measures it so (the auto width follows that).
+    rig.panel.natural[0] = rig.panel.name.layout.width();
+    rig.panel.cut[0] = f32::NAN;
+    let whole = rig.panel.natural[0];
     let mut screen = rig.screen.clone();
     screen.set_details(Some(details(None)));
     let snapshot = screen.snapshot();
     let layout = SongSelectLayout::new(1280.0, 768.0, &rig.theme);
-    let params = crate::marquee::MarqueeParams::new(&rig.theme, layout.scale);
-    // The draw side hands each marquee the room; here it only reads the overflow.
     let room = std::cell::Cell::new(0.0_f32);
     rig.panel.push(
         &mut rig.type_setter,
@@ -774,20 +754,38 @@ fn texts_that_do_not_fit_ride_instead_of_being_cut() {
         1.0,
         0,
         &mut |_, _, _| {},
-        &mut |_, _, _, _| {},
-        &mut |line, marquee, avail, _, _, _| {
-            if line.text.starts_with("A very long") {
-                room.set(avail);
-                marquee.set_overflow(line.layout.width() - avail, 0);
+        &mut |line, _, _, _| {
+            if line.text == long {
+                room.set(line.layout.width());
             }
         },
     );
-    let mut marquee = crate::marquee::Marquee::default();
-    marquee.set_overflow(rig.panel.name.layout.width() - room.get(), 0);
-    assert!(marquee.overflow() > 0.0, "the name overflows its room");
-    // Held for the pause, then moving.
-    assert_eq!(marquee.offset(params.pause_ns / 2, &params), 0.0);
-    assert!(marquee.offset(params.pause_ns + 500_000_000, &params) > 0.0);
+    assert_eq!(rig.panel.name.text, long);
+    assert!(
+        room.get() > 0.0 && room.get() < whole,
+        "{} {whole}",
+        room.get()
+    );
+    // A text that fits is laid out whole, at the width it was measured at.
+    rig.panel.name.text = "Easy".into();
+    rig.type_setter.lay_out_face(
+        &mut rig.panel.name,
+        rig.theme.regular_face(rig.theme.song_info_title_size),
+    );
+    rig.panel.natural[0] = rig.panel.name.layout.width();
+    rig.panel.cut[0] = f32::NAN;
+    let short = rig.panel.natural[0];
+    rig.panel.push(
+        &mut rig.type_setter,
+        &layout,
+        &rig.theme,
+        &snapshot,
+        1.0,
+        0,
+        &mut |_, _, _| {},
+        &mut |_, _, _, _| {},
+    );
+    assert_eq!(rig.panel.name.layout.width(), short);
 }
 
 /// Per row, when its entrance started, after the frame at `now`.
@@ -803,7 +801,6 @@ fn row_starts(rig: &mut Rig, screen: &SongSelect, now: u64) -> [u64; MAX_LOCAL_S
         now,
         &mut |_, _, _| {},
         &mut |_, _, _, _| {},
-        &mut |_, _, _, _, _, _| {},
     );
     rig.panel.motion.row_since
 }
@@ -883,7 +880,6 @@ fn the_panel_does_not_move_sideways_when_scores_come_or_go() {
                 }
             },
             &mut |_, _, _, _| {},
-            &mut |_, _, _, _, _, _| {},
         );
         first.unwrap()
     };
@@ -934,7 +930,6 @@ fn a_new_star_rating_eases_the_pills_colour() {
                 }
             },
             &mut |_, _, _, _| {},
-            &mut |_, _, _, _, _, _| {},
         );
         colour.expect("a star pill")
     };
@@ -992,7 +987,6 @@ fn the_stars_and_values_roll_to_new_numbers_with_their_colour_and_bars() {
             now,
             &mut |_, _, _| {},
             &mut |_, _, _, _| {},
-            &mut |_, _, _, _, _, _| {},
         );
         (
             rig.panel.stars.text.clone(),
@@ -1043,7 +1037,6 @@ fn board_height(rig: &mut Rig, screen: &SongSelect, now: u64) -> f32 {
             }
         },
         &mut |_, _, _, _| {},
-        &mut |_, _, _, _, _, _| {},
     );
     assert_eq!(heights.len(), 2, "the info wedge and the board");
     heights[1]
@@ -1123,11 +1116,6 @@ fn the_texts_start_at_the_content_margin_and_the_wedge_clears_the_toolbar() {
                     starts.borrow_mut().push(x);
                 }
             },
-            &mut |line, _, _, x, _, _| {
-                if !line.text.is_empty() {
-                    starts.borrow_mut().push(x);
-                }
-            },
         );
         let toolbar = rig.theme.toolbar_height * layout.scale;
         for top in tops.into_inner() {
@@ -1148,7 +1136,7 @@ fn the_texts_start_at_the_content_margin_and_the_wedge_clears_the_toolbar() {
 }
 
 #[test]
-fn the_score_rows_keep_their_left_edge_and_their_right_ends_follow_the_board() {
+fn the_score_rows_stand_in_one_column() {
     let mut rig = Rig::new();
     let layout = SongSelectLayout::new(1280.0, 768.0, &rig.theme);
     let rows_of = |rig: &mut Rig, count: usize| {
@@ -1176,7 +1164,6 @@ fn the_score_rows_keep_their_left_edge_and_their_right_ends_follow_the_board() {
                 }
             },
             &mut |_, _, _, _| {},
-            &mut |_, _, _, _, _, _| {},
         );
         found.truncate(count);
         found
@@ -1189,12 +1176,9 @@ fn the_score_rows_keep_their_left_edge_and_their_right_ends_follow_the_board() {
             .all(|r| (r.0 - many[0].0).abs() < 0.5 && r.0 > 0.0),
         "{many:?}"
     );
-    // The right ends step left with the board's lean, evenly.
-    let step = many[1].1 - many[0].1;
-    assert!(step < 0.0, "{many:?}");
+    // The right ends line up: the rows stand straight.
     assert!(
-        many.windows(2)
-            .all(|w| ((w[1].1 - w[0].1) - step).abs() < 0.5),
+        many.iter().all(|r| (r.1 - many[0].1).abs() < 0.5),
         "{many:?}"
     );
     // The first row is where it is with one score as with many.
