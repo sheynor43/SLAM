@@ -28,10 +28,11 @@ use crate::update::Channel;
 use slam_osu::RulesProfile;
 use slam_ui::cursor::CursorStyle;
 use slam_ui::hud_layout::Builtin;
+use slam_ui::settings_screen::icons::Icon;
 use slam_ui::song_select::DifficultyInfo;
 use slam_ui::theme::{Animations, ColourScheme, UI_SCALE_RANGE};
 use slam_ui::volume::{Edge, MeterStyle};
-use slam_ui::widgets::MAX_SEGMENTS;
+use slam_ui::widgets::{ButtonIcon, MAX_SEGMENTS};
 
 /// Sections, in order; the keys of their names are in [`SECTION_KEYS`].
 const SECTION_KEYS: [&str; 11] = [
@@ -281,6 +282,8 @@ const PLATFORM_WARNING: bool = cfg!(any(target_os = "linux", target_os = "macos"
 pub enum Row {
     /// Opens the game's data folder in the file manager.
     OpenDataFolder,
+    /// Opens the log of this run, `logs/slam.log`, with the system's opener.
+    OpenLogFile,
     MasterVolume,
     MusicVolume,
     EffectsVolume,
@@ -469,12 +472,12 @@ pub enum Row {
     /// The restart's black cover and sound (ADR-0164).
     RestartAnimation,
     SongsFolder,
-    /// Opens the project page.
-    FeedbackHome,
     /// Opens the bug report form, filled in.
     FeedbackBug,
     /// Opens the feature request form.
     FeedbackFeature,
+    /// Opens the project page.
+    FeedbackHome,
     /// Whether the Discord status shows what the player does; applies live (ADR-0170).
     DiscordPresence,
     /// Whether SLAM opens osu! files by double click; registers or removes the OS
@@ -492,6 +495,9 @@ pub enum Row {
     UpdatesRestart,
     /// Opens the release page where the update cannot be installed here (ADR-0185).
     UpdatesPage,
+    /// Puts every setting back to its default but the folders, the keys included; asks
+    /// for a hold. Last, so that it ends the General section.
+    ResetAll,
 }
 
 // The screen ignores rows past its capacity.
@@ -499,8 +505,9 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 139] = [
+    pub const ALL: [Row; 141] = [
         Row::OpenDataFolder,
+        Row::OpenLogFile,
         Row::MasterVolume,
         Row::MusicVolume,
         Row::EffectsVolume,
@@ -628,9 +635,9 @@ impl Row {
         Row::HoldToConfirm,
         Row::RestartAnimation,
         Row::SongsFolder,
-        Row::FeedbackHome,
         Row::FeedbackBug,
         Row::FeedbackFeature,
+        Row::FeedbackHome,
         Row::DiscordPresence,
         Row::FileAssociations,
         Row::UpdatesCheck,
@@ -639,6 +646,7 @@ impl Row {
         Row::UpdatesInstall,
         Row::UpdatesRestart,
         Row::UpdatesPage,
+        Row::ResetAll,
     ];
 
     /// The page a Feedback row opens.
@@ -747,6 +755,48 @@ impl Row {
             )
     }
 
+    /// The key of the row's hint text, if it has one.
+    pub fn hint_key(self) -> Option<&'static str> {
+        match self {
+            Row::HighPrecisionMouse if PLATFORM_WARNING => {
+                Some("settings-input-high-precision-warning")
+            }
+            Row::Sensitivity => Some("settings-input-sensitivity-hint"),
+            Row::Rules => Some("settings-gameplay-rules-hint"),
+            Row::FileAssociations => Some("settings-feedback-file-associations-hint"),
+            _ => None,
+        }
+    }
+
+    /// The icon of a button or tile row. The set has no file, bug or arrow icons: the
+    /// nearest are used.
+    pub fn icon(self) -> Option<ButtonIcon> {
+        let icon = match self {
+            Row::OpenDataFolder | Row::SongsFolder => Icon::Library,
+            Row::OpenLogFile => Icon::Note,
+            Row::UpdatesStatus => Icon::Reset,
+            Row::UpdatesInstall => Icon::Plus,
+            Row::UpdatesRestart => Icon::Power,
+            Row::UpdatesPage => Icon::Feedback,
+            Row::ResetKeys | Row::ResetAll => Icon::Reset,
+            Row::SkinBuilder => Icon::Skin,
+            Row::HudLayouts => Icon::Layout,
+            Row::FeedbackBug => Icon::Pin,
+            Row::FeedbackFeature => Icon::Mods,
+            Row::FeedbackHome => Icon::Home,
+            _ => return None,
+        };
+        Some(ButtonIcon::Msdf(icon))
+    }
+
+    /// Whether the row's button opens something outside the game: it ends in an arrow.
+    pub fn external(self) -> bool {
+        matches!(
+            self,
+            Row::OpenDataFolder | Row::OpenLogFile | Row::UpdatesPage
+        )
+    }
+
     /// Whether the row's choice may be a segmented control when it has two to four options:
     /// not for those whose options are the machine's or the player's own, or long names.
     pub fn segmented(self) -> bool {
@@ -778,7 +828,8 @@ impl Row {
     /// another within their section in [`Row::ALL`].
     pub fn group(self) -> &'static str {
         match self {
-            Row::OpenDataFolder => "settings-group-game",
+            Row::OpenDataFolder | Row::OpenLogFile => "settings-group-game",
+            Row::ResetAll => "settings-group-danger-zone",
             Row::MasterVolume | Row::MusicVolume | Row::EffectsVolume | Row::HitsoundVolume => {
                 "settings-group-volume"
             }
@@ -1034,19 +1085,21 @@ impl Row {
             | Row::PauseMenuScale
             | Row::HoldToConfirm
             | Row::RestartAnimation => section::GAMEPLAY,
-            Row::OpenDataFolder => section::GENERAL,
-            Row::SongsFolder => section::LIBRARY,
-            Row::FeedbackHome
-            | Row::FeedbackBug
-            | Row::FeedbackFeature
-            | Row::DiscordPresence
-            | Row::FileAssociations
+            Row::OpenDataFolder
+            | Row::OpenLogFile
+            | Row::ResetAll
             | Row::UpdatesCheck
             | Row::UpdatesChannel
             | Row::UpdatesStatus
             | Row::UpdatesInstall
             | Row::UpdatesRestart
-            | Row::UpdatesPage => section::FEEDBACK,
+            | Row::UpdatesPage => section::GENERAL,
+            Row::SongsFolder => section::LIBRARY,
+            Row::FeedbackHome
+            | Row::FeedbackBug
+            | Row::FeedbackFeature
+            | Row::DiscordPresence
+            | Row::FileAssociations => section::FEEDBACK,
         }
     }
 
@@ -1186,7 +1239,9 @@ impl Row {
             Row::FileAssociations => "settings-feedback-file-associations",
             Row::UpdatesCheck => "settings-updates-check",
             Row::UpdatesChannel => "settings-updates-channel",
-            Row::UpdatesStatus => "settings-updates-status",
+            Row::UpdatesStatus => "settings-updates-status-button",
+            Row::OpenLogFile => "settings-general-log-file",
+            Row::ResetAll => "settings-general-reset-all",
             Row::UpdatesInstall => "settings-updates-install",
             Row::UpdatesRestart => "settings-updates-restart",
             Row::UpdatesPage => "settings-updates-page",
@@ -1776,15 +1831,14 @@ impl Rows {
             };
         }
         match row {
-            Row::ResetKeys
-            | Row::OpenDataFolder
+            // Dangerous: a hold confirms them (ADR-0210).
+            Row::ResetKeys | Row::ResetAll => RowKind::Hold,
+            Row::FeedbackHome | Row::FeedbackBug | Row::FeedbackFeature => RowKind::Tile,
+            // The main action of the updates group.
+            Row::UpdatesStatus | Row::UpdatesInstall | Row::UpdatesRestart => RowKind::Primary,
+            Row::OpenDataFolder
+            | Row::OpenLogFile
             | Row::SongsFolder
-            | Row::FeedbackHome
-            | Row::FeedbackBug
-            | Row::FeedbackFeature
-            | Row::UpdatesStatus
-            | Row::UpdatesInstall
-            | Row::UpdatesRestart
             | Row::UpdatesPage
             | Row::SkinBuilder
             | Row::HudLayouts => RowKind::Button,
@@ -2633,6 +2687,7 @@ impl Rows {
     /// resolution rows show as in lazer (ADR-0072), with the options of the display shown.
     /// Does not allocate.
     pub fn refresh(&self, screen: &mut SettingsScreen, settings: &Settings) {
+        screen.set_hotkey_hints(settings.general.show_hotkey_hints);
         let high_precision = settings.input.high_precision_mouse;
         let mode = settings.window.mode;
         for (i, row) in Row::ALL.iter().enumerate() {
@@ -2688,21 +2743,24 @@ impl Rows {
     /// row under an English interface and the other way round) and in the language shown,
     /// lowercased. Allocates: the panel asks for it as it opens.
     pub fn search_texts(localizer: &Localizer) -> Arc<[Box<str>]> {
-        let text = |key: &str, section: &str| {
-            let mut fields = vec![localizer.format(key, None)];
-            fields.extend(localizer.format_every_language(key));
-            fields.push(localizer.format(section, None));
-            fields.extend(localizer.format_every_language(section));
+        // Only the names and the hints are looked in (ADR-0210), in every built-in
+        // language and the one shown; not the sections', groups' or values' names.
+        let text = |keys: &[&str]| {
+            let mut fields = Vec::new();
+            for key in keys {
+                fields.push(localizer.format(key, None));
+                fields.extend(localizer.format_every_language(key));
+            }
             let fields: Vec<&str> = fields.iter().map(|f| f.as_ref()).collect();
             slam_ui::song_select::search_text(&fields).into_boxed_str()
         };
         Row::ALL
             .iter()
-            .map(|row| {
-                let section = SECTION_KEYS[row.section().min(SECTION_KEYS.len() - 1)];
-                text(row.label_key(), section)
+            .map(|row| match row.hint_key() {
+                Some(hint) => text(&[row.label_key(), hint]),
+                None => text(&[row.label_key()]),
             })
-            .chain(super::otd::search_keys().map(|key| text(key, super::otd::SECTION_KEY)))
+            .chain(super::otd::search_keys().map(|key| text(&[key])))
             .collect()
     }
 
@@ -2905,13 +2963,16 @@ impl Rows {
                 };
                 let button = match row {
                     Row::ResetKeys => text("settings-keys-reset-button"),
+                    Row::ResetAll => text("settings-general-reset-all-button"),
                     Row::OpenDataFolder => text("settings-general-data-folder-button"),
+                    Row::OpenLogFile => text("settings-general-log-file-button"),
                     // The placeholder of an empty folder.
                     Row::SongsFolder => text("settings-library-songs-folder-none"),
                     Row::FeedbackHome => text("settings-feedback-home-button"),
                     Row::FeedbackBug => text("settings-feedback-bug-button"),
                     Row::FeedbackFeature => text("settings-feedback-feature-button"),
-                    Row::UpdatesStatus => text("settings-updates-status-button"),
+                    // Its text is the updater's status, which the screen is given.
+                    Row::UpdatesStatus => String::new(),
                     Row::UpdatesInstall => text("settings-updates-install-button"),
                     Row::UpdatesRestart => text("settings-updates-restart-button"),
                     Row::UpdatesPage => text("settings-updates-page-button"),
@@ -2924,17 +2985,27 @@ impl Rows {
                     Row::PositionalHitsoundsLevel => text("settings-option-disabled"),
                     _ => String::new(),
                 };
-                let hint = match row {
-                    Row::HighPrecisionMouse if PLATFORM_WARNING => {
-                        text("settings-input-high-precision-warning")
-                    }
-                    Row::Sensitivity => text("settings-input-sensitivity-hint"),
-                    Row::Rules => text("settings-gameplay-rules-hint"),
-                    Row::FileAssociations => text("settings-feedback-file-associations-hint"),
+                let hint = row.hint_key().map(text).unwrap_or_default();
+                // A tile's title is what its button said.
+                let label = if matches!(
+                    row,
+                    Row::FeedbackHome | Row::FeedbackBug | Row::FeedbackFeature
+                ) {
+                    button.clone()
+                } else {
+                    text(row.label_key())
+                };
+                let subtitle = match row {
+                    Row::FeedbackHome => text("settings-feedback-home-subtitle"),
+                    Row::FeedbackBug => text("settings-feedback-bug-subtitle"),
+                    Row::FeedbackFeature => text("settings-feedback-feature-subtitle"),
                     _ => String::new(),
                 };
                 RowLabels {
-                    label: text(row.label_key()),
+                    label,
+                    icon: row.icon(),
+                    external: row.external(),
+                    subtitle,
                     unit,
                     options,
                     button,
@@ -2952,7 +3023,28 @@ impl Rows {
             })
             .chain(super::otd::labels(localizer))
             .collect();
+        let count = |n: usize| {
+            let mut args = FluentArgs::new();
+            args.set("count", n as i64);
+            localizer
+                .format("settings-search-results", Some(&args))
+                .into_owned()
+        };
         SettingsLabels {
+            results: (0..=slam_ui::settings_screen::MAX_ROWS)
+                .map(count)
+                .collect(),
+            search_hints: [
+                "settings-search-key-move",
+                "settings-search-move",
+                "settings-search-key-edit",
+                "settings-search-edit",
+                "settings-search-key-clear",
+                "settings-search-clear",
+            ]
+            .iter()
+            .map(|key| text(key))
+            .collect(),
             title: text("settings-title"),
             subtitle: text("settings-subtitle"),
             groups: group_keys().iter().map(|key| text(key)).collect(),
@@ -4240,11 +4332,11 @@ mod tests {
             ),
         ] {
             assert_eq!(row.section(), SECTIONS - 1);
-            assert_eq!(
-                choice_kind(rows.specs(&s)[index(row)].kind),
-                RowKind::Button
-            );
+            assert_eq!(choice_kind(rows.specs(&s)[index(row)].kind), RowKind::Tile);
+            // A tile's title is the button's text, and it has a line under it.
             assert_eq!(labels.rows[index(row)].button, button);
+            assert_eq!(labels.rows[index(row)].label, button);
+            assert!(!labels.rows[index(row)].subtitle.is_empty());
             assert_eq!(row.feedback(), Some(kind));
         }
         assert_eq!(Row::SongsFolder.feedback(), None);
@@ -4264,7 +4356,7 @@ mod tests {
         let labels = rows.labels(&Localizer::builtin().unwrap());
         assert_eq!(labels.sections[0], "General");
         assert_eq!(labels.rows[0].label, "Game folder");
-        assert_eq!(labels.rows[0].button, "Open");
+        assert_eq!(labels.rows[0].button, "Open game folder");
     }
 
     #[test]
@@ -4572,7 +4664,7 @@ mod tests {
     }
 
     #[test]
-    fn the_update_rows_edit_the_settings_and_sit_in_the_feedback_section() {
+    fn the_update_rows_edit_the_settings_and_sit_in_the_general_section() {
         let (rows, mut s) = rows();
         for row in [
             Row::UpdatesCheck,
@@ -4582,7 +4674,7 @@ mod tests {
             Row::UpdatesRestart,
             Row::UpdatesPage,
         ] {
-            assert_eq!(row.section(), SECTIONS - 1, "{row:?}");
+            assert_eq!(row.section(), section::GENERAL, "{row:?}");
             assert!(!row.pinnable());
         }
         let specs = rows.specs(&s);
@@ -4746,5 +4838,111 @@ mod tests {
                 "{row:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_search_looks_in_names_and_hints_of_every_language_but_not_in_sections() {
+        let localizer = Localizer::builtin().unwrap();
+        localizer.set_language("en").unwrap();
+        let texts = Rows::search_texts(&localizer);
+        assert_eq!(
+            texts.len(),
+            Row::ALL.len() + super::super::otd::OtdRow::ALL.len()
+        );
+        let at = |row: Row| &*texts[index(row)];
+        // The name in English and in Russian, so that either word finds the row.
+        assert!(at(Row::MasterVolume).contains("master"));
+        assert!(at(Row::MasterVolume).contains("общая") || at(Row::MasterVolume).contains("громк"));
+        // The hint is searched too.
+        assert!(at(Row::Sensitivity).contains("high precision"));
+        // The names of the section and the group are not.
+        assert!(!at(Row::MasterVolume).contains("audio"));
+        assert!(
+            !at(Row::MasterVolume).contains("volume ") || at(Row::MasterVolume).contains("master")
+        );
+        assert!(!at(Row::Skin).contains("gameplay"));
+        for row in [Row::MasterVolume, Row::LeftKey1, Row::Language] {
+            let section = localizer
+                .format(SECTION_KEYS[row.section()], None)
+                .to_lowercase();
+            let group = localizer.format(row.group(), None).to_lowercase();
+            let own = localizer.format(row.label_key(), None).to_lowercase();
+            if !own.contains(&section) {
+                assert!(!at(row).contains(&section), "{row:?} matches its section");
+            }
+            if !own.contains(&group) && !section.contains(&group) {
+                assert!(!at(row).contains(&group), "{row:?} matches its group");
+            }
+        }
+    }
+
+    #[test]
+    fn the_results_counter_is_worded_in_the_right_plural_in_both_languages() {
+        let (rows, _) = rows();
+        let localizer = Localizer::builtin().unwrap();
+        localizer.set_language("en").unwrap();
+        let en = rows.labels(&localizer);
+        assert_eq!(en.results.len(), slam_ui::settings_screen::MAX_ROWS + 1);
+        assert_eq!(
+            (en.results[0].as_str(), en.results[1].as_str()),
+            ("0 results", "1 result")
+        );
+        assert_eq!(en.results[6], "6 results");
+        localizer.set_language("ru").unwrap();
+        let ru = rows.labels(&localizer);
+        let words: Vec<&str> = [1, 2, 5, 11, 21, 22]
+            .iter()
+            .map(|n| ru.results[*n].as_str())
+            .collect();
+        assert_eq!(
+            words,
+            [
+                "1 результат",
+                "2 результата",
+                "5 результатов",
+                "11 результатов",
+                "21 результат",
+                "22 результата"
+            ]
+        );
+        for labels in [&en, &ru] {
+            assert_eq!(labels.search_hints.len(), 6);
+            assert!(
+                labels
+                    .search_hints
+                    .iter()
+                    .all(|h| !h.is_empty() && !h.starts_with("settings-"))
+            );
+        }
+    }
+
+    #[test]
+    fn button_rows_have_text_and_dangerous_ones_are_holds() {
+        let (rows, s) = rows();
+        let specs = rows.specs(&s);
+        let localizer = Localizer::builtin().unwrap();
+        let labels = rows.labels(&localizer);
+        for row in [Row::ResetKeys, Row::ResetAll] {
+            assert_eq!(specs[index(row)].kind, RowKind::Hold, "{row:?}");
+            assert!(!labels.rows[index(row)].button.is_empty());
+        }
+        assert_eq!(specs[index(Row::UpdatesStatus)].kind, RowKind::Primary);
+        assert_eq!(specs[index(Row::UpdatesInstall)].kind, RowKind::Primary);
+        // The status button's text is the status: its label.
+        assert_eq!(
+            labels.rows[index(Row::UpdatesStatus)].label,
+            "Check for updates"
+        );
+        assert!(labels.rows[index(Row::UpdatesStatus)].dynamic_label);
+        for row in [Row::OpenDataFolder, Row::OpenLogFile, Row::UpdatesPage] {
+            assert!(row.external(), "{row:?}");
+            assert!(labels.rows[index(row)].external);
+            assert!(row.icon().is_some() || row == Row::UpdatesPage);
+        }
+        // The folder and the log buttons sit together under the General section's game group.
+        assert_eq!(Row::OpenLogFile.section(), section::GENERAL);
+        assert_eq!(Row::OpenLogFile.group(), Row::OpenDataFolder.group());
+        assert_eq!(Row::ResetAll.group(), "settings-group-danger-zone");
+        assert_eq!(*Row::ALL.last().unwrap(), Row::ResetAll);
     }
 }

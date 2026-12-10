@@ -18,6 +18,9 @@ fn test_settings() -> Settings {
     Settings::default()
 }
 
+/// The time a hold button takes, with margin (the theme's `hold_confirm_ms` is a second).
+const HOLD_NS: u64 = 1_000_000_000;
+
 fn key(scancode: u16) -> InputEvent {
     InputEvent {
         time_ns: 0,
@@ -667,7 +670,14 @@ fn the_reset_button_restores_the_default_bindings() {
     assert_ne!(edited(&s).input.bindings, Bindings::default());
     let downs = [key(KEY_DOWN); Row::ResetKeys as usize - Row::LeftKey1 as usize];
     s.tick(LATER, &downs, &mut snap);
+    // A hold: a tap does nothing, Enter held for the time does.
     s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+    assert_ne!(edited(&s).input.bindings, Bindings::default());
+    s.tick(LATER + HOLD_NS / 4, &[key_up(KEY_ENTER)], &mut snap);
+    s.tick(LATER + HOLD_NS, &[], &mut snap);
+    assert_ne!(edited(&s).input.bindings, Bindings::default());
+    s.tick(LATER + HOLD_NS * 2, &[key(KEY_ENTER)], &mut snap);
+    s.tick(LATER + HOLD_NS * 4, &[], &mut snap);
     assert_eq!(edited(&s).input.bindings, Bindings::default());
     let Some(RowWidget::Key(row)) = settings_screen(&s).widget(Row::LeftKey1 as usize) else {
         panic!("a key row");
@@ -1503,15 +1513,16 @@ fn pressing_a_feedback_row_asks_to_open_its_page_once() {
     // and focuses its first row.
     let tabs = [key(KEY_TAB); SECTIONS - 2];
     s.tick(LATER, &tabs, &mut snap);
-    assert_eq!(settings_screen(&s).focus(), Row::FeedbackHome as usize);
+    assert_eq!(settings_screen(&s).focus(), Row::FeedbackBug as usize);
     assert_eq!(s.take_feedback_request(), None);
     s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
-    assert_eq!(s.take_feedback_request(), Some(Kind::Github));
-    assert_eq!(s.take_feedback_request(), None);
-    s.tick(LATER, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
     assert_eq!(s.take_feedback_request(), Some(Kind::Bug));
-    s.tick(LATER, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
+    assert_eq!(s.take_feedback_request(), None);
+    // The tiles stand two to a row: Right crosses to the second, Down to the next row.
+    s.tick(LATER, &[key(KEY_RIGHT), key(KEY_ENTER)], &mut snap);
     assert_eq!(s.take_feedback_request(), Some(Kind::Feature));
+    s.tick(LATER, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
+    assert_eq!(s.take_feedback_request(), Some(Kind::Github));
 }
 
 #[test]
@@ -1830,4 +1841,123 @@ fn the_screenshot_row_edits_the_screenshot_slot() {
     );
     assert!(settings.bind_key(KeySlot::ToggleFps, Combo::plain(Input::Key(KEY_F12))));
     assert_eq!(settings.key(KeySlot::Screenshot), None);
+}
+
+/// Walks the focus down the open panel to `row`.
+fn focus_row(s: &mut ShellState, snap: &mut ShellSnapshot, row: Row) {
+    for _ in 0..60 {
+        if settings_screen(s).focus() == row as usize {
+            return;
+        }
+        s.tick(LATER, &[key(KEY_DOWN)], snap);
+    }
+    panic!("the focus never reached {row:?}");
+}
+
+#[test]
+fn the_log_file_button_follows_the_folder_button_and_reaches_the_open_call() {
+    let mut s = state().with_data_dir(Some(std::path::PathBuf::from("/data/slam")));
+    let mut snap = ShellSnapshot::default();
+    s.tick(0, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
+    s.tick(TRANSITION_NS, &[], &mut snap);
+    assert_eq!(Row::OpenLogFile as usize, Row::OpenDataFolder as usize + 1);
+    s.tick(LATER, &[key(KEY_DOWN)], &mut snap);
+    assert_eq!(settings_screen(&s).focus(), Row::OpenLogFile as usize);
+    // The open call is a no-op under test; pressing goes through it, with and without a
+    // known data folder, and the screen stays open.
+    s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+    assert!(s.settings_open());
+    let mut none = state().with_data_dir(None);
+    none.tick(0, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
+    none.tick(TRANSITION_NS, &[], &mut snap);
+    none.tick(LATER, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
+    assert!(none.settings_open());
+}
+
+#[test]
+fn reset_all_puts_every_setting_back_but_the_folders() {
+    let mut s = Settings::default();
+    s.audio.master_volume = 0.2;
+    s.general.effects = false;
+    s.general.menu_scale = 1.4;
+    s.updates.check = false;
+    s.skin.name = Some("Some skin".to_owned());
+    s.paths.songs = Some(std::path::PathBuf::from("/games/osu/Songs"));
+    s.bind_key(
+        KeySlot::Play(Actions::LEFT, 0),
+        Combo::plain(Input::Key(KEY_Q)),
+    );
+    super::reset_all(&mut s);
+    let expected = Settings {
+        paths: slam_settings_paths("/games/osu/Songs"),
+        ..Settings::default()
+    };
+    assert_eq!(s, expected);
+    assert_eq!(s.input.bindings, Bindings::default());
+    assert_eq!(
+        s.audio.master_volume,
+        Settings::default().audio.master_volume
+    );
+}
+
+fn slam_settings_paths(songs: &str) -> crate::settings::model::Paths {
+    crate::settings::model::Paths {
+        songs: Some(std::path::PathBuf::from(songs)),
+    }
+}
+
+#[test]
+fn the_reset_all_hold_resets_the_panel_and_the_close_saves_the_defaults_with_the_folders() {
+    let mut s = state();
+    s.settings.audio.master_volume = 0.2;
+    s.settings.general.effects = false;
+    s.settings.updates.check = false;
+    s.settings.paths.songs = Some(std::path::PathBuf::from("/games/osu/Songs"));
+    let mut snap = ShellSnapshot::default();
+    opened(&mut s, &mut snap);
+    // Back to the General section, then down to its last row.
+    s.tick(LATER, &[key(KEY_PAGE_UP)], &mut snap);
+    focus_row(&mut s, &mut snap, Row::ResetAll);
+    assert_eq!(edited(&s).audio.master_volume, 0.2);
+    // A tap does nothing.
+    s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+    s.tick(LATER + HOLD_NS / 4, &[key_up(KEY_ENTER)], &mut snap);
+    s.tick(LATER + 3 * HOLD_NS, &[], &mut snap);
+    assert_eq!(edited(&s).audio.master_volume, 0.2);
+    // Held to the end it does, and the panel shows the defaults.
+    s.tick(LATER + 4 * HOLD_NS, &[key(KEY_ENTER)], &mut snap);
+    s.tick(LATER + 6 * HOLD_NS, &[], &mut snap);
+    let defaults = Settings::default();
+    assert_eq!(edited(&s).audio.master_volume, defaults.audio.master_volume);
+    assert_eq!(edited(&s).general.effects, defaults.general.effects);
+    assert_eq!(edited(&s).updates, defaults.updates);
+    assert_eq!(
+        edited(&s).paths.songs,
+        Some(std::path::PathBuf::from("/games/osu/Songs"))
+    );
+    let Some(slam_ui::settings_screen::RowWidget::Slider(master)) =
+        settings_screen(&s).widget(Row::MasterVolume as usize)
+    else {
+        panic!("a slider");
+    };
+    assert_eq!(
+        master.value(),
+        (defaults.audio.master_volume * 100.0).round()
+    );
+    // Closing the panel commits and saves them like any other edits.
+    s.tick(
+        LATER + 7 * HOLD_NS,
+        &[key_up(KEY_ENTER), key(KEY_ESCAPE)],
+        &mut snap,
+    );
+    let saved = s.take_save_request().expect("the reset is saved");
+    assert_eq!(saved.audio.master_volume, defaults.audio.master_volume);
+    assert_eq!(
+        saved.paths.songs,
+        Some(std::path::PathBuf::from("/games/osu/Songs"))
+    );
+    assert_eq!(
+        s.settings().audio.master_volume,
+        defaults.audio.master_volume
+    );
 }

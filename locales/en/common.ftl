@@ -218,6 +218,25 @@ settings-group-tablet-relative = Relative mode
 settings-group-tablet-filters = Filters
 settings-search-placeholder = type to search
 settings-search-no-results = No matching settings
+settings-search-results =
+    { $count ->
+        [one] { $count } result
+       *[other] { $count } results
+    }
+settings-search-key-move = ↑↓
+settings-search-move = move
+settings-search-key-edit = Enter
+settings-search-edit = edit
+settings-search-key-clear = Esc
+settings-search-clear = clear
+settings-general-log-file = Log file
+settings-general-log-file-button = Open log file
+settings-general-reset-all = All settings
+settings-general-reset-all-button = Hold to reset all settings
+settings-feedback-home-subtitle = SLAM on GitHub
+settings-feedback-bug-subtitle = Opens an issue to fill in
+settings-feedback-feature-subtitle = Tell us what is missing
+settings-group-danger-zone = Danger zone
 settings-section-general = General
 settings-section-audio = Audio
 settings-section-offset = Offset
@@ -229,7 +248,7 @@ settings-section-gameplay = Gameplay
 settings-section-library = Library
 settings-section-feedback = Feedback
 settings-general-data-folder = Game folder
-settings-general-data-folder-button = Open
+settings-general-data-folder-button = Open game folder
 settings-section-tablet = Tablet
 settings-restart-marker = after restart
 settings-unit-percent = %
@@ -601,7 +620,7 @@ settings-option-screenshot-format-png = PNG (lossless)
 settings-general-screenshot-quality = JPEG quality
 settings-keys-toggle-settings = Toggle settings
 settings-keys-reset = Key bindings
-settings-keys-reset-button = Reset to defaults
+settings-keys-reset-button = Hold to reset key bindings
 key-unknown = Key { $code }
 key-enter = Enter
 key-escape = Escape

@@ -222,6 +222,26 @@ settings-group-tablet-relative = Относительный режим
 settings-group-tablet-filters = Фильтры
 settings-search-placeholder = введите для поиска
 settings-search-no-results = Ничего не найдено
+settings-search-results =
+    { $count ->
+        [one] { $count } результат
+        [few] { $count } результата
+       *[many] { $count } результатов
+    }
+settings-search-key-move = ↑↓
+settings-search-move = выбор
+settings-search-key-edit = Enter
+settings-search-edit = правка
+settings-search-key-clear = Esc
+settings-search-clear = очистить
+settings-general-log-file = Файл журнала
+settings-general-log-file-button = Открыть файл журнала
+settings-general-reset-all = Все настройки
+settings-general-reset-all-button = Удерживайте, чтобы сбросить все настройки
+settings-feedback-home-subtitle = SLAM на GitHub
+settings-feedback-bug-subtitle = Откроет заявку для заполнения
+settings-feedback-feature-subtitle = Расскажите, чего не хватает
+settings-group-danger-zone = Опасная зона
 settings-section-general = Общее
 settings-section-audio = Звук
 settings-section-offset = Смещение
@@ -233,7 +253,7 @@ settings-section-gameplay = Игра
 settings-section-library = Библиотека
 settings-section-feedback = Связь
 settings-general-data-folder = Папка игры
-settings-general-data-folder-button = Открыть
+settings-general-data-folder-button = Открыть папку игры
 settings-section-tablet = Планшет
 settings-restart-marker = после перезапуска
 settings-unit-percent = %
@@ -605,7 +625,7 @@ settings-option-screenshot-format-png = PNG (без потерь)
 settings-general-screenshot-quality = Качество JPEG
 settings-keys-toggle-settings = Открыть/закрыть настройки
 settings-keys-reset = Привязки клавиш
-settings-keys-reset-button = Сбросить по умолчанию
+settings-keys-reset-button = Удерживайте, чтобы сбросить клавиши
 key-unknown = Клавиша { $code }
 key-enter = Enter
 key-escape = Escape

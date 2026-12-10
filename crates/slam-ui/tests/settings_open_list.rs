@@ -165,6 +165,9 @@ fn an_open_list_hides_only_the_texts_under_it() {
         zero_text: String::new(),
         hint: String::new(),
         dynamic_label: false,
+        icon: None,
+        external: false,
+        subtitle: String::new(),
     };
     let with_rows = |rows: Vec<RowLabels>| SettingsLabels {
         sections: vec!["Frame".into()],
@@ -174,6 +177,8 @@ fn an_open_list_hides_only_the_texts_under_it() {
         subtitle: "Subtitle".into(),
         groups: vec!["Group".into()],
         help_mark: "?".into(),
+        results: vec![],
+        search_hints: vec![],
         search_placeholder: String::new(),
         no_results: String::new(),
         keys: keys(),

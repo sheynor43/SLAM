@@ -648,6 +648,8 @@ pub struct Theme {
     pub settings_subtitle_size: f32,
     /// Side of the accent square behind a section header's icon.
     pub settings_section_icon: f32,
+    /// Height of a settings button (ADR-0210: about 54).
+    pub settings_button_height: f32,
     /// Width of the settings panel that slides in from the left (ADR-0095).
     pub settings_panel_width: f32,
     /// How far the screens under the open settings panel move to the right, as a part of
@@ -1362,6 +1364,7 @@ impl Theme {
             settings_card_pad: 12.0,
             settings_subtitle_size: 14.0,
             settings_section_icon: 32.0,
+            settings_button_height: 54.0,
             settings_panel_width: 560.0,
             settings_screen_shift: 0.05,
             settings_panel_fill: alpha(p.panel(), 0.9),

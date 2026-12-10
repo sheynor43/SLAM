@@ -1087,6 +1087,46 @@ impl ShellState {
     }
 
     /// Opens the data folder in the file manager; without a known folder it only warns.
+    /// Opens the log of this run (`logs/slam.log` in the data folder) with the system's
+    /// opener.
+    fn open_log_file(&self) {
+        match &self.data_dir {
+            Some(dir) => crate::reveal::open_file(crate::logging::log_path(
+                &dir.join(crate::logging::LOG_DIR),
+                0,
+            )),
+            None => tracing::warn!("the data folder is unknown: no log file to open"),
+        }
+    }
+
+    /// Puts every edited setting back to its default but the folders (the songs folder,
+    /// the only path the settings hold), the key bindings included, and shows the new
+    /// values on the open panel. The edits are committed, saved and applied as any others
+    /// when the panel closes.
+    fn reset_all_settings(&mut self) {
+        let Some(editing) = &mut self.editing else {
+            return;
+        };
+        reset_all(editing);
+        let Some(panel) = &mut self.panel else {
+            return;
+        };
+        let settings = self.editing.as_ref().unwrap_or(&self.settings);
+        // The screen's widgets take their values from the specs: a new screen, left where
+        // the old one was.
+        let (scroll, pinned) = panel.screen.position();
+        let mut screen = SettingsScreen::new(&self.rows.specs(settings), SECTIONS);
+        self.rows.refresh(&mut screen, settings);
+        self.otd.refresh(&mut screen);
+        screen.set_value_text(Arc::clone(&self.songs_folder));
+        if let Some(localizer) = &self.localizer {
+            screen.set_search_texts(Rows::search_texts(localizer));
+        }
+        screen.restore_position(scroll, pinned);
+        *panel.screen = screen;
+        self.refresh_updates();
+    }
+
     fn open_data_folder(&self) {
         match &self.data_dir {
             Some(dir) => crate::reveal::open_folder(dir.clone()),
@@ -2328,6 +2368,15 @@ impl ShellState {
             }
             _ => {}
         }
+        // A held Enter confirms a hold button of the settings panel; its release ends it.
+        if let InputKind::Key {
+            scancode: KEY_ENTER | KEY_KEYPAD_ENTER,
+            down: false,
+        } = kind
+            && self.settings_open()
+        {
+            return Some(ScreenInput::ActivateRelease);
+        }
         // A skin key held past its press does not walk the screens either.
         if let InputKind::KeyRepeat { scancode } = kind
             && self
@@ -2746,6 +2795,14 @@ impl ShellState {
         }
         let layout = self.settings_layout.shifted(shift);
         let action = settings_input(input).and_then(|input| panel.screen.input(input, &layout));
+        self.settings_action(action, now_ns);
+    }
+
+    /// Does what the settings screen asked for: an edit, a press, the close.
+    fn settings_action(&mut self, action: Option<SettingsAction>, now_ns: u64) {
+        let Some(panel) = &mut self.panel else {
+            return;
+        };
         let screen = &mut panel.screen;
         match action {
             Some(SettingsAction::Changed { row, value }) => {
@@ -2790,6 +2847,16 @@ impl ShellState {
             {
                 self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
                 self.open_data_folder();
+            }
+            Some(SettingsAction::Pressed { row })
+                if Row::ALL.get(row) == Some(&Row::OpenLogFile) =>
+            {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                self.open_log_file();
+            }
+            Some(SettingsAction::Pressed { row }) if Row::ALL.get(row) == Some(&Row::ResetAll) => {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                self.reset_all_settings();
             }
             Some(SettingsAction::Pressed { row })
                 if Row::ALL.get(row) == Some(&Row::SongsFolder) =>
@@ -3284,7 +3351,8 @@ impl ShellState {
         let layout = self.settings_layout;
         if let Some(panel) = &mut self.panel {
             // The list scrolls smoothly (ADR-0133).
-            panel.screen.tick(now_ns, &layout);
+            let confirmed = panel.screen.tick(now_ns, &layout);
+            self.settings_action(confirmed, now_ns);
         }
         snapshot.panel = self.panel.as_ref().map(|p| PanelView {
             settings: p.screen.snapshot(),
@@ -3306,6 +3374,8 @@ enum ScreenInput {
     Tab,
     /// The primary button released.
     Release,
+    /// Enter went up while the settings panel is open (a hold button ends).
+    ActivateRelease,
     /// Any key or mouse button, while a key row listens.
     Capture(KeyValue),
     /// Delete, while a key row listens.
@@ -3338,6 +3408,16 @@ impl ScreenInput {
     }
 }
 
+/// Puts every setting back to its default but the folders. Of the paths the settings hold
+/// only the songs folder is kept.
+pub(crate) fn reset_all(settings: &mut Settings) {
+    let paths = settings.paths.clone();
+    *settings = Settings {
+        paths,
+        ..Settings::default()
+    };
+}
+
 /// Makes the edited settings the ones in force, and asks for them to be saved, if they
 /// differ. The sliders' values are rounded to their steps first.
 fn commit_settings(
@@ -3364,6 +3444,7 @@ fn settings_input(input: ScreenInput) -> Option<SettingsInput> {
     Some(match input {
         ScreenInput::Tab => SettingsInput::NextSection,
         ScreenInput::Release => SettingsInput::PointerRelease,
+        ScreenInput::ActivateRelease => SettingsInput::ActivateRelease,
         ScreenInput::Capture(key) => SettingsInput::Captured(key),
         ScreenInput::Clear => SettingsInput::Clear,
         ScreenInput::Retry
@@ -3501,6 +3582,7 @@ fn results_input(input: ScreenInput) -> Option<ResultsInput> {
     Some(match input {
         ScreenInput::Tab
         | ScreenInput::Release
+        | ScreenInput::ActivateRelease
         | ScreenInput::Capture(_)
         | ScreenInput::Clear
         | ScreenInput::ModSpeed(_)

@@ -56,7 +56,6 @@ fn name_badge_help_and_hint_boxes_of_every_row_kind_never_overlap() {
         RowKind::Key {
             value: KeyValue::Key(29),
         },
-        RowKind::Button,
     ];
     let languages = [
         (
@@ -174,6 +173,11 @@ fn headers_titles_cards_and_rows_of_the_list_never_overlap() {
             value: KeyValue::Empty,
         },
         RowKind::Button,
+        RowKind::Primary,
+        RowKind::Hold,
+        RowKind::Tile,
+        RowKind::Tile,
+        RowKind::Tile,
         RowKind::Note,
     ];
     let mut rows = Vec::new();
@@ -206,10 +210,16 @@ fn headers_titles_cards_and_rows_of_the_list_never_overlap() {
         }
         let snapshot = screen.snapshot();
         let mut first = None;
+        #[allow(clippy::needless_range_loop)]
         for row in 0..rows.len() {
             let slot = screen.slot(row);
             let cells = screen.cells(row);
-            items.push((format!("row {row}"), layout.inner(slot, cells)));
+            let rect = match (snapshot.widgets[row], rows[row].kind) {
+                (_, RowKind::Tile) => layout.tile(slot, usize::from(snapshot.columns[row])),
+                (_, RowKind::Button | RowKind::Primary | RowKind::Hold) => layout.button(slot),
+                _ => layout.inner(slot, cells),
+            };
+            items.push((format!("row {row}"), rect));
             let edges = snapshot.edges[row];
             if edges & EDGE_FIRST != 0 {
                 first = Some(slot);

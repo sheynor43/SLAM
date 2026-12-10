@@ -134,7 +134,7 @@ impl UpdatesSection {
             localizer.format(key, Some(&args)).into_owned()
         };
         match &self.state {
-            State::Idle => text("settings-updates-status"),
+            State::Idle => text("settings-updates-status-button"),
             State::Unavailable => text("settings-updates-status-unavailable"),
             State::Checking => text("settings-updates-status-checking"),
             State::UpToDate => text("settings-updates-status-up-to-date"),

@@ -442,6 +442,9 @@ pub fn labels(localizer: &Localizer) -> impl Iterator<Item = RowLabels> + '_ {
             zero_text: String::new(),
             hint: String::new(),
             dynamic_label: row.dynamic(),
+            icon: None,
+            external: matches!(row, OtdRow::Download),
+            subtitle: String::new(),
         }
     })
 }

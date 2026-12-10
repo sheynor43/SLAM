@@ -1120,12 +1120,13 @@ fn search_lists_matches_of_all_sections_with_global_slots() {
     assert_eq!(s.search().as_str(), "volume");
     let snap = s.snapshot();
     assert_eq!(snap.hidden[..5], [false, false, true, false, true]);
-    // Header, two results, the header of the second section, its result.
+    // The results take no section headers: each group is under its path instead.
+    let second = GH + 2 * FC + GT;
     assert_eq!(
         (s.slot(0), s.slot(1), s.slot(3)),
-        (SH + GH, SH + GH + FC, block(2) + SH + GH)
+        (GH, GH + FC, second + GH)
     );
-    assert_eq!(snap.headers[..2], [Some(0), Some(block(2) as u16)]);
+    assert_eq!(snap.headers[..2], [Some(0), Some(second as u16)]);
     assert!(snap.search.as_str() == "volume");
     // The focus is on the first result and moves over the results of both sections.
     assert_eq!(s.focus(), 0);
@@ -1428,8 +1429,8 @@ fn search_scrolls_to_the_first_match_hides_empty_headers_and_clearing_returns() 
     // One match, in section 2: only that section's header remains.
     let snap = s.snapshot();
     assert_eq!(snap.headers[..3], [None, None, Some(0)]);
-    assert_eq!(s.lines(), block(1));
-    assert_eq!(s.slot(45), SH + GH);
+    assert_eq!(s.lines(), block(1) - SH);
+    assert_eq!(s.slot(45), GH);
     assert_eq!(s.focus(), 45);
     // The target is the top of the results; the list glides there.
     assert_eq!(s.scroll(), 0.0);
@@ -1449,6 +1450,8 @@ fn search_scrolls_to_the_first_match_hides_empty_headers_and_clearing_returns() 
     s.input(SettingsInput::Scroll { lines: -1000.0 }, &l);
     type_str(&mut s, "hay");
     assert_eq!(s.scroll(), 0.0);
+    // Searching, the headers take no room.
+    let b = b - SH;
     assert_eq!(
         s.snapshot().headers[..3],
         [Some(0), Some(b as u16), Some(2 * b as u16)]
@@ -1652,7 +1655,7 @@ fn the_tablet_icon_comes_before_the_feedback_one() {
 
 #[test]
 fn eleven_sections_have_eleven_tabs_and_icons() {
-    assert_eq!((MAX_SECTIONS, MAX_ROWS, icons::ICONS), (12, 330, 11));
+    assert_eq!((MAX_SECTIONS, MAX_ROWS, icons::ICONS), (12, 340, 11));
     let rows: Vec<RowSpec> = (0..11).map(|i| toggle(i, false)).collect();
     let s = SettingsScreen::new(&rows, 11);
     assert_eq!(s.sections(), 11);
@@ -2162,4 +2165,269 @@ fn the_scrollbar_sits_between_the_tab_column_and_the_rows() {
     let (x, y) = (l.content.x + l.content.width - 3.0, l.content.y + 5.0);
     input(&mut s, SettingsInput::PointerPress { x, y });
     assert!(!s.snapshot().scrollbar_held);
+}
+
+fn spec_in(section: usize, group: u16, kind: RowKind) -> RowSpec {
+    RowSpec {
+        section,
+        kind,
+        restart_required: false,
+        group,
+    }
+}
+
+/// A group of three link tiles, then a primary button and a hold button in a group of their own.
+fn buttons_screen() -> SettingsScreen {
+    SettingsScreen::new(
+        &[
+            spec_in(0, 0, RowKind::Tile),
+            spec_in(0, 0, RowKind::Tile),
+            spec_in(0, 0, RowKind::Tile),
+            spec_in(0, 1, RowKind::Primary),
+            spec_in(0, 1, RowKind::Button),
+            spec_in(0, 2, RowKind::Hold),
+        ],
+        1,
+    )
+}
+
+fn centre_of(rect: Rect) -> (f32, f32) {
+    (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0)
+}
+
+#[test]
+fn link_tiles_stand_two_to_a_row_and_the_arrows_cross_between_them() {
+    let mut s = buttons_screen();
+    let snap = s.snapshot();
+    // The second tile shares the first's cells; the third starts the next row.
+    assert_eq!(s.slot(0), s.slot(1));
+    assert_eq!(s.slot(2), s.slot(0) + usize::from(TILE_CELLS));
+    assert_eq!(snap.columns[..3], [0, 1, 0]);
+    // Both belong to one card, which ends under the second row of tiles.
+    assert_eq!(snap.edges[0], EDGE_FIRST);
+    assert_eq!(snap.edges[1], 0);
+    assert_eq!(snap.edges[2], EDGE_LAST);
+    let l = layout();
+    assert_eq!(s.focus(), 0);
+    input(&mut s, SettingsInput::Right);
+    assert_eq!(s.focus(), 1);
+    input(&mut s, SettingsInput::Left);
+    assert_eq!(s.focus(), 0);
+    // Down goes to the next row of tiles, not to the neighbour; Up comes back.
+    input(&mut s, SettingsInput::Down);
+    assert_eq!(s.focus(), 2);
+    input(&mut s, SettingsInput::Up);
+    assert!(s.focus() < 2);
+    // A press on a tile's own rectangle gives its action, only there.
+    let l = l.scrolled(s.shown_scroll());
+    let (x, y) = centre_of(l.tile(s.slot(1), 1));
+    assert_eq!(
+        s.input(SettingsInput::PointerPress { x, y }, &layout()),
+        Some(SettingsAction::Pressed { row: 1 })
+    );
+    let gap = l.tile(s.slot(1), 0);
+    let between = (gap.x + gap.width + 0.5, gap.y + gap.height / 2.0);
+    assert_eq!(
+        s.input(
+            SettingsInput::PointerPress {
+                x: between.0,
+                y: between.1
+            },
+            &layout()
+        ),
+        None
+    );
+}
+
+#[test]
+fn a_primary_and_a_plain_button_press_at_once_and_take_their_own_cells() {
+    let mut s = buttons_screen();
+    let l = layout();
+    assert_eq!(s.cells(3), usize::from(BUTTON_CELLS) as u16);
+    for row in [3, 4] {
+        let (x, y) = centre_of(l.button(s.slot(row)));
+        assert_eq!(
+            s.input(SettingsInput::PointerPress { x, y }, &l),
+            Some(SettingsAction::Pressed { row }),
+            "row {row}"
+        );
+    }
+    s.input(SettingsInput::Up, &l);
+    assert_eq!(s.focus(), 3);
+    assert_eq!(
+        s.input(SettingsInput::Activate, &l),
+        Some(SettingsAction::Pressed { row: 3 })
+    );
+}
+
+const HOLD: u64 = 1_000_000_000;
+
+#[test]
+fn a_hold_button_confirms_only_when_held_to_the_end_with_the_pointer() {
+    let mut s = buttons_screen();
+    let l = layout();
+    s.tick(0, &l);
+    let (x, y) = centre_of(l.button(s.slot(5)));
+    // A click is not enough.
+    assert_eq!(s.input(SettingsInput::PointerPress { x, y }, &l), None);
+    assert_eq!(s.tick(HOLD / 2, &l), None);
+    assert_eq!(s.input(SettingsInput::PointerRelease, &l), None);
+    assert_eq!(s.tick(HOLD * 2, &l), None);
+    // Held for the time: one action, once.
+    s.tick(3 * HOLD, &l);
+    assert_eq!(s.input(SettingsInput::PointerPress { x, y }, &l), None);
+    assert_eq!(s.tick(3 * HOLD + HOLD / 2, &l), None);
+    assert_eq!(
+        s.tick(3 * HOLD + HOLD + 1, &l),
+        Some(SettingsAction::Pressed { row: 5 })
+    );
+    assert_eq!(s.tick(5 * HOLD, &l), None);
+    s.input(SettingsInput::PointerRelease, &l);
+}
+
+#[test]
+fn leaving_a_hold_button_with_the_pointer_drops_the_hold() {
+    let mut s = buttons_screen();
+    let l = layout();
+    s.tick(0, &l);
+    let (x, y) = centre_of(l.button(s.slot(5)));
+    s.input(SettingsInput::PointerPress { x, y }, &l);
+    s.tick(HOLD / 2, &l);
+    s.input(SettingsInput::PointerMove { x: 1.0, y: 1.0 }, &l);
+    assert_eq!(s.tick(2 * HOLD, &l), None);
+}
+
+#[test]
+fn a_held_enter_confirms_a_hold_button_and_an_early_release_does_not() {
+    let mut s = buttons_screen();
+    let l = layout();
+    s.tick(0, &l);
+    for _ in 0..5 {
+        input(&mut s, SettingsInput::Down);
+    }
+    assert_eq!(s.focus(), 5);
+    assert_eq!(s.input(SettingsInput::Activate, &l), None);
+    s.tick(HOLD / 4, &l);
+    assert_eq!(s.input(SettingsInput::ActivateRelease, &l), None);
+    assert_eq!(s.tick(3 * HOLD, &l), None);
+    s.input(SettingsInput::Activate, &l);
+    assert_eq!(
+        s.tick(3 * HOLD + 2 * HOLD, &l),
+        Some(SettingsAction::Pressed { row: 5 })
+    );
+}
+
+#[test]
+fn a_hold_runs_on_the_clock_with_the_animations_off() {
+    let mut theme = theme();
+    theme.control_slide_ms = 0.0;
+    theme.hold_cancel_ms = 0.0;
+    let l = SettingsLayout::new(1280.0, 720.0, &theme);
+    let mut s = buttons_screen();
+    s.tick(0, &l);
+    let (x, y) = centre_of(l.button(s.slot(5)));
+    s.input(SettingsInput::PointerPress { x, y }, &l);
+    assert_eq!(s.tick(HOLD / 2, &l), None);
+    assert_eq!(
+        s.tick(HOLD + 1, &l),
+        Some(SettingsAction::Pressed { row: 5 })
+    );
+}
+
+/// Section 0: two rows named alike; section 1: one; section 2: none matching.
+fn counted_screen() -> SettingsScreen {
+    let mut s = SettingsScreen::new(
+        &[
+            slider(0, 1.0),
+            slider(0, 2.0),
+            slider(1, 3.0),
+            slider(2, 4.0),
+        ],
+        3,
+    );
+    s.set_search_texts(texts(&["hit volume", "hit sound", "hit error", "other"]));
+    s
+}
+
+#[test]
+fn a_search_counts_its_results_per_section_and_keeps_the_empty_ones_dull() {
+    let mut s = counted_screen();
+    assert_eq!(s.snapshot().results, 0);
+    type_str(&mut s, "hit");
+    let snap = s.snapshot();
+    assert_eq!(snap.results, 3);
+    assert_eq!(snap.section_counts[..3], [2, 1, 0]);
+    // The first result is focused and the arrows walk over the results only.
+    assert_eq!(s.focus(), 0);
+    input(&mut s, SettingsInput::Down);
+    input(&mut s, SettingsInput::Down);
+    input(&mut s, SettingsInput::Down);
+    assert_eq!(s.focus(), 2);
+    // A section without results does nothing when its icon is pressed, the search stays.
+    let (x, y) = centre(layout().tabs[2]);
+    assert_eq!(input(&mut s, SettingsInput::PointerPress { x, y }), None);
+    assert!(s.searching());
+    assert_eq!(s.focus(), 2);
+    // One with results jumps to them without leaving the search.
+    let (x, y) = centre(layout().tabs[0]);
+    assert_eq!(input(&mut s, SettingsInput::PointerPress { x, y }), None);
+    assert!(s.searching());
+    assert_eq!(s.focus(), 0);
+    assert_eq!(s.pinned_section(), Some(0));
+    // Leaving the search drops the counts.
+    input(&mut s, SettingsInput::Back);
+    assert_eq!(s.snapshot().results, 0);
+    assert_eq!(s.snapshot().section_counts[..3], [0, 0, 0]);
+}
+
+#[test]
+fn the_clear_button_clears_the_search_like_escape_and_keeps_the_screen_open() {
+    let mut s = counted_screen();
+    let l = layout();
+    // Nothing to clear without a query: the press goes elsewhere.
+    let (x, y) = centre(l.search_clear());
+    assert_eq!(input(&mut s, SettingsInput::PointerPress { x, y }), None);
+    type_str(&mut s, "hit");
+    assert!(s.searching());
+    assert_eq!(input(&mut s, SettingsInput::PointerPress { x, y }), None);
+    assert!(!s.searching());
+    assert_eq!(s.search().as_str(), "");
+    // Escape then closes the screen, as before.
+    assert_eq!(
+        input(&mut s, SettingsInput::Back),
+        Some(SettingsAction::Close)
+    );
+}
+
+#[test]
+fn the_hint_row_flag_reaches_the_snapshot() {
+    let mut s = counted_screen();
+    assert!(!s.snapshot().hotkey_hints);
+    s.set_hotkey_hints(true);
+    assert!(s.snapshot().hotkey_hints);
+}
+
+#[test]
+fn the_search_words_are_found_in_the_shown_text_whatever_the_case_or_layout() {
+    use super::view::{find_ci, find_marks};
+    assert_eq!(find_ci("Hit sounds", "hit"), Some((0, 3)));
+    assert_eq!(find_ci("Left hit", "hit"), Some((5, 8)));
+    assert_eq!(find_ci("Hit sounds", "xyz"), None);
+    assert_eq!(find_ci("Hit", ""), None);
+    // Cyrillic, with a multi-byte range.
+    assert_eq!(find_ci("Громкость звука", "звук"), Some((19, 27)));
+    let mut out = [(0, 0); 4];
+    // A word read on the other layout: the shown text has the swapped form only.
+    find_marks(&mut out, "Громкость", &[("ghjv", "гром")]);
+    assert_eq!(out[0], (0, 8));
+    // Not in the shown text in either form: no mark.
+    find_marks(&mut out, "Volume", &[("гром", "uhjv")]);
+    assert_eq!(out, [(0, 0); 4]);
+    // Two words, each marked.
+    find_marks(
+        &mut out,
+        "Hit sound delay",
+        &[("sound", "scjed"), ("hit", "рше")],
+    );
+    assert_eq!(out[..2], [(4, 9), (0, 3)]);
 }

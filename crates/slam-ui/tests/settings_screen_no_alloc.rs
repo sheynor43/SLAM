@@ -72,12 +72,17 @@ fn labels() -> SettingsLabels {
         zero_text: String::new(),
         hint: String::new(),
         dynamic_label: false,
+        icon: None,
+        external: false,
+        subtitle: String::new(),
     };
     SettingsLabels {
         title: "Settings".into(),
         subtitle: "Subtitle".into(),
         groups: vec!["Group".into()],
         help_mark: "?".into(),
+        results: vec![],
+        search_hints: vec![],
         search_placeholder: "Type to search".into(),
         no_results: "Nothing found".into(),
         sections: vec!["Audio".into(), "Frame".into(), "Keys".into()],
@@ -734,12 +739,17 @@ fn new_dynamic_names_lay_out_without_allocating() {
         zero_text: String::new(),
         hint: String::new(),
         dynamic_label: true,
+        icon: None,
+        external: false,
+        subtitle: String::new(),
     };
     let labels = SettingsLabels {
         title: "Settings".into(),
         subtitle: "Subtitle".into(),
         groups: vec!["Group".into()],
         help_mark: "?".into(),
+        results: vec![],
+        search_hints: vec![],
         search_placeholder: "Type to search".into(),
         no_results: "Nothing found".into(),
         sections: vec!["Tablet".into()],
@@ -870,6 +880,8 @@ fn cards_segments_badges_help_and_hints_draw_without_allocating() {
         subtitle: "Change the way it behaves".into(),
         groups: vec!["Mode".into(), "Levels".into(), "Folders".into()],
         help_mark: "?".into(),
+        results: vec![],
+        search_hints: vec![],
         sections: vec!["One".into()],
         rows: vec![
             text_row("Backend", "", &["PipeWire", "ALSA", "Pulse"]),
@@ -968,6 +980,200 @@ fn cards_segments_badges_help_and_hints_draw_without_allocating() {
         frame(screen);
     };
     for _ in 0..2 {
+        sweep(&mut screen, &mut |s| frame(s, &mut glyphs));
+    }
+    assert_no_alloc(|| {
+        sweep(&mut screen, &mut |s| frame(s, &mut glyphs));
+    });
+}
+
+/// Big buttons, tiles, a hold running, a search with its highlights, counter, clear button,
+/// key hints and the numbers on the strip's icons draw and run without allocating.
+#[test]
+fn buttons_tiles_holds_and_the_search_ui_run_without_allocating() {
+    use slam_ui::widgets::ButtonIcon;
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let limits = Limits {
+        max_texture_size: 4096,
+        max_uniform_block_size: 16384,
+        max_uniform_buffer_slots: 12,
+        max_texture_slots: 16,
+    };
+    let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(limits)).unwrap();
+    let theme = Theme::default();
+    let row = |section, group, kind| RowSpec {
+        section,
+        kind,
+        restart_required: false,
+        group,
+    };
+    let specs = vec![
+        row(0, 0, RowKind::Button),
+        row(0, 0, RowKind::Primary),
+        row(0, 1, RowKind::Tile),
+        row(0, 1, RowKind::Tile),
+        row(0, 1, RowKind::Tile),
+        row(0, 2, RowKind::Hold),
+        row(
+            1,
+            3,
+            RowKind::Slider {
+                min: 0.0,
+                max: 10.0,
+                step: 1.0,
+                value: 3.0,
+            },
+        ),
+    ];
+    let named = |label: &str, icon: Option<ButtonIcon>, external: bool, hint: &str| RowLabels {
+        label: label.into(),
+        hint: hint.into(),
+        icon,
+        external,
+        subtitle: "A short line".into(),
+        dynamic_label: label == "Status",
+        ..RowLabels::default()
+    };
+    let icon = Some(ButtonIcon::Msdf(
+        slam_ui::settings_screen::icons::Icon::Reset,
+    ));
+    let labels = SettingsLabels {
+        title: "Settings".into(),
+        subtitle: "Sub".into(),
+        groups: vec!["One".into(), "Tiles".into(), "Danger".into(), "Hit".into()],
+        help_mark: "?".into(),
+        sections: vec!["General".into(), "Audio".into()],
+        rows: vec![
+            named("Open the folder", icon, true, ""),
+            named("Status", icon, false, ""),
+            named("Report a bug", icon, false, ""),
+            named("Suggest a feature", icon, false, ""),
+            named("Source code", None, false, ""),
+            named("Hold to reset", icon, false, ""),
+            named("Hit sounds", None, false, "Where the hit is"),
+        ],
+        results: (0..=340).map(|n| format!("{n} results")).collect(),
+        search_hints: ["\u{2191}\u{2193}", "move", "Enter", "edit", "Esc", "clear"]
+            .map(String::from)
+            .to_vec(),
+        restart: "restart".into(),
+        ..labels()
+    };
+    let mut screen = SettingsScreen::new(&specs, 2);
+    screen.set_hotkey_hints(true);
+    screen.set_search_texts(
+        [
+            "open the folder",
+            "status",
+            "bug",
+            "feature",
+            "source",
+            "reset",
+            "hit sounds where the hit is",
+        ]
+        .iter()
+        .map(|t| Box::<str>::from(*t))
+        .collect(),
+    );
+    let mut view = SettingsView::new(registry, theme, &specs, &labels);
+    let white = AtlasRegion {
+        texture: TextureId(0),
+        origin: Origin::new(0, 0),
+        size: Extent::new(1, 1),
+        uv: UvRect {
+            u0: 0.0,
+            v0: 0.0,
+            u1: 1.0,
+            v1: 1.0,
+        },
+    };
+    let (mut shapes, mut text) = (
+        ShapeBatch::with_capacity(2048),
+        SpriteBatch::with_capacity(4096),
+    );
+    let pose = Pose {
+        opacity: 1.0,
+        offset: 0.0,
+        scale: 1.0,
+    };
+    let layout = SettingsLayout::new(1280.0, 720.0, &theme);
+    let mut now = 0_u64;
+    let mut frame = |screen: &mut SettingsScreen, glyphs: &mut _| {
+        now += 16_000_000;
+        std::hint::black_box(screen.tick(now, &layout));
+        shapes.clear();
+        text.clear();
+        view.push(
+            &mut shapes,
+            &mut text,
+            glyphs,
+            1280.0,
+            720.0,
+            &screen.snapshot(),
+            pose,
+            white,
+            now,
+        );
+    };
+    let sweep = |screen: &mut SettingsScreen, frame: &mut dyn FnMut(&mut SettingsScreen)| {
+        for y in (0..720).step_by(30) {
+            for x in (0..640).step_by(40) {
+                screen.input(
+                    SettingsInput::PointerMove {
+                        x: x as f32,
+                        y: y as f32,
+                    },
+                    &layout,
+                );
+                frame(screen);
+            }
+        }
+        // A hold from the keys: down to the hold button, Enter held for a while.
+        for _ in 0..8 {
+            screen.input(SettingsInput::Down, &layout);
+        }
+        screen.input(SettingsInput::Activate, &layout);
+        for _ in 0..20 {
+            frame(screen);
+        }
+        screen.input(SettingsInput::ActivateRelease, &layout);
+        frame(screen);
+        screen.input(SettingsInput::Left, &layout);
+        screen.input(SettingsInput::Right, &layout);
+        // The search: typed, walked, a section's icon pressed, cleared by its button.
+        for c in "hit".chars() {
+            screen.input(SettingsInput::Type(c), &layout);
+            frame(screen);
+        }
+        for _ in 0..3 {
+            screen.input(SettingsInput::Down, &layout);
+            frame(screen);
+        }
+        for y in (0..720).step_by(30) {
+            screen.input(
+                SettingsInput::PointerMove {
+                    x: 36.0,
+                    y: y as f32,
+                },
+                &layout,
+            );
+            frame(screen);
+        }
+        screen.input(SettingsInput::PointerPress { x: 36.0, y: 200.0 }, &layout);
+        frame(screen);
+        let clear = layout.search_clear();
+        screen.input(
+            SettingsInput::PointerPress {
+                x: clear.x + 2.0,
+                y: clear.y + 2.0,
+            },
+            &layout,
+        );
+        frame(screen);
+        screen.input(SettingsInput::Scroll { lines: -100.0 }, &layout);
+        frame(screen);
+    };
+    for _ in 0..3 {
         sweep(&mut screen, &mut |s| frame(s, &mut glyphs));
     }
     assert_no_alloc(|| {

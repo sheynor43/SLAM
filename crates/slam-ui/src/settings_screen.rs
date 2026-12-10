@@ -3,8 +3,9 @@
 //!
 //! The screen knows nothing of the settings themselves: the application describes the rows
 //! ([`RowSpec`]) in sections, and gets a [`SettingsAction::Changed`] with the row's index
-//! and new value for every change. Section tabs are on the left, the rows of the chosen
-//! section on the right.
+//! and new value for every change. A strip of section icons is on the left, the title and
+//! the search box are pinned on top, and under them one list of cards (a card per group of
+//! rows, each section's under its header) scrolls.
 
 use std::sync::Arc;
 
@@ -14,9 +15,10 @@ use crate::song_select::filter::with_term_pairs;
 use crate::song_select::{SearchQuery, ease_scroll};
 use crate::theme::Theme;
 use crate::widgets::{
-    Dropdown, DropdownAction, DropdownInput, DropdownLayout, KeyBind, KeyBindAction, KeyBindInput,
-    KeyBindLayout, Segmented, SegmentedAction, SegmentedInput, SegmentedLayout, Slider,
-    SliderAction, SliderInput, SliderLayout, Toggle, ToggleAction, ToggleInput, ToggleLayout,
+    Button, ButtonAction, ButtonInput, ButtonKind, ButtonLayout, Dropdown, DropdownAction,
+    DropdownInput, DropdownLayout, KeyBind, KeyBindAction, KeyBindInput, KeyBindLayout, Segmented,
+    SegmentedAction, SegmentedInput, SegmentedLayout, Slider, SliderAction, SliderInput,
+    SliderLayout, Toggle, ToggleAction, ToggleInput, ToggleLayout,
 };
 
 pub mod icons;
@@ -26,7 +28,7 @@ pub mod view;
 pub use view::{KeyLabels, RowLabels, SettingsLabels, SettingsView};
 
 /// Most rows; more are ignored.
-pub const MAX_ROWS: usize = 330;
+pub const MAX_ROWS: usize = 340;
 /// Most sections; rows of later ones go into the last.
 pub const MAX_SECTIONS: usize = 12;
 
@@ -50,6 +52,9 @@ pub const FIELD_HINT_CELLS: u16 = 12;
 /// Cells of a toggle row, and of one that also shows a hint.
 pub const TOGGLE_CELLS: u16 = 6;
 pub const TOGGLE_HINT_CELLS: u16 = 9;
+/// Cells of a big button (a button row: no name above it, ADR-0210) and of a row of link tiles.
+pub const BUTTON_CELLS: u16 = 8;
+pub const TILE_CELLS: u16 = 10;
 /// Cells one wheel line scrolls the list.
 pub const WHEEL_CELLS: f32 = 6.0;
 
@@ -57,6 +62,8 @@ pub const WHEEL_CELLS: f32 = 6.0;
 pub fn row_cells(widget: &RowWidget, hinted: bool) -> u16 {
     match widget {
         RowWidget::Note | RowWidget::Preview => NOTE_CELLS,
+        RowWidget::Button | RowWidget::Primary | RowWidget::Hold(_) => BUTTON_CELLS,
+        RowWidget::Tile => TILE_CELLS,
         RowWidget::Toggle(_) if hinted => TOGGLE_HINT_CELLS,
         RowWidget::Toggle(_) => TOGGLE_CELLS,
         _ if hinted => FIELD_HINT_CELLS,
@@ -146,8 +153,14 @@ pub enum RowKind {
     Key {
         value: KeyValue,
     },
-    /// A button that asks the application to do something.
+    /// A big button that asks the application to do something.
     Button,
+    /// A [`RowKind::Button`] in the scheme's solid colour: the group's main action.
+    Primary,
+    /// A link tile: icon, title and hint. Consecutive tiles of a group stand two to a row.
+    Tile,
+    /// A dangerous action: a button that confirms only when held ([`Button::with_hold`]).
+    Hold,
     /// A line of text (the row's [`RowLabels::label`]) across the whole row: never focused,
     /// never pointed at, never gives an action.
     Note,
@@ -193,6 +206,9 @@ pub struct RowSpec {
 pub enum RowWidget {
     Key(KeyRow),
     Button,
+    Primary,
+    Tile,
+    Hold(Button),
     Note,
     Preview,
     Toggle(Toggle),
@@ -267,6 +283,8 @@ pub enum SettingsInput {
     Captured(KeyValue),
     /// Delete while a key row listens: empties the slot.
     Clear,
+    /// The key that activates went up (matters to a hold).
+    ActivateRelease,
 }
 
 /// What the screen asks the application to do.
@@ -388,7 +406,8 @@ impl SettingsLayout {
                 height: tab_size,
             };
         }
-        let content_top = search_box.y + search_box.height + 2.0 * cell;
+        // Room under the search box for the keys' hint row.
+        let content_top = search_box.y + search_box.height + 4.0 * cell;
         let content = Rect {
             x: left,
             y: content_top,
@@ -475,6 +494,52 @@ impl SettingsLayout {
     /// Where the search box is: under the title and subtitle.
     pub fn search(&self) -> Rect {
         self.search_box
+    }
+
+    /// The clear button at the right end of the search box (a square the box's height).
+    pub fn search_clear(&self) -> Rect {
+        let side = self.search_box.height;
+        Rect {
+            x: self.search_box.x + self.search_box.width - side,
+            y: self.search_box.y,
+            width: side,
+            height: side,
+        }
+    }
+
+    /// The row of key hints under the search box.
+    pub fn search_hints(&self) -> Rect {
+        let top = self.search_box.y + self.search_box.height;
+        Rect {
+            y: top + 0.5 * self.cell,
+            height: 2.5 * self.cell,
+            ..self.search_box
+        }
+    }
+
+    /// The button of the row at `slot`: the theme's button height, centred in its cells and
+    /// as wide as the card's inside.
+    pub fn button(&self, slot: usize) -> Rect {
+        let inner = self.inner(slot, BUTTON_CELLS);
+        let height = (self.theme.settings_button_height * self.scale).min(inner.height);
+        Rect {
+            y: inner.y + (inner.height - height) / 2.0,
+            height,
+            ..inner
+        }
+    }
+
+    /// The link tile of the row at `slot` in column `column` (0 or 1) of a pair.
+    pub fn tile(&self, slot: usize, column: usize) -> Rect {
+        let inner = self.inner(slot, TILE_CELLS);
+        let gap = self.theme.widget_pad * self.scale;
+        let width = ((inner.width - gap) / 2.0).max(0.0);
+        Rect {
+            x: inner.x + column as f32 * (width + gap),
+            width,
+            height: (self.theme.link_tile_height * self.scale).min(inner.height),
+            ..inner
+        }
     }
 
     /// How many cells fit the content area (fractional).
@@ -779,6 +844,13 @@ pub struct SettingsSnapshot {
     pub edges: [u8; MAX_ROWS],
     /// The focus was last moved with the keys (the draw side rings it) and not the pointer.
     pub keyboard_focus: bool,
+    /// Per row: the column of a link tile (0 or 1); 0 for other rows.
+    pub columns: [u8; MAX_ROWS],
+    /// While a search runs: how many rows match, in all and per section.
+    pub results: u16,
+    pub section_counts: [u16; MAX_SECTIONS],
+    /// The player wants the keys' hints shown (`general.show_hotkey_hints`).
+    pub hotkey_hints: bool,
     /// Per section: the line of its header, `None` when the section has no row shown.
     pub headers: [Option<u16>; MAX_SECTIONS],
     /// What the player typed in the search box.
@@ -819,6 +891,10 @@ pub struct SettingsScreen {
     slots: [u16; MAX_ROWS],
     groups: [u16; MAX_ROWS],
     edges: [u8; MAX_ROWS],
+    columns: [u8; MAX_ROWS],
+    results: u16,
+    section_counts: [u16; MAX_SECTIONS],
+    hotkey_hints: bool,
     /// The focus was last moved with the keys.
     keyboard_focus: bool,
     /// The time and the length of the controls' slides, as of the last tick.
@@ -870,6 +946,11 @@ pub fn widget_of(kind: RowKind) -> RowWidget {
             value,
         }),
         RowKind::Button => RowWidget::Button,
+        RowKind::Primary => RowWidget::Primary,
+        RowKind::Tile => RowWidget::Tile,
+        RowKind::Hold => {
+            RowWidget::Hold(Button::new(ButtonKind::Danger).with_hold(&Theme::default()))
+        }
         RowKind::Note => RowWidget::Note,
         RowKind::Preview => RowWidget::Preview,
         RowKind::Toggle { value } => RowWidget::Toggle(Toggle::new(value)),
@@ -995,6 +1076,10 @@ impl SettingsScreen {
             slots: [0; MAX_ROWS],
             groups,
             edges: [0; MAX_ROWS],
+            columns: [0; MAX_ROWS],
+            results: 0,
+            section_counts: [0; MAX_SECTIONS],
+            hotkey_hints: false,
             keyboard_focus: false,
             now_ns: 0,
             slide_ns: 0,
@@ -1062,8 +1147,9 @@ impl SettingsScreen {
     }
 
     /// Moves the scroll as shown `now_ns` on towards its target, which is clamped to the
-    /// content `layout` has. Call it every tick the screen shows. Does not allocate.
-    pub fn tick(&mut self, now_ns: u64, layout: &SettingsLayout) {
+    /// content `layout` has, and runs the holds of the dangerous buttons: the action of one
+    /// that was held to the end. Call it every tick the screen shows. Does not allocate.
+    pub fn tick(&mut self, now_ns: u64, layout: &SettingsLayout) -> Option<SettingsAction> {
         self.visible_lines = layout.visible_rows();
         self.now_ns = now_ns;
         self.slide_ns = Theme::ns(layout.theme.control_slide_ms);
@@ -1073,6 +1159,16 @@ impl SettingsScreen {
         if self.shown != self.scroll {
             self.shown = ease_scroll(self.shown, self.scroll, elapsed);
         }
+        let mut action = None;
+        for row in 0..self.len {
+            if let RowWidget::Hold(button) = &mut self.widgets[row] {
+                button.retime(&layout.theme);
+                if button.update(now_ns) == Some(ButtonAction::Confirmed) {
+                    action = action.or(Some(SettingsAction::Pressed { row }));
+                }
+            }
+        }
+        action
     }
 
     /// Index of the focused row.
@@ -1099,6 +1195,10 @@ impl SettingsScreen {
             slots: self.slots,
             groups: self.groups,
             edges: self.edges,
+            columns: self.columns,
+            results: self.results,
+            section_counts: self.section_counts,
+            hotkey_hints: self.hotkey_hints,
             keyboard_focus: self.keyboard_focus,
             headers: self.headers,
             search: self.search,
@@ -1295,7 +1395,7 @@ impl SettingsScreen {
         if self.edges[self.focus] & EDGE_FIRST != 0 {
             top = slot.saturating_sub(usize::from(GROUP_HEAD_CELLS));
             if let Some(header) = self.header(self.section_of(self.focus))
-                && header + usize::from(SECTION_HEAD_CELLS) == top
+                && header + self.head_cells() == top
             {
                 top = header;
             }
@@ -1401,21 +1501,46 @@ impl SettingsScreen {
         self.hidden.get(row).copied().unwrap_or(false) && row < self.len
     }
 
+    /// Shows or hides the key hints under the search box while a query is typed.
+    pub fn set_hotkey_hints(&mut self, shown: bool) {
+        self.hotkey_hints = shown;
+    }
+
+    /// The cells a section header takes: none in a search's results, which show each group
+    /// under its path instead.
+    fn head_cells(&self) -> usize {
+        if self.searching() {
+            0
+        } else {
+            usize::from(SECTION_HEAD_CELLS)
+        }
+    }
+
     /// Numbers the cells of the list: each section with a visible row has a header, then
     /// its visible rows in the order they were given, a group's rows under its title; a
     /// row's slot is the cell it starts at.
     fn recompute_slots(&mut self) {
         self.headers = [None; MAX_SECTIONS];
         self.edges = [0; MAX_ROWS];
+        self.columns = [0; MAX_ROWS];
+        self.section_counts = [0; MAX_SECTIONS];
+        self.results = 0;
         let mut next = 0_usize;
+        let head = self.head_cells();
         for section in 0..self.sections {
             let header = next;
-            next += usize::from(SECTION_HEAD_CELLS);
+            next += head;
             let mut group = None;
             let mut last: Option<usize> = None;
+            // Link tiles of a group in a run: the second of a pair stands beside the first.
+            let mut tiles = 0_usize;
             for row in 0..self.len {
                 if usize::from(self.section_of[row]) != section || !self.visible(row) {
                     continue;
+                }
+                if self.searching() {
+                    self.section_counts[section] = self.section_counts[section].saturating_add(1);
+                    self.results = self.results.saturating_add(1);
                 }
                 if group != Some(self.groups[row]) {
                     if let Some(last) = last {
@@ -1425,6 +1550,20 @@ impl SettingsScreen {
                     next += usize::from(GROUP_HEAD_CELLS);
                     self.edges[row] |= EDGE_FIRST;
                     group = Some(self.groups[row]);
+                    tiles = 0;
+                }
+                if matches!(self.widgets[row], RowWidget::Tile) {
+                    tiles += 1;
+                    if tiles.is_multiple_of(2)
+                        && let Some(first) = last
+                    {
+                        self.slots[row] = self.slots[first];
+                        self.columns[row] = 1;
+                        last = Some(row);
+                        continue;
+                    }
+                } else {
+                    tiles = 0;
                 }
                 self.slots[row] = next.min(usize::from(u16::MAX)) as u16;
                 next += usize::from(self.cells(row));
@@ -1685,11 +1824,28 @@ impl SettingsScreen {
                 return None;
             }
             RowWidget::Note | RowWidget::Preview => return None,
-            RowWidget::Button => {
+            RowWidget::Button | RowWidget::Primary | RowWidget::Tile => {
                 return matches!(
                     input,
                     SettingsInput::Activate | SettingsInput::PointerPress { .. }
                 )
+                .then_some(SettingsAction::Pressed { row });
+            }
+            RowWidget::Hold(button) => {
+                let at = self.pointer;
+                let input = match input {
+                    SettingsInput::Activate => ButtonInput::Activate,
+                    SettingsInput::ActivateRelease => ButtonInput::ActivateRelease,
+                    SettingsInput::PointerMove { x, y } => ButtonInput::PointerMove { x, y },
+                    SettingsInput::PointerPress { x, y } => ButtonInput::PointerPress { x, y },
+                    SettingsInput::PointerRelease => {
+                        ButtonInput::PointerRelease { x: at[0], y: at[1] }
+                    }
+                    _ => return None,
+                };
+                let bounds = ButtonLayout::new(layout.button(slot), layout.scale);
+                return (button.input(input, &bounds, self.now_ns)
+                    == Some(ButtonAction::Confirmed))
                 .then_some(SettingsAction::Pressed { row });
             }
             widget @ (RowWidget::Toggle(_)
@@ -1816,9 +1972,16 @@ impl SettingsScreen {
                 self.move_focus(matches!(input, SettingsInput::Down));
                 None
             }
+            SettingsInput::Left | SettingsInput::Right
+                if matches!(self.widgets[self.focus], RowWidget::Tile) =>
+            {
+                self.step_tile(matches!(input, SettingsInput::Right));
+                None
+            }
             SettingsInput::Left | SettingsInput::Right | SettingsInput::Activate => {
                 self.route(self.focus, input, layout)
             }
+            SettingsInput::ActivateRelease => self.route_holds(input, layout),
             SettingsInput::Back => {
                 if let Some(row) = self.open_dropdown() {
                     return self.route(row, input, layout);
@@ -1859,15 +2022,25 @@ impl SettingsScreen {
                 if let Some(row) = self.row_at(layout, x, y) {
                     self.focus = row;
                 }
-                None
+                // A hold dropped when the pointer leaves it, a hover when it enters.
+                self.route_holds(input, layout)
             }
             SettingsInput::PointerPress { x, y } => {
                 // An open list takes the press, inside it or not.
                 if let Some(row) = self.open_dropdown() {
                     return self.route(row, input, layout);
                 }
+                if self.searching() && layout.search_clear().contains(x, y) {
+                    self.clear_search();
+                    return None;
+                }
                 if let Some(section) = layout.tab_at(self.sections, x, y) {
-                    self.switch_section(section);
+                    if !self.searching() {
+                        self.switch_section(section);
+                    } else if self.section_counts[section] > 0 {
+                        self.jump_in_results(section);
+                    }
+                    // A section without results is dimmed and does nothing.
                     return None;
                 }
                 let row = self.row_at(layout, x, y)?;
@@ -1887,13 +2060,60 @@ impl SettingsScreen {
             SettingsInput::PointerRelease => {
                 let mut action = None;
                 for row in 0..self.len {
-                    if matches!(self.widgets[row], RowWidget::Slider(_)) {
+                    if matches!(self.widgets[row], RowWidget::Slider(_) | RowWidget::Hold(_)) {
                         // Not `route`: a drag must end wherever the slider is.
                         action = self.route_widget(row, input, layout).or(action);
                     }
                 }
                 action
             }
+        }
+    }
+
+    /// Gives `input` to every hold button, shown or not: a release or a move ends a hold
+    /// wherever it is.
+    fn route_holds(
+        &mut self,
+        input: SettingsInput,
+        layout: &SettingsLayout,
+    ) -> Option<SettingsAction> {
+        let mut action = None;
+        for row in 0..self.len {
+            if matches!(self.widgets[row], RowWidget::Hold(_)) {
+                action = self.route_widget(row, input, layout).or(action);
+            }
+        }
+        action
+    }
+
+    /// Moves the focus to the other tile of the pair the focused tile is in, if it has one.
+    fn step_tile(&mut self, right: bool) {
+        let (slot, column) = (self.slots[self.focus], self.columns[self.focus]);
+        let want = u8::from(right);
+        if column == want {
+            return;
+        }
+        if let Some(sibling) = (0..self.len).find(|row| {
+            self.visible(*row)
+                && matches!(self.widgets[*row], RowWidget::Tile)
+                && self.slots[*row] == slot
+                && self.columns[*row] == want
+        }) {
+            self.focus = sibling;
+            self.keyboard_focus = true;
+        }
+    }
+
+    /// While a search runs: scrolls to the results of `section` (its header, which takes no
+    /// room then) and focuses the first of them, leaving the search as it is.
+    fn jump_in_results(&mut self, section: usize) {
+        self.close_dropdowns();
+        if let Some(header) = self.header(section) {
+            self.scroll = (header as f32).clamp(0.0, self.max_scroll());
+            self.pinned = Some(section);
+        }
+        if let Some(row) = self.first_row(section) {
+            self.focus = row;
         }
     }
 
@@ -2015,9 +2235,13 @@ impl SettingsScreen {
             return None;
         }
         self.shown_rows().find(|row| {
-            layout
-                .row_cells(self.slot(*row), self.cells(*row))
-                .contains(x, y)
+            let slot = self.slot(*row);
+            if matches!(self.widgets[*row], RowWidget::Tile) {
+                return layout
+                    .tile(slot, usize::from(self.columns[*row]))
+                    .contains(x, y);
+            }
+            layout.row_cells(slot, self.cells(*row)).contains(x, y)
         })
     }
 }

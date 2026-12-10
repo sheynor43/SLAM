@@ -410,6 +410,9 @@ pub struct ButtonView {
     glyph: Line,
     hold: HoldView,
     ring: HoldView,
+    /// A big button: its content from the left edge, a larger text, and a mark at the right.
+    left: bool,
+    mark: Line,
 }
 
 impl std::fmt::Debug for ButtonView {
@@ -442,10 +445,40 @@ impl ButtonView {
             glyph,
             hold: HoldView::new(theme, HoldShape::Bar),
             ring: HoldView::new(theme, HoldShape::Ring),
+            left: false,
+            mark: Line::new(""),
             theme,
         };
         view.lay_out();
         view
+    }
+
+    /// A big button (ADR-0210): the icon and the text from the left edge, in the size of
+    /// widget texts, and `mark` (an arrow for what opens outside the game) at the right.
+    pub fn left_aligned(mut self, mark: Option<char>) -> ButtonView {
+        self.left = true;
+        self.mark = Line::new(&mark.map(String::from).unwrap_or_default());
+        self.lay_out();
+        self
+    }
+
+    /// Shows `text` as the label (the text of a status that changes); lays it out again.
+    pub fn set_label(&mut self, text: &str) {
+        if self.label.text != text {
+            self.label.text.clear();
+            self.label.text.push_str(text);
+            self.lay_out();
+        }
+    }
+
+    /// The face of the label and the mark.
+    fn face(&self) -> crate::menu::view::Face {
+        if self.left {
+            self.theme
+                .semibold_face(self.theme.widget_text_size * self.scale * 0.85)
+        } else {
+            self.theme.caption_face(self.scale)
+        }
     }
 
     /// The view of [`Button::reset`]: the reset icon, drawn with a ring while held.
@@ -460,17 +493,23 @@ impl ButtonView {
     }
 
     fn lay_out(&mut self) {
-        let face = self.theme.caption_face(self.scale);
+        let face = self.face();
         self.type_setter
             .lay_out_ellipsis(&mut self.label, face, self.width, 1);
         if matches!(self.icon, Some(ButtonIcon::Char(_))) {
             self.type_setter.lay_out_face(&mut self.glyph, face);
+        }
+        if !self.mark.text.is_empty() {
+            self.type_setter.lay_out_face(&mut self.mark, face);
         }
     }
 
     fn icon_side(&self) -> f32 {
         match self.icon {
             Some(ButtonIcon::Char(_)) => self.glyph.layout.width(),
+            Some(ButtonIcon::Msdf(_)) if self.left => {
+                self.theme.widget_text_size * self.scale * 0.85 * 1.3
+            }
             Some(ButtonIcon::Msdf(_)) => self.theme.caption_size * self.scale * 1.3,
             None => 0.0,
         }
@@ -497,6 +536,7 @@ impl ButtonView {
             .glyphs()
             .iter()
             .chain(self.glyph.layout.glyphs())
+            .chain(self.mark.layout.glyphs())
             .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
             .count()
     }
@@ -520,7 +560,12 @@ impl ButtonView {
         let width = if icon_only {
             0.0
         } else {
-            (layout.bounds.width - 2.0 * pad - self.icon_side() - self.gap()).max(0.0)
+            let mark = if self.mark.text.is_empty() {
+                0.0
+            } else {
+                self.mark.layout.width() + pad
+            };
+            (layout.bounds.width - 2.0 * pad - self.icon_side() - self.gap() - mark).max(0.0)
         };
         if layout.scale != self.scale || width != self.width {
             self.scale = layout.scale;
@@ -578,7 +623,11 @@ impl ButtonView {
         }
         let ink = faded(ink, opacity);
         let content = self.content_width();
-        let mut x = plate.x + (plate.width - content) / 2.0;
+        let mut x = if self.left {
+            plate.x + pad
+        } else {
+            plate.x + (plate.width - content) / 2.0
+        };
         let (icon_side, gap) = (self.icon_side(), self.gap());
         match self.icon {
             Some(ButtonIcon::Msdf(icon)) => {
@@ -606,6 +655,13 @@ impl ButtonView {
                 plate.y + (plate.height - self.label.layout.height()) / 2.0,
             ];
             crate::text::push_text(text, &self.label.layout, position, ink, glyphs, theme);
+        }
+        if !self.mark.text.is_empty() {
+            let position = [
+                plate.x + plate.width - pad - self.mark.layout.width(),
+                plate.y + (plate.height - self.mark.layout.height()) / 2.0,
+            ];
+            crate::text::push_text(text, &self.mark.layout, position, ink, glyphs, theme);
         }
     }
 }
