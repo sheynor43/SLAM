@@ -2852,7 +2852,13 @@ impl ShellState {
                 continue;
             }
             if let InputKind::Text(text) = event.kind {
-                self.type_text(text.as_str(), now_ns);
+                // The OS sends a key's text after the key itself: a key a key row took
+                // (until it is released), or any key while one listens, is a binding,
+                // not a search (#473).
+                let listening = self.panel.as_ref().is_some_and(|p| p.screen.is_listening());
+                if self.captured_key == 0 && !listening {
+                    self.type_text(text.as_str(), now_ns);
+                }
                 continue;
             }
             let Some(input) = self.screen_input(event.kind) else {

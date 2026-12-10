@@ -1,4 +1,5 @@
-//! Reusable settings widgets: [`Toggle`], [`Slider`], [`Dropdown`] and [`KeyBind`].
+//! Reusable settings widgets: [`Toggle`], [`Slider`], [`Dropdown`], [`KeyBind`], [`Button`],
+//! [`Segmented`] and the hold to confirm ([`HoldConfirm`]).
 //!
 //! Like the menu they are input-agnostic: the application maps keys and mouse events to
 //! each widget's input enum and places the widget in a [`Rect`] of its choosing. Each widget
@@ -16,19 +17,41 @@ use crate::menu::Rect;
 use crate::menu::view::Line;
 use crate::theme::{Theme, faded};
 
+pub mod badge;
+pub mod button;
 pub mod dropdown;
+pub mod focus;
+pub mod hold;
 pub mod keybind;
+pub mod segmented;
 pub mod slider;
+pub mod text_field;
+pub mod tile;
 pub mod toggle;
+pub mod tooltip;
 pub mod value_edit;
+pub mod value_line;
 
+pub use badge::{BadgeKind, BadgeView};
+pub use button::{
+    Button, ButtonAction, ButtonIcon, ButtonInput, ButtonKind, ButtonLayout, ButtonView, LinkTile,
+};
 pub use dropdown::{
     Dropdown, DropdownAction, DropdownInput, DropdownLayout, DropdownView, MAX_VISIBLE_OPTIONS,
 };
+pub use focus::{push_changed_dot, push_focus_ring, push_focus_ring_rounded};
+pub use hold::{HoldAction, HoldConfirm, HoldInput, HoldLayout, HoldShape, HoldView, RING_DOTS};
 pub use keybind::{KeyBind, KeyBindAction, KeyBindInput, KeyBindLayout, KeyBindView};
+pub use segmented::{
+    MAX_SEGMENTS, Segmented, SegmentedAction, SegmentedInput, SegmentedLayout, SegmentedView,
+};
 pub use slider::{Slider, SliderAction, SliderInput, SliderLayout, SliderView};
+pub use text_field::{TextField, TextFieldAction, TextFieldInput, TextFieldLayout, TextFieldView};
+pub use tile::LinkTileView;
 pub use toggle::{Toggle, ToggleAction, ToggleInput, ToggleLayout, ToggleView};
+pub use tooltip::{Tooltip, TooltipInput, TooltipLayout, TooltipView};
 pub use value_edit::{EDIT_CAPACITY, ValueEdit};
+pub use value_line::ValueLineView;
 
 /// Bytes reserved up front in every dynamic text buffer.
 pub(crate) const TEXT_CAPACITY: usize = 64;

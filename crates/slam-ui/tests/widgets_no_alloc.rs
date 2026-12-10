@@ -264,3 +264,186 @@ fn typing_a_slider_value_does_not_allocate_once_warm() {
         frame(&slider, &mut glyphs);
     });
 }
+
+#[test]
+fn the_new_controls_push_without_allocating_once_warm() {
+    use slam_ui::widgets::{
+        Button, ButtonIcon, ButtonInput, ButtonKind, ButtonLayout, ButtonView, HoldShape, HoldView,
+        LinkTile, LinkTileView, Segmented, SegmentedLayout, SegmentedView,
+    };
+    let theme = Theme::default();
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
+    let mut button_view = ButtonView::new(
+        Arc::clone(&registry),
+        theme,
+        "Reset to a very long default value name",
+        Some(ButtonIcon::Char('>')),
+    );
+    let mut seg_view = SegmentedView::new(Arc::clone(&registry), theme, &["One", "Two", "Three"]);
+    let mut tile_view = LinkTileView::new(
+        Arc::clone(&registry),
+        theme,
+        ButtonIcon::Char('>'),
+        "GitHub",
+        "Source and issues",
+    );
+    let ring = HoldView::new(theme, HoldShape::Ring);
+    button_view.request_glyphs(&mut glyphs);
+    seg_view.request_glyphs(&mut glyphs);
+    tile_view.request_glyphs(&mut glyphs);
+    let bl = ButtonLayout::new(BOUNDS, 1.0);
+    let sl = SegmentedLayout::new(BOUNDS, 3, &theme, 1.0);
+    let mut button = Button::new(ButtonKind::Danger).with_hold(&theme);
+    button.set_focused(true);
+    let mut seg = Segmented::new(3, 0);
+    seg.set_focused(true);
+    let tile = LinkTile::new();
+    let (mut shapes, mut text) = (
+        ShapeBatch::with_capacity(512),
+        SpriteBatch::with_capacity(1024),
+    );
+    let mut frame = |button: &Button, seg: &Segmented, now: u64, glyphs: &mut _| {
+        shapes.clear();
+        text.clear();
+        button_view.push(
+            &mut shapes,
+            &mut text,
+            glyphs,
+            button,
+            &bl,
+            0.5,
+            white(),
+            now,
+        );
+        seg_view.push(&mut shapes, &mut text, glyphs, seg, &sl, 0.5, white(), now);
+        tile_view.push(&mut shapes, &mut text, glyphs, &tile, &bl, 0.5, white());
+        ring.push(
+            &mut shapes,
+            button.hold().unwrap(),
+            &BOUNDS,
+            theme.error,
+            0.5,
+            now,
+            white(),
+            1.0,
+        );
+    };
+    button.input(ButtonInput::PointerPress { x: 120.0, y: 110.0 }, &bl, 0);
+    frame(&button, &seg, 0, &mut glyphs);
+    frame(&button, &seg, 1, &mut glyphs);
+    assert_no_alloc(|| {
+        for i in 0..50_u64 {
+            let now = i * 20_000_000;
+            std::hint::black_box(button.update(now));
+            std::hint::black_box(button.input(
+                ButtonInput::PointerMove { x: 120.0, y: 110.0 },
+                &bl,
+                now,
+            ));
+            std::hint::black_box(seg.input_at(
+                slam_ui::widgets::SegmentedInput::Activate,
+                &sl,
+                now,
+                180_000_000,
+            ));
+            frame(&button, &seg, now, &mut glyphs);
+        }
+    });
+}
+
+#[test]
+fn the_text_field_and_the_small_views_do_not_allocate_once_warm() {
+    use slam_ui::widgets::{
+        BadgeKind, BadgeView, ButtonIcon, TextField, TextFieldInput, TextFieldLayout,
+        TextFieldView, Tooltip, TooltipInput, TooltipLayout, TooltipView, ValueLineView,
+    };
+    let theme = Theme::default();
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
+    let mut field_view = TextFieldView::new(
+        Arc::clone(&registry),
+        theme,
+        "Type to search",
+        Some(ButtonIcon::Char('>')),
+    );
+    field_view.set_error_text("Folder not found");
+    let mut tip_view = TooltipView::new(
+        Arc::clone(&registry),
+        theme,
+        "?",
+        "Smaller buffer, lower latency, but it crackles if the CPU cannot keep up.",
+    );
+    let mut badge = BadgeView::new(Arc::clone(&registry), theme, BadgeKind::Restart, "Restart");
+    let mut line = ValueLineView::new(Arc::clone(&registry), theme, "~ ", " ms");
+    field_view.request_glyphs(&mut glyphs);
+    tip_view.request_glyphs(&mut glyphs);
+    badge.request_glyphs(&mut glyphs);
+    line.set_value("12.3");
+    line.request_glyphs(&mut glyphs);
+    let fl = TextFieldLayout::new(BOUNDS, true, &theme, 1.0);
+    let size = tip_view.popup_size(1.0);
+    let screen = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 800.0,
+        height: 600.0,
+    };
+    let tl = TooltipLayout::new(120.0, 60.0, size, &screen, &theme, 1.0);
+    let mut field = TextField::new();
+    field.set_focused(true);
+    field.set_error(true);
+    let mut tip = Tooltip::new(&theme);
+    tip.input(TooltipInput::Activate, &tl, 0);
+    let (mut shapes, mut text) = (
+        ShapeBatch::with_capacity(512),
+        SpriteBatch::with_capacity(2048),
+    );
+    let mut frame =
+        |field: &TextField, tip: &Tooltip, line: &mut ValueLineView, now: u64, glyphs: &mut _| {
+            shapes.clear();
+            text.clear();
+            field_view.push(
+                &mut shapes,
+                &mut text,
+                glyphs,
+                field,
+                &fl,
+                0.5,
+                white(),
+                now,
+            );
+            tip_view.push(&mut shapes, &mut text, glyphs, tip, &tl, 0.5, white(), now);
+            badge.push(
+                &mut shapes,
+                &mut text,
+                glyphs,
+                10.0,
+                10.0,
+                1.0,
+                0.5,
+                white(),
+            );
+            line.push(&mut text, glyphs, &BOUNDS, 1.0, 0.5);
+        };
+    // Warm: the glyphs the typing will show, and one frame of each.
+    for c in "abcdef abcdef abcdef abcdef abcdef abcdef abcdef abcdef".chars() {
+        field.input(TextFieldInput::Type(c), &fl);
+    }
+    frame(&field, &tip, &mut line, 0, &mut glyphs);
+    frame(&field, &tip, &mut line, 1, &mut glyphs);
+    field.input(TextFieldInput::Clear, &fl);
+    frame(&field, &tip, &mut line, 2, &mut glyphs);
+    assert_no_alloc(|| {
+        for i in 0..40_u64 {
+            let c = ['a', 'b', 'c', 'd', 'e', 'f', ' '][(i % 7) as usize];
+            std::hint::black_box(field.input(TextFieldInput::Type(c), &fl));
+            if i % 9 == 8 {
+                std::hint::black_box(field.input(TextFieldInput::Erase, &fl));
+                std::hint::black_box(field.input(TextFieldInput::EraseWord, &fl));
+            }
+            tip.update(i * 30_000_000);
+            frame(&field, &tip, &mut line, i * 30_000_000, &mut glyphs);
+        }
+    });
+}

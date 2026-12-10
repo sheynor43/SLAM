@@ -8,8 +8,10 @@ use slam_render::shape::ShapeBatch;
 use slam_render::sprite::SpriteBatch;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
+use super::focus::push_focus_ring_rounded;
 use super::value_edit::ValueEdit;
 use super::{Look, TEXT_CAPACITY, draw, push_right};
+use crate::anim::{Towards, ease_out_cubic};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::theme::{Theme, faded};
@@ -114,6 +116,10 @@ pub struct Slider {
     /// Typed and set values are kept exact (ADR-0176): not snapped to the step, and a typed
     /// value may lie outside the range, which the owner then widens. Dragging still snaps.
     free: bool,
+    /// Whether the slider has keyboard focus (draws the focus ring).
+    focused: bool,
+    /// The fill's fraction easing to a value set by the keyboard (see [`Slider::input_at`]).
+    fill: Towards,
 }
 
 /// The largest magnitude a free slider takes from typing.
@@ -140,9 +146,67 @@ impl Slider {
             dragging: false,
             edit: None,
             free: false,
+            focused: false,
+            fill: Towards::default(),
         };
         slider.value = slider.snap(value);
+        slider.fill = Towards::rest(slider.fraction(), 0);
         slider
+    }
+
+    pub fn is_focused(&self) -> bool {
+        self.focused
+    }
+
+    /// Whether the slider has keyboard focus (draws the focus ring).
+    pub fn set_focused(&mut self, focused: bool) {
+        self.focused = focused;
+    }
+
+    /// The fill's fraction at `now_ns`: easing after a keyboard change made through
+    /// [`Slider::input_at`], otherwise [`Slider::fraction`].
+    pub fn fill_at(&self, now_ns: u64, slide_ns: u64) -> f32 {
+        self.fill
+            .shown(self.fraction(), now_ns, slide_ns, ease_out_cubic)
+    }
+
+    /// [`Slider::set`] that eases the fill to the new value over `slide_ns`: a reset to
+    /// the default.
+    pub fn set_at(&mut self, value: f64, now_ns: u64, slide_ns: u64) {
+        let from = self.fill_at(now_ns, slide_ns);
+        self.set(value);
+        self.fill = Towards::rest(from, now_ns);
+        self.fill
+            .aim(self.fraction(), now_ns, slide_ns, ease_out_cubic);
+    }
+
+    /// [`Slider::input`] that eases the fill to a value the keyboard set, over `slide_ns`
+    /// (see [`Theme::control_slide_ms`]). Dragging and pointer jumps move the fill at once.
+    pub fn input_at(
+        &mut self,
+        input: SliderInput,
+        layout: &SliderLayout,
+        now_ns: u64,
+        slide_ns: u64,
+    ) -> Option<SliderAction> {
+        let from = self.fill_at(now_ns, slide_ns);
+        let action = self.input(input, layout)?;
+        let keyboard = matches!(
+            input,
+            SliderInput::Decrease
+                | SliderInput::Increase
+                | SliderInput::DecreaseCoarse
+                | SliderInput::IncreaseCoarse
+                | SliderInput::Activate
+        );
+        self.fill = Towards::rest(from, now_ns);
+        if keyboard {
+            self.fill
+                .aim(self.fraction(), now_ns, slide_ns, ease_out_cubic);
+        } else {
+            self.fill = Towards::rest(self.fraction(), now_ns);
+        }
+        Some(action)
     }
 
     pub fn value(&self) -> f64 {
@@ -518,13 +582,14 @@ impl SliderView {
         self.update_text(slider.value);
         let theme = &self.theme;
         let s = layout.scale;
-        let track = faded(theme.button_fill, opacity);
+        let track = faded(theme.bg[3], opacity);
         draw(shapes, white, &layout.track, track, Look::Pill, theme, s);
+        let fraction = slider.fill_at(now_ns, Theme::ns(theme.control_slide_ms));
         let filled = Rect {
-            width: layout.track.width * slider.fraction(),
+            width: layout.track.width * fraction,
             ..layout.track
         };
-        let accent = faded(theme.widget_accent_fill, opacity);
+        let accent = faded(theme.primary, opacity);
         draw(shapes, white, &filled, accent, Look::Pill, theme, s);
         let knob = (
             theme.widget_knob_width * layout.scale,
@@ -545,6 +610,16 @@ impl SliderView {
             theme,
             s,
         );
+        if slider.focused {
+            push_focus_ring_rounded(
+                shapes,
+                white,
+                &knob,
+                knob.width.min(knob.height) / 2.0,
+                theme,
+                s,
+            );
+        }
         let Some(typed) = slider.edit_text() else {
             self.editing = false;
             push_right(
