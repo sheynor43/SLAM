@@ -1317,6 +1317,30 @@ fn rebinding_the_settings_hotkey_moves_the_toggle() {
 }
 
 #[test]
+fn the_text_of_a_captured_key_does_not_reach_the_search() {
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    on_keys(&mut s, &mut snap);
+    let scroll = snap.panel.as_ref().unwrap().settings.scroll;
+    s.tick(LATER, &[key(KEY_ENTER), key(KEY_Q), text("q")], &mut snap);
+    assert!(!settings_screen(&s).is_listening());
+    assert!(settings_screen(&s).search().is_empty());
+    // Held, the key repeats its text; none of it is typed either.
+    s.tick(LATER, &[text("q"), key_up(KEY_Q)], &mut snap);
+    let screen = settings_screen(&s);
+    assert!(screen.search().is_empty());
+    assert_eq!(screen.focus(), Row::LeftKey1 as usize);
+    assert_eq!(snap.panel.as_ref().unwrap().settings.scroll, scroll);
+    assert_eq!(
+        edited(&s).input.slot(Actions::LEFT, 0),
+        Some(Input::Key(KEY_Q))
+    );
+    // Released, the next key types again.
+    s.tick(LATER, &[key(KEY_X), text("x")], &mut snap);
+    assert_eq!(settings_screen(&s).search().as_str(), "x");
+}
+
+#[test]
 fn text_typed_over_the_panel_searches_its_rows() {
     let mut s = with_localizer();
     let mut snap = ShellSnapshot::default();
