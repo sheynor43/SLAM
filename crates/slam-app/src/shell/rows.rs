@@ -31,6 +31,7 @@ use slam_ui::hud_layout::Builtin;
 use slam_ui::song_select::DifficultyInfo;
 use slam_ui::theme::{Animations, ColourScheme, UI_SCALE_RANGE};
 use slam_ui::volume::{Edge, MeterStyle};
+use slam_ui::widgets::MAX_SEGMENTS;
 
 /// Sections, in order; the keys of their names are in [`SECTION_KEYS`].
 const SECTION_KEYS: [&str; 11] = [
@@ -64,6 +65,24 @@ mod section {
     pub const FEEDBACK: usize = 10;
 }
 const _: () = assert!(section::TABLET == super::otd::SECTION);
+
+/// The keys of the group names, as the screen's [`RowSpec::group`] indexes them: the groups of
+/// [`Row::ALL`] by first appearance, then the tablet section's.
+pub fn group_keys() -> Vec<&'static str> {
+    let mut keys: Vec<&'static str> = Vec::new();
+    let rows = Row::ALL.iter().map(|row| row.group());
+    for key in rows.chain(super::otd::OtdRow::ALL.iter().map(|row| row.group())) {
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+/// The index of the group `key` among `keys` ([`group_keys`]).
+pub fn group_index(keys: &[&str], key: &str) -> u16 {
+    keys.iter().position(|k| *k == key).map_or(0, |i| i as u16)
+}
 
 /// The index of the skin row.
 pub fn skin_row() -> usize {
@@ -264,10 +283,10 @@ pub enum Row {
     OpenDataFolder,
     MasterVolume,
     MusicVolume,
+    EffectsVolume,
+    HitsoundVolume,
     MenuMusic,
     MenuMusicVolume,
-    HitsoundVolume,
-    EffectsVolume,
     HitsoundDelay,
     PositionalHitsoundsLevel,
     Backend,
@@ -364,8 +383,6 @@ pub enum Row {
     HudLayout,
     /// Opens the HUD layouts screen (ADR-0195); not in a play.
     HudLayouts,
-    /// Whether the screen before play shows (ADR-0190).
-    PlayerLoader,
     BeatmapSkins,
     /// With a skin profile, the beatmap's skin before it (ADR-0192).
     BeatmapSkinOverProfile,
@@ -407,6 +424,8 @@ pub enum Row {
     FpsScreens,
     /// What the FPS counter shows (ADR-0138).
     FpsMode,
+    /// Whether the screen before play shows (ADR-0190).
+    PlayerLoader,
     /// Which rules profile plays follow (ADR-0150).
     Rules,
     Dim,
@@ -484,10 +503,10 @@ impl Row {
         Row::OpenDataFolder,
         Row::MasterVolume,
         Row::MusicVolume,
+        Row::EffectsVolume,
+        Row::HitsoundVolume,
         Row::MenuMusic,
         Row::MenuMusicVolume,
-        Row::HitsoundVolume,
-        Row::EffectsVolume,
         Row::HitsoundDelay,
         Row::PositionalHitsoundsLevel,
         Row::Backend,
@@ -552,7 +571,6 @@ impl Row {
         Row::SkinBuilder,
         Row::HudLayout,
         Row::HudLayouts,
-        Row::PlayerLoader,
         Row::BeatmapSkins,
         Row::BeatmapSkinOverProfile,
         Row::BeatmapColours,
@@ -581,6 +599,7 @@ impl Row {
         Row::FpsCorner,
         Row::FpsScreens,
         Row::FpsMode,
+        Row::PlayerLoader,
         Row::Rules,
         Row::Dim,
         Row::SongSelectDim,
@@ -726,6 +745,162 @@ impl Row {
                     | Row::UpdatesRestart
                     | Row::UpdatesPage
             )
+    }
+
+    /// Whether the row's choice may be a segmented control when it has two to four options:
+    /// not for those whose options are the machine's or the player's own, or long names.
+    pub fn segmented(self) -> bool {
+        !matches!(
+            self,
+            Row::Display
+                | Row::FullscreenSize
+                | Row::WindowedSize
+                | Row::Skin
+                | Row::SkinProfile
+                | Row::HudLayout
+                | Row::Device
+                | Row::Language
+                // Names too long for a segment of the panel, in at least one language.
+                | Row::MenuBackground
+                | Row::PauseMenuStyle
+                | Row::FpsMode
+                | Row::BreakDisplay
+                | Row::KeyOverlayAnimation
+                | Row::UpdatesChannel
+                | Row::SongSelectDifficultyInfo
+                | Row::SkinHotkeysScope
+                | Row::FpsCorner
+                | Row::FpsScreens
+        )
+    }
+
+    /// The key of the name of the group (card) the row is in. The rows of a group follow one
+    /// another within their section in [`Row::ALL`].
+    pub fn group(self) -> &'static str {
+        match self {
+            Row::OpenDataFolder => "settings-group-game",
+            Row::MasterVolume | Row::MusicVolume | Row::EffectsVolume | Row::HitsoundVolume => {
+                "settings-group-volume"
+            }
+            Row::MenuMusic | Row::MenuMusicVolume => "settings-group-main-menu",
+            Row::HitsoundDelay | Row::PositionalHitsoundsLevel => "settings-group-hitsounds",
+            Row::Backend | Row::Device | Row::BufferFrames => "settings-group-device",
+            Row::GlobalOffset => "settings-group-offset",
+            Row::MouseButtons
+            | Row::HighPrecisionMouse
+            | Row::MouseSideButtons
+            | Row::Sensitivity => "settings-group-mouse",
+            Row::LeftKey1
+            | Row::LeftKey2
+            | Row::RightKey1
+            | Row::RightKey2
+            | Row::SmokeKey1
+            | Row::SmokeKey2 => "settings-group-gameplay-keys",
+            Row::ToggleFpsKey
+            | Row::ToggleSettingsKey
+            | Row::VolumeUpKey
+            | Row::VolumeDownKey
+            | Row::VolumePreviousKey
+            | Row::VolumeNextKey
+            | Row::ToggleMuteKey
+            | Row::PreviousSkinKey
+            | Row::NextSkinKey
+            | Row::RandomSkinKey => "settings-group-hotkeys",
+            Row::ScreenshotKey | Row::ScreenshotFormat | Row::ScreenshotQuality => {
+                "settings-group-screenshots"
+            }
+            Row::ResetKeys => "settings-group-reset",
+            Row::Language => "settings-group-language",
+            Row::ScreenMode
+            | Row::NotFullscreenNote
+            | Row::Display
+            | Row::FullscreenSize
+            | Row::WindowedSize
+            | Row::MinimiseOnFocusLoss => "settings-group-window",
+            Row::VideoDriver | Row::Renderer => "settings-group-renderer",
+            Row::Intro
+            | Row::MenuStyle
+            | Row::ColourScheme
+            | Row::VolumeOverlay
+            | Row::VolumeMeter => "settings-group-menu",
+            Row::Effects
+            | Row::ParallaxEnabled
+            | Row::Parallax
+            | Row::Blur
+            | Row::BlurStrength
+            | Row::Shadows
+            | Row::ShadowStrength => "settings-group-effects",
+            Row::Animations | Row::AnimationSpeed | Row::ShowHotkeyHints => {
+                "settings-group-animation"
+            }
+            Row::MenuScale | Row::GameScale => "settings-group-scale",
+            Row::Skin
+            | Row::SkinProfile
+            | Row::SkinHotkeysScope
+            | Row::SkinHotkeyToast
+            | Row::SkinApplyInPlay
+            | Row::SkinBuilder => "settings-group-skin",
+            Row::HudLayout | Row::HudLayouts => "settings-group-hud",
+            Row::BeatmapSkins
+            | Row::BeatmapSkinOverProfile
+            | Row::BeatmapColours
+            | Row::BeatmapHitsounds => "settings-group-beatmap-skins",
+            Row::MenuCursor
+            | Row::MenuCursorRotate
+            | Row::MenuCursorSpin
+            | Row::MenuCursorTrail
+            | Row::MenuCursorSize
+            | Row::MenuCursorRipple => "settings-group-menu-cursor",
+            Row::CursorStyle
+            | Row::CursorSize
+            | Row::AutoCursorSize
+            | Row::CursorTrail
+            | Row::CursorRipple => "settings-group-cursor",
+            Row::HitLighting
+            | Row::MenuSounds
+            | Row::MenuBackground
+            | Row::PauseMenuStyle
+            | Row::SkipButton
+            | Row::ResultsStyle => "settings-group-elements",
+            Row::UpdateHz | Row::DrawHz | Row::MenuDrawHz => "settings-group-rates",
+            Row::ShowFps | Row::FpsCorner | Row::FpsScreens | Row::FpsMode => {
+                "settings-group-fps-counter"
+            }
+            Row::PlayerLoader | Row::Rules | Row::Dim => "settings-group-general",
+            Row::SongSelectDim
+            | Row::SongSelectSetHeight
+            | Row::SongSelectDifficultyHeight
+            | Row::SongSelectCurve
+            | Row::SongSelectInfoWidth
+            | Row::SongSelectInfoHeight
+            | Row::SongSelectInfoAutoWidth
+            | Row::SongSelectDifficultyInfo
+            | Row::SongSelectModHotkeys
+            | Row::SongSelectThumbnails
+            | Row::SongSelectThumbnailStyle => "settings-group-song-select",
+            Row::AlwaysPlayFirstComboBreak
+            | Row::WarningArrows
+            | Row::Countdown
+            | Row::ServiceSounds
+            | Row::BreakDisplay
+            | Row::DisableWinKey => "settings-group-play",
+            Row::SnakingIn | Row::SnakingOut => "settings-group-objects",
+            Row::KeyOverlay | Row::KeyOverlayAnimation | Row::HudAnimations => {
+                "settings-group-hud-overlay"
+            }
+            Row::PauseMenuScale | Row::HoldToConfirm | Row::RestartAnimation => {
+                "settings-group-pause"
+            }
+            Row::SongsFolder => "settings-group-folders",
+            Row::FeedbackHome | Row::FeedbackBug | Row::FeedbackFeature => "settings-group-links",
+            Row::DiscordPresence | Row::FileAssociations => "settings-group-integration",
+            Row::UpdatesCheck
+            | Row::UpdatesChannel
+            | Row::UpdatesStatus
+            | Row::UpdatesInstall
+            | Row::UpdatesRestart
+            | Row::UpdatesPage => "settings-group-updates",
+        }
     }
 
     /// The section of the screen the row is in: one of the `section::*` indices.
@@ -1527,14 +1702,16 @@ impl Rows {
 
     /// The rows for the screen, showing `settings`.
     pub fn specs(&self, settings: &Settings) -> Vec<RowSpec> {
+        let groups = group_keys();
         Row::ALL
             .iter()
             .map(|row| RowSpec {
                 section: row.section(),
                 kind: self.kind(*row, settings),
                 restart_required: row.restart_required(),
+                group: group_index(&groups, row.group()),
             })
-            .chain(super::otd::specs())
+            .chain(super::otd::specs(&groups))
             .collect()
     }
 
@@ -1547,7 +1724,10 @@ impl Rows {
         let kind = self.kind(row, settings);
         matches!(
             kind,
-            RowKind::Toggle { .. } | RowKind::Slider { .. } | RowKind::Dropdown { .. }
+            RowKind::Toggle { .. }
+                | RowKind::Slider { .. }
+                | RowKind::Dropdown { .. }
+                | RowKind::Segmented { .. }
         )
         .then(|| slam_ui::settings_screen::widget_of(kind))
     }
@@ -1558,12 +1738,28 @@ impl Rows {
         let kind = self.kind(row, settings);
         matches!(
             kind,
-            RowKind::Toggle { .. } | RowKind::Slider { .. } | RowKind::Dropdown { .. }
+            RowKind::Toggle { .. }
+                | RowKind::Slider { .. }
+                | RowKind::Dropdown { .. }
+                | RowKind::Segmented { .. }
         )
         .then(|| slam_ui::settings_screen::widget_of(kind))
     }
 
+    /// The kind of `row`: a choice of two to four options whose lists never change is shown
+    /// as a segmented control (ADR-0210), any other as a dropdown.
     fn kind(&self, row: Row, s: &Settings) -> RowKind {
+        match self.base_kind(row, s) {
+            RowKind::Dropdown { options, selected }
+                if row.segmented() && (2..=MAX_SEGMENTS).contains(&options) =>
+            {
+                RowKind::Segmented { options, selected }
+            }
+            kind => kind,
+        }
+    }
+
+    fn base_kind(&self, row: Row, s: &Settings) -> RowKind {
         let percent = |value: f64| RowKind::Slider {
             min: 0.0,
             max: 100.0,
@@ -2757,6 +2953,10 @@ impl Rows {
             .chain(super::otd::labels(localizer))
             .collect();
         SettingsLabels {
+            title: text("settings-title"),
+            subtitle: text("settings-subtitle"),
+            groups: group_keys().iter().map(|key| text(key)).collect(),
+            help_mark: text("settings-help-mark"),
             search_placeholder: text("settings-search-placeholder"),
             no_results: text("settings-search-no-results"),
             sections: SECTION_KEYS.iter().map(|key| text(key)).collect(),
@@ -2830,6 +3030,14 @@ pub fn round_for_save(settings: &mut Settings) {
 mod tests {
     use super::*;
 
+    /// A segmented choice as the dropdown it is in all but looks, to compare kinds.
+    fn choice_kind(kind: RowKind) -> RowKind {
+        match kind {
+            RowKind::Segmented { options, selected } => RowKind::Dropdown { options, selected },
+            kind => kind,
+        }
+    }
+
     fn rows() -> (Rows, Settings) {
         let settings = Settings::default();
         (Rows::new(&settings), settings)
@@ -2867,7 +3075,7 @@ mod tests {
         }
         assert!(matches!(
             rows.pin_widget(Row::MenuCursor, &settings),
-            Some(RowWidget::Dropdown(_))
+            Some(RowWidget::Dropdown(_) | RowWidget::Segmented(_))
         ));
         assert!(matches!(
             rows.pin_widget(Row::MasterVolume, &settings),
@@ -2927,6 +3135,7 @@ mod tests {
     fn dropdown(screen: &SettingsScreen, row: Row) -> (usize, usize) {
         match screen.widget(index(row)) {
             Some(RowWidget::Dropdown(d)) => (d.count(), d.selected()),
+            Some(RowWidget::Segmented(d)) => (d.count(), d.selected()),
             other => panic!("{row:?} is {other:?}"),
         }
     }
@@ -3138,7 +3347,7 @@ mod tests {
         );
         assert_eq!(s.general.screenshot_quality, 1);
         assert_eq!(
-            rows.specs(&s)[index(Row::ScreenshotQuality)].kind,
+            choice_kind(rows.specs(&s)[index(Row::ScreenshotQuality)].kind),
             RowKind::Slider {
                 min: 1.0,
                 max: 100.0,
@@ -3201,15 +3410,15 @@ mod tests {
             Row::ALL.len() + super::super::otd::OtdRow::ALL.len()
         );
         assert!(matches!(
-            specs[index(Row::MusicVolume)].kind,
+            choice_kind(specs[index(Row::MusicVolume)].kind),
             RowKind::Slider { value, max, .. } if value == 35.0 && max == 100.0
         ));
         assert!(matches!(
-            specs[index(Row::GlobalOffset)].kind,
+            choice_kind(specs[index(Row::GlobalOffset)].kind),
             RowKind::Slider { value, min, max, .. } if value == -12.0 && min == -500.0 && max == 500.0
         ));
         assert_eq!(
-            specs[index(Row::MouseButtons)].kind,
+            choice_kind(specs[index(Row::MouseButtons)].kind),
             RowKind::Toggle { value: false }
         );
         for (row, value) in [
@@ -3232,10 +3441,14 @@ mod tests {
             (Row::CursorRipple, false),
             (Row::AutoCursorSize, false),
         ] {
-            assert_eq!(specs[index(row)].kind, RowKind::Toggle { value }, "{row:?}");
+            assert_eq!(
+                choice_kind(specs[index(row)].kind),
+                RowKind::Toggle { value },
+                "{row:?}"
+            );
         }
         assert_eq!(
-            specs[index(Row::PositionalHitsoundsLevel)].kind,
+            choice_kind(specs[index(Row::PositionalHitsoundsLevel)].kind),
             RowKind::Slider {
                 min: 0.0,
                 max: 100.0,
@@ -3249,7 +3462,7 @@ mod tests {
         );
         assert_eq!(Row::PositionalHitsoundsLevel.section(), section::AUDIO);
         assert_eq!(
-            specs[index(Row::CursorSize)].kind,
+            choice_kind(specs[index(Row::CursorSize)].kind),
             RowKind::Slider {
                 min: 0.1,
                 max: 2.0,
@@ -3425,7 +3638,7 @@ mod tests {
         assert_eq!(Row::ColourScheme.section(), section::LAYOUT);
         assert_eq!(Row::MenuSounds.section(), section::SKIN);
         assert_eq!(
-            specs[index(Row::MenuScale)].kind,
+            choice_kind(specs[index(Row::MenuScale)].kind),
             RowKind::Slider {
                 min: 75.0,
                 max: 150.0,
@@ -3434,7 +3647,7 @@ mod tests {
             }
         );
         assert_eq!(
-            specs[index(Row::ColourScheme)].kind,
+            choice_kind(specs[index(Row::ColourScheme)].kind),
             RowKind::Dropdown {
                 options: 6,
                 selected: 0
@@ -3445,7 +3658,7 @@ mod tests {
         rows.apply(&mut s, index(Row::ColourScheme), RowValue::Choice(9));
         assert_eq!(s.general.colour_scheme, ColourScheme::Mono);
         assert_eq!(
-            rows.specs(&s)[index(Row::VolumeOverlay)].kind,
+            choice_kind(rows.specs(&s)[index(Row::VolumeOverlay)].kind),
             RowKind::Dropdown {
                 options: 4,
                 selected: 0
@@ -3456,7 +3669,7 @@ mod tests {
         rows.apply(&mut s, index(Row::VolumeOverlay), RowValue::Choice(9));
         assert_eq!(s.general.volume_overlay, Edge::Right);
         assert_eq!(
-            rows.specs(&s)[index(Row::VolumeMeter)].kind,
+            choice_kind(rows.specs(&s)[index(Row::VolumeMeter)].kind),
             RowKind::Dropdown {
                 options: 3,
                 selected: 0
@@ -3495,7 +3708,7 @@ mod tests {
         rows.apply(&mut s, index(Row::Animations), RowValue::Choice(1));
         assert_eq!(s.general.animations, Animations::Reduced);
         assert!(matches!(
-            rows.specs(&s)[index(Row::AnimationSpeed)].kind,
+            choice_kind(rows.specs(&s)[index(Row::AnimationSpeed)].kind),
             RowKind::Slider { value, min, max, step } if value == 100.0 && min == 50.0 && max == 200.0 && step == 5.0
         ));
         rows.apply(&mut s, index(Row::AnimationSpeed), RowValue::Slider(150.0));
@@ -3515,7 +3728,7 @@ mod tests {
         assert_eq!(Row::PlayerLoader.section(), Row::Dim.section());
         assert_eq!(Row::Animations.section(), section::LAYOUT);
         assert!(matches!(
-            rows.specs(&s)[index(Row::Animations)].kind,
+            choice_kind(rows.specs(&s)[index(Row::Animations)].kind),
             RowKind::Dropdown { selected: 1, .. }
         ));
         rows.apply(&mut s, index(Row::MenuCursor), RowValue::Choice(2));
@@ -3525,7 +3738,7 @@ mod tests {
         rows.apply(&mut s, index(Row::CursorStyle), RowValue::Choice(7));
         assert_eq!(s.gameplay.cursor_style, CursorStyle::Slam);
         assert_eq!(
-            rows.specs(&s)[index(Row::MenuCursor)].kind,
+            choice_kind(rows.specs(&s)[index(Row::MenuCursor)].kind),
             RowKind::Dropdown {
                 options: 3,
                 selected: 2
@@ -3538,7 +3751,7 @@ mod tests {
         let specs = rows.specs(&s);
         assert!(!specs[index(Row::MenuScale)].restart_required);
         assert!(matches!(
-            specs[index(Row::MenuScale)].kind,
+            choice_kind(specs[index(Row::MenuScale)].kind),
             RowKind::Slider { value, .. } if value == 125.0
         ));
     }
@@ -3659,7 +3872,9 @@ mod tests {
             Row::DrawHz,
             Row::MenuDrawHz,
         ] {
-            let RowKind::Dropdown { options, selected } = rows.specs(&s)[index(row)].kind else {
+            let RowKind::Dropdown { options, selected } =
+                choice_kind(rows.specs(&s)[index(row)].kind)
+            else {
                 panic!("{row:?} is a dropdown");
             };
             let mut applied = Settings::default();
@@ -3672,7 +3887,7 @@ mod tests {
             applied.audio.device = Some("other".into());
             rows.apply(&mut applied, index(row), RowValue::Choice(selected));
             assert!(selected < options);
-            let again = rows.specs(&applied)[index(row)].kind;
+            let again = choice_kind(rows.specs(&applied)[index(row)].kind);
             assert_eq!(again, RowKind::Dropdown { options, selected }, "{row:?}");
         }
     }
@@ -3692,7 +3907,7 @@ mod tests {
         assert_eq!(rows.backends.last(), Some(&Some("jack".to_owned())));
         let specs = rows.specs(&s);
         assert!(matches!(
-            specs[index(Row::BufferFrames)].kind,
+            choice_kind(specs[index(Row::BufferFrames)].kind),
             RowKind::Dropdown { selected: 3, .. }
         ));
     }
@@ -3721,7 +3936,10 @@ mod tests {
         ]);
         assert_eq!(Row::HudLayout.section(), section::SKIN);
         assert_eq!(Row::HudLayouts.section(), section::SKIN);
-        assert_eq!(rows.specs(&s)[index(Row::HudLayouts)].kind, RowKind::Button);
+        assert_eq!(
+            choice_kind(rows.specs(&s)[index(Row::HudLayouts)].kind),
+            RowKind::Button
+        );
         // The default is the first built-in.
         assert_eq!(rows.layout_choice(&s), (5, 0));
         rows.apply(&mut s, index(Row::HudLayout), RowValue::Choice(1));
@@ -3755,7 +3973,7 @@ mod tests {
         rows.apply(&mut s, index(Row::SkinProfile), RowValue::Choice(0));
         assert_eq!(s.skin.profile, None);
         assert_eq!(
-            rows.specs(&s)[index(Row::SkinBuilder)].kind,
+            choice_kind(rows.specs(&s)[index(Row::SkinBuilder)].kind),
             RowKind::Button
         );
         // A preset belongs to its skin: another skin drops it, the same one keeps it.
@@ -3816,7 +4034,7 @@ mod tests {
         assert_eq!(at, index(Row::SongSelectDim) + 9);
         assert_eq!(s.song_select.thumbnails, Thumbnails::H128);
         assert_eq!(
-            rows.specs(&s)[at].kind,
+            choice_kind(rows.specs(&s)[at].kind),
             RowKind::Dropdown {
                 options: 4,
                 selected: 2
@@ -3849,7 +4067,7 @@ mod tests {
         assert_eq!(at, index(Row::SongSelectThumbnails) + 1);
         assert_eq!(s.song_select.thumbnail_style, ThumbnailStyle::Left);
         assert_eq!(
-            rows.specs(&s)[at].kind,
+            choice_kind(rows.specs(&s)[at].kind),
             RowKind::Dropdown {
                 options: 2,
                 selected: 0
@@ -3877,7 +4095,7 @@ mod tests {
         let at = index(Row::SongSelectModHotkeys);
         assert_eq!(at, index(Row::SongSelectDifficultyInfo) + 1);
         assert_eq!(
-            rows.specs(&s)[at].kind,
+            choice_kind(rows.specs(&s)[at].kind),
             RowKind::Dropdown {
                 options: 2,
                 selected: 0
@@ -3917,7 +4135,7 @@ mod tests {
         assert_eq!(s.song_select.info_height, 1.5);
         assert!(s.song_select.info_auto_width);
         assert_eq!(
-            rows.specs(&s)[w].kind,
+            choice_kind(rows.specs(&s)[w].kind),
             RowKind::Slider {
                 min: 0.5,
                 max: 1.5,
@@ -3934,7 +4152,7 @@ mod tests {
         assert_eq!(at, index(Row::SongSelectDifficultyHeight) + 5);
         assert_eq!(s.song_select.difficulty_info, DifficultyInfo::Stars);
         assert_eq!(
-            rows.specs(&s)[at].kind,
+            choice_kind(rows.specs(&s)[at].kind),
             RowKind::Dropdown {
                 options: 3,
                 selected: 0
@@ -4022,7 +4240,10 @@ mod tests {
             ),
         ] {
             assert_eq!(row.section(), SECTIONS - 1);
-            assert_eq!(rows.specs(&s)[index(row)].kind, RowKind::Button);
+            assert_eq!(
+                choice_kind(rows.specs(&s)[index(row)].kind),
+                RowKind::Button
+            );
             assert_eq!(labels.rows[index(row)].button, button);
             assert_eq!(row.feedback(), Some(kind));
         }
@@ -4039,7 +4260,7 @@ mod tests {
         assert_eq!(first, Some(&Row::OpenDataFolder));
         let s = Settings::default();
         let rows = Rows::new(&s);
-        assert_eq!(rows.specs(&s)[0].kind, RowKind::Button);
+        assert_eq!(choice_kind(rows.specs(&s)[0].kind), RowKind::Button);
         let labels = rows.labels(&Localizer::builtin().unwrap());
         assert_eq!(labels.sections[0], "General");
         assert_eq!(labels.rows[0].label, "Game folder");
@@ -4051,7 +4272,7 @@ mod tests {
         let (rows, s) = rows();
         assert_eq!(Row::SongsFolder.section(), SECTIONS - 3);
         assert_eq!(
-            rows.specs(&s)[index(Row::SongsFolder)].kind,
+            choice_kind(rows.specs(&s)[index(Row::SongsFolder)].kind),
             RowKind::Button
         );
         let localizer = Localizer::builtin().unwrap();
@@ -4072,7 +4293,7 @@ mod tests {
         let rows = Rows::new(&Settings::default());
         let s = Settings::default();
         assert_eq!(
-            rows.specs(&s)[index(Row::Parallax)].kind,
+            choice_kind(rows.specs(&s)[index(Row::Parallax)].kind),
             RowKind::Slider {
                 min: 0.0,
                 max: 200.0,
@@ -4106,12 +4327,12 @@ mod tests {
             Row::MenuCursorRipple,
         ] {
             assert_eq!(
-                rows.specs(&s)[index(row)].kind,
+                choice_kind(rows.specs(&s)[index(row)].kind),
                 RowKind::Toggle { value: true }
             );
             rows.apply(&mut s, index(row), RowValue::Toggle(false));
             assert_eq!(
-                rows.specs(&s)[index(row)].kind,
+                choice_kind(rows.specs(&s)[index(row)].kind),
                 RowKind::Toggle { value: false }
             );
         }
@@ -4120,7 +4341,7 @@ mod tests {
         assert!(!g.cursor_rotate && !g.cursor_spin && !g.cursor_trail && !g.cursor_ripple);
         for row in [Row::Parallax, Row::BlurStrength, Row::ShadowStrength] {
             assert_eq!(
-                rows.specs(&s)[index(row)].kind,
+                choice_kind(rows.specs(&s)[index(row)].kind),
                 RowKind::Slider {
                     min: 0.0,
                     max: 200.0,
@@ -4143,7 +4364,7 @@ mod tests {
         assert_eq!(index(Row::MenuCursorSize), index(Row::MenuCursorTrail) + 1);
         let (rows, mut s) = rows();
         assert_eq!(
-            rows.specs(&s)[index(Row::MenuCursorSize)].kind,
+            choice_kind(rows.specs(&s)[index(Row::MenuCursorSize)].kind),
             RowKind::Slider {
                 min: 0.5,
                 max: 2.0,
@@ -4205,7 +4426,7 @@ mod tests {
         assert_eq!(s.song_select.set_height, 80.0);
         assert_eq!(s.song_select.difficulty_height, 90.0);
         assert_eq!(
-            rows.specs(&s)[index(Row::SongSelectSetHeight)].kind,
+            choice_kind(rows.specs(&s)[index(Row::SongSelectSetHeight)].kind),
             RowKind::Slider {
                 min: 48.0,
                 max: 120.0,
@@ -4298,11 +4519,11 @@ mod tests {
         settings.input.sensitivity = 2.25;
         let specs = rows.specs(&settings);
         assert_eq!(
-            specs[index(Row::HighPrecisionMouse)].kind,
+            choice_kind(specs[index(Row::HighPrecisionMouse)].kind),
             RowKind::Toggle { value: true }
         );
         assert!(matches!(
-            specs[index(Row::Sensitivity)].kind,
+            choice_kind(specs[index(Row::Sensitivity)].kind),
             RowKind::Slider { min, max, step, value }
                 if min == 0.1 && max == 10.0 && step == 0.01 && value == 2.25
         ));
@@ -4366,11 +4587,11 @@ mod tests {
         }
         let specs = rows.specs(&s);
         assert!(matches!(
-            specs[index(Row::UpdatesCheck)].kind,
+            choice_kind(specs[index(Row::UpdatesCheck)].kind),
             RowKind::Toggle { value: true }
         ));
         assert!(matches!(
-            specs[index(Row::UpdatesChannel)].kind,
+            choice_kind(specs[index(Row::UpdatesChannel)].kind),
             RowKind::Dropdown {
                 options: 2,
                 selected: 0
@@ -4381,7 +4602,7 @@ mod tests {
         assert!(!s.updates.check);
         assert_eq!(s.updates.channel, Channel::Stable);
         assert!(matches!(
-            rows.specs(&s)[index(Row::UpdatesChannel)].kind,
+            choice_kind(rows.specs(&s)[index(Row::UpdatesChannel)].kind),
             RowKind::Dropdown { selected: 1, .. }
         ));
     }
@@ -4397,5 +4618,133 @@ mod tests {
             Row::UpdatesPage.feedback(),
             Some(crate::feedback::Kind::Releases)
         );
+    }
+
+    #[test]
+    fn every_section_has_its_own_tab_and_icon_within_the_screens_capacity() {
+        use slam_ui::settings_screen::{MAX_SECTIONS, SettingsLayout, icons};
+        use slam_ui::theme::Theme;
+        const { assert!(SECTIONS <= MAX_SECTIONS) };
+        const { assert!(SECTIONS <= icons::ICONS) };
+        let layout = SettingsLayout::new(1920.0, 1080.0, &Theme::default());
+        let (rows, s) = rows();
+        let mut used = [false; SECTIONS];
+        for spec in rows.specs(&s) {
+            used[spec.section] = true;
+        }
+        for (i, used) in used.iter().enumerate() {
+            assert!(used, "section {i} has no row");
+            let tab = layout.tabs[i];
+            assert!(
+                tab.width > 0.0 && tab.height > 0.0,
+                "section {i} has no tab"
+            );
+            assert_eq!(layout.tab_at(SECTIONS, tab.x + 1.0, tab.y + 1.0), Some(i));
+            for j in 0..i {
+                assert_ne!(
+                    icons::icon(i),
+                    icons::icon(j),
+                    "sections {i} and {j} share an icon"
+                );
+            }
+        }
+        // The icons follow the sections' order, General first.
+        assert_eq!(icons::icon(section::GENERAL), icons::Icon::Gear);
+        assert_eq!(icons::icon(section::AUDIO), icons::Icon::Audio);
+        assert_eq!(icons::icon(section::TABLET), icons::Icon::Tablet);
+        assert_eq!(icons::icon(section::FEEDBACK), icons::Icon::Feedback);
+        assert_eq!(section::FEEDBACK, SECTIONS - 1);
+    }
+
+    #[test]
+    fn groups_are_contiguous_in_their_section_and_named_in_both_languages() {
+        let (rows, s) = rows();
+        let specs = rows.specs(&s);
+        let keys = group_keys();
+        // A group's rows follow one another within a section: once left, never met again.
+        let mut left: Vec<(usize, u16)> = Vec::new();
+        let mut current: Option<(usize, u16)> = None;
+        for (i, spec) in specs.iter().enumerate() {
+            let at = (spec.section, spec.group);
+            if current != Some(at) {
+                assert!(
+                    !left.contains(&at),
+                    "row {i}: group {:?} of section {} is split",
+                    keys[usize::from(spec.group)],
+                    spec.section
+                );
+                left.extend(current);
+                current = Some(at);
+            }
+        }
+        for (i, row) in Row::ALL.iter().enumerate() {
+            assert_eq!(keys[usize::from(specs[i].group)], row.group());
+        }
+        let localizer = Localizer::builtin().unwrap();
+        for language in ["en", "ru"] {
+            localizer.set_language(language).unwrap();
+            let labels = rows.labels(&localizer);
+            assert_eq!(labels.groups.len(), keys.len());
+            for (key, name) in keys.iter().zip(&labels.groups) {
+                // An unknown key formats as itself.
+                assert!(
+                    !name.is_empty() && !name.starts_with("settings-"),
+                    "{language}: {key} has no text"
+                );
+            }
+            for text in [&labels.title, &labels.subtitle, &labels.help_mark] {
+                assert!(
+                    !text.is_empty() && !text.starts_with("settings-"),
+                    "{language}"
+                );
+            }
+        }
+        assert!(
+            specs
+                .iter()
+                .all(|spec| usize::from(spec.group) < keys.len())
+        );
+    }
+
+    #[test]
+    fn segmented_rows_have_two_to_four_short_options_in_both_languages() {
+        let (rows, s) = rows();
+        let specs = rows.specs(&s);
+        let localizer = Localizer::builtin().unwrap();
+        let mut any = false;
+        let mut bad = Vec::new();
+        for language in ["en", "ru"] {
+            localizer.set_language(language).unwrap();
+            let labels = rows.labels(&localizer);
+            for (i, spec) in specs.iter().enumerate() {
+                let RowKind::Segmented { options, .. } = spec.kind else {
+                    continue;
+                };
+                any = true;
+                assert!((2..=MAX_SEGMENTS).contains(&options), "{i}");
+                let names = &labels.rows[i].options;
+                assert_eq!(names.len(), options, "{language}: row {i}");
+                // Short enough to fit a segment of the panel's column (about 420 px for the
+                // segments, at some 8 px a letter, less the segments' padding).
+                let longest = names.iter().map(|n| n.chars().count()).max().unwrap_or(0);
+                let room = match options {
+                    2 => 22,
+                    3 => 14,
+                    _ => 10,
+                };
+                if longest > room {
+                    bad.push(format!("{language}: {:?} {names:?}", Row::ALL[i]));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "these will not fit a segment: {bad:#?}");
+        assert!(any, "some choices are segmented");
+        // The machine's and the player's own lists stay dropdowns.
+        for row in [Row::Display, Row::Skin, Row::Device, Row::Language] {
+            assert!(
+                !matches!(specs[index(row)].kind, RowKind::Segmented { .. }),
+                "{row:?}"
+            );
+        }
     }
 }

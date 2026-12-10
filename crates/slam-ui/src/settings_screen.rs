@@ -15,8 +15,8 @@ use crate::song_select::{SearchQuery, ease_scroll};
 use crate::theme::Theme;
 use crate::widgets::{
     Dropdown, DropdownAction, DropdownInput, DropdownLayout, KeyBind, KeyBindAction, KeyBindInput,
-    KeyBindLayout, Slider, SliderAction, SliderInput, SliderLayout, Toggle, ToggleAction,
-    ToggleInput, ToggleLayout,
+    KeyBindLayout, Segmented, SegmentedAction, SegmentedInput, SegmentedLayout, Slider,
+    SliderAction, SliderInput, SliderLayout, Toggle, ToggleAction, ToggleInput, ToggleLayout,
 };
 
 pub mod icons;
@@ -28,7 +28,41 @@ pub use view::{KeyLabels, RowLabels, SettingsLabels, SettingsView};
 /// Most rows; more are ignored.
 pub const MAX_ROWS: usize = 330;
 /// Most sections; rows of later ones go into the last.
-pub const MAX_SECTIONS: usize = 10;
+pub const MAX_SECTIONS: usize = 12;
+
+// The list is laid out on a grid of cells (the theme's `settings_cell` each): every item
+// (section header, group title, row) takes a whole number of cells, so that rows of
+// different heights scroll and hit-test on one linear scale (ADR-0210).
+/// Cells of a section header: the icon square and the name.
+pub const SECTION_HEAD_CELLS: u16 = 6;
+/// Cells above a group's first row: the card's top padding and the group's title.
+pub const GROUP_HEAD_CELLS: u16 = 4;
+/// Cells after a group's last row: the card's bottom padding, then the gap to the next.
+pub const GROUP_TAIL_CELLS: u16 = 2;
+/// The part of [`GROUP_TAIL_CELLS`] the card covers.
+pub const CARD_TAIL_CELLS: u16 = 1;
+/// Cells of a note line.
+pub const NOTE_CELLS: u16 = 4;
+/// Cells of a row with its name above its control (slider, dropdown, key, button).
+pub const FIELD_CELLS: u16 = 10;
+/// Cells of a row with its name above its control and a hint line under it.
+pub const FIELD_HINT_CELLS: u16 = 12;
+/// Cells of a toggle row, and of one that also shows a hint.
+pub const TOGGLE_CELLS: u16 = 6;
+pub const TOGGLE_HINT_CELLS: u16 = 9;
+/// Cells one wheel line scrolls the list.
+pub const WHEEL_CELLS: f32 = 6.0;
+
+/// The cells a row with `widget` takes, `hinted` when its hint shows.
+pub fn row_cells(widget: &RowWidget, hinted: bool) -> u16 {
+    match widget {
+        RowWidget::Note | RowWidget::Preview => NOTE_CELLS,
+        RowWidget::Toggle(_) if hinted => TOGGLE_HINT_CELLS,
+        RowWidget::Toggle(_) => TOGGLE_CELLS,
+        _ if hinted => FIELD_HINT_CELLS,
+        _ => FIELD_CELLS,
+    }
+}
 
 /// How many lines the area preview spans: its own row and the `PREVIEW_LINES - 1` rows after
 /// it, which the application fills with empty notes.
@@ -133,6 +167,12 @@ pub enum RowKind {
         options: usize,
         selected: usize,
     },
+    /// A choice of 2 to [`crate::widgets::MAX_SEGMENTS`] options shown side by side; the
+    /// options must be short. Gives [`RowValue::Choice`] like a dropdown.
+    Segmented {
+        options: usize,
+        selected: usize,
+    },
 }
 
 /// One row: where it is and what it edits.
@@ -143,6 +183,9 @@ pub struct RowSpec {
     pub kind: RowKind,
     /// A change only takes effect after the application restarts: the row is marked.
     pub restart_required: bool,
+    /// The group (card) the row is in: an index into [`SettingsLabels::groups`]. The rows
+    /// of a group must follow one another within their section.
+    pub group: u16,
 }
 
 /// The state of a row's widget.
@@ -155,6 +198,7 @@ pub enum RowWidget {
     Toggle(Toggle),
     Slider(Slider),
     Dropdown(Dropdown),
+    Segmented(Segmented),
 }
 
 /// The state of a key row: the binding shown and whether it waits for a key.
@@ -271,22 +315,34 @@ pub struct Conflict {
 
 /// Where the screen's parts are: a pure function of the window size and theme, shared by
 /// hit testing (update) and drawing.
+///
+/// The list is on a grid of cells ([`SECTION_HEAD_CELLS`] and the like): an item's `slot` is
+/// the cell it starts at, and the scroll is in cells.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SettingsLayout {
     pub title: Rect,
+    /// The line under the title.
+    pub subtitle: Rect,
+    /// The search box under them; the three stay where they are as the list scrolls.
+    pub search_box: Rect,
+    /// The strip of section icons, the full height at the left edge.
+    pub strip: Rect,
     pub tabs: [Rect; MAX_SECTIONS],
     content: Rect,
     /// The width laid out for: the window's, or the panel's.
     width: f32,
     /// The window's height, which an open dropdown list stays within.
     window_height: f32,
+    /// One cell, pixels (a row's height for a layout of a single row).
+    cell: f32,
+    /// A single row laid out label-left, widget-right (the toolbar's popup).
+    single: bool,
     row_height: f32,
-    pitch: f32,
     label_width: f32,
     theme: Theme,
     /// Pixels per reference unit.
     pub scale: f32,
-    /// Rows scrolled off the top of the content area.
+    /// Cells scrolled off the top of the content area.
     scroll: f32,
 }
 
@@ -299,43 +355,63 @@ impl SettingsLayout {
     pub fn new(width: f32, height: f32, theme: &Theme) -> SettingsLayout {
         let scale = theme.scale(height);
         let margin = theme.settings_margin * scale;
-        let title_height = theme.settings_title_size * scale;
-        let top = margin + title_height + margin;
-        let (tab_size, pitch) = (
-            theme.settings_tab_size * scale,
-            theme.settings_row_pitch * scale,
-        );
+        let top = margin * 0.75;
+        let cell = theme.settings_cell * scale;
+        let strip_width = theme.settings_strip_width * scale;
+        let side = theme.settings_side * scale;
+        let left = strip_width + side;
+        let inner = (width - left - side).max(0.0);
+        let title = Rect {
+            x: left,
+            y: top,
+            width: inner,
+            height: theme.settings_title_size * scale,
+        };
+        let subtitle = Rect {
+            y: title.y + title.height,
+            height: theme.settings_subtitle_size * scale * 1.6,
+            ..title
+        };
+        let search_box = Rect {
+            y: subtitle.y + subtitle.height + 1.5 * cell,
+            height: theme.widget_height * scale,
+            ..title
+        };
+        let tab_size = theme.settings_tab_size * scale;
         let tab_pitch = tab_size + theme.settings_tab_gap * scale;
-        let row_height = theme.widget_height * scale;
         let mut tabs = [Rect::default(); MAX_SECTIONS];
         for (i, tab) in tabs.iter_mut().enumerate() {
             *tab = Rect {
-                x: margin,
-                y: top + i as f32 * tab_pitch,
+                x: (strip_width - tab_size) / 2.0,
+                y: search_box.y + i as f32 * tab_pitch,
                 width: tab_size,
                 height: tab_size,
             };
         }
-        let left = margin + tab_size + margin;
+        let content_top = search_box.y + search_box.height + 2.0 * cell;
         let content = Rect {
             x: left,
-            y: top,
-            width: (width - left - margin).max(0.0),
-            height: (height - top - margin).max(0.0),
+            y: content_top,
+            width: inner,
+            height: (height - content_top - side).max(0.0),
         };
         SettingsLayout {
-            title: Rect {
-                x: margin,
-                y: margin,
-                width: (width - 2.0 * margin).max(0.0),
-                height: title_height,
+            title,
+            subtitle,
+            search_box,
+            strip: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: strip_width,
+                height,
             },
             tabs,
             content,
             width,
             window_height: height,
-            row_height,
-            pitch,
+            cell,
+            single: false,
+            row_height: FIELD_CELLS as f32 * cell,
             label_width: content.width * theme.settings_label_ratio,
             theme: *theme,
             scale,
@@ -353,19 +429,33 @@ impl SettingsLayout {
         self.content.width
     }
 
+    /// One cell of the grid, pixels.
+    pub fn cell(&self) -> f32 {
+        self.cell
+    }
+
+    /// The content area, where the list is.
+    pub fn content(&self) -> Rect {
+        self.content
+    }
+
     /// A layout of one row, `row` big and at its place, for a widget outside the screen
-    /// (the toolbar's popup, ADR-0168): slot 0 is `row`, at no scroll. `window_height` keeps
-    /// an open dropdown list within the window.
+    /// (the toolbar's popup, ADR-0168): slot 0 is `row`, at no scroll, its name left and its
+    /// widget right. `window_height` keeps an open dropdown list within the window.
     pub fn single(row: Rect, window_height: f32, theme: &Theme) -> SettingsLayout {
         let scale = theme.scale(window_height);
         SettingsLayout {
             title: Rect::default(),
+            subtitle: Rect::default(),
+            search_box: Rect::default(),
+            strip: Rect::default(),
             tabs: [Rect::default(); MAX_SECTIONS],
             content: row,
             width: row.x + row.width,
             window_height,
+            cell: row.height,
+            single: true,
             row_height: row.height,
-            pitch: row.height,
             label_width: row.width * theme.settings_label_ratio,
             theme: *theme,
             scale,
@@ -373,49 +463,52 @@ impl SettingsLayout {
         }
     }
 
-    /// The layout with its rows scrolled by `rows` (the snapshot's
+    /// The layout with its list scrolled by `cells` (the snapshot's
     /// [`SettingsSnapshot::scroll`]).
-    pub fn scrolled(&self, rows: f32) -> SettingsLayout {
+    pub fn scrolled(&self, cells: f32) -> SettingsLayout {
         SettingsLayout {
-            scroll: rows,
+            scroll: cells,
             ..*self
         }
     }
 
-    /// Where the search box is: at the top, in the place of a title.
+    /// Where the search box is: under the title and subtitle.
     pub fn search(&self) -> Rect {
-        self.title
+        self.search_box
     }
 
-    /// How many rows fit the content area (fractional).
+    /// How many cells fit the content area (fractional).
     pub fn visible_rows(&self) -> f32 {
-        if self.pitch <= 0.0 {
+        if self.cell <= 0.0 {
             return 0.0;
         }
-        // The last row needs its own height, not a whole pitch.
-        (self.content.height - self.row_height + self.pitch).max(0.0) / self.pitch
+        self.content.height.max(0.0) / self.cell
     }
 
-    /// Whether the row at `slot` lies wholly in the content area: a row partly scrolled out
-    /// is neither drawn nor pointed at.
+    /// Whether the row of a standard height at `slot` lies wholly in the content area: a
+    /// row partly scrolled out is neither drawn nor pointed at.
     pub fn shows(&self, slot: usize) -> bool {
-        let row = self.row(slot);
+        self.shows_cells(slot, FIELD_CELLS)
+    }
+
+    /// [`SettingsLayout::shows`] for an item of `cells` cells.
+    pub fn shows_cells(&self, slot: usize, cells: u16) -> bool {
+        let row = self.row_cells(slot, cells);
         row.y >= self.content.y - 0.5
             && row.y + row.height <= self.content.y + self.content.height + 0.5
     }
 
-    /// The slots of the lines that touch the content area at the scroll laid out: the only
-    /// ones to lay out and draw (ADR-0133). A superset by a line at the most.
-    pub fn visible_slots(&self) -> std::ops::Range<usize> {
-        let first = self.scroll.floor().max(0.0) as usize;
-        let last = (self.scroll + self.visible_rows()).ceil().max(0.0) as usize + 1;
-        first..last
+    /// Whether the item of `cells` cells at `slot` touches the content area at the scroll
+    /// laid out: the only ones to lay out and draw (ADR-0133).
+    pub fn touches(&self, slot: usize, cells: u16) -> bool {
+        let top = slot as f32;
+        top + f32::from(cells) > self.scroll && top < self.scroll + self.visible_rows()
     }
 
-    /// The part (0 to 1) of the line at `slot` inside the content area: a line partly
-    /// scrolled out is drawn faded by it, as there is no clipping.
-    pub fn fraction(&self, slot: usize) -> f32 {
-        let row = self.row(slot);
+    /// The part (0 to 1) of the item of `cells` cells at `slot` inside the content area: an
+    /// item partly scrolled out is drawn faded by it, as there is no clipping.
+    pub fn fraction(&self, slot: usize, cells: u16) -> f32 {
+        let row = self.row_cells(slot, cells);
         let top = row.y.max(self.content.y);
         let bottom = (row.y + row.height).min(self.content.y + self.content.height);
         if row.height <= 0.0 {
@@ -433,6 +526,9 @@ impl SettingsLayout {
     pub fn shifted(&self, dx: f32) -> SettingsLayout {
         let mut layout = *self;
         layout.title.x += dx;
+        layout.subtitle.x += dx;
+        layout.search_box.x += dx;
+        layout.strip.x += dx;
         layout.content.x += dx;
         for tab in &mut layout.tabs {
             tab.x += dx;
@@ -440,7 +536,7 @@ impl SettingsLayout {
         layout
     }
 
-    /// The strip at the list's left edge, in the gap to the tab column, where the scrollbar
+    /// The strip at the list's left edge, in the gap to the tab strip, where the scrollbar
     /// answers (ADR-0173, ADR-0179).
     pub fn scrollbar_track(&self) -> Rect {
         let width =
@@ -453,32 +549,120 @@ impl SettingsLayout {
         }
     }
 
-    /// The whole row at position `slot` in its section.
+    /// The top of the item at `slot`, pixels.
+    fn top(&self, slot: usize) -> f32 {
+        self.content.y + (slot as f32 - self.scroll) * self.cell
+    }
+
+    /// The whole row of a standard height at position `slot` of the list, as wide as the
+    /// content (the card).
     pub fn row(&self, slot: usize) -> Rect {
         Rect {
             x: self.content.x,
-            y: self.content.y + (slot as f32 - self.scroll) * self.pitch,
+            y: self.top(slot),
             width: self.content.width,
             height: self.row_height,
         }
     }
 
-    /// Where the label of the row at `slot` is.
-    pub fn label(&self, slot: usize) -> Rect {
+    /// The whole row of `cells` cells at `slot`.
+    pub fn row_cells(&self, slot: usize, cells: u16) -> Rect {
+        if self.single {
+            return self.row(slot);
+        }
         Rect {
-            width: self.label_width,
+            height: f32::from(cells) * self.cell,
             ..self.row(slot)
         }
     }
 
-    /// Where the widget of the row at `slot` is: right of the label.
-    pub fn widget(&self, slot: usize) -> Rect {
-        let row = self.row(slot);
-        let gap = self.theme.widget_pad * self.scale;
+    /// The card's inner padding, pixels.
+    pub fn card_pad(&self) -> f32 {
+        self.theme.settings_card_pad * self.scale
+    }
+
+    /// The row of `cells` cells at `slot` without the card's padding at its sides.
+    pub fn inner(&self, slot: usize, cells: u16) -> Rect {
+        let row = self.row_cells(slot, cells);
+        if self.single {
+            return row;
+        }
+        let pad = self.card_pad();
         Rect {
-            x: row.x + self.label_width + gap,
-            width: (row.width - self.label_width - gap).max(0.0),
+            x: row.x + pad,
+            width: (row.width - 2.0 * pad).max(0.0),
             ..row
+        }
+    }
+
+    /// Where the card of the group whose first row is at `first` and last row (`last_cells`
+    /// cells high) at `last` is.
+    pub fn card(&self, first: usize, last: usize, last_cells: u16) -> Rect {
+        let top = self.top(first.saturating_sub(usize::from(GROUP_HEAD_CELLS)));
+        let bottom =
+            self.top(last) + (f32::from(last_cells) + f32::from(CARD_TAIL_CELLS)) * self.cell;
+        Rect {
+            x: self.content.x,
+            y: top,
+            width: self.content.width,
+            height: (bottom - top).max(0.0),
+        }
+    }
+
+    /// The title line of the group whose first row is at `first`.
+    pub fn group_title(&self, first: usize) -> Rect {
+        let pad = self.card_pad();
+        Rect {
+            x: self.content.x + pad,
+            y: self.top(first.saturating_sub(usize::from(GROUP_HEAD_CELLS))) + self.cell,
+            width: (self.content.width - 2.0 * pad).max(0.0),
+            height: 2.0 * self.cell,
+        }
+    }
+
+    /// The header of the section whose header is at `slot`: the whole line.
+    pub fn section_header(&self, slot: usize) -> Rect {
+        Rect {
+            height: f32::from(SECTION_HEAD_CELLS) * self.cell,
+            ..self.row(slot)
+        }
+    }
+
+    /// Where the name of the row at `slot` is: above its control in a list, left of it in a
+    /// single row.
+    pub fn label(&self, slot: usize) -> Rect {
+        if self.single {
+            return Rect {
+                width: self.label_width,
+                ..self.row(slot)
+            };
+        }
+        let inner = self.inner(slot, FIELD_CELLS);
+        Rect {
+            y: inner.y + self.cell,
+            height: 3.0 * self.cell,
+            ..inner
+        }
+    }
+
+    /// Where the widget of the row at `slot` is: below its name in a list (the whole width
+    /// of the card's inside), right of it in a single row.
+    pub fn widget(&self, slot: usize) -> Rect {
+        if self.single {
+            let row = self.row(slot);
+            let gap = self.theme.widget_pad * self.scale;
+            return Rect {
+                x: row.x + self.label_width + gap,
+                width: (row.width - self.label_width - gap).max(0.0),
+                ..row
+            };
+        }
+        let inner = self.inner(slot, FIELD_CELLS);
+        let height = (self.theme.widget_height * self.scale).min(5.0 * self.cell);
+        Rect {
+            y: inner.y + 4.0 * self.cell,
+            height,
+            ..inner
         }
     }
 
@@ -490,19 +674,29 @@ impl SettingsLayout {
             .position(|tab| tab.contains(x, y))
     }
 
+    /// The pitch of the conflict box's lines, pixels.
+    fn dialog_pitch(&self) -> f32 {
+        6.0 * self.cell
+    }
+
     /// The box of the conflict question: it takes the place of the rows. Its parts are the
     /// rows 0 to 2 of [`SettingsLayout::dialog_row`] (title, key, other binding) and the two
     /// buttons of [`SettingsLayout::conflict_buttons`] below them.
     pub fn dialog(&self) -> Rect {
         Rect {
-            height: 3.0 * self.pitch + self.row_height,
+            height: 3.0 * self.dialog_pitch() + self.dialog_row(3).height,
             ..self.dialog_row(0)
         }
     }
 
-    /// Row `i` (0 to 2) of the conflict box, at the top whatever the scroll.
+    /// Line `i` (0 to 3) of the conflict box, at the top whatever the scroll.
     pub fn dialog_row(&self, i: usize) -> Rect {
-        self.scrolled(0.0).row(i)
+        Rect {
+            x: self.content.x,
+            y: self.content.y + i as f32 * self.dialog_pitch(),
+            width: self.content.width,
+            height: self.theme.widget_height * self.scale,
+        }
     }
 
     /// The "keep" and "apply" buttons, left and right.
@@ -522,7 +716,7 @@ impl SettingsLayout {
 
     fn toggle(&self, slot: usize) -> ToggleLayout {
         // The whole row switches, not only the track.
-        ToggleLayout::new(self.row(slot), &self.theme, self.scale)
+        ToggleLayout::new(self.inner(slot, TOGGLE_CELLS), &self.theme, self.scale)
     }
 
     fn slider(&self, slot: usize) -> SliderLayout {
@@ -533,16 +727,26 @@ impl SettingsLayout {
         DropdownLayout::new(self.widget(slot), count, self.scale).within(self.window_height)
     }
 
+    fn segmented(&self, slot: usize, count: usize) -> SegmentedLayout {
+        SegmentedLayout::new(self.widget(slot), count, &self.theme, self.scale)
+    }
+
     /// Where the dropdown of the row at `slot` and its open list are.
     pub fn dropdown_at(&self, slot: usize, count: usize) -> DropdownLayout {
         self.dropdown(slot, count)
     }
 
+    /// Where the segmented control of the row at `slot` with `count` options is.
+    pub fn segmented_at(&self, slot: usize, count: usize) -> SegmentedLayout {
+        self.segmented(slot, count)
+    }
+
     /// Whether the open list of the dropdown at `open` with `count` options covers the row
-    /// at `slot`. The list opens below its row, or above it when there is more room there.
-    pub fn covered_by_list(&self, open: usize, count: usize, slot: usize) -> bool {
+    /// of `cells` cells at `slot`. The list opens below its row, or above it when there is
+    /// more room there.
+    pub fn covered_by_list(&self, open: usize, count: usize, slot: usize, cells: u16) -> bool {
         let list = self.dropdown(open, count).list();
-        let row = self.row(slot);
+        let row = self.row_cells(slot, cells);
         slot != open && row.y < list.y + list.height && list.y < row.y + row.height
     }
 }
@@ -567,9 +771,16 @@ pub struct SettingsSnapshot {
     pub hidden: [bool; MAX_ROWS],
     /// Per row: its line in the one continuous list (section headers count as lines), as
     /// the screen lays out and hit-tests it. Meaningless for a hidden row.
-    pub slots: [u8; MAX_ROWS],
+    pub slots: [u16; MAX_ROWS],
+    /// Per row: its group ([`RowSpec::group`]).
+    pub groups: [u16; MAX_ROWS],
+    /// Per row: whether it is the first (`EDGE_FIRST`) and/or last (`EDGE_LAST`) of its
+    /// group among the rows shown.
+    pub edges: [u8; MAX_ROWS],
+    /// The focus was last moved with the keys (the draw side rings it) and not the pointer.
+    pub keyboard_focus: bool,
     /// Per section: the line of its header, `None` when the section has no row shown.
-    pub headers: [Option<u8>; MAX_SECTIONS],
+    pub headers: [Option<u16>; MAX_SECTIONS],
     /// What the player typed in the search box.
     pub search: SearchQuery,
     /// The list shows the search's results only; a row that does not match is `hidden`.
@@ -593,11 +804,26 @@ pub struct SettingsSnapshot {
     pub scrollbar_held: bool,
 }
 
+/// [`SettingsSnapshot::edges`]: the first row of its group.
+pub const EDGE_FIRST: u8 = 1;
+/// [`SettingsSnapshot::edges`]: the last row of its group.
+pub const EDGE_LAST: u8 = 2;
+
 /// The screen's state on the update thread.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SettingsScreen {
     widgets: [RowWidget; MAX_ROWS],
-    meta: [(u8, u8); MAX_ROWS],
+    /// Per row: its section.
+    section_of: [u8; MAX_ROWS],
+    /// Per row: the cell it starts at.
+    slots: [u16; MAX_ROWS],
+    groups: [u16; MAX_ROWS],
+    edges: [u8; MAX_ROWS],
+    /// The focus was last moved with the keys.
+    keyboard_focus: bool,
+    /// The time and the length of the controls' slides, as of the last tick.
+    now_ns: u64,
+    slide_ns: u64,
     len: usize,
     sections: usize,
     focus: usize,
@@ -608,8 +834,8 @@ pub struct SettingsScreen {
     hidden: [bool; MAX_ROWS],
     search: SearchQuery,
     /// Per section: the line of its header, `None` without rows shown.
-    headers: [Option<u8>; MAX_SECTIONS],
-    /// The number of lines in the list: headers and rows shown.
+    headers: [Option<u16>; MAX_SECTIONS],
+    /// The number of cells in the list: headers, group titles and rows shown.
     lines: usize,
     /// A section picked in the sidebar, highlighted until the list is scrolled by hand (the
     /// last sections cannot scroll to the top).
@@ -656,6 +882,9 @@ pub fn widget_of(kind: RowKind) -> RowWidget {
         RowKind::Dropdown { options, selected } => {
             RowWidget::Dropdown(Dropdown::new(options, selected))
         }
+        RowKind::Segmented { options, selected } => {
+            RowWidget::Segmented(Segmented::new(options, selected))
+        }
     }
 }
 
@@ -668,6 +897,19 @@ pub fn route_value(
     layout: &SettingsLayout,
     slot: usize,
 ) -> Option<RowValue> {
+    route_value_at(widget, input, layout, slot, 0, 0)
+}
+
+/// [`route_value`] whose toggle, slider and segmented control slide to the new value over
+/// `slide_ns` from `now_ns` (see [`Theme::control_slide_ms`]).
+pub fn route_value_at(
+    widget: &mut RowWidget,
+    input: SettingsInput,
+    layout: &SettingsLayout,
+    slot: usize,
+    now_ns: u64,
+    slide_ns: u64,
+) -> Option<RowValue> {
     Some(match widget {
         RowWidget::Toggle(toggle) => {
             let input = match input {
@@ -675,7 +917,8 @@ pub fn route_value(
                 SettingsInput::PointerPress { x, y } => ToggleInput::PointerPress { x, y },
                 _ => return None,
             };
-            let ToggleAction::Changed(v) = toggle.input(input, &layout.toggle(slot))?;
+            let ToggleAction::Changed(v) =
+                toggle.input_at(input, &layout.toggle(slot), now_ns, slide_ns)?;
             RowValue::Toggle(v)
         }
         RowWidget::Slider(slider) => {
@@ -692,7 +935,8 @@ pub fn route_value(
                 SettingsInput::PointerRelease => SliderInput::PointerRelease,
                 _ => return None,
             };
-            let SliderAction::Changed(v) = slider.input(input, &layout.slider(slot))?;
+            let SliderAction::Changed(v) =
+                slider.input_at(input, &layout.slider(slot), now_ns, slide_ns)?;
             RowValue::Slider(v)
         }
         RowWidget::Dropdown(dropdown) => {
@@ -714,6 +958,19 @@ pub fn route_value(
             let DropdownAction::Selected(i) = dropdown.input(input, &layout)?;
             RowValue::Choice(i)
         }
+        RowWidget::Segmented(segmented) => {
+            let input = match input {
+                SettingsInput::Left => SegmentedInput::Left,
+                SettingsInput::Right => SegmentedInput::Right,
+                SettingsInput::Activate => SegmentedInput::Activate,
+                SettingsInput::PointerPress { x, y } => SegmentedInput::PointerPress { x, y },
+                _ => return None,
+            };
+            let layout = layout.segmented(slot, segmented.count());
+            let SegmentedAction::Changed(i) =
+                segmented.input_at(input, &layout, now_ns, slide_ns)?;
+            RowValue::Choice(i)
+        }
         _ => return None,
     })
 }
@@ -724,18 +981,23 @@ impl SettingsScreen {
     pub fn new(rows: &[RowSpec], sections: usize) -> SettingsScreen {
         let sections = sections.clamp(1, MAX_SECTIONS);
         let mut widgets = [RowWidget::Toggle(Toggle::new(false)); MAX_ROWS];
-        let mut meta = [(0, 0); MAX_ROWS];
-        let mut counts = [0_u8; MAX_SECTIONS];
+        let mut section_of = [0_u8; MAX_ROWS];
+        let mut groups = [0_u16; MAX_ROWS];
         let len = rows.len().min(MAX_ROWS);
         for (i, spec) in rows.iter().take(len).enumerate() {
-            let section = spec.section.min(sections - 1);
-            meta[i] = (section as u8, counts[section]);
-            counts[section] = counts[section].saturating_add(1);
+            section_of[i] = spec.section.min(sections - 1) as u8;
+            groups[i] = spec.group;
             widgets[i] = widget_of(spec.kind);
         }
         let mut screen = SettingsScreen {
             widgets,
-            meta,
+            section_of,
+            slots: [0; MAX_ROWS],
+            groups,
+            edges: [0; MAX_ROWS],
+            keyboard_focus: false,
+            now_ns: 0,
+            slide_ns: 0,
             len,
             sections,
             focus: 0,
@@ -782,7 +1044,7 @@ impl SettingsScreen {
         let mut top = 0;
         for (section, header) in self.headers[..self.sections].iter().enumerate() {
             if let Some(line) = header
-                && (at_end || f32::from(*line) <= scroll + 0.5)
+                && (at_end || f32::from(*line) <= scroll + f32::from(SECTION_HEAD_CELLS) / 2.0)
             {
                 top = section;
             }
@@ -803,6 +1065,8 @@ impl SettingsScreen {
     /// content `layout` has. Call it every tick the screen shows. Does not allocate.
     pub fn tick(&mut self, now_ns: u64, layout: &SettingsLayout) {
         self.visible_lines = layout.visible_rows();
+        self.now_ns = now_ns;
+        self.slide_ns = Theme::ns(layout.theme.control_slide_ms);
         let elapsed = now_ns.saturating_sub(self.shown_ns);
         self.shown_ns = now_ns;
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
@@ -832,7 +1096,10 @@ impl SettingsScreen {
             disabled: self.disabled,
             hinted: self.hinted,
             hidden: std::array::from_fn(|row| !self.visible(row)),
-            slots: self.meta.map(|(_, slot)| slot),
+            slots: self.slots,
+            groups: self.groups,
+            edges: self.edges,
+            keyboard_focus: self.keyboard_focus,
             headers: self.headers,
             search: self.search,
             searching: self.searching(),
@@ -1017,28 +1284,35 @@ impl SettingsScreen {
         (self.lines as f32 - self.visible_lines).max(0.0)
     }
 
-    /// Scrolls the target the least that shows the focused row whole, and its section's
-    /// header with it when it is the section's first row.
+    /// Scrolls the target the least that shows the focused row whole, and its group's title
+    /// (and its section's header) with it when it is the group's first row.
     fn scroll_to_focus(&mut self) {
         if !self.shown(self.focus) {
             return;
         }
         let slot = self.slot(self.focus);
-        let header = self.header(self.section_of(self.focus));
-        let top = if header.is_some_and(|h| h + 1 == slot) {
-            slot - 1
-        } else {
-            slot
-        };
+        let mut top = slot;
+        if self.edges[self.focus] & EDGE_FIRST != 0 {
+            top = slot.saturating_sub(usize::from(GROUP_HEAD_CELLS));
+            if let Some(header) = self.header(self.section_of(self.focus))
+                && header + usize::from(SECTION_HEAD_CELLS) == top
+            {
+                top = header;
+            }
+        }
         let top = top as f32;
-        let visible = self.visible_lines.floor().max(1.0);
-        let slot = slot as f32;
+        let bottom = (slot + usize::from(self.cells(self.focus))) as f32;
         if top < self.scroll {
             self.scroll = top;
-        } else if slot + 1.0 > self.scroll + visible {
-            self.scroll = slot + 1.0 - visible;
+        } else if bottom > self.scroll + self.visible_lines {
+            self.scroll = bottom - self.visible_lines;
         }
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
+    }
+
+    /// The cells row `row` takes.
+    pub fn cells(&self, row: usize) -> u16 {
+        row_cells(&self.widgets[row], self.hinted[row])
     }
 
     /// Makes toggle or slider row `row` unchangeable (or changeable again): input to it is
@@ -1056,8 +1330,10 @@ impl SettingsScreen {
 
     /// Shows or hides the hint text of row `row` ([`RowLabels::hint`]).
     pub fn set_hint(&mut self, row: usize, shown: bool) {
-        if row < self.len {
+        if row < self.len && self.hinted[row] != shown {
             self.hinted[row] = shown;
+            // A toggle's row is taller with its hint.
+            self.recompute_slots();
         }
     }
 
@@ -1125,24 +1401,39 @@ impl SettingsScreen {
         self.hidden.get(row).copied().unwrap_or(false) && row < self.len
     }
 
-    /// Numbers the lines of the list: each section with a visible row has a header, then
-    /// its visible rows in the order they were given; a row's slot is its line.
+    /// Numbers the cells of the list: each section with a visible row has a header, then
+    /// its visible rows in the order they were given, a group's rows under its title; a
+    /// row's slot is the cell it starts at.
     fn recompute_slots(&mut self) {
         self.headers = [None; MAX_SECTIONS];
+        self.edges = [0; MAX_ROWS];
         let mut next = 0_usize;
         for section in 0..self.sections {
             let header = next;
-            next += 1;
-            let mut any = false;
+            next += usize::from(SECTION_HEAD_CELLS);
+            let mut group = None;
+            let mut last: Option<usize> = None;
             for row in 0..self.len {
-                if usize::from(self.meta[row].0) == section && self.visible(row) {
-                    self.meta[row].1 = next.min(usize::from(u8::MAX)) as u8;
-                    next += 1;
-                    any = true;
+                if usize::from(self.section_of[row]) != section || !self.visible(row) {
+                    continue;
                 }
+                if group != Some(self.groups[row]) {
+                    if let Some(last) = last {
+                        self.edges[last] |= EDGE_LAST;
+                        next += usize::from(GROUP_TAIL_CELLS);
+                    }
+                    next += usize::from(GROUP_HEAD_CELLS);
+                    self.edges[row] |= EDGE_FIRST;
+                    group = Some(self.groups[row]);
+                }
+                self.slots[row] = next.min(usize::from(u16::MAX)) as u16;
+                next += usize::from(self.cells(row));
+                last = Some(row);
             }
-            if any {
-                self.headers[section] = Some(header as u8);
+            if let Some(last) = last {
+                self.edges[last] |= EDGE_LAST;
+                next += usize::from(GROUP_TAIL_CELLS);
+                self.headers[section] = Some(header.min(usize::from(u16::MAX)) as u16);
             } else {
                 next = header;
             }
@@ -1235,7 +1526,7 @@ impl SettingsScreen {
     /// Anything else is left alone.
     pub fn set_toggle(&mut self, row: usize, value: bool) {
         if let Some(RowWidget::Toggle(t)) = self.widgets[..self.len].get_mut(row) {
-            t.set(value);
+            t.set_at(value, self.now_ns, self.slide_ns);
         }
     }
 
@@ -1245,7 +1536,7 @@ impl SettingsScreen {
         if let Some(RowWidget::Slider(s)) = self.widgets[..self.len].get_mut(row)
             && !s.is_dragging()
         {
-            s.set(value);
+            s.set_at(value, self.now_ns, self.slide_ns);
         }
     }
 
@@ -1265,13 +1556,13 @@ impl SettingsScreen {
         self.conflict.as_ref()
     }
 
-    /// The line of `row` in the list: section headers count as lines.
+    /// The cell `row` starts at in the list.
     pub fn slot(&self, row: usize) -> usize {
-        usize::from(self.meta[row].1)
+        usize::from(self.slots[row])
     }
 
     fn section_of(&self, row: usize) -> usize {
-        usize::from(self.meta[row].0)
+        usize::from(self.section_of[row])
     }
 
     /// The rows of `section` that can take the focus: shown and not notes.
@@ -1319,6 +1610,7 @@ impl SettingsScreen {
             self.focus = row;
             self.pinned = None;
         }
+        self.keyboard_focus = true;
     }
 
     /// Scrolls to `section`'s header, leaving a search; the sidebar then shows it as the
@@ -1333,6 +1625,7 @@ impl SettingsScreen {
         if let Some(row) = self.first_row(section) {
             self.focus = row;
         }
+        self.keyboard_focus = true;
     }
 
     /// Goes to the next (or previous) section that has rows shown.
@@ -1399,8 +1692,11 @@ impl SettingsScreen {
                 )
                 .then_some(SettingsAction::Pressed { row });
             }
-            widget @ (RowWidget::Toggle(_) | RowWidget::Slider(_) | RowWidget::Dropdown(_)) => {
-                route_value(widget, input, layout, slot)?
+            widget @ (RowWidget::Toggle(_)
+            | RowWidget::Slider(_)
+            | RowWidget::Dropdown(_)
+            | RowWidget::Segmented(_)) => {
+                route_value_at(widget, input, layout, slot, self.now_ns, self.slide_ns)?
             }
         };
         Some(SettingsAction::Changed { row, value })
@@ -1491,6 +1787,7 @@ impl SettingsScreen {
     fn track_pointer(&mut self, input: SettingsInput) {
         if let SettingsInput::PointerMove { x, y } | SettingsInput::PointerPress { x, y } = input {
             self.pointer = [x, y];
+            self.keyboard_focus = false;
         }
     }
 
@@ -1581,7 +1878,7 @@ impl SettingsScreen {
                 if let Some(row) = self.open_dropdown() {
                     return self.route(row, input, layout);
                 }
-                self.scroll += lines;
+                self.scroll += lines * WHEEL_CELLS;
                 self.pinned = None;
                 None
             }
@@ -1635,7 +1932,7 @@ impl SettingsScreen {
                 self.input_scrolled(input, layout)
             }
             SettingsInput::Scroll { lines } => {
-                self.scroll += lines;
+                self.scroll += lines * WHEEL_CELLS;
                 self.pinned = None;
                 None
             }
@@ -1717,8 +2014,11 @@ impl SettingsScreen {
         if !layout.in_content(x, y) {
             return None;
         }
-        self.shown_rows()
-            .find(|row| layout.row(self.slot(*row)).contains(x, y))
+        self.shown_rows().find(|row| {
+            layout
+                .row_cells(self.slot(*row), self.cells(*row))
+                .contains(x, y)
+        })
     }
 }
 

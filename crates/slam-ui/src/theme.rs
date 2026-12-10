@@ -635,6 +635,19 @@ pub struct Theme {
     pub settings_label_ratio: f32,
     /// Size of the "after restart" marker.
     pub settings_marker_size: f32,
+    /// The settings list's grid cell: every item of the list is a whole number of cells high
+    /// (ADR-0210).
+    pub settings_cell: f32,
+    /// Width of the strip of section icons at the settings panel's left edge.
+    pub settings_strip_width: f32,
+    /// Gap between the strip and the list, and between the list and the panel's right edge.
+    pub settings_side: f32,
+    /// Padding inside a settings card, at its sides.
+    pub settings_card_pad: f32,
+    /// Size of the subtitle under the settings title.
+    pub settings_subtitle_size: f32,
+    /// Side of the accent square behind a section header's icon.
+    pub settings_section_icon: f32,
     /// Width of the settings panel that slides in from the left (ADR-0095).
     pub settings_panel_width: f32,
     /// How far the screens under the open settings panel move to the right, as a part of
@@ -1343,6 +1356,12 @@ impl Theme {
             settings_row_pitch: 52.0,
             settings_label_ratio: 0.45,
             settings_marker_size: 14.0,
+            settings_cell: 8.0,
+            settings_strip_width: 72.0,
+            settings_side: 20.0,
+            settings_card_pad: 12.0,
+            settings_subtitle_size: 14.0,
+            settings_section_icon: 32.0,
             settings_panel_width: 560.0,
             settings_screen_shift: 0.05,
             settings_panel_fill: alpha(p.panel(), 0.9),

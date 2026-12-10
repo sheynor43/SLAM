@@ -25,6 +25,7 @@ fn rows() -> Vec<RowSpec> {
         section,
         kind,
         restart_required: section == 0,
+        group: 0,
     };
     vec![
         row(
@@ -73,6 +74,10 @@ fn labels() -> SettingsLabels {
         dynamic_label: false,
     };
     SettingsLabels {
+        title: "Settings".into(),
+        subtitle: "Subtitle".into(),
+        groups: vec!["Group".into()],
+        help_mark: "?".into(),
         search_placeholder: "Type to search".into(),
         no_results: "Nothing found".into(),
         sections: vec!["Audio".into(), "Frame".into(), "Keys".into()],
@@ -418,6 +423,7 @@ fn hints_and_disabled_rows_draw_without_allocating() {
             section: 0,
             kind: RowKind::Toggle { value: true },
             restart_required: false,
+            group: 0,
         },
         RowSpec {
             section: 0,
@@ -428,6 +434,7 @@ fn hints_and_disabled_rows_draw_without_allocating() {
                 value: 1.0,
             },
             restart_required: false,
+            group: 0,
         },
     ];
     let labels = SettingsLabels {
@@ -521,6 +528,7 @@ fn search_and_scroll_do_not_allocate() {
                 value: 10.0,
             },
             restart_required: false,
+            group: 0,
         })
         .collect();
     let mut screen = SettingsScreen::new(&specs, 2);
@@ -610,6 +618,7 @@ fn the_continuous_list_scrolls_and_draws_without_allocating() {
                 value: 10.0,
             },
             restart_required: false,
+            group: 0,
         })
         .collect();
     let labels = SettingsLabels {
@@ -666,7 +675,7 @@ fn the_continuous_list_scrolls_and_draws_without_allocating() {
     };
     // Warm every line's glyphs: scroll through the whole list.
     for _ in 0..2 {
-        for _ in 0..70 {
+        for _ in 0..160 {
             screen.input(SettingsInput::Scroll { lines: 1.0 }, &layout);
             for _ in 0..3 {
                 frame(&mut screen, &mut glyphs);
@@ -678,9 +687,9 @@ fn the_continuous_list_scrolls_and_draws_without_allocating() {
         }
     }
     let top = frame(&mut screen, &mut glyphs);
-    // Sixty rows would draw several times what a window of them does (the tabs' icons
+    // Sixty rows would draw several times what a window of them does (the cards, the tabs' icons
     // add a few shapes each, ADR-0165).
-    assert!(top > 0 && top < 100, "{top} shapes");
+    assert!(top > 0 && top < 200, "{top} shapes");
     assert_no_alloc(|| {
         for i in 0..200 {
             screen.input(SettingsInput::Scroll { lines: 0.7 }, &layout);
@@ -711,6 +720,7 @@ fn new_dynamic_names_lay_out_without_allocating() {
             section: 0,
             kind: RowKind::Toggle { value: false },
             restart_required: false,
+            group: 0,
         };
         3
     ];
@@ -726,6 +736,10 @@ fn new_dynamic_names_lay_out_without_allocating() {
         dynamic_label: true,
     };
     let labels = SettingsLabels {
+        title: "Settings".into(),
+        subtitle: "Subtitle".into(),
+        groups: vec!["Group".into()],
+        help_mark: "?".into(),
         search_placeholder: "Type to search".into(),
         no_results: "Nothing found".into(),
         sections: vec!["Tablet".into()],
@@ -800,5 +814,163 @@ fn new_dynamic_names_lay_out_without_allocating() {
                 frame(&mut view, &screen, &mut glyphs);
             }
         }
+    });
+}
+
+/// Cards, segmented controls, restart badges, help marks with their popup and the hints under
+/// the names of toggles draw without allocating, the pointer sweeping over all of it.
+#[test]
+fn cards_segments_badges_help_and_hints_draw_without_allocating() {
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let limits = Limits {
+        max_texture_size: 4096,
+        max_uniform_block_size: 16384,
+        max_uniform_buffer_slots: 12,
+        max_texture_slots: 16,
+    };
+    let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(limits)).unwrap();
+    let theme = Theme::default();
+    let row = |kind, group, restart_required| RowSpec {
+        section: 0,
+        kind,
+        restart_required,
+        group,
+    };
+    let slider = RowKind::Slider {
+        min: 0.0,
+        max: 100.0,
+        step: 1.0,
+        value: 40.0,
+    };
+    let specs = vec![
+        row(
+            RowKind::Segmented {
+                options: 3,
+                selected: 1,
+            },
+            0,
+            true,
+        ),
+        row(RowKind::Toggle { value: true }, 0, false),
+        row(RowKind::Toggle { value: false }, 0, true),
+        row(slider, 1, false),
+        row(slider, 1, true),
+        row(RowKind::Button, 2, false),
+    ];
+    let text_row = |label: &str, hint: &str, options: &[&str]| RowLabels {
+        label: label.into(),
+        options: options.iter().map(|o| (*o).to_owned()).collect(),
+        hint: hint.into(),
+        unit: "%".into(),
+        button: "Open".into(),
+        ..RowLabels::default()
+    };
+    let labels = SettingsLabels {
+        title: "Settings".into(),
+        subtitle: "Change the way it behaves".into(),
+        groups: vec!["Mode".into(), "Levels".into(), "Folders".into()],
+        help_mark: "?".into(),
+        sections: vec!["One".into()],
+        rows: vec![
+            text_row("Backend", "", &["PipeWire", "ALSA", "Pulse"]),
+            text_row(
+                "Music",
+                "Plays a random song of the library in the menu",
+                &[],
+            ),
+            text_row("Hints", "Two short lines\nof a hint", &[]),
+            text_row("Master", "A static hint that shows in a popup", &[]),
+            text_row("Effects", "Shown under the control when asked to", &[]),
+            text_row("Folder", "", &[]),
+        ],
+        restart: "restart".into(),
+        ..labels()
+    };
+    let mut screen = SettingsScreen::new(&specs, 1);
+    let mut view = SettingsView::new(registry, theme, &specs, &labels);
+    let white = AtlasRegion {
+        texture: TextureId(0),
+        origin: Origin::new(0, 0),
+        size: Extent::new(1, 1),
+        uv: UvRect {
+            u0: 0.0,
+            v0: 0.0,
+            u1: 1.0,
+            v1: 1.0,
+        },
+    };
+    let (mut shapes, mut text) = (
+        ShapeBatch::with_capacity(1024),
+        SpriteBatch::with_capacity(2048),
+    );
+    let pose = Pose {
+        opacity: 1.0,
+        offset: 0.0,
+        scale: 1.0,
+    };
+    let layout = SettingsLayout::new(1280.0, 720.0, &theme);
+    let mut now = 0_u64;
+    let mut frame = |screen: &mut SettingsScreen, glyphs: &mut _| {
+        now += 16_000_000;
+        screen.tick(now, &layout);
+        shapes.clear();
+        text.clear();
+        view.push(
+            &mut shapes,
+            &mut text,
+            glyphs,
+            1280.0,
+            720.0,
+            &screen.snapshot(),
+            pose,
+            white,
+            now,
+        );
+    };
+    // One sweep: the pointer over a grid of the window, the keys over the rows, a hint
+    // shown and hidden, values changed (they slide), then a frame each.
+    let sweep = |screen: &mut SettingsScreen, frame: &mut dyn FnMut(&mut SettingsScreen)| {
+        for y in (0..720).step_by(24) {
+            for x in (0..640).step_by(20) {
+                screen.input(
+                    SettingsInput::PointerMove {
+                        x: x as f32,
+                        y: y as f32,
+                    },
+                    &layout,
+                );
+                frame(screen);
+            }
+        }
+        screen.set_hint(1, true);
+        screen.set_hint(4, true);
+        frame(screen);
+        for input in [
+            SettingsInput::Down,
+            SettingsInput::Activate,
+            SettingsInput::Right,
+            SettingsInput::Down,
+            SettingsInput::Activate,
+            SettingsInput::Down,
+            SettingsInput::Right,
+            SettingsInput::Left,
+        ] {
+            screen.input(input, &layout);
+            frame(screen);
+        }
+        screen.set_toggle(1, false);
+        screen.set_slider(3, 80.0);
+        frame(screen);
+        screen.set_hint(1, false);
+        screen.set_hint(4, false);
+        screen.set_toggle(1, true);
+        screen.set_slider(3, 40.0);
+        frame(screen);
+    };
+    for _ in 0..2 {
+        sweep(&mut screen, &mut |s| frame(s, &mut glyphs));
+    }
+    assert_no_alloc(|| {
+        sweep(&mut screen, &mut |s| frame(s, &mut glyphs));
     });
 }

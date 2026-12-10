@@ -310,13 +310,29 @@ impl TooltipView {
         white: AtlasRegion,
         now_ns: u64,
     ) {
+        self.push_mark(shapes, text, glyphs, tooltip.open, layout, opacity, white);
+        let fade = tooltip.fade_at(now_ns);
+        if fade > 0.0 {
+            self.push_popup(shapes, text, glyphs, layout, opacity * fade, white);
+        }
+    }
+
+    /// Writes the "?" mark alone, lit when `open`. For a screen that draws the popup in a
+    /// layer of its own, over its other texts (see [`TooltipView::push_popup`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_mark(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        open: bool,
+        layout: &TooltipLayout,
+        opacity: f32,
+        white: AtlasRegion,
+    ) {
         let theme = &self.theme;
         let s = layout.scale;
-        let fill = if tooltip.open {
-            theme.bg[4]
-        } else {
-            theme.bg[3]
-        };
+        let fill = if open { theme.bg[4] } else { theme.bg[3] };
         draw(
             shapes,
             white,
@@ -339,16 +355,26 @@ impl TooltipView {
             glyphs,
             theme,
         );
-        let fade = tooltip.fade_at(now_ns);
-        if fade <= 0.0 {
-            return;
-        }
-        let a = opacity * fade;
+    }
+
+    /// Writes the popup alone, at `opacity`; [`TooltipView::popup_size`] must have been
+    /// called at the layout's scale.
+    pub fn push_popup(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        layout: &TooltipLayout,
+        opacity: f32,
+        white: AtlasRegion,
+    ) {
+        let theme = &self.theme;
+        let s = layout.scale;
         draw(
             shapes,
             white,
             &layout.popup,
-            faded(theme.bg[2], a),
+            faded(theme.bg[2], opacity),
             Look::Panel,
             theme,
             s,
@@ -358,7 +384,7 @@ impl TooltipView {
             text,
             &self.body.layout,
             [layout.popup.x + pad, layout.popup.y + pad],
-            faded(theme.text, a),
+            faded(theme.text, opacity),
             glyphs,
             theme,
         );

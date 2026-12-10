@@ -16,8 +16,8 @@ use slam_render::{
 use slam_text::{FontRegistry, GlyphAtlasConfig, glyph_atlas};
 use slam_ui::screen::Pose;
 use slam_ui::settings_screen::{
-    KeyLabels, RowKind, RowLabels, RowSpec, SettingsInput, SettingsLabels, SettingsLayout,
-    SettingsScreen, SettingsView,
+    FIELD_CELLS, KeyLabels, RowKind, RowLabels, RowSpec, SettingsInput, SettingsLabels,
+    SettingsLayout, SettingsScreen, SettingsView,
 };
 use slam_ui::theme::Theme;
 
@@ -149,6 +149,7 @@ fn an_open_list_hides_only_the_texts_under_it() {
         section: 0,
         kind,
         restart_required: false,
+        group: 0,
     };
     let dropdown = row(RowKind::Dropdown {
         options: 3,
@@ -169,6 +170,10 @@ fn an_open_list_hides_only_the_texts_under_it() {
         sections: vec!["Frame".into()],
         rows,
         restart: String::new(),
+        title: "Settings".into(),
+        subtitle: "Subtitle".into(),
+        groups: vec!["Group".into()],
+        help_mark: "?".into(),
         search_placeholder: String::new(),
         no_results: String::new(),
         keys: keys(),
@@ -243,7 +248,10 @@ fn an_open_list_hides_only_the_texts_under_it() {
     assert_eq!(list, list_beside);
     // The rows under the list are under it.
     for slot in &slots[1..] {
-        assert!(layout.covered_by_list(slots[0], 3, *slot), "slot {slot}");
+        assert!(
+            layout.covered_by_list(slots[0], 3, *slot, FIELD_CELLS),
+            "slot {slot}"
+        );
     }
     // No text of theirs shows through the list: only its options are there.
     assert!(text_inside(&alone, &list) > 0);

@@ -10,8 +10,10 @@ use slam_render::sprite::{Affine, SpriteBatch};
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
 use super::{
-    AreaPreview, Conflict, KeyValue, MAX_ROWS, MAX_SECTIONS, MouseKey, PREVIEW_LINES, RowKind,
-    RowSpec, RowWidget, SettingsLayout, SettingsScreen, SettingsSnapshot, icons,
+    AreaPreview, Conflict, EDGE_FIRST, EDGE_LAST, FIELD_CELLS, FIELD_HINT_CELLS, GROUP_HEAD_CELLS,
+    KeyValue, MAX_ROWS, MAX_SECTIONS, MouseKey, NOTE_CELLS, PREVIEW_LINES, RowKind, RowSpec,
+    RowWidget, SECTION_HEAD_CELLS, SettingsLayout, SettingsScreen, SettingsSnapshot, TOGGLE_CELLS,
+    TOGGLE_HINT_CELLS, icons,
 };
 use crate::anim::{Towards, ease_out_cubic};
 use crate::menu::Rect;
@@ -21,8 +23,8 @@ use crate::scrollbar::{Scrollbar, ScrollbarLook};
 use crate::song_select::{QUERY_CAPACITY, SearchQuery};
 use crate::theme::{Theme, faded};
 use crate::widgets::{
-    DropdownView, Look, SliderLayout, SliderView, ToggleLayout, ToggleView, draw, push_left,
-    push_right,
+    BadgeKind, BadgeView, DropdownView, Look, SegmentedView, SliderLayout, SliderView,
+    ToggleLayout, ToggleView, TooltipLayout, TooltipView, draw, push_focus_ring, push_left,
 };
 
 /// The texts of one row, already localised.
@@ -86,6 +88,13 @@ pub struct KeyLabels {
 /// The screen's localised texts, already formatted.
 #[derive(Clone, Debug, Default)]
 pub struct SettingsLabels {
+    /// The screen's title, and the line under it.
+    pub title: String,
+    pub subtitle: String,
+    /// The group names, indexed by [`RowSpec::group`]; the view shows them in capitals.
+    pub groups: Vec<String>,
+    /// The character on a help mark ("?").
+    pub help_mark: String,
     /// Shown in the empty search box (ADR-0095).
     pub search_placeholder: String,
     /// Shown instead of rows when nothing matches the search.
@@ -94,20 +103,26 @@ pub struct SettingsLabels {
     pub sections: Vec<String>,
     /// One entry per row, in row order.
     pub rows: Vec<RowLabels>,
-    /// The marker of a row that needs a restart.
+    /// The badge of a row that needs a restart.
     pub restart: String,
     pub keys: KeyLabels,
 }
 
-/// The lines of [`KeyLabels`], laid out.
 /// The boxes of the parts of one row (see [`SettingsView::row_boxes`]).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RowBoxes {
+    /// The row's inside, without the card's padding at its sides.
+    pub inner: Rect,
+    /// The name's text, as wide as it is laid out.
     pub label: Rect,
-    pub marker: Option<Rect>,
+    /// The restart badge, after the name.
+    pub badge: Option<Rect>,
+    /// The help mark, after the name (and the badge).
+    pub help: Option<Rect>,
     pub hints: [Rect; MAX_HINT_LINES],
 }
 
+/// The lines of [`KeyLabels`], laid out.
 struct KeyLines {
     empty: Line,
     prompt: Line,
@@ -236,23 +251,43 @@ enum RowView {
     Toggle(ToggleView),
     Slider(SliderView),
     Dropdown(DropdownView),
+    Segmented(SegmentedView),
+}
+
+/// The cells a row of `view` takes with its hint `hinted` (as [`super::row_cells`]).
+fn view_cells(view: &RowView, hinted: bool) -> u16 {
+    match view {
+        RowView::Note | RowView::Preview => NOTE_CELLS,
+        RowView::Toggle(_) if hinted => TOGGLE_HINT_CELLS,
+        RowView::Toggle(_) => TOGGLE_CELLS,
+        _ if hinted => FIELD_HINT_CELLS,
+        _ => FIELD_CELLS,
+    }
 }
 
 /// How much larger than a row's text a section header's is (ADR-0133).
 const HEADER_TEXT: f32 = 1.25;
+/// How opaque the strip of section icons is, over the panel.
+const STRIP_OPACITY: f32 = 0.6;
+/// The share of the accent square a section header's icon fills.
+const ICON_SHARE: f32 = 0.6;
 
 /// How much (0 to 1) of the preview that starts at `slot` shows: the share of its height
 /// inside the content area, eased so that its first visible pixels already read. The
 /// preview has no clipping, so a part scrolled out is faded rather than cut.
 pub(crate) fn preview_share(layout: &SettingsLayout, slot: usize) -> f32 {
-    let first = layout.row(slot);
-    let last = layout.row(slot + PREVIEW_LINES - 1);
+    let first = layout.inner(slot, NOTE_CELLS);
+    let last = layout.inner(
+        slot + (PREVIEW_LINES - 1) * usize::from(NOTE_CELLS),
+        NOTE_CELLS,
+    );
     let height = last.y + last.height - first.y;
     if height <= 0.0 {
         return 0.0;
     }
-    let top = first.y.max(layout.content.y);
-    let bottom = (last.y + last.height).min(layout.content.y + layout.content.height);
+    let content = layout.content();
+    let top = first.y.max(content.y);
+    let bottom = (last.y + last.height).min(content.y + content.height);
     ((bottom - top) / height).clamp(0.0, 1.0).sqrt()
 }
 
@@ -349,6 +384,10 @@ pub struct SettingsView {
     type_setter: Typesetter,
     frame: Frame,
     layout: SettingsLayout,
+    title: Line,
+    subtitle: Line,
+    /// The group names in capitals, indexed by [`RowSpec::group`].
+    group_lines: Vec<Line>,
     placeholder: Line,
     no_results: Line,
     /// The search as typed, laid out when it changes; its buffers are reserved up front.
@@ -368,7 +407,13 @@ pub struct SettingsView {
     labels: Vec<Line>,
     /// The rows' whole names: `labels` holds them as fitted to the label column.
     label_texts: Vec<String>,
-    marker: Line,
+    /// The restart badge, and its size at the scale laid out for.
+    badge: BadgeView,
+    badge_size: [f32; 2],
+    /// Per row: the help mark and popup of a row with a hint that is not shown in place.
+    help: Vec<Option<TooltipView>>,
+    /// The rows' names cut to the label column of a single row (the toolbar's popup).
+    popup_labels: Vec<Line>,
     /// Per row: its section, its position in it and whether it needs a restart.
     meta: Vec<(usize, usize, bool)>,
     views: Vec<RowView>,
@@ -451,6 +496,11 @@ impl SettingsView {
                         theme,
                         &row.options,
                     )),
+                    RowKind::Segmented { .. } => RowView::Segmented(SegmentedView::new(
+                        Arc::clone(&registry),
+                        theme,
+                        &row.options,
+                    )),
                 }
             })
             .collect();
@@ -469,8 +519,41 @@ impl SettingsView {
                     ellipsis: 0.0,
                 }
             });
+        let help = rows
+            .iter()
+            .enumerate()
+            .map(|(i, spec)| {
+                let hint = labels.rows.get(i).map_or("", |r| r.hint.as_str());
+                let inline = matches!(
+                    spec.kind,
+                    RowKind::Toggle { .. } | RowKind::Note | RowKind::Preview
+                );
+                (!inline && !hint.is_empty()).then(|| {
+                    TooltipView::new(Arc::clone(&registry), theme, &labels.help_mark, hint)
+                })
+            })
+            .collect();
+        let badge = BadgeView::new(
+            Arc::clone(&registry),
+            theme,
+            BadgeKind::Restart,
+            &labels.restart,
+        );
         let (width, height) = (1280.0, theme.reference_height);
         let mut view = SettingsView {
+            help,
+            badge,
+            badge_size: [0.0; 2],
+            title: Line::new(&labels.title),
+            subtitle: Line::new(&labels.subtitle),
+            group_lines: labels
+                .groups
+                .iter()
+                .map(|g| Line::new(&g.to_uppercase()))
+                .collect(),
+            popup_labels: (0..rows.len())
+                .map(|i| Line::new(labels.rows.get(i).map_or("", |r| &r.label)))
+                .collect(),
             value,
             type_setter: Typesetter::new(registry, theme.font_weight),
             frame: Frame { width, height },
@@ -521,7 +604,6 @@ impl SettingsView {
                 .map(|(i, r)| (i, r.label.as_str().into()))
                 .collect(),
             dynamic_seen: 0,
-            marker: Line::new(&labels.restart),
             keys: KeyLines::new(&labels.keys),
             meta,
             views,
@@ -625,7 +707,8 @@ impl SettingsView {
         }
         let (theme, scale) = (self.theme, layout.scale);
         let pad = theme.widget_pad * scale;
-        let (Some(view), Some(label)) = (self.views.get_mut(row), self.labels.get(row)) else {
+        let (Some(view), Some(label)) = (self.views.get_mut(row), self.popup_labels.get(row))
+        else {
             return;
         };
         push_left(
@@ -640,7 +723,7 @@ impl SettingsView {
         match (view, widget) {
             (RowView::Toggle(view), RowWidget::Toggle(toggle)) => {
                 let bounds = ToggleLayout::new(layout.row(0), &theme, scale);
-                view.push(shapes, toggle, &bounds, opacity, white);
+                view.push_at(shapes, toggle, &bounds, opacity, white, now_ns);
             }
             (RowView::Slider(view), RowWidget::Slider(slider)) => {
                 let bounds = SliderLayout::new(layout.widget(0), &theme, scale);
@@ -655,54 +738,110 @@ impl SettingsView {
                     shapes, text, glyphs, dropdown, &bounds, opacity, white, now_ns,
                 );
             }
+            (RowView::Segmented(view), RowWidget::Segmented(segmented)) => {
+                let bounds = layout.segmented_at(0, segmented.count());
+                view.set_theme(&theme);
+                view.push(
+                    shapes, text, glyphs, segmented, &bounds, opacity, white, now_ns,
+                );
+            }
             _ => {}
         }
     }
 
-    /// Where the parts of row `row`, at `slot` in its section, go: the name (short of the
-    /// restart marker, which has a box of its own), the hint lines stacked below one
-    /// another and centred in the widget column. No two overlap (ADR-0180).
-    pub(crate) fn row_boxes(&self, layout: &SettingsLayout, row: usize, slot: usize) -> RowBoxes {
-        let pad = self.theme.widget_pad * layout.scale;
-        let mut label = layout.label(slot);
-        let mut marker = None;
-        if self.meta.get(row).is_some_and(|m| m.2) {
-            let width = (self.marker.layout.width() + 2.0 * pad).min(label.width * 0.5);
-            let rect = Rect {
-                x: label.x + label.width - width,
-                width,
-                ..label
+    /// Where the parts of row `row` at `slot` go: the name, the restart badge and the help
+    /// mark after it, and the hint lines (under the name of a toggle, under the control of
+    /// the other rows). `hinted` is whether the hint shows. No two overlap (ADR-0180), and
+    /// none leaves the row's inside.
+    pub(crate) fn row_boxes(
+        &self,
+        layout: &SettingsLayout,
+        row: usize,
+        slot: usize,
+        hinted: bool,
+    ) -> RowBoxes {
+        let scale = layout.scale;
+        let pad = self.theme.widget_pad * scale;
+        let cell = layout.cell();
+        let view = self.views.get(row);
+        let cells = view.map_or(FIELD_CELLS, |v| view_cells(v, hinted));
+        let inner = layout.inner(slot, cells);
+        let toggle = matches!(view, Some(RowView::Toggle(_)));
+        let area = if toggle {
+            let track = (self.theme.widget_toggle_width + self.theme.widget_pad) * scale;
+            let (y, height) = if hinted {
+                (inner.y + cell, 3.0 * cell)
+            } else {
+                (inner.y, inner.height)
             };
-            label.width -= width;
-            marker = Some(rect);
-        }
-        let widget = layout.widget(slot);
+            Rect {
+                y,
+                height,
+                width: (inner.width - track).max(0.0),
+                ..inner
+            }
+        } else if matches!(view, Some(RowView::Note | RowView::Preview)) {
+            inner
+        } else {
+            layout.label(slot)
+        };
+        let gap = pad / 2.0;
+        let text = self
+            .labels
+            .get(row)
+            .map_or(0.0, |line| line.layout.width())
+            .min(area.width);
+        let label = Rect {
+            width: text,
+            ..area
+        };
+        let mut x = area.x + text + gap;
+        let centred = |x: f32, width: f32, height: f32| Rect {
+            x,
+            y: area.y + (area.height - height) / 2.0,
+            width,
+            height,
+        };
+        let badge = self.meta.get(row).is_some_and(|m| m.2).then(|| {
+            let [width, height] = self.badge_size;
+            let rect = centred(x, width, height);
+            x += width + gap;
+            rect
+        });
+        let help = self.help.get(row).is_some_and(Option::is_some).then(|| {
+            let side = self.theme.tooltip_mark_size * scale;
+            centred(x, side, side)
+        });
         let mut hints = [Rect::default(); MAX_HINT_LINES];
         if let Some(lines) = self.hints.get(row) {
-            let total: f32 = lines.iter().map(|l| l.layout.height()).sum();
-            let mut y = widget.y + (widget.height - total) / 2.0;
-            // A toggle keeps the right end of the column.
-            let room = match self.views.get(row) {
-                Some(RowView::Toggle(_)) => {
-                    widget.width
-                        - (self.theme.widget_toggle_width + self.theme.widget_pad) * layout.scale
+            if toggle {
+                let mut y = inner.y + 4.0 * cell;
+                for (slot, line) in hints.iter_mut().zip(lines) {
+                    let height = line.layout.height();
+                    *slot = Rect {
+                        y,
+                        height,
+                        width: area.width,
+                        ..inner
+                    };
+                    y += height;
                 }
-                _ => widget.width,
-            };
-            for (slot, line) in hints.iter_mut().zip(lines) {
+            } else if let Some(line) = lines.first() {
+                let widget = layout.widget(slot);
+                let below = widget.y + widget.height;
                 let height = line.layout.height();
-                *slot = Rect {
-                    y,
+                hints[0] = Rect {
+                    y: below + (3.0 * cell - height) / 2.0,
                     height,
-                    width: room.max(0.0),
-                    ..widget
+                    ..inner
                 };
-                y += height;
             }
         }
         RowBoxes {
+            inner,
             label,
-            marker,
+            badge,
+            help,
             hints,
         }
     }
@@ -759,8 +898,18 @@ impl SettingsView {
         ] {
             self.type_setter.lay_out(line, text);
         }
+        self.type_setter.lay_out_face(
+            &mut self.title,
+            self.theme
+                .heading_face(self.theme.settings_title_size * scale * 0.8),
+        );
         self.type_setter
-            .lay_out(&mut self.marker, self.theme.settings_marker_size * scale);
+            .lay_out_face(&mut self.subtitle, self.theme.caption_face(scale));
+        let group_face = self.theme.note_face(scale);
+        for line in &mut self.group_lines {
+            self.type_setter.lay_out_face(line, group_face);
+        }
+        self.badge_size = self.badge.size(scale);
         for line in self.keys.all_mut() {
             self.type_setter.lay_out(line, text);
         }
@@ -792,21 +941,42 @@ impl SettingsView {
     fn cut_rows(&mut self) {
         let scale = self.layout.scale;
         let pad = self.theme.widget_pad * scale;
+        let gap = pad / 2.0;
         let (caption, note) = (self.theme.caption_face(scale), self.theme.note_face(scale));
+        let toggle_room = (self.theme.widget_toggle_width + self.theme.widget_pad) * scale;
         for i in 0..self.labels.len() {
-            let boxes = self.row_boxes(&self.layout, i, 0);
-            let label = if matches!(self.views.get(i), Some(RowView::Note)) {
-                self.layout.row(0)
-            } else {
-                boxes.label
+            let Some(view) = self.views.get(i) else {
+                continue;
             };
-            let room = (label.width - 2.0 * pad).max(0.0);
+            let cells = view_cells(view, false);
+            let inner = self.layout.inner(0, cells).width;
+            let mut room = match view {
+                RowView::Toggle(_) => inner - toggle_room,
+                _ => inner,
+            };
+            if self.meta.get(i).is_some_and(|m| m.2) {
+                room -= self.badge_size[0] + gap;
+            }
+            if self.help.get(i).is_some_and(Option::is_some) {
+                room -= self.theme.tooltip_mark_size * scale + gap;
+            }
+            let room = room.max(0.0);
             self.label_room[i] = room;
             self.type_setter
                 .lay_out_ellipsis(&mut self.labels[i], caption, room, 1);
-            for (line, rect) in self.hints[i].iter_mut().zip(boxes.hints) {
-                let room = (rect.width - 2.0 * pad).max(0.0);
-                self.type_setter.lay_out_ellipsis(line, note, room, 1);
+            // The toolbar's popup shows the name in the narrower column left of the widget.
+            let column =
+                (self.layout.row(0).width * self.theme.settings_label_ratio - 2.0 * pad).max(0.0);
+            self.popup_labels[i].text.clone_from(&self.label_texts[i]);
+            self.type_setter
+                .lay_out_ellipsis(&mut self.popup_labels[i], caption, column, 1);
+            let hint_room = match view {
+                RowView::Toggle(_) => inner - toggle_room,
+                _ => inner,
+            };
+            for line in &mut self.hints[i] {
+                self.type_setter
+                    .lay_out_ellipsis(line, note, hint_room.max(0.0), 1);
             }
         }
     }
@@ -918,31 +1088,46 @@ impl SettingsView {
     /// Asks `glyphs` for every glyph the screen shows. Returns how many are not ready yet;
     /// repeat with [`GlyphCache::process`] in between until none are.
     pub fn request_glyphs(&self, glyphs: &mut GlyphCache) -> usize {
-        let own = [&self.placeholder, &self.no_results, &self.search]
-            .into_iter()
-            .chain(&self.tabs)
-            .chain(&self.labels)
-            .chain(std::iter::once(&self.marker))
-            .chain(self.keys.all())
-            .chain(self.hints.iter().flatten())
-            .flat_map(|line| line.layout.glyphs())
-            .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
-            .count();
-        own + self
-            .views
-            .iter()
-            .map(|view| match view {
-                RowView::Toggle(_) | RowView::Key | RowView::Note | RowView::Preview => 0,
-                RowView::Button(line) => line
-                    .layout
-                    .glyphs()
-                    .iter()
-                    .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
-                    .count(),
-                RowView::Slider(v) => v.request_glyphs(glyphs),
-                RowView::Dropdown(v) => v.request_glyphs(glyphs),
-            })
-            .sum::<usize>()
+        let own = [
+            &self.placeholder,
+            &self.no_results,
+            &self.search,
+            &self.title,
+            &self.subtitle,
+        ]
+        .into_iter()
+        .chain(&self.tabs)
+        .chain(&self.headers)
+        .chain(&self.group_lines)
+        .chain(&self.labels)
+        .chain(self.keys.all())
+        .chain(self.hints.iter().flatten())
+        .flat_map(|line| line.layout.glyphs())
+        .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
+        .count();
+        own + self.badge.request_glyphs(glyphs)
+            + self
+                .help
+                .iter()
+                .flatten()
+                .map(|tip| tip.request_glyphs(glyphs))
+                .sum::<usize>()
+            + self
+                .views
+                .iter()
+                .map(|view| match view {
+                    RowView::Toggle(_) | RowView::Key | RowView::Note | RowView::Preview => 0,
+                    RowView::Segmented(v) => v.request_glyphs(glyphs),
+                    RowView::Button(line) => line
+                        .layout
+                        .glyphs()
+                        .iter()
+                        .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
+                        .count(),
+                    RowView::Slider(v) => v.request_glyphs(glyphs),
+                    RowView::Dropdown(v) => v.request_glyphs(glyphs),
+                })
+                .sum::<usize>()
             + self.value.as_ref().map_or(0, |value| {
                 value
                     .line
@@ -1008,8 +1193,38 @@ impl SettingsView {
             .shifted(pose.offset * width)
             .scrolled(snapshot.scroll);
         let (theme, opacity) = (self.theme, pose.opacity);
-        let pad = theme.widget_pad * layout.scale;
+        let scale = layout.scale;
+        let pad = theme.widget_pad * scale;
 
+        // The strip of section icons, under the tabs.
+        draw(
+            shapes,
+            white,
+            &layout.strip,
+            faded(theme.bg[0], opacity * STRIP_OPACITY),
+            Look::Plain,
+            &theme,
+            scale,
+        );
+        // The pinned head: title, subtitle and the search box.
+        push_left(
+            text,
+            &self.title,
+            &layout.title,
+            0.0,
+            faded(theme.text, opacity),
+            glyphs,
+            &theme,
+        );
+        push_left(
+            text,
+            &self.subtitle,
+            &layout.subtitle,
+            0.0,
+            faded(theme.disabled_text, opacity),
+            glyphs,
+            &theme,
+        );
         let search = layout.search();
         let field = faded(theme.button_fill, opacity);
         draw(
@@ -1075,8 +1290,8 @@ impl SettingsView {
         let mut hovered = None;
         let fade = (theme.settings_tab_fade_ms.max(0.0) * 1.0e6) as u64;
         for i in 0..self.tabs.len().min(MAX_SECTIONS) {
-            // Flat tabs after lazer's sidebar (ADR-0173): the icon alone, brightening when
-            // pointed at, and a thin accent bar at the left edge of the section at the top.
+            // The icon alone, brightening when pointed at, a plate and a thin accent bar at
+            // the strip's edge for the section at the top (ADR-0173, ADR-0210).
             let rect = layout.tabs[i];
             let hover = rect.contains(pointer[0], pointer[1]);
             if hover {
@@ -1096,26 +1311,26 @@ impl SettingsView {
             let lit = self.tab_lit[i].at(now_ns, fade, ease_out_cubic);
             let bar = self.tab_bar[i].at(now_ns, fade, ease_out_cubic);
             if bar > 0.0 {
-                let width = theme.settings_tab_bar_width * layout.scale;
+                draw(
+                    shapes,
+                    white,
+                    &rect,
+                    faded(theme.bg[3], opacity * bar),
+                    Look::Round,
+                    &theme,
+                    scale,
+                );
                 let mark = Rect {
-                    x: rect.x,
+                    x: layout.strip.x,
                     y: rect.y + rect.height * 0.2,
-                    width,
+                    width: theme.settings_tab_bar_width * scale,
                     height: rect.height * 0.6,
                 };
                 let colour = Color {
                     a: theme.accent.a * bar * opacity,
                     ..theme.accent
                 };
-                draw(
-                    shapes,
-                    white,
-                    &mark,
-                    colour,
-                    Look::Pill,
-                    &theme,
-                    layout.scale,
-                );
+                draw(shapes, white, &mark, colour, Look::Pill, &theme, scale);
             }
             let alpha = theme.settings_tab_idle_alpha + (1.0 - theme.settings_tab_idle_alpha) * lit;
             icons::push_icon(
@@ -1129,12 +1344,10 @@ impl SettingsView {
             );
         }
         self.tabs_ready = true;
-        // The name of the hovered section, in a plate beside its tab; the plate and its text
-        // are drawn last:
-        // the caller draws the rest first, then the shapes and texts from the returned split
-        // on, so the plate covers the list's texts.
+        // The name of the hovered section, in a plate beside its tab, and the popup of a
+        // help mark are drawn last: the caller draws the rest first, then the shapes and
+        // texts from the returned split on, so they cover the list's texts.
         let tip = hovered.filter(|_| snapshot.conflict.is_none()).map(|i| {
-            let pad = theme.widget_pad * layout.scale;
             let tab = layout.tabs[i];
             (
                 i,
@@ -1152,62 +1365,156 @@ impl SettingsView {
             return None;
         }
 
-        // An open list covers the widget column of rows below or above it. Its shapes are
-        // drawn last, over theirs, but all texts are drawn over all shapes: those rows keep
-        // their labels (left of the list) and shapes-only widgets, not the widgets' texts.
+        let content = layout.content();
+        let screen = Rect {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        };
+        // An open list covers whatever lies under it: those items are not drawn (their
+        // shapes would show through, as all texts are drawn over all shapes).
         let open_list = (0..snapshot.len).find_map(|i| match &snapshot.widgets[i] {
             RowWidget::Dropdown(d) if d.is_open() && !snapshot.hidden[i] => {
                 Some((usize::from(snapshot.slots[i]), d.count()))
             }
             _ => None,
         });
+        let covered = |slot: usize, cells: u16| {
+            open_list.is_some_and(|(open, count)| layout.covered_by_list(open, count, slot, cells))
+        };
         // The open list is drawn last, over the other widgets' rectangles.
         let mut open_row = None;
+        let mut help_tip = None;
         let mut any = false;
-        // Only the lines that touch the content area are laid out and drawn (ADR-0133).
-        let visible = layout.visible_slots();
+        let cell = layout.cell();
+        // Section headers: the accent square with the section's icon, then its name.
         for (section, header) in snapshot.headers.iter().enumerate().take(self.headers.len()) {
-            let Some(slot) = header.map(usize::from).filter(|s| visible.contains(s)) else {
+            let Some(slot) = header.map(usize::from) else {
                 continue;
             };
-            let fraction = layout.fraction(slot);
-            // A header is a short text at the left of its row: shown unless it reaches the
-            // list.
-            let reaches_list = open_list.is_some_and(|(open, count)| {
-                layout.covered_by_list(open, count, slot)
-                    && layout.row(slot).x + pad + self.headers[section].layout.width()
-                        > layout.widget(slot).x
-            });
-            if fraction <= 0.0 || reaches_list {
+            if !layout.touches(slot, SECTION_HEAD_CELLS) || covered(slot, SECTION_HEAD_CELLS) {
                 continue;
             }
+            let fraction = layout.fraction(slot, SECTION_HEAD_CELLS);
+            if fraction <= 0.0 {
+                continue;
+            }
+            let rect = layout.section_header(slot);
+            let side = theme.settings_section_icon * scale;
+            let square = Rect {
+                x: rect.x + layout.card_pad(),
+                y: rect.y + (rect.height - side) / 2.0,
+                width: side,
+                height: side,
+            };
+            draw(
+                shapes,
+                white,
+                &square,
+                faded(theme.accent, opacity * fraction),
+                Look::Round,
+                &theme,
+                scale,
+            );
+            icons::push_icon(
+                text,
+                glyphs,
+                &square,
+                ICON_SHARE,
+                faded(theme.text, opacity * fraction),
+                icons::icon(section),
+                &theme,
+            );
+            let name = Rect {
+                x: square.x + side + pad,
+                ..rect
+            };
             push_left(
                 text,
                 &self.headers[section],
-                &layout.row(slot),
-                pad,
+                &name,
+                0.0,
                 faded(theme.text, opacity * fraction),
                 glyphs,
                 &theme,
             );
         }
+        // The cards, under the rows: one per group of the rows shown, with its title. The
+        // card is clipped to the content area, as nothing clips it otherwise.
+        let mut first = None;
         for i in 0..snapshot.len.min(self.meta.len()) {
-            let slot = usize::from(snapshot.slots[i]);
             any |= !snapshot.hidden[i];
             if snapshot.hidden[i] {
                 continue;
             }
+            let slot = usize::from(snapshot.slots[i]);
+            let edges = snapshot.edges[i];
+            if edges & EDGE_FIRST != 0 {
+                first = Some(slot);
+            }
+            if edges & EDGE_LAST == 0 {
+                continue;
+            }
+            let Some(first) = first.take() else {
+                continue;
+            };
+            let cells = view_cells(
+                &self.views[i],
+                snapshot.hinted[i] && !self.hints[i].is_empty(),
+            );
+            let card = layout.card(first, slot, cells);
+            let top = card.y.max(content.y);
+            let bottom = (card.y + card.height).min(content.y + content.height);
+            if bottom <= top || covered(first, GROUP_HEAD_CELLS) {
+                continue;
+            }
+            let clipped = Rect {
+                y: top,
+                height: bottom - top,
+                ..card
+            };
+            draw(
+                shapes,
+                white,
+                &clipped,
+                faded(theme.bg[2], opacity),
+                Look::Round,
+                &theme,
+                scale,
+            );
+            let title = layout.group_title(first);
+            let fraction =
+                layout.fraction(first.saturating_sub(usize::from(GROUP_HEAD_CELLS)) + 1, 2);
+            if fraction > 0.0
+                && let Some(line) = self.group_lines.get(usize::from(snapshot.groups[i]))
+            {
+                push_left(
+                    text,
+                    line,
+                    &title,
+                    0.0,
+                    faded(theme.disabled_text, opacity * fraction),
+                    glyphs,
+                    &theme,
+                );
+            }
+        }
+        for i in 0..snapshot.len.min(self.meta.len()) {
+            let slot = usize::from(snapshot.slots[i]);
+            if snapshot.hidden[i] {
+                continue;
+            }
+            let hinted = snapshot.hinted[i] && !self.hints[i].is_empty();
+            let cells = view_cells(&self.views[i], hinted);
             if matches!(self.views[i], RowView::Preview) {
                 // The preview spans several lines and shows as soon as any of them is in the
-                // content area, not only when its first line is (a stale check on the first
-                // line made it pop in late when scrolling up).
+                // content area, not only when its first line is.
                 let share = preview_share(&layout, slot);
                 if share > 0.0 {
-                    let first = layout.row(slot);
-                    let end = layout.row(slot + PREVIEW_LINES - 1);
                     let rect = Rect {
-                        height: (end.y + end.height - first.y).max(0.0),
-                        ..first
+                        height: (PREVIEW_LINES as f32 * f32::from(NOTE_CELLS) * cell).max(0.0),
+                        ..layout.inner(slot, NOTE_CELLS)
                     };
                     push_preview(
                         shapes,
@@ -1215,34 +1522,29 @@ impl SettingsView {
                         &rect,
                         &snapshot.preview,
                         &theme,
-                        layout.scale,
+                        scale,
                         opacity * share,
                     );
                 }
                 continue;
             }
-            if !visible.contains(&slot) {
-                continue;
-            }
-            let covered =
-                open_list.is_some_and(|(open, count)| layout.covered_by_list(open, count, slot));
-            let fraction = layout.fraction(slot);
-            if fraction <= 0.0 {
+            if !layout.touches(slot, cells) || covered(slot, cells) {
                 continue;
             }
             // A row partly scrolled out fades by the part that is out: nothing clips it.
-            let opacity = opacity * fraction;
-            // A note runs the whole row, under the list too.
-            if covered && matches!(self.views[i], RowView::Note) {
+            let fraction = layout.fraction(slot, cells);
+            if fraction <= 0.0 {
                 continue;
             }
+            let opacity = opacity * fraction;
+            let boxes = self.row_boxes(&layout, i, slot, hinted);
             if matches!(self.views[i], RowView::Note) {
-                // The whole row, left-aligned; there is no theme token for a warning.
+                // The whole line, left-aligned; there is no theme token for a warning.
                 push_left(
                     text,
                     &self.labels[i],
-                    &layout.row(slot),
-                    pad,
+                    &boxes.inner,
+                    0.0,
                     faded(theme.disabled_text, opacity),
                     glyphs,
                     &theme,
@@ -1250,22 +1552,33 @@ impl SettingsView {
                 continue;
             }
             if i == snapshot.focus {
-                let focus = faded(theme.row_hover_fill, opacity);
-                let row = layout.row(slot);
-                draw(
-                    shapes,
-                    white,
-                    &row,
-                    focus,
-                    Look::Round,
-                    &theme,
-                    layout.scale,
-                );
+                if snapshot.keyboard_focus {
+                    // The keys' focus: a ring around the row, kept inside the card.
+                    let ring = Rect {
+                        y: boxes.inner.y + cell / 2.0,
+                        height: (boxes.inner.height - cell).max(0.0),
+                        ..boxes.inner
+                    };
+                    push_focus_ring(shapes, white, &ring, &theme, scale);
+                } else {
+                    let row = layout.row_cells(slot, cells);
+                    let hover = Rect {
+                        x: row.x + layout.card_pad() / 2.0,
+                        width: (row.width - layout.card_pad()).max(0.0),
+                        ..row
+                    };
+                    draw(
+                        shapes,
+                        white,
+                        &hover,
+                        faded(theme.row_hover_fill, opacity),
+                        Look::Round,
+                        &theme,
+                        scale,
+                    );
+                }
             }
             let disabled = snapshot.disabled[i];
-            let hinted = snapshot.hinted[i] && !self.hints[i].is_empty();
-            let boxes = self.row_boxes(&layout, i, slot);
-            let label = boxes.label;
             let label_colour = if disabled {
                 theme.disabled_text
             } else {
@@ -1274,8 +1587,8 @@ impl SettingsView {
             push_left(
                 text,
                 &self.labels[i],
-                &label,
-                pad,
+                &boxes.label,
+                0.0,
                 faded(label_colour, opacity),
                 glyphs,
                 &theme,
@@ -1285,30 +1598,21 @@ impl SettingsView {
             } else {
                 opacity
             };
-            if let Some(marker) = boxes.marker {
-                push_right(
-                    text,
-                    &self.marker,
-                    &marker,
-                    pad,
-                    faded(theme.disabled_text, opacity),
-                    glyphs,
-                    &theme,
+            if let Some(badge) = boxes.badge {
+                self.badge.push(
+                    shapes, text, glyphs, badge.x, badge.y, scale, opacity, white,
                 );
             }
-            let widget = layout.widget(slot);
-            if covered {
-                // Only a toggle is all shapes, which the list hides where it lies over it.
-                if let (RowView::Toggle(view), RowWidget::Toggle(toggle)) =
-                    (&mut self.views[i], &snapshot.widgets[i])
-                {
-                    let bounds = ToggleLayout::new(layout.row(slot), &theme, layout.scale);
-                    view.push(shapes, toggle, &bounds, widget_opacity, white);
+            if let (Some(mark), Some(tip)) = (boxes.help, self.help[i].as_mut()) {
+                let at = TooltipLayout::new(mark.x, mark.y, [0.0; 2], &screen, &theme, scale);
+                let hover = mark.contains(pointer[0], pointer[1]);
+                tip.push_mark(shapes, text, glyphs, hover, &at, opacity, white);
+                if hover {
+                    help_tip = Some((i, mark, opacity));
                 }
-                continue;
             }
+            let widget = layout.widget(slot);
             match (&mut self.views[i], &snapshot.widgets[i]) {
-                (RowView::Key, RowWidget::Key(_)) if hinted => {}
                 (RowView::Key, RowWidget::Key(key)) => {
                     let colour = if key.is_listening() {
                         theme.button_hover_fill
@@ -1316,15 +1620,7 @@ impl SettingsView {
                         theme.button_fill
                     };
                     let colour = faded(colour, opacity);
-                    draw(
-                        shapes,
-                        white,
-                        &widget,
-                        colour,
-                        Look::Round,
-                        &theme,
-                        layout.scale,
-                    );
+                    draw(shapes, white, &widget, colour, Look::Round, &theme, scale);
                     let text_colour = faded(theme.text, opacity);
                     if key.is_listening() {
                         push_left(
@@ -1348,8 +1644,6 @@ impl SettingsView {
                         );
                     }
                 }
-                // A hint takes the room of a button too.
-                (RowView::Button(_), RowWidget::Button) if hinted => {}
                 (RowView::Button(line), RowWidget::Button) => {
                     let colour = if i == snapshot.focus {
                         theme.button_hover_fill
@@ -1362,7 +1656,7 @@ impl SettingsView {
                         fade: opacity,
                     };
                     let colour = faded(colour, opacity);
-                    draw(shapes, white, &widget, colour, look, &theme, layout.scale);
+                    draw(shapes, white, &widget, colour, look, &theme, scale);
                     let line = match &self.value {
                         Some(value) if value.row == i && !value.seen.is_empty() => &value.line,
                         _ => &*line,
@@ -1378,13 +1672,11 @@ impl SettingsView {
                     );
                 }
                 (RowView::Toggle(view), RowWidget::Toggle(toggle)) => {
-                    let bounds = ToggleLayout::new(layout.row(slot), &theme, layout.scale);
-                    view.push(shapes, toggle, &bounds, widget_opacity, white);
+                    let bounds = ToggleLayout::new(boxes.inner, &theme, scale);
+                    view.push_at(shapes, toggle, &bounds, widget_opacity, white, now_ns);
                 }
-                // A hint takes the room of the slider.
-                (RowView::Slider(_), RowWidget::Slider(_)) if hinted => {}
                 (RowView::Slider(view), RowWidget::Slider(slider)) => {
-                    let bounds = SliderLayout::new(widget, &theme, layout.scale);
+                    let bounds = SliderLayout::new(widget, &theme, scale);
                     view.push(
                         shapes,
                         text,
@@ -1407,20 +1699,28 @@ impl SettingsView {
                         shapes, text, glyphs, dropdown, &bounds, opacity, white, now_ns,
                     );
                 }
+                (RowView::Segmented(view), RowWidget::Segmented(segmented)) => {
+                    let bounds = layout.segmented_at(slot, segmented.count());
+                    view.set_theme(&self.theme);
+                    view.push(
+                        shapes, text, glyphs, segmented, &bounds, opacity, white, now_ns,
+                    );
+                }
                 _ => {}
             }
             if hinted {
-                let lines = &self.hints[i];
-                for (line, rect) in lines.iter().zip(boxes.hints) {
-                    push_left(
-                        text,
-                        line,
-                        &rect,
-                        pad,
-                        faded(theme.disabled_text, opacity),
-                        glyphs,
-                        &theme,
-                    );
+                for (line, rect) in self.hints[i].iter().zip(boxes.hints) {
+                    if rect.width > 0.0 {
+                        push_left(
+                            text,
+                            line,
+                            &rect,
+                            0.0,
+                            faded(theme.disabled_text, opacity),
+                            glyphs,
+                            &theme,
+                        );
+                    }
                 }
             }
         }
@@ -1440,7 +1740,7 @@ impl SettingsView {
             layout.scrollbar_track(),
             snapshot.scroll_lines,
             snapshot.scroll_view,
-            theme.scrollbar_min_thumb * layout.scale,
+            theme.scrollbar_min_thumb * scale,
         );
         self.bar_look.push(
             shapes,
@@ -1451,7 +1751,7 @@ impl SettingsView {
             snapshot.scrollbar_held,
             opacity,
             &theme,
-            layout.scale,
+            scale,
             now_ns,
         );
         if let Some(i) = open_row
@@ -1464,9 +1764,11 @@ impl SettingsView {
                 shapes, text, glyphs, dropdown, &bounds, opacity, white, now_ns,
             );
         }
+        if tip.is_none() && help_tip.is_none() {
+            return None;
+        }
+        let split = (shapes.len() as u32, text.len() as u32);
         if let Some((i, rect)) = tip {
-            let split = (shapes.len() as u32, text.len() as u32);
-            let pad = theme.widget_pad * layout.scale;
             draw(
                 shapes,
                 white,
@@ -1474,7 +1776,7 @@ impl SettingsView {
                 faded(theme.widget_popup_fill, opacity),
                 Look::Round,
                 &theme,
-                layout.scale,
+                scale,
             );
             push_left(
                 text,
@@ -1485,9 +1787,15 @@ impl SettingsView {
                 glyphs,
                 &theme,
             );
-            return Some(split);
         }
-        None
+        if let Some((i, mark, row_opacity)) = help_tip
+            && let Some(tip) = self.help[i].as_mut()
+        {
+            let size = tip.popup_size(scale);
+            let at = TooltipLayout::new(mark.x, mark.y, size, &screen, &theme, scale);
+            tip.push_popup(shapes, text, glyphs, &at, row_opacity, white);
+        }
+        Some(split)
     }
 
     /// The question about a taken key, in place of the rows.

@@ -25,11 +25,12 @@ pub(crate) const PREV: Icon = Icon::Prev;
 pub(crate) const NEXT: Icon = Icon::Next;
 
 /// Number of section icons: one per section.
-pub const ICONS: usize = 10;
+pub const ICONS: usize = 11;
 
 /// The icon of section `section`; the last one's for any further section.
 pub fn icon(section: usize) -> Icon {
     const ALL: [Icon; ICONS] = [
+        Icon::Gear,
         Icon::Audio,
         Icon::Offset,
         Icon::Keys,
@@ -59,4 +60,22 @@ pub fn push_icon(
     let x0 = rect.x + (rect.width - side) / 2.0;
     let y0 = rect.y + (rect.height - side) / 2.0;
     crate::text::push_icon(text, glyphs, icon, [x0, y0], side, colour, theme);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_section_has_its_own_icon_and_general_is_the_gear() {
+        assert_eq!(icon(0), Icon::Gear);
+        assert_eq!(icon(1), Icon::Audio);
+        assert_eq!(icon(ICONS - 1), Icon::Feedback);
+        for a in 0..ICONS {
+            for b in a + 1..ICONS {
+                assert_ne!(icon(a), icon(b), "sections {a} and {b} share an icon");
+            }
+        }
+        const { assert!(ICONS <= crate::settings_screen::MAX_SECTIONS) };
+    }
 }

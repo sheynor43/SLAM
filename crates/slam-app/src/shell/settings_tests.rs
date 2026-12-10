@@ -129,8 +129,11 @@ fn a_released_primary_button_ends_a_slider_drag() {
     let mut s = state();
     let mut snap = ShellSnapshot::default();
     opened(&mut s, &mut snap);
-    let layout = s.settings_layout;
-    let widget = slam_ui::widgets::SliderLayout::new(layout.widget(1), &s.theme, layout.scale);
+    let layout = s
+        .settings_layout
+        .scrolled(settings_screen(&s).shown_scroll());
+    let master = settings_screen(&s).slot(Row::MasterVolume as usize);
+    let widget = slam_ui::widgets::SliderLayout::new(layout.widget(master), &s.theme, layout.scale);
     let (y, x) = (
         widget.hit.y + 2.0,
         widget.track.x + widget.track.width * 0.5,
@@ -1498,7 +1501,7 @@ fn pressing_a_feedback_row_asks_to_open_its_page_once() {
     opened(&mut s, &mut snap);
     // The Feedback section is the last: Tab walks to it (the hidden Tablet section is skipped)
     // and focuses its first row.
-    let tabs = [key(KEY_TAB); SECTIONS - 3];
+    let tabs = [key(KEY_TAB); SECTIONS - 2];
     s.tick(LATER, &tabs, &mut snap);
     assert_eq!(settings_screen(&s).focus(), Row::FeedbackHome as usize);
     assert_eq!(s.take_feedback_request(), None);

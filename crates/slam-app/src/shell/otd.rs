@@ -232,6 +232,31 @@ impl OtdRow {
         )
     }
 
+    /// The key of the name of the group (card) the row is in; the rows of a group follow
+    /// one another.
+    pub fn group(self) -> &'static str {
+        use OtdRow::*;
+        match self {
+            NotRunning | Unsupported | Download | NoTablet | Failed | Refresh | Apply | Revert
+            | Unsaved => "settings-group-tablet-driver",
+            PresetName | PresetNext | PresetSave | PresetApply | PresetDelete => {
+                "settings-group-tablet-presets"
+            }
+            Tablet | NextTablet => "settings-group-tablet-device",
+            OutputMode => "settings-group-tablet-output-mode",
+            TabletAreaHeader | Preview | PreviewPad(_) | TabletWidth | TabletHeight | TabletX
+            | TabletY | TabletRotation | LockAspect => "settings-group-tablet-area",
+            DisplayAreaHeader | DisplayWidth | DisplayHeight | DisplayX | DisplayY | Clipping
+            | AreaLimiting => "settings-group-tablet-screen-area",
+            RelativeHeader | RelativeX | RelativeY | RelativeRotation => {
+                "settings-group-tablet-relative"
+            }
+            FiltersHeader | NoFilters | Filter(_) | ParamNumber(..) | ParamFlag(..) => {
+                "settings-group-tablet-filters"
+            }
+        }
+    }
+
     fn kind(self) -> RowKind {
         let slider = |min: f64, max: f64, step: f64| RowKind::Slider {
             min,
@@ -379,11 +404,12 @@ fn mode_key(path: &str) -> &'static str {
 }
 
 /// The section's row specs, in screen order.
-pub fn specs() -> impl Iterator<Item = RowSpec> {
+pub fn specs<'a>(groups: &'a [&'a str]) -> impl Iterator<Item = RowSpec> + 'a {
     OtdRow::ALL.iter().map(|row| RowSpec {
         section: SECTION,
         kind: row.kind(),
         restart_required: false,
+        group: super::rows::group_index(groups, row.group()),
     })
 }
 
