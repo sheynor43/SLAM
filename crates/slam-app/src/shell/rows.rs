@@ -371,6 +371,9 @@ pub enum Row {
     MenuScale,
     /// The scale of the HUD and the pause and fail menus (ADR-0118).
     GameScale,
+    /// The strip that shows the selected skin's sprites above the skin row (ADR-0210); the
+    /// shell draws them over the space the screen reserves.
+    SkinPreview,
     Skin,
     /// The skin profile (ADR-0192, ADR-0193): none, then the profiles in `skin-profiles`.
     SkinProfile,
@@ -487,6 +490,8 @@ pub enum Row {
     UpdatesCheck,
     /// Which releases are offered (ADR-0185).
     UpdatesChannel,
+    /// The version running and a badge with where the update stands (ADR-0210).
+    UpdatesVersion,
     /// Shows where the update stands; pressed, asks GitHub again (ADR-0185).
     UpdatesStatus,
     /// Downloads the version found; shown while one is available (ADR-0185).
@@ -505,7 +510,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 141] = [
+    pub const ALL: [Row; 143] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -570,6 +575,7 @@ impl Row {
         Row::ShowHotkeyHints,
         Row::MenuScale,
         Row::GameScale,
+        Row::SkinPreview,
         Row::Skin,
         Row::SkinProfile,
         Row::SkinHotkeysScope,
@@ -642,6 +648,7 @@ impl Row {
         Row::FileAssociations,
         Row::UpdatesCheck,
         Row::UpdatesChannel,
+        Row::UpdatesVersion,
         Row::UpdatesStatus,
         Row::UpdatesInstall,
         Row::UpdatesRestart,
@@ -885,7 +892,8 @@ impl Row {
                 "settings-group-animation"
             }
             Row::MenuScale | Row::GameScale => "settings-group-scale",
-            Row::Skin
+            Row::SkinPreview
+            | Row::Skin
             | Row::SkinProfile
             | Row::SkinHotkeysScope
             | Row::SkinHotkeyToast
@@ -947,6 +955,7 @@ impl Row {
             Row::DiscordPresence | Row::FileAssociations => "settings-group-integration",
             Row::UpdatesCheck
             | Row::UpdatesChannel
+            | Row::UpdatesVersion
             | Row::UpdatesStatus
             | Row::UpdatesInstall
             | Row::UpdatesRestart
@@ -1021,7 +1030,8 @@ impl Row {
             | Row::GameScale => section::LAYOUT,
             // Everything that takes its look or sound from the skin, or is about the
             // cursor (ADR-0133). The rows show in the order of `Row::ALL`.
-            Row::Skin
+            Row::SkinPreview
+            | Row::Skin
             | Row::SkinProfile
             | Row::SkinHotkeysScope
             | Row::SkinHotkeyToast
@@ -1090,6 +1100,7 @@ impl Row {
             | Row::ResetAll
             | Row::UpdatesCheck
             | Row::UpdatesChannel
+            | Row::UpdatesVersion
             | Row::UpdatesStatus
             | Row::UpdatesInstall
             | Row::UpdatesRestart
@@ -1222,6 +1233,7 @@ impl Row {
             Row::PauseMenuScale => "settings-gameplay-pause-menu-scale",
             Row::HoldToConfirm => "settings-gameplay-hold-to-confirm",
             Row::RestartAnimation => "settings-gameplay-restart-animation",
+            Row::SkinPreview => "settings-skin-preview",
             Row::Skin => "settings-gameplay-skin",
             Row::SkinProfile => "settings-skin-profile",
             Row::SkinHotkeysScope => "settings-skin-hotkeys-scope",
@@ -1239,6 +1251,7 @@ impl Row {
             Row::FileAssociations => "settings-feedback-file-associations",
             Row::UpdatesCheck => "settings-updates-check",
             Row::UpdatesChannel => "settings-updates-channel",
+            Row::UpdatesVersion => "settings-updates-version",
             Row::UpdatesStatus => "settings-updates-status-button",
             Row::OpenLogFile => "settings-general-log-file",
             Row::ResetAll => "settings-general-reset-all",
@@ -1850,6 +1863,11 @@ impl Rows {
                 Channel::ALL.iter().position(|c| *c == s.updates.channel),
             ),
             Row::NotFullscreenNote => RowKind::Note,
+            Row::SkinPreview => RowKind::Strip,
+            Row::UpdatesVersion => RowKind::Status {
+                tones: &super::updates::BADGE_TONES,
+                selected: 0,
+            },
             Row::DiscordPresence => RowKind::Toggle {
                 value: s.general.discord_presence,
             },
@@ -2757,6 +2775,8 @@ impl Rows {
         Row::ALL
             .iter()
             .map(|row| match row.hint_key() {
+                // A strip and a status line are not found: they name nothing to change.
+                _ if matches!(row, Row::SkinPreview | Row::UpdatesVersion) => Box::from(""),
                 Some(hint) => text(&[row.label_key(), hint]),
                 None => text(&[row.label_key()]),
             })
@@ -2937,6 +2957,10 @@ impl Rows {
                         .iter()
                         .map(|renderer| text(renderer_key(*renderer)))
                         .collect(),
+                    Row::UpdatesVersion => super::updates::BADGE_KEYS
+                        .iter()
+                        .map(|key| text(key))
+                        .collect(),
                     _ => Vec::new(),
                 };
                 let unit = match row {
@@ -2992,6 +3016,10 @@ impl Rows {
                     Row::FeedbackHome | Row::FeedbackBug | Row::FeedbackFeature
                 ) {
                     button.clone()
+                } else if *row == Row::UpdatesVersion {
+                    let mut args = FluentArgs::new();
+                    args.set("version", env!("CARGO_PKG_VERSION"));
+                    localizer.format(row.label_key(), Some(&args)).into_owned()
                 } else {
                     text(row.label_key())
                 };
@@ -4295,12 +4323,21 @@ mod tests {
         ] {
             assert_eq!(row.section(), section::SKIN, "{row:?}");
         }
-        // The skin choice leads the section.
+        // The preview strip leads the section, over the skin choice, in the same group.
         let first = Row::ALL
             .iter()
             .find(|row| row.section() == section::SKIN)
             .expect("the section has rows");
-        assert_eq!(*first, Row::Skin);
+        assert_eq!(*first, Row::SkinPreview);
+        assert_eq!(Row::SkinPreview.group(), Row::Skin.group());
+        assert_eq!(skin_row(), index_of(Row::SkinPreview) + 1);
+        let (rows, s) = rows();
+        let specs = rows.specs(&s);
+        assert_eq!(specs[index_of(Row::SkinPreview)].kind, RowKind::Strip);
+        assert_eq!(
+            specs[index_of(Row::SkinPreview)].group,
+            specs[skin_row()].group
+        );
         // Every section has rows, and a row's index is its place in `Row::ALL`.
         for s in (0..SECTIONS).filter(|s| *s != section::TABLET) {
             // The tablet section's rows follow `Row::ALL` (`super::otd`).
@@ -4309,6 +4346,42 @@ mod tests {
         for (i, row) in Row::ALL.iter().enumerate() {
             assert_eq!(*row as usize, i);
         }
+    }
+
+    fn index_of(row: Row) -> usize {
+        Row::ALL.iter().position(|r| *r == row).unwrap()
+    }
+
+    #[test]
+    fn the_version_line_is_a_status_row_above_the_updater_button() {
+        let (rows, s) = rows();
+        let specs = rows.specs(&s);
+        let version = index_of(Row::UpdatesVersion);
+        assert_eq!(version + 1, index_of(Row::UpdatesStatus));
+        assert_eq!(
+            specs[version].group,
+            specs[index_of(Row::UpdatesStatus)].group
+        );
+        assert!(matches!(
+            specs[version].kind,
+            RowKind::Status { selected: 0, tones } if tones.len() == super::super::updates::BADGE_KEYS.len()
+        ));
+        let localizer = Localizer::builtin().unwrap();
+        localizer.set_language("en").unwrap();
+        let labels = rows.labels(&localizer);
+        let row = &labels.rows[version];
+        assert!(
+            row.label
+                .contains(&format!("Version {}", env!("CARGO_PKG_VERSION"))),
+            "{}",
+            row.label
+        );
+        assert_eq!(row.options.len(), super::super::updates::BADGE_KEYS.len());
+        assert_eq!(row.options[0], "Up to date");
+        // Neither the version line nor the strip is a search result.
+        let texts = Rows::search_texts(&localizer);
+        assert!(texts[version].is_empty());
+        assert!(texts[index_of(Row::SkinPreview)].is_empty());
     }
 
     #[test]

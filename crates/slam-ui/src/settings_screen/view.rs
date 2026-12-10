@@ -12,7 +12,7 @@ use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 use super::{
     AreaPreview, BUTTON_CELLS, Conflict, EDGE_FIRST, EDGE_LAST, FIELD_CELLS, FIELD_HINT_CELLS,
     GROUP_HEAD_CELLS, KeyValue, MAX_ROWS, MAX_SECTIONS, MouseKey, NOTE_CELLS, PREVIEW_LINES,
-    RowKind, RowSpec, RowWidget, SECTION_HEAD_CELLS, SettingsLayout, SettingsScreen,
+    RowKind, RowSpec, RowWidget, SECTION_HEAD_CELLS, STRIP_CELLS, SettingsLayout, SettingsScreen,
     SettingsSnapshot, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS, icons,
 };
 use crate::anim::{Towards, ease_out_cubic};
@@ -373,6 +373,9 @@ enum RowView {
     Button(Line),
     Note,
     Preview,
+    Strip,
+    /// The badges of a status row, one per option.
+    Status(Vec<BadgeView>),
     Toggle(ToggleView),
     Slider(SliderView),
     Dropdown(DropdownView),
@@ -386,6 +389,8 @@ enum RowView {
 fn view_cells(view: &RowView, hinted: bool) -> u16 {
     match view {
         RowView::Note | RowView::Preview => NOTE_CELLS,
+        RowView::Strip => STRIP_CELLS,
+        RowView::Status(_) => NOTE_CELLS,
         RowView::Button(_) | RowView::Action(_) => BUTTON_CELLS,
         RowView::Tile(_) => TILE_CELLS,
         RowView::Toggle(_) if hinted => TOGGLE_HINT_CELLS,
@@ -393,6 +398,24 @@ fn view_cells(view: &RowView, hinted: bool) -> u16 {
         _ if hinted => FIELD_HINT_CELLS,
         _ => FIELD_CELLS,
     }
+}
+
+/// Where the sprite strip ([`RowKind::Strip`]) is on screen, as of the last
+/// [`SettingsView::push`]: the application draws its sprites over it.
+///
+/// Nothing clips the sprites, so the application draws only those that lie within
+/// `content` (the list's visible area): a strip scrolled partly under the header or off the
+/// bottom shows its plate (clipped by the screen) and no sprites until it is whole again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StripPlacement {
+    /// The strip's plate, pixels.
+    pub rect: Rect,
+    /// The list's visible area, pixels.
+    pub content: Rect,
+    /// The screen's opacity (its transition) times the visible share of the strip.
+    pub opacity: f32,
+    /// The pointer is over the visible part of the plate.
+    pub hovered: bool,
 }
 
 /// How much larger than a row's text a section header's is (ADR-0133).
@@ -540,6 +563,8 @@ pub struct SettingsView {
     /// Per row: where the search's words are in the name and the hint lines (byte ranges).
     marks: Vec<RowMarks>,
     marks_seen: SearchQuery,
+    /// Where the sprite strip was drawn by the last [`Self::push`].
+    strip: Option<StripPlacement>,
     /// Per row: the whole text of its hint lines.
     hint_full: Vec<Vec<String>>,
     /// The typing feedback of the search text (ADR-0167).
@@ -645,6 +670,16 @@ impl SettingsView {
                     )),
                     RowKind::Note => RowView::Note,
                     RowKind::Preview => RowView::Preview,
+                    RowKind::Strip => RowView::Strip,
+                    RowKind::Status { tones, .. } => RowView::Status(
+                        tones
+                            .iter()
+                            .zip(&row.options)
+                            .map(|(kind, text)| {
+                                BadgeView::new(Arc::clone(&registry), theme, *kind, text)
+                            })
+                            .collect(),
+                    ),
                     RowKind::Toggle { .. } => RowView::Toggle(ToggleView::new(theme)),
                     RowKind::Slider { step, .. } => {
                         let view = SliderView::new(
@@ -695,7 +730,11 @@ impl SettingsView {
                 let hint = labels.rows.get(i).map_or("", |r| r.hint.as_str());
                 let inline = matches!(
                     spec.kind,
-                    RowKind::Toggle { .. } | RowKind::Note | RowKind::Preview
+                    RowKind::Toggle { .. }
+                        | RowKind::Note
+                        | RowKind::Preview
+                        | RowKind::Strip
+                        | RowKind::Status { .. }
                 );
                 (!inline && !hint.is_empty()).then(|| {
                     TooltipView::new(Arc::clone(&registry), theme, &labels.help_mark, hint)
@@ -780,6 +819,7 @@ impl SettingsView {
                 .collect(),
             marks: vec![RowMarks::default(); rows.len()],
             marks_seen: SearchQuery::default(),
+            strip: None,
             hint_full: (0..rows.len())
                 .map(|i| {
                     labels
@@ -1026,7 +1066,10 @@ impl SettingsView {
                 width: (inner.width - track).max(0.0),
                 ..inner
             }
-        } else if matches!(view, Some(RowView::Note | RowView::Preview)) {
+        } else if matches!(
+            view,
+            Some(RowView::Note | RowView::Preview | RowView::Strip | RowView::Status(_))
+        ) {
             inner
         } else {
             layout.label(slot)
@@ -1376,7 +1419,14 @@ impl SettingsView {
                 .views
                 .iter()
                 .map(|view| match view {
-                    RowView::Toggle(_) | RowView::Key | RowView::Note | RowView::Preview => 0,
+                    RowView::Toggle(_)
+                    | RowView::Key
+                    | RowView::Note
+                    | RowView::Preview
+                    | RowView::Strip => 0,
+                    RowView::Status(badges) => {
+                        badges.iter().map(|b| b.request_glyphs(glyphs)).sum()
+                    }
                     RowView::Segmented(v) => v.request_glyphs(glyphs),
                     RowView::Action(v) => v.request_glyphs(glyphs),
                     RowView::Tile(v) => v.request_glyphs(glyphs),
@@ -1401,6 +1451,69 @@ impl SettingsView {
             })
     }
 
+    /// Draws the sprite strip's plate at `slot` (clipped to the content area, as the cards
+    /// are) and records where it is for [`Self::strip`].
+    fn push_strip(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        white: AtlasRegion,
+        layout: &SettingsLayout,
+        slot: usize,
+        snapshot: &SettingsSnapshot,
+        opacity: f32,
+    ) {
+        let (theme, scale) = (self.theme, layout.scale);
+        let rect = layout.inner(slot, STRIP_CELLS);
+        let content = layout.content();
+        let top = rect.y.max(content.y);
+        let bottom = (rect.y + rect.height).min(content.y + content.height);
+        if bottom <= top || rect.height <= 0.0 {
+            return;
+        }
+        let share = ((bottom - top) / rect.height).clamp(0.0, 1.0);
+        let clipped = Rect {
+            y: top,
+            height: bottom - top,
+            ..rect
+        };
+        let hovered = clipped.contains(snapshot.pointer[0], snapshot.pointer[1]);
+        draw(
+            shapes,
+            white,
+            &clipped,
+            faded(theme.bg[0], opacity),
+            Look::Round,
+            &theme,
+            scale,
+        );
+        if hovered {
+            let width = theme.focus_ring_width * scale;
+            shapes.push_shape(&Shape {
+                radius: theme.button_radius * scale,
+                outline: width,
+                ..Shape::new(
+                    white.texture,
+                    white.uv,
+                    [clipped.x, clipped.y],
+                    [clipped.width, clipped.height],
+                    faded(theme.control_accent, opacity),
+                )
+            });
+        }
+        self.strip = Some(StripPlacement {
+            rect,
+            content,
+            opacity: opacity * share,
+            hovered,
+        });
+    }
+
+    /// Where the sprite strip was drawn by the last [`Self::push`]; `None` when there is no
+    /// strip row, it is out of view or hidden.
+    pub fn strip(&self) -> Option<StripPlacement> {
+        self.strip
+    }
+
     /// Writes the screen at `pose` on a `width` × `height` window: rectangles into `shapes`
     /// (tinting `white`, an opaque white image) and texts into `text` (drawn with the MSDF
     /// shader). Allocation-free once warm and once the batches have room.
@@ -1420,6 +1533,7 @@ impl SettingsView {
         white: AtlasRegion,
         now_ns: u64,
     ) -> Option<(u32, u32)> {
+        self.strip = None;
         let frame = Frame { width, height };
         if frame != self.frame {
             self.frame = frame;
@@ -1948,6 +2062,12 @@ impl SettingsView {
                 }
                 continue;
             }
+            if matches!(self.views[i], RowView::Strip) {
+                if layout.touches(slot, cells) && !covered(slot, cells) {
+                    self.push_strip(shapes, white, &layout, slot, snapshot, opacity);
+                }
+                continue;
+            }
             if !layout.touches(slot, cells) || covered(slot, cells) {
                 continue;
             }
@@ -1969,6 +2089,35 @@ impl SettingsView {
                     glyphs,
                     &theme,
                 );
+                continue;
+            }
+            if let RowView::Status(badges) = &mut self.views[i] {
+                // The line at the left, the badge at the right end, centred on the line.
+                push_left(
+                    text,
+                    &self.labels[i],
+                    &boxes.inner,
+                    0.0,
+                    faded(theme.text, opacity),
+                    glyphs,
+                    &theme,
+                );
+                let RowWidget::Status(shown) = snapshot.widgets[i] else {
+                    continue;
+                };
+                if let Some(badge) = badges.get_mut(shown) {
+                    let [width, height] = badge.size(scale);
+                    badge.push(
+                        shapes,
+                        text,
+                        glyphs,
+                        boxes.inner.x + boxes.inner.width - width,
+                        boxes.inner.y + (boxes.inner.height - height) / 2.0,
+                        scale,
+                        opacity,
+                        white,
+                    );
+                }
                 continue;
             }
             let focused = i == snapshot.focus && snapshot.keyboard_focus;

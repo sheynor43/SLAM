@@ -2431,3 +2431,153 @@ fn the_search_words_are_found_in_the_shown_text_whatever_the_case_or_layout() {
     );
     assert_eq!(out[..2], [(4, 9), (0, 3)]);
 }
+
+fn strip_row(section: usize) -> RowSpec {
+    RowSpec {
+        section,
+        kind: RowKind::Strip,
+        restart_required: false,
+        group: 0,
+    }
+}
+
+fn strip_screen() -> (SettingsScreen, SettingsView) {
+    let rows = [toggle(0, false), strip_row(0), toggle(0, false)];
+    let labels = SettingsLabels {
+        sections: vec!["A".to_owned()],
+        ..SettingsLabels::default()
+    };
+    let view = SettingsView::new(
+        Arc::new(slam_text::FontRegistry::with_builtin()),
+        theme(),
+        &rows,
+        &labels,
+    );
+    (SettingsScreen::new(&rows, 1), view)
+}
+
+#[test]
+fn a_strip_row_takes_no_focus_pointer_or_action() {
+    let (mut s, _) = strip_screen();
+    s.focus = 1;
+    for i in [
+        SettingsInput::Activate,
+        SettingsInput::Left,
+        SettingsInput::Right,
+    ] {
+        assert_eq!(input(&mut s, i), None);
+    }
+    let l = layout();
+    let (x, y) = centre(l.row(s.slot(1)));
+    assert_eq!(input(&mut s, SettingsInput::PointerPress { x, y }), None);
+}
+
+#[test]
+fn the_strip_is_placed_inside_its_card_and_the_list() {
+    let (s, mut view) = strip_screen();
+    let plain = push_view(&mut view, &s.snapshot());
+    let placed = view.strip().expect("the strip is in view");
+    let l = layout();
+    let slot = s.slot(1);
+    assert_eq!(placed.rect, l.inner(slot, STRIP_CELLS));
+    assert_eq!(placed.rect.height, f32::from(STRIP_CELLS) * l.cell());
+    assert_eq!(placed.content, l.content());
+    let card = l.card(s.slot(0), s.slot(2), TOGGLE_CELLS);
+    assert!(placed.rect.x >= card.x && placed.rect.x + placed.rect.width <= card.x + card.width);
+    assert!(placed.rect.y >= card.y && placed.rect.y + placed.rect.height <= card.y + card.height);
+    assert!(placed.opacity > 0.99 && !placed.hovered);
+    // The pointer over it: the outline is one more shape and `hovered` is set.
+    let mut hover = s.snapshot();
+    hover.pointer = [placed.rect.x + 5.0, placed.rect.y + 5.0];
+    let hovered = push_view(&mut view, &hover);
+    assert_eq!(hovered, plain + 1);
+    assert!(view.strip().unwrap().hovered);
+}
+
+#[test]
+fn the_strip_is_gone_when_hidden_or_scrolled_out() {
+    let (mut s, mut view) = strip_screen();
+    s.set_hidden(1, true);
+    push_view(&mut view, &s.snapshot());
+    assert_eq!(view.strip(), None);
+    s.set_hidden(1, false);
+    let mut far = s.snapshot();
+    far.scroll = 1000.0;
+    push_view(&mut view, &far);
+    assert_eq!(view.strip(), None);
+    // Half scrolled out: still there, with the visible share in its opacity.
+    let mut half = s.snapshot();
+    half.scroll = s.slot(1) as f32 + f32::from(STRIP_CELLS) / 2.0 + 3.0;
+    push_view(&mut view, &half);
+    if let Some(placed) = view.strip() {
+        assert!(placed.opacity < 1.0);
+        assert!(placed.rect.y < placed.content.y);
+    }
+}
+
+const TONES: &[BadgeKind] = &[BadgeKind::Recommended, BadgeKind::New];
+
+fn status_row(selected: usize) -> RowSpec {
+    RowSpec {
+        section: 0,
+        kind: RowKind::Status {
+            tones: TONES,
+            selected,
+        },
+        restart_required: false,
+        group: 0,
+    }
+}
+
+#[test]
+fn a_status_row_is_inert_and_follows_set_status() {
+    let rows = [toggle(0, false), status_row(0), toggle(0, false)];
+    let mut s = SettingsScreen::new(&rows, 1);
+    assert_eq!(s.snapshot().widgets[1], RowWidget::Status(0));
+    s.focus = 1;
+    for i in [
+        SettingsInput::Activate,
+        SettingsInput::Left,
+        SettingsInput::Right,
+    ] {
+        assert_eq!(input(&mut s, i), None);
+    }
+    s.set_status(1, 1);
+    assert_eq!(s.snapshot().widgets[1], RowWidget::Status(1));
+    // Not a status row: nothing happens.
+    s.set_status(0, 1);
+    assert_eq!(
+        s.snapshot().widgets[0],
+        RowWidget::Toggle(Toggle::new(false))
+    );
+    // The row takes a note's height.
+    assert_eq!(row_cells(&s.snapshot().widgets[1], false), NOTE_CELLS);
+}
+
+#[test]
+fn a_status_row_draws_its_badge_and_a_different_option_draws_another() {
+    let rows = [status_row(0)];
+    let mut labels = SettingsLabels {
+        sections: vec!["A".to_owned()],
+        ..SettingsLabels::default()
+    };
+    labels.rows = vec![RowLabels {
+        label: "Version 1".into(),
+        options: vec!["UP TO DATE".into(), "NEW".into()],
+        ..RowLabels::default()
+    }];
+    let mut view = SettingsView::new(
+        Arc::new(slam_text::FontRegistry::with_builtin()),
+        theme(),
+        &rows,
+        &labels,
+    );
+    let mut s = SettingsScreen::new(&rows, 1);
+    let (shapes0, _, _) = push_view_split(&mut view, &s.snapshot());
+    s.set_status(0, 1);
+    let (shapes1, _, _) = push_view_split(&mut view, &s.snapshot());
+    assert_eq!(shapes0, shapes1);
+    s.set_status(0, 7);
+    let (shapes2, _, _) = push_view_split(&mut view, &s.snapshot());
+    assert_eq!(shapes2 + 1, shapes0);
+}

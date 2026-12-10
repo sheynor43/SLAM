@@ -149,7 +149,8 @@ const MAX_TEXTURES: usize = 16
     + MAX_BACKGROUNDS as usize
     + crate::thumbnails::MAX_HANDLES as usize
     + crate::menu_cursor::MAX_CURSOR_TEXTURES as usize
-    + crate::ranking_skin::MAX_RANKING_TEXTURES as usize;
+    + crate::ranking_skin::MAX_RANKING_TEXTURES as usize
+    + crate::skin_preview::MAX_PREVIEW_TEXTURES as usize;
 /// Rectangles of one frame: the buttons or rows of up to two layers (each a few layers deep,
 /// ADR-0136), the FPS counter's
 /// box, two backgrounds of each layer, the language curtain (ADR-0091) and the intro's
@@ -161,6 +162,7 @@ const MAX_SHAPES: usize = 1024
     + slam_ui::curtain::MAX_SPRITES
     + 1
     + crate::menu_cursor::MAX_MENU_CURSOR_SHAPES
+    + crate::skin_preview::MAX_PREVIEW_SHAPES
     + slam_ui::results::stable::MAX_STABLE_SPRITES
     + slam_ui::results::stable::MAX_HEALTH_SEGMENTS
     + 16
@@ -393,6 +395,9 @@ pub struct ShellSnapshot {
     /// The menu skin's results screen images (ADR-0158) and the tick that made them.
     pub ranking: crate::ranking_skin::RankingSkin,
     pub ranking_seq: u32,
+    /// The skin preview strip's images (ADR-0210) and the tick that made them.
+    pub skin_preview: crate::skin_preview::PreviewSkin,
+    pub skin_preview_seq: u32,
     /// Where the active HUD layout puts the results screen's parts (ADR-0199).
     pub results_placement: slam_ui::results::ResultsPlacement,
     /// The volume overlay over the screens and the play (ADR-0145).
@@ -632,6 +637,10 @@ pub struct ShellState {
     skin_cursor: Option<crate::menu_cursor::SkinCursorLink>,
     /// Loads the skin's results screen images (ADR-0158); without it the screen is SLAM's.
     ranking_link: Option<crate::ranking_skin::RankingLink>,
+    /// Loads the images of the settings panel's skin preview strip while the panel is open.
+    preview_link: Option<crate::skin_preview::PreviewLink>,
+    /// What the strip was last asked to show.
+    preview_wish: Option<Arc<crate::skin_preview::PreviewWish>>,
     /// Asks for the selected difficulty's statistics; without a library thread `None`.
     details: Option<DetailsPicker>,
     /// The startup intro until it is over; `None` when off (ADR-0114).
@@ -756,6 +765,8 @@ impl ShellState {
             menu_skin: None,
             skin_cursor: None,
             ranking_link: None,
+            preview_link: None,
+            preview_wish: None,
             menu_skin_of: (None, None, 0),
             skin_watch: None,
             skin_watch_of: (None, None, None),
@@ -929,6 +940,11 @@ impl ShellState {
 
     pub fn with_ranking_link(mut self, link: crate::ranking_skin::RankingLink) -> ShellState {
         self.ranking_link = Some(link);
+        self
+    }
+
+    pub fn with_preview_link(mut self, link: crate::skin_preview::PreviewLink) -> ShellState {
+        self.preview_link = Some(link);
         self
     }
 
@@ -2179,6 +2195,26 @@ impl ShellState {
         self.menu_skin.as_ref()
     }
 
+    /// What the settings panel's skin preview shows: the menu skin and the profile chosen
+    /// over it. The same `Arc` until either changes (a reload, ADR-0200, makes a new one).
+    fn skin_preview_wish(&mut self) -> Arc<crate::skin_preview::PreviewWish> {
+        let skin = self.menu_skin().cloned();
+        let settings = self.editing.as_ref().unwrap_or(&self.settings);
+        if let Some(wish) = &self.preview_wish
+            && crate::skin_watch::same_folder(wish.skin.as_ref(), skin.as_ref())
+            && wish.profile_name.as_deref() == settings.skin.profile.as_deref()
+        {
+            return Arc::clone(wish);
+        }
+        let wish = Arc::new(crate::skin_preview::PreviewWish {
+            skin,
+            profile_name: settings.skin.profile.clone(),
+            profile: live::skin_profile(settings),
+        });
+        self.preview_wish = Some(Arc::clone(&wish));
+        wish
+    }
+
     /// Notes the sounds the pause or fail menu asked for (ADR-0157): they play as the other
     /// menus' sounds (ADR-0120).
     pub fn note_menu_cues(&mut self, cues: MenuCues) {
@@ -3295,6 +3331,15 @@ impl ShellState {
             }
             None => Default::default(),
         };
+        // The skin preview strip's images, while the settings panel is open (ADR-0210).
+        let preview_wish = self.panel.is_some().then(|| self.skin_preview_wish());
+        if self.panel.is_none() {
+            self.preview_wish = None;
+        }
+        if let Some(link) = &mut self.preview_link {
+            snapshot.skin_preview = link.tick(preview_wish.as_ref());
+            snapshot.skin_preview_seq = link.seq();
+        }
         snapshot.ranking.style = self.live_settings().general.results_style;
         let ranking_art = snapshot.ranking.stable().then_some(snapshot.ranking.art);
         if ranking_art != self.ranking_art {
@@ -5351,6 +5396,8 @@ struct View<B: render::Backend> {
     menu_cursor: crate::menu_cursor::MenuCursorView,
     /// The skin's results screen images (ADR-0158).
     ranking: crate::ranking_skin::RankingView,
+    /// The settings panel's skin preview strip (ADR-0210).
+    skin_preview: crate::skin_preview::PreviewView,
     /// The pointer's smoothed place for the parallax (ADR-0132).
     parallax: crate::parallax::Parallax,
     _quit: crate::bench::QuitOnDrop,
@@ -5578,6 +5625,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         self.menu_cursor.process(&mut r.device, &mut r.textures);
         self.ranking.process(&mut r.device, &mut r.textures);
         self.ranking.acknowledge(snapshot.ranking_seq);
+        self.skin_preview.process(&mut r.device, &mut r.textures);
+        self.skin_preview.acknowledge(snapshot.skin_preview_seq);
         self.builder_textures
             .process(&mut r.device, &mut r.textures);
         if let Some(views) = &mut self.profile_views
@@ -6031,6 +6080,11 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 r.white,
                 info.wait.woke_ns,
             );
+            // The skin preview's sprites over the strip the panel just drew.
+            if let Some(strip) = self.settings.strip() {
+                self.skin_preview
+                    .push(&mut self.shapes, &strip, &snapshot.skin_preview);
+            }
             // The tab's tooltip over the rows' texts.
             if let Some((shapes_at, text_at)) = tip {
                 ends[layers] = (shapes_at, text_at, false);
@@ -6964,6 +7018,21 @@ fn run_with<B: render::Backend>(
             None
         }
     };
+    // The settings panel's skin preview images; it ends once the update side drops its link.
+    let mut preview_thread = None;
+    let mut preview_shown = None;
+    let preview_uploads = match crate::skin_preview::spawn(&TextureLoaderConfig::new(limits)) {
+        Ok((link, uploads, shown, thread)) => {
+            state = state.with_preview_link(link);
+            preview_thread = Some(thread);
+            preview_shown = Some(shown);
+            Some(uploads)
+        }
+        Err(e) => {
+            tracing::warn!("skin preview: cannot start the loader: {e}");
+            None
+        }
+    };
     // Files dropped on the window are imported on a thread of their own (ADR-0169).
     // Held until the game ends: dropping it closes the channel of a second launch (ADR-0204).
     let mut _instance_listener = None;
@@ -7269,6 +7338,7 @@ fn run_with<B: render::Backend>(
         )
         .with_shown_opt(cursor_shown),
         ranking: crate::ranking_skin::RankingView::new(ranking_uploads, ranking_shown),
+        skin_preview: crate::skin_preview::PreviewView::new(preview_uploads, preview_shown),
         parallax: crate::parallax::Parallax::new(window.pointer(), scale_for_parallax),
         _quit: crate::bench::QuitOnDrop(window.quit_handle()),
     };
@@ -7370,6 +7440,9 @@ fn run_with<B: render::Backend>(
         let _ = thread.join();
     }
     if let Some(thread) = ranking_thread {
+        let _ = thread.join();
+    }
+    if let Some(thread) = preview_thread {
         let _ = thread.join();
     }
     if let Some(thread) = builder_thread {

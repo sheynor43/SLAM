@@ -16,6 +16,7 @@ use slam_ui::settings_screen::{
     SettingsLabels, SettingsLayout, SettingsScreen, SettingsView,
 };
 use slam_ui::theme::Theme;
+use slam_ui::widgets::BadgeKind;
 use slam_ui::widgets::DropdownView;
 
 slam_testkit::install_counting_allocator!();
@@ -1178,5 +1179,98 @@ fn buttons_tiles_holds_and_the_search_ui_run_without_allocating() {
     }
     assert_no_alloc(|| {
         sweep(&mut screen, &mut |s| frame(s, &mut glyphs));
+    });
+}
+
+/// The sprite strip row draws and reports its place without allocating, hovered or not.
+#[test]
+fn the_strip_row_draws_without_allocating() {
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let limits = Limits {
+        max_texture_size: 4096,
+        max_uniform_block_size: 16384,
+        max_uniform_buffer_slots: 12,
+        max_texture_slots: 16,
+    };
+    let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(limits)).unwrap();
+    let theme = Theme::default();
+    let specs = [
+        RowSpec {
+            section: 0,
+            kind: RowKind::Strip,
+            restart_required: false,
+            group: 0,
+        },
+        RowSpec {
+            section: 0,
+            kind: RowKind::Toggle { value: true },
+            restart_required: false,
+            group: 0,
+        },
+        RowSpec {
+            section: 0,
+            kind: RowKind::Status {
+                tones: &[BadgeKind::Recommended, BadgeKind::New],
+                selected: 0,
+            },
+            restart_required: false,
+            group: 0,
+        },
+    ];
+    let mut screen = SettingsScreen::new(&specs, 1);
+    let status = RowLabels {
+        label: "Version 0.1.5-alpha".into(),
+        options: vec!["UP TO DATE".into(), "UPDATE AVAILABLE".into()],
+        ..labels().rows[0].clone()
+    };
+    let labels = SettingsLabels {
+        sections: vec!["Skin".into()],
+        groups: vec!["Group".into()],
+        rows: vec![labels().rows[0].clone(), labels().rows[0].clone(), status],
+        ..SettingsLabels::default()
+    };
+    let mut view = SettingsView::new(registry, theme, &specs, &labels);
+    let white = AtlasRegion {
+        texture: TextureId(0),
+        origin: Origin::new(0, 0),
+        size: Extent::new(1, 1),
+        uv: UvRect::FULL,
+    };
+    let (mut shapes, mut text) = (
+        ShapeBatch::with_capacity(256),
+        SpriteBatch::with_capacity(1024),
+    );
+    let mut frame =
+        |view: &mut SettingsView, screen: &SettingsScreen, pointer: [f32; 2], glyphs: &mut _| {
+            shapes.clear();
+            text.clear();
+            let mut snapshot = screen.snapshot();
+            snapshot.pointer = pointer;
+            view.push(
+                &mut shapes,
+                &mut text,
+                glyphs,
+                1280.0,
+                720.0,
+                &snapshot,
+                Pose::SHOWN,
+                white,
+                next_now(),
+            );
+            std::hint::black_box(view.strip());
+        };
+    for _ in 0..2 {
+        for option in [0, 1] {
+            screen.set_status(2, option);
+            frame(&mut view, &screen, [0.0, 0.0], &mut glyphs);
+            frame(&mut view, &screen, [400.0, 200.0], &mut glyphs);
+        }
+    }
+    assert_no_alloc(|| {
+        for i in 0..10 {
+            screen.set_status(2, i % 2);
+            frame(&mut view, &screen, [0.0, 0.0], &mut glyphs);
+            frame(&mut view, &screen, [400.0, 200.0], &mut glyphs);
+        }
     });
 }

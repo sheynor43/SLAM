@@ -15,17 +15,17 @@ use crate::song_select::filter::with_term_pairs;
 use crate::song_select::{SearchQuery, ease_scroll};
 use crate::theme::Theme;
 use crate::widgets::{
-    Button, ButtonAction, ButtonInput, ButtonKind, ButtonLayout, Dropdown, DropdownAction,
-    DropdownInput, DropdownLayout, KeyBind, KeyBindAction, KeyBindInput, KeyBindLayout, Segmented,
-    SegmentedAction, SegmentedInput, SegmentedLayout, Slider, SliderAction, SliderInput,
-    SliderLayout, Toggle, ToggleAction, ToggleInput, ToggleLayout,
+    BadgeKind, Button, ButtonAction, ButtonInput, ButtonKind, ButtonLayout, Dropdown,
+    DropdownAction, DropdownInput, DropdownLayout, KeyBind, KeyBindAction, KeyBindInput,
+    KeyBindLayout, Segmented, SegmentedAction, SegmentedInput, SegmentedLayout, Slider,
+    SliderAction, SliderInput, SliderLayout, Toggle, ToggleAction, ToggleInput, ToggleLayout,
 };
 
 pub mod icons;
 pub mod panel;
 pub mod view;
 
-pub use view::{KeyLabels, RowLabels, SettingsLabels, SettingsView};
+pub use view::{KeyLabels, RowLabels, SettingsLabels, SettingsView, StripPlacement};
 
 /// Most rows; more are ignored.
 pub const MAX_ROWS: usize = 340;
@@ -45,6 +45,8 @@ pub const GROUP_TAIL_CELLS: u16 = 2;
 pub const CARD_TAIL_CELLS: u16 = 1;
 /// Cells of a note line.
 pub const NOTE_CELLS: u16 = 4;
+/// Cells of a sprite strip (the skin preview): 128 reference pixels at the default cell.
+pub const STRIP_CELLS: u16 = 16;
 /// Cells of a row with its name above its control (slider, dropdown, key, button).
 pub const FIELD_CELLS: u16 = 10;
 /// Cells of a row with its name above its control and a hint line under it.
@@ -62,6 +64,8 @@ pub const WHEEL_CELLS: f32 = 6.0;
 pub fn row_cells(widget: &RowWidget, hinted: bool) -> u16 {
     match widget {
         RowWidget::Note | RowWidget::Preview => NOTE_CELLS,
+        RowWidget::Strip => STRIP_CELLS,
+        RowWidget::Status(_) => NOTE_CELLS,
         RowWidget::Button | RowWidget::Primary | RowWidget::Hold(_) => BUTTON_CELLS,
         RowWidget::Tile => TILE_CELLS,
         RowWidget::Toggle(_) if hinted => TOGGLE_HINT_CELLS,
@@ -89,7 +93,10 @@ pub struct AreaPreview {
 
 /// Rows that take no focus, pointer or action.
 fn is_inert(widget: &RowWidget) -> bool {
-    matches!(widget, RowWidget::Note | RowWidget::Preview)
+    matches!(
+        widget,
+        RowWidget::Note | RowWidget::Preview | RowWidget::Strip | RowWidget::Status(_)
+    )
 }
 
 /// A mouse button, as the screen names it; the application converts to and from its own.
@@ -167,6 +174,17 @@ pub enum RowKind {
     /// The tablet-area preview (see [`AreaPreview`]), drawn over this row's slot and the
     /// next [`PREVIEW_LINES`]` - 1`: never focused, never pointed at, never gives an action.
     Preview,
+    /// A strip the application draws sprites over (the skin preview): the screen reserves
+    /// [`STRIP_CELLS`] cells across the card, draws its plate and tells where it is
+    /// ([`SettingsView::strip`]). Never focused, never pointed at, never gives an action.
+    Strip,
+    /// A line of text (the row's [`RowLabels::label`]) with a badge at its right end: the
+    /// badge shows `selected` of the row's [`RowLabels::options`], tinted by the same
+    /// index of `tones`. Never focused, never pointed at, never gives an action.
+    Status {
+        tones: &'static [BadgeKind],
+        selected: usize,
+    },
     Toggle {
         value: bool,
     },
@@ -211,6 +229,9 @@ pub enum RowWidget {
     Hold(Button),
     Note,
     Preview,
+    Strip,
+    /// The badge shown, an index into the row's options.
+    Status(usize),
     Toggle(Toggle),
     Slider(Slider),
     Dropdown(Dropdown),
@@ -953,6 +974,8 @@ pub fn widget_of(kind: RowKind) -> RowWidget {
         }
         RowKind::Note => RowWidget::Note,
         RowKind::Preview => RowWidget::Preview,
+        RowKind::Strip => RowWidget::Strip,
+        RowKind::Status { selected, .. } => RowWidget::Status(selected),
         RowKind::Toggle { value } => RowWidget::Toggle(Toggle::new(value)),
         RowKind::Slider {
             min,
@@ -1631,6 +1654,14 @@ impl SettingsScreen {
         }
     }
 
+    /// Sets the badge a status row shows (an index into its options; out of range shows
+    /// none).
+    pub fn set_status(&mut self, row: usize, selected: usize) {
+        if let Some(RowWidget::Status(shown)) = self.widgets[..self.len].get_mut(row) {
+            *shown = selected;
+        }
+    }
+
     /// Sets what the area preview row draws.
     pub fn set_preview(&mut self, preview: AreaPreview) {
         self.preview = preview;
@@ -1823,7 +1854,9 @@ impl SettingsScreen {
                 );
                 return None;
             }
-            RowWidget::Note | RowWidget::Preview => return None,
+            RowWidget::Note | RowWidget::Preview | RowWidget::Strip | RowWidget::Status(_) => {
+                return None;
+            }
             RowWidget::Button | RowWidget::Primary | RowWidget::Tile => {
                 return matches!(
                     input,

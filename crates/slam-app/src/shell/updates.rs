@@ -4,6 +4,7 @@
 
 use slam_ui::i18n::{FluentArgs, Localizer};
 use slam_ui::settings_screen::SettingsScreen;
+use slam_ui::widgets::BadgeKind;
 
 use super::rows::Row;
 use crate::update::{Channel, Command, Event, Failure, State, Updater};
@@ -21,6 +22,43 @@ pub struct Polled {
     pub toast: Option<u8>,
     /// The files are in place: the application restarts.
     pub installed: bool,
+}
+
+/// The badge of the version line, per state of the updater ([`badge_index`]): the tone and
+/// the key of its text, in the same order.
+pub const BADGE_TONES: [BadgeKind; 8] = [
+    BadgeKind::Recommended,
+    BadgeKind::New,
+    BadgeKind::Experimental,
+    BadgeKind::Experimental,
+    BadgeKind::New,
+    BadgeKind::Unsupported,
+    BadgeKind::Restart,
+    BadgeKind::Experimental,
+];
+pub const BADGE_KEYS: [&str; 8] = [
+    "settings-updates-badge-up-to-date",
+    "settings-updates-badge-available",
+    "settings-updates-badge-checking",
+    "settings-updates-badge-downloading",
+    "settings-updates-badge-ready",
+    "settings-updates-badge-failed",
+    "settings-updates-badge-unavailable",
+    "settings-updates-badge-idle",
+];
+
+/// Which of [`BADGE_KEYS`] says where the update stands.
+pub fn badge_index(state: &State) -> usize {
+    match state {
+        State::UpToDate => 0,
+        State::Available(_) => 1,
+        State::Checking => 2,
+        State::Downloading(_) => 3,
+        State::Ready { .. } => 4,
+        State::Failed(_) => 5,
+        State::Unavailable => 6,
+        State::Idle => 7,
+    }
 }
 
 pub struct UpdatesSection {
@@ -160,6 +198,9 @@ impl UpdatesSection {
             _ => (false, false, false, false),
         };
         let index = |row: Row| Row::ALL.iter().position(|r| *r == row);
+        if let Some(i) = index(Row::UpdatesVersion) {
+            screen.set_status(i, badge_index(&self.state));
+        }
         let mut set = |row: Row, shown: bool| {
             if let Some(i) = index(row) {
                 screen.set_hidden(i, !shown);
@@ -247,6 +288,38 @@ mod tests {
                 .replace(['\u{2068}', '\u{2069}'], ""),
             "Downloading the update: 42%"
         );
+    }
+
+    #[test]
+    fn the_version_badge_has_a_text_and_a_tone_for_every_state() {
+        assert_eq!(BADGE_TONES.len(), BADGE_KEYS.len());
+        let states = [
+            State::Idle,
+            State::Unavailable,
+            State::Checking,
+            State::UpToDate,
+            found(),
+            State::Downloading(1),
+            State::Ready {
+                version: "1".into(),
+            },
+            State::Failed(Failure::Network),
+        ];
+        let mut seen: Vec<usize> = states.iter().map(badge_index).collect();
+        seen.sort_unstable();
+        // Every badge is used by some state, none twice.
+        assert_eq!(seen, (0..BADGE_KEYS.len()).collect::<Vec<_>>());
+        let localizer = Localizer::builtin().unwrap();
+        for language in ["en", "ru"] {
+            localizer.set_language(language).unwrap();
+            for key in BADGE_KEYS {
+                let text = localizer.format(key, None);
+                assert!(
+                    !text.is_empty() && !text.contains("settings-updates"),
+                    "{text}"
+                );
+            }
+        }
     }
 
     #[test]
