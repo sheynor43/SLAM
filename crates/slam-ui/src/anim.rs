@@ -95,6 +95,22 @@ impl Towards {
         }
     }
 
+    /// The value at `now_ns`, or `actual` when the target is not `actual`: the owner
+    /// changed its value without telling the animation, which then has nothing to show.
+    pub(crate) fn shown(
+        &self,
+        actual: f32,
+        now_ns: u64,
+        duration_ns: u64,
+        ease: fn(f32) -> f32,
+    ) -> f32 {
+        if (self.to - actual).abs() > 1e-6 {
+            actual
+        } else {
+            self.at(now_ns, duration_ns, ease)
+        }
+    }
+
     pub(crate) fn rest(value: f32, now_ns: u64) -> Towards {
         Towards {
             from: value,

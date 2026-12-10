@@ -584,6 +584,43 @@ pub struct Theme {
     pub widget_accent_fill: Color,
     /// Fill of an open dropdown list.
     pub widget_popup_fill: Color,
+    /// How long a toggle's knob, a slider's fill eased to a keyboard-set value and a
+    /// segmented control's plate take to move (ADR-0210); scaled by the animation setting.
+    pub control_slide_ms: f32,
+    /// How long a held confirm button (ADR-0210) takes to fill. Not scaled by the animation
+    /// setting and not instant with the animations off: the ring shows time.
+    pub hold_confirm_ms: f32,
+    /// How long a released, unfinished hold takes to drain; scaled, instant with the
+    /// animations off.
+    pub hold_cancel_ms: f32,
+    /// The size of a pressed button, as a part of its size (1 with the animations off or reduced).
+    pub control_press_scale: f32,
+    /// The keyboard focus ring: its width and the gap between it and the control.
+    pub focus_ring_width: f32,
+    pub focus_ring_gap: f32,
+    /// Diameter of the dot that marks a setting changed from its default.
+    pub changed_dot_size: f32,
+    /// Height of a link tile and the size of its icon.
+    pub link_tile_height: f32,
+    pub link_tile_icon: f32,
+    /// A tooltip opens after the pointer rests on its mark for `tooltip_delay_ms` (a delay,
+    /// not motion: not scaled by the animation setting) and fades in or out in
+    /// `tooltip_fade_ms` (scaled). Its text wraps at `tooltip_max_width`; the "?" mark is
+    /// `tooltip_mark_size` across and the popup sits `tooltip_gap` from it.
+    pub tooltip_delay_ms: f32,
+    pub tooltip_fade_ms: f32,
+    pub tooltip_max_width: f32,
+    pub tooltip_mark_size: f32,
+    pub tooltip_gap: f32,
+    /// A badge's text size, its horizontal padding (the vertical one is half of it) and the
+    /// opacity of its tinted plate.
+    pub badge_text_size: f32,
+    pub badge_pad: f32,
+    pub badge_plate_alpha: f32,
+    /// The gap between a text field and its error line.
+    pub text_field_error_gap: f32,
+    /// How far a segmented control's selected plate is inset from its track.
+    pub segmented_inset: f32,
     /// Margin around the settings screen, and the gap below its title.
     pub settings_margin: f32,
     /// Size of the settings screen's title.
@@ -1280,6 +1317,25 @@ impl Theme {
             widget_value_gap: 16.0,
             widget_accent_fill: alpha(p.primary, 0.85),
             widget_popup_fill: alpha(p.raised(), 0.97),
+            control_slide_ms: 180.0,
+            hold_confirm_ms: 1000.0,
+            hold_cancel_ms: 150.0,
+            control_press_scale: 0.96,
+            focus_ring_width: 2.0,
+            focus_ring_gap: 2.0,
+            changed_dot_size: 6.0,
+            link_tile_height: 72.0,
+            link_tile_icon: 28.0,
+            segmented_inset: 3.0,
+            tooltip_delay_ms: 400.0,
+            tooltip_fade_ms: 120.0,
+            tooltip_max_width: 280.0,
+            tooltip_mark_size: 18.0,
+            tooltip_gap: 6.0,
+            badge_text_size: 11.0,
+            badge_pad: 6.0,
+            badge_plate_alpha: 0.18,
+            text_field_error_gap: 4.0,
             settings_margin: 32.0,
             settings_title_size: 40.0,
             settings_tab_size: 48.0,
@@ -1646,6 +1702,9 @@ impl Theme {
             results_hover_ms,
             results_scroll_ms,
             song_footer_away_ms,
+            control_slide_ms,
+            hold_cancel_ms,
+            tooltip_fade_ms,
         );
         if mode != Animations::Full {
             t.type_slide = 0.0;
@@ -1657,6 +1716,7 @@ impl Theme {
             t.player_slide = 0.0;
             t.player_scale_from = 1.0;
             t.player_press_scale = 1.0;
+            t.control_press_scale = 1.0;
             t.loader_card_from = 1.0;
             t.volume_select_scale = 1.0;
             t.volume_sparks = 0;

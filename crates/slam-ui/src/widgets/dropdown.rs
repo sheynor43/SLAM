@@ -11,6 +11,7 @@ use slam_render::shape::ShapeBatch;
 use slam_render::sprite::SpriteBatch;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
+use super::focus::push_focus_ring;
 use super::{Look, draw, push_left};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
@@ -163,6 +164,7 @@ pub struct Dropdown {
     /// The first option an open list shows.
     scroll: usize,
     open: bool,
+    focused: bool,
 }
 
 impl Dropdown {
@@ -175,7 +177,17 @@ impl Dropdown {
             highlight: selected,
             scroll: 0,
             open: false,
+            focused: false,
         }
+    }
+
+    pub fn is_focused(&self) -> bool {
+        self.focused
+    }
+
+    /// Whether the dropdown has keyboard focus (draws the focus ring).
+    pub fn set_focused(&mut self, focused: bool) {
+        self.focused = focused;
     }
 
     /// The number of options.
@@ -428,6 +440,9 @@ impl DropdownView {
         let s = layout.scale;
         let boxed = faded(box_fill, opacity);
         draw(shapes, white, &layout.bounds, boxed, Look::Round, theme, s);
+        if state.focused {
+            push_focus_ring(shapes, white, &layout.bounds, theme, s);
+        }
         let colour = faded(theme.text, opacity);
         if let Some(line) = self.options.get(state.selected) {
             push_left(text, line, &layout.bounds, pad, colour, glyphs, theme);
