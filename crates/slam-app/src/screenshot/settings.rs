@@ -849,6 +849,25 @@ fn states(
     driver.tab_to(10, &mut snapshot)?;
     shoot("feedback", driver, &mut snapshot, scene, device, gpu)?;
 
+    // The frame rates: sliders on a log scale with notches, a typed number, one out of range,
+    // and the unlimited end.
+    driver.focus_row(Row::UpdateHz, &mut snapshot)?;
+    shoot("rates", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    driver.tick(&[typed("9000")?], &mut snapshot);
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    shoot("rates-error", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_ESCAPE], &mut snapshot);
+    driver.focus_row(Row::DrawHz, &mut snapshot)?;
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    driver.tick(&[typed("750")?], &mut snapshot);
+    shoot("rates-typing", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    driver.tick(&[typed("0")?], &mut snapshot);
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    shoot("rates-unlimited", driver, &mut snapshot, scene, device, gpu)?;
+
     // A dropdown near the end of its section: its list opens downward and the panel scrolls
     // to show it whole, over the rows behind it.
     driver.focus_row(Row::MenuDrawHz, &mut snapshot)?;

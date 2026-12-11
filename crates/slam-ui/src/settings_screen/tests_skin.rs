@@ -135,7 +135,37 @@ fn rename_selects_the_name_replaces_it_and_asks_the_application() {
     let renaming = s.cells(0);
     assert_eq!(s.input(SettingsInput::Back, &l), None);
     assert!(!s.is_renaming());
-    assert_eq!(s.cells(0) + RENAME_CELLS, renaming);
+    assert_eq!(s.cells(0) + rename_cells(false), renaming);
+}
+
+#[test]
+fn the_rename_row_grows_and_pushes_the_buttons_below_clear_of_its_lines() {
+    let mut s = screen();
+    let l = layout();
+    let before = s.slot(1);
+    s.begin_rename(0, "Beta");
+    let hint_only = s.slot(1);
+    assert_eq!(hint_only, before + usize::from(rename_cells(false)));
+    // The key hints end above the buttons' row.
+    let clear = |s: &SettingsScreen, line: usize| {
+        let lines = l.rename_lines(s.slot(0), s.grow(0));
+        let buttons = l.skin_buttons(s.slot(1));
+        assert!(
+            lines[line].y + lines[line].height <= buttons[0].y,
+            "line {line}: {:?} over {:?}",
+            lines[line],
+            buttons[0]
+        );
+    };
+    clear(&s, 0);
+    // An error adds its line, and the buttons move down by it; clearing it moves them back.
+    s.set_rename_error(Some(Arc::from("taken")));
+    assert_eq!(s.slot(1), hint_only + usize::from(RENAME_ERROR_CELLS));
+    clear(&s, 1);
+    s.input(SettingsInput::Erase, &l);
+    assert_eq!(s.slot(1), hint_only);
+    s.input(SettingsInput::Back, &l);
+    assert_eq!(s.slot(1), before);
 }
 
 #[test]

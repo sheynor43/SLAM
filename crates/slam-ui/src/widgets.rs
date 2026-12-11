@@ -54,7 +54,10 @@ pub use search_list::{
 pub use segmented::{
     MAX_SEGMENTS, Segmented, SegmentedAction, SegmentedInput, SegmentedLayout, SegmentedView,
 };
-pub use slider::{Slider, SliderAction, SliderInput, SliderLayout, SliderView};
+pub use slider::{
+    RATE_LINE_CELLS, RATE_TICK_CELLS, RateScale, RateTexts, Slider, SliderAction, SliderInput,
+    SliderLayout, SliderView,
+};
 pub use text_field::{TextField, TextFieldAction, TextFieldInput, TextFieldLayout, TextFieldView};
 pub use tile::LinkTileView;
 pub use toggle::{Toggle, ToggleAction, ToggleInput, ToggleLayout, ToggleView};

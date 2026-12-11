@@ -364,8 +364,8 @@ fn the_groups_rise_into_place_one_after_another_as_the_panel_opens() {
     assert!((height_sum(&done) - height_sum(&settled)).abs() < height_sum(&settled) * 1e-3);
     // The whole sequence ends within the budget of the storyboard.
     let t = theme();
-    let total = t.settings_wave_ms + 8.0 * t.settings_wave_stagger_ms;
-    assert!(total <= 850.0, "{total} ms");
+    let total = t.settings_wave_ms + view::WAVE_GROUPS as f32 * t.settings_wave_stagger_ms;
+    assert!(total <= 750.0, "{total} ms");
 }
 
 #[test]
@@ -560,4 +560,73 @@ fn the_strips_marker_slides_to_the_section_instead_of_appearing_there() {
         mid > rest && mid2 > mid && mid2 < end,
         "{rest} {mid} {mid2} {end}"
     );
+}
+
+#[test]
+fn the_wave_goes_down_the_list_by_where_the_groups_stand_not_by_their_rows_order() {
+    // The first row belongs to the second section: it stands below the others.
+    let mut late = slider();
+    late.section = 1;
+    let mut second = slider();
+    second.group = 1;
+    let rows = [late, slider(), second];
+    let s = SettingsScreen::new(&rows, 2);
+    let labels = [("A", &[][..]), ("B", &[][..]), ("C", &[][..])];
+    let view = view_of(&rows, theme(), &labels);
+    let ranks = view.wave_ranks(&s.snapshot(), &panel_layout());
+    // In rows' order the groups are: the second section's, the first's, the first's second.
+    assert_eq!(&ranks[..3], &[2, 0, 1]);
+}
+
+#[test]
+fn only_the_groups_in_view_wait_for_their_turn_and_the_wave_ends_in_time() {
+    let rows: Vec<RowSpec> = (0..30)
+        .map(|g| RowSpec {
+            group: g,
+            ..slider()
+        })
+        .collect();
+    let s = SettingsScreen::new(&rows, 1);
+    let labels: Vec<(&str, &[&str])> = rows.iter().map(|_| ("A", &[][..])).collect();
+    let view = view_of(&rows, theme(), &labels);
+    let ranks = view.wave_ranks(&s.snapshot(), &panel_layout());
+    let shown: Vec<u8> = ranks.iter().copied().filter(|r| *r > 0).collect();
+    // A card above another never starts after it; the ones past the fold have no delay.
+    assert!(ranks[..30].windows(2).all(|w| w[0] <= w[1] || w[1] == 0));
+    assert!(!shown.is_empty());
+    assert_eq!(ranks[29], 0, "a group below the fold has no delay");
+    let t = theme();
+    let last = f32::from(*ranks.iter().max().unwrap()).min(view::WAVE_GROUPS as f32);
+    let total = t.settings_wave_ms + last * t.settings_wave_stagger_ms;
+    assert!(total <= 750.0, "{total} ms");
+    let cap = t.settings_wave_ms + view::WAVE_GROUPS as f32 * t.settings_wave_stagger_ms;
+    assert!(cap <= 750.0, "{cap} ms");
+}
+
+#[test]
+fn the_dot_and_marks_follow_the_names_last_line_not_the_middle_of_a_wrapped_name() {
+    let rows = [toggle(), toggle()];
+    let short = "Raw";
+    let long =
+        "Minimise the game when switching to another application with a very long name that wraps";
+    let labels = [(short, &[][..]), (long, &[][..])];
+    let mut view = view_of(&rows, theme(), &labels);
+    let l = panel_layout();
+    view.lay_out_for_panel(1280.0, 720.0);
+    let s = SettingsScreen::new(&rows, 1);
+    let grows = Grow {
+        label: LINE_CELLS,
+        ..Grow::default()
+    };
+    let one = view.row_boxes(&l, 0, s.slot(0), false, false, Grow::default());
+    let two = view.row_boxes(&l, 1, s.slot(1), false, false, grows);
+    let middle = |b: &view::RowBoxes| b.label.y + b.label.height / 2.0;
+    assert!((one.line_cy - middle(&one)).abs() < 1.0, "a one-line name");
+    assert!(
+        two.line_cy > middle(&two) + 1.0,
+        "a wrapped name: {} vs {}",
+        two.line_cy,
+        middle(&two)
+    );
+    assert!(two.line_cy < two.label.y + two.label.height);
 }

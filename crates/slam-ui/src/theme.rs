@@ -492,6 +492,8 @@ pub struct Theme {
     pub toast_action_width: f32,
     pub toast_action_height: f32,
     pub toast_action_gap: f32,
+    /// The check mark of a success toast: its side.
+    pub toast_icon: f32,
     pub toast_action_fill: Color,
     pub toast_action_hover_fill: Color,
     /// The song select's info panel on another difficulty (ADR-0156): how long its bars and
@@ -1182,7 +1184,7 @@ impl Theme {
             // Controls' corners, as the mockups': cards, plates and the rest have their own.
             button_radius: SETTINGS_CONTROL_RADIUS,
             // The slider's value sits in a chip of at least this width, a gap from the track.
-            widget_value_width: 62.0,
+            widget_value_width: 78.0,
             widget_value_gap: 14.0,
             // The link tiles: an icon in a square over the title and a two-line hint.
             link_tile_icon: 34.0,
@@ -1384,8 +1386,9 @@ impl Theme {
             toast_action_width: 112.0,
             toast_action_height: 28.0,
             toast_action_gap: 12.0,
-            toast_action_fill: alpha(lighter(p.raised(), 0.18), 0.95),
-            toast_action_hover_fill: alpha(lighter(p.raised(), 0.30), 1.0),
+            toast_icon: 18.0,
+            toast_action_fill: alpha(p.bg[3], 1.0),
+            toast_action_hover_fill: alpha(lighter(p.bg[3], 0.12), 1.0),
             mod_tile_active_darken: 1.2,
             mod_panel_in_ms: 400.0,
             mod_panel_out_ms: 200.0,

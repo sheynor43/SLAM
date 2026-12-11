@@ -83,6 +83,7 @@ impl ShellState {
     fn skin_toast_action(&mut self, variant: u8, text: &str, now_ns: u64) {
         self.skin_toast(variant, text, now_ns);
         self.toast.show_dynamic_action(variant, now_ns);
+        self.toast.mark_success();
     }
 
     fn skin_failed(&mut self, reason: &str, now_ns: u64) {

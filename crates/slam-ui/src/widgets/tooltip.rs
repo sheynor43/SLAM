@@ -374,7 +374,8 @@ impl TooltipView {
             shapes,
             white,
             &layout.popup,
-            faded(theme.bg[2], opacity),
+            // A tier above the cards and the controls on them, so that it stands out.
+            faded(theme.bg[4], opacity),
             Look::Panel,
             theme,
             s,

@@ -446,6 +446,7 @@ pub fn labels(localizer: &Localizer) -> impl Iterator<Item = RowLabels> + '_ {
             external: matches!(row, OtdRow::Download),
             subtitle: String::new(),
             picker: None,
+            rate: Default::default(),
         }
     })
 }

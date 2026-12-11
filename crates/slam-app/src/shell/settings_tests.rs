@@ -178,17 +178,20 @@ fn gameplay_is_visible_while_a_play_is_on_a_layer() {
 }
 
 #[test]
-fn a_shell_started_with_settings_offers_their_custom_rates() {
+fn a_shell_started_with_settings_shows_their_custom_rates_on_the_sliders() {
     let mut settings = Settings::default();
     settings.frame.menu_draw = DrawRate::Hz(75.0);
+    settings.frame.update_hz = 1500.0;
     let s = state().with_settings(settings);
     let specs = s.rows().specs(s.settings());
-    let RowKind::Dropdown { options, selected } = specs[Row::MenuDrawHz as usize].kind else {
-        panic!("a dropdown");
+    let RowKind::Rate { value, .. } = specs[Row::MenuDrawHz as usize].kind else {
+        panic!("a rate slider");
     };
-    // Unlimited, the nine presets and 75 Hz in its place.
-    assert_eq!(options, 11);
-    assert_eq!(selected, 2);
+    assert_eq!(value, 75.0);
+    let RowKind::Rate { value, .. } = specs[Row::UpdateHz as usize].kind else {
+        panic!("a rate slider");
+    };
+    assert_eq!(value, 1500.0);
 }
 
 use crate::settings::DrawRate;

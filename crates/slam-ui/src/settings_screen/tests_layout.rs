@@ -119,6 +119,20 @@ fn name_badge_help_and_hint_boxes_of_every_row_kind_never_overlap() {
                             "{name} {part:?} leaves the row {row:?} at {width}x{height}"
                         );
                     }
+                    // A name that wraps keeps its badge and help mark on its last line, beside
+                    // the text and inside the name's box: they are checked against the other
+                    // parts, and to stay below the lines above the last.
+                    let wrapped = boxes.line_cy > boxes.label.y + boxes.label.height / 2.0 + 1.0;
+                    if wrapped {
+                        for part in [Some(badge), boxes.help].into_iter().flatten() {
+                            assert!(
+                                part.y + part.height / 2.0 >= boxes.line_cy - 1.0,
+                                "{part:?} is not on the last line {}",
+                                boxes.line_cy
+                            );
+                        }
+                        parts.retain(|(name, _)| *name != "label");
+                    }
                     for (i, (na, a)) in parts.iter().enumerate() {
                         for (nb, b) in &parts[i + 1..] {
                             assert!(

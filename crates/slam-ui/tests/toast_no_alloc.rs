@@ -55,6 +55,7 @@ fn a_toast_with_a_button_pushes_and_follows_the_pointer_without_allocating() {
     };
     let mut toast = Toast::new(&theme);
     toast.show_dynamic_action(0, 1_000_000);
+    toast.mark_success();
     let layout = toast.layout(1280.0, 720.0, &theme);
     let button = layout.action.unwrap();
     let [bx, by] = button.centre();

@@ -17,7 +17,7 @@ use crate::theme::Theme;
 use crate::widgets::{
     BadgeKind, Button, ButtonAction, ButtonInput, ButtonKind, ButtonLayout, Dropdown,
     DropdownAction, DropdownInput, DropdownLayout, KeyBind, KeyBindAction, KeyBindInput,
-    KeyBindLayout, Segmented, SegmentedAction, SegmentedInput, SegmentedLayout, Slider,
+    KeyBindLayout, RateScale, Segmented, SegmentedAction, SegmentedInput, SegmentedLayout, Slider,
     SliderAction, SliderInput, SliderLayout, TextField, TextFieldInput, TextFieldLayout, Toggle,
     ToggleAction, ToggleInput, ToggleLayout,
 };
@@ -75,9 +75,16 @@ pub const TOGGLE_SHORT_HINT_CELLS: u16 = 7;
 pub const BUTTON_CELLS: u16 = 8;
 /// Cells a row of the skin's action buttons takes: the buttons and the line under them.
 pub const SKIN_ACTIONS_CELLS: u16 = BUTTON_CELLS + 3;
-/// Cells a dropdown row grows by while its text is renamed: the key hints and an error line
+/// Cells a dropdown row grows by while its text is renamed: a gap and the line of key hints
 /// under the field.
-pub const RENAME_CELLS: u16 = 6;
+pub const RENAME_CELLS: u16 = 5;
+/// Cells the error line under the rename field adds while there is one.
+pub const RENAME_ERROR_CELLS: u16 = 3;
+
+/// The cells a rename adds to its row, with an error line when `error`.
+pub const fn rename_cells(error: bool) -> u16 {
+    RENAME_CELLS + if error { RENAME_ERROR_CELLS } else { 0 }
+}
 pub const TILE_CELLS: u16 = 14;
 /// Cells one wheel line scrolls the list.
 pub const WHEEL_CELLS: f32 = 6.0;
@@ -264,6 +271,12 @@ pub enum RowKind {
         step: f64,
         value: f64,
     },
+    /// A frame-rate slider: a log scale with notches, 0 the unlimited end where the scale has
+    /// one ([`RateScale`]). Gives [`RowValue::Slider`] in hertz.
+    Rate {
+        scale: RateScale,
+        value: f64,
+    },
     Dropdown {
         options: usize,
         selected: usize,
@@ -412,6 +425,10 @@ pub enum SettingsInput {
     /// Decrease a slider, or step a closed dropdown back.
     Left,
     Right,
+    /// [`SettingsInput::Left`] and `Right` with Shift: a rate slider steps by one hertz instead
+    /// of to the next notch; anything else takes them as the plain arrows.
+    FineLeft,
+    FineRight,
     /// Flip a toggle, open a dropdown or choose its highlighted option.
     Activate,
     /// Close an open dropdown, else clear the search, else close the screen.
@@ -733,7 +750,7 @@ impl SettingsLayout {
         let field = self.widget_g(slot, grow);
         let unit = self.cell;
         std::array::from_fn(|i| Rect {
-            y: field.y + field.height + unit * (0.5 + 2.5 * i as f32),
+            y: field.y + field.height + unit * (1.5 + 2.5 * i as f32),
             height: unit * 2.5,
             ..field
         })
@@ -991,6 +1008,12 @@ impl SettingsLayout {
     /// Where the reset button of the row at `slot` of `cells` cells is: at the right end of
     /// the name's line, left of the track on a toggle's row (`toggle`).
     pub fn reset_button(&self, slot: usize, cells: u16, toggle: bool) -> Rect {
+        self.reset_button_for(slot, cells, toggle, cells != TOGGLE_CELLS)
+    }
+
+    /// [`SettingsLayout::reset_button`] of a row whose hint shows when `hinted`: on a toggle's
+    /// row without one the button is centred on the name, however many lines it wraps to.
+    pub fn reset_button_for(&self, slot: usize, cells: u16, toggle: bool, hinted: bool) -> Rect {
         if self.single {
             return Rect::default();
         }
@@ -1001,7 +1024,7 @@ impl SettingsLayout {
         } else {
             0.0
         };
-        let y = if toggle && cells == TOGGLE_CELLS {
+        let y = if toggle && !hinted {
             inner.y + (inner.height - side) / 2.0
         } else {
             inner.y + self.cell
@@ -1370,6 +1393,7 @@ pub fn widget_of(kind: RowKind) -> RowWidget {
             step,
             value,
         } => RowWidget::Slider(Slider::new(min, max, step, value)),
+        RowKind::Rate { scale, value } => RowWidget::Slider(Slider::rate(scale, value)),
         RowKind::Dropdown { options, selected } => {
             RowWidget::Dropdown(Dropdown::new(options, selected))
         }
@@ -1440,6 +1464,14 @@ pub fn route_value_grown(
             let input = match input {
                 SettingsInput::Left => SliderInput::Decrease,
                 SettingsInput::Right => SliderInput::Increase,
+                SettingsInput::FineLeft if slider.rate_scale().is_some() => {
+                    SliderInput::DecreaseCoarse
+                }
+                SettingsInput::FineRight if slider.rate_scale().is_some() => {
+                    SliderInput::IncreaseCoarse
+                }
+                SettingsInput::FineLeft => SliderInput::Decrease,
+                SettingsInput::FineRight => SliderInput::Increase,
                 SettingsInput::Activate => SliderInput::Activate,
                 SettingsInput::Type(c) => SliderInput::Type(c),
                 SettingsInput::Erase => SliderInput::Erase,
@@ -2148,12 +2180,31 @@ impl SettingsScreen {
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
     }
 
+    /// The cells all rate sliders take below their tracks together: tells when one changed.
+    fn rate_extra_total(&self) -> u32 {
+        self.widgets[..self.len]
+            .iter()
+            .map(|w| match w {
+                RowWidget::Slider(s) => u32::from(s.rate_extra_cells()),
+                _ => 0,
+            })
+            .sum()
+    }
+
     /// The cells row `row` takes.
     pub fn cells(&self, row: usize) -> u16 {
         let renaming = self.rename.is_some_and(|r| r.row == row);
         row_cells_short(&self.widgets[row], self.hinted[row], self.short_hint[row])
             + self.grow[row].total()
-            + if renaming { RENAME_CELLS } else { 0 }
+            + match &self.widgets[row] {
+                RowWidget::Slider(slider) => slider.rate_extra_cells(),
+                _ => 0,
+            }
+            + if renaming {
+                rename_cells(self.rename_error.is_some())
+            } else {
+                0
+            }
     }
 
     /// Tells how many cells row `row`'s wrapped texts add ([`view::measure_rows`]).
@@ -2238,7 +2289,7 @@ impl SettingsScreen {
     fn reset_bounds(&self, row: usize, layout: &SettingsLayout) -> ButtonLayout {
         let toggle = matches!(self.widgets[row], RowWidget::Toggle(_));
         ButtonLayout::new(
-            layout.reset_button(self.slot(row), self.cells(row), toggle),
+            layout.reset_button_for(self.slot(row), self.cells(row), toggle, self.hinted[row]),
             layout.scale,
         )
     }
@@ -2548,7 +2599,12 @@ impl SettingsScreen {
     pub fn set_rename_error(&mut self, error: Option<Arc<str>>) {
         if let Some(rename) = &mut self.rename {
             rename.field.set_error(error.is_some());
+            let changed = error.is_some() != self.rename_error.is_some();
             self.rename_error = error;
+            // The row grows by the error's line, and the rows below it move down.
+            if changed {
+                self.recompute_slots();
+            }
         }
     }
 
@@ -2657,6 +2713,7 @@ impl SettingsScreen {
             && !s.is_dragging()
         {
             s.set_at(value, self.now_ns, self.slide_ns);
+            self.recompute_slots();
         }
     }
 
@@ -2974,7 +3031,12 @@ impl SettingsScreen {
         }
         self.track_pointer(input);
         let was_editing = self.editing_row().is_some();
+        let extra = self.rate_extra_total();
         let action = self.input_scrolled(input, &layout);
+        if self.rate_extra_total() != extra {
+            // A rate row grew or shrank by its line: the rows below move.
+            self.recompute_slots();
+        }
         self.reveal_open_list(&layout);
         if !was_editing
             && matches!(
@@ -3059,6 +3121,20 @@ impl SettingsScreen {
         if self.len == 0 {
             return matches!(input, SettingsInput::Back).then_some(SettingsAction::Close);
         }
+        // Shift with an arrow means something to a slider only.
+        let input = match input {
+            SettingsInput::FineLeft
+                if !matches!(self.widgets[self.focus], RowWidget::Slider(_)) =>
+            {
+                SettingsInput::Left
+            }
+            SettingsInput::FineRight
+                if !matches!(self.widgets[self.focus], RowWidget::Slider(_)) =>
+            {
+                SettingsInput::Right
+            }
+            other => other,
+        };
         if let Some(conflict) = self.conflict {
             return self.answer(conflict, input, layout);
         }
@@ -3098,9 +3174,11 @@ impl SettingsScreen {
                 self.step_plate(matches!(input, SettingsInput::Right));
                 None
             }
-            SettingsInput::Left | SettingsInput::Right | SettingsInput::Activate => {
-                self.route(self.focus, input, layout)
-            }
+            SettingsInput::Left
+            | SettingsInput::Right
+            | SettingsInput::FineLeft
+            | SettingsInput::FineRight
+            | SettingsInput::Activate => self.route(self.focus, input, layout),
             SettingsInput::ActivateRelease => self.route_holds(input, layout),
             SettingsInput::ResetRow => self.route_reset(ButtonInput::Activate, layout),
             SettingsInput::ResetRowRelease => {
@@ -3290,6 +3368,8 @@ impl SettingsScreen {
         let none = TextFieldLayout::new(Rect::default(), false, &Theme::default(), 1.0);
         if rename.field.input(key, &none).is_some() && self.rename_error.take().is_some() {
             rename.field.set_error(false);
+            // The error's line goes, and the rows below move back up.
+            self.recompute_slots();
         }
         None
     }

@@ -77,6 +77,7 @@ fn labels() -> SettingsLabels {
         external: false,
         subtitle: String::new(),
         picker: None,
+        rate: Default::default(),
     };
     SettingsLabels {
         title: "Settings".into(),
@@ -758,6 +759,7 @@ fn new_dynamic_names_lay_out_without_allocating() {
         external: false,
         subtitle: String::new(),
         picker: None,
+        rate: Default::default(),
     };
     let labels = SettingsLabels {
         title: "Settings".into(),

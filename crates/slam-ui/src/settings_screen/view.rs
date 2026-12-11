@@ -17,7 +17,7 @@ use super::{
     SettingsScreen, SettingsSnapshot, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS,
     TOGGLE_SHORT_HINT_CELLS, UNBIND_CELLS, icons,
 };
-use super::{RENAME_CELLS, SKIN_ACTIONS_CELLS};
+use super::{SKIN_ACTIONS_CELLS, rename_cells};
 use crate::anim::{Towards, ease_out_back, ease_out_cubic, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Frame, Line, Typesetter};
@@ -53,6 +53,9 @@ pub struct RowLabels {
     pub trim_zeros: bool,
     /// A slider shows this instead of its value at zero; empty shows the number.
     pub zero_text: String,
+    /// A rate slider's lines: the unlimited mark, the hint while typing, the range error and
+    /// the note at the unlimited end.
+    pub rate: crate::widgets::RateTexts,
     /// A note on the row, shown while [`SettingsScreen::set_hint`] says so: in the room of
     /// a slider (which is then not drawn), beside a toggle. Lines are split by `\n`, at
     /// most [`MAX_HINT_LINES`]; each must fit the widget column on one line.
@@ -275,6 +278,8 @@ pub(crate) struct RowBoxes {
     pub hints: [Rect; MAX_HINT_LINES],
     /// Where the line of name, badge and help mark ends: the changed dot goes after it.
     pub tail: f32,
+    /// The vertical centre of that line: the name's last one when it wraps.
+    pub line_cy: f32,
 }
 
 /// The mark of the row under the focus or the pointer: when the focus moves, it slides and
@@ -335,7 +340,7 @@ const TOGGLE_HINT_LINES: u32 = 2;
 /// How long without a frame makes the next one an opening panel's (the list rises again).
 const WAVE_GAP_NS: u64 = 250_000_000;
 /// Groups that rise one after another; the later ones rise with the last of them.
-const WAVE_GROUPS: usize = 8;
+pub(crate) const WAVE_GROUPS: usize = 7;
 /// How far a list slides while the page changes, as a share of its width.
 const PAGE_SHIFT: f32 = 0.3;
 /// Lines a name or a dropdown's value wraps to before it is cut with an ellipsis.
@@ -631,6 +636,14 @@ struct NavLines {
     danger: Line,
 }
 
+/// The cells a rate slider's row takes below its track (0 for the other rows).
+fn rate_extra(snapshot: &SettingsSnapshot, row: usize) -> u16 {
+    match &snapshot.widgets[row] {
+        RowWidget::Slider(slider) => slider.rate_extra_cells(),
+        _ => 0,
+    }
+}
+
 /// The cells a row of `view` takes with its hint `hinted` (as [`super::row_cells`]).
 fn view_cells(view: &RowView, hinted: bool, short: bool) -> u16 {
     match view {
@@ -850,6 +863,9 @@ pub struct SettingsView {
     dots: Vec<Towards>,
     /// How much of the reset button shows, and the row it was last shown on.
     reset_fade: Towards,
+    /// The help popup's fade, and the row it was last shown for (it fades out there).
+    help_fade: Towards,
+    help_last: Option<(usize, Rect, f32)>,
     reset_last: Option<usize>,
     /// Per row: the value it showed (`u64::MAX` before it is first drawn) and when a restart
     /// badge's flash began (`u64::MAX`: none).
@@ -1152,6 +1168,16 @@ impl SettingsView {
                             .collect(),
                     ),
                     RowKind::Toggle { .. } => RowView::Toggle(ToggleView::new(theme)),
+                    RowKind::Rate { scale, .. } => {
+                        let view =
+                            SliderView::new(Arc::clone(&registry), theme, 0, &row.unit).trimmed();
+                        let view = if row.zero_text.is_empty() {
+                            view
+                        } else {
+                            view.with_zero_text(&row.zero_text)
+                        };
+                        RowView::Slider(view.with_rate(&scale, &row.rate))
+                    }
                     RowKind::Slider { step, .. } => {
                         let view = SliderView::new(
                             Arc::clone(&registry),
@@ -1335,6 +1361,8 @@ impl SettingsView {
             wave_on: true,
             dots: vec![Towards::default(); rows.len()],
             reset_fade: Towards::default(),
+            help_fade: Towards::default(),
+            help_last: None,
             reset_last: None,
             flash: vec![(u64::MAX, u64::MAX); rows.len()],
             tab_marker: Indicator::default(),
@@ -1648,10 +1676,23 @@ impl SettingsView {
             width: text,
             ..area
         };
-        let mut x = area.x + text + gap;
+        // The badge, the help mark and the dot follow the name's last line, so that a name
+        // that wraps keeps them off its text.
+        let (last_width, line_cy) = self.labels.get(row).map_or((text, area.y), |line| {
+            let lines = line.layout.lines();
+            let count = lines.len().max(1) as f32;
+            let height = line.layout.height();
+            let top = area.y + (area.height - height) / 2.0;
+            let last = lines.last().map_or(text, |l| l.width).min(area.width);
+            let line_h = height / count;
+            // Never below the name's own area, whatever the lines it was given.
+            let bottom = area.y + area.height - line_h / 2.0;
+            (last, (top + height - line_h / 2.0).min(bottom.max(area.y)))
+        });
+        let mut x = area.x + last_width + gap;
         let centred = |x: f32, width: f32, height: f32| Rect {
             x,
-            y: area.y + (area.height - height) / 2.0,
+            y: line_cy - height / 2.0,
             width,
             height,
         };
@@ -1700,6 +1741,7 @@ impl SettingsView {
             hints,
             // `x` is a gap past the last part.
             tail: x - gap,
+            line_cy,
         }
     }
 
@@ -2732,12 +2774,26 @@ impl SettingsView {
                 &theme,
             );
         }
-        if let Some((i, mark, row_opacity)) = help_tip
+        // The help popup fades and rises in, and fades out where it was (theme durations).
+        let fade_ns = Theme::ns(theme.tooltip_fade_ms);
+        if help_tip.is_some() {
+            self.help_last = help_tip;
+        }
+        self.help_fade.aim(
+            f32::from(u8::from(help_tip.is_some())),
+            now_ns,
+            fade_ns,
+            ease_out_cubic,
+        );
+        let fade = self.help_fade.at(now_ns, fade_ns, ease_out_cubic);
+        if fade > 0.0
+            && let Some((i, mark, row_opacity)) = self.help_last
             && let Some(tip) = self.help[i].as_mut()
         {
             let size = tip.popup_size(scale);
-            let at = TooltipLayout::new(mark.x, mark.y, size, &screen, &theme, scale);
-            tip.push_popup(shapes, text, glyphs, &at, row_opacity, white);
+            let mut at = TooltipLayout::new(mark.x, mark.y, size, &screen, &theme, scale);
+            at.popup.y += (1.0 - fade) * 6.0 * scale;
+            tip.push_popup(shapes, text, glyphs, &at, row_opacity * fade, white);
         }
         PanelLayers {
             list: list_from,
@@ -2868,9 +2924,11 @@ impl SettingsView {
         // partly out of the list is drawn whole and cut by the layer's clip.
         let mut first = None;
         let mut first_row = 0;
-        // The groups counted in the list's order, and how many lie wholly above the list: the
-        // rise begins with the first one in view.
-        let (mut card_n, mut above) = (0_usize, 0_usize);
+        // The groups counted in the order they stand in the list.
+        let mut card_n = 0_usize;
+        // The rise starts with the first group in view and goes down the list: each group's
+        // place in that order, 0 for those out of view.
+        let ranks = self.wave_ranks(snapshot, layout);
         for i in 0..snapshot.len.min(self.meta.len()) {
             any |= !snapshot.hidden[i];
             if snapshot.hidden[i] {
@@ -2893,11 +2951,7 @@ impl SettingsView {
                 self.hint_shown(snapshot, i),
                 snapshot.short_hint[i],
             ) + snapshot.grow[i].total();
-            let whole = layout.card(first, slot, cells);
-            if whole.y + whole.height <= content.y {
-                above += 1;
-            }
-            let (dy, alpha) = wave((card_n + 1).saturating_sub(above + 1));
+            let (dy, alpha) = wave(ranks[card_n.min(MAX_ROWS - 1)].into());
             card_n += 1;
             let layout = &layout.lifted(dy);
             let opacity = opacity * alpha;
@@ -2970,7 +3024,7 @@ impl SettingsView {
             if snapshot.edges[i] & EDGE_FIRST != 0 {
                 row_card += 1;
             }
-            let (dy, alpha) = wave(row_card.saturating_sub(above + 1));
+            let (dy, alpha) = wave(ranks[row_card.saturating_sub(1).min(MAX_ROWS - 1)].into());
             let layout = &layout.lifted(dy);
             let opacity = opacity * alpha;
             let hinted = self.hint_shown(snapshot, i);
@@ -2978,7 +3032,12 @@ impl SettingsView {
             let renaming = snapshot.rename.is_some_and(|r| r.row == i);
             let cells = view_cells(&self.views[i], hinted, snapshot.short_hint[i])
                 + grow.total()
-                + if renaming { RENAME_CELLS } else { 0 };
+                + rate_extra(snapshot, i)
+                + if renaming {
+                    rename_cells(snapshot.rename_error.is_some())
+                } else {
+                    0
+                };
             if matches!(self.views[i], RowView::Preview) {
                 // The preview spans several lines and shows as soon as any of them is in the
                 // content area, not only when its first line is.
@@ -3186,10 +3245,7 @@ impl SettingsView {
                 push_changed_dot(
                     shapes,
                     white,
-                    [
-                        boxes.tail + pad / 2.0 + size / 2.0,
-                        boxes.label.y + boxes.label.height / 2.0,
-                    ],
+                    [boxes.tail + pad / 2.0 + size / 2.0, boxes.line_cy],
                     &theme,
                     scale,
                     opacity * dot,
@@ -3202,7 +3258,8 @@ impl SettingsView {
                     && reset_alpha > 0.0);
             if reset_here {
                 let toggle = matches!(self.views[i], RowView::Toggle(_));
-                let bounds = ButtonLayout::new(layout.reset_button(slot, cells, toggle), scale);
+                let bounds =
+                    ButtonLayout::new(layout.reset_button_for(slot, cells, toggle, hinted), scale);
                 self.reset.set_theme(&self.theme);
                 self.reset.push(
                     shapes,
@@ -3462,6 +3519,56 @@ impl SettingsView {
         }
         let t = progress(entry.1, now_ns, Theme::ns(self.theme.restart_flash_ms));
         if t >= 1.0 { 0.0 } else { 1.0 - t }
+    }
+
+    /// The place of each group in the opening wave, by group in list order: 0 for a group out
+    /// of view and for the first one in view, 1 for the next one down the list, and so on.
+    /// The groups stand in the list by section, not in the order of the rows, so they are
+    /// ranked by where they are. Does not allocate.
+    pub(crate) fn wave_ranks(
+        &self,
+        snapshot: &SettingsSnapshot,
+        layout: &SettingsLayout,
+    ) -> [u8; MAX_ROWS] {
+        let content = layout.content();
+        // The first slot of each group and whether it is in view.
+        let mut groups = [(0_u16, false); MAX_ROWS];
+        let (mut count, mut first) = (0_usize, 0_usize);
+        for i in 0..snapshot.len.min(self.meta.len()) {
+            if snapshot.hidden[i] {
+                continue;
+            }
+            let slot = usize::from(snapshot.slots[i]);
+            if snapshot.edges[i] & EDGE_FIRST != 0 {
+                first = slot;
+            }
+            if snapshot.edges[i] & EDGE_LAST == 0 {
+                continue;
+            }
+            let cells = view_cells(
+                &self.views[i],
+                self.hint_shown(snapshot, i),
+                snapshot.short_hint[i],
+            ) + snapshot.grow[i].total()
+                + rate_extra(snapshot, i);
+            let card = layout.card(first, slot, cells);
+            let seen = card.y + card.height > content.y && card.y < content.y + content.height;
+            groups[count.min(MAX_ROWS - 1)] = (first as u16, seen);
+            count += 1;
+        }
+        let count = count.min(MAX_ROWS);
+        let mut ranks = [0_u8; MAX_ROWS];
+        for g in 0..count {
+            let (start, seen) = groups[g];
+            if seen {
+                let before = groups[..count]
+                    .iter()
+                    .filter(|(other, other_seen)| *other_seen && *other < start)
+                    .count();
+                ranks[g] = before.min(usize::from(u8::MAX)) as u8;
+            }
+        }
+        ranks
     }
 
     /// The band of the focused row: with the keys' focus it shows always, with the pointer's

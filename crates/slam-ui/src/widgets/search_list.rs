@@ -526,7 +526,7 @@ impl PickerView {
             .iter()
             .map(|l| l.layout.width())
             .fold(0.0_f32, f32::max);
-        let width = (self.width - room - 5.0 * self.theme.widget_pad * self.scale).max(0.0);
+        let width = (self.width - room - 8.0 * self.theme.widget_pad * self.scale).max(0.0);
         for item in &mut self.items {
             self.type_setter.lay_out_ellipsis(item, face, width, 1);
         }

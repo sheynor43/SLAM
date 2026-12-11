@@ -2954,7 +2954,15 @@ impl ShellState {
             _ => {}
         }
         let layout = self.settings_layout.shifted(shift);
-        let action = settings_input(input).and_then(|input| panel.screen.input(input, &layout));
+        // Shift with an arrow steps a rate slider by one hertz.
+        let fine = self.modifiers & 12 != 0;
+        let action = settings_input(input)
+            .map(|input| match input {
+                SettingsInput::Left if fine => SettingsInput::FineLeft,
+                SettingsInput::Right if fine => SettingsInput::FineRight,
+                other => other,
+            })
+            .and_then(|input| panel.screen.input(input, &layout));
         self.settings_action(action, now_ns);
     }
 

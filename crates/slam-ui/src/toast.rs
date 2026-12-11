@@ -36,6 +36,8 @@ pub struct ToastFrame {
     pub action: bool,
     /// The pointer is over the action button.
     pub action_hover: bool,
+    /// A success notice: a green strip and a check mark instead of the accent strip.
+    pub success: bool,
 }
 
 /// The text a toast shows in place of its entry's hint line; cloning it shares the string.
@@ -126,6 +128,7 @@ impl Toast {
     pub fn show_variant(&mut self, variant: u8, now_ns: u64) {
         self.frame.dynamic = false;
         self.frame.action = false;
+        self.frame.success = false;
         self.show_entry(variant, now_ns);
     }
 
@@ -134,6 +137,7 @@ impl Toast {
     pub fn show_dynamic(&mut self, variant: u8, now_ns: u64) {
         self.frame.dynamic = true;
         self.frame.action = false;
+        self.frame.success = false;
         self.show_entry(variant, now_ns);
     }
 
@@ -141,6 +145,11 @@ impl Toast {
     pub fn show_dynamic_action(&mut self, variant: u8, now_ns: u64) {
         self.show_dynamic(variant, now_ns);
         self.frame.action = true;
+    }
+
+    /// Marks the toast just shown as a success notice (green strip, check mark).
+    pub fn mark_success(&mut self) {
+        self.frame.success = true;
     }
 
     /// The layout of the toast as it is shown now, with its button when it has one.
@@ -397,12 +406,39 @@ impl ToastView {
             shapes,
             white,
             &strip,
-            faded(theme.accent, shown),
+            faded(
+                if frame.success {
+                    theme.success
+                } else {
+                    theme.accent
+                },
+                shown,
+            ),
             Look::Strip,
             theme,
             scale,
         );
-        let pad = theme.widget_pad * scale + strip.width;
+        let mut pad = theme.widget_pad * scale + strip.width;
+        if frame.success {
+            // The check mark, vertically centred, before the texts.
+            let side = theme.toast_icon * scale;
+            let mark = Rect {
+                x: rect.x + pad,
+                y: rect.y + (rect.height - side) / 2.0,
+                width: side,
+                height: side,
+            };
+            crate::text::push_icon(
+                text,
+                glyphs,
+                slam_text::Icon::Check,
+                [mark.x, mark.y],
+                side,
+                faded(theme.success, shown),
+                theme,
+            );
+            pad += side + theme.toast_action_gap * scale;
+        }
         let half = Rect {
             height: rect.height / 2.0,
             y: rect.y + rect.height * 0.08,
@@ -575,6 +611,17 @@ mod tests {
         assert!(!toast.is_shown() && !toast.frame().action_hover);
         // Hidden, it takes nothing.
         assert!(!toast.press_action(bx, by, &layout, 6 * MS));
+    }
+
+    #[test]
+    fn a_success_mark_lasts_until_the_next_toast() {
+        let mut toast = Toast::new(&Theme::default());
+        toast.show_dynamic_action(14, MS);
+        assert!(!toast.frame().success);
+        toast.mark_success();
+        assert!(toast.frame().success);
+        toast.show_variant(1, 2 * MS);
+        assert!(!toast.frame().success);
     }
 
     #[test]

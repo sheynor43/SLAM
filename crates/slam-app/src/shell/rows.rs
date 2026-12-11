@@ -12,7 +12,7 @@ use slam_ui::settings_screen::{
     Grow, RowKind, RowLabels, RowSpec, RowValue, RowWidget, SettingsLabels, SettingsScreen,
 };
 use slam_ui::theme::Theme;
-use slam_ui::widgets::DropdownView;
+use slam_ui::widgets::{DropdownView, RateScale};
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -288,6 +288,41 @@ const BUFFER_PRESETS: [u32; 6] = [64, 128, 256, 512, 1024, 2048];
 const DRAW_PRESETS: [f64; 9] = [
     60.0, 120.0, 144.0, 240.0, 360.0, 1000.0, 2000.0, 4000.0, 8000.0,
 ];
+
+/// The gameplay and menu frame rate sliders' scale: 1 to 8000 Hz, then unlimited (value 0).
+pub(crate) const DRAW_SCALE: RateScale = RateScale {
+    min: slam_engine::limiter::MIN_HZ,
+    max: slam_engine::limiter::MAX_HZ,
+    notches: &DRAW_PRESETS,
+    labels: &[60.0, 240.0, 1000.0, 8000.0, 0.0],
+    unlimited: true,
+};
+
+/// The update rate slider's scale: the same range, no unlimited end.
+pub(crate) const UPDATE_SCALE: RateScale = RateScale {
+    min: slam_engine::limiter::MIN_HZ,
+    max: slam_engine::limiter::MAX_HZ,
+    notches: &RATE_PRESETS,
+    labels: &[1.0, 1000.0, 4000.0, 8000.0],
+    unlimited: false,
+};
+
+/// A frame rate as the rate slider holds it: hertz, 0 for unlimited.
+fn rate_value(rate: DrawRate) -> f64 {
+    match rate {
+        DrawRate::Unlimited => 0.0,
+        DrawRate::Hz(hz) => hz,
+    }
+}
+
+/// The frame rate a slider's `value` is: 0 is unlimited, a rate out of the limiter's range is
+/// refused.
+fn draw_rate_of(value: f64) -> Option<DrawRate> {
+    if value == 0.0 {
+        return Some(DrawRate::Unlimited);
+    }
+    DrawRate::Hz(value.round()).validate().ok()
+}
 
 /// The Windows key row shows on Windows, as lazer's, and on Linux, where it blocks the
 /// desktop's shortcuts (ADR-0094).
@@ -1384,8 +1419,6 @@ pub struct Rows {
     /// last opened (#286, ADR-0089).
     devices: Vec<DeviceOption>,
     buffers: Vec<u32>,
-    update_hz: Vec<f64>,
-    draw: Vec<DrawRate>,
     /// The folder names in `Skins`; option `i + 1` of the skin row is `skins[i]`, option 0
     /// the default skin.
     skins: Vec<String>,
@@ -1721,22 +1754,10 @@ impl Rows {
         if !backends.contains(&settings.audio.backend) {
             backends.push(settings.audio.backend.clone());
         }
-        let mut draw = vec![DrawRate::Unlimited];
-        let mut hz = DRAW_PRESETS.to_vec();
-        for rate in [settings.frame.draw, settings.frame.menu_draw] {
-            if let DrawRate::Hz(value) = rate
-                && !hz.contains(&value)
-            {
-                hz = with_current(&hz, value);
-            }
-        }
-        draw.extend(hz.into_iter().map(DrawRate::Hz));
         Rows {
             backends,
             devices: device_options(Vec::new(), settings.audio.device.as_deref()),
             buffers: with_current(&BUFFER_PRESETS, settings.audio.buffer_frames),
-            update_hz: with_current(&RATE_PRESETS, settings.frame.update_hz),
-            draw,
             skins: settings
                 .paths
                 .songs
@@ -1775,7 +1796,9 @@ impl Rows {
         }
         match self.kind(row, &self.defaults) {
             RowKind::Toggle { value } => Some(RowValue::Toggle(value)),
-            RowKind::Slider { value, .. } => Some(RowValue::Slider(value)),
+            RowKind::Slider { value, .. } | RowKind::Rate { value, .. } => {
+                Some(RowValue::Slider(value))
+            }
             RowKind::Dropdown { selected, .. } | RowKind::Segmented { selected, .. } => {
                 Some(RowValue::Choice(selected))
             }
@@ -2384,18 +2407,18 @@ impl Rows {
                 step: InputSettings::SENSITIVITY_STEP,
                 value: InputSettings::clean_sensitivity(s.input.sensitivity),
             },
-            Row::UpdateHz => choice(
-                self.update_hz.len(),
-                self.update_hz.iter().position(|h| *h == s.frame.update_hz),
-            ),
-            Row::DrawHz => choice(
-                self.draw.len(),
-                self.draw.iter().position(|d| *d == s.frame.draw),
-            ),
-            Row::MenuDrawHz => choice(
-                self.draw.len(),
-                self.draw.iter().position(|d| *d == s.frame.menu_draw),
-            ),
+            Row::UpdateHz => RowKind::Rate {
+                scale: UPDATE_SCALE,
+                value: s.frame.update_hz,
+            },
+            Row::DrawHz => RowKind::Rate {
+                scale: DRAW_SCALE,
+                value: rate_value(s.frame.draw),
+            },
+            Row::MenuDrawHz => RowKind::Rate {
+                scale: DRAW_SCALE,
+                value: rate_value(s.frame.menu_draw),
+            },
             Row::ShowFps => RowKind::Toggle {
                 value: s.frame.show_fps,
             },
@@ -2853,19 +2876,19 @@ impl Rows {
                     settings.audio.buffer_frames = *frames;
                 }
             }
-            (Row::UpdateHz, RowValue::Choice(i)) => {
-                if let Some(hz) = self.update_hz.get(i) {
-                    settings.frame.update_hz = *hz;
+            (Row::UpdateHz, RowValue::Slider(hz)) => {
+                if UPDATE_SCALE.accepts(hz.round()) {
+                    settings.frame.update_hz = hz.round();
                 }
             }
-            (Row::DrawHz, RowValue::Choice(i)) => {
-                if let Some(rate) = self.draw.get(i) {
-                    settings.frame.draw = *rate;
+            (Row::DrawHz, RowValue::Slider(hz)) => {
+                if let Some(rate) = draw_rate_of(hz) {
+                    settings.frame.draw = rate;
                 }
             }
-            (Row::MenuDrawHz, RowValue::Choice(i)) => {
-                if let Some(rate) = self.draw.get(i) {
-                    settings.frame.menu_draw = *rate;
+            (Row::MenuDrawHz, RowValue::Slider(hz)) => {
+                if let Some(rate) = draw_rate_of(hz) {
+                    settings.frame.menu_draw = rate;
                 }
             }
             (Row::FpsCorner, RowValue::Choice(i)) => {
@@ -3033,10 +3056,6 @@ impl Rows {
             args.set("value", value);
             localizer.format(key, Some(&args)).into_owned()
         };
-        let rate = |rate: &DrawRate| match rate {
-            DrawRate::Unlimited => text("settings-option-unlimited"),
-            DrawRate::Hz(hz) => number("settings-option-hz", hz.to_string()),
-        };
         let rows = Row::ALL
             .iter()
             .map(|row| {
@@ -3055,12 +3074,6 @@ impl Rows {
                         .iter()
                         .map(|n| number("settings-option-frames", n.to_string()))
                         .collect(),
-                    Row::UpdateHz => self
-                        .update_hz
-                        .iter()
-                        .map(|hz| number("settings-option-hz", hz.to_string()))
-                        .collect(),
-                    Row::DrawHz | Row::MenuDrawHz => self.draw.iter().map(rate).collect(),
                     Row::FpsCorner => FpsCorner::ALL
                         .iter()
                         .map(|corner| text(corner_key(*corner)))
@@ -3229,6 +3242,7 @@ impl Rows {
                     Row::Sensitivity | Row::CursorSize | Row::MenuCursorSize => {
                         text("settings-unit-times")
                     }
+                    Row::UpdateHz | Row::DrawHz | Row::MenuDrawHz => text("settings-unit-hz"),
                     _ => String::new(),
                 };
                 let button = match row {
@@ -3253,7 +3267,28 @@ impl Rows {
                 // Lazer shows the stereo separation at zero as "Disabled".
                 let zero_text = match row {
                     Row::PositionalHitsoundsLevel => text("settings-option-disabled"),
+                    Row::DrawHz | Row::MenuDrawHz => text("settings-option-unlimited"),
                     _ => String::new(),
+                };
+                let rate = match row {
+                    Row::UpdateHz | Row::DrawHz | Row::MenuDrawHz => {
+                        let mut range = FluentArgs::new();
+                        range.set("min", slam_engine::limiter::MIN_HZ as i64);
+                        range.set("max", slam_engine::limiter::MAX_HZ as i64);
+                        slam_ui::widgets::RateTexts {
+                            infinity: text("settings-rate-infinity"),
+                            hint: text(if *row == Row::UpdateHz {
+                                "settings-rate-hint-update"
+                            } else {
+                                "settings-rate-hint-frame"
+                            }),
+                            error: localizer
+                                .format("settings-rate-error", Some(&range))
+                                .into_owned(),
+                            note: text("settings-rate-unlimited-note"),
+                        }
+                    }
+                    _ => Default::default(),
                 };
                 let mut hint = row.hint_key().map(text).unwrap_or_default();
                 if *row == Row::HighPrecisionMouse && PLATFORM_WARNING {
@@ -3296,6 +3331,7 @@ impl Rows {
                         Row::Sensitivity | Row::CursorSize | Row::MenuCursorSize
                     ),
                     zero_text,
+                    rate,
                     hint,
                     // The status line takes the state's text (ADR-0185).
                     dynamic_label: matches!(row, Row::UpdatesStatus | Row::BufferLatency),
@@ -4247,14 +4283,14 @@ mod tests {
         assert!(!s.gameplay.disable_win_key);
         rows.apply(&mut s, index(Row::ShowFps), RowValue::Toggle(true));
         assert!(s.frame.show_fps);
-        // The first draw option is Unlimited, the second 60 Hz.
-        rows.apply(&mut s, index(Row::MenuDrawHz), RowValue::Choice(0));
-        rows.apply(&mut s, index(Row::DrawHz), RowValue::Choice(1));
+        // The rate sliders give hertz; 0 is unlimited.
+        rows.apply(&mut s, index(Row::MenuDrawHz), RowValue::Slider(0.0));
+        rows.apply(&mut s, index(Row::DrawHz), RowValue::Slider(60.0));
         assert_eq!(s.frame.menu_draw, DrawRate::Unlimited);
         assert_eq!(s.frame.draw, DrawRate::Hz(60.0));
         rows.apply(&mut s, index(Row::BufferFrames), RowValue::Choice(0));
         assert_eq!(s.audio.buffer_frames, 64);
-        rows.apply(&mut s, index(Row::UpdateHz), RowValue::Choice(1));
+        rows.apply(&mut s, index(Row::UpdateHz), RowValue::Slider(2000.0));
         assert_eq!(s.frame.update_hz, 2000.0);
         rows.apply(&mut s, index(Row::Backend), RowValue::Choice(0));
         assert_eq!(s.audio.backend, None);
@@ -4266,6 +4302,7 @@ mod tests {
         let before = s.clone();
         rows.apply(&mut s, index(Row::MasterVolume), RowValue::Toggle(true));
         rows.apply(&mut s, index(Row::DrawHz), RowValue::Choice(999));
+        rows.apply(&mut s, index(Row::UpdateHz), RowValue::Choice(1));
         rows.apply(&mut s, 999, RowValue::Slider(1.0));
         assert_eq!(s, before);
     }
@@ -4273,14 +4310,7 @@ mod tests {
     #[test]
     fn a_selection_round_trips_through_the_options() {
         let (rows, s) = rows();
-        for row in [
-            Row::Backend,
-            Row::Device,
-            Row::BufferFrames,
-            Row::UpdateHz,
-            Row::DrawHz,
-            Row::MenuDrawHz,
-        ] {
+        for row in [Row::Backend, Row::Device, Row::BufferFrames] {
             let RowKind::Dropdown { options, selected } =
                 choice_kind(rows.specs(&s)[index(row)].kind)
             else {
@@ -4289,9 +4319,6 @@ mod tests {
             let mut applied = Settings::default();
             // Another value first, so that applying the selected one is a change back.
             applied.audio.buffer_frames = 1;
-            applied.frame.update_hz = 1.0;
-            applied.frame.draw = DrawRate::Hz(1.0);
-            applied.frame.menu_draw = DrawRate::Hz(1.0);
             applied.audio.backend = Some("other".into());
             applied.audio.device = Some("other".into());
             rows.apply(&mut applied, index(row), RowValue::Choice(selected));
@@ -4299,6 +4326,45 @@ mod tests {
             let again = choice_kind(rows.specs(&applied)[index(row)].kind);
             assert_eq!(again, RowKind::Dropdown { options, selected }, "{row:?}");
         }
+    }
+
+    #[test]
+    fn the_rate_rows_are_sliders_and_take_custom_values_validated() {
+        let (rows, mut s) = rows();
+        let kind = |rows: &Rows, s: &Settings, row| rows.specs(s)[index(row)].kind;
+        let RowKind::Rate { scale, value } = kind(&rows, &s, Row::DrawHz) else {
+            panic!("the draw rate is a rate slider");
+        };
+        assert!(scale.unlimited);
+        assert_eq!(value, rate_value(s.frame.draw));
+        let RowKind::Rate { scale, .. } = kind(&rows, &s, Row::UpdateHz) else {
+            panic!("the update rate is a rate slider");
+        };
+        assert!(!scale.unlimited, "the update rate has no unlimited end");
+        // A custom value is taken as it is and shown again.
+        rows.apply(&mut s, index(Row::DrawHz), RowValue::Slider(750.0));
+        rows.apply(&mut s, index(Row::UpdateHz), RowValue::Slider(1500.0));
+        assert_eq!(s.frame.draw, DrawRate::Hz(750.0));
+        assert_eq!(s.frame.update_hz, 1500.0);
+        assert_eq!(
+            kind(&rows, &s, Row::DrawHz),
+            RowKind::Rate {
+                scale: DRAW_SCALE,
+                value: 750.0
+            }
+        );
+        // Out of the limiter's range is refused; 0 is unlimited for a frame rate only.
+        rows.apply(&mut s, index(Row::DrawHz), RowValue::Slider(9000.0));
+        rows.apply(&mut s, index(Row::UpdateHz), RowValue::Slider(0.0));
+        rows.apply(&mut s, index(Row::UpdateHz), RowValue::Slider(9000.0));
+        assert_eq!(s.frame.draw, DrawRate::Hz(750.0));
+        assert_eq!(s.frame.update_hz, 1500.0);
+        rows.apply(&mut s, index(Row::MenuDrawHz), RowValue::Slider(0.0));
+        assert_eq!(s.frame.menu_draw, DrawRate::Unlimited);
+        assert_eq!(
+            rows.default_value(index(Row::DrawHz)),
+            Some(RowValue::Slider(rate_value(Settings::default().frame.draw)))
+        );
     }
 
     #[test]
@@ -4310,9 +4376,6 @@ mod tests {
         s.audio.backend = Some("jack".into());
         let rows = Rows::new(&s);
         assert_eq!(rows.buffers, [64, 128, 256, 300, 512, 1024, 2048]);
-        assert_eq!(rows.update_hz, [1000.0, 1500.0, 2000.0, 4000.0, 8000.0]);
-        assert_eq!(rows.draw[0], DrawRate::Unlimited);
-        assert_eq!(rows.draw[2], DrawRate::Hz(100.0));
         assert_eq!(rows.backends.last(), Some(&Some("jack".to_owned())));
         let specs = rows.specs(&s);
         assert!(matches!(
@@ -4948,9 +5011,17 @@ mod tests {
         }
         localizer.set_language("en").unwrap();
         let labels = rows.labels(&localizer);
-        let draw = &labels.rows[index(Row::DrawHz)].options;
-        assert_eq!(draw[0], "Unlimited");
-        assert!(draw.contains(&"240 Hz".to_owned()), "{draw:?}");
+        let draw = &labels.rows[index(Row::DrawHz)];
+        assert_eq!(draw.zero_text, "Unlimited");
+        assert_eq!(draw.unit, " Hz");
+        assert_eq!(draw.rate.error, "From 1 to 8000 Hz");
+        assert!(draw.rate.hint.contains("0 unlimited"));
+        assert!(
+            !labels.rows[index(Row::UpdateHz)]
+                .rate
+                .hint
+                .contains("unlimited")
+        );
         assert_eq!(labels.rows[index(Row::GlobalOffset)].unit, " ms");
         assert_eq!(labels.rows[index(Row::CursorSize)].unit, "×");
         assert!(labels.rows[index(Row::CursorSize)].trim_zeros);
@@ -4961,9 +5032,10 @@ mod tests {
         assert!(labels.rows[index(Row::Dim)].zero_text.is_empty());
         localizer.set_language("ru").unwrap();
         let labels = rows.labels(&localizer);
-        let draw = &labels.rows[index(Row::DrawHz)].options;
-        assert_eq!(draw[0], "Без ограничения");
-        assert!(draw.contains(&"240 Гц".to_owned()), "{draw:?}");
+        let draw = &labels.rows[index(Row::DrawHz)];
+        assert_eq!(draw.zero_text, "Без ограничения");
+        assert_eq!(draw.unit, " Гц");
+        assert_eq!(draw.rate.error, "От 1 до 8000 Гц");
     }
 
     #[test]
