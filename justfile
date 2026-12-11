@@ -65,7 +65,7 @@ screenshots:
 
 # Панель настроек в разных состояниях, 1920x1080, для сравнения с макетами: PNG в target/tmp/settings-shots (без эталонов)
 settings-shots:
-    {{lp}} cargo test -p slam-app --test screenshots settings_frames -- --ignored
+    {{lp}} cargo test -p slam-app --test settings_shots -- --ignored
 
 # Перезаписать эталоны скриншотов; каждый изменённый эталон просмотреть перед коммитом
 screenshots-update:

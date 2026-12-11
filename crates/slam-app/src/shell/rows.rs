@@ -941,6 +941,7 @@ impl Row {
         !matches!(
             self,
             Row::Display
+                | Row::Backend
                 | Row::FullscreenSize
                 | Row::WindowedSize
                 | Row::Skin
@@ -5414,7 +5415,13 @@ mod tests {
         assert!(bad.is_empty(), "these will not fit a segment: {bad:#?}");
         assert!(any, "some choices are segmented");
         // The machine's and the player's own lists stay dropdowns.
-        for row in [Row::Display, Row::Skin, Row::Device, Row::Language] {
+        for row in [
+            Row::Display,
+            Row::Backend,
+            Row::Skin,
+            Row::Device,
+            Row::Language,
+        ] {
             assert!(
                 !matches!(specs[index(row)].kind, RowKind::Segmented { .. }),
                 "{row:?}"

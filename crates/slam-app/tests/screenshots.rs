@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use slam_app::play::scene::PlaySettings;
 use slam_app::screenshot::check::{self, Checker};
-use slam_app::screenshot::{DEFAULT_SIZE, Shots, render, render_intro, render_settings};
+use slam_app::screenshot::{DEFAULT_SIZE, Shots, render, render_intro};
 
 /// One beatmap and skin, shot at several times.
 struct Case {
@@ -83,18 +83,4 @@ fn skins_draw_as_the_references() {
         checker.check(&format!("intro-{ms}"), frame);
     }
     checker.assert_no_failures();
-}
-
-/// The settings panel in its states at 1920x1080, written to `target/tmp/settings-shots` to
-/// be looked at next to the design mockups (`just settings-shots`). Nothing is compared.
-#[test]
-#[ignore = "needs Mesa with llvmpipe"]
-fn settings_frames() {
-    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-shots");
-    std::fs::create_dir_all(&out).unwrap();
-    let frames = render_settings((1920, 1080), false).unwrap_or_else(|e| panic!("settings: {e}"));
-    assert!(frames.len() >= 15);
-    for (name, frame) in &frames {
-        frame.write_png(&out.join(format!("{name}.png"))).unwrap();
-    }
 }
