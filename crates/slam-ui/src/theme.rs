@@ -256,6 +256,18 @@ const fn alpha(colour: Color, a: f32) -> Color {
     Color { a, ..colour }
 }
 
+/// The settings panel's size against the one its reference sizes give: lazer's panel is 460
+/// units wide (400 and a 60 sidebar), the reference sizes make it 560.
+const SETTINGS_SCALE: f32 = 460.0 / 560.0;
+
+/// Corner radii in the settings panel, in its reference units (the mockups': cards 12 px,
+/// controls 9, plates and chips 7, tiles and the search field 10, on a panel a tenth narrower).
+pub(crate) const SETTINGS_CONTROL_RADIUS: f32 = 8.5;
+pub(crate) const SETTINGS_CARD_RADIUS: f32 = 11.0;
+pub(crate) const SETTINGS_PLATE_RADIUS: f32 = 6.5;
+pub(crate) const SETTINGS_TILE_RADIUS: f32 = 9.5;
+pub(crate) const SETTINGS_ICON_RADIUS: f32 = 8.0;
+
 /// The tokens menus read. Sizes are given at [`Theme::reference_height`] and scale with the
 /// window height.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1111,6 +1123,42 @@ impl Theme {
         }
     }
 
+    /// The theme the settings panel draws with (ADR-0210): its panel is the lowest step of
+    /// the background, its cards the next one (`bg[1]`), and everything a card holds (buttons,
+    /// dropdowns, key plates, the slider's value, tiles) a step clearly above the cards, so
+    /// the ladder the widgets read as `bg[2]`, `bg[3]` is moved up by one step; their idle
+    /// and hover fills follow it.
+    pub fn settings(&self) -> Theme {
+        let bg = [
+            self.bg[0],
+            self.bg[1],
+            self.bg[3],
+            self.bg[4],
+            lighter(self.bg[4], 0.06),
+        ];
+        Theme {
+            // The panel is laid out at [`SETTINGS_SCALE`] of the size the tokens give the
+            // other screens: at menu scale 1 it is as wide as lazer's, 460 units of its
+            // 1024x768 space, every size in it keeping its share.
+            reference_height: self.reference_height / SETTINGS_SCALE,
+            bg,
+            button_fill: alpha(bg[2], 1.0),
+            button_hover_fill: alpha(bg[3], 1.0),
+            // The keys' focus, the tiles' outline and the like take the colour the toggles
+            // and sliders are filled with, not the scheme's second accent.
+            control_accent: self.primary,
+            // Controls' corners, as the mockups': cards, plates and the rest have their own.
+            button_radius: SETTINGS_CONTROL_RADIUS,
+            // The slider's value sits in a chip of at least this width, a gap from the track.
+            widget_value_width: 62.0,
+            widget_value_gap: 14.0,
+            // The link tiles: an icon in a square over the title and a two-line hint.
+            link_tile_icon: 34.0,
+            link_tile_height: 104.0,
+            ..*self
+        }
+    }
+
     /// The theme in `scheme`'s colours at interface scale `ui_scale` (clamped to
     /// [`UI_SCALE_RANGE`]).
     pub fn new(scheme: ColourScheme, ui_scale: f32) -> Theme {
@@ -1359,7 +1407,7 @@ impl Theme {
             settings_label_ratio: 0.45,
             settings_marker_size: 14.0,
             settings_cell: 8.0,
-            settings_strip_width: 72.0,
+            settings_strip_width: 73.0,
             settings_side: 20.0,
             settings_card_pad: 12.0,
             settings_subtitle_size: 14.0,
@@ -1367,7 +1415,7 @@ impl Theme {
             settings_button_height: 54.0,
             settings_panel_width: 560.0,
             settings_screen_shift: 0.05,
-            settings_panel_fill: alpha(p.panel(), 0.9),
+            settings_panel_fill: alpha(p.background(), 0.9),
             settings_dim_fill: Color {
                 r: 0.0,
                 g: 0.0,

@@ -16,13 +16,14 @@ use slam_text::{FontRegistry, GlyphAtlasConfig, GlyphCache, glyph_atlas};
 use slam_ui::i18n::Localizer;
 use slam_ui::settings_screen::SettingsView;
 use slam_ui::settings_screen::panel::{panel_pose, panel_width, push_backdrop};
-use slam_ui::theme::Theme;
+use slam_ui::theme::{ColourScheme, Theme};
 
 use super::intro::{Gl, Gpu, draw_layers, settle, with_headless_gl};
 use super::{Frame, LOAD_TIMEOUT, REFERENCE_RENDERER};
-use crate::settings::Settings;
+use crate::settings::{Combo, Mods, Settings};
 use crate::shell::{Row, Rows, ShellSnapshot, ShellState};
 use crate::skin_preview::PreviewView;
+use slam_play::input::Input;
 
 /// Engine time between the shell's ticks while the panel settles.
 const STEP_NS: u64 = 16_000_000;
@@ -35,6 +36,10 @@ const KEY_TAB: u16 = 43;
 const KEY_DOWN: u16 = 81;
 /// The default right hit key, X.
 const KEY_X: u16 = 27;
+
+/// How many frames of a shot the draw clock moves for, and by how much each.
+const MOVING_FRAMES: u32 = 40;
+const FRAME_NS: u64 = 50_000_000;
 
 /// Where the pointer rests for the `hover-toggle` frame, in window points.
 const HOVER_AT: (f32, f32) = (440.0, 790.0);
@@ -59,6 +64,9 @@ struct Scene {
     text: SpriteBatch,
     snapshot: ShellSnapshot,
     theme: Theme,
+    /// The draw clock in nanoseconds, and how many frames of the shot it has moved for.
+    clock: u64,
+    moved: u32,
 }
 
 /// The shell and its clock.
@@ -142,9 +150,36 @@ fn draw_on(
         ));
     }
     let theme = Theme::default();
+    let (mut scene, mut driver) = build(device, theme, size)?;
+    let mut gpu = Gpu::new(device)?;
+    let mut frames = states(device, &mut gpu, &mut scene, &mut driver, size);
+    // The same panel at the user's menu scale of 0.8: it is smaller by as much.
+    if let Ok(frames) = &mut frames {
+        let small = Theme::new(ColourScheme::default(), 0.8);
+        match build(device, small, size).and_then(|(mut scene, mut driver)| {
+            audio(device, &mut gpu, &mut scene, &mut driver, size)
+        }) {
+            Ok(frame) => frames.push(("audio-0.8".to_owned(), frame)),
+            Err(e) => {
+                gpu.destroy(device);
+                return Err(format!("audio-0.8: {e}"));
+            }
+        }
+    }
+    gpu.destroy(device);
+    frames
+}
+
+/// The views and the shell for `theme`.
+fn build(device: &mut Gl, theme: Theme, size: Extent) -> Result<(Scene, Driver), String> {
     let registry = Arc::new(FontRegistry::with_builtin());
     let localizer = Arc::new(Localizer::builtin().map_err(|e| e.to_string())?);
-    let settings = Settings::default();
+    let mut settings = Settings::default();
+    // Toggle FPS on Right hit's key: the page shows the conflict.
+    settings.hotkeys.toggle_fps = Some(Combo {
+        mods: Mods::default(),
+        input: Input::Key(KEY_X),
+    });
     let rows = Rows::new(&settings);
     let (link, uploads, shown, _loader) =
         crate::skin_preview::spawn(&TextureLoaderConfig::new(device.limits()))
@@ -153,7 +188,7 @@ fn draw_on(
         .with_settings(settings.clone())
         .with_preview_link(link);
     shell.set_localizer(Arc::clone(&localizer));
-    let mut scene = Scene {
+    let scene = Scene {
         glyphs: glyph_atlas(
             Arc::clone(&registry),
             &GlyphAtlasConfig::new(device.limits()),
@@ -170,12 +205,27 @@ fn draw_on(
         text: SpriteBatch::with_capacity(256),
         snapshot: ShellSnapshot::default(),
         theme,
+        clock: 0,
+        moved: 0,
     };
-    let mut gpu = Gpu::new(device)?;
-    let mut driver = Driver { shell, now: 0 };
-    let frames = states(device, &mut gpu, &mut scene, &mut driver, size);
-    gpu.destroy(device);
-    frames
+    Ok((scene, Driver { shell, now: 0 }))
+}
+
+/// The panel opened on the Audio section.
+fn audio(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    scene: &mut Scene,
+    driver: &mut Driver,
+    size: Extent,
+) -> Result<Frame, String> {
+    let mut snapshot = std::mem::take(&mut scene.snapshot);
+    driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+    driver.settle(&mut snapshot);
+    driver.tab_to(1, &mut snapshot)?;
+    driver.settle(&mut snapshot);
+    scene.snapshot = snapshot;
+    shoot_frame(device, gpu, scene, size)
 }
 
 /// Walks the panel through its states, shooting each.
@@ -222,12 +272,27 @@ fn states(
         return Err("the key bindings page did not open".to_owned());
     }
     shoot("keybinds", driver, &mut snapshot, scene, device, gpu)?;
-    driver.focus_page_row(Row::ToggleFpsKey, &mut snapshot)?;
-    driver.press(&[KEY_ENTER, KEY_X], &mut snapshot);
-    if driver.screen()?.conflict().is_none() {
-        return Err("no conflict was asked for".to_owned());
+    // A row listening, nothing pressed yet: the hint line shows.
+    // The page's first row has the focus.
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    if !driver.screen()?.is_listening() {
+        return Err("the row did not start listening".to_owned());
     }
     shoot("keybinds-listen", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_ESCAPE], &mut snapshot);
+    if driver.screen()?.is_listening() {
+        return Err("the listening did not end".to_owned());
+    }
+    // Toggle FPS and Right hit share a key: the conflict shows on the row.
+    driver.focus_page_row(Row::ToggleFpsKey, &mut snapshot)?;
+    shoot(
+        "keybinds-conflict",
+        driver,
+        &mut snapshot,
+        scene,
+        device,
+        gpu,
+    )?;
     for _ in 0..4 {
         if !driver.screen()?.page_open() {
             break;
@@ -261,6 +326,8 @@ fn states(
 
     // Hover over a row, the keyboard focus on another.
     driver.tab_to(6, &mut snapshot)?;
+    // The pointer finds its row once the list has stopped scrolling.
+    driver.settle(&mut snapshot);
     driver.tick(
         &[InputEvent {
             time_ns: 0,
@@ -271,8 +338,6 @@ fn states(
         }],
         &mut snapshot,
     );
-    // The keys move the focus on from the row under the pointer, which stays hovered.
-    driver.press(&[KEY_DOWN], &mut snapshot);
     shoot("hover-toggle", driver, &mut snapshot, scene, device, gpu)?;
 
     driver.tab_to(10, &mut snapshot)?;
@@ -295,6 +360,7 @@ fn shoot_frame(
     size: Extent,
 ) -> Result<Frame, String> {
     let background = scene.theme.background;
+    scene.moved = 0;
     settle(
         device,
         gpu,
@@ -303,6 +369,12 @@ fn shoot_frame(
         background,
         size,
         |device, gpu, scene| {
+            // The clock runs for a while so that the fades (tabs, hover) end, then stops: the
+            // frames, and the caret's blink with them, become still.
+            if scene.moved < MOVING_FRAMES {
+                scene.moved += 1;
+                scene.clock += FRAME_NS;
+            }
             scene.preview.process(device, &mut gpu.textures);
             draw_panel(device, gpu, scene, size)
         },
@@ -337,7 +409,7 @@ fn draw_panel(
             &panel.settings,
             panel_pose(panel.openness),
             gpu.white,
-            0,
+            scene.clock,
         );
         if let Some(strip) = scene.settings.strip() {
             scene

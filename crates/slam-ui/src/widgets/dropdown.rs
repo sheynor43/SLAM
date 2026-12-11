@@ -13,6 +13,7 @@ use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
 use super::focus::push_focus_ring;
 use super::{Look, draw, push_left};
+use crate::anim::{Towards, ease_out_cubic};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::theme::{Theme, faded};
@@ -351,7 +352,16 @@ pub struct DropdownView {
     /// The width the options are cut to with an ellipsis (ADR-0210), pixels; infinite
     /// until the first draw.
     width: f32,
+    /// How far the list is open, 0 to 1: it fades and slides in and out.
+    open: Towards,
+    /// The openness drawn last, to tell when the closing has ended.
+    shown: f32,
+    /// Whether the dropdown has been drawn: the first sight of an open list shows it whole.
+    seen: bool,
 }
+
+/// How far the list slides while it opens, in reference units.
+const LIST_SLIDE: f32 = 8.0;
 
 impl std::fmt::Debug for DropdownView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -374,6 +384,9 @@ impl DropdownView {
             scale: 1.0,
             options: options.iter().map(|o| Line::new(o.as_ref())).collect(),
             width: f32::INFINITY,
+            open: Towards::rest(0.0, 0),
+            shown: 0.0,
+            seen: false,
             theme,
         };
         view.lay_out();
@@ -383,6 +396,12 @@ impl DropdownView {
     /// How many options it shows.
     pub fn options(&self) -> usize {
         self.options.len()
+    }
+
+    /// Whether the list is still showing, opening or closing: the screen draws it over the
+    /// rows then, as it does an open one.
+    pub fn is_showing(&self) -> bool {
+        self.shown > 0.0
     }
 
     /// Draws with `theme`'s colours from now on: the settings screen's, which follows the
@@ -421,7 +440,7 @@ impl DropdownView {
         layout: &DropdownLayout,
         opacity: f32,
         white: AtlasRegion,
-        _now_ns: u64,
+        now_ns: u64,
     ) {
         let width = layout.bounds.width - 2.0 * self.theme.widget_pad * layout.scale;
         if layout.scale != self.scale || width != self.width {
@@ -447,15 +466,38 @@ impl DropdownView {
         if let Some(line) = self.options.get(state.selected) {
             push_left(text, line, &layout.bounds, pad, colour, glyphs, theme);
         }
-        if !state.open {
+        let slide = Theme::ns(theme.control_slide_ms);
+        if !self.seen {
+            self.seen = true;
+            self.open = Towards::rest(f32::from(u8::from(state.open)), now_ns);
+        }
+        self.open.aim(
+            f32::from(u8::from(state.open)),
+            now_ns,
+            slide,
+            ease_out_cubic,
+        );
+        let open = self.open.at(now_ns, slide, ease_out_cubic);
+        self.shown = open;
+        if open <= 0.0 {
             return;
         }
+        let opacity = opacity * open;
+        // The list starts a little nearer the box and settles away from it.
+        let list = layout.list();
+        let below = list.y >= layout.bounds.y;
+        let dy = (open - 1.0) * LIST_SLIDE * s * if below { 1.0 } else { -1.0 };
+        let moved = |rect: Rect| Rect {
+            y: rect.y + dy,
+            ..rect
+        };
+        let colour = faded(theme.text, opacity);
         let popup = faded(theme.widget_popup_fill, opacity);
-        draw(shapes, white, &layout.list(), popup, Look::Panel, theme, s);
+        draw(shapes, white, &moved(list), popup, Look::Panel, theme, s);
         let first = layout.first();
         let shown = self.options.iter().enumerate().skip(first);
         for (i, line) in shown.take(layout.visible().min(layout.count)) {
-            let rect = layout.option(i);
+            let rect = moved(layout.option(i));
             if i == state.highlight {
                 let hover = faded(theme.button_hover_fill, opacity);
                 draw(shapes, white, &rect, hover, Look::Round, theme, s);

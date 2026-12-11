@@ -216,7 +216,7 @@ settings-group-tablet-area = Tablet area
 settings-group-tablet-screen-area = Screen area
 settings-group-tablet-relative = Relative mode
 settings-group-tablet-filters = Filters
-settings-search-placeholder = type to search
+settings-search-placeholder = Type to search
 settings-search-no-results = No matching settings
 settings-search-results =
     { $count ->

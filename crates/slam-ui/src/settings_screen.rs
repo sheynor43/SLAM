@@ -65,7 +65,7 @@ pub const TOGGLE_CELLS: u16 = 6;
 pub const TOGGLE_HINT_CELLS: u16 = 9;
 /// Cells of a big button (a button row: no name above it, ADR-0210) and of a row of link tiles.
 pub const BUTTON_CELLS: u16 = 8;
-pub const TILE_CELLS: u16 = 10;
+pub const TILE_CELLS: u16 = 14;
 /// Cells one wheel line scrolls the list.
 pub const WHEEL_CELLS: f32 = 6.0;
 

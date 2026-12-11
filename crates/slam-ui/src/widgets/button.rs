@@ -13,6 +13,7 @@ use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 use super::focus::push_focus_ring;
 use super::hold::{HoldAction, HoldConfirm, HoldInput, HoldLayout, HoldShape, HoldView};
 use super::{Look, draw};
+use crate::anim::{Towards, ease_out_cubic};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::settings_screen::icons::{Icon, push_icon};
@@ -413,6 +414,8 @@ pub struct ButtonView {
     /// A big button: its content from the left edge, a larger text, and a mark at the right.
     left: bool,
     mark: Line,
+    /// How far the hover has come, 0 to 1: the fill fades between its idle and hovered colours.
+    hover: Towards,
 }
 
 impl std::fmt::Debug for ButtonView {
@@ -447,6 +450,7 @@ impl ButtonView {
             ring: HoldView::new(theme, HoldShape::Ring),
             left: false,
             mark: Line::new(""),
+            hover: Towards::rest(0.0, 0),
             theme,
         };
         view.lay_out();
@@ -575,7 +579,21 @@ impl ButtonView {
         let theme = &self.theme;
         let s = layout.scale;
         let pressed = button.is_pressed();
-        let (fill, ink) = colours(theme, button.kind, button.enabled, button.hovered, pressed);
+        let fade = Theme::ns(theme.control_slide_ms / 2.0);
+        self.hover.aim(
+            f32::from(u8::from(button.hovered)),
+            now_ns,
+            fade,
+            ease_out_cubic,
+        );
+        let hover = self.hover.at(now_ns, fade, ease_out_cubic);
+        let (idle, _) = colours(theme, button.kind, button.enabled, false, pressed);
+        let (hot, ink) = colours(theme, button.kind, button.enabled, true, pressed);
+        let fill = if button.hovered || hover > 0.0 {
+            mix(idle, hot, hover)
+        } else {
+            idle
+        };
         let shrink = if pressed {
             theme.control_press_scale
         } else {

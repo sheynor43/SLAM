@@ -10,7 +10,7 @@ use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
 use super::focus::push_focus_ring_rounded;
 use super::value_edit::ValueEdit;
-use super::{Look, TEXT_CAPACITY, draw, push_right};
+use super::{Look, TEXT_CAPACITY, draw, push_left, push_right};
 use crate::anim::{Towards, ease_out_cubic};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
@@ -102,6 +102,9 @@ impl SliderLayout {
         }
     }
 }
+
+/// The height of the chip the value sits in, in reference units.
+const CHIP_HEIGHT: f32 = 26.0;
 
 /// A slider's state on the update thread.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -620,13 +623,36 @@ impl SliderView {
                 s,
             );
         }
-        let Some(typed) = slider.edit_text() else {
+        // The value in a rounded chip, centred in it.
+        let chip_height = (CHIP_HEIGHT * s).min(layout.value.height);
+        let chip = Rect {
+            y: layout.value.y + (layout.value.height - chip_height) / 2.0,
+            height: chip_height,
+            ..layout.value
+        };
+        let typed = slider.edit_text();
+        let chip_fill = if typed.is_some() {
+            theme.button_hover_fill
+        } else {
+            theme.button_fill
+        };
+        draw(
+            shapes,
+            white,
+            &chip,
+            faded(chip_fill, opacity),
+            Look::Radius(crate::theme::SETTINGS_PLATE_RADIUS),
+            theme,
+            s,
+        );
+        let Some(typed) = typed else {
             self.editing = false;
-            push_right(
+            let room = (chip.width - self.value_line.layout.width()) / 2.0;
+            push_left(
                 text,
                 &self.value_line,
-                &layout.value,
-                layout.value_pad,
+                &chip,
+                room.max(0.0),
                 faded(theme.text, opacity),
                 glyphs,
                 theme,
@@ -648,21 +674,6 @@ impl SliderView {
             self.type_setter.lay_out_face(&mut self.edit_line, face);
             self.edit_scale = layout.scale;
         }
-        let inset = layout.value_pad / 4.0;
-        let field = Rect {
-            y: layout.value.y + inset,
-            height: (layout.value.height - 2.0 * inset).max(0.0),
-            ..layout.value
-        };
-        draw(
-            shapes,
-            white,
-            &field,
-            faded(theme.button_hover_fill, opacity),
-            Look::Round,
-            theme,
-            s,
-        );
         push_right(
             text,
             &self.edit_line,

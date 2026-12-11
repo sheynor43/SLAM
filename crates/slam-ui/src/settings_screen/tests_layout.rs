@@ -90,7 +90,7 @@ fn name_badge_help_and_hint_boxes_of_every_row_kind_never_overlap() {
                     };
                     let mut view = SettingsView::new(registry.clone(), theme, &rows, &labels);
                     view.lay_out_for(width, height);
-                    let layout = SettingsLayout::new(width, height, &theme);
+                    let layout = SettingsLayout::new(width, height, &theme.settings());
                     let boxes = view.row_boxes(&layout, 0, 0, true);
                     let badge = boxes.badge.expect("a restart row has a badge box");
                     let mut parts = vec![("label", boxes.label), ("badge", badge)];

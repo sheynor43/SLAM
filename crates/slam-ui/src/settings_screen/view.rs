@@ -16,17 +16,20 @@ use super::{
     SettingsScreen, SettingsSnapshot, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS, UNBIND_CELLS,
     icons,
 };
-use crate::anim::{Towards, ease_out_cubic};
+use crate::anim::{Towards, ease_out_cubic, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Frame, Line, Typesetter};
 use crate::screen::Pose;
 use crate::scrollbar::{Scrollbar, ScrollbarLook};
 use crate::song_select::{QUERY_CAPACITY, SearchQuery};
-use crate::theme::{Theme, faded};
+use crate::theme::{
+    SETTINGS_CARD_RADIUS, SETTINGS_ICON_RADIUS, SETTINGS_PLATE_RADIUS, SETTINGS_TILE_RADIUS, Theme,
+    faded,
+};
 use crate::widgets::{
     BadgeKind, BadgeView, Button, ButtonIcon, ButtonInput, ButtonKind, ButtonLayout, ButtonView,
     DropdownView, LinkTile, LinkTileView, Look, SegmentedView, SliderLayout, SliderView,
-    ToggleLayout, ToggleView, TooltipLayout, TooltipView, draw, push_focus_ring, push_left,
+    ToggleLayout, ToggleView, TooltipLayout, TooltipView, draw, push_left,
 };
 
 /// The texts of one row, already localised.
@@ -261,6 +264,126 @@ pub(crate) struct RowBoxes {
     /// The help mark, after the name (and the badge).
     pub help: Option<Rect>,
     pub hints: [Rect; MAX_HINT_LINES],
+}
+
+/// The mark of the row under the focus or the pointer: when the focus moves, it slides and
+/// resizes from where it was to the new row. Kept in the list's own space, so that scrolling
+/// does not restart it.
+#[derive(Clone, Copy, Debug, Default)]
+struct Indicator {
+    from: Rect,
+    target: Rect,
+    since_ns: u64,
+    /// Whether a mark was drawn on the frame before; a mark that comes back does not slide
+    /// from where it was long ago.
+    live: bool,
+}
+
+impl Indicator {
+    fn at(&self, now_ns: u64, duration_ns: u64) -> Rect {
+        let t = ease_out_cubic(progress(self.since_ns, now_ns, duration_ns));
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        Rect {
+            x: mix(self.from.x, self.target.x),
+            y: mix(self.from.y, self.target.y),
+            width: mix(self.from.width, self.target.width),
+            height: mix(self.from.height, self.target.height),
+        }
+    }
+
+    /// The mark's rect at `now_ns` for the row now at `target` (list space).
+    fn follow(&mut self, target: Rect, now_ns: u64, duration_ns: u64) -> Rect {
+        if !self.live {
+            *self = Indicator {
+                from: target,
+                target,
+                since_ns: now_ns,
+                live: true,
+            };
+        } else if self.target != target {
+            self.from = self.at(now_ns, duration_ns);
+            self.target = target;
+            self.since_ns = now_ns;
+        }
+        self.at(now_ns, duration_ns)
+    }
+}
+
+/// How much of white a hovered row is washed with: the faintest step, as in the mockups.
+const ROW_HOVER_ALPHA: f32 = 0.05;
+/// The accent's share in the wash of a row under the keys' focus.
+const ROW_FOCUS_ALPHA: f32 = 0.12;
+/// The magnifier's size in the search field, as a share of the field's height.
+const SEARCH_ICON: f32 = 0.5;
+/// Lines a toggle's hint wraps to before it is cut.
+const TOGGLE_HINT_LINES: u32 = 2;
+/// How much of a row must lie in the list for it to be drawn.
+const WHOLE_ROW: f32 = 0.999;
+/// The size of a key's name on its plate against the labels'.
+const KEY_TEXT: f32 = 0.88;
+/// How far the darker edge under a key plate shows, in reference px.
+const KEY_EDGE: f32 = 2.0;
+/// Width of the accent bar at the left edge of a row under the keys' focus, in reference px.
+const ROW_BAR: f32 = 3.0;
+
+/// The row under the pointer (a faint wash) or under the keys' focus (the accent's wash and
+/// a bar at its left edge) over `fill`; `cell` is the layout's cell, the bar keeps half of it
+/// off the row's top and bottom.
+#[allow(clippy::too_many_arguments)]
+fn push_row_state(
+    shapes: &mut ShapeBatch,
+    white: AtlasRegion,
+    theme: &Theme,
+    fill: &Rect,
+    keyboard: bool,
+    cell: f32,
+    opacity: f32,
+    scale: f32,
+) {
+    if !keyboard {
+        let wash = Color {
+            a: ROW_HOVER_ALPHA,
+            ..Color::WHITE
+        };
+        draw(
+            shapes,
+            white,
+            fill,
+            faded(wash, opacity),
+            Look::Round,
+            theme,
+            scale,
+        );
+        return;
+    }
+    let wash = Color {
+        a: ROW_FOCUS_ALPHA,
+        ..theme.accent
+    };
+    draw(
+        shapes,
+        white,
+        fill,
+        faded(wash, opacity),
+        Look::Round,
+        theme,
+        scale,
+    );
+    let bar = Rect {
+        x: fill.x,
+        y: fill.y + cell / 2.0,
+        width: ROW_BAR * scale,
+        height: (fill.height - cell).max(0.0),
+    };
+    draw(
+        shapes,
+        white,
+        &bar,
+        faded(theme.accent, opacity),
+        Look::Round,
+        theme,
+        scale,
+    );
 }
 
 /// The lines of [`KeyLabels`], laid out.
@@ -661,6 +784,9 @@ pub struct SettingsView {
     tab_lit: [Towards; MAX_SECTIONS],
     tab_bar: [Towards; MAX_SECTIONS],
     tabs_ready: bool,
+    indicator: Indicator,
+    /// Whether a frame has drawn the indicator yet.
+    indicator_drawn: bool,
     tabs: Vec<Line>,
     /// The section names as headers of the list, larger than the tabs'.
     headers: Vec<Line>,
@@ -737,6 +863,7 @@ impl SettingsView {
         rows: &[RowSpec],
         labels: &SettingsLabels,
     ) -> SettingsView {
+        let theme = theme.settings();
         let rows = &rows[..rows.len().min(MAX_ROWS)];
         // The same placement as the screen's, which owns the rule.
         let screen = SettingsScreen::new(rows, labels.sections.len());
@@ -955,6 +1082,8 @@ impl SettingsView {
             tab_lit: [Towards::default(); MAX_SECTIONS],
             tab_bar: [Towards::default(); MAX_SECTIONS],
             tabs_ready: false,
+            indicator: Indicator::default(),
+            indicator_drawn: false,
             tabs: labels.sections.iter().map(|s| Line::new(s)).collect(),
             headers: labels.sections.iter().map(|s| Line::new(s)).collect(),
             labels: (0..rows.len())
@@ -1113,7 +1242,7 @@ impl SettingsView {
     /// ([`super::panel::panel_width`]), as [`SettingsView::lay_out_for`]. Allocates: call it
     /// off the hot paths.
     pub fn lay_out_for_panel(&mut self, width: f32, height: f32) {
-        let panel = super::panel::panel_width(width, height, &self.theme);
+        let panel = super::panel::width_in(width, height, &self.theme);
         self.lay_out_for(panel, height);
     }
 
@@ -1378,6 +1507,21 @@ impl SettingsView {
         for line in self.keys.all_mut() {
             self.type_setter.lay_out(line, text);
         }
+        // The keys' names on their plates: a step smaller than the labels, semibold.
+        let plate_face = crate::menu::view::Face {
+            size: text * KEY_TEXT,
+            weight: self.theme.semibold_weight,
+            ..self.theme.caption_face(scale)
+        };
+        let keys = &mut self.keys;
+        for line in [&mut keys.empty, &mut keys.prompt]
+            .into_iter()
+            .chain(&mut keys.keys)
+            .chain(&mut keys.mouse)
+            .chain(&mut keys.mods)
+        {
+            self.type_setter.lay_out_face(line, plate_face);
+        }
         let note = self.theme.note_face(scale);
         let keys = &mut self.keys;
         for line in [
@@ -1481,9 +1625,15 @@ impl SettingsView {
                 RowView::Toggle(_) => inner - toggle_room,
                 _ => inner,
             };
+            // A toggle's hint is its description: it wraps to two lines before the ellipsis.
+            let lines = if matches!(view, RowView::Toggle(_)) {
+                TOGGLE_HINT_LINES
+            } else {
+                1
+            };
             for line in &mut self.hints[i] {
                 self.type_setter
-                    .lay_out_ellipsis(line, note, hint_room.max(0.0), 1);
+                    .lay_out_ellipsis(line, note, hint_room.max(0.0), lines);
             }
         }
     }
@@ -1848,11 +1998,7 @@ impl SettingsView {
         let shift = if page {
             let back = layout.back_button();
             let hover = back.contains(snapshot.pointer[0], snapshot.pointer[1]);
-            let look = Look::Button {
-                highlighted: hover,
-                seed: 0.5,
-                fade: opacity,
-            };
+            let look = Look::Round;
             let fill = if hover {
                 theme.button_hover_fill
             } else {
@@ -1908,16 +2054,31 @@ impl SettingsView {
             white,
             &search,
             field,
-            Look::Round,
+            Look::Radius(SETTINGS_TILE_RADIUS),
             &theme,
             layout.scale,
         );
+        // The magnifier at the field's left; the text starts after it.
+        let glass = Rect {
+            width: search.height,
+            ..search
+        };
+        icons::push_icon(
+            text,
+            glyphs,
+            &glass,
+            SEARCH_ICON,
+            faded(theme.disabled_text, opacity),
+            icons::Icon::Search,
+            &theme,
+        );
+        let text_pad = pad + search.height * SEARCH_ICON;
         if snapshot.search.is_empty() {
             push_left(
                 text,
                 placeholder,
                 &search,
-                pad,
+                text_pad,
                 faded(theme.disabled_text, opacity),
                 glyphs,
                 &theme,
@@ -1927,7 +2088,7 @@ impl SettingsView {
             let line = &self.search;
             let pose = self.search_type.pose(now_ns, &theme, layout.scale);
             let position = [
-                search.x + pad,
+                search.x + text_pad,
                 search.y + (search.height - line.layout.height()) / 2.0,
             ];
             crate::text::push_text_styled(
@@ -1954,7 +2115,7 @@ impl SettingsView {
             crate::typing::push_caret(
                 shapes,
                 white,
-                search.x + pad + reach,
+                search.x + text_pad + reach,
                 search.y + search.height / 2.0,
                 height,
                 opacity * caret_alpha,
@@ -1968,7 +2129,7 @@ impl SettingsView {
             // clear button sit at its right end.
             let outline = theme.focus_ring_width * scale;
             shapes.push_shape(&slam_render::shape::Shape {
-                radius: theme.button_radius * scale,
+                radius: SETTINGS_TILE_RADIUS * scale,
                 outline,
                 ..slam_render::shape::Shape::new(
                     white.texture,
@@ -2274,6 +2435,12 @@ impl SettingsView {
                 continue;
             };
             let cells = view_cells(&self.views[i], self.hint_shown(snapshot, i));
+            let first_cells =
+                view_cells(&self.views[first_row], self.hint_shown(snapshot, first_row));
+            // A card with no whole row in the list is left out: its rows would be too.
+            if layout.fraction(first, first_cells) < WHOLE_ROW {
+                continue;
+            }
             let card = layout.card(first, slot, cells);
             let top = card.y.max(content.y);
             let bottom = (card.y + card.height).min(content.y + content.height);
@@ -2289,8 +2456,8 @@ impl SettingsView {
                 shapes,
                 white,
                 &clipped,
-                faded(theme.bg[2], opacity),
-                Look::Round,
+                faded(theme.bg[1], opacity),
+                Look::Radius(SETTINGS_CARD_RADIUS),
                 &theme,
                 scale,
             );
@@ -2334,6 +2501,7 @@ impl SettingsView {
                 }
             }
         }
+        self.indicator_drawn = false;
         for i in 0..snapshot.len.min(self.meta.len()) {
             let slot = usize::from(snapshot.slots[i]);
             if snapshot.hidden[i] {
@@ -2371,12 +2539,11 @@ impl SettingsView {
             if !layout.touches(slot, cells) || covered(slot, cells) {
                 continue;
             }
-            // A row partly scrolled out fades by the part that is out: nothing clips it.
-            let fraction = layout.fraction(slot, cells);
-            if fraction <= 0.0 {
+            // Nothing clips a row's texts, so a row partly scrolled out is left out whole: the
+            // card it is on is cut at the list's edge, and the row must not stand out of it.
+            if layout.fraction(slot, cells) < WHOLE_ROW {
                 continue;
             }
-            let opacity = opacity * fraction;
             let boxes = self.row_boxes(&layout, i, slot, hinted);
             if matches!(self.views[i], RowView::Note) {
                 // The whole line, left-aligned; there is no theme token for a warning.
@@ -2421,7 +2588,23 @@ impl SettingsView {
                 continue;
             }
             if matches!(self.views[i], RowView::Bind) {
-                self.push_bind(shapes, text, glyphs, &layout, snapshot, i, opacity, white);
+                // The line holding the focus (its plates are one stop) takes the mark.
+                let focus = snapshot.focus;
+                let line_focus = focus < snapshot.len
+                    && !snapshot.hidden[focus]
+                    && snapshot.slots[focus] == snapshot.slots[i];
+                let mark = (line_focus && snapshot.columns[i] != 1).then(|| {
+                    let row = layout.row_cells(slot, TOGGLE_CELLS);
+                    let fill = Rect {
+                        x: row.x + layout.card_pad() / 2.0,
+                        width: (row.width - layout.card_pad()).max(0.0),
+                        ..row
+                    };
+                    self.animated(fill, snapshot.scroll * cell, now_ns)
+                });
+                self.push_bind(
+                    shapes, text, glyphs, &layout, snapshot, i, mark, opacity, white,
+                );
                 continue;
             }
             if matches!(self.views[i], RowView::Nav(_)) {
@@ -2461,7 +2644,7 @@ impl SettingsView {
                     tile.button.input(hover_at, &bounds, now_ns);
                     tile.button.set_focused(focused);
                     view.set_theme(&self.theme);
-                    view.push(shapes, text, glyphs, &tile, &bounds, opacity, white);
+                    view.push(shapes, text, glyphs, &tile, &bounds, opacity, white, now_ns);
                     continue;
                 }
                 RowView::Button(line) => {
@@ -2505,31 +2688,23 @@ impl SettingsView {
                 _ => {}
             }
             if i == snapshot.focus {
-                if snapshot.keyboard_focus {
-                    // The keys' focus: a ring around the row, kept inside the card.
-                    let ring = Rect {
-                        y: boxes.inner.y + cell / 2.0,
-                        height: (boxes.inner.height - cell).max(0.0),
-                        ..boxes.inner
-                    };
-                    push_focus_ring(shapes, white, &ring, &theme, scale);
-                } else {
-                    let row = layout.row_cells(slot, cells);
-                    let hover = Rect {
-                        x: row.x + layout.card_pad() / 2.0,
-                        width: (row.width - layout.card_pad()).max(0.0),
-                        ..row
-                    };
-                    draw(
-                        shapes,
-                        white,
-                        &hover,
-                        faded(theme.row_hover_fill, opacity),
-                        Look::Round,
-                        &theme,
-                        scale,
-                    );
-                }
+                let row = layout.row_cells(slot, cells);
+                let fill = Rect {
+                    x: row.x + layout.card_pad() / 2.0,
+                    width: (row.width - layout.card_pad()).max(0.0),
+                    ..row
+                };
+                let fill = self.animated(fill, snapshot.scroll * cell, now_ns);
+                push_row_state(
+                    shapes,
+                    white,
+                    &theme,
+                    &fill,
+                    snapshot.keyboard_focus,
+                    cell,
+                    opacity,
+                    scale,
+                );
             }
             let disabled = snapshot.disabled[i];
             let label_colour = if disabled {
@@ -2582,14 +2757,41 @@ impl SettingsView {
                         theme.button_fill
                     };
                     let colour = faded(colour, opacity);
-                    draw(shapes, white, &widget, colour, Look::Round, &theme, scale);
+                    let edge = Rect {
+                        y: widget.y + KEY_EDGE * scale,
+                        ..widget
+                    };
+                    draw(
+                        shapes,
+                        white,
+                        &edge,
+                        faded(theme.bg[0], opacity),
+                        Look::Radius(SETTINGS_PLATE_RADIUS),
+                        &theme,
+                        scale,
+                    );
+                    draw(
+                        shapes,
+                        white,
+                        &widget,
+                        colour,
+                        Look::Radius(SETTINGS_PLATE_RADIUS),
+                        &theme,
+                        scale,
+                    );
                     let text_colour = faded(theme.text, opacity);
+                    let shown = if key.is_listening() {
+                        self.keys.prompt.layout.width()
+                    } else {
+                        self.keys.width(key.value())
+                    };
+                    let offset = ((widget.width - shown) / 2.0).max(0.0);
                     if key.is_listening() {
                         push_left(
                             text,
                             &self.keys.prompt,
                             &widget,
-                            pad,
+                            offset,
                             text_colour,
                             glyphs,
                             &theme,
@@ -2599,7 +2801,7 @@ impl SettingsView {
                             text,
                             key.value(),
                             &widget,
-                            pad,
+                            offset,
                             text_colour,
                             glyphs,
                             &theme,
@@ -2624,7 +2826,7 @@ impl SettingsView {
                     );
                 }
                 (RowView::Dropdown(view), RowWidget::Dropdown(dropdown)) => {
-                    if dropdown.is_open() {
+                    if dropdown.is_open() || view.is_showing() {
                         open_row = Some(i);
                         continue;
                     }
@@ -2667,6 +2869,9 @@ impl SettingsView {
                     }
                 }
             }
+        }
+        if !self.indicator_drawn {
+            self.indicator.live = false;
         }
         if snapshot.searching && !any {
             push_left(
@@ -2742,6 +2947,25 @@ impl SettingsView {
         Some(split)
     }
 
+    /// Where the focus mark of the row whose fill is `fill` is drawn at `now_ns`: sliding
+    /// from the previous row's. `scrolled` is how far the list is scrolled, in pixels.
+    fn animated(&mut self, fill: Rect, scrolled: f32, now_ns: u64) -> Rect {
+        let duration = Theme::ns(self.theme.control_slide_ms);
+        self.indicator_drawn = true;
+        let at = self.indicator.follow(
+            Rect {
+                y: fill.y + scrolled,
+                ..fill
+            },
+            now_ns,
+            duration,
+        );
+        Rect {
+            y: at.y - scrolled,
+            ..at
+        }
+    }
+
     /// Whether row `i` shows its hint line (the page's rows have no hint text: theirs is
     /// the listening line or the conflict).
     fn hint_shown(&self, snapshot: &SettingsSnapshot, i: usize) -> bool {
@@ -2772,7 +2996,7 @@ impl SettingsView {
         scale: f32,
     ) {
         shapes.push_shape(&Shape {
-            radius: self.theme.button_radius * scale,
+            radius: SETTINGS_PLATE_RADIUS * scale,
             outline: (self.theme.focus_ring_width * scale).max(1.0),
             ..Shape::new(
                 white.texture,
@@ -2796,6 +3020,7 @@ impl SettingsView {
         layout: &SettingsLayout,
         snapshot: &SettingsSnapshot,
         i: usize,
+        mark: Option<Rect>,
         opacity: f32,
         white: AtlasRegion,
     ) {
@@ -2808,41 +3033,17 @@ impl SettingsView {
         let column = snapshot.columns[i];
         let pad = theme.widget_pad * scale;
         let pointer = snapshot.pointer;
-        let focus = snapshot.focus;
-        let line_focus = focus < snapshot.len
-            && !snapshot.hidden[focus]
-            && snapshot.slots[focus] == snapshot.slots[i];
-        let focused = i == focus;
         let row = layout.row_cells(slot, TOGGLE_CELLS);
         if column != 1 {
-            if line_focus {
-                let fill = Rect {
-                    x: row.x + layout.card_pad() / 2.0,
-                    width: (row.width - layout.card_pad()).max(0.0),
-                    ..row
-                };
-                draw(
+            if let Some(fill) = mark {
+                push_row_state(
                     shapes,
                     white,
+                    theme,
                     &fill,
-                    faded(theme.row_hover_fill, opacity),
-                    Look::Round,
-                    theme,
-                    scale,
-                );
-                let bar = Rect {
-                    x: fill.x,
-                    y: fill.y + cell / 2.0,
-                    width: 3.0 * scale,
-                    height: (fill.height - cell).max(0.0),
-                };
-                draw(
-                    shapes,
-                    white,
-                    &bar,
-                    faded(theme.control_accent, opacity),
-                    Look::Round,
-                    theme,
+                    snapshot.keyboard_focus,
+                    cell,
+                    opacity,
                     scale,
                 );
             }
@@ -2876,33 +3077,39 @@ impl SettingsView {
             );
         } else {
             let hover = plate.contains(pointer[0], pointer[1]);
-            let fill = if listening || hover || focused {
+            let fill = if listening || hover {
                 theme.button_hover_fill
             } else {
                 theme.button_fill
             };
+            // The darker edge under the plate, then the plate over it.
+            let edge = Rect {
+                y: plate.y + KEY_EDGE * scale,
+                ..plate
+            };
+            draw(
+                shapes,
+                white,
+                &edge,
+                faded(theme.bg[0], opacity),
+                Look::Radius(SETTINGS_PLATE_RADIUS),
+                theme,
+                scale,
+            );
             draw(
                 shapes,
                 white,
                 &plate,
                 faded(fill, opacity),
-                Look::Round,
+                Look::Radius(SETTINGS_PLATE_RADIUS),
                 theme,
                 scale,
             );
         }
         if listening {
-            self.push_outline(
-                shapes,
-                white,
-                &plate,
-                faded(theme.control_accent, opacity),
-                scale,
-            );
+            self.push_outline(shapes, white, &plate, faded(theme.accent, opacity), scale);
         } else if conflict {
             self.push_outline(shapes, white, &plate, faded(theme.error, opacity), scale);
-        } else if focused && snapshot.keyboard_focus {
-            push_focus_ring(shapes, white, &plate, theme, scale);
         }
         if listening {
             self.push_centred(
@@ -3006,11 +3213,7 @@ impl SettingsView {
             );
             let button = layout.unbind_button(slot);
             let hover = button.contains(pointer[0], pointer[1]);
-            let look = Look::Button {
-                highlighted: hover,
-                seed: button.x * 0.01,
-                fade: opacity,
-            };
+            let look = Look::Radius(SETTINGS_PLATE_RADIUS);
             draw(
                 shapes,
                 white,
@@ -3066,27 +3269,43 @@ impl SettingsView {
             ..inner
         };
         let on = i == snapshot.focus || rect.contains(snapshot.pointer[0], snapshot.pointer[1]);
-        let look = Look::Button {
-            highlighted: on,
-            seed: i as f32 * 0.23,
-            fade: opacity,
-        };
-        let fill = if on {
-            theme.button_hover_fill
-        } else {
-            theme.button_fill
-        };
         draw(
             shapes,
             white,
             &rect,
-            faded(fill, opacity),
-            look,
+            faded(theme.button_fill, opacity),
+            Look::Radius(SETTINGS_TILE_RADIUS),
             theme,
             scale,
         );
-        if i == snapshot.focus && snapshot.keyboard_focus {
-            push_focus_ring(shapes, white, &rect, theme, scale);
+        if on {
+            // The accent's wash and outline: the button is the row's mark.
+            draw(
+                shapes,
+                white,
+                &rect,
+                faded(
+                    Color {
+                        a: ROW_FOCUS_ALPHA,
+                        ..theme.accent
+                    },
+                    opacity,
+                ),
+                Look::Radius(SETTINGS_TILE_RADIUS),
+                theme,
+                scale,
+            );
+            shapes.push_shape(&Shape {
+                radius: SETTINGS_TILE_RADIUS * scale,
+                outline: (theme.focus_ring_width * scale).max(1.0),
+                ..Shape::new(
+                    white.texture,
+                    white.uv,
+                    [rect.x, rect.y],
+                    [rect.width, rect.height],
+                    faded(theme.accent, opacity),
+                )
+            });
         }
         let side = (rect.height - 2.0 * pad).max(0.0);
         let square = Rect {
@@ -3100,7 +3319,7 @@ impl SettingsView {
             white,
             &square,
             faded(theme.accent, opacity),
-            Look::Round,
+            Look::Radius(SETTINGS_ICON_RADIUS),
             theme,
             scale,
         );

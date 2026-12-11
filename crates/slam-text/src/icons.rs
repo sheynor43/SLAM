@@ -348,11 +348,13 @@ pub enum Icon {
     Random,
     /// Power symbol: a ring open at the top and a bar through the gap.
     Power,
+    /// Magnifying glass.
+    Search,
 }
 
 impl Icon {
     /// Every icon, by glyph id.
-    pub const ALL: [Icon; 23] = [
+    pub const ALL: [Icon; 24] = [
         Icon::Audio,
         Icon::Offset,
         Icon::Keys,
@@ -376,6 +378,7 @@ impl Icon {
         Icon::Mods,
         Icon::Random,
         Icon::Power,
+        Icon::Search,
     ];
 
     /// The glyph id of this icon.
@@ -414,6 +417,7 @@ impl Icon {
             Icon::Mods => sparkles(&mut c),
             Icon::Random => die(&mut c),
             Icon::Power => power(&mut c),
+            Icon::Search => search(&mut c),
         }
         c
     }
@@ -701,6 +705,12 @@ fn sparkles(c: &mut Canvas) {
 fn power(c: &mut Canvas) {
     c.arc_band([12.0, 13.0], 7.4, 2.4, 312.0, 588.0);
     c.fill(capsule([12.0, 3.2], [12.0, 11.6], 1.3));
+}
+
+fn search(c: &mut Canvas) {
+    c.fill(circle(10.4, 10.4, 7.6));
+    c.hole(circle(10.4, 10.4, 5.2));
+    c.fill(capsule([15.6, 15.6], [20.2, 20.2], 1.35));
 }
 
 fn die(c: &mut Canvas) {

@@ -185,7 +185,7 @@ fn an_open_list_hides_only_the_texts_under_it() {
         keys: keys(),
     };
     let (width, height) = (1280.0, 720.0);
-    let layout = SettingsLayout::new(width, height, &theme);
+    let layout = SettingsLayout::new(width, height, &theme.settings());
     // Draws `specs` with the first row's list open; returns the text and the list's rect,
     // with the slots of the rows.
     let mut draw = |specs: &[RowSpec], rows: Vec<RowLabels>| {

@@ -586,12 +586,12 @@ fn a_name_too_long_for_its_column_is_kept_whole_and_drawn_cut() {
     let theme = Theme::default();
     let specs = rows();
     let mut texts = labels();
-    let long =
-        "Minimise SLAM when switching to another app while it plays a beatmap in full screen";
+    let long = "Minimise SLAM when switching to another app while it plays a beatmap in full \
+                screen, and bring it back when the player switches to it once more";
     texts.rows[0].label = long.into();
     let mut view = SettingsView::new(Arc::clone(&registry), theme, &specs, &texts);
     view.lay_out_for(640.0, 480.0);
-    let layout = SettingsLayout::new(640.0, 480.0, &theme);
+    let layout = SettingsLayout::new(640.0, 480.0, &theme.settings());
     let column = layout.label(0).width;
     let (shown, width) = view.shown_label(0).unwrap();
     // The text is kept whole and its size is not shrunk; what is drawn is cut to the
@@ -604,7 +604,9 @@ fn a_name_too_long_for_its_column_is_kept_whole_and_drawn_cut() {
     view.lay_out_for(3840.0, 2160.0);
     let (shown, width) = view.shown_label(0).unwrap();
     assert_eq!(shown, long);
-    let column = SettingsLayout::new(3840.0, 2160.0, &theme).label(0).width;
+    let column = SettingsLayout::new(3840.0, 2160.0, &theme.settings())
+        .label(0)
+        .width;
     assert!(
         width <= column && width > column * 0.5,
         "{width} vs {column}"

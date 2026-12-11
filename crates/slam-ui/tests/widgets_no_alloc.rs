@@ -317,7 +317,7 @@ fn the_new_controls_push_without_allocating_once_warm() {
             now,
         );
         seg_view.push(&mut shapes, &mut text, glyphs, seg, &sl, 0.5, white(), now);
-        tile_view.push(&mut shapes, &mut text, glyphs, &tile, &bl, 0.5, white());
+        tile_view.push(&mut shapes, &mut text, glyphs, &tile, &bl, 0.5, white(), 0);
         ring.push(
             &mut shapes,
             button.hold().unwrap(),

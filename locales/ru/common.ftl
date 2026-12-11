@@ -220,7 +220,7 @@ settings-group-tablet-area = Область планшета
 settings-group-tablet-screen-area = Область экрана
 settings-group-tablet-relative = Относительный режим
 settings-group-tablet-filters = Фильтры
-settings-search-placeholder = введите для поиска
+settings-search-placeholder = Введите для поиска
 settings-search-no-results = Ничего не найдено
 settings-search-results =
     { $count ->

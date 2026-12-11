@@ -1589,7 +1589,7 @@ fn a_long_label_is_cut_with_an_ellipsis_to_its_column() {
     let mut view = SettingsView::new(registry, theme(), &rows, &labels);
     view.lay_out_for_panel(1280.0, 720.0);
     let panel = super::panel::panel_width(1280.0, 720.0, &theme());
-    let layout = SettingsLayout::new(panel, 720.0, &theme());
+    let layout = SettingsLayout::new(panel, 720.0, &theme().settings());
     // The whole name is kept; the drawn one is cut to the column (ADR-0210).
     let (shown, width) = view.shown_label(0).unwrap();
     assert_eq!(shown, long);
@@ -1773,7 +1773,7 @@ fn the_tab_tooltip_is_its_own_layer_and_hides_no_row_text() {
     let mut s = SettingsScreen::new(&[toggle(0, false), toggle(0, false)], 1);
     let (_, plain_text, none) = push_view_split(&mut view, &s.snapshot());
     assert_eq!(none, None);
-    let (x, y) = centre(layout().tabs[0]);
+    let (x, y) = centre(SettingsLayout::new(1280.0, 720.0, &theme().settings()).tabs[0]);
     input(&mut s, SettingsInput::PointerMove { x, y });
     let (shapes, text, split) = push_view_split(&mut view, &s.snapshot());
     let (shapes_at, text_at) = split.expect("a tooltip is shown over the hovered tab");
@@ -2479,7 +2479,7 @@ fn the_strip_is_placed_inside_its_card_and_the_list() {
     let (s, mut view) = strip_screen();
     let plain = push_view(&mut view, &s.snapshot());
     let placed = view.strip().expect("the strip is in view");
-    let l = layout();
+    let l = SettingsLayout::new(1280.0, 720.0, &theme().settings());
     let slot = s.slot(1);
     assert_eq!(placed.rect, l.inner(slot, STRIP_CELLS));
     assert_eq!(placed.rect.height, f32::from(STRIP_CELLS) * l.cell());

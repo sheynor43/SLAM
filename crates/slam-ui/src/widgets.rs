@@ -290,6 +290,8 @@ pub enum Look {
     Star,
     /// [`rounded`] with the button radius.
     Round,
+    /// [`rounded`] with a radius of the given reference units.
+    Radius(f32),
     /// Ends fully rounded: tracks, knobs, switches.
     Pill,
 }
@@ -427,6 +429,7 @@ pub fn draw(
             });
         }
         Look::Round => rounded(shapes, white, rect, theme.button_radius * scale, colour),
+        Look::Radius(units) => rounded(shapes, white, rect, units * scale, colour),
         Look::Pill => rounded(
             shapes,
             white,
