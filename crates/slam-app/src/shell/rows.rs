@@ -2,7 +2,6 @@
 //! screen itself (`slam-ui`) knows only indices and values.
 
 use slam_audio::{Backend, DeviceInfo};
-use slam_engine::RATE_PRESETS;
 use slam_input::{Displays, VideoDriver, WindowMode};
 use slam_osu::replay::Actions;
 use slam_play::FpsCorner;
@@ -285,16 +284,21 @@ const MENU_CURSOR_SIZE_RANGE: (f64, f64) = (0.5, 2.0);
 const UI_SCALE_STEP_PERCENT: f64 = 5.0;
 
 const BUFFER_PRESETS: [u32; 6] = [64, 128, 256, 512, 1024, 2048];
-const DRAW_PRESETS: [f64; 9] = [
-    60.0, 120.0, 144.0, 240.0, 360.0, 1000.0, 2000.0, 4000.0, 8000.0,
+/// The rate sliders' notches and labels: every 1000 Hz (ADR-0210); the low rates are typed
+/// or reached with Shift.
+const RATE_NOTCHES: [f64; 8] = [
+    1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0, 7000.0, 8000.0,
 ];
 
-/// The gameplay and menu frame rate sliders' scale: 1 to 8000 Hz, then unlimited (value 0).
+/// The gameplay and menu frame rate sliders' scale: 1 to 8000 Hz linear, then unlimited (value 0).
 pub(crate) const DRAW_SCALE: RateScale = RateScale {
     min: slam_engine::limiter::MIN_HZ,
     max: slam_engine::limiter::MAX_HZ,
-    notches: &DRAW_PRESETS,
-    labels: &[60.0, 240.0, 1000.0, 8000.0, 0.0],
+    floor: 60.0,
+    notches: &RATE_NOTCHES,
+    labels: &[
+        1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0, 7000.0, 8000.0, 0.0,
+    ],
     unlimited: true,
 };
 
@@ -302,8 +306,9 @@ pub(crate) const DRAW_SCALE: RateScale = RateScale {
 pub(crate) const UPDATE_SCALE: RateScale = RateScale {
     min: slam_engine::limiter::MIN_HZ,
     max: slam_engine::limiter::MAX_HZ,
-    notches: &RATE_PRESETS,
-    labels: &[1.0, 1000.0, 4000.0, 8000.0],
+    floor: 1000.0,
+    notches: &RATE_NOTCHES,
+    labels: &RATE_NOTCHES,
     unlimited: false,
 };
 
@@ -3277,11 +3282,18 @@ impl Rows {
                         range.set("max", slam_engine::limiter::MAX_HZ as i64);
                         slam_ui::widgets::RateTexts {
                             infinity: text("settings-rate-infinity"),
-                            hint: text(if *row == Row::UpdateHz {
-                                "settings-rate-hint-update"
-                            } else {
-                                "settings-rate-hint-frame"
-                            }),
+                            hints: {
+                                let mut keys = vec![
+                                    "settings-skin-rename-key-save",
+                                    "settings-rate-apply",
+                                    "settings-search-key-clear",
+                                    "settings-skin-rename-cancel",
+                                ];
+                                if *row != Row::UpdateHz {
+                                    keys.extend(["settings-rate-key-zero", "settings-rate-zero"]);
+                                }
+                                keys.into_iter().map(text).collect()
+                            },
                             error: localizer
                                 .format("settings-rate-error", Some(&range))
                                 .into_owned(),
@@ -5015,12 +5027,13 @@ mod tests {
         assert_eq!(draw.zero_text, "Unlimited");
         assert_eq!(draw.unit, " Hz");
         assert_eq!(draw.rate.error, "From 1 to 8000 Hz");
-        assert!(draw.rate.hint.contains("0 unlimited"));
-        assert!(
-            !labels.rows[index(Row::UpdateHz)]
-                .rate
-                .hint
-                .contains("unlimited")
+        assert_eq!(
+            draw.rate.hints,
+            ["Enter", "apply", "Esc", "cancel", "0", "unlimited"]
+        );
+        assert_eq!(
+            labels.rows[index(Row::UpdateHz)].rate.hints,
+            ["Enter", "apply", "Esc", "cancel"]
         );
         assert_eq!(labels.rows[index(Row::GlobalOffset)].unit, " ms");
         assert_eq!(labels.rows[index(Row::CursorSize)].unit, "×");

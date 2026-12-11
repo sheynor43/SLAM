@@ -708,16 +708,17 @@ fn plus(c: &mut Canvas) {
 
 fn reset(c: &mut Canvas) {
     let centre = [12.0, 12.8];
-    c.arc_band(centre, 7.6, 2.4, 275.0, 530.0);
+    // A thin stroke, as the reset button is a bare icon (ADR-0210).
+    c.arc_band(centre, 7.6, 1.7, 275.0, 530.0);
     let at = on_circle(centre, 7.6, 275.0);
     // Tangent at the arrow end, against the growing angle: pointing left.
     c.fill(rpoly(
         &[
-            [at[0] + 1.0, at[1] - 4.2],
-            [at[0] - 4.6, at[1]],
-            [at[0] + 1.0, at[1] + 4.2],
+            [at[0] + 0.8, at[1] - 3.6],
+            [at[0] - 4.0, at[1]],
+            [at[0] + 0.8, at[1] + 3.6],
         ],
-        0.9,
+        0.7,
     ));
 }
 

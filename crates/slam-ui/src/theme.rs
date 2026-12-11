@@ -616,6 +616,12 @@ pub struct Theme {
     pub toggle_stretch: f32,
     pub row_fade_ms: f32,
     pub changed_dot_ms: f32,
+    /// The result counts on the settings strip's icons: they pop in over `settings_badge_ms`
+    /// from `settings_badge_from` of their size (1 when reduced: a fade only), bump by
+    /// `settings_badge_bump` of it when the count changes, and fade out when the search ends.
+    pub settings_badge_ms: f32,
+    pub settings_badge_from: f32,
+    pub settings_badge_bump: f32,
     /// A slider's grab: the knob's ring and the value bubble fade in `slider_grab_ms`; on
     /// release, after `slider_chip_delay_ms`, the value chip pops by `slider_chip_pop` of its
     /// size (0 when reduced) and lights up in the accent for `slider_chip_ms`.
@@ -1425,6 +1431,9 @@ impl Theme {
             toggle_stretch: 0.35,
             row_fade_ms: 120.0,
             changed_dot_ms: 150.0,
+            settings_badge_ms: 220.0,
+            settings_badge_from: 0.6,
+            settings_badge_bump: 0.25,
             slider_grab_ms: 120.0,
             slider_chip_delay_ms: 80.0,
             slider_chip_ms: 250.0,
@@ -1829,6 +1838,7 @@ impl Theme {
             toggle_ms,
             row_fade_ms,
             changed_dot_ms,
+            settings_badge_ms,
             slider_grab_ms,
             slider_chip_delay_ms,
             slider_chip_ms,
@@ -1852,6 +1862,8 @@ impl Theme {
             t.control_press_scale = 1.0;
             t.toggle_stretch = 0.0;
             t.slider_chip_pop = 0.0;
+            t.settings_badge_from = 1.0;
+            t.settings_badge_bump = 0.0;
             t.settings_wave_rise = 0.0;
             t.loader_card_from = 1.0;
             t.volume_select_scale = 1.0;

@@ -2960,6 +2960,7 @@ impl ShellState {
             .map(|input| match input {
                 SettingsInput::Left if fine => SettingsInput::FineLeft,
                 SettingsInput::Right if fine => SettingsInput::FineRight,
+                SettingsInput::Scroll { lines } if fine => SettingsInput::FineScroll { lines },
                 other => other,
             })
             .and_then(|input| panel.screen.input(input, &layout));

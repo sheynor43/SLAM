@@ -71,6 +71,8 @@ pub struct DropdownLayout {
     scroll: usize,
     /// The list always opens below the box, whatever room there is.
     down: bool,
+    /// The most the open list's height may be, pixels: longer lists scroll inside it.
+    max_height: f32,
 }
 
 impl DropdownLayout {
@@ -82,7 +84,15 @@ impl DropdownLayout {
             window_height: f32::INFINITY,
             scroll: 0,
             down: false,
+            max_height: f32::INFINITY,
         }
+    }
+
+    /// The layout whose open list is at most `height` pixels high (but always one option):
+    /// a longer list scrolls inside it.
+    pub fn capped(mut self, height: f32) -> DropdownLayout {
+        self.max_height = height;
+        self
     }
 
     /// The layout whose list always opens below the box, as long as the window `height`
@@ -107,10 +117,13 @@ impl DropdownLayout {
 
     /// How many options the open list shows, and whether it opens above the box.
     fn fit(&self) -> (usize, bool) {
-        let wanted = self.count.min(MAX_VISIBLE_OPTIONS);
+        let mut wanted = self.count.min(MAX_VISIBLE_OPTIONS);
         let height = self.bounds.height;
         if wanted == 0 || height <= 0.0 {
             return (wanted, false);
+        }
+        if self.max_height.is_finite() {
+            wanted = wanted.min(((self.max_height / height).floor() as usize).max(1));
         }
         let rows = |space: f32| (space.max(0.0) / height).floor() as usize;
         if self.down {
@@ -653,8 +666,22 @@ impl DropdownView {
             }
             push_left(text, line, &rect, pad, colour, glyphs, theme);
         }
+        super::push_list_thumb(
+            shapes,
+            white,
+            &moved(list),
+            first,
+            layout.visible(),
+            layout.count,
+            pad * 0.5,
+            faded(theme.disabled_text, opacity * THUMB_OPACITY),
+            s,
+        );
     }
 }
+
+/// How opaque the thin thumb of a list that scrolls is.
+pub(super) const THUMB_OPACITY: f32 = 0.6;
 
 #[cfg(test)]
 mod tests {

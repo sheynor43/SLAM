@@ -2605,10 +2605,11 @@ fn a_changed_row_shows_a_dot_and_the_focused_one_the_reset_button_too() {
     // Row 1 is changed, the focus is on row 0: one dot more.
     s.set_changed(1, true);
     assert_eq!(shown(&mut view, &s, 1000), plain + 1);
-    // Row 0, the focused one, is changed as well: its dot and the reset button's plate.
+    // Row 0, the focused one, is changed as well: its dot; the reset button is a bare icon
+    // (text, no plate), and its ring shows only while held.
     s.set_changed(0, true);
     let both = shown(&mut view, &s, 2000);
-    assert!(both >= plain + 3, "{both} against {plain}");
+    assert_eq!(both, plain + 2, "{both} against {plain}");
     // The dot goes with the flag.
     s.set_changed(0, false);
     s.set_changed(1, false);

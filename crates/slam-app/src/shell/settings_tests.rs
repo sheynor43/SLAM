@@ -99,14 +99,15 @@ fn the_frame_section_changes_the_draw_rates() {
     // Audio, offset, keys, layout, skin, frame rates.
     let tabs = [key(KEY_TAB); 5];
     s.tick(LATER, &tabs, &mut snap);
-    // Update rate, gameplay rate: the next option after 1000 Hz is 2000 Hz.
+    // Update rate, gameplay rate: the next notch after 1000 Hz is 2000 Hz.
     s.tick(LATER, &[key(KEY_DOWN), key(KEY_RIGHT)], &mut snap);
     s.tick(LATER, &[key(KEY_DOWN), key(KEY_LEFT)], &mut snap);
     assert_eq!(s.settings().frame.draw, Settings::default().frame.draw);
     s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     let frame = &s.settings().frame;
     assert_eq!(frame.draw, DrawRate::Hz(2000.0));
-    assert_eq!(frame.menu_draw, DrawRate::Hz(360.0));
+    // Below the first 1000 Hz notch the stop is the 60 Hz floor.
+    assert_eq!(frame.menu_draw, DrawRate::Hz(60.0));
     assert_eq!(frame.update_hz, 1000.0);
 }
 

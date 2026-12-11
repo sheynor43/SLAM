@@ -48,6 +48,8 @@ pub struct PickerFrame {
     pub options: [u16; PICKER_ROWS],
     /// The slot (0 to `shown`) of the highlighted option, `u8::MAX` for none.
     pub highlight: u8,
+    /// The position among the matches of the first option shown (for the scrollbar's thumb).
+    pub first: u16,
     /// Whether the key hints at the bottom are shown (`general.show_hotkey_hints`).
     pub hints: bool,
 }
@@ -62,6 +64,7 @@ impl Default for PickerFrame {
             shown: 0,
             options: [0; PICKER_ROWS],
             highlight: u8::MAX,
+            first: 0,
             hints: true,
         }
     }
@@ -87,6 +90,9 @@ pub struct SearchList {
     first: usize,
     selected: usize,
     open: bool,
+    /// How many options the popup shows at once (at most [`PICKER_ROWS`]): what fits the
+    /// popup's height cap.
+    rows: usize,
 }
 
 impl Default for SearchList {
@@ -107,6 +113,22 @@ impl SearchList {
             first: 0,
             selected: 0,
             open: false,
+            rows: PICKER_ROWS,
+        }
+    }
+
+    /// How many options the popup shows at once.
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    /// Sets how many options the popup shows at once (1 to [`PICKER_ROWS`]); the first one
+    /// shown moves the least that keeps the highlight in view.
+    pub fn set_rows(&mut self, rows: usize) {
+        let rows = rows.clamp(1, PICKER_ROWS);
+        if rows != self.rows {
+            self.rows = rows;
+            self.reveal();
         }
     }
 
@@ -182,7 +204,7 @@ impl SearchList {
 
     /// How many options the popup shows now.
     pub fn shown(&self) -> usize {
-        self.matches.len().min(PICKER_ROWS)
+        self.matches.len().min(self.rows)
     }
 
     /// The matching options in order, as indices into the options given.
@@ -202,7 +224,7 @@ impl SearchList {
 
     /// The option at slot `slot` of the popup (0 is the first shown), if there is one.
     pub fn option_at(&self, slot: usize) -> Option<usize> {
-        if slot >= PICKER_ROWS {
+        if slot >= self.rows {
             return None;
         }
         self.matches.get(self.first + slot).map(|m| usize::from(*m))
@@ -230,12 +252,10 @@ impl SearchList {
     fn reveal(&mut self) {
         if self.highlight < self.first {
             self.first = self.highlight;
-        } else if self.highlight >= self.first + PICKER_ROWS {
-            self.first = self.highlight + 1 - PICKER_ROWS;
+        } else if self.highlight >= self.first + self.rows {
+            self.first = self.highlight + 1 - self.rows;
         }
-        self.first = self
-            .first
-            .min(self.matches.len().saturating_sub(PICKER_ROWS));
+        self.first = self.first.min(self.matches.len().saturating_sub(self.rows));
     }
 
     /// Types `c` into the query; control characters are ignored.
@@ -276,7 +296,7 @@ impl SearchList {
 
     /// Highlights the option at slot `slot` of the popup.
     pub fn highlight_slot(&mut self, slot: usize) {
-        if slot < PICKER_ROWS && self.first + slot < self.matches.len() {
+        if slot < self.rows && self.first + slot < self.matches.len() {
             self.highlight = self.first + slot;
         }
     }
@@ -287,7 +307,7 @@ impl SearchList {
             return;
         }
         let steps = (lines.round() as isize).abs().max(1) * lines.signum() as isize;
-        let last = self.matches.len().saturating_sub(PICKER_ROWS);
+        let last = self.matches.len().saturating_sub(self.rows);
         self.first = self.first.saturating_add_signed(steps).min(last);
     }
 
@@ -299,13 +319,14 @@ impl SearchList {
             total: self.labels.len().min(usize::from(u16::MAX)) as u16,
             selected: self.selected.min(usize::from(u16::MAX)) as u16,
             shown: self.shown() as u8,
+            first: self.first.min(usize::from(u16::MAX)) as u16,
             hints,
             ..PickerFrame::default()
         };
         for slot in 0..self.shown() {
             frame.options[slot] = self.matches[self.first + slot];
         }
-        if self.highlight >= self.first && self.highlight < self.first + PICKER_ROWS {
+        if self.highlight >= self.first && self.highlight < self.first + self.rows {
             frame.highlight = (self.highlight - self.first) as u8;
         }
         frame
@@ -330,7 +351,7 @@ impl PickerLayout {
     pub fn new(bounds: Rect, shown: usize, hints: bool, scale: f32) -> PickerLayout {
         let unit = bounds.height;
         let (pad, gap) = (unit * 0.2, unit * 0.15);
-        let item = unit * 0.9;
+        let item = picker_item_height(unit);
         let field = Rect {
             x: bounds.x + pad,
             y: bounds.y + unit + gap + pad,
@@ -365,6 +386,14 @@ impl PickerLayout {
         }
     }
 
+    /// The rectangle the shown options are in.
+    pub fn items(&self) -> Rect {
+        Rect {
+            height: self.first_item.height * self.shown as f32,
+            ..self.first_item
+        }
+    }
+
     /// The rectangle of the option at slot `slot`.
     pub fn item(&self, slot: usize) -> Rect {
         Rect {
@@ -385,6 +414,11 @@ impl PickerLayout {
         let slot = ((y - self.first_item.y) / self.first_item.height) as usize;
         (slot < self.shown).then_some(slot)
     }
+}
+
+/// How high an option of the popup is, under a dropdown box `box_height` high.
+pub fn picker_item_height(box_height: f32) -> f32 {
+    box_height * 0.9
 }
 
 /// The texts of a popup that do not change with the options, already localised.
@@ -534,6 +568,13 @@ impl PickerView {
         for line in self.hint_keys.iter_mut().chain(&mut self.hint_texts) {
             self.type_setter.lay_out_face(line, small);
         }
+    }
+
+    /// Where the query is in the option's name as shown (cut with an ellipsis to its room),
+    /// as byte ranges: a match past the cut is not there to be lit.
+    pub fn mark_of(&self, option: usize) -> Option<(u16, u16)> {
+        let line = self.items.get(option)?;
+        crate::settings_screen::view::visible_mark(line, find_ci(&line.text, &self.needle)?)
     }
 
     /// Asks `glyphs` for every glyph of every text. Returns how many are not ready yet.
@@ -704,6 +745,27 @@ impl PickerView {
                 push_right(text, source, &inner, pad, source_colour, glyphs, &theme);
             }
         }
+        // The thin thumb in the gutter right of the options, when the list scrolls.
+        let items = moved(layout.items());
+        let edge = layout.panel.x + layout.panel.width;
+        let gutter = (edge - (items.x + items.width)).max(0.0);
+        super::push_list_thumb(
+            shapes,
+            white,
+            &Rect {
+                width: edge - items.x,
+                ..items
+            },
+            usize::from(frame.first),
+            usize::from(frame.shown),
+            usize::from(frame.matched),
+            gutter / 2.0,
+            faded(
+                theme.disabled_text,
+                opacity * super::dropdown::THUMB_OPACITY,
+            ),
+            scale,
+        );
         if frame.hints && layout.hints.height > 0.0 {
             let row = moved(layout.hints);
             let small = pad / 2.0;

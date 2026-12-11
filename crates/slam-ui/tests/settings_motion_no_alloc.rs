@@ -157,6 +157,13 @@ fn the_panels_motion_pushes_without_allocating_once_warm() {
     let theme = Theme::default();
     let specs = specs();
     let mut screen = SettingsScreen::new(&specs, 1);
+    screen.set_search_texts(
+        labels()
+            .rows
+            .iter()
+            .map(|row| Box::<str>::from(row.label.as_str()))
+            .collect(),
+    );
     let mut view = SettingsView::new(registry, theme, &specs, &labels());
     let white = AtlasRegion {
         texture: TextureId(0),
@@ -233,6 +240,14 @@ fn the_panels_motion_pushes_without_allocating_once_warm() {
         screen.open_page();
         frames(screen, 8, glyphs);
         screen.close_page();
+        frames(screen, 8, glyphs);
+        // A search: the counts on the strip's icons pop in, bump and fade out.
+        screen.input(SettingsInput::Type('o'), &layout);
+        frames(screen, 6, glyphs);
+        screen.input(SettingsInput::Type('p'), &layout);
+        frames(screen, 6, glyphs);
+        screen.input(SettingsInput::Erase, &layout);
+        screen.input(SettingsInput::Erase, &layout);
         frames(screen, 8, glyphs);
         // The reset button comes and goes.
         screen.input(SettingsInput::ResetRow, &layout);

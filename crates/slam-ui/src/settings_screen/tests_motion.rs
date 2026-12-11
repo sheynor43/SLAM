@@ -630,3 +630,70 @@ fn the_dot_and_marks_follow_the_names_last_line_not_the_middle_of_a_wrapped_name
     );
     assert!(two.line_cy < two.label.y + two.label.height);
 }
+
+/// The result counts on the strip's icons pop in when a search starts, bump when a count
+/// changes and fade out when it ends (ADR-0210), by the theme's duration.
+#[test]
+fn the_strip_badges_pop_in_bump_and_fade_out() {
+    let rows = [slider(), slider(), slider()];
+    let mut s = SettingsScreen::new(&rows, 1);
+    s.set_search_texts(Arc::from(
+        ["hit volume", "hit sound", "other"]
+            .iter()
+            .map(|t| Box::<str>::from(*t))
+            .collect::<Vec<_>>(),
+    ));
+    let labels = SettingsLabels {
+        sections: vec!["A".to_owned()],
+        results: (0..=MAX_ROWS).map(|n| format!("{n}")).collect(),
+        ..SettingsLabels::default()
+    };
+    let mut view = SettingsView::new(
+        Arc::new(slam_text::FontRegistry::with_builtin()),
+        theme(),
+        &rows,
+        &labels,
+    );
+    let ms = 1_000_000;
+    let shapes = |view: &mut SettingsView, s: &SettingsScreen, at: u64| {
+        push(view, &s.snapshot(), at * ms).len()
+    };
+    let idle = shapes(&mut view, &s, 1000);
+    for c in "hit".chars() {
+        s.input(SettingsInput::Type(c), &layout());
+    }
+    // The frame the search starts on: the badge has not begun to show.
+    let start = shapes(&mut view, &s, 2000);
+    let popping = shapes(&mut view, &s, 2060);
+    let done = shapes(&mut view, &s, 2600);
+    assert_eq!(popping, done, "the badge is drawn from its first moments");
+    assert_eq!(done, start + 1, "and is one pill more");
+    // The count changes: the badge stays, bumping, with the same shapes.
+    s.input(SettingsInput::Type('x'), &layout());
+    let after = shapes(&mut view, &s, 3000);
+    let bumping = shapes(&mut view, &s, 3050);
+    assert_eq!(bumping, after);
+    // The search ends: the badge fades out, then goes.
+    for _ in 0..5 {
+        s.input(SettingsInput::Erase, &layout());
+    }
+    let fading = shapes(&mut view, &s, 4000);
+    let fading = shapes(&mut view, &s, 4060).max(fading);
+    let gone = shapes(&mut view, &s, 4800);
+    assert!(fading >= gone, "{fading} {gone}");
+    assert_eq!(gone, idle, "nothing of the badge is left");
+}
+
+/// With the animations off the badge is there at once, whole; reduced, it fades without
+/// growing.
+#[test]
+fn the_strip_badges_have_no_pop_when_reduced_or_off() {
+    use crate::theme::Animations;
+    let base = Theme::new(crate::theme::ColourScheme::default(), 1.0);
+    let reduced = base.with_animations(Animations::Reduced, 1.0);
+    assert_eq!(reduced.settings_badge_from, 1.0);
+    assert_eq!(reduced.settings_badge_bump, 0.0);
+    let off = base.with_animations(Animations::Off, 1.0);
+    assert!(off.settings_badge_ms < 0.01);
+    assert!(base.settings_badge_from < 1.0);
+}

@@ -38,7 +38,6 @@ const KEY_DOWN: u16 = 81;
 const KEY_LEFT: u16 = 80;
 const KEY_UP: u16 = 82;
 const KEY_RIGHT: u16 = 79;
-const KEY_DELETE: u16 = 76;
 /// The default right hit key, X.
 const KEY_X: u16 = 27;
 
@@ -48,6 +47,8 @@ const FRAME_NS: u64 = 50_000_000;
 
 /// Where the pointer rests for the `hover-toggle` frame, in window points.
 const HOVER_AT: (f32, f32) = (440.0, 790.0);
+/// Where the update rate's help mark is on the Frame rates frame.
+const HELP_AT: (f32, f32) = (243.0, 326.0);
 
 /// Draws the settings panel over a plain background at each of its states, on a `size`
 /// window, in English. Opens SDL video: one call at a time in a process, on its main thread.
@@ -432,6 +433,78 @@ fn motion(device: &mut Gl, gpu: &mut Gpu, size: Extent) -> Result<Vec<(String, F
             ms,
         )?);
     }
+    // The slider is changed and has the focus: the reset button, idle, pointed at, held.
+    driver.settle(&mut snapshot);
+    driver.tick(&[mouse(0.0, 0.0)], &mut snapshot);
+    driver.settle(&mut snapshot);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[], &mut snapshot);
+    frames.push(shoot_at(
+        device,
+        gpu,
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        size,
+        "reset-idle".to_owned(),
+        from,
+        300,
+    )?);
+    let reset = {
+        let screen = driver.screen()?;
+        let row = screen.focus();
+        let layout = slam_ui::settings_screen::panel::panel_layout(
+            size.width as f32,
+            size.height as f32,
+            &scene.theme,
+        )
+        .scrolled(screen.shown_scroll());
+        layout
+            .reset_button_for(
+                screen.slot(row),
+                screen.cells(row),
+                false,
+                screen.is_hinted(row),
+            )
+            .centre()
+    };
+    driver.now = driver.now.max(scene.clock);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[mouse(reset[0], reset[1])], &mut snapshot);
+    frames.push(shoot_at(
+        device,
+        gpu,
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        size,
+        "reset-hover".to_owned(),
+        from,
+        250,
+    )?);
+    let from = scene.clock + STEP_NS;
+    driver.now = driver.now.max(scene.clock);
+    driver.tick(&[button(true)], &mut snapshot);
+    for ms in [250, 550] {
+        let name = format!("reset-hold-{ms}");
+        frames.push(shoot_at(
+            device,
+            gpu,
+            &mut scene,
+            &mut driver,
+            &mut snapshot,
+            size,
+            name,
+            from,
+            ms,
+        )?);
+    }
+    driver.now = driver.now.max(scene.clock);
+    driver.tick(&[button(false), mouse(0.0, 0.0)], &mut snapshot);
+    driver.settle(&mut snapshot);
     // A restart row changes: its badge flashes.
     driver.focus_row(Row::Intro, &mut snapshot)?;
     driver.settle(&mut snapshot);
@@ -515,6 +588,42 @@ fn motion(device: &mut Gl, gpu: &mut Gpu, size: Extent) -> Result<Vec<(String, F
         from,
         100,
     )?);
+    // A search starts: the result counts on the strip's icons pop in; it ends, they fade.
+    driver.settle(&mut snapshot);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[typed("hit")?], &mut snapshot);
+    for ms in [50, 110, 600] {
+        let name = format!("badge-pop-{ms}");
+        frames.push(shoot_at(
+            device,
+            gpu,
+            &mut scene,
+            &mut driver,
+            &mut snapshot,
+            size,
+            name,
+            from,
+            ms,
+        )?);
+    }
+    driver.now = driver.now.max(scene.clock);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[key(KEY_ESCAPE, true)], &mut snapshot);
+    driver.tick(&[key(KEY_ESCAPE, false)], &mut snapshot);
+    frames.push(shoot_at(
+        device,
+        gpu,
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        size,
+        "badge-fade-90".to_owned(),
+        from,
+        90,
+    )?);
     Ok(frames)
 }
 
@@ -569,6 +678,8 @@ fn build_in(
     // A few settings off their defaults: their rows show the changed dot.
     settings.audio.master_volume = 0.7;
     settings.audio.menu_music = false;
+    settings.window.minimise_on_focus_loss = !settings.window.minimise_on_focus_loss;
+    settings.window.video_driver = slam_input::VideoDriver::Wayland;
     let mut rows = Rows::new(&settings);
     // 48 skins, three of them with "monk" in their names: the skin list's search.
     let mut skins: Vec<String> = (1..=45).map(|i| format!("Skin number {i:02}")).collect();
@@ -664,7 +775,7 @@ fn states(
     if !driver.shell.settings_open() {
         return Err("the settings panel did not open".to_owned());
     }
-    // Whether a shot lets the animations end first: not while a hold is filling.
+    // Whether a shot lets the animations end first.
     let settles = std::cell::Cell::new(true);
     let mut shoot = |name: &str,
                      driver: &mut Driver,
@@ -676,6 +787,8 @@ fn states(
         if settles.get() {
             driver.settle(snapshot);
         }
+        // What the update side eased from its own clock has ended on the draw clock too.
+        scene.clock = scene.clock.max(driver.now);
         scene.snapshot = std::mem::take(snapshot);
         let frame = shoot_frame(device, gpu, scene, size).map_err(|e| format!("{name}: {e}"));
         *snapshot = std::mem::take(&mut scene.snapshot);
@@ -687,22 +800,15 @@ fn states(
     shoot("general", driver, &mut snapshot, scene, device, gpu)?;
     driver.tab_to(1, &mut snapshot)?;
     shoot("audio", driver, &mut snapshot, scene, device, gpu)?;
-    // Delete held on the focused changed row: the reset button's ring fills.
-    driver.tick(&[key(KEY_DELETE, true)], &mut snapshot);
-    for _ in 0..30 {
-        driver.tick(&[], &mut snapshot);
-    }
-    settles.set(false);
-    // The draw clock reads what the update clock does for the hold.
-    scene.clock = driver.now;
-    scene.frozen = true;
-    shoot("reset-hold", driver, &mut snapshot, scene, device, gpu)?;
-    scene.frozen = false;
-    settles.set(true);
-    driver.tick(&[key(KEY_DELETE, false)], &mut snapshot);
     // Down to the buffer size, which has the latency line under it.
     driver.press(&[KEY_DOWN; 12], &mut snapshot);
     shoot("audio-buffer", driver, &mut snapshot, scene, device, gpu)?;
+    // Changed rows in the window group: a toggle whose long name wraps, and a segmented row
+    // with a restart badge, a help mark and the changed dot, each with the reset button.
+    driver.focus_row(Row::MinimiseOnFocusLoss, &mut snapshot)?;
+    shoot("reset-toggle", driver, &mut snapshot, scene, device, gpu)?;
+    driver.focus_row(Row::VideoDriver, &mut snapshot)?;
+    shoot("reset-driver", driver, &mut snapshot, scene, device, gpu)?;
     driver.tab_to(3, &mut snapshot)?;
     shoot("input", driver, &mut snapshot, scene, device, gpu)?;
 
@@ -780,6 +886,17 @@ fn states(
         gpu,
     )?;
     driver.press(&[KEY_ENTER], &mut snapshot);
+    // The whole list of 48 skins: capped at lazer's 200 units, scrolling inside.
+    shoot("skin-list-open", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_DOWN; 20], &mut snapshot);
+    shoot(
+        "skin-list-scrolled",
+        driver,
+        &mut snapshot,
+        scene,
+        device,
+        gpu,
+    )?;
     driver.tick(&[typed("monk")?], &mut snapshot);
     shoot("skin-picker", driver, &mut snapshot, scene, device, gpu)?;
     driver.press(&[KEY_DOWN, KEY_DOWN, KEY_ENTER], &mut snapshot);
@@ -853,6 +970,24 @@ fn states(
     // and the unlimited end.
     driver.focus_row(Row::UpdateHz, &mut snapshot)?;
     shoot("rates", driver, &mut snapshot, scene, device, gpu)?;
+    // The pointer on the help mark of the update rate: its popup.
+    driver.tick(&[mouse(HELP_AT.0, HELP_AT.1)], &mut snapshot);
+    shoot("help-popup", driver, &mut snapshot, scene, device, gpu)?;
+    driver.tick(&[mouse(0.0, 0.0)], &mut snapshot);
+    // The ends of the linear scale: the minimum, 4000 Hz, the top rate and unlimited.
+    driver.press(&[KEY_LEFT; 3], &mut snapshot);
+    shoot("rates-min", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_RIGHT; 4], &mut snapshot);
+    shoot("rates-mid", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_RIGHT; 4], &mut snapshot);
+    shoot("rates-max", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_LEFT; 7], &mut snapshot);
+    driver.focus_row(Row::DrawHz, &mut snapshot)?;
+    driver.press(&[KEY_RIGHT; 30], &mut snapshot);
+    shoot("rates-inf", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_LEFT; 30], &mut snapshot);
+    driver.press(&[KEY_RIGHT; 1], &mut snapshot);
+    driver.focus_row(Row::UpdateHz, &mut snapshot)?;
     driver.press(&[KEY_ENTER], &mut snapshot);
     driver.tick(&[typed("9000")?], &mut snapshot);
     driver.press(&[KEY_ENTER], &mut snapshot);

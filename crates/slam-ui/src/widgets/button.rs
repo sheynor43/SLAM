@@ -432,6 +432,9 @@ struct TailCut {
 
 const ELLIPSIS: char = '\u{2026}';
 
+/// The hold ring's size over the bare icon it goes round.
+const RING_OVER_ICON: f32 = 1.45;
+
 impl std::fmt::Debug for ButtonView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ButtonView")
@@ -680,11 +683,22 @@ impl ButtonView {
         let hover = self.hover.at(now_ns, fade, ease_out_cubic);
         let (idle, _) = colours(theme, button.kind, button.enabled, false, pressed);
         let (hot, ink) = colours(theme, button.kind, button.enabled, true, pressed);
-        let fill = if button.hovered || hover > 0.0 {
+        let mut fill = if button.hovered || hover > 0.0 {
             mix(idle, hot, hover)
         } else {
             idle
         };
+        // The reset button is a bare icon (ADR-0210): no plate, dim at rest, bright when
+        // pointed at or focused.
+        let bare = button.kind == ButtonKind::Icon;
+        let mut ink = ink;
+        if bare {
+            fill = Color { a: 0.0, ..fill };
+            if button.enabled {
+                let lit = if button.focused { 1.0 } else { hover };
+                ink = mix(theme.disabled_text, theme.text, lit);
+            }
+        }
         let shrink = if pressed {
             theme.control_press_scale
         } else {
@@ -708,26 +722,42 @@ impl ButtonView {
             );
         }
         if let Some(hold) = &button.hold {
-            let view = if button.kind == ButtonKind::Icon {
-                &self.ring
+            if bare {
+                // A ring round the icon, in the controls' accent, filling while held.
+                let side = (self.icon_side() * RING_OVER_ICON).min(plate.width.min(plate.height));
+                let ring = Rect {
+                    x: plate.x + (plate.width - side) / 2.0,
+                    y: plate.y + (plate.height - side) / 2.0,
+                    width: side,
+                    height: side,
+                };
+                self.ring.push(
+                    shapes,
+                    hold,
+                    &ring,
+                    theme.control_accent,
+                    opacity,
+                    now_ns,
+                    white,
+                    s,
+                );
             } else {
-                &self.hold
-            };
-            view.push(
-                shapes,
-                hold,
-                &plate,
-                Color {
-                    a: 0.55,
-                    ..theme.error
-                },
-                opacity,
-                now_ns,
-                white,
-                s,
-            );
+                self.hold.push(
+                    shapes,
+                    hold,
+                    &plate,
+                    Color {
+                        a: 0.55,
+                        ..theme.error
+                    },
+                    opacity,
+                    now_ns,
+                    white,
+                    s,
+                );
+            }
         }
-        if button.focused {
+        if button.focused && !bare {
             push_focus_ring(shapes, white, &layout.bounds, theme, s);
         }
         let ink = faded(ink, opacity);

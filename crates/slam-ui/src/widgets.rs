@@ -50,6 +50,7 @@ pub use hold::{
 pub use keybind::{KeyBind, KeyBindAction, KeyBindInput, KeyBindLayout, KeyBindView};
 pub use search_list::{
     PICKER_ROWS, PickerFrame, PickerLabels, PickerLayout, PickerTexts, PickerView, SearchList,
+    picker_item_height,
 };
 pub use segmented::{
     MAX_SEGMENTS, Segmented, SegmentedAction, SegmentedInput, SegmentedLayout, SegmentedView,
@@ -240,6 +241,41 @@ pub(crate) fn panel(
     };
     push_shadow(shapes, &shape, theme, scale, opacity);
     shapes.push_shape(&shape);
+}
+
+/// The thin thumb at the right edge of an open list that scrolls: `first` of `count`
+/// options are above the `visible` shown in `list`, `inset` pixels from its edge. Draws
+/// nothing for a list that shows everything.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn push_list_thumb(
+    shapes: &mut ShapeBatch,
+    white: AtlasRegion,
+    list: &Rect,
+    first: usize,
+    visible: usize,
+    count: usize,
+    inset: f32,
+    colour: Color,
+    scale: f32,
+) {
+    if count <= visible || visible == 0 || list.height <= 0.0 {
+        return;
+    }
+    let width = 3.0 * scale;
+    let margin = 4.0 * scale;
+    let track = (list.height - 2.0 * margin).max(0.0);
+    let thumb = (track * visible as f32 / count as f32)
+        .max(14.0 * scale)
+        .min(track);
+    let past = (count - visible) as f32;
+    let at = (first as f32).min(past) / past;
+    let rect = Rect {
+        x: list.x + list.width - inset - width / 2.0,
+        y: list.y + margin + (track - thumb) * at,
+        width,
+        height: thumb,
+    };
+    rounded(shapes, white, &rect, width / 2.0, colour);
 }
 
 /// A rounded rectangle of `colour` flat: tracks, knobs, boxes.

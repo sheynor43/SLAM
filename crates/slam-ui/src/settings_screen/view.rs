@@ -18,7 +18,7 @@ use super::{
     TOGGLE_SHORT_HINT_CELLS, UNBIND_CELLS, icons,
 };
 use super::{SKIN_ACTIONS_CELLS, rename_cells};
-use crate::anim::{Towards, ease_out_back, ease_out_cubic, progress};
+use crate::anim::{Towards, ease_out_back, ease_out_cubic, linear, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Frame, Line, Typesetter};
 use crate::screen::Pose;
@@ -93,6 +93,19 @@ struct RowMarks {
 /// Draws a highlight behind each of the byte ranges `marks` of `line`, which is drawn left in
 /// `rect`. A range the laid out text does not reach (it was cut) is left out. Does not
 /// allocate.
+/// The part of the byte range `mark` of `line`'s text that is shown: a line cut with an
+/// ellipsis shows its text up to the end of its last line only.
+pub(crate) fn visible_mark(line: &Line, (from, to): (u16, u16)) -> Option<(u16, u16)> {
+    let shown = line
+        .layout
+        .lines()
+        .last()
+        .map_or(line.text.len(), |l| l.text.end)
+        .min(usize::from(u16::MAX)) as u16;
+    let to = to.min(shown);
+    (from < to).then_some((from, to))
+}
+
 pub(crate) fn push_marks(
     shapes: &mut ShapeBatch,
     white: AtlasRegion,
@@ -107,10 +120,11 @@ pub(crate) fn push_marks(
         line.layout.height(),
         rect.y + (rect.height - line.layout.height()) / 2.0,
     );
-    for &(from, to) in marks {
-        if to <= from {
+    for &mark in marks {
+        // What was cut away for an ellipsis is not lit, nor is the ellipsis.
+        let Some((from, to)) = visible_mark(line, mark) else {
             continue;
-        }
+        };
         let Some(start) = glyphs
             .iter()
             .find(|g| g.cluster as usize >= usize::from(from))
@@ -846,6 +860,11 @@ pub struct SettingsView {
     /// Per tab: how lit its icon is, and how much of its accent bar shows (ADR-0173).
     tab_lit: [Towards; MAX_SECTIONS],
     tab_bar: [Towards; MAX_SECTIONS],
+    /// Per section: how much of its result count shows (pop in, fade out), the count last
+    /// shown (kept while it fades out) and when it last changed.
+    badge_show: [Towards; MAX_SECTIONS],
+    badge_count: [u16; MAX_SECTIONS],
+    badge_bump_ns: [u64; MAX_SECTIONS],
     tabs_ready: bool,
     indicator: Indicator,
     /// How much of the focused or pointed row's band shows, and how much of it has the
@@ -1021,6 +1040,7 @@ pub fn measure_rows(
                 room -= theme.tooltip_mark_size * scale + gap;
             }
             room -= theme.changed_dot_size * scale + gap;
+            room -= layout.reset_reserve(toggle);
             let label = lines_of(&mut type_setter, &row.label, caption, room, MAX_WRAP_LINES);
             let mut grow = Grow {
                 label: (label.saturating_sub(1) as u8) * LINE_CELLS,
@@ -1353,6 +1373,9 @@ impl SettingsView {
             bar_look: ScrollbarLook::on_left(),
             tab_lit: [Towards::default(); MAX_SECTIONS],
             tab_bar: [Towards::default(); MAX_SECTIONS],
+            badge_show: [Towards::default(); MAX_SECTIONS],
+            badge_count: [0; MAX_SECTIONS],
+            badge_bump_ns: [u64::MAX; MAX_SECTIONS],
             tabs_ready: false,
             indicator: Indicator::default(),
             band_fade: Towards::default(),
@@ -1929,6 +1952,12 @@ impl SettingsView {
             }
             // The changed dot after the name.
             room -= self.theme.changed_dot_size * scale + gap;
+            // The reset button at the end of the name's line.
+            if wraps(view) {
+                room -= self
+                    .layout
+                    .reset_reserve(matches!(view, RowView::Toggle(_)));
+            }
             let room = room.max(0.0);
             self.label_room[i] = room;
             let lines = if wraps(view) { MAX_WRAP_LINES } else { 1 };
@@ -2574,9 +2603,23 @@ impl SettingsView {
                 icons::icon(i),
                 &theme,
             );
-            if snapshot.searching && count > 0 {
-                // The number of results of the section, on a small plate at the icon's corner.
-                let line = &self.count_lines[usize::from(count).min(MAX_COUNT) - 1];
+            // The number of results of the section, on a small plate at the icon's corner:
+            // it pops in, bumps when the number changes and fades out with the search.
+            let wanted = f32::from(u8::from(snapshot.searching && count > 0));
+            let pop_ns = Theme::ns(theme.settings_badge_ms);
+            if !self.tabs_ready {
+                self.badge_show[i] = Towards::rest(wanted, now_ns);
+            }
+            if wanted > 0.0 {
+                if self.badge_count[i] != count && self.badge_count[i] != 0 && self.tabs_ready {
+                    self.badge_bump_ns[i] = now_ns;
+                }
+                self.badge_count[i] = count;
+            }
+            self.badge_show[i].aim(wanted, now_ns, pop_ns, linear);
+            let shown = self.badge_show[i].at(now_ns, pop_ns, linear);
+            if shown > 0.0 && self.badge_count[i] > 0 {
+                let line = &self.count_lines[usize::from(self.badge_count[i]).min(MAX_COUNT) - 1];
                 let height = line.layout.height();
                 let width = (line.layout.width() + 0.6 * height).max(height);
                 let plate = Rect {
@@ -2585,11 +2628,21 @@ impl SettingsView {
                     width,
                     height,
                 };
+                let bump = progress(self.badge_bump_ns[i], now_ns, pop_ns);
+                let bumped = if self.badge_bump_ns[i] == u64::MAX || bump >= 1.0 {
+                    1.0
+                } else {
+                    1.0 + theme.settings_badge_bump * (bump * std::f32::consts::PI).sin()
+                };
+                let from = theme.settings_badge_from;
+                let size = (from + (1.0 - from) * ease_out_back(shown)) * bumped;
+                let alpha = ease_out_cubic(shown);
+                let first = (shapes.len(), text.len());
                 draw(
                     shapes,
                     white,
                     &plate,
-                    faded(theme.highlight, opacity),
+                    faded(theme.highlight, opacity * alpha),
                     Look::Pill,
                     &theme,
                     scale,
@@ -2599,10 +2652,15 @@ impl SettingsView {
                     line,
                     &plate,
                     (width - line.layout.width()) / 2.0,
-                    faded(theme.bg[0], opacity),
+                    faded(theme.bg[0], opacity * alpha),
                     glyphs,
                     &theme,
                 );
+                if (size - 1.0).abs() > 1e-4 {
+                    let map = Affine::about(plate.centre(), size, 0.0, [0.0; 2]);
+                    shapes.transform_from(first.0, &map, [1.0; 4]);
+                    text.transform_from(first.1, &map, [1.0; 4]);
+                }
             }
         }
         self.tabs_ready = true;
@@ -2950,7 +3008,8 @@ impl SettingsView {
                 &self.views[i],
                 self.hint_shown(snapshot, i),
                 snapshot.short_hint[i],
-            ) + snapshot.grow[i].total();
+            ) + snapshot.grow[i].total()
+                + rate_extra(snapshot, i);
             let (dy, alpha) = wave(ranks[card_n.min(MAX_ROWS - 1)].into());
             card_n += 1;
             let layout = &layout.lifted(dy);

@@ -126,6 +126,13 @@ pub struct Grow {
     pub hint: u8,
 }
 
+/// The width of lazer's settings panel, in its units: one unit is the panel's width over it.
+const LAZER_PANEL_UNITS: f32 = 460.0;
+
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Overlays/Settings/SettingsDropdown.cs
+/// The most an open dropdown list is high, in lazer units (`DropdownControl`'s `MaxHeight`).
+const DROPDOWN_MAX_UNITS: f32 = 200.0;
+
 /// Cells one more line of wrapped text takes.
 pub const LINE_CELLS: u8 = 2;
 
@@ -444,8 +451,13 @@ pub enum SettingsInput {
         x: f32,
         y: f32,
     },
-    /// Wheel: positive `lines` scroll an open dropdown list towards its end, else the rows.
+    /// Wheel: positive `lines` scroll an open dropdown list towards its end, else the rows;
+    /// over a rate slider they step it (up raises it).
     Scroll {
+        lines: f32,
+    },
+    /// [`SettingsInput::Scroll`] with Shift held: a rate slider steps by one hertz.
+    FineScroll {
         lines: f32,
     },
     /// A typed character: appended to the search (ADR-0095). Control characters are
@@ -1011,6 +1023,21 @@ impl SettingsLayout {
         self.reset_button_for(slot, cells, toggle, cells != TOGGLE_CELLS)
     }
 
+    /// The room the reset button takes off the width of the name of a row, counted from the
+    /// row's left edge to the right of where the name may reach: the button, and a gap
+    /// before it (`toggle`: the row has a toggle, which the name's room already leaves).
+    pub fn reset_reserve(&self, toggle: bool) -> f32 {
+        let pad = self.theme.widget_pad * self.scale;
+        let side = 3.0 * self.cell;
+        if toggle {
+            // The button stands half a pad left of the room the toggle leaves, and a gap
+            // (half a pad) further is where the name ends.
+            side + pad
+        } else {
+            side + pad / 2.0
+        }
+    }
+
     /// [`SettingsLayout::reset_button`] of a row whose hint shows when `hinted`: on a toggle's
     /// row without one the button is centred on the name, however many lines it wraps to.
     pub fn reset_button_for(&self, slot: usize, cells: u16, toggle: bool, hinted: bool) -> Rect {
@@ -1131,7 +1158,30 @@ impl SettingsLayout {
             list.within(self.window_height)
         } else {
             list.below(self.window_height)
+                .capped(self.dropdown_max_height())
         }
+    }
+
+    /// How many pixels a lazer unit is in the panel: the panel is as wide as lazer's, 460.
+    pub fn lazer_unit(&self) -> f32 {
+        self.theme.settings_panel_width * self.scale / LAZER_PANEL_UNITS
+    }
+
+    /// The most a dropdown's open list takes in the panel: lazer's `MaxHeight` of 200 units
+    /// (`SettingsDropdown.cs`), at the panel's scale. The searchable popup's field and key
+    /// hints come on top of it.
+    pub fn dropdown_max_height(&self) -> f32 {
+        DROPDOWN_MAX_UNITS * self.lazer_unit()
+    }
+
+    /// How many options the searchable popup shows at once under a box `box_height` high:
+    /// its rows are [`picker_item_height`] high, and fit [`SettingsLayout::dropdown_max_height`].
+    pub fn picker_rows(&self, box_height: f32) -> usize {
+        let item = crate::widgets::picker_item_height(box_height);
+        if item <= 0.0 {
+            return 1;
+        }
+        ((self.dropdown_max_height() / item).floor() as usize).clamp(1, PICKER_ROWS)
     }
 
     fn segmented(&self, slot: usize, count: usize, grow: Grow) -> SegmentedLayout {
@@ -2128,7 +2178,7 @@ impl SettingsScreen {
                     // The popup at its fullest, so that the list does not jump as it narrows.
                     PickerLayout::new(
                         boxed.bounds,
-                        self.picker.total().min(PICKER_ROWS),
+                        self.picker.total().min(self.picker.rows()),
                         self.hotkey_hints,
                         layout.scale,
                     )
@@ -3016,6 +3066,20 @@ impl SettingsScreen {
         Some(SettingsAction::Changed { row, value })
     }
 
+    /// Gives the searchable popup as many rows as its height cap lets show under `layout`.
+    fn sync_picker_rows(&mut self, layout: &SettingsLayout) {
+        let Some(row) = self.picker_row else {
+            return;
+        };
+        let RowWidget::Dropdown(dropdown) = &self.widgets[row] else {
+            return;
+        };
+        let bounds = layout
+            .dropdown_at_g(self.slot(row), dropdown.count(), self.grow[row])
+            .bounds;
+        self.picker.set_rows(layout.picker_rows(bounds.height));
+    }
+
     /// Applies `input`; `layout` places the rows for pointer input, unscrolled (the screen
     /// scrolls it). Does not allocate.
     pub fn input(
@@ -3025,6 +3089,7 @@ impl SettingsScreen {
     ) -> Option<SettingsAction> {
         self.visible_lines = layout.visible_rows();
         let layout = layout.scrolled(self.shown);
+        self.sync_picker_rows(&layout);
         if self.scrollbar_input(input, &layout) {
             self.scroll = self.scroll.clamp(0.0, self.max_scroll());
             return None;
@@ -3293,9 +3358,17 @@ impl SettingsScreen {
                 }
                 self.route(row, input, layout)
             }
-            SettingsInput::Scroll { lines } => {
+            SettingsInput::Scroll { lines } | SettingsInput::FineScroll { lines } => {
                 if let Some(row) = self.open_dropdown() {
-                    return self.route(row, input, layout);
+                    return self.route(row, SettingsInput::Scroll { lines }, layout);
+                }
+                if let Some(row) = self.rate_slider_under_pointer(layout) {
+                    return self.step_rate_slider(
+                        row,
+                        lines,
+                        matches!(input, SettingsInput::FineScroll { .. }),
+                        layout,
+                    );
                 }
                 self.scroll += lines * WHEEL_CELLS;
                 self.pinned = None;
@@ -3322,6 +3395,46 @@ impl SettingsScreen {
                 action.or(reset)
             }
         }
+    }
+
+    /// The row of the rate slider whose control is under the pointer, if any.
+    fn rate_slider_under_pointer(&self, layout: &SettingsLayout) -> Option<usize> {
+        let [x, y] = self.pointer;
+        let row = self.row_at(layout, x, y)?;
+        let RowWidget::Slider(slider) = &self.widgets[row] else {
+            return None;
+        };
+        let at = layout.slider(self.slot(row), self.grow[row]);
+        (slider.rate_scale().is_some() && !self.disabled[row] && at.bounds.contains(x, y))
+            .then_some(row)
+    }
+
+    /// The wheel over a rate slider: a step per notch of the wheel, up raises, from notch to
+    /// notch (one hertz with `fine`), as the arrows do.
+    fn step_rate_slider(
+        &mut self,
+        row: usize,
+        lines: f32,
+        fine: bool,
+        layout: &SettingsLayout,
+    ) -> Option<SettingsAction> {
+        if lines == 0.0 || lines.is_nan() {
+            return None;
+        }
+        self.focus = row;
+        let up = lines < 0.0;
+        let step = match (up, fine) {
+            (true, false) => SettingsInput::Right,
+            (false, false) => SettingsInput::Left,
+            (true, true) => SettingsInput::FineRight,
+            (false, true) => SettingsInput::FineLeft,
+        };
+        let steps = (lines.abs().round() as usize).clamp(1, 8);
+        let mut action = None;
+        for _ in 0..steps {
+            action = self.route_widget(row, step, layout).or(action);
+        }
+        action
     }
 
     /// Gives `input` to every hold button, shown or not: a release or a move ends a hold
@@ -3688,6 +3801,8 @@ impl SettingsScreen {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_dropdown;
 #[cfg(test)]
 mod tests_layout;
 #[cfg(test)]

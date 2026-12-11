@@ -206,3 +206,38 @@ fn the_counter_fills_its_numbers_without_losing_other_text() {
     fill_counter(&mut out, "no numbers", 1, 2);
     assert_eq!(out, "no numbers");
 }
+
+#[test]
+fn a_match_past_the_cut_of_a_long_name_is_not_marked() {
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let long = "# - nm Monkopel by sheynor [sheynor] (second edition of the long name)";
+    let names: Arc<[Box<str>]> = Arc::from(vec![Box::<str>::from(long), Box::<str>::from("short")]);
+    let sources: Arc<[Box<str>]> = Arc::from(vec![Box::<str>::from(""), Box::<str>::from("")]);
+    let mut view = PickerView::new(registry, Theme::default(), &PickerLabels::default());
+    view.scale = 1.0;
+    view.width = 260.0;
+    view.sync(&names, &sources);
+    let shown = view.items[0].text.clone();
+    let cut_at = view.items[0].layout.lines().last().unwrap().text.end;
+    assert!(cut_at < shown.len(), "the name is cut");
+    assert!(view.items[0].layout.width() <= view.width);
+    let marked = |view: &mut PickerView, query: &str| {
+        view.needle = query.to_lowercase();
+        view.mark_of(0)
+    };
+    // A match in the visible part is lit, inside the shown text and before the ellipsis.
+    let (from, to) = marked(&mut view, "monk").expect("a visible match");
+    assert!(usize::from(to) <= cut_at);
+    assert_eq!(&shown[usize::from(from)..usize::from(to)], "Monk");
+    // One in the part that was cut away is not lit anywhere, nor past the ellipsis.
+    assert_eq!(marked(&mut view, "second edition"), None);
+    assert_eq!(marked(&mut view, "long name"), None);
+    // One that straddles the cut is lit up to the cut and not a pixel further.
+    let straddle = &shown[cut_at - 2..cut_at];
+    let (from, to) = marked(
+        &mut view,
+        &format!("{straddle}{}", &long[cut_at..cut_at + 3]),
+    )
+    .expect("the visible part of a straddling match");
+    assert_eq!((usize::from(from), usize::from(to)), (cut_at - 2, cut_at));
+}

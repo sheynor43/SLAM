@@ -5,8 +5,9 @@
 
 use std::sync::Arc;
 
+use slam_render::Color;
 use slam_render::atlas::AtlasRegion;
-use slam_render::shape::ShapeBatch;
+use slam_render::shape::{Shape, ShapeBatch};
 use slam_render::sprite::SpriteBatch;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
@@ -235,6 +236,11 @@ impl std::fmt::Debug for TooltipView {
     }
 }
 
+/// The popup's shadow: how far it drops, how soft it is (reference px) and how dark.
+const TIP_SHADOW_DROP: f32 = 6.0;
+const TIP_SHADOW_BLUR: f32 = 18.0;
+const TIP_SHADOW_ALPHA: f32 = 0.5;
+
 /// The most lines a popup wraps to.
 const MAX_LINES: u32 = 12;
 
@@ -370,16 +376,34 @@ impl TooltipView {
     ) {
         let theme = &self.theme;
         let s = layout.scale;
-        draw(
-            shapes,
-            white,
-            &layout.popup,
-            // A tier above the cards and the controls on them, so that it stands out.
-            faded(theme.bg[4], opacity),
-            Look::Panel,
-            theme,
-            s,
-        );
+        let popup = &layout.popup;
+        let shape = Shape {
+            radius: theme.panel_radius * s,
+            ..Shape::new(
+                white.texture,
+                white.uv,
+                [popup.x, popup.y],
+                [popup.width, popup.height],
+                // A tier above the cards and the controls on them, so that it stands out.
+                faded(theme.bg[4], opacity),
+            )
+        };
+        // The mockup's tip: a shadow of 0 6px 18px at half black, and a 1 px border in the
+        // line token.
+        if opacity > 0.0 {
+            shapes.push_shape(&Shape {
+                position: [shape.position[0], shape.position[1] + TIP_SHADOW_DROP * s],
+                glow: TIP_SHADOW_BLUR * s,
+                colour: faded(Color::rgb(0.0, 0.0, 0.0), TIP_SHADOW_ALPHA * opacity),
+                ..shape
+            });
+        }
+        shapes.push_shape(&shape);
+        shapes.push_shape(&Shape {
+            outline: s.max(1.0),
+            colour: faded(theme.bg[3], opacity),
+            ..shape
+        });
         let pad = theme.widget_pad * s;
         crate::text::push_text(
             text,

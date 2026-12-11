@@ -113,6 +113,27 @@ fn name_badge_help_and_hint_boxes_of_every_row_kind_never_overlap() {
                         FIELD_HINT_CELLS
                     };
                     let row = layout.row_cells(0, cells);
+                    // The reset button keeps clear of the name's lines, the badge, the help
+                    // mark, the dot after them and the toggle, wrapped or not.
+                    let reset = layout.reset_button_for(0, cells, toggle, true);
+                    assert!(inside(&reset, &boxes.inner), "{reset:?} leaves the row");
+                    let dot = layout.theme.changed_dot_size * layout.scale;
+                    let tail = Rect {
+                        x: boxes.tail,
+                        y: boxes.line_cy - dot / 2.0,
+                        width: dot + layout.theme.widget_pad * layout.scale,
+                        height: dot,
+                    };
+                    for (name, part) in parts.iter().chain([&("dot", tail)]) {
+                        assert!(
+                            !overlaps(part, &reset),
+                            "{name} {part:?} under the reset {reset:?} ({kind:?}, {label}, {ui_scale}, {width}x{height})"
+                        );
+                    }
+                    if toggle {
+                        let track = ToggleLayout::new(boxes.inner, &theme, layout.scale).track;
+                        assert!(!overlaps(&reset, &track), "reset over the toggle");
+                    }
                     for (name, part) in &parts {
                         assert!(
                             inside(part, &boxes.inner) && inside(part, &row),
