@@ -5241,10 +5241,11 @@ impl Shell {
         }
         self.sync_window(now_ns);
         let gameplay = self.state.gameplay_visible(now_ns);
-        if let Some(mode) = self
-            .rate_switch
-            .next(gameplay, &self.state.settings().frame)
-        {
+        if let Some(mode) = self.rate_switch.next(
+            gameplay,
+            self.state.settings_screen().is_some(),
+            &self.state.settings().frame,
+        ) {
             // Validated when the settings were read.
             let _ = self.draw_rate.set_mode(mode);
         }

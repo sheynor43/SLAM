@@ -2790,6 +2790,7 @@ impl SettingsView {
             {
                 view.set_picker_texts(labels, sources);
             }
+            view.set_picker_unit(layout.picker_unit());
             view.set_picker_frame(
                 snapshot
                     .picker

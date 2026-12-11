@@ -392,7 +392,7 @@ impl TextFieldView {
             });
         }
         if field.focused {
-            push_focus_ring(shapes, white, &b, theme, s);
+            push_focus_ring(shapes, white, &b, theme, s, opacity);
         }
         let muted = faded(theme.disabled_text, opacity);
         match self.icon {

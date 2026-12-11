@@ -298,7 +298,7 @@ impl SegmentedView {
             s,
         );
         if state.focused {
-            push_focus_ring(shapes, white, &layout.bounds, theme, s);
+            push_focus_ring(shapes, white, &layout.bounds, theme, s, opacity);
         }
         for (i, line) in self.labels.iter().enumerate().take(layout.count) {
             let rect = layout.segment(i);

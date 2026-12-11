@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use serde::{Serialize, Serializer};
 use slam_audio::StreamConfig;
 use slam_engine::EngineConfig;
-use slam_engine::limiter::{InvalidRate, LimiterMode, MAX_HZ, MIN_HZ};
+use slam_engine::limiter::{InvalidRate, LimiterMode, MAX_HZ};
 use slam_input::{
     DEFAULT_POSITION, DEFAULT_WINDOWED_SIZE, MAX_DISPLAY, MAX_SIDE, MIN_WINDOWED_SIZE, MouseButton,
     POSITION_RANGE, VideoDriver, WindowMode, WindowState,
@@ -40,7 +40,7 @@ impl DrawRate {
     /// Checks a fixed rate against the limiter's range.
     pub fn validate(self) -> Result<DrawRate, InvalidRate> {
         match self {
-            DrawRate::Hz(hz) if !(MIN_HZ..=MAX_HZ).contains(&hz) => Err(InvalidRate),
+            DrawRate::Hz(hz) if !(MIN_FRAME_HZ..=MAX_HZ).contains(&hz) => Err(InvalidRate),
             other => Ok(other),
         }
     }
@@ -64,6 +64,21 @@ impl Serialize for DrawRate {
     }
 }
 
+/// The lowest fixed frame rate, hertz: a file with a lower one is read as this (a menu at
+/// 1 Hz shows nothing, even the settings that set it).
+pub const MIN_FRAME_HZ: f64 = 30.0;
+/// The lowest update rate, hertz.
+pub const MIN_UPDATE_HZ: f64 = 250.0;
+
+/// A positive rate below [`MIN_FRAME_HZ`] raised to it; anything else as it is.
+fn clamp_up(hz: f64) -> f64 {
+    if hz > 0.0 && hz < MIN_FRAME_HZ {
+        MIN_FRAME_HZ
+    } else {
+        hz
+    }
+}
+
 impl DrawRate {
     /// Reads a TOML value: the string `unlimited` (any case) or a number.
     pub fn from_value(value: &toml::Value) -> Result<DrawRate, String> {
@@ -72,8 +87,8 @@ impl DrawRate {
             toml::Value::String(s) => {
                 return Err(format!("expected \"unlimited\" or a number, got \"{s}\""));
             }
-            toml::Value::Float(f) => DrawRate::Hz(*f),
-            toml::Value::Integer(i) => DrawRate::Hz(*i as f64),
+            toml::Value::Float(f) => DrawRate::Hz(clamp_up(*f)),
+            toml::Value::Integer(i) => DrawRate::Hz(clamp_up(*i as f64)),
             other => {
                 return Err(format!(
                     "expected \"unlimited\" or a number, got {}",

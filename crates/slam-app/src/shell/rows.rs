@@ -292,7 +292,7 @@ const RATE_NOTCHES: [f64; 8] = [
 
 /// The gameplay and menu frame rate sliders' scale: 1 to 8000 Hz linear, then unlimited (value 0).
 pub(crate) const DRAW_SCALE: RateScale = RateScale {
-    min: slam_engine::limiter::MIN_HZ,
+    min: crate::settings::MIN_FRAME_HZ,
     max: slam_engine::limiter::MAX_HZ,
     floor: 60.0,
     notches: &RATE_NOTCHES,
@@ -304,7 +304,7 @@ pub(crate) const DRAW_SCALE: RateScale = RateScale {
 
 /// The update rate slider's scale: the same range, no unlimited end.
 pub(crate) const UPDATE_SCALE: RateScale = RateScale {
-    min: slam_engine::limiter::MIN_HZ,
+    min: crate::settings::MIN_UPDATE_HZ,
     max: slam_engine::limiter::MAX_HZ,
     floor: 1000.0,
     notches: &RATE_NOTCHES,
@@ -3278,7 +3278,14 @@ impl Rows {
                 let rate = match row {
                     Row::UpdateHz | Row::DrawHz | Row::MenuDrawHz => {
                         let mut range = FluentArgs::new();
-                        range.set("min", slam_engine::limiter::MIN_HZ as i64);
+                        range.set(
+                            "min",
+                            if *row == Row::UpdateHz {
+                                crate::settings::MIN_UPDATE_HZ
+                            } else {
+                                crate::settings::MIN_FRAME_HZ
+                            } as i64,
+                        );
                         range.set("max", slam_engine::limiter::MAX_HZ as i64);
                         slam_ui::widgets::RateTexts {
                             infinity: text("settings-rate-infinity"),
@@ -5026,7 +5033,11 @@ mod tests {
         let draw = &labels.rows[index(Row::DrawHz)];
         assert_eq!(draw.zero_text, "Unlimited");
         assert_eq!(draw.unit, " Hz");
-        assert_eq!(draw.rate.error, "From 1 to 8000 Hz");
+        assert_eq!(draw.rate.error, "From 30 to 8000 Hz");
+        assert_eq!(
+            labels.rows[index(Row::UpdateHz)].rate.error,
+            "From 250 to 8000 Hz"
+        );
         assert_eq!(
             draw.rate.hints,
             ["Enter", "apply", "Esc", "cancel", "0", "unlimited"]
@@ -5048,7 +5059,7 @@ mod tests {
         let draw = &labels.rows[index(Row::DrawHz)];
         assert_eq!(draw.zero_text, "Без ограничения");
         assert_eq!(draw.unit, " Гц");
-        assert_eq!(draw.rate.error, "От 1 до 8000 Гц");
+        assert_eq!(draw.rate.error, "От 30 до 8000 Гц");
     }
 
     #[test]

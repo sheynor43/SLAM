@@ -2506,3 +2506,21 @@ fn the_screenshot_format_and_quality_default_round_trip_and_clamp() {
         ScreenshotFormat::Jpeg
     );
 }
+
+#[test]
+fn rates_below_the_minimums_are_clamped_up_when_read() {
+    let low = file::from_toml_str("[frame]\nupdate_hz = 10\ndraw = 1.0\nmenu_draw = 1\n");
+    assert_eq!(low.status, LoadStatus::Ok, "{:?}", low.warnings);
+    assert_eq!(low.settings.frame.update_hz, 250.0);
+    assert_eq!(low.settings.frame.draw, DrawRate::Hz(30.0));
+    assert_eq!(low.settings.frame.menu_draw, DrawRate::Hz(30.0));
+    // At and above the minimums nothing changes; unlimited stays.
+    let ok =
+        file::from_toml_str("[frame]\nupdate_hz = 250\ndraw = 30\nmenu_draw = \"unlimited\"\n");
+    assert_eq!(ok.settings.frame.update_hz, 250.0);
+    assert_eq!(ok.settings.frame.draw, DrawRate::Hz(30.0));
+    assert_eq!(ok.settings.frame.menu_draw, DrawRate::Unlimited);
+    // The setter's check refuses what the file would have raised.
+    assert!(DrawRate::Hz(29.0).validate().is_err());
+    assert!(DrawRate::Hz(30.0).validate().is_ok());
+}

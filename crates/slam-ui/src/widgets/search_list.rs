@@ -31,6 +31,10 @@ pub const MAX_OPTIONS: usize = 4096;
 /// The most options the popup shows at once; more of them scroll.
 pub const PICKER_ROWS: usize = 8;
 
+/// The options a frame carries: the shown ones and one more on each side, for the scroll's
+/// motion.
+pub const PICKER_WINDOW: usize = PICKER_ROWS + 2;
+
 /// How opaque the highlight behind the matched text is.
 const MARK_OPACITY: f32 = 0.4;
 
@@ -45,7 +49,11 @@ pub struct PickerFrame {
     pub selected: u16,
     /// The options shown, from the first: `shown` of them are valid.
     pub shown: u8,
-    pub options: [u16; PICKER_ROWS],
+    /// The options of the window: `lead` before the first shown, `shown` of them, then
+    /// `trail` after.
+    pub options: [u16; PICKER_WINDOW],
+    pub lead: u8,
+    pub trail: u8,
     /// The slot (0 to `shown`) of the highlighted option, `u8::MAX` for none.
     pub highlight: u8,
     /// The position among the matches of the first option shown (for the scrollbar's thumb).
@@ -62,7 +70,9 @@ impl Default for PickerFrame {
             total: 0,
             selected: 0,
             shown: 0,
-            options: [0; PICKER_ROWS],
+            options: [0; PICKER_WINDOW],
+            lead: 0,
+            trail: 0,
             highlight: u8::MAX,
             first: 0,
             hints: true,
@@ -323,8 +333,12 @@ impl SearchList {
             hints,
             ..PickerFrame::default()
         };
-        for slot in 0..self.shown() {
-            frame.options[slot] = self.matches[self.first + slot];
+        frame.lead = u8::from(self.first > 0);
+        frame.trail = u8::from(self.first + self.shown() < self.matches.len());
+        let from = self.first - usize::from(frame.lead);
+        let count = usize::from(frame.lead) + self.shown() + usize::from(frame.trail);
+        for slot in 0..count {
+            frame.options[slot] = self.matches[from + slot];
         }
         if self.highlight >= self.first && self.highlight < self.first + self.rows {
             frame.highlight = (self.highlight - self.first) as u8;
@@ -349,12 +363,25 @@ pub struct PickerLayout {
 impl PickerLayout {
     /// The popup of `shown` options under `bounds`, the dropdown's box.
     pub fn new(bounds: Rect, shown: usize, hints: bool, scale: f32) -> PickerLayout {
-        let unit = bounds.height;
+        PickerLayout::with_unit(bounds, bounds.height, shown, hints, scale)
+    }
+
+    /// [`PickerLayout::new`] with the field and the options sized by `unit`, a single line's
+    /// height, where the box itself (`bounds`) may be taller: a skin name on two lines.
+    pub fn with_unit(
+        bounds: Rect,
+        unit: f32,
+        shown: usize,
+        hints: bool,
+        scale: f32,
+    ) -> PickerLayout {
+        let unit = unit.min(bounds.height);
         let (pad, gap) = (unit * 0.2, unit * 0.15);
         let item = picker_item_height(unit);
+        let top = bounds.y + bounds.height + gap;
         let field = Rect {
             x: bounds.x + pad,
-            y: bounds.y + unit + gap + pad,
+            y: top + pad,
             width: (bounds.width - 2.0 * pad).max(0.0),
             height: unit,
         };
@@ -374,9 +401,9 @@ impl PickerLayout {
         PickerLayout {
             panel: Rect {
                 x: bounds.x,
-                y: bounds.y + unit + gap,
+                y: top,
                 width: bounds.width,
-                height: bottom - (bounds.y + unit + gap),
+                height: bottom - top,
             },
             field,
             first_item,
@@ -474,6 +501,11 @@ pub struct PickerView {
     /// The lowercased query of the frame last drawn, to find the matched text with.
     needle: String,
     seen: SearchQuery,
+    /// The height of the field and the base of the option rows; the box's own when larger.
+    unit: f32,
+    /// The eased scroll of the options, and the query it was last for.
+    scroll: super::ListScroll,
+    scrolled_query: SearchQuery,
 }
 
 impl std::fmt::Debug for PickerView {
@@ -520,6 +552,9 @@ impl PickerView {
             ),
             needle: String::with_capacity(QUERY_CAPACITY * 3),
             seen: SearchQuery::default(),
+            unit: f32::INFINITY,
+            scroll: super::ListScroll::default(),
+            scrolled_query: SearchQuery::default(),
             theme,
         };
         view.lay_out();
@@ -529,6 +564,16 @@ impl PickerView {
     pub fn set_theme(&mut self, theme: &Theme) {
         self.theme = *theme;
         self.field.set_theme(theme);
+    }
+
+    /// The next open starts its scroll where it is.
+    pub fn reset_scroll(&mut self) {
+        self.scroll.reset();
+    }
+
+    /// The height of the field and the base of the option rows (a single line's box).
+    pub fn set_unit(&mut self, unit: f32) {
+        self.unit = unit;
     }
 
     /// Makes the lines of the options and their sources from `labels` and `sources` when
@@ -622,7 +667,13 @@ impl PickerView {
             }
         }
         let theme = self.theme;
-        let layout = PickerLayout::new(*bounds, usize::from(frame.shown), frame.hints, scale);
+        let layout = PickerLayout::with_unit(
+            *bounds,
+            self.unit,
+            usize::from(frame.shown),
+            frame.hints,
+            scale,
+        );
         let moved = |rect: Rect| Rect {
             y: rect.y + dy,
             ..rect
@@ -677,11 +728,37 @@ impl PickerView {
                 &theme,
             );
         }
-        let source_colour = faded(theme.disabled_text, opacity);
-        for slot in 0..usize::from(frame.shown) {
-            let option = usize::from(frame.options[slot]);
-            let rect = moved(layout.item(slot));
-            if usize::from(frame.highlight) == slot {
+        // The options slide to where the keys or the wheel put them, a row at most behind
+        // (the theme's slide time); a new search starts from where it is.
+        if self.scrolled_query != frame.query {
+            self.scrolled_query = frame.query;
+            self.scroll.reset();
+        }
+        let lag = self.scroll.lag(
+            usize::from(frame.first),
+            now_ns,
+            Theme::ns(theme.control_slide_ms),
+        );
+        let area = moved(layout.items());
+        let item_h = picker_item_height(self.unit.min(bounds.height));
+        let check_side = theme.caption_size * scale * 1.3;
+        // The check mark stands a pad in from the card's edge and the names after it, so
+        // that they align whether or not they have one.
+        let name_at = pad + check_side + pad / 2.0;
+        let lead = i32::from(frame.lead);
+        let count = usize::from(frame.lead) + usize::from(frame.shown) + usize::from(frame.trail);
+        for i in 0..count {
+            let slot = i as i32 - lead;
+            let option = usize::from(frame.options[i]);
+            let mut rect = moved(layout.item(0));
+            rect.y += (slot as f32 - lag) * item_h;
+            let fade = super::row_fade(area.y, area.y + area.height, rect.y, rect.height);
+            if fade <= 0.0 {
+                continue;
+            }
+            let opacity = opacity * fade;
+            let source_colour = faded(theme.disabled_text, opacity);
+            if i32::from(frame.highlight) == slot && frame.highlight != u8::MAX {
                 draw(
                     shapes,
                     white,
@@ -692,17 +769,17 @@ impl PickerView {
                     scale,
                 );
             }
-            let checked = option == usize::from(frame.selected);
-            let tick = Rect {
-                width: pad * 1.6,
-                ..rect
-            };
-            if checked {
+            if option == usize::from(frame.selected) {
+                let tick = Rect {
+                    x: rect.x + pad,
+                    width: check_side,
+                    ..rect
+                };
                 push_icon(
                     text,
                     glyphs,
                     &tick,
-                    0.8,
+                    1.0,
                     faded(theme.accent, opacity),
                     Icon::Check,
                     &theme,
@@ -712,8 +789,8 @@ impl PickerView {
                 continue;
             };
             let inner = Rect {
-                x: rect.x + pad * 1.6,
-                width: (rect.width - pad * 1.6).max(0.0),
+                x: rect.x + name_at - pad,
+                width: (rect.width - name_at + pad).max(0.0),
                 ..rect
             };
             if let Some(mark) = find_ci(&line.text, &self.needle) {
@@ -756,7 +833,7 @@ impl PickerView {
                 width: edge - items.x,
                 ..items
             },
-            usize::from(frame.first),
+            frame.first as f32 + lag,
             usize::from(frame.shown),
             usize::from(frame.matched),
             gutter / 2.0,

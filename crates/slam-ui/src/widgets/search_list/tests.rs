@@ -110,16 +110,24 @@ fn a_long_list_scrolls_to_keep_the_highlight_in_view() {
     }
     let frame = list.frame(true);
     assert_eq!(list.highlighted(), Some(PICKER_ROWS + 2));
-    assert_eq!(usize::from(frame.options[0]), 3);
+    // The window has the row before the first shown, for the scroll's motion.
+    assert_eq!((frame.lead, frame.trail), (1, 1));
+    assert_eq!(usize::from(frame.options[0]), 2);
+    assert_eq!(usize::from(frame.options[1]), 3);
     assert_eq!(usize::from(frame.highlight), PICKER_ROWS - 1);
     for _ in 0..PICKER_ROWS + 2 {
         list.up();
     }
-    assert_eq!(usize::from(list.frame(true).options[0]), 0);
+    let top = list.frame(true);
+    assert_eq!((top.lead, usize::from(top.options[0])), (0, 0));
     // The wheel scrolls without moving the highlight and stops at the end.
     list.scroll_by(100.0);
     let frame = list.frame(true);
-    assert_eq!(usize::from(frame.options[0]), 20 - PICKER_ROWS);
+    assert_eq!(
+        usize::from(frame.options[usize::from(frame.lead)]),
+        20 - PICKER_ROWS
+    );
+    assert_eq!(frame.trail, 0);
     assert_eq!(frame.highlight, u8::MAX, "the highlight is out of view");
     assert_eq!(list.highlighted(), Some(0));
 }
@@ -240,4 +248,30 @@ fn a_match_past_the_cut_of_a_long_name_is_not_marked() {
     )
     .expect("the visible part of a straddling match");
     assert_eq!((usize::from(from), usize::from(to)), (cut_at - 2, cut_at));
+}
+
+#[test]
+fn the_lists_scroll_eases_within_a_row_and_is_instant_when_the_time_is_zero() {
+    use crate::widgets::{ListScroll, row_fade};
+    let ms = 1_000_000;
+    let mut scroll = ListScroll::default();
+    // A list that opens stands where its target is.
+    assert_eq!(scroll.lag(0, 0, 150 * ms), 0.0);
+    // The target moves a row: the shown offset trails it, then eases in.
+    let start = scroll.lag(1, 10 * ms, 150 * ms);
+    assert!((start - -1.0).abs() < 1e-6, "{start}");
+    let mid = scroll.lag(1, 85 * ms, 150 * ms);
+    assert!(mid < 0.0 && mid > start, "{mid}");
+    assert_eq!(scroll.lag(1, 400 * ms, 150 * ms), 0.0);
+    // A far jump shows at most a row of lag.
+    assert_eq!(scroll.lag(30, 500 * ms, 150 * ms), -1.0);
+    // Animations off: the theme's time is a microsecond, the move is over at once.
+    let mut off = ListScroll::default();
+    off.lag(0, 0, 1_000);
+    assert_eq!(off.lag(3, 5_000_000, 1_000), 0.0);
+    // A row half out of the list is half drawn; one wholly out is not.
+    assert_eq!(row_fade(0.0, 100.0, 80.0, 40.0), 0.0);
+    assert_eq!(row_fade(0.0, 100.0, 70.0, 40.0), 0.5);
+    assert_eq!(row_fade(0.0, 100.0, 110.0, 40.0), 0.0);
+    assert_eq!(row_fade(0.0, 100.0, 10.0, 40.0), 1.0);
 }

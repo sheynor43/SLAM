@@ -243,6 +243,56 @@ pub(crate) fn panel(
     shapes.push_shape(&shape);
 }
 
+/// A slide time this short or shorter is no slide at all (animations off).
+const INSTANT_NS: u64 = 10_000;
+
+/// The eased scroll of an open list (ADR-0210): the offset of its first option, followed
+/// towards where the keys or the wheel put it, over the theme's slide time. It is shown as a
+/// lag of at most one row behind the target, so only the rows next to the shown ones are
+/// needed to draw it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ListScroll {
+    anim: crate::anim::Towards,
+    live: bool,
+}
+
+impl ListScroll {
+    /// The next frame starts from where the target is (a list that opens, a new search).
+    pub fn reset(&mut self) {
+        self.live = false;
+    }
+
+    /// How many rows the shown offset trails (positive) or leads the target `first`, within
+    /// one row, at `now_ns`.
+    pub fn lag(&mut self, first: usize, now_ns: u64, duration_ns: u64) -> f32 {
+        let ease = crate::anim::ease_out_cubic;
+        let first = first as f32;
+        if duration_ns <= INSTANT_NS {
+            // Animations off: no frame shows the way.
+            self.live = true;
+            self.anim = crate::anim::Towards::rest(first, now_ns);
+            return 0.0;
+        }
+        if !self.live {
+            self.live = true;
+            self.anim = crate::anim::Towards::rest(first, now_ns);
+        }
+        self.anim.aim(first, now_ns, duration_ns, ease);
+        (self.anim.at(now_ns, duration_ns, ease) - first).clamp(-1.0, 1.0)
+    }
+}
+
+/// How visible a row `height` high at `y` is between `top` and `bottom`, 0 to 1: rows
+/// sliding out of a list fade instead of showing over the parts next to it.
+pub(crate) fn row_fade(top: f32, bottom: f32, y: f32, height: f32) -> f32 {
+    if height <= 0.0 {
+        return 0.0;
+    }
+    let inside = (((y + height).min(bottom) - y.max(top)) / height).clamp(0.0, 1.0);
+    // Shown from half in: what is more than half out would lie over the parts beside it.
+    ((inside - 0.5) * 2.0).clamp(0.0, 1.0)
+}
+
 /// The thin thumb at the right edge of an open list that scrolls: `first` of `count`
 /// options are above the `visible` shown in `list`, `inset` pixels from its edge. Draws
 /// nothing for a list that shows everything.
@@ -251,7 +301,7 @@ pub(crate) fn push_list_thumb(
     shapes: &mut ShapeBatch,
     white: AtlasRegion,
     list: &Rect,
-    first: usize,
+    first: f32,
     visible: usize,
     count: usize,
     inset: f32,
@@ -268,7 +318,7 @@ pub(crate) fn push_list_thumb(
         .max(14.0 * scale)
         .min(track);
     let past = (count - visible) as f32;
-    let at = (first as f32).min(past) / past;
+    let at = first.clamp(0.0, past) / past;
     let rect = Rect {
         x: list.x + list.width - inset - width / 2.0,
         y: list.y + margin + (track - thumb) * at,

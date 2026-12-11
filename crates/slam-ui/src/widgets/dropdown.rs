@@ -391,6 +391,8 @@ pub struct DropdownView {
     shown: f32,
     /// Whether the dropdown has been drawn: the first sight of an open list shows it whole.
     seen: bool,
+    /// The eased scroll of an open list.
+    scroll: super::ListScroll,
     /// Lines an option wraps to before it is cut with an ellipsis.
     lines: u32,
     /// The searchable popup that replaces the plain list ([`DropdownView::with_picker`]),
@@ -426,6 +428,7 @@ impl DropdownView {
             open: Towards::rest(0.0, 0),
             shown: 0.0,
             seen: false,
+            scroll: super::ListScroll::default(),
             lines: 1,
             picker: None,
             frame: PickerFrame::default(),
@@ -490,6 +493,13 @@ impl DropdownView {
     pub fn set_picker_frame(&mut self, frame: Option<PickerFrame>) {
         if let Some(frame) = frame {
             self.frame = frame;
+        }
+    }
+
+    /// The height of the searchable popup's field and the base of its rows.
+    pub fn set_picker_unit(&mut self, unit: f32) {
+        if let Some(picker) = &mut self.picker {
+            picker.set_unit(unit);
         }
     }
 
@@ -576,7 +586,7 @@ impl DropdownView {
         let boxed = faded(box_fill, opacity);
         draw(shapes, white, &layout.bounds, boxed, Look::Round, theme, s);
         if state.focused {
-            push_focus_ring(shapes, white, &layout.bounds, theme, s);
+            push_focus_ring(shapes, white, &layout.bounds, theme, s, opacity);
         }
         let colour = faded(theme.text, opacity);
         if let Some(line) = self.options.get(state.selected) {
@@ -617,6 +627,10 @@ impl DropdownView {
         let open = self.open.at(now_ns, slide, ease_out_cubic);
         self.shown = open;
         if open <= 0.0 {
+            self.scroll.reset();
+            if let Some(picker) = &mut self.picker {
+                picker.reset_scroll();
+            }
             return;
         }
         let opacity = opacity * open;
@@ -646,7 +660,6 @@ impl DropdownView {
             y: rect.y + dy,
             ..rect
         };
-        let colour = faded(theme.text, opacity);
         // Opaque: the rows it lies over keep drawn behind it and must not show through.
         let popup = faded(
             Color {
@@ -657,20 +670,43 @@ impl DropdownView {
         );
         draw(shapes, white, &moved(list), popup, Look::Panel, theme, s);
         let first = layout.first();
-        let shown = self.options.iter().enumerate().skip(first);
-        for (i, line) in shown.take(layout.visible().min(layout.count)) {
-            let rect = moved(layout.option(i));
+        let lag = self
+            .scroll
+            .lag(first, now_ns, Theme::ns(theme.control_slide_ms));
+        let area = moved(list);
+        // One option more on each side while the list slides.
+        let from = first.saturating_sub(1);
+        let to = (first + layout.visible() + 1).min(layout.count);
+        for i in from..to {
+            let Some(line) = self.options.get(i) else {
+                break;
+            };
+            let mut rect = moved(layout.option(first));
+            rect.y += (i as f32 - first as f32 - lag) * layout.bounds.height;
+            let fade = super::row_fade(area.y, area.y + area.height, rect.y, rect.height);
+            if fade <= 0.0 {
+                continue;
+            }
+            let opacity = opacity * fade;
             if i == state.highlight {
                 let hover = faded(theme.button_hover_fill, opacity);
                 draw(shapes, white, &rect, hover, Look::Round, theme, s);
             }
-            push_left(text, line, &rect, pad, colour, glyphs, theme);
+            push_left(
+                text,
+                line,
+                &rect,
+                pad,
+                faded(theme.text, opacity),
+                glyphs,
+                theme,
+            );
         }
         super::push_list_thumb(
             shapes,
             white,
-            &moved(list),
-            first,
+            &area,
+            first as f32 + lag,
             layout.visible(),
             layout.count,
             pad * 0.5,

@@ -216,6 +216,7 @@ impl ToggleView {
                 layout.track.height / 2.0,
                 theme,
                 s,
+                opacity,
             );
         }
     }

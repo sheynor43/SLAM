@@ -588,6 +588,64 @@ fn motion(device: &mut Gl, gpu: &mut Gpu, size: Extent) -> Result<Vec<(String, F
         from,
         100,
     )?);
+    // The skin list: open (the check on the selected skin, the field's height), scrolled
+    // by a row mid-animation, and right after it closes (no ring left behind).
+    driver.settle(&mut snapshot);
+    driver.focus_row(Row::Skin, &mut snapshot)?;
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    driver.settle(&mut snapshot);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[], &mut snapshot);
+    frames.push(shoot_at(
+        device,
+        gpu,
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        size,
+        "skin-open-check".to_owned(),
+        from,
+        400,
+    )?);
+    driver.now = driver.now.max(scene.clock);
+    let from = driver.now + STEP_NS;
+    for _ in 0..8 {
+        driver.tick(&[key(KEY_DOWN, true)], &mut snapshot);
+        driver.tick(&[key(KEY_DOWN, false)], &mut snapshot);
+    }
+    let from = from.max(driver.now - 16 * STEP_NS);
+    frames.push(shoot_at(
+        device,
+        gpu,
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        size,
+        "skin-scroll-60".to_owned(),
+        from,
+        60,
+    )?);
+    driver.now = driver.now.max(scene.clock);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[key(KEY_ESCAPE, true)], &mut snapshot);
+    driver.tick(&[key(KEY_ESCAPE, false)], &mut snapshot);
+    for ms in [60, 300] {
+        let name = format!("skin-close-{ms}");
+        frames.push(shoot_at(
+            device,
+            gpu,
+            &mut scene,
+            &mut driver,
+            &mut snapshot,
+            size,
+            name,
+            from,
+            ms,
+        )?);
+    }
     // A search starts: the result counts on the strip's icons pop in; it ends, they fade.
     driver.settle(&mut snapshot);
     scene.snapshot = std::mem::take(&mut snapshot);

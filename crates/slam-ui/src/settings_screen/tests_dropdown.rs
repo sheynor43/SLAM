@@ -68,9 +68,9 @@ fn a_dropdown_list_is_at_most_200_lazer_units_high() {
 fn the_searchable_popups_options_fit_the_cap_and_its_field_and_hints_come_on_top() {
     let l = layout_of(1920.0, 1080.0);
     let bounds = l.dropdown_at(0, 60).bounds;
-    let rows = l.picker_rows(bounds.height);
+    let rows = l.picker_rows();
     assert!((1..=PICKER_ROWS).contains(&rows));
-    let popup = PickerLayout::new(bounds, rows, true, l.scale);
+    let popup = PickerLayout::with_unit(bounds, l.picker_unit(), rows, true, l.scale);
     assert!(popup.items().height <= l.dropdown_max_height() + 0.01);
     assert!(popup.field.y + popup.field.height <= popup.items().y);
     assert!(popup.hints.y >= popup.items().y + popup.items().height);

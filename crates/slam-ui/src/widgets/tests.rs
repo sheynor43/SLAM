@@ -1091,7 +1091,7 @@ mod control_tests {
     fn the_focus_ring_and_dot_draw_in_the_accent() {
         let theme = theme();
         let mut shapes = slam_render::shape::ShapeBatch::new();
-        push_focus_ring(&mut shapes, white(), &BOUNDS, &theme, 1.0);
+        push_focus_ring(&mut shapes, white(), &BOUNDS, &theme, 1.0, 1.0);
         push_changed_dot(&mut shapes, white(), [10.0, 10.0], &theme, 1.0, 1.0);
         let v = shapes.vertices();
         assert_eq!(v.len(), 8);

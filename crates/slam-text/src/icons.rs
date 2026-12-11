@@ -841,8 +841,8 @@ fn trash(c: &mut Canvas) {
 }
 
 fn check(c: &mut Canvas) {
-    c.fill(capsule([5.0, 12.6], [10.0, 17.4], 2.4));
-    c.fill(capsule([10.0, 17.4], [19.0, 7.0], 2.4));
+    c.fill(capsule([5.0, 12.6], [10.0, 17.4], 2.9));
+    c.fill(capsule([10.0, 17.4], [19.0, 7.0], 2.9));
 }
 
 fn die(c: &mut Canvas) {

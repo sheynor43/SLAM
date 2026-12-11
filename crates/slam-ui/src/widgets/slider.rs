@@ -1184,6 +1184,7 @@ impl SliderView {
                 knob.width.min(knob.height) / 2.0,
                 theme,
                 s,
+                opacity,
             );
         }
         // The value in a rounded chip, centred in it.

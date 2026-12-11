@@ -3,9 +3,9 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use super::model::MIN_UPDATE_HZ;
 use serde::de::DeserializeOwned;
 use slam_engine::MAX_UPDATE_HZ;
-use slam_engine::limiter::MIN_HZ;
 use slam_input::VideoDriver;
 use slam_play::input::{Bindings, MAX_BINDINGS};
 use slam_ui::cursor::CursorStyle;
@@ -655,12 +655,22 @@ fn from_table(mut table: Table) -> Loaded {
     cx.unknown(&timing, "timing");
 
     let mut frame = cx.section(&mut table, "frame");
+    // An update rate below the minimum is read as the minimum.
+    if let Some(low) = frame.get("update_hz").and_then(|v| match v {
+        Value::Float(f) => Some(*f),
+        Value::Integer(i) => Some(*i as f64),
+        _ => None,
+    }) && low > 0.0
+        && low < MIN_UPDATE_HZ
+    {
+        frame.insert("update_hz".to_string(), Value::Float(MIN_UPDATE_HZ));
+    }
     cx.float(
         &mut frame,
         "frame",
         "update_hz",
         &mut settings.frame.update_hz,
-        MIN_HZ..=MAX_UPDATE_HZ,
+        MIN_UPDATE_HZ..=MAX_UPDATE_HZ,
     );
     if let Some(value) = frame.remove("draw") {
         match DrawRate::from_value(&value) {

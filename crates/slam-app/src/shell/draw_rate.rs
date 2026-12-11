@@ -5,6 +5,9 @@ use slam_engine::limiter::LimiterMode;
 
 use crate::settings::Frame;
 
+/// The lowest menu draw rate while the settings panel is on screen, hertz.
+pub const PANEL_MIN_HZ: f64 = 60.0;
+
 /// Remembers the rate last requested, so that the engine is only written on a change.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrawRateSwitch {
@@ -19,13 +22,24 @@ impl DrawRateSwitch {
 
     /// The rate to request now, `None` while it is the one already requested. Does not
     /// allocate.
-    pub fn next(&mut self, gameplay_visible: bool, frame: &Frame) -> Option<LimiterMode> {
+    ///
+    /// While the settings panel is on screen (`panel`) the menu rate is at least
+    /// [`PANEL_MIN_HZ`], whatever the setting: a slow menu rate must never hide the panel
+    /// that sets it. Unlimited stays unlimited; the setting comes back with the panel gone.
+    pub fn next(
+        &mut self,
+        gameplay_visible: bool,
+        panel: bool,
+        frame: &Frame,
+    ) -> Option<LimiterMode> {
         let wanted = if gameplay_visible {
-            frame.draw
+            frame.draw.to_limiter()
         } else {
-            frame.menu_draw
-        }
-        .to_limiter();
+            match frame.menu_draw.to_limiter() {
+                LimiterMode::Hz(hz) if panel && hz < PANEL_MIN_HZ => LimiterMode::Hz(PANEL_MIN_HZ),
+                other => other,
+            }
+        };
         if wanted == self.last {
             return None;
         }
@@ -52,27 +66,27 @@ mod tests {
         let f = frame(1000.0, 60.0);
         let mut switch = DrawRateSwitch::new(LimiterMode::Hz(60.0));
         // On the menu at the start: nothing to do, however often it is asked.
-        assert_eq!(switch.next(false, &f), None);
-        assert_eq!(switch.next(false, &f), None);
+        assert_eq!(switch.next(false, false, &f), None);
+        assert_eq!(switch.next(false, false, &f), None);
         // A play comes in.
-        assert_eq!(switch.next(true, &f), Some(LimiterMode::Hz(1000.0)));
-        assert_eq!(switch.next(true, &f), None);
+        assert_eq!(switch.next(true, false, &f), Some(LimiterMode::Hz(1000.0)));
+        assert_eq!(switch.next(true, false, &f), None);
         // And goes.
-        assert_eq!(switch.next(false, &f), Some(LimiterMode::Hz(60.0)));
-        assert_eq!(switch.next(false, &f), None);
+        assert_eq!(switch.next(false, false, &f), Some(LimiterMode::Hz(60.0)));
+        assert_eq!(switch.next(false, false, &f), None);
     }
 
     #[test]
     fn new_settings_apply_to_the_mode_in_force() {
         let mut switch = DrawRateSwitch::new(LimiterMode::Hz(60.0));
         assert_eq!(
-            switch.next(false, &frame(1000.0, 144.0)),
+            switch.next(false, false, &frame(1000.0, 144.0)),
             Some(LimiterMode::Hz(144.0))
         );
         // The gameplay rate alone changing is not seen from the menu.
-        assert_eq!(switch.next(false, &frame(240.0, 144.0)), None);
+        assert_eq!(switch.next(false, false, &frame(240.0, 144.0)), None);
         assert_eq!(
-            switch.next(true, &frame(240.0, 144.0)),
+            switch.next(true, false, &frame(240.0, 144.0)),
             Some(LimiterMode::Hz(240.0))
         );
     }
@@ -82,6 +96,37 @@ mod tests {
         let mut f = frame(1000.0, 60.0);
         f.menu_draw = DrawRate::Unlimited;
         let mut switch = DrawRateSwitch::new(LimiterMode::Hz(60.0));
-        assert_eq!(switch.next(false, &f), Some(LimiterMode::Unlimited));
+        assert_eq!(switch.next(false, false, &f), Some(LimiterMode::Unlimited));
+    }
+
+    #[test]
+    fn the_panel_keeps_the_menu_at_sixty_or_more_and_the_setting_comes_back() {
+        let slow = frame(1000.0, 30.0);
+        let mut switch = DrawRateSwitch::new(LimiterMode::Hz(30.0));
+        // The panel opens: 60 Hz whatever the setting says.
+        assert_eq!(switch.next(false, true, &slow), Some(LimiterMode::Hz(60.0)));
+        assert_eq!(switch.next(false, true, &slow), None);
+        // It closes: the configured rate again.
+        assert_eq!(
+            switch.next(false, false, &slow),
+            Some(LimiterMode::Hz(30.0))
+        );
+        // A rate of 60 or more is left alone, and so is unlimited.
+        let fast = frame(1000.0, 144.0);
+        assert_eq!(
+            switch.next(false, true, &fast),
+            Some(LimiterMode::Hz(144.0))
+        );
+        let mut unlimited = frame(1000.0, 30.0);
+        unlimited.menu_draw = DrawRate::Unlimited;
+        assert_eq!(
+            switch.next(false, true, &unlimited),
+            Some(LimiterMode::Unlimited)
+        );
+        // A play over the panel runs at the gameplay rate.
+        assert_eq!(
+            switch.next(true, true, &slow),
+            Some(LimiterMode::Hz(1000.0))
+        );
     }
 }

@@ -758,7 +758,7 @@ impl ButtonView {
             }
         }
         if button.focused && !bare {
-            push_focus_ring(shapes, white, &layout.bounds, theme, s);
+            push_focus_ring(shapes, white, &layout.bounds, theme, s, opacity);
         }
         let ink = faded(ink, opacity);
         let content = self.content_width();

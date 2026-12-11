@@ -1174,10 +1174,16 @@ impl SettingsLayout {
         DROPDOWN_MAX_UNITS * self.lazer_unit()
     }
 
+    /// The height of the searchable popup's field and the base of its rows: a single line's
+    /// box, as the settings search box, whatever the height of a box that wraps its value.
+    pub fn picker_unit(&self) -> f32 {
+        self.widget_g(0, Grow::default()).height
+    }
+
     /// How many options the searchable popup shows at once under a box `box_height` high:
     /// its rows are [`picker_item_height`] high, and fit [`SettingsLayout::dropdown_max_height`].
-    pub fn picker_rows(&self, box_height: f32) -> usize {
-        let item = crate::widgets::picker_item_height(box_height);
+    pub fn picker_rows(&self) -> usize {
+        let item = crate::widgets::picker_item_height(self.picker_unit());
         if item <= 0.0 {
             return 1;
         }
@@ -2176,8 +2182,9 @@ impl SettingsScreen {
                 let boxed = layout.dropdown_at_g(self.slot(row), dropdown.count(), self.grow[row]);
                 let list = if self.picker_row == Some(row) {
                     // The popup at its fullest, so that the list does not jump as it narrows.
-                    PickerLayout::new(
+                    PickerLayout::with_unit(
                         boxed.bounds,
+                        layout.picker_unit(),
                         self.picker.total().min(self.picker.rows()),
                         self.hotkey_hints,
                         layout.scale,
@@ -3074,10 +3081,8 @@ impl SettingsScreen {
         let RowWidget::Dropdown(dropdown) = &self.widgets[row] else {
             return;
         };
-        let bounds = layout
-            .dropdown_at_g(self.slot(row), dropdown.count(), self.grow[row])
-            .bounds;
-        self.picker.set_rows(layout.picker_rows(bounds.height));
+        let _ = dropdown;
+        self.picker.set_rows(layout.picker_rows());
     }
 
     /// Applies `input`; `layout` places the rows for pointer input, unscrolled (the screen
@@ -3520,7 +3525,13 @@ impl SettingsScreen {
             return value.map(|value| SettingsAction::Changed { row, value });
         }
         let bounds = layout.dropdown_at_g(slot, count, grow).bounds;
-        let popup = PickerLayout::new(bounds, self.picker.shown(), self.hotkey_hints, layout.scale);
+        let popup = PickerLayout::with_unit(
+            bounds,
+            layout.picker_unit(),
+            self.picker.shown(),
+            self.hotkey_hints,
+            layout.scale,
+        );
         match input {
             SettingsInput::Type(c) => self.picker.type_char(c),
             SettingsInput::Erase => self.picker.erase(),

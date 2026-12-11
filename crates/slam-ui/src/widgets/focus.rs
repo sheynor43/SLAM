@@ -15,6 +15,7 @@ pub fn push_focus_ring(
     rect: &Rect,
     theme: &Theme,
     scale: f32,
+    opacity: f32,
 ) {
     push_focus_ring_rounded(
         shapes,
@@ -23,11 +24,12 @@ pub fn push_focus_ring(
         theme.button_radius * scale,
         theme,
         scale,
+        opacity,
     );
 }
 
 /// [`push_focus_ring`] around a control whose own corners have `radius` pixels (a pill's
-/// is half its height).
+/// is half its height). `opacity` fades it with its control.
 pub fn push_focus_ring_rounded(
     shapes: &mut ShapeBatch,
     white: AtlasRegion,
@@ -35,6 +37,7 @@ pub fn push_focus_ring_rounded(
     radius: f32,
     theme: &Theme,
     scale: f32,
+    opacity: f32,
 ) {
     let gap = theme.focus_ring_gap * scale;
     let width = theme.focus_ring_width * scale;
@@ -49,7 +52,7 @@ pub fn push_focus_ring_rounded(
                 rect.width + 2.0 * (gap + width),
                 rect.height + 2.0 * (gap + width),
             ],
-            theme.control_accent,
+            crate::theme::faded(theme.control_accent, opacity),
         )
     });
 }
