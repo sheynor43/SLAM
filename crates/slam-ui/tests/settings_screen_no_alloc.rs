@@ -116,6 +116,16 @@ fn labels() -> SettingsLabels {
             conflict_title: "Already bound:".into(),
             conflict_keep: "Keep".into(),
             conflict_apply: "Apply".into(),
+            primary: "Primary".into(),
+            alternative: "Alternative".into(),
+            unbind: "Unbind there".into(),
+            esc: "Esc".into(),
+            cancel: "cancel".into(),
+            del: "Del".into(),
+            clear: "clear".into(),
+            page_title: "Key bindings".into(),
+            page_path: "Settings > Input".into(),
+            page_placeholder: "Search actions or keys".into(),
         },
     }
 }
@@ -1271,6 +1281,143 @@ fn the_strip_row_draws_without_allocating() {
             screen.set_status(2, i % 2);
             frame(&mut view, &screen, [0.0, 0.0], &mut glyphs);
             frame(&mut view, &screen, [400.0, 200.0], &mut glyphs);
+        }
+    });
+}
+
+/// The key bindings page open, a row listening, a conflict line, the search typed and cleared,
+/// and the nav button with its summary draw and run without allocating.
+#[test]
+fn the_key_bindings_page_runs_and_draws_without_allocating() {
+    use slam_ui::settings_screen::PAGE_SECTION;
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let limits = Limits {
+        max_texture_size: 4096,
+        max_uniform_block_size: 16384,
+        max_uniform_buffer_slots: 12,
+        max_texture_slots: 16,
+    };
+    let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(limits)).unwrap();
+    let theme = Theme::default();
+    let row = |section, kind, group| RowSpec {
+        section,
+        kind,
+        restart_required: false,
+        group,
+    };
+    let bind = |value, alt, group| row(PAGE_SECTION, RowKind::Bind { value, alt }, group);
+    let specs = [
+        row(0, RowKind::Nav, 0),
+        bind(KeyValue::Key(7), false, 1),
+        bind(KeyValue::Mouse(MouseKey::Left), true, 1),
+        bind(KeyValue::Key(7), false, 1),
+        bind(KeyValue::Empty, true, 1),
+        bind(KeyValue::Chord { mods: 1, key: 9 }, false, 2),
+        row(PAGE_SECTION, RowKind::Hold, 3),
+    ];
+    let base = labels().rows[0].clone();
+    let named = |label: &str| RowLabels {
+        label: label.into(),
+        ..base.clone()
+    };
+    let mut page_labels = SettingsLabels {
+        sections: vec!["Input".into()],
+        groups: vec![
+            "Key bindings".into(),
+            "Gameplay".into(),
+            "Interface".into(),
+            "Danger".into(),
+        ],
+        keys: labels().keys,
+        rows: vec![
+            RowLabels {
+                subtitle: "7 actions".into(),
+                ..named("Edit key bindings")
+            },
+            named("Left hit"),
+            named("Left hit"),
+            named("Right hit"),
+            named("Right hit"),
+            named("Screenshot"),
+            named("Hold to reset"),
+        ],
+        ..SettingsLabels::default()
+    };
+    page_labels.restart = "after restart".into();
+    let mut screen = SettingsScreen::new(&specs, 1);
+    let mut view = SettingsView::new(registry, theme, &specs, &page_labels);
+    let white = AtlasRegion {
+        texture: TextureId(0),
+        origin: Origin::new(0, 0),
+        size: Extent::new(1, 1),
+        uv: UvRect::FULL,
+    };
+    let (mut shapes, mut text) = (
+        ShapeBatch::with_capacity(512),
+        SpriteBatch::with_capacity(2048),
+    );
+    let layout = SettingsLayout::new(1280.0, 720.0, &theme);
+    let mut frame = |view: &mut SettingsView, screen: &SettingsScreen, glyphs: &mut _| {
+        shapes.clear();
+        text.clear();
+        let mut snapshot = screen.snapshot();
+        snapshot.pointer = [500.0, 300.0];
+        view.push(
+            &mut shapes,
+            &mut text,
+            glyphs,
+            1280.0,
+            720.0,
+            &snapshot,
+            Pose::SHOWN,
+            white,
+            next_now(),
+        );
+    };
+    let summaries: [Arc<[Box<str>]>; 2] = [
+        Arc::from(vec![Box::from("7 actions"), "".into()]),
+        Arc::from(vec![Box::from("7 actions \u{b7} \n1 conflict")]),
+    ];
+    let conflicts: Arc<[Box<str>]> = Arc::from(vec![
+        Box::from(""),
+        "".into(),
+        "".into(),
+        "D is also Right hit".into(),
+    ]);
+    let none: Arc<[Box<str>]> = Arc::from(Vec::<Box<str>>::new());
+    let mut cycle =
+        |screen: &mut SettingsScreen, view: &mut SettingsView, glyphs: &mut _, i: usize| {
+            screen.set_dynamic_labels(Arc::clone(&summaries[i % 2]));
+            frame(view, screen, glyphs);
+            screen.input(SettingsInput::Activate, &layout);
+            assert!(screen.page_open());
+            screen.set_hotkey_hints(true);
+            screen.set_key_conflicts(Arc::clone(&conflicts));
+            frame(view, screen, glyphs);
+            screen.input(SettingsInput::Type('r'), &layout);
+            frame(view, screen, glyphs);
+            screen.input(SettingsInput::Erase, &layout);
+            screen.input(SettingsInput::Right, &layout);
+            screen.input(SettingsInput::Activate, &layout);
+            frame(view, screen, glyphs);
+            screen.input(SettingsInput::Captured(KeyValue::Key(30)), &layout);
+            screen.input(SettingsInput::Down, &layout);
+            screen.input(SettingsInput::Activate, &layout);
+            screen.input(SettingsInput::PointerMove { x: 700.0, y: 400.0 }, &layout);
+            frame(view, screen, glyphs);
+            screen.input(SettingsInput::Back, &layout);
+            screen.set_key_conflicts(Arc::clone(&none));
+            frame(view, screen, glyphs);
+            screen.input(SettingsInput::Back, &layout);
+            assert!(!screen.page_open());
+            frame(view, screen, glyphs);
+        };
+    for i in 0..4 {
+        cycle(&mut screen, &mut view, &mut glyphs, i);
+    }
+    assert_no_alloc(|| {
+        for i in 0..20 {
+            cycle(&mut screen, &mut view, &mut glyphs, i);
         }
     });
 }

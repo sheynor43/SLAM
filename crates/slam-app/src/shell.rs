@@ -1694,6 +1694,7 @@ impl ShellState {
             pressed_outside: false,
         });
         self.refresh_updates();
+        self.refresh_key_page();
         self.device_list_request = true;
     }
 
@@ -2612,6 +2613,24 @@ impl ShellState {
         self.updates.refresh(&mut panel.screen);
     }
 
+    /// Shows the key bindings page's texts on the open panel: the conflicts, the key names
+    /// the page's search looks in and the nav button's summary. Allocates: call it when a
+    /// binding changes or the panel opens.
+    fn refresh_key_page(&mut self) {
+        let (Some(panel), Some(editing), Some(localizer)) =
+            (&mut self.panel, &self.editing, &self.localizer)
+        else {
+            return;
+        };
+        let texts = keybinds::page_texts(editing, localizer);
+        if let Some(row) = Row::ALL.iter().position(|r| *r == Row::KeyBindings) {
+            self.otd.set_extra_name(row, &texts.summary);
+        }
+        self.otd.refresh(&mut panel.screen);
+        panel.screen.set_key_conflicts(texts.conflicts);
+        panel.screen.set_key_texts(texts.keys);
+    }
+
     /// A press on an updater row (ADR-0185).
     fn press_updates(&mut self, row: Row) {
         match row {
@@ -2926,6 +2945,7 @@ impl ShellState {
                 if let Some(editing) = &mut self.editing {
                     keybinds::apply(screen, editing, action);
                 }
+                self.refresh_key_page();
             }
             Some(SettingsAction::Close) => self.close_settings(now_ns),
             None => {}

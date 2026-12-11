@@ -240,7 +240,7 @@ settings-group-danger-zone = Danger zone
 settings-section-general = General
 settings-section-audio = Audio
 settings-section-offset = Offset
-settings-section-keys = Keys
+settings-section-keys = Input
 settings-section-layout = Layout
 settings-section-skin = Skin
 settings-section-frame = Frame rates
@@ -608,12 +608,39 @@ settings-keybind-empty = Not set
 settings-keybind-conflict-title = This input is already bound to:
 settings-keybind-conflict-keep = Keep existing binding
 settings-keybind-conflict-apply = Apply new binding
-settings-keys-left-1 = Left button (1)
-settings-keys-left-2 = Left button (2)
-settings-keys-right-1 = Right button (1)
-settings-keys-right-2 = Right button (2)
-settings-keys-smoke-1 = Smoke (1)
-settings-keys-smoke-2 = Smoke (2)
+settings-keybind-primary = Primary
+settings-keybind-alternative = Alternative
+settings-keybind-unbind = Unbind there
+settings-keybind-hint-esc = Esc
+settings-keybind-hint-cancel = cancel
+settings-keybind-hint-del = Del
+settings-keybind-hint-clear = clear
+settings-keybind-page-title = Key bindings
+settings-keybind-page-path = Settings › Input
+settings-keybind-page-placeholder = Search actions or keys
+settings-keybind-conflict-line = { $key } is also { $action }
+settings-keys-edit-bindings = Edit key bindings
+settings-keys-summary-actions =
+    { $count ->
+        [one] { $count } action
+       *[other] { $count } actions
+    }
+settings-keys-summary-conflicts =
+    { $count ->
+        [one] { $count } conflict
+       *[other] { $count } conflicts
+    }
+settings-group-bindings = Key bindings
+settings-group-bind-gameplay = Gameplay
+settings-group-bind-interface = Interface
+settings-group-bind-volume = Volume
+settings-group-bind-skins = Skins
+settings-keys-left-1 = Left hit
+settings-keys-left-2 = Left hit
+settings-keys-right-1 = Right hit
+settings-keys-right-2 = Right hit
+settings-keys-smoke-1 = Smoke
+settings-keys-smoke-2 = Smoke
 settings-keys-toggle-fps = Toggle FPS counter
 settings-keys-volume-up = Volume up
 settings-keys-volume-down = Volume down
@@ -623,7 +650,7 @@ settings-keys-toggle-mute = Mute
 settings-keys-previous-skin = Previous skin
 settings-keys-next-skin = Next skin
 settings-keys-random-skin = Random skin
-settings-keys-screenshot = Take screenshot
+settings-keys-screenshot = Screenshot
 settings-general-screenshot-format = Screenshot format
 settings-option-screenshot-format-jpeg = JPEG (smaller)
 settings-option-screenshot-format-png = PNG (lossless)

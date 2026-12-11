@@ -117,6 +117,7 @@ fn keys() -> KeyLabels {
         conflict_title: String::new(),
         conflict_keep: String::new(),
         conflict_apply: String::new(),
+        ..KeyLabels::default()
     }
 }
 

@@ -64,6 +64,8 @@ mod section {
     /// OpenTabletDriver (ADR-0166): its rows follow `Row::ALL`, see `super::otd`.
     pub const TABLET: usize = 9;
     pub const FEEDBACK: usize = 10;
+    /// The key bindings page's rows (ADR-0210): in no section of the list.
+    pub const PAGE: usize = slam_ui::settings_screen::PAGE_SECTION;
 }
 const _: () = assert!(section::TABLET == super::otd::SECTION);
 
@@ -297,10 +299,19 @@ pub enum Row {
     Device,
     BufferFrames,
     GlobalOffset,
+    /// The button that opens the key bindings page (ADR-0210); its summary counts the
+    /// actions and the conflicts.
+    KeyBindings,
     MouseButtons,
     HighPrecisionMouse,
     MouseSideButtons,
     Sensitivity,
+    /// The file format of screenshots (ADR-0206).
+    ScreenshotFormat,
+    /// The JPEG quality of screenshots; hidden for PNG (ADR-0206).
+    ScreenshotQuality,
+    // The rows of the key bindings page, in its groups: gameplay (two plates each),
+    // interface, volume, skins, and the danger zone.
     LeftKey1,
     LeftKey2,
     RightKey1,
@@ -309,6 +320,7 @@ pub enum Row {
     SmokeKey2,
     ToggleFpsKey,
     ToggleSettingsKey,
+    ScreenshotKey,
     VolumeUpKey,
     VolumeDownKey,
     VolumePreviousKey,
@@ -317,11 +329,6 @@ pub enum Row {
     PreviousSkinKey,
     NextSkinKey,
     RandomSkinKey,
-    ScreenshotKey,
-    /// The file format of screenshots (ADR-0206).
-    ScreenshotFormat,
-    /// The JPEG quality of screenshots; hidden for PNG (ADR-0206).
-    ScreenshotQuality,
     ResetKeys,
     /// The interface language, applied as it is picked (ADR-0088, ADR-0091).
     Language,
@@ -510,7 +517,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 143] = [
+    pub const ALL: [Row; 144] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -525,10 +532,13 @@ impl Row {
         Row::Device,
         Row::BufferFrames,
         Row::GlobalOffset,
+        Row::KeyBindings,
         Row::MouseButtons,
         Row::HighPrecisionMouse,
         Row::MouseSideButtons,
         Row::Sensitivity,
+        Row::ScreenshotFormat,
+        Row::ScreenshotQuality,
         Row::LeftKey1,
         Row::LeftKey2,
         Row::RightKey1,
@@ -537,6 +547,7 @@ impl Row {
         Row::SmokeKey2,
         Row::ToggleFpsKey,
         Row::ToggleSettingsKey,
+        Row::ScreenshotKey,
         Row::VolumeUpKey,
         Row::VolumeDownKey,
         Row::VolumePreviousKey,
@@ -545,9 +556,6 @@ impl Row {
         Row::PreviousSkinKey,
         Row::NextSkinKey,
         Row::RandomSkinKey,
-        Row::ScreenshotKey,
-        Row::ScreenshotFormat,
-        Row::ScreenshotQuality,
         Row::ResetKeys,
         Row::Language,
         Row::ScreenMode,
@@ -844,30 +852,30 @@ impl Row {
             Row::HitsoundDelay | Row::PositionalHitsoundsLevel => "settings-group-hitsounds",
             Row::Backend | Row::Device | Row::BufferFrames => "settings-group-device",
             Row::GlobalOffset => "settings-group-offset",
+            Row::KeyBindings => "settings-group-bindings",
             Row::MouseButtons
             | Row::HighPrecisionMouse
             | Row::MouseSideButtons
             | Row::Sensitivity => "settings-group-mouse",
+            Row::ScreenshotFormat | Row::ScreenshotQuality => "settings-group-screenshots",
             Row::LeftKey1
             | Row::LeftKey2
             | Row::RightKey1
             | Row::RightKey2
             | Row::SmokeKey1
-            | Row::SmokeKey2 => "settings-group-gameplay-keys",
-            Row::ToggleFpsKey
-            | Row::ToggleSettingsKey
-            | Row::VolumeUpKey
+            | Row::SmokeKey2 => "settings-group-bind-gameplay",
+            Row::ToggleFpsKey | Row::ToggleSettingsKey | Row::ScreenshotKey => {
+                "settings-group-bind-interface"
+            }
+            Row::VolumeUpKey
             | Row::VolumeDownKey
             | Row::VolumePreviousKey
             | Row::VolumeNextKey
-            | Row::ToggleMuteKey
-            | Row::PreviousSkinKey
-            | Row::NextSkinKey
-            | Row::RandomSkinKey => "settings-group-hotkeys",
-            Row::ScreenshotKey | Row::ScreenshotFormat | Row::ScreenshotQuality => {
-                "settings-group-screenshots"
+            | Row::ToggleMuteKey => "settings-group-bind-volume",
+            Row::PreviousSkinKey | Row::NextSkinKey | Row::RandomSkinKey => {
+                "settings-group-bind-skins"
             }
-            Row::ResetKeys => "settings-group-reset",
+            Row::ResetKeys => "settings-group-danger-zone",
             Row::Language => "settings-group-language",
             Row::ScreenMode
             | Row::NotFullscreenNote
@@ -978,11 +986,15 @@ impl Row {
             | Row::Device
             | Row::BufferFrames => section::AUDIO,
             Row::GlobalOffset => section::OFFSET,
-            Row::MouseButtons
+            Row::KeyBindings
+            | Row::MouseButtons
             | Row::HighPrecisionMouse
             | Row::MouseSideButtons
             | Row::Sensitivity
-            | Row::LeftKey1
+            | Row::ScreenshotFormat
+            | Row::ScreenshotQuality => section::KEYS,
+            // The key bindings page's rows are in no section of the list.
+            Row::LeftKey1
             | Row::LeftKey2
             | Row::RightKey1
             | Row::RightKey2
@@ -990,6 +1002,7 @@ impl Row {
             | Row::SmokeKey2
             | Row::ToggleFpsKey
             | Row::ToggleSettingsKey
+            | Row::ScreenshotKey
             | Row::VolumeUpKey
             | Row::VolumeDownKey
             | Row::VolumePreviousKey
@@ -998,10 +1011,7 @@ impl Row {
             | Row::PreviousSkinKey
             | Row::NextSkinKey
             | Row::RandomSkinKey
-            | Row::ScreenshotKey
-            | Row::ScreenshotFormat
-            | Row::ScreenshotQuality
-            | Row::ResetKeys => section::KEYS,
+            | Row::ResetKeys => section::PAGE,
             Row::Language
             | Row::ScreenMode
             | Row::NotFullscreenNote
@@ -1114,7 +1124,7 @@ impl Row {
         }
     }
 
-    fn label_key(self) -> &'static str {
+    pub(super) fn label_key(self) -> &'static str {
         match self {
             Row::MasterVolume => "settings-audio-master-volume",
             Row::MusicVolume => "settings-audio-music-volume",
@@ -1128,6 +1138,7 @@ impl Row {
             Row::Device => "settings-audio-device",
             Row::BufferFrames => "settings-audio-buffer",
             Row::GlobalOffset => "settings-offset-global",
+            Row::KeyBindings => "settings-keys-edit-bindings",
             Row::MouseButtons => "settings-keys-mouse-buttons",
             Row::HighPrecisionMouse => "settings-input-high-precision",
             Row::MouseSideButtons => "settings-input-mouse-side-buttons",
@@ -1839,13 +1850,16 @@ impl Rows {
             selected: at.unwrap_or(0),
         };
         if let Some(slot) = row.key_slot() {
-            return RowKind::Key {
+            return RowKind::Bind {
                 value: keybinds::key_value(s.key(slot)),
+                // The second plate of an action's line.
+                alt: matches!(row, Row::LeftKey2 | Row::RightKey2 | Row::SmokeKey2),
             };
         }
         match row {
             // Dangerous: a hold confirms them (ADR-0210).
             Row::ResetKeys | Row::ResetAll => RowKind::Hold,
+            Row::KeyBindings => RowKind::Nav,
             Row::FeedbackHome | Row::FeedbackBug | Row::FeedbackFeature => RowKind::Tile,
             // The main action of the updates group.
             Row::UpdatesStatus | Row::UpdatesInstall | Row::UpdatesRestart => RowKind::Primary,
@@ -3434,14 +3448,8 @@ mod tests {
     #[test]
     fn the_screenshot_format_and_quality_rows_edit_the_settings() {
         let (rows, mut s) = rows();
-        assert_eq!(
-            Row::ScreenshotFormat.section(),
-            Row::ScreenshotKey.section()
-        );
-        assert_eq!(
-            Row::ScreenshotQuality.section(),
-            Row::ScreenshotKey.section()
-        );
+        assert_eq!(Row::ScreenshotFormat.section(), section::KEYS);
+        assert_eq!(Row::ScreenshotQuality.section(), section::KEYS);
         assert_eq!(s.general.screenshot_format, ScreenshotFormat::Jpeg);
         rows.apply(&mut s, index(Row::ScreenshotFormat), RowValue::Choice(1));
         assert_eq!(s.general.screenshot_format, ScreenshotFormat::Png);
@@ -3590,7 +3598,11 @@ mod tests {
                 value: 1.0
             }
         );
-        assert!(specs.iter().all(|s| s.section < SECTIONS));
+        assert!(
+            specs
+                .iter()
+                .all(|s| s.section < SECTIONS || s.section == section::PAGE)
+        );
     }
 
     #[test]
@@ -4795,7 +4807,10 @@ mod tests {
         let (rows, s) = rows();
         let mut used = [false; SECTIONS];
         for spec in rows.specs(&s) {
-            used[spec.section] = true;
+            // The key bindings page's rows are in no section of the list.
+            if spec.section != section::PAGE {
+                used[spec.section] = true;
+            }
         }
         for (i, used) in used.iter().enumerate() {
             assert!(used, "section {i} has no row");
@@ -4934,7 +4949,7 @@ mod tests {
             !at(Row::MasterVolume).contains("volume ") || at(Row::MasterVolume).contains("master")
         );
         assert!(!at(Row::Skin).contains("gameplay"));
-        for row in [Row::MasterVolume, Row::LeftKey1, Row::Language] {
+        for row in [Row::MasterVolume, Row::MouseButtons, Row::Language] {
             let section = localizer
                 .format(SECTION_KEYS[row.section()], None)
                 .to_lowercase();

@@ -11,9 +11,10 @@ use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
 use super::{
     AreaPreview, BUTTON_CELLS, Conflict, EDGE_FIRST, EDGE_LAST, FIELD_CELLS, FIELD_HINT_CELLS,
-    GROUP_HEAD_CELLS, KeyValue, MAX_ROWS, MAX_SECTIONS, MouseKey, NOTE_CELLS, PREVIEW_LINES,
-    RowKind, RowSpec, RowWidget, SECTION_HEAD_CELLS, STRIP_CELLS, SettingsLayout, SettingsScreen,
-    SettingsSnapshot, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS, icons,
+    GROUP_HEAD_CELLS, KeyValue, MAX_ROWS, MAX_SECTIONS, MouseKey, NAV_CELLS, NOTE_CELLS,
+    PREVIEW_LINES, RowKind, RowSpec, RowWidget, SECTION_HEAD_CELLS, STRIP_CELLS, SettingsLayout,
+    SettingsScreen, SettingsSnapshot, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS, UNBIND_CELLS,
+    icons,
 };
 use crate::anim::{Towards, ease_out_cubic};
 use crate::menu::Rect;
@@ -202,6 +203,21 @@ pub struct KeyLabels {
     pub conflict_keep: String,
     /// The answer that takes the new one.
     pub conflict_apply: String,
+    /// The column headers of the key bindings page.
+    pub primary: String,
+    pub alternative: String,
+    /// The button of a conflicting row that takes the key there ("Unbind there").
+    pub unbind: String,
+    /// The line under a listening row: the key names `esc` and `del` with what they do.
+    pub esc: String,
+    pub cancel: String,
+    pub del: String,
+    pub clear: String,
+    /// The page's title ("Key bindings"), the path over it ("Settings › Input") and the
+    /// search box's placeholder.
+    pub page_title: String,
+    pub page_path: String,
+    pub page_placeholder: String,
 }
 
 /// The screen's localised texts, already formatted.
@@ -257,6 +273,19 @@ struct KeyLines {
     title: Line,
     keep: Line,
     apply: Line,
+    primary: Line,
+    alternative: Line,
+    unbind: Line,
+    esc: Line,
+    cancel: Line,
+    del: Line,
+    clear: Line,
+    page_title: Line,
+    page_path: Line,
+    page_placeholder: Line,
+    /// The back button's and the nav button's marks.
+    back: Line,
+    chevron: Line,
 }
 
 impl KeyLines {
@@ -270,7 +299,44 @@ impl KeyLines {
             title: Line::new(&labels.conflict_title),
             keep: Line::new(&labels.conflict_keep),
             apply: Line::new(&labels.conflict_apply),
+            primary: Line::new(&labels.primary.to_uppercase()),
+            alternative: Line::new(&labels.alternative.to_uppercase()),
+            unbind: Line::new(&labels.unbind),
+            esc: Line::new(&labels.esc),
+            cancel: Line::new(&labels.cancel),
+            del: Line::new(&labels.del),
+            clear: Line::new(&labels.clear),
+            page_title: Line::new(&labels.page_title),
+            page_path: Line::new(&labels.page_path),
+            page_placeholder: Line::new(&labels.page_placeholder),
+            back: Line::new("\u{2039}"),
+            chevron: Line::new("\u{203a}"),
         }
+    }
+
+    fn extras(&self) -> [&Line; 12] {
+        [
+            &self.primary,
+            &self.alternative,
+            &self.unbind,
+            &self.esc,
+            &self.cancel,
+            &self.del,
+            &self.clear,
+            &self.page_title,
+            &self.page_path,
+            &self.page_placeholder,
+            &self.back,
+            &self.chevron,
+        ]
+    }
+
+    /// The width of `value`'s text: its modifiers and its key.
+    fn width(&self, value: KeyValue) -> f32 {
+        self.prefixes(value)
+            .map(|line| line.layout.width())
+            .sum::<f32>()
+            + self.line(value).layout.width()
     }
 
     fn all(&self) -> impl Iterator<Item = &Line> {
@@ -285,6 +351,7 @@ impl KeyLines {
         .chain(&self.keys)
         .chain(&self.mouse)
         .chain(&self.mods)
+        .chain(self.extras())
     }
 
     fn all_mut(&mut self) -> impl Iterator<Item = &mut Line> {
@@ -374,6 +441,11 @@ enum RowView {
     Note,
     Preview,
     Strip,
+    /// A row of the key bindings page.
+    Bind,
+    /// The button that opens the page: its title, and the part of its summary that is in
+    /// the danger colour.
+    Nav(NavLines),
     /// The badges of a status row, one per option.
     Status(Vec<BadgeView>),
     Toggle(ToggleView),
@@ -385,11 +457,21 @@ enum RowView {
     Tile(LinkTileView),
 }
 
+/// The lines of a nav row beside its summary (the row's label line).
+struct NavLines {
+    title: Line,
+    /// The part of the summary after the line break: in the danger colour.
+    danger: Line,
+}
+
 /// The cells a row of `view` takes with its hint `hinted` (as [`super::row_cells`]).
 fn view_cells(view: &RowView, hinted: bool) -> u16 {
     match view {
         RowView::Note | RowView::Preview => NOTE_CELLS,
         RowView::Strip => STRIP_CELLS,
+        RowView::Nav(_) => NAV_CELLS,
+        RowView::Bind if hinted => TOGGLE_HINT_CELLS,
+        RowView::Bind => TOGGLE_CELLS,
         RowView::Status(_) => NOTE_CELLS,
         RowView::Button(_) | RowView::Action(_) => BUTTON_CELLS,
         RowView::Tile(_) => TILE_CELLS,
@@ -565,6 +647,10 @@ pub struct SettingsView {
     marks_seen: SearchQuery,
     /// Where the sprite strip was drawn by the last [`Self::push`].
     strip: Option<StripPlacement>,
+    /// Per row of the key bindings page: the text of its conflict, laid out; and the texts
+    /// of the snapshot they were made from.
+    conflict_lines: Vec<Line>,
+    conflicts_seen: Arc<[Box<str>]>,
     /// Per row: the whole text of its hint lines.
     hint_full: Vec<Vec<String>>,
     /// The typing feedback of the search text (ADR-0167).
@@ -609,6 +695,25 @@ impl std::fmt::Debug for SettingsView {
             .field("placeholder", &self.placeholder.text)
             .finish_non_exhaustive()
     }
+}
+
+/// The text a row's name line starts with: a nav row's is its summary.
+fn row_text<'a>(rows: &[RowSpec], labels: &'a SettingsLabels, i: usize) -> &'a str {
+    let Some(row) = labels.rows.get(i) else {
+        return "";
+    };
+    if rows.get(i).is_some_and(|r| r.kind == RowKind::Nav) {
+        &row.subtitle
+    } else {
+        &row.label
+    }
+}
+
+/// Whether row `i`'s name line takes runtime texts: the rows that ask for it, and the nav
+/// row's summary.
+fn is_dynamic(rows: &[RowSpec], labels: &SettingsLabels, i: usize) -> bool {
+    labels.rows.get(i).is_some_and(|r| r.dynamic_label)
+        || rows.get(i).is_some_and(|r| r.kind == RowKind::Nav)
 }
 
 /// Decimals a slider with this `step` shows.
@@ -671,6 +776,15 @@ impl SettingsView {
                     RowKind::Note => RowView::Note,
                     RowKind::Preview => RowView::Preview,
                     RowKind::Strip => RowView::Strip,
+                    RowKind::Bind { .. } => RowView::Bind,
+                    RowKind::Nav => RowView::Nav(NavLines {
+                        title: Line::new(&row.label),
+                        danger: {
+                            let mut line = Line::new("");
+                            line.text.reserve(DYNAMIC_LABEL_CAPACITY);
+                            line
+                        },
+                    }),
                     RowKind::Status { tones, .. } => RowView::Status(
                         tones
                             .iter()
@@ -731,6 +845,8 @@ impl SettingsView {
                 let inline = matches!(
                     spec.kind,
                     RowKind::Toggle { .. }
+                        | RowKind::Bind { .. }
+                        | RowKind::Nav
                         | RowKind::Note
                         | RowKind::Preview
                         | RowKind::Strip
@@ -820,6 +936,8 @@ impl SettingsView {
             marks: vec![RowMarks::default(); rows.len()],
             marks_seen: SearchQuery::default(),
             strip: None,
+            conflict_lines: Vec::new(),
+            conflicts_seen: Arc::from([]),
             hint_full: (0..rows.len())
                 .map(|i| {
                     labels
@@ -841,10 +959,10 @@ impl SettingsView {
             headers: labels.sections.iter().map(|s| Line::new(s)).collect(),
             labels: (0..rows.len())
                 .map(|i| {
-                    let mut line = Line::new(labels.rows.get(i).map_or("", |r| &r.label));
+                    let mut line = Line::new(row_text(rows, labels, i));
                     // Room for the ellipsis a cut name ends with.
                     line.text.reserve(ELLIPSIS.len_utf8());
-                    if labels.rows.get(i).is_some_and(|r| r.dynamic_label) {
+                    if is_dynamic(rows, labels, i) {
                         line.text.reserve(DYNAMIC_LABEL_CAPACITY);
                     }
                     line
@@ -852,22 +970,17 @@ impl SettingsView {
                 .collect(),
             label_texts: (0..rows.len())
                 .map(|i| {
-                    let row = labels.rows.get(i);
                     let mut text = String::new();
-                    if row.is_some_and(|r| r.dynamic_label) {
+                    if is_dynamic(rows, labels, i) {
                         text.reserve(DYNAMIC_LABEL_CAPACITY);
                     }
-                    text.push_str(row.map_or("", |r| &r.label));
+                    text.push_str(row_text(rows, labels, i));
                     text
                 })
                 .collect(),
-            dynamic: labels
-                .rows
-                .iter()
-                .enumerate()
-                .take(rows.len())
-                .filter(|(_, r)| r.dynamic_label)
-                .map(|(i, r)| (i, r.label.as_str().into()))
+            dynamic: (0..rows.len())
+                .filter(|i| is_dynamic(rows, labels, *i))
+                .map(|i| (i, row_text(rows, labels, i).into()))
                 .collect(),
             dynamic_seen: 0,
             keys: KeyLines::new(&labels.keys),
@@ -888,9 +1001,62 @@ impl SettingsView {
             label_room: vec![f32::INFINITY; rows.len()],
             theme,
         };
+        view.conflict_lines = (0..rows.len())
+            .map(|i| {
+                let mut line = Line::new("");
+                if matches!(view.views[i], RowView::Bind) {
+                    line.text.reserve(DYNAMIC_LABEL_CAPACITY);
+                }
+                line
+            })
+            .collect();
         view.lay_out();
         view.warm_dynamic();
+        view.warm_conflicts();
         view
+    }
+
+    /// Lays every page row's conflict line out once with the longest text it holds, so that
+    /// later texts do not grow its buffers on the draw thread; then empties them.
+    fn warm_conflicts(&mut self) {
+        for unit in ["W", "W "] {
+            let long: Box<str> = unit.repeat(DYNAMIC_LABEL_CAPACITY / unit.len()).into();
+            let texts: Arc<[Box<str>]> = vec![long; self.conflict_lines.len()].into();
+            self.conflicts_seen = texts;
+            self.refresh_conflicts();
+        }
+        self.conflicts_seen = Arc::from([]);
+        self.refresh_conflicts();
+    }
+
+    /// The width a page row's conflict text is cut to.
+    fn conflict_room(&self) -> f32 {
+        (self.layout.inner(0, TOGGLE_HINT_CELLS).width
+            - (UNBIND_CELLS as f32 + 2.0) * self.layout.cell())
+        .max(0.0)
+    }
+
+    /// Takes the page rows' conflict texts from `conflicts_seen` into their lines. Does not
+    /// allocate once [`Self::warm_conflicts`] has grown the buffers.
+    fn refresh_conflicts(&mut self) {
+        let note = self.theme.note_face(self.layout.scale);
+        let room = self.conflict_room();
+        for (i, line) in self.conflict_lines.iter_mut().enumerate() {
+            if !matches!(self.views.get(i), Some(RowView::Bind)) {
+                continue;
+            }
+            let source = self.conflicts_seen.get(i).map_or("", |t| &**t);
+            if line.text == source {
+                continue;
+            }
+            line.text.clear();
+            let mut cut = source.len().min(DYNAMIC_LABEL_CAPACITY);
+            while !source.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            line.text.push_str(&source[..cut]);
+            self.type_setter.lay_out_ellipsis(line, note, room, 1);
+        }
     }
 
     /// Lays every dynamic row out once with a name as long as [`DYNAMIC_LABEL_CAPACITY`]
@@ -1213,6 +1379,43 @@ impl SettingsView {
             self.type_setter.lay_out(line, text);
         }
         let note = self.theme.note_face(scale);
+        let keys = &mut self.keys;
+        for line in [
+            &mut keys.primary,
+            &mut keys.alternative,
+            &mut keys.unbind,
+            &mut keys.esc,
+            &mut keys.cancel,
+            &mut keys.del,
+            &mut keys.clear,
+        ] {
+            self.type_setter.lay_out_face(line, note);
+        }
+        for line in [&mut keys.back, &mut keys.chevron] {
+            self.type_setter
+                .lay_out_face(line, self.theme.heading_face(text * HEADER_TEXT));
+        }
+        self.type_setter.lay_out_face(
+            &mut keys.page_title,
+            self.theme
+                .heading_face(self.theme.settings_title_size * scale * 0.8),
+        );
+        self.type_setter
+            .lay_out_face(&mut keys.page_path, self.theme.caption_face(scale));
+        self.type_setter.lay_out(&mut keys.page_placeholder, text);
+        for view in &mut self.views {
+            if let RowView::Nav(nav) = view {
+                self.type_setter
+                    .lay_out_face(&mut nav.title, self.theme.heading_face(text));
+            }
+        }
+        // The conflict lines of the page keep their texts and fit the new width.
+        let conflict_room = self.conflict_room();
+        for line in &mut self.conflict_lines {
+            self.type_setter
+                .lay_out_ellipsis(line, note, conflict_room, 1);
+        }
+        let note = self.theme.note_face(scale);
         for lines in &mut self.hints {
             for line in lines {
                 self.type_setter.lay_out_face(line, note);
@@ -1249,8 +1452,13 @@ impl SettingsView {
             };
             let cells = view_cells(view, false);
             let inner = self.layout.inner(0, cells).width;
+            let plates = (2 * super::PLATE_CELLS) as f32 * self.layout.cell() + 2.0 * pad;
+            let nav = (NAV_CELLS as f32 + 6.0) * self.layout.cell();
             let mut room = match view {
                 RowView::Toggle(_) => inner - toggle_room,
+                // The name of a page row stands left of its plates.
+                RowView::Bind => inner - plates,
+                RowView::Nav(_) => inner - nav,
                 _ => inner,
             };
             if self.meta.get(i).is_some_and(|m| m.2) {
@@ -1309,8 +1517,23 @@ impl SettingsView {
                 whole.push_str(&source[..cut]);
                 whole.push(ELLIPSIS);
             }
-            line.text.clone_from(whole);
             let room = self.label_room.get(*row).copied().unwrap_or(f32::INFINITY);
+            // A nav row's summary: the text before a line break, then the danger part.
+            if let Some(RowView::Nav(nav)) = self.views.get_mut(*row) {
+                let (head, danger) = whole.split_once('\n').unwrap_or((whole, ""));
+                line.text.clear();
+                line.text.push_str(head);
+                nav.danger.text.clear();
+                nav.danger.text.push_str(danger);
+                self.type_setter.lay_out_ellipsis(line, caption, room, 1);
+                // An empty part is not drawn, so its layout is left as it was.
+                if !danger.is_empty() {
+                    self.type_setter
+                        .lay_out_ellipsis(&mut nav.danger, caption, room, 1);
+                }
+                continue;
+            }
+            line.text.clone_from(whole);
             self.type_setter.lay_out_ellipsis(line, caption, room, 1);
             // A button's text is its status.
             if let Some(RowView::Action(button)) = self.views.get_mut(*row) {
@@ -1404,6 +1627,7 @@ impl SettingsView {
         .chain(&self.group_lines)
         .chain(&self.labels)
         .chain(self.keys.all())
+        .chain(&self.conflict_lines)
         .chain(self.hints.iter().flatten())
         .flat_map(|line| line.layout.glyphs())
         .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
@@ -1421,9 +1645,15 @@ impl SettingsView {
                 .map(|view| match view {
                     RowView::Toggle(_)
                     | RowView::Key
+                    | RowView::Bind
                     | RowView::Note
                     | RowView::Preview
                     | RowView::Strip => 0,
+                    RowView::Nav(nav) => [&nav.title, &nav.danger]
+                        .into_iter()
+                        .flat_map(|line| line.layout.glyphs())
+                        .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
+                        .count(),
                     RowView::Status(badges) => {
                         badges.iter().map(|b| b.request_glyphs(glyphs)).sum()
                     }
@@ -1554,6 +1784,10 @@ impl SettingsView {
             }
             self.lay_out_value();
         }
+        if !Arc::ptr_eq(&self.conflicts_seen, &snapshot.key_conflicts) {
+            self.conflicts_seen = Arc::clone(&snapshot.key_conflicts);
+            self.refresh_conflicts();
+        }
         if self.marks_seen != snapshot.search {
             self.marks_seen = snapshot.search;
             self.compute_marks(&snapshot.search);
@@ -1599,11 +1833,60 @@ impl SettingsView {
             &theme,
             scale,
         );
-        // The pinned head: title, subtitle and the search box.
+        // The pinned head: title, subtitle and the search box; on the key bindings page the
+        // back button, the page's title and the path to it.
+        let page = snapshot.page;
+        let (title_line, subtitle_line, placeholder) = if page {
+            (
+                &self.keys.page_title,
+                &self.keys.page_path,
+                &self.keys.page_placeholder,
+            )
+        } else {
+            (&self.title, &self.subtitle, &self.placeholder)
+        };
+        let shift = if page {
+            let back = layout.back_button();
+            let hover = back.contains(snapshot.pointer[0], snapshot.pointer[1]);
+            let look = Look::Button {
+                highlighted: hover,
+                seed: 0.5,
+                fade: opacity,
+            };
+            let fill = if hover {
+                theme.button_hover_fill
+            } else {
+                theme.button_fill
+            };
+            draw(
+                shapes,
+                white,
+                &back,
+                faded(fill, opacity),
+                look,
+                &theme,
+                scale,
+            );
+            self.push_centred(
+                text,
+                glyphs,
+                &self.keys.back,
+                &back,
+                faded(theme.text, opacity),
+            );
+            back.width + pad
+        } else {
+            0.0
+        };
+        let shifted = |rect: Rect| Rect {
+            x: rect.x + shift,
+            width: (rect.width - shift).max(0.0),
+            ..rect
+        };
         push_left(
             text,
-            &self.title,
-            &layout.title,
+            title_line,
+            &shifted(layout.title),
             0.0,
             faded(theme.text, opacity),
             glyphs,
@@ -1611,8 +1894,8 @@ impl SettingsView {
         );
         push_left(
             text,
-            &self.subtitle,
-            &layout.subtitle,
+            subtitle_line,
+            &shifted(layout.subtitle),
             0.0,
             faded(theme.disabled_text, opacity),
             glyphs,
@@ -1632,7 +1915,7 @@ impl SettingsView {
         if snapshot.search.is_empty() {
             push_left(
                 text,
-                &self.placeholder,
+                placeholder,
                 &search,
                 pad,
                 faded(theme.disabled_text, opacity),
@@ -1972,6 +2255,7 @@ impl SettingsView {
         // The cards, under the rows: one per group of the rows shown, with its title. The
         // card is clipped to the content area, as nothing clips it otherwise.
         let mut first = None;
+        let mut first_row = 0;
         for i in 0..snapshot.len.min(self.meta.len()) {
             any |= !snapshot.hidden[i];
             if snapshot.hidden[i] {
@@ -1981,6 +2265,7 @@ impl SettingsView {
             let edges = snapshot.edges[i];
             if edges & EDGE_FIRST != 0 {
                 first = Some(slot);
+                first_row = i;
             }
             if edges & EDGE_LAST == 0 {
                 continue;
@@ -1988,10 +2273,7 @@ impl SettingsView {
             let Some(first) = first.take() else {
                 continue;
             };
-            let cells = view_cells(
-                &self.views[i],
-                snapshot.hinted[i] && !self.hints[i].is_empty(),
-            );
+            let cells = view_cells(&self.views[i], self.hint_shown(snapshot, i));
             let card = layout.card(first, slot, cells);
             let top = card.y.max(content.y);
             let bottom = (card.y + card.height).min(content.y + content.height);
@@ -2032,6 +2314,24 @@ impl SettingsView {
                     glyphs,
                     &theme,
                 );
+                // A group of actions with two plates names the columns on its title line.
+                if snapshot.columns[first_row] == 2 {
+                    for (column, name) in [(2, &self.keys.primary), (1, &self.keys.alternative)] {
+                        let plate = layout.plate(first, column);
+                        let over = Rect {
+                            x: plate.x,
+                            width: plate.width,
+                            ..title
+                        };
+                        self.push_centred(
+                            text,
+                            glyphs,
+                            name,
+                            &over,
+                            faded(theme.disabled_text, opacity * fraction),
+                        );
+                    }
+                }
             }
         }
         for i in 0..snapshot.len.min(self.meta.len()) {
@@ -2039,7 +2339,7 @@ impl SettingsView {
             if snapshot.hidden[i] {
                 continue;
             }
-            let hinted = snapshot.hinted[i] && !self.hints[i].is_empty();
+            let hinted = self.hint_shown(snapshot, i);
             let cells = view_cells(&self.views[i], hinted);
             if matches!(self.views[i], RowView::Preview) {
                 // The preview spans several lines and shows as soon as any of them is in the
@@ -2118,6 +2418,14 @@ impl SettingsView {
                         white,
                     );
                 }
+                continue;
+            }
+            if matches!(self.views[i], RowView::Bind) {
+                self.push_bind(shapes, text, glyphs, &layout, snapshot, i, opacity, white);
+                continue;
+            }
+            if matches!(self.views[i], RowView::Nav(_)) {
+                self.push_nav(shapes, text, glyphs, &layout, snapshot, i, opacity, white);
                 continue;
             }
             let focused = i == snapshot.focus && snapshot.keyboard_focus;
@@ -2432,6 +2740,439 @@ impl SettingsView {
             tip.push_popup(shapes, text, glyphs, &at, row_opacity, white);
         }
         Some(split)
+    }
+
+    /// Whether row `i` shows its hint line (the page's rows have no hint text: theirs is
+    /// the listening line or the conflict).
+    fn hint_shown(&self, snapshot: &SettingsSnapshot, i: usize) -> bool {
+        snapshot.hinted[i] && (matches!(self.views[i], RowView::Bind) || !self.hints[i].is_empty())
+    }
+
+    /// Draws `line` centred in `rect`.
+    #[allow(clippy::too_many_arguments)]
+    fn push_centred(
+        &self,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        line: &Line,
+        rect: &Rect,
+        colour: Color,
+    ) {
+        let offset = ((rect.width - line.layout.width()) / 2.0).max(0.0);
+        push_left(text, line, rect, offset, colour, glyphs, &self.theme);
+    }
+
+    /// An outline of `colour` round `rect`.
+    fn push_outline(
+        &self,
+        shapes: &mut ShapeBatch,
+        white: AtlasRegion,
+        rect: &Rect,
+        colour: Color,
+        scale: f32,
+    ) {
+        shapes.push_shape(&Shape {
+            radius: self.theme.button_radius * scale,
+            outline: (self.theme.focus_ring_width * scale).max(1.0),
+            ..Shape::new(
+                white.texture,
+                white.uv,
+                [rect.x, rect.y],
+                [rect.width, rect.height],
+                colour,
+            )
+        });
+    }
+
+    /// A row of the key bindings page: the name at the left, the binding's plate at the
+    /// right (the primary's beside it in a line of two), and under the line the keys that
+    /// end the listening, or the conflict with its button.
+    #[allow(clippy::too_many_arguments)]
+    fn push_bind(
+        &self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        layout: &SettingsLayout,
+        snapshot: &SettingsSnapshot,
+        i: usize,
+        opacity: f32,
+        white: AtlasRegion,
+    ) {
+        let RowWidget::Key(key) = &snapshot.widgets[i] else {
+            return;
+        };
+        let theme = &self.theme;
+        let (scale, cell) = (layout.scale, layout.cell());
+        let slot = usize::from(snapshot.slots[i]);
+        let column = snapshot.columns[i];
+        let pad = theme.widget_pad * scale;
+        let pointer = snapshot.pointer;
+        let focus = snapshot.focus;
+        let line_focus = focus < snapshot.len
+            && !snapshot.hidden[focus]
+            && snapshot.slots[focus] == snapshot.slots[i];
+        let focused = i == focus;
+        let row = layout.row_cells(slot, TOGGLE_CELLS);
+        if column != 1 {
+            if line_focus {
+                let fill = Rect {
+                    x: row.x + layout.card_pad() / 2.0,
+                    width: (row.width - layout.card_pad()).max(0.0),
+                    ..row
+                };
+                draw(
+                    shapes,
+                    white,
+                    &fill,
+                    faded(theme.row_hover_fill, opacity),
+                    Look::Round,
+                    theme,
+                    scale,
+                );
+                let bar = Rect {
+                    x: fill.x,
+                    y: fill.y + cell / 2.0,
+                    width: 3.0 * scale,
+                    height: (fill.height - cell).max(0.0),
+                };
+                draw(
+                    shapes,
+                    white,
+                    &bar,
+                    faded(theme.control_accent, opacity),
+                    Look::Round,
+                    theme,
+                    scale,
+                );
+            }
+            let name = Rect {
+                height: row.height,
+                ..layout.inner(slot, TOGGLE_CELLS)
+            };
+            push_left(
+                text,
+                &self.labels[i],
+                &name,
+                pad,
+                faded(theme.text, opacity),
+                glyphs,
+                theme,
+            );
+        }
+        // The plate.
+        let plate = layout.plate(slot, if column == 2 { 2 } else { 1 });
+        let listening = key.is_listening();
+        let conflict = snapshot.key_conflicts.get(i).is_some_and(|t| !t.is_empty());
+        let empty = key.value() == KeyValue::Empty;
+        if empty && !listening {
+            // An empty slot: no fill, a faint outline round "Not set".
+            self.push_outline(
+                shapes,
+                white,
+                &plate,
+                faded(theme.disabled_text, opacity * 0.5),
+                scale,
+            );
+        } else {
+            let hover = plate.contains(pointer[0], pointer[1]);
+            let fill = if listening || hover || focused {
+                theme.button_hover_fill
+            } else {
+                theme.button_fill
+            };
+            draw(
+                shapes,
+                white,
+                &plate,
+                faded(fill, opacity),
+                Look::Round,
+                theme,
+                scale,
+            );
+        }
+        if listening {
+            self.push_outline(
+                shapes,
+                white,
+                &plate,
+                faded(theme.control_accent, opacity),
+                scale,
+            );
+        } else if conflict {
+            self.push_outline(shapes, white, &plate, faded(theme.error, opacity), scale);
+        } else if focused && snapshot.keyboard_focus {
+            push_focus_ring(shapes, white, &plate, theme, scale);
+        }
+        if listening {
+            self.push_centred(
+                text,
+                glyphs,
+                &self.keys.prompt,
+                &plate,
+                faded(theme.text, opacity),
+            );
+        } else if empty {
+            self.push_centred(
+                text,
+                glyphs,
+                &self.keys.empty,
+                &plate,
+                faded(theme.disabled_text, opacity),
+            );
+        } else {
+            let offset = ((plate.width - self.keys.width(key.value())) / 2.0).max(0.0);
+            self.keys.push(
+                text,
+                key.value(),
+                &plate,
+                offset,
+                faded(theme.text, opacity),
+                glyphs,
+                theme,
+            );
+        }
+        // The line under the row, drawn with the line's first row.
+        if column == 1 || !self.hint_shown(snapshot, i) {
+            return;
+        }
+        let sibling = (column == 2).then_some(i + 1).filter(|j| {
+            snapshot.columns.get(*j) == Some(&1) && snapshot.slots.get(*j) == snapshot.slots.get(i)
+        });
+        let rows = [Some(i), sibling];
+        let listening_here = rows
+            .iter()
+            .flatten()
+            .any(|r| matches!(&snapshot.widgets[*r], RowWidget::Key(k) if k.is_listening()));
+        let line = layout.key_hint_line(slot);
+        let indent = Rect {
+            x: line.x + pad * 2.0,
+            width: (line.width - pad * 2.0).max(0.0),
+            ..line
+        };
+        let note_colour = faded(theme.disabled_text, opacity);
+        if listening_here {
+            // "Esc cancel · Del clear": each key on a small plate.
+            let mut x = indent.x;
+            for (key_line, what) in [
+                (&self.keys.esc, &self.keys.cancel),
+                (&self.keys.del, &self.keys.clear),
+            ] {
+                let width = key_line.layout.width() + pad;
+                let height = key_line.layout.height() + pad / 2.0;
+                let mini = Rect {
+                    x,
+                    y: line.y + (line.height - height) / 2.0,
+                    width,
+                    height,
+                };
+                draw(
+                    shapes,
+                    white,
+                    &mini,
+                    faded(theme.button_fill, opacity),
+                    Look::Round,
+                    theme,
+                    scale,
+                );
+                push_left(
+                    text,
+                    key_line,
+                    &mini,
+                    pad / 2.0,
+                    faded(theme.text, opacity),
+                    glyphs,
+                    theme,
+                );
+                x += width + pad / 2.0;
+                let named = Rect { x, ..indent };
+                push_left(text, what, &named, 0.0, note_colour, glyphs, theme);
+                x += what.layout.width() + pad * 1.5;
+            }
+        } else if let Some(row) = rows.iter().flatten().copied().find(|r| {
+            snapshot
+                .key_conflicts
+                .get(*r)
+                .is_some_and(|t| !t.is_empty())
+        }) {
+            push_left(
+                text,
+                &self.conflict_lines[row],
+                &indent,
+                0.0,
+                faded(theme.error, opacity),
+                glyphs,
+                theme,
+            );
+            let button = layout.unbind_button(slot);
+            let hover = button.contains(pointer[0], pointer[1]);
+            let look = Look::Button {
+                highlighted: hover,
+                seed: button.x * 0.01,
+                fade: opacity,
+            };
+            draw(
+                shapes,
+                white,
+                &button,
+                faded(
+                    if hover {
+                        theme.button_hover_fill
+                    } else {
+                        theme.button_fill
+                    },
+                    opacity,
+                ),
+                look,
+                theme,
+                scale,
+            );
+            self.push_centred(
+                text,
+                glyphs,
+                &self.keys.unbind,
+                &button,
+                faded(theme.text, opacity),
+            );
+        }
+    }
+
+    /// The button that opens the key bindings page: icon, title, summary (the danger part
+    /// in the error colour) and a chevron.
+    #[allow(clippy::too_many_arguments)]
+    fn push_nav(
+        &self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        layout: &SettingsLayout,
+        snapshot: &SettingsSnapshot,
+        i: usize,
+        opacity: f32,
+        white: AtlasRegion,
+    ) {
+        let RowView::Nav(nav) = &self.views[i] else {
+            return;
+        };
+        let theme = &self.theme;
+        let (scale, cell) = (layout.scale, layout.cell());
+        let pad = theme.widget_pad * scale;
+        let slot = usize::from(snapshot.slots[i]);
+        let inner = layout.inner(slot, NAV_CELLS);
+        let height = (8.0 * cell).min(inner.height);
+        let rect = Rect {
+            y: inner.y + (inner.height - height) / 2.0,
+            height,
+            ..inner
+        };
+        let on = i == snapshot.focus || rect.contains(snapshot.pointer[0], snapshot.pointer[1]);
+        let look = Look::Button {
+            highlighted: on,
+            seed: i as f32 * 0.23,
+            fade: opacity,
+        };
+        let fill = if on {
+            theme.button_hover_fill
+        } else {
+            theme.button_fill
+        };
+        draw(
+            shapes,
+            white,
+            &rect,
+            faded(fill, opacity),
+            look,
+            theme,
+            scale,
+        );
+        if i == snapshot.focus && snapshot.keyboard_focus {
+            push_focus_ring(shapes, white, &rect, theme, scale);
+        }
+        let side = (rect.height - 2.0 * pad).max(0.0);
+        let square = Rect {
+            x: rect.x + pad,
+            y: rect.y + (rect.height - side) / 2.0,
+            width: side,
+            height: side,
+        };
+        draw(
+            shapes,
+            white,
+            &square,
+            faded(theme.accent, opacity),
+            Look::Round,
+            theme,
+            scale,
+        );
+        let section = self.meta.get(i).map_or(0, |m| m.0);
+        icons::push_icon(
+            text,
+            glyphs,
+            &square,
+            ICON_SHARE,
+            faded(theme.text, opacity),
+            icons::icon(section),
+            theme,
+        );
+        let summary = &self.labels[i];
+        let x = square.x + side + pad;
+        let total = nav.title.layout.height() + summary.layout.height();
+        let y = rect.y + (rect.height - total) / 2.0;
+        let title = Rect {
+            x,
+            y,
+            width: (rect.x + rect.width - x).max(0.0),
+            height: nav.title.layout.height(),
+        };
+        push_left(
+            text,
+            &nav.title,
+            &title,
+            0.0,
+            faded(theme.text, opacity),
+            glyphs,
+            theme,
+        );
+        let sub = Rect {
+            y: y + title.height,
+            height: summary.layout.height(),
+            ..title
+        };
+        push_left(
+            text,
+            summary,
+            &sub,
+            0.0,
+            faded(theme.disabled_text, opacity),
+            glyphs,
+            theme,
+        );
+        if !nav.danger.text.is_empty() {
+            push_left(
+                text,
+                &nav.danger,
+                &sub,
+                summary.layout.width(),
+                faded(theme.error, opacity),
+                glyphs,
+                theme,
+            );
+        }
+        let chevron = &self.keys.chevron;
+        let at = Rect {
+            x: rect.x + rect.width - pad - chevron.layout.width(),
+            width: chevron.layout.width(),
+            ..rect
+        };
+        push_left(
+            text,
+            chevron,
+            &at,
+            0.0,
+            faded(theme.disabled_text, opacity),
+            glyphs,
+            theme,
+        );
     }
 
     /// The question about a taken key, in place of the rows.

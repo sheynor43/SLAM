@@ -1,6 +1,8 @@
 //! The key binding rows of the settings screen: converting inputs, the labels of keys, and
 //! what the screen's key actions do to the edited settings (ADR-0049).
 
+use std::sync::Arc;
+
 use slam_input::MouseButton;
 use slam_play::input::Input;
 use slam_ui::i18n::{FluentArgs, Localizer};
@@ -124,6 +126,116 @@ pub fn key_labels(localizer: &Localizer) -> KeyLabels {
         conflict_title: text("settings-keybind-conflict-title"),
         conflict_keep: text("settings-keybind-conflict-keep"),
         conflict_apply: text("settings-keybind-conflict-apply"),
+        primary: text("settings-keybind-primary"),
+        alternative: text("settings-keybind-alternative"),
+        unbind: text("settings-keybind-unbind"),
+        esc: text("settings-keybind-hint-esc"),
+        cancel: text("settings-keybind-hint-cancel"),
+        del: text("settings-keybind-hint-del"),
+        clear: text("settings-keybind-hint-clear"),
+        page_title: text("settings-keybind-page-title"),
+        page_path: text("settings-keybind-page-path"),
+        page_placeholder: text("settings-keybind-page-placeholder"),
+    }
+}
+
+/// What the key bindings page shows besides the keys themselves.
+#[derive(Debug)]
+pub struct PageTexts {
+    /// The nav button's summary: "N actions", then after a line break the conflicts part.
+    pub summary: String,
+    /// Per screen row: "D is also Right hit" on the later row of two that share a key.
+    pub conflicts: Arc<[Box<str>]>,
+    /// Per screen row: the lowercased text of its key, which the page's search looks in.
+    pub keys: Arc<[Box<str>]>,
+}
+
+/// The text of `value` as a plate shows it: modifiers, then the key or mouse button.
+pub fn key_text(labels: &KeyLabels, value: KeyValue) -> String {
+    let mut text = String::new();
+    if let KeyValue::Chord { mods, .. } = value {
+        for (bit, prefix) in [KeyValue::CTRL, KeyValue::SHIFT, KeyValue::ALT]
+            .into_iter()
+            .zip(&labels.mods)
+        {
+            if mods & bit != 0 {
+                text.push_str(prefix);
+            }
+        }
+    }
+    match value {
+        KeyValue::Empty => text.push_str(&labels.empty),
+        KeyValue::Key(code) | KeyValue::Chord { key: code, .. } => {
+            text.push_str(labels.keys.get(usize::from(code)).map_or("", |k| k));
+        }
+        KeyValue::Mouse(button) => text.push_str(&labels.mouse[button.index()]),
+    }
+    text
+}
+
+/// The page's texts for `settings` in the language of `localizer`: the conflicts (a key
+/// bound to two actions is marked on the later of them, as the page lists them), the
+/// summary of the nav button and the key names the page's search looks in. Allocates: call
+/// it when a binding changes.
+pub fn page_texts(settings: &Settings, localizer: &Localizer) -> PageTexts {
+    let labels = key_labels(localizer);
+    let rows = Row::ALL.len();
+    let mut conflicts = vec![Box::<str>::from(""); rows];
+    let mut keys = vec![Box::<str>::from(""); rows];
+    let (mut actions, mut conflict_count) = (0, 0);
+    for (row, kind) in Row::ALL.iter().enumerate() {
+        let Some(slot) = kind.key_slot() else {
+            continue;
+        };
+        // A second plate is the same action.
+        if !matches!(kind, Row::LeftKey2 | Row::RightKey2 | Row::SmokeKey2) {
+            actions += 1;
+        }
+        let combo = settings.key(slot);
+        let value = key_value(combo);
+        keys[row] = key_text(&labels, value).to_lowercase().into();
+        let Some(combo) = combo else {
+            continue;
+        };
+        // The other binding's row: an action's extra slots show with its first.
+        let other = settings.key_conflict(slot, combo).and_then(|other| {
+            Row::key_row(match other {
+                KeySlot::Play(action, n) if n >= BINDING_SLOTS => KeySlot::Play(action, 0),
+                other => other,
+            })
+        });
+        if let Some(other) = other
+            && other < row
+        {
+            let mut args = FluentArgs::new();
+            args.set("key", key_text(&labels, value));
+            args.set(
+                "action",
+                localizer
+                    .format(Row::ALL[other].label_key(), None)
+                    .into_owned(),
+            );
+            conflicts[row] = localizer
+                .format("settings-keybind-conflict-line", Some(&args))
+                .into_owned()
+                .into();
+            conflict_count += 1;
+        }
+    }
+    let count = |key: &str, n: usize| {
+        let mut args = FluentArgs::new();
+        args.set("count", n as i64);
+        localizer.format(key, Some(&args)).into_owned()
+    };
+    let mut summary = count("settings-keys-summary-actions", actions);
+    if conflict_count > 0 {
+        summary.push_str(" \u{b7} \n");
+        summary.push_str(&count("settings-keys-summary-conflicts", conflict_count));
+    }
+    PageTexts {
+        summary,
+        conflicts: conflicts.into(),
+        keys: keys.into(),
     }
 }
 
@@ -223,6 +335,79 @@ mod tests {
         assert_eq!(combo_of(key_value(Some(chord))), Some(chord));
         assert_eq!(key_value(None), KeyValue::Empty);
         assert_eq!(combo_of(KeyValue::Empty), None);
+    }
+
+    fn with_shared_key() -> Settings {
+        let mut settings = Settings::default();
+        // D is the right button and, again, the FPS counter's hotkey.
+        assert!(
+            settings
+                .input
+                .bind(slam_osu::replay::Actions::RIGHT, 0, Input::Key(7))
+        );
+        settings.hotkeys.toggle_fps = Some(Combo::plain(Input::Key(7)));
+        settings
+    }
+
+    #[test]
+    fn the_page_counts_actions_and_conflicts_in_both_languages() {
+        let localizer = Localizer::builtin().unwrap();
+        let none = Settings::default();
+        localizer.set_language("en").unwrap();
+        let clean = page_texts(&none, &localizer);
+        // The three gameplay actions with two plates each count once; no conflict part.
+        assert_eq!(clean.summary, "14 actions");
+        assert!(clean.conflicts.iter().all(|c| c.is_empty()));
+        let texts = page_texts(&with_shared_key(), &localizer);
+        assert_eq!(texts.summary, "14 actions \u{b7} \n1 conflict");
+        // The later row of the two carries the line, naming the earlier one.
+        let fps = Row::ToggleFpsKey as usize;
+        assert_eq!(&*texts.conflicts[fps], "D is also Right hit");
+        assert_eq!(texts.conflicts.iter().filter(|c| !c.is_empty()).count(), 1);
+        localizer.set_language("ru").unwrap();
+        let ru = page_texts(&with_shared_key(), &localizer);
+        assert!(ru.summary.starts_with("14 действий") && ru.summary.contains("1 конфликт"));
+        assert!(ru.conflicts[fps].contains("Правый удар"));
+        localizer.set_language("en").unwrap();
+    }
+
+    #[test]
+    fn the_page_keeps_the_lowercased_names_of_the_keys_for_its_search() {
+        let localizer = Localizer::builtin().unwrap();
+        localizer.set_language("en").unwrap();
+        let mut settings = Settings::default();
+        settings.hotkeys.toggle_settings = Some(Combo {
+            mods: Mods::CTRL.with(Mods::SHIFT),
+            input: Input::Key(18),
+        });
+        let texts = page_texts(&settings, &localizer);
+        let at = |row: Row| &*texts.keys[row as usize];
+        assert_eq!(at(Row::ToggleSettingsKey), "ctrl+shift+o");
+        assert!(at(Row::LeftKey2).contains("mouse") || at(Row::LeftKey2) == "not set");
+        // A row that is not a binding has none.
+        assert_eq!(at(Row::MasterVolume), "");
+    }
+
+    #[test]
+    fn a_key_row_page_has_one_nav_row_and_no_binding_row_in_the_list() {
+        let settings = Settings::default();
+        let rows = super::super::rows::Rows::new(&settings);
+        let specs = rows.specs(&settings);
+        let screen = SettingsScreen::new(&specs, super::super::rows::SECTIONS);
+        let snap = screen.snapshot();
+        for (i, row) in Row::ALL.iter().enumerate() {
+            let in_list = !snap.hidden[i];
+            // Only the nav row stands in the list; the bindings and the reset are the page's.
+            assert_eq!(
+                row.key_slot().is_some() || *row == Row::ResetKeys,
+                specs[i].section == slam_ui::settings_screen::PAGE_SECTION,
+                "{row:?}"
+            );
+            if specs[i].section == slam_ui::settings_screen::PAGE_SECTION {
+                assert!(!in_list, "{row:?} is in the list");
+            }
+        }
+        assert!(!snap.hidden[Row::KeyBindings as usize]);
     }
 
     #[test]

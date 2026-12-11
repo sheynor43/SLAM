@@ -435,7 +435,9 @@ fn a_captured_key_is_reported_and_listening_ends() {
         s.widget(2),
         Some(&RowWidget::Key(KeyRow {
             bind: KeyBind::new(),
-            value: KeyValue::Empty
+            value: KeyValue::Empty,
+            compact: false,
+            alt: false,
         }))
     );
     s.set_key(2, X);

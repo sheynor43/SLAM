@@ -245,7 +245,7 @@ settings-group-danger-zone = Опасная зона
 settings-section-general = Общее
 settings-section-audio = Звук
 settings-section-offset = Смещение
-settings-section-keys = Клавиши
+settings-section-keys = Ввод
 settings-section-layout = Экран
 settings-section-skin = Скин
 settings-section-frame = Частоты
@@ -613,12 +613,41 @@ settings-keybind-empty = Не задано
 settings-keybind-conflict-title = Этот ввод уже назначен:
 settings-keybind-conflict-keep = Оставить старую привязку
 settings-keybind-conflict-apply = Применить новую привязку
-settings-keys-left-1 = Левая кнопка (1)
-settings-keys-left-2 = Левая кнопка (2)
-settings-keys-right-1 = Правая кнопка (1)
-settings-keys-right-2 = Правая кнопка (2)
-settings-keys-smoke-1 = Дым (1)
-settings-keys-smoke-2 = Дым (2)
+settings-keybind-primary = Основная
+settings-keybind-alternative = Запасная
+settings-keybind-unbind = Снять там
+settings-keybind-hint-esc = Esc
+settings-keybind-hint-cancel = отмена
+settings-keybind-hint-del = Del
+settings-keybind-hint-clear = очистить
+settings-keybind-page-title = Клавиши
+settings-keybind-page-path = Настройки › Ввод
+settings-keybind-page-placeholder = Поиск по действию или клавише
+settings-keybind-conflict-line = { $key } уже занята: { $action }
+settings-keys-edit-bindings = Изменить клавиши
+settings-keys-summary-actions =
+    { $count ->
+        [one] { $count } действие
+        [few] { $count } действия
+       *[many] { $count } действий
+    }
+settings-keys-summary-conflicts =
+    { $count ->
+        [one] { $count } конфликт
+        [few] { $count } конфликта
+       *[many] { $count } конфликтов
+    }
+settings-group-bindings = Клавиши
+settings-group-bind-gameplay = Игра
+settings-group-bind-interface = Интерфейс
+settings-group-bind-volume = Громкость
+settings-group-bind-skins = Скины
+settings-keys-left-1 = Левый удар
+settings-keys-left-2 = Левый удар
+settings-keys-right-1 = Правый удар
+settings-keys-right-2 = Правый удар
+settings-keys-smoke-1 = Дым
+settings-keys-smoke-2 = Дым
 settings-keys-toggle-fps = Показать/скрыть счётчик FPS
 settings-keys-volume-up = Громче
 settings-keys-volume-down = Тише
@@ -628,7 +657,7 @@ settings-keys-toggle-mute = Выключить звук
 settings-keys-previous-skin = Предыдущий скин
 settings-keys-next-skin = Следующий скин
 settings-keys-random-skin = Случайный скин
-settings-keys-screenshot = Сделать снимок экрана
+settings-keys-screenshot = Снимок экрана
 settings-general-screenshot-format = Формат снимков
 settings-option-screenshot-format-jpeg = JPEG (меньше)
 settings-option-screenshot-format-png = PNG (без потерь)

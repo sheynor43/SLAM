@@ -31,6 +31,10 @@ pub use view::{KeyLabels, RowLabels, SettingsLabels, SettingsView, StripPlacemen
 pub const MAX_ROWS: usize = 340;
 /// Most sections; rows of later ones go into the last.
 pub const MAX_SECTIONS: usize = 12;
+/// The section of the rows of the key bindings page (ADR-0210): never in the main list, they
+/// show on the page opened by the [`RowKind::Nav`] row, and in the main search's results
+/// under the nav row's section and group. A screen has at most `MAX_SECTIONS - 1` real sections.
+pub const PAGE_SECTION: usize = MAX_SECTIONS - 1;
 
 // The list is laid out on a grid of cells (the theme's `settings_cell` each): every item
 // (section header, group title, row) takes a whole number of cells, so that rows of
@@ -45,6 +49,11 @@ pub const GROUP_TAIL_CELLS: u16 = 2;
 pub const CARD_TAIL_CELLS: u16 = 1;
 /// Cells of a note line.
 pub const NOTE_CELLS: u16 = 4;
+/// Cells of the button that opens the key bindings page.
+pub const NAV_CELLS: u16 = 10;
+/// Cells of a binding plate on the key bindings page, and of the "Unbind there" button.
+pub const PLATE_CELLS: u16 = 14;
+pub const UNBIND_CELLS: u16 = 13;
 /// Cells of a sprite strip (the skin preview): 128 reference pixels at the default cell.
 pub const STRIP_CELLS: u16 = 16;
 /// Cells of a row with its name above its control (slider, dropdown, key, button).
@@ -65,6 +74,9 @@ pub fn row_cells(widget: &RowWidget, hinted: bool) -> u16 {
     match widget {
         RowWidget::Note | RowWidget::Preview => NOTE_CELLS,
         RowWidget::Strip => STRIP_CELLS,
+        RowWidget::Nav => NAV_CELLS,
+        RowWidget::Key(key) if key.compact && hinted => TOGGLE_HINT_CELLS,
+        RowWidget::Key(key) if key.compact => TOGGLE_CELLS,
         RowWidget::Status(_) => NOTE_CELLS,
         RowWidget::Button | RowWidget::Primary | RowWidget::Hold(_) => BUTTON_CELLS,
         RowWidget::Tile => TILE_CELLS,
@@ -160,6 +172,18 @@ pub enum RowKind {
     Key {
         value: KeyValue,
     },
+    /// A row of the key bindings page: the name at the left, the binding's plate at the
+    /// right. `alt`: the second plate of the previous row's line (the primary and the
+    /// alternative binding of an action); a row without one shows its plate in the second
+    /// column. Put in [`PAGE_SECTION`]. Acts as [`RowKind::Key`].
+    Bind {
+        value: KeyValue,
+        alt: bool,
+    },
+    /// The button that opens the key bindings page: its title is the row's label, its
+    /// summary the dynamic label (the text before a line break in the text colour, the rest
+    /// in the danger colour). Takes the section and group of the page's rows in a search.
+    Nav,
     /// A big button that asks the application to do something.
     Button,
     /// A [`RowKind::Button`] in the scheme's solid colour: the group's main action.
@@ -223,6 +247,7 @@ pub struct RowSpec {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RowWidget {
     Key(KeyRow),
+    Nav,
     Button,
     Primary,
     Tile,
@@ -243,6 +268,10 @@ pub enum RowWidget {
 pub struct KeyRow {
     bind: KeyBind,
     value: KeyValue,
+    /// A row of the key bindings page ([`RowKind::Bind`]).
+    compact: bool,
+    /// The second plate of its line.
+    alt: bool,
 }
 
 impl KeyRow {
@@ -252,6 +281,16 @@ impl KeyRow {
 
     pub fn is_listening(&self) -> bool {
         self.bind.is_listening()
+    }
+
+    /// Whether this is a row of the key bindings page.
+    pub fn is_compact(&self) -> bool {
+        self.compact
+    }
+
+    /// Whether this is the second plate of its line.
+    pub fn is_alt(&self) -> bool {
+        self.alt
     }
 }
 
@@ -547,6 +586,57 @@ impl SettingsLayout {
             y: inner.y + (inner.height - height) / 2.0,
             height,
             ..inner
+        }
+    }
+
+    /// The back button of the key bindings page, at the left of its title: a square the
+    /// title's height.
+    pub fn back_button(&self) -> Rect {
+        Rect {
+            width: self.title.height,
+            ..self.title
+        }
+    }
+
+    /// The binding plate of the key bindings page's row at `slot`: `column` 1 is the one at
+    /// the right end (the alternative's, or the only one), 2 the primary's beside it.
+    pub fn plate(&self, slot: usize, column: u8) -> Rect {
+        let inner = self.inner(slot, TOGGLE_CELLS);
+        let width = PLATE_CELLS as f32 * self.cell;
+        let gap = self.theme.widget_pad * self.scale;
+        let height = (4.0 * self.cell).min(inner.height);
+        let right = inner.x + inner.width - width;
+        let x = if column == 2 {
+            right - gap - width
+        } else {
+            right
+        };
+        Rect {
+            x,
+            y: inner.y + (inner.height.min(TOGGLE_CELLS as f32 * self.cell) - height) / 2.0,
+            width,
+            height,
+        }
+    }
+
+    /// The line under the page's row at `slot` that listens or conflicts.
+    pub fn key_hint_line(&self, slot: usize) -> Rect {
+        let inner = self.inner(slot, TOGGLE_HINT_CELLS);
+        Rect {
+            y: inner.y + TOGGLE_CELLS as f32 * self.cell,
+            height: 3.0 * self.cell,
+            ..inner
+        }
+    }
+
+    /// The "Unbind there" button at the right end of [`Self::key_hint_line`].
+    pub fn unbind_button(&self, slot: usize) -> Rect {
+        let line = self.key_hint_line(slot);
+        let width = UNBIND_CELLS as f32 * self.cell;
+        Rect {
+            x: line.x + line.width - width,
+            width,
+            ..line
         }
     }
 
@@ -877,7 +967,13 @@ pub struct SettingsSnapshot {
     /// What the player typed in the search box.
     pub search: SearchQuery,
     /// The list shows the search's results only; a row that does not match is `hidden`.
+    /// Not set on the key bindings page, whose search filters its own rows in place.
     pub searching: bool,
+    /// The key bindings page is open instead of the list.
+    pub page: bool,
+    /// Per key row of the page: the text of its conflict ("D is also Right hit"), empty
+    /// for none ([`SettingsScreen::set_key_conflicts`]).
+    pub key_conflicts: Arc<[Box<str>]>,
     /// Lines scrolled off the top as shown, eased ([`SettingsLayout::scrolled`]).
     pub scroll: f32,
     /// The pointer, target pixels.
@@ -895,6 +991,17 @@ pub struct SettingsSnapshot {
     pub scroll_view: f32,
     /// The scrollbar's thumb is held.
     pub scrollbar_held: bool,
+}
+
+/// The main list's place and search, kept while the key bindings page is open.
+#[derive(Clone, Debug, PartialEq, Default)]
+struct SavedList {
+    search: SearchQuery,
+    scroll: f32,
+    shown: f32,
+    before_search: f32,
+    pinned: Option<usize>,
+    focus: usize,
 }
 
 /// [`SettingsSnapshot::edges`]: the first row of its group.
@@ -930,6 +1037,18 @@ pub struct SettingsScreen {
     hinted: [bool; MAX_ROWS],
     hidden: [bool; MAX_ROWS],
     search: SearchQuery,
+    /// The key bindings page is open: only [`PAGE_SECTION`] rows show, under the page's own
+    /// search.
+    page: bool,
+    /// What the main list was when the page opened, put back when it closes.
+    saved: SavedList,
+    /// The section and group of the nav row, which the page's rows take in the main search.
+    parent: (u8, u16),
+    /// Per row: the lowercased names of its key, which the page's search looks in as well
+    /// ([`SettingsScreen::set_key_texts`]).
+    key_texts: Arc<[Box<str>]>,
+    /// Per row: the text of its conflict, empty for none.
+    key_conflicts: Arc<[Box<str>]>,
     /// Per section: the line of its header, `None` without rows shown.
     headers: [Option<u16>; MAX_SECTIONS],
     /// The number of cells in the list: headers, group titles and rows shown.
@@ -965,7 +1084,16 @@ pub fn widget_of(kind: RowKind) -> RowWidget {
         RowKind::Key { value } => RowWidget::Key(KeyRow {
             bind: KeyBind::new(),
             value,
+            compact: false,
+            alt: false,
         }),
+        RowKind::Bind { value, alt } => RowWidget::Key(KeyRow {
+            bind: KeyBind::new(),
+            value,
+            compact: true,
+            alt,
+        }),
+        RowKind::Nav => RowWidget::Nav,
         RowKind::Button => RowWidget::Button,
         RowKind::Primary => RowWidget::Primary,
         RowKind::Tile => RowWidget::Tile,
@@ -1088,8 +1216,18 @@ impl SettingsScreen {
         let mut section_of = [0_u8; MAX_ROWS];
         let mut groups = [0_u16; MAX_ROWS];
         let len = rows.len().min(MAX_ROWS);
+        let mut parent = (0_u8, 0_u16);
+        let mut parent_found = false;
         for (i, spec) in rows.iter().take(len).enumerate() {
-            section_of[i] = spec.section.min(sections - 1) as u8;
+            section_of[i] = if spec.section == PAGE_SECTION {
+                PAGE_SECTION as u8
+            } else {
+                spec.section.min(sections - 1) as u8
+            };
+            if spec.kind == RowKind::Nav && !parent_found {
+                parent_found = true;
+                parent = (section_of[i], spec.group);
+            }
             groups[i] = spec.group;
             widgets[i] = widget_of(spec.kind);
         }
@@ -1115,6 +1253,11 @@ impl SettingsScreen {
             hinted: [false; MAX_ROWS],
             hidden: [false; MAX_ROWS],
             search: SearchQuery::default(),
+            page: false,
+            saved: SavedList::default(),
+            parent,
+            key_texts: Arc::from([]),
+            key_conflicts: Arc::from([]),
             headers: [None; MAX_SECTIONS],
             lines: 0,
             pinned: None,
@@ -1216,7 +1359,7 @@ impl SettingsScreen {
             hinted: self.hinted,
             hidden: std::array::from_fn(|row| !self.visible(row)),
             slots: self.slots,
-            groups: self.groups,
+            groups: std::array::from_fn(|row| self.group_of(row)),
             edges: self.edges,
             columns: self.columns,
             results: self.results,
@@ -1225,7 +1368,9 @@ impl SettingsScreen {
             keyboard_focus: self.keyboard_focus,
             headers: self.headers,
             search: self.search,
-            searching: self.searching(),
+            searching: self.searching() && !self.page,
+            page: self.page,
+            key_conflicts: Arc::clone(&self.key_conflicts),
             scroll: self.shown,
             pointer: self.pointer,
             dynamic_labels: Arc::clone(&self.dynamic_labels),
@@ -1303,7 +1448,31 @@ impl SettingsScreen {
 
     /// Whether row `row` takes room: not hidden, and matching the search if there is one.
     fn visible(&self, row: usize) -> bool {
-        row < self.len && !self.hidden[row] && (!self.searching() || self.matched[row])
+        if row >= self.len || self.hidden[row] {
+            return false;
+        }
+        // The page shows its own rows; the list shows them only as search results.
+        let on_page = self.is_page_row(row);
+        let place = if self.page {
+            on_page
+        } else {
+            !on_page || self.searching()
+        };
+        place && (!self.searching() || self.matched[row])
+    }
+
+    /// Whether row `row` belongs to the key bindings page.
+    fn is_page_row(&self, row: usize) -> bool {
+        usize::from(self.section_of[row]) == PAGE_SECTION
+    }
+
+    /// The group row `row` is shown in: a page row takes the nav row's in the list's search.
+    fn group_of(&self, row: usize) -> u16 {
+        if self.is_page_row(row) && !self.page {
+            self.parent.1
+        } else {
+            self.groups[row]
+        }
     }
 
     /// Whether row `row` is among the rows shown: all sections are one list.
@@ -1317,18 +1486,7 @@ impl SettingsScreen {
     /// scroll target on it (the search cleared, back where the list was before the search,
     /// with the focus on the first row there). Does not allocate.
     fn refilter(&mut self) {
-        let texts = Arc::clone(&self.texts);
-        // Every word, as typed or as read on the other keyboard layout (ADR-0137).
-        with_term_pairs(&self.search, |terms| {
-            for row in 0..self.len {
-                self.matched[row] = !is_inert(&self.widgets[row])
-                    && texts.get(row).is_some_and(|text| {
-                        terms
-                            .iter()
-                            .all(|&(term, alt)| text.contains(term) || text.contains(alt))
-                    });
-            }
-        });
+        self.compute_matches();
         self.close_dropdowns();
         self.recompute_slots();
         self.pinned = None;
@@ -1346,6 +1504,186 @@ impl SettingsScreen {
         };
         if let Some(row) = first {
             self.focus = row;
+        }
+    }
+
+    /// Which rows match the search. On the key bindings page the names of a row's key count
+    /// as well, and the two plates of a line match together.
+    fn compute_matches(&mut self) {
+        let texts = Arc::clone(&self.texts);
+        let keys = Arc::clone(&self.key_texts);
+        let page = self.page;
+        // Every word, as typed or as read on the other keyboard layout (ADR-0137).
+        with_term_pairs(&self.search, |terms| {
+            let hit = |text: &str| {
+                terms
+                    .iter()
+                    .all(|&(term, alt)| text.contains(term) || text.contains(alt))
+            };
+            for row in 0..self.len {
+                self.matched[row] = !is_inert(&self.widgets[row])
+                    && (texts.get(row).is_some_and(|text| hit(text))
+                        || (page && keys.get(row).is_some_and(|text| hit(text))));
+            }
+        });
+        if page {
+            for row in 1..self.len {
+                if matches!(&self.widgets[row], RowWidget::Key(k) if k.compact && k.alt) {
+                    let either = self.matched[row] || self.matched[row - 1];
+                    self.matched[row] = either;
+                    self.matched[row - 1] = either;
+                }
+            }
+        }
+    }
+
+    /// Opens the key bindings page over the list: the page starts at its top with an empty
+    /// search, on the focused row when that is one of its rows (a result of the list's
+    /// search), else on its first. The list's place, search and focus are kept for
+    /// [`Self::close_page`]. Does not allocate.
+    pub fn open_page(&mut self) {
+        if self.page {
+            return;
+        }
+        let focus = self.focus;
+        let on_page = self.is_page_row(focus);
+        self.saved = SavedList {
+            search: self.search,
+            scroll: self.scroll,
+            shown: self.shown,
+            before_search: self.before_search,
+            pinned: self.pinned,
+            focus,
+        };
+        self.close_dropdowns();
+        self.page = true;
+        self.search = SearchQuery::default();
+        self.before_search = 0.0;
+        self.refilter();
+        self.scroll = 0.0;
+        self.shown = 0.0;
+        self.pinned = None;
+        if on_page && self.shown(focus) {
+            self.focus = focus;
+            self.scroll_to_focus();
+            self.shown = self.scroll;
+        }
+        self.keyboard_focus = true;
+        self.sync_key_hints();
+    }
+
+    /// Closes the key bindings page: the list is as it was, in place and search, with the
+    /// focus where it was (on the nav row, or on the result that opened the page). A
+    /// listening row stops. Does not allocate.
+    pub fn close_page(&mut self) {
+        if !self.page {
+            return;
+        }
+        for row in 0..self.len {
+            if let RowWidget::Key(k) = &mut self.widgets[row] {
+                k.bind.input::<KeyValue>(
+                    KeyBindInput::Back,
+                    &KeyBindLayout::new(Rect::default(), 1.0),
+                );
+            }
+        }
+        self.page = false;
+        let saved = std::mem::take(&mut self.saved);
+        self.search = saved.search;
+        self.compute_matches();
+        self.recompute_slots();
+        self.before_search = saved.before_search;
+        self.scroll = saved.scroll.clamp(0.0, self.max_scroll());
+        self.shown = saved.shown.clamp(0.0, self.max_scroll());
+        self.pinned = saved
+            .pinned
+            .filter(|section| self.header(*section).is_some());
+        self.focus = if self.shown(saved.focus) {
+            saved.focus
+        } else {
+            self.first_at(self.scroll).unwrap_or(0)
+        };
+        self.keyboard_focus = true;
+        self.sync_key_hints();
+    }
+
+    /// Whether the key bindings page is open.
+    pub fn page_open(&self) -> bool {
+        self.page
+    }
+
+    /// Gives the key rows the lowercased names of their keys, which the page's search looks
+    /// in besides the action's name. The application builds the `Arc` off the update
+    /// thread each time a binding changes; a page search in progress is applied again.
+    pub fn set_key_texts(&mut self, texts: Arc<[Box<str>]>) {
+        self.key_texts = texts;
+        if self.page && self.searching() {
+            let (scroll, focus) = (self.scroll, self.focus);
+            self.compute_matches();
+            self.recompute_slots();
+            self.scroll = scroll.clamp(0.0, self.max_scroll());
+            if !self.shown(focus) {
+                self.focus = self.first_shown().unwrap_or(focus);
+            }
+        }
+    }
+
+    /// Gives the key rows their conflicts: the text of row `i`'s ("D is also Right hit"),
+    /// empty for none. A conflicting row gets a red outline and a line with a button under
+    /// it, which answers with [`SettingsAction::ConflictResolved`] taking the key there
+    /// (the other binding is emptied). Does not allocate.
+    pub fn set_key_conflicts(&mut self, conflicts: Arc<[Box<str>]>) {
+        self.key_conflicts = conflicts;
+        self.sync_key_hints();
+    }
+
+    /// The conflict text of key row `row`, empty for none.
+    pub fn key_conflict(&self, row: usize) -> &str {
+        self.key_conflicts.get(row).map_or("", |t| &**t)
+    }
+
+    /// Shows a line under the rows of the page that listen (the keys that end it) or
+    /// conflict, and takes it away again: makes the line's rows taller. Does not allocate.
+    fn sync_key_hints(&mut self) {
+        let mut changed = false;
+        let wants = |screen: &SettingsScreen, row: usize| match &screen.widgets[row] {
+            RowWidget::Key(k) if k.compact => {
+                (k.is_listening() && screen.hotkey_hints) || !screen.key_conflict(row).is_empty()
+            }
+            _ => false,
+        };
+        for row in 0..self.len {
+            let RowWidget::Key(k) = &self.widgets[row] else {
+                continue;
+            };
+            if !k.compact || k.alt {
+                continue;
+            }
+            let pair = matches!(self.widgets.get(row + 1), Some(RowWidget::Key(a)) if row + 1 < self.len && a.compact && a.alt);
+            let on = wants(self, row) || (pair && wants(self, row + 1));
+            for r in [row, row + usize::from(pair)] {
+                if self.hinted[r] != on {
+                    self.hinted[r] = on;
+                    changed = true;
+                }
+            }
+        }
+        // A lone alternative row has no primary to follow.
+        for row in 0..self.len {
+            if let RowWidget::Key(k) = &self.widgets[row]
+                && k.compact
+                && k.alt
+                && !matches!(self.widgets.get(row.wrapping_sub(1)), Some(RowWidget::Key(p)) if p.compact && !p.alt)
+            {
+                let on = wants(self, row);
+                if self.hinted[row] != on {
+                    self.hinted[row] = on;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.recompute_slots();
         }
     }
 
@@ -1527,12 +1865,13 @@ impl SettingsScreen {
     /// Shows or hides the key hints under the search box while a query is typed.
     pub fn set_hotkey_hints(&mut self, shown: bool) {
         self.hotkey_hints = shown;
+        self.sync_key_hints();
     }
 
     /// The cells a section header takes: none in a search's results, which show each group
     /// under its path instead.
     fn head_cells(&self) -> usize {
-        if self.searching() {
+        if self.searching() || self.page {
             0
         } else {
             usize::from(SECTION_HEAD_CELLS)
@@ -1550,30 +1889,56 @@ impl SettingsScreen {
         self.results = 0;
         let mut next = 0_usize;
         let head = self.head_cells();
-        for section in 0..self.sections {
+        let sections = if self.page {
+            PAGE_SECTION..PAGE_SECTION + 1
+        } else {
+            0..self.sections
+        };
+        for section in sections {
             let header = next;
             next += head;
             let mut group = None;
             let mut last: Option<usize> = None;
+            // The last row was a page row that an alternative binding may stand beside.
+            let mut pair_open = false;
             // Link tiles of a group in a run: the second of a pair stands beside the first.
             let mut tiles = 0_usize;
             for row in 0..self.len {
-                if usize::from(self.section_of[row]) != section || !self.visible(row) {
+                if self.section_of(row) != section || !self.visible(row) {
                     continue;
                 }
-                if self.searching() {
+                if self.searching() && !self.page {
                     self.section_counts[section] = self.section_counts[section].saturating_add(1);
                     self.results = self.results.saturating_add(1);
                 }
-                if group != Some(self.groups[row]) {
+                if group != Some(self.group_of(row)) {
                     if let Some(last) = last {
                         self.edges[last] |= EDGE_LAST;
                         next += usize::from(GROUP_TAIL_CELLS);
                     }
                     next += usize::from(GROUP_HEAD_CELLS);
                     self.edges[row] |= EDGE_FIRST;
-                    group = Some(self.groups[row]);
+                    group = Some(self.group_of(row));
                     tiles = 0;
+                    pair_open = false;
+                }
+                if let RowWidget::Key(key) = &self.widgets[row]
+                    && key.compact
+                {
+                    if key.alt
+                        && pair_open
+                        && let Some(first) = last
+                    {
+                        self.slots[row] = self.slots[first];
+                        self.columns[row] = 1;
+                        self.columns[first] = 2;
+                        last = Some(row);
+                        pair_open = false;
+                        continue;
+                    }
+                    pair_open = !key.alt;
+                } else {
+                    pair_open = false;
                 }
                 if matches!(self.widgets[row], RowWidget::Tile) {
                     tiles += 1;
@@ -1595,7 +1960,9 @@ impl SettingsScreen {
             if let Some(last) = last {
                 self.edges[last] |= EDGE_LAST;
                 next += usize::from(GROUP_TAIL_CELLS);
-                self.headers[section] = Some(header.min(usize::from(u16::MAX)) as u16);
+                if !self.page {
+                    self.headers[section] = Some(header.min(usize::from(u16::MAX)) as u16);
+                }
             } else {
                 next = header;
             }
@@ -1732,7 +2099,11 @@ impl SettingsScreen {
     }
 
     fn section_of(&self, row: usize) -> usize {
-        usize::from(self.section_of[row])
+        if self.is_page_row(row) && !self.page {
+            usize::from(self.parent.0)
+        } else {
+            usize::from(self.section_of[row])
+        }
     }
 
     /// The rows of `section` that can take the focus: shown and not notes.
@@ -1841,6 +2212,38 @@ impl SettingsScreen {
         let disabled = self.disabled[row];
         let value = match &mut self.widgets[row] {
             RowWidget::Toggle(_) | RowWidget::Slider(_) if disabled => return None,
+            RowWidget::Nav => {
+                if matches!(
+                    input,
+                    SettingsInput::Activate | SettingsInput::PointerPress { .. }
+                ) {
+                    self.open_page();
+                }
+                return None;
+            }
+            RowWidget::Key(key) if key.compact && !self.page => {
+                // A result of the list's search: it opens the page on this row.
+                if matches!(
+                    input,
+                    SettingsInput::Activate | SettingsInput::PointerPress { .. }
+                ) {
+                    self.open_page();
+                }
+                return None;
+            }
+            RowWidget::Key(key) if key.compact => {
+                // The row was chosen by `row_at`: any press on it starts listening.
+                if matches!(
+                    input,
+                    SettingsInput::Activate | SettingsInput::PointerPress { .. }
+                ) {
+                    key.bind.input::<KeyValue>(
+                        KeyBindInput::Activate,
+                        &KeyBindLayout::new(Rect::default(), layout.scale),
+                    );
+                }
+                return None;
+            }
             RowWidget::Key(key) => {
                 let input = match input {
                     SettingsInput::Activate => KeyBindInput::Activate,
@@ -1923,6 +2326,8 @@ impl SettingsScreen {
             self.scroll_to_focus();
         }
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
+        // A row that started or stopped listening shows or hides its line.
+        self.sync_key_hints();
         action
     }
 
@@ -2011,6 +2416,11 @@ impl SettingsScreen {
                 self.step_tile(matches!(input, SettingsInput::Right));
                 None
             }
+            SettingsInput::Left | SettingsInput::Right if matches!(&self.widgets[self.focus], RowWidget::Key(k) if k.compact) =>
+            {
+                self.step_plate(matches!(input, SettingsInput::Right));
+                None
+            }
             SettingsInput::Left | SettingsInput::Right | SettingsInput::Activate => {
                 self.route(self.focus, input, layout)
             }
@@ -2019,8 +2429,16 @@ impl SettingsScreen {
                 if let Some(row) = self.open_dropdown() {
                     return self.route(row, input, layout);
                 }
-                // As the search on the song select: Escape clears it before it leaves.
-                (!self.clear_search()).then_some(SettingsAction::Close)
+                // As the search on the song select: Escape clears it before it leaves; on the
+                // key bindings page it leaves for the list first.
+                if self.clear_search() {
+                    return None;
+                }
+                if self.page {
+                    self.close_page();
+                    return None;
+                }
+                Some(SettingsAction::Close)
             }
             SettingsInput::Type(c) => {
                 self.type_char(c);
@@ -2067,7 +2485,23 @@ impl SettingsScreen {
                     self.clear_search();
                     return None;
                 }
+                if self.page {
+                    if layout.back_button().contains(x, y) {
+                        self.close_page();
+                        return None;
+                    }
+                    let unbind = self.shown_rows().find(|row| {
+                        !self.key_conflict(*row).is_empty()
+                            && layout.unbind_button(self.slot(*row)).contains(x, y)
+                    });
+                    if let Some(row) = unbind {
+                        self.focus = row;
+                        return self.page_unbind(row);
+                    }
+                }
                 if let Some(section) = layout.tab_at(self.sections, x, y) {
+                    // A section's icon leaves the page for the list.
+                    self.close_page();
                     if !self.searching() {
                         self.switch_section(section);
                     } else if self.section_counts[section] > 0 {
@@ -2088,8 +2522,10 @@ impl SettingsScreen {
                 self.pinned = None;
                 None
             }
-            // Only meaningful while a key row listens.
-            SettingsInput::Captured(_) | SettingsInput::Clear => None,
+            // Captured keys only matter while a key row listens; Delete on a conflicting row
+            // of the page takes its key there, as its button does.
+            SettingsInput::Clear => self.page_unbind(self.focus),
+            SettingsInput::Captured(_) => None,
             SettingsInput::PointerRelease => {
                 let mut action = None;
                 for row in 0..self.len {
@@ -2135,6 +2571,41 @@ impl SettingsScreen {
             self.focus = sibling;
             self.keyboard_focus = true;
         }
+    }
+
+    /// Moves the focus to the other plate of the line the focused page row is in.
+    fn step_plate(&mut self, right: bool) {
+        let (slot, column) = (self.slots[self.focus], self.columns[self.focus]);
+        let want = if right { 1 } else { 2 };
+        if column == 0 || column == want {
+            return;
+        }
+        if let Some(sibling) = (0..self.len).find(|row| {
+            self.visible(*row)
+                && self.slots[*row] == slot
+                && self.columns[*row] == want
+                && matches!(&self.widgets[*row], RowWidget::Key(k) if k.compact)
+        }) {
+            self.focus = sibling;
+            self.keyboard_focus = true;
+        }
+    }
+
+    /// The answer of the page's "Unbind there": the key of row `row` stays, the other
+    /// binding of it is emptied (the application's [`SettingsAction::ConflictResolved`]
+    /// with `apply`). Nothing for a row without a conflict.
+    fn page_unbind(&mut self, row: usize) -> Option<SettingsAction> {
+        if !self.page || row >= self.len || self.key_conflict(row).is_empty() {
+            return None;
+        }
+        let RowWidget::Key(key) = &self.widgets[row] else {
+            return None;
+        };
+        Some(SettingsAction::ConflictResolved {
+            row,
+            key: key.value,
+            apply: true,
+        })
     }
 
     /// While a search runs: scrolls to the results of `section` (its header, which takes no
@@ -2267,15 +2738,36 @@ impl SettingsScreen {
         if !layout.in_content(x, y) {
             return None;
         }
-        self.shown_rows().find(|row| {
-            let slot = self.slot(*row);
-            if matches!(self.widgets[*row], RowWidget::Tile) {
-                return layout
-                    .tile(slot, usize::from(self.columns[*row]))
-                    .contains(x, y);
-            }
-            layout.row_cells(slot, self.cells(*row)).contains(x, y)
-        })
+        self.shown_rows()
+            .find(|row| {
+                let slot = self.slot(*row);
+                if matches!(self.widgets[*row], RowWidget::Tile) {
+                    return layout
+                        .tile(slot, usize::from(self.columns[*row]))
+                        .contains(x, y);
+                }
+                if self.columns[*row] == 1 && self.page {
+                    // The alternative's plate is found with its line's primary.
+                    return false;
+                }
+                layout.row_cells(slot, self.cells(*row)).contains(x, y)
+            })
+            .map(|row| {
+                // A line of two plates: the press goes to the one it is on.
+                if self.page && self.columns[row] == 2 {
+                    let alt = layout.plate(self.slot(row), 1);
+                    if x >= alt.x - layout.card_pad() / 2.0 {
+                        return (0..self.len)
+                            .find(|r| {
+                                self.visible(*r)
+                                    && self.slots[*r] == self.slots[row]
+                                    && self.columns[*r] == 1
+                            })
+                            .unwrap_or(row);
+                    }
+                }
+                row
+            })
     }
 }
 
@@ -2283,3 +2775,5 @@ impl SettingsScreen {
 mod tests;
 #[cfg(test)]
 mod tests_layout;
+#[cfg(test)]
+mod tests_page;

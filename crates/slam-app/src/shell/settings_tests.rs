@@ -462,23 +462,26 @@ fn move_to(x: f32, y: f32) -> InputEvent {
     }
 }
 
-/// Opens the settings on the keys section, focusing the first key row (left, slot 1), past
-/// the mouse toggles and the sensitivity.
+/// Opens the settings on the input section, opens the key bindings page with its button and
+/// focuses its first row (left, slot 1).
 fn on_keys(s: &mut ShellState, snap: &mut ShellSnapshot) {
     opened(s, snap);
-    s.tick(
-        LATER,
-        &[
-            key(KEY_TAB),
-            key(KEY_TAB),
-            key(KEY_DOWN),
-            key(KEY_DOWN),
-            key(KEY_DOWN),
-            key(KEY_DOWN),
-        ],
-        snap,
-    );
+    s.tick(LATER, &[key(KEY_TAB), key(KEY_TAB)], snap);
+    assert_eq!(settings_screen(s).focus(), Row::KeyBindings as usize);
+    s.tick(LATER, &[key(KEY_ENTER)], snap);
+    assert!(settings_screen(s).page_open());
     assert_eq!(settings_screen(s).focus(), Row::LeftKey1 as usize);
+}
+
+/// Presses Down on the open page until `row` has the focus (the plates of a line are one stop).
+fn focus_page_row(s: &mut ShellState, snap: &mut ShellSnapshot, row: Row) {
+    for _ in 0..40 {
+        if settings_screen(s).focus() == row as usize {
+            return;
+        }
+        s.tick(LATER, &[key(KEY_DOWN)], snap);
+    }
+    panic!("{row:?} was not reached");
 }
 
 fn settings_screen(s: &ShellState) -> &SettingsScreen {
@@ -511,6 +514,9 @@ fn a_key_the_menus_do_not_know_is_captured_and_saved_on_close() {
         s.settings().input.slot(Actions::LEFT, 0),
         Some(Input::Key(KEY_Z))
     );
+    // Escape leaves the page, then closes the panel.
+    s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
+    assert!(s.settings_open() && !settings_screen(&s).page_open());
     s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     assert!(!s.settings_open());
     assert_eq!(
@@ -542,7 +548,9 @@ fn escape_while_listening_cancels_and_keeps_the_screen_open() {
     assert!(s.settings_open());
     assert!(!settings_screen(&s).is_listening());
     assert_eq!(*edited(&s), test_settings());
-    // Now it closes.
+    // Then it leaves the page, then it closes.
+    s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
+    assert!(s.settings_open() && !settings_screen(&s).page_open());
     s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     assert!(!s.settings_open());
     assert!(s.take_save_request().is_none());
@@ -576,8 +584,9 @@ fn a_click_starts_listening_and_the_next_press_of_any_button_is_captured() {
     s.tick(LATER * 2, &[], &mut snap);
     let screen = settings_screen(&s);
     let layout = s.settings_layout.scrolled(screen.shown_scroll());
-    let widget = layout.widget(screen.slot(Row::LeftKey2 as usize));
-    let (x, y) = (widget.x + 4.0, widget.y + 4.0);
+    // The alternative plate of the left action's line.
+    let plate = layout.plate(screen.slot(Row::LeftKey2 as usize), 1);
+    let (x, y) = (plate.x + 4.0, plate.y + 4.0);
     s.tick(
         LATER * 2,
         &[
@@ -755,9 +764,7 @@ fn the_fps_hotkey_row_captures_a_key_and_a_gameplay_key_asks() {
     let mut s = state();
     let mut snap = ShellSnapshot::default();
     on_keys(&mut s, &mut snap);
-    let downs = [key(KEY_DOWN); Row::ToggleFpsKey as usize - Row::LeftKey1 as usize];
-    s.tick(LATER, &downs, &mut snap);
-    assert_eq!(settings_screen(&s).focus(), Row::ToggleFpsKey as usize);
+    focus_page_row(&mut s, &mut snap, Row::ToggleFpsKey);
     s.tick(LATER, &[key(KEY_ENTER), key(KEY_F9)], &mut snap);
     assert_eq!(
         edited(&s).hotkeys.toggle_fps,
@@ -916,7 +923,11 @@ fn a_new_folder_brings_its_skins_and_survives_closing_the_screen() {
 /// Opens the settings on the keys section, focused on the high precision toggle.
 fn on_mouse_rows(s: &mut ShellState, snap: &mut ShellSnapshot) -> usize {
     opened(s, snap);
-    s.tick(LATER, &[key(KEY_TAB), key(KEY_TAB), key(KEY_DOWN)], snap);
+    s.tick(
+        LATER,
+        &[key(KEY_TAB), key(KEY_TAB), key(KEY_DOWN), key(KEY_DOWN)],
+        snap,
+    );
     assert_eq!(settings_screen(s).focus(), Row::HighPrecisionMouse as usize);
     Row::HighPrecisionMouse as usize
 }
@@ -1199,7 +1210,8 @@ fn a_key_held_past_its_capture_does_not_walk_until_released() {
         },
     };
     s.tick(LATER, &[up, repeat(KEY_DOWN)], &mut snap);
-    assert_eq!(settings_screen(&s).focus(), Row::LeftKey2 as usize);
+    // The next line of the page: the left action's two plates are one stop.
+    assert_eq!(settings_screen(&s).focus(), Row::RightKey1 as usize);
 }
 
 const KEY_O: u16 = 18;
@@ -1287,9 +1299,7 @@ fn rebinding_the_settings_hotkey_moves_the_toggle() {
     let mut s = state();
     let mut snap = ShellSnapshot::default();
     on_keys(&mut s, &mut snap);
-    let downs = [key(KEY_DOWN); Row::ToggleSettingsKey as usize - Row::LeftKey1 as usize];
-    s.tick(LATER, &downs, &mut snap);
-    assert_eq!(settings_screen(&s).focus(), Row::ToggleSettingsKey as usize);
+    focus_page_row(&mut s, &mut snap, Row::ToggleSettingsKey);
     // The modifiers alone do not end the capture.
     s.tick(
         LATER,
@@ -1309,7 +1319,8 @@ fn rebinding_the_settings_hotkey_moves_the_toggle() {
         &[key_up(KEY_P), key_up(KEY_LCTRL), key_up(KEY_LSHIFT)],
         &mut snap,
     );
-    // Close with Escape: the new binding is in force.
+    // Escape leaves the page and closes the panel: the new binding is in force.
+    s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     assert_eq!(s.settings().hotkeys.toggle_settings, Some(combo));
     let t = 2 * LATER;
@@ -1960,4 +1971,162 @@ fn the_reset_all_hold_resets_the_panel_and_the_close_saves_the_defaults_with_the
         s.settings().audio.master_volume,
         defaults.audio.master_volume
     );
+}
+
+// ---- The key bindings page (ADR-0210) ----
+
+/// A shell with the panel open on the input section, its focus on the key bindings button.
+fn on_input_section(settings: Settings) -> (ShellState, ShellSnapshot) {
+    let mut s = ShellState::new(Theme::default(), 1280.0, 720.0, 1.0).with_settings(settings);
+    s.set_localizer(Arc::new(
+        slam_ui::i18n::Localizer::builtin().expect("the built-in languages"),
+    ));
+    let mut snap = ShellSnapshot::default();
+    opened(&mut s, &mut snap);
+    s.tick(LATER, &[key(KEY_TAB), key(KEY_TAB)], &mut snap);
+    assert_eq!(settings_screen(&s).focus(), Row::KeyBindings as usize);
+    (s, snap)
+}
+
+fn visible_rows(s: &ShellState) -> Vec<Row> {
+    let snap = settings_screen(s).snapshot();
+    Row::ALL
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !snap.hidden[*i])
+        .map(|(_, r)| *r)
+        .collect()
+}
+
+/// D is the right button's key and the FPS counter's hotkey.
+fn shared_key() -> Settings {
+    let mut settings = test_settings();
+    assert!(settings.input.bind(Actions::RIGHT, 0, Input::Key(7)));
+    settings.hotkeys.toggle_fps = Some(Combo::plain(Input::Key(7)));
+    settings
+}
+
+#[test]
+fn the_list_has_the_button_and_the_page_has_the_bindings() {
+    let (mut s, mut snap) = on_input_section(test_settings());
+    let in_list = visible_rows(&s);
+    assert!(in_list.contains(&Row::KeyBindings));
+    assert!(
+        !in_list
+            .iter()
+            .any(|r| r.key_slot().is_some() || *r == Row::ResetKeys)
+    );
+    assert!(in_list.contains(&Row::ScreenshotFormat) && in_list.contains(&Row::MouseButtons));
+    s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+    let on_page = visible_rows(&s);
+    assert!(
+        on_page
+            .iter()
+            .all(|r| r.key_slot().is_some() || *r == Row::ResetKeys)
+    );
+    assert!(on_page.contains(&Row::ScreenshotKey) && on_page.contains(&Row::ResetKeys));
+    // The summary counts the actions (a line of two plates is one).
+    let labels = settings_screen(&s).dynamic_labels();
+    assert_eq!(&*labels[Row::KeyBindings as usize], "14 actions");
+}
+
+#[test]
+fn the_page_opens_and_closes_at_the_same_scroll_with_the_focus_on_the_button() {
+    let (mut s, mut snap) = on_input_section(test_settings());
+    s.tick(LATER * 2, &[], &mut snap);
+    let (scroll, shown) = {
+        let screen = settings_screen(&s);
+        (screen.scroll(), screen.shown_scroll())
+    };
+    s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+    assert!(settings_screen(&s).page_open());
+    assert_eq!(settings_screen(&s).focus(), Row::LeftKey1 as usize);
+    // Escape goes back, not out of the panel.
+    s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
+    assert!(s.settings_open() && !settings_screen(&s).page_open());
+    let screen = settings_screen(&s);
+    assert_eq!(screen.focus(), Row::KeyBindings as usize);
+    assert_eq!((screen.scroll(), screen.shown_scroll()), (scroll, shown));
+}
+
+#[test]
+fn the_page_search_finds_actions_by_name_and_by_key_name() {
+    let (mut s, mut snap) = on_input_section(test_settings());
+    s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+    s.tick(LATER, &[text("smoke")], &mut snap);
+    assert_eq!(visible_rows(&s), vec![Row::SmokeKey1, Row::SmokeKey2]);
+    // Escape clears the search first and stays on the page.
+    s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
+    assert!(settings_screen(&s).page_open() && settings_screen(&s).search().is_empty());
+    // The settings hotkey is Ctrl+O: "ctrl" finds it by its key.
+    s.tick(LATER, &[text("ctrl")], &mut snap);
+    assert!(visible_rows(&s).contains(&Row::ToggleSettingsKey));
+    assert!(!visible_rows(&s).contains(&Row::LeftKey1));
+}
+
+#[test]
+fn a_shared_key_is_marked_and_unbinding_there_takes_it_from_the_other_action() {
+    let (mut s, mut snap) = on_input_section(shared_key());
+    let labels = settings_screen(&s).dynamic_labels();
+    assert_eq!(
+        &*labels[Row::KeyBindings as usize],
+        "14 actions \u{b7} \n1 conflict"
+    );
+    s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+    focus_page_row(&mut s, &mut snap, Row::ToggleFpsKey);
+    assert_eq!(
+        settings_screen(&s).key_conflict(Row::ToggleFpsKey as usize),
+        "D is also Right hit"
+    );
+    s.tick(LATER * 2, &[], &mut snap);
+    let screen = settings_screen(&s);
+    let layout = s.settings_layout.scrolled(screen.shown_scroll());
+    let button = layout.unbind_button(screen.slot(Row::ToggleFpsKey as usize));
+    let (x, y) = (button.x + 4.0, button.y + 4.0);
+    s.tick(
+        LATER * 2,
+        &[
+            move_to(x, y),
+            mouse(MouseButton::Left, true),
+            mouse(MouseButton::Left, false),
+        ],
+        &mut snap,
+    );
+    // The existing resolution: the FPS counter keeps D, the right button loses it.
+    assert_eq!(
+        edited(&s).hotkeys.toggle_fps,
+        Some(Combo::plain(Input::Key(7)))
+    );
+    // (The other slot moved up, as when a slot is emptied.)
+    assert_ne!(
+        edited(&s).input.slot(Actions::RIGHT, 0),
+        Some(Input::Key(7))
+    );
+    let screen = settings_screen(&s);
+    assert!(screen.key_conflict(Row::ToggleFpsKey as usize).is_empty());
+    assert_eq!(
+        &*screen.dynamic_labels()[Row::KeyBindings as usize],
+        "14 actions"
+    );
+}
+
+#[test]
+fn a_binding_found_by_the_lists_search_opens_the_page_on_its_action() {
+    let (mut s, mut snap) = on_input_section(test_settings());
+    s.tick(LATER, &[text("screenshot")], &mut snap);
+    assert!(settings_screen(&s).searching());
+    // The result stands in the list under its own group, with the screenshot options.
+    assert!(visible_rows(&s).contains(&Row::ScreenshotKey));
+    focus_page_row(&mut s, &mut snap, Row::ScreenshotKey);
+    s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+    let screen = settings_screen(&s);
+    assert!(screen.page_open());
+    assert_eq!(screen.focus(), Row::ScreenshotKey as usize);
+    assert!(screen.search().is_empty());
+    // Back to the results as they were.
+    s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
+    let screen = settings_screen(&s);
+    assert!(!screen.page_open() && screen.searching());
+    assert_eq!(screen.search().as_str(), "screenshot");
+    assert_eq!(screen.focus(), Row::ScreenshotKey as usize);
 }
