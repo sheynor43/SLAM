@@ -397,6 +397,34 @@ fn draw_rate_forms() {
 }
 
 #[test]
+fn custom_rates_that_are_no_preset_persist() {
+    let dir = temp_dir("custom-rates");
+    let path = dir.join("slam.toml");
+    let mut s = Settings::default();
+    s.frame.update_hz = 1234.0;
+    s.frame.draw = DrawRate::Hz(750.0);
+    s.frame.menu_draw = DrawRate::Hz(97.0);
+    file::save(&path, &s).unwrap();
+    let loaded = file::load(&path);
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    assert_eq!(loaded.settings.frame.update_hz, 1234.0);
+    assert_eq!(loaded.settings.frame.draw, DrawRate::Hz(750.0));
+    assert_eq!(loaded.settings.frame.menu_draw, DrawRate::Hz(97.0));
+    // The update rate has no unlimited, and out of range values are recovered.
+    let bad = file::from_toml_str("[frame]\nupdate_hz = 9000.0\nmenu_draw = 0\n");
+    assert_eq!(bad.status, LoadStatus::Recovered);
+    assert_eq!(
+        bad.settings.frame.update_hz,
+        Settings::default().frame.update_hz
+    );
+    assert_eq!(
+        bad.settings.frame.menu_draw,
+        Settings::default().frame.menu_draw
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn menu_draw_missing_defaults_and_round_trips() {
     let missing = file::from_toml_str("[frame]\ndraw = 240.0\n");
     assert_eq!(missing.status, LoadStatus::Ok, "{:?}", missing.warnings);
@@ -2477,4 +2505,22 @@ fn the_screenshot_format_and_quality_default_round_trip_and_clamp() {
         bad.settings.general.screenshot_format,
         ScreenshotFormat::Jpeg
     );
+}
+
+#[test]
+fn rates_below_the_minimums_are_clamped_up_when_read() {
+    let low = file::from_toml_str("[frame]\nupdate_hz = 10\ndraw = 1.0\nmenu_draw = 1\n");
+    assert_eq!(low.status, LoadStatus::Ok, "{:?}", low.warnings);
+    assert_eq!(low.settings.frame.update_hz, 250.0);
+    assert_eq!(low.settings.frame.draw, DrawRate::Hz(30.0));
+    assert_eq!(low.settings.frame.menu_draw, DrawRate::Hz(30.0));
+    // At and above the minimums nothing changes; unlimited stays.
+    let ok =
+        file::from_toml_str("[frame]\nupdate_hz = 250\ndraw = 30\nmenu_draw = \"unlimited\"\n");
+    assert_eq!(ok.settings.frame.update_hz, 250.0);
+    assert_eq!(ok.settings.frame.draw, DrawRate::Hz(30.0));
+    assert_eq!(ok.settings.frame.menu_draw, DrawRate::Unlimited);
+    // The setter's check refuses what the file would have raised.
+    assert!(DrawRate::Hz(29.0).validate().is_err());
+    assert!(DrawRate::Hz(30.0).validate().is_ok());
 }

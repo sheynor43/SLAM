@@ -256,6 +256,18 @@ const fn alpha(colour: Color, a: f32) -> Color {
     Color { a, ..colour }
 }
 
+/// The settings panel's size against the one its reference sizes give: lazer's panel is 460
+/// units wide (400 and a 60 sidebar), the reference sizes make it 560.
+pub(crate) const SETTINGS_SCALE: f32 = 460.0 / 560.0;
+
+/// Corner radii in the settings panel, in its reference units (the mockups': cards 12 px,
+/// controls 9, plates and chips 7, tiles and the search field 10, on a panel a tenth narrower).
+pub(crate) const SETTINGS_CONTROL_RADIUS: f32 = 8.5;
+pub(crate) const SETTINGS_CARD_RADIUS: f32 = 11.0;
+pub(crate) const SETTINGS_PLATE_RADIUS: f32 = 6.5;
+pub(crate) const SETTINGS_TILE_RADIUS: f32 = 9.5;
+pub(crate) const SETTINGS_ICON_RADIUS: f32 = 8.0;
+
 /// The tokens menus read. Sizes are given at [`Theme::reference_height`] and scale with the
 /// window height.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -475,6 +487,15 @@ pub struct Theme {
     pub toast_in_ms: f32,
     pub toast_out_ms: f32,
     pub toast_show_ms: f32,
+    /// The toast's action button (a plate on its right): its size, the gap to the text it
+    /// widens the toast by, and the plate's fills.
+    pub toast_action_width: f32,
+    pub toast_action_height: f32,
+    pub toast_action_gap: f32,
+    /// The check mark of a success toast: its side.
+    pub toast_icon: f32,
+    pub toast_action_fill: Color,
+    pub toast_action_hover_fill: Color,
     /// The song select's info panel on another difficulty (ADR-0156): how long its bars and
     /// colour take to move, and its texts to fade in.
     pub song_info_transition_ms: f32,
@@ -574,7 +595,7 @@ pub struct Theme {
     pub widget_knob_pad: f32,
     /// Thickness of a slider's track.
     pub widget_track_height: f32,
-    /// Size of a slider's knob.
+    /// Size of a slider's knob: a circle when both are equal.
     pub widget_knob_width: f32,
     pub widget_knob_height: f32,
     /// Width reserved for a slider's value text, and the gap before it.
@@ -587,6 +608,37 @@ pub struct Theme {
     /// How long a toggle's knob, a slider's fill eased to a keyboard-set value and a
     /// segmented control's plate take to move (ADR-0210); scaled by the animation setting.
     pub control_slide_ms: f32,
+    /// The settings controls' own motion (ADR-0210), all scaled by the animation setting:
+    /// a toggle's knob slides in `toggle_ms`, stretching by `toggle_stretch` of its size
+    /// mid-way (0 when reduced); the faint band under the pointed or focused row fades in
+    /// `row_fade_ms`; the "changed" dot in `changed_dot_ms`.
+    pub toggle_ms: f32,
+    pub toggle_stretch: f32,
+    pub row_fade_ms: f32,
+    pub changed_dot_ms: f32,
+    /// The result counts on the settings strip's icons: they pop in over `settings_badge_ms`
+    /// from `settings_badge_from` of their size (1 when reduced: a fade only), bump by
+    /// `settings_badge_bump` of it when the count changes, and fade out when the search ends.
+    pub settings_badge_ms: f32,
+    pub settings_badge_from: f32,
+    pub settings_badge_bump: f32,
+    /// A slider's grab: the knob's ring and the value bubble fade in `slider_grab_ms`; on
+    /// release, after `slider_chip_delay_ms`, the value chip pops by `slider_chip_pop` of its
+    /// size (0 when reduced) and lights up in the accent for `slider_chip_ms`.
+    pub slider_grab_ms: f32,
+    pub slider_chip_delay_ms: f32,
+    pub slider_chip_ms: f32,
+    pub slider_chip_pop: f32,
+    /// How long the glow of a restart badge flashes after its row changed.
+    pub restart_flash_ms: f32,
+    /// The settings list as the panel opens: each group takes `settings_wave_ms` to rise
+    /// `settings_wave_rise` reference units and fade in, the next one `settings_wave_stagger_ms`
+    /// later (the rise is 0 when reduced; the springy overshoot is for the full mode only).
+    pub settings_wave_ms: f32,
+    pub settings_wave_stagger_ms: f32,
+    pub settings_wave_rise: f32,
+    /// The key bindings page sliding in over the list, and back.
+    pub settings_page_ms: f32,
     /// How long a held confirm button (ADR-0210) takes to fill. Not scaled by the animation
     /// setting and not instant with the animations off: the ring shows time.
     pub hold_confirm_ms: f32,
@@ -635,6 +687,21 @@ pub struct Theme {
     pub settings_label_ratio: f32,
     /// Size of the "after restart" marker.
     pub settings_marker_size: f32,
+    /// The settings list's grid cell: every item of the list is a whole number of cells high
+    /// (ADR-0210).
+    pub settings_cell: f32,
+    /// Width of the strip of section icons at the settings panel's left edge.
+    pub settings_strip_width: f32,
+    /// Gap between the strip and the list, and between the list and the panel's right edge.
+    pub settings_side: f32,
+    /// Padding inside a settings card, at its sides.
+    pub settings_card_pad: f32,
+    /// Size of the subtitle under the settings title.
+    pub settings_subtitle_size: f32,
+    /// Side of the accent square behind a section header's icon.
+    pub settings_section_icon: f32,
+    /// Height of a settings button (ADR-0210: about 54).
+    pub settings_button_height: f32,
     /// Width of the settings panel that slides in from the left (ADR-0095).
     pub settings_panel_width: f32,
     /// How far the screens under the open settings panel move to the right, as a part of
@@ -1096,6 +1163,42 @@ impl Theme {
         }
     }
 
+    /// The theme the settings panel draws with (ADR-0210): its panel is the lowest step of
+    /// the background, its cards the next one (`bg[1]`), and everything a card holds (buttons,
+    /// dropdowns, key plates, the slider's value, tiles) a step clearly above the cards, so
+    /// the ladder the widgets read as `bg[2]`, `bg[3]` is moved up by one step; their idle
+    /// and hover fills follow it.
+    pub fn settings(&self) -> Theme {
+        let bg = [
+            self.bg[0],
+            self.bg[1],
+            self.bg[3],
+            self.bg[4],
+            lighter(self.bg[4], 0.06),
+        ];
+        Theme {
+            // The panel is laid out at [`SETTINGS_SCALE`] of the size the tokens give the
+            // other screens: at menu scale 1 it is as wide as lazer's, 460 units of its
+            // 1024x768 space, every size in it keeping its share.
+            reference_height: self.reference_height / SETTINGS_SCALE,
+            bg,
+            button_fill: alpha(bg[2], 1.0),
+            button_hover_fill: alpha(bg[3], 1.0),
+            // The keys' focus, the tiles' outline and the like take the colour the toggles
+            // and sliders are filled with, not the scheme's second accent.
+            control_accent: self.primary,
+            // Controls' corners, as the mockups': cards, plates and the rest have their own.
+            button_radius: SETTINGS_CONTROL_RADIUS,
+            // The slider's value sits in a chip of at least this width, a gap from the track.
+            widget_value_width: 78.0,
+            widget_value_gap: 14.0,
+            // The link tiles: an icon in a square over the title and a two-line hint.
+            link_tile_icon: 34.0,
+            link_tile_height: 104.0,
+            ..*self
+        }
+    }
+
     /// The theme in `scheme`'s colours at interface scale `ui_scale` (clamped to
     /// [`UI_SCALE_RANGE`]).
     pub fn new(scheme: ColourScheme, ui_scale: f32) -> Theme {
@@ -1286,6 +1389,12 @@ impl Theme {
             toast_in_ms: 400.0,
             toast_out_ms: 250.0,
             toast_show_ms: 5000.0,
+            toast_action_width: 112.0,
+            toast_action_height: 28.0,
+            toast_action_gap: 12.0,
+            toast_icon: 18.0,
+            toast_action_fill: alpha(p.bg[3], 1.0),
+            toast_action_hover_fill: alpha(lighter(p.bg[3], 0.12), 1.0),
             mod_tile_active_darken: 1.2,
             mod_panel_in_ms: 400.0,
             mod_panel_out_ms: 200.0,
@@ -1311,13 +1420,29 @@ impl Theme {
             widget_toggle_height: 28.0,
             widget_knob_pad: 3.0,
             widget_track_height: 6.0,
-            widget_knob_width: 14.0,
-            widget_knob_height: 26.0,
+            widget_knob_width: 16.5,
+            widget_knob_height: 16.5,
             widget_value_width: 96.0,
             widget_value_gap: 16.0,
             widget_accent_fill: alpha(p.primary, 0.85),
             widget_popup_fill: alpha(p.raised(), 0.97),
             control_slide_ms: 180.0,
+            toggle_ms: 150.0,
+            toggle_stretch: 0.35,
+            row_fade_ms: 120.0,
+            changed_dot_ms: 150.0,
+            settings_badge_ms: 220.0,
+            settings_badge_from: 0.6,
+            settings_badge_bump: 0.25,
+            slider_grab_ms: 120.0,
+            slider_chip_delay_ms: 80.0,
+            slider_chip_ms: 250.0,
+            slider_chip_pop: 0.12,
+            restart_flash_ms: 450.0,
+            settings_wave_ms: 330.0,
+            settings_wave_stagger_ms: 60.0,
+            settings_wave_rise: 28.0,
+            settings_page_ms: 250.0,
             hold_confirm_ms: 1000.0,
             hold_cancel_ms: 150.0,
             control_press_scale: 0.96,
@@ -1343,9 +1468,16 @@ impl Theme {
             settings_row_pitch: 52.0,
             settings_label_ratio: 0.45,
             settings_marker_size: 14.0,
+            settings_cell: 8.0,
+            settings_strip_width: 73.0,
+            settings_side: 20.0,
+            settings_card_pad: 12.0,
+            settings_subtitle_size: 14.0,
+            settings_section_icon: 32.0,
+            settings_button_height: 54.0,
             settings_panel_width: 560.0,
             settings_screen_shift: 0.05,
-            settings_panel_fill: alpha(p.panel(), 0.9),
+            settings_panel_fill: alpha(p.background(), 0.9),
             settings_dim_fill: Color {
                 r: 0.0,
                 g: 0.0,
@@ -1703,6 +1835,17 @@ impl Theme {
             results_scroll_ms,
             song_footer_away_ms,
             control_slide_ms,
+            toggle_ms,
+            row_fade_ms,
+            changed_dot_ms,
+            settings_badge_ms,
+            slider_grab_ms,
+            slider_chip_delay_ms,
+            slider_chip_ms,
+            restart_flash_ms,
+            settings_wave_ms,
+            settings_wave_stagger_ms,
+            settings_page_ms,
             hold_cancel_ms,
             tooltip_fade_ms,
         );
@@ -1717,6 +1860,11 @@ impl Theme {
             t.player_scale_from = 1.0;
             t.player_press_scale = 1.0;
             t.control_press_scale = 1.0;
+            t.toggle_stretch = 0.0;
+            t.slider_chip_pop = 0.0;
+            t.settings_badge_from = 1.0;
+            t.settings_badge_bump = 0.0;
+            t.settings_wave_rise = 0.0;
             t.loader_card_from = 1.0;
             t.volume_select_scale = 1.0;
             t.volume_sparks = 0;
@@ -1797,6 +1945,13 @@ pub fn faded(colour: Color, opacity: f32) -> Color {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_slider_knob_is_a_circle() {
+        let theme = Theme::default();
+        assert_eq!(theme.widget_knob_width, theme.widget_knob_height);
+        assert!(theme.widget_knob_width > theme.widget_track_height);
+    }
+
     #[test]
     fn caption_tokens_are_small_and_lighter() {
         let theme = Theme::new(ColourScheme::default(), 1.0);

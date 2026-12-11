@@ -13,6 +13,7 @@ use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 use super::focus::push_focus_ring;
 use super::hold::{HoldAction, HoldConfirm, HoldInput, HoldLayout, HoldShape, HoldView};
 use super::{Look, draw};
+use crate::anim::{Towards, ease_out_cubic};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::settings_screen::icons::{Icon, push_icon};
@@ -410,7 +411,29 @@ pub struct ButtonView {
     glyph: Line,
     hold: HoldView,
     ring: HoldView,
+    /// A big button: its content from the left edge, a larger text, and a mark at the right.
+    left: bool,
+    /// The arrow-out-of-a-box icon at the right: the button opens something outside the game.
+    external: bool,
+    /// How far the hover has come, 0 to 1: the fill fades between its idle and hovered colours.
+    hover: Towards,
+    /// A label that is cut from its start (a path); set by [`ButtonView::with_tail_cut`].
+    tail: Option<TailCut>,
 }
+
+/// The state of a label cut from its start.
+struct TailCut {
+    /// The whole text, of which `label` shows the end.
+    source: String,
+    /// Bytes of `source` kept at most; the end of a longer one is shown.
+    capacity: usize,
+    ellipsis: Line,
+}
+
+const ELLIPSIS: char = '\u{2026}';
+
+/// The hold ring's size over the bare icon it goes round.
+const RING_OVER_ICON: f32 = 1.45;
 
 impl std::fmt::Debug for ButtonView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -442,10 +465,77 @@ impl ButtonView {
             glyph,
             hold: HoldView::new(theme, HoldShape::Bar),
             ring: HoldView::new(theme, HoldShape::Ring),
+            left: false,
+            external: false,
+            hover: Towards::rest(0.0, 0),
+            tail: None,
             theme,
         };
         view.lay_out();
         view
+    }
+
+    /// A big button (ADR-0210): the icon and the text from the left edge, in the size of
+    /// widget texts, and, if `external`, the arrow-out-of-a-box icon at the right (for what
+    /// opens outside the game).
+    pub fn left_aligned(mut self, external: bool) -> ButtonView {
+        self.left = true;
+        self.external = external;
+        self.lay_out();
+        self
+    }
+
+    /// Makes the label one that is cut from its start with an ellipsis when it does not
+    /// fit (the end of a path matters most), and reserves room for `capacity` bytes of it
+    /// so that [`ButtonView::set_label`] does not allocate. Call it off the hot paths.
+    pub fn with_tail_cut(mut self, capacity: usize) -> ButtonView {
+        let mut source = String::with_capacity(capacity + ELLIPSIS.len_utf8());
+        source.push_str(&self.label.text);
+        self.label
+            .text
+            .reserve((capacity + ELLIPSIS.len_utf8()).saturating_sub(self.label.text.len()));
+        self.tail = Some(TailCut {
+            source,
+            capacity,
+            ellipsis: Line::new(&ELLIPSIS.to_string()),
+        });
+        self.lay_out();
+        self
+    }
+
+    /// Shows `text` as the label (the text of a status that changes); lays it out again.
+    pub fn set_label(&mut self, text: &str) {
+        if let Some(tail) = &mut self.tail {
+            if tail.source == text {
+                return;
+            }
+            tail.source.clear();
+            let mut start = text.len().saturating_sub(tail.capacity);
+            while !text.is_char_boundary(start) {
+                start += 1;
+            }
+            if start > 0 {
+                tail.source.push(ELLIPSIS);
+            }
+            tail.source.push_str(&text[start..]);
+            self.lay_out();
+            return;
+        }
+        if self.label.text != text {
+            self.label.text.clear();
+            self.label.text.push_str(text);
+            self.lay_out();
+        }
+    }
+
+    /// The face of the label and the mark.
+    fn face(&self) -> crate::menu::view::Face {
+        if self.left {
+            self.theme
+                .semibold_face(self.theme.widget_text_size * self.scale * 0.85)
+        } else {
+            self.theme.caption_face(self.scale)
+        }
     }
 
     /// The view of [`Button::reset`]: the reset icon, drawn with a ring while held.
@@ -460,17 +550,65 @@ impl ButtonView {
     }
 
     fn lay_out(&mut self) {
-        let face = self.theme.caption_face(self.scale);
-        self.type_setter
-            .lay_out_ellipsis(&mut self.label, face, self.width, 1);
+        let face = self.face();
+        if self.tail.is_some() {
+            self.lay_out_tail(face);
+        } else {
+            self.type_setter
+                .lay_out_ellipsis(&mut self.label, face, self.width, 1);
+        }
         if matches!(self.icon, Some(ButtonIcon::Char(_))) {
             self.type_setter.lay_out_face(&mut self.glyph, face);
+        }
+    }
+
+    /// Lays the label out as the end of the tail cut's source that fits, with an ellipsis
+    /// before it when the head is dropped.
+    fn lay_out_tail(&mut self, face: crate::menu::view::Face) {
+        let Some(tail) = &mut self.tail else {
+            return;
+        };
+        self.label.text.clear();
+        self.label.text.push_str(&tail.source);
+        self.type_setter.lay_out_face(&mut self.label, face);
+        let total = self.label.layout.width();
+        if total <= self.width {
+            return;
+        }
+        self.type_setter.lay_out_face(&mut tail.ellipsis, face);
+        // Drop the head until the rest and an ellipsis fit.
+        let need = total - (self.width - tail.ellipsis.layout.width());
+        let mut cut = self
+            .label
+            .layout
+            .glyphs()
+            .iter()
+            .find(|g| g.x >= need)
+            .map_or(self.label.text.len(), |g| g.cluster as usize)
+            .min(self.label.text.len());
+        while !self.label.text.is_char_boundary(cut) {
+            cut += 1;
+        }
+        self.label.text.replace_range(..cut, "");
+        self.label.text.insert(0, ELLIPSIS);
+        self.type_setter.lay_out_face(&mut self.label, face);
+    }
+
+    /// The side of the external icon's box: its drawing fills three quarters of it.
+    fn mark_side(&self) -> f32 {
+        if self.external {
+            self.face().size * 1.25
+        } else {
+            0.0
         }
     }
 
     fn icon_side(&self) -> f32 {
         match self.icon {
             Some(ButtonIcon::Char(_)) => self.glyph.layout.width(),
+            Some(ButtonIcon::Msdf(_)) if self.left => {
+                self.theme.widget_text_size * self.scale * 0.85 * 1.3
+            }
             Some(ButtonIcon::Msdf(_)) => self.theme.caption_size * self.scale * 1.3,
             None => 0.0,
         }
@@ -520,7 +658,12 @@ impl ButtonView {
         let width = if icon_only {
             0.0
         } else {
-            (layout.bounds.width - 2.0 * pad - self.icon_side() - self.gap()).max(0.0)
+            let mark = if self.external {
+                self.mark_side() + pad
+            } else {
+                0.0
+            };
+            (layout.bounds.width - 2.0 * pad - self.icon_side() - self.gap() - mark).max(0.0)
         };
         if layout.scale != self.scale || width != self.width {
             self.scale = layout.scale;
@@ -530,7 +673,32 @@ impl ButtonView {
         let theme = &self.theme;
         let s = layout.scale;
         let pressed = button.is_pressed();
-        let (fill, ink) = colours(theme, button.kind, button.enabled, button.hovered, pressed);
+        let fade = Theme::ns(theme.control_slide_ms / 2.0);
+        self.hover.aim(
+            f32::from(u8::from(button.hovered)),
+            now_ns,
+            fade,
+            ease_out_cubic,
+        );
+        let hover = self.hover.at(now_ns, fade, ease_out_cubic);
+        let (idle, _) = colours(theme, button.kind, button.enabled, false, pressed);
+        let (hot, ink) = colours(theme, button.kind, button.enabled, true, pressed);
+        let mut fill = if button.hovered || hover > 0.0 {
+            mix(idle, hot, hover)
+        } else {
+            idle
+        };
+        // The reset button is a bare icon (ADR-0210): no plate, dim at rest, bright when
+        // pointed at or focused.
+        let bare = button.kind == ButtonKind::Icon;
+        let mut ink = ink;
+        if bare {
+            fill = Color { a: 0.0, ..fill };
+            if button.enabled {
+                let lit = if button.focused { 1.0 } else { hover };
+                ink = mix(theme.disabled_text, theme.text, lit);
+            }
+        }
         let shrink = if pressed {
             theme.control_press_scale
         } else {
@@ -554,31 +722,51 @@ impl ButtonView {
             );
         }
         if let Some(hold) = &button.hold {
-            let view = if button.kind == ButtonKind::Icon {
-                &self.ring
+            if bare {
+                // A ring round the icon, in the controls' accent, filling while held.
+                let side = (self.icon_side() * RING_OVER_ICON).min(plate.width.min(plate.height));
+                let ring = Rect {
+                    x: plate.x + (plate.width - side) / 2.0,
+                    y: plate.y + (plate.height - side) / 2.0,
+                    width: side,
+                    height: side,
+                };
+                self.ring.push(
+                    shapes,
+                    hold,
+                    &ring,
+                    theme.control_accent,
+                    opacity,
+                    now_ns,
+                    white,
+                    s,
+                );
             } else {
-                &self.hold
-            };
-            view.push(
-                shapes,
-                hold,
-                &plate,
-                Color {
-                    a: 0.55,
-                    ..theme.error
-                },
-                opacity,
-                now_ns,
-                white,
-                s,
-            );
+                self.hold.push(
+                    shapes,
+                    hold,
+                    &plate,
+                    Color {
+                        a: 0.55,
+                        ..theme.error
+                    },
+                    opacity,
+                    now_ns,
+                    white,
+                    s,
+                );
+            }
         }
-        if button.focused {
-            push_focus_ring(shapes, white, &layout.bounds, theme, s);
+        if button.focused && !bare {
+            push_focus_ring(shapes, white, &layout.bounds, theme, s, opacity);
         }
         let ink = faded(ink, opacity);
         let content = self.content_width();
-        let mut x = plate.x + (plate.width - content) / 2.0;
+        let mut x = if self.left {
+            plate.x + pad
+        } else {
+            plate.x + (plate.width - content) / 2.0
+        };
         let (icon_side, gap) = (self.icon_side(), self.gap());
         match self.icon {
             Some(ButtonIcon::Msdf(icon)) => {
@@ -607,5 +795,41 @@ impl ButtonView {
             ];
             crate::text::push_text(text, &self.label.layout, position, ink, glyphs, theme);
         }
+        if self.external {
+            let side = self.mark_side();
+            let rect = Rect {
+                x: plate.x + plate.width - pad - side * 0.9,
+                y: plate.y,
+                width: side,
+                height: plate.height,
+            };
+            push_icon(text, glyphs, &rect, 1.0, ink, Icon::External, theme);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tail_cut_tests {
+    use super::*;
+
+    fn view() -> ButtonView {
+        let registry = Arc::new(FontRegistry::with_builtin());
+        ButtonView::new(registry, Theme::default(), "Not selected", None)
+            .left_aligned(false)
+            .with_tail_cut(512)
+    }
+
+    #[test]
+    fn a_path_too_wide_is_cut_from_its_start_to_fit() {
+        let mut view = view();
+        view.width = 200.0;
+        view.lay_out();
+        view.set_label("/home/someone/games/osu/Songs/a/very/deep/folder");
+        assert!(view.label.text.starts_with(ELLIPSIS), "{}", view.label.text);
+        assert!(view.label.text.ends_with("deep/folder"));
+        assert!(view.label.layout.width() <= 200.0);
+        // A text that fits stands whole.
+        view.set_label("/Songs");
+        assert_eq!(view.label.text, "/Songs");
     }
 }

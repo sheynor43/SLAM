@@ -10,6 +10,7 @@ pub mod corpus;
 mod intro;
 mod offline;
 pub mod preview;
+mod settings;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -26,6 +27,7 @@ use slam_ui::i18n::Localizer;
 use crate::play::scene::{self, PlaySettings, Prepared};
 pub use intro::render_intro;
 use offline::OfflinePlay;
+pub use settings::render_settings;
 
 pub const USAGE: &str = "usage: slam-app screenshot MAP.osu --time MS [--time MS ...] \
                          [--skin DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--out DIR] [--any-renderer]";
@@ -124,7 +126,11 @@ pub fn render(shots: &Shots) -> Result<Vec<Frame>, String> {
     let shots = shots.clone();
     // The context is used from another thread, as the draw thread does (ADR-0018); the
     // surface comes back so it is released before the window.
-    let (frames, surface) = std::thread::spawn(move || draw(SdlGlSurface(context), &shots))
+    let (frames, surface) = std::thread::Builder::new()
+        .name("slam-screenshot-draw".to_owned())
+        .stack_size(intro::DRAW_STACK)
+        .spawn(move || draw(SdlGlSurface(context), &shots))
+        .map_err(|e| format!("the draw thread did not start: {e}"))?
         .join()
         .map_err(|_| "the draw thread panicked".to_owned())?;
     drop(surface);

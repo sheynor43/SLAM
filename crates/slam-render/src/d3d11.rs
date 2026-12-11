@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::ops::Range;
 
-use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Foundation::{HMODULE, RECT};
 use windows::Win32::Graphics::Direct3D::Fxc::{
     D3DCOMPILE_ENABLE_STRICTNESS, D3DCOMPILE_OPTIMIZATION_LEVEL3,
 };
@@ -35,8 +35,8 @@ use windows::core::{HRESULT, Interface, PCSTR, s, w};
 
 use crate::hal::{
     Blend, BufferDesc, BufferKind, Color, DescError, DeviceError, DrawError, Extent, IndexFormat,
-    Limits, MAX_VERTEX_ATTRIBUTES, Origin, PipelineDesc, RenderTargetDesc, Shader, TextureDesc,
-    TextureFormat, TextureUsage, VERTEX_ALIGNMENT, VertexFormat,
+    Limits, MAX_VERTEX_ATTRIBUTES, Origin, PipelineDesc, RenderTargetDesc, ScissorRect, Shader,
+    TextureDesc, TextureFormat, TextureUsage, VERTEX_ALIGNMENT, VertexFormat,
 };
 
 mod swapchain;
@@ -195,6 +195,8 @@ struct State {
     /// The surface's view for the current frame.
     surface: Option<ID3D11RenderTargetView>,
     surface_size: Extent,
+    /// Size of the target of the current pass, the scissor rectangle when none is set.
+    pass_size: Extent,
     /// Raw pointer of the set pipeline's vertex shader, and its vertex stride.
     pipeline: Option<(*mut c_void, u32)>,
     blend: *mut c_void,
@@ -288,6 +290,8 @@ impl<S: D3d11Surface> D3d11Device<S> {
             FillMode: D3D11_FILL_SOLID,
             CullMode: D3D11_CULL_NONE,
             DepthClipEnable: true.into(),
+            // Always on: a pass without a scissor sets one over its whole target (ADR-0211).
+            ScissorEnable: true.into(),
             ..Default::default()
         };
         let sampler = D3D11_SAMPLER_DESC {
@@ -345,6 +349,7 @@ impl<S: D3d11Surface> D3d11Device<S> {
                 uniforms: [std::ptr::null_mut(); UNIFORM_SLOTS],
                 surface: None,
                 surface_size: Extent::default(),
+                pass_size: Extent::default(),
                 pipeline: None,
                 blend: std::ptr::null_mut(),
                 vertex: None,
@@ -1234,7 +1239,30 @@ impl<S: D3d11Surface> crate::hal::Device for D3d11Device<S> {
                     .ClearRenderTargetView(view, &[c.r, c.g, c.b, c.a]);
             }
         }
+        self.state.pass_size = size;
+        self.set_scissor(None);
         size
+    }
+
+    fn set_scissor(&mut self, rect: Option<ScissorRect>) {
+        let size = self.state.pass_size;
+        let r = rect
+            .unwrap_or(ScissorRect {
+                x: 0,
+                y: 0,
+                width: size.width,
+                height: size.height,
+            })
+            .within(size);
+        // Inside the target, whose sides are at most `max_texture_size`: fits an `i32`.
+        let rect = RECT {
+            left: r.x as i32,
+            top: r.y as i32,
+            right: (r.x + r.width) as i32,
+            bottom: (r.y + r.height) as i32,
+        };
+        // SAFETY: a plain state call on the device's own immediate context.
+        unsafe { self.context.RSSetScissorRects(Some(&[rect])) };
     }
 
     fn set_pipeline(&mut self, pipeline: &D3d11Pipeline) {

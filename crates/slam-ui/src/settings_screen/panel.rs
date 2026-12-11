@@ -15,12 +15,18 @@ use crate::widgets::fill;
 /// The panel's width in pixels on a `height`-pixel-high window: the theme's, at most the
 /// window's width.
 pub fn panel_width(width: f32, height: f32, theme: &Theme) -> f32 {
-    (theme.settings_panel_width * theme.scale(height)).min(width)
+    width_in(width, height, &theme.settings())
+}
+
+/// [`panel_width`] for `settings`, the theme [`Theme::settings`] made.
+pub(crate) fn width_in(width: f32, height: f32, settings: &Theme) -> f32 {
+    (settings.settings_panel_width * settings.scale(height)).min(width)
 }
 
 /// The screen's layout inside the panel, at rest (fully in).
 pub fn panel_layout(width: f32, height: f32, theme: &Theme) -> SettingsLayout {
-    SettingsLayout::new(panel_width(width, height, theme), height, theme)
+    let settings = theme.settings();
+    SettingsLayout::new(width_in(width, height, &settings), height, &settings)
 }
 
 /// How far the panel is in: 0 out of sight, 1 fully in. Eased out, from where it was when
@@ -165,6 +171,22 @@ mod tests {
     const MS: u64 = 1_000_000;
 
     #[test]
+    fn the_panel_is_as_wide_as_lazers_and_follows_the_menu_scale() {
+        use crate::theme::ColourScheme;
+        // Lazer's 1024x768 space on 1920x1080 is 1.40625 px a unit; its panel is 460 units.
+        let one = Theme::new(ColourScheme::default(), 1.0);
+        let wide = panel_width(1920.0, 1080.0, &one);
+        assert!((wide - 460.0 * 1080.0 / 768.0).abs() < 1.0, "{wide}");
+        let small = Theme::new(ColourScheme::default(), 0.8);
+        let narrow = panel_width(1920.0, 1080.0, &small);
+        assert!((narrow / wide - 0.8).abs() < 1e-3, "{narrow} {wide}");
+        // The layout inside is as wide, with the strip a 60th of lazer's units.
+        let layout = panel_layout(1920.0, 1080.0, &small);
+        assert!((layout.strip.width - 60.0 * 0.8 * 1080.0 / 768.0).abs() < 1.0);
+        assert!((layout.width() - narrow).abs() < 0.01);
+    }
+
+    #[test]
     fn it_slides_in_eased_and_out_from_where_it_is() {
         let theme = Theme::default();
         let mut motion = PanelMotion::opening(1000 * MS, &theme);
@@ -234,8 +256,8 @@ mod tests {
     #[test]
     fn the_panel_is_the_themes_width_within_the_window() {
         let theme = Theme::default();
-        assert_eq!(panel_width(2000.0, 768.0, &theme), 560.0);
-        assert_eq!(panel_width(500.0, 768.0, &theme), 500.0);
-        assert_eq!(panel_width(4000.0, 1536.0, &theme), 1120.0);
+        assert!((panel_width(2000.0, 768.0, &theme) - 460.0).abs() < 1e-3);
+        assert_eq!(panel_width(400.0, 768.0, &theme), 400.0);
+        assert!((panel_width(4000.0, 1536.0, &theme) - 920.0).abs() < 1e-3);
     }
 }

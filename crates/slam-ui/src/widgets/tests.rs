@@ -1043,10 +1043,55 @@ mod control_tests {
     }
 
     #[test]
+    fn the_dashed_outline_is_short_bars_round_the_rect_within_its_bound() {
+        let mut shapes = slam_render::shape::ShapeBatch::new();
+        push_dashed_outline(&mut shapes, white(), &BOUNDS, 9.0, 1.5, theme().error);
+        let n = shapes.len();
+        assert!(n > 20 && n <= DASHED_OUTLINE_MAX, "{n} bars");
+        // No bar leaves the rect by more than a pixel, and none is longer than a dash plus
+        // its slack.
+        for quad in shapes.vertices().as_chunks::<4>().0 {
+            for v in quad {
+                assert!(
+                    v.position[0] > BOUNDS.x - 4.0 && v.position[0] < BOUNDS.x + BOUNDS.width + 4.0
+                );
+                assert!(
+                    v.position[1] > BOUNDS.y - 4.0
+                        && v.position[1] < BOUNDS.y + BOUNDS.height + 4.0
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_ring_is_a_smooth_arc_that_grows_with_the_hold() {
+        let theme = theme();
+        let l = hold_layout();
+        let mut h = HoldConfirm::new(&theme);
+        h.input(pointer_down(), &l, 0);
+        let ring = HoldView::new(theme, HoldShape::Ring);
+        let at = |now| count(|s| ring.push(s, &h, &BOUNDS, theme.error, 1.0, now, white(), 1.0));
+        // Always the same number of bars: the lit ones just change their colour.
+        assert_eq!(at(100 * MS), at(900 * MS));
+        const { assert!(RING_SEGMENTS >= 90) };
+        let colours = |now: u64| {
+            let mut s = slam_render::shape::ShapeBatch::new();
+            ring.push(&mut s, &h, &BOUNDS, theme.error, 1.0, now, white(), 1.0);
+            s.vertices()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|q| q[0].colour[3] > 0.9)
+                .count()
+        };
+        assert!(colours(800 * MS) > colours(200 * MS));
+    }
+
+    #[test]
     fn the_focus_ring_and_dot_draw_in_the_accent() {
         let theme = theme();
         let mut shapes = slam_render::shape::ShapeBatch::new();
-        push_focus_ring(&mut shapes, white(), &BOUNDS, &theme, 1.0);
+        push_focus_ring(&mut shapes, white(), &BOUNDS, &theme, 1.0, 1.0);
         push_changed_dot(&mut shapes, white(), [10.0, 10.0], &theme, 1.0, 1.0);
         let v = shapes.vertices();
         assert_eq!(v.len(), 8);
@@ -1074,7 +1119,13 @@ mod control_tests {
         assert_eq!(bar_shapes(0), 0);
         assert_eq!(bar_shapes(500 * MS), 1);
         let ring_shapes = count(|s| ring.push(s, &h, &BOUNDS, colour, 1.0, 500 * MS, white(), 1.0));
-        assert_eq!(ring_shapes, RING_DOTS);
+        assert_eq!(ring_shapes, RING_SEGMENTS + 2);
+        // At rest the ring is not drawn.
+        let idle = HoldConfirm::new(&theme);
+        assert_eq!(
+            count(|s| ring.push(s, &idle, &BOUNDS, colour, 1.0, 0, white(), 1.0)),
+            0
+        );
     }
 }
 
@@ -1342,5 +1393,146 @@ mod second_pass_tests {
         let b = Button::reset(&theme);
         assert_eq!(b.kind(), ButtonKind::Icon);
         assert!(b.hold().is_some());
+    }
+
+    fn white_region() -> slam_render::atlas::AtlasRegion {
+        slam_render::atlas::AtlasRegion {
+            texture: slam_render::textures::TextureId(0),
+            origin: slam_render::hal::Origin::new(0, 0),
+            size: slam_render::Extent::new(1, 1),
+            uv: slam_render::atlas::UvRect::FULL,
+        }
+    }
+
+    /// The widest quad of the batch's last `n` shapes.
+    fn last_width(shapes: &slam_render::shape::ShapeBatch) -> f32 {
+        let quad = shapes.vertices().as_chunks::<4>().0.last().unwrap();
+        quad[2].position[0] - quad[0].position[0]
+    }
+
+    #[test]
+    fn the_toggle_knob_stretches_on_its_way_and_is_whole_at_the_ends() {
+        let theme = theme();
+        let view = ToggleView::new(theme);
+        let layout = ToggleLayout::new(
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 300.0,
+                height: 40.0,
+            },
+            &theme,
+            1.0,
+        );
+        let slide = Theme::ns(theme.toggle_ms);
+        let mut t = Toggle::new(false);
+        t.set_at(true, 1000 * MS, slide);
+        let knob_at = |now| {
+            let mut shapes = slam_render::shape::ShapeBatch::new();
+            view.push_at(&mut shapes, &t, &layout, 1.0, white_region(), now);
+            last_width(&shapes)
+        };
+        let (start, mid, end) = (
+            knob_at(1000 * MS),
+            knob_at(1000 * MS + slide / 2),
+            knob_at(1000 * MS + slide),
+        );
+        assert!(mid > start * 1.1, "{start} {mid}");
+        assert!((start - end).abs() < 0.01);
+        // 150 ms by default, and reduced animations do not stretch.
+        assert_eq!(theme.toggle_ms, 150.0);
+        let reduced = theme.with_animations(Animations::Reduced, 1.0);
+        assert_eq!(reduced.toggle_stretch, 0.0);
+    }
+
+    #[test]
+    fn the_segmented_labels_cross_fade_with_the_plate() {
+        use super::super::segmented::label_lit;
+        // The plate on the first segment lights it alone.
+        assert_eq!((label_lit(0.0, 0), label_lit(0.0, 1)), (1.0, 0.0));
+        // Half-way each is half lit; the sum of the two stays whole.
+        assert_eq!((label_lit(0.5, 0), label_lit(0.5, 1)), (0.5, 0.5));
+        let (a, b) = (label_lit(0.25, 0), label_lit(0.25, 1));
+        assert!(a > b && (a + b - 1.0).abs() < 1e-6);
+        // Segments the plate is not near stay dim.
+        assert_eq!(label_lit(0.0, 2), 0.0);
+        // And the plate's slide takes the control token's time.
+        let theme = theme();
+        let slide = Theme::ns(theme.control_slide_ms);
+        let layout = SegmentedLayout::new(
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 300.0,
+                height: 40.0,
+            },
+            2,
+            &theme,
+            1.0,
+        );
+        let mut s = Segmented::new(2, 0);
+        s.input_at(SegmentedInput::Right, &layout, 1000 * MS, slide);
+        let mid = s.plate_at(1000 * MS + slide / 2, slide);
+        assert!(mid > 0.0 && mid < 1.0);
+        assert_eq!(s.plate_at(1000 * MS + slide, slide), 1.0);
+        assert_eq!(theme.control_slide_ms, 180.0);
+    }
+
+    #[test]
+    fn a_grabbed_slider_shows_a_bubble_and_a_released_one_pops_its_chip() {
+        let registry = Arc::new(slam_text::FontRegistry::with_builtin());
+        let theme = theme();
+        let mut view = SliderView::new(registry, theme, 0, "%");
+        let layout = SliderLayout::new(
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 400.0,
+                height: 40.0,
+            },
+            &theme,
+            1.0,
+        );
+        let mut slider = Slider::new(0.0, 100.0, 1.0, 40.0);
+        let shapes_at = |slider: &Slider, now: u64, view: &mut SliderView| {
+            let mut shapes = slam_render::shape::ShapeBatch::new();
+            let mut text = slam_render::sprite::SpriteBatch::new();
+            let mut glyphs = slam_text::glyph_atlas(
+                Arc::new(slam_text::FontRegistry::with_builtin()),
+                &slam_text::GlyphAtlasConfig::new(slam_render::Limits {
+                    max_texture_size: 4096,
+                    max_uniform_block_size: 16384,
+                    max_uniform_buffer_slots: 12,
+                    max_texture_slots: 16,
+                }),
+            )
+            .unwrap();
+            view.push(
+                &mut shapes,
+                &mut text,
+                &mut glyphs,
+                slider,
+                &layout,
+                1.0,
+                white_region(),
+                now,
+            );
+            (shapes.len(), text.len())
+        };
+        let idle = shapes_at(&slider, 1000 * MS, &mut view);
+        slider.input(SliderInput::PointerPress { x: 100.0, y: 20.0 }, &layout);
+        assert!(slider.is_dragging());
+        shapes_at(&slider, 1100 * MS, &mut view);
+        let grabbed = shapes_at(&slider, 1400 * MS, &mut view);
+        assert_eq!(grabbed.0, idle.0 + 2, "the ring and the bubble");
+        slider.input(SliderInput::PointerRelease, &layout);
+        shapes_at(&slider, 1500 * MS, &mut view);
+        // Let go: the ring and the bubble fade away; the chip lights after its delay.
+        let chip_before = view.chip_lit(1500 * MS + 40 * MS);
+        let chip_lit = view.chip_lit(1500 * MS + 90 * MS);
+        let chip_settled = view.chip_lit(1500 * MS + 600 * MS);
+        assert_eq!(chip_before, 0.0, "after its delay only");
+        assert!(chip_lit > 0.8, "{chip_lit}");
+        assert_eq!(chip_settled, 0.0);
     }
 }

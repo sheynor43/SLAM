@@ -2,21 +2,27 @@
 
 use std::sync::Arc;
 
+use slam_render::Color;
 use slam_render::atlas::AtlasRegion;
-use slam_render::shape::ShapeBatch;
+use slam_render::shape::{Shape, ShapeBatch};
 use slam_render::sprite::SpriteBatch;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
-use super::button::{ButtonIcon, ButtonLayout, LinkTile, colours_of_tile};
-use super::focus::push_focus_ring;
+use super::button::{Button, ButtonIcon, ButtonKind, ButtonLayout, LinkTile, colours_of_tile, mix};
 use super::{Look, draw};
+use crate::anim::{Towards, ease_out_cubic};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::settings_screen::icons::push_icon;
-use crate::theme::{Theme, faded};
+use crate::theme::{SETTINGS_ICON_RADIUS, SETTINGS_TILE_RADIUS, Theme, faded};
 
 /// How much smaller than the title the hint is.
 const HINT_SHARE: f32 = 0.85;
+/// The accent's share in the square behind the icon, and the glyph's size in the square.
+const ICON_TINT: f32 = 0.2;
+const ICON_SHARE: f32 = 0.56;
+/// Lines of the hint under the title.
+const HINT_LINES: u32 = 2;
 
 pub struct LinkTileView {
     theme: Theme,
@@ -27,6 +33,8 @@ pub struct LinkTileView {
     glyph: Line,
     title: Line,
     hint: Line,
+    /// How far the hover has come: the fill fades to its hovered colour.
+    hover: Towards,
 }
 
 impl std::fmt::Debug for LinkTileView {
@@ -58,6 +66,7 @@ impl LinkTileView {
             glyph,
             title: Line::new(title),
             hint: Line::new(hint),
+            hover: Towards::rest(0.0, 0),
             theme,
         };
         view.lay_out();
@@ -75,7 +84,7 @@ impl LinkTileView {
         self.type_setter
             .lay_out_ellipsis(&mut self.title, face, self.width, 1);
         self.type_setter
-            .lay_out_ellipsis(&mut self.hint, small, self.width, 1);
+            .lay_out_ellipsis(&mut self.hint, small, self.width, HINT_LINES);
         if matches!(self.icon, ButtonIcon::Char(_)) {
             let big = crate::menu::view::Face {
                 size: self.theme.link_tile_icon * self.scale,
@@ -105,11 +114,12 @@ impl LinkTileView {
         layout: &ButtonLayout,
         opacity: f32,
         white: AtlasRegion,
+        now_ns: u64,
     ) {
         let s = layout.scale;
         let pad = self.theme.widget_pad * s;
         let icon_side = self.theme.link_tile_icon * s;
-        let width = (layout.bounds.width - 3.0 * pad - icon_side).max(0.0);
+        let width = (layout.bounds.width - 2.0 * pad).max(0.0);
         if layout.scale != self.scale || width != self.width {
             self.scale = layout.scale;
             self.width = width;
@@ -117,42 +127,89 @@ impl LinkTileView {
         }
         let theme = &self.theme;
         let button = &tile.button;
-        let (fill, ink) = colours_of_tile(theme, button);
+        let fade = Theme::ns(theme.control_slide_ms / 2.0);
+        self.hover.aim(
+            f32::from(u8::from(button.is_hovered())),
+            now_ns,
+            fade,
+            ease_out_cubic,
+        );
+        let hover = self.hover.at(now_ns, fade, ease_out_cubic);
+        let (hot, ink) = colours_of_tile(theme, button);
+        let fill = if button.is_hovered() || hover > 0.0 {
+            let idle = colours_of_tile(theme, &Button::new(ButtonKind::Normal)).0;
+            mix(idle, hot, hover)
+        } else {
+            hot
+        };
         let b = layout.bounds;
         draw(
             shapes,
             white,
             &b,
             faded(fill, opacity),
-            Look::Round,
+            Look::Radius(SETTINGS_TILE_RADIUS),
             theme,
             s,
         );
-        if button.is_focused() {
-            push_focus_ring(shapes, white, &b, theme, s);
+        if button.is_focused() || button.is_hovered() {
+            // The accent's outline on the tile, inside its edge.
+            shapes.push_shape(&Shape {
+                radius: SETTINGS_TILE_RADIUS * s,
+                outline: (theme.focus_ring_width * s).max(1.0),
+                ..Shape::new(
+                    white.texture,
+                    white.uv,
+                    [b.x, b.y],
+                    [b.width, b.height],
+                    faded(theme.control_accent, opacity),
+                )
+            });
         }
         let icon_rect = Rect {
             x: b.x + pad,
-            y: b.y + (b.height - icon_side) / 2.0,
+            y: b.y + pad,
             width: icon_side,
             height: icon_side,
         };
+        // The icon in a small rounded square tinted with the accent.
+        draw(
+            shapes,
+            white,
+            &icon_rect,
+            faded(
+                Color {
+                    a: ICON_TINT,
+                    ..theme.control_accent
+                },
+                opacity,
+            ),
+            Look::Radius(SETTINGS_ICON_RADIUS),
+            theme,
+            s,
+        );
         let primary = faded(theme.primary_light, opacity);
+        let glyph_rect = Rect {
+            x: icon_rect.x + icon_side * (1.0 - ICON_SHARE) / 2.0,
+            y: icon_rect.y + icon_side * (1.0 - ICON_SHARE) / 2.0,
+            width: icon_side * ICON_SHARE,
+            height: icon_side * ICON_SHARE,
+        };
         match self.icon {
             ButtonIcon::Msdf(icon) => {
-                push_icon(text, glyphs, &icon_rect, 1.0, primary, icon, theme)
+                push_icon(text, glyphs, &glyph_rect, 1.0, primary, icon, theme)
             }
             ButtonIcon::Char(_) => {
                 let position = [
-                    icon_rect.x,
-                    icon_rect.y + (icon_side - self.glyph.layout.height()) / 2.0,
+                    glyph_rect.x,
+                    glyph_rect.y + (glyph_rect.height - self.glyph.layout.height()) / 2.0,
                 ];
                 crate::text::push_text(text, &self.glyph.layout, position, primary, glyphs, theme);
             }
         }
-        let x = icon_rect.x + icon_side + pad;
-        let block = self.title.layout.height() + self.hint.layout.height();
-        let y = b.y + (b.height - block) / 2.0;
+        // The title under the icon, the hint (up to two lines) under it.
+        let x = b.x + pad;
+        let y = icon_rect.y + icon_side + pad * 0.75;
         crate::text::push_text(
             text,
             &self.title.layout,

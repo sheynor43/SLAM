@@ -18,6 +18,9 @@ fn test_settings() -> Settings {
     Settings::default()
 }
 
+/// The time a hold button takes, with margin (the theme's `hold_confirm_ms` is a second).
+const HOLD_NS: u64 = 1_000_000_000;
+
 fn key(scancode: u16) -> InputEvent {
     InputEvent {
         time_ns: 0,
@@ -96,14 +99,15 @@ fn the_frame_section_changes_the_draw_rates() {
     // Audio, offset, keys, layout, skin, frame rates.
     let tabs = [key(KEY_TAB); 5];
     s.tick(LATER, &tabs, &mut snap);
-    // Update rate, gameplay rate: the next option after 1000 Hz is 2000 Hz.
+    // Update rate, gameplay rate: the next notch after 1000 Hz is 2000 Hz.
     s.tick(LATER, &[key(KEY_DOWN), key(KEY_RIGHT)], &mut snap);
     s.tick(LATER, &[key(KEY_DOWN), key(KEY_LEFT)], &mut snap);
     assert_eq!(s.settings().frame.draw, Settings::default().frame.draw);
     s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     let frame = &s.settings().frame;
     assert_eq!(frame.draw, DrawRate::Hz(2000.0));
-    assert_eq!(frame.menu_draw, DrawRate::Hz(360.0));
+    // Below the first 1000 Hz notch the stop is the 60 Hz floor.
+    assert_eq!(frame.menu_draw, DrawRate::Hz(60.0));
     assert_eq!(frame.update_hz, 1000.0);
 }
 
@@ -129,8 +133,11 @@ fn a_released_primary_button_ends_a_slider_drag() {
     let mut s = state();
     let mut snap = ShellSnapshot::default();
     opened(&mut s, &mut snap);
-    let layout = s.settings_layout;
-    let widget = slam_ui::widgets::SliderLayout::new(layout.widget(1), &s.theme, layout.scale);
+    let layout = s
+        .settings_layout
+        .scrolled(settings_screen(&s).shown_scroll());
+    let master = settings_screen(&s).slot(Row::MasterVolume as usize);
+    let widget = slam_ui::widgets::SliderLayout::new(layout.widget(master), &s.theme, layout.scale);
     let (y, x) = (
         widget.hit.y + 2.0,
         widget.track.x + widget.track.width * 0.5,
@@ -172,17 +179,20 @@ fn gameplay_is_visible_while_a_play_is_on_a_layer() {
 }
 
 #[test]
-fn a_shell_started_with_settings_offers_their_custom_rates() {
+fn a_shell_started_with_settings_shows_their_custom_rates_on_the_sliders() {
     let mut settings = Settings::default();
     settings.frame.menu_draw = DrawRate::Hz(75.0);
+    settings.frame.update_hz = 1500.0;
     let s = state().with_settings(settings);
     let specs = s.rows().specs(s.settings());
-    let RowKind::Dropdown { options, selected } = specs[Row::MenuDrawHz as usize].kind else {
-        panic!("a dropdown");
+    let RowKind::Rate { value, .. } = specs[Row::MenuDrawHz as usize].kind else {
+        panic!("a rate slider");
     };
-    // Unlimited, the nine presets and 75 Hz in its place.
-    assert_eq!(options, 11);
-    assert_eq!(selected, 2);
+    assert_eq!(value, 75.0);
+    let RowKind::Rate { value, .. } = specs[Row::UpdateHz as usize].kind else {
+        panic!("a rate slider");
+    };
+    assert_eq!(value, 1500.0);
 }
 
 use crate::settings::DrawRate;
@@ -456,23 +466,26 @@ fn move_to(x: f32, y: f32) -> InputEvent {
     }
 }
 
-/// Opens the settings on the keys section, focusing the first key row (left, slot 1), past
-/// the mouse toggles and the sensitivity.
+/// Opens the settings on the input section, opens the key bindings page with its button and
+/// focuses its first row (left, slot 1).
 fn on_keys(s: &mut ShellState, snap: &mut ShellSnapshot) {
     opened(s, snap);
-    s.tick(
-        LATER,
-        &[
-            key(KEY_TAB),
-            key(KEY_TAB),
-            key(KEY_DOWN),
-            key(KEY_DOWN),
-            key(KEY_DOWN),
-            key(KEY_DOWN),
-        ],
-        snap,
-    );
+    s.tick(LATER, &[key(KEY_TAB), key(KEY_TAB)], snap);
+    assert_eq!(settings_screen(s).focus(), Row::KeyBindings as usize);
+    s.tick(LATER, &[key(KEY_ENTER)], snap);
+    assert!(settings_screen(s).page_open());
     assert_eq!(settings_screen(s).focus(), Row::LeftKey1 as usize);
+}
+
+/// Presses Down on the open page until `row` has the focus (the plates of a line are one stop).
+fn focus_page_row(s: &mut ShellState, snap: &mut ShellSnapshot, row: Row) {
+    for _ in 0..40 {
+        if settings_screen(s).focus() == row as usize {
+            return;
+        }
+        s.tick(LATER, &[key(KEY_DOWN)], snap);
+    }
+    panic!("{row:?} was not reached");
 }
 
 fn settings_screen(s: &ShellState) -> &SettingsScreen {
@@ -505,6 +518,9 @@ fn a_key_the_menus_do_not_know_is_captured_and_saved_on_close() {
         s.settings().input.slot(Actions::LEFT, 0),
         Some(Input::Key(KEY_Z))
     );
+    // Escape leaves the page, then closes the panel.
+    s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
+    assert!(s.settings_open() && !settings_screen(&s).page_open());
     s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     assert!(!s.settings_open());
     assert_eq!(
@@ -536,7 +552,9 @@ fn escape_while_listening_cancels_and_keeps_the_screen_open() {
     assert!(s.settings_open());
     assert!(!settings_screen(&s).is_listening());
     assert_eq!(*edited(&s), test_settings());
-    // Now it closes.
+    // Then it leaves the page, then it closes.
+    s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
+    assert!(s.settings_open() && !settings_screen(&s).page_open());
     s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     assert!(!s.settings_open());
     assert!(s.take_save_request().is_none());
@@ -570,8 +588,9 @@ fn a_click_starts_listening_and_the_next_press_of_any_button_is_captured() {
     s.tick(LATER * 2, &[], &mut snap);
     let screen = settings_screen(&s);
     let layout = s.settings_layout.scrolled(screen.shown_scroll());
-    let widget = layout.widget(screen.slot(Row::LeftKey2 as usize));
-    let (x, y) = (widget.x + 4.0, widget.y + 4.0);
+    // The alternative plate of the left action's line.
+    let plate = layout.plate(screen.slot(Row::LeftKey2 as usize), 1);
+    let (x, y) = (plate.x + 4.0, plate.y + 4.0);
     s.tick(
         LATER * 2,
         &[
@@ -664,7 +683,14 @@ fn the_reset_button_restores_the_default_bindings() {
     assert_ne!(edited(&s).input.bindings, Bindings::default());
     let downs = [key(KEY_DOWN); Row::ResetKeys as usize - Row::LeftKey1 as usize];
     s.tick(LATER, &downs, &mut snap);
+    // A hold: a tap does nothing, Enter held for the time does.
     s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+    assert_ne!(edited(&s).input.bindings, Bindings::default());
+    s.tick(LATER + HOLD_NS / 4, &[key_up(KEY_ENTER)], &mut snap);
+    s.tick(LATER + HOLD_NS, &[], &mut snap);
+    assert_ne!(edited(&s).input.bindings, Bindings::default());
+    s.tick(LATER + HOLD_NS * 2, &[key(KEY_ENTER)], &mut snap);
+    s.tick(LATER + HOLD_NS * 4, &[], &mut snap);
     assert_eq!(edited(&s).input.bindings, Bindings::default());
     let Some(RowWidget::Key(row)) = settings_screen(&s).widget(Row::LeftKey1 as usize) else {
         panic!("a key row");
@@ -742,9 +768,7 @@ fn the_fps_hotkey_row_captures_a_key_and_a_gameplay_key_asks() {
     let mut s = state();
     let mut snap = ShellSnapshot::default();
     on_keys(&mut s, &mut snap);
-    let downs = [key(KEY_DOWN); Row::ToggleFpsKey as usize - Row::LeftKey1 as usize];
-    s.tick(LATER, &downs, &mut snap);
-    assert_eq!(settings_screen(&s).focus(), Row::ToggleFpsKey as usize);
+    focus_page_row(&mut s, &mut snap, Row::ToggleFpsKey);
     s.tick(LATER, &[key(KEY_ENTER), key(KEY_F9)], &mut snap);
     assert_eq!(
         edited(&s).hotkeys.toggle_fps,
@@ -873,6 +897,7 @@ fn a_new_folder_brings_its_skins_and_survives_closing_the_screen() {
     published.change = Some(Box::new(FolderChange {
         songs: Some("/picked/Songs".into()),
         skins: vec!["Alpha".to_owned(), "Beta".to_owned()],
+        texts: None,
     }));
     producer.push(published).unwrap_or_else(|_| panic!("ring"));
     s.tick(LATER, &[], &mut snap);
@@ -903,7 +928,11 @@ fn a_new_folder_brings_its_skins_and_survives_closing_the_screen() {
 /// Opens the settings on the keys section, focused on the high precision toggle.
 fn on_mouse_rows(s: &mut ShellState, snap: &mut ShellSnapshot) -> usize {
     opened(s, snap);
-    s.tick(LATER, &[key(KEY_TAB), key(KEY_TAB), key(KEY_DOWN)], snap);
+    s.tick(
+        LATER,
+        &[key(KEY_TAB), key(KEY_TAB), key(KEY_DOWN), key(KEY_DOWN)],
+        snap,
+    );
     assert_eq!(settings_screen(s).focus(), Row::HighPrecisionMouse as usize);
     Row::HighPrecisionMouse as usize
 }
@@ -922,7 +951,8 @@ fn the_sensitivity_slider_is_locked_with_a_hint_until_high_precision_is_on() {
     assert!(!edited(&s).input.high_precision_mouse);
     assert!(settings_screen(&s).is_disabled(slider));
     assert!(settings_screen(&s).is_hinted(slider));
-    assert!(!settings_screen(&s).is_hinted(toggle));
+    // The toggle always shows what it does.
+    assert!(settings_screen(&s).is_hinted(toggle));
     // The slider does not move while it is locked.
     s.tick(
         LATER,
@@ -930,7 +960,8 @@ fn the_sensitivity_slider_is_locked_with_a_hint_until_high_precision_is_on() {
         &mut snap,
     );
     assert_eq!(edited(&s).input.sensitivity, 1.0);
-    // Turning high precision on unlocks it; the platform warning shows where it applies.
+    // Turning high precision on unlocks it; the toggle's hint (and the platform's warning where
+    // it applies) stays.
     s.tick(
         LATER,
         &[key(KEY_UP), key(KEY_UP), key(KEY_ENTER)],
@@ -939,10 +970,7 @@ fn the_sensitivity_slider_is_locked_with_a_hint_until_high_precision_is_on() {
     assert!(edited(&s).input.high_precision_mouse);
     assert!(!settings_screen(&s).is_disabled(slider));
     assert!(!settings_screen(&s).is_hinted(slider));
-    assert_eq!(
-        settings_screen(&s).is_hinted(toggle),
-        cfg!(any(target_os = "linux", target_os = "macos"))
-    );
+    assert!(settings_screen(&s).is_hinted(toggle));
     s.tick(
         LATER,
         &[key(KEY_DOWN), key(KEY_DOWN), key(KEY_RIGHT)],
@@ -1186,7 +1214,8 @@ fn a_key_held_past_its_capture_does_not_walk_until_released() {
         },
     };
     s.tick(LATER, &[up, repeat(KEY_DOWN)], &mut snap);
-    assert_eq!(settings_screen(&s).focus(), Row::LeftKey2 as usize);
+    // The next line of the page: the left action's two plates are one stop.
+    assert_eq!(settings_screen(&s).focus(), Row::RightKey1 as usize);
 }
 
 const KEY_O: u16 = 18;
@@ -1274,9 +1303,7 @@ fn rebinding_the_settings_hotkey_moves_the_toggle() {
     let mut s = state();
     let mut snap = ShellSnapshot::default();
     on_keys(&mut s, &mut snap);
-    let downs = [key(KEY_DOWN); Row::ToggleSettingsKey as usize - Row::LeftKey1 as usize];
-    s.tick(LATER, &downs, &mut snap);
-    assert_eq!(settings_screen(&s).focus(), Row::ToggleSettingsKey as usize);
+    focus_page_row(&mut s, &mut snap, Row::ToggleSettingsKey);
     // The modifiers alone do not end the capture.
     s.tick(
         LATER,
@@ -1296,7 +1323,8 @@ fn rebinding_the_settings_hotkey_moves_the_toggle() {
         &[key_up(KEY_P), key_up(KEY_LCTRL), key_up(KEY_LSHIFT)],
         &mut snap,
     );
-    // Close with Escape: the new binding is in force.
+    // Escape leaves the page and closes the panel: the new binding is in force.
+    s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     assert_eq!(s.settings().hotkeys.toggle_settings, Some(combo));
     let t = 2 * LATER;
@@ -1498,17 +1526,18 @@ fn pressing_a_feedback_row_asks_to_open_its_page_once() {
     opened(&mut s, &mut snap);
     // The Feedback section is the last: Tab walks to it (the hidden Tablet section is skipped)
     // and focuses its first row.
-    let tabs = [key(KEY_TAB); SECTIONS - 3];
+    let tabs = [key(KEY_TAB); SECTIONS - 2];
     s.tick(LATER, &tabs, &mut snap);
-    assert_eq!(settings_screen(&s).focus(), Row::FeedbackHome as usize);
+    assert_eq!(settings_screen(&s).focus(), Row::FeedbackBug as usize);
     assert_eq!(s.take_feedback_request(), None);
     s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
-    assert_eq!(s.take_feedback_request(), Some(Kind::Github));
-    assert_eq!(s.take_feedback_request(), None);
-    s.tick(LATER, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
     assert_eq!(s.take_feedback_request(), Some(Kind::Bug));
-    s.tick(LATER, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
+    assert_eq!(s.take_feedback_request(), None);
+    // The tiles stand two to a row: Right crosses to the second, Down to the next row.
+    s.tick(LATER, &[key(KEY_RIGHT), key(KEY_ENTER)], &mut snap);
     assert_eq!(s.take_feedback_request(), Some(Kind::Feature));
+    s.tick(LATER, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
+    assert_eq!(s.take_feedback_request(), Some(Kind::Github));
 }
 
 #[test]
@@ -1827,4 +1856,347 @@ fn the_screenshot_row_edits_the_screenshot_slot() {
     );
     assert!(settings.bind_key(KeySlot::ToggleFps, Combo::plain(Input::Key(KEY_F12))));
     assert_eq!(settings.key(KeySlot::Screenshot), None);
+}
+
+/// Walks the focus down the open panel to `row`.
+fn focus_row(s: &mut ShellState, snap: &mut ShellSnapshot, row: Row) {
+    for _ in 0..60 {
+        if settings_screen(s).focus() == row as usize {
+            return;
+        }
+        s.tick(LATER, &[key(KEY_DOWN)], snap);
+    }
+    panic!("the focus never reached {row:?}");
+}
+
+#[test]
+fn the_log_file_button_follows_the_folder_button_and_reaches_the_open_call() {
+    let mut s = state().with_data_dir(Some(std::path::PathBuf::from("/data/slam")));
+    let mut snap = ShellSnapshot::default();
+    s.tick(0, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
+    s.tick(TRANSITION_NS, &[], &mut snap);
+    assert_eq!(Row::OpenLogFile as usize, Row::OpenDataFolder as usize + 1);
+    s.tick(LATER, &[key(KEY_DOWN)], &mut snap);
+    assert_eq!(settings_screen(&s).focus(), Row::OpenLogFile as usize);
+    // The open call is a no-op under test; pressing goes through it, with and without a
+    // known data folder, and the screen stays open.
+    s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+    assert!(s.settings_open());
+    let mut none = state().with_data_dir(None);
+    none.tick(0, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
+    none.tick(TRANSITION_NS, &[], &mut snap);
+    none.tick(LATER, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
+    assert!(none.settings_open());
+}
+
+#[test]
+fn reset_all_puts_every_setting_back_but_the_folders() {
+    let mut s = Settings::default();
+    s.audio.master_volume = 0.2;
+    s.general.effects = false;
+    s.general.menu_scale = 1.4;
+    s.updates.check = false;
+    s.skin.name = Some("Some skin".to_owned());
+    s.paths.songs = Some(std::path::PathBuf::from("/games/osu/Songs"));
+    s.bind_key(
+        KeySlot::Play(Actions::LEFT, 0),
+        Combo::plain(Input::Key(KEY_Q)),
+    );
+    super::reset_all(&mut s);
+    let expected = Settings {
+        paths: slam_settings_paths("/games/osu/Songs"),
+        ..Settings::default()
+    };
+    assert_eq!(s, expected);
+    assert_eq!(s.input.bindings, Bindings::default());
+    assert_eq!(
+        s.audio.master_volume,
+        Settings::default().audio.master_volume
+    );
+}
+
+fn slam_settings_paths(songs: &str) -> crate::settings::model::Paths {
+    crate::settings::model::Paths {
+        songs: Some(std::path::PathBuf::from(songs)),
+    }
+}
+
+#[test]
+fn the_reset_all_hold_resets_the_panel_and_the_close_saves_the_defaults_with_the_folders() {
+    let mut s = state();
+    s.settings.audio.master_volume = 0.2;
+    s.settings.general.effects = false;
+    s.settings.updates.check = false;
+    s.settings.paths.songs = Some(std::path::PathBuf::from("/games/osu/Songs"));
+    let mut snap = ShellSnapshot::default();
+    opened(&mut s, &mut snap);
+    // Back to the General section, then down to its last row.
+    s.tick(LATER, &[key(KEY_PAGE_UP)], &mut snap);
+    focus_row(&mut s, &mut snap, Row::ResetAll);
+    assert_eq!(edited(&s).audio.master_volume, 0.2);
+    // A tap does nothing.
+    s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+    s.tick(LATER + HOLD_NS / 4, &[key_up(KEY_ENTER)], &mut snap);
+    s.tick(LATER + 3 * HOLD_NS, &[], &mut snap);
+    assert_eq!(edited(&s).audio.master_volume, 0.2);
+    // Held to the end it does, and the panel shows the defaults.
+    s.tick(LATER + 4 * HOLD_NS, &[key(KEY_ENTER)], &mut snap);
+    s.tick(LATER + 6 * HOLD_NS, &[], &mut snap);
+    let defaults = Settings::default();
+    assert_eq!(edited(&s).audio.master_volume, defaults.audio.master_volume);
+    assert_eq!(edited(&s).general.effects, defaults.general.effects);
+    assert_eq!(edited(&s).updates, defaults.updates);
+    assert_eq!(
+        edited(&s).paths.songs,
+        Some(std::path::PathBuf::from("/games/osu/Songs"))
+    );
+    let Some(slam_ui::settings_screen::RowWidget::Slider(master)) =
+        settings_screen(&s).widget(Row::MasterVolume as usize)
+    else {
+        panic!("a slider");
+    };
+    assert_eq!(
+        master.value(),
+        (defaults.audio.master_volume * 100.0).round()
+    );
+    // Closing the panel commits and saves them like any other edits.
+    s.tick(
+        LATER + 7 * HOLD_NS,
+        &[key_up(KEY_ENTER), key(KEY_ESCAPE)],
+        &mut snap,
+    );
+    let saved = s.take_save_request().expect("the reset is saved");
+    assert_eq!(saved.audio.master_volume, defaults.audio.master_volume);
+    assert_eq!(
+        saved.paths.songs,
+        Some(std::path::PathBuf::from("/games/osu/Songs"))
+    );
+    assert_eq!(
+        s.settings().audio.master_volume,
+        defaults.audio.master_volume
+    );
+}
+
+// ---- The key bindings page (ADR-0210) ----
+
+/// A shell with the panel open on the input section, its focus on the key bindings button.
+fn on_input_section(settings: Settings) -> (ShellState, ShellSnapshot) {
+    let mut s = ShellState::new(Theme::default(), 1280.0, 720.0, 1.0).with_settings(settings);
+    s.set_localizer(Arc::new(
+        slam_ui::i18n::Localizer::builtin().expect("the built-in languages"),
+    ));
+    let mut snap = ShellSnapshot::default();
+    opened(&mut s, &mut snap);
+    s.tick(LATER, &[key(KEY_TAB), key(KEY_TAB)], &mut snap);
+    assert_eq!(settings_screen(&s).focus(), Row::KeyBindings as usize);
+    (s, snap)
+}
+
+fn visible_rows(s: &ShellState) -> Vec<Row> {
+    let snap = settings_screen(s).snapshot();
+    Row::ALL
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !snap.hidden[*i])
+        .map(|(_, r)| *r)
+        .collect()
+}
+
+/// D is the right button's key and the FPS counter's hotkey.
+fn shared_key() -> Settings {
+    let mut settings = test_settings();
+    assert!(settings.input.bind(Actions::RIGHT, 0, Input::Key(7)));
+    settings.hotkeys.toggle_fps = Some(Combo::plain(Input::Key(7)));
+    settings
+}
+
+#[test]
+fn the_list_has_the_button_and_the_page_has_the_bindings() {
+    let (mut s, mut snap) = on_input_section(test_settings());
+    let in_list = visible_rows(&s);
+    assert!(in_list.contains(&Row::KeyBindings));
+    assert!(
+        !in_list
+            .iter()
+            .any(|r| r.key_slot().is_some() || *r == Row::ResetKeys)
+    );
+    assert!(in_list.contains(&Row::ScreenshotFormat) && in_list.contains(&Row::MouseButtons));
+    s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+    let on_page = visible_rows(&s);
+    assert!(
+        on_page
+            .iter()
+            .all(|r| r.key_slot().is_some() || *r == Row::ResetKeys)
+    );
+    assert!(on_page.contains(&Row::ScreenshotKey) && on_page.contains(&Row::ResetKeys));
+    // The summary counts the actions (a line of two plates is one).
+    let labels = settings_screen(&s).dynamic_labels();
+    assert_eq!(&*labels[Row::KeyBindings as usize], "14 actions");
+}
+
+#[test]
+fn the_page_opens_and_closes_at_the_same_scroll_with_the_focus_on_the_button() {
+    let (mut s, mut snap) = on_input_section(test_settings());
+    s.tick(LATER * 2, &[], &mut snap);
+    let (scroll, shown) = {
+        let screen = settings_screen(&s);
+        (screen.scroll(), screen.shown_scroll())
+    };
+    s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+    assert!(settings_screen(&s).page_open());
+    assert_eq!(settings_screen(&s).focus(), Row::LeftKey1 as usize);
+    // Escape goes back, not out of the panel.
+    s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
+    assert!(s.settings_open() && !settings_screen(&s).page_open());
+    let screen = settings_screen(&s);
+    assert_eq!(screen.focus(), Row::KeyBindings as usize);
+    assert_eq!((screen.scroll(), screen.shown_scroll()), (scroll, shown));
+}
+
+#[test]
+fn the_page_search_finds_actions_by_name_and_by_key_name() {
+    let (mut s, mut snap) = on_input_section(test_settings());
+    s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+    s.tick(LATER, &[text("smoke")], &mut snap);
+    assert_eq!(visible_rows(&s), vec![Row::SmokeKey1, Row::SmokeKey2]);
+    // Escape clears the search first and stays on the page.
+    s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
+    assert!(settings_screen(&s).page_open() && settings_screen(&s).search().is_empty());
+    // The settings hotkey is Ctrl+O: "ctrl" finds it by its key.
+    s.tick(LATER, &[text("ctrl")], &mut snap);
+    assert!(visible_rows(&s).contains(&Row::ToggleSettingsKey));
+    assert!(!visible_rows(&s).contains(&Row::LeftKey1));
+}
+
+#[test]
+fn a_shared_key_is_marked_and_unbinding_there_takes_it_from_the_other_action() {
+    let (mut s, mut snap) = on_input_section(shared_key());
+    let labels = settings_screen(&s).dynamic_labels();
+    assert_eq!(
+        &*labels[Row::KeyBindings as usize],
+        "14 actions \u{b7} \n1 conflict"
+    );
+    s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+    focus_page_row(&mut s, &mut snap, Row::ToggleFpsKey);
+    assert_eq!(
+        settings_screen(&s).key_conflict(Row::ToggleFpsKey as usize),
+        "D is also Right hit"
+    );
+    s.tick(LATER * 2, &[], &mut snap);
+    let screen = settings_screen(&s);
+    let layout = s.settings_layout.scrolled(screen.shown_scroll());
+    let button = layout.unbind_button(screen.slot(Row::ToggleFpsKey as usize));
+    let (x, y) = (button.x + 4.0, button.y + 4.0);
+    s.tick(
+        LATER * 2,
+        &[
+            move_to(x, y),
+            mouse(MouseButton::Left, true),
+            mouse(MouseButton::Left, false),
+        ],
+        &mut snap,
+    );
+    // The existing resolution: the FPS counter keeps D, the right button loses it.
+    assert_eq!(
+        edited(&s).hotkeys.toggle_fps,
+        Some(Combo::plain(Input::Key(7)))
+    );
+    // (The other slot moved up, as when a slot is emptied.)
+    assert_ne!(
+        edited(&s).input.slot(Actions::RIGHT, 0),
+        Some(Input::Key(7))
+    );
+    let screen = settings_screen(&s);
+    assert!(screen.key_conflict(Row::ToggleFpsKey as usize).is_empty());
+    assert_eq!(
+        &*screen.dynamic_labels()[Row::KeyBindings as usize],
+        "14 actions"
+    );
+}
+
+#[test]
+fn a_binding_found_by_the_lists_search_opens_the_page_on_its_action() {
+    let (mut s, mut snap) = on_input_section(test_settings());
+    s.tick(LATER, &[text("screenshot")], &mut snap);
+    assert!(settings_screen(&s).searching());
+    // The result stands in the list under its own group, with the screenshot options.
+    assert!(visible_rows(&s).contains(&Row::ScreenshotKey));
+    focus_page_row(&mut s, &mut snap, Row::ScreenshotKey);
+    s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+    let screen = settings_screen(&s);
+    assert!(screen.page_open());
+    assert_eq!(screen.focus(), Row::ScreenshotKey as usize);
+    assert!(screen.search().is_empty());
+    // Back to the results as they were.
+    s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
+    let screen = settings_screen(&s);
+    assert!(!screen.page_open() && screen.searching());
+    assert_eq!(screen.search().as_str(), "screenshot");
+    assert_eq!(screen.focus(), Row::ScreenshotKey as usize);
+}
+
+#[test]
+fn a_changed_row_is_flagged_and_holding_delete_puts_its_default_back() {
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    opened(&mut s, &mut snap);
+    let master = Row::MasterVolume as usize;
+    assert_eq!(settings_screen(&s).focus(), master);
+    assert!(!settings_screen(&s).is_changed(master));
+    // Left lowers the volume: the row is flagged, and holds the focus, so it has the button.
+    s.tick(LATER, &[key(KEY_LEFT)], &mut snap);
+    assert!(edited(&s).audio.master_volume < Settings::default().audio.master_volume);
+    assert!(settings_screen(&s).is_changed(master));
+    assert_eq!(
+        snap.panel.as_ref().unwrap().settings.reset_row,
+        Some(master)
+    );
+    // A short press of Delete does nothing.
+    // The screen takes its clock from the tick before: a quiet one first.
+    s.tick(2 * LATER, &[], &mut snap);
+    s.tick(2 * LATER + 1, &[key(KEY_DELETE)], &mut snap);
+    s.tick(2 * LATER + HOLD_NS / 4, &[], &mut snap);
+    s.tick(
+        2 * LATER + HOLD_NS / 4 + 1,
+        &[key_up(KEY_DELETE)],
+        &mut snap,
+    );
+    s.tick(2 * LATER + 2 * HOLD_NS, &[], &mut snap);
+    assert!(settings_screen(&s).is_changed(master));
+    // Held to the end, the default comes back, on the screen too.
+    s.tick(3 * LATER, &[], &mut snap);
+    s.tick(3 * LATER + 1, &[key(KEY_DELETE)], &mut snap);
+    s.tick(3 * LATER + HOLD_NS / 2, &[], &mut snap);
+    s.tick(3 * LATER + 2 * HOLD_NS, &[], &mut snap);
+    assert_eq!(
+        edited(&s).audio.master_volume,
+        Settings::default().audio.master_volume
+    );
+    let screen = settings_screen(&s);
+    assert!(!screen.is_changed(master));
+    assert!(matches!(
+        screen.widget(master),
+        Some(RowWidget::Slider(slider)) if slider.value() == 100.0
+    ));
+    s.tick(4 * LATER, &[key_up(KEY_DELETE)], &mut snap);
+}
+
+#[test]
+fn the_latency_line_follows_the_buffer_size_and_the_output_rate() {
+    let mut s =
+        ShellState::new(Theme::default(), 1280.0, 720.0, 1.0).with_settings(test_settings());
+    s.set_localizer(Arc::new(Localizer::builtin().unwrap()));
+    s.set_audio_rate(48_000);
+    let mut snap = ShellSnapshot::default();
+    opened(&mut s, &mut snap);
+    let latency = Row::BufferLatency as usize;
+    let name = |s: &ShellState| settings_screen(s).dynamic_labels()[latency].to_string();
+    let frames = Settings::default().audio.buffer_frames;
+    let ms = f64::from(frames) * 1000.0 / 48_000.0;
+    assert!(name(&s).contains("48 kHz"), "{}", name(&s));
+    assert!(name(&s).starts_with('\u{2248}'));
+    let _ = ms;
+    // The output opens at another rate.
+    s.set_audio_rate(44_100);
+    assert!(name(&s).contains("44.1 kHz"), "{}", name(&s));
 }

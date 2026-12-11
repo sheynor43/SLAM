@@ -28,6 +28,46 @@ impl Color {
     }
 }
 
+/// A scissor rectangle in pixels of the current target, origin at its top left
+/// (ADR-0019, ADR-0211).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScissorRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl ScissorRect {
+    /// The rectangle `x, y, width, height` in pixels, rounded outwards to whole pixels;
+    /// a negative start is cut at 0.
+    pub fn from_f32(x: f32, y: f32, width: f32, height: f32) -> Self {
+        let left = x.floor().max(0.0);
+        let top = y.floor().max(0.0);
+        let right = (x + width).ceil().max(left);
+        let bottom = (y + height).ceil().max(top);
+        // Casts of finite non-negative values; NaN casts to 0.
+        Self {
+            x: left as u32,
+            y: top as u32,
+            width: (right - left) as u32,
+            height: (bottom - top) as u32,
+        }
+    }
+
+    /// The part of the rectangle inside a target of `size`.
+    pub fn within(self, size: Extent) -> Self {
+        let x = self.x.min(size.width);
+        let y = self.y.min(size.height);
+        Self {
+            x,
+            y,
+            width: self.width.min(size.width - x),
+            height: self.height.min(size.height - y),
+        }
+    }
+}
+
 /// Size in pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Extent {
@@ -689,6 +729,15 @@ pub trait Device {
 
     fn set_pipeline(&mut self, pipeline: &Self::Pipeline);
 
+    /// Restricts drawing to `rect` of the current target, or lifts the restriction with
+    /// `None` (ADR-0211). The rectangle holds until the next `set_scissor` or
+    /// [`Device::begin_pass`], which lifts it; the part outside the target is ignored and
+    /// an empty rectangle cuts every draw. Clears are not affected. Only test devices may
+    /// keep this default, which ignores it.
+    fn set_scissor(&mut self, rect: Option<ScissorRect>) {
+        let _ = rect;
+    }
+
     /// Vertices are read from `offset` bytes into `buffer` (a multiple of 4) with the
     /// current pipeline's layout.
     fn set_vertex_buffer(&mut self, buffer: &Self::Buffer, offset: u64) -> Result<(), DrawError>;
@@ -719,6 +768,47 @@ pub trait Device {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scissor_rounds_outwards_and_cuts_a_negative_start() {
+        let r = ScissorRect::from_f32(10.4, -3.0, 20.2, 5.5);
+        assert_eq!(
+            r,
+            ScissorRect {
+                x: 10,
+                y: 0,
+                width: 21,
+                height: 3
+            }
+        );
+        assert_eq!(ScissorRect::from_f32(f32::NAN, 0.0, 1.0, 1.0).x, 0);
+    }
+
+    #[test]
+    fn a_scissor_is_cut_to_its_target() {
+        let r = ScissorRect {
+            x: 90,
+            y: 50,
+            width: 40,
+            height: 80,
+        };
+        assert_eq!(
+            r.within(Extent::new(100, 100)),
+            ScissorRect {
+                x: 90,
+                y: 50,
+                width: 10,
+                height: 50
+            }
+        );
+        let outside = ScissorRect {
+            x: 200,
+            y: 0,
+            width: 5,
+            height: 5,
+        };
+        assert_eq!(outside.within(Extent::new(100, 100)).width, 0);
+    }
 
     const LIMITS: Limits = Limits {
         max_texture_size: 4096,

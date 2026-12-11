@@ -8,8 +8,8 @@ use slam_input::InputWindow;
 use slam_render::gl::{GlDebug, GlDevice};
 use slam_render::{
     Blend, BufferDesc, BufferKind, BufferUpdate, Color, DescError, Device, DeviceError, DrawError,
-    Extent, GlslShader, IndexFormat, PipelineDesc, RenderTargetDesc, Shader, TextureDesc,
-    TextureFormat, TextureUsage, VertexAttribute, VertexFormat, VertexLayout,
+    Extent, GlslShader, IndexFormat, PipelineDesc, RenderTargetDesc, ScissorRect, Shader,
+    TextureDesc, TextureFormat, TextureUsage, VertexAttribute, VertexFormat, VertexLayout,
 };
 use slam_testkit::count_allocs;
 
@@ -239,6 +239,43 @@ fn draws_through_buffers_pipelines_and_targets() {
             .expect("write");
         d.draw(0..3).expect("draw");
         assert_near(pixel(&d, 8, 8, false), [0, 0, 0, 255]);
+
+        // A scissor keeps the draw to the top half, in the target's own top-down rows
+        // (ADR-0211): GL reads rows from the bottom, and the target's row 0 is its top
+        // (the flipped vertex shader, ADR-0019).
+        d.write_buffer(&tint, 0, &floats(&[1.0, 1.0, 1.0, 1.0]))
+            .expect("write");
+        d.begin_pass(Some(&target), Some(Color::BLACK));
+        d.set_pipeline(&opaque);
+        d.set_vertex_buffer(&vertices, 0).expect("vertex buffer");
+        d.set_scissor(Some(ScissorRect {
+            x: 0,
+            y: 0,
+            width: 16,
+            height: 8,
+        }));
+        d.draw(0..3).expect("draw");
+        assert_near(pixel(&d, 8, 2, false), [255, 0, 0, 255]);
+        assert_near(pixel(&d, 8, 12, false), [0, 0, 0, 255]);
+        // A new pass lifts it, and its clear is never cut.
+        d.begin_pass(Some(&target), Some(Color::BLACK));
+        assert_near(pixel(&d, 8, 2, false), [0, 0, 0, 255]);
+        d.draw(0..3).expect("draw");
+        assert_near(pixel(&d, 8, 12, false), [255, 0, 0, 255]);
+        // On the window the top half is the upper rows of the back buffer.
+        d.begin_pass(None, Some(Color::BLACK));
+        d.set_scissor(Some(ScissorRect {
+            x: 0,
+            y: 0,
+            width: 64,
+            height: 32,
+        }));
+        d.draw(0..3).expect("draw");
+        assert_near(pixel(&d, 8, 48, true), [255, 0, 0, 255]);
+        assert_near(pixel(&d, 8, 16, true), [0, 0, 0, 255]);
+        d.set_scissor(None);
+        d.draw(0..3).expect("draw");
+        assert_near(pixel(&d, 8, 16, true), [255, 0, 0, 255]);
 
         // Straight alpha over blue, from the second triangle (vertex buffer offset).
         d.write_buffer(&tint, 0, &floats(&[1.0, 1.0, 1.0, 1.0]))

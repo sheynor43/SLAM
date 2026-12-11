@@ -169,6 +169,7 @@ pub fn interface_views(
                             .unwrap_or_default(),
                     })
                     .collect(),
+                action: text("toast-show-in-folder"),
             },
         ),
         toolbar: slam_ui::toolbar::ToolbarView::new(

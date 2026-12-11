@@ -9,8 +9,8 @@ use glow::HasContext;
 use crate::hal::{
     BindingKind, Blend, BufferDesc, BufferKind, BufferUpdate, Color, DescError, DeviceError,
     DrawError, Extent, IndexFormat, Limits, MAX_VERTEX_ATTRIBUTES, Origin, PipelineDesc,
-    RenderTargetDesc, TextureDesc, TextureFormat, TextureUsage, VERTEX_ALIGNMENT, VertexAttribute,
-    VertexFormat,
+    RenderTargetDesc, ScissorRect, TextureDesc, TextureFormat, TextureUsage, VERTEX_ALIGNMENT,
+    VertexAttribute, VertexFormat,
 };
 
 /// A window's OpenGL context as seen by the renderer. Implemented outside this crate
@@ -145,6 +145,10 @@ struct State {
     layout_dirty: bool,
     /// Bit `n` set: attribute array `n` is enabled.
     enabled_attributes: u32,
+    /// Size of the target of the current pass, to cut scissor rectangles to it.
+    pass_size: Extent,
+    /// `GL_SCISSOR_TEST` is on.
+    scissor: bool,
 }
 
 /// OpenGL 3.3 core device. Created, used and released on the draw thread.
@@ -230,6 +234,8 @@ impl<S: GlSurface> GlDevice<S> {
                 index: None,
                 layout_dirty: false,
                 enabled_attributes: 0,
+                pass_size: Extent::new(0, 0),
+                scissor: false,
             },
         })
     }
@@ -863,12 +869,50 @@ impl<S: GlSurface> crate::hal::Device for GlDevice<S> {
         // SAFETY: the context is current; state calls with valid enums.
         unsafe {
             gl.viewport(0, 0, size.width as i32, size.height as i32);
+            if self.state.scissor {
+                gl.disable(glow::SCISSOR_TEST);
+            }
             if let Some(c) = clear {
                 gl.clear_color(c.r, c.g, c.b, c.a);
                 gl.clear(glow::COLOR_BUFFER_BIT);
             }
         }
+        self.state.scissor = false;
+        self.state.pass_size = size;
         size
+    }
+
+    fn set_scissor(&mut self, rect: Option<ScissorRect>) {
+        let gl = &self.gl;
+        match rect {
+            None => {
+                if self.state.scissor {
+                    // SAFETY: the context is current; a state call with a valid enum.
+                    unsafe { gl.disable(glow::SCISSOR_TEST) };
+                    self.state.scissor = false;
+                }
+            }
+            Some(r) => {
+                let size = self.state.pass_size;
+                let r = r.within(size);
+                // GL counts rows from the bottom of the window. A render target is drawn
+                // with the flipped vertex shader (ADR-0019): its row 0 is already the top.
+                let y = if self.state.target.is_some() {
+                    r.y
+                } else {
+                    size.height - r.y - r.height
+                };
+                // SAFETY: the context is current; the box is inside the target, whose
+                // sides are at most `max_texture_size`, so every value fits an `i32`.
+                unsafe {
+                    if !self.state.scissor {
+                        gl.enable(glow::SCISSOR_TEST);
+                    }
+                    gl.scissor(r.x as i32, y as i32, r.width as i32, r.height as i32);
+                }
+                self.state.scissor = true;
+            }
+        }
     }
 
     fn set_pipeline(&mut self, pipeline: &GlPipeline) {

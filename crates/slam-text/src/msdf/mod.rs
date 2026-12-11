@@ -193,6 +193,15 @@ pub(crate) fn generate_icon(key: GlyphKey) -> Result<Option<GlyphBitmap>, GlyphE
     bitmap_of(pen.finish(), f64::from(GRID), key)
 }
 
+/// Whether the contour union of `icon`'s outline succeeds (it falls back to a slower and
+/// less exact path otherwise).
+#[cfg(test)]
+pub(crate) fn icon_union_resolves(icon: Icon) -> bool {
+    let mut pen = OutlineShapePen::default();
+    icon.draw(&mut pen);
+    union::resolve_union(&pen.finish()).is_ok()
+}
+
 fn bitmap_of(
     shape: self::shape::Shape,
     upem: f64,

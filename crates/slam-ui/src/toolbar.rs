@@ -108,8 +108,10 @@ impl ToolbarLayout {
             width: side,
             height: side,
         };
-        let row_width =
-            SettingsLayout::new(panel_width(width, height, theme), height, theme).content_width();
+        // The popups' rows are as wide as the content of a panel laid out with the theme's own
+        // reference sizes.
+        let old_panel = (theme.settings_panel_width * theme.scale(height)).min(width);
+        let row_width = SettingsLayout::new(old_panel, height, theme).content_width();
         ToolbarLayout {
             bar,
             settings: button(0),

@@ -28,6 +28,7 @@ fn specs() -> Vec<RowSpec> {
         section,
         kind,
         restart_required: false,
+        group: 0,
     };
     vec![
         row(0, RowKind::Toggle { value: true }),

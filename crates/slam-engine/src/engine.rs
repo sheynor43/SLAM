@@ -15,6 +15,11 @@ use crate::stats::EngineCounters;
 use crate::update::{InvalidUpdateConfig, Update, UpdateLoop, UpdateStats, validate_hz};
 use crate::wake::{Waker, wake_pair};
 
+/// Stack of the update and draw threads: 8 MiB (the Linux main thread's size) rather than
+/// Rust's 2 MiB default, as the shell's frames grow large in debug builds. Only reserved
+/// address space; the pages a thread never touches cost nothing.
+const THREAD_STACK: usize = 8 << 20;
+
 /// Update and draw rates offered to the player, in Hz. Any rate between
 /// [`MIN_HZ`](crate::limiter::MIN_HZ) and [`MAX_HZ`](crate::limiter::MAX_HZ) is accepted as well.
 pub const RATE_PRESETS: [f64; 4] = [1000.0, 2000.0, 4000.0, 8000.0];
@@ -167,6 +172,7 @@ impl<U: Update, D: Draw<U::Snapshot>> Engine<U, D> {
             let ended = EndedOnDrop(Arc::clone(&ended));
             std::thread::Builder::new()
                 .name("slam-update".into())
+                .stack_size(THREAD_STACK)
                 .spawn(move || {
                     let _ended = ended;
                     let mut applied = initial_update;
@@ -193,25 +199,28 @@ impl<U: Update, D: Draw<U::Snapshot>> Engine<U, D> {
         });
         // On failure `engine` is dropped, which stops the update thread.
         let ended = EndedOnDrop(ended);
-        engine.draw = Some(std::thread::Builder::new().name("slam-draw".into()).spawn(
-            move || {
-                let _ended = ended;
-                let mut applied = initial_draw;
-                draw_loop.start();
-                while !stop.load(Ordering::Acquire) {
-                    let wanted = draw_rate.mode.load(Ordering::Relaxed);
-                    if wanted != applied {
-                        // Validated by `DrawRateControl::set_mode`.
-                        let _ = draw_loop.set_mode(decode_mode(wanted));
-                        applied = wanted;
+        engine.draw = Some(
+            std::thread::Builder::new()
+                .name("slam-draw".into())
+                .stack_size(THREAD_STACK)
+                .spawn(move || {
+                    let _ended = ended;
+                    let mut applied = initial_draw;
+                    draw_loop.start();
+                    while !stop.load(Ordering::Acquire) {
+                        let wanted = draw_rate.mode.load(Ordering::Relaxed);
+                        if wanted != applied {
+                            // Validated by `DrawRateControl::set_mode`.
+                            let _ = draw_loop.set_mode(decode_mode(wanted));
+                            applied = wanted;
+                        }
+                        draw_loop.step();
+                        counters.set_draw_frames(draw_loop.frames());
                     }
-                    draw_loop.step();
-                    counters.set_draw_frames(draw_loop.frames());
-                }
-                draw_loop.stop();
-                draw_loop
-            },
-        )?);
+                    draw_loop.stop();
+                    draw_loop
+                })?,
+        );
         Ok(engine)
     }
 

@@ -1,0 +1,1192 @@
+//! Screenshots of the settings panel (ADR-0210) in several states, a viewing aid for
+//! comparing it with the design mockups. The panel is driven through a real [`ShellState`]
+//! with key and pointer events, and drawn as the shell draws it (backdrop, panel, the skin
+//! preview over its strip) on a plain background, on the same headless OpenGL as the plays'.
+//! There are no references: the frames are looked at, not compared.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use slam_input::{InputEvent, InputKind, MouseButton, TextChunk};
+use slam_render::shape::ShapeBatch;
+use slam_render::sprite::SpriteBatch;
+use slam_render::upload::TextureLoaderConfig;
+use slam_render::{Device, Extent};
+use slam_text::{FontRegistry, GlyphAtlasConfig, GlyphCache, glyph_atlas};
+use slam_ui::i18n::Localizer;
+use slam_ui::settings_screen::panel::{panel_pose, panel_width, push_backdrop};
+use slam_ui::settings_screen::{RowKind, SettingsView, widget_of};
+use slam_ui::theme::{ColourScheme, Theme};
+use slam_ui::toolbar::{NowPlayingText, Toolbar, ToolbarFrame, ToolbarLabels, ToolbarView};
+
+use super::intro::{Gl, Gpu, draw_clipped_layers, draw_layers, settle, with_headless_gl};
+use super::{Frame, LOAD_TIMEOUT, REFERENCE_RENDERER};
+use crate::settings::{Combo, Mods, Settings};
+use crate::shell::{Row, Rows, ShellSnapshot, ShellState};
+use crate::skin_preview::PreviewView;
+use slam_play::input::Input;
+
+/// Engine time between the shell's ticks while the panel settles.
+const STEP_NS: u64 = 16_000_000;
+/// Long enough for the panel's slide and the list's scroll to end.
+const SETTLE_NS: u64 = 1_500_000_000;
+
+const KEY_ENTER: u16 = 40;
+const KEY_ESCAPE: u16 = 41;
+const KEY_TAB: u16 = 43;
+const KEY_DOWN: u16 = 81;
+const KEY_LEFT: u16 = 80;
+const KEY_UP: u16 = 82;
+const KEY_RIGHT: u16 = 79;
+/// The default right hit key, X.
+const KEY_X: u16 = 27;
+
+/// How many frames of a shot the draw clock moves for, and by how much each.
+const MOVING_FRAMES: u32 = 40;
+const FRAME_NS: u64 = 50_000_000;
+
+/// Where the pointer rests for the `hover-toggle` frame, in window points.
+const HOVER_AT: (f32, f32) = (440.0, 790.0);
+/// Where the update rate's help mark is on the Frame rates frame.
+const HELP_AT: (f32, f32) = (243.0, 326.0);
+
+/// Draws the settings panel over a plain background at each of its states, on a `size`
+/// window, in English. Opens SDL video: one call at a time in a process, on its main thread.
+/// `any_renderer` as in [`super::Shots`].
+pub fn render_settings(
+    size: (u32, u32),
+    any_renderer: bool,
+) -> Result<Vec<(String, Frame)>, String> {
+    let extent = Extent::new(size.0, size.1);
+    with_headless_gl(size, move |device| draw_on(device, extent, any_renderer))
+}
+
+/// The views and what they draw.
+struct Scene {
+    glyphs: GlyphCache,
+    settings: SettingsView,
+    preview: PreviewView,
+    shapes: ShapeBatch,
+    text: SpriteBatch,
+    snapshot: ShellSnapshot,
+    theme: Theme,
+    /// The draw clock in nanoseconds, and how many frames of the shot it has moved for.
+    clock: u64,
+    moved: u32,
+    /// The draw clock does not move: a hold is drawn as it is at that instant.
+    frozen: bool,
+    /// The toolbar and its frame, drawn instead of the panel.
+    toolbar: Option<(ToolbarView, ToolbarFrame)>,
+    /// The notification over the panel, as the shell draws it.
+    toast: slam_ui::toast::ToastView,
+}
+
+/// The shell and its clock.
+struct Driver {
+    shell: ShellState,
+    now: u64,
+}
+
+impl Driver {
+    fn tick(&mut self, events: &[InputEvent], snapshot: &mut ShellSnapshot) {
+        self.now += STEP_NS;
+        self.shell.tick(self.now, events, snapshot);
+    }
+
+    /// Lets the animations end.
+    fn settle(&mut self, snapshot: &mut ShellSnapshot) {
+        for _ in 0..SETTLE_NS / STEP_NS {
+            self.tick(&[], snapshot);
+        }
+    }
+
+    fn press(&mut self, scancodes: &[u16], snapshot: &mut ShellSnapshot) {
+        for &scancode in scancodes {
+            self.tick(&[key(scancode, true)], snapshot);
+            self.tick(&[key(scancode, false)], snapshot);
+        }
+    }
+
+    fn screen(&self) -> Result<&slam_ui::settings_screen::SettingsScreen, String> {
+        self.shell
+            .settings_screen()
+            .ok_or_else(|| "the settings panel is not open".to_owned())
+    }
+
+    /// Presses Tab until the focus is in `section`.
+    fn tab_to(&mut self, section: usize, snapshot: &mut ShellSnapshot) -> Result<(), String> {
+        for _ in 0..24 {
+            if self.screen()?.section() == section {
+                return Ok(());
+            }
+            self.press(&[KEY_TAB], snapshot);
+        }
+        Err(format!("section {section} was not reached"))
+    }
+
+    /// Goes to the section of `row` and presses Down until it has the focus.
+    fn focus_row(&mut self, row: Row, snapshot: &mut ShellSnapshot) -> Result<(), String> {
+        let settings = Settings::default();
+        let section = Rows::new(&settings).specs(&settings)[row as usize].section;
+        self.tab_to(section, snapshot)?;
+        self.focus_page_row(row, snapshot)
+    }
+
+    /// Presses Down on the open key page until `row` has the focus.
+    fn focus_page_row(&mut self, row: Row, snapshot: &mut ShellSnapshot) -> Result<(), String> {
+        for _ in 0..60 {
+            let focus = self.screen()?.focus();
+            if focus == row as usize {
+                return Ok(());
+            }
+            // The rows are in the order of the enum: Up when the focus is past it.
+            self.press(
+                &[if focus > row as usize {
+                    KEY_UP
+                } else {
+                    KEY_DOWN
+                }],
+                snapshot,
+            );
+        }
+        Err(format!("{row:?} was not reached"))
+    }
+}
+
+fn key(scancode: u16, down: bool) -> InputEvent {
+    InputEvent {
+        time_ns: 0,
+        kind: InputKind::Key { scancode, down },
+    }
+}
+
+fn typed(text: &str) -> Result<InputEvent, String> {
+    Ok(InputEvent {
+        time_ns: 0,
+        kind: InputKind::Text(TextChunk::new(text).ok_or("the text is too long")?),
+    })
+}
+
+fn draw_on(
+    device: &mut Gl,
+    size: Extent,
+    any_renderer: bool,
+) -> Result<Vec<(String, Frame)>, String> {
+    let driver = device.driver_info();
+    if !any_renderer && !driver.contains(REFERENCE_RENDERER) {
+        return Err(format!(
+            "the references are drawn on {REFERENCE_RENDERER}, not {driver}"
+        ));
+    }
+    let theme = Theme::default();
+    let (mut scene, mut driver) = build(device, theme, size)?;
+    let mut gpu = Gpu::new(device)?;
+    let mut frames = states(device, &mut gpu, &mut scene, &mut driver, size);
+    // The same panel at the user's menu scale of 0.8: it is smaller by as much.
+    if let Ok(frames) = &mut frames {
+        let small = Theme::new(ColourScheme::default(), 0.8);
+        match build(device, small, size).and_then(|(mut scene, mut driver)| {
+            audio(device, &mut gpu, &mut scene, &mut driver, size)
+        }) {
+            Ok(frame) => frames.push(("audio-0.8".to_owned(), frame)),
+            Err(e) => {
+                gpu.destroy(device);
+                return Err(format!("audio-0.8: {e}"));
+            }
+        }
+    }
+    // Long names wrap: the panel in Russian, a few sections.
+    if let Ok(frames) = &mut frames {
+        for tab in [0, 1, 3, 4, 5, 6, 7] {
+            match build_in(device, theme, size, "ru").and_then(|(mut scene, mut driver)| {
+                let mut snapshot = std::mem::take(&mut scene.snapshot);
+                driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+                driver.settle(&mut snapshot);
+                driver.tab_to(tab, &mut snapshot)?;
+                driver.settle(&mut snapshot);
+                scene.snapshot = snapshot;
+                shoot_frame(device, &mut gpu, &mut scene, size)
+            }) {
+                Ok(frame) => frames.push((format!("ru-{tab}"), frame)),
+                Err(e) => {
+                    gpu.destroy(device);
+                    return Err(format!("ru-{tab}: {e}"));
+                }
+            }
+        }
+    }
+    // The controls' and the panel's motion, at fixed times after the input that starts it.
+    if let Ok(frames) = &mut frames {
+        match motion(device, &mut gpu, size) {
+            Ok(more) => frames.extend(more),
+            Err(e) => {
+                gpu.destroy(device);
+                return Err(format!("motion: {e}"));
+            }
+        }
+    }
+    // The toolbar's quick settings: a slider and a toggle, in the toolbar's own scale.
+    if let Ok(frames) = &mut frames {
+        for (name, row, kind) in [
+            (
+                "toolbar-slider",
+                Row::MasterVolume,
+                RowKind::Slider {
+                    min: 0.0,
+                    max: 100.0,
+                    step: 1.0,
+                    value: 70.0,
+                },
+            ),
+            (
+                "toolbar-toggle",
+                Row::MenuMusic,
+                RowKind::Toggle { value: true },
+            ),
+        ] {
+            match build(device, theme, size)
+                .and_then(|(scene, _)| toolbar_popup(device, &mut gpu, scene, size, row, kind))
+            {
+                Ok(frame) => frames.push((name.to_owned(), frame)),
+                Err(e) => {
+                    gpu.destroy(device);
+                    return Err(format!("{name}: {e}"));
+                }
+            }
+        }
+    }
+    gpu.destroy(device);
+    frames
+}
+
+fn mouse(x: f32, y: f32) -> InputEvent {
+    InputEvent {
+        time_ns: 0,
+        kind: InputKind::MouseMove { x, y },
+    }
+}
+
+fn wheel(y: f32) -> InputEvent {
+    InputEvent {
+        time_ns: 0,
+        kind: InputKind::MouseWheel { x: 0.0, y },
+    }
+}
+
+fn button(down: bool) -> InputEvent {
+    InputEvent {
+        time_ns: 0,
+        kind: InputKind::MouseButton {
+            button: MouseButton::Left,
+            down,
+        },
+    }
+}
+
+/// The draw clock goes on to `to`, drawing a frame at least every 200 ms: the panel, which
+/// the shell draws every frame, is never "not drawn" for long (that would be a new opening).
+fn advance(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    scene: &mut Scene,
+    size: Extent,
+    to: u64,
+) -> Result<(), String> {
+    const GAP: u64 = 200_000_000;
+    while to.saturating_sub(scene.clock) > GAP {
+        scene.clock += GAP;
+        draw_panel(device, gpu, scene, size)?;
+    }
+    scene.clock = to;
+    draw_panel(device, gpu, scene, size)
+}
+
+/// Shoots the scene as it is `after_ms` after `from`, on a clock that does not move.
+#[allow(clippy::too_many_arguments)]
+fn shoot_at(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    scene: &mut Scene,
+    driver: &mut Driver,
+    snapshot: &mut ShellSnapshot,
+    size: Extent,
+    name: String,
+    from: u64,
+    after_ms: u64,
+) -> Result<(String, Frame), String> {
+    scene.snapshot = std::mem::take(snapshot);
+    // The first frame after the input is drawn at the input's time, as the shell draws every
+    // frame: what animates from the first frame it sees starts there.
+    if scene.clock <= from {
+        scene.clock = from;
+        draw_panel(device, gpu, scene, size)?;
+    }
+    advance(device, gpu, scene, size, from + after_ms * 1_000_000)?;
+    scene.frozen = true;
+    let frame = shoot_frame(device, gpu, scene, size).map_err(|e| format!("{name}: {e}"));
+    *snapshot = std::mem::take(&mut scene.snapshot);
+    let _ = driver;
+    Ok((name, frame?))
+}
+
+/// The panel opening, and each control's and the page's motion, at fixed times.
+fn motion(device: &mut Gl, gpu: &mut Gpu, size: Extent) -> Result<Vec<(String, Frame)>, String> {
+    let theme = Theme::default();
+    let mut frames = Vec::new();
+    // The groups rise one after another as the panel opens.
+    {
+        let (mut scene, mut driver) = build(device, theme, size)?;
+        let mut snapshot = std::mem::take(&mut scene.snapshot);
+        driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+        driver.settle(&mut snapshot);
+        scene.clock = driver.now;
+        let from = driver.now;
+        for ms in [0, 100, 200, 350, 600] {
+            let name = format!("wave-{ms}");
+            frames.push(shoot_at(
+                device,
+                gpu,
+                &mut scene,
+                &mut driver,
+                &mut snapshot,
+                size,
+                name,
+                from,
+                ms,
+            )?);
+        }
+    }
+    // The Audio section: a toggle, a slider and a restart row, then the Input section's page.
+    let (mut scene, mut driver) = build(device, theme, size)?;
+    let mut snapshot = std::mem::take(&mut scene.snapshot);
+    driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+    driver.settle(&mut snapshot);
+    scene.clock = driver.now;
+    // Let the wave end, then go to the section on the draw clock's pace too.
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + 1_200_000_000)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    // The update clock catches up with the draw clock.
+    driver.now = scene.clock;
+    driver.tab_to(1, &mut snapshot)?;
+    driver.settle(&mut snapshot);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    // The toggle.
+    driver.focus_page_row(Row::MenuMusic, &mut snapshot)?;
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[key(KEY_ENTER, true)], &mut snapshot);
+    driver.tick(&[key(KEY_ENTER, false)], &mut snapshot);
+    for ms in [60, 100, 160] {
+        let name = format!("toggle-{ms}");
+        frames.push(shoot_at(
+            device,
+            gpu,
+            &mut scene,
+            &mut driver,
+            &mut snapshot,
+            size,
+            name,
+            from,
+            ms,
+        )?);
+    }
+    // The slider: grab, drag, let go.
+    driver.settle(&mut snapshot);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    driver.tick(&[mouse(280.0, 349.0)], &mut snapshot);
+    driver.settle(&mut snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[button(true)], &mut snapshot);
+    driver.tick(&[mouse(300.0, 349.0)], &mut snapshot);
+    frames.push(shoot_at(
+        device,
+        gpu,
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        size,
+        "slider-grab".to_owned(),
+        from,
+        200,
+    )?);
+    let released = scene.clock + STEP_NS;
+    driver.now = driver.now.max(scene.clock);
+    driver.tick(&[button(false)], &mut snapshot);
+    for ms in [80, 130, 400] {
+        let name = format!("slider-release-{ms}");
+        frames.push(shoot_at(
+            device,
+            gpu,
+            &mut scene,
+            &mut driver,
+            &mut snapshot,
+            size,
+            name,
+            released,
+            ms,
+        )?);
+    }
+    // The slider is changed and has the focus: the reset button, idle, pointed at, held.
+    driver.settle(&mut snapshot);
+    driver.tick(&[mouse(0.0, 0.0)], &mut snapshot);
+    driver.settle(&mut snapshot);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[], &mut snapshot);
+    frames.push(shoot_at(
+        device,
+        gpu,
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        size,
+        "reset-idle".to_owned(),
+        from,
+        300,
+    )?);
+    let reset = {
+        let screen = driver.screen()?;
+        let row = screen.focus();
+        let layout = slam_ui::settings_screen::panel::panel_layout(
+            size.width as f32,
+            size.height as f32,
+            &scene.theme,
+        )
+        .scrolled(screen.shown_scroll());
+        layout
+            .reset_button_for(
+                screen.slot(row),
+                screen.cells(row),
+                false,
+                screen.is_hinted(row),
+            )
+            .centre()
+    };
+    driver.now = driver.now.max(scene.clock);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[mouse(reset[0], reset[1])], &mut snapshot);
+    frames.push(shoot_at(
+        device,
+        gpu,
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        size,
+        "reset-hover".to_owned(),
+        from,
+        250,
+    )?);
+    let from = scene.clock + STEP_NS;
+    driver.now = driver.now.max(scene.clock);
+    driver.tick(&[button(true)], &mut snapshot);
+    for ms in [250, 550] {
+        let name = format!("reset-hold-{ms}");
+        frames.push(shoot_at(
+            device,
+            gpu,
+            &mut scene,
+            &mut driver,
+            &mut snapshot,
+            size,
+            name,
+            from,
+            ms,
+        )?);
+    }
+    driver.now = driver.now.max(scene.clock);
+    driver.tick(&[button(false), mouse(0.0, 0.0)], &mut snapshot);
+    driver.settle(&mut snapshot);
+    // A restart row changes: its badge flashes.
+    driver.focus_row(Row::Intro, &mut snapshot)?;
+    driver.settle(&mut snapshot);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[key(KEY_ENTER, true)], &mut snapshot);
+    driver.tick(&[key(KEY_ENTER, false)], &mut snapshot);
+    for ms in [60, 150] {
+        let name = format!("restart-flash-{ms}");
+        frames.push(shoot_at(
+            device,
+            gpu,
+            &mut scene,
+            &mut driver,
+            &mut snapshot,
+            size,
+            name,
+            from,
+            ms,
+        )?);
+    }
+    // Another section: the marker slides and the list scrolls.
+    driver.settle(&mut snapshot);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tab_to(3, &mut snapshot)?;
+    let first = frames.len();
+    let _ = first;
+    frames.push(shoot_at(
+        device,
+        gpu,
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        size,
+        "section-100".to_owned(),
+        from,
+        100,
+    )?);
+    // The key bindings page slides in.
+    driver.settle(&mut snapshot);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[key(KEY_ENTER, true)], &mut snapshot);
+    driver.tick(&[key(KEY_ENTER, false)], &mut snapshot);
+    for ms in [60, 125, 200] {
+        let name = format!("page-open-{ms}");
+        frames.push(shoot_at(
+            device,
+            gpu,
+            &mut scene,
+            &mut driver,
+            &mut snapshot,
+            size,
+            name,
+            from,
+            ms,
+        )?);
+    }
+    driver.settle(&mut snapshot);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[key(KEY_ESCAPE, true)], &mut snapshot);
+    driver.tick(&[key(KEY_ESCAPE, false)], &mut snapshot);
+    frames.push(shoot_at(
+        device,
+        gpu,
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        size,
+        "page-close-100".to_owned(),
+        from,
+        100,
+    )?);
+    // The skin list: open (the check on the selected skin, the field's height), scrolled
+    // by a row mid-animation, and right after it closes (no ring left behind).
+    driver.settle(&mut snapshot);
+    driver.focus_row(Row::Skin, &mut snapshot)?;
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    driver.settle(&mut snapshot);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[], &mut snapshot);
+    frames.push(shoot_at(
+        device,
+        gpu,
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        size,
+        "skin-open-check".to_owned(),
+        from,
+        400,
+    )?);
+    driver.now = driver.now.max(scene.clock);
+    let from = driver.now + STEP_NS;
+    for _ in 0..8 {
+        driver.tick(&[key(KEY_DOWN, true)], &mut snapshot);
+        driver.tick(&[key(KEY_DOWN, false)], &mut snapshot);
+    }
+    let from = from.max(driver.now - 16 * STEP_NS);
+    frames.push(shoot_at(
+        device,
+        gpu,
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        size,
+        "skin-scroll-60".to_owned(),
+        from,
+        60,
+    )?);
+    driver.now = driver.now.max(scene.clock);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[key(KEY_ESCAPE, true)], &mut snapshot);
+    driver.tick(&[key(KEY_ESCAPE, false)], &mut snapshot);
+    for ms in [60, 300] {
+        let name = format!("skin-close-{ms}");
+        frames.push(shoot_at(
+            device,
+            gpu,
+            &mut scene,
+            &mut driver,
+            &mut snapshot,
+            size,
+            name,
+            from,
+            ms,
+        )?);
+    }
+    // A search starts: the result counts on the strip's icons pop in; it ends, they fade.
+    driver.settle(&mut snapshot);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[typed("hit")?], &mut snapshot);
+    for ms in [50, 110, 600] {
+        let name = format!("badge-pop-{ms}");
+        frames.push(shoot_at(
+            device,
+            gpu,
+            &mut scene,
+            &mut driver,
+            &mut snapshot,
+            size,
+            name,
+            from,
+            ms,
+        )?);
+    }
+    driver.now = driver.now.max(scene.clock);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[key(KEY_ESCAPE, true)], &mut snapshot);
+    driver.tick(&[key(KEY_ESCAPE, false)], &mut snapshot);
+    frames.push(shoot_at(
+        device,
+        gpu,
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        size,
+        "badge-fade-90".to_owned(),
+        from,
+        90,
+    )?);
+    Ok(frames)
+}
+
+/// The toolbar with the popup of the pinned `row` open, drawn over a plain background.
+fn toolbar_popup(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    mut scene: Scene,
+    size: Extent,
+    row: Row,
+    kind: RowKind,
+) -> Result<Frame, String> {
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let labels = ToolbarLabels {
+        settings: "Settings".to_owned(),
+        home: "Home".to_owned(),
+        player: "Player".to_owned(),
+        nothing_playing: "Nothing is playing".to_owned(),
+    };
+    let mut view = ToolbarView::new(registry, scene.theme, &labels);
+    view.lay_out_for(size.width as f32, size.height as f32);
+    let mut bar = Toolbar::new();
+    bar.set_pins(&[row as u16]);
+    bar.show_popup(0, widget_of(kind), 0);
+    scene.toolbar = Some((view, bar.frame(true, 12 * 60 + 51)));
+    shoot_frame(device, gpu, &mut scene, size)
+}
+
+/// The views and the shell for `theme`.
+fn build(device: &mut Gl, theme: Theme, size: Extent) -> Result<(Scene, Driver), String> {
+    build_in(device, theme, size, "en")
+}
+
+/// [`build`] in `language`.
+fn build_in(
+    device: &mut Gl,
+    theme: Theme,
+    size: Extent,
+    language: &str,
+) -> Result<(Scene, Driver), String> {
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let localizer = Arc::new(Localizer::builtin().map_err(|e| e.to_string())?);
+    localizer
+        .set_language(language)
+        .map_err(|e| e.to_string())?;
+    let mut settings = Settings::default();
+    // Toggle FPS on Right hit's key: the page shows the conflict.
+    settings.hotkeys.toggle_fps = Some(Combo {
+        mods: Mods::default(),
+        input: Input::Key(KEY_X),
+    });
+    // A few settings off their defaults: their rows show the changed dot.
+    settings.audio.master_volume = 0.7;
+    settings.audio.menu_music = false;
+    settings.window.minimise_on_focus_loss = !settings.window.minimise_on_focus_loss;
+    settings.window.video_driver = slam_input::VideoDriver::Wayland;
+    let mut rows = Rows::new(&settings);
+    // 48 skins, three of them with "monk" in their names: the skin list's search.
+    let mut skins: Vec<String> = (1..=45).map(|i| format!("Skin number {i:02}")).collect();
+    skins.extend([
+        "# - nm MonkoBubble ver 1.2 (sheynor)".to_owned(),
+        "# - nm Monkopel by sheynor [sheynor]".to_owned(),
+        "# - nm monkvax 2026 (Monko2kRektygonsheynor)".to_owned(),
+    ]);
+    skins.sort_by_cached_key(|name| name.to_lowercase());
+    rows.swap_skins(&mut skins.clone());
+    let (link, uploads, shown, _loader) =
+        crate::skin_preview::spawn(&TextureLoaderConfig::new(device.limits()))
+            .map_err(|e| format!("the skin preview loader: {e}"))?;
+    let mut shell = ShellState::new(theme, size.width as f32, size.height as f32, 1.0)
+        .with_settings(settings.clone())
+        .with_skins(skins)
+        .with_preview_link(link)
+        .with_fonts(Arc::clone(&registry));
+    shell.set_localizer(Arc::clone(&localizer));
+    // The output's rate, for the latency line under the buffer size.
+    shell.set_audio_rate(48_000);
+    let scene = Scene {
+        glyphs: glyph_atlas(
+            Arc::clone(&registry),
+            &GlyphAtlasConfig::new(device.limits()),
+        )
+        .map_err(|e| e.to_string())?,
+        settings: SettingsView::new(
+            Arc::clone(&registry),
+            theme,
+            &rows.specs(&settings),
+            &rows.labels(&localizer),
+        ),
+        preview: PreviewView::new(Some(uploads), Some(shown)),
+        shapes: ShapeBatch::with_capacity(256),
+        text: SpriteBatch::with_capacity(256),
+        snapshot: ShellSnapshot::default(),
+        theme,
+        clock: 0,
+        moved: 0,
+        frozen: false,
+        toolbar: None,
+        toast: slam_ui::toast::ToastView::new(
+            Arc::clone(&registry),
+            theme,
+            &slam_ui::toast::ToastLabels {
+                entries: crate::import::toast_keys()
+                    .iter()
+                    .map(|(title, hint)| slam_ui::toast::ToastEntry {
+                        title: localizer.format(title, None).into_owned(),
+                        hint: hint
+                            .map(|hint| localizer.format(hint, None).into_owned())
+                            .unwrap_or_default(),
+                    })
+                    .collect(),
+                action: localizer.format("toast-show-in-folder", None).into_owned(),
+            },
+        ),
+    };
+    Ok((scene, Driver { shell, now: 0 }))
+}
+
+/// The panel opened on the Audio section.
+fn audio(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    scene: &mut Scene,
+    driver: &mut Driver,
+    size: Extent,
+) -> Result<Frame, String> {
+    let mut snapshot = std::mem::take(&mut scene.snapshot);
+    driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+    driver.settle(&mut snapshot);
+    driver.tab_to(1, &mut snapshot)?;
+    driver.settle(&mut snapshot);
+    scene.snapshot = snapshot;
+    shoot_frame(device, gpu, scene, size)
+}
+
+/// Walks the panel through its states, shooting each.
+fn states(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    scene: &mut Scene,
+    driver: &mut Driver,
+    size: Extent,
+) -> Result<Vec<(String, Frame)>, String> {
+    let mut frames = Vec::new();
+    let mut snapshot = std::mem::take(&mut scene.snapshot);
+    // Opens the panel from the menu: Down to the settings button, Enter.
+    driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+    driver.settle(&mut snapshot);
+    if !driver.shell.settings_open() {
+        return Err("the settings panel did not open".to_owned());
+    }
+    // Whether a shot lets the animations end first.
+    let settles = std::cell::Cell::new(true);
+    let mut shoot = |name: &str,
+                     driver: &mut Driver,
+                     snapshot: &mut ShellSnapshot,
+                     scene: &mut Scene,
+                     device: &mut Gl,
+                     gpu: &mut Gpu|
+     -> Result<(), String> {
+        if settles.get() {
+            driver.settle(snapshot);
+        }
+        // What the update side eased from its own clock has ended on the draw clock too.
+        scene.clock = scene.clock.max(driver.now);
+        scene.snapshot = std::mem::take(snapshot);
+        let frame = shoot_frame(device, gpu, scene, size).map_err(|e| format!("{name}: {e}"));
+        *snapshot = std::mem::take(&mut scene.snapshot);
+        frames.push((name.to_owned(), frame?));
+        Ok(())
+    };
+
+    // General: the first section, the focus on its first button.
+    shoot("general", driver, &mut snapshot, scene, device, gpu)?;
+    driver.tab_to(1, &mut snapshot)?;
+    shoot("audio", driver, &mut snapshot, scene, device, gpu)?;
+    // Down to the buffer size, which has the latency line under it.
+    driver.press(&[KEY_DOWN; 12], &mut snapshot);
+    shoot("audio-buffer", driver, &mut snapshot, scene, device, gpu)?;
+    // Changed rows in the window group: a toggle whose long name wraps, and a segmented row
+    // with a restart badge, a help mark and the changed dot, each with the reset button.
+    driver.focus_row(Row::MinimiseOnFocusLoss, &mut snapshot)?;
+    shoot("reset-toggle", driver, &mut snapshot, scene, device, gpu)?;
+    driver.focus_row(Row::VideoDriver, &mut snapshot)?;
+    shoot("reset-driver", driver, &mut snapshot, scene, device, gpu)?;
+    driver.tab_to(3, &mut snapshot)?;
+    shoot("input", driver, &mut snapshot, scene, device, gpu)?;
+
+    // The key bindings page; Toggle FPS bound to Right hit's key.
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    if !driver.screen()?.page_open() {
+        return Err("the key bindings page did not open".to_owned());
+    }
+    shoot("keybinds", driver, &mut snapshot, scene, device, gpu)?;
+    // A row listening, nothing pressed yet: the hint line shows.
+    // The page's first row has the focus.
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    if !driver.screen()?.is_listening() {
+        return Err("the row did not start listening".to_owned());
+    }
+    shoot("keybinds-listen", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_ESCAPE], &mut snapshot);
+    if driver.screen()?.is_listening() {
+        return Err("the listening did not end".to_owned());
+    }
+    // Toggle FPS and Right hit share a key: the conflict shows on the row.
+    driver.focus_page_row(Row::ToggleFpsKey, &mut snapshot)?;
+    shoot(
+        "keybinds-conflict",
+        driver,
+        &mut snapshot,
+        scene,
+        device,
+        gpu,
+    )?;
+    for _ in 0..4 {
+        if !driver.screen()?.page_open() {
+            break;
+        }
+        driver.press(&[KEY_ESCAPE], &mut snapshot);
+    }
+    if driver.screen()?.page_open() {
+        return Err("the key bindings page did not close".to_owned());
+    }
+
+    // Skin: wait for the preview's images.
+    driver.tab_to(5, &mut snapshot)?;
+    let deadline = Instant::now() + LOAD_TIMEOUT;
+    loop {
+        driver.tick(&[], &mut snapshot);
+        scene.preview.process(device, &mut gpu.textures);
+        if scene
+            .preview
+            .resolve(&snapshot.skin_preview)
+            .circle
+            .is_some()
+        {
+            break;
+        }
+        if Instant::now() > deadline {
+            return Err("the skin preview's images did not load".to_owned());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    shoot("skin", driver, &mut snapshot, scene, device, gpu)?;
+    // The sprite strip half scrolled under the head: its sprites are cut with the plate.
+    driver.tick(&[mouse(HOVER_AT.0, HOVER_AT.1)], &mut snapshot);
+    driver.tick(&[wheel(-2.6)], &mut snapshot);
+    shoot("skin-cut", driver, &mut snapshot, scene, device, gpu)?;
+
+    // The skin row's actions and searchable list (ADR-0210): the built-in skin selected,
+    // the list open on a search, a skin chosen, its rename (taken name), a delete held.
+    driver.focus_row(Row::Skin, &mut snapshot)?;
+    shoot(
+        "skin-actions-builtin",
+        driver,
+        &mut snapshot,
+        scene,
+        device,
+        gpu,
+    )?;
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    // The whole list of 48 skins: capped at lazer's 200 units, scrolling inside.
+    shoot("skin-list-open", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_DOWN; 20], &mut snapshot);
+    shoot(
+        "skin-list-scrolled",
+        driver,
+        &mut snapshot,
+        scene,
+        device,
+        gpu,
+    )?;
+    driver.tick(&[typed("monk")?], &mut snapshot);
+    shoot("skin-picker", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_DOWN, KEY_DOWN, KEY_ENTER], &mut snapshot);
+    shoot("skin-actions", driver, &mut snapshot, scene, device, gpu)?;
+    // Down to the buttons, Left to Rename, Enter: the name is selected for typing over.
+    driver.press(&[KEY_DOWN, KEY_LEFT, KEY_ENTER], &mut snapshot);
+    if !driver.screen()?.is_renaming() {
+        return Err("the rename did not start".to_owned());
+    }
+    shoot("skin-rename", driver, &mut snapshot, scene, device, gpu)?;
+    driver.tick(&[typed("Skin number 07")?], &mut snapshot);
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    shoot(
+        "skin-rename-error",
+        driver,
+        &mut snapshot,
+        scene,
+        device,
+        gpu,
+    )?;
+    driver.press(&[KEY_ESCAPE], &mut snapshot);
+    if driver.screen()?.is_renaming() {
+        return Err("the rename did not end".to_owned());
+    }
+    // Down to the buttons (Rename was the last one on), Right twice to Delete: the keys' ring
+    // on the danger button (the hold's bar is not shot: the frozen clock of the reset hold's
+    // shot hides the list).
+    driver.press(&[KEY_DOWN, KEY_RIGHT, KEY_RIGHT], &mut snapshot);
+    shoot(
+        "skin-delete-focus",
+        driver,
+        &mut snapshot,
+        scene,
+        device,
+        gpu,
+    )?;
+
+    // The export's toast with its button, the pointer on the button.
+    let file = std::path::PathBuf::from("/tmp/exports/monkvax 2026.osk");
+    driver.shell.skin_exported(file, driver.now);
+    driver.tick(&[], &mut snapshot);
+    let layout = driver.shell.toast_layout();
+    let button = layout.action.ok_or("the toast has no button")?;
+    let [bx, by] = button.centre();
+    driver.tick(&[mouse(bx, by)], &mut snapshot);
+    // The toast's clock is the engine's: the draw clock starts where it is.
+    scene.clock = driver.now;
+    shoot("toast-export", driver, &mut snapshot, scene, device, gpu)?;
+    driver.tick(&[mouse(0.0, 0.0)], &mut snapshot);
+
+    // Hover over a row, the keyboard focus on another.
+    driver.tab_to(6, &mut snapshot)?;
+    // The pointer finds its row once the list has stopped scrolling.
+    driver.settle(&mut snapshot);
+    driver.tick(
+        &[InputEvent {
+            time_ns: 0,
+            kind: InputKind::MouseMove {
+                x: HOVER_AT.0,
+                y: HOVER_AT.1,
+            },
+        }],
+        &mut snapshot,
+    );
+    shoot("hover-toggle", driver, &mut snapshot, scene, device, gpu)?;
+
+    driver.tab_to(10, &mut snapshot)?;
+    shoot("feedback", driver, &mut snapshot, scene, device, gpu)?;
+
+    // The frame rates: sliders on a log scale with notches, a typed number, one out of range,
+    // and the unlimited end.
+    driver.focus_row(Row::UpdateHz, &mut snapshot)?;
+    shoot("rates", driver, &mut snapshot, scene, device, gpu)?;
+    // The pointer on the help mark of the update rate: its popup.
+    driver.tick(&[mouse(HELP_AT.0, HELP_AT.1)], &mut snapshot);
+    shoot("help-popup", driver, &mut snapshot, scene, device, gpu)?;
+    driver.tick(&[mouse(0.0, 0.0)], &mut snapshot);
+    // The ends of the linear scale: the minimum, 4000 Hz, the top rate and unlimited.
+    driver.press(&[KEY_LEFT; 3], &mut snapshot);
+    shoot("rates-min", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_RIGHT; 4], &mut snapshot);
+    shoot("rates-mid", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_RIGHT; 4], &mut snapshot);
+    shoot("rates-max", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_LEFT; 7], &mut snapshot);
+    driver.focus_row(Row::DrawHz, &mut snapshot)?;
+    driver.press(&[KEY_RIGHT; 30], &mut snapshot);
+    shoot("rates-inf", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_LEFT; 30], &mut snapshot);
+    driver.press(&[KEY_RIGHT; 1], &mut snapshot);
+    driver.focus_row(Row::UpdateHz, &mut snapshot)?;
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    driver.tick(&[typed("9000")?], &mut snapshot);
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    shoot("rates-error", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_ESCAPE], &mut snapshot);
+    driver.focus_row(Row::DrawHz, &mut snapshot)?;
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    driver.tick(&[typed("750")?], &mut snapshot);
+    shoot("rates-typing", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    driver.tick(&[typed("0")?], &mut snapshot);
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    shoot("rates-unlimited", driver, &mut snapshot, scene, device, gpu)?;
+
+    // A dropdown near the end of its section: its list opens downward and the panel scrolls
+    // to show it whole, over the rows behind it.
+    driver.focus_row(Row::MenuDrawHz, &mut snapshot)?;
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    shoot("dropdown-open", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_ESCAPE], &mut snapshot);
+
+    // Scrolled so that cards and rows are cut mid-way at the list's top and bottom edges.
+    driver.tab_to(1, &mut snapshot)?;
+    driver.tick(&[mouse(HOVER_AT.0, HOVER_AT.1)], &mut snapshot);
+    for (name, notches) in [("scroll-cut-a", -1.35), ("scroll-cut-b", -0.8)] {
+        driver.tick(&[wheel(notches)], &mut snapshot);
+        shoot(name, driver, &mut snapshot, scene, device, gpu)?;
+    }
+
+    // Search: "hit".
+    driver.tick(&[typed("hit")?], &mut snapshot);
+    if !driver.screen()?.searching() {
+        return Err("the search did not start".to_owned());
+    }
+    shoot("search-hit", driver, &mut snapshot, scene, device, gpu)?;
+    Ok(frames)
+}
+
+/// Draws the panel as it is in `scene.snapshot` until the frame is still.
+fn shoot_frame(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    scene: &mut Scene,
+    size: Extent,
+) -> Result<Frame, String> {
+    let background = scene.theme.background;
+    scene.moved = 0;
+    settle(
+        device,
+        gpu,
+        scene,
+        |scene| &mut scene.glyphs,
+        background,
+        size,
+        |device, gpu, scene| {
+            // The clock runs for a while so that the fades (tabs, hover) end, then stops: the
+            // frames, and the caret's blink with them, become still.
+            if scene.moved < MOVING_FRAMES && !scene.frozen {
+                scene.moved += 1;
+                scene.clock += FRAME_NS;
+            }
+            scene.preview.process(device, &mut gpu.textures);
+            draw_panel(device, gpu, scene, size)
+        },
+    )
+}
+
+fn draw_panel(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    scene: &mut Scene,
+    size: Extent,
+) -> Result<(), String> {
+    let (width, height) = (size.width as f32, size.height as f32);
+    scene.shapes.clear();
+    scene.text.clear();
+    let mut split = None;
+    if let Some((view, frame)) = &mut scene.toolbar {
+        split = view.push(
+            &mut scene.shapes,
+            &mut scene.text,
+            &mut scene.glyphs,
+            &mut scene.settings,
+            frame,
+            &NowPlayingText::default(),
+            None,
+            width,
+            height,
+            scene.clock,
+            gpu.white,
+        );
+    }
+    if let Some(panel) = &scene.snapshot.panel {
+        push_backdrop(
+            &mut scene.shapes,
+            &scene.theme,
+            gpu.white,
+            width,
+            height,
+            panel.openness,
+        );
+        let layers = scene.settings.push(
+            &mut scene.shapes,
+            &mut scene.text,
+            &mut scene.glyphs,
+            panel_width(width, height, &scene.theme),
+            height,
+            &panel.settings,
+            panel_pose(panel.openness),
+            gpu.white,
+            scene.clock,
+        );
+        let preview_from = scene.shapes.len() as u32;
+        if let Some(strip) = scene.settings.strip() {
+            scene
+                .preview
+                .push(&mut scene.shapes, &strip, &scene.snapshot.skin_preview);
+        }
+        let end = (scene.shapes.len() as u32, scene.text.len() as u32);
+        let layers = crate::panel_layers::panel_layers(&layers, preview_from, end);
+        // The toast is the last layer of its own, unclipped, over the panel.
+        let (width, height) = (size.width as f32, size.height as f32);
+        scene.toast.push(
+            &mut scene.shapes,
+            &mut scene.text,
+            &mut scene.glyphs,
+            &scene.snapshot.toast,
+            &scene.snapshot.toast_text,
+            width,
+            height,
+            scene.clock,
+            gpu.white,
+        );
+        let mut all = layers.to_vec();
+        all.push(crate::panel_layers::PanelLayer {
+            shapes_end: scene.shapes.len() as u32,
+            text_end: scene.text.len() as u32,
+            clip: None,
+        });
+        return draw_clipped_layers(device, gpu, &scene.shapes, &scene.text, size, &all);
+    }
+    draw_layers(device, gpu, &scene.shapes, &scene.text, size, split)
+}

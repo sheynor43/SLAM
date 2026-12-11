@@ -9,20 +9,30 @@ use slam_render::shape::{Shape, ShapeBatch};
 use slam_render::sprite::{Affine, SpriteBatch};
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
+use super::skin_actions::SkinActionsView;
 use super::{
-    AreaPreview, Conflict, KeyValue, MAX_ROWS, MAX_SECTIONS, MouseKey, PREVIEW_LINES, RowKind,
-    RowSpec, RowWidget, SettingsLayout, SettingsScreen, SettingsSnapshot, icons,
+    AreaPreview, BUTTON_CELLS, Conflict, EDGE_FIRST, EDGE_LAST, FIELD_CELLS, FIELD_HINT_CELLS,
+    Grow, KeyValue, LINE_CELLS, MAX_ROWS, MAX_SECTIONS, MouseKey, NAV_CELLS, NOTE_CELLS,
+    PREVIEW_LINES, RowKind, RowSpec, RowWidget, SECTION_HEAD_CELLS, STRIP_CELLS, SettingsLayout,
+    SettingsScreen, SettingsSnapshot, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS,
+    TOGGLE_SHORT_HINT_CELLS, UNBIND_CELLS, icons,
 };
-use crate::anim::{Towards, ease_out_cubic};
+use super::{SKIN_ACTIONS_CELLS, rename_cells};
+use crate::anim::{Towards, ease_out_back, ease_out_cubic, linear, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Frame, Line, Typesetter};
 use crate::screen::Pose;
 use crate::scrollbar::{Scrollbar, ScrollbarLook};
 use crate::song_select::{QUERY_CAPACITY, SearchQuery};
-use crate::theme::{Theme, faded};
+use crate::theme::{
+    Animations, SETTINGS_CARD_RADIUS, SETTINGS_ICON_RADIUS, SETTINGS_PLATE_RADIUS, SETTINGS_SCALE,
+    SETTINGS_TILE_RADIUS, Theme, faded,
+};
 use crate::widgets::{
-    DropdownView, Look, SliderLayout, SliderView, ToggleLayout, ToggleView, draw, push_left,
-    push_right,
+    BadgeKind, BadgeView, Button, ButtonIcon, ButtonInput, ButtonKind, ButtonLayout, ButtonView,
+    DropdownView, LinkTile, LinkTileView, Look, PickerLabels, SegmentedView, SliderLayout,
+    SliderView, TextFieldLayout, TextFieldView, ToggleLayout, ToggleView, TooltipLayout,
+    TooltipView, draw, push_changed_dot, push_dashed_outline, push_left,
 };
 
 /// The texts of one row, already localised.
@@ -43,6 +53,9 @@ pub struct RowLabels {
     pub trim_zeros: bool,
     /// A slider shows this instead of its value at zero; empty shows the number.
     pub zero_text: String,
+    /// A rate slider's lines: the unlimited mark, the hint while typing, the range error and
+    /// the note at the unlimited end.
+    pub rate: crate::widgets::RateTexts,
     /// A note on the row, shown while [`SettingsScreen::set_hint`] says so: in the room of
     /// a slider (which is then not drawn), beside a toggle. Lines are split by `\n`, at
     /// most [`MAX_HINT_LINES`]; each must fit the widget column on one line.
@@ -50,6 +63,141 @@ pub struct RowLabels {
     /// The row's name can be replaced at runtime ([`SettingsScreen::set_dynamic_labels`]);
     /// the view reserves room for it up front.
     pub dynamic_label: bool,
+    /// The icon of a button or tile row.
+    pub icon: Option<ButtonIcon>,
+    /// A button that opens something outside the game: it ends in an arrow.
+    pub external: bool,
+    /// The short line under a tile's title.
+    pub subtitle: String,
+    /// A dropdown row whose list is a searchable popup ([`SettingsScreen::set_picker`]):
+    /// the texts of the popup around the options.
+    pub picker: Option<PickerLabels>,
+}
+
+/// Most words of a search marked in one text.
+const MAX_MARKS: usize = 4;
+/// Bytes reserved for the results counter's text.
+const RESULTS_CAPACITY: usize = 64;
+/// The largest number a strip icon's badge shows; more shows as "99+".
+const MAX_COUNT: usize = 99;
+/// How opaque the highlight behind a matched word is.
+const MARK_OPACITY: f32 = 0.4;
+
+/// Where the words of a search are in a row's texts: byte ranges, `(0, 0)` for none.
+#[derive(Clone, Copy, Debug, Default)]
+struct RowMarks {
+    label: [(u16, u16); MAX_MARKS],
+    hints: [[(u16, u16); MAX_MARKS]; MAX_HINT_LINES],
+}
+
+/// Draws a highlight behind each of the byte ranges `marks` of `line`, which is drawn left in
+/// `rect`. A range the laid out text does not reach (it was cut) is left out. Does not
+/// allocate.
+/// The part of the byte range `mark` of `line`'s text that is shown: a line cut with an
+/// ellipsis shows its text up to the end of its last line only.
+pub(crate) fn visible_mark(line: &Line, (from, to): (u16, u16)) -> Option<(u16, u16)> {
+    let shown = line
+        .layout
+        .lines()
+        .last()
+        .map_or(line.text.len(), |l| l.text.end)
+        .min(usize::from(u16::MAX)) as u16;
+    let to = to.min(shown);
+    (from < to).then_some((from, to))
+}
+
+pub(crate) fn push_marks(
+    shapes: &mut ShapeBatch,
+    white: AtlasRegion,
+    line: &Line,
+    rect: &Rect,
+    marks: &[(u16, u16)],
+    colour: Color,
+    scale: f32,
+) {
+    let glyphs = line.layout.glyphs();
+    let (height, top) = (
+        line.layout.height(),
+        rect.y + (rect.height - line.layout.height()) / 2.0,
+    );
+    for &mark in marks {
+        // What was cut away for an ellipsis is not lit, nor is the ellipsis.
+        let Some((from, to)) = visible_mark(line, mark) else {
+            continue;
+        };
+        let Some(start) = glyphs
+            .iter()
+            .find(|g| g.cluster as usize >= usize::from(from))
+        else {
+            continue;
+        };
+        let end = glyphs
+            .iter()
+            .find(|g| g.cluster as usize >= usize::from(to))
+            .map_or(line.layout.width(), |g| g.x);
+        if end <= start.x {
+            continue;
+        }
+        let pad = scale;
+        shapes.push_shape(&Shape {
+            radius: 3.0 * scale,
+            ..Shape::new(
+                white.texture,
+                white.uv,
+                [rect.x + start.x - pad, top],
+                [end - start.x + 2.0 * pad, height],
+                colour,
+            )
+        });
+    }
+}
+
+/// The byte range of the first place `needle` (lowercase) is in `hay`, ignoring case.
+/// Does not allocate.
+pub(crate) fn find_ci(hay: &str, needle: &str) -> Option<(u16, u16)> {
+    if needle.is_empty() {
+        return None;
+    }
+    for (start, _) in hay.char_indices() {
+        let mut rest = hay[start..].chars();
+        let mut end = start;
+        let mut matched = true;
+        for want in needle.chars() {
+            let Some(c) = rest.next() else {
+                matched = false;
+                break;
+            };
+            end += c.len_utf8();
+            let mut lower = c.to_lowercase();
+            if lower.next() != Some(want) || lower.next().is_some() {
+                matched = false;
+                break;
+            }
+        }
+        if matched {
+            return Some((
+                start.min(usize::from(u16::MAX)) as u16,
+                end.min(usize::from(u16::MAX)) as u16,
+            ));
+        }
+    }
+    None
+}
+
+/// Fills `out` with where each word of `terms` (as typed, or as read on the other layout) is
+/// in `text`; a word that is not there is left out.
+pub(crate) fn find_marks(out: &mut [(u16, u16); MAX_MARKS], text: &str, terms: &[(&str, &str)]) {
+    *out = [(0, 0); MAX_MARKS];
+    let mut n = 0;
+    for &(term, alt) in terms {
+        if n == MAX_MARKS {
+            break;
+        }
+        if let Some(range) = find_ci(text, term).or_else(|| find_ci(text, alt)) {
+            out[n] = range;
+            n += 1;
+        }
+    }
 }
 
 /// Bytes reserved up front for a row's runtime name; longer ones are cut with an ellipsis.
@@ -81,11 +229,33 @@ pub struct KeyLabels {
     pub conflict_keep: String,
     /// The answer that takes the new one.
     pub conflict_apply: String,
+    /// The column headers of the key bindings page.
+    pub primary: String,
+    pub alternative: String,
+    /// The button of a conflicting row that takes the key there ("Unbind there").
+    pub unbind: String,
+    /// The line under a listening row: the key names `esc` and `del` with what they do.
+    pub esc: String,
+    pub cancel: String,
+    pub del: String,
+    pub clear: String,
+    /// The page's title ("Key bindings"), the path over it ("Settings › Input") and the
+    /// search box's placeholder.
+    pub page_title: String,
+    pub page_path: String,
+    pub page_placeholder: String,
 }
 
 /// The screen's localised texts, already formatted.
 #[derive(Clone, Debug, Default)]
 pub struct SettingsLabels {
+    /// The screen's title, and the line under it.
+    pub title: String,
+    pub subtitle: String,
+    /// The group names, indexed by [`RowSpec::group`]; the view shows them in capitals.
+    pub groups: Vec<String>,
+    /// The character on a help mark ("?").
+    pub help_mark: String,
     /// Shown in the empty search box (ADR-0095).
     pub search_placeholder: String,
     /// Shown instead of rows when nothing matches the search.
@@ -94,20 +264,193 @@ pub struct SettingsLabels {
     pub sections: Vec<String>,
     /// One entry per row, in row order.
     pub rows: Vec<RowLabels>,
-    /// The marker of a row that needs a restart.
+    /// The badge of a row that needs a restart.
     pub restart: String,
+    /// The results counter of a search, by the number of results (index 0 to
+    /// [`MAX_ROWS`]; a count past the end shows the last): "6 results", in the right plural.
+    pub results: Vec<String>,
+    /// The key hints under the search box while a query is typed: a key and what it does,
+    /// three times over ("↑↓", "move", "Enter", "edit", "Esc", "clear").
+    pub search_hints: Vec<String>,
+    /// The key hints under a rename field: a key and what it does, twice over ("Enter",
+    /// "save", "Esc", "cancel").
+    pub rename_hints: Vec<String>,
     pub keys: KeyLabels,
 }
 
-/// The lines of [`KeyLabels`], laid out.
 /// The boxes of the parts of one row (see [`SettingsView::row_boxes`]).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RowBoxes {
+    /// The row's inside, without the card's padding at its sides.
+    pub inner: Rect,
+    /// The name's text, as wide as it is laid out.
     pub label: Rect,
-    pub marker: Option<Rect>,
+    /// The restart badge, after the name.
+    pub badge: Option<Rect>,
+    /// The help mark, after the name (and the badge).
+    pub help: Option<Rect>,
     pub hints: [Rect; MAX_HINT_LINES],
+    /// Where the line of name, badge and help mark ends: the changed dot goes after it.
+    pub tail: f32,
+    /// The vertical centre of that line: the name's last one when it wraps.
+    pub line_cy: f32,
 }
 
+/// The mark of the row under the focus or the pointer: when the focus moves, it slides and
+/// resizes from where it was to the new row. Kept in the list's own space, so that scrolling
+/// does not restart it.
+#[derive(Clone, Copy, Debug, Default)]
+struct Indicator {
+    from: Rect,
+    target: Rect,
+    since_ns: u64,
+    /// Whether a mark was drawn on the frame before; a mark that comes back does not slide
+    /// from where it was long ago.
+    live: bool,
+}
+
+impl Indicator {
+    fn at(&self, now_ns: u64, duration_ns: u64) -> Rect {
+        let t = ease_out_cubic(progress(self.since_ns, now_ns, duration_ns));
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        Rect {
+            x: mix(self.from.x, self.target.x),
+            y: mix(self.from.y, self.target.y),
+            width: mix(self.from.width, self.target.width),
+            height: mix(self.from.height, self.target.height),
+        }
+    }
+
+    /// The mark's rect at `now_ns` for the row now at `target` (list space).
+    fn follow(&mut self, target: Rect, now_ns: u64, duration_ns: u64) -> Rect {
+        if !self.live {
+            *self = Indicator {
+                from: target,
+                target,
+                since_ns: now_ns,
+                live: true,
+            };
+        } else if self.target != target {
+            self.from = self.at(now_ns, duration_ns);
+            self.target = target;
+            self.since_ns = now_ns;
+        }
+        self.at(now_ns, duration_ns)
+    }
+}
+
+/// How much of white a hovered row is washed with: the mockups' `.row.hover`.
+const ROW_HOVER_ALPHA: f32 = 0.035;
+/// The accent's share in the wash of a row under the keys' focus.
+const ROW_FOCUS_ALPHA: f32 = 0.12;
+/// The magnifier's em in the search field, as a share of the field's height: its drawing
+/// fills about three quarters of it, which makes the mockup's 18 reference pixels.
+const SEARCH_ICON: f32 = 0.62;
+/// The part of the em the magnifier's drawing spans, and the gap after it (reference px).
+const SEARCH_ICON_INK: f32 = 0.725;
+const SEARCH_GAP: f32 = 10.0;
+/// Lines a toggle's hint wraps to before it is cut.
+const TOGGLE_HINT_LINES: u32 = 2;
+/// How long without a frame makes the next one an opening panel's (the list rises again).
+const WAVE_GAP_NS: u64 = 250_000_000;
+/// Groups that rise one after another; the later ones rise with the last of them.
+pub(crate) const WAVE_GROUPS: usize = 7;
+/// How far a list slides while the page changes, as a share of its width.
+const PAGE_SHIFT: f32 = 0.3;
+/// Lines a name or a dropdown's value wraps to before it is cut with an ellipsis.
+const MAX_WRAP_LINES: u32 = 2;
+/// How much of a row must lie in the list for the band under the focused row to show.
+const WHOLE_ROW: f32 = 0.999;
+/// The size of a key's name on its plate against the labels'.
+const KEY_TEXT: f32 = 0.88;
+/// How far the darker edge under a key plate shows, in reference px.
+const KEY_EDGE: f32 = 2.0;
+/// Width of the accent bar at the left edge of a row under the keys' focus, in reference px.
+const ROW_BAR: f32 = 3.0;
+
+/// The band of the row under the pointer (a faint white wash) or under the keys' focus (the
+/// accent's wash and a bar at its left edge) over `fill`, which is the row's whole width: flush
+/// with the card's edges, flat (a card's rounded corners lie beyond the rows' cells). `keys`
+/// is how much (0 to 1) of the focus look shows against the pointer's, `fade` how much of the
+/// band shows at all; `cell` is the layout's cell, the bar keeps half of it off the row's top
+/// and bottom.
+#[allow(clippy::too_many_arguments)]
+fn push_row_state(
+    shapes: &mut ShapeBatch,
+    white: AtlasRegion,
+    theme: &Theme,
+    fill: &Rect,
+    keys: f32,
+    fade: f32,
+    cell: f32,
+    opacity: f32,
+    scale: f32,
+) {
+    let alpha = ROW_HOVER_ALPHA + (ROW_FOCUS_ALPHA - ROW_HOVER_ALPHA) * keys;
+    let wash = Color {
+        r: Color::WHITE.r + (theme.accent.r - Color::WHITE.r) * keys,
+        g: Color::WHITE.g + (theme.accent.g - Color::WHITE.g) * keys,
+        b: Color::WHITE.b + (theme.accent.b - Color::WHITE.b) * keys,
+        a: alpha,
+    };
+    draw(
+        shapes,
+        white,
+        fill,
+        faded(wash, opacity * fade),
+        Look::Plain,
+        theme,
+        scale,
+    );
+    if keys > 0.0 {
+        let bar = Rect {
+            x: fill.x,
+            y: fill.y + cell / 2.0,
+            width: ROW_BAR * scale,
+            height: (fill.height - cell).max(0.0),
+        };
+        draw(
+            shapes,
+            white,
+            &bar,
+            faded(theme.accent, opacity * fade * keys),
+            Look::Radius(ROW_BAR / 2.0),
+            theme,
+            scale,
+        );
+    }
+}
+
+/// How [`SettingsView::push`] splits what it wrote, for the layers the application draws
+/// (ADR-0211): `[0, list)` is the panel itself, `[list, over)` the list's rows and cards, to be
+/// drawn clipped to `clip`, `[over, end)` what lies over the list. Each is a point in
+/// `(shapes, text)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanelLayers {
+    /// Where the clipped list starts.
+    pub list: (u32, u32),
+    /// Where the layer over the list starts.
+    pub over: (u32, u32),
+    /// The list's viewport, pixels: the content area, below the pinned head.
+    pub clip: Rect,
+}
+
+/// What [`SettingsView::push_list`] leaves for the layer over the rows.
+struct ListLayers {
+    open_row: Option<usize>,
+    help_tip: Option<(usize, Rect, f32)>,
+}
+
+/// How the band under the focused row is drawn in a frame.
+#[derive(Clone, Copy)]
+struct RowBand {
+    /// The focused row has a band now.
+    show: bool,
+    keys: f32,
+    fade: f32,
+}
+
+/// The lines of [`KeyLabels`], laid out.
 struct KeyLines {
     empty: Line,
     prompt: Line,
@@ -117,6 +460,19 @@ struct KeyLines {
     title: Line,
     keep: Line,
     apply: Line,
+    primary: Line,
+    alternative: Line,
+    unbind: Line,
+    esc: Line,
+    cancel: Line,
+    del: Line,
+    clear: Line,
+    page_title: Line,
+    page_path: Line,
+    page_placeholder: Line,
+    /// The back button's and the nav button's marks.
+    back: Line,
+    chevron: Line,
 }
 
 impl KeyLines {
@@ -130,7 +486,44 @@ impl KeyLines {
             title: Line::new(&labels.conflict_title),
             keep: Line::new(&labels.conflict_keep),
             apply: Line::new(&labels.conflict_apply),
+            primary: Line::new(&labels.primary.to_uppercase()),
+            alternative: Line::new(&labels.alternative.to_uppercase()),
+            unbind: Line::new(&labels.unbind),
+            esc: Line::new(&labels.esc),
+            cancel: Line::new(&labels.cancel),
+            del: Line::new(&labels.del),
+            clear: Line::new(&labels.clear),
+            page_title: Line::new(&labels.page_title),
+            page_path: Line::new(&labels.page_path),
+            page_placeholder: Line::new(&labels.page_placeholder),
+            back: Line::new("\u{2039}"),
+            chevron: Line::new("\u{203a}"),
         }
+    }
+
+    fn extras(&self) -> [&Line; 12] {
+        [
+            &self.primary,
+            &self.alternative,
+            &self.unbind,
+            &self.esc,
+            &self.cancel,
+            &self.del,
+            &self.clear,
+            &self.page_title,
+            &self.page_path,
+            &self.page_placeholder,
+            &self.back,
+            &self.chevron,
+        ]
+    }
+
+    /// The width of `value`'s text: its modifiers and its key.
+    fn width(&self, value: KeyValue) -> f32 {
+        self.prefixes(value)
+            .map(|line| line.layout.width())
+            .sum::<f32>()
+            + self.line(value).layout.width()
     }
 
     fn all(&self) -> impl Iterator<Item = &Line> {
@@ -145,6 +538,7 @@ impl KeyLines {
         .chain(&self.keys)
         .chain(&self.mouse)
         .chain(&self.mods)
+        .chain(self.extras())
     }
 
     fn all_mut(&mut self) -> impl Iterator<Item = &mut Line> {
@@ -214,12 +608,10 @@ impl KeyLines {
 /// The button row that shows a runtime text, such as a folder path.
 struct ValueButton {
     row: usize,
-    /// The text shown, cut from the left to fit the button; buffers reserved up front.
-    line: Line,
-    /// The whole text `line` was made from, to tell when it changes.
+    /// The text of the button when the value is empty ("Not selected").
+    fallback: String,
+    /// The value shown, to tell when it changes; buffer reserved up front.
     seen: String,
-    /// Width of the ellipsis at the widget text size.
-    ellipsis: f32,
 }
 
 /// Bytes reserved up front for the value text; longer ones are cut from the left first.
@@ -230,29 +622,103 @@ const ELLIPSIS: char = '\u{2026}';
 #[allow(clippy::large_enum_variant)]
 enum RowView {
     Key,
-    Button(Line),
     Note,
     Preview,
+    Strip,
+    /// A row of the key bindings page.
+    Bind,
+    /// The button that opens the page: its title, and the part of its summary that is in
+    /// the danger colour.
+    Nav(NavLines),
+    /// The badges of a status row, one per option.
+    Status(Vec<BadgeView>),
     Toggle(ToggleView),
     Slider(SliderView),
     Dropdown(DropdownView),
+    Segmented(SegmentedView),
+    /// A big button with its text inside.
+    Action(ButtonView),
+    /// The skin's rename, export and delete buttons side by side.
+    SkinActions(SkinActionsView),
+    Tile(LinkTileView),
+}
+
+/// The lines of a nav row beside its summary (the row's label line).
+struct NavLines {
+    title: Line,
+    /// The part of the summary after the line break: in the danger colour.
+    danger: Line,
+}
+
+/// The cells a rate slider's row takes below its track (0 for the other rows).
+fn rate_extra(snapshot: &SettingsSnapshot, row: usize) -> u16 {
+    match &snapshot.widgets[row] {
+        RowWidget::Slider(slider) => slider.rate_extra_cells(),
+        _ => 0,
+    }
+}
+
+/// The cells a row of `view` takes with its hint `hinted` (as [`super::row_cells`]).
+fn view_cells(view: &RowView, hinted: bool, short: bool) -> u16 {
+    match view {
+        RowView::Note | RowView::Preview => NOTE_CELLS,
+        RowView::Strip => STRIP_CELLS,
+        RowView::Nav(_) => NAV_CELLS,
+        RowView::Bind if hinted => TOGGLE_HINT_CELLS,
+        RowView::Bind => TOGGLE_CELLS,
+        RowView::Status(_) => NOTE_CELLS,
+        RowView::Action(_) => BUTTON_CELLS,
+        RowView::SkinActions(_) => SKIN_ACTIONS_CELLS,
+        RowView::Tile(_) => TILE_CELLS,
+        RowView::Toggle(_) if hinted && short => TOGGLE_SHORT_HINT_CELLS,
+        RowView::Toggle(_) if hinted => TOGGLE_HINT_CELLS,
+        RowView::Toggle(_) => TOGGLE_CELLS,
+        _ if hinted => FIELD_HINT_CELLS,
+        _ => FIELD_CELLS,
+    }
+}
+
+/// Where the sprite strip ([`RowKind::Strip`]) is on screen, as of the last
+/// [`SettingsView::push`]: the application draws its sprites over it.
+///
+/// The application draws the sprites in the list's clipped layer (ADR-0211), so a strip
+/// scrolled partly under the header or off the bottom shows cut at `content`'s edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StripPlacement {
+    /// The strip's plate, pixels.
+    pub rect: Rect,
+    /// The list's visible area, pixels.
+    pub content: Rect,
+    /// The screen's opacity (its transition).
+    pub opacity: f32,
+    /// The pointer is over the visible part of the plate.
+    pub hovered: bool,
 }
 
 /// How much larger than a row's text a section header's is (ADR-0133).
 const HEADER_TEXT: f32 = 1.25;
+/// How much of its brightness the icon of a section without results keeps.
+const EMPTY_TAB_ALPHA: f32 = 0.35;
+/// How opaque the strip of section icons is, over the panel.
+const STRIP_OPACITY: f32 = 0.6;
+/// The share of the accent square a section header's icon fills.
+const ICON_SHARE: f32 = 0.6;
 
 /// How much (0 to 1) of the preview that starts at `slot` shows: the share of its height
-/// inside the content area, eased so that its first visible pixels already read. The
-/// preview has no clipping, so a part scrolled out is faded rather than cut.
+/// inside the content area; above 0 when any of it does (the layer's clip cuts the rest).
 pub(crate) fn preview_share(layout: &SettingsLayout, slot: usize) -> f32 {
-    let first = layout.row(slot);
-    let last = layout.row(slot + PREVIEW_LINES - 1);
+    let first = layout.inner(slot, NOTE_CELLS);
+    let last = layout.inner(
+        slot + (PREVIEW_LINES - 1) * usize::from(NOTE_CELLS),
+        NOTE_CELLS,
+    );
     let height = last.y + last.height - first.y;
     if height <= 0.0 {
         return 0.0;
     }
-    let top = first.y.max(layout.content.y);
-    let bottom = (last.y + last.height).min(layout.content.y + layout.content.height);
+    let content = layout.content();
+    let top = first.y.max(content.y);
+    let bottom = (last.y + last.height).min(content.y + content.height);
     ((bottom - top) / height).clamp(0.0, 1.0).sqrt()
 }
 
@@ -349,11 +815,44 @@ pub struct SettingsView {
     type_setter: Typesetter,
     frame: Frame,
     layout: SettingsLayout,
+    title: Line,
+    subtitle: Line,
+    /// The group names in capitals, indexed by [`RowSpec::group`].
+    group_lines: Vec<Line>,
     placeholder: Line,
     no_results: Line,
     /// The search as typed, laid out when it changes; its buffers are reserved up front.
     search: Line,
     search_seen: SearchQuery,
+    /// The results counter's text and the number it shows; the clear button's mark.
+    counter: Line,
+    counter_seen: u16,
+    results_texts: Vec<String>,
+    clear_mark: Line,
+    /// The key hints under the search box: three keys and three texts.
+    hint_keys: Vec<Line>,
+    hint_texts: Vec<Line>,
+    /// The rename field that takes a dropdown box's place, and its key hints.
+    rename_field: TextFieldView,
+    rename_keys: Vec<Line>,
+    rename_texts: Vec<Line>,
+    /// The error text the field's line was made from.
+    rename_error: Option<Arc<str>>,
+    /// The numbers on the strip's icons: 1 to 99, then "99+".
+    count_lines: Vec<Line>,
+    /// Per group: "Section › Group", the title of its card in a search's results.
+    path_lines: Vec<Line>,
+    /// Per row: where the search's words are in the name and the hint lines (byte ranges).
+    marks: Vec<RowMarks>,
+    marks_seen: SearchQuery,
+    /// Where the sprite strip was drawn by the last [`Self::push`].
+    strip: Option<StripPlacement>,
+    /// Per row of the key bindings page: the text of its conflict, laid out; and the texts
+    /// of the snapshot they were made from.
+    conflict_lines: Vec<Line>,
+    conflicts_seen: Arc<[Box<str>]>,
+    /// Per row: the whole text of its hint lines.
+    hint_full: Vec<Vec<String>>,
     /// The typing feedback of the search text (ADR-0167).
     search_type: crate::typing::TypeFeedback,
     /// The scrollbar's fades.
@@ -361,16 +860,63 @@ pub struct SettingsView {
     /// Per tab: how lit its icon is, and how much of its accent bar shows (ADR-0173).
     tab_lit: [Towards; MAX_SECTIONS],
     tab_bar: [Towards; MAX_SECTIONS],
+    /// Per section: how much of its result count shows (pop in, fade out), the count last
+    /// shown (kept while it fades out) and when it last changed.
+    badge_show: [Towards; MAX_SECTIONS],
+    badge_count: [u16; MAX_SECTIONS],
+    badge_bump_ns: [u64; MAX_SECTIONS],
     tabs_ready: bool,
+    indicator: Indicator,
+    /// How much of the focused or pointed row's band shows, and how much of it has the
+    /// keys' look rather than the pointer's.
+    band_fade: Towards,
+    band_keys: Towards,
+    /// Whether a frame has drawn the indicator yet.
+    indicator_drawn: bool,
+    /// When the panel was last drawn, and when its list last began to rise into place.
+    last_push_ns: Option<u64>,
+    wave_start_ns: u64,
+    /// The list rises into place as the panel opens (off for tests of the rest).
+    wave_on: bool,
+    /// Per row: how much of its "changed" dot shows.
+    dots: Vec<Towards>,
+    /// How much of the reset button shows, and the row it was last shown on.
+    reset_fade: Towards,
+    /// The help popup's fade, and the row it was last shown for (it fades out there).
+    help_fade: Towards,
+    help_last: Option<(usize, Rect, f32)>,
+    reset_last: Option<usize>,
+    /// Per row: the value it showed (`u64::MAX` before it is first drawn) and when a restart
+    /// badge's flash began (`u64::MAX`: none).
+    flash: Vec<(u64, u64)>,
+    /// The strip's accent marker, in the strip's own space, sliding to the section's icon.
+    tab_marker: Indicator,
+    /// The snapshot of the frame before and the one a page transition fades out.
+    prev: Box<SettingsSnapshot>,
+    ghost: Option<Box<SettingsSnapshot>>,
+    last_page: bool,
+    /// The start of a page transition and its direction: 1 to the page, -1 back.
+    page_move: Option<(u64, f32)>,
     tabs: Vec<Line>,
     /// The section names as headers of the list, larger than the tabs'.
     headers: Vec<Line>,
     labels: Vec<Line>,
     /// The rows' whole names: `labels` holds them as fitted to the label column.
     label_texts: Vec<String>,
-    marker: Line,
+    /// The reset button on the focused changed row.
+    reset: ButtonView,
+    /// The restart badge, and its size at the scale laid out for.
+    badge: BadgeView,
+    badge_size: [f32; 2],
+    /// Per row: the help mark and popup of a row with a hint that is not shown in place.
+    help: Vec<Option<TooltipView>>,
+    /// The rows' names cut to the label column of a single row (the toolbar's popup).
+    popup_labels: Vec<Line>,
     /// Per row: its section, its position in it and whether it needs a restart.
     meta: Vec<(usize, usize, bool)>,
+    /// How many plates a page row's line holds, counted at its name's row: 2 for the first
+    /// of a primary and alternative pair, 1 otherwise.
+    plate_count: Vec<u8>,
     views: Vec<RowView>,
     /// Per row: the lines of its hint, empty without one.
     hints: Vec<Vec<Line>>,
@@ -390,6 +936,158 @@ impl std::fmt::Debug for SettingsView {
             .field("placeholder", &self.placeholder.text)
             .finish_non_exhaustive()
     }
+}
+
+/// For each of `hints` (the hint texts of toggle rows, `\n` between lines) whether it is a
+/// single line as the panel lays it out under `layout` (the panel's, made with the theme
+/// from [`Theme::settings`]): a toggle's row is then shorter ([`SettingsScreen::set_short_hint`]).
+/// Allocates: call it when the panel opens, not per frame.
+pub fn short_hints(
+    registry: Arc<FontRegistry>,
+    layout: &SettingsLayout,
+    hints: &[&str],
+) -> Vec<bool> {
+    let theme = layout.theme;
+    let mut type_setter = Typesetter::new(registry, theme.font_weight);
+    let room = (layout.inner(0, TOGGLE_HINT_CELLS).width
+        - (theme.widget_toggle_width + theme.widget_pad) * layout.scale)
+        .max(0.0);
+    let note = theme.note_face(layout.scale);
+    hints
+        .iter()
+        .map(|hint| {
+            let mut count = 0;
+            for text in hint.lines().take(MAX_HINT_LINES) {
+                let mut line = Line::new(text);
+                type_setter.lay_out_ellipsis(&mut line, note, room, TOGGLE_HINT_LINES);
+                count += line.layout.lines().len();
+            }
+            count == 1
+        })
+        .collect()
+}
+
+/// What a row's widget holds, as one number: it differs after the row's value changed.
+fn value_key(widget: &RowWidget) -> u64 {
+    match widget {
+        RowWidget::Toggle(toggle) => u64::from(toggle.value()),
+        RowWidget::Slider(slider) => slider.value().to_bits(),
+        RowWidget::Dropdown(dropdown) => dropdown.selected() as u64,
+        RowWidget::Segmented(segmented) => segmented.selected() as u64,
+        _ => 0,
+    }
+}
+
+/// Whether a row's name wraps to a second line (ADR-0210): the rows with a name over or
+/// beside a control. The others cut theirs.
+fn wraps(view: &RowView) -> bool {
+    matches!(
+        view,
+        RowView::Toggle(_)
+            | RowView::Slider(_)
+            | RowView::Dropdown(_)
+            | RowView::Segmented(_)
+            | RowView::Key
+    )
+}
+
+/// How many cells each of the `rows` grows by in the panel as laid out under `layout` (the
+/// panel's, made with the theme from [`Theme::settings`]), because its name wraps to a second
+/// line, its dropdown's longest option does, or its toggle's hint takes more than two lines
+/// ([`SettingsScreen::set_grow`]). The application measures it as the panel opens, as
+/// [`short_hints`]; the room of each text is as [`SettingsView`] cuts them to. Allocates:
+/// call it when the panel opens, not per frame.
+pub fn measure_rows(
+    registry: Arc<FontRegistry>,
+    layout: &SettingsLayout,
+    rows: &[RowSpec],
+    labels: &SettingsLabels,
+) -> Vec<Grow> {
+    let theme = layout.theme;
+    let scale = layout.scale;
+    let mut type_setter = Typesetter::new(Arc::clone(&registry), theme.font_weight);
+    let (caption, note) = (theme.caption_face(scale), theme.note_face(scale));
+    let pad = theme.widget_pad * scale;
+    let gap = pad / 2.0;
+    let inner = layout.inner(0, FIELD_CELLS).width;
+    let toggle_room = (theme.widget_toggle_width + theme.widget_pad) * scale;
+    let badge = BadgeView::new(registry, theme, BadgeKind::Restart, &labels.restart).size(scale)[0];
+    let lines_of = |type_setter: &mut Typesetter, text: &str, face, room: f32, max: u32| {
+        let mut line = Line::new(text);
+        type_setter.lay_out_ellipsis(&mut line, face, room.max(0.0), max);
+        line.layout.lines().len()
+    };
+    rows.iter()
+        .zip(&labels.rows)
+        .map(|(spec, row)| {
+            let toggle = matches!(spec.kind, RowKind::Toggle { .. });
+            let field = matches!(
+                spec.kind,
+                RowKind::Toggle { .. }
+                    | RowKind::Slider { .. }
+                    | RowKind::Dropdown { .. }
+                    | RowKind::Segmented { .. }
+                    | RowKind::Key { .. }
+            );
+            if !field || row.dynamic_label {
+                return Grow::default();
+            }
+            let mut room = if toggle { inner - toggle_room } else { inner };
+            if spec.restart_required {
+                room -= badge + gap;
+            }
+            if !toggle && !row.hint.is_empty() {
+                room -= theme.tooltip_mark_size * scale + gap;
+            }
+            room -= theme.changed_dot_size * scale + gap;
+            room -= layout.reset_reserve(toggle);
+            let label = lines_of(&mut type_setter, &row.label, caption, room, MAX_WRAP_LINES);
+            let mut grow = Grow {
+                label: (label.saturating_sub(1) as u8) * LINE_CELLS,
+                ..Grow::default()
+            };
+            if matches!(spec.kind, RowKind::Dropdown { .. }) {
+                let room = inner - 2.0 * pad - theme.caption_size * scale * 1.3;
+                let value = row
+                    .options
+                    .iter()
+                    .map(|o| lines_of(&mut type_setter, o, caption, room, MAX_WRAP_LINES))
+                    .max()
+                    .unwrap_or(1);
+                grow.value = (value.saturating_sub(1) as u8) * LINE_CELLS;
+            }
+            if toggle {
+                let room = inner - toggle_room;
+                let total: usize = row
+                    .hint
+                    .lines()
+                    .take(MAX_HINT_LINES)
+                    .map(|text| lines_of(&mut type_setter, text, note, room, TOGGLE_HINT_LINES))
+                    .sum();
+                grow.hint = (total.saturating_sub(2) as u8) * LINE_CELLS;
+            }
+            grow
+        })
+        .collect()
+}
+
+/// The text a row's name line starts with: a nav row's is its summary.
+fn row_text<'a>(rows: &[RowSpec], labels: &'a SettingsLabels, i: usize) -> &'a str {
+    let Some(row) = labels.rows.get(i) else {
+        return "";
+    };
+    if rows.get(i).is_some_and(|r| r.kind == RowKind::Nav) {
+        &row.subtitle
+    } else {
+        &row.label
+    }
+}
+
+/// Whether row `i`'s name line takes runtime texts: the rows that ask for it, and the nav
+/// row's summary.
+fn is_dynamic(rows: &[RowSpec], labels: &SettingsLabels, i: usize) -> bool {
+    labels.rows.get(i).is_some_and(|r| r.dynamic_label)
+        || rows.get(i).is_some_and(|r| r.kind == RowKind::Nav)
 }
 
 /// Decimals a slider with this `step` shows.
@@ -413,6 +1111,7 @@ impl SettingsView {
         rows: &[RowSpec],
         labels: &SettingsLabels,
     ) -> SettingsView {
+        let theme = theme.settings();
         let rows = &rows[..rows.len().min(MAX_ROWS)];
         // The same placement as the screen's, which owns the rule.
         let screen = SettingsScreen::new(rows, labels.sections.len());
@@ -421,6 +1120,18 @@ impl SettingsView {
             .enumerate()
             .map(|(i, spec)| (screen.section_of(i), screen.slot(i), spec.restart_required))
             .collect();
+        let plate_count = rows
+            .iter()
+            .enumerate()
+            .map(|(i, spec)| {
+                let pair = matches!(spec.kind, RowKind::Bind { alt: false, .. })
+                    && matches!(
+                        rows.get(i + 1).map(|next| &next.kind),
+                        Some(RowKind::Bind { alt: true, .. })
+                    );
+                if pair { 2 } else { 1 }
+            })
+            .collect();
         let views = rows
             .iter()
             .enumerate()
@@ -428,10 +1139,65 @@ impl SettingsView {
                 let row = labels.rows.get(i).cloned().unwrap_or_default();
                 match spec.kind {
                     RowKind::Key { .. } => RowView::Key,
-                    RowKind::Button => RowView::Button(Line::new(&row.button)),
+                    RowKind::Button | RowKind::Primary | RowKind::Hold => {
+                        let text = if row.button.is_empty() {
+                            &row.label
+                        } else {
+                            &row.button
+                        };
+                        let view = ButtonView::new(Arc::clone(&registry), theme, text, row.icon)
+                            .left_aligned(row.external);
+                        // A button that shows a value, such as a folder path.
+                        RowView::Action(if row.shows_value {
+                            view.with_tail_cut(VALUE_CAPACITY)
+                        } else {
+                            view
+                        })
+                    }
+                    RowKind::SkinActions => RowView::SkinActions(SkinActionsView::new(
+                        Arc::clone(&registry),
+                        theme,
+                        &row,
+                    )),
+                    RowKind::Tile => RowView::Tile(LinkTileView::new(
+                        Arc::clone(&registry),
+                        theme,
+                        row.icon.unwrap_or(ButtonIcon::Char('\u{2022}')),
+                        &row.label,
+                        &row.subtitle,
+                    )),
                     RowKind::Note => RowView::Note,
                     RowKind::Preview => RowView::Preview,
+                    RowKind::Strip => RowView::Strip,
+                    RowKind::Bind { .. } => RowView::Bind,
+                    RowKind::Nav => RowView::Nav(NavLines {
+                        title: Line::new(&row.label),
+                        danger: {
+                            let mut line = Line::new("");
+                            line.text.reserve(DYNAMIC_LABEL_CAPACITY);
+                            line
+                        },
+                    }),
+                    RowKind::Status { tones, .. } => RowView::Status(
+                        tones
+                            .iter()
+                            .zip(&row.options)
+                            .map(|(kind, text)| {
+                                BadgeView::new(Arc::clone(&registry), theme, *kind, text)
+                            })
+                            .collect(),
+                    ),
                     RowKind::Toggle { .. } => RowView::Toggle(ToggleView::new(theme)),
+                    RowKind::Rate { scale, .. } => {
+                        let view =
+                            SliderView::new(Arc::clone(&registry), theme, 0, &row.unit).trimmed();
+                        let view = if row.zero_text.is_empty() {
+                            view
+                        } else {
+                            view.with_zero_text(&row.zero_text)
+                        };
+                        RowView::Slider(view.with_rate(&scale, &row.rate))
+                    }
                     RowKind::Slider { step, .. } => {
                         let view = SliderView::new(
                             Arc::clone(&registry),
@@ -446,7 +1212,16 @@ impl SettingsView {
                             view.with_zero_text(&row.zero_text)
                         })
                     }
-                    RowKind::Dropdown { .. } => RowView::Dropdown(DropdownView::new(
+                    // A value that does not fit wraps to a second line (ADR-0210).
+                    RowKind::Dropdown { .. } => RowView::Dropdown({
+                        let view = DropdownView::new(Arc::clone(&registry), theme, &row.options)
+                            .with_lines(MAX_WRAP_LINES);
+                        match &row.picker {
+                            Some(picker) => view.with_picker(Arc::clone(&registry), picker),
+                            None => view,
+                        }
+                    }),
+                    RowKind::Segmented { .. } => RowView::Segmented(SegmentedView::new(
                         Arc::clone(&registry),
                         theme,
                         &row.options,
@@ -459,20 +1234,56 @@ impl SettingsView {
             .enumerate()
             .zip(&labels.rows)
             .find(|(_, row)| row.shows_value)
-            .map(|((row, _), _)| {
-                let mut line = Line::new("");
-                line.text.reserve(VALUE_CAPACITY + ELLIPSIS.len_utf8());
-                ValueButton {
-                    row,
-                    line,
-                    seen: String::with_capacity(VALUE_CAPACITY + ELLIPSIS.len_utf8()),
-                    ellipsis: 0.0,
-                }
+            .map(|((row, _), _)| ValueButton {
+                row,
+                fallback: labels.rows[row].button.clone(),
+                seen: String::with_capacity(VALUE_CAPACITY + ELLIPSIS.len_utf8()),
             });
+        let help = rows
+            .iter()
+            .enumerate()
+            .map(|(i, spec)| {
+                let hint = labels.rows.get(i).map_or("", |r| r.hint.as_str());
+                let inline = matches!(
+                    spec.kind,
+                    RowKind::Toggle { .. }
+                        | RowKind::Bind { .. }
+                        | RowKind::Nav
+                        | RowKind::SkinActions
+                        | RowKind::Note
+                        | RowKind::Preview
+                        | RowKind::Strip
+                        | RowKind::Status { .. }
+                );
+                (!inline && !hint.is_empty()).then(|| {
+                    TooltipView::new(Arc::clone(&registry), theme, &labels.help_mark, hint)
+                })
+            })
+            .collect();
+        let badge = BadgeView::new(
+            Arc::clone(&registry),
+            theme,
+            BadgeKind::Restart,
+            &labels.restart,
+        );
         let (width, height) = (1280.0, theme.reference_height);
         let mut view = SettingsView {
+            help,
+            reset: ButtonView::reset(Arc::clone(&registry), theme),
+            badge,
+            badge_size: [0.0; 2],
+            title: Line::new(&labels.title),
+            subtitle: Line::new(&labels.subtitle),
+            group_lines: labels
+                .groups
+                .iter()
+                .map(|g| Line::new(&g.to_uppercase()))
+                .collect(),
+            popup_labels: (0..rows.len())
+                .map(|i| Line::new(labels.rows.get(i).map_or("", |r| &r.label)))
+                .collect(),
             value,
-            type_setter: Typesetter::new(registry, theme.font_weight),
+            type_setter: Typesetter::new(Arc::clone(&registry), theme.font_weight),
             frame: Frame { width, height },
             layout: SettingsLayout::new(width, height, &theme),
             placeholder: Line::new(&labels.search_placeholder),
@@ -483,19 +1294,115 @@ impl SettingsView {
                 line
             },
             search_seen: SearchQuery::default(),
+            counter: {
+                let mut line = Line::new("");
+                line.text.reserve(RESULTS_CAPACITY);
+                line
+            },
+            counter_seen: u16::MAX,
+            results_texts: labels.results.clone(),
+            clear_mark: Line::new("\u{d7}"),
+            rename_field: TextFieldView::new(Arc::clone(&registry), theme, "", None),
+            rename_keys: labels
+                .rename_hints
+                .iter()
+                .step_by(2)
+                .map(|t| Line::new(t))
+                .collect(),
+            rename_texts: labels
+                .rename_hints
+                .iter()
+                .skip(1)
+                .step_by(2)
+                .map(|t| Line::new(t))
+                .collect(),
+            rename_error: None,
+            hint_keys: labels
+                .search_hints
+                .iter()
+                .step_by(2)
+                .map(|t| Line::new(t))
+                .collect(),
+            hint_texts: labels
+                .search_hints
+                .iter()
+                .skip(1)
+                .step_by(2)
+                .map(|t| Line::new(t))
+                .collect(),
+            count_lines: (1..=MAX_COUNT)
+                .map(|n| {
+                    if n < MAX_COUNT {
+                        Line::new(&n.to_string())
+                    } else {
+                        Line::new("99+")
+                    }
+                })
+                .collect(),
+            path_lines: (0..labels.groups.len())
+                .map(|group| {
+                    let section = rows
+                        .iter()
+                        .find(|spec| usize::from(spec.group) == group)
+                        .and_then(|spec| labels.sections.get(spec.section));
+                    let name = &labels.groups[group];
+                    Line::new(&match section {
+                        Some(section) => format!("{section} \u{203a} {name}"),
+                        None => name.clone(),
+                    })
+                })
+                .collect(),
+            marks: vec![RowMarks::default(); rows.len()],
+            marks_seen: SearchQuery::default(),
+            strip: None,
+            conflict_lines: Vec::new(),
+            conflicts_seen: Arc::from([]),
+            hint_full: (0..rows.len())
+                .map(|i| {
+                    labels
+                        .rows
+                        .get(i)
+                        .map_or("", |r| r.hint.as_str())
+                        .lines()
+                        .take(MAX_HINT_LINES)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .collect(),
             search_type: crate::typing::TypeFeedback::new(),
             bar_look: ScrollbarLook::on_left(),
             tab_lit: [Towards::default(); MAX_SECTIONS],
             tab_bar: [Towards::default(); MAX_SECTIONS],
+            badge_show: [Towards::default(); MAX_SECTIONS],
+            badge_count: [0; MAX_SECTIONS],
+            badge_bump_ns: [u64::MAX; MAX_SECTIONS],
             tabs_ready: false,
+            indicator: Indicator::default(),
+            band_fade: Towards::default(),
+            last_push_ns: None,
+            wave_start_ns: 0,
+            wave_on: true,
+            dots: vec![Towards::default(); rows.len()],
+            reset_fade: Towards::default(),
+            help_fade: Towards::default(),
+            help_last: None,
+            reset_last: None,
+            flash: vec![(u64::MAX, u64::MAX); rows.len()],
+            tab_marker: Indicator::default(),
+            prev: Box::new(screen.snapshot()),
+            ghost: Some(Box::new(screen.snapshot())),
+            last_page: false,
+            page_move: None,
+            band_keys: Towards::default(),
+            indicator_drawn: false,
             tabs: labels.sections.iter().map(|s| Line::new(s)).collect(),
             headers: labels.sections.iter().map(|s| Line::new(s)).collect(),
             labels: (0..rows.len())
                 .map(|i| {
-                    let mut line = Line::new(labels.rows.get(i).map_or("", |r| &r.label));
+                    let mut line = Line::new(row_text(rows, labels, i));
                     // Room for the ellipsis a cut name ends with.
                     line.text.reserve(ELLIPSIS.len_utf8());
-                    if labels.rows.get(i).is_some_and(|r| r.dynamic_label) {
+                    if is_dynamic(rows, labels, i) {
                         line.text.reserve(DYNAMIC_LABEL_CAPACITY);
                     }
                     line
@@ -503,27 +1410,22 @@ impl SettingsView {
                 .collect(),
             label_texts: (0..rows.len())
                 .map(|i| {
-                    let row = labels.rows.get(i);
                     let mut text = String::new();
-                    if row.is_some_and(|r| r.dynamic_label) {
+                    if is_dynamic(rows, labels, i) {
                         text.reserve(DYNAMIC_LABEL_CAPACITY);
                     }
-                    text.push_str(row.map_or("", |r| &r.label));
+                    text.push_str(row_text(rows, labels, i));
                     text
                 })
                 .collect(),
-            dynamic: labels
-                .rows
-                .iter()
-                .enumerate()
-                .take(rows.len())
-                .filter(|(_, r)| r.dynamic_label)
-                .map(|(i, r)| (i, r.label.as_str().into()))
+            dynamic: (0..rows.len())
+                .filter(|i| is_dynamic(rows, labels, *i))
+                .map(|i| (i, row_text(rows, labels, i).into()))
                 .collect(),
             dynamic_seen: 0,
-            marker: Line::new(&labels.restart),
             keys: KeyLines::new(&labels.keys),
             meta,
+            plate_count,
             views,
             hints: (0..rows.len())
                 .map(|i| {
@@ -540,9 +1442,62 @@ impl SettingsView {
             label_room: vec![f32::INFINITY; rows.len()],
             theme,
         };
+        view.conflict_lines = (0..rows.len())
+            .map(|i| {
+                let mut line = Line::new("");
+                if matches!(view.views[i], RowView::Bind) {
+                    line.text.reserve(DYNAMIC_LABEL_CAPACITY);
+                }
+                line
+            })
+            .collect();
         view.lay_out();
         view.warm_dynamic();
+        view.warm_conflicts();
         view
+    }
+
+    /// Lays every page row's conflict line out once with the longest text it holds, so that
+    /// later texts do not grow its buffers on the draw thread; then empties them.
+    fn warm_conflicts(&mut self) {
+        for unit in ["W", "W "] {
+            let long: Box<str> = unit.repeat(DYNAMIC_LABEL_CAPACITY / unit.len()).into();
+            let texts: Arc<[Box<str>]> = vec![long; self.conflict_lines.len()].into();
+            self.conflicts_seen = texts;
+            self.refresh_conflicts();
+        }
+        self.conflicts_seen = Arc::from([]);
+        self.refresh_conflicts();
+    }
+
+    /// The width a page row's conflict text is cut to.
+    fn conflict_room(&self) -> f32 {
+        (self.layout.inner(0, TOGGLE_HINT_CELLS).width
+            - (UNBIND_CELLS as f32 + 2.0) * self.layout.cell())
+        .max(0.0)
+    }
+
+    /// Takes the page rows' conflict texts from `conflicts_seen` into their lines. Does not
+    /// allocate once [`Self::warm_conflicts`] has grown the buffers.
+    fn refresh_conflicts(&mut self) {
+        let note = self.theme.note_face(self.layout.scale);
+        let room = self.conflict_room();
+        for (i, line) in self.conflict_lines.iter_mut().enumerate() {
+            if !matches!(self.views.get(i), Some(RowView::Bind)) {
+                continue;
+            }
+            let source = self.conflicts_seen.get(i).map_or("", |t| &**t);
+            if line.text == source {
+                continue;
+            }
+            line.text.clear();
+            let mut cut = source.len().min(DYNAMIC_LABEL_CAPACITY);
+            while !source.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            line.text.push_str(&source[..cut]);
+            self.type_setter.lay_out_ellipsis(line, note, room, 1);
+        }
     }
 
     /// Lays every dynamic row out once with a name as long as [`DYNAMIC_LABEL_CAPACITY`]
@@ -564,6 +1519,26 @@ impl SettingsView {
         self.refresh_dynamic(&[]);
     }
 
+    /// Finds the words of `query` in every row's name and hint lines. Does not allocate.
+    fn compute_marks(&mut self, query: &SearchQuery) {
+        let (texts, hints) = (&self.label_texts, &self.hint_full);
+        let marks = &mut self.marks;
+        super::super::song_select::filter::with_term_pairs(query, |terms| {
+            for (i, mark) in marks.iter_mut().enumerate() {
+                *mark = RowMarks::default();
+                if terms.is_empty() {
+                    continue;
+                }
+                if let Some(text) = texts.get(i) {
+                    find_marks(&mut mark.label, text, terms);
+                }
+                for (line, text) in hints[i].iter().enumerate().take(MAX_HINT_LINES) {
+                    find_marks(&mut mark.hints[line], text, terms);
+                }
+            }
+        });
+    }
+
     /// Lays the texts out for a `width` × `height` window ahead of the first `push`, so that
     /// a view made off the draw thread does not lay them out there (ADR-0091). Allocates:
     /// call it off the hot paths.
@@ -579,8 +1554,14 @@ impl SettingsView {
     /// ([`super::panel::panel_width`]), as [`SettingsView::lay_out_for`]. Allocates: call it
     /// off the hot paths.
     pub fn lay_out_for_panel(&mut self, width: f32, height: f32) {
-        let panel = super::panel::panel_width(width, height, &self.theme);
+        let panel = super::panel::width_in(width, height, &self.theme);
         self.lay_out_for(panel, height);
+    }
+
+    /// Draws the list at once, as it is after the panel's opening motion.
+    #[cfg(test)]
+    pub(crate) fn disable_wave(&mut self) {
+        self.wave_on = false;
     }
 
     /// Row `row`'s name as shown (cut to its column) and its width, if the row exists.
@@ -625,7 +1606,8 @@ impl SettingsView {
         }
         let (theme, scale) = (self.theme, layout.scale);
         let pad = theme.widget_pad * scale;
-        let (Some(view), Some(label)) = (self.views.get_mut(row), self.labels.get(row)) else {
+        let (Some(view), Some(label)) = (self.views.get_mut(row), self.popup_labels.get(row))
+        else {
             return;
         };
         push_left(
@@ -640,7 +1622,7 @@ impl SettingsView {
         match (view, widget) {
             (RowView::Toggle(view), RowWidget::Toggle(toggle)) => {
                 let bounds = ToggleLayout::new(layout.row(0), &theme, scale);
-                view.push(shapes, toggle, &bounds, opacity, white);
+                view.push_at(shapes, toggle, &bounds, opacity, white, now_ns);
             }
             (RowView::Slider(view), RowWidget::Slider(slider)) => {
                 let bounds = SliderLayout::new(layout.widget(0), &theme, scale);
@@ -655,55 +1637,134 @@ impl SettingsView {
                     shapes, text, glyphs, dropdown, &bounds, opacity, white, now_ns,
                 );
             }
+            (RowView::Segmented(view), RowWidget::Segmented(segmented)) => {
+                let bounds = layout.segmented_at(0, segmented.count());
+                view.set_theme(&theme);
+                view.push(
+                    shapes, text, glyphs, segmented, &bounds, opacity, white, now_ns,
+                );
+            }
             _ => {}
         }
     }
 
-    /// Where the parts of row `row`, at `slot` in its section, go: the name (short of the
-    /// restart marker, which has a box of its own), the hint lines stacked below one
-    /// another and centred in the widget column. No two overlap (ADR-0180).
-    pub(crate) fn row_boxes(&self, layout: &SettingsLayout, row: usize, slot: usize) -> RowBoxes {
-        let pad = self.theme.widget_pad * layout.scale;
-        let mut label = layout.label(slot);
-        let mut marker = None;
-        if self.meta.get(row).is_some_and(|m| m.2) {
-            let width = (self.marker.layout.width() + 2.0 * pad).min(label.width * 0.5);
-            let rect = Rect {
-                x: label.x + label.width - width,
-                width,
-                ..label
+    /// Where the parts of row `row` at `slot` go: the name, the restart badge and the help
+    /// mark after it, and the hint lines (under the name of a toggle, under the control of
+    /// the other rows). `hinted` is whether the hint shows. No two overlap (ADR-0180), and
+    /// none leaves the row's inside.
+    pub(crate) fn row_boxes(
+        &self,
+        layout: &SettingsLayout,
+        row: usize,
+        slot: usize,
+        hinted: bool,
+        short: bool,
+        grow: Grow,
+    ) -> RowBoxes {
+        let scale = layout.scale;
+        let pad = self.theme.widget_pad * scale;
+        let cell = layout.cell();
+        let view = self.views.get(row);
+        let cells = view.map_or(FIELD_CELLS, |v| view_cells(v, hinted, short)) + grow.total();
+        let inner = layout.inner(slot, cells);
+        let toggle = matches!(view, Some(RowView::Toggle(_)));
+        let area = if toggle {
+            let track = (self.theme.widget_toggle_width + self.theme.widget_pad) * scale;
+            let (y, height) = if hinted {
+                (inner.y + cell, (3.0 + f32::from(grow.label)) * cell)
+            } else {
+                (inner.y, inner.height)
             };
-            label.width -= width;
-            marker = Some(rect);
-        }
-        let widget = layout.widget(slot);
+            Rect {
+                y,
+                height,
+                width: (inner.width - track).max(0.0),
+                ..inner
+            }
+        } else if matches!(
+            view,
+            Some(RowView::Note | RowView::Preview | RowView::Strip | RowView::Status(_))
+        ) {
+            inner
+        } else {
+            layout.label_g(slot, grow)
+        };
+        let gap = pad / 2.0;
+        let text = self
+            .labels
+            .get(row)
+            .map_or(0.0, |line| line.layout.width())
+            .min(area.width);
+        let label = Rect {
+            width: text,
+            ..area
+        };
+        // The badge, the help mark and the dot follow the name's last line, so that a name
+        // that wraps keeps them off its text.
+        let (last_width, line_cy) = self.labels.get(row).map_or((text, area.y), |line| {
+            let lines = line.layout.lines();
+            let count = lines.len().max(1) as f32;
+            let height = line.layout.height();
+            let top = area.y + (area.height - height) / 2.0;
+            let last = lines.last().map_or(text, |l| l.width).min(area.width);
+            let line_h = height / count;
+            // Never below the name's own area, whatever the lines it was given.
+            let bottom = area.y + area.height - line_h / 2.0;
+            (last, (top + height - line_h / 2.0).min(bottom.max(area.y)))
+        });
+        let mut x = area.x + last_width + gap;
+        let centred = |x: f32, width: f32, height: f32| Rect {
+            x,
+            y: line_cy - height / 2.0,
+            width,
+            height,
+        };
+        let badge = self.meta.get(row).is_some_and(|m| m.2).then(|| {
+            let [width, height] = self.badge_size;
+            let rect = centred(x, width, height);
+            x += width + gap;
+            rect
+        });
+        let help = self.help.get(row).is_some_and(Option::is_some).then(|| {
+            let side = self.theme.tooltip_mark_size * scale;
+            let rect = centred(x, side, side);
+            x += side + gap;
+            rect
+        });
         let mut hints = [Rect::default(); MAX_HINT_LINES];
         if let Some(lines) = self.hints.get(row) {
-            let total: f32 = lines.iter().map(|l| l.layout.height()).sum();
-            let mut y = widget.y + (widget.height - total) / 2.0;
-            // A toggle keeps the right end of the column.
-            let room = match self.views.get(row) {
-                Some(RowView::Toggle(_)) => {
-                    widget.width
-                        - (self.theme.widget_toggle_width + self.theme.widget_pad) * layout.scale
+            if toggle {
+                let mut y = inner.y + (4.0 + f32::from(grow.label)) * cell;
+                for (slot, line) in hints.iter_mut().zip(lines) {
+                    let height = line.layout.height();
+                    *slot = Rect {
+                        y,
+                        height,
+                        width: area.width,
+                        ..inner
+                    };
+                    y += height;
                 }
-                _ => widget.width,
-            };
-            for (slot, line) in hints.iter_mut().zip(lines) {
+            } else if let Some(line) = lines.first() {
+                let widget = layout.widget_g(slot, grow);
+                let below = widget.y + widget.height;
                 let height = line.layout.height();
-                *slot = Rect {
-                    y,
+                hints[0] = Rect {
+                    y: below + (3.0 * cell - height) / 2.0,
                     height,
-                    width: room.max(0.0),
-                    ..widget
+                    ..inner
                 };
-                y += height;
             }
         }
         RowBoxes {
+            inner,
             label,
-            marker,
+            badge,
+            help,
             hints,
+            // `x` is a gap past the last part.
+            tail: x - gap,
+            line_cy,
         }
     }
 
@@ -722,6 +1783,15 @@ impl SettingsView {
         if let Some(line) = self.labels.get(row) {
             push_left(text, line, rect, pad, colour, glyphs, theme);
         }
+    }
+
+    /// The heights of row `row`'s name as the panel and as the toolbar's popup lay it out.
+    #[cfg(test)]
+    pub(crate) fn label_heights(&self, row: usize) -> Option<(f32, f32)> {
+        Some((
+            self.labels.get(row)?.layout.height(),
+            self.popup_labels.get(row)?.layout.height(),
+        ))
     }
 
     /// The width of line `line` of row `row`'s hint as laid out, if it exists.
@@ -759,10 +1829,84 @@ impl SettingsView {
         ] {
             self.type_setter.lay_out(line, text);
         }
+        self.type_setter.lay_out_face(
+            &mut self.title,
+            self.theme
+                .heading_face(self.theme.settings_title_size * scale * 0.8),
+        );
         self.type_setter
-            .lay_out(&mut self.marker, self.theme.settings_marker_size * scale);
+            .lay_out_face(&mut self.subtitle, self.theme.caption_face(scale));
+        let group_face = self.theme.note_face(scale);
+        for line in self
+            .group_lines
+            .iter_mut()
+            .chain(&mut self.path_lines)
+            .chain(&mut self.hint_keys)
+            .chain(&mut self.hint_texts)
+            .chain(&mut self.rename_keys)
+            .chain(&mut self.rename_texts)
+            .chain(&mut self.count_lines)
+            .chain([&mut self.counter])
+        {
+            self.type_setter.lay_out_face(line, group_face);
+        }
+        self.type_setter
+            .lay_out_face(&mut self.clear_mark, self.theme.heading_face(text));
+        self.badge_size = self.badge.size(scale);
         for line in self.keys.all_mut() {
             self.type_setter.lay_out(line, text);
+        }
+        // The keys' names on their plates: a step smaller than the labels, semibold.
+        let plate_face = crate::menu::view::Face {
+            size: text * KEY_TEXT,
+            weight: self.theme.semibold_weight,
+            ..self.theme.caption_face(scale)
+        };
+        let keys = &mut self.keys;
+        for line in [&mut keys.empty, &mut keys.prompt]
+            .into_iter()
+            .chain(&mut keys.keys)
+            .chain(&mut keys.mouse)
+            .chain(&mut keys.mods)
+        {
+            self.type_setter.lay_out_face(line, plate_face);
+        }
+        let note = self.theme.note_face(scale);
+        let keys = &mut self.keys;
+        for line in [
+            &mut keys.primary,
+            &mut keys.alternative,
+            &mut keys.unbind,
+            &mut keys.esc,
+            &mut keys.cancel,
+            &mut keys.del,
+            &mut keys.clear,
+        ] {
+            self.type_setter.lay_out_face(line, note);
+        }
+        for line in [&mut keys.back, &mut keys.chevron] {
+            self.type_setter
+                .lay_out_face(line, self.theme.heading_face(text * HEADER_TEXT));
+        }
+        self.type_setter.lay_out_face(
+            &mut keys.page_title,
+            self.theme
+                .heading_face(self.theme.settings_title_size * scale * 0.8),
+        );
+        self.type_setter
+            .lay_out_face(&mut keys.page_path, self.theme.caption_face(scale));
+        self.type_setter.lay_out(&mut keys.page_placeholder, text);
+        for view in &mut self.views {
+            if let RowView::Nav(nav) = view {
+                self.type_setter
+                    .lay_out_face(&mut nav.title, self.theme.heading_face(text));
+            }
+        }
+        // The conflict lines of the page keep their texts and fit the new width.
+        let conflict_room = self.conflict_room();
+        for line in &mut self.conflict_lines {
+            self.type_setter
+                .lay_out_ellipsis(line, note, conflict_room, 1);
         }
         let note = self.theme.note_face(scale);
         for lines in &mut self.hints {
@@ -770,21 +1914,7 @@ impl SettingsView {
                 self.type_setter.lay_out_face(line, note);
             }
         }
-        for view in &mut self.views {
-            if let RowView::Button(line) = view {
-                // Button labels are Bold (ADR-0174).
-                self.type_setter
-                    .lay_out_face(line, self.theme.heading_face(text));
-            }
-        }
         self.cut_rows();
-        if let Some(value) = &mut self.value {
-            let mut probe = Line::new(&ELLIPSIS.to_string());
-            self.type_setter
-                .lay_out_face(&mut probe, self.theme.caption_face(scale));
-            value.ellipsis = probe.layout.width();
-        }
-        self.lay_out_value();
     }
 
     /// Cuts every row's name and hint lines to their boxes with an ellipsis (ADR-0210):
@@ -792,21 +1922,69 @@ impl SettingsView {
     fn cut_rows(&mut self) {
         let scale = self.layout.scale;
         let pad = self.theme.widget_pad * scale;
+        let gap = pad / 2.0;
         let (caption, note) = (self.theme.caption_face(scale), self.theme.note_face(scale));
+        let toggle_room = (self.theme.widget_toggle_width + self.theme.widget_pad) * scale;
         for i in 0..self.labels.len() {
-            let boxes = self.row_boxes(&self.layout, i, 0);
-            let label = if matches!(self.views.get(i), Some(RowView::Note)) {
-                self.layout.row(0)
-            } else {
-                boxes.label
+            let Some(view) = self.views.get(i) else {
+                continue;
             };
-            let room = (label.width - 2.0 * pad).max(0.0);
+            let cells = view_cells(view, false, false);
+            let inner = self.layout.inner(0, cells).width;
+            // The name stands left of the first plate of its line, a gap short of it
+            // (the name starts a pad into the row; the plates are a pad apart).
+            let count = f32::from(self.plate_count.get(i).copied().unwrap_or(1));
+            let plates =
+                count * super::PLATE_CELLS as f32 * self.layout.cell() + (count + 1.0) * pad;
+            let nav = (NAV_CELLS as f32 + 6.0) * self.layout.cell();
+            let mut room = match view {
+                RowView::Toggle(_) => inner - toggle_room,
+                // The name of a page row stands left of its plates.
+                RowView::Bind => inner - plates,
+                RowView::Nav(_) => inner - nav,
+                _ => inner,
+            };
+            if self.meta.get(i).is_some_and(|m| m.2) {
+                room -= self.badge_size[0] + gap;
+            }
+            if self.help.get(i).is_some_and(Option::is_some) {
+                room -= self.theme.tooltip_mark_size * scale + gap;
+            }
+            // The changed dot after the name.
+            room -= self.theme.changed_dot_size * scale + gap;
+            // The reset button at the end of the name's line.
+            if wraps(view) {
+                room -= self
+                    .layout
+                    .reset_reserve(matches!(view, RowView::Toggle(_)));
+            }
+            let room = room.max(0.0);
             self.label_room[i] = room;
+            let lines = if wraps(view) { MAX_WRAP_LINES } else { 1 };
             self.type_setter
-                .lay_out_ellipsis(&mut self.labels[i], caption, room, 1);
-            for (line, rect) in self.hints[i].iter_mut().zip(boxes.hints) {
-                let room = (rect.width - 2.0 * pad).max(0.0);
-                self.type_setter.lay_out_ellipsis(line, note, room, 1);
+                .lay_out_ellipsis(&mut self.labels[i], caption, room, lines);
+            // The toolbar's popup shows the name in the narrower column left of the widget,
+            // at the toolbar's own scale: the panel's is [`SETTINGS_SCALE`] of it.
+            let popup_face = self.theme.caption_face(scale / SETTINGS_SCALE);
+            let column = ((self.layout.row(0).width * self.theme.settings_label_ratio - 2.0 * pad)
+                / SETTINGS_SCALE)
+                .max(0.0);
+            self.popup_labels[i].text.clone_from(&self.label_texts[i]);
+            self.type_setter
+                .lay_out_ellipsis(&mut self.popup_labels[i], popup_face, column, 1);
+            let hint_room = match view {
+                RowView::Toggle(_) => inner - toggle_room,
+                _ => inner,
+            };
+            // A toggle's hint is its description: it wraps to two lines before the ellipsis.
+            let lines = if matches!(view, RowView::Toggle(_)) {
+                TOGGLE_HINT_LINES
+            } else {
+                1
+            };
+            for line in &mut self.hints[i] {
+                self.type_setter
+                    .lay_out_ellipsis(line, note, hint_room.max(0.0), lines);
             }
         }
     }
@@ -840,56 +2018,29 @@ impl SettingsView {
                 whole.push_str(&source[..cut]);
                 whole.push(ELLIPSIS);
             }
-            line.text.clone_from(whole);
             let room = self.label_room.get(*row).copied().unwrap_or(f32::INFINITY);
+            // A nav row's summary: the text before a line break, then the danger part.
+            if let Some(RowView::Nav(nav)) = self.views.get_mut(*row) {
+                let (head, danger) = whole.split_once('\n').unwrap_or((whole, ""));
+                line.text.clear();
+                line.text.push_str(head);
+                nav.danger.text.clear();
+                nav.danger.text.push_str(danger);
+                self.type_setter.lay_out_ellipsis(line, caption, room, 1);
+                // An empty part is not drawn, so its layout is left as it was.
+                if !danger.is_empty() {
+                    self.type_setter
+                        .lay_out_ellipsis(&mut nav.danger, caption, room, 1);
+                }
+                continue;
+            }
+            line.text.clone_from(whole);
             self.type_setter.lay_out_ellipsis(line, caption, room, 1);
+            // A button's text is its status.
+            if let Some(RowView::Action(button)) = self.views.get_mut(*row) {
+                button.set_label(whole);
+            }
         }
-    }
-
-    /// Lays the value text out, cut from the left with an ellipsis to fit its button. Reuses
-    /// the buffers.
-    fn lay_out_value(&mut self) {
-        let Some(value) = &mut self.value else {
-            return;
-        };
-        let face = self.theme.caption_face(self.layout.scale);
-        // Only the width is used, which is the same for every slot, so the row's position
-        // (which hiding rows changes) does not matter.
-        let avail = self.layout.widget(0).width - 2.0 * self.theme.widget_pad * self.layout.scale;
-        // Start from the end when the text is longer than the buffer.
-        let mut start = value.seen.len().saturating_sub(VALUE_CAPACITY);
-        while !value.seen.is_char_boundary(start) {
-            start += 1;
-        }
-        value.line.text.clear();
-        if start > 0 {
-            value.line.text.push(ELLIPSIS);
-        }
-        value.line.text.push_str(&value.seen[start..]);
-        self.type_setter.lay_out_face(&mut value.line, face);
-        let total = value.line.layout.width();
-        if total <= avail {
-            return;
-        }
-        // Drop the head until the rest and an ellipsis fit.
-        let need = total - (avail - value.ellipsis);
-        let cut = value
-            .line
-            .layout
-            .glyphs()
-            .iter()
-            .find(|g| g.x >= need)
-            .map_or(value.line.text.len(), |g| g.cluster as usize)
-            .min(value.line.text.len());
-        let mut cut = cut;
-        while !value.line.text.is_char_boundary(cut) {
-            cut += 1;
-        }
-        // `need` is positive, so the cut is past the first glyph (which may be an ellipsis
-        // already).
-        value.line.text.replace_range(..cut, "");
-        value.line.text.insert(0, ELLIPSIS);
-        self.type_setter.lay_out_face(&mut value.line, face);
     }
 
     /// Exchanges `view` with the view of the dropdown row `row`; returns whether `row` is a
@@ -918,48 +2069,132 @@ impl SettingsView {
     /// Asks `glyphs` for every glyph the screen shows. Returns how many are not ready yet;
     /// repeat with [`GlyphCache::process`] in between until none are.
     pub fn request_glyphs(&self, glyphs: &mut GlyphCache) -> usize {
-        let own = [&self.placeholder, &self.no_results, &self.search]
-            .into_iter()
-            .chain(&self.tabs)
-            .chain(&self.labels)
-            .chain(std::iter::once(&self.marker))
-            .chain(self.keys.all())
-            .chain(self.hints.iter().flatten())
-            .flat_map(|line| line.layout.glyphs())
-            .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
-            .count();
-        own + self
-            .views
-            .iter()
-            .map(|view| match view {
-                RowView::Toggle(_) | RowView::Key | RowView::Note | RowView::Preview => 0,
-                RowView::Button(line) => line
-                    .layout
-                    .glyphs()
-                    .iter()
-                    .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
-                    .count(),
-                RowView::Slider(v) => v.request_glyphs(glyphs),
-                RowView::Dropdown(v) => v.request_glyphs(glyphs),
-            })
-            .sum::<usize>()
-            + self.value.as_ref().map_or(0, |value| {
-                value
-                    .line
-                    .layout
-                    .glyphs()
-                    .iter()
-                    .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
-                    .count()
-            })
+        let own = [
+            &self.placeholder,
+            &self.no_results,
+            &self.search,
+            &self.title,
+            &self.subtitle,
+        ]
+        .into_iter()
+        .chain(&self.tabs)
+        .chain(&self.headers)
+        .chain(&self.group_lines)
+        .chain(&self.labels)
+        .chain(self.keys.all())
+        .chain(&self.conflict_lines)
+        .chain(self.hints.iter().flatten())
+        .chain(&self.rename_keys)
+        .chain(&self.rename_texts)
+        .flat_map(|line| line.layout.glyphs())
+        .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
+        .count();
+        own + self.badge.request_glyphs(glyphs)
+            + self.rename_field.request_glyphs(glyphs)
+            + self
+                .help
+                .iter()
+                .flatten()
+                .map(|tip| tip.request_glyphs(glyphs))
+                .sum::<usize>()
+            + self
+                .views
+                .iter()
+                .map(|view| match view {
+                    RowView::Toggle(_)
+                    | RowView::Key
+                    | RowView::Bind
+                    | RowView::Note
+                    | RowView::Preview
+                    | RowView::Strip => 0,
+                    RowView::Nav(nav) => [&nav.title, &nav.danger]
+                        .into_iter()
+                        .flat_map(|line| line.layout.glyphs())
+                        .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
+                        .count(),
+                    RowView::Status(badges) => {
+                        badges.iter().map(|b| b.request_glyphs(glyphs)).sum()
+                    }
+                    RowView::Segmented(v) => v.request_glyphs(glyphs),
+                    RowView::Action(v) => v.request_glyphs(glyphs),
+                    RowView::SkinActions(v) => v.request_glyphs(glyphs),
+                    RowView::Tile(v) => v.request_glyphs(glyphs),
+                    RowView::Slider(v) => v.request_glyphs(glyphs),
+                    RowView::Dropdown(v) => v.request_glyphs(glyphs),
+                })
+                .sum::<usize>()
+    }
+
+    /// Draws the sprite strip's plate at `slot` (the layer's clip cuts what is out of the
+    /// content area) and records where it is for [`Self::strip`].
+    fn push_strip(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        white: AtlasRegion,
+        layout: &SettingsLayout,
+        slot: usize,
+        snapshot: &SettingsSnapshot,
+        opacity: f32,
+    ) {
+        let (theme, scale) = (self.theme, layout.scale);
+        let rect = layout.inner(slot, STRIP_CELLS);
+        let content = layout.content();
+        let top = rect.y.max(content.y);
+        let bottom = (rect.y + rect.height).min(content.y + content.height);
+        if bottom <= top || rect.height <= 0.0 {
+            return;
+        }
+        let clipped = rect;
+        let hovered = Rect {
+            y: top,
+            height: bottom - top,
+            ..rect
+        }
+        .contains(snapshot.pointer[0], snapshot.pointer[1]);
+        draw(
+            shapes,
+            white,
+            &clipped,
+            faded(theme.bg[0], opacity),
+            Look::Round,
+            &theme,
+            scale,
+        );
+        if hovered {
+            let width = theme.focus_ring_width * scale;
+            shapes.push_shape(&Shape {
+                radius: theme.button_radius * scale,
+                outline: width,
+                ..Shape::new(
+                    white.texture,
+                    white.uv,
+                    [clipped.x, clipped.y],
+                    [clipped.width, clipped.height],
+                    faded(theme.control_accent, opacity),
+                )
+            });
+        }
+        self.strip = Some(StripPlacement {
+            rect,
+            content,
+            opacity,
+            hovered,
+        });
+    }
+
+    /// Where the sprite strip was drawn by the last [`Self::push`]; `None` when there is no
+    /// strip row, it is out of view or hidden.
+    pub fn strip(&self) -> Option<StripPlacement> {
+        self.strip
     }
 
     /// Writes the screen at `pose` on a `width` × `height` window: rectangles into `shapes`
     /// (tinting `white`, an opaque white image) and texts into `text` (drawn with the MSDF
     /// shader). Allocation-free once warm and once the batches have room.
     ///
-    /// Returns where the hovered tab's tooltip starts in `shapes` and `text` when it is shown:
-    /// the caller draws from there as a layer of its own, over the rows' texts.
+    /// Returns where the list's quads start and end in `shapes` and `text` ([`PanelLayers`]):
+    /// the caller draws the list as a layer clipped to its viewport, and what lies over it
+    /// (the scrollbar, an open list, the tooltips) as a layer of its own, over the rows' texts.
     #[allow(clippy::too_many_arguments)]
     pub fn push(
         &mut self,
@@ -972,26 +2207,72 @@ impl SettingsView {
         pose: Pose,
         white: AtlasRegion,
         now_ns: u64,
-    ) -> Option<(u32, u32)> {
+    ) -> PanelLayers {
+        self.strip = None;
         let frame = Frame { width, height };
         if frame != self.frame {
             self.frame = frame;
             self.lay_out();
         }
+        // The list rises into place when the panel opens: it was not drawn just before.
+        if self
+            .last_push_ns
+            .is_none_or(|last| now_ns.saturating_sub(last) > WAVE_GAP_NS)
+        {
+            self.wave_start_ns = now_ns;
+            self.last_page = snapshot.page;
+        }
+        self.last_push_ns = Some(now_ns);
+        // The key bindings page slides over the list, and back: the list as it was the frame
+        // before fades out where it stands.
+        if snapshot.page != self.last_page {
+            self.last_page = snapshot.page;
+            if let Some(ghost) = &mut self.ghost {
+                ghost.clone_from(&self.prev);
+            }
+            // With the animations off the page is simply there.
+            self.page_move = (self.theme.animations != Animations::Off)
+                .then_some((now_ns, if snapshot.page { 1.0 } else { -1.0 }));
+        }
+        (*self.prev).clone_from(snapshot);
         if self.dynamic_seen != snapshot.dynamic_generation {
             self.dynamic_seen = snapshot.dynamic_generation;
             self.refresh_dynamic(&snapshot.dynamic_labels);
         }
-        if self
-            .value
-            .as_ref()
-            .is_some_and(|value| value.seen != *snapshot.value_text)
+        if let Some(value) = &mut self.value
+            && value.seen != *snapshot.value_text
         {
-            if let Some(value) = &mut self.value {
-                value.seen.clear();
-                value.seen.push_str(&snapshot.value_text);
+            value.seen.clear();
+            value.seen.push_str(&snapshot.value_text);
+            let text = if value.seen.is_empty() {
+                &value.fallback
+            } else {
+                &value.seen
+            };
+            if let Some(RowView::Action(button)) = self.views.get_mut(value.row) {
+                button.set_label(text);
             }
-            self.lay_out_value();
+        }
+        if !Arc::ptr_eq(&self.conflicts_seen, &snapshot.key_conflicts) {
+            self.conflicts_seen = Arc::clone(&snapshot.key_conflicts);
+            self.refresh_conflicts();
+        }
+        if self.marks_seen != snapshot.search {
+            self.marks_seen = snapshot.search;
+            self.compute_marks(&snapshot.search);
+        }
+        if snapshot.searching && self.counter_seen != snapshot.results {
+            self.counter_seen = snapshot.results;
+            if let Some(text) = self
+                .results_texts
+                .get(usize::from(snapshot.results))
+                .or(self.results_texts.last())
+            {
+                self.counter.text.clear();
+                self.counter.text.push_str(text);
+                self.type_setter
+                    .lay_out_face(&mut self.counter, self.theme.note_face(self.layout.scale));
+            }
         }
         if self.search_seen != snapshot.search {
             self.search_seen = snapshot.search;
@@ -1008,8 +2289,83 @@ impl SettingsView {
             .shifted(pose.offset * width)
             .scrolled(snapshot.scroll);
         let (theme, opacity) = (self.theme, pose.opacity);
-        let pad = theme.widget_pad * layout.scale;
+        let scale = layout.scale;
+        let pad = theme.widget_pad * scale;
 
+        // The strip of section icons, under the tabs.
+        draw(
+            shapes,
+            white,
+            &layout.strip,
+            faded(theme.bg[0], opacity * STRIP_OPACITY),
+            Look::Plain,
+            &theme,
+            scale,
+        );
+        // The pinned head: title, subtitle and the search box; on the key bindings page the
+        // back button, the page's title and the path to it.
+        let page = snapshot.page;
+        let (title_line, subtitle_line, placeholder) = if page {
+            (
+                &self.keys.page_title,
+                &self.keys.page_path,
+                &self.keys.page_placeholder,
+            )
+        } else {
+            (&self.title, &self.subtitle, &self.placeholder)
+        };
+        let shift = if page {
+            let back = layout.back_button();
+            let hover = back.contains(snapshot.pointer[0], snapshot.pointer[1]);
+            let look = Look::Round;
+            let fill = if hover {
+                theme.button_hover_fill
+            } else {
+                theme.button_fill
+            };
+            draw(
+                shapes,
+                white,
+                &back,
+                faded(fill, opacity),
+                look,
+                &theme,
+                scale,
+            );
+            self.push_centred(
+                text,
+                glyphs,
+                &self.keys.back,
+                &back,
+                faded(theme.text, opacity),
+            );
+            back.width + pad
+        } else {
+            0.0
+        };
+        let shifted = |rect: Rect| Rect {
+            x: rect.x + shift,
+            width: (rect.width - shift).max(0.0),
+            ..rect
+        };
+        push_left(
+            text,
+            title_line,
+            &shifted(layout.title),
+            0.0,
+            faded(theme.text, opacity),
+            glyphs,
+            &theme,
+        );
+        push_left(
+            text,
+            subtitle_line,
+            &shifted(layout.subtitle),
+            0.0,
+            faded(theme.disabled_text, opacity),
+            glyphs,
+            &theme,
+        );
         let search = layout.search();
         let field = faded(theme.button_fill, opacity);
         draw(
@@ -1017,16 +2373,34 @@ impl SettingsView {
             white,
             &search,
             field,
-            Look::Round,
+            Look::Radius(SETTINGS_TILE_RADIUS),
             &theme,
             layout.scale,
         );
+        // The magnifier at the field's left; the text starts after it.
+        let em = search.height * SEARCH_ICON;
+        // The drawing starts a seventh of the em in; its left edge sits one pad from the box.
+        let glass = Rect {
+            x: search.x + pad - em * 0.117 - (search.height - em) / 2.0,
+            width: search.height,
+            ..search
+        };
+        icons::push_icon(
+            text,
+            glyphs,
+            &glass,
+            SEARCH_ICON,
+            faded(theme.disabled_text, opacity),
+            icons::Icon::Search,
+            &theme,
+        );
+        let text_pad = pad + em * SEARCH_ICON_INK + SEARCH_GAP * scale;
         if snapshot.search.is_empty() {
             push_left(
                 text,
-                &self.placeholder,
+                placeholder,
                 &search,
-                pad,
+                text_pad,
                 faded(theme.disabled_text, opacity),
                 glyphs,
                 &theme,
@@ -1036,7 +2410,7 @@ impl SettingsView {
             let line = &self.search;
             let pose = self.search_type.pose(now_ns, &theme, layout.scale);
             let position = [
-                search.x + pad,
+                search.x + text_pad,
                 search.y + (search.height - line.layout.height()) / 2.0,
             ];
             crate::text::push_text_styled(
@@ -1063,7 +2437,7 @@ impl SettingsView {
             crate::typing::push_caret(
                 shapes,
                 white,
-                search.x + pad + reach,
+                search.x + text_pad + reach,
                 search.y + search.height / 2.0,
                 height,
                 opacity * caret_alpha,
@@ -1072,11 +2446,109 @@ impl SettingsView {
             );
         }
         let pointer = snapshot.pointer;
+        if snapshot.searching {
+            // The field takes an accent outline while a query is typed; the counter and the
+            // clear button sit at its right end.
+            let outline = theme.focus_ring_width * scale;
+            shapes.push_shape(&slam_render::shape::Shape {
+                radius: SETTINGS_TILE_RADIUS * scale,
+                outline,
+                ..slam_render::shape::Shape::new(
+                    white.texture,
+                    white.uv,
+                    [search.x, search.y],
+                    [search.width, search.height],
+                    faded(theme.accent, opacity),
+                )
+            });
+            let clear = layout.search_clear();
+            let hover = clear.contains(pointer[0], pointer[1]);
+            let ink = if hover {
+                theme.text
+            } else {
+                theme.disabled_text
+            };
+            push_left(
+                text,
+                &self.clear_mark,
+                &Rect {
+                    x: clear.x + (clear.width - self.clear_mark.layout.width()) / 2.0 - pad,
+                    ..clear
+                },
+                pad,
+                faded(ink, opacity),
+                glyphs,
+                &theme,
+            );
+            let counter = Rect {
+                x: clear.x - self.counter.layout.width() - pad,
+                width: self.counter.layout.width(),
+                ..search
+            };
+            push_left(
+                text,
+                &self.counter,
+                &counter,
+                0.0,
+                faded(theme.disabled_text, opacity),
+                glyphs,
+                &theme,
+            );
+            if snapshot.hotkey_hints {
+                // "↑↓ move · Enter edit · Esc clear": each key on a small plate.
+                let row = layout.search_hints();
+                let mut x = row.x;
+                let small = pad / 2.0;
+                for (key, what) in self.hint_keys.iter().zip(&self.hint_texts) {
+                    let plate = Rect {
+                        x,
+                        y: row.y + (row.height - key.layout.height() - small) / 2.0,
+                        width: key.layout.width() + 2.0 * small,
+                        height: key.layout.height() + small,
+                    };
+                    draw(
+                        shapes,
+                        white,
+                        &plate,
+                        faded(theme.bg[3], opacity),
+                        Look::Round,
+                        &theme,
+                        scale,
+                    );
+                    push_left(
+                        text,
+                        key,
+                        &plate,
+                        small,
+                        faded(theme.text, opacity),
+                        glyphs,
+                        &theme,
+                    );
+                    x += plate.width + small;
+                    let label = Rect {
+                        x,
+                        width: what.layout.width(),
+                        ..plate
+                    };
+                    push_left(
+                        text,
+                        what,
+                        &label,
+                        0.0,
+                        faded(theme.disabled_text, opacity),
+                        glyphs,
+                        &theme,
+                    );
+                    x += label.width + pad;
+                }
+            }
+        }
         let mut hovered = None;
+        let mut marker = None;
         let fade = (theme.settings_tab_fade_ms.max(0.0) * 1.0e6) as u64;
         for i in 0..self.tabs.len().min(MAX_SECTIONS) {
-            // Flat tabs after lazer's sidebar (ADR-0173): the icon alone, brightening when
-            // pointed at, and a thin accent bar at the left edge of the section at the top.
+            // The icon alone, brightening when pointed at, a plate and a thin accent bar at
+            // the strip's edge for the section at the top (ADR-0173, ADR-0210).
             let rect = layout.tabs[i];
             let hover = rect.contains(pointer[0], pointer[1]);
             if hover {
@@ -1096,28 +2568,32 @@ impl SettingsView {
             let lit = self.tab_lit[i].at(now_ns, fade, ease_out_cubic);
             let bar = self.tab_bar[i].at(now_ns, fade, ease_out_cubic);
             if bar > 0.0 {
-                let width = theme.settings_tab_bar_width * layout.scale;
-                let mark = Rect {
-                    x: rect.x,
-                    y: rect.y + rect.height * 0.2,
-                    width,
-                    height: rect.height * 0.6,
-                };
-                let colour = Color {
-                    a: theme.accent.a * bar * opacity,
-                    ..theme.accent
-                };
                 draw(
                     shapes,
                     white,
-                    &mark,
-                    colour,
-                    Look::Pill,
+                    &rect,
+                    faded(theme.bg[3], opacity * bar),
+                    Look::Round,
                     &theme,
-                    layout.scale,
+                    scale,
                 );
             }
-            let alpha = theme.settings_tab_idle_alpha + (1.0 - theme.settings_tab_idle_alpha) * lit;
+            if current {
+                // Where the accent marker goes, in the strip's own space.
+                marker = Some(Rect {
+                    x: 0.0,
+                    y: rect.y + rect.height * 0.2,
+                    width: theme.settings_tab_bar_width * scale,
+                    height: rect.height * 0.6,
+                });
+            }
+            let mut alpha =
+                theme.settings_tab_idle_alpha + (1.0 - theme.settings_tab_idle_alpha) * lit;
+            let count = snapshot.section_counts[i];
+            if snapshot.searching && count == 0 {
+                // No results here: dimmed, and a click does nothing.
+                alpha *= EMPTY_TAB_ALPHA;
+            }
             icons::push_icon(
                 text,
                 glyphs,
@@ -1127,14 +2603,90 @@ impl SettingsView {
                 icons::icon(i),
                 &theme,
             );
+            // The number of results of the section, on a small plate at the icon's corner:
+            // it pops in, bumps when the number changes and fades out with the search.
+            let wanted = f32::from(u8::from(snapshot.searching && count > 0));
+            let pop_ns = Theme::ns(theme.settings_badge_ms);
+            if !self.tabs_ready {
+                self.badge_show[i] = Towards::rest(wanted, now_ns);
+            }
+            if wanted > 0.0 {
+                if self.badge_count[i] != count && self.badge_count[i] != 0 && self.tabs_ready {
+                    self.badge_bump_ns[i] = now_ns;
+                }
+                self.badge_count[i] = count;
+            }
+            self.badge_show[i].aim(wanted, now_ns, pop_ns, linear);
+            let shown = self.badge_show[i].at(now_ns, pop_ns, linear);
+            if shown > 0.0 && self.badge_count[i] > 0 {
+                let line = &self.count_lines[usize::from(self.badge_count[i]).min(MAX_COUNT) - 1];
+                let height = line.layout.height();
+                let width = (line.layout.width() + 0.6 * height).max(height);
+                let plate = Rect {
+                    x: rect.x + rect.width - width * 0.8,
+                    y: rect.y + rect.height * 0.08,
+                    width,
+                    height,
+                };
+                let bump = progress(self.badge_bump_ns[i], now_ns, pop_ns);
+                let bumped = if self.badge_bump_ns[i] == u64::MAX || bump >= 1.0 {
+                    1.0
+                } else {
+                    1.0 + theme.settings_badge_bump * (bump * std::f32::consts::PI).sin()
+                };
+                let from = theme.settings_badge_from;
+                let size = (from + (1.0 - from) * ease_out_back(shown)) * bumped;
+                let alpha = ease_out_cubic(shown);
+                let first = (shapes.len(), text.len());
+                draw(
+                    shapes,
+                    white,
+                    &plate,
+                    faded(theme.highlight, opacity * alpha),
+                    Look::Pill,
+                    &theme,
+                    scale,
+                );
+                push_left(
+                    text,
+                    line,
+                    &plate,
+                    (width - line.layout.width()) / 2.0,
+                    faded(theme.bg[0], opacity * alpha),
+                    glyphs,
+                    &theme,
+                );
+                if (size - 1.0).abs() > 1e-4 {
+                    let map = Affine::about(plate.centre(), size, 0.0, [0.0; 2]);
+                    shapes.transform_from(first.0, &map, [1.0; 4]);
+                    text.transform_from(first.1, &map, [1.0; 4]);
+                }
+            }
         }
         self.tabs_ready = true;
-        // The name of the hovered section, in a plate beside its tab; the plate and its text
-        // are drawn last:
-        // the caller draws the rest first, then the shapes and texts from the returned split
-        // on, so the plate covers the list's texts.
+        if let Some(target) = marker {
+            // The marker slides from icon to icon (the tab fade's time); the first one stands.
+            let at = self
+                .tab_marker
+                .follow(target, now_ns, Theme::ns(theme.settings_tab_fade_ms));
+            let mark = Rect {
+                x: layout.strip.x,
+                ..at
+            };
+            draw(
+                shapes,
+                white,
+                &mark,
+                faded(theme.accent, opacity),
+                Look::Pill,
+                &theme,
+                scale,
+            );
+        }
+        // The name of the hovered section, in a plate beside its tab, and the popup of a
+        // help mark are drawn last: the caller draws the rest first, then the shapes and
+        // texts from the returned split on, so they cover the list's texts.
         let tip = hovered.filter(|_| snapshot.conflict.is_none()).map(|i| {
-            let pad = theme.widget_pad * layout.scale;
             let tab = layout.tabs[i];
             (
                 i,
@@ -1149,65 +2701,410 @@ impl SettingsView {
 
         if let Some(conflict) = snapshot.conflict {
             self.push_conflict(shapes, text, glyphs, &layout, &conflict, opacity, white);
-            return None;
-        }
-
-        // An open list covers the widget column of rows below or above it. Its shapes are
-        // drawn last, over theirs, but all texts are drawn over all shapes: those rows keep
-        // their labels (left of the list) and shapes-only widgets, not the widgets' texts.
-        let open_list = (0..snapshot.len).find_map(|i| match &snapshot.widgets[i] {
-            RowWidget::Dropdown(d) if d.is_open() && !snapshot.hidden[i] => {
-                Some((usize::from(snapshot.slots[i]), d.count()))
-            }
-            _ => None,
-        });
-        // The open list is drawn last, over the other widgets' rectangles.
-        let mut open_row = None;
-        let mut any = false;
-        // Only the lines that touch the content area are laid out and drawn (ADR-0133).
-        let visible = layout.visible_slots();
-        for (section, header) in snapshot.headers.iter().enumerate().take(self.headers.len()) {
-            let Some(slot) = header.map(usize::from).filter(|s| visible.contains(s)) else {
-                continue;
+            // The dialog has no list: both layers are empty and sit at the end.
+            let end = (shapes.len() as u32, text.len() as u32);
+            return PanelLayers {
+                list: end,
+                over: end,
+                clip: Rect::default(),
             };
-            let fraction = layout.fraction(slot);
-            // A header is a short text at the left of its row: shown unless it reaches the
-            // list.
-            let reaches_list = open_list.is_some_and(|(open, count)| {
-                layout.covered_by_list(open, count, slot)
-                    && layout.row(slot).x + pad + self.headers[section].layout.width()
-                        > layout.widget(slot).x
-            });
-            if fraction <= 0.0 || reaches_list {
-                continue;
+        }
+        let list_from = (shapes.len() as u32, text.len() as u32);
+
+        let screen = Rect {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        };
+        let mut slide = 0.0;
+        let mut fade_in = 1.0;
+        if let Some((start, direction)) = self.page_move {
+            let t = progress(start, now_ns, Theme::ns(theme.settings_page_ms));
+            if t >= 1.0 {
+                self.page_move = None;
+            } else {
+                // The list that was out slides away and fades; the new one comes from the other
+                // side.
+                let eased = ease_out_cubic(t);
+                let distance = PAGE_SHIFT * layout.content().width;
+                let (first_shape, first_text) = (shapes.len(), text.len());
+                if let Some(ghost) = self.ghost.take() {
+                    self.push_list(
+                        shapes, text, glyphs, white, &layout, &ghost, opacity, now_ns, true,
+                        &screen,
+                    );
+                    self.ghost = Some(ghost);
+                }
+                let away = Affine::about([0.0; 2], 1.0, 0.0, [-direction * distance * eased, 0.0]);
+                let fade = [1.0, 1.0, 1.0, 1.0 - eased];
+                shapes.transform_from(first_shape, &away, fade);
+                text.transform_from(first_text, &away, fade);
+                slide = direction * distance * (1.0 - eased);
+                fade_in = eased;
             }
+        }
+        let (first_shape, first_text) = (shapes.len(), text.len());
+        let out = self.push_list(
+            shapes, text, glyphs, white, &layout, snapshot, opacity, now_ns, false, &screen,
+        );
+        if fade_in < 1.0 {
+            let coming = Affine::about([0.0; 2], 1.0, 0.0, [slide, 0.0]);
+            shapes.transform_from(first_shape, &coming, [1.0, 1.0, 1.0, fade_in]);
+            text.transform_from(first_text, &coming, [1.0, 1.0, 1.0, fade_in]);
+        }
+        let (open_row, help_tip) = (out.open_row, out.help_tip);
+        // What follows is drawn unclipped, over the list.
+        let over = (shapes.len() as u32, text.len() as u32);
+        // The scrollbar over the rows, under an open list.
+        let bar = Scrollbar::new(
+            layout.scrollbar_track(),
+            snapshot.scroll_lines,
+            snapshot.scroll_view,
+            theme.scrollbar_min_thumb * scale,
+        );
+        self.bar_look.push(
+            shapes,
+            white,
+            &bar,
+            snapshot.scroll,
+            snapshot.pointer,
+            snapshot.scrollbar_held,
+            opacity,
+            &theme,
+            scale,
+            now_ns,
+        );
+        if let Some(i) = open_row
+            && let (RowView::Dropdown(view), RowWidget::Dropdown(dropdown)) =
+                (&mut self.views[i], &snapshot.widgets[i])
+        {
+            let bounds = layout.dropdown_at_g(
+                usize::from(snapshot.slots[i]),
+                dropdown.count(),
+                snapshot.grow[i],
+            );
+            view.set_theme(&self.theme);
+            if let Some((row, (labels, sources))) = &snapshot.picker_texts
+                && *row == i
+            {
+                view.set_picker_texts(labels, sources);
+            }
+            view.set_picker_unit(layout.picker_unit());
+            view.set_picker_frame(
+                snapshot
+                    .picker
+                    .filter(|(row, _)| *row == i)
+                    .map(|(_, frame)| frame),
+            );
+            view.push(
+                shapes, text, glyphs, dropdown, &bounds, opacity, white, now_ns,
+            );
+            // The skin preview's sprites are drawn later, over this layer: they give way.
+            if let Some(strip) = &self.strip {
+                let list = bounds.list();
+                let r = strip.rect;
+                if r.x < list.x + list.width
+                    && list.x < r.x + r.width
+                    && r.y < list.y + list.height
+                    && list.y < r.y + r.height
+                {
+                    self.strip = None;
+                }
+            }
+        }
+        if let Some((i, rect)) = tip {
+            draw(
+                shapes,
+                white,
+                &rect,
+                faded(theme.widget_popup_fill, opacity),
+                Look::Round,
+                &theme,
+                scale,
+            );
             push_left(
                 text,
-                &self.headers[section],
-                &layout.row(slot),
+                &self.tabs[i],
+                &rect,
                 pad,
-                faded(theme.text, opacity * fraction),
+                faded(theme.text, opacity),
                 glyphs,
                 &theme,
             );
         }
+        // The help popup fades and rises in, and fades out where it was (theme durations).
+        let fade_ns = Theme::ns(theme.tooltip_fade_ms);
+        if help_tip.is_some() {
+            self.help_last = help_tip;
+        }
+        self.help_fade.aim(
+            f32::from(u8::from(help_tip.is_some())),
+            now_ns,
+            fade_ns,
+            ease_out_cubic,
+        );
+        let fade = self.help_fade.at(now_ns, fade_ns, ease_out_cubic);
+        if fade > 0.0
+            && let Some((i, mark, row_opacity)) = self.help_last
+            && let Some(tip) = self.help[i].as_mut()
+        {
+            let size = tip.popup_size(scale);
+            let mut at = TooltipLayout::new(mark.x, mark.y, size, &screen, &theme, scale);
+            at.popup.y += (1.0 - fade) * 6.0 * scale;
+            tip.push_popup(shapes, text, glyphs, &at, row_opacity * fade, white);
+        }
+        PanelLayers {
+            list: list_from,
+            over,
+            clip: layout.content(),
+        }
+    }
+
+    /// The list: section headers, cards and rows of `snapshot` as `layout` places them.
+    /// `ghost`: the list that a page transition fades out, drawn as it was and without
+    /// touching what the live list animates. Returns what is drawn over the rows' texts.
+    #[allow(clippy::too_many_arguments)]
+    fn push_list(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        white: AtlasRegion,
+        layout: &SettingsLayout,
+        snapshot: &SettingsSnapshot,
+        opacity: f32,
+        now_ns: u64,
+        ghost: bool,
+        screen: &Rect,
+    ) -> ListLayers {
+        let content = layout.content();
+        let theme = self.theme;
+        let scale = layout.scale;
+        let pad = theme.widget_pad * scale;
+        let pointer = snapshot.pointer;
+        // The groups rise into place and fade in one after another as the panel opens
+        // ([`Theme::settings_wave_ms`]); a live list only.
+        let wave_start = self.wave_start_ns;
+        let wave_on = self.wave_on && theme.animations != Animations::Off;
+        let wave_ns = Theme::ns(theme.settings_wave_ms);
+        let stagger = Theme::ns(theme.settings_wave_stagger_ms);
+        let rise = theme.settings_wave_rise * scale;
+        let wave = |n: usize| -> (f32, f32) {
+            if ghost || !wave_on {
+                return (0.0, 1.0);
+            }
+            let t = progress(
+                wave_start + n.min(WAVE_GROUPS) as u64 * stagger,
+                now_ns,
+                wave_ns,
+            );
+            // A light spring overshoot of the rise in the full mode only.
+            let dy = if rise > 0.0 {
+                (1.0 - ease_out_back(t)) * rise
+            } else {
+                0.0
+            };
+            (dy, ease_out_cubic(t))
+        };
+        // The open list is drawn last, in a layer of its own over the rows' texts, so what it
+        // lies over stays drawn and shows through its shadow.
+        let mut open_row = None;
+        let mut help_tip = None;
+        let mut any = false;
+        let cell = layout.cell();
+        let dot_ns = Theme::ns(theme.changed_dot_ms);
+        // The reset button fades in on the row it comes to, and out where it was.
+        let reset_alpha = if ghost {
+            1.0
+        } else {
+            if snapshot.reset_row.is_some() && snapshot.reset_row != self.reset_last {
+                self.reset_fade = Towards::rest(0.0, now_ns);
+            }
+            if snapshot.reset_row.is_some() {
+                self.reset_last = snapshot.reset_row;
+            }
+            let shown = f32::from(u8::from(snapshot.reset_row.is_some()));
+            self.reset_fade.aim(shown, now_ns, dot_ns, ease_out_cubic);
+            self.reset_fade.at(now_ns, dot_ns, ease_out_cubic)
+        };
+        // Section headers: the accent square with the section's icon, then its name.
+        for (section, header) in snapshot.headers.iter().enumerate().take(self.headers.len()) {
+            let Some(slot) = header.map(usize::from) else {
+                continue;
+            };
+            let (dy, alpha) = wave(0);
+            let layout = &layout.lifted(dy);
+            let opacity = opacity * alpha;
+            if snapshot.searching || !layout.touches(slot, SECTION_HEAD_CELLS) {
+                continue;
+            }
+            let rect = layout.section_header(slot);
+            let side = theme.settings_section_icon * scale;
+            let square = Rect {
+                x: rect.x + layout.card_pad(),
+                y: rect.y + (rect.height - side) / 2.0,
+                width: side,
+                height: side,
+            };
+            draw(
+                shapes,
+                white,
+                &square,
+                faded(theme.accent, opacity),
+                Look::Round,
+                &theme,
+                scale,
+            );
+            icons::push_icon(
+                text,
+                glyphs,
+                &square,
+                ICON_SHARE,
+                faded(theme.text, opacity),
+                icons::icon(section),
+                &theme,
+            );
+            let name = Rect {
+                x: square.x + side + pad,
+                ..rect
+            };
+            push_left(
+                text,
+                &self.headers[section],
+                &name,
+                0.0,
+                faded(theme.text, opacity),
+                glyphs,
+                &theme,
+            );
+        }
+        // The cards, under the rows: one per group of the rows shown, with its title. A card
+        // partly out of the list is drawn whole and cut by the layer's clip.
+        let mut first = None;
+        let mut first_row = 0;
+        // The groups counted in the order they stand in the list.
+        let mut card_n = 0_usize;
+        // The rise starts with the first group in view and goes down the list: each group's
+        // place in that order, 0 for those out of view.
+        let ranks = self.wave_ranks(snapshot, layout);
         for i in 0..snapshot.len.min(self.meta.len()) {
-            let slot = usize::from(snapshot.slots[i]);
             any |= !snapshot.hidden[i];
             if snapshot.hidden[i] {
                 continue;
             }
+            let slot = usize::from(snapshot.slots[i]);
+            let edges = snapshot.edges[i];
+            if edges & EDGE_FIRST != 0 {
+                first = Some(slot);
+                first_row = i;
+            }
+            if edges & EDGE_LAST == 0 {
+                continue;
+            }
+            let Some(first) = first.take() else {
+                continue;
+            };
+            let cells = view_cells(
+                &self.views[i],
+                self.hint_shown(snapshot, i),
+                snapshot.short_hint[i],
+            ) + snapshot.grow[i].total()
+                + rate_extra(snapshot, i);
+            let (dy, alpha) = wave(ranks[card_n.min(MAX_ROWS - 1)].into());
+            card_n += 1;
+            let layout = &layout.lifted(dy);
+            let opacity = opacity * alpha;
+            // A card wholly outside the list is left out.
+            let card = layout.card(first, slot, cells);
+            if card.y + card.height <= content.y || card.y >= content.y + content.height {
+                continue;
+            }
+            draw(
+                shapes,
+                white,
+                &card,
+                faded(theme.bg[1], opacity),
+                Look::Radius(SETTINGS_CARD_RADIUS),
+                &theme,
+                scale,
+            );
+            let title = layout.group_title(first);
+            let titles = if snapshot.searching {
+                &self.path_lines
+            } else {
+                &self.group_lines
+            };
+            if let Some(line) = titles.get(usize::from(snapshot.groups[i])) {
+                push_left(
+                    text,
+                    line,
+                    &title,
+                    0.0,
+                    faded(theme.disabled_text, opacity),
+                    glyphs,
+                    &theme,
+                );
+                // A group of actions with two plates names the columns on its title line.
+                if snapshot.columns[first_row] == 2 {
+                    for (column, name) in [(2, &self.keys.primary), (1, &self.keys.alternative)] {
+                        let plate = layout.plate(first, column);
+                        let over = Rect {
+                            x: plate.x,
+                            width: plate.width,
+                            ..title
+                        };
+                        self.push_centred(
+                            text,
+                            glyphs,
+                            name,
+                            &over,
+                            faded(theme.disabled_text, opacity),
+                        );
+                    }
+                }
+            }
+        }
+        self.indicator_drawn = false;
+        let band = if ghost {
+            RowBand {
+                show: false,
+                keys: 0.0,
+                fade: 0.0,
+            }
+        } else {
+            self.row_band(snapshot, layout, now_ns)
+        };
+        let mut row_card = 0_usize;
+        for i in 0..snapshot.len.min(self.meta.len()) {
+            let slot = usize::from(snapshot.slots[i]);
+            if snapshot.hidden[i] {
+                continue;
+            }
+            if snapshot.edges[i] & EDGE_FIRST != 0 {
+                row_card += 1;
+            }
+            let (dy, alpha) = wave(ranks[row_card.saturating_sub(1).min(MAX_ROWS - 1)].into());
+            let layout = &layout.lifted(dy);
+            let opacity = opacity * alpha;
+            let hinted = self.hint_shown(snapshot, i);
+            let grow = snapshot.grow[i];
+            let renaming = snapshot.rename.is_some_and(|r| r.row == i);
+            let cells = view_cells(&self.views[i], hinted, snapshot.short_hint[i])
+                + grow.total()
+                + rate_extra(snapshot, i)
+                + if renaming {
+                    rename_cells(snapshot.rename_error.is_some())
+                } else {
+                    0
+                };
             if matches!(self.views[i], RowView::Preview) {
                 // The preview spans several lines and shows as soon as any of them is in the
-                // content area, not only when its first line is (a stale check on the first
-                // line made it pop in late when scrolling up).
-                let share = preview_share(&layout, slot);
-                if share > 0.0 {
-                    let first = layout.row(slot);
-                    let end = layout.row(slot + PREVIEW_LINES - 1);
+                // content area, not only when its first line is.
+                if preview_share(layout, slot) > 0.0 {
                     let rect = Rect {
-                        height: (end.y + end.height - first.y).max(0.0),
-                        ..first
+                        height: (PREVIEW_LINES as f32 * f32::from(NOTE_CELLS) * cell).max(0.0),
+                        ..layout.inner(slot, NOTE_CELLS)
                     };
                     push_preview(
                         shapes,
@@ -1215,67 +3112,158 @@ impl SettingsView {
                         &rect,
                         &snapshot.preview,
                         &theme,
-                        layout.scale,
-                        opacity * share,
+                        scale,
+                        opacity,
                     );
                 }
                 continue;
             }
-            if !visible.contains(&slot) {
+            if matches!(self.views[i], RowView::Strip) {
+                if !ghost && layout.touches(slot, cells) {
+                    self.push_strip(shapes, white, layout, slot, snapshot, opacity);
+                }
                 continue;
             }
-            let covered =
-                open_list.is_some_and(|(open, count)| layout.covered_by_list(open, count, slot));
-            let fraction = layout.fraction(slot);
-            if fraction <= 0.0 {
+            if !layout.touches(slot, cells) {
                 continue;
             }
-            // A row partly scrolled out fades by the part that is out: nothing clips it.
-            let opacity = opacity * fraction;
-            // A note runs the whole row, under the list too.
-            if covered && matches!(self.views[i], RowView::Note) {
-                continue;
-            }
+            let boxes = self.row_boxes(layout, i, slot, hinted, snapshot.short_hint[i], grow);
             if matches!(self.views[i], RowView::Note) {
-                // The whole row, left-aligned; there is no theme token for a warning.
+                // The whole line, left-aligned; there is no theme token for a warning.
                 push_left(
                     text,
                     &self.labels[i],
-                    &layout.row(slot),
-                    pad,
+                    &boxes.inner,
+                    0.0,
                     faded(theme.disabled_text, opacity),
                     glyphs,
                     &theme,
                 );
                 continue;
             }
-            if i == snapshot.focus {
-                let focus = faded(theme.row_hover_fill, opacity);
-                let row = layout.row(slot);
-                draw(
-                    shapes,
-                    white,
-                    &row,
-                    focus,
-                    Look::Round,
+            if let RowView::Status(badges) = &mut self.views[i] {
+                // The line at the left, the badge at the right end, centred on the line.
+                push_left(
+                    text,
+                    &self.labels[i],
+                    &boxes.inner,
+                    0.0,
+                    faded(theme.text, opacity),
+                    glyphs,
                     &theme,
-                    layout.scale,
+                );
+                let RowWidget::Status(shown) = snapshot.widgets[i] else {
+                    continue;
+                };
+                if let Some(badge) = badges.get_mut(shown) {
+                    let [width, height] = badge.size(scale);
+                    badge.push(
+                        shapes,
+                        text,
+                        glyphs,
+                        boxes.inner.x + boxes.inner.width - width,
+                        boxes.inner.y + (boxes.inner.height - height) / 2.0,
+                        scale,
+                        opacity,
+                        white,
+                    );
+                }
+                continue;
+            }
+            if matches!(self.views[i], RowView::Bind) {
+                // The line holding the focus (its plates are one stop) takes the mark.
+                let focus = snapshot.focus;
+                let line_focus = focus < snapshot.len
+                    && !snapshot.hidden[focus]
+                    && snapshot.slots[focus] == snapshot.slots[i];
+                let mark = (line_focus && snapshot.columns[i] != 1).then(|| {
+                    let row = layout.row_cells(slot, TOGGLE_CELLS);
+                    self.animated(row, snapshot.scroll * cell, now_ns)
+                });
+                self.push_bind(
+                    shapes, text, glyphs, layout, snapshot, i, mark, opacity, white,
+                );
+                continue;
+            }
+            if matches!(self.views[i], RowView::Nav(_)) {
+                self.push_nav(shapes, text, glyphs, layout, snapshot, i, opacity, white);
+                continue;
+            }
+            let focused = i == snapshot.focus && snapshot.keyboard_focus;
+            let hover_at = ButtonInput::PointerMove {
+                x: pointer[0],
+                y: pointer[1],
+            };
+            match &mut self.views[i] {
+                RowView::Action(view) => {
+                    // A big button: no name above it, its own focus ring and hold bar.
+                    let bounds = ButtonLayout::new(layout.button(slot), scale);
+                    let mut state = match &snapshot.widgets[i] {
+                        RowWidget::Hold(held) => *held,
+                        RowWidget::Primary => Button::new(ButtonKind::Primary),
+                        _ => Button::new(ButtonKind::Normal),
+                    };
+                    if !matches!(snapshot.widgets[i], RowWidget::Hold(_)) {
+                        state.input(hover_at, &bounds, now_ns);
+                    }
+                    state.set_focused(focused);
+                    view.set_theme(&self.theme);
+                    view.push(
+                        shapes, text, glyphs, &state, &bounds, opacity, white, now_ns,
+                    );
+                    continue;
+                }
+                RowView::SkinActions(view) => {
+                    if let RowWidget::SkinActions(state) = &snapshot.widgets[i] {
+                        view.set_theme(&self.theme);
+                        view.push(
+                            shapes, text, glyphs, layout, slot, state, focused, &theme, opacity,
+                            white, now_ns,
+                        );
+                    }
+                    continue;
+                }
+                RowView::Tile(view) => {
+                    let bounds = ButtonLayout::new(
+                        layout.tile(slot, usize::from(snapshot.columns[i])),
+                        scale,
+                    );
+                    let mut tile = LinkTile::new();
+                    tile.button.input(hover_at, &bounds, now_ns);
+                    tile.button.set_focused(focused);
+                    view.set_theme(&self.theme);
+                    view.push(shapes, text, glyphs, &tile, &bounds, opacity, white, now_ns);
+                    continue;
+                }
+                _ => {}
+            }
+            if i == snapshot.focus && band.show {
+                let row = layout.row_cells(slot, cells);
+                let fill = self.animated(row, snapshot.scroll * cell, now_ns);
+                push_row_state(
+                    shapes, white, &theme, &fill, band.keys, band.fade, cell, opacity, scale,
                 );
             }
             let disabled = snapshot.disabled[i];
-            let hinted = snapshot.hinted[i] && !self.hints[i].is_empty();
-            let boxes = self.row_boxes(&layout, i, slot);
-            let label = boxes.label;
             let label_colour = if disabled {
                 theme.disabled_text
             } else {
                 theme.text
             };
+            push_marks(
+                shapes,
+                white,
+                &self.labels[i],
+                &boxes.label,
+                &self.marks[i].label,
+                faded(theme.highlight, opacity * MARK_OPACITY),
+                scale,
+            );
             push_left(
                 text,
                 &self.labels[i],
-                &label,
-                pad,
+                &boxes.label,
+                0.0,
                 faded(label_colour, opacity),
                 glyphs,
                 &theme,
@@ -1285,30 +3273,67 @@ impl SettingsView {
             } else {
                 opacity
             };
-            if let Some(marker) = boxes.marker {
-                push_right(
-                    text,
-                    &self.marker,
-                    &marker,
-                    pad,
-                    faded(theme.disabled_text, opacity),
-                    glyphs,
-                    &theme,
+            if let Some(badge) = boxes.badge {
+                let flash = if ghost {
+                    0.0
+                } else {
+                    self.restart_flash(i, value_key(&snapshot.widgets[i]), now_ns)
+                };
+                self.badge.push_flashing(
+                    shapes, text, glyphs, badge.x, badge.y, scale, opacity, flash, white,
                 );
             }
-            let widget = layout.widget(slot);
-            if covered {
-                // Only a toggle is all shapes, which the list hides where it lies over it.
-                if let (RowView::Toggle(view), RowWidget::Toggle(toggle)) =
-                    (&mut self.views[i], &snapshot.widgets[i])
-                {
-                    let bounds = ToggleLayout::new(layout.row(slot), &theme, layout.scale);
-                    view.push(shapes, toggle, &bounds, widget_opacity, white);
+            if let (Some(mark), Some(tip)) = (boxes.help, self.help[i].as_mut()) {
+                let at = TooltipLayout::new(mark.x, mark.y, [0.0; 2], screen, &theme, scale);
+                let hover = mark.contains(pointer[0], pointer[1]);
+                tip.push_mark(shapes, text, glyphs, hover, &at, opacity, white);
+                if hover && !ghost {
+                    help_tip = Some((i, mark, opacity));
                 }
-                continue;
             }
+            let changed = f32::from(u8::from(snapshot.changed[i]));
+            let dot = if ghost {
+                changed
+            } else {
+                self.dots[i].aim(changed, now_ns, dot_ns, ease_out_cubic);
+                self.dots[i].at(now_ns, dot_ns, ease_out_cubic)
+            };
+            if dot > 0.0 {
+                // The accent dot after the name, fading in and out with the change; the reset
+                // button at the line's right end while the row holds the focus.
+                let size = theme.changed_dot_size * scale;
+                push_changed_dot(
+                    shapes,
+                    white,
+                    [boxes.tail + pad / 2.0 + size / 2.0, boxes.line_cy],
+                    &theme,
+                    scale,
+                    opacity * dot,
+                );
+            }
+            let reset_here = snapshot.reset_row == Some(i)
+                || (!ghost
+                    && snapshot.reset_row.is_none()
+                    && self.reset_last == Some(i)
+                    && reset_alpha > 0.0);
+            if reset_here {
+                let toggle = matches!(self.views[i], RowView::Toggle(_));
+                let bounds =
+                    ButtonLayout::new(layout.reset_button_for(slot, cells, toggle, hinted), scale);
+                self.reset.set_theme(&self.theme);
+                self.reset.push(
+                    shapes,
+                    text,
+                    glyphs,
+                    &snapshot.reset,
+                    &bounds,
+                    opacity * reset_alpha,
+                    white,
+                    now_ns,
+                );
+            }
+            let widget = layout.widget_g(slot, grow);
             match (&mut self.views[i], &snapshot.widgets[i]) {
-                (RowView::Key, RowWidget::Key(_)) if hinted => {}
                 (RowView::Key, RowWidget::Key(key)) => {
                     let colour = if key.is_listening() {
                         theme.button_hover_fill
@@ -1316,22 +3341,41 @@ impl SettingsView {
                         theme.button_fill
                     };
                     let colour = faded(colour, opacity);
+                    let edge = Rect {
+                        y: widget.y + KEY_EDGE * scale,
+                        ..widget
+                    };
+                    draw(
+                        shapes,
+                        white,
+                        &edge,
+                        faded(theme.bg[0], opacity),
+                        Look::Radius(SETTINGS_PLATE_RADIUS),
+                        &theme,
+                        scale,
+                    );
                     draw(
                         shapes,
                         white,
                         &widget,
                         colour,
-                        Look::Round,
+                        Look::Radius(SETTINGS_PLATE_RADIUS),
                         &theme,
-                        layout.scale,
+                        scale,
                     );
                     let text_colour = faded(theme.text, opacity);
+                    let shown = if key.is_listening() {
+                        self.keys.prompt.layout.width()
+                    } else {
+                        self.keys.width(key.value())
+                    };
+                    let offset = ((widget.width - shown) / 2.0).max(0.0);
                     if key.is_listening() {
                         push_left(
                             text,
                             &self.keys.prompt,
                             &widget,
-                            pad,
+                            offset,
                             text_colour,
                             glyphs,
                             &theme,
@@ -1341,50 +3385,19 @@ impl SettingsView {
                             text,
                             key.value(),
                             &widget,
-                            pad,
+                            offset,
                             text_colour,
                             glyphs,
                             &theme,
                         );
                     }
                 }
-                // A hint takes the room of a button too.
-                (RowView::Button(_), RowWidget::Button) if hinted => {}
-                (RowView::Button(line), RowWidget::Button) => {
-                    let colour = if i == snapshot.focus {
-                        theme.button_hover_fill
-                    } else {
-                        theme.button_fill
-                    };
-                    let look = Look::Button {
-                        highlighted: i == snapshot.focus,
-                        seed: i as f32 * 0.23,
-                        fade: opacity,
-                    };
-                    let colour = faded(colour, opacity);
-                    draw(shapes, white, &widget, colour, look, &theme, layout.scale);
-                    let line = match &self.value {
-                        Some(value) if value.row == i && !value.seen.is_empty() => &value.line,
-                        _ => &*line,
-                    };
-                    push_left(
-                        text,
-                        line,
-                        &widget,
-                        pad,
-                        faded(theme.text, opacity),
-                        glyphs,
-                        &theme,
-                    );
-                }
                 (RowView::Toggle(view), RowWidget::Toggle(toggle)) => {
-                    let bounds = ToggleLayout::new(layout.row(slot), &theme, layout.scale);
-                    view.push(shapes, toggle, &bounds, widget_opacity, white);
+                    let bounds = ToggleLayout::new(boxes.inner, &theme, scale);
+                    view.push_at(shapes, toggle, &bounds, widget_opacity, white, now_ns);
                 }
-                // A hint takes the room of the slider.
-                (RowView::Slider(_), RowWidget::Slider(_)) if hinted => {}
                 (RowView::Slider(view), RowWidget::Slider(slider)) => {
-                    let bounds = SliderLayout::new(widget, &theme, layout.scale);
+                    let bounds = SliderLayout::new(widget, &theme, scale);
                     view.push(
                         shapes,
                         text,
@@ -1396,32 +3409,145 @@ impl SettingsView {
                         now_ns,
                     );
                 }
-                (RowView::Dropdown(view), RowWidget::Dropdown(dropdown)) => {
-                    if dropdown.is_open() {
-                        open_row = Some(i);
+                (RowView::Dropdown(_), RowWidget::Dropdown(_))
+                    if snapshot.rename.is_some_and(|r| r.row == i) =>
+                {
+                    let Some(rename) = snapshot.rename else {
                         continue;
+                    };
+                    if self.rename_error.as_ref().map(Arc::as_ptr)
+                        != snapshot.rename_error.as_ref().map(Arc::as_ptr)
+                    {
+                        self.rename_error.clone_from(&snapshot.rename_error);
+                        self.rename_field
+                            .set_error_text(snapshot.rename_error.as_deref().unwrap_or(""));
                     }
-                    let bounds = layout.dropdown_at(slot, dropdown.count());
+                    let [keys, error] = layout.rename_lines(slot, grow);
+                    let mut at = TextFieldLayout::new(widget, false, &theme, scale);
+                    at.error = Rect {
+                        x: error.x + pad,
+                        ..error
+                    };
+                    self.rename_field.set_theme(&self.theme);
+                    self.rename_field.push(
+                        shapes,
+                        text,
+                        glyphs,
+                        &rename.field,
+                        &at,
+                        widget_opacity,
+                        white,
+                        now_ns,
+                    );
+                    let small = pad / 2.0;
+                    let mut x = keys.x + pad;
+                    for (key, what) in self.rename_keys.iter().zip(&self.rename_texts) {
+                        let plate = Rect {
+                            x,
+                            y: keys.y + (keys.height - key.layout.height() - small) / 2.0,
+                            width: key.layout.width() + 2.0 * small,
+                            height: key.layout.height() + small,
+                        };
+                        draw(
+                            shapes,
+                            white,
+                            &plate,
+                            faded(theme.bg[3], opacity),
+                            Look::Round,
+                            &theme,
+                            scale,
+                        );
+                        push_left(
+                            text,
+                            key,
+                            &plate,
+                            small,
+                            faded(theme.text, opacity),
+                            glyphs,
+                            &theme,
+                        );
+                        x += plate.width + small;
+                        let label = Rect {
+                            x,
+                            width: what.layout.width(),
+                            ..plate
+                        };
+                        push_left(
+                            text,
+                            what,
+                            &label,
+                            0.0,
+                            faded(theme.disabled_text, opacity),
+                            glyphs,
+                            &theme,
+                        );
+                        x += label.width + pad;
+                    }
+                }
+                (RowView::Dropdown(view), RowWidget::Dropdown(dropdown)) => {
+                    if dropdown.is_open() || view.is_showing() {
+                        // Drawn with its list in the layer over the rows.
+                        open_row = Some(i);
+                    } else {
+                        let bounds = layout.dropdown_at_g(slot, dropdown.count(), grow);
+                        view.set_theme(&self.theme);
+                        if let Some((row, (labels, sources))) = &snapshot.picker_texts
+                            && *row == i
+                        {
+                            view.set_picker_texts(labels, sources);
+                        }
+                        view.push(
+                            shapes, text, glyphs, dropdown, &bounds, opacity, white, now_ns,
+                        );
+                    }
+                }
+                (RowView::Segmented(view), RowWidget::Segmented(segmented)) => {
+                    let bounds = layout.segmented_at_g(slot, segmented.count(), grow);
                     view.set_theme(&self.theme);
                     view.push(
-                        shapes, text, glyphs, dropdown, &bounds, opacity, white, now_ns,
+                        shapes, text, glyphs, segmented, &bounds, opacity, white, now_ns,
                     );
                 }
                 _ => {}
             }
             if hinted {
-                let lines = &self.hints[i];
-                for (line, rect) in lines.iter().zip(boxes.hints) {
-                    push_left(
-                        text,
-                        line,
-                        &rect,
-                        pad,
-                        faded(theme.disabled_text, opacity),
-                        glyphs,
-                        &theme,
-                    );
+                for (n, (line, rect)) in self.hints[i].iter().zip(boxes.hints).enumerate() {
+                    if rect.width > 0.0 {
+                        push_marks(
+                            shapes,
+                            white,
+                            line,
+                            &rect,
+                            &self.marks[i].hints[n],
+                            faded(theme.highlight, opacity * MARK_OPACITY),
+                            scale,
+                        );
+                        push_left(
+                            text,
+                            line,
+                            &rect,
+                            0.0,
+                            faded(theme.disabled_text, opacity),
+                            glyphs,
+                            &theme,
+                        );
+                    }
                 }
+            }
+        }
+        if !ghost && !self.indicator_drawn {
+            self.indicator.live = false;
+            if band.fade > 0.0 {
+                // The band fades out where it was.
+                let at = self.indicator.at(now_ns, Theme::ns(theme.control_slide_ms));
+                let scrolled = snapshot.scroll * cell;
+                let fill = Rect {
+                    y: at.y - scrolled,
+                    ..at
+                };
+                push_row_state(
+                    shapes, white, &theme, &fill, band.keys, band.fade, cell, opacity, scale,
+                );
             }
         }
         if snapshot.searching && !any {
@@ -1435,59 +3561,580 @@ impl SettingsView {
                 &theme,
             );
         }
-        // The scrollbar over the rows, under an open list.
-        let bar = Scrollbar::new(
-            layout.scrollbar_track(),
-            snapshot.scroll_lines,
-            snapshot.scroll_view,
-            theme.scrollbar_min_thumb * layout.scale,
-        );
-        self.bar_look.push(
-            shapes,
-            white,
-            &bar,
-            snapshot.scroll,
-            snapshot.pointer,
-            snapshot.scrollbar_held,
-            opacity,
-            &theme,
-            layout.scale,
-            now_ns,
-        );
-        if let Some(i) = open_row
-            && let (RowView::Dropdown(view), RowWidget::Dropdown(dropdown)) =
-                (&mut self.views[i], &snapshot.widgets[i])
+        ListLayers { open_row, help_tip }
+    }
+
+    /// How much (0 to 1) of the glow of row `i`'s restart badge shows: it flashes when the
+    /// value of the row changes. `key` is [`value_key`] of the row's widget.
+    fn restart_flash(&mut self, i: usize, key: u64, now_ns: u64) -> f32 {
+        let entry = &mut self.flash[i];
+        if entry.0 == u64::MAX {
+            // First sight of the row: nothing changed.
+            entry.0 = key;
+        } else if entry.0 != key {
+            *entry = (key, now_ns);
+        }
+        if entry.1 == u64::MAX {
+            return 0.0;
+        }
+        let t = progress(entry.1, now_ns, Theme::ns(self.theme.restart_flash_ms));
+        if t >= 1.0 { 0.0 } else { 1.0 - t }
+    }
+
+    /// The place of each group in the opening wave, by group in list order: 0 for a group out
+    /// of view and for the first one in view, 1 for the next one down the list, and so on.
+    /// The groups stand in the list by section, not in the order of the rows, so they are
+    /// ranked by where they are. Does not allocate.
+    pub(crate) fn wave_ranks(
+        &self,
+        snapshot: &SettingsSnapshot,
+        layout: &SettingsLayout,
+    ) -> [u8; MAX_ROWS] {
+        let content = layout.content();
+        // The first slot of each group and whether it is in view.
+        let mut groups = [(0_u16, false); MAX_ROWS];
+        let (mut count, mut first) = (0_usize, 0_usize);
+        for i in 0..snapshot.len.min(self.meta.len()) {
+            if snapshot.hidden[i] {
+                continue;
+            }
+            let slot = usize::from(snapshot.slots[i]);
+            if snapshot.edges[i] & EDGE_FIRST != 0 {
+                first = slot;
+            }
+            if snapshot.edges[i] & EDGE_LAST == 0 {
+                continue;
+            }
+            let cells = view_cells(
+                &self.views[i],
+                self.hint_shown(snapshot, i),
+                snapshot.short_hint[i],
+            ) + snapshot.grow[i].total()
+                + rate_extra(snapshot, i);
+            let card = layout.card(first, slot, cells);
+            let seen = card.y + card.height > content.y && card.y < content.y + content.height;
+            groups[count.min(MAX_ROWS - 1)] = (first as u16, seen);
+            count += 1;
+        }
+        let count = count.min(MAX_ROWS);
+        let mut ranks = [0_u8; MAX_ROWS];
+        for g in 0..count {
+            let (start, seen) = groups[g];
+            if seen {
+                let before = groups[..count]
+                    .iter()
+                    .filter(|(other, other_seen)| *other_seen && *other < start)
+                    .count();
+                ranks[g] = before.min(usize::from(u8::MAX)) as u8;
+            }
+        }
+        ranks
+    }
+
+    /// The band of the focused row: with the keys' focus it shows always, with the pointer's
+    /// while the pointer is over the row; it fades in and out ([`Theme::row_fade_ms`]).
+    fn row_band(
+        &mut self,
+        snapshot: &SettingsSnapshot,
+        layout: &SettingsLayout,
+        now_ns: u64,
+    ) -> RowBand {
+        let focus = snapshot.focus;
+        let own = |view: &RowView| {
+            matches!(
+                view,
+                RowView::Action(_)
+                    | RowView::Tile(_)
+                    | RowView::Bind
+                    | RowView::Nav(_)
+                    | RowView::Note
+                    | RowView::Status(_)
+                    | RowView::Preview
+                    | RowView::Strip
+            )
+        };
+        let mut show = false;
+        if focus < snapshot.len.min(self.meta.len())
+            && !snapshot.hidden[focus]
+            && !own(&self.views[focus])
         {
-            let bounds = layout.dropdown_at(usize::from(snapshot.slots[i]), dropdown.count());
-            view.set_theme(&self.theme);
-            view.push(
-                shapes, text, glyphs, dropdown, &bounds, opacity, white, now_ns,
+            let slot = usize::from(snapshot.slots[focus]);
+            let cells = view_cells(
+                &self.views[focus],
+                self.hint_shown(snapshot, focus),
+                snapshot.short_hint[focus],
+            ) + snapshot.grow[focus].total();
+            let row = layout.row_cells(slot, cells);
+            let [x, y] = snapshot.pointer;
+            show = layout.fraction(slot, cells) >= WHOLE_ROW
+                && (snapshot.keyboard_focus || (row.contains(x, y) && layout.in_content(x, y)));
+        }
+        let fade_ns = Theme::ns(self.theme.row_fade_ms);
+        self.band_fade
+            .aim(f32::from(u8::from(show)), now_ns, fade_ns, ease_out_cubic);
+        // The look follows the input last used, but not while the band is fading out.
+        if show {
+            self.band_keys.aim(
+                f32::from(u8::from(snapshot.keyboard_focus)),
+                now_ns,
+                fade_ns,
+                ease_out_cubic,
             );
         }
-        if let Some((i, rect)) = tip {
-            let split = (shapes.len() as u32, text.len() as u32);
-            let pad = theme.widget_pad * layout.scale;
+        RowBand {
+            show,
+            keys: self.band_keys.at(now_ns, fade_ns, ease_out_cubic),
+            fade: self.band_fade.at(now_ns, fade_ns, ease_out_cubic),
+        }
+    }
+
+    /// Where the focus mark of the row whose fill is `fill` is drawn at `now_ns`: sliding
+    /// from the previous row's. `scrolled` is how far the list is scrolled, in pixels.
+    fn animated(&mut self, fill: Rect, scrolled: f32, now_ns: u64) -> Rect {
+        let duration = Theme::ns(self.theme.control_slide_ms);
+        self.indicator_drawn = true;
+        let at = self.indicator.follow(
+            Rect {
+                y: fill.y + scrolled,
+                ..fill
+            },
+            now_ns,
+            duration,
+        );
+        Rect {
+            y: at.y - scrolled,
+            ..at
+        }
+    }
+
+    /// Whether row `i` shows its hint line (the page's rows have no hint text: theirs is
+    /// the listening line or the conflict).
+    fn hint_shown(&self, snapshot: &SettingsSnapshot, i: usize) -> bool {
+        snapshot.hinted[i] && (matches!(self.views[i], RowView::Bind) || !self.hints[i].is_empty())
+    }
+
+    /// Draws `line` centred in `rect`.
+    #[allow(clippy::too_many_arguments)]
+    fn push_centred(
+        &self,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        line: &Line,
+        rect: &Rect,
+        colour: Color,
+    ) {
+        let offset = ((rect.width - line.layout.width()) / 2.0).max(0.0);
+        push_left(text, line, rect, offset, colour, glyphs, &self.theme);
+    }
+
+    /// An outline of `colour` round `rect`.
+    fn push_outline(
+        &self,
+        shapes: &mut ShapeBatch,
+        white: AtlasRegion,
+        rect: &Rect,
+        colour: Color,
+        scale: f32,
+    ) {
+        shapes.push_shape(&Shape {
+            radius: SETTINGS_PLATE_RADIUS * scale,
+            outline: (self.theme.focus_ring_width * scale).max(1.0),
+            ..Shape::new(
+                white.texture,
+                white.uv,
+                [rect.x, rect.y],
+                [rect.width, rect.height],
+                colour,
+            )
+        });
+    }
+
+    /// A row of the key bindings page: the name at the left, the binding's plate at the
+    /// right (the primary's beside it in a line of two), and under the line the keys that
+    /// end the listening, or the conflict with its button.
+    #[allow(clippy::too_many_arguments)]
+    fn push_bind(
+        &self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        layout: &SettingsLayout,
+        snapshot: &SettingsSnapshot,
+        i: usize,
+        mark: Option<Rect>,
+        opacity: f32,
+        white: AtlasRegion,
+    ) {
+        let RowWidget::Key(key) = &snapshot.widgets[i] else {
+            return;
+        };
+        let theme = &self.theme;
+        let (scale, cell) = (layout.scale, layout.cell());
+        let slot = usize::from(snapshot.slots[i]);
+        let column = snapshot.columns[i];
+        let pad = theme.widget_pad * scale;
+        let pointer = snapshot.pointer;
+        let row = layout.row_cells(slot, TOGGLE_CELLS);
+        if column != 1 {
+            if let Some(fill) = mark {
+                push_row_state(
+                    shapes,
+                    white,
+                    theme,
+                    &fill,
+                    f32::from(u8::from(snapshot.keyboard_focus)),
+                    1.0,
+                    cell,
+                    opacity,
+                    scale,
+                );
+            }
+            let name = Rect {
+                height: row.height,
+                ..layout.inner(slot, TOGGLE_CELLS)
+            };
+            push_left(
+                text,
+                &self.labels[i],
+                &name,
+                pad,
+                faded(theme.text, opacity),
+                glyphs,
+                theme,
+            );
+        }
+        // The plate.
+        let plate = layout.plate(slot, if column == 2 { 2 } else { 1 });
+        let listening = key.is_listening();
+        let conflict = snapshot.key_conflicts.get(i).is_some_and(|t| !t.is_empty());
+        let empty = key.value() == KeyValue::Empty;
+        if empty && !listening {
+            // An empty slot: no fill, a faint dashed outline round "Not set".
+            push_dashed_outline(
+                shapes,
+                white,
+                &plate,
+                SETTINGS_PLATE_RADIUS * scale,
+                (theme.focus_ring_width * scale).max(1.0),
+                faded(theme.disabled_text, opacity * 0.5),
+            );
+        } else {
+            let hover = plate.contains(pointer[0], pointer[1]);
+            let fill = if listening || hover {
+                theme.button_hover_fill
+            } else {
+                theme.button_fill
+            };
+            // The darker edge under the plate, then the plate over it.
+            let edge = Rect {
+                y: plate.y + KEY_EDGE * scale,
+                ..plate
+            };
+            draw(
+                shapes,
+                white,
+                &edge,
+                faded(theme.bg[0], opacity),
+                Look::Radius(SETTINGS_PLATE_RADIUS),
+                theme,
+                scale,
+            );
+            draw(
+                shapes,
+                white,
+                &plate,
+                faded(fill, opacity),
+                Look::Radius(SETTINGS_PLATE_RADIUS),
+                theme,
+                scale,
+            );
+        }
+        if listening {
+            self.push_outline(shapes, white, &plate, faded(theme.accent, opacity), scale);
+        } else if conflict {
+            self.push_outline(shapes, white, &plate, faded(theme.error, opacity), scale);
+        }
+        if listening {
+            self.push_centred(
+                text,
+                glyphs,
+                &self.keys.prompt,
+                &plate,
+                faded(theme.text, opacity),
+            );
+        } else if empty {
+            self.push_centred(
+                text,
+                glyphs,
+                &self.keys.empty,
+                &plate,
+                faded(theme.disabled_text, opacity),
+            );
+        } else {
+            let offset = ((plate.width - self.keys.width(key.value())) / 2.0).max(0.0);
+            self.keys.push(
+                text,
+                key.value(),
+                &plate,
+                offset,
+                faded(theme.text, opacity),
+                glyphs,
+                theme,
+            );
+        }
+        // The line under the row, drawn with the line's first row.
+        if column == 1 || !self.hint_shown(snapshot, i) {
+            return;
+        }
+        let sibling = (column == 2).then_some(i + 1).filter(|j| {
+            snapshot.columns.get(*j) == Some(&1) && snapshot.slots.get(*j) == snapshot.slots.get(i)
+        });
+        let rows = [Some(i), sibling];
+        let listening_here = rows
+            .iter()
+            .flatten()
+            .any(|r| matches!(&snapshot.widgets[*r], RowWidget::Key(k) if k.is_listening()));
+        let line = layout.key_hint_line(slot);
+        let indent = Rect {
+            x: line.x + pad * 2.0,
+            width: (line.width - pad * 2.0).max(0.0),
+            ..line
+        };
+        let note_colour = faded(theme.disabled_text, opacity);
+        if listening_here {
+            // "Esc cancel · Del clear": each key on a small plate.
+            let mut x = indent.x;
+            for (key_line, what) in [
+                (&self.keys.esc, &self.keys.cancel),
+                (&self.keys.del, &self.keys.clear),
+            ] {
+                let width = key_line.layout.width() + pad;
+                let height = key_line.layout.height() + pad / 2.0;
+                let mini = Rect {
+                    x,
+                    y: line.y + (line.height - height) / 2.0,
+                    width,
+                    height,
+                };
+                draw(
+                    shapes,
+                    white,
+                    &mini,
+                    faded(theme.button_fill, opacity),
+                    Look::Round,
+                    theme,
+                    scale,
+                );
+                push_left(
+                    text,
+                    key_line,
+                    &mini,
+                    pad / 2.0,
+                    faded(theme.text, opacity),
+                    glyphs,
+                    theme,
+                );
+                x += width + pad / 2.0;
+                let named = Rect { x, ..indent };
+                push_left(text, what, &named, 0.0, note_colour, glyphs, theme);
+                x += what.layout.width() + pad * 1.5;
+            }
+        } else if let Some(row) = rows.iter().flatten().copied().find(|r| {
+            snapshot
+                .key_conflicts
+                .get(*r)
+                .is_some_and(|t| !t.is_empty())
+        }) {
+            push_left(
+                text,
+                &self.conflict_lines[row],
+                &indent,
+                0.0,
+                faded(theme.error, opacity),
+                glyphs,
+                theme,
+            );
+            let button = layout.unbind_button(slot);
+            let hover = button.contains(pointer[0], pointer[1]);
+            let look = Look::Radius(SETTINGS_PLATE_RADIUS);
+            draw(
+                shapes,
+                white,
+                &button,
+                faded(
+                    if hover {
+                        theme.button_hover_fill
+                    } else {
+                        theme.button_fill
+                    },
+                    opacity,
+                ),
+                look,
+                theme,
+                scale,
+            );
+            self.push_centred(
+                text,
+                glyphs,
+                &self.keys.unbind,
+                &button,
+                faded(theme.text, opacity),
+            );
+        }
+    }
+
+    /// The button that opens the key bindings page: icon, title, summary (the danger part
+    /// in the error colour) and a chevron.
+    #[allow(clippy::too_many_arguments)]
+    fn push_nav(
+        &self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        layout: &SettingsLayout,
+        snapshot: &SettingsSnapshot,
+        i: usize,
+        opacity: f32,
+        white: AtlasRegion,
+    ) {
+        let RowView::Nav(nav) = &self.views[i] else {
+            return;
+        };
+        let theme = &self.theme;
+        let (scale, cell) = (layout.scale, layout.cell());
+        let pad = theme.widget_pad * scale;
+        let slot = usize::from(snapshot.slots[i]);
+        let inner = layout.inner(slot, NAV_CELLS);
+        let height = (8.0 * cell).min(inner.height);
+        let rect = Rect {
+            y: inner.y + (inner.height - height) / 2.0,
+            height,
+            ..inner
+        };
+        let on = i == snapshot.focus || rect.contains(snapshot.pointer[0], snapshot.pointer[1]);
+        draw(
+            shapes,
+            white,
+            &rect,
+            faded(theme.button_fill, opacity),
+            Look::Radius(SETTINGS_TILE_RADIUS),
+            theme,
+            scale,
+        );
+        if on {
+            // The accent's wash and outline: the button is the row's mark.
             draw(
                 shapes,
                 white,
                 &rect,
-                faded(theme.widget_popup_fill, opacity),
-                Look::Round,
-                &theme,
-                layout.scale,
+                faded(
+                    Color {
+                        a: ROW_FOCUS_ALPHA,
+                        ..theme.accent
+                    },
+                    opacity,
+                ),
+                Look::Radius(SETTINGS_TILE_RADIUS),
+                theme,
+                scale,
             );
+            shapes.push_shape(&Shape {
+                radius: SETTINGS_TILE_RADIUS * scale,
+                outline: (theme.focus_ring_width * scale).max(1.0),
+                ..Shape::new(
+                    white.texture,
+                    white.uv,
+                    [rect.x, rect.y],
+                    [rect.width, rect.height],
+                    faded(theme.accent, opacity),
+                )
+            });
+        }
+        let side = (rect.height - 2.0 * pad).max(0.0);
+        let square = Rect {
+            x: rect.x + pad,
+            y: rect.y + (rect.height - side) / 2.0,
+            width: side,
+            height: side,
+        };
+        draw(
+            shapes,
+            white,
+            &square,
+            faded(theme.accent, opacity),
+            Look::Radius(SETTINGS_ICON_RADIUS),
+            theme,
+            scale,
+        );
+        let section = self.meta.get(i).map_or(0, |m| m.0);
+        icons::push_icon(
+            text,
+            glyphs,
+            &square,
+            ICON_SHARE,
+            faded(theme.text, opacity),
+            icons::icon(section),
+            theme,
+        );
+        let summary = &self.labels[i];
+        let x = square.x + side + pad;
+        let total = nav.title.layout.height() + summary.layout.height();
+        let y = rect.y + (rect.height - total) / 2.0;
+        let title = Rect {
+            x,
+            y,
+            width: (rect.x + rect.width - x).max(0.0),
+            height: nav.title.layout.height(),
+        };
+        push_left(
+            text,
+            &nav.title,
+            &title,
+            0.0,
+            faded(theme.text, opacity),
+            glyphs,
+            theme,
+        );
+        let sub = Rect {
+            y: y + title.height,
+            height: summary.layout.height(),
+            ..title
+        };
+        push_left(
+            text,
+            summary,
+            &sub,
+            0.0,
+            faded(theme.disabled_text, opacity),
+            glyphs,
+            theme,
+        );
+        if !nav.danger.text.is_empty() {
             push_left(
                 text,
-                &self.tabs[i],
-                &rect,
-                pad,
-                faded(theme.text, opacity),
+                &nav.danger,
+                &sub,
+                summary.layout.width(),
+                faded(theme.error, opacity),
                 glyphs,
-                &theme,
+                theme,
             );
-            return Some(split);
         }
-        None
+        let chevron = &self.keys.chevron;
+        let at = Rect {
+            x: rect.x + rect.width - pad - chevron.layout.width(),
+            width: chevron.layout.width(),
+            ..rect
+        };
+        push_left(
+            text,
+            chevron,
+            &at,
+            0.0,
+            faded(theme.disabled_text, opacity),
+            glyphs,
+            theme,
+        );
     }
 
     /// The question about a taken key, in place of the rows.

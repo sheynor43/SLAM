@@ -107,6 +107,8 @@ pub struct TextField {
     text: SearchQuery,
     focused: bool,
     error: bool,
+    /// The whole text is selected: typing replaces it, erasing empties it.
+    selected: bool,
 }
 
 impl TextField {
@@ -130,12 +132,22 @@ impl TextField {
 
     /// Replaces the text without reporting an action.
     pub fn set_text(&mut self, text: &str) {
+        self.selected = false;
         self.text.clear();
         for c in text.chars().filter(|c| !c.is_control()) {
             if !self.text.push(c) {
                 break;
             }
         }
+    }
+
+    /// Selects the whole text (a rename starts with the old name selected).
+    pub fn select_all(&mut self) {
+        self.selected = !self.text.is_empty();
+    }
+
+    pub fn is_selected(&self) -> bool {
+        self.selected
     }
 
     pub fn is_focused(&self) -> bool {
@@ -175,12 +187,23 @@ impl TextField {
             }
             return None;
         }
+        let selected = std::mem::take(&mut self.selected);
         match input {
             TextFieldInput::Type(c) if !c.is_control() => {
+                if selected {
+                    self.text.clear();
+                }
                 let did = self.text.push(c);
                 self.changed(did)
             }
-            TextFieldInput::Type(_) | TextFieldInput::PointerPress { .. } => None,
+            TextFieldInput::Type(_) | TextFieldInput::PointerPress { .. } => {
+                self.selected = selected;
+                None
+            }
+            TextFieldInput::Erase | TextFieldInput::EraseWord if selected => {
+                self.text.clear();
+                Some(TextFieldAction::Changed)
+            }
             TextFieldInput::Erase => {
                 let did = self.text.pop();
                 self.changed(did)
@@ -194,7 +217,10 @@ impl TextField {
                 self.text.clear();
                 self.changed(did)
             }
-            TextFieldInput::Activate => Some(TextFieldAction::Submitted),
+            TextFieldInput::Activate => {
+                self.selected = selected;
+                Some(TextFieldAction::Submitted)
+            }
             TextFieldInput::Back => {
                 self.focused = false;
                 None
@@ -366,7 +392,7 @@ impl TextFieldView {
             });
         }
         if field.focused {
-            push_focus_ring(shapes, white, &b, theme, s);
+            push_focus_ring(shapes, white, &b, theme, s, opacity);
         }
         let muted = faded(theme.disabled_text, opacity);
         match self.icon {
@@ -390,6 +416,23 @@ impl TextFieldView {
             faded(theme.text, opacity)
         };
         let y = b.y + (b.height - shown.layout.height()) / 2.0;
+        if field.selected && !empty {
+            let pad = s;
+            draw(
+                shapes,
+                white,
+                &Rect {
+                    x: layout.text.x - pad,
+                    y,
+                    width: self.line.layout.width() + 2.0 * pad,
+                    height: shown.layout.height(),
+                },
+                faded(theme.highlight, opacity * 0.45),
+                Look::Radius(3.0),
+                theme,
+                s,
+            );
+        }
         crate::text::push_text(text, &shown.layout, [layout.text.x, y], ink, glyphs, theme);
         if field.focused {
             let alpha = self.feedback.caret_alpha(now_ns, theme, true);

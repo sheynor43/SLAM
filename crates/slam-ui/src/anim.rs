@@ -1,6 +1,11 @@
 //! Easing and time-based progress for interface animations (ARCHITECTURE §12: fade/slide
 //! 150–250 ms, ease-out).
 
+/// Straight from 0 to 1: for a time that another easing is applied to.
+pub fn linear(t: f32) -> f32 {
+    t
+}
+
 /// Cubic ease-out: fast start, gentle stop. `t` is clamped to `0 ..= 1`.
 pub fn ease_out_cubic(t: f32) -> f32 {
     let inv = 1.0 - t.clamp(0.0, 1.0);

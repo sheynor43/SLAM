@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use crate::hal::{
     Blend, BufferDesc, BufferKind, Color, DescError, Device, DeviceError, DrawError, Extent,
-    IndexFormat, Limits, Origin, PipelineDesc, RenderTargetDesc, TextureDesc,
+    IndexFormat, Limits, Origin, PipelineDesc, RenderTargetDesc, ScissorRect, TextureDesc,
 };
 
 #[derive(Default)]
@@ -40,6 +40,7 @@ pub enum Call {
         offset: u64,
     },
     DrawIndexed(u32),
+    Scissor(Option<ScissorRect>),
 }
 
 pub struct FakeBuffer {
@@ -208,6 +209,10 @@ impl Device for Fake {
 
     fn begin_pass(&mut self, _: Option<&u32>, _: Option<Color>) -> Extent {
         Extent::new(100, 100)
+    }
+
+    fn set_scissor(&mut self, rect: Option<ScissorRect>) {
+        self.log.push(Call::Scissor(rect));
     }
 
     fn set_pipeline(&mut self, pipeline: &FakePipeline) {

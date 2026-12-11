@@ -44,6 +44,27 @@ pub fn open_folder(path: PathBuf) {
     }
 }
 
+/// Opens the file `path` with the system's opener, on a thread named `slam-reveal`.
+pub fn open_file(path: PathBuf) {
+    if cfg!(test) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("slam-reveal".to_owned())
+        .spawn(move || {
+            if !path.is_file() {
+                tracing::warn!("{} does not exist: nothing to open", path.display());
+                return;
+            }
+            if let Err(e) = run_first_success(folder_commands(&path)) {
+                tracing::warn!("cannot open {}: {e}", path.display());
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::warn!("open file: cannot start the thread: {e}");
+    }
+}
+
 fn reveal_now(path: &Path) -> std::io::Result<()> {
     run_first_success(commands(path))
 }

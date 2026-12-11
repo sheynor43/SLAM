@@ -12,10 +12,14 @@ use slam_render::sprite::SpriteBatch;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
 use super::focus::push_focus_ring;
+use super::search_list::{PickerFrame, PickerLabels, PickerView};
 use super::{Look, draw, push_left};
+use crate::anim::{Towards, ease_out_cubic};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
+use crate::settings_screen::icons::{Icon, push_icon};
 use crate::theme::{Theme, faded};
+use slam_render::Color;
 
 /// What a dropdown understands.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,8 +58,9 @@ pub const MAX_VISIBLE_OPTIONS: usize = 10;
 /// Where a dropdown and its open list are. The list's options are stacked right below the
 /// box, each as high as the box, at most [`MAX_VISIBLE_OPTIONS`] of them. The list never
 /// leaves the window: if it does not fit below the box it opens above it when there is more
-/// room there, and shows fewer options when neither side has room for all of them. The
-/// first option shown is the scroll offset.
+/// room there, and shows fewer options when neither side has room for all of them; with
+/// [`DropdownLayout::below`] it always opens below and its owner makes room. The first
+/// option shown is the scroll offset.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DropdownLayout {
     pub bounds: Rect,
@@ -64,6 +69,10 @@ pub struct DropdownLayout {
     /// The window's height: the list stays above it. Unbounded by default.
     window_height: f32,
     scroll: usize,
+    /// The list always opens below the box, whatever room there is.
+    down: bool,
+    /// The most the open list's height may be, pixels: longer lists scroll inside it.
+    max_height: f32,
 }
 
 impl DropdownLayout {
@@ -74,7 +83,24 @@ impl DropdownLayout {
             scale,
             window_height: f32::INFINITY,
             scroll: 0,
+            down: false,
+            max_height: f32::INFINITY,
         }
+    }
+
+    /// The layout whose open list is at most `height` pixels high (but always one option):
+    /// a longer list scrolls inside it.
+    pub fn capped(mut self, height: f32) -> DropdownLayout {
+        self.max_height = height;
+        self
+    }
+
+    /// The layout whose list always opens below the box, as long as the window `height`
+    /// holds it: the owner scrolls to show it, nothing flips it above.
+    pub fn below(mut self, height: f32) -> DropdownLayout {
+        self.window_height = height;
+        self.down = true;
+        self
     }
 
     /// The layout keeping the open list within a window `height` high.
@@ -91,12 +117,20 @@ impl DropdownLayout {
 
     /// How many options the open list shows, and whether it opens above the box.
     fn fit(&self) -> (usize, bool) {
-        let wanted = self.count.min(MAX_VISIBLE_OPTIONS);
+        let mut wanted = self.count.min(MAX_VISIBLE_OPTIONS);
         let height = self.bounds.height;
         if wanted == 0 || height <= 0.0 {
             return (wanted, false);
         }
+        if self.max_height.is_finite() {
+            wanted = wanted.min(((self.max_height / height).floor() as usize).max(1));
+        }
         let rows = |space: f32| (space.max(0.0) / height).floor() as usize;
+        if self.down {
+            // Fewer options only where the window itself cannot hold them.
+            let room = rows(self.window_height).saturating_sub(2).max(1);
+            return (wanted.min(room), false);
+        }
         let below = rows(self.window_height - (self.bounds.y + height));
         if below >= wanted {
             return (wanted, false);
@@ -351,7 +385,24 @@ pub struct DropdownView {
     /// The width the options are cut to with an ellipsis (ADR-0210), pixels; infinite
     /// until the first draw.
     width: f32,
+    /// How far the list is open, 0 to 1: it fades and slides in and out.
+    open: Towards,
+    /// The openness drawn last, to tell when the closing has ended.
+    shown: f32,
+    /// Whether the dropdown has been drawn: the first sight of an open list shows it whole.
+    seen: bool,
+    /// The eased scroll of an open list.
+    scroll: super::ListScroll,
+    /// Lines an option wraps to before it is cut with an ellipsis.
+    lines: u32,
+    /// The searchable popup that replaces the plain list ([`DropdownView::with_picker`]),
+    /// and what it shows: the last frame given, kept while the popup fades out.
+    picker: Option<PickerView>,
+    frame: PickerFrame,
 }
+
+/// How far the list slides while it opens, in reference units.
+const LIST_SLIDE: f32 = 8.0;
 
 impl std::fmt::Debug for DropdownView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -374,10 +425,90 @@ impl DropdownView {
             scale: 1.0,
             options: options.iter().map(|o| Line::new(o.as_ref())).collect(),
             width: f32::INFINITY,
+            open: Towards::rest(0.0, 0),
+            shown: 0.0,
+            seen: false,
+            scroll: super::ListScroll::default(),
+            lines: 1,
+            picker: None,
+            frame: PickerFrame::default(),
             theme,
         };
         view.lay_out();
         view
+    }
+
+    /// The view with options that wrap to `lines` lines before they are cut: the box and
+    /// the list's rows must be tall enough for them.
+    pub fn with_lines(mut self, lines: u32) -> DropdownView {
+        self.lines = lines.max(1);
+        self.lay_out();
+        self
+    }
+
+    /// The view whose open list is the searchable popup of `labels` ([`SearchList`]) instead
+    /// of the plain list. Lays the popup's texts out once: call it off the hot paths.
+    ///
+    /// [`SearchList`]: super::search_list::SearchList
+    pub fn with_picker(
+        mut self,
+        registry: Arc<FontRegistry>,
+        labels: &PickerLabels,
+    ) -> DropdownView {
+        self.picker = Some(PickerView::new(registry, self.theme, labels));
+        self
+    }
+
+    /// Gives a view with a searchable popup the options' `labels` and their `sources` to
+    /// show, from the update side: its own options and the popup's lines are made again when
+    /// they are not the ones laid out (allocates then, once per new list). Without a popup
+    /// it does nothing.
+    pub fn set_picker_texts(&mut self, labels: &Arc<[Box<str>]>, sources: &Arc<[Box<str>]>) {
+        let Some(picker) = &mut self.picker else {
+            return;
+        };
+        if picker.sync(labels, sources) {
+            self.options = labels.iter().map(|t| Line::new(t)).collect();
+            self.lay_out();
+        }
+    }
+
+    /// [`DropdownView::set_picker_texts`] for a view being built.
+    pub fn with_picker_texts(
+        mut self,
+        labels: &Arc<[Box<str>]>,
+        sources: &Arc<[Box<str>]>,
+    ) -> DropdownView {
+        self.set_picker_texts(labels, sources);
+        self
+    }
+
+    /// Whether the open list is a searchable popup.
+    pub fn has_picker(&self) -> bool {
+        self.picker.is_some()
+    }
+
+    /// What the searchable popup shows from now on; `None` keeps the last one (the popup
+    /// fades out showing it).
+    pub fn set_picker_frame(&mut self, frame: Option<PickerFrame>) {
+        if let Some(frame) = frame {
+            self.frame = frame;
+        }
+    }
+
+    /// The height of the searchable popup's field and the base of its rows.
+    pub fn set_picker_unit(&mut self, unit: f32) {
+        if let Some(picker) = &mut self.picker {
+            picker.set_unit(unit);
+        }
+    }
+
+    /// The lines of option `index` as laid out (at the width of the last draw, or
+    /// unbounded before the first).
+    pub fn option_lines(&self, index: usize) -> usize {
+        self.options
+            .get(index)
+            .map_or(0, |line| line.layout.lines().len())
     }
 
     /// How many options it shows.
@@ -385,10 +516,19 @@ impl DropdownView {
         self.options.len()
     }
 
+    /// Whether the list is still showing, opening or closing: the screen draws it over the
+    /// rows then, as it does an open one.
+    pub fn is_showing(&self) -> bool {
+        self.shown > 0.0
+    }
+
     /// Draws with `theme`'s colours from now on: the settings screen's, which follows the
     /// colour scheme, whichever thread made this view.
     pub fn set_theme(&mut self, theme: &Theme) {
         self.theme = *theme;
+        if let Some(picker) = &mut self.picker {
+            picker.set_theme(theme);
+        }
     }
 
     /// Lays the options out, one wider than the box cut with an ellipsis (ADR-0210).
@@ -396,17 +536,19 @@ impl DropdownView {
         let face = self.theme.caption_face(self.scale);
         for option in &mut self.options {
             self.type_setter
-                .lay_out_ellipsis(option, face, self.width, 1);
+                .lay_out_ellipsis(option, face, self.width, self.lines);
         }
     }
 
     /// Asks `glyphs` for every glyph of every option. Returns how many are not ready yet.
     pub fn request_glyphs(&self, glyphs: &mut GlyphCache) -> usize {
-        self.options
+        let own = self
+            .options
             .iter()
             .flat_map(|line| line.layout.glyphs())
             .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
-            .count()
+            .count();
+        own + self.picker.as_ref().map_or(0, |p| p.request_glyphs(glyphs))
     }
 
     /// Writes the dropdown into `shapes` and its texts into `text`; the list only while
@@ -421,9 +563,12 @@ impl DropdownView {
         layout: &DropdownLayout,
         opacity: f32,
         white: AtlasRegion,
-        _now_ns: u64,
+        now_ns: u64,
     ) {
-        let width = layout.bounds.width - 2.0 * self.theme.widget_pad * layout.scale;
+        // The chevron at the right keeps its room, and a pad of its own.
+        let width = layout.bounds.width
+            - 2.0 * self.theme.widget_pad * layout.scale
+            - self.theme.caption_size * layout.scale * 1.3;
         if layout.scale != self.scale || width != self.width {
             self.scale = layout.scale;
             self.width = width;
@@ -441,29 +586,138 @@ impl DropdownView {
         let boxed = faded(box_fill, opacity);
         draw(shapes, white, &layout.bounds, boxed, Look::Round, theme, s);
         if state.focused {
-            push_focus_ring(shapes, white, &layout.bounds, theme, s);
+            push_focus_ring(shapes, white, &layout.bounds, theme, s, opacity);
         }
         let colour = faded(theme.text, opacity);
         if let Some(line) = self.options.get(state.selected) {
             push_left(text, line, &layout.bounds, pad, colour, glyphs, theme);
         }
-        if !state.open {
+        // The chevron points down while closed and up while open.
+        let side = theme.caption_size * s * 1.3;
+        let chevron = Rect {
+            x: layout.bounds.x + layout.bounds.width - pad - side * 0.85,
+            width: side,
+            ..layout.bounds
+        };
+        let icon = if state.open {
+            Icon::ChevronUp
+        } else {
+            Icon::Chevron
+        };
+        push_icon(
+            text,
+            glyphs,
+            &chevron,
+            1.0,
+            faded(theme.disabled_text, opacity),
+            icon,
+            theme,
+        );
+        let slide = Theme::ns(theme.control_slide_ms);
+        if !self.seen {
+            self.seen = true;
+            self.open = Towards::rest(f32::from(u8::from(state.open)), now_ns);
+        }
+        self.open.aim(
+            f32::from(u8::from(state.open)),
+            now_ns,
+            slide,
+            ease_out_cubic,
+        );
+        let open = self.open.at(now_ns, slide, ease_out_cubic);
+        self.shown = open;
+        if open <= 0.0 {
+            self.scroll.reset();
+            if let Some(picker) = &mut self.picker {
+                picker.reset_scroll();
+            }
             return;
         }
-        let popup = faded(theme.widget_popup_fill, opacity);
-        draw(shapes, white, &layout.list(), popup, Look::Panel, theme, s);
+        let opacity = opacity * open;
+        if let Some(picker) = &mut self.picker {
+            // The popup starts a little nearer the box and settles away from it, too.
+            let dy = (open - 1.0) * LIST_SLIDE * s;
+            let frame = self.frame;
+            picker.push(
+                shapes,
+                text,
+                glyphs,
+                &frame,
+                &layout.bounds,
+                s,
+                opacity,
+                dy,
+                white,
+                now_ns,
+            );
+            return;
+        }
+        // The list starts a little nearer the box and settles away from it.
+        let list = layout.list();
+        let below = list.y >= layout.bounds.y;
+        let dy = (open - 1.0) * LIST_SLIDE * s * if below { 1.0 } else { -1.0 };
+        let moved = |rect: Rect| Rect {
+            y: rect.y + dy,
+            ..rect
+        };
+        // Opaque: the rows it lies over keep drawn behind it and must not show through.
+        let popup = faded(
+            Color {
+                a: 1.0,
+                ..theme.widget_popup_fill
+            },
+            opacity,
+        );
+        draw(shapes, white, &moved(list), popup, Look::Panel, theme, s);
         let first = layout.first();
-        let shown = self.options.iter().enumerate().skip(first);
-        for (i, line) in shown.take(layout.visible().min(layout.count)) {
-            let rect = layout.option(i);
+        let lag = self
+            .scroll
+            .lag(first, now_ns, Theme::ns(theme.control_slide_ms));
+        let area = moved(list);
+        // One option more on each side while the list slides.
+        let from = first.saturating_sub(1);
+        let to = (first + layout.visible() + 1).min(layout.count);
+        for i in from..to {
+            let Some(line) = self.options.get(i) else {
+                break;
+            };
+            let mut rect = moved(layout.option(first));
+            rect.y += (i as f32 - first as f32 - lag) * layout.bounds.height;
+            let fade = super::row_fade(area.y, area.y + area.height, rect.y, rect.height);
+            if fade <= 0.0 {
+                continue;
+            }
+            let opacity = opacity * fade;
             if i == state.highlight {
                 let hover = faded(theme.button_hover_fill, opacity);
                 draw(shapes, white, &rect, hover, Look::Round, theme, s);
             }
-            push_left(text, line, &rect, pad, colour, glyphs, theme);
+            push_left(
+                text,
+                line,
+                &rect,
+                pad,
+                faded(theme.text, opacity),
+                glyphs,
+                theme,
+            );
         }
+        super::push_list_thumb(
+            shapes,
+            white,
+            &area,
+            first as f32 + lag,
+            layout.visible(),
+            layout.count,
+            pad * 0.5,
+            faded(theme.disabled_text, opacity * THUMB_OPACITY),
+            s,
+        );
     }
 }
+
+/// How opaque the thin thumb of a list that scrolls is.
+pub(super) const THUMB_OPACITY: f32 = 0.6;
 
 #[cfg(test)]
 mod tests {
@@ -515,5 +769,50 @@ mod tests {
         let mut view = DropdownView::new(registry, Theme::default(), &["a"]);
         view.set_theme(&Theme::new(ColourScheme::Orange, 1.0));
         assert_eq!(view.theme.scheme, ColourScheme::Orange);
+    }
+
+    #[test]
+    fn a_list_forced_below_never_flips_above_and_keeps_its_options() {
+        let bounds = Rect {
+            x: 10.0,
+            y: 640.0,
+            width: 200.0,
+            height: 40.0,
+        };
+        let flipping = DropdownLayout::new(bounds, 8, 1.0).within(720.0);
+        assert!(flipping.list().y < bounds.y, "the plain layout flips above");
+        let below = DropdownLayout::new(bounds, 8, 1.0).below(720.0);
+        assert_eq!(below.visible(), 8, "all the options, whatever the room");
+        assert_eq!(below.list().y, bounds.y + bounds.height);
+        assert!(
+            below
+                .option_at(20.0, bounds.y + bounds.height + 5.0)
+                .is_some()
+        );
+        // Only a window that cannot hold the list makes it shorter.
+        let tiny = DropdownLayout::new(bounds, 8, 1.0).below(160.0);
+        assert!(tiny.visible() < 8 && tiny.visible() >= 1);
+    }
+
+    #[test]
+    fn a_wrapping_view_shows_a_long_option_on_two_lines() {
+        let registry = Arc::new(FontRegistry::with_builtin());
+        let long = "1: A monitor with a very long name that cannot fit its box in one line";
+        let mut view =
+            DropdownView::new(registry, Theme::default(), &[long, "Short"]).with_lines(2);
+        view.scale = 1.0;
+        view.width = 180.0;
+        view.lay_out();
+        assert_eq!(view.option_lines(0), 2);
+        assert_eq!(view.option_lines(1), 1);
+        let mut one = DropdownView::new(
+            Arc::new(FontRegistry::with_builtin()),
+            Theme::default(),
+            &[long],
+        );
+        one.scale = 1.0;
+        one.width = 180.0;
+        one.lay_out();
+        assert_eq!(one.option_lines(0), 1, "cut with an ellipsis by default");
     }
 }

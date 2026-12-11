@@ -20,6 +20,8 @@ sha2 = "0.11.0"
 # MD5 of beatmap files for the replays of live plays (lazer matches a replay to its beatmap by it).
 md-5 = { version = "0.11.0", default-features = false }
 libc = "0.2.190"
+# Moves a deleted skin to the system trash (Linux, Windows); no GUI or portal features.
+trash = { version = "5", default-features = false, features = ["freedesktop", "coinit_multithreaded"] }
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 glow = "0.18.0"
 # Raw LZMA coder for the compressed frame data of .osr replays.

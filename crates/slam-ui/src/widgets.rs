@@ -23,6 +23,7 @@ pub mod dropdown;
 pub mod focus;
 pub mod hold;
 pub mod keybind;
+pub mod search_list;
 pub mod segmented;
 pub mod slider;
 pub mod text_field;
@@ -39,13 +40,25 @@ pub use button::{
 pub use dropdown::{
     Dropdown, DropdownAction, DropdownInput, DropdownLayout, DropdownView, MAX_VISIBLE_OPTIONS,
 };
-pub use focus::{push_changed_dot, push_focus_ring, push_focus_ring_rounded};
-pub use hold::{HoldAction, HoldConfirm, HoldInput, HoldLayout, HoldShape, HoldView, RING_DOTS};
+pub use focus::{
+    DASHED_OUTLINE_MAX, push_changed_dot, push_dashed_outline, push_focus_ring,
+    push_focus_ring_rounded,
+};
+pub use hold::{
+    HoldAction, HoldConfirm, HoldInput, HoldLayout, HoldShape, HoldView, RING_SEGMENTS,
+};
 pub use keybind::{KeyBind, KeyBindAction, KeyBindInput, KeyBindLayout, KeyBindView};
+pub use search_list::{
+    PICKER_ROWS, PickerFrame, PickerLabels, PickerLayout, PickerTexts, PickerView, SearchList,
+    picker_item_height,
+};
 pub use segmented::{
     MAX_SEGMENTS, Segmented, SegmentedAction, SegmentedInput, SegmentedLayout, SegmentedView,
 };
-pub use slider::{Slider, SliderAction, SliderInput, SliderLayout, SliderView};
+pub use slider::{
+    RATE_LINE_CELLS, RATE_TICK_CELLS, RateScale, RateTexts, Slider, SliderAction, SliderInput,
+    SliderLayout, SliderView,
+};
 pub use text_field::{TextField, TextFieldAction, TextFieldInput, TextFieldLayout, TextFieldView};
 pub use tile::LinkTileView;
 pub use toggle::{Toggle, ToggleAction, ToggleInput, ToggleLayout, ToggleView};
@@ -230,6 +243,91 @@ pub(crate) fn panel(
     shapes.push_shape(&shape);
 }
 
+/// A slide time this short or shorter is no slide at all (animations off).
+const INSTANT_NS: u64 = 10_000;
+
+/// The eased scroll of an open list (ADR-0210): the offset of its first option, followed
+/// towards where the keys or the wheel put it, over the theme's slide time. It is shown as a
+/// lag of at most one row behind the target, so only the rows next to the shown ones are
+/// needed to draw it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ListScroll {
+    anim: crate::anim::Towards,
+    live: bool,
+}
+
+impl ListScroll {
+    /// The next frame starts from where the target is (a list that opens, a new search).
+    pub fn reset(&mut self) {
+        self.live = false;
+    }
+
+    /// How many rows the shown offset trails (positive) or leads the target `first`, within
+    /// one row, at `now_ns`.
+    pub fn lag(&mut self, first: usize, now_ns: u64, duration_ns: u64) -> f32 {
+        let ease = crate::anim::ease_out_cubic;
+        let first = first as f32;
+        if duration_ns <= INSTANT_NS {
+            // Animations off: no frame shows the way.
+            self.live = true;
+            self.anim = crate::anim::Towards::rest(first, now_ns);
+            return 0.0;
+        }
+        if !self.live {
+            self.live = true;
+            self.anim = crate::anim::Towards::rest(first, now_ns);
+        }
+        self.anim.aim(first, now_ns, duration_ns, ease);
+        (self.anim.at(now_ns, duration_ns, ease) - first).clamp(-1.0, 1.0)
+    }
+}
+
+/// How visible a row `height` high at `y` is between `top` and `bottom`, 0 to 1: rows
+/// sliding out of a list fade instead of showing over the parts next to it.
+pub(crate) fn row_fade(top: f32, bottom: f32, y: f32, height: f32) -> f32 {
+    if height <= 0.0 {
+        return 0.0;
+    }
+    let inside = (((y + height).min(bottom) - y.max(top)) / height).clamp(0.0, 1.0);
+    // Shown from half in: what is more than half out would lie over the parts beside it.
+    ((inside - 0.5) * 2.0).clamp(0.0, 1.0)
+}
+
+/// The thin thumb at the right edge of an open list that scrolls: `first` of `count`
+/// options are above the `visible` shown in `list`, `inset` pixels from its edge. Draws
+/// nothing for a list that shows everything.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn push_list_thumb(
+    shapes: &mut ShapeBatch,
+    white: AtlasRegion,
+    list: &Rect,
+    first: f32,
+    visible: usize,
+    count: usize,
+    inset: f32,
+    colour: Color,
+    scale: f32,
+) {
+    if count <= visible || visible == 0 || list.height <= 0.0 {
+        return;
+    }
+    let width = 3.0 * scale;
+    let margin = 4.0 * scale;
+    let track = (list.height - 2.0 * margin).max(0.0);
+    let thumb = (track * visible as f32 / count as f32)
+        .max(14.0 * scale)
+        .min(track);
+    let past = (count - visible) as f32;
+    let at = first.clamp(0.0, past) / past;
+    let rect = Rect {
+        x: list.x + list.width - inset - width / 2.0,
+        y: list.y + margin + (track - thumb) * at,
+        width,
+        height: thumb,
+    };
+    rounded(shapes, white, &rect, width / 2.0, colour);
+}
+
 /// A rounded rectangle of `colour` flat: tracks, knobs, boxes.
 pub(crate) fn rounded(
     shapes: &mut ShapeBatch,
@@ -290,6 +388,8 @@ pub enum Look {
     Star,
     /// [`rounded`] with the button radius.
     Round,
+    /// [`rounded`] with a radius of the given reference units.
+    Radius(f32),
     /// Ends fully rounded: tracks, knobs, switches.
     Pill,
 }
@@ -427,6 +527,7 @@ pub fn draw(
             });
         }
         Look::Round => rounded(shapes, white, rect, theme.button_radius * scale, colour),
+        Look::Radius(units) => rounded(shapes, white, rect, units * scale, colour),
         Look::Pill => rounded(
             shapes,
             white,

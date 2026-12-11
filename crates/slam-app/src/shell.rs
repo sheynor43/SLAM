@@ -39,7 +39,7 @@ use slam_render::shape::{SHAPE_LAYOUT, ShapeBatch};
 use slam_render::sprite::{Affine, DEFAULT_SLOTS, Projection, SpriteBatch, SpriteRenderer};
 use slam_render::textures::{TextureId, Textures};
 use slam_render::upload::{TextureLoaderConfig, TextureState, TextureUploads, texture_loader};
-use slam_render::{Color, Device, Extent, TextureFormat, shaders};
+use slam_render::{Color, Device, Extent, ScissorRect, TextureFormat, shaders};
 use slam_text::{FontRegistry, GlyphAtlasConfig, GlyphCache, glyph_atlas};
 use slam_ui::cursor::CursorStyle;
 use slam_ui::i18n::Localizer;
@@ -111,9 +111,10 @@ mod otd;
 mod output;
 mod player_loader;
 pub(crate) mod results;
-mod rows;
+pub(crate) mod rows;
 mod skin_builder;
 mod skin_keys;
+mod skin_manage;
 mod toolbar;
 mod updates;
 
@@ -149,7 +150,8 @@ const MAX_TEXTURES: usize = 16
     + MAX_BACKGROUNDS as usize
     + crate::thumbnails::MAX_HANDLES as usize
     + crate::menu_cursor::MAX_CURSOR_TEXTURES as usize
-    + crate::ranking_skin::MAX_RANKING_TEXTURES as usize;
+    + crate::ranking_skin::MAX_RANKING_TEXTURES as usize
+    + crate::skin_preview::MAX_PREVIEW_TEXTURES as usize;
 /// Rectangles of one frame: the buttons or rows of up to two layers (each a few layers deep,
 /// ADR-0136), the FPS counter's
 /// box, two backgrounds of each layer, the language curtain (ADR-0091) and the intro's
@@ -161,6 +163,7 @@ const MAX_SHAPES: usize = 1024
     + slam_ui::curtain::MAX_SPRITES
     + 1
     + crate::menu_cursor::MAX_MENU_CURSOR_SHAPES
+    + crate::skin_preview::MAX_PREVIEW_SHAPES
     + slam_ui::results::stable::MAX_STABLE_SPRITES
     + slam_ui::results::stable::MAX_HEALTH_SEGMENTS
     + 16
@@ -393,6 +396,9 @@ pub struct ShellSnapshot {
     /// The menu skin's results screen images (ADR-0158) and the tick that made them.
     pub ranking: crate::ranking_skin::RankingSkin,
     pub ranking_seq: u32,
+    /// The skin preview strip's images (ADR-0210) and the tick that made them.
+    pub skin_preview: crate::skin_preview::PreviewSkin,
+    pub skin_preview_seq: u32,
     /// Where the active HUD layout puts the results screen's parts (ADR-0199).
     pub results_placement: slam_ui::results::ResultsPlacement,
     /// The volume overlay over the screens and the play (ADR-0145).
@@ -491,6 +497,10 @@ pub struct ShellState {
     settings: Settings,
     /// The options of the settings screen's dropdowns, fixed for the run.
     rows: Rows,
+    /// The rate the audio output runs at, 0 until it is known: the settings' latency line.
+    audio_rate: u32,
+    /// The fonts the settings panel's hints are measured with, to size its rows.
+    fonts: Option<Arc<FontRegistry>>,
     /// The "Tablet" section: OpenTabletDriver through its daemon (ADR-0166).
     otd: otd::OtdSection,
     /// The settings being edited while the screen is open; committed when it closes.
@@ -602,6 +612,10 @@ pub struct ShellState {
     skin_generation: u64,
     /// The `Skins` folder changed and the library thread was not asked to list it yet.
     skins_unlisted: bool,
+    /// The thread that renames, exports and trashes skins (ADR-0210), started by the first
+    /// action, and the skin whose rename field is open.
+    skin_worker: Option<crate::skin_manage::SkinWorker>,
+    skin_rename_of: Option<String>,
     /// The skin changed by a key while the panel was closed: its presets are asked for when
     /// it opens (ADR-0201).
     presets_due: bool,
@@ -632,6 +646,10 @@ pub struct ShellState {
     skin_cursor: Option<crate::menu_cursor::SkinCursorLink>,
     /// Loads the skin's results screen images (ADR-0158); without it the screen is SLAM's.
     ranking_link: Option<crate::ranking_skin::RankingLink>,
+    /// Loads the images of the settings panel's skin preview strip while the panel is open.
+    preview_link: Option<crate::skin_preview::PreviewLink>,
+    /// What the strip was last asked to show.
+    preview_wish: Option<Arc<crate::skin_preview::PreviewWish>>,
     /// Asks for the selected difficulty's statistics; without a library thread `None`.
     details: Option<DetailsPicker>,
     /// The startup intro until it is over; `None` when off (ADR-0114).
@@ -700,6 +718,8 @@ impl ShellState {
             screenshots: None,
             settings: Settings::default(),
             rows: Rows::new(&Settings::default()),
+            audio_rate: 0,
+            fonts: None,
             otd: otd::OtdSection::new(Dirs::detect().map(|dirs| otd::presets::file_in(&dirs.data))),
             editing: None,
             save_request: None,
@@ -756,11 +776,15 @@ impl ShellState {
             menu_skin: None,
             skin_cursor: None,
             ranking_link: None,
+            preview_link: None,
+            preview_wish: None,
             menu_skin_of: (None, None, 0),
             skin_watch: None,
             skin_watch_of: (None, None, None),
             skin_generation: 0,
             skins_unlisted: false,
+            skin_worker: None,
+            skin_rename_of: None,
             presets_due: false,
             ui_sounds: ui_sounds::UiSoundQueue::default(),
             ui_mods_open: false,
@@ -932,6 +956,11 @@ impl ShellState {
         self
     }
 
+    pub fn with_preview_link(mut self, link: crate::skin_preview::PreviewLink) -> ShellState {
+        self.preview_link = Some(link);
+        self
+    }
+
     pub fn with_backgrounds(mut self, backgrounds: BackgroundPicker) -> ShellState {
         self.backgrounds = Some(backgrounds);
         self
@@ -1073,6 +1102,13 @@ impl ShellState {
         self
     }
 
+    /// A shell whose settings screen lists the skin folders `skins` as the library thread
+    /// would (ADR-0064): the screenshots' skin list.
+    pub fn with_skins(mut self, mut skins: Vec<String>) -> ShellState {
+        self.rows.swap_skins(&mut skins);
+        self
+    }
+
     /// A shell whose settings screen lists the displays the window reports (ADR-0072).
     pub fn with_displays(mut self, displays: ListsLink) -> ShellState {
         self.displays = Some(displays);
@@ -1087,6 +1123,48 @@ impl ShellState {
     }
 
     /// Opens the data folder in the file manager; without a known folder it only warns.
+    /// Opens the log of this run (`logs/slam.log` in the data folder) with the system's
+    /// opener.
+    fn open_log_file(&self) {
+        match &self.data_dir {
+            Some(dir) => crate::reveal::open_file(crate::logging::log_path(
+                &dir.join(crate::logging::LOG_DIR),
+                0,
+            )),
+            None => tracing::warn!("the data folder is unknown: no log file to open"),
+        }
+    }
+
+    /// Puts every edited setting back to its default but the folders (the songs folder,
+    /// the only path the settings hold), the key bindings included, and shows the new
+    /// values on the open panel. The edits are committed, saved and applied as any others
+    /// when the panel closes.
+    fn reset_all_settings(&mut self) {
+        let Some(editing) = &mut self.editing else {
+            return;
+        };
+        reset_all(editing);
+        let Some(panel) = &mut self.panel else {
+            return;
+        };
+        let settings = self.editing.as_ref().unwrap_or(&self.settings);
+        // The screen's widgets take their values from the specs: a new screen, left where
+        // the old one was.
+        let (scroll, pinned) = panel.screen.position();
+        let mut screen = SettingsScreen::new(&self.rows.specs(settings), SECTIONS);
+        self.rows.refresh(&mut screen, settings);
+        skin_manage::set_picker(&self.rows, self.localizer.as_deref(), &mut screen);
+        self.otd.refresh(&mut screen);
+        screen.set_value_text(Arc::clone(&self.songs_folder));
+        if let Some(localizer) = &self.localizer {
+            screen.set_search_texts(Rows::search_texts(localizer));
+        }
+        screen.restore_position(scroll, pinned);
+        *panel.screen = screen;
+        self.refresh_updates();
+        self.refresh_latency();
+    }
+
     fn open_data_folder(&self) {
         match &self.data_dir {
             Some(dir) => crate::reveal::open_folder(dir.clone()),
@@ -1133,6 +1211,41 @@ impl ShellState {
             self.selected_mods.apply_selection(offered.mods());
         }
         self.sync_mod_flags();
+    }
+
+    /// A shell that measures the settings panel's hints with `fonts`, so that a toggle's row
+    /// is as tall as its hint's lines.
+    pub fn with_fonts(mut self, fonts: Arc<FontRegistry>) -> ShellState {
+        self.fonts = Some(fonts);
+        self
+    }
+
+    /// Measures which toggles' hints fit one line in the panel as laid out now. Allocates:
+    /// call it as the panel opens.
+    fn measure_hints(&mut self) {
+        let (Some(fonts), Some(localizer)) = (&self.fonts, &self.localizer) else {
+            return;
+        };
+        let mut labels = self.rows.labels(localizer);
+        let hints: Vec<&str> = labels.rows.iter().map(|row| row.hint.as_str()).collect();
+        let short =
+            slam_ui::settings_screen::short_hints(Arc::clone(fonts), &self.settings_layout, &hints);
+        self.rows.set_short_hints(short);
+        // The names and values that wrap make their rows taller; the displays' and the
+        // devices' options are the ones only the rows know.
+        for (row, options) in self.rows.outside_options(localizer) {
+            if let Some(labels) = labels.rows.get_mut(row) {
+                labels.options = options;
+            }
+        }
+        let specs = self.rows.specs(&self.settings);
+        let grows = slam_ui::settings_screen::measure_rows(
+            Arc::clone(fonts),
+            &self.settings_layout,
+            &specs,
+            &labels,
+        );
+        self.rows.set_grows(grows);
     }
 
     /// A shell whose settings screen offers the output devices the backend lists (#286).
@@ -1622,8 +1735,10 @@ impl ShellState {
             return;
         }
         self.editing = Some(self.settings.clone());
+        self.measure_hints();
         let mut screen = SettingsScreen::new(&self.rows.specs(&self.settings), SECTIONS);
         self.rows.refresh(&mut screen, &self.settings);
+        skin_manage::set_picker(&self.rows, self.localizer.as_deref(), &mut screen);
         self.otd.panel_opened();
         self.otd.refresh(&mut screen);
         screen.set_value_text(Arc::clone(&self.songs_folder));
@@ -1638,6 +1753,8 @@ impl ShellState {
             pressed_outside: false,
         });
         self.refresh_updates();
+        self.refresh_key_page();
+        self.refresh_latency();
         self.device_list_request = true;
     }
 
@@ -1781,8 +1898,8 @@ impl ShellState {
     }
 
     /// Where the replay toast is in the window (ADR-0154).
-    fn toast_layout(&self) -> slam_ui::toast::ToastLayout {
-        slam_ui::toast::ToastLayout::new(self.size[0], self.size[1], &self.theme)
+    pub(crate) fn toast_layout(&self) -> slam_ui::toast::ToastLayout {
+        self.toast.layout(self.size[0], self.size[1], &self.theme)
     }
 
     /// The replay toast's part of the input (ADR-0154): it follows the pointer and takes a
@@ -1795,6 +1912,16 @@ impl ShellState {
                 self.toast.pointer(x, y, &layout, now_ns);
                 false
             }
+            // The action button: shows the file and takes the toast away.
+            InputKind::MouseButton {
+                button: MouseButton::Left,
+                down: true,
+            } if self.toast.press_action(x, y, &layout, now_ns) => {
+                if let Some(path) = &self.toast_path {
+                    crate::reveal::reveal(path.clone());
+                }
+                true
+            }
             InputKind::MouseButton {
                 button: MouseButton::Left,
                 down: true,
@@ -1802,7 +1929,9 @@ impl ShellState {
                 // One copy per click, as opening a link (ADR-0154).
                 let shows_file = matches!(
                     self.toast.frame().variant,
-                    slam_ui::toast::REPLAY_SAVED | crate::import::TOAST_LAYOUT_EXPORTED
+                    slam_ui::toast::REPLAY_SAVED
+                        | crate::import::TOAST_LAYOUT_EXPORTED
+                        | crate::import::TOAST_SKIN_EXPORTED
                 );
                 if shows_file && let Some(path) = &self.toast_path {
                     crate::reveal::reveal(path.clone());
@@ -2139,6 +2268,26 @@ impl ShellState {
         self.menu_skin.as_ref()
     }
 
+    /// What the settings panel's skin preview shows: the menu skin and the profile chosen
+    /// over it. The same `Arc` until either changes (a reload, ADR-0200, makes a new one).
+    fn skin_preview_wish(&mut self) -> Arc<crate::skin_preview::PreviewWish> {
+        let skin = self.menu_skin().cloned();
+        let settings = self.editing.as_ref().unwrap_or(&self.settings);
+        if let Some(wish) = &self.preview_wish
+            && crate::skin_watch::same_folder(wish.skin.as_ref(), skin.as_ref())
+            && wish.profile_name.as_deref() == settings.skin.profile.as_deref()
+        {
+            return Arc::clone(wish);
+        }
+        let wish = Arc::new(crate::skin_preview::PreviewWish {
+            skin,
+            profile_name: settings.skin.profile.clone(),
+            profile: live::skin_profile(settings),
+        });
+        self.preview_wish = Some(Arc::clone(&wish));
+        wish
+    }
+
     /// Notes the sounds the pause or fail menu asked for (ADR-0157): they play as the other
     /// menus' sounds (ADR-0120).
     pub fn note_menu_cues(&mut self, cues: MenuCues) {
@@ -2328,6 +2477,29 @@ impl ShellState {
             }
             _ => {}
         }
+        // Delete held on a changed row of the settings panel resets it, as holding its reset
+        // button does.
+        if self.settings_open()
+            && let InputKind::Key {
+                scancode: KEY_DELETE,
+                down,
+            } = kind
+        {
+            return Some(if down {
+                ScreenInput::ResetRow
+            } else {
+                ScreenInput::ResetRowRelease
+            });
+        }
+        // A held Enter confirms a hold button of the settings panel; its release ends it.
+        if let InputKind::Key {
+            scancode: KEY_ENTER | KEY_KEYPAD_ENTER,
+            down: false,
+        } = kind
+            && self.settings_open()
+        {
+            return Some(ScreenInput::ActivateRelease);
+        }
         // A skin key held past its press does not walk the screens either.
         if let InputKind::KeyRepeat { scancode } = kind
             && self
@@ -2488,6 +2660,10 @@ impl ShellState {
         };
         self.rows.swap_displays(&mut lists);
         link.give_back(lists);
+        if self.panel.is_some() {
+            // New names may wrap differently.
+            self.measure_hints();
+        }
         if let Some(panel) = &mut self.panel {
             self.rows.refresh(
                 &mut panel.screen,
@@ -2525,6 +2701,45 @@ impl ShellState {
         }
         self.otd.refresh(&mut panel.screen);
         self.updates.refresh(&mut panel.screen);
+    }
+
+    /// Shows the output latency of the buffer size on the open panel's line under it
+    /// (ADR-0210). Allocates: call it when the buffer size, the output's rate or the panel
+    /// changes.
+    fn refresh_latency(&mut self) {
+        let (Some(panel), Some(localizer)) = (&mut self.panel, &self.localizer) else {
+            return;
+        };
+        let settings = self.editing.as_ref().unwrap_or(&self.settings);
+        let text = rows::latency_text(localizer, settings.audio.buffer_frames, self.audio_rate);
+        self.otd.set_extra_name(Row::BufferLatency as usize, &text);
+        self.otd.refresh(&mut panel.screen);
+    }
+
+    /// Tells the settings which rate the output runs at (0: not open), for the latency line.
+    pub fn set_audio_rate(&mut self, rate: u32) {
+        if self.audio_rate != rate {
+            self.audio_rate = rate;
+            self.refresh_latency();
+        }
+    }
+
+    /// Shows the key bindings page's texts on the open panel: the conflicts, the key names
+    /// the page's search looks in and the nav button's summary. Allocates: call it when a
+    /// binding changes or the panel opens.
+    fn refresh_key_page(&mut self) {
+        let (Some(panel), Some(editing), Some(localizer)) =
+            (&mut self.panel, &self.editing, &self.localizer)
+        else {
+            return;
+        };
+        let texts = keybinds::page_texts(editing, localizer);
+        if let Some(row) = Row::ALL.iter().position(|r| *r == Row::KeyBindings) {
+            self.otd.set_extra_name(row, &texts.summary);
+        }
+        self.otd.refresh(&mut panel.screen);
+        panel.screen.set_key_conflicts(texts.conflicts);
+        panel.screen.set_key_texts(texts.keys);
     }
 
     /// A press on an updater row (ADR-0185).
@@ -2666,13 +2881,7 @@ impl ShellState {
     fn change_folder(&mut self, change: &mut FolderChange) {
         std::mem::swap(&mut self.settings.paths.songs, &mut change.songs);
         self.rows.swap_skins(&mut change.skins);
-        if let Some(panel) = &mut self.panel {
-            let settings = self.editing.as_ref().unwrap_or(&self.settings);
-            let (options, selected) = self.rows.skin_choice(settings);
-            panel
-                .screen
-                .set_dropdown(rows::skin_row(), options, selected);
-        }
+        self.refresh_skin_panel(change.texts.as_mut());
     }
 
     /// Types `text` into the open settings panel's search (ADR-0095), else the song
@@ -2745,11 +2954,40 @@ impl ShellState {
             _ => {}
         }
         let layout = self.settings_layout.shifted(shift);
-        let action = settings_input(input).and_then(|input| panel.screen.input(input, &layout));
+        // Shift with an arrow steps a rate slider by one hertz.
+        let fine = self.modifiers & 12 != 0;
+        let action = settings_input(input)
+            .map(|input| match input {
+                SettingsInput::Left if fine => SettingsInput::FineLeft,
+                SettingsInput::Right if fine => SettingsInput::FineRight,
+                SettingsInput::Scroll { lines } if fine => SettingsInput::FineScroll { lines },
+                other => other,
+            })
+            .and_then(|input| panel.screen.input(input, &layout));
+        self.settings_action(action, now_ns);
+    }
+
+    /// Does what the settings screen asked for: an edit, a press, the close.
+    fn settings_action(&mut self, action: Option<SettingsAction>, now_ns: u64) {
+        let Some(panel) = &mut self.panel else {
+            return;
+        };
         let screen = &mut panel.screen;
         match action {
-            Some(SettingsAction::Changed { row, value }) => {
+            Some(action @ (SettingsAction::Changed { .. } | SettingsAction::Reset { .. })) => {
                 use crate::menu_sounds::MenuSound;
+                // A reset puts the row's default in; then it is a change like any other.
+                let (row, value, reset) = match action {
+                    SettingsAction::Changed { row, value } => (row, Some(value), false),
+                    SettingsAction::Reset { row } => (row, self.rows.default_value(row), true),
+                    _ => return,
+                };
+                let Some(value) = value else {
+                    return;
+                };
+                if otd::OtdRow::at(row).is_some() && reset {
+                    return;
+                }
                 self.ui_sounds.push(match value {
                     slam_ui::settings_screen::RowValue::Toggle(true) => MenuSound::ToggleOn,
                     slam_ui::settings_screen::RowValue::Toggle(false) => MenuSound::ToggleOff,
@@ -2761,11 +2999,17 @@ impl ShellState {
                     self.otd.refresh(screen);
                 } else if let Some(editing) = &mut self.editing {
                     self.rows.apply(editing, row, value);
+                    if reset {
+                        screen.set_value(row, value);
+                    }
                     self.rows.refresh(screen, editing);
                     if row == rows::skin_row() {
                         let skin = editing.skin.name.clone();
                         self.list_presets_for(skin);
                         self.offer_lazer_layout();
+                    }
+                    if Row::ALL.get(row) == Some(&Row::BufferFrames) {
+                        self.refresh_latency();
                     }
                 }
             }
@@ -2790,6 +3034,16 @@ impl ShellState {
             {
                 self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
                 self.open_data_folder();
+            }
+            Some(SettingsAction::Pressed { row })
+                if Row::ALL.get(row) == Some(&Row::OpenLogFile) =>
+            {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                self.open_log_file();
+            }
+            Some(SettingsAction::Pressed { row }) if Row::ALL.get(row) == Some(&Row::ResetAll) => {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                self.reset_all_settings();
             }
             Some(SettingsAction::Pressed { row })
                 if Row::ALL.get(row) == Some(&Row::SongsFolder) =>
@@ -2823,7 +3077,13 @@ impl ShellState {
                 if let Some(editing) = &mut self.editing {
                     keybinds::apply(screen, editing, action);
                 }
+                self.refresh_key_page();
             }
+            Some(SettingsAction::Skin { action, .. }) => {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                self.skin_action(action, now_ns);
+            }
+            Some(SettingsAction::RenameSubmit { .. }) => self.skin_rename_submit(now_ns),
             Some(SettingsAction::Close) => self.close_settings(now_ns),
             None => {}
         }
@@ -3049,6 +3309,7 @@ impl ShellState {
         }
         self.receive_songs();
         self.receive_imports(now_ns);
+        self.tick_skin_manage(now_ns);
         self.receive_screenshots(now_ns);
         self.receive_displays();
         self.receive_otd(now_ns);
@@ -3228,6 +3489,15 @@ impl ShellState {
             }
             None => Default::default(),
         };
+        // The skin preview strip's images, while the settings panel is open (ADR-0210).
+        let preview_wish = self.panel.is_some().then(|| self.skin_preview_wish());
+        if self.panel.is_none() {
+            self.preview_wish = None;
+        }
+        if let Some(link) = &mut self.preview_link {
+            snapshot.skin_preview = link.tick(preview_wish.as_ref());
+            snapshot.skin_preview_seq = link.seq();
+        }
         snapshot.ranking.style = self.live_settings().general.results_style;
         let ranking_art = snapshot.ranking.stable().then_some(snapshot.ranking.art);
         if ranking_art != self.ranking_art {
@@ -3284,7 +3554,8 @@ impl ShellState {
         let layout = self.settings_layout;
         if let Some(panel) = &mut self.panel {
             // The list scrolls smoothly (ADR-0133).
-            panel.screen.tick(now_ns, &layout);
+            let confirmed = panel.screen.tick(now_ns, &layout);
+            self.settings_action(confirmed, now_ns);
         }
         snapshot.panel = self.panel.as_ref().map(|p| PanelView {
             settings: p.screen.snapshot(),
@@ -3306,6 +3577,12 @@ enum ScreenInput {
     Tab,
     /// The primary button released.
     Release,
+    /// Enter went up while the settings panel is open (a hold button ends).
+    ActivateRelease,
+    /// Delete went down or up while the settings panel is open and no key row listens: the
+    /// hold that resets the focused changed row.
+    ResetRow,
+    ResetRowRelease,
     /// Any key or mouse button, while a key row listens.
     Capture(KeyValue),
     /// Delete, while a key row listens.
@@ -3338,6 +3615,16 @@ impl ScreenInput {
     }
 }
 
+/// Puts every setting back to its default but the folders. Of the paths the settings hold
+/// only the songs folder is kept.
+pub(crate) fn reset_all(settings: &mut Settings) {
+    let paths = settings.paths.clone();
+    *settings = Settings {
+        paths,
+        ..Settings::default()
+    };
+}
+
 /// Makes the edited settings the ones in force, and asks for them to be saved, if they
 /// differ. The sliders' values are rounded to their steps first.
 fn commit_settings(
@@ -3364,6 +3651,9 @@ fn settings_input(input: ScreenInput) -> Option<SettingsInput> {
     Some(match input {
         ScreenInput::Tab => SettingsInput::NextSection,
         ScreenInput::Release => SettingsInput::PointerRelease,
+        ScreenInput::ActivateRelease => SettingsInput::ActivateRelease,
+        ScreenInput::ResetRow => SettingsInput::ResetRow,
+        ScreenInput::ResetRowRelease => SettingsInput::ResetRowRelease,
         ScreenInput::Capture(key) => SettingsInput::Captured(key),
         ScreenInput::Clear => SettingsInput::Clear,
         ScreenInput::Retry
@@ -3501,6 +3791,9 @@ fn results_input(input: ScreenInput) -> Option<ResultsInput> {
     Some(match input {
         ScreenInput::Tab
         | ScreenInput::Release
+        | ScreenInput::ActivateRelease
+        | ScreenInput::ResetRow
+        | ScreenInput::ResetRowRelease
         | ScreenInput::Capture(_)
         | ScreenInput::Clear
         | ScreenInput::ModSpeed(_)
@@ -4857,6 +5150,8 @@ impl Shell {
             self.window_reported((actual, position), now_ns);
         }
         self.state.set_title_bar(self.window.title_bar());
+        let rate = self.host.as_ref().map_or(0, |host| host.audio.sample_rate);
+        self.state.set_audio_rate(rate);
         let live = *self.state.live_window();
         self.window
             .set_minimise_on_focus_loss(live.minimise_on_focus_loss);
@@ -4946,10 +5241,11 @@ impl Shell {
         }
         self.sync_window(now_ns);
         let gameplay = self.state.gameplay_visible(now_ns);
-        if let Some(mode) = self
-            .rate_switch
-            .next(gameplay, &self.state.settings().frame)
-        {
+        if let Some(mode) = self.rate_switch.next(
+            gameplay,
+            self.state.settings_screen().is_some(),
+            &self.state.settings().frame,
+        ) {
             // Validated when the settings were read.
             let _ = self.draw_rate.set_mode(mode);
         }
@@ -5269,6 +5565,8 @@ struct View<B: render::Backend> {
     menu_cursor: crate::menu_cursor::MenuCursorView,
     /// The skin's results screen images (ADR-0158).
     ranking: crate::ranking_skin::RankingView,
+    /// The settings panel's skin preview strip (ADR-0210).
+    skin_preview: crate::skin_preview::PreviewView,
     /// The pointer's smoothed place for the parallax (ADR-0132).
     parallax: crate::parallax::Parallax,
     _quit: crate::bench::QuitOnDrop,
@@ -5496,6 +5794,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         self.menu_cursor.process(&mut r.device, &mut r.textures);
         self.ranking.process(&mut r.device, &mut r.textures);
         self.ranking.acknowledge(snapshot.ranking_seq);
+        self.skin_preview.process(&mut r.device, &mut r.textures);
+        self.skin_preview.acknowledge(snapshot.skin_preview_seq);
         self.builder_textures
             .process(&mut r.device, &mut r.textures);
         if let Some(views) = &mut self.profile_views
@@ -5623,6 +5923,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         // The screens' layers and the settings panel's.
         // Two per screen (the song select's mod panel is a layer of its own), and the panel.
         let mut ends = [(0_u32, 0_u32, false); 4 * MAX_LAYERS + 4];
+        // The scissor of a layer that is drawn clipped (ADR-0211): the settings list.
+        let mut clips: [Option<ScissorRect>; 4 * MAX_LAYERS + 4] = [None; 4 * MAX_LAYERS + 4];
         let mut layers = 0;
         for layer in snapshot.layers.iter().flatten() {
             // Where the screen's own quads start: its background is not scaled.
@@ -5938,7 +6240,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 height,
                 panel.openness,
             );
-            let tip = self.settings.push(
+            let split = self.settings.push(
                 &mut self.shapes,
                 &mut self.text,
                 &mut self.glyphs,
@@ -5949,13 +6251,21 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 r.white,
                 info.wait.woke_ns,
             );
-            // The tab's tooltip over the rows' texts.
-            if let Some((shapes_at, text_at)) = tip {
-                ends[layers] = (shapes_at, text_at, false);
+            // The skin preview's sprites over the strip the panel just drew, in a clipped
+            // layer of their own.
+            let preview_from = self.shapes.len() as u32;
+            if let Some(strip) = self.settings.strip() {
+                self.skin_preview
+                    .push(&mut self.shapes, &strip, &snapshot.skin_preview);
+            }
+            // The list is clipped to its viewport; the scrollbar, an open list and the
+            // tooltips lie over its texts.
+            let end = (self.shapes.len() as u32, self.text.len() as u32);
+            for layer in crate::panel_layers::panel_layers(&split, preview_from, end) {
+                ends[layers] = (layer.shapes_end, layer.text_end, false);
+                clips[layers] = layer.clip;
                 layers += 1;
             }
-            ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);
-            layers += 1;
         }
         // Last, over every screen and the play (ADR-0060).
         let overlay_from = (self.shapes.len() as u32, self.text.len() as u32);
@@ -6077,6 +6387,9 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 }
                 continue;
             }
+            if clips[i].is_some() {
+                r.device.set_scissor(clips[i]);
+            }
             if let Ok(uploaded) = &shapes {
                 let _ = r.renderer.draw_range(
                     &mut r.device,
@@ -6094,6 +6407,9 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     from.1..text_end,
                     texture,
                 );
+            }
+            if clips[i].is_some() {
+                r.device.set_scissor(None);
             }
             from = (shapes_end, text_end);
         }
@@ -6633,7 +6949,8 @@ fn run_with<B: render::Backend>(
                 })
                 .unwrap_or_default(),
         )
-        .with_devices(output_devices(&settings.audio));
+        .with_devices(output_devices(&settings.audio))
+        .with_fonts(Arc::clone(&registry));
     state.set_localizer(Arc::clone(&localizer));
     // The intro flies into the menu's title, in the language the menu opens in (ADR-0114).
     let intro_title = settings
@@ -6721,10 +7038,14 @@ fn run_with<B: render::Backend>(
                         .map(|(name, _)| name)
                         .collect();
                     let options = rows::skin_options(&localizer, &names);
-                    let view = DropdownView::new(Arc::clone(&registry), theme, &options);
+                    let texts = crate::skin_manage::picker_texts(&localizer, &names);
+                    let view = DropdownView::new(Arc::clone(&registry), theme, &options)
+                        .with_picker(Arc::clone(&registry), &rows::skin_picker_labels(&localizer))
+                        .with_picker_texts(&texts.0, &texts.1);
                     crate::songs::SkinList {
                         names,
                         view: Some(view),
+                        texts: Some(texts),
                     }
                 })
             },
@@ -6736,7 +7057,12 @@ fn run_with<B: render::Backend>(
                     language: Box::new(move || language.generation()),
                     view: Box::new(move |names| {
                         let options = rows::skin_options(&localizer, names);
-                        Some(DropdownView::new(Arc::clone(&registry), theme, &options))
+                        Some(
+                            DropdownView::new(Arc::clone(&registry), theme, &options).with_picker(
+                                Arc::clone(&registry),
+                                &rows::skin_picker_labels(&localizer),
+                            ),
+                        )
                     }),
                 }
             },
@@ -6879,6 +7205,21 @@ fn run_with<B: render::Backend>(
         }
         Err(e) => {
             tracing::warn!("ranking skin: cannot start the loader: {e}");
+            None
+        }
+    };
+    // The settings panel's skin preview images; it ends once the update side drops its link.
+    let mut preview_thread = None;
+    let mut preview_shown = None;
+    let preview_uploads = match crate::skin_preview::spawn(&TextureLoaderConfig::new(limits)) {
+        Ok((link, uploads, shown, thread)) => {
+            state = state.with_preview_link(link);
+            preview_thread = Some(thread);
+            preview_shown = Some(shown);
+            Some(uploads)
+        }
+        Err(e) => {
+            tracing::warn!("skin preview: cannot start the loader: {e}");
             None
         }
     };
@@ -7187,6 +7528,7 @@ fn run_with<B: render::Backend>(
         )
         .with_shown_opt(cursor_shown),
         ranking: crate::ranking_skin::RankingView::new(ranking_uploads, ranking_shown),
+        skin_preview: crate::skin_preview::PreviewView::new(preview_uploads, preview_shown),
         parallax: crate::parallax::Parallax::new(window.pointer(), scale_for_parallax),
         _quit: crate::bench::QuitOnDrop(window.quit_handle()),
     };
@@ -7288,6 +7630,9 @@ fn run_with<B: render::Backend>(
         let _ = thread.join();
     }
     if let Some(thread) = ranking_thread {
+        let _ = thread.join();
+    }
+    if let Some(thread) = preview_thread {
         let _ = thread.join();
     }
     if let Some(thread) = builder_thread {
