@@ -1,10 +1,9 @@
-//! SLAM's own icon set (ADR-0182): original drawings as outline paths on a 24x24 grid
-//! (y down), turned into MSDF glyphs like text glyphs so they stay crisp at any size.
+//! SLAM's own icon set (ADR-0182): original outline drawings on a 24x24 grid (y down),
+//! turned into MSDF glyphs like text glyphs so they stay crisp at any size.
 //!
-//! Every icon is built from a few primitives (circles, rounded rectangles, rounded
-//! polygons, strokes and arc bands). Fills are wound one way and holes the other, so the
-//! union under the non-zero rule gives the shape: fills may overlap, a hole must lie
-//! inside a single fill.
+//! The style is the mockups': no fills, strokes 2 units wide (2/24 of the em) with round
+//! caps and joins. Every path is flattened and stroked into closed contours (a ring is a
+//! fill and a hole); strokes may overlap, the glyph generator takes their non-zero union.
 
 use skrifa::outline::OutlinePen;
 
@@ -16,30 +15,20 @@ type Pt = [f32; 2];
 #[derive(Clone, Copy, Debug)]
 enum Seg {
     Line(Pt),
-    Quad(Pt, Pt),
     Cubic(Pt, Pt, Pt),
 }
 
 impl Seg {
     fn end(self) -> Pt {
         match self {
-            Seg::Line(p) | Seg::Quad(_, p) | Seg::Cubic(_, _, p) => p,
+            Seg::Line(p) | Seg::Cubic(_, _, p) => p,
         }
     }
 
     fn points(self) -> [Option<Pt>; 3] {
         match self {
             Seg::Line(p) => [Some(p), None, None],
-            Seg::Quad(c, p) => [Some(c), Some(p), None],
             Seg::Cubic(a, b, p) => [Some(a), Some(b), Some(p)],
-        }
-    }
-
-    fn map(self, f: &impl Fn(Pt) -> Pt) -> Seg {
-        match self {
-            Seg::Line(p) => Seg::Line(f(p)),
-            Seg::Quad(c, p) => Seg::Quad(f(c), f(p)),
-            Seg::Cubic(a, b, p) => Seg::Cubic(f(a), f(b), f(p)),
         }
     }
 }
@@ -70,10 +59,6 @@ impl Contour {
 
     fn line(&mut self, p: Pt) {
         self.segs.push(Seg::Line(p));
-    }
-
-    fn quad(&mut self, c: Pt, p: Pt) {
-        self.segs.push(Seg::Quad(c, p));
     }
 
     fn cubic(&mut self, a: Pt, b: Pt, p: Pt) {
@@ -112,17 +97,6 @@ impl Contour {
             let from = prev;
             match *seg {
                 Seg::Line(p) => add(p, &mut prev),
-                Seg::Quad(c, p) => {
-                    for i in 1..=8 {
-                        let t = i as f32 / 8.0;
-                        let u = 1.0 - t;
-                        let q = [
-                            u * u * from[0] + 2.0 * u * t * c[0] + t * t * p[0],
-                            u * u * from[1] + 2.0 * u * t * c[1] + t * t * p[1],
-                        ];
-                        add(q, &mut prev);
-                    }
-                }
                 Seg::Cubic(a, b, p) => {
                     for i in 1..=8 {
                         let t = i as f32 / 8.0;
@@ -155,25 +129,19 @@ impl Contour {
             let to = points[i];
             out.segs.push(match *seg {
                 Seg::Line(_) => Seg::Line(to),
-                Seg::Quad(c, _) => Seg::Quad(c, to),
                 Seg::Cubic(a, b, _) => Seg::Cubic(b, a, to),
             });
         }
         out
     }
-
-    fn map(&mut self, f: impl Fn(Pt) -> Pt) {
-        self.start = f(self.start);
-        for seg in &mut self.segs {
-            *seg = seg.map(&f);
-        }
-    }
 }
 
-fn rotate(p: Pt, deg: f32, pivot: Pt) -> Pt {
-    let (s, c) = deg.to_radians().sin_cos();
-    let (dx, dy) = (p[0] - pivot[0], p[1] - pivot[1]);
-    [pivot[0] + dx * c - dy * s, pivot[1] + dx * s + dy * c]
+fn rotate_deg(deg: f32) -> (f32, f32) {
+    deg.to_radians().sin_cos()
+}
+
+fn dist(a: Pt, b: Pt) -> f32 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
 fn circle(cx: f32, cy: f32, r: f32) -> Contour {
@@ -182,79 +150,304 @@ fn circle(cx: f32, cy: f32, r: f32) -> Contour {
     c
 }
 
-fn rrect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Contour {
-    let r = r.min(w / 2.0).min(h / 2.0);
-    let mut c = Contour::new([x + r, y]);
-    c.line([x + w - r, y]);
-    c.arc([x + w - r, y + r], r, -90.0, 0.0);
-    c.line([x + w, y + h - r]);
-    c.arc([x + w - r, y + h - r], r, 0.0, 90.0);
-    c.line([x + r, y + h]);
-    c.arc([x + r, y + h - r], r, 90.0, 180.0);
-    c.line([x, y + r]);
-    c.arc([x + r, y + r], r, 180.0, 270.0);
-    c
+/// Stroke width of the set, in grid units (2/24 of the em).
+const STROKE: f32 = 2.0;
+/// Joins turning less than this many degrees are drawn without a round join: they only
+/// occur on flattened curves.
+const SMOOTH: f32 = 20.0;
+/// Largest angle between two points of a flattened circular arc, in degrees.
+const ARC_STEP: f32 = 5.0;
+/// Pieces of a flattened Bezier curve.
+const CURVE_STEPS: usize = 16;
+
+/// The pen's growing outline on one side of a stroke.
+#[derive(Default)]
+struct Builder {
+    contour: Option<Contour>,
 }
 
-/// A polygon with every corner rounded by a quadratic curve that starts `r` (at most
-/// half an edge) away from the corner.
-fn rpoly(points: &[Pt], r: f32) -> Contour {
-    let n = points.len();
-    let toward = |from: Pt, to: Pt| {
-        let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
-        let len = dx.hypot(dy).max(1e-6);
-        let d = r.min(len / 2.0);
-        [from[0] + dx / len * d, from[1] + dy / len * d]
-    };
-    let corner = |i: usize| {
-        let (prev, v, next) = (points[(i + n - 1) % n], points[i], points[(i + 1) % n]);
-        (toward(v, prev), v, toward(v, next))
-    };
-    let (_, _, b0) = corner(0);
-    let mut c = Contour::new(b0);
-    for i in 1..=n {
-        let (a, v, b) = corner(i % n);
-        c.line(a);
-        c.quad(v, b);
+impl Builder {
+    fn point(&mut self, p: Pt) {
+        match &mut self.contour {
+            None => self.contour = Some(Contour::new(p)),
+            Some(c) => {
+                if dist(c.end(), p) > 1e-4 {
+                    c.line(p);
+                }
+            }
+        }
     }
-    c
+
+    fn arc(&mut self, c: Pt, r: f32, a0: f32, a1: f32) {
+        self.point(on_circle(c, r, a0));
+        if let Some(contour) = &mut self.contour {
+            contour.arc(c, r, a0, a1);
+        }
+    }
+
+    fn finish(self) -> Contour {
+        self.contour.expect("a stroke side has points")
+    }
 }
 
-fn capsule(a: Pt, b: Pt, w: f32) -> Contour {
-    bar(a, b, w, w / 2.0)
+/// Appends `tail`, which continues from where `out` ends.
+fn append(out: &mut Contour, tail: Contour) {
+    if dist(out.end(), tail.start) > 1e-4 {
+        out.line(tail.start);
+    }
+    out.segs.extend(tail.segs);
 }
 
-/// A rounded bar of width `w` and corner radius `r` along `a` to `b`, reaching `w / 2`
-/// past each end.
-fn bar(a: Pt, b: Pt, w: f32, r: f32) -> Contour {
-    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let len = dx.hypot(dy);
-    let deg = dy.atan2(dx).to_degrees();
-    let mut c = rrect(0.0, -w / 2.0, len + w, w, r);
-    c.map(|p| {
-        let p = rotate([p[0] - w / 2.0, p[1]], deg, [0.0, 0.0]);
-        [p[0] + a[0], p[1] + a[1]]
-    });
-    c
+/// Angle in degrees of the direction `a` to `b`.
+fn heading(a: Pt, b: Pt) -> f32 {
+    (b[1] - a[1]).atan2(b[0] - a[0]).to_degrees()
 }
 
-/// A pointed pen: a rounded body from `top` to a tip, `w` wide.
-fn pen(top: Pt, tip: Pt, w: f32) -> Contour {
-    let (dx, dy) = (tip[0] - top[0], tip[1] - top[1]);
-    let len = dx.hypot(dy);
-    let (ux, uy) = (dx / len, dy / len);
-    let (nx, ny) = (-uy * w / 2.0, ux * w / 2.0);
-    let neck = [tip[0] - ux * w * 1.1, tip[1] - uy * w * 1.1];
-    rpoly(
-        &[
-            [top[0] + nx, top[1] + ny],
-            [neck[0] + nx, neck[1] + ny],
-            tip,
-            [neck[0] - nx, neck[1] - ny],
-            [top[0] - nx, top[1] - ny],
-        ],
-        0.9,
-    )
+/// `deg` wrapped into `(-180, 180]`.
+fn wrap(deg: f32) -> f32 {
+    let d = deg.rem_euclid(360.0);
+    if d > 180.0 { d - 360.0 } else { d }
+}
+
+/// Unit normal of a segment heading `deg`: the direction turned a quarter clockwise on
+/// screen.
+fn normal(deg: f32) -> Pt {
+    let (s, c) = rotate_deg(deg);
+    [-s, c]
+}
+
+/// One side `side` (+1 or -1) of the stroke of the polyline `p`, walked forward.
+fn stroke_side(p: &[Pt], closed: bool, side: f32, h: f32) -> Contour {
+    let n = p.len();
+    let segs = if closed { n } else { n - 1 };
+    let theta: Vec<f32> = (0..segs).map(|i| heading(p[i], p[(i + 1) % n])).collect();
+    let off = |v: Pt, deg: f32| {
+        let nm = normal(deg);
+        [v[0] + side * h * nm[0], v[1] + side * h * nm[1]]
+    };
+    let mut b = Builder::default();
+    let joins: Box<dyn Iterator<Item = usize>> = if closed {
+        Box::new(0..n)
+    } else {
+        b.point(off(p[0], theta[0]));
+        Box::new(1..n - 1)
+    };
+    for i in joins {
+        let before = theta[(i + segs - 1) % segs];
+        let after = theta[i % segs];
+        let turn = wrap(after - before);
+        let v = p[i];
+        if turn.abs() < 0.01 {
+            b.point(off(v, after));
+        } else if side * turn < 0.0 {
+            // Outer side: round join.
+            b.point(off(v, before));
+            if turn.abs() > SMOOTH {
+                let a0 = before + side * 90.0;
+                b.arc(v, h, a0, a0 + turn);
+            }
+            b.point(off(v, after));
+        } else {
+            // Inner side: where the two offset lines meet.
+            let (n0, n1) = (normal(before), normal(after));
+            let k = 1.0 + n0[0] * n1[0] + n0[1] * n1[1];
+            if k < 0.05 {
+                b.point(off(v, before));
+                b.point(off(v, after));
+            } else {
+                b.point([
+                    v[0] + side * h * (n0[0] + n1[0]) / k,
+                    v[1] + side * h * (n0[1] + n1[1]) / k,
+                ]);
+            }
+        }
+    }
+    if !closed {
+        b.point(off(p[n - 1], theta[segs - 1]));
+    }
+    b.finish()
+}
+
+/// Flattens the SVG path data `d` (`M L H V C Q A Z`, absolute and relative; arcs must be
+/// circular) into polylines, each with whether it was closed.
+fn svg_path(d: &str) -> Vec<(Vec<Pt>, bool)> {
+    struct Scan<'a> {
+        b: &'a [u8],
+        i: usize,
+    }
+    impl Scan<'_> {
+        fn skip(&mut self) {
+            while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b',' | b'\n') {
+                self.i += 1;
+            }
+        }
+        fn more(&mut self) -> bool {
+            self.skip();
+            self.i < self.b.len()
+        }
+        fn num(&mut self) -> f32 {
+            self.skip();
+            let from = self.i;
+            if matches!(self.b[self.i], b'-' | b'+') {
+                self.i += 1;
+            }
+            while self.i < self.b.len() && self.b[self.i].is_ascii_digit() {
+                self.i += 1;
+            }
+            if self.i < self.b.len() && self.b[self.i] == b'.' {
+                self.i += 1;
+                while self.i < self.b.len() && self.b[self.i].is_ascii_digit() {
+                    self.i += 1;
+                }
+            }
+            std::str::from_utf8(&self.b[from..self.i])
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .expect("a number in the path data")
+        }
+        fn flag(&mut self) -> bool {
+            self.skip();
+            self.i += 1;
+            self.b[self.i - 1] == b'1'
+        }
+    }
+
+    let mut s = Scan {
+        b: d.as_bytes(),
+        i: 0,
+    };
+    let mut out = Vec::new();
+    let (mut cur, mut start): (Pt, Pt) = ([0.0; 2], [0.0; 2]);
+    let mut pts: Vec<Pt> = Vec::new();
+    let mut cmd = b' ';
+    while s.more() {
+        if s.b[s.i].is_ascii_alphabetic() {
+            cmd = s.b[s.i];
+            s.i += 1;
+            if cmd == b'z' || cmd == b'Z' {
+                out.push((std::mem::take(&mut pts), true));
+                cur = start;
+            }
+            continue;
+        }
+        let rel = cmd.is_ascii_lowercase();
+        let base = if rel { cur } else { [0.0; 2] };
+        if cmd.eq_ignore_ascii_case(&b'm') {
+            if !pts.is_empty() {
+                out.push((std::mem::take(&mut pts), false));
+            }
+            let (x, y) = (s.num(), s.num());
+            cur = [base[0] + x, base[1] + y];
+            start = cur;
+            pts.push(cur);
+            cmd = if rel { b'l' } else { b'L' };
+            continue;
+        }
+        if pts.is_empty() {
+            pts.push(cur);
+            start = cur;
+        }
+        match cmd.to_ascii_lowercase() {
+            b'l' => {
+                let (x, y) = (s.num(), s.num());
+                cur = [base[0] + x, base[1] + y];
+                pts.push(cur);
+            }
+            b'h' => {
+                let x = s.num();
+                cur = [base[0] + x, cur[1]];
+                pts.push(cur);
+            }
+            b'v' => {
+                let y = s.num();
+                cur = [cur[0], base[1] + y];
+                pts.push(cur);
+            }
+            b'c' => {
+                let mut q = [[0.0f32; 2]; 3];
+                for p in &mut q {
+                    *p = [base[0] + s.num(), base[1] + s.num()];
+                }
+                let p0 = cur;
+                for k in 1..=CURVE_STEPS {
+                    let t = k as f32 / CURVE_STEPS as f32;
+                    let u = 1.0 - t;
+                    let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+                    pts.push([
+                        w[0] * p0[0] + w[1] * q[0][0] + w[2] * q[1][0] + w[3] * q[2][0],
+                        w[0] * p0[1] + w[1] * q[0][1] + w[2] * q[1][1] + w[3] * q[2][1],
+                    ]);
+                }
+                cur = q[2];
+            }
+            b'q' => {
+                let mut q = [[0.0f32; 2]; 2];
+                for p in &mut q {
+                    *p = [base[0] + s.num(), base[1] + s.num()];
+                }
+                let p0 = cur;
+                for k in 1..=CURVE_STEPS {
+                    let t = k as f32 / CURVE_STEPS as f32;
+                    let u = 1.0 - t;
+                    pts.push([
+                        u * u * p0[0] + 2.0 * u * t * q[0][0] + t * t * q[1][0],
+                        u * u * p0[1] + 2.0 * u * t * q[0][1] + t * t * q[1][1],
+                    ]);
+                }
+                cur = q[1];
+            }
+            b'a' => {
+                let (r, _ry, _rot) = (s.num(), s.num(), s.num());
+                let (large, sweep) = (s.flag(), s.flag());
+                let (x, y) = (s.num(), s.num());
+                let to = [base[0] + x, base[1] + y];
+                svg_arc(&mut pts, cur, to, r, large, sweep);
+                cur = to;
+            }
+            other => panic!("unsupported path command {}", other as char),
+        }
+    }
+    if !pts.is_empty() {
+        out.push((pts, false));
+    }
+    out
+}
+
+/// Appends the circular arc of radius `r` from `from` to `to` (the SVG arc rules) to
+/// `pts`, without `from`.
+fn svg_arc(pts: &mut Vec<Pt>, from: Pt, to: Pt, r: f32, large: bool, sweep: bool) {
+    let (hx, hy) = ((from[0] - to[0]) / 2.0, (from[1] - to[1]) / 2.0);
+    let lambda = (hx * hx + hy * hy) / (r * r);
+    let r = if lambda > 1.0 { r * lambda.sqrt() } else { r };
+    let num = r * r * r * r - r * r * hy * hy - r * r * hx * hx;
+    let den = r * r * hy * hy + r * r * hx * hx;
+    let mut coef = (num / den.max(1e-9)).max(0.0).sqrt();
+    if large == sweep {
+        coef = -coef;
+    }
+    let (cx, cy) = (
+        coef * hy + (from[0] + to[0]) / 2.0,
+        -coef * hx + (from[1] + to[1]) / 2.0,
+    );
+    let a0 = ((hy - (cy - (from[1] + to[1]) / 2.0)) / r)
+        .atan2((hx - (cx - (from[0] + to[0]) / 2.0)) / r);
+    let a1 = ((-hy - (cy - (from[1] + to[1]) / 2.0)) / r)
+        .atan2((-hx - (cx - (from[0] + to[0]) / 2.0)) / r);
+    let mut delta = a1 - a0;
+    if !sweep && delta > 0.0 {
+        delta -= std::f32::consts::TAU;
+    } else if sweep && delta < 0.0 {
+        delta += std::f32::consts::TAU;
+    }
+    let steps = (delta.to_degrees().abs() / ARC_STEP).ceil().max(1.0) as usize;
+    for k in 1..=steps {
+        let a = a0 + delta * k as f32 / steps as f32;
+        pts.push([cx + r * a.cos(), cy + r * a.sin()]);
+    }
+    // Land exactly on the end point.
+    if let Some(last) = pts.last_mut() {
+        *last = to;
+    }
 }
 
 /// The icon being drawn.
@@ -276,26 +469,87 @@ impl Canvas {
             .push(if c.area() > 0.0 { c } else { c.reversed() });
     }
 
-    /// A stroked arc of centre `c`, mid radius `r`, width `w`, round caps.
-    fn arc_band(&mut self, c: Pt, r: f32, w: f32, a0: f32, a1: f32) {
-        let (ro, ri) = (r + w / 2.0, r - w / 2.0);
-        let mut band = Contour::new(on_circle(c, ro, a0));
-        band.arc(c, ro, a0, a1);
-        band.line(on_circle(c, ri, a1));
-        band.arc(c, ri, a1, a0);
-        self.fill(band);
-        let cap = on_circle(c, r, a0);
-        self.fill(circle(cap[0], cap[1], w / 2.0));
-        let cap = on_circle(c, r, a1);
-        self.fill(circle(cap[0], cap[1], w / 2.0));
+    /// A solid disc.
+    fn dot(&mut self, cx: f32, cy: f32, r: f32) {
+        self.fill(circle(cx, cy, r));
     }
 
-    /// Rotates the contours added since the first `from` by `deg` degrees about `pivot`.
-    fn rotate_from(&mut self, from: usize, deg: f32, pivot: Pt) {
-        for c in &mut self.contours[from..] {
-            c.map(|p| rotate(p, deg, pivot));
+    /// A stroked circle of mid radius `r`.
+    fn ring(&mut self, cx: f32, cy: f32, r: f32) {
+        let h = STROKE / 2.0;
+        self.fill(circle(cx, cy, r + h));
+        if r > h + 0.01 {
+            self.hole(circle(cx, cy, r - h));
         }
     }
+
+    /// A stroked rounded rectangle.
+    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32) {
+        let d = format!(
+            "M{} {}h{}a{r} {r} 0 0 1 {r} {r}v{}a{r} {r} 0 0 1-{r} {r}h-{}a{r} {r} 0 0 1-{r}-{r}v-{}a{r} {r} 0 0 1 {r}-{r}z",
+            x + r,
+            y,
+            w - 2.0 * r,
+            h - 2.0 * r,
+            w - 2.0 * r,
+            h - 2.0 * r,
+        );
+        self.path(&d);
+    }
+
+    /// Strokes every subpath of the SVG path data `d`.
+    fn path(&mut self, d: &str) {
+        for (pts, closed) in svg_path(d) {
+            self.stroke(&pts, closed);
+        }
+    }
+
+    /// Strokes the polyline `pts` with round caps and joins.
+    fn stroke(&mut self, pts: &[Pt], closed: bool) {
+        let h = STROKE / 2.0;
+        let mut p: Vec<Pt> = Vec::with_capacity(pts.len());
+        for &q in pts {
+            if p.last().is_none_or(|&l| dist(l, q) > 1e-4) {
+                p.push(q);
+            }
+        }
+        if closed && p.len() > 1 && dist(p[0], p[p.len() - 1]) <= 1e-4 {
+            p.pop();
+        }
+        if p.len() == 1 {
+            self.dot(p[0][0], p[0][1], h);
+            return;
+        }
+        let closed = closed && p.len() > 2;
+        let n = p.len();
+        let left = stroke_side(&p, closed, 1.0, h);
+        let right = stroke_side(&p, closed, -1.0, h);
+        if closed {
+            let (outer, inner) = if left.area().abs() >= right.area().abs() {
+                (left, right)
+            } else {
+                (right, left)
+            };
+            self.fill(outer);
+            self.hole(inner);
+            return;
+        }
+        let (first, last) = (heading(p[0], p[1]), heading(p[n - 2], p[n - 1]));
+        let mut out = left;
+        let end = p[n - 1];
+        append_arc(&mut out, end, h, last + 90.0, last - 90.0);
+        append(&mut out, right.reversed());
+        append_arc(&mut out, p[0], h, first - 90.0, first - 270.0);
+        self.fill(out);
+    }
+}
+
+fn append_arc(out: &mut Contour, c: Pt, r: f32, a0: f32, a1: f32) {
+    let from = on_circle(c, r, a0);
+    if dist(out.end(), from) > 1e-4 {
+        out.line(from);
+    }
+    out.arc(c, r, a0, a1);
 }
 
 /// Icons of the set. The order is the glyph id of [`crate::GlyphKey::icon`].
@@ -480,10 +734,6 @@ impl Icon {
                         let p = q(p);
                         pen.line_to(p[0], p[1]);
                     }
-                    Seg::Quad(a, p) => {
-                        let (a, p) = (q(a), q(p));
-                        pen.quad_to(a[0], a[1], p[0], p[1]);
-                    }
                     Seg::Cubic(a, b, p) => {
                         let (a, b, p) = (q(a), q(b), q(p));
                         pen.curve_to(a[0], a[1], b[0], b[1], p[0], p[1]);
@@ -518,343 +768,189 @@ impl Icon {
     }
 }
 
+// The drawings below follow the outline icon set of the design mockups
+// (docs/design/mockups/icons.html), path for path; the ones the mockups do not have are
+// drawn the same way: 2 units of stroke, round caps and joins, no fills.
+
 fn audio(c: &mut Canvas) {
-    c.fill(rpoly(
-        &[
-            [2.5, 9.5],
-            [6.5, 9.5],
-            [11.5, 5.0],
-            [11.5, 19.0],
-            [6.5, 14.5],
-            [2.5, 14.5],
-        ],
-        1.3,
-    ));
-    c.arc_band([11.0, 12.0], 5.4, 2.0, -50.0, 50.0);
-    c.arc_band([11.0, 12.0], 9.4, 2.0, -50.0, 50.0);
+    c.path("M4 9v6h4l5 4V5L8 9z");
+    c.path("M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11");
 }
 
 fn clock(c: &mut Canvas) {
-    c.fill(circle(12.0, 12.0, 10.0));
-    c.hole(rpoly(
-        &[
-            [10.9, 5.8],
-            [13.1, 5.8],
-            [13.1, 10.9],
-            [17.2, 10.9],
-            [17.2, 13.1],
-            [10.9, 13.1],
-        ],
-        1.0,
-    ));
+    c.ring(12.0, 12.0, 9.0);
+    c.path("M12 7v5l3 2");
 }
 
 fn keyboard(c: &mut Canvas) {
-    c.fill(rrect(1.5, 5.0, 21.0, 14.0, 3.2));
-    for i in 0..5 {
-        c.hole(rrect(4.4 + 3.65 * i as f32, 7.9, 2.2, 2.2, 0.8));
-    }
-    for i in 0..4 {
-        c.hole(rrect(6.2 + 3.65 * i as f32, 11.3, 2.2, 2.2, 0.8));
-    }
-    c.hole(rrect(7.0, 14.7, 10.0, 2.0, 0.9));
+    c.rect(2.5, 6.0, 19.0, 12.0, 2.0);
+    c.path("M6 10h1M10 10h1M14 10h1M18 10h0M7 14h10");
 }
 
 fn monitor(c: &mut Canvas) {
-    c.fill(rrect(2.0, 3.5, 20.0, 13.5, 2.6));
-    c.hole(rrect(4.5, 6.0, 15.0, 8.5, 1.0));
-    c.fill(rrect(10.2, 16.0, 3.6, 3.6, 0.5));
-    c.fill(rrect(6.5, 19.0, 11.0, 2.3, 1.15));
+    c.rect(3.0, 4.0, 18.0, 12.0, 2.0);
+    c.path("M8 20h8M12 16v4");
 }
 
 fn palette(c: &mut Canvas) {
-    let centre = [12.0, 12.0];
-    let (r, mid, notch): (f32, f32, f32) = (10.0, 48.0, 3.4);
-    // Half the angle the notch circle cuts out of the big circle.
-    let half = 2.0 * (notch / (2.0 * r)).asin().to_degrees();
-    let n_centre = on_circle(centre, r, mid);
-    let from = on_circle(centre, r, mid + half);
-    let to = on_circle(centre, r, mid - half + 360.0);
-    let mut body = Contour::new(from);
-    body.arc(centre, r, mid + half, mid - half + 360.0);
-    // The notch circle runs from `to` back to `from`, on the side facing the centre.
-    let angle = |p: Pt| (p[1] - n_centre[1]).atan2(p[0] - n_centre[0]).to_degrees();
-    let (a_to, a_from) = (angle(to), angle(from));
-    let toward = mid + 180.0;
-    let norm = |a: f32| a.rem_euclid(360.0);
-    let sweep_up = norm(a_from - a_to);
-    let into = norm(toward - a_to);
-    let end = if into < sweep_up {
-        a_to + sweep_up
-    } else {
-        a_to - (360.0 - sweep_up)
-    };
-    body.arc(n_centre, notch, a_to, end);
-    c.fill(body);
-    for (x, y) in [(7.2, 10.4), (10.0, 6.6), (14.6, 6.6), (18.0, 10.2)] {
-        c.hole(circle(x, y, 1.65));
-    }
+    c.path(
+        "M12 3a9 9 0 1 0 0 18c1.2 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.3A4.7 4.7 0 0 0 21 9.7C21 5.9 17 3 12 3z",
+    );
+    // The mockup's circles of radius 1 stroked 2 wide: discs of radius 2.
+    c.dot(7.5, 11.0, 2.0);
+    c.dot(10.0, 7.0, 2.0);
+    c.dot(15.0, 7.0, 2.0);
 }
 
 fn gauge(c: &mut Canvas) {
-    let centre = [12.0, 12.8];
-    c.arc_band(centre, 8.9, 2.4, 135.0, 405.0);
-    c.fill(capsule(centre, [16.2, 8.6], 2.2));
-    c.fill(circle(centre[0], centre[1], 2.7));
+    c.path("M4.9 18a9 9 0 1 1 14.2 0");
+    c.path("M12 13l4-4");
 }
 
 fn target(c: &mut Canvas) {
-    c.fill(circle(12.0, 12.0, 10.0));
-    c.hole(circle(12.0, 12.0, 7.8));
-    c.fill(circle(12.0, 12.0, 5.7));
-    c.hole(circle(12.0, 12.0, 3.5));
-    c.fill(circle(12.0, 12.0, 2.0));
+    c.ring(12.0, 12.0, 9.0);
+    c.ring(12.0, 12.0, 5.0);
+    c.ring(12.0, 12.0, 1.0);
 }
 
 fn folder(c: &mut Canvas) {
-    c.fill(rpoly(
-        &[
-            [2.0, 5.5],
-            [9.6, 5.5],
-            [12.0, 8.2],
-            [22.0, 8.2],
-            [22.0, 19.5],
-            [2.0, 19.5],
-        ],
-        1.8,
-    ));
+    c.path("M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z");
 }
 
 fn network(c: &mut Canvas) {
-    let (top, left, right) = ([12.0, 5.6], [5.4, 18.0], [18.6, 18.0]);
-    c.fill(capsule(top, left, 1.9));
-    c.fill(capsule(top, right, 1.9));
-    c.fill(capsule(left, right, 1.9));
-    for p in [top, left, right] {
-        c.fill(circle(p[0], p[1], 3.3));
-    }
+    c.ring(12.0, 5.0, 2.0);
+    c.ring(5.0, 18.0, 2.0);
+    c.ring(19.0, 18.0, 2.0);
+    c.path("M12 6.95v4.05M11.94 11.06l-5.94 5.44M12.06 11.06l5.94 5.44");
 }
 
 fn tablet(c: &mut Canvas) {
-    c.fill(rrect(1.5, 4.5, 13.5, 16.0, 2.6));
-    c.hole(rrect(4.0, 7.0, 8.5, 11.0, 1.2));
-    c.fill(pen([20.8, 3.0], [18.0, 15.4], 3.4));
+    c.rect(3.0, 5.0, 18.0, 14.0, 2.0);
+    c.path("M14 15l4-6");
 }
 
 fn gear(c: &mut Canvas) {
-    c.fill(circle(12.0, 12.0, 8.0));
-    for i in 0..8 {
-        let a = 45.0 * i as f32;
-        let (from, to) = (
-            on_circle([12.0, 12.0], 7.0, a),
-            on_circle([12.0, 12.0], 8.4, a),
-        );
-        c.fill(bar(from, to, 3.8, 0.9));
-    }
-    c.hole(circle(12.0, 12.0, 3.4));
+    c.ring(12.0, 12.0, 3.2);
+    c.path(
+        "M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+    );
 }
 
 fn home(c: &mut Canvas) {
-    c.fill(rpoly(&[[12.0, 2.6], [22.6, 12.0], [1.4, 12.0]], 1.4));
-    c.fill(rpoly(
-        &[[4.4, 10.0], [19.6, 10.0], [19.6, 20.6], [4.4, 20.6]],
-        1.6,
-    ));
-    c.hole(rrect(9.8, 13.4, 4.4, 5.4, 2.2));
+    c.path("M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z");
 }
 
 fn note(c: &mut Canvas) {
-    c.fill(circle(7.8, 17.6, 3.9));
-    c.fill(rrect(10.6, 3.4, 2.3, 14.4, 1.1));
-    let mut flag = Contour::new([12.2, 3.4]);
-    flag.cubic([14.2, 6.4], [19.6, 6.6], [19.2, 12.6]);
-    flag.cubic([18.2, 10.7], [16.0, 10.0], [12.2, 10.6]);
-    c.fill(flag);
+    c.path("M9 18V5l11-2v13");
+    c.ring(6.0, 18.0, 3.0);
+    c.ring(17.0, 16.0, 3.0);
 }
 
 fn play(c: &mut Canvas) {
-    c.fill(rpoly(&[[6.5, 4.0], [20.0, 12.0], [6.5, 20.0]], 2.4));
+    c.path("M7 4.5L19 12 7 19.5z");
 }
 
 fn pause(c: &mut Canvas) {
-    c.fill(rrect(5.5, 4.5, 4.6, 15.0, 1.5));
-    c.fill(rrect(13.9, 4.5, 4.6, 15.0, 1.5));
+    c.rect(6.0, 4.0, 4.0, 16.0, 1.0);
+    c.rect(14.0, 4.0, 4.0, 16.0, 1.0);
 }
 
 fn skip(c: &mut Canvas, next: bool) {
-    let x = |v: f32| if next { 24.0 - v } else { v };
-    c.fill(rrect(if next { x(7.4) } else { 4.6 }, 5.0, 2.8, 14.0, 1.1));
-    c.fill(rpoly(
-        &[[x(19.5), 4.8], [x(8.0), 12.0], [x(19.5), 19.2]],
-        2.2,
-    ));
+    if next {
+        c.path("M5 4.5L15 12 5 19.5zM19 5v14");
+    } else {
+        c.path("M19 4.5L9 12l10 7.5zM5 5v14");
+    }
 }
 
 fn pin(c: &mut Canvas) {
-    let from = c.contours.len();
-    c.fill(rrect(7.0, 2.6, 10.0, 3.2, 1.5));
-    c.fill(rpoly(
-        &[[8.4, 5.4], [15.6, 5.4], [17.6, 13.4], [6.4, 13.4]],
-        1.2,
-    ));
-    c.fill(capsule([12.0, 13.0], [12.0, 21.0], 1.9));
-    c.rotate_from(from, 35.0, [12.0, 12.0]);
+    c.path("M9 3h6l-.8 7L17 13v2H7v-2l2.8-3z");
+    c.path("M12 15v6");
 }
 
 fn plus(c: &mut Canvas) {
-    c.fill(rrect(10.7, 4.5, 2.6, 15.0, 1.3));
-    c.fill(rrect(4.5, 10.7, 15.0, 2.6, 1.3));
+    c.path("M12 5v14M5 12h14");
 }
 
 fn reset(c: &mut Canvas) {
-    let centre = [12.0, 12.8];
-    // A thin stroke, as the reset button is a bare icon (ADR-0210).
-    c.arc_band(centre, 7.6, 1.7, 275.0, 530.0);
-    let at = on_circle(centre, 7.6, 275.0);
-    // Tangent at the arrow end, against the growing angle: pointing left.
-    c.fill(rpoly(
-        &[
-            [at[0] + 0.8, at[1] - 3.6],
-            [at[0] - 4.0, at[1]],
-            [at[0] + 0.8, at[1] + 3.6],
-        ],
-        0.7,
-    ));
-}
-
-fn star(c: &mut Canvas, centre: Pt, r: f32, k: f32) {
-    let tips: Vec<Pt> = (0..4)
-        .map(|i| on_circle(centre, r, 90.0 * i as f32 - 90.0))
-        .collect();
-    let mut s = Contour::new(tips[0]);
-    for i in 1..=4 {
-        let (a, b) = (tips[i - 1], tips[i % 4]);
-        let ctrl = [
-            centre[0] + k * ((a[0] + b[0]) / 2.0 - centre[0]),
-            centre[1] + k * ((a[1] + b[1]) / 2.0 - centre[1]),
-        ];
-        s.quad(ctrl, b);
-    }
-    c.fill(s);
+    c.path("M3 12a9 9 0 1 0 3-6.7L3 8.06");
+    c.path("M3 3v5h5");
 }
 
 fn sparkles(c: &mut Canvas) {
-    star(c, [10.2, 13.4], 9.2, 0.3);
-    star(c, [19.0, 5.2], 3.8, 0.3);
+    c.path("M10 5Q10.8 11.2 17 13 10.8 14.8 10 21 9.2 14.8 3 13 9.2 11.2 10 5z");
+    c.path("M19 3v4M17 5h4");
 }
 
 fn power(c: &mut Canvas) {
-    c.arc_band([12.0, 13.0], 7.4, 2.4, 312.0, 588.0);
-    c.fill(capsule([12.0, 3.2], [12.0, 11.6], 1.3));
+    c.path("M17.66 7.34A8 8 0 1 1 6.34 7.34");
+    c.path("M12 2.5v9");
 }
 
 fn search(c: &mut Canvas) {
-    c.fill(circle(10.4, 10.4, 7.6));
-    c.hole(circle(10.4, 10.4, 5.2));
-    c.fill(capsule([15.6, 15.6], [20.2, 20.2], 1.35));
+    c.ring(11.0, 11.0, 7.0);
+    c.path("M20 20l-4-4");
 }
 
 fn bug(c: &mut Canvas) {
-    c.fill(circle(12.0, 6.6, 3.0));
-    c.fill(rrect(7.4, 8.6, 9.2, 12.4, 4.6));
-    c.hole(capsule([12.0, 11.4], [12.0, 18.0], 0.9));
-    for side in [-1.0f32, 1.0] {
-        let x = |v: f32| 12.0 + side * v;
-        c.fill(capsule([x(2.0), 4.4], [x(4.2), 2.4], 1.4));
-        c.fill(capsule([x(4.6), 11.6], [x(8.4), 9.6], 1.5));
-        c.fill(capsule([x(4.6), 14.8], [x(8.6), 14.8], 1.5));
-        c.fill(capsule([x(4.6), 18.0], [x(8.2), 20.0], 1.5));
-    }
+    c.rect(7.0, 8.0, 10.0, 13.0, 5.0);
+    c.path("M9.2 8a2.8 2.8 0 0 1 5.6 0M10 5.6L8.5 3M14 5.6L15.5 3");
+    c.path("M12 21v-9M7 12.5H3M7 16.5H3M7.6 10.5L4.5 8.5M16.4 10.5l3.1-2M17 12.5h4M17 16.5h4M8 19.5l-3 2M16 19.5l3 2");
 }
 
 fn file(c: &mut Canvas) {
-    c.fill(rpoly(
-        &[
-            [5.0, 2.5],
-            [14.0, 2.5],
-            [19.5, 8.0],
-            [19.5, 21.5],
-            [5.0, 21.5],
-        ],
-        1.6,
-    ));
-    // The folded corner.
-    c.hole(rpoly(&[[14.2, 4.6], [14.2, 7.8], [17.4, 7.8]], 0.4));
-    c.hole(rrect(8.0, 12.0, 8.5, 1.5, 0.75));
-    c.hole(rrect(8.0, 15.0, 8.5, 1.5, 0.75));
-    c.hole(rrect(8.0, 18.0, 5.0, 1.5, 0.75));
+    c.path("M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z");
+    c.path("M14.05 3.05v4.95h4.9M9 13h6M9 17h6");
 }
 
 fn external(c: &mut Canvas) {
-    let w = 2.2;
-    let (a, b, d, e) = ([10.0, 5.0], [5.0, 5.0], [5.0, 19.0], [19.0, 19.0]);
-    c.fill(capsule(a, b, w));
-    c.fill(capsule(b, d, w));
-    c.fill(capsule(d, e, w));
-    c.fill(capsule(e, [19.0, 14.0], w));
-    c.fill(capsule([11.0, 13.0], [19.6, 4.4], w));
-    c.fill(capsule([14.6, 4.4], [19.6, 4.4], w));
-    c.fill(capsule([19.6, 4.4], [19.6, 9.4], w));
+    c.path(
+        "M14 4h6v6M19.95 4.05l-8.95 8.95M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
+    );
 }
 
 fn branch(c: &mut Canvas) {
-    for (x, y) in [(6.0, 5.0), (6.0, 19.0), (18.0, 6.0)] {
-        c.fill(circle(x, y, 3.2));
-        c.hole(circle(x, y, 1.4));
-    }
-    c.fill(capsule([6.0, 8.2], [6.0, 15.8], 2.0));
-    c.fill(capsule([18.0, 9.2], [18.0, 10.0], 2.0));
-    c.arc_band([12.0, 10.0], 6.0, 2.0, 0.0, 90.0);
-    c.fill(capsule([12.0, 16.0], [6.0, 16.0], 2.0));
+    c.ring(6.0, 5.0, 2.0);
+    c.ring(6.0, 19.0, 2.0);
+    c.ring(18.0, 7.0, 2.0);
+    c.path("M6 7v10M18 9a6 6 0 0 1-6 6H6");
 }
 
 fn chevron(c: &mut Canvas, up: bool) {
-    let y = |v: f32| if up { 24.0 - v } else { v };
-    c.fill(capsule([6.0, y(9.0)], [12.0, y(15.0)], 2.4));
-    c.fill(capsule([12.0, y(15.0)], [18.0, y(9.0)], 2.4));
+    c.path(if up { "M6 15l6-6 6 6" } else { "M6 9l6 6 6-6" });
 }
 
 fn pencil(c: &mut Canvas) {
-    c.fill(pen([18.6, 3.4], [6.0, 16.0], 4.4));
-    c.fill(capsule([4.4, 20.0], [11.0, 20.0], 1.8));
+    c.path("M4 20h4L19 9l-4-4L4 16z");
+    c.path("M13.5 6.5l4 4");
 }
 
 fn export(c: &mut Canvas) {
-    let w = 2.2;
-    c.fill(capsule([12.0, 3.6], [12.0, 14.4], w));
-    c.fill(capsule([7.6, 7.6], [12.0, 3.4], w));
-    c.fill(capsule([16.4, 7.6], [12.0, 3.4], w));
-    c.fill(capsule([4.4, 13.0], [4.4, 19.6], w));
-    c.fill(capsule([19.6, 13.0], [19.6, 19.6], w));
-    c.fill(capsule([4.4, 19.6], [19.6, 19.6], w));
+    c.path("M12 15V4.05");
+    c.path("M7.5 8.5L12 4l4.5 4.5");
+    c.path("M5 14v5h14v-5");
 }
 
 fn trash(c: &mut Canvas) {
-    c.fill(capsule([4.0, 6.4], [20.0, 6.4], 2.2));
-    c.fill(rrect(9.0, 2.4, 6.0, 3.4, 1.2));
-    c.fill(rpoly(
-        &[[5.6, 8.0], [18.4, 8.0], [17.2, 20.6], [6.8, 20.6]],
-        1.6,
-    ));
-    c.hole(capsule([10.0, 11.6], [10.0, 16.4], 1.2));
-    c.hole(capsule([14.0, 11.6], [14.0, 16.4], 1.2));
+    c.path("M4 7h16");
+    c.path("M9 7V4.5h6V7");
+    c.path("M6.5 7l1 13h9l1-13");
 }
 
 fn check(c: &mut Canvas) {
-    c.fill(capsule([5.0, 12.6], [10.0, 17.4], 2.9));
-    c.fill(capsule([10.0, 17.4], [19.0, 7.0], 2.9));
+    c.path("M5 12.5l4.5 4.5L19 7.5");
 }
 
 fn die(c: &mut Canvas) {
-    c.fill(rrect(3.0, 3.0, 18.0, 18.0, 4.4));
+    c.rect(3.0, 3.0, 18.0, 18.0, 4.0);
     for (x, y) in [
-        (8.2, 8.2),
-        (15.8, 8.2),
+        (8.5, 8.5),
+        (15.5, 8.5),
         (12.0, 12.0),
-        (8.2, 15.8),
-        (15.8, 15.8),
+        (8.5, 15.5),
+        (15.5, 15.5),
     ] {
-        c.hole(circle(x, y, 1.5));
+        c.dot(x, y, 1.3);
     }
 }
 
@@ -862,7 +958,7 @@ fn die(c: &mut Canvas) {
 mod tests {
     use super::*;
     use crate::msdf::generate_icon;
-    use crate::{GlyphKey, PADDING};
+    use crate::{DISTANCE_RANGE, GlyphKey, PADDING};
 
     #[test]
     fn every_icon_has_contours_inside_the_grid() {
@@ -873,7 +969,7 @@ mod tests {
             assert!(canvas.contours.iter().all(|c| !c.segs.is_empty()));
             let [x0, y0, x1, y1] = icon.bounds();
             assert!(
-                x0 >= 0.0 && y0 >= 0.0 && x1 <= GRID && y1 <= GRID,
+                x0 >= -0.05 && y0 >= -0.05 && x1 <= GRID + 0.05 && y1 <= GRID + 0.05,
                 "{icon:?} {:?}",
                 icon.bounds()
             );
@@ -919,39 +1015,82 @@ mod tests {
     }
 
     #[test]
-    fn solids_are_filled_and_holes_are_empty() {
-        // Die: body filled, centre pip a hole, outside empty.
-        assert!(inside(Icon::Random, 5.0, 12.0));
-        assert!(!inside(Icon::Random, 12.0, 12.0));
+    fn strokes_are_filled_and_the_spaces_between_are_empty() {
+        // Die: the frame and the centre pip are filled, the space around the pip is not.
+        assert!(inside(Icon::Random, 3.0, 12.0));
+        assert!(inside(Icon::Random, 12.0, 12.0));
+        assert!(!inside(Icon::Random, 6.0, 12.0));
+        assert!(!inside(Icon::Random, 0.5, 12.0));
         // Target: ring, gap, ring, gap, dot.
-        assert!(inside(Icon::Gameplay, 12.0, 2.8));
+        assert!(inside(Icon::Gameplay, 12.0, 3.0));
         assert!(!inside(Icon::Gameplay, 12.0, 5.0));
-        assert!(inside(Icon::Gameplay, 12.0, 7.5));
-        assert!(!inside(Icon::Gameplay, 12.0, 9.2));
+        assert!(inside(Icon::Gameplay, 12.0, 7.0));
+        assert!(!inside(Icon::Gameplay, 12.0, 9.0));
         assert!(inside(Icon::Gameplay, 12.0, 12.0));
-        // Clock: face filled, hands cut out.
-        assert!(inside(Icon::Offset, 5.0, 12.0));
-        assert!(!inside(Icon::Offset, 12.0, 8.0));
-        // Document: body filled, a text line cut out, outside empty.
-        assert!(inside(Icon::File, 7.0, 6.0));
-        assert!(!inside(Icon::File, 12.0, 12.75));
+        // Clock: the rim and a hand, the face is empty.
+        assert!(inside(Icon::Offset, 3.0, 12.0));
+        assert!(inside(Icon::Offset, 12.0, 9.0));
+        assert!(!inside(Icon::Offset, 8.0, 12.0));
+        // Document: the edge and a text line are filled, the page and the outside are not.
+        assert!(inside(Icon::File, 5.0, 12.0));
+        assert!(inside(Icon::File, 12.0, 13.0));
+        assert!(!inside(Icon::File, 12.0, 10.0));
         assert!(!inside(Icon::File, 2.0, 12.0));
-        // Bug: body filled, the centre line cut out.
-        assert!(inside(Icon::Bug, 9.0, 16.0));
-        assert!(!inside(Icon::Bug, 12.0, 15.0));
-        // External: the box has an open top right corner, the arrow runs through it.
-        assert!(inside(Icon::External, 5.0, 12.0));
-        assert!(!inside(Icon::External, 16.0, 12.0));
-        assert!(inside(Icon::External, 15.0, 8.8));
+        // Bug: the body edge and the centre line are filled, the body between is not.
+        assert!(inside(Icon::Bug, 7.0, 14.0));
+        assert!(inside(Icon::Bug, 12.0, 16.0));
+        assert!(!inside(Icon::Bug, 9.5, 14.0));
+        // External: the box edge and the arrow run, the box inside is empty.
+        assert!(inside(Icon::External, 4.0, 12.0));
+        assert!(inside(Icon::External, 15.5, 8.5));
+        assert!(!inside(Icon::External, 8.0, 12.0));
         // Branch: nodes are rings joined by lines.
-        assert!(inside(Icon::Branch, 6.0, 2.4));
+        assert!(inside(Icon::Branch, 6.0, 3.0));
         assert!(!inside(Icon::Branch, 6.0, 5.0));
         assert!(inside(Icon::Branch, 6.0, 12.0));
         // Chevron: the tip is filled, the space above it is not.
-        assert!(inside(Icon::Chevron, 12.0, 14.0));
-        assert!(!inside(Icon::Chevron, 12.0, 8.0));
-        assert!(inside(Icon::ChevronUp, 12.0, 10.0));
-        assert!(!inside(Icon::ChevronUp, 12.0, 16.0));
+        assert!(inside(Icon::Chevron, 12.0, 15.0));
+        assert!(!inside(Icon::Chevron, 12.0, 10.0));
+        assert!(inside(Icon::ChevronUp, 12.0, 9.0));
+        assert!(!inside(Icon::ChevronUp, 12.0, 14.0));
+    }
+
+    #[test]
+    fn strokes_are_two_units_wide() {
+        // The check mark's long arm runs from (9.5, 17) to (19, 7.5): a stroke 2 wide.
+        assert!(inside(Icon::Check, 14.0, 12.2));
+        assert!(!inside(Icon::Check, 14.0, 9.8));
+        assert!(!inside(Icon::Check, 14.0, 14.6));
+        // A vertical line at x = 12: filled to 1 unit either side.
+        assert!(inside(Icon::Plus, 11.5, 8.0));
+        assert!(inside(Icon::Plus, 12.5, 8.0));
+        assert!(!inside(Icon::Plus, 10.3, 8.0));
+        assert!(!inside(Icon::Plus, 13.7, 8.0));
+    }
+
+    #[test]
+    fn svg_paths_flatten_like_svg() {
+        // Relative and absolute commands, arcs and implicit lineto after a move.
+        let paths = svg_path("M1 1 3 1v2h-2zM5 5a2 2 0 0 1 4 0");
+        assert_eq!(paths.len(), 2);
+        assert!(paths[0].1 && !paths[1].1);
+        assert_eq!(
+            &paths[0].0[..4],
+            &[[1.0, 1.0], [3.0, 1.0], [3.0, 3.0], [1.0, 3.0]]
+        );
+        // A half circle over the chord from (5, 5) to (9, 5): the top is at y = 3.
+        let top = paths[1].0.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+        assert!((top - 3.0).abs() < 0.01, "{top}");
+        assert_eq!(paths[1].0.last(), Some(&[9.0, 5.0]));
+    }
+
+    #[test]
+    fn contours_of_every_icon_union_cleanly() {
+        let failed: Vec<Icon> = Icon::ALL
+            .into_iter()
+            .filter(|&icon| !crate::msdf::icon_union_resolves(icon))
+            .collect();
+        assert!(failed.is_empty(), "{failed:?}");
     }
 
     #[test]
@@ -970,34 +1109,47 @@ mod tests {
         assert_eq!(text.as_icon(), None);
     }
 
-    /// Writes every icon's field as PGM (median channel) plus its placement under the
-    /// directory in `SLAM_ICON_PREVIEW`; a developer's aid for drawing icons.
+    /// Writes a contact sheet of every icon, `sheet.pgm`, under the directory in
+    /// `SLAM_ICON_PREVIEW`, each at hires size in a 128 px cell; a developer's aid for
+    /// drawing icons.
     #[test]
     fn dump_preview_when_asked() {
         let Ok(dir) = std::env::var("SLAM_ICON_PREVIEW") else {
             return;
         };
-        for icon in Icon::ALL {
+        const CELL: usize = 128;
+        const COLUMNS: usize = 8;
+        let rows = Icon::ALL.len().div_ceil(COLUMNS);
+        let (w, h) = (COLUMNS * CELL, rows * CELL);
+        let mut sheet = vec![0u8; w * h];
+        for (n, icon) in Icon::ALL.into_iter().enumerate() {
             let bitmap = generate_icon(GlyphKey::icon(icon, true)).unwrap().unwrap();
-            let (w, h) = (bitmap.image.size.width, bitmap.image.size.height);
-            let mut out = format!("P5\n{w} {h}\n255\n").into_bytes();
-            for px in bitmap
-                .image
-                .pixels
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|p| &p[..])
-            {
-                let (r, g, b) = (px[0], px[1], px[2]);
-                out.push(r.max(g).min(r.min(g).max(b)));
+            let em = GlyphKey::icon(icon, true).em_px();
+            let (bw, bh) = (
+                bitmap.image.size.width as usize,
+                bitmap.image.size.height as usize,
+            );
+            // Top-left of the grid in the cell, then of the bitmap relative to it.
+            let ox = (n % COLUMNS) * CELL + (CELL - em as usize) / 2;
+            let oy = (n / COLUMNS) * CELL + (CELL - em as usize) / 2;
+            let top = (bitmap.offset[1] + em) as i64;
+            for y in 0..bh {
+                for x in 0..bw {
+                    let i = (y * bw + x) * 4;
+                    let p = &bitmap.image.pixels;
+                    let (r, g, b) = (p[i], p[i + 1], p[i + 2]);
+                    let median = f32::from(r.max(g).min(r.min(g).max(b))) / 255.0;
+                    let cover = ((median - 0.5) * DISTANCE_RANGE as f32 + 0.5).clamp(0.0, 1.0);
+                    let px = ox as i64 + bitmap.offset[0] as i64 + x as i64;
+                    let py = oy as i64 + top + y as i64;
+                    if px >= 0 && py >= 0 && (px as usize) < w && (py as usize) < h {
+                        sheet[py as usize * w + px as usize] = (cover * 255.0) as u8;
+                    }
+                }
             }
-            std::fs::write(format!("{dir}/{icon:?}.pgm"), out).unwrap();
-            std::fs::write(
-                format!("{dir}/{icon:?}.txt"),
-                format!("{} {}", bitmap.offset[0], bitmap.offset[1]),
-            )
-            .unwrap();
         }
+        let mut out = format!("P5\n{w} {h}\n255\n").into_bytes();
+        out.extend(sheet);
+        std::fs::write(format!("{dir}/sheet.pgm"), out).unwrap();
     }
 }
