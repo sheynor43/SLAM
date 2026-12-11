@@ -599,6 +599,31 @@ pub struct Theme {
     /// How long a toggle's knob, a slider's fill eased to a keyboard-set value and a
     /// segmented control's plate take to move (ADR-0210); scaled by the animation setting.
     pub control_slide_ms: f32,
+    /// The settings controls' own motion (ADR-0210), all scaled by the animation setting:
+    /// a toggle's knob slides in `toggle_ms`, stretching by `toggle_stretch` of its size
+    /// mid-way (0 when reduced); the faint band under the pointed or focused row fades in
+    /// `row_fade_ms`; the "changed" dot in `changed_dot_ms`.
+    pub toggle_ms: f32,
+    pub toggle_stretch: f32,
+    pub row_fade_ms: f32,
+    pub changed_dot_ms: f32,
+    /// A slider's grab: the knob's ring and the value bubble fade in `slider_grab_ms`; on
+    /// release, after `slider_chip_delay_ms`, the value chip pops by `slider_chip_pop` of its
+    /// size (0 when reduced) and lights up in the accent for `slider_chip_ms`.
+    pub slider_grab_ms: f32,
+    pub slider_chip_delay_ms: f32,
+    pub slider_chip_ms: f32,
+    pub slider_chip_pop: f32,
+    /// How long the glow of a restart badge flashes after its row changed.
+    pub restart_flash_ms: f32,
+    /// The settings list as the panel opens: each group takes `settings_wave_ms` to rise
+    /// `settings_wave_rise` reference units and fade in, the next one `settings_wave_stagger_ms`
+    /// later (the rise is 0 when reduced; the springy overshoot is for the full mode only).
+    pub settings_wave_ms: f32,
+    pub settings_wave_stagger_ms: f32,
+    pub settings_wave_rise: f32,
+    /// The key bindings page sliding in over the list, and back.
+    pub settings_page_ms: f32,
     /// How long a held confirm button (ADR-0210) takes to fill. Not scaled by the animation
     /// setting and not instant with the animations off: the ring shows time.
     pub hold_confirm_ms: f32,
@@ -1381,6 +1406,19 @@ impl Theme {
             widget_accent_fill: alpha(p.primary, 0.85),
             widget_popup_fill: alpha(p.raised(), 0.97),
             control_slide_ms: 180.0,
+            toggle_ms: 150.0,
+            toggle_stretch: 0.35,
+            row_fade_ms: 120.0,
+            changed_dot_ms: 150.0,
+            slider_grab_ms: 120.0,
+            slider_chip_delay_ms: 80.0,
+            slider_chip_ms: 250.0,
+            slider_chip_pop: 0.12,
+            restart_flash_ms: 450.0,
+            settings_wave_ms: 330.0,
+            settings_wave_stagger_ms: 60.0,
+            settings_wave_rise: 28.0,
+            settings_page_ms: 250.0,
             hold_confirm_ms: 1000.0,
             hold_cancel_ms: 150.0,
             control_press_scale: 0.96,
@@ -1773,6 +1811,16 @@ impl Theme {
             results_scroll_ms,
             song_footer_away_ms,
             control_slide_ms,
+            toggle_ms,
+            row_fade_ms,
+            changed_dot_ms,
+            slider_grab_ms,
+            slider_chip_delay_ms,
+            slider_chip_ms,
+            restart_flash_ms,
+            settings_wave_ms,
+            settings_wave_stagger_ms,
+            settings_page_ms,
             hold_cancel_ms,
             tooltip_fade_ms,
         );
@@ -1787,6 +1835,9 @@ impl Theme {
             t.player_scale_from = 1.0;
             t.player_press_scale = 1.0;
             t.control_press_scale = 1.0;
+            t.toggle_stretch = 0.0;
+            t.slider_chip_pop = 0.0;
+            t.settings_wave_rise = 0.0;
             t.loader_card_from = 1.0;
             t.volume_select_scale = 1.0;
             t.volume_sparks = 0;

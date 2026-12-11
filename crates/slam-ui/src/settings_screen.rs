@@ -25,7 +25,9 @@ pub mod icons;
 pub mod panel;
 pub mod view;
 
-pub use view::{KeyLabels, RowLabels, SettingsLabels, SettingsView, StripPlacement, short_hints};
+pub use view::{
+    KeyLabels, RowLabels, SettingsLabels, SettingsView, StripPlacement, measure_rows, short_hints,
+};
 
 /// Most rows; more are ignored.
 pub const MAX_ROWS: usize = 340;
@@ -93,6 +95,27 @@ pub fn row_cells_short(widget: &RowWidget, hinted: bool, short: bool) -> u16 {
         RowWidget::Toggle(_) => TOGGLE_CELLS,
         _ if hinted => FIELD_HINT_CELLS,
         _ => FIELD_CELLS,
+    }
+}
+
+/// Cells a row grows by when its texts wrap to a second line, measured by
+/// [`view::measure_rows`] with the fonts (the screen has none) and told by the application
+/// ([`SettingsScreen::set_grow`]). `label` pushes the widget down, `value` makes the widget
+/// taller (a dropdown's value on two lines), `hint` lengthens the hint under a toggle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Grow {
+    pub label: u8,
+    pub value: u8,
+    pub hint: u8,
+}
+
+/// Cells one more line of wrapped text takes.
+pub const LINE_CELLS: u8 = 2;
+
+impl Grow {
+    /// The cells added to the row's height.
+    pub fn total(self) -> u16 {
+        u16::from(self.label) + u16::from(self.value) + u16::from(self.hint)
     }
 }
 
@@ -485,8 +508,8 @@ impl SettingsLayout {
                 height: tab_size,
             };
         }
-        // Room under the search box for the keys' hint row.
-        let content_top = search_box.y + search_box.height + 4.0 * cell;
+        // Room under the search box for the keys' hint row and its gap to the box.
+        let content_top = search_box.y + search_box.height + 5.5 * cell;
         let content = Rect {
             x: left,
             y: content_top,
@@ -589,8 +612,9 @@ impl SettingsLayout {
     /// The row of key hints under the search box.
     pub fn search_hints(&self) -> Rect {
         let top = self.search_box.y + self.search_box.height;
+        // About ten reference pixels clear of the box, as in the mockups.
         Rect {
-            y: top + 0.5 * self.cell,
+            y: top + 1.25 * self.cell,
             height: 2.5 * self.cell,
             ..self.search_box
         }
@@ -744,6 +768,18 @@ impl SettingsLayout {
         }
     }
 
+    /// The layout with everything in the list `dy` pixels lower (a group rising into place as
+    /// the panel opens): the scroll is the same, the rows are drawn offset.
+    pub fn lifted(&self, dy: f32) -> SettingsLayout {
+        if self.cell <= 0.0 {
+            return *self;
+        }
+        SettingsLayout {
+            scroll: self.scroll - dy / self.cell,
+            ..*self
+        }
+    }
+
     /// The top of the item at `slot`, pixels.
     fn top(&self, slot: usize) -> f32 {
         self.content.y + (slot as f32 - self.scroll) * self.cell
@@ -826,6 +862,11 @@ impl SettingsLayout {
     /// Where the name of the row at `slot` is: above its control in a list, left of it in a
     /// single row.
     pub fn label(&self, slot: usize) -> Rect {
+        self.label_g(slot, Grow::default())
+    }
+
+    /// [`SettingsLayout::label`] of a row that grew by `grow`.
+    pub fn label_g(&self, slot: usize, grow: Grow) -> Rect {
         if self.single {
             return Rect {
                 width: self.label_width,
@@ -835,7 +876,7 @@ impl SettingsLayout {
         let inner = self.inner(slot, FIELD_CELLS);
         Rect {
             y: inner.y + self.cell,
-            height: 3.0 * self.cell,
+            height: (3.0 + f32::from(grow.label)) * self.cell,
             ..inner
         }
     }
@@ -869,6 +910,12 @@ impl SettingsLayout {
     /// Where the widget of the row at `slot` is: below its name in a list (the whole width
     /// of the card's inside), right of it in a single row.
     pub fn widget(&self, slot: usize) -> Rect {
+        self.widget_g(slot, Grow::default())
+    }
+
+    /// [`SettingsLayout::widget`] of a row that grew by `grow`: below its taller name, and
+    /// taller itself when its value wraps.
+    pub fn widget_g(&self, slot: usize, grow: Grow) -> Rect {
         if self.single {
             let row = self.row(slot);
             let gap = self.theme.widget_pad * self.scale;
@@ -879,9 +926,10 @@ impl SettingsLayout {
             };
         }
         let inner = self.inner(slot, FIELD_CELLS);
-        let height = (self.theme.widget_height * self.scale).min(5.0 * self.cell);
+        let height = (self.theme.widget_height * self.scale).min(5.0 * self.cell)
+            + f32::from(grow.value) * self.cell;
         Rect {
-            y: inner.y + 4.0 * self.cell,
+            y: inner.y + (4.0 + f32::from(grow.label)) * self.cell,
             height,
             ..inner
         }
@@ -940,33 +988,50 @@ impl SettingsLayout {
         ToggleLayout::new(self.inner(slot, TOGGLE_CELLS), &self.theme, self.scale)
     }
 
-    fn slider(&self, slot: usize) -> SliderLayout {
-        SliderLayout::new(self.widget(slot), &self.theme, self.scale)
+    fn slider(&self, slot: usize, grow: Grow) -> SliderLayout {
+        SliderLayout::new(self.widget_g(slot, grow), &self.theme, self.scale)
     }
 
-    fn dropdown(&self, slot: usize, count: usize) -> DropdownLayout {
-        DropdownLayout::new(self.widget(slot), count, self.scale).within(self.window_height)
+    /// In the panel the list always opens below the box, whatever room there is: the panel
+    /// scrolls to show it (see [`SettingsScreen`]).
+    fn dropdown(&self, slot: usize, count: usize, grow: Grow) -> DropdownLayout {
+        let list = DropdownLayout::new(self.widget_g(slot, grow), count, self.scale);
+        if self.single {
+            // The toolbar's popup keeps its list within the window, either side.
+            list.within(self.window_height)
+        } else {
+            list.below(self.window_height)
+        }
     }
 
-    fn segmented(&self, slot: usize, count: usize) -> SegmentedLayout {
-        SegmentedLayout::new(self.widget(slot), count, &self.theme, self.scale)
+    fn segmented(&self, slot: usize, count: usize, grow: Grow) -> SegmentedLayout {
+        SegmentedLayout::new(self.widget_g(slot, grow), count, &self.theme, self.scale)
     }
 
     /// Where the dropdown of the row at `slot` and its open list are.
     pub fn dropdown_at(&self, slot: usize, count: usize) -> DropdownLayout {
-        self.dropdown(slot, count)
+        self.dropdown(slot, count, Grow::default())
+    }
+
+    /// [`SettingsLayout::dropdown_at`] of a row that grew by `grow`.
+    pub fn dropdown_at_g(&self, slot: usize, count: usize, grow: Grow) -> DropdownLayout {
+        self.dropdown(slot, count, grow)
     }
 
     /// Where the segmented control of the row at `slot` with `count` options is.
     pub fn segmented_at(&self, slot: usize, count: usize) -> SegmentedLayout {
-        self.segmented(slot, count)
+        self.segmented(slot, count, Grow::default())
+    }
+
+    /// [`SettingsLayout::segmented_at`] of a row that grew by `grow`.
+    pub fn segmented_at_g(&self, slot: usize, count: usize, grow: Grow) -> SegmentedLayout {
+        self.segmented(slot, count, grow)
     }
 
     /// Whether the open list of the dropdown at `open` with `count` options covers the row
-    /// of `cells` cells at `slot`. The list opens below its row, or above it when there is
-    /// more room there.
+    /// of `cells` cells at `slot`. The list opens below its row.
     pub fn covered_by_list(&self, open: usize, count: usize, slot: usize, cells: u16) -> bool {
-        let list = self.dropdown(open, count).list();
+        let list = self.dropdown(open, count, Grow::default()).list();
         let row = self.row_cells(slot, cells);
         slot != open && row.y < list.y + list.height && list.y < row.y + row.height
     }
@@ -991,6 +1056,8 @@ pub struct SettingsSnapshot {
     /// Per row: its hint is a single line, so a toggle's row is shorter
     /// ([`SettingsScreen::set_short_hint`]).
     pub short_hint: [bool; MAX_ROWS],
+    /// Per row: the cells its wrapped texts add ([`SettingsScreen::set_grow`]).
+    pub grow: [Grow; MAX_ROWS],
     /// Per row: its value differs from the default; the draw side marks it.
     pub changed: [bool; MAX_ROWS],
     /// The row the reset button is shown on (the focused one, if it is changed), and the
@@ -1082,6 +1149,7 @@ pub struct SettingsScreen {
     /// The time and the length of the controls' slides, as of the last tick.
     now_ns: u64,
     slide_ns: u64,
+    toggle_ns: u64,
     len: usize,
     sections: usize,
     focus: usize,
@@ -1090,6 +1158,10 @@ pub struct SettingsScreen {
     disabled: [bool; MAX_ROWS],
     hinted: [bool; MAX_ROWS],
     short_hint: [bool; MAX_ROWS],
+    /// Per row: the cells its wrapped texts add as measured, and as they count now (a
+    /// toggle's name only grows its row under a hint).
+    grow_set: [Grow; MAX_ROWS],
+    grow: [Grow; MAX_ROWS],
     changed: [bool; MAX_ROWS],
     /// The hold button that resets the focused changed row, and the row its hold began on.
     reset: Button,
@@ -1135,6 +1207,11 @@ pub struct SettingsScreen {
     preview: AreaPreview,
     /// The scrollbar's drag (ADR-0173).
     bar: ScrollbarDrag,
+    /// The row whose open list the list was last scrolled to show.
+    listed: Option<usize>,
+    /// Cells the list may scroll past its end while a dropdown's list is open, so that the
+    /// whole list shows even from the last rows.
+    open_room: f32,
 }
 
 /// The widget state a row of `kind` starts with.
@@ -1201,6 +1278,30 @@ pub fn route_value_at(
     now_ns: u64,
     slide_ns: u64,
 ) -> Option<RowValue> {
+    route_value_grown(
+        widget,
+        input,
+        layout,
+        slot,
+        Grow::default(),
+        now_ns,
+        slide_ns,
+        slide_ns,
+    )
+}
+
+/// [`route_value_at`] for a row that grew by `grow`, its toggle sliding over `toggle_ns`.
+#[allow(clippy::too_many_arguments)]
+pub fn route_value_grown(
+    widget: &mut RowWidget,
+    input: SettingsInput,
+    layout: &SettingsLayout,
+    slot: usize,
+    grow: Grow,
+    now_ns: u64,
+    slide_ns: u64,
+    toggle_ns: u64,
+) -> Option<RowValue> {
     Some(match widget {
         RowWidget::Toggle(toggle) => {
             let input = match input {
@@ -1209,7 +1310,7 @@ pub fn route_value_at(
                 _ => return None,
             };
             let ToggleAction::Changed(v) =
-                toggle.input_at(input, &layout.toggle(slot), now_ns, slide_ns)?;
+                toggle.input_at(input, &layout.toggle(slot), now_ns, toggle_ns)?;
             RowValue::Toggle(v)
         }
         RowWidget::Slider(slider) => {
@@ -1227,7 +1328,7 @@ pub fn route_value_at(
                 _ => return None,
             };
             let SliderAction::Changed(v) =
-                slider.input_at(input, &layout.slider(slot), now_ns, slide_ns)?;
+                slider.input_at(input, &layout.slider(slot, grow), now_ns, slide_ns)?;
             RowValue::Slider(v)
         }
         RowWidget::Dropdown(dropdown) => {
@@ -1245,7 +1346,7 @@ pub fn route_value_at(
                 SettingsInput::Scroll { lines } => DropdownInput::Scroll { lines },
                 _ => return None,
             };
-            let layout = layout.dropdown(slot, dropdown.count());
+            let layout = layout.dropdown(slot, dropdown.count(), grow);
             let DropdownAction::Selected(i) = dropdown.input(input, &layout)?;
             RowValue::Choice(i)
         }
@@ -1257,7 +1358,7 @@ pub fn route_value_at(
                 SettingsInput::PointerPress { x, y } => SegmentedInput::PointerPress { x, y },
                 _ => return None,
             };
-            let layout = layout.segmented(slot, segmented.count());
+            let layout = layout.segmented(slot, segmented.count(), grow);
             let SegmentedAction::Changed(i) =
                 segmented.input_at(input, &layout, now_ns, slide_ns)?;
             RowValue::Choice(i)
@@ -1303,6 +1404,7 @@ impl SettingsScreen {
             keyboard_focus: false,
             now_ns: 0,
             slide_ns: 0,
+            toggle_ns: 0,
             len,
             sections,
             focus: 0,
@@ -1311,6 +1413,10 @@ impl SettingsScreen {
             disabled: [false; MAX_ROWS],
             hinted: [false; MAX_ROWS],
             short_hint: [false; MAX_ROWS],
+            grow_set: [Grow::default(); MAX_ROWS],
+            grow: [Grow::default(); MAX_ROWS],
+            listed: None,
+            open_room: 0.0,
             changed: [false; MAX_ROWS],
             reset: Button::reset(&Theme::default()),
             reset_row: 0,
@@ -1382,6 +1488,7 @@ impl SettingsScreen {
         self.visible_lines = layout.visible_rows();
         self.now_ns = now_ns;
         self.slide_ns = Theme::ns(layout.theme.control_slide_ms);
+        self.toggle_ns = Theme::ns(layout.theme.toggle_ms);
         let elapsed = now_ns.saturating_sub(self.shown_ns);
         self.shown_ns = now_ns;
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
@@ -1439,6 +1546,7 @@ impl SettingsScreen {
             disabled: self.disabled,
             hinted: self.hinted,
             short_hint: self.short_hint,
+            grow: self.grow,
             changed: self.changed,
             reset_row: self.reset_target(),
             reset: self.reset,
@@ -1827,7 +1935,38 @@ impl SettingsScreen {
 
     /// The farthest the list scrolls: the last line at the bottom.
     fn max_scroll(&self) -> f32 {
-        (self.lines as f32 - self.visible_lines).max(0.0)
+        (self.lines as f32 + self.open_room - self.visible_lines).max(0.0)
+    }
+
+    /// Scrolls the list (animated, the shown scroll follows) to show a dropdown's list that
+    /// just opened whole: lists always open downward. The room it needs past the list's end
+    /// is kept while it is open.
+    fn reveal_open_list(&mut self, layout: &SettingsLayout) {
+        match self.open_dropdown() {
+            Some(row) if self.listed != Some(row) => {
+                self.listed = Some(row);
+                let RowWidget::Dropdown(dropdown) = &self.widgets[row] else {
+                    return;
+                };
+                let list = layout
+                    .dropdown_at_g(self.slot(row), dropdown.count(), self.grow[row])
+                    .list();
+                let content = layout.content();
+                let overflow =
+                    list.y + list.height + layout.card_pad() - (content.y + content.height);
+                if overflow > 0.0 && layout.cell() > 0.0 {
+                    let target = self.shown + overflow / layout.cell();
+                    self.open_room = (target - self.max_scroll()).max(0.0);
+                    self.scroll = target.min(self.max_scroll());
+                    self.pinned = None;
+                }
+            }
+            None if self.listed.is_some() => {
+                self.listed = None;
+                self.open_room = 0.0;
+            }
+            _ => {}
+        }
     }
 
     /// Scrolls the target the least that shows the focused row whole, and its group's title
@@ -1859,6 +1998,20 @@ impl SettingsScreen {
     /// The cells row `row` takes.
     pub fn cells(&self, row: usize) -> u16 {
         row_cells_short(&self.widgets[row], self.hinted[row], self.short_hint[row])
+            + self.grow[row].total()
+    }
+
+    /// Tells how many cells row `row`'s wrapped texts add ([`view::measure_rows`]).
+    pub fn set_grow(&mut self, row: usize, grow: Grow) {
+        if row < self.len && self.grow_set[row] != grow {
+            self.grow_set[row] = grow;
+            self.recompute_slots();
+        }
+    }
+
+    /// The cells row `row`'s wrapped texts add.
+    pub fn grow(&self, row: usize) -> Grow {
+        self.grow.get(row).copied().unwrap_or_default()
     }
 
     /// Makes toggle or slider row `row` unchangeable (or changeable again): input to it is
@@ -2048,6 +2201,20 @@ impl SettingsScreen {
     /// its visible rows in the order they were given, a group's rows under its title; a
     /// row's slot is the cell it starts at.
     fn recompute_slots(&mut self) {
+        for row in 0..self.len {
+            let set = self.grow_set[row];
+            // Without a hint under it a toggle has no hint lines to add.
+            self.grow[row] = match &self.widgets[row] {
+                RowWidget::Toggle(_) if !self.hinted[row] => Grow {
+                    hint: 0,
+                    value: 0,
+                    ..set
+                },
+                RowWidget::Toggle(_) => set,
+                RowWidget::Key(key) if key.compact => Grow::default(),
+                _ => Grow { hint: 0, ..set },
+            };
+        }
         self.headers = [None; MAX_SECTIONS];
         self.edges = [0; MAX_ROWS];
         self.columns = [0; MAX_ROWS];
@@ -2229,7 +2396,7 @@ impl SettingsScreen {
     /// Anything else is left alone.
     pub fn set_toggle(&mut self, row: usize, value: bool) {
         if let Some(RowWidget::Toggle(t)) = self.widgets[..self.len].get_mut(row) {
-            t.set_at(value, self.now_ns, self.slide_ns);
+            t.set_at(value, self.now_ns, self.toggle_ns);
         }
     }
 
@@ -2439,7 +2606,7 @@ impl SettingsScreen {
                 // Starting to listen is not for the application to know; it asks the screen.
                 key.bind.input::<KeyValue>(
                     input,
-                    &KeyBindLayout::new(layout.widget(slot), layout.scale),
+                    &KeyBindLayout::new(layout.widget_g(slot, self.grow[row]), layout.scale),
                 );
                 return None;
             }
@@ -2473,9 +2640,16 @@ impl SettingsScreen {
             widget @ (RowWidget::Toggle(_)
             | RowWidget::Slider(_)
             | RowWidget::Dropdown(_)
-            | RowWidget::Segmented(_)) => {
-                route_value_at(widget, input, layout, slot, self.now_ns, self.slide_ns)?
-            }
+            | RowWidget::Segmented(_)) => route_value_grown(
+                widget,
+                input,
+                layout,
+                slot,
+                self.grow[row],
+                self.now_ns,
+                self.slide_ns,
+                self.toggle_ns,
+            )?,
         };
         Some(SettingsAction::Changed { row, value })
     }
@@ -2496,6 +2670,7 @@ impl SettingsScreen {
         self.track_pointer(input);
         let was_editing = self.editing_row().is_some();
         let action = self.input_scrolled(input, &layout);
+        self.reveal_open_list(&layout);
         if !was_editing
             && matches!(
                 input,
@@ -2858,7 +3033,10 @@ impl SettingsScreen {
             | SettingsInput::Back => self.route_widget(row, input, layout),
             SettingsInput::PointerPress { x, y } => {
                 let on_value = self.row_at(layout, x, y) == Some(row)
-                    && layout.slider(self.slot(row)).value.contains(x, y);
+                    && layout
+                        .slider(self.slot(row), self.grow[row])
+                        .value
+                        .contains(x, y);
                 if on_value {
                     return None;
                 }
@@ -2988,6 +3166,8 @@ impl SettingsScreen {
 mod tests;
 #[cfg(test)]
 mod tests_layout;
+#[cfg(test)]
+mod tests_motion;
 #[cfg(test)]
 mod tests_page;
 #[cfg(test)]

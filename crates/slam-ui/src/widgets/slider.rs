@@ -11,10 +11,11 @@ use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 use super::focus::push_focus_ring_rounded;
 use super::value_edit::ValueEdit;
 use super::{Look, TEXT_CAPACITY, draw, push_left, push_right};
-use crate::anim::{Towards, ease_out_cubic};
+use crate::anim::{Towards, ease_out_cubic, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::theme::{Theme, faded};
+use slam_render::Color;
 
 /// How many steps a coarse change moves.
 pub const COARSE_STEPS: f64 = 10.0;
@@ -445,6 +446,11 @@ pub struct SliderView {
     edit_type: crate::typing::TypeFeedback,
     editing: bool,
     edit_scale: f32,
+    /// How far the knob is grabbed, 0 to 1: its ring and the value bubble show.
+    grab: Towards,
+    was_dragging: bool,
+    /// When the knob was last let go, if it was: the value chip pops after it.
+    released_ns: Option<u64>,
 }
 
 impl std::fmt::Debug for SliderView {
@@ -485,6 +491,9 @@ impl SliderView {
             edit_type: crate::typing::TypeFeedback::new(),
             editing: false,
             edit_scale: 0.0,
+            grab: Towards::default(),
+            was_dragging: false,
+            released_ns: None,
             theme,
         };
         view.lay_out_charset();
@@ -563,6 +572,23 @@ impl SliderView {
         self.type_setter.lay_out_face(&mut self.value_line, face);
     }
 
+    /// How lit the value chip is at `now_ns` after the knob was let go, 0 to 1 (see
+    /// [`Theme::slider_chip_ms`]).
+    pub(crate) fn chip_lit(&self, now_ns: u64) -> f32 {
+        self.released_ns.map_or(0.0, |released| {
+            let start = released + Theme::ns(self.theme.slider_chip_delay_ms);
+            if now_ns < start {
+                0.0
+            } else {
+                1.0 - ease_out_cubic(progress(
+                    start,
+                    now_ns,
+                    Theme::ns(self.theme.slider_chip_ms),
+                ))
+            }
+        })
+    }
+
     /// Writes the slider into `shapes` and its value text into `text`. Allocation-free once
     /// warm and once the batches have room.
     #[allow(clippy::too_many_arguments)]
@@ -604,6 +630,45 @@ impl SliderView {
             width: knob.0,
             height: knob.1,
         };
+        // Grabbed: a ring round the knob grows and a bubble with the value shows above it;
+        // let go, the value chip pops and lights up in the accent, then settles (ADR-0210).
+        let grab_ns = Theme::ns(theme.slider_grab_ms);
+        let dragging = slider.is_dragging();
+        self.grab.aim(
+            f32::from(u8::from(dragging)),
+            now_ns,
+            grab_ns,
+            ease_out_cubic,
+        );
+        if self.was_dragging && !dragging {
+            self.released_ns = Some(now_ns);
+        }
+        self.was_dragging = dragging;
+        let grab = self.grab.at(now_ns, grab_ns, ease_out_cubic);
+        if grab > 0.0 {
+            let grow = knob.height * 0.5 * grab;
+            let ring = Rect {
+                x: knob.x + knob.width / 2.0 - knob.height / 2.0 - grow,
+                y: knob.y - grow,
+                width: knob.height + 2.0 * grow,
+                height: knob.height + 2.0 * grow,
+            };
+            draw(
+                shapes,
+                white,
+                &ring,
+                faded(
+                    Color {
+                        a: 0.35,
+                        ..theme.primary
+                    },
+                    opacity * grab,
+                ),
+                Look::Pill,
+                theme,
+                s,
+            );
+        }
         draw(
             shapes,
             white,
@@ -613,6 +678,39 @@ impl SliderView {
             theme,
             s,
         );
+        if grab > 0.0 {
+            let pad = theme.widget_pad * s * 0.6;
+            let width = self.value_line.layout.width() + 2.0 * pad;
+            let height = (CHIP_HEIGHT * 0.85 * s).max(self.value_line.layout.height());
+            let centre = knob.x + knob.width / 2.0;
+            let bubble = Rect {
+                x: (centre - width / 2.0).clamp(
+                    layout.bounds.x,
+                    layout.bounds.x + layout.bounds.width - width,
+                ),
+                y: knob.y - height - 0.35 * knob.height - 4.0 * s * (1.0 - grab),
+                width,
+                height,
+            };
+            draw(
+                shapes,
+                white,
+                &bubble,
+                faded(theme.bg[4], opacity * grab),
+                Look::Radius(crate::theme::SETTINGS_PLATE_RADIUS),
+                theme,
+                s,
+            );
+            push_left(
+                text,
+                &self.value_line,
+                &bubble,
+                pad,
+                faded(theme.text, opacity * grab),
+                glyphs,
+                theme,
+            );
+        }
         if slider.focused {
             push_focus_ring_rounded(
                 shapes,
@@ -636,11 +734,19 @@ impl SliderView {
         } else {
             theme.button_fill
         };
+        let lit = self.chip_lit(now_ns);
+        let pop = 1.0 + theme.slider_chip_pop * lit;
+        let popped = Rect {
+            x: chip.x + chip.width * (1.0 - pop) / 2.0,
+            y: chip.y + chip.height * (1.0 - pop) / 2.0,
+            width: chip.width * pop,
+            height: chip.height * pop,
+        };
         draw(
             shapes,
             white,
-            &chip,
-            faded(chip_fill, opacity),
+            &popped,
+            faded(super::button::mix(chip_fill, theme.primary, lit), opacity),
             Look::Radius(crate::theme::SETTINGS_PLATE_RADIUS),
             theme,
             s,

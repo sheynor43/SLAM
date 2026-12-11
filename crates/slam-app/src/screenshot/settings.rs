@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use slam_input::{InputEvent, InputKind, TextChunk};
+use slam_input::{InputEvent, InputKind, MouseButton, TextChunk};
 use slam_render::shape::ShapeBatch;
 use slam_render::sprite::SpriteBatch;
 use slam_render::upload::TextureLoaderConfig;
@@ -36,6 +36,7 @@ const KEY_ESCAPE: u16 = 41;
 const KEY_TAB: u16 = 43;
 const KEY_DOWN: u16 = 81;
 const KEY_DELETE: u16 = 76;
+const KEY_RIGHT: u16 = 79;
 /// The default right hit key, X.
 const KEY_X: u16 = 27;
 
@@ -118,6 +119,14 @@ impl Driver {
         Err(format!("section {section} was not reached"))
     }
 
+    /// Goes to the section of `row` and presses Down until it has the focus.
+    fn focus_row(&mut self, row: Row, snapshot: &mut ShellSnapshot) -> Result<(), String> {
+        let settings = Settings::default();
+        let section = Rows::new(&settings).specs(&settings)[row as usize].section;
+        self.tab_to(section, snapshot)?;
+        self.focus_page_row(row, snapshot)
+    }
+
     /// Presses Down on the open key page until `row` has the focus.
     fn focus_page_row(&mut self, row: Row, snapshot: &mut ShellSnapshot) -> Result<(), String> {
         for _ in 0..60 {
@@ -172,6 +181,36 @@ fn draw_on(
             }
         }
     }
+    // Long names wrap: the panel in Russian, a few sections.
+    if let Ok(frames) = &mut frames {
+        for tab in [0, 1, 3, 4, 5, 6, 7] {
+            match build_in(device, theme, size, "ru").and_then(|(mut scene, mut driver)| {
+                let mut snapshot = std::mem::take(&mut scene.snapshot);
+                driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+                driver.settle(&mut snapshot);
+                driver.tab_to(tab, &mut snapshot)?;
+                driver.settle(&mut snapshot);
+                scene.snapshot = snapshot;
+                shoot_frame(device, &mut gpu, &mut scene, size)
+            }) {
+                Ok(frame) => frames.push((format!("ru-{tab}"), frame)),
+                Err(e) => {
+                    gpu.destroy(device);
+                    return Err(format!("ru-{tab}: {e}"));
+                }
+            }
+        }
+    }
+    // The controls' and the panel's motion, at fixed times after the input that starts it.
+    if let Ok(frames) = &mut frames {
+        match motion(device, &mut gpu, size) {
+            Ok(more) => frames.extend(more),
+            Err(e) => {
+                gpu.destroy(device);
+                return Err(format!("motion: {e}"));
+            }
+        }
+    }
     // The toolbar's quick settings: a slider and a toggle, in the toolbar's own scale.
     if let Ok(frames) = &mut frames {
         for (name, row, kind) in [
@@ -206,6 +245,258 @@ fn draw_on(
     frames
 }
 
+fn mouse(x: f32, y: f32) -> InputEvent {
+    InputEvent {
+        time_ns: 0,
+        kind: InputKind::MouseMove { x, y },
+    }
+}
+
+fn button(down: bool) -> InputEvent {
+    InputEvent {
+        time_ns: 0,
+        kind: InputKind::MouseButton {
+            button: MouseButton::Left,
+            down,
+        },
+    }
+}
+
+/// The draw clock goes on to `to`, drawing a frame at least every 200 ms: the panel, which
+/// the shell draws every frame, is never "not drawn" for long (that would be a new opening).
+fn advance(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    scene: &mut Scene,
+    size: Extent,
+    to: u64,
+) -> Result<(), String> {
+    const GAP: u64 = 200_000_000;
+    while to.saturating_sub(scene.clock) > GAP {
+        scene.clock += GAP;
+        draw_panel(device, gpu, scene, size)?;
+    }
+    scene.clock = to;
+    draw_panel(device, gpu, scene, size)
+}
+
+/// Shoots the scene as it is `after_ms` after `from`, on a clock that does not move.
+#[allow(clippy::too_many_arguments)]
+fn shoot_at(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    scene: &mut Scene,
+    driver: &mut Driver,
+    snapshot: &mut ShellSnapshot,
+    size: Extent,
+    name: String,
+    from: u64,
+    after_ms: u64,
+) -> Result<(String, Frame), String> {
+    scene.snapshot = std::mem::take(snapshot);
+    // The first frame after the input is drawn at the input's time, as the shell draws every
+    // frame: what animates from the first frame it sees starts there.
+    if scene.clock <= from {
+        scene.clock = from;
+        draw_panel(device, gpu, scene, size)?;
+    }
+    advance(device, gpu, scene, size, from + after_ms * 1_000_000)?;
+    scene.frozen = true;
+    let frame = shoot_frame(device, gpu, scene, size).map_err(|e| format!("{name}: {e}"));
+    *snapshot = std::mem::take(&mut scene.snapshot);
+    let _ = driver;
+    Ok((name, frame?))
+}
+
+/// The panel opening, and each control's and the page's motion, at fixed times.
+fn motion(device: &mut Gl, gpu: &mut Gpu, size: Extent) -> Result<Vec<(String, Frame)>, String> {
+    let theme = Theme::default();
+    let mut frames = Vec::new();
+    // The groups rise one after another as the panel opens.
+    {
+        let (mut scene, mut driver) = build(device, theme, size)?;
+        let mut snapshot = std::mem::take(&mut scene.snapshot);
+        driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+        driver.settle(&mut snapshot);
+        scene.clock = driver.now;
+        let from = driver.now;
+        for ms in [0, 100, 200, 350, 600] {
+            let name = format!("wave-{ms}");
+            frames.push(shoot_at(
+                device,
+                gpu,
+                &mut scene,
+                &mut driver,
+                &mut snapshot,
+                size,
+                name,
+                from,
+                ms,
+            )?);
+        }
+    }
+    // The Audio section: a toggle, a slider and a restart row, then the Input section's page.
+    let (mut scene, mut driver) = build(device, theme, size)?;
+    let mut snapshot = std::mem::take(&mut scene.snapshot);
+    driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+    driver.settle(&mut snapshot);
+    scene.clock = driver.now;
+    // Let the wave end, then go to the section on the draw clock's pace too.
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + 1_200_000_000)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    // The update clock catches up with the draw clock.
+    driver.now = scene.clock;
+    driver.tab_to(1, &mut snapshot)?;
+    driver.settle(&mut snapshot);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    // The toggle.
+    driver.focus_page_row(Row::MenuMusic, &mut snapshot)?;
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[key(KEY_ENTER, true)], &mut snapshot);
+    driver.tick(&[key(KEY_ENTER, false)], &mut snapshot);
+    for ms in [60, 100, 160] {
+        let name = format!("toggle-{ms}");
+        frames.push(shoot_at(
+            device,
+            gpu,
+            &mut scene,
+            &mut driver,
+            &mut snapshot,
+            size,
+            name,
+            from,
+            ms,
+        )?);
+    }
+    // The slider: grab, drag, let go.
+    driver.settle(&mut snapshot);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    driver.tick(&[mouse(280.0, 349.0)], &mut snapshot);
+    driver.settle(&mut snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[button(true)], &mut snapshot);
+    driver.tick(&[mouse(300.0, 349.0)], &mut snapshot);
+    frames.push(shoot_at(
+        device,
+        gpu,
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        size,
+        "slider-grab".to_owned(),
+        from,
+        200,
+    )?);
+    let released = scene.clock + STEP_NS;
+    driver.now = driver.now.max(scene.clock);
+    driver.tick(&[button(false)], &mut snapshot);
+    for ms in [80, 130, 400] {
+        let name = format!("slider-release-{ms}");
+        frames.push(shoot_at(
+            device,
+            gpu,
+            &mut scene,
+            &mut driver,
+            &mut snapshot,
+            size,
+            name,
+            released,
+            ms,
+        )?);
+    }
+    // A restart row changes: its badge flashes.
+    driver.focus_page_row(Row::Backend, &mut snapshot)?;
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[key(KEY_RIGHT, true)], &mut snapshot);
+    driver.tick(&[key(KEY_RIGHT, false)], &mut snapshot);
+    for ms in [60, 150] {
+        let name = format!("restart-flash-{ms}");
+        frames.push(shoot_at(
+            device,
+            gpu,
+            &mut scene,
+            &mut driver,
+            &mut snapshot,
+            size,
+            name,
+            from,
+            ms,
+        )?);
+    }
+    // Another section: the marker slides and the list scrolls.
+    driver.settle(&mut snapshot);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tab_to(3, &mut snapshot)?;
+    let first = frames.len();
+    let _ = first;
+    frames.push(shoot_at(
+        device,
+        gpu,
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        size,
+        "section-100".to_owned(),
+        from,
+        100,
+    )?);
+    // The key bindings page slides in.
+    driver.settle(&mut snapshot);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[key(KEY_ENTER, true)], &mut snapshot);
+    driver.tick(&[key(KEY_ENTER, false)], &mut snapshot);
+    for ms in [60, 125, 200] {
+        let name = format!("page-open-{ms}");
+        frames.push(shoot_at(
+            device,
+            gpu,
+            &mut scene,
+            &mut driver,
+            &mut snapshot,
+            size,
+            name,
+            from,
+            ms,
+        )?);
+    }
+    driver.settle(&mut snapshot);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[key(KEY_ESCAPE, true)], &mut snapshot);
+    driver.tick(&[key(KEY_ESCAPE, false)], &mut snapshot);
+    frames.push(shoot_at(
+        device,
+        gpu,
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        size,
+        "page-close-100".to_owned(),
+        from,
+        100,
+    )?);
+    Ok(frames)
+}
+
 /// The toolbar with the popup of the pinned `row` open, drawn over a plain background.
 fn toolbar_popup(
     device: &mut Gl,
@@ -233,8 +524,21 @@ fn toolbar_popup(
 
 /// The views and the shell for `theme`.
 fn build(device: &mut Gl, theme: Theme, size: Extent) -> Result<(Scene, Driver), String> {
+    build_in(device, theme, size, "en")
+}
+
+/// [`build`] in `language`.
+fn build_in(
+    device: &mut Gl,
+    theme: Theme,
+    size: Extent,
+    language: &str,
+) -> Result<(Scene, Driver), String> {
     let registry = Arc::new(FontRegistry::with_builtin());
     let localizer = Arc::new(Localizer::builtin().map_err(|e| e.to_string())?);
+    localizer
+        .set_language(language)
+        .map_err(|e| e.to_string())?;
     let mut settings = Settings::default();
     // Toggle FPS on Right hit's key: the page shows the conflict.
     settings.hotkeys.toggle_fps = Some(Combo {
@@ -431,6 +735,13 @@ fn states(
 
     driver.tab_to(10, &mut snapshot)?;
     shoot("feedback", driver, &mut snapshot, scene, device, gpu)?;
+
+    // A dropdown near the end of its section: its list opens downward and the panel scrolls
+    // to show it whole, over the rows behind it.
+    driver.focus_row(Row::MenuDrawHz, &mut snapshot)?;
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    shoot("dropdown-open", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_ESCAPE], &mut snapshot);
 
     // Search: "hit".
     driver.tick(&[typed("hit")?], &mut snapshot);

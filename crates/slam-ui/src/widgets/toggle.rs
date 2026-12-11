@@ -172,7 +172,7 @@ impl ToggleView {
     ) {
         let theme = &self.theme;
         let s = layout.scale;
-        let at = toggle.knob_at(now_ns, Theme::ns(theme.control_slide_ms));
+        let at = toggle.knob_at(now_ns, Theme::ns(theme.toggle_ms));
         // Solid: the track fades from the off step to the scheme's colour with the knob.
         let track_fill = super::button::mix(theme.bg[3], theme.primary, at);
         draw(
@@ -187,10 +187,16 @@ impl ToggleView {
         let pad = theme.widget_knob_pad * layout.scale;
         let size = layout.track.height - 2.0 * pad;
         let travel = layout.track.width - 2.0 * pad - size;
+        // The knob stretches on its way (most half-way) and is whole again at the ends.
+        let width = size * (1.0 + theme.toggle_stretch * 4.0 * at * (1.0 - at));
+        let centre = layout.track.x + pad + size / 2.0 + travel * at;
         let knob = Rect {
-            x: layout.track.x + pad + travel * at,
+            x: (centre - width / 2.0).clamp(
+                layout.track.x + pad,
+                layout.track.x + layout.track.width - pad - width,
+            ),
             y: layout.track.y + pad,
-            width: size,
+            width,
             height: size,
         };
         draw(

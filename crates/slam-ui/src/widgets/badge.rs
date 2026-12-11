@@ -135,6 +135,24 @@ impl BadgeView {
         opacity: f32,
         white: AtlasRegion,
     ) {
+        self.push_flashing(shapes, text, glyphs, x, y, scale, opacity, 0.0, white);
+    }
+
+    /// [`BadgeView::push`] with a glow of `flash` (0 to 1) round it, for a badge that calls
+    /// for attention; none with the effects off.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_flashing(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        x: f32,
+        y: f32,
+        scale: f32,
+        opacity: f32,
+        flash: f32,
+        white: AtlasRegion,
+    ) {
         let [width, height] = self.size(scale);
         let theme = &self.theme;
         let rect = Rect {
@@ -148,6 +166,19 @@ impl BadgeView {
             a: theme.badge_plate_alpha,
             ..colour
         };
+        if flash > 0.0 && theme.effects {
+            shapes.push_shape(&slam_render::shape::Shape {
+                radius: theme.button_radius * scale,
+                glow: theme.glow_width * scale * flash,
+                ..slam_render::shape::Shape::new(
+                    white.texture,
+                    white.uv,
+                    [rect.x, rect.y],
+                    [rect.width, rect.height],
+                    faded(colour, opacity * flash),
+                )
+            });
+        }
         draw(
             shapes,
             white,

@@ -280,7 +280,7 @@ fn pointer_chooses_from_an_open_list_and_a_press_elsewhere_closes_it() {
     let (x, y) = centre(widget);
     assert_eq!(input(&mut s, SettingsInput::PointerPress { x, y }), None);
     assert!(matches!(s.widget(2), Some(RowWidget::Dropdown(d)) if d.is_open()));
-    let option = l.dropdown(slot, 4).option(3);
+    let option = l.dropdown_at(slot, 4).option(3);
     let (ox, oy) = centre(option);
     assert_eq!(
         input(&mut s, SettingsInput::PointerPress { x: ox, y: oy }),
@@ -1062,20 +1062,23 @@ fn a_section_without_rows_has_no_header_and_is_skipped() {
 }
 
 #[test]
-fn an_open_list_covers_the_rows_on_the_side_it_opens() {
+fn an_open_list_always_opens_below_its_row_and_covers_the_rows_there() {
     let l = layout();
     let count = 6;
     let cells = FIELD_CELLS;
     let step = usize::from(cells);
-    // The first row's list opens below; a row low enough opens it above.
-    assert!(l.dropdown_at(0, count).list().y > l.row(0).y);
-    let low = (step..200)
-        .find(|slot| l.dropdown_at(*slot, count).list().y < l.row(*slot).y)
-        .expect("a low row opens its list above");
+    // Whatever the room, the list opens below its row: the panel scrolls to show it.
+    for slot in (0..200).step_by(step) {
+        assert!(
+            l.dropdown_at(slot, count).list().y > l.row(slot).y,
+            "slot {slot}"
+        );
+    }
+    let low = 180;
     assert!(l.covered_by_list(0, count, step, cells));
     assert!(!l.covered_by_list(0, count, 0, cells), "not its own row");
-    assert!(l.covered_by_list(low, count, low - step, cells));
-    assert!(!l.covered_by_list(low, count, low + step, cells));
+    assert!(l.covered_by_list(low, count, low + step, cells));
+    assert!(!l.covered_by_list(low, count, low - step, cells));
     assert!(!l.covered_by_list(low, count, low, cells));
     // Rows past the list stay drawn.
     assert!(!l.covered_by_list(0, count, 100, cells));
@@ -1743,6 +1746,7 @@ fn push_view_at(
         max_uniform_buffer_slots: 12,
         max_texture_slots: 16,
     };
+    view.disable_wave();
     let registry = Arc::new(slam_text::FontRegistry::with_builtin());
     let mut glyphs = glyph_atlas(registry, &GlyphAtlasConfig::new(limits)).unwrap();
     let white = AtlasRegion {
@@ -1926,7 +1930,7 @@ fn the_search_box_shows_a_blinking_caret() {
 }
 
 fn value_spot(s: &SettingsScreen, row: usize) -> (f32, f32) {
-    let value = layout().slider(s.slot(row)).value;
+    let value = layout().slider(s.slot(row), Grow::default()).value;
     (value.x + 4.0, value.y + 4.0)
 }
 
@@ -2032,7 +2036,9 @@ fn tabs_are_flat_icons_with_an_accent_bar_that_fades_between_sections() {
     // Mid-fade the old bar is still there and the new one grows: one more shape.
     push_view_at(&mut view, &snap, 20 * ms);
     let fading = push_view_at(&mut view, &snap, 60 * ms).0;
-    assert_eq!(fading, rest + 2, "the old bar and its plate, the new ones");
+    // The marker slides: one accent mark whatever the time; the old plate fades with the
+    // new one growing.
+    assert_eq!(fading, rest + 1, "the old plate and the new one");
     // After the fade (ease-out, within the token's span) only the new bar is left.
     // (At a time the search caret is on again, as at the start.)
     let settled = push_view_at(&mut view, &snap, 1100 * ms).0;
@@ -2588,13 +2594,19 @@ fn a_status_row_draws_its_badge_and_a_different_option_draws_another() {
 fn a_changed_row_shows_a_dot_and_the_focused_one_the_reset_button_too() {
     let mut view = dynamic_view();
     let mut s = SettingsScreen::new(&[toggle(0, false), toggle(0, false)], 1);
-    let plain = push_view(&mut view, &s.snapshot());
+    let ms = 1_000_000;
+    // The dots fade in: a frame later than the fade shows them whole.
+    let shown = |view: &mut SettingsView, s: &SettingsScreen, at: u64| {
+        push_view_at(view, &s.snapshot(), at * ms);
+        push_view_at(view, &s.snapshot(), (at + 500) * ms).0
+    };
+    let plain = shown(&mut view, &s, 0);
     // Row 1 is changed, the focus is on row 0: one dot more.
     s.set_changed(1, true);
-    assert_eq!(push_view(&mut view, &s.snapshot()), plain + 1);
+    assert_eq!(shown(&mut view, &s, 1000), plain + 1);
     // Row 0, the focused one, is changed as well: its dot and the reset button's plate.
     s.set_changed(0, true);
-    let both = push_view(&mut view, &s.snapshot());
+    let both = shown(&mut view, &s, 2000);
     assert!(both >= plain + 3, "{both} against {plain}");
     // The dot goes with the flag.
     s.set_changed(0, false);

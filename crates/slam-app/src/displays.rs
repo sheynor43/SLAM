@@ -48,6 +48,8 @@ impl SizeLists {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DisplayLists {
     pub displays: Vec<SizeLists>,
+    /// Per display: its own name, as the system gives it (the dropdown's option wraps it).
+    pub names: Vec<String>,
     /// The index of the primary display.
     pub primary: usize,
     /// Counts the lists the thread built, from 1; the [`DisplayViews`] of the same lists
@@ -173,6 +175,7 @@ pub fn lists(displays: &Displays, generation: u64) -> DisplayLists {
             .iter()
             .map(|display| size_lists(display, displays.windowed_size))
             .collect(),
+        names: displays.list.iter().map(|d| d.name.clone()).collect(),
         primary: displays.primary,
         generation,
     }

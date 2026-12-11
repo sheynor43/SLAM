@@ -1211,11 +1211,26 @@ impl ShellState {
         let (Some(fonts), Some(localizer)) = (&self.fonts, &self.localizer) else {
             return;
         };
-        let labels = self.rows.labels(localizer);
+        let mut labels = self.rows.labels(localizer);
         let hints: Vec<&str> = labels.rows.iter().map(|row| row.hint.as_str()).collect();
         let short =
             slam_ui::settings_screen::short_hints(Arc::clone(fonts), &self.settings_layout, &hints);
         self.rows.set_short_hints(short);
+        // The names and values that wrap make their rows taller; the displays' and the
+        // devices' options are the ones only the rows know.
+        for (row, options) in self.rows.outside_options(localizer) {
+            if let Some(labels) = labels.rows.get_mut(row) {
+                labels.options = options;
+            }
+        }
+        let specs = self.rows.specs(&self.settings);
+        let grows = slam_ui::settings_screen::measure_rows(
+            Arc::clone(fonts),
+            &self.settings_layout,
+            &specs,
+            &labels,
+        );
+        self.rows.set_grows(grows);
     }
 
     /// A shell whose settings screen offers the output devices the backend lists (#286).
@@ -2617,6 +2632,10 @@ impl ShellState {
         };
         self.rows.swap_displays(&mut lists);
         link.give_back(lists);
+        if self.panel.is_some() {
+            // New names may wrap differently.
+            self.measure_hints();
+        }
         if let Some(panel) = &mut self.panel {
             self.rows.refresh(
                 &mut panel.screen,

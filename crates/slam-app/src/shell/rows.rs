@@ -9,7 +9,7 @@ use slam_play::FpsCorner;
 use slam_text::FontRegistry;
 use slam_ui::i18n::{BUILTIN_LANGUAGES, FALLBACK_LANGUAGE, FluentArgs, Localizer};
 use slam_ui::settings_screen::{
-    RowKind, RowLabels, RowSpec, RowValue, RowWidget, SettingsLabels, SettingsScreen,
+    Grow, RowKind, RowLabels, RowSpec, RowValue, RowWidget, SettingsLabels, SettingsScreen,
 };
 use slam_ui::theme::Theme;
 use slam_ui::widgets::DropdownView;
@@ -777,9 +777,57 @@ impl Row {
     /// The key of the row's hint text, if it has one.
     pub fn hint_key(self) -> Option<&'static str> {
         match self {
-            Row::HighPrecisionMouse if PLATFORM_WARNING => {
-                Some("settings-input-high-precision-warning")
+            Row::HitsoundDelay => Some("settings-audio-hitsound-delay-hint"),
+            Row::PositionalHitsoundsLevel => Some("settings-audio-positional-hitsounds-level-hint"),
+            Row::Backend => Some("settings-audio-backend-hint"),
+            Row::GlobalOffset => Some("settings-offset-global-hint"),
+            Row::MouseButtons => Some("settings-keys-mouse-buttons-hint"),
+            Row::HighPrecisionMouse => Some("settings-input-high-precision-hint"),
+            Row::MouseSideButtons => Some("settings-input-mouse-side-buttons-hint"),
+            Row::VolumeOverlay => Some("settings-general-volume-overlay-hint"),
+            Row::VolumeMeter => Some("settings-general-volume-meter-hint"),
+            Row::Effects => Some("settings-general-effects-hint"),
+            Row::Animations => Some("settings-general-animations-hint"),
+            Row::ShowHotkeyHints => Some("settings-general-show-hotkey-hints-hint"),
+            Row::MenuScale => Some("settings-general-menu-scale-hint"),
+            Row::GameScale => Some("settings-general-game-scale-hint"),
+            Row::MenuBackground => Some("settings-general-menu-background-hint"),
+            Row::MenuStyle => Some("settings-general-menu-style-hint"),
+            Row::ScreenMode => Some("settings-layout-screen-mode-hint"),
+            Row::VideoDriver => Some("settings-layout-video-driver-hint"),
+            Row::Renderer => Some("settings-layout-renderer-hint"),
+            Row::UpdateHz => Some("settings-frame-update-rate-hint"),
+            Row::DrawHz => Some("settings-frame-draw-rate-hint"),
+            Row::MenuDrawHz => Some("settings-frame-menu-draw-rate-hint"),
+            Row::FpsMode => Some("settings-frame-fps-mode-hint"),
+            Row::PlayerLoader => Some("settings-gameplay-player-loader-hint"),
+            Row::SongSelectInfoAutoWidth => Some("settings-song-select-info-auto-width-hint"),
+            Row::SongSelectModHotkeys => Some("settings-song-select-mod-hotkeys-hint"),
+            Row::BreakDisplay => Some("settings-gameplay-break-display-hint"),
+            Row::AlwaysPlayFirstComboBreak => {
+                Some("settings-gameplay-always-play-first-combo-break-hint")
             }
+            Row::ServiceSounds => Some("settings-gameplay-service-sounds-hint"),
+            Row::SnakingIn => Some("settings-gameplay-snaking-in-hint"),
+            Row::SnakingOut => Some("settings-gameplay-snaking-out-hint"),
+            Row::HitLighting => Some("settings-gameplay-hit-lighting-hint"),
+            Row::HudAnimations => Some("settings-gameplay-hud-animations-hint"),
+            Row::HoldToConfirm => Some("settings-gameplay-hold-to-confirm-hint"),
+            Row::RestartAnimation => Some("settings-gameplay-restart-animation-hint"),
+            Row::BeatmapSkins => Some("settings-gameplay-beatmap-skins-hint"),
+            Row::BeatmapColours => Some("settings-gameplay-beatmap-colours-hint"),
+            Row::BeatmapHitsounds => Some("settings-gameplay-beatmap-hitsounds-hint"),
+            Row::BeatmapSkinOverProfile => Some("settings-gameplay-beatmap-skin-over-profile-hint"),
+            Row::AutoCursorSize => Some("settings-gameplay-auto-cursor-size-hint"),
+            Row::SkipButton => Some("settings-gameplay-skip-button-hint"),
+            Row::PauseMenuStyle => Some("settings-gameplay-pause-menu-style-hint"),
+            Row::ResultsStyle => Some("settings-general-results-style-hint"),
+            Row::SkinProfile => Some("settings-skin-profile-hint"),
+            Row::SkinHotkeysScope => Some("settings-skin-hotkeys-scope-hint"),
+            Row::SkinApplyInPlay => Some("settings-skin-apply-in-play-hint"),
+            Row::HudLayout => Some("settings-skin-hud-layout-hint"),
+            Row::DiscordPresence => Some("settings-feedback-discord-hint"),
+            Row::UpdatesChannel => Some("settings-updates-channel-hint"),
             Row::Sensitivity => Some("settings-input-sensitivity-hint"),
             Row::Rules => Some("settings-gameplay-rules-hint"),
             Row::FileAssociations => Some("settings-feedback-file-associations-hint"),
@@ -1321,6 +1369,8 @@ pub struct Rows {
     defaults: Box<Settings>,
     /// Per row: its hint is a single line as the panel lays it out ([`Rows::set_short_hints`]).
     short_hints: Vec<bool>,
+    /// Per row: the cells its wrapped texts add ([`Rows::set_grows`]).
+    grows: Vec<Grow>,
 }
 
 /// An option of the output device row (#286).
@@ -1667,6 +1717,7 @@ impl Rows {
             title_bar: 0,
             defaults: Box::default(),
             short_hints: Vec::new(),
+            grows: Vec::new(),
         }
     }
 
@@ -1701,6 +1752,37 @@ impl Rows {
     /// which [`Rows::refresh`] gives the screen.
     pub fn set_short_hints(&mut self, short: Vec<bool>) {
         self.short_hints = short;
+    }
+
+    /// Tells how many cells each row's wrapped texts add (measured by
+    /// [`slam_ui::settings_screen::measure_rows`]); [`Rows::refresh`] gives them to the screen.
+    pub fn set_grows(&mut self, grows: Vec<Grow>) {
+        self.grows = grows;
+    }
+
+    /// The options of the rows whose lists come from outside, as shown: the displays by
+    /// their names and the output devices; for measuring how they wrap. Allocates.
+    pub fn outside_options(&self, localizer: &Localizer) -> Vec<(usize, Vec<String>)> {
+        let at = |row: Row| Row::ALL.iter().position(|r| *r == row);
+        let mut out = Vec::new();
+        if let Some(row) = at(Row::Display) {
+            let names = self.displays.names.iter().enumerate().map(|(i, name)| {
+                let mut args = FluentArgs::new();
+                args.set("index", i.to_string());
+                args.set("name", name.clone());
+                let bounds = self.displays.displays.get(i).map_or([0; 4], |d| d.bounds);
+                args.set("width", bounds[2].to_string());
+                args.set("height", bounds[3].to_string());
+                localizer
+                    .format("settings-option-display", Some(&args))
+                    .into_owned()
+            });
+            out.push((row, names.collect()));
+        }
+        if let Some(row) = at(Row::Device) {
+            out.push((row, device_labels(localizer, &self.devices)));
+        }
+        out
     }
 
     /// Whether screen row `row` has a default and `settings` hold another value for it.
@@ -2824,6 +2906,11 @@ impl Rows {
         for (i, row) in Row::ALL.iter().enumerate() {
             screen.set_changed(i, self.is_changed(i, settings));
             screen.set_short_hint(i, self.short_hints.get(i).copied().unwrap_or(false));
+            screen.set_grow(i, self.grows.get(i).copied().unwrap_or_default());
+            // A toggle shows its description under its name; other rows have a "?" popup.
+            if row.hint_key().is_some() && matches!(screen.widget(i), Some(RowWidget::Toggle(_))) {
+                screen.set_hint(i, true);
+            }
             match row {
                 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Overlays/Settings/Sections/Graphics/LayoutSettings.cs (updateDisplaySettingsVisibility, updateScreenModeWarning)
                 Row::NotFullscreenNote => screen.set_hidden(i, mode == WindowMode::Fullscreen),
@@ -2860,7 +2947,6 @@ impl Rows {
                     };
                     screen.set_hidden(i, !shown || options <= 1);
                 }
-                Row::HighPrecisionMouse => screen.set_hint(i, PLATFORM_WARNING && high_precision),
                 Row::FileAssociations => screen.set_hint(i, true),
                 Row::Sensitivity => {
                     screen.set_disabled(i, !high_precision);
@@ -3124,7 +3210,12 @@ impl Rows {
                     Row::PositionalHitsoundsLevel => text("settings-option-disabled"),
                     _ => String::new(),
                 };
-                let hint = row.hint_key().map(text).unwrap_or_default();
+                let mut hint = row.hint_key().map(text).unwrap_or_default();
+                if *row == Row::HighPrecisionMouse && PLATFORM_WARNING {
+                    // The platform's warning follows the plain description.
+                    hint.push(' ');
+                    hint.push_str(&text("settings-input-high-precision-warning"));
+                }
                 // A tile's title is what its button said.
                 let label = if matches!(
                     row,
@@ -3355,6 +3446,7 @@ mod tests {
             ],
             primary: 1,
             generation: 1,
+            ..DisplayLists::default()
         });
         rows.swap_displays(&mut lists);
         assert!(lists.displays.is_empty(), "the old, empty lists come back");
@@ -3492,6 +3584,7 @@ mod tests {
             displays: vec![sizes(&[[1920, 1080]], &[[1366, 768]])],
             primary: 0,
             generation: 1,
+            ..DisplayLists::default()
         });
         rows.swap_displays(&mut lists);
         let screen = opened(&rows, &s);
@@ -3508,6 +3601,7 @@ mod tests {
             displays: vec![custom],
             primary: 0,
             generation: 1,
+            ..DisplayLists::default()
         });
         rows.swap_displays(&mut lists);
         s.window.mode = WindowMode::Windowed;
@@ -4842,11 +4936,132 @@ mod tests {
         );
         let toggle = &labels.rows[index(Row::HighPrecisionMouse)];
         assert_eq!(toggle.label, "High precision mouse");
+        // The plain description always; the platform's warning follows it where it applies.
+        assert!(toggle.hint.starts_with("Raw mouse movement"));
         assert_eq!(
-            !toggle.hint.is_empty(),
+            toggle.hint.contains("known issues"),
             cfg!(any(target_os = "linux", target_os = "macos"))
         );
         assert!(toggle.hint.lines().count() <= 2);
+    }
+
+    #[test]
+    fn the_approved_hints_exist_in_both_languages() {
+        let localizer = Localizer::builtin().unwrap();
+        let (rows, _) = rows();
+        let with_hints = [
+            Row::HitsoundDelay,
+            Row::PositionalHitsoundsLevel,
+            Row::Backend,
+            Row::GlobalOffset,
+            Row::MouseButtons,
+            Row::HighPrecisionMouse,
+            Row::MouseSideButtons,
+            Row::VolumeOverlay,
+            Row::VolumeMeter,
+            Row::Effects,
+            Row::Animations,
+            Row::ShowHotkeyHints,
+            Row::MenuScale,
+            Row::GameScale,
+            Row::MenuBackground,
+            Row::MenuStyle,
+            Row::ScreenMode,
+            Row::VideoDriver,
+            Row::Renderer,
+            Row::UpdateHz,
+            Row::DrawHz,
+            Row::MenuDrawHz,
+            Row::FpsMode,
+            Row::PlayerLoader,
+            Row::SongSelectInfoAutoWidth,
+            Row::SongSelectModHotkeys,
+            Row::BreakDisplay,
+            Row::AlwaysPlayFirstComboBreak,
+            Row::ServiceSounds,
+            Row::SnakingIn,
+            Row::SnakingOut,
+            Row::HitLighting,
+            Row::HudAnimations,
+            Row::HoldToConfirm,
+            Row::RestartAnimation,
+            Row::BeatmapSkins,
+            Row::BeatmapColours,
+            Row::BeatmapHitsounds,
+            Row::BeatmapSkinOverProfile,
+            Row::AutoCursorSize,
+            Row::SkipButton,
+            Row::PauseMenuStyle,
+            Row::ResultsStyle,
+            Row::SkinProfile,
+            Row::SkinHotkeysScope,
+            Row::SkinApplyInPlay,
+            Row::HudLayout,
+            Row::DiscordPresence,
+            Row::UpdatesChannel,
+        ];
+        let mut texts = std::collections::HashMap::new();
+        for language in ["en", "ru"] {
+            localizer.set_language(language).unwrap();
+            let labels = rows.labels(&localizer);
+            for row in with_hints {
+                let key = row
+                    .hint_key()
+                    .unwrap_or_else(|| panic!("{row:?} has no hint"));
+                let hint = &labels.rows[index(row)].hint;
+                assert!(
+                    !hint.is_empty() && !hint.contains("settings-"),
+                    "{language} {key}"
+                );
+                texts.insert((language, key), hint.clone());
+            }
+        }
+        // The approved English texts, word for word.
+        assert_eq!(
+            texts[&("en", Row::HitsoundDelay.hint_key().unwrap())],
+            "When hit sounds play after a hit. Like stable: 20 ms later, as osu!stable is believed to."
+        );
+        assert_eq!(
+            texts[&("en", Row::UpdatesChannel.hint_key().unwrap())],
+            "Pre-releases come earlier and may be less stable."
+        );
+        assert_eq!(
+            texts[&("en", Row::HoldToConfirm.hint_key().unwrap())],
+            "How long to hold quick retry and exit; 0: on press."
+        );
+        // Russian is not the English text.
+        for row in with_hints {
+            let key = row.hint_key().unwrap();
+            assert_ne!(texts[&("en", key)], texts[&("ru", key)], "{row:?}");
+        }
+    }
+
+    #[test]
+    fn a_toggle_shows_its_hint_in_place_and_other_rows_keep_it_for_the_popup() {
+        let (rows, settings) = rows();
+        let screen = opened(&rows, &settings);
+        assert!(!screen.is_hinted(index(Row::MenuStyle)));
+        // Toggles with a hint show it under their name.
+        assert!(screen.is_hinted(index(Row::ShowHotkeyHints)));
+        assert!(screen.is_hinted(index(Row::HitLighting)));
+        // The segmented and slider rows do not (their hint is the "?" popup's).
+        assert!(!screen.is_hinted(index(Row::HitsoundDelay)));
+        assert!(!screen.is_hinted(index(Row::GlobalOffset)));
+    }
+
+    #[test]
+    fn the_measured_wraps_reach_the_screen() {
+        let (mut rows, settings) = rows();
+        let mut grows = vec![Grow::default(); Row::ALL.len()];
+        grows[index(Row::GlobalOffset)] = Grow {
+            label: 2,
+            value: 0,
+            hint: 0,
+        };
+        rows.set_grows(grows);
+        let screen = opened(&rows, &settings);
+        assert_eq!(screen.grow(index(Row::GlobalOffset)).label, 2);
+        assert_eq!(screen.grow(index(Row::HitsoundDelay)), Grow::default());
     }
 
     #[test]

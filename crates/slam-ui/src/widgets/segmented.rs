@@ -200,6 +200,12 @@ impl std::fmt::Debug for SegmentedView {
     }
 }
 
+/// How lit (0 to 1) the label of segment `index` is while the plate is at `at`, in segments: it
+/// is full over the label and gives way to its neighbour's as the plate moves.
+pub(crate) fn label_lit(at: f32, index: usize) -> f32 {
+    (1.0 - (at - index as f32).abs()).clamp(0.0, 1.0)
+}
+
 impl SegmentedView {
     /// `labels` are the localised segment labels (at most [`MAX_SEGMENTS`] are used). Lays
     /// them out once: call it off the hot paths.
@@ -296,11 +302,10 @@ impl SegmentedView {
         }
         for (i, line) in self.labels.iter().enumerate().take(layout.count) {
             let rect = layout.segment(i);
-            let colour = if i == state.selected {
-                theme.text
-            } else {
-                theme.disabled_text
-            };
+            // The colours cross-fade as the plate passes: each label is lit by how much of the
+            // plate is over it.
+            let lit = label_lit(at, i);
+            let colour = super::button::mix(theme.disabled_text, theme.text, lit);
             let position = [
                 rect.x + (rect.width - line.layout.width()) / 2.0,
                 rect.y + (rect.height - line.layout.height()) / 2.0,

@@ -18,6 +18,7 @@ use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::settings_screen::icons::{Icon, push_icon};
 use crate::theme::{Theme, faded};
+use slam_render::Color;
 
 /// What a dropdown understands.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,8 +57,9 @@ pub const MAX_VISIBLE_OPTIONS: usize = 10;
 /// Where a dropdown and its open list are. The list's options are stacked right below the
 /// box, each as high as the box, at most [`MAX_VISIBLE_OPTIONS`] of them. The list never
 /// leaves the window: if it does not fit below the box it opens above it when there is more
-/// room there, and shows fewer options when neither side has room for all of them. The
-/// first option shown is the scroll offset.
+/// room there, and shows fewer options when neither side has room for all of them; with
+/// [`DropdownLayout::below`] it always opens below and its owner makes room. The first
+/// option shown is the scroll offset.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DropdownLayout {
     pub bounds: Rect,
@@ -66,6 +68,8 @@ pub struct DropdownLayout {
     /// The window's height: the list stays above it. Unbounded by default.
     window_height: f32,
     scroll: usize,
+    /// The list always opens below the box, whatever room there is.
+    down: bool,
 }
 
 impl DropdownLayout {
@@ -76,7 +80,16 @@ impl DropdownLayout {
             scale,
             window_height: f32::INFINITY,
             scroll: 0,
+            down: false,
         }
+    }
+
+    /// The layout whose list always opens below the box, as long as the window `height`
+    /// holds it: the owner scrolls to show it, nothing flips it above.
+    pub fn below(mut self, height: f32) -> DropdownLayout {
+        self.window_height = height;
+        self.down = true;
+        self
     }
 
     /// The layout keeping the open list within a window `height` high.
@@ -99,6 +112,11 @@ impl DropdownLayout {
             return (wanted, false);
         }
         let rows = |space: f32| (space.max(0.0) / height).floor() as usize;
+        if self.down {
+            // Fewer options only where the window itself cannot hold them.
+            let room = rows(self.window_height).saturating_sub(2).max(1);
+            return (wanted.min(room), false);
+        }
         let below = rows(self.window_height - (self.bounds.y + height));
         if below >= wanted {
             return (wanted, false);
@@ -359,6 +377,8 @@ pub struct DropdownView {
     shown: f32,
     /// Whether the dropdown has been drawn: the first sight of an open list shows it whole.
     seen: bool,
+    /// Lines an option wraps to before it is cut with an ellipsis.
+    lines: u32,
 }
 
 /// How far the list slides while it opens, in reference units.
@@ -388,10 +408,27 @@ impl DropdownView {
             open: Towards::rest(0.0, 0),
             shown: 0.0,
             seen: false,
+            lines: 1,
             theme,
         };
         view.lay_out();
         view
+    }
+
+    /// The view with options that wrap to `lines` lines before they are cut: the box and
+    /// the list's rows must be tall enough for them.
+    pub fn with_lines(mut self, lines: u32) -> DropdownView {
+        self.lines = lines.max(1);
+        self.lay_out();
+        self
+    }
+
+    /// The lines of option `index` as laid out (at the width of the last draw, or
+    /// unbounded before the first).
+    pub fn option_lines(&self, index: usize) -> usize {
+        self.options
+            .get(index)
+            .map_or(0, |line| line.layout.lines().len())
     }
 
     /// How many options it shows.
@@ -416,7 +453,7 @@ impl DropdownView {
         let face = self.theme.caption_face(self.scale);
         for option in &mut self.options {
             self.type_setter
-                .lay_out_ellipsis(option, face, self.width, 1);
+                .lay_out_ellipsis(option, face, self.width, self.lines);
         }
     }
 
@@ -517,7 +554,14 @@ impl DropdownView {
             ..rect
         };
         let colour = faded(theme.text, opacity);
-        let popup = faded(theme.widget_popup_fill, opacity);
+        // Opaque: the rows it lies over keep drawn behind it and must not show through.
+        let popup = faded(
+            Color {
+                a: 1.0,
+                ..theme.widget_popup_fill
+            },
+            opacity,
+        );
         draw(shapes, white, &moved(list), popup, Look::Panel, theme, s);
         let first = layout.first();
         let shown = self.options.iter().enumerate().skip(first);
@@ -582,5 +626,50 @@ mod tests {
         let mut view = DropdownView::new(registry, Theme::default(), &["a"]);
         view.set_theme(&Theme::new(ColourScheme::Orange, 1.0));
         assert_eq!(view.theme.scheme, ColourScheme::Orange);
+    }
+
+    #[test]
+    fn a_list_forced_below_never_flips_above_and_keeps_its_options() {
+        let bounds = Rect {
+            x: 10.0,
+            y: 640.0,
+            width: 200.0,
+            height: 40.0,
+        };
+        let flipping = DropdownLayout::new(bounds, 8, 1.0).within(720.0);
+        assert!(flipping.list().y < bounds.y, "the plain layout flips above");
+        let below = DropdownLayout::new(bounds, 8, 1.0).below(720.0);
+        assert_eq!(below.visible(), 8, "all the options, whatever the room");
+        assert_eq!(below.list().y, bounds.y + bounds.height);
+        assert!(
+            below
+                .option_at(20.0, bounds.y + bounds.height + 5.0)
+                .is_some()
+        );
+        // Only a window that cannot hold the list makes it shorter.
+        let tiny = DropdownLayout::new(bounds, 8, 1.0).below(160.0);
+        assert!(tiny.visible() < 8 && tiny.visible() >= 1);
+    }
+
+    #[test]
+    fn a_wrapping_view_shows_a_long_option_on_two_lines() {
+        let registry = Arc::new(FontRegistry::with_builtin());
+        let long = "1: A monitor with a very long name that cannot fit its box in one line";
+        let mut view =
+            DropdownView::new(registry, Theme::default(), &[long, "Short"]).with_lines(2);
+        view.scale = 1.0;
+        view.width = 180.0;
+        view.lay_out();
+        assert_eq!(view.option_lines(0), 2);
+        assert_eq!(view.option_lines(1), 1);
+        let mut one = DropdownView::new(
+            Arc::new(FontRegistry::with_builtin()),
+            Theme::default(),
+            &[long],
+        );
+        one.scale = 1.0;
+        one.width = 180.0;
+        one.lay_out();
+        assert_eq!(one.option_lines(0), 1, "cut with an ellipsis by default");
     }
 }

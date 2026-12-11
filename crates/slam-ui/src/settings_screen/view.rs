@@ -11,19 +11,19 @@ use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
 use super::{
     AreaPreview, BUTTON_CELLS, Conflict, EDGE_FIRST, EDGE_LAST, FIELD_CELLS, FIELD_HINT_CELLS,
-    GROUP_HEAD_CELLS, KeyValue, MAX_ROWS, MAX_SECTIONS, MouseKey, NAV_CELLS, NOTE_CELLS,
-    PREVIEW_LINES, RowKind, RowSpec, RowWidget, SECTION_HEAD_CELLS, STRIP_CELLS, SettingsLayout,
-    SettingsScreen, SettingsSnapshot, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS,
+    GROUP_HEAD_CELLS, Grow, KeyValue, LINE_CELLS, MAX_ROWS, MAX_SECTIONS, MouseKey, NAV_CELLS,
+    NOTE_CELLS, PREVIEW_LINES, RowKind, RowSpec, RowWidget, SECTION_HEAD_CELLS, STRIP_CELLS,
+    SettingsLayout, SettingsScreen, SettingsSnapshot, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS,
     TOGGLE_SHORT_HINT_CELLS, UNBIND_CELLS, icons,
 };
-use crate::anim::{Towards, ease_out_cubic, progress};
+use crate::anim::{Towards, ease_out_back, ease_out_cubic, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Frame, Line, Typesetter};
 use crate::screen::Pose;
 use crate::scrollbar::{Scrollbar, ScrollbarLook};
 use crate::song_select::{QUERY_CAPACITY, SearchQuery};
 use crate::theme::{
-    SETTINGS_CARD_RADIUS, SETTINGS_ICON_RADIUS, SETTINGS_PLATE_RADIUS, SETTINGS_SCALE,
+    Animations, SETTINGS_CARD_RADIUS, SETTINGS_ICON_RADIUS, SETTINGS_PLATE_RADIUS, SETTINGS_SCALE,
     SETTINGS_TILE_RADIUS, Theme, faded,
 };
 use crate::widgets::{
@@ -312,8 +312,8 @@ impl Indicator {
     }
 }
 
-/// How much of white a hovered row is washed with: the faintest step, as in the mockups.
-const ROW_HOVER_ALPHA: f32 = 0.05;
+/// How much of white a hovered row is washed with: the mockups' `.row.hover`.
+const ROW_HOVER_ALPHA: f32 = 0.035;
 /// The accent's share in the wash of a row under the keys' focus.
 const ROW_FOCUS_ALPHA: f32 = 0.12;
 /// The magnifier's em in the search field, as a share of the field's height: its drawing
@@ -324,6 +324,14 @@ const SEARCH_ICON_INK: f32 = 0.725;
 const SEARCH_GAP: f32 = 10.0;
 /// Lines a toggle's hint wraps to before it is cut.
 const TOGGLE_HINT_LINES: u32 = 2;
+/// How long without a frame makes the next one an opening panel's (the list rises again).
+const WAVE_GAP_NS: u64 = 250_000_000;
+/// Groups that rise one after another; the later ones rise with the last of them.
+const WAVE_GROUPS: usize = 8;
+/// How far a list slides while the page changes, as a share of its width.
+const PAGE_SHIFT: f32 = 0.3;
+/// Lines a name or a dropdown's value wraps to before it is cut with an ellipsis.
+const MAX_WRAP_LINES: u32 = 2;
 /// How much of a row must lie in the list for it to be drawn.
 const WHOLE_ROW: f32 = 0.999;
 /// The size of a key's name on its plate against the labels'.
@@ -333,64 +341,72 @@ const KEY_EDGE: f32 = 2.0;
 /// Width of the accent bar at the left edge of a row under the keys' focus, in reference px.
 const ROW_BAR: f32 = 3.0;
 
-/// The row under the pointer (a faint wash) or under the keys' focus (the accent's wash and
-/// a bar at its left edge) over `fill`; `cell` is the layout's cell, the bar keeps half of it
-/// off the row's top and bottom.
+/// The band of the row under the pointer (a faint white wash) or under the keys' focus (the
+/// accent's wash and a bar at its left edge) over `fill`, which is the row's whole width: flush
+/// with the card's edges, flat (a card's rounded corners lie beyond the rows' cells). `keys`
+/// is how much (0 to 1) of the focus look shows against the pointer's, `fade` how much of the
+/// band shows at all; `cell` is the layout's cell, the bar keeps half of it off the row's top
+/// and bottom.
 #[allow(clippy::too_many_arguments)]
 fn push_row_state(
     shapes: &mut ShapeBatch,
     white: AtlasRegion,
     theme: &Theme,
     fill: &Rect,
-    keyboard: bool,
+    keys: f32,
+    fade: f32,
     cell: f32,
     opacity: f32,
     scale: f32,
 ) {
-    if !keyboard {
-        let wash = Color {
-            a: ROW_HOVER_ALPHA,
-            ..Color::WHITE
-        };
-        draw(
-            shapes,
-            white,
-            fill,
-            faded(wash, opacity),
-            Look::Round,
-            theme,
-            scale,
-        );
-        return;
-    }
+    let alpha = ROW_HOVER_ALPHA + (ROW_FOCUS_ALPHA - ROW_HOVER_ALPHA) * keys;
     let wash = Color {
-        a: ROW_FOCUS_ALPHA,
-        ..theme.accent
+        r: Color::WHITE.r + (theme.accent.r - Color::WHITE.r) * keys,
+        g: Color::WHITE.g + (theme.accent.g - Color::WHITE.g) * keys,
+        b: Color::WHITE.b + (theme.accent.b - Color::WHITE.b) * keys,
+        a: alpha,
     };
     draw(
         shapes,
         white,
         fill,
-        faded(wash, opacity),
-        Look::Round,
+        faded(wash, opacity * fade),
+        Look::Plain,
         theme,
         scale,
     );
-    let bar = Rect {
-        x: fill.x,
-        y: fill.y + cell / 2.0,
-        width: ROW_BAR * scale,
-        height: (fill.height - cell).max(0.0),
-    };
-    draw(
-        shapes,
-        white,
-        &bar,
-        faded(theme.accent, opacity),
-        Look::Round,
-        theme,
-        scale,
-    );
+    if keys > 0.0 {
+        let bar = Rect {
+            x: fill.x,
+            y: fill.y + cell / 2.0,
+            width: ROW_BAR * scale,
+            height: (fill.height - cell).max(0.0),
+        };
+        draw(
+            shapes,
+            white,
+            &bar,
+            faded(theme.accent, opacity * fade * keys),
+            Look::Radius(ROW_BAR / 2.0),
+            theme,
+            scale,
+        );
+    }
+}
+
+/// What [`SettingsView::push_list`] leaves for the layer over the rows.
+struct ListLayers {
+    open_row: Option<usize>,
+    help_tip: Option<(usize, Rect, f32)>,
+}
+
+/// How the band under the focused row is drawn in a frame.
+#[derive(Clone, Copy)]
+struct RowBand {
+    /// The focused row has a band now.
+    show: bool,
+    keys: f32,
+    fade: f32,
 }
 
 /// The lines of [`KeyLabels`], laid out.
@@ -790,8 +806,33 @@ pub struct SettingsView {
     tab_bar: [Towards; MAX_SECTIONS],
     tabs_ready: bool,
     indicator: Indicator,
+    /// How much of the focused or pointed row's band shows, and how much of it has the
+    /// keys' look rather than the pointer's.
+    band_fade: Towards,
+    band_keys: Towards,
     /// Whether a frame has drawn the indicator yet.
     indicator_drawn: bool,
+    /// When the panel was last drawn, and when its list last began to rise into place.
+    last_push_ns: Option<u64>,
+    wave_start_ns: u64,
+    /// The list rises into place as the panel opens (off for tests of the rest).
+    wave_on: bool,
+    /// Per row: how much of its "changed" dot shows.
+    dots: Vec<Towards>,
+    /// How much of the reset button shows, and the row it was last shown on.
+    reset_fade: Towards,
+    reset_last: Option<usize>,
+    /// Per row: the value it showed (`u64::MAX` before it is first drawn) and when a restart
+    /// badge's flash began (`u64::MAX`: none).
+    flash: Vec<(u64, u64)>,
+    /// The strip's accent marker, in the strip's own space, sliding to the section's icon.
+    tab_marker: Indicator,
+    /// The snapshot of the frame before and the one a page transition fades out.
+    prev: Box<SettingsSnapshot>,
+    ghost: Option<Box<SettingsSnapshot>>,
+    last_page: bool,
+    /// The start of a page transition and its direction: 1 to the page, -1 back.
+    page_move: Option<(u64, f32)>,
     tabs: Vec<Line>,
     /// The section names as headers of the list, larger than the tabs'.
     headers: Vec<Line>,
@@ -858,6 +899,109 @@ pub fn short_hints(
                 count += line.layout.lines().len();
             }
             count == 1
+        })
+        .collect()
+}
+
+/// What a row's widget holds, as one number: it differs after the row's value changed.
+fn value_key(widget: &RowWidget) -> u64 {
+    match widget {
+        RowWidget::Toggle(toggle) => u64::from(toggle.value()),
+        RowWidget::Slider(slider) => slider.value().to_bits(),
+        RowWidget::Dropdown(dropdown) => dropdown.selected() as u64,
+        RowWidget::Segmented(segmented) => segmented.selected() as u64,
+        _ => 0,
+    }
+}
+
+/// Whether a row's name wraps to a second line (ADR-0210): the rows with a name over or
+/// beside a control. The others cut theirs.
+fn wraps(view: &RowView) -> bool {
+    matches!(
+        view,
+        RowView::Toggle(_)
+            | RowView::Slider(_)
+            | RowView::Dropdown(_)
+            | RowView::Segmented(_)
+            | RowView::Key
+    )
+}
+
+/// How many cells each of the `rows` grows by in the panel as laid out under `layout` (the
+/// panel's, made with the theme from [`Theme::settings`]), because its name wraps to a second
+/// line, its dropdown's longest option does, or its toggle's hint takes more than two lines
+/// ([`SettingsScreen::set_grow`]). The application measures it as the panel opens, as
+/// [`short_hints`]; the room of each text is as [`SettingsView`] cuts them to. Allocates:
+/// call it when the panel opens, not per frame.
+pub fn measure_rows(
+    registry: Arc<FontRegistry>,
+    layout: &SettingsLayout,
+    rows: &[RowSpec],
+    labels: &SettingsLabels,
+) -> Vec<Grow> {
+    let theme = layout.theme;
+    let scale = layout.scale;
+    let mut type_setter = Typesetter::new(Arc::clone(&registry), theme.font_weight);
+    let (caption, note) = (theme.caption_face(scale), theme.note_face(scale));
+    let pad = theme.widget_pad * scale;
+    let gap = pad / 2.0;
+    let inner = layout.inner(0, FIELD_CELLS).width;
+    let toggle_room = (theme.widget_toggle_width + theme.widget_pad) * scale;
+    let badge = BadgeView::new(registry, theme, BadgeKind::Restart, &labels.restart).size(scale)[0];
+    let lines_of = |type_setter: &mut Typesetter, text: &str, face, room: f32, max: u32| {
+        let mut line = Line::new(text);
+        type_setter.lay_out_ellipsis(&mut line, face, room.max(0.0), max);
+        line.layout.lines().len()
+    };
+    rows.iter()
+        .zip(&labels.rows)
+        .map(|(spec, row)| {
+            let toggle = matches!(spec.kind, RowKind::Toggle { .. });
+            let field = matches!(
+                spec.kind,
+                RowKind::Toggle { .. }
+                    | RowKind::Slider { .. }
+                    | RowKind::Dropdown { .. }
+                    | RowKind::Segmented { .. }
+                    | RowKind::Key { .. }
+            );
+            if !field || row.dynamic_label {
+                return Grow::default();
+            }
+            let mut room = if toggle { inner - toggle_room } else { inner };
+            if spec.restart_required {
+                room -= badge + gap;
+            }
+            if !toggle && !row.hint.is_empty() {
+                room -= theme.tooltip_mark_size * scale + gap;
+            }
+            room -= theme.changed_dot_size * scale + gap;
+            let label = lines_of(&mut type_setter, &row.label, caption, room, MAX_WRAP_LINES);
+            let mut grow = Grow {
+                label: (label.saturating_sub(1) as u8) * LINE_CELLS,
+                ..Grow::default()
+            };
+            if matches!(spec.kind, RowKind::Dropdown { .. }) {
+                let room = inner - 2.0 * pad - theme.caption_size * scale * 1.3;
+                let value = row
+                    .options
+                    .iter()
+                    .map(|o| lines_of(&mut type_setter, o, caption, room, MAX_WRAP_LINES))
+                    .max()
+                    .unwrap_or(1);
+                grow.value = (value.saturating_sub(1) as u8) * LINE_CELLS;
+            }
+            if toggle {
+                let room = inner - toggle_room;
+                let total: usize = row
+                    .hint
+                    .lines()
+                    .take(MAX_HINT_LINES)
+                    .map(|text| lines_of(&mut type_setter, text, note, room, TOGGLE_HINT_LINES))
+                    .sum();
+                grow.hint = (total.saturating_sub(2) as u8) * LINE_CELLS;
+            }
+            grow
         })
         .collect()
 }
@@ -988,11 +1132,11 @@ impl SettingsView {
                             view.with_zero_text(&row.zero_text)
                         })
                     }
-                    RowKind::Dropdown { .. } => RowView::Dropdown(DropdownView::new(
-                        Arc::clone(&registry),
-                        theme,
-                        &row.options,
-                    )),
+                    // A value that does not fit wraps to a second line (ADR-0210).
+                    RowKind::Dropdown { .. } => RowView::Dropdown(
+                        DropdownView::new(Arc::clone(&registry), theme, &row.options)
+                            .with_lines(MAX_WRAP_LINES),
+                    ),
                     RowKind::Segmented { .. } => RowView::Segmented(SegmentedView::new(
                         Arc::clone(&registry),
                         theme,
@@ -1131,6 +1275,20 @@ impl SettingsView {
             tab_bar: [Towards::default(); MAX_SECTIONS],
             tabs_ready: false,
             indicator: Indicator::default(),
+            band_fade: Towards::default(),
+            last_push_ns: None,
+            wave_start_ns: 0,
+            wave_on: true,
+            dots: vec![Towards::default(); rows.len()],
+            reset_fade: Towards::default(),
+            reset_last: None,
+            flash: vec![(u64::MAX, u64::MAX); rows.len()],
+            tab_marker: Indicator::default(),
+            prev: Box::new(screen.snapshot()),
+            ghost: Some(Box::new(screen.snapshot())),
+            last_page: false,
+            page_move: None,
+            band_keys: Towards::default(),
             indicator_drawn: false,
             tabs: labels.sections.iter().map(|s| Line::new(s)).collect(),
             headers: labels.sections.iter().map(|s| Line::new(s)).collect(),
@@ -1295,6 +1453,12 @@ impl SettingsView {
         self.lay_out_for(panel, height);
     }
 
+    /// Draws the list at once, as it is after the panel's opening motion.
+    #[cfg(test)]
+    pub(crate) fn disable_wave(&mut self) {
+        self.wave_on = false;
+    }
+
     /// Row `row`'s name as shown (cut to its column) and its width, if the row exists.
     pub fn shown_label(&self, row: usize) -> Option<(&str, f32)> {
         self.labels
@@ -1390,18 +1554,19 @@ impl SettingsView {
         slot: usize,
         hinted: bool,
         short: bool,
+        grow: Grow,
     ) -> RowBoxes {
         let scale = layout.scale;
         let pad = self.theme.widget_pad * scale;
         let cell = layout.cell();
         let view = self.views.get(row);
-        let cells = view.map_or(FIELD_CELLS, |v| view_cells(v, hinted, short));
+        let cells = view.map_or(FIELD_CELLS, |v| view_cells(v, hinted, short)) + grow.total();
         let inner = layout.inner(slot, cells);
         let toggle = matches!(view, Some(RowView::Toggle(_)));
         let area = if toggle {
             let track = (self.theme.widget_toggle_width + self.theme.widget_pad) * scale;
             let (y, height) = if hinted {
-                (inner.y + cell, 3.0 * cell)
+                (inner.y + cell, (3.0 + f32::from(grow.label)) * cell)
             } else {
                 (inner.y, inner.height)
             };
@@ -1417,7 +1582,7 @@ impl SettingsView {
         ) {
             inner
         } else {
-            layout.label(slot)
+            layout.label_g(slot, grow)
         };
         let gap = pad / 2.0;
         let text = self
@@ -1451,7 +1616,7 @@ impl SettingsView {
         let mut hints = [Rect::default(); MAX_HINT_LINES];
         if let Some(lines) = self.hints.get(row) {
             if toggle {
-                let mut y = inner.y + 4.0 * cell;
+                let mut y = inner.y + (4.0 + f32::from(grow.label)) * cell;
                 for (slot, line) in hints.iter_mut().zip(lines) {
                     let height = line.layout.height();
                     *slot = Rect {
@@ -1463,7 +1628,7 @@ impl SettingsView {
                     y += height;
                 }
             } else if let Some(line) = lines.first() {
-                let widget = layout.widget(slot);
+                let widget = layout.widget_g(slot, grow);
                 let below = widget.y + widget.height;
                 let height = line.layout.height();
                 hints[0] = Rect {
@@ -1668,8 +1833,9 @@ impl SettingsView {
             room -= self.theme.changed_dot_size * scale + gap;
             let room = room.max(0.0);
             self.label_room[i] = room;
+            let lines = if wraps(view) { MAX_WRAP_LINES } else { 1 };
             self.type_setter
-                .lay_out_ellipsis(&mut self.labels[i], caption, room, 1);
+                .lay_out_ellipsis(&mut self.labels[i], caption, room, lines);
             // The toolbar's popup shows the name in the narrower column left of the widget,
             // at the toolbar's own scale: the panel's is [`SETTINGS_SCALE`] of it.
             let popup_face = self.theme.caption_face(scale / SETTINGS_SCALE);
@@ -1916,6 +2082,27 @@ impl SettingsView {
             self.frame = frame;
             self.lay_out();
         }
+        // The list rises into place when the panel opens: it was not drawn just before.
+        if self
+            .last_push_ns
+            .is_none_or(|last| now_ns.saturating_sub(last) > WAVE_GAP_NS)
+        {
+            self.wave_start_ns = now_ns;
+            self.last_page = snapshot.page;
+        }
+        self.last_push_ns = Some(now_ns);
+        // The key bindings page slides over the list, and back: the list as it was the frame
+        // before fades out where it stands.
+        if snapshot.page != self.last_page {
+            self.last_page = snapshot.page;
+            if let Some(ghost) = &mut self.ghost {
+                ghost.clone_from(&self.prev);
+            }
+            // With the animations off the page is simply there.
+            self.page_move = (self.theme.animations != Animations::Off)
+                .then_some((now_ns, if snapshot.page { 1.0 } else { -1.0 }));
+        }
+        (*self.prev).clone_from(snapshot);
         if self.dynamic_seen != snapshot.dynamic_generation {
             self.dynamic_seen = snapshot.dynamic_generation;
             self.refresh_dynamic(&snapshot.dynamic_labels);
@@ -2225,6 +2412,7 @@ impl SettingsView {
             }
         }
         let mut hovered = None;
+        let mut marker = None;
         let fade = (theme.settings_tab_fade_ms.max(0.0) * 1.0e6) as u64;
         for i in 0..self.tabs.len().min(MAX_SECTIONS) {
             // The icon alone, brightening when pointed at, a plate and a thin accent bar at
@@ -2257,17 +2445,15 @@ impl SettingsView {
                     &theme,
                     scale,
                 );
-                let mark = Rect {
-                    x: layout.strip.x,
+            }
+            if current {
+                // Where the accent marker goes, in the strip's own space.
+                marker = Some(Rect {
+                    x: 0.0,
                     y: rect.y + rect.height * 0.2,
                     width: theme.settings_tab_bar_width * scale,
                     height: rect.height * 0.6,
-                };
-                let colour = Color {
-                    a: theme.accent.a * bar * opacity,
-                    ..theme.accent
-                };
-                draw(shapes, white, &mark, colour, Look::Pill, &theme, scale);
+                });
             }
             let mut alpha =
                 theme.settings_tab_idle_alpha + (1.0 - theme.settings_tab_idle_alpha) * lit;
@@ -2317,6 +2503,25 @@ impl SettingsView {
             }
         }
         self.tabs_ready = true;
+        if let Some(target) = marker {
+            // The marker slides from icon to icon (the tab fade's time); the first one stands.
+            let at = self
+                .tab_marker
+                .follow(target, now_ns, Theme::ns(theme.settings_tab_fade_ms));
+            let mark = Rect {
+                x: layout.strip.x,
+                ..at
+            };
+            draw(
+                shapes,
+                white,
+                &mark,
+                faded(theme.accent, opacity),
+                Look::Pill,
+                &theme,
+                scale,
+            );
+        }
         // The name of the hovered section, in a plate beside its tab, and the popup of a
         // help mark are drawn last: the caller draws the rest first, then the shapes and
         // texts from the returned split on, so they cover the list's texts.
@@ -2338,38 +2543,204 @@ impl SettingsView {
             return None;
         }
 
-        let content = layout.content();
         let screen = Rect {
             x: 0.0,
             y: 0.0,
             width,
             height,
         };
-        // An open list covers whatever lies under it: those items are not drawn (their
-        // shapes would show through, as all texts are drawn over all shapes).
-        let open_list = (0..snapshot.len).find_map(|i| match &snapshot.widgets[i] {
-            RowWidget::Dropdown(d) if d.is_open() && !snapshot.hidden[i] => {
-                Some((usize::from(snapshot.slots[i]), d.count()))
+        let mut slide = 0.0;
+        let mut fade_in = 1.0;
+        if let Some((start, direction)) = self.page_move {
+            let t = progress(start, now_ns, Theme::ns(theme.settings_page_ms));
+            if t >= 1.0 {
+                self.page_move = None;
+            } else {
+                // The list that was out slides away and fades; the new one comes from the other
+                // side.
+                let eased = ease_out_cubic(t);
+                let distance = PAGE_SHIFT * layout.content().width;
+                let (first_shape, first_text) = (shapes.len(), text.len());
+                if let Some(ghost) = self.ghost.take() {
+                    self.push_list(
+                        shapes, text, glyphs, white, &layout, &ghost, opacity, now_ns, true,
+                        &screen,
+                    );
+                    self.ghost = Some(ghost);
+                }
+                let away = Affine::about([0.0; 2], 1.0, 0.0, [-direction * distance * eased, 0.0]);
+                let fade = [1.0, 1.0, 1.0, 1.0 - eased];
+                shapes.transform_from(first_shape, &away, fade);
+                text.transform_from(first_text, &away, fade);
+                slide = direction * distance * (1.0 - eased);
+                fade_in = eased;
             }
-            _ => None,
-        });
-        let covered = |slot: usize, cells: u16| {
-            open_list.is_some_and(|(open, count)| layout.covered_by_list(open, count, slot, cells))
+        }
+        let (first_shape, first_text) = (shapes.len(), text.len());
+        let out = self.push_list(
+            shapes, text, glyphs, white, &layout, snapshot, opacity, now_ns, false, &screen,
+        );
+        if fade_in < 1.0 {
+            let coming = Affine::about([0.0; 2], 1.0, 0.0, [slide, 0.0]);
+            shapes.transform_from(first_shape, &coming, [1.0, 1.0, 1.0, fade_in]);
+            text.transform_from(first_text, &coming, [1.0, 1.0, 1.0, fade_in]);
+        }
+        let (open_row, help_tip) = (out.open_row, out.help_tip);
+        // The scrollbar over the rows, under an open list.
+        let bar = Scrollbar::new(
+            layout.scrollbar_track(),
+            snapshot.scroll_lines,
+            snapshot.scroll_view,
+            theme.scrollbar_min_thumb * scale,
+        );
+        self.bar_look.push(
+            shapes,
+            white,
+            &bar,
+            snapshot.scroll,
+            snapshot.pointer,
+            snapshot.scrollbar_held,
+            opacity,
+            &theme,
+            scale,
+            now_ns,
+        );
+        if tip.is_none() && help_tip.is_none() && open_row.is_none() {
+            return None;
+        }
+        let split = (shapes.len() as u32, text.len() as u32);
+        if let Some(i) = open_row
+            && let (RowView::Dropdown(view), RowWidget::Dropdown(dropdown)) =
+                (&mut self.views[i], &snapshot.widgets[i])
+        {
+            let bounds = layout.dropdown_at_g(
+                usize::from(snapshot.slots[i]),
+                dropdown.count(),
+                snapshot.grow[i],
+            );
+            view.set_theme(&self.theme);
+            view.push(
+                shapes, text, glyphs, dropdown, &bounds, opacity, white, now_ns,
+            );
+            // The skin preview's sprites are drawn later, over this layer: they give way.
+            if let Some(strip) = &self.strip {
+                let list = bounds.list();
+                let r = strip.rect;
+                if r.x < list.x + list.width
+                    && list.x < r.x + r.width
+                    && r.y < list.y + list.height
+                    && list.y < r.y + r.height
+                {
+                    self.strip = None;
+                }
+            }
+        }
+        if let Some((i, rect)) = tip {
+            draw(
+                shapes,
+                white,
+                &rect,
+                faded(theme.widget_popup_fill, opacity),
+                Look::Round,
+                &theme,
+                scale,
+            );
+            push_left(
+                text,
+                &self.tabs[i],
+                &rect,
+                pad,
+                faded(theme.text, opacity),
+                glyphs,
+                &theme,
+            );
+        }
+        if let Some((i, mark, row_opacity)) = help_tip
+            && let Some(tip) = self.help[i].as_mut()
+        {
+            let size = tip.popup_size(scale);
+            let at = TooltipLayout::new(mark.x, mark.y, size, &screen, &theme, scale);
+            tip.push_popup(shapes, text, glyphs, &at, row_opacity, white);
+        }
+        Some(split)
+    }
+
+    /// The list: section headers, cards and rows of `snapshot` as `layout` places them.
+    /// `ghost`: the list that a page transition fades out, drawn as it was and without
+    /// touching what the live list animates. Returns what is drawn over the rows' texts.
+    #[allow(clippy::too_many_arguments)]
+    fn push_list(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        white: AtlasRegion,
+        layout: &SettingsLayout,
+        snapshot: &SettingsSnapshot,
+        opacity: f32,
+        now_ns: u64,
+        ghost: bool,
+        screen: &Rect,
+    ) -> ListLayers {
+        let content = layout.content();
+        let theme = self.theme;
+        let scale = layout.scale;
+        let pad = theme.widget_pad * scale;
+        let pointer = snapshot.pointer;
+        // The groups rise into place and fade in one after another as the panel opens
+        // ([`Theme::settings_wave_ms`]); a live list only.
+        let wave_start = self.wave_start_ns;
+        let wave_on = self.wave_on && theme.animations != Animations::Off;
+        let wave_ns = Theme::ns(theme.settings_wave_ms);
+        let stagger = Theme::ns(theme.settings_wave_stagger_ms);
+        let rise = theme.settings_wave_rise * scale;
+        let wave = |n: usize| -> (f32, f32) {
+            if ghost || !wave_on {
+                return (0.0, 1.0);
+            }
+            let t = progress(
+                wave_start + n.min(WAVE_GROUPS) as u64 * stagger,
+                now_ns,
+                wave_ns,
+            );
+            // A light spring overshoot of the rise in the full mode only.
+            let dy = if rise > 0.0 {
+                (1.0 - ease_out_back(t)) * rise
+            } else {
+                0.0
+            };
+            (dy, ease_out_cubic(t))
         };
-        // The open list is drawn last, over the other widgets' rectangles.
+        // The open list is drawn last, in a layer of its own over the rows' texts, so what it
+        // lies over stays drawn and shows through its shadow.
         let mut open_row = None;
         let mut help_tip = None;
         let mut any = false;
         let cell = layout.cell();
+        let dot_ns = Theme::ns(theme.changed_dot_ms);
+        // The reset button fades in on the row it comes to, and out where it was.
+        let reset_alpha = if ghost {
+            1.0
+        } else {
+            if snapshot.reset_row.is_some() && snapshot.reset_row != self.reset_last {
+                self.reset_fade = Towards::rest(0.0, now_ns);
+            }
+            if snapshot.reset_row.is_some() {
+                self.reset_last = snapshot.reset_row;
+            }
+            let shown = f32::from(u8::from(snapshot.reset_row.is_some()));
+            self.reset_fade.aim(shown, now_ns, dot_ns, ease_out_cubic);
+            self.reset_fade.at(now_ns, dot_ns, ease_out_cubic)
+        };
         // Section headers: the accent square with the section's icon, then its name.
         for (section, header) in snapshot.headers.iter().enumerate().take(self.headers.len()) {
             let Some(slot) = header.map(usize::from) else {
                 continue;
             };
-            if snapshot.searching
-                || !layout.touches(slot, SECTION_HEAD_CELLS)
-                || covered(slot, SECTION_HEAD_CELLS)
-            {
+            let (dy, alpha) = wave(0);
+            let layout = &layout.lifted(dy);
+            let opacity = opacity * alpha;
+            if snapshot.searching || !layout.touches(slot, SECTION_HEAD_CELLS) {
                 continue;
             }
             let fraction = layout.fraction(slot, SECTION_HEAD_CELLS);
@@ -2420,6 +2791,9 @@ impl SettingsView {
         // card is clipped to the content area, as nothing clips it otherwise.
         let mut first = None;
         let mut first_row = 0;
+        // The groups counted in the list's order, and how many lie wholly above the list: the
+        // rise begins with the first one in view.
+        let (mut card_n, mut above) = (0_usize, 0_usize);
         for i in 0..snapshot.len.min(self.meta.len()) {
             any |= !snapshot.hidden[i];
             if snapshot.hidden[i] {
@@ -2441,12 +2815,20 @@ impl SettingsView {
                 &self.views[i],
                 self.hint_shown(snapshot, i),
                 snapshot.short_hint[i],
-            );
+            ) + snapshot.grow[i].total();
             let first_cells = view_cells(
                 &self.views[first_row],
                 self.hint_shown(snapshot, first_row),
                 snapshot.short_hint[first_row],
-            );
+            ) + snapshot.grow[first_row].total();
+            let whole = layout.card(first, slot, cells);
+            if whole.y + whole.height <= content.y {
+                above += 1;
+            }
+            let (dy, alpha) = wave((card_n + 1).saturating_sub(above + 1));
+            card_n += 1;
+            let layout = &layout.lifted(dy);
+            let opacity = opacity * alpha;
             // A card with no whole row in the list is left out: its rows would be too.
             if layout.fraction(first, first_cells) < WHOLE_ROW {
                 continue;
@@ -2454,7 +2836,7 @@ impl SettingsView {
             let card = layout.card(first, slot, cells);
             let top = card.y.max(content.y);
             let bottom = (card.y + card.height).min(content.y + content.height);
-            if bottom <= top || covered(first, GROUP_HEAD_CELLS) {
+            if bottom <= top {
                 continue;
             }
             let clipped = Rect {
@@ -2512,17 +2894,34 @@ impl SettingsView {
             }
         }
         self.indicator_drawn = false;
+        let band = if ghost {
+            RowBand {
+                show: false,
+                keys: 0.0,
+                fade: 0.0,
+            }
+        } else {
+            self.row_band(snapshot, layout, now_ns)
+        };
+        let mut row_card = 0_usize;
         for i in 0..snapshot.len.min(self.meta.len()) {
             let slot = usize::from(snapshot.slots[i]);
             if snapshot.hidden[i] {
                 continue;
             }
+            if snapshot.edges[i] & EDGE_FIRST != 0 {
+                row_card += 1;
+            }
+            let (dy, alpha) = wave(row_card.saturating_sub(above + 1));
+            let layout = &layout.lifted(dy);
+            let opacity = opacity * alpha;
             let hinted = self.hint_shown(snapshot, i);
-            let cells = view_cells(&self.views[i], hinted, snapshot.short_hint[i]);
+            let grow = snapshot.grow[i];
+            let cells = view_cells(&self.views[i], hinted, snapshot.short_hint[i]) + grow.total();
             if matches!(self.views[i], RowView::Preview) {
                 // The preview spans several lines and shows as soon as any of them is in the
                 // content area, not only when its first line is.
-                let share = preview_share(&layout, slot);
+                let share = preview_share(layout, slot);
                 if share > 0.0 {
                     let rect = Rect {
                         height: (PREVIEW_LINES as f32 * f32::from(NOTE_CELLS) * cell).max(0.0),
@@ -2541,12 +2940,12 @@ impl SettingsView {
                 continue;
             }
             if matches!(self.views[i], RowView::Strip) {
-                if layout.touches(slot, cells) && !covered(slot, cells) {
-                    self.push_strip(shapes, white, &layout, slot, snapshot, opacity);
+                if !ghost && layout.touches(slot, cells) {
+                    self.push_strip(shapes, white, layout, slot, snapshot, opacity);
                 }
                 continue;
             }
-            if !layout.touches(slot, cells) || covered(slot, cells) {
+            if !layout.touches(slot, cells) {
                 continue;
             }
             // Nothing clips a row's texts, so a row partly scrolled out is left out whole: the
@@ -2554,7 +2953,7 @@ impl SettingsView {
             if layout.fraction(slot, cells) < WHOLE_ROW {
                 continue;
             }
-            let boxes = self.row_boxes(&layout, i, slot, hinted, snapshot.short_hint[i]);
+            let boxes = self.row_boxes(layout, i, slot, hinted, snapshot.short_hint[i], grow);
             if matches!(self.views[i], RowView::Note) {
                 // The whole line, left-aligned; there is no theme token for a warning.
                 push_left(
@@ -2605,20 +3004,15 @@ impl SettingsView {
                     && snapshot.slots[focus] == snapshot.slots[i];
                 let mark = (line_focus && snapshot.columns[i] != 1).then(|| {
                     let row = layout.row_cells(slot, TOGGLE_CELLS);
-                    let fill = Rect {
-                        x: row.x + layout.card_pad() / 2.0,
-                        width: (row.width - layout.card_pad()).max(0.0),
-                        ..row
-                    };
-                    self.animated(fill, snapshot.scroll * cell, now_ns)
+                    self.animated(row, snapshot.scroll * cell, now_ns)
                 });
                 self.push_bind(
-                    shapes, text, glyphs, &layout, snapshot, i, mark, opacity, white,
+                    shapes, text, glyphs, layout, snapshot, i, mark, opacity, white,
                 );
                 continue;
             }
             if matches!(self.views[i], RowView::Nav(_)) {
-                self.push_nav(shapes, text, glyphs, &layout, snapshot, i, opacity, white);
+                self.push_nav(shapes, text, glyphs, layout, snapshot, i, opacity, white);
                 continue;
             }
             let focused = i == snapshot.focus && snapshot.keyboard_focus;
@@ -2659,23 +3053,11 @@ impl SettingsView {
                 }
                 _ => {}
             }
-            if i == snapshot.focus {
+            if i == snapshot.focus && band.show {
                 let row = layout.row_cells(slot, cells);
-                let fill = Rect {
-                    x: row.x + layout.card_pad() / 2.0,
-                    width: (row.width - layout.card_pad()).max(0.0),
-                    ..row
-                };
-                let fill = self.animated(fill, snapshot.scroll * cell, now_ns);
+                let fill = self.animated(row, snapshot.scroll * cell, now_ns);
                 push_row_state(
-                    shapes,
-                    white,
-                    &theme,
-                    &fill,
-                    snapshot.keyboard_focus,
-                    cell,
-                    opacity,
-                    scale,
+                    shapes, white, &theme, &fill, band.keys, band.fade, cell, opacity, scale,
                 );
             }
             let disabled = snapshot.disabled[i];
@@ -2708,21 +3090,33 @@ impl SettingsView {
                 opacity
             };
             if let Some(badge) = boxes.badge {
-                self.badge.push(
-                    shapes, text, glyphs, badge.x, badge.y, scale, opacity, white,
+                let flash = if ghost {
+                    0.0
+                } else {
+                    self.restart_flash(i, value_key(&snapshot.widgets[i]), now_ns)
+                };
+                self.badge.push_flashing(
+                    shapes, text, glyphs, badge.x, badge.y, scale, opacity, flash, white,
                 );
             }
             if let (Some(mark), Some(tip)) = (boxes.help, self.help[i].as_mut()) {
-                let at = TooltipLayout::new(mark.x, mark.y, [0.0; 2], &screen, &theme, scale);
+                let at = TooltipLayout::new(mark.x, mark.y, [0.0; 2], screen, &theme, scale);
                 let hover = mark.contains(pointer[0], pointer[1]);
                 tip.push_mark(shapes, text, glyphs, hover, &at, opacity, white);
-                if hover {
+                if hover && !ghost {
                     help_tip = Some((i, mark, opacity));
                 }
             }
-            if snapshot.changed[i] {
-                // The accent dot after the name; the reset button at the line's right end
-                // while the row holds the focus.
+            let changed = f32::from(u8::from(snapshot.changed[i]));
+            let dot = if ghost {
+                changed
+            } else {
+                self.dots[i].aim(changed, now_ns, dot_ns, ease_out_cubic);
+                self.dots[i].at(now_ns, dot_ns, ease_out_cubic)
+            };
+            if dot > 0.0 {
+                // The accent dot after the name, fading in and out with the change; the reset
+                // button at the line's right end while the row holds the focus.
                 let size = theme.changed_dot_size * scale;
                 push_changed_dot(
                     shapes,
@@ -2733,10 +3127,15 @@ impl SettingsView {
                     ],
                     &theme,
                     scale,
-                    opacity,
+                    opacity * dot,
                 );
             }
-            if snapshot.reset_row == Some(i) {
+            let reset_here = snapshot.reset_row == Some(i)
+                || (!ghost
+                    && snapshot.reset_row.is_none()
+                    && self.reset_last == Some(i)
+                    && reset_alpha > 0.0);
+            if reset_here {
                 let toggle = matches!(self.views[i], RowView::Toggle(_));
                 let bounds = ButtonLayout::new(layout.reset_button(slot, cells, toggle), scale);
                 self.reset.set_theme(&self.theme);
@@ -2746,12 +3145,12 @@ impl SettingsView {
                     glyphs,
                     &snapshot.reset,
                     &bounds,
-                    opacity,
+                    opacity * reset_alpha,
                     white,
                     now_ns,
                 );
             }
-            let widget = layout.widget(slot);
+            let widget = layout.widget_g(slot, grow);
             match (&mut self.views[i], &snapshot.widgets[i]) {
                 (RowView::Key, RowWidget::Key(key)) => {
                     let colour = if key.is_listening() {
@@ -2830,17 +3229,18 @@ impl SettingsView {
                 }
                 (RowView::Dropdown(view), RowWidget::Dropdown(dropdown)) => {
                     if dropdown.is_open() || view.is_showing() {
+                        // Drawn with its list in the layer over the rows.
                         open_row = Some(i);
-                        continue;
+                    } else {
+                        let bounds = layout.dropdown_at_g(slot, dropdown.count(), grow);
+                        view.set_theme(&self.theme);
+                        view.push(
+                            shapes, text, glyphs, dropdown, &bounds, opacity, white, now_ns,
+                        );
                     }
-                    let bounds = layout.dropdown_at(slot, dropdown.count());
-                    view.set_theme(&self.theme);
-                    view.push(
-                        shapes, text, glyphs, dropdown, &bounds, opacity, white, now_ns,
-                    );
                 }
                 (RowView::Segmented(view), RowWidget::Segmented(segmented)) => {
-                    let bounds = layout.segmented_at(slot, segmented.count());
+                    let bounds = layout.segmented_at_g(slot, segmented.count(), grow);
                     view.set_theme(&self.theme);
                     view.push(
                         shapes, text, glyphs, segmented, &bounds, opacity, white, now_ns,
@@ -2873,8 +3273,20 @@ impl SettingsView {
                 }
             }
         }
-        if !self.indicator_drawn {
+        if !ghost && !self.indicator_drawn {
             self.indicator.live = false;
+            if band.fade > 0.0 {
+                // The band fades out where it was.
+                let at = self.indicator.at(now_ns, Theme::ns(theme.control_slide_ms));
+                let scrolled = snapshot.scroll * cell;
+                let fill = Rect {
+                    y: at.y - scrolled,
+                    ..at
+                };
+                push_row_state(
+                    shapes, white, &theme, &fill, band.keys, band.fade, cell, opacity, scale,
+                );
+            }
         }
         if snapshot.searching && !any {
             push_left(
@@ -2887,67 +3299,81 @@ impl SettingsView {
                 &theme,
             );
         }
-        // The scrollbar over the rows, under an open list.
-        let bar = Scrollbar::new(
-            layout.scrollbar_track(),
-            snapshot.scroll_lines,
-            snapshot.scroll_view,
-            theme.scrollbar_min_thumb * scale,
-        );
-        self.bar_look.push(
-            shapes,
-            white,
-            &bar,
-            snapshot.scroll,
-            snapshot.pointer,
-            snapshot.scrollbar_held,
-            opacity,
-            &theme,
-            scale,
-            now_ns,
-        );
-        if let Some(i) = open_row
-            && let (RowView::Dropdown(view), RowWidget::Dropdown(dropdown)) =
-                (&mut self.views[i], &snapshot.widgets[i])
+        ListLayers { open_row, help_tip }
+    }
+
+    /// How much (0 to 1) of the glow of row `i`'s restart badge shows: it flashes when the
+    /// value of the row changes. `key` is [`value_key`] of the row's widget.
+    fn restart_flash(&mut self, i: usize, key: u64, now_ns: u64) -> f32 {
+        let entry = &mut self.flash[i];
+        if entry.0 == u64::MAX {
+            // First sight of the row: nothing changed.
+            entry.0 = key;
+        } else if entry.0 != key {
+            *entry = (key, now_ns);
+        }
+        if entry.1 == u64::MAX {
+            return 0.0;
+        }
+        let t = progress(entry.1, now_ns, Theme::ns(self.theme.restart_flash_ms));
+        if t >= 1.0 { 0.0 } else { 1.0 - t }
+    }
+
+    /// The band of the focused row: with the keys' focus it shows always, with the pointer's
+    /// while the pointer is over the row; it fades in and out ([`Theme::row_fade_ms`]).
+    fn row_band(
+        &mut self,
+        snapshot: &SettingsSnapshot,
+        layout: &SettingsLayout,
+        now_ns: u64,
+    ) -> RowBand {
+        let focus = snapshot.focus;
+        let own = |view: &RowView| {
+            matches!(
+                view,
+                RowView::Action(_)
+                    | RowView::Tile(_)
+                    | RowView::Bind
+                    | RowView::Nav(_)
+                    | RowView::Note
+                    | RowView::Status(_)
+                    | RowView::Preview
+                    | RowView::Strip
+            )
+        };
+        let mut show = false;
+        if focus < snapshot.len.min(self.meta.len())
+            && !snapshot.hidden[focus]
+            && !own(&self.views[focus])
         {
-            let bounds = layout.dropdown_at(usize::from(snapshot.slots[i]), dropdown.count());
-            view.set_theme(&self.theme);
-            view.push(
-                shapes, text, glyphs, dropdown, &bounds, opacity, white, now_ns,
+            let slot = usize::from(snapshot.slots[focus]);
+            let cells = view_cells(
+                &self.views[focus],
+                self.hint_shown(snapshot, focus),
+                snapshot.short_hint[focus],
+            ) + snapshot.grow[focus].total();
+            let row = layout.row_cells(slot, cells);
+            let [x, y] = snapshot.pointer;
+            show = layout.fraction(slot, cells) >= WHOLE_ROW
+                && (snapshot.keyboard_focus || (row.contains(x, y) && layout.in_content(x, y)));
+        }
+        let fade_ns = Theme::ns(self.theme.row_fade_ms);
+        self.band_fade
+            .aim(f32::from(u8::from(show)), now_ns, fade_ns, ease_out_cubic);
+        // The look follows the input last used, but not while the band is fading out.
+        if show {
+            self.band_keys.aim(
+                f32::from(u8::from(snapshot.keyboard_focus)),
+                now_ns,
+                fade_ns,
+                ease_out_cubic,
             );
         }
-        if tip.is_none() && help_tip.is_none() {
-            return None;
+        RowBand {
+            show,
+            keys: self.band_keys.at(now_ns, fade_ns, ease_out_cubic),
+            fade: self.band_fade.at(now_ns, fade_ns, ease_out_cubic),
         }
-        let split = (shapes.len() as u32, text.len() as u32);
-        if let Some((i, rect)) = tip {
-            draw(
-                shapes,
-                white,
-                &rect,
-                faded(theme.widget_popup_fill, opacity),
-                Look::Round,
-                &theme,
-                scale,
-            );
-            push_left(
-                text,
-                &self.tabs[i],
-                &rect,
-                pad,
-                faded(theme.text, opacity),
-                glyphs,
-                &theme,
-            );
-        }
-        if let Some((i, mark, row_opacity)) = help_tip
-            && let Some(tip) = self.help[i].as_mut()
-        {
-            let size = tip.popup_size(scale);
-            let at = TooltipLayout::new(mark.x, mark.y, size, &screen, &theme, scale);
-            tip.push_popup(shapes, text, glyphs, &at, row_opacity, white);
-        }
-        Some(split)
     }
 
     /// Where the focus mark of the row whose fill is `fill` is drawn at `now_ns`: sliding
@@ -3044,7 +3470,8 @@ impl SettingsView {
                     white,
                     theme,
                     &fill,
-                    snapshot.keyboard_focus,
+                    f32::from(u8::from(snapshot.keyboard_focus)),
+                    1.0,
                     cell,
                     opacity,
                     scale,

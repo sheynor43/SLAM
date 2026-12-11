@@ -82,6 +82,7 @@ fn a_missing_display_shows_as_the_primary_one() {
         displays: vec![SizeLists::default(); 2],
         primary: 1,
         generation: 1,
+        ..DisplayLists::default()
     };
     assert_eq!(lists.shown(0), Some(0));
     assert_eq!(lists.shown(1), Some(1));

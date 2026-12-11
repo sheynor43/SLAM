@@ -946,7 +946,8 @@ fn the_sensitivity_slider_is_locked_with_a_hint_until_high_precision_is_on() {
     assert!(!edited(&s).input.high_precision_mouse);
     assert!(settings_screen(&s).is_disabled(slider));
     assert!(settings_screen(&s).is_hinted(slider));
-    assert!(!settings_screen(&s).is_hinted(toggle));
+    // The toggle always shows what it does.
+    assert!(settings_screen(&s).is_hinted(toggle));
     // The slider does not move while it is locked.
     s.tick(
         LATER,
@@ -954,7 +955,8 @@ fn the_sensitivity_slider_is_locked_with_a_hint_until_high_precision_is_on() {
         &mut snap,
     );
     assert_eq!(edited(&s).input.sensitivity, 1.0);
-    // Turning high precision on unlocks it; the platform warning shows where it applies.
+    // Turning high precision on unlocks it; the toggle's hint (and the platform's warning where
+    // it applies) stays.
     s.tick(
         LATER,
         &[key(KEY_UP), key(KEY_UP), key(KEY_ENTER)],
@@ -963,10 +965,7 @@ fn the_sensitivity_slider_is_locked_with_a_hint_until_high_precision_is_on() {
     assert!(edited(&s).input.high_precision_mouse);
     assert!(!settings_screen(&s).is_disabled(slider));
     assert!(!settings_screen(&s).is_hinted(slider));
-    assert_eq!(
-        settings_screen(&s).is_hinted(toggle),
-        cfg!(any(target_os = "linux", target_os = "macos"))
-    );
+    assert!(settings_screen(&s).is_hinted(toggle));
     s.tick(
         LATER,
         &[key(KEY_DOWN), key(KEY_DOWN), key(KEY_RIGHT)],

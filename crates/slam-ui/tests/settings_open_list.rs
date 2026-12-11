@@ -1,5 +1,5 @@
-//! An open dropdown list hides the texts of the rows it lies over, but only those: the
-//! rows' names, left of the list, stay.
+//! An open dropdown list is drawn in a layer of its own over the rows, whose texts stay
+//! drawn under it.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -121,16 +121,16 @@ fn keys() -> KeyLabels {
     }
 }
 
-/// Text vertices inside `rect`.
-fn text_inside(text: &SpriteBatch, rect: &slam_ui::menu::Rect) -> usize {
-    text.vertices()
+/// Text vertices inside `rect`, of the sprites in `sprites`.
+fn text_inside(text: &SpriteBatch, sprites: Range<usize>, rect: &slam_ui::menu::Rect) -> usize {
+    text.vertices()[sprites.start * 4..sprites.end * 4]
         .iter()
         .filter(|v| rect.contains(v.position[0], v.position[1]))
         .count()
 }
 
 #[test]
-fn an_open_list_hides_only_the_texts_under_it() {
+fn an_open_list_is_a_layer_over_the_rows_whose_texts_stay_under_it() {
     let registry = Arc::new(FontRegistry::with_builtin());
     let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
     let (mut device, mut textures) = (UploadDevice::default(), Textures::with_capacity(16));
@@ -199,6 +199,7 @@ fn an_open_list_hides_only_the_texts_under_it() {
             ShapeBatch::with_capacity(256),
             SpriteBatch::with_capacity(1024),
         );
+        let mut layer = None;
         let pose = Pose {
             opacity: 1.0,
             offset: 0.0,
@@ -227,14 +228,31 @@ fn an_open_list_hides_only_the_texts_under_it() {
             assert!(Instant::now() < deadline, "glyphs did not get ready");
             std::thread::sleep(Duration::from_millis(1));
         }
+        // The list rises into place as the panel opens: frames on until it has.
+        for frame in 1..=12_u64 {
+            shapes.clear();
+            text.clear();
+            layer = view.push(
+                &mut shapes,
+                &mut text,
+                &mut glyphs,
+                width,
+                height,
+                &snapshot,
+                pose,
+                white,
+                1 + frame * 100_000_000,
+            );
+        }
         let slots: Vec<usize> = (0..specs.len())
             .map(|i| usize::from(snapshot.slots[i]))
             .collect();
-        (text, list, slots)
+        let split = layer.expect("the open list is a layer of its own").1 as usize;
+        (text, list, slots, split)
     };
     let options = label("Rate", "", &["60 Hz", "144 Hz", "Unlimited"]);
-    let (alone, list, _) = draw(&[dropdown], vec![options.clone()]);
-    let (beside, list_beside, slots) = draw(
+    let (alone, list, _, alone_split) = draw(&[dropdown], vec![options.clone()]);
+    let (beside, list_beside, slots, split) = draw(
         &[
             dropdown,
             row(RowKind::Slider {
@@ -259,13 +277,17 @@ fn an_open_list_hides_only_the_texts_under_it() {
             "slot {slot}"
         );
     }
-    // No text of theirs shows through the list: only its options are there.
-    assert!(text_inside(&alone, &list) > 0);
-    assert_eq!(text_inside(&beside, &list), text_inside(&alone, &list));
-    // Their names, left of the list, stay.
+    // The list's own texts are in the layer over the rows, the same with or without rows.
+    let (after, alone_after) = (split..beside.len(), alone_split..alone.len());
+    assert!(text_inside(&alone, alone_after, &list) > 0);
+    assert_eq!(
+        text_inside(&beside, after, &list),
+        text_inside(&alone, alone_split..alone.len(), &list)
+    );
+    // The rows' names, covered or not, stay drawn in the layer under it.
     for slot in &slots[1..] {
         assert!(
-            text_inside(&beside, &layout.label(*slot)) > 0,
+            text_inside(&beside, 0..split, &layout.label(*slot)) > 0,
             "slot {slot}"
         );
     }
