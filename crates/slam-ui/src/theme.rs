@@ -487,6 +487,13 @@ pub struct Theme {
     pub toast_in_ms: f32,
     pub toast_out_ms: f32,
     pub toast_show_ms: f32,
+    /// The toast's action button (a plate on its right): its size, the gap to the text it
+    /// widens the toast by, and the plate's fills.
+    pub toast_action_width: f32,
+    pub toast_action_height: f32,
+    pub toast_action_gap: f32,
+    pub toast_action_fill: Color,
+    pub toast_action_hover_fill: Color,
     /// The song select's info panel on another difficulty (ADR-0156): how long its bars and
     /// colour take to move, and its texts to fade in.
     pub song_info_transition_ms: f32,
@@ -1374,6 +1381,11 @@ impl Theme {
             toast_in_ms: 400.0,
             toast_out_ms: 250.0,
             toast_show_ms: 5000.0,
+            toast_action_width: 112.0,
+            toast_action_height: 28.0,
+            toast_action_gap: 12.0,
+            toast_action_fill: alpha(lighter(p.raised(), 0.18), 0.95),
+            toast_action_hover_fill: alpha(lighter(p.raised(), 0.30), 1.0),
             mod_tile_active_darken: 1.2,
             mod_panel_in_ms: 400.0,
             mod_panel_out_ms: 200.0,

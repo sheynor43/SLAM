@@ -5,8 +5,8 @@
 //!
 //! Every skin lives in the one `Skins` folder next to the songs folder, so each can be
 //! renamed, exported and trashed; only the bundled default skin (it has no folder there) is
-//! export-only. Deleting moves the folder into `<data>/trash/skins` rather than into the
-//! system's trash: SLAM has no trash crate, and a skin there can be put back by hand.
+//! export-only. Deleting moves the folder into the system's trash; where there is none (or it
+//! cannot take the folder) it goes to `<data>/trash/skins` instead, and the toast says so.
 
 use std::fs::File;
 use std::io::{self, Write};
@@ -162,6 +162,42 @@ fn write_zip(skin: &Path, to: &Path) -> io::Result<()> {
     zip.finish().map_err(io::Error::other)?.flush()
 }
 
+/// Where a trashed skin went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trashed {
+    /// The system's trash.
+    System,
+    /// SLAM's own trash folder: the system's was not available.
+    Folder,
+}
+
+/// Moves the skin folder `skin` to the system's trash, else (`system` failed) into `trash`.
+pub fn trash_skin(
+    skin: &Path,
+    trash: &Path,
+    system: impl FnOnce(&Path) -> Result<(), String>,
+) -> io::Result<Trashed> {
+    match system(skin) {
+        Ok(()) => Ok(Trashed::System),
+        Err(e) => {
+            tracing::warn!(
+                "skins: the system trash did not take {}: {e}",
+                skin.display()
+            );
+            move_to_trash(skin, trash).map(|_| Trashed::Folder)
+        }
+    }
+}
+
+/// Moves `path` to the system's trash.
+fn system_trash(path: &Path) -> Result<(), String> {
+    // Unit tests must not put their folders into the tester's trash.
+    if cfg!(test) {
+        return Err("the system trash is off in tests".to_owned());
+    }
+    trash::delete(path).map_err(|e| e.to_string())
+}
+
 /// Moves the skin folder `skin` into `trash` under its own name (`name (2)`… when taken),
 /// creating `trash`. Returns where it went.
 pub fn move_to_trash(skin: &Path, trash: &Path) -> io::Result<PathBuf> {
@@ -248,7 +284,7 @@ pub enum Task {
 pub enum Done {
     Renamed { old: String, new: String },
     Exported { file: PathBuf },
-    Trashed { name: String },
+    Trashed { name: String, to: Trashed },
 }
 
 /// The outcome of one task: what it did, or the error's text.
@@ -282,8 +318,8 @@ pub fn run(task: Task) -> Report {
                 .map(|file| Done::Exported { file })
                 .map_err(|e| e.to_string())
         }
-        Task::Trash { skin, trash, name } => move_to_trash(&skin, &trash)
-            .map(|_| Done::Trashed { name })
+        Task::Trash { skin, trash, name } => trash_skin(&skin, &trash, system_trash)
+            .map(|to| Done::Trashed { name, to })
             .map_err(|e| e.to_string()),
     }
 }
@@ -492,6 +528,24 @@ mod tests {
     }
 
     #[test]
+    fn the_system_trash_takes_the_skin_or_the_folder_does() {
+        let root = temp_dir("trash-system");
+        let skins = root.join("Skins");
+        let trash = root.join("trash/skins");
+        // The system takes it: nothing is moved here.
+        let skin = skin_in(&skins, "Sys");
+        let to = trash_skin(&skin, &trash, |_| Ok(())).unwrap();
+        assert_eq!(to, Trashed::System);
+        assert!(skin.exists() && !trash.exists());
+        // The system fails: the folder goes to SLAM's own trash.
+        let to = trash_skin(&skin, &trash, |_| Err("no trash".to_owned())).unwrap();
+        assert_eq!(to, Trashed::Folder);
+        assert!(!skin.exists());
+        assert!(trash.join("Sys/sub/a.png").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn the_worker_does_each_task_and_reports_failures() {
         let root = temp_dir("worker");
         let skins = root.join("Skins");
@@ -532,7 +586,8 @@ mod tests {
         assert_eq!(
             wait(),
             Ok(Done::Trashed {
-                name: "B".to_owned()
+                name: "B".to_owned(),
+                to: Trashed::Folder,
             })
         );
         assert!(root.join("trash/B/skin.ini").exists());

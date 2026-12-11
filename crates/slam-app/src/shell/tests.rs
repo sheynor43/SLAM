@@ -3120,6 +3120,29 @@ fn a_saved_replay_shows_a_toast_that_takes_its_click() {
     assert!(!snap.toast.visible);
 }
 
+/// The export toast has a "Show in folder" button: a click on it hides the toast and does not
+/// reach the screen under it.
+#[test]
+fn the_skin_export_toast_has_a_button_that_takes_its_click() {
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    s.tick(0, &[], &mut snap);
+    s.skin_exported(PathBuf::from("/e/monkvax 2026.osk"), 1);
+    s.tick(2, &[], &mut snap);
+    assert!(snap.toast.visible && snap.toast.action);
+    let layout = s.toast_layout();
+    let [x, y] = layout.action.expect("the button").centre();
+    s.tick(3, &[mouse(InputKind::MouseMove { x, y })], &mut snap);
+    assert!(snap.toast.action_hover);
+    let press = mouse(InputKind::MouseButton {
+        button: MouseButton::Left,
+        down: true,
+    });
+    s.tick(4, &[press], &mut snap);
+    assert!(!snap.toast.visible);
+    assert!(matches!(s.stack().top(), AppScreen::Menu(_)));
+}
+
 #[test]
 fn the_play_menu_cues_become_menu_sounds() {
     use crate::menu_sounds::MenuSound;

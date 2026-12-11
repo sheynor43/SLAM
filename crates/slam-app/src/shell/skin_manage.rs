@@ -13,7 +13,7 @@ use super::{ShellState, rows};
 use crate::settings::Settings;
 use crate::settings::skins::{skin_path, skins_root};
 use crate::skin_manage::picker_texts;
-use crate::skin_manage::{self, Done, NameError, SkinWorker, Task};
+use crate::skin_manage::{self, Done, NameError, SkinWorker, Task, Trashed};
 
 /// Gives `screen` the texts of the skin row's searchable list. Allocates: call it as the
 /// panel opens and when the skins change.
@@ -77,6 +77,12 @@ impl ShellState {
             text: Arc::from(text),
         };
         self.toast.show_dynamic(variant, now_ns);
+    }
+
+    /// [`Self::skin_toast`] with the "Show in folder" button.
+    fn skin_toast_action(&mut self, variant: u8, text: &str, now_ns: u64) {
+        self.skin_toast(variant, text, now_ns);
+        self.toast.show_dynamic_action(variant, now_ns);
     }
 
     fn skin_failed(&mut self, reason: &str, now_ns: u64) {
@@ -201,6 +207,21 @@ impl ShellState {
         }
     }
 
+    /// Shows the toast of the skin exported to `file`, with its "Show in folder" button.
+    pub(crate) fn skin_exported(&mut self, file: PathBuf, now_ns: u64) {
+        let name = file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut args = FluentArgs::new();
+        args.set("file", name);
+        let text = self.localizer.as_ref().map_or_else(String::new, |l| {
+            l.format("skin-exported-where", Some(&args)).into_owned()
+        });
+        self.skin_toast_action(crate::import::TOAST_SKIN_EXPORTED, &text, now_ns);
+        self.toast_path = Some(file);
+    }
+
     /// Takes what the skins thread finished.
     pub(super) fn tick_skin_manage(&mut self, now_ns: u64) {
         while let Some(report) = self.skin_worker.as_ref().and_then(SkinWorker::poll) {
@@ -217,25 +238,23 @@ impl ShellState {
                     // The list shows the new name once the library has listed the folder.
                     self.skins_unlisted = true;
                 }
-                Ok(Done::Exported { file }) => {
-                    let name = file
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    let mut args = FluentArgs::new();
-                    args.set("file", name);
-                    let text = self.localizer.as_ref().map_or_else(String::new, |l| {
-                        l.format("skin-exported-where", Some(&args)).into_owned()
-                    });
-                    self.skin_toast(crate::import::TOAST_SKIN_EXPORTED, &text, now_ns);
-                    self.toast_path = Some(file);
-                }
-                Ok(Done::Trashed { name }) => {
+                Ok(Done::Exported { file }) => self.skin_exported(file, now_ns),
+                Ok(Done::Trashed { name, to }) => {
                     if self.selected_skin().as_deref() == Some(name.as_str()) {
                         self.select_skin(None);
                     }
                     self.skins_unlisted = true;
-                    self.skin_toast(crate::import::TOAST_SKIN_TRASHED, &name, now_ns);
+                    let text = match to {
+                        Trashed::System => name,
+                        Trashed::Folder => {
+                            let mut args = FluentArgs::new();
+                            args.set("name", name);
+                            self.localizer.as_ref().map_or_else(String::new, |l| {
+                                l.format("skin-trashed-folder", Some(&args)).into_owned()
+                            })
+                        }
+                    };
+                    self.skin_toast(crate::import::TOAST_SKIN_TRASHED, &text, now_ns);
                 }
                 Err(reason) => self.skin_failed(&reason, now_ns),
             }

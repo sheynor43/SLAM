@@ -76,6 +76,8 @@ struct Scene {
     frozen: bool,
     /// The toolbar and its frame, drawn instead of the panel.
     toolbar: Option<(ToolbarView, ToolbarFrame)>,
+    /// The notification over the panel, as the shell draws it.
+    toast: slam_ui::toast::ToastView,
 }
 
 /// The shell and its clock.
@@ -609,6 +611,22 @@ fn build_in(
         moved: 0,
         frozen: false,
         toolbar: None,
+        toast: slam_ui::toast::ToastView::new(
+            Arc::clone(&registry),
+            theme,
+            &slam_ui::toast::ToastLabels {
+                entries: crate::import::toast_keys()
+                    .iter()
+                    .map(|(title, hint)| slam_ui::toast::ToastEntry {
+                        title: localizer.format(title, None).into_owned(),
+                        hint: hint
+                            .map(|hint| localizer.format(hint, None).into_owned())
+                            .unwrap_or_default(),
+                    })
+                    .collect(),
+                action: localizer.format("toast-show-in-folder", None).into_owned(),
+            },
+        ),
     };
     Ok((scene, Driver { shell, now: 0 }))
 }
@@ -799,6 +817,19 @@ fn states(
         gpu,
     )?;
 
+    // The export's toast with its button, the pointer on the button.
+    let file = std::path::PathBuf::from("/tmp/exports/monkvax 2026.osk");
+    driver.shell.skin_exported(file, driver.now);
+    driver.tick(&[], &mut snapshot);
+    let layout = driver.shell.toast_layout();
+    let button = layout.action.ok_or("the toast has no button")?;
+    let [bx, by] = button.centre();
+    driver.tick(&[mouse(bx, by)], &mut snapshot);
+    // The toast's clock is the engine's: the draw clock starts where it is.
+    scene.clock = driver.now;
+    shoot("toast-export", driver, &mut snapshot, scene, device, gpu)?;
+    driver.tick(&[mouse(0.0, 0.0)], &mut snapshot);
+
     // Hover over a row, the keyboard focus on another.
     driver.tab_to(6, &mut snapshot)?;
     // The pointer finds its row once the list has stopped scrolling.
@@ -924,7 +955,26 @@ fn draw_panel(
         }
         let end = (scene.shapes.len() as u32, scene.text.len() as u32);
         let layers = crate::panel_layers::panel_layers(&layers, preview_from, end);
-        return draw_clipped_layers(device, gpu, &scene.shapes, &scene.text, size, &layers);
+        // The toast is the last layer of its own, unclipped, over the panel.
+        let (width, height) = (size.width as f32, size.height as f32);
+        scene.toast.push(
+            &mut scene.shapes,
+            &mut scene.text,
+            &mut scene.glyphs,
+            &scene.snapshot.toast,
+            &scene.snapshot.toast_text,
+            width,
+            height,
+            scene.clock,
+            gpu.white,
+        );
+        let mut all = layers.to_vec();
+        all.push(crate::panel_layers::PanelLayer {
+            shapes_end: scene.shapes.len() as u32,
+            text_end: scene.text.len() as u32,
+            clip: None,
+        });
+        return draw_clipped_layers(device, gpu, &scene.shapes, &scene.text, size, &all);
     }
     draw_layers(device, gpu, &scene.shapes, &scene.text, size, split)
 }

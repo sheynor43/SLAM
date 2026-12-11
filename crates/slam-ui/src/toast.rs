@@ -32,6 +32,10 @@ pub struct ToastFrame {
     /// The hint line is the text given when the toast was shown ([`ToastText`]), not the
     /// entry's own.
     pub dynamic: bool,
+    /// The toast carries an action button on its right ([`ToastLabels::action`]).
+    pub action: bool,
+    /// The pointer is over the action button.
+    pub action_hover: bool,
 }
 
 /// The text a toast shows in place of its entry's hint line; cloning it shares the string.
@@ -50,23 +54,46 @@ pub const REPLAY_SAVED: u8 = 0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToastLayout {
     pub rect: Rect,
+    /// The action button's plate, inside `rect`; `None` for a toast without one.
+    pub action: Option<Rect>,
     pub scale: f32,
 }
 
 impl ToastLayout {
     pub fn new(width: f32, height: f32, theme: &Theme) -> ToastLayout {
+        ToastLayout::with_action(width, height, theme, false)
+    }
+
+    /// The layout of a toast that has an action button when `action`: it is wider by the
+    /// button and its gap, so the text keeps its room.
+    pub fn with_action(width: f32, height: f32, theme: &Theme, action: bool) -> ToastLayout {
         let scale = theme.scale(height);
         let margin = theme.song_margin * scale;
-        let (w, h) = (theme.toast_width * scale, theme.toast_height * scale);
+        let gap = theme.toast_action_gap * scale;
+        let button_w = theme.toast_action_width * scale;
+        let extra = if action { button_w + gap } else { 0.0 };
+        let (w, h) = (
+            theme.toast_width * scale + extra,
+            theme.toast_height * scale,
+        );
         // Above the screens' hint line at the bottom.
         let hint_line = theme.song_detail_size * scale * 1.5;
+        let rect = Rect {
+            x: width - margin - w,
+            y: height - 2.0 * margin - hint_line - h,
+            width: w,
+            height: h,
+        };
+        let button_h = theme.toast_action_height * scale;
+        let action = action.then_some(Rect {
+            x: rect.x + rect.width - gap - button_w,
+            y: rect.y + (h - button_h) / 2.0,
+            width: button_w,
+            height: button_h,
+        });
         ToastLayout {
-            rect: Rect {
-                x: width - margin - w,
-                y: height - 2.0 * margin - hint_line - h,
-                width: w,
-                height: h,
-            },
+            rect,
+            action,
             scale,
         }
     }
@@ -98,6 +125,7 @@ impl Toast {
     /// Shows the entry `variant` of the labels at `now_ns`, again if it is shown.
     pub fn show_variant(&mut self, variant: u8, now_ns: u64) {
         self.frame.dynamic = false;
+        self.frame.action = false;
         self.show_entry(variant, now_ns);
     }
 
@@ -105,7 +133,19 @@ impl Toast {
     /// puts into the snapshot, at `now_ns`, again if it is shown.
     pub fn show_dynamic(&mut self, variant: u8, now_ns: u64) {
         self.frame.dynamic = true;
+        self.frame.action = false;
         self.show_entry(variant, now_ns);
+    }
+
+    /// [`Toast::show_dynamic`] with an action button on the toast's right.
+    pub fn show_dynamic_action(&mut self, variant: u8, now_ns: u64) {
+        self.show_dynamic(variant, now_ns);
+        self.frame.action = true;
+    }
+
+    /// The layout of the toast as it is shown now, with its button when it has one.
+    pub fn layout(&self, width: f32, height: f32, theme: &Theme) -> ToastLayout {
+        ToastLayout::with_action(width, height, theme, self.frame.action)
     }
 
     fn show_entry(&mut self, variant: u8, now_ns: u64) {
@@ -134,6 +174,19 @@ impl Toast {
             self.hide_at_ns = self.hide_at_ns.max(now_ns.saturating_add(self.show_ns / 2));
         }
         self.frame.hover = over;
+        self.frame.action_hover = over && layout.action.is_some_and(|a| a.contains(x, y));
+    }
+
+    /// A press at `x`, `y` on the action button of the shown toast: true when it lands
+    /// there, and the toast hides. The caller runs the action.
+    pub fn press_action(&mut self, x: f32, y: f32, layout: &ToastLayout, now_ns: u64) -> bool {
+        let on_button = self.frame.visible
+            && self.frame.action
+            && layout.action.is_some_and(|a| a.contains(x, y));
+        if on_button {
+            self.hide(now_ns);
+        }
+        on_button
     }
 
     /// A press at `x`, `y`: true when it lands on the shown toast, which then hides. The
@@ -149,6 +202,7 @@ impl Toast {
     fn hide(&mut self, now_ns: u64) {
         self.frame.visible = false;
         self.frame.hover = false;
+        self.frame.action_hover = false;
         self.frame.since_ns = now_ns;
     }
 
@@ -168,6 +222,8 @@ pub struct ToastEntry {
 #[derive(Clone, Debug)]
 pub struct ToastLabels {
     pub entries: Vec<ToastEntry>,
+    /// The text of the action button ("Show in folder").
+    pub action: String,
 }
 
 /// The toast on the draw thread.
@@ -180,6 +236,8 @@ pub struct ToastView {
     /// The hint line of a dynamic toast and the text it was laid out from.
     body: Line,
     body_seen: Option<(u64, Arc<str>)>,
+    /// The action button's label.
+    action: Line,
 }
 
 impl std::fmt::Debug for ToastView {
@@ -197,6 +255,7 @@ impl ToastView {
             hint: labels.entries.iter().map(|e| Line::new(&e.hint)).collect(),
             body: Line::new(""),
             body_seen: None,
+            action: Line::new(&labels.action),
             theme,
         };
         view.lay_out(1.0);
@@ -217,7 +276,7 @@ impl ToastView {
         self.title
             .iter()
             .chain(&self.hint)
-            .chain(std::iter::once(&self.body))
+            .chain([&self.body, &self.action])
             .flat_map(|l| l.layout.glyphs())
             .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
             .count()
@@ -234,6 +293,10 @@ impl ToastView {
                 .lay_out_face(hint, self.theme.note_face(scale));
         }
         self.lay_out_body();
+        self.type_setter.lay_out_face(
+            &mut self.action,
+            self.theme.semibold_face(self.theme.note_size * scale),
+        );
     }
 
     fn lay_out_body(&mut self) {
@@ -283,7 +346,7 @@ impl ToastView {
             }
             1.0 - ease_out_cubic(t)
         };
-        let layout = ToastLayout::new(width, height, &self.theme);
+        let layout = ToastLayout::with_action(width, height, &self.theme, frame.action);
         if layout.scale != self.scale {
             self.lay_out(layout.scale);
         }
@@ -358,6 +421,36 @@ impl ToastView {
             y: rect.y + rect.height * 0.46,
             ..half
         };
+        if let Some(button) = layout.action {
+            let plate = Rect {
+                x: button.x + slide,
+                ..button
+            };
+            let fill = if frame.action_hover {
+                theme.toast_action_hover_fill
+            } else {
+                theme.toast_action_fill
+            };
+            crate::widgets::draw(
+                shapes,
+                white,
+                &plate,
+                faded(fill, shown),
+                Look::Round,
+                theme,
+                scale,
+            );
+            let label_pad = (plate.width - self.action.layout.width()) / 2.0;
+            push_left(
+                text,
+                &self.action,
+                &plate,
+                label_pad,
+                faded(theme.text, shown),
+                glyphs,
+                theme,
+            );
+        }
         let hint: Color = if frame.hover {
             theme.text
         } else {
@@ -443,5 +536,57 @@ mod tests {
         assert!(layout.rect.x + layout.rect.width < 1280.0);
         assert!(layout.rect.y + layout.rect.height < 720.0);
         assert!(layout.rect.x > 640.0 && layout.rect.y > 360.0);
+    }
+
+    #[test]
+    fn the_action_button_is_inside_a_wider_toast_and_takes_its_own_press() {
+        let theme = Theme::default();
+        let plain = ToastLayout::new(1280.0, 720.0, &theme);
+        assert!(plain.action.is_none());
+        let mut toast = Toast::new(&theme);
+        toast.show_dynamic_action(14, MS);
+        assert!(toast.frame().action);
+        let layout = toast.layout(1280.0, 720.0, &theme);
+        let button = layout.action.unwrap();
+        // Wider by the button, still in the same corner, the button inside on the right.
+        assert!(layout.rect.width > plain.rect.width);
+        assert_eq!(
+            layout.rect.x + layout.rect.width,
+            plain.rect.x + plain.rect.width
+        );
+        assert!(
+            button.x >= layout.rect.x
+                && button.x + button.width <= layout.rect.x + layout.rect.width
+        );
+        assert!(
+            button.y >= layout.rect.y
+                && button.y + button.height <= layout.rect.y + layout.rect.height
+        );
+        // Hover follows the button, not the toast.
+        let [bx, by] = button.centre();
+        toast.pointer(layout.rect.x + 4.0, by, &layout, 2 * MS);
+        assert!(toast.frame().hover && !toast.frame().action_hover);
+        toast.pointer(bx, by, &layout, 3 * MS);
+        assert!(toast.frame().action_hover);
+        // A press beside the button is not the button's; on it, it hides the toast.
+        assert!(!toast.press_action(layout.rect.x + 4.0, by, &layout, 4 * MS));
+        assert!(toast.is_shown());
+        assert!(toast.press_action(bx, by, &layout, 5 * MS));
+        assert!(!toast.is_shown() && !toast.frame().action_hover);
+        // Hidden, it takes nothing.
+        assert!(!toast.press_action(bx, by, &layout, 6 * MS));
+    }
+
+    #[test]
+    fn a_toast_shown_without_the_button_has_none() {
+        let theme = Theme::default();
+        let mut toast = Toast::new(&theme);
+        toast.show_dynamic_action(14, MS);
+        toast.show_dynamic(14, 2 * MS);
+        assert!(!toast.frame().action);
+        let layout = toast.layout(1280.0, 720.0, &theme);
+        assert!(layout.action.is_none());
+        let [x, y] = layout.rect.centre();
+        assert!(!toast.press_action(x, y, &layout, 3 * MS));
     }
 }

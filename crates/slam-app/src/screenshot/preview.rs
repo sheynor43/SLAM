@@ -469,6 +469,7 @@ impl State {
                     hover: true,
                     variant: slam_ui::toast::REPLAY_SAVED,
                     dynamic: false,
+                    ..Default::default()
                 };
                 self.views.toast.push(
                     &mut self.shapes,

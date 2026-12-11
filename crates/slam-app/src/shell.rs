@@ -1898,8 +1898,8 @@ impl ShellState {
     }
 
     /// Where the replay toast is in the window (ADR-0154).
-    fn toast_layout(&self) -> slam_ui::toast::ToastLayout {
-        slam_ui::toast::ToastLayout::new(self.size[0], self.size[1], &self.theme)
+    pub(crate) fn toast_layout(&self) -> slam_ui::toast::ToastLayout {
+        self.toast.layout(self.size[0], self.size[1], &self.theme)
     }
 
     /// The replay toast's part of the input (ADR-0154): it follows the pointer and takes a
@@ -1911,6 +1911,16 @@ impl ShellState {
             InputKind::MouseMove { .. } => {
                 self.toast.pointer(x, y, &layout, now_ns);
                 false
+            }
+            // The action button: shows the file and takes the toast away.
+            InputKind::MouseButton {
+                button: MouseButton::Left,
+                down: true,
+            } if self.toast.press_action(x, y, &layout, now_ns) => {
+                if let Some(path) = &self.toast_path {
+                    crate::reveal::reveal(path.clone());
+                }
+                true
             }
             InputKind::MouseButton {
                 button: MouseButton::Left,
