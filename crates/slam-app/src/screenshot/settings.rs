@@ -35,6 +35,9 @@ const KEY_ENTER: u16 = 40;
 const KEY_ESCAPE: u16 = 41;
 const KEY_TAB: u16 = 43;
 const KEY_DOWN: u16 = 81;
+const KEY_LEFT: u16 = 80;
+const KEY_UP: u16 = 82;
+const KEY_RIGHT: u16 = 79;
 const KEY_DELETE: u16 = 76;
 /// The default right hit key, X.
 const KEY_X: u16 = 27;
@@ -129,10 +132,19 @@ impl Driver {
     /// Presses Down on the open key page until `row` has the focus.
     fn focus_page_row(&mut self, row: Row, snapshot: &mut ShellSnapshot) -> Result<(), String> {
         for _ in 0..60 {
-            if self.screen()?.focus() == row as usize {
+            let focus = self.screen()?.focus();
+            if focus == row as usize {
                 return Ok(());
             }
-            self.press(&[KEY_DOWN], snapshot);
+            // The rows are in the order of the enum: Up when the focus is past it.
+            self.press(
+                &[if focus > row as usize {
+                    KEY_UP
+                } else {
+                    KEY_DOWN
+                }],
+                snapshot,
+            );
         }
         Err(format!("{row:?} was not reached"))
     }
@@ -555,12 +567,22 @@ fn build_in(
     // A few settings off their defaults: their rows show the changed dot.
     settings.audio.master_volume = 0.7;
     settings.audio.menu_music = false;
-    let rows = Rows::new(&settings);
+    let mut rows = Rows::new(&settings);
+    // 48 skins, three of them with "monk" in their names: the skin list's search.
+    let mut skins: Vec<String> = (1..=45).map(|i| format!("Skin number {i:02}")).collect();
+    skins.extend([
+        "# - nm MonkoBubble ver 1.2 (sheynor)".to_owned(),
+        "# - nm Monkopel by sheynor [sheynor]".to_owned(),
+        "# - nm monkvax 2026 (Monko2kRektygonsheynor)".to_owned(),
+    ]);
+    skins.sort_by_cached_key(|name| name.to_lowercase());
+    rows.swap_skins(&mut skins.clone());
     let (link, uploads, shown, _loader) =
         crate::skin_preview::spawn(&TextureLoaderConfig::new(device.limits()))
             .map_err(|e| format!("the skin preview loader: {e}"))?;
     let mut shell = ShellState::new(theme, size.width as f32, size.height as f32, 1.0)
         .with_settings(settings.clone())
+        .with_skins(skins)
         .with_preview_link(link)
         .with_fonts(Arc::clone(&registry));
     shell.set_localizer(Arc::clone(&localizer));
@@ -727,6 +749,55 @@ fn states(
     driver.tick(&[mouse(HOVER_AT.0, HOVER_AT.1)], &mut snapshot);
     driver.tick(&[wheel(-2.6)], &mut snapshot);
     shoot("skin-cut", driver, &mut snapshot, scene, device, gpu)?;
+
+    // The skin row's actions and searchable list (ADR-0210): the built-in skin selected,
+    // the list open on a search, a skin chosen, its rename (taken name), a delete held.
+    driver.focus_row(Row::Skin, &mut snapshot)?;
+    shoot(
+        "skin-actions-builtin",
+        driver,
+        &mut snapshot,
+        scene,
+        device,
+        gpu,
+    )?;
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    driver.tick(&[typed("monk")?], &mut snapshot);
+    shoot("skin-picker", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_DOWN, KEY_DOWN, KEY_ENTER], &mut snapshot);
+    shoot("skin-actions", driver, &mut snapshot, scene, device, gpu)?;
+    // Down to the buttons, Left to Rename, Enter: the name is selected for typing over.
+    driver.press(&[KEY_DOWN, KEY_LEFT, KEY_ENTER], &mut snapshot);
+    if !driver.screen()?.is_renaming() {
+        return Err("the rename did not start".to_owned());
+    }
+    shoot("skin-rename", driver, &mut snapshot, scene, device, gpu)?;
+    driver.tick(&[typed("Skin number 07")?], &mut snapshot);
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    shoot(
+        "skin-rename-error",
+        driver,
+        &mut snapshot,
+        scene,
+        device,
+        gpu,
+    )?;
+    driver.press(&[KEY_ESCAPE], &mut snapshot);
+    if driver.screen()?.is_renaming() {
+        return Err("the rename did not end".to_owned());
+    }
+    // Down to the buttons (Rename was the last one on), Right twice to Delete: the keys' ring
+    // on the danger button (the hold's bar is not shot: the frozen clock of the reset hold's
+    // shot hides the list).
+    driver.press(&[KEY_DOWN, KEY_RIGHT, KEY_RIGHT], &mut snapshot);
+    shoot(
+        "skin-delete-focus",
+        driver,
+        &mut snapshot,
+        scene,
+        device,
+        gpu,
+    )?;
 
     // Hover over a row, the keyboard focus on another.
     driver.tab_to(6, &mut snapshot)?;

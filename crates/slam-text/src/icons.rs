@@ -362,11 +362,19 @@ pub enum Icon {
     Chevron,
     /// Chevron pointing up.
     ChevronUp,
+    /// Pencil, slanted.
+    Pen,
+    /// Arrow leaving an open tray.
+    Export,
+    /// Bin with a lid.
+    Trash,
+    /// Check mark.
+    Check,
 }
 
 impl Icon {
     /// Every icon, by glyph id.
-    pub const ALL: [Icon; 30] = [
+    pub const ALL: [Icon; 34] = [
         Icon::Audio,
         Icon::Offset,
         Icon::Keys,
@@ -397,6 +405,10 @@ impl Icon {
         Icon::Branch,
         Icon::Chevron,
         Icon::ChevronUp,
+        Icon::Pen,
+        Icon::Export,
+        Icon::Trash,
+        Icon::Check,
     ];
 
     /// The glyph id of this icon.
@@ -442,6 +454,10 @@ impl Icon {
             Icon::Branch => branch(&mut c),
             Icon::Chevron => chevron(&mut c, false),
             Icon::ChevronUp => chevron(&mut c, true),
+            Icon::Pen => pencil(&mut c),
+            Icon::Export => export(&mut c),
+            Icon::Trash => trash(&mut c),
+            Icon::Check => check(&mut c),
         }
         c
     }
@@ -795,6 +811,37 @@ fn chevron(c: &mut Canvas, up: bool) {
     let y = |v: f32| if up { 24.0 - v } else { v };
     c.fill(capsule([6.0, y(9.0)], [12.0, y(15.0)], 2.4));
     c.fill(capsule([12.0, y(15.0)], [18.0, y(9.0)], 2.4));
+}
+
+fn pencil(c: &mut Canvas) {
+    c.fill(pen([18.6, 3.4], [6.0, 16.0], 4.4));
+    c.fill(capsule([4.4, 20.0], [11.0, 20.0], 1.8));
+}
+
+fn export(c: &mut Canvas) {
+    let w = 2.2;
+    c.fill(capsule([12.0, 3.6], [12.0, 14.4], w));
+    c.fill(capsule([7.6, 7.6], [12.0, 3.4], w));
+    c.fill(capsule([16.4, 7.6], [12.0, 3.4], w));
+    c.fill(capsule([4.4, 13.0], [4.4, 19.6], w));
+    c.fill(capsule([19.6, 13.0], [19.6, 19.6], w));
+    c.fill(capsule([4.4, 19.6], [19.6, 19.6], w));
+}
+
+fn trash(c: &mut Canvas) {
+    c.fill(capsule([4.0, 6.4], [20.0, 6.4], 2.2));
+    c.fill(rrect(9.0, 2.4, 6.0, 3.4, 1.2));
+    c.fill(rpoly(
+        &[[5.6, 8.0], [18.4, 8.0], [17.2, 20.6], [6.8, 20.6]],
+        1.6,
+    ));
+    c.hole(capsule([10.0, 11.6], [10.0, 16.4], 1.2));
+    c.hole(capsule([14.0, 11.6], [14.0, 16.4], 1.2));
+}
+
+fn check(c: &mut Canvas) {
+    c.fill(capsule([5.0, 12.6], [10.0, 17.4], 2.4));
+    c.fill(capsule([10.0, 17.4], [19.0, 7.0], 2.4));
 }
 
 fn die(c: &mut Canvas) {

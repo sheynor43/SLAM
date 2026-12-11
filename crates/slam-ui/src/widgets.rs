@@ -23,6 +23,7 @@ pub mod dropdown;
 pub mod focus;
 pub mod hold;
 pub mod keybind;
+pub mod search_list;
 pub mod segmented;
 pub mod slider;
 pub mod text_field;
@@ -47,6 +48,9 @@ pub use hold::{
     HoldAction, HoldConfirm, HoldInput, HoldLayout, HoldShape, HoldView, RING_SEGMENTS,
 };
 pub use keybind::{KeyBind, KeyBindAction, KeyBindInput, KeyBindLayout, KeyBindView};
+pub use search_list::{
+    PICKER_ROWS, PickerFrame, PickerLabels, PickerLayout, PickerTexts, PickerView, SearchList,
+};
 pub use segmented::{
     MAX_SEGMENTS, Segmented, SegmentedAction, SegmentedInput, SegmentedLayout, SegmentedView,
 };

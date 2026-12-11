@@ -12,6 +12,7 @@ use slam_render::sprite::SpriteBatch;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
 use super::focus::push_focus_ring;
+use super::search_list::{PickerFrame, PickerLabels, PickerView};
 use super::{Look, draw, push_left};
 use crate::anim::{Towards, ease_out_cubic};
 use crate::menu::Rect;
@@ -379,6 +380,10 @@ pub struct DropdownView {
     seen: bool,
     /// Lines an option wraps to before it is cut with an ellipsis.
     lines: u32,
+    /// The searchable popup that replaces the plain list ([`DropdownView::with_picker`]),
+    /// and what it shows: the last frame given, kept while the popup fades out.
+    picker: Option<PickerView>,
+    frame: PickerFrame,
 }
 
 /// How far the list slides while it opens, in reference units.
@@ -409,6 +414,8 @@ impl DropdownView {
             shown: 0.0,
             seen: false,
             lines: 1,
+            picker: None,
+            frame: PickerFrame::default(),
             theme,
         };
         view.lay_out();
@@ -421,6 +428,56 @@ impl DropdownView {
         self.lines = lines.max(1);
         self.lay_out();
         self
+    }
+
+    /// The view whose open list is the searchable popup of `labels` ([`SearchList`]) instead
+    /// of the plain list. Lays the popup's texts out once: call it off the hot paths.
+    ///
+    /// [`SearchList`]: super::search_list::SearchList
+    pub fn with_picker(
+        mut self,
+        registry: Arc<FontRegistry>,
+        labels: &PickerLabels,
+    ) -> DropdownView {
+        self.picker = Some(PickerView::new(registry, self.theme, labels));
+        self
+    }
+
+    /// Gives a view with a searchable popup the options' `labels` and their `sources` to
+    /// show, from the update side: its own options and the popup's lines are made again when
+    /// they are not the ones laid out (allocates then, once per new list). Without a popup
+    /// it does nothing.
+    pub fn set_picker_texts(&mut self, labels: &Arc<[Box<str>]>, sources: &Arc<[Box<str>]>) {
+        let Some(picker) = &mut self.picker else {
+            return;
+        };
+        if picker.sync(labels, sources) {
+            self.options = labels.iter().map(|t| Line::new(t)).collect();
+            self.lay_out();
+        }
+    }
+
+    /// [`DropdownView::set_picker_texts`] for a view being built.
+    pub fn with_picker_texts(
+        mut self,
+        labels: &Arc<[Box<str>]>,
+        sources: &Arc<[Box<str>]>,
+    ) -> DropdownView {
+        self.set_picker_texts(labels, sources);
+        self
+    }
+
+    /// Whether the open list is a searchable popup.
+    pub fn has_picker(&self) -> bool {
+        self.picker.is_some()
+    }
+
+    /// What the searchable popup shows from now on; `None` keeps the last one (the popup
+    /// fades out showing it).
+    pub fn set_picker_frame(&mut self, frame: Option<PickerFrame>) {
+        if let Some(frame) = frame {
+            self.frame = frame;
+        }
     }
 
     /// The lines of option `index` as laid out (at the width of the last draw, or
@@ -446,6 +503,9 @@ impl DropdownView {
     /// colour scheme, whichever thread made this view.
     pub fn set_theme(&mut self, theme: &Theme) {
         self.theme = *theme;
+        if let Some(picker) = &mut self.picker {
+            picker.set_theme(theme);
+        }
     }
 
     /// Lays the options out, one wider than the box cut with an ellipsis (ADR-0210).
@@ -459,11 +519,13 @@ impl DropdownView {
 
     /// Asks `glyphs` for every glyph of every option. Returns how many are not ready yet.
     pub fn request_glyphs(&self, glyphs: &mut GlyphCache) -> usize {
-        self.options
+        let own = self
+            .options
             .iter()
             .flat_map(|line| line.layout.glyphs())
             .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
-            .count()
+            .count();
+        own + self.picker.as_ref().map_or(0, |p| p.request_glyphs(glyphs))
     }
 
     /// Writes the dropdown into `shapes` and its texts into `text`; the list only while
@@ -545,6 +607,24 @@ impl DropdownView {
             return;
         }
         let opacity = opacity * open;
+        if let Some(picker) = &mut self.picker {
+            // The popup starts a little nearer the box and settles away from it, too.
+            let dy = (open - 1.0) * LIST_SLIDE * s;
+            let frame = self.frame;
+            picker.push(
+                shapes,
+                text,
+                glyphs,
+                &frame,
+                &layout.bounds,
+                s,
+                opacity,
+                dy,
+                white,
+                now_ns,
+            );
+            return;
+        }
         // The list starts a little nearer the box and settles away from it.
         let list = layout.list();
         let below = list.y >= layout.bounds.y;

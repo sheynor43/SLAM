@@ -91,6 +91,7 @@ fn labels() -> SettingsLabels {
         icon: None,
         external: false,
         subtitle: String::new(),
+        picker: None,
     };
     let many: Vec<String> = (0..12).map(|i| format!("{} Hz", 60 + i)).collect();
     let many: Vec<&str> = many.iter().map(String::as_str).collect();
@@ -100,6 +101,7 @@ fn labels() -> SettingsLabels {
         groups: vec!["Group".into()],
         help_mark: "?".into(),
         results: vec![],
+        rename_hints: vec![],
         search_hints: vec![],
         search_placeholder: "Type to search".into(),
         no_results: "Nothing found".into(),

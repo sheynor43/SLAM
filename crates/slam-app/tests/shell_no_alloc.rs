@@ -405,6 +405,9 @@ fn a_folder_change_on_the_open_settings_screen_does_not_allocate() {
 
     let (mut producer, songs, mut commands) = link_with_commands();
     let mut state = ShellState::new(Theme::default(), 1280.0, 720.0, 1.0).with_songs(songs);
+    // A real localizer: the screen has the skin list's texts, which the change replaces.
+    let localizer = Arc::new(slam_ui::i18n::Localizer::builtin().unwrap());
+    state.set_localizer(Arc::clone(&localizer));
     let mut snapshot = ShellSnapshot::default();
     let key = |scancode| InputEvent {
         time_ns: 0,
@@ -423,9 +426,12 @@ fn a_folder_change_on_the_open_settings_screen_does_not_allocate() {
     // The library thread's side, allocated before the measured section; it keeps the
     // list and texts the publication shares.
     let mut published = publish(&[], SongSelectStatus::Ready, Arc::from(""));
+    let skins = vec!["one".to_owned(), "two".to_owned(), "three".to_owned()];
+    let texts = slam_app::skin_manage::picker_texts(&localizer, &skins);
     published.change = Some(Box::new(FolderChange {
         songs: Some(PathBuf::from("/new/songs")),
-        skins: vec!["one".to_owned(), "two".to_owned(), "three".to_owned()],
+        skins,
+        texts: Some(texts),
     }));
     let kept = (
         Arc::clone(&published.list),
@@ -446,6 +452,8 @@ fn a_folder_change_on_the_open_settings_screen_does_not_allocate() {
     };
     assert_eq!(old.songs, None);
     assert!(old.skins.is_empty());
+    // The screen's old texts came back for the library thread to free.
+    assert!(old.texts.is_some());
     assert!(commands.pop().is_err());
     drop(kept);
 }

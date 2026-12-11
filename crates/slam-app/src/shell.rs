@@ -111,9 +111,10 @@ mod otd;
 mod output;
 mod player_loader;
 pub(crate) mod results;
-mod rows;
+pub(crate) mod rows;
 mod skin_builder;
 mod skin_keys;
+mod skin_manage;
 mod toolbar;
 mod updates;
 
@@ -611,6 +612,10 @@ pub struct ShellState {
     skin_generation: u64,
     /// The `Skins` folder changed and the library thread was not asked to list it yet.
     skins_unlisted: bool,
+    /// The thread that renames, exports and trashes skins (ADR-0210), started by the first
+    /// action, and the skin whose rename field is open.
+    skin_worker: Option<crate::skin_manage::SkinWorker>,
+    skin_rename_of: Option<String>,
     /// The skin changed by a key while the panel was closed: its presets are asked for when
     /// it opens (ADR-0201).
     presets_due: bool,
@@ -778,6 +783,8 @@ impl ShellState {
             skin_watch_of: (None, None, None),
             skin_generation: 0,
             skins_unlisted: false,
+            skin_worker: None,
+            skin_rename_of: None,
             presets_due: false,
             ui_sounds: ui_sounds::UiSoundQueue::default(),
             ui_mods_open: false,
@@ -1095,6 +1102,13 @@ impl ShellState {
         self
     }
 
+    /// A shell whose settings screen lists the skin folders `skins` as the library thread
+    /// would (ADR-0064): the screenshots' skin list.
+    pub fn with_skins(mut self, mut skins: Vec<String>) -> ShellState {
+        self.rows.swap_skins(&mut skins);
+        self
+    }
+
     /// A shell whose settings screen lists the displays the window reports (ADR-0072).
     pub fn with_displays(mut self, displays: ListsLink) -> ShellState {
         self.displays = Some(displays);
@@ -1139,6 +1153,7 @@ impl ShellState {
         let (scroll, pinned) = panel.screen.position();
         let mut screen = SettingsScreen::new(&self.rows.specs(settings), SECTIONS);
         self.rows.refresh(&mut screen, settings);
+        skin_manage::set_picker(&self.rows, self.localizer.as_deref(), &mut screen);
         self.otd.refresh(&mut screen);
         screen.set_value_text(Arc::clone(&self.songs_folder));
         if let Some(localizer) = &self.localizer {
@@ -1723,6 +1738,7 @@ impl ShellState {
         self.measure_hints();
         let mut screen = SettingsScreen::new(&self.rows.specs(&self.settings), SECTIONS);
         self.rows.refresh(&mut screen, &self.settings);
+        skin_manage::set_picker(&self.rows, self.localizer.as_deref(), &mut screen);
         self.otd.panel_opened();
         self.otd.refresh(&mut screen);
         screen.set_value_text(Arc::clone(&self.songs_folder));
@@ -1903,7 +1919,9 @@ impl ShellState {
                 // One copy per click, as opening a link (ADR-0154).
                 let shows_file = matches!(
                     self.toast.frame().variant,
-                    slam_ui::toast::REPLAY_SAVED | crate::import::TOAST_LAYOUT_EXPORTED
+                    slam_ui::toast::REPLAY_SAVED
+                        | crate::import::TOAST_LAYOUT_EXPORTED
+                        | crate::import::TOAST_SKIN_EXPORTED
                 );
                 if shows_file && let Some(path) = &self.toast_path {
                     crate::reveal::reveal(path.clone());
@@ -2853,13 +2871,7 @@ impl ShellState {
     fn change_folder(&mut self, change: &mut FolderChange) {
         std::mem::swap(&mut self.settings.paths.songs, &mut change.songs);
         self.rows.swap_skins(&mut change.skins);
-        if let Some(panel) = &mut self.panel {
-            let settings = self.editing.as_ref().unwrap_or(&self.settings);
-            let (options, selected) = self.rows.skin_choice(settings);
-            panel
-                .screen
-                .set_dropdown(rows::skin_row(), options, selected);
-        }
+        self.refresh_skin_panel(change.texts.as_mut());
     }
 
     /// Types `text` into the open settings panel's search (ADR-0095), else the song
@@ -3048,6 +3060,11 @@ impl ShellState {
                 }
                 self.refresh_key_page();
             }
+            Some(SettingsAction::Skin { action, .. }) => {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                self.skin_action(action, now_ns);
+            }
+            Some(SettingsAction::RenameSubmit { .. }) => self.skin_rename_submit(now_ns),
             Some(SettingsAction::Close) => self.close_settings(now_ns),
             None => {}
         }
@@ -3273,6 +3290,7 @@ impl ShellState {
         }
         self.receive_songs();
         self.receive_imports(now_ns);
+        self.tick_skin_manage(now_ns);
         self.receive_screenshots(now_ns);
         self.receive_displays();
         self.receive_otd(now_ns);
@@ -7000,10 +7018,14 @@ fn run_with<B: render::Backend>(
                         .map(|(name, _)| name)
                         .collect();
                     let options = rows::skin_options(&localizer, &names);
-                    let view = DropdownView::new(Arc::clone(&registry), theme, &options);
+                    let texts = crate::skin_manage::picker_texts(&localizer, &names);
+                    let view = DropdownView::new(Arc::clone(&registry), theme, &options)
+                        .with_picker(Arc::clone(&registry), &rows::skin_picker_labels(&localizer))
+                        .with_picker_texts(&texts.0, &texts.1);
                     crate::songs::SkinList {
                         names,
                         view: Some(view),
+                        texts: Some(texts),
                     }
                 })
             },
@@ -7015,7 +7037,12 @@ fn run_with<B: render::Backend>(
                     language: Box::new(move || language.generation()),
                     view: Box::new(move |names| {
                         let options = rows::skin_options(&localizer, names);
-                        Some(DropdownView::new(Arc::clone(&registry), theme, &options))
+                        Some(
+                            DropdownView::new(Arc::clone(&registry), theme, &options).with_picker(
+                                Arc::clone(&registry),
+                                &rows::skin_picker_labels(&localizer),
+                            ),
+                        )
                     }),
                 }
             },

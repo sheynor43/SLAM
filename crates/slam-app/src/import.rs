@@ -407,6 +407,11 @@ pub fn toast_keys() -> &'static [(&'static str, Option<&'static str>)] {
         ("toast-screenshot-saved", None),
         ("toast-screenshot-failed", None),
         ("toast-screenshot-unsupported", None),
+        // The skin actions' (ADR-0210), `TOAST_SKIN_*`; the hint line is given when shown: the
+        // file and where it is, the skin's name, the reason.
+        ("skin-exported", None),
+        ("skin-trashed", None),
+        ("skin-action-failed", None),
     ]
 }
 
@@ -432,6 +437,11 @@ pub const TOAST_ASSOC_FAILED: u8 = 18;
 pub const TOAST_SCREENSHOT_SAVED: u8 = 19;
 pub const TOAST_SCREENSHOT_FAILED: u8 = 20;
 pub const TOAST_SCREENSHOT_UNSUPPORTED: u8 = 21;
+/// The toast of an exported skin: a press shows the file (ADR-0210).
+pub const TOAST_SKIN_EXPORTED: u8 = 22;
+/// The toast of a skin moved to the trash, and of a skin action that failed.
+pub const TOAST_SKIN_TRASHED: u8 = 23;
+pub const TOAST_SKIN_FAILED: u8 = 24;
 /// The toast of a failed import.
 pub const TOAST_IMPORT_FAILED: u8 = 4;
 
@@ -911,12 +921,14 @@ pub(crate) mod tests {
 
     #[test]
     fn every_variant_has_toast_keys() {
-        assert_eq!(toast_keys().len(), 22);
+        assert_eq!(toast_keys().len(), 25);
         assert_eq!(usize::from(TOAST_SKIN), 14);
         assert_eq!(usize::from(TOAST_ASSOC_FAILED), 18);
+        assert_eq!(usize::from(TOAST_SKIN_FAILED), toast_keys().len() - 1);
+        assert_eq!(usize::from(TOAST_SCREENSHOT_UNSUPPORTED), 21);
         assert_eq!(
-            usize::from(TOAST_SCREENSHOT_UNSUPPORTED),
-            toast_keys().len() - 1
+            toast_keys()[usize::from(TOAST_SKIN_EXPORTED)].0,
+            "skin-exported"
         );
         assert_eq!(
             toast_keys()[usize::from(TOAST_SCREENSHOT_SAVED)].0,

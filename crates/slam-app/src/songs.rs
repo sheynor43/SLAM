@@ -96,6 +96,10 @@ pub struct FolderChange {
     pub songs: Option<PathBuf>,
     /// The folder names in its `Skins`, in the settings screen's order.
     pub skins: Vec<String>,
+    /// The texts of the skin row's searchable list over them, made by the library thread;
+    /// the update thread swaps them in, the old ones coming back. `None` without a
+    /// localizer (tests).
+    pub texts: Option<slam_ui::widgets::PickerTexts>,
 }
 
 /// The skins next to a songs folder.
@@ -103,6 +107,8 @@ pub struct SkinList {
     pub names: Vec<String>,
     /// The settings screen's skin dropdown over them, for the draw thread; `None` in tests.
     pub view: Option<DropdownView>,
+    /// The texts the view and the settings screen's list share.
+    pub texts: Option<slam_ui::widgets::PickerTexts>,
 }
 
 /// Formats the status line of a scan from the sets found so far.
@@ -673,6 +679,7 @@ impl Library {
         self.change = Some(Box::new(FolderChange {
             songs: Some(root),
             skins: skins.names,
+            texts: skins.texts,
         }));
         self.skin_view = skins.view;
     }
@@ -714,6 +721,7 @@ impl Library {
                 self.change = Some(Box::new(FolderChange {
                     songs: Some(songs.clone()),
                     skins: skins.names,
+                    texts: skins.texts,
                 }));
                 self.skin_view = skins.view;
                 self.scan(songs);
@@ -1127,6 +1135,7 @@ mod tests {
         Box::new(|_| SkinList {
             names: Vec::new(),
             view: None,
+            texts: None,
         })
     }
 
@@ -1176,6 +1185,7 @@ mod tests {
             skins: Box::new(|songs| SkinList {
                 names: vec![format!("skin of {}", songs.display())],
                 view: None,
+                texts: None,
             }),
             relabel: SkinRelabel::none(),
         };
@@ -1280,6 +1290,7 @@ mod tests {
             Some(Box::new(FolderChange {
                 songs: Some(PathBuf::from(songs)),
                 skins: Vec::new(),
+                texts: None,
             }))
         };
         let mut first = publish(&[], SongSelectStatus::Scanning { sets: 0 }, Arc::from(""));
@@ -1358,6 +1369,7 @@ mod tests {
         folders.skins = Box::new(|_| SkinList {
             names: vec!["Alpha".to_owned(), "beta".to_owned()],
             view: None,
+            texts: None,
         });
         folders.relabel = SkinRelabel {
             names: vec!["at start".to_owned()],
@@ -1432,6 +1444,7 @@ mod tests {
         folders.skins = Box::new(|_| SkinList {
             names: vec!["rescanned".to_owned()],
             view: None,
+            texts: None,
         });
         let (mut link, _views, _thread) = spawn(
             Some(root.0.clone()),
@@ -1471,6 +1484,7 @@ mod tests {
         folders.skins = Box::new(move |_| SkinList {
             names: vec![format!("skin {}", count.fetch_add(1, Ordering::Relaxed))],
             view: None,
+            texts: None,
         });
         let (mut link, _views, _thread) = spawn(
             Some(root.0.clone()),

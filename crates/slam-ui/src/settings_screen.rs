@@ -18,11 +18,14 @@ use crate::widgets::{
     BadgeKind, Button, ButtonAction, ButtonInput, ButtonKind, ButtonLayout, Dropdown,
     DropdownAction, DropdownInput, DropdownLayout, KeyBind, KeyBindAction, KeyBindInput,
     KeyBindLayout, Segmented, SegmentedAction, SegmentedInput, SegmentedLayout, Slider,
-    SliderAction, SliderInput, SliderLayout, Toggle, ToggleAction, ToggleInput, ToggleLayout,
+    SliderAction, SliderInput, SliderLayout, TextField, TextFieldInput, TextFieldLayout, Toggle,
+    ToggleAction, ToggleInput, ToggleLayout,
 };
+use crate::widgets::{PICKER_ROWS, PickerFrame, PickerLayout, PickerTexts, SearchList};
 
 pub mod icons;
 pub mod panel;
+mod skin_actions;
 pub mod view;
 
 pub use view::{
@@ -70,6 +73,11 @@ pub const TOGGLE_HINT_CELLS: u16 = 9;
 pub const TOGGLE_SHORT_HINT_CELLS: u16 = 7;
 /// Cells of a big button (a button row: no name above it, ADR-0210) and of a row of link tiles.
 pub const BUTTON_CELLS: u16 = 8;
+/// Cells a row of the skin's action buttons takes: the buttons and the line under them.
+pub const SKIN_ACTIONS_CELLS: u16 = BUTTON_CELLS + 3;
+/// Cells a dropdown row grows by while its text is renamed: the key hints and an error line
+/// under the field.
+pub const RENAME_CELLS: u16 = 6;
 pub const TILE_CELLS: u16 = 14;
 /// Cells one wheel line scrolls the list.
 pub const WHEEL_CELLS: f32 = 6.0;
@@ -91,6 +99,7 @@ pub fn row_cells_short(widget: &RowWidget, hinted: bool, short: bool) -> u16 {
         RowWidget::Key(key) if key.compact => TOGGLE_CELLS,
         RowWidget::Status(_) => NOTE_CELLS,
         RowWidget::Button | RowWidget::Primary | RowWidget::Hold(_) => BUTTON_CELLS,
+        RowWidget::SkinActions(_) => SKIN_ACTIONS_CELLS,
         RowWidget::Tile => TILE_CELLS,
         RowWidget::Toggle(_) if hinted => TOGGLE_HINT_CELLS,
         RowWidget::Toggle(_) => TOGGLE_CELLS,
@@ -225,6 +234,10 @@ pub enum RowKind {
     Tile,
     /// A dangerous action: a button that confirms only when held ([`Button::with_hold`]).
     Hold,
+    /// The skin's action buttons side by side: rename, export, delete (held). The row's
+    /// [`RowLabels::options`] are their texts, [`RowLabels::subtitle`] the line under them.
+    /// Gives [`SettingsAction::Skin`].
+    SkinActions,
     /// A line of text (the row's [`RowLabels::label`]) across the whole row: never focused,
     /// never pointed at, never gives an action.
     Note,
@@ -285,6 +298,7 @@ pub enum RowWidget {
     Primary,
     Tile,
     Hold(Button),
+    SkinActions(SkinButtons),
     Note,
     Preview,
     Strip,
@@ -294,6 +308,59 @@ pub enum RowWidget {
     Slider(Slider),
     Dropdown(Dropdown),
     Segmented(Segmented),
+}
+
+/// A button of the skin's action row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkinAction {
+    Rename,
+    Export,
+    /// Confirmed by a hold.
+    Delete,
+}
+
+impl SkinAction {
+    pub const ALL: [SkinAction; 3] = [SkinAction::Rename, SkinAction::Export, SkinAction::Delete];
+}
+
+/// The state of the skin's action row: its three buttons and the one the keys are on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkinButtons {
+    pub buttons: [Button; 3],
+    pub focus: u8,
+}
+
+impl SkinButtons {
+    fn new() -> SkinButtons {
+        SkinButtons {
+            buttons: [
+                Button::new(ButtonKind::Normal),
+                Button::new(ButtonKind::Normal),
+                Button::new(ButtonKind::Danger).with_hold(&Theme::default()),
+            ],
+            focus: 1,
+        }
+    }
+
+    /// The nearest enabled button from `from` in the direction, if any.
+    fn step(&self, from: usize, forward: bool) -> Option<usize> {
+        let mut i = from;
+        loop {
+            i = if forward { i + 1 } else { i.checked_sub(1)? };
+            match self.buttons.get(i) {
+                Some(b) if b.is_enabled() => return Some(i),
+                Some(_) => {}
+                None => return None,
+            }
+        }
+    }
+}
+
+/// A rename in progress: the field that took the place of a dropdown's box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rename {
+    pub row: usize,
+    pub field: TextField,
 }
 
 /// The state of a key row: the binding shown and whether it waits for a key.
@@ -417,6 +484,18 @@ pub enum SettingsAction {
     /// The reset button of row `row` was held to the end: the application puts the row's
     /// setting back to its default.
     Reset {
+        row: usize,
+    },
+    /// A button of the skin action row `row` was pressed (delete: held to the end).
+    Skin {
+        row: usize,
+        action: SkinAction,
+    },
+    /// Enter in the rename field of row `row`: the application reads the text
+    /// ([`SettingsScreen::rename_text`]) and either ends the rename
+    /// ([`SettingsScreen::end_rename`]) or shows what is wrong with it
+    /// ([`SettingsScreen::set_rename_error`]).
+    RenameSubmit {
         row: usize,
     },
     Close,
@@ -631,6 +710,33 @@ impl SettingsLayout {
             height,
             ..inner
         }
+    }
+
+    /// The three buttons of the skin action row at `slot`: equal, side by side across the
+    /// card's inside.
+    pub fn skin_buttons(&self, slot: usize) -> [Rect; 3] {
+        let inner = self.inner(slot, BUTTON_CELLS);
+        let height = (self.theme.settings_button_height * self.scale).min(inner.height);
+        let gap = self.card_pad() / 2.0;
+        let width = ((inner.width - 2.0 * gap) / 3.0).max(0.0);
+        std::array::from_fn(|i| Rect {
+            x: inner.x + (width + gap) * i as f32,
+            y: inner.y + (inner.height - height) / 2.0,
+            width,
+            height,
+        })
+    }
+
+    /// The line of key hints and the line of error under a dropdown box that is a rename
+    /// field, for the row at `slot` grown by `grow`.
+    pub fn rename_lines(&self, slot: usize, grow: Grow) -> [Rect; 2] {
+        let field = self.widget_g(slot, grow);
+        let unit = self.cell;
+        std::array::from_fn(|i| Rect {
+            y: field.y + field.height + unit * (0.5 + 2.5 * i as f32),
+            height: unit * 2.5,
+            ..field
+        })
     }
 
     /// The back button of the key bindings page, at the left of its title: a square the
@@ -1113,6 +1219,15 @@ pub struct SettingsSnapshot {
     pub scroll_view: f32,
     /// The scrollbar's thumb is held.
     pub scrollbar_held: bool,
+    /// The row whose open list is a searchable popup, and what the popup shows.
+    pub picker: Option<(usize, PickerFrame)>,
+    /// The row with a searchable popup and the texts of its options and their sources, open
+    /// or not: the draw side shows them whatever it was built with.
+    pub picker_texts: Option<(usize, PickerTexts)>,
+    /// The rename field in the place of a dropdown's box, and the text of its error line
+    /// (empty for none).
+    pub rename: Option<Rename>,
+    pub rename_error: Option<Arc<str>>,
 }
 
 /// The main list's place and search, kept while the key bindings page is open.
@@ -1213,6 +1328,12 @@ pub struct SettingsScreen {
     /// Cells the list may scroll past its end while a dropdown's list is open, so that the
     /// whole list shows even from the last rows.
     open_room: f32,
+    /// The dropdown row whose list is searchable, and its state ([`SettingsScreen::set_picker`]).
+    picker_row: Option<usize>,
+    picker: SearchList,
+    /// The rename in progress and the error under its field.
+    rename: Option<Rename>,
+    rename_error: Option<Arc<str>>,
 }
 
 /// The widget state a row of `kind` starts with.
@@ -1237,6 +1358,7 @@ pub fn widget_of(kind: RowKind) -> RowWidget {
         RowKind::Hold => {
             RowWidget::Hold(Button::new(ButtonKind::Danger).with_hold(&Theme::default()))
         }
+        RowKind::SkinActions => RowWidget::SkinActions(SkinButtons::new()),
         RowKind::Note => RowWidget::Note,
         RowKind::Preview => RowWidget::Preview,
         RowKind::Strip => RowWidget::Strip,
@@ -1443,6 +1565,10 @@ impl SettingsScreen {
             dynamic_generation: 0,
             preview: AreaPreview::default(),
             bar: ScrollbarDrag::new(),
+            picker_row: None,
+            picker: SearchList::new(),
+            rename: None,
+            rename_error: None,
         };
         screen.recompute_slots();
         screen.focus = screen.first_shown().unwrap_or(0);
@@ -1517,6 +1643,16 @@ impl SettingsScreen {
                     action = action.or(Some(SettingsAction::Pressed { row }));
                 }
             }
+            if let RowWidget::SkinActions(skin) = &mut self.widgets[row] {
+                let delete = &mut skin.buttons[2];
+                delete.retime(&layout.theme);
+                if delete.update(now_ns) == Some(ButtonAction::Confirmed) {
+                    action = action.or(Some(SettingsAction::Skin {
+                        row,
+                        action: SkinAction::Delete,
+                    }));
+                }
+            }
         }
         action
     }
@@ -1573,6 +1709,12 @@ impl SettingsScreen {
             scroll_lines: self.lines as f32,
             scroll_view: self.visible_lines,
             scrollbar_held: self.bar.is_dragging(),
+            picker: self
+                .open_picker()
+                .map(|row| (row, self.picker.frame(self.hotkey_hints))),
+            picker_texts: self.picker_row.map(|row| (row, self.picker.texts())),
+            rename: self.rename,
+            rename_error: self.rename_error.clone(),
         }
     }
 
@@ -1949,9 +2091,19 @@ impl SettingsScreen {
                 let RowWidget::Dropdown(dropdown) = &self.widgets[row] else {
                     return;
                 };
-                let list = layout
-                    .dropdown_at_g(self.slot(row), dropdown.count(), self.grow[row])
-                    .list();
+                let boxed = layout.dropdown_at_g(self.slot(row), dropdown.count(), self.grow[row]);
+                let list = if self.picker_row == Some(row) {
+                    // The popup at its fullest, so that the list does not jump as it narrows.
+                    PickerLayout::new(
+                        boxed.bounds,
+                        self.picker.total().min(PICKER_ROWS),
+                        self.hotkey_hints,
+                        layout.scale,
+                    )
+                    .panel
+                } else {
+                    boxed.list()
+                };
                 let content = layout.content();
                 let overflow =
                     list.y + list.height + layout.card_pad() - (content.y + content.height);
@@ -1998,8 +2150,10 @@ impl SettingsScreen {
 
     /// The cells row `row` takes.
     pub fn cells(&self, row: usize) -> u16 {
+        let renaming = self.rename.is_some_and(|r| r.row == row);
         row_cells_short(&self.widgets[row], self.hinted[row], self.short_hint[row])
             + self.grow[row].total()
+            + if renaming { RENAME_CELLS } else { 0 }
     }
 
     /// Tells how many cells row `row`'s wrapped texts add ([`view::measure_rows`]).
@@ -2316,6 +2470,101 @@ impl SettingsScreen {
     pub fn set_dropdown(&mut self, row: usize, options: usize, selected: usize) {
         if let Some(RowWidget::Dropdown(dropdown)) = self.widgets[..self.len].get_mut(row) {
             *dropdown = Dropdown::new(options, selected);
+            if self.picker_row == Some(row) {
+                self.picker.close();
+            }
+        }
+    }
+
+    /// Makes the list of dropdown row `row` a searchable popup over the options `labels`
+    /// (the texts the search looks in, as many as the dropdown has options): a search field
+    /// takes the typing while the list is open. Call it again when the options change. The
+    /// application builds the `Arc` off the update thread; the buffers are made here.
+    pub fn set_picker(&mut self, row: usize, labels: Arc<[Box<str>]>, sources: Arc<[Box<str>]>) {
+        if let Some(RowWidget::Dropdown(dropdown)) = self.widgets[..self.len].get(row) {
+            self.picker_row = Some(row);
+            self.picker
+                .set_options(labels, sources, dropdown.selected());
+        }
+    }
+
+    /// Takes the prepared texts `texts` for the list of dropdown row `row`, handing the old
+    /// ones back in their place (for another thread to free). Does not allocate.
+    pub fn swap_picker(&mut self, row: usize, texts: &mut PickerTexts) {
+        if self.picker_row == Some(row)
+            && let Some(RowWidget::Dropdown(dropdown)) = self.widgets[..self.len].get(row)
+        {
+            self.picker.swap_options(texts, dropdown.selected());
+        }
+    }
+
+    /// The row whose searchable popup is open.
+    fn open_picker(&self) -> Option<usize> {
+        let row = self.picker_row?;
+        let open = self.picker.is_open()
+            && matches!(&self.widgets[row], RowWidget::Dropdown(d) if d.is_open());
+        open.then_some(row)
+    }
+
+    /// Turns the dropdown box of row `row` into a text field holding `name`, selected, for
+    /// the player to rename in: Enter asks the application ([`SettingsAction::RenameSubmit`]),
+    /// Escape ends it. Other rows' rename ends.
+    pub fn begin_rename(&mut self, row: usize, name: &str) {
+        if row >= self.len || !matches!(self.widgets[row], RowWidget::Dropdown(_)) {
+            return;
+        }
+        self.close_dropdowns();
+        let mut field = TextField::new().with_text(name);
+        field.set_focused(true);
+        field.select_all();
+        self.rename = Some(Rename { row, field });
+        self.rename_error = None;
+        self.focus = row;
+        self.keyboard_focus = true;
+        self.recompute_slots();
+        self.scroll_to_focus();
+    }
+
+    /// Ends the rename, keeping nothing.
+    pub fn end_rename(&mut self) {
+        if self.rename.take().is_some() {
+            self.rename_error = None;
+            self.recompute_slots();
+        }
+    }
+
+    /// Whether a rename is in progress.
+    pub fn is_renaming(&self) -> bool {
+        self.rename.is_some()
+    }
+
+    /// The text in the rename field.
+    pub fn rename_text(&self) -> Option<&str> {
+        self.rename.as_ref().map(|r| r.field.text())
+    }
+
+    /// Shows `error` under the rename field in red (the field is outlined), or clears it.
+    /// The application builds the `Arc` off the update thread.
+    pub fn set_rename_error(&mut self, error: Option<Arc<str>>) {
+        if let Some(rename) = &mut self.rename {
+            rename.field.set_error(error.is_some());
+            self.rename_error = error;
+        }
+    }
+
+    /// Enables or disables the buttons of the skin action row `row` (rename, export,
+    /// delete). A disabled one is dimmed and inert.
+    pub fn set_skin_actions(&mut self, row: usize, enabled: [bool; 3]) {
+        let now = self.now_ns;
+        if let Some(RowWidget::SkinActions(skin)) = self.widgets[..self.len].get_mut(row) {
+            for (button, on) in skin.buttons.iter_mut().zip(enabled) {
+                if button.is_enabled() != on {
+                    button.set_enabled(on, now);
+                }
+            }
+            if !skin.buttons[usize::from(skin.focus)].is_enabled() {
+                skin.focus = enabled.iter().position(|e| *e).unwrap_or(0) as u8;
+            }
         }
     }
 
@@ -2478,6 +2727,7 @@ impl SettingsScreen {
     }
 
     fn close_dropdowns(&mut self) {
+        self.picker.close();
         for widget in &mut self.widgets[..self.len] {
             if let RowWidget::Dropdown(d) = widget {
                 // Closing never changes the selection; the layout is not looked at.
@@ -2613,6 +2863,60 @@ impl SettingsScreen {
             }
             RowWidget::Note | RowWidget::Preview | RowWidget::Strip | RowWidget::Status(_) => {
                 return None;
+            }
+            RowWidget::Dropdown(_) if self.picker_row == Some(row) => {
+                return self.route_picker(row, input, layout);
+            }
+            RowWidget::SkinActions(skin) => {
+                let rects = layout.skin_buttons(slot);
+                let (at, now, scale) = (self.pointer, self.now_ns, layout.scale);
+                let place = |i: usize| ButtonLayout::new(rects[i], scale);
+                let mut pressed = None;
+                let mut give = |skin: &mut SkinButtons, i: usize, input: ButtonInput| {
+                    if matches!(
+                        skin.buttons[i].input(input, &place(i), now),
+                        Some(ButtonAction::Pressed | ButtonAction::Confirmed)
+                    ) {
+                        pressed = Some(i);
+                    }
+                };
+                match input {
+                    SettingsInput::Left | SettingsInput::Right => {
+                        let forward = matches!(input, SettingsInput::Right);
+                        if let Some(i) = skin.step(usize::from(skin.focus), forward) {
+                            skin.focus = i as u8;
+                        }
+                    }
+                    SettingsInput::Activate => {
+                        give(skin, usize::from(skin.focus), ButtonInput::Activate);
+                    }
+                    SettingsInput::ActivateRelease => {
+                        give(skin, 2, ButtonInput::ActivateRelease);
+                    }
+                    SettingsInput::PointerMove { x, y } => {
+                        for i in 0..3 {
+                            give(skin, i, ButtonInput::PointerMove { x, y });
+                        }
+                    }
+                    SettingsInput::PointerPress { x, y } => {
+                        for (i, rect) in rects.iter().enumerate() {
+                            if skin.buttons[i].is_enabled() && rect.contains(x, y) {
+                                skin.focus = i as u8;
+                            }
+                            give(skin, i, ButtonInput::PointerPress { x, y });
+                        }
+                    }
+                    SettingsInput::PointerRelease => {
+                        for i in 0..3 {
+                            give(skin, i, ButtonInput::PointerRelease { x: at[0], y: at[1] });
+                        }
+                    }
+                    _ => {}
+                }
+                return pressed.map(|i| SettingsAction::Skin {
+                    row,
+                    action: SkinAction::ALL[i],
+                });
             }
             RowWidget::Button | RowWidget::Primary | RowWidget::Tile => {
                 return matches!(
@@ -2763,6 +3067,17 @@ impl SettingsScreen {
         }
         if let Some(row) = self.editing_row() {
             return self.edit_value(row, input, layout);
+        }
+        if self.rename.is_some() {
+            return self.rename_input(input);
+        }
+        if let Some(row) = self.open_picker()
+            && matches!(
+                input,
+                SettingsInput::Type(_) | SettingsInput::Erase | SettingsInput::EraseWord
+            )
+        {
+            return self.route(row, input, layout);
         }
         match input {
             SettingsInput::Up | SettingsInput::Down => {
@@ -2915,7 +3230,10 @@ impl SettingsScreen {
             SettingsInput::PointerRelease => {
                 let mut action = None;
                 for row in 0..self.len {
-                    if matches!(self.widgets[row], RowWidget::Slider(_) | RowWidget::Hold(_)) {
+                    if matches!(
+                        self.widgets[row],
+                        RowWidget::Slider(_) | RowWidget::Hold(_) | RowWidget::SkinActions(_)
+                    ) {
                         // Not `route`: a drag must end wherever the slider is.
                         action = self.route_widget(row, input, layout).or(action);
                     }
@@ -2937,11 +3255,136 @@ impl SettingsScreen {
     ) -> Option<SettingsAction> {
         let mut action = None;
         for row in 0..self.len {
-            if matches!(self.widgets[row], RowWidget::Hold(_)) {
+            if matches!(
+                self.widgets[row],
+                RowWidget::Hold(_) | RowWidget::SkinActions(_)
+            ) {
                 action = self.route_widget(row, input, layout).or(action);
             }
         }
         action
+    }
+
+    /// Input while the rename field has the focus: keys type, Enter asks the application,
+    /// Escape ends the rename, the wheel scrolls. The rest waits.
+    fn rename_input(&mut self, input: SettingsInput) -> Option<SettingsAction> {
+        let rename = self.rename.as_mut()?;
+        let row = rename.row;
+        let key = match input {
+            SettingsInput::Type(c) => TextFieldInput::Type(c),
+            SettingsInput::Erase => TextFieldInput::Erase,
+            SettingsInput::EraseWord => TextFieldInput::EraseWord,
+            SettingsInput::Activate => return Some(SettingsAction::RenameSubmit { row }),
+            SettingsInput::Back => {
+                self.end_rename();
+                return None;
+            }
+            SettingsInput::Scroll { lines } => {
+                self.scroll += lines * WHEEL_CELLS;
+                self.pinned = None;
+                return None;
+            }
+            _ => return None,
+        };
+        // Only the text matters to a keyboard input.
+        let none = TextFieldLayout::new(Rect::default(), false, &Theme::default(), 1.0);
+        if rename.field.input(key, &none).is_some() && self.rename_error.take().is_some() {
+            rename.field.set_error(false);
+        }
+        None
+    }
+
+    /// Input to the searchable list of dropdown row `row`: closed, the dropdown's own rules
+    /// (and an opening opens the popup); open, the search field has the keys.
+    fn route_picker(
+        &mut self,
+        row: usize,
+        input: SettingsInput,
+        layout: &SettingsLayout,
+    ) -> Option<SettingsAction> {
+        let (slot, grow) = (self.slot(row), self.grow[row]);
+        let RowWidget::Dropdown(dropdown) = &self.widgets[row] else {
+            return None;
+        };
+        let count = dropdown.count();
+        if !dropdown.is_open() {
+            let widget = &mut self.widgets[row];
+            let value = route_value_grown(
+                widget,
+                input,
+                layout,
+                slot,
+                grow,
+                self.now_ns,
+                self.slide_ns,
+                self.toggle_ns,
+            );
+            if let RowWidget::Dropdown(d) = &self.widgets[row]
+                && d.is_open()
+            {
+                self.picker.open(d.selected());
+            }
+            return value.map(|value| SettingsAction::Changed { row, value });
+        }
+        let bounds = layout.dropdown_at_g(slot, count, grow).bounds;
+        let popup = PickerLayout::new(bounds, self.picker.shown(), self.hotkey_hints, layout.scale);
+        match input {
+            SettingsInput::Type(c) => self.picker.type_char(c),
+            SettingsInput::Erase => self.picker.erase(),
+            SettingsInput::EraseWord => self.picker.erase_word(),
+            SettingsInput::Up => self.picker.up(),
+            SettingsInput::Down => self.picker.down(),
+            SettingsInput::Scroll { lines } => self.picker.scroll_by(lines),
+            SettingsInput::Activate => {
+                let option = self.picker.highlighted()?;
+                return self.pick(row, option);
+            }
+            SettingsInput::Back => self.close_picker(row),
+            SettingsInput::PointerMove { x, y } => {
+                if let Some(slot) = popup.item_at(x, y) {
+                    self.picker.highlight_slot(slot);
+                }
+            }
+            SettingsInput::PointerPress { x, y } => {
+                if let Some(slot) = popup.item_at(x, y) {
+                    self.picker.highlight_slot(slot);
+                    let option = self.picker.highlighted()?;
+                    return self.pick(row, option);
+                }
+                // A press on the popup's own parts keeps it open; anywhere else closes it.
+                if !popup.panel.contains(x, y) {
+                    self.close_picker(row);
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// Closes the popup of dropdown row `row` without a choice.
+    fn close_picker(&mut self, row: usize) {
+        self.picker.close();
+        if let RowWidget::Dropdown(d) = &mut self.widgets[row] {
+            d.input(
+                DropdownInput::Back,
+                &DropdownLayout::new(Rect::default(), 0, 1.0),
+            );
+        }
+    }
+
+    /// Chooses `option` in the dropdown of `row` and closes its popup.
+    fn pick(&mut self, row: usize, option: usize) -> Option<SettingsAction> {
+        self.picker.close();
+        let RowWidget::Dropdown(d) = &mut self.widgets[row] else {
+            return None;
+        };
+        let (previous, focused) = (d.selected(), d.is_focused());
+        *d = Dropdown::new(d.count(), option);
+        d.set_focused(focused);
+        (option != previous).then_some(SettingsAction::Changed {
+            row,
+            value: RowValue::Choice(option),
+        })
     }
 
     /// Moves the focus to the other tile of the pair the focused tile is in, if it has one.
@@ -3173,3 +3616,5 @@ mod tests_motion;
 mod tests_page;
 #[cfg(test)]
 mod tests_reset;
+#[cfg(test)]
+mod tests_skin;

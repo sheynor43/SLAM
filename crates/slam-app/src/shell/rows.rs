@@ -87,6 +87,13 @@ pub fn group_index(keys: &[&str], key: &str) -> u16 {
     keys.iter().position(|k| *k == key).map_or(0, |i| i as u16)
 }
 
+/// Which of the skin action buttons work (rename, export, delete) with option `selected` of
+/// the skin row chosen: the built-in default skin (option 0) has no folder to rename or
+/// delete, but can be exported.
+pub fn skin_actions_enabled(selected: usize) -> [bool; 3] {
+    [selected > 0, true, selected > 0]
+}
+
 /// The index of the skin row.
 pub fn skin_row() -> usize {
     Row::ALL
@@ -185,6 +192,26 @@ pub fn display_views(
                 view(&options)
             })
             .collect(),
+    }
+}
+
+/// The texts of the skin row's searchable list besides the options (ADR-0210).
+pub fn skin_picker_labels(localizer: &Localizer) -> slam_ui::widgets::PickerLabels {
+    let text = |key: &str| localizer.format(key, None).into_owned();
+    slam_ui::widgets::PickerLabels {
+        placeholder: text("settings-skin-search-placeholder"),
+        counter: text("settings-skin-search-counter"),
+        hints: [
+            "settings-search-key-move",
+            "settings-search-move",
+            "settings-skin-search-key-select",
+            "settings-skin-search-select",
+            "settings-search-key-clear",
+            "settings-skin-search-close",
+        ]
+        .iter()
+        .map(|key| text(key))
+        .collect(),
     }
 }
 
@@ -385,6 +412,8 @@ pub enum Row {
     /// shell draws them over the space the screen reserves.
     SkinPreview,
     Skin,
+    /// Rename, export and delete the selected skin, side by side under its row (ADR-0210).
+    SkinActions,
     /// The skin profile (ADR-0192, ADR-0193): none, then the profiles in `skin-profiles`.
     SkinProfile,
     /// Where the skin keys act (ADR-0201).
@@ -520,7 +549,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 145] = [
+    pub const ALL: [Row; 146] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -589,6 +618,7 @@ impl Row {
         Row::GameScale,
         Row::SkinPreview,
         Row::Skin,
+        Row::SkinActions,
         Row::SkinProfile,
         Row::SkinHotkeysScope,
         Row::SkinHotkeyToast,
@@ -754,6 +784,7 @@ impl Row {
             && !matches!(
                 self,
                 Row::Skin
+                    | Row::SkinActions
                     | Row::SkinProfile
                     | Row::SkinBuilder
                     | Row::HudLayout
@@ -873,6 +904,7 @@ impl Row {
                 | Row::FullscreenSize
                 | Row::WindowedSize
                 | Row::Skin
+                | Row::SkinActions
                 | Row::SkinProfile
                 | Row::HudLayout
                 | Row::Device
@@ -956,6 +988,7 @@ impl Row {
             Row::MenuScale | Row::GameScale => "settings-group-scale",
             Row::SkinPreview
             | Row::Skin
+            | Row::SkinActions
             | Row::SkinProfile
             | Row::SkinHotkeysScope
             | Row::SkinHotkeyToast
@@ -1097,6 +1130,7 @@ impl Row {
             // cursor (ADR-0133). The rows show in the order of `Row::ALL`.
             Row::SkinPreview
             | Row::Skin
+            | Row::SkinActions
             | Row::SkinProfile
             | Row::SkinHotkeysScope
             | Row::SkinHotkeyToast
@@ -1302,6 +1336,7 @@ impl Row {
             Row::RestartAnimation => "settings-gameplay-restart-animation",
             Row::SkinPreview => "settings-skin-preview",
             Row::Skin => "settings-gameplay-skin",
+            Row::SkinActions => "settings-skin-actions",
             Row::SkinProfile => "settings-skin-profile",
             Row::SkinHotkeysScope => "settings-skin-hotkeys-scope",
             Row::SkinHotkeyToast => "settings-skin-hotkey-toast",
@@ -2059,6 +2094,7 @@ impl Rows {
             ),
             Row::NotFullscreenNote | Row::BufferLatency => RowKind::Note,
             Row::SkinPreview => RowKind::Strip,
+            Row::SkinActions => RowKind::SkinActions,
             Row::UpdatesVersion => RowKind::Status {
                 tones: &super::updates::BADGE_TONES,
                 selected: 0,
@@ -2947,6 +2983,10 @@ impl Rows {
                     };
                     screen.set_hidden(i, !shown || options <= 1);
                 }
+                Row::SkinActions => {
+                    let (_, selected) = self.skin_choice(settings);
+                    screen.set_skin_actions(i, skin_actions_enabled(selected));
+                }
                 Row::FileAssociations => screen.set_hint(i, true),
                 Row::Sensitivity => {
                     screen.set_disabled(i, !high_precision);
@@ -3127,6 +3167,11 @@ impl Rows {
                         .map(|screens| text(screens_key(*screens)))
                         .collect(),
                     Row::Skin => skin_options(localizer, &self.skins),
+                    Row::SkinActions => vec![
+                        text("settings-skin-action-rename"),
+                        text("settings-skin-action-export"),
+                        text("settings-skin-action-delete"),
+                    ],
                     Row::SkinProfile => profile_options(localizer, &self.profiles),
                     Row::SkinHotkeysScope => SkinHotkeyScope::ALL
                         .iter()
@@ -3233,6 +3278,7 @@ impl Rows {
                     Row::FeedbackHome => text("settings-feedback-home-subtitle"),
                     Row::FeedbackBug => text("settings-feedback-bug-subtitle"),
                     Row::FeedbackFeature => text("settings-feedback-feature-subtitle"),
+                    Row::SkinActions => text("settings-skin-delete-caption"),
                     _ => String::new(),
                 };
                 RowLabels {
@@ -3253,6 +3299,7 @@ impl Rows {
                     hint,
                     // The status line takes the state's text (ADR-0185).
                     dynamic_label: matches!(row, Row::UpdatesStatus | Row::BufferLatency),
+                    picker: (*row == Row::Skin).then(|| skin_picker_labels(localizer)),
                 }
             })
             .chain(super::otd::labels(localizer))
@@ -3275,6 +3322,15 @@ impl Rows {
                 "settings-search-edit",
                 "settings-search-key-clear",
                 "settings-search-clear",
+            ]
+            .iter()
+            .map(|key| text(key))
+            .collect(),
+            rename_hints: [
+                "settings-skin-rename-key-save",
+                "settings-skin-rename-save",
+                "settings-search-key-clear",
+                "settings-skin-rename-cancel",
             ]
             .iter()
             .map(|key| text(key))
@@ -3354,6 +3410,32 @@ pub fn round_for_save(settings: &mut Settings) {
 
 #[cfg(test)]
 mod tests {
+    use super::skin_actions_enabled;
+
+    #[test]
+    fn the_built_in_skin_can_only_be_exported() {
+        assert_eq!(skin_actions_enabled(0), [false, true, false]);
+        assert_eq!(skin_actions_enabled(3), [true, true, true]);
+    }
+
+    #[test]
+    fn the_skin_actions_row_follows_the_skin_row_and_refresh_enables_it() {
+        let at = |row: Row| Row::ALL.iter().position(|r| *r == row).unwrap();
+        assert_eq!(at(Row::SkinActions), at(Row::Skin) + 1);
+        let (mut rows, mut s) = with_skins(&["Alpha", "beta"], None);
+        let specs = rows.specs(&s);
+        let mut screen = SettingsScreen::new(&specs, SECTIONS);
+        rows.refresh(&mut screen, &s);
+        let enabled = |screen: &SettingsScreen| match screen.widget(at(Row::SkinActions)) {
+            Some(RowWidget::SkinActions(a)) => a.buttons.map(|b| b.is_enabled()),
+            _ => panic!("no skin actions"),
+        };
+        assert_eq!(enabled(&screen), [false, true, false]);
+        s.skin.name = Some("Alpha".to_owned());
+        rows.refresh(&mut screen, &s);
+        assert_eq!(enabled(&screen), [true, true, true]);
+        let _ = &mut rows;
+    }
     use super::*;
 
     /// A segmented choice as the dropdown it is in all but looks, to compare kinds.

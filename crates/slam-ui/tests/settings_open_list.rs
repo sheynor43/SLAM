@@ -169,6 +169,7 @@ fn an_open_list_is_a_layer_over_the_rows_whose_texts_stay_under_it() {
         icon: None,
         external: false,
         subtitle: String::new(),
+        picker: None,
     };
     let with_rows = |rows: Vec<RowLabels>| SettingsLabels {
         sections: vec!["Frame".into()],
@@ -179,6 +180,7 @@ fn an_open_list_is_a_layer_over_the_rows_whose_texts_stay_under_it() {
         groups: vec!["Group".into()],
         help_mark: "?".into(),
         results: vec![],
+        rename_hints: vec![],
         search_hints: vec![],
         search_placeholder: String::new(),
         no_results: String::new(),

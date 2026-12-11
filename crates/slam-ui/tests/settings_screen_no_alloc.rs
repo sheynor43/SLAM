@@ -76,6 +76,7 @@ fn labels() -> SettingsLabels {
         icon: None,
         external: false,
         subtitle: String::new(),
+        picker: None,
     };
     SettingsLabels {
         title: "Settings".into(),
@@ -83,6 +84,7 @@ fn labels() -> SettingsLabels {
         groups: vec!["Group".into()],
         help_mark: "?".into(),
         results: vec![],
+        rename_hints: vec![],
         search_hints: vec![],
         search_placeholder: "Type to search".into(),
         no_results: "Nothing found".into(),
@@ -755,6 +757,7 @@ fn new_dynamic_names_lay_out_without_allocating() {
         icon: None,
         external: false,
         subtitle: String::new(),
+        picker: None,
     };
     let labels = SettingsLabels {
         title: "Settings".into(),
@@ -762,6 +765,7 @@ fn new_dynamic_names_lay_out_without_allocating() {
         groups: vec!["Group".into()],
         help_mark: "?".into(),
         results: vec![],
+        rename_hints: vec![],
         search_hints: vec![],
         search_placeholder: "Type to search".into(),
         no_results: "Nothing found".into(),
@@ -894,6 +898,7 @@ fn cards_segments_badges_help_and_hints_draw_without_allocating() {
         groups: vec!["Mode".into(), "Levels".into(), "Folders".into()],
         help_mark: "?".into(),
         results: vec![],
+        rename_hints: vec![],
         search_hints: vec![],
         sections: vec!["One".into()],
         rows: vec![
@@ -1066,6 +1071,7 @@ fn buttons_tiles_holds_and_the_search_ui_run_without_allocating() {
             named("Hit sounds", None, false, "Where the hit is"),
         ],
         results: (0..=340).map(|n| format!("{n} results")).collect(),
+        rename_hints: vec![],
         search_hints: ["\u{2191}\u{2193}", "move", "Enter", "edit", "Esc", "clear"]
             .map(String::from)
             .to_vec(),

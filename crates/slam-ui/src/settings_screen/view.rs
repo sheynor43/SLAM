@@ -9,6 +9,7 @@ use slam_render::shape::{Shape, ShapeBatch};
 use slam_render::sprite::{Affine, SpriteBatch};
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
+use super::skin_actions::SkinActionsView;
 use super::{
     AreaPreview, BUTTON_CELLS, Conflict, EDGE_FIRST, EDGE_LAST, FIELD_CELLS, FIELD_HINT_CELLS,
     Grow, KeyValue, LINE_CELLS, MAX_ROWS, MAX_SECTIONS, MouseKey, NAV_CELLS, NOTE_CELLS,
@@ -16,6 +17,7 @@ use super::{
     SettingsScreen, SettingsSnapshot, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS,
     TOGGLE_SHORT_HINT_CELLS, UNBIND_CELLS, icons,
 };
+use super::{RENAME_CELLS, SKIN_ACTIONS_CELLS};
 use crate::anim::{Towards, ease_out_back, ease_out_cubic, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Frame, Line, Typesetter};
@@ -28,9 +30,9 @@ use crate::theme::{
 };
 use crate::widgets::{
     BadgeKind, BadgeView, Button, ButtonIcon, ButtonInput, ButtonKind, ButtonLayout, ButtonView,
-    DropdownView, LinkTile, LinkTileView, Look, SegmentedView, SliderLayout, SliderView,
-    ToggleLayout, ToggleView, TooltipLayout, TooltipView, draw, push_changed_dot,
-    push_dashed_outline, push_left,
+    DropdownView, LinkTile, LinkTileView, Look, PickerLabels, SegmentedView, SliderLayout,
+    SliderView, TextFieldLayout, TextFieldView, ToggleLayout, ToggleView, TooltipLayout,
+    TooltipView, draw, push_changed_dot, push_dashed_outline, push_left,
 };
 
 /// The texts of one row, already localised.
@@ -64,6 +66,9 @@ pub struct RowLabels {
     pub external: bool,
     /// The short line under a tile's title.
     pub subtitle: String,
+    /// A dropdown row whose list is a searchable popup ([`SettingsScreen::set_picker`]):
+    /// the texts of the popup around the options.
+    pub picker: Option<PickerLabels>,
 }
 
 /// Most words of a search marked in one text.
@@ -85,7 +90,7 @@ struct RowMarks {
 /// Draws a highlight behind each of the byte ranges `marks` of `line`, which is drawn left in
 /// `rect`. A range the laid out text does not reach (it was cut) is left out. Does not
 /// allocate.
-fn push_marks(
+pub(crate) fn push_marks(
     shapes: &mut ShapeBatch,
     white: AtlasRegion,
     line: &Line,
@@ -250,6 +255,9 @@ pub struct SettingsLabels {
     /// The key hints under the search box while a query is typed: a key and what it does,
     /// three times over ("↑↓", "move", "Enter", "edit", "Esc", "clear").
     pub search_hints: Vec<String>,
+    /// The key hints under a rename field: a key and what it does, twice over ("Enter",
+    /// "save", "Esc", "cancel").
+    pub rename_hints: Vec<String>,
     pub keys: KeyLabels,
 }
 
@@ -611,6 +619,8 @@ enum RowView {
     Segmented(SegmentedView),
     /// A big button with its text inside.
     Action(ButtonView),
+    /// The skin's rename, export and delete buttons side by side.
+    SkinActions(SkinActionsView),
     Tile(LinkTileView),
 }
 
@@ -631,6 +641,7 @@ fn view_cells(view: &RowView, hinted: bool, short: bool) -> u16 {
         RowView::Bind => TOGGLE_CELLS,
         RowView::Status(_) => NOTE_CELLS,
         RowView::Action(_) => BUTTON_CELLS,
+        RowView::SkinActions(_) => SKIN_ACTIONS_CELLS,
         RowView::Tile(_) => TILE_CELLS,
         RowView::Toggle(_) if hinted && short => TOGGLE_SHORT_HINT_CELLS,
         RowView::Toggle(_) if hinted => TOGGLE_HINT_CELLS,
@@ -794,6 +805,12 @@ pub struct SettingsView {
     /// The key hints under the search box: three keys and three texts.
     hint_keys: Vec<Line>,
     hint_texts: Vec<Line>,
+    /// The rename field that takes a dropdown box's place, and its key hints.
+    rename_field: TextFieldView,
+    rename_keys: Vec<Line>,
+    rename_texts: Vec<Line>,
+    /// The error text the field's line was made from.
+    rename_error: Option<Arc<str>>,
     /// The numbers on the strip's icons: 1 to 99, then "99+".
     count_lines: Vec<Line>,
     /// Per group: "Section › Group", the title of its card in a search's results.
@@ -1101,6 +1118,11 @@ impl SettingsView {
                             view
                         })
                     }
+                    RowKind::SkinActions => RowView::SkinActions(SkinActionsView::new(
+                        Arc::clone(&registry),
+                        theme,
+                        &row,
+                    )),
                     RowKind::Tile => RowView::Tile(LinkTileView::new(
                         Arc::clone(&registry),
                         theme,
@@ -1145,10 +1167,14 @@ impl SettingsView {
                         })
                     }
                     // A value that does not fit wraps to a second line (ADR-0210).
-                    RowKind::Dropdown { .. } => RowView::Dropdown(
-                        DropdownView::new(Arc::clone(&registry), theme, &row.options)
-                            .with_lines(MAX_WRAP_LINES),
-                    ),
+                    RowKind::Dropdown { .. } => RowView::Dropdown({
+                        let view = DropdownView::new(Arc::clone(&registry), theme, &row.options)
+                            .with_lines(MAX_WRAP_LINES);
+                        match &row.picker {
+                            Some(picker) => view.with_picker(Arc::clone(&registry), picker),
+                            None => view,
+                        }
+                    }),
                     RowKind::Segmented { .. } => RowView::Segmented(SegmentedView::new(
                         Arc::clone(&registry),
                         theme,
@@ -1177,6 +1203,7 @@ impl SettingsView {
                     RowKind::Toggle { .. }
                         | RowKind::Bind { .. }
                         | RowKind::Nav
+                        | RowKind::SkinActions
                         | RowKind::Note
                         | RowKind::Preview
                         | RowKind::Strip
@@ -1210,7 +1237,7 @@ impl SettingsView {
                 .map(|i| Line::new(labels.rows.get(i).map_or("", |r| &r.label)))
                 .collect(),
             value,
-            type_setter: Typesetter::new(registry, theme.font_weight),
+            type_setter: Typesetter::new(Arc::clone(&registry), theme.font_weight),
             frame: Frame { width, height },
             layout: SettingsLayout::new(width, height, &theme),
             placeholder: Line::new(&labels.search_placeholder),
@@ -1229,6 +1256,21 @@ impl SettingsView {
             counter_seen: u16::MAX,
             results_texts: labels.results.clone(),
             clear_mark: Line::new("\u{d7}"),
+            rename_field: TextFieldView::new(Arc::clone(&registry), theme, "", None),
+            rename_keys: labels
+                .rename_hints
+                .iter()
+                .step_by(2)
+                .map(|t| Line::new(t))
+                .collect(),
+            rename_texts: labels
+                .rename_hints
+                .iter()
+                .skip(1)
+                .step_by(2)
+                .map(|t| Line::new(t))
+                .collect(),
+            rename_error: None,
             hint_keys: labels
                 .search_hints
                 .iter()
@@ -1736,6 +1778,8 @@ impl SettingsView {
             .chain(&mut self.path_lines)
             .chain(&mut self.hint_keys)
             .chain(&mut self.hint_texts)
+            .chain(&mut self.rename_keys)
+            .chain(&mut self.rename_texts)
             .chain(&mut self.count_lines)
             .chain([&mut self.counter])
         {
@@ -1969,10 +2013,13 @@ impl SettingsView {
         .chain(self.keys.all())
         .chain(&self.conflict_lines)
         .chain(self.hints.iter().flatten())
+        .chain(&self.rename_keys)
+        .chain(&self.rename_texts)
         .flat_map(|line| line.layout.glyphs())
         .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
         .count();
         own + self.badge.request_glyphs(glyphs)
+            + self.rename_field.request_glyphs(glyphs)
             + self
                 .help
                 .iter()
@@ -1999,6 +2046,7 @@ impl SettingsView {
                     }
                     RowView::Segmented(v) => v.request_glyphs(glyphs),
                     RowView::Action(v) => v.request_glyphs(glyphs),
+                    RowView::SkinActions(v) => v.request_glyphs(glyphs),
                     RowView::Tile(v) => v.request_glyphs(glyphs),
                     RowView::Slider(v) => v.request_glyphs(glyphs),
                     RowView::Dropdown(v) => v.request_glyphs(glyphs),
@@ -2637,6 +2685,17 @@ impl SettingsView {
                 snapshot.grow[i],
             );
             view.set_theme(&self.theme);
+            if let Some((row, (labels, sources))) = &snapshot.picker_texts
+                && *row == i
+            {
+                view.set_picker_texts(labels, sources);
+            }
+            view.set_picker_frame(
+                snapshot
+                    .picker
+                    .filter(|(row, _)| *row == i)
+                    .map(|(_, frame)| frame),
+            );
             view.push(
                 shapes, text, glyphs, dropdown, &bounds, opacity, white, now_ns,
             );
@@ -2916,7 +2975,10 @@ impl SettingsView {
             let opacity = opacity * alpha;
             let hinted = self.hint_shown(snapshot, i);
             let grow = snapshot.grow[i];
-            let cells = view_cells(&self.views[i], hinted, snapshot.short_hint[i]) + grow.total();
+            let renaming = snapshot.rename.is_some_and(|r| r.row == i);
+            let cells = view_cells(&self.views[i], hinted, snapshot.short_hint[i])
+                + grow.total()
+                + if renaming { RENAME_CELLS } else { 0 };
             if matches!(self.views[i], RowView::Preview) {
                 // The preview spans several lines and shows as soon as any of them is in the
                 // content area, not only when its first line is.
@@ -3030,6 +3092,16 @@ impl SettingsView {
                     view.push(
                         shapes, text, glyphs, &state, &bounds, opacity, white, now_ns,
                     );
+                    continue;
+                }
+                RowView::SkinActions(view) => {
+                    if let RowWidget::SkinActions(state) = &snapshot.widgets[i] {
+                        view.set_theme(&self.theme);
+                        view.push(
+                            shapes, text, glyphs, layout, slot, state, focused, &theme, opacity,
+                            white, now_ns,
+                        );
+                    }
                     continue;
                 }
                 RowView::Tile(view) => {
@@ -3220,6 +3292,81 @@ impl SettingsView {
                         now_ns,
                     );
                 }
+                (RowView::Dropdown(_), RowWidget::Dropdown(_))
+                    if snapshot.rename.is_some_and(|r| r.row == i) =>
+                {
+                    let Some(rename) = snapshot.rename else {
+                        continue;
+                    };
+                    if self.rename_error.as_ref().map(Arc::as_ptr)
+                        != snapshot.rename_error.as_ref().map(Arc::as_ptr)
+                    {
+                        self.rename_error.clone_from(&snapshot.rename_error);
+                        self.rename_field
+                            .set_error_text(snapshot.rename_error.as_deref().unwrap_or(""));
+                    }
+                    let [keys, error] = layout.rename_lines(slot, grow);
+                    let mut at = TextFieldLayout::new(widget, false, &theme, scale);
+                    at.error = Rect {
+                        x: error.x + pad,
+                        ..error
+                    };
+                    self.rename_field.set_theme(&self.theme);
+                    self.rename_field.push(
+                        shapes,
+                        text,
+                        glyphs,
+                        &rename.field,
+                        &at,
+                        widget_opacity,
+                        white,
+                        now_ns,
+                    );
+                    let small = pad / 2.0;
+                    let mut x = keys.x + pad;
+                    for (key, what) in self.rename_keys.iter().zip(&self.rename_texts) {
+                        let plate = Rect {
+                            x,
+                            y: keys.y + (keys.height - key.layout.height() - small) / 2.0,
+                            width: key.layout.width() + 2.0 * small,
+                            height: key.layout.height() + small,
+                        };
+                        draw(
+                            shapes,
+                            white,
+                            &plate,
+                            faded(theme.bg[3], opacity),
+                            Look::Round,
+                            &theme,
+                            scale,
+                        );
+                        push_left(
+                            text,
+                            key,
+                            &plate,
+                            small,
+                            faded(theme.text, opacity),
+                            glyphs,
+                            &theme,
+                        );
+                        x += plate.width + small;
+                        let label = Rect {
+                            x,
+                            width: what.layout.width(),
+                            ..plate
+                        };
+                        push_left(
+                            text,
+                            what,
+                            &label,
+                            0.0,
+                            faded(theme.disabled_text, opacity),
+                            glyphs,
+                            &theme,
+                        );
+                        x += label.width + pad;
+                    }
+                }
                 (RowView::Dropdown(view), RowWidget::Dropdown(dropdown)) => {
                     if dropdown.is_open() || view.is_showing() {
                         // Drawn with its list in the layer over the rows.
@@ -3227,6 +3374,11 @@ impl SettingsView {
                     } else {
                         let bounds = layout.dropdown_at_g(slot, dropdown.count(), grow);
                         view.set_theme(&self.theme);
+                        if let Some((row, (labels, sources))) = &snapshot.picker_texts
+                            && *row == i
+                        {
+                            view.set_picker_texts(labels, sources);
+                        }
                         view.push(
                             shapes, text, glyphs, dropdown, &bounds, opacity, white, now_ns,
                         );

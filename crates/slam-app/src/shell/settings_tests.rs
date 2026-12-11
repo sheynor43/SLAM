@@ -893,6 +893,7 @@ fn a_new_folder_brings_its_skins_and_survives_closing_the_screen() {
     published.change = Some(Box::new(FolderChange {
         songs: Some("/picked/Songs".into()),
         skins: vec!["Alpha".to_owned(), "Beta".to_owned()],
+        texts: None,
     }));
     producer.push(published).unwrap_or_else(|_| panic!("ring"));
     s.tick(LATER, &[], &mut snap);

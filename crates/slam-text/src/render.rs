@@ -339,7 +339,7 @@ mod tests {
 
     #[test]
     fn icons_sit_in_their_box_and_do_not_allocate() {
-        let mut rig = Rig::new(64, 16);
+        let mut rig = Rig::new(128, 16);
         for icon in Icon::ALL {
             for side in [20.0, 100.0] {
                 rig.settle(GlyphKey::icon(icon, side > ICON_HIRES_ABOVE));
