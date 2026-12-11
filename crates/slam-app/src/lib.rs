@@ -24,6 +24,7 @@ pub mod menu_cursor;
 pub mod menu_sounds;
 pub mod mod_presets;
 pub mod multipliers;
+pub mod panel_layers;
 pub mod parallax;
 pub mod play;
 pub mod ranking_skin;

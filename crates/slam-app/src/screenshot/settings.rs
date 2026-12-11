@@ -19,7 +19,7 @@ use slam_ui::settings_screen::{RowKind, SettingsView, widget_of};
 use slam_ui::theme::{ColourScheme, Theme};
 use slam_ui::toolbar::{NowPlayingText, Toolbar, ToolbarFrame, ToolbarLabels, ToolbarView};
 
-use super::intro::{Gl, Gpu, draw_layers, settle, with_headless_gl};
+use super::intro::{Gl, Gpu, draw_clipped_layers, draw_layers, settle, with_headless_gl};
 use super::{Frame, LOAD_TIMEOUT, REFERENCE_RENDERER};
 use crate::settings::{Combo, Mods, Settings};
 use crate::shell::{Row, Rows, ShellSnapshot, ShellState};
@@ -36,7 +36,6 @@ const KEY_ESCAPE: u16 = 41;
 const KEY_TAB: u16 = 43;
 const KEY_DOWN: u16 = 81;
 const KEY_DELETE: u16 = 76;
-const KEY_RIGHT: u16 = 79;
 /// The default right hit key, X.
 const KEY_X: u16 = 27;
 
@@ -252,6 +251,13 @@ fn mouse(x: f32, y: f32) -> InputEvent {
     }
 }
 
+fn wheel(y: f32) -> InputEvent {
+    InputEvent {
+        time_ns: 0,
+        kind: InputKind::MouseWheel { x: 0.0, y },
+    }
+}
+
 fn button(down: bool) -> InputEvent {
     InputEvent {
         time_ns: 0,
@@ -413,13 +419,14 @@ fn motion(device: &mut Gl, gpu: &mut Gpu, size: Extent) -> Result<Vec<(String, F
         )?);
     }
     // A restart row changes: its badge flashes.
-    driver.focus_page_row(Row::Backend, &mut snapshot)?;
+    driver.focus_row(Row::Intro, &mut snapshot)?;
+    driver.settle(&mut snapshot);
     scene.snapshot = std::mem::take(&mut snapshot);
     advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
     snapshot = std::mem::take(&mut scene.snapshot);
     let from = driver.now + STEP_NS;
-    driver.tick(&[key(KEY_RIGHT, true)], &mut snapshot);
-    driver.tick(&[key(KEY_RIGHT, false)], &mut snapshot);
+    driver.tick(&[key(KEY_ENTER, true)], &mut snapshot);
+    driver.tick(&[key(KEY_ENTER, false)], &mut snapshot);
     for ms in [60, 150] {
         let name = format!("restart-flash-{ms}");
         frames.push(shoot_at(
@@ -716,6 +723,10 @@ fn states(
         std::thread::sleep(Duration::from_millis(5));
     }
     shoot("skin", driver, &mut snapshot, scene, device, gpu)?;
+    // The sprite strip half scrolled under the head: its sprites are cut with the plate.
+    driver.tick(&[mouse(HOVER_AT.0, HOVER_AT.1)], &mut snapshot);
+    driver.tick(&[wheel(-2.6)], &mut snapshot);
+    shoot("skin-cut", driver, &mut snapshot, scene, device, gpu)?;
 
     // Hover over a row, the keyboard focus on another.
     driver.tab_to(6, &mut snapshot)?;
@@ -742,6 +753,14 @@ fn states(
     driver.press(&[KEY_ENTER], &mut snapshot);
     shoot("dropdown-open", driver, &mut snapshot, scene, device, gpu)?;
     driver.press(&[KEY_ESCAPE], &mut snapshot);
+
+    // Scrolled so that cards and rows are cut mid-way at the list's top and bottom edges.
+    driver.tab_to(1, &mut snapshot)?;
+    driver.tick(&[mouse(HOVER_AT.0, HOVER_AT.1)], &mut snapshot);
+    for (name, notches) in [("scroll-cut-a", -1.35), ("scroll-cut-b", -0.8)] {
+        driver.tick(&[wheel(notches)], &mut snapshot);
+        shoot(name, driver, &mut snapshot, scene, device, gpu)?;
+    }
 
     // Search: "hit".
     driver.tick(&[typed("hit")?], &mut snapshot);
@@ -815,7 +834,7 @@ fn draw_panel(
             height,
             panel.openness,
         );
-        split = scene.settings.push(
+        let layers = scene.settings.push(
             &mut scene.shapes,
             &mut scene.text,
             &mut scene.glyphs,
@@ -826,11 +845,15 @@ fn draw_panel(
             gpu.white,
             scene.clock,
         );
+        let preview_from = scene.shapes.len() as u32;
         if let Some(strip) = scene.settings.strip() {
             scene
                 .preview
                 .push(&mut scene.shapes, &strip, &scene.snapshot.skin_preview);
         }
+        let end = (scene.shapes.len() as u32, scene.text.len() as u32);
+        let layers = crate::panel_layers::panel_layers(&layers, preview_from, end);
+        return draw_clipped_layers(device, gpu, &scene.shapes, &scene.text, size, &layers);
     }
     draw_layers(device, gpu, &scene.shapes, &scene.text, size, split)
 }

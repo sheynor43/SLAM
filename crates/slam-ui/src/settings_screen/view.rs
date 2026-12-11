@@ -11,9 +11,9 @@ use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
 use super::{
     AreaPreview, BUTTON_CELLS, Conflict, EDGE_FIRST, EDGE_LAST, FIELD_CELLS, FIELD_HINT_CELLS,
-    GROUP_HEAD_CELLS, Grow, KeyValue, LINE_CELLS, MAX_ROWS, MAX_SECTIONS, MouseKey, NAV_CELLS,
-    NOTE_CELLS, PREVIEW_LINES, RowKind, RowSpec, RowWidget, SECTION_HEAD_CELLS, STRIP_CELLS,
-    SettingsLayout, SettingsScreen, SettingsSnapshot, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS,
+    Grow, KeyValue, LINE_CELLS, MAX_ROWS, MAX_SECTIONS, MouseKey, NAV_CELLS, NOTE_CELLS,
+    PREVIEW_LINES, RowKind, RowSpec, RowWidget, SECTION_HEAD_CELLS, STRIP_CELLS, SettingsLayout,
+    SettingsScreen, SettingsSnapshot, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS,
     TOGGLE_SHORT_HINT_CELLS, UNBIND_CELLS, icons,
 };
 use crate::anim::{Towards, ease_out_back, ease_out_cubic, progress};
@@ -332,7 +332,7 @@ const WAVE_GROUPS: usize = 8;
 const PAGE_SHIFT: f32 = 0.3;
 /// Lines a name or a dropdown's value wraps to before it is cut with an ellipsis.
 const MAX_WRAP_LINES: u32 = 2;
-/// How much of a row must lie in the list for it to be drawn.
+/// How much of a row must lie in the list for the band under the focused row to show.
 const WHOLE_ROW: f32 = 0.999;
 /// The size of a key's name on its plate against the labels'.
 const KEY_TEXT: f32 = 0.88;
@@ -392,6 +392,20 @@ fn push_row_state(
             scale,
         );
     }
+}
+
+/// How [`SettingsView::push`] splits what it wrote, for the layers the application draws
+/// (ADR-0211): `[0, list)` is the panel itself, `[list, over)` the list's rows and cards, to be
+/// drawn clipped to `clip`, `[over, end)` what lies over the list. Each is a point in
+/// `(shapes, text)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanelLayers {
+    /// Where the clipped list starts.
+    pub list: (u32, u32),
+    /// Where the layer over the list starts.
+    pub over: (u32, u32),
+    /// The list's viewport, pixels: the content area, below the pinned head.
+    pub clip: Rect,
 }
 
 /// What [`SettingsView::push_list`] leaves for the layer over the rows.
@@ -629,16 +643,15 @@ fn view_cells(view: &RowView, hinted: bool, short: bool) -> u16 {
 /// Where the sprite strip ([`RowKind::Strip`]) is on screen, as of the last
 /// [`SettingsView::push`]: the application draws its sprites over it.
 ///
-/// Nothing clips the sprites, so the application draws only those that lie within
-/// `content` (the list's visible area): a strip scrolled partly under the header or off the
-/// bottom shows its plate (clipped by the screen) and no sprites until it is whole again.
+/// The application draws the sprites in the list's clipped layer (ADR-0211), so a strip
+/// scrolled partly under the header or off the bottom shows cut at `content`'s edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StripPlacement {
     /// The strip's plate, pixels.
     pub rect: Rect,
     /// The list's visible area, pixels.
     pub content: Rect,
-    /// The screen's opacity (its transition) times the visible share of the strip.
+    /// The screen's opacity (its transition).
     pub opacity: f32,
     /// The pointer is over the visible part of the plate.
     pub hovered: bool,
@@ -654,8 +667,7 @@ const STRIP_OPACITY: f32 = 0.6;
 const ICON_SHARE: f32 = 0.6;
 
 /// How much (0 to 1) of the preview that starts at `slot` shows: the share of its height
-/// inside the content area, eased so that its first visible pixels already read. The
-/// preview has no clipping, so a part scrolled out is faded rather than cut.
+/// inside the content area; above 0 when any of it does (the layer's clip cuts the rest).
 pub(crate) fn preview_share(layout: &SettingsLayout, slot: usize) -> f32 {
     let first = layout.inner(slot, NOTE_CELLS);
     let last = layout.inner(
@@ -1994,8 +2006,8 @@ impl SettingsView {
                 .sum::<usize>()
     }
 
-    /// Draws the sprite strip's plate at `slot` (clipped to the content area, as the cards
-    /// are) and records where it is for [`Self::strip`].
+    /// Draws the sprite strip's plate at `slot` (the layer's clip cuts what is out of the
+    /// content area) and records where it is for [`Self::strip`].
     fn push_strip(
         &mut self,
         shapes: &mut ShapeBatch,
@@ -2013,13 +2025,13 @@ impl SettingsView {
         if bottom <= top || rect.height <= 0.0 {
             return;
         }
-        let share = ((bottom - top) / rect.height).clamp(0.0, 1.0);
-        let clipped = Rect {
+        let clipped = rect;
+        let hovered = Rect {
             y: top,
             height: bottom - top,
             ..rect
-        };
-        let hovered = clipped.contains(snapshot.pointer[0], snapshot.pointer[1]);
+        }
+        .contains(snapshot.pointer[0], snapshot.pointer[1]);
         draw(
             shapes,
             white,
@@ -2046,7 +2058,7 @@ impl SettingsView {
         self.strip = Some(StripPlacement {
             rect,
             content,
-            opacity: opacity * share,
+            opacity,
             hovered,
         });
     }
@@ -2061,8 +2073,9 @@ impl SettingsView {
     /// (tinting `white`, an opaque white image) and texts into `text` (drawn with the MSDF
     /// shader). Allocation-free once warm and once the batches have room.
     ///
-    /// Returns where the hovered tab's tooltip starts in `shapes` and `text` when it is shown:
-    /// the caller draws from there as a layer of its own, over the rows' texts.
+    /// Returns where the list's quads start and end in `shapes` and `text` ([`PanelLayers`]):
+    /// the caller draws the list as a layer clipped to its viewport, and what lies over it
+    /// (the scrollbar, an open list, the tooltips) as a layer of its own, over the rows' texts.
     #[allow(clippy::too_many_arguments)]
     pub fn push(
         &mut self,
@@ -2075,7 +2088,7 @@ impl SettingsView {
         pose: Pose,
         white: AtlasRegion,
         now_ns: u64,
-    ) -> Option<(u32, u32)> {
+    ) -> PanelLayers {
         self.strip = None;
         let frame = Frame { width, height };
         if frame != self.frame {
@@ -2540,8 +2553,15 @@ impl SettingsView {
 
         if let Some(conflict) = snapshot.conflict {
             self.push_conflict(shapes, text, glyphs, &layout, &conflict, opacity, white);
-            return None;
+            // The dialog has no list: both layers are empty and sit at the end.
+            let end = (shapes.len() as u32, text.len() as u32);
+            return PanelLayers {
+                list: end,
+                over: end,
+                clip: Rect::default(),
+            };
         }
+        let list_from = (shapes.len() as u32, text.len() as u32);
 
         let screen = Rect {
             x: 0.0,
@@ -2586,6 +2606,8 @@ impl SettingsView {
             text.transform_from(first_text, &coming, [1.0, 1.0, 1.0, fade_in]);
         }
         let (open_row, help_tip) = (out.open_row, out.help_tip);
+        // What follows is drawn unclipped, over the list.
+        let over = (shapes.len() as u32, text.len() as u32);
         // The scrollbar over the rows, under an open list.
         let bar = Scrollbar::new(
             layout.scrollbar_track(),
@@ -2605,10 +2627,6 @@ impl SettingsView {
             scale,
             now_ns,
         );
-        if tip.is_none() && help_tip.is_none() && open_row.is_none() {
-            return None;
-        }
-        let split = (shapes.len() as u32, text.len() as u32);
         if let Some(i) = open_row
             && let (RowView::Dropdown(view), RowWidget::Dropdown(dropdown)) =
                 (&mut self.views[i], &snapshot.widgets[i])
@@ -2662,7 +2680,11 @@ impl SettingsView {
             let at = TooltipLayout::new(mark.x, mark.y, size, &screen, &theme, scale);
             tip.push_popup(shapes, text, glyphs, &at, row_opacity, white);
         }
-        Some(split)
+        PanelLayers {
+            list: list_from,
+            over,
+            clip: layout.content(),
+        }
     }
 
     /// The list: section headers, cards and rows of `snapshot` as `layout` places them.
@@ -2743,10 +2765,6 @@ impl SettingsView {
             if snapshot.searching || !layout.touches(slot, SECTION_HEAD_CELLS) {
                 continue;
             }
-            let fraction = layout.fraction(slot, SECTION_HEAD_CELLS);
-            if fraction <= 0.0 {
-                continue;
-            }
             let rect = layout.section_header(slot);
             let side = theme.settings_section_icon * scale;
             let square = Rect {
@@ -2759,7 +2777,7 @@ impl SettingsView {
                 shapes,
                 white,
                 &square,
-                faded(theme.accent, opacity * fraction),
+                faded(theme.accent, opacity),
                 Look::Round,
                 &theme,
                 scale,
@@ -2769,7 +2787,7 @@ impl SettingsView {
                 glyphs,
                 &square,
                 ICON_SHARE,
-                faded(theme.text, opacity * fraction),
+                faded(theme.text, opacity),
                 icons::icon(section),
                 &theme,
             );
@@ -2782,13 +2800,13 @@ impl SettingsView {
                 &self.headers[section],
                 &name,
                 0.0,
-                faded(theme.text, opacity * fraction),
+                faded(theme.text, opacity),
                 glyphs,
                 &theme,
             );
         }
-        // The cards, under the rows: one per group of the rows shown, with its title. The
-        // card is clipped to the content area, as nothing clips it otherwise.
+        // The cards, under the rows: one per group of the rows shown, with its title. A card
+        // partly out of the list is drawn whole and cut by the layer's clip.
         let mut first = None;
         let mut first_row = 0;
         // The groups counted in the list's order, and how many lie wholly above the list: the
@@ -2816,11 +2834,6 @@ impl SettingsView {
                 self.hint_shown(snapshot, i),
                 snapshot.short_hint[i],
             ) + snapshot.grow[i].total();
-            let first_cells = view_cells(
-                &self.views[first_row],
-                self.hint_shown(snapshot, first_row),
-                snapshot.short_hint[first_row],
-            ) + snapshot.grow[first_row].total();
             let whole = layout.card(first, slot, cells);
             if whole.y + whole.height <= content.y {
                 above += 1;
@@ -2829,47 +2842,33 @@ impl SettingsView {
             card_n += 1;
             let layout = &layout.lifted(dy);
             let opacity = opacity * alpha;
-            // A card with no whole row in the list is left out: its rows would be too.
-            if layout.fraction(first, first_cells) < WHOLE_ROW {
-                continue;
-            }
+            // A card wholly outside the list is left out.
             let card = layout.card(first, slot, cells);
-            let top = card.y.max(content.y);
-            let bottom = (card.y + card.height).min(content.y + content.height);
-            if bottom <= top {
+            if card.y + card.height <= content.y || card.y >= content.y + content.height {
                 continue;
             }
-            let clipped = Rect {
-                y: top,
-                height: bottom - top,
-                ..card
-            };
             draw(
                 shapes,
                 white,
-                &clipped,
+                &card,
                 faded(theme.bg[1], opacity),
                 Look::Radius(SETTINGS_CARD_RADIUS),
                 &theme,
                 scale,
             );
             let title = layout.group_title(first);
-            let fraction =
-                layout.fraction(first.saturating_sub(usize::from(GROUP_HEAD_CELLS)) + 1, 2);
             let titles = if snapshot.searching {
                 &self.path_lines
             } else {
                 &self.group_lines
             };
-            if fraction > 0.0
-                && let Some(line) = titles.get(usize::from(snapshot.groups[i]))
-            {
+            if let Some(line) = titles.get(usize::from(snapshot.groups[i])) {
                 push_left(
                     text,
                     line,
                     &title,
                     0.0,
-                    faded(theme.disabled_text, opacity * fraction),
+                    faded(theme.disabled_text, opacity),
                     glyphs,
                     &theme,
                 );
@@ -2887,7 +2886,7 @@ impl SettingsView {
                             glyphs,
                             name,
                             &over,
-                            faded(theme.disabled_text, opacity * fraction),
+                            faded(theme.disabled_text, opacity),
                         );
                     }
                 }
@@ -2921,8 +2920,7 @@ impl SettingsView {
             if matches!(self.views[i], RowView::Preview) {
                 // The preview spans several lines and shows as soon as any of them is in the
                 // content area, not only when its first line is.
-                let share = preview_share(layout, slot);
-                if share > 0.0 {
+                if preview_share(layout, slot) > 0.0 {
                     let rect = Rect {
                         height: (PREVIEW_LINES as f32 * f32::from(NOTE_CELLS) * cell).max(0.0),
                         ..layout.inner(slot, NOTE_CELLS)
@@ -2934,7 +2932,7 @@ impl SettingsView {
                         &snapshot.preview,
                         &theme,
                         scale,
-                        opacity * share,
+                        opacity,
                     );
                 }
                 continue;
@@ -2946,11 +2944,6 @@ impl SettingsView {
                 continue;
             }
             if !layout.touches(slot, cells) {
-                continue;
-            }
-            // Nothing clips a row's texts, so a row partly scrolled out is left out whole: the
-            // card it is on is cut at the list's edge, and the row must not stand out of it.
-            if layout.fraction(slot, cells) < WHOLE_ROW {
                 continue;
             }
             let boxes = self.row_boxes(layout, i, slot, hinted, snapshot.short_hint[i], grow);

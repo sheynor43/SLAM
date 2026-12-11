@@ -20,6 +20,7 @@ use slam_ui::screen::Pose;
 use slam_ui::theme::Theme;
 
 use super::{Frame, LOAD_TIMEOUT, REFERENCE_RENDERER};
+use crate::panel_layers::PanelLayer;
 
 pub(crate) type Gl = GlDevice<SdlGlSurface>;
 
@@ -249,6 +250,34 @@ pub(crate) fn draw_layers(
     size: Extent,
     split: Option<(u32, u32)>,
 ) -> Result<(), String> {
+    let (shapes_at, text_at) = split.unwrap_or((shapes.len() as u32, text.len() as u32));
+    let end = (shapes.len() as u32, text.len() as u32);
+    let layers = [
+        PanelLayer {
+            shapes_end: shapes_at,
+            text_end: text_at,
+            clip: None,
+        },
+        PanelLayer {
+            shapes_end: end.0,
+            text_end: end.1,
+            clip: None,
+        },
+    ];
+    draw_clipped_layers(device, gpu, shapes, text, size, &layers)
+}
+
+/// Draws `layers` one after another, each one's shapes then its text, with the scissor the
+/// layer asks for, as the game's frame does (ADR-0211). The last layer should end at the
+/// batches' ends.
+pub(crate) fn draw_clipped_layers(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    shapes: &ShapeBatch,
+    text: &SpriteBatch,
+    size: Extent,
+    layers: &[PanelLayer],
+) -> Result<(), String> {
     for renderer in [&mut gpu.shapes, &mut gpu.text, &mut gpu.outlines] {
         renderer.begin_frame();
     }
@@ -264,18 +293,27 @@ pub(crate) fn draw_layers(
         .text
         .upload(device, text, &projection, texture)
         .map_err(err)?;
-    let (shapes_at, text_at) = split.unwrap_or((shapes.len() as u32, text.len() as u32));
-    let ranges = [
-        (0..shapes_at, 0..text_at),
-        (shapes_at..shapes.len() as u32, text_at..text.len() as u32),
-    ];
-    for (shape_range, text_range) in ranges {
+    let mut from = (0, 0);
+    for layer in layers {
+        if layer.clip.is_some() {
+            device.set_scissor(layer.clip);
+        }
         gpu.shapes
-            .draw_range(device, &uploaded, shapes, shape_range, texture)
+            .draw_range(device, &uploaded, shapes, from.0..layer.shapes_end, texture)
             .map_err(err)?;
         gpu.text
-            .draw_range(device, &uploaded_text, text, text_range, texture)
+            .draw_range(
+                device,
+                &uploaded_text,
+                text,
+                from.1..layer.text_end,
+                texture,
+            )
             .map_err(err)?;
+        if layer.clip.is_some() {
+            device.set_scissor(None);
+        }
+        from = (layer.shapes_end, layer.text_end);
     }
     Ok(())
 }

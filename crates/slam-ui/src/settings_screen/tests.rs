@@ -1720,11 +1720,11 @@ fn push_view(view: &mut SettingsView, snapshot: &SettingsSnapshot) -> usize {
     push_view_split(view, snapshot).0
 }
 
-/// Shapes drawn, texts drawn and the start of the tooltip layer.
+/// Shapes drawn, texts drawn and the layers' split.
 fn push_view_split(
     view: &mut SettingsView,
     snapshot: &SettingsSnapshot,
-) -> (usize, usize, Option<(u32, u32)>) {
+) -> (usize, usize, PanelLayers) {
     push_view_at(view, snapshot, 0)
 }
 
@@ -1733,7 +1733,7 @@ fn push_view_at(
     view: &mut SettingsView,
     snapshot: &SettingsSnapshot,
     now_ns: u64,
-) -> (usize, usize, Option<(u32, u32)>) {
+) -> (usize, usize, PanelLayers) {
     use slam_render::atlas::{AtlasRegion, UvRect};
     use slam_render::hal::Origin;
     use slam_render::shape::ShapeBatch;
@@ -1775,17 +1775,19 @@ fn push_view_at(
 fn the_tab_tooltip_is_its_own_layer_and_hides_no_row_text() {
     let mut view = dynamic_view();
     let mut s = SettingsScreen::new(&[toggle(0, false), toggle(0, false)], 1);
-    let (_, plain_text, none) = push_view_split(&mut view, &s.snapshot());
-    assert_eq!(none, None);
+    let (_, plain_text, plain) = push_view_split(&mut view, &s.snapshot());
+    // Nothing but the scrollbar is over the list: no text there.
+    assert_eq!(plain.over.1 as usize, plain_text);
     let (x, y) = centre(SettingsLayout::new(1280.0, 720.0, &theme().settings()).tabs[0]);
     input(&mut s, SettingsInput::PointerMove { x, y });
     let (shapes, text, split) = push_view_split(&mut view, &s.snapshot());
-    let (shapes_at, text_at) = split.expect("a tooltip is shown over the hovered tab");
+    let (shapes_at, text_at) = split.over;
     // Every text of the rows is drawn before the tooltip layer, which only adds its plate
     // and its own text.
     assert_eq!(text_at as usize, plain_text);
     assert!(text >= plain_text);
     assert!((shapes_at as usize) < shapes);
+    assert!(split.list.0 <= split.over.0 && split.list.1 <= split.over.1);
 }
 
 #[test]
@@ -2513,14 +2515,13 @@ fn the_strip_is_gone_when_hidden_or_scrolled_out() {
     far.scroll = 1000.0;
     push_view(&mut view, &far);
     assert_eq!(view.strip(), None);
-    // Half scrolled out: still there, with the visible share in its opacity.
+    // Half scrolled out: still there at full opacity; the layer's clip cuts it.
     let mut half = s.snapshot();
     half.scroll = s.slot(1) as f32 + f32::from(STRIP_CELLS) / 2.0 + 3.0;
     push_view(&mut view, &half);
-    if let Some(placed) = view.strip() {
-        assert!(placed.opacity < 1.0);
-        assert!(placed.rect.y < placed.content.y);
-    }
+    let placed = view.strip().expect("a half scrolled strip is placed");
+    assert!(placed.opacity > 0.99);
+    assert!(placed.rect.y < placed.content.y);
 }
 
 const TONES: &[BadgeKind] = &[BadgeKind::Recommended, BadgeKind::New];
@@ -2634,4 +2635,43 @@ fn the_toolbar_popups_name_is_laid_out_at_the_toolbars_scale() {
     let ratio = popup / panel;
     let want = 1.0 / crate::theme::SETTINGS_SCALE;
     assert!((ratio - want).abs() < 0.06, "{ratio} against {want}");
+}
+
+#[test]
+fn the_list_layer_is_clipped_to_the_content_area_and_the_layers_are_ordered() {
+    let mut view = dynamic_view();
+    let s = SettingsScreen::new(&[toggle(0, false), toggle(0, false)], 1);
+    let (shapes, text, split) = push_view_split(&mut view, &s.snapshot());
+    let l = SettingsLayout::new(1280.0, 720.0, &theme().settings());
+    assert_eq!(split.clip, l.content());
+    assert!(split.list.0 < split.over.0, "the list draws shapes");
+    assert!(split.over.0 as usize <= shapes && split.over.1 as usize <= text);
+    // The head (strip, title, search, tabs) is before the list.
+    assert!(split.list.0 > 0);
+}
+
+#[test]
+fn a_row_partly_scrolled_out_is_drawn_and_one_wholly_out_is_not() {
+    let rows = [toggle(0, false), toggle(0, false), toggle(0, false)];
+    let s = SettingsScreen::new(&rows, 1);
+    let l = SettingsLayout::new(1280.0, 720.0, &theme().settings());
+    let slot = s.slot(0);
+    let shapes_at = |scroll: f32| {
+        let mut view = dynamic_view();
+        let mut snapshot = s.snapshot();
+        snapshot.scroll = scroll;
+        let (shapes, _, split) = push_view_split(&mut view, &snapshot);
+        (shapes, split)
+    };
+    // Row 0's top half is above the content area.
+    let cut = slot as f32 + 0.5 * f32::from(FIELD_CELLS);
+    let top = l.scrolled(cut).row(slot);
+    assert!(top.y < l.content().y && top.y + top.height > l.content().y);
+    let (partly, _) = shapes_at(cut);
+    // Row 0 wholly above it.
+    let (gone, _) = shapes_at(slot as f32 + f32::from(FIELD_CELLS) + 0.1);
+    assert!(
+        partly > gone,
+        "{partly} shapes with the row cut, {gone} without"
+    );
 }

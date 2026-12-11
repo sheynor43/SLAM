@@ -39,7 +39,7 @@ use slam_render::shape::{SHAPE_LAYOUT, ShapeBatch};
 use slam_render::sprite::{Affine, DEFAULT_SLOTS, Projection, SpriteBatch, SpriteRenderer};
 use slam_render::textures::{TextureId, Textures};
 use slam_render::upload::{TextureLoaderConfig, TextureState, TextureUploads, texture_loader};
-use slam_render::{Color, Device, Extent, TextureFormat, shaders};
+use slam_render::{Color, Device, Extent, ScissorRect, TextureFormat, shaders};
 use slam_text::{FontRegistry, GlyphAtlasConfig, GlyphCache, glyph_atlas};
 use slam_ui::cursor::CursorStyle;
 use slam_ui::i18n::Localizer;
@@ -5885,6 +5885,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         // The screens' layers and the settings panel's.
         // Two per screen (the song select's mod panel is a layer of its own), and the panel.
         let mut ends = [(0_u32, 0_u32, false); 4 * MAX_LAYERS + 4];
+        // The scissor of a layer that is drawn clipped (ADR-0211): the settings list.
+        let mut clips: [Option<ScissorRect>; 4 * MAX_LAYERS + 4] = [None; 4 * MAX_LAYERS + 4];
         let mut layers = 0;
         for layer in snapshot.layers.iter().flatten() {
             // Where the screen's own quads start: its background is not scaled.
@@ -6200,7 +6202,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 height,
                 panel.openness,
             );
-            let tip = self.settings.push(
+            let split = self.settings.push(
                 &mut self.shapes,
                 &mut self.text,
                 &mut self.glyphs,
@@ -6211,18 +6213,21 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 r.white,
                 info.wait.woke_ns,
             );
-            // The skin preview's sprites over the strip the panel just drew.
+            // The skin preview's sprites over the strip the panel just drew, in a clipped
+            // layer of their own.
+            let preview_from = self.shapes.len() as u32;
             if let Some(strip) = self.settings.strip() {
                 self.skin_preview
                     .push(&mut self.shapes, &strip, &snapshot.skin_preview);
             }
-            // The tab's tooltip over the rows' texts.
-            if let Some((shapes_at, text_at)) = tip {
-                ends[layers] = (shapes_at, text_at, false);
+            // The list is clipped to its viewport; the scrollbar, an open list and the
+            // tooltips lie over its texts.
+            let end = (self.shapes.len() as u32, self.text.len() as u32);
+            for layer in crate::panel_layers::panel_layers(&split, preview_from, end) {
+                ends[layers] = (layer.shapes_end, layer.text_end, false);
+                clips[layers] = layer.clip;
                 layers += 1;
             }
-            ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);
-            layers += 1;
         }
         // Last, over every screen and the play (ADR-0060).
         let overlay_from = (self.shapes.len() as u32, self.text.len() as u32);
@@ -6344,6 +6349,9 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 }
                 continue;
             }
+            if clips[i].is_some() {
+                r.device.set_scissor(clips[i]);
+            }
             if let Ok(uploaded) = &shapes {
                 let _ = r.renderer.draw_range(
                     &mut r.device,
@@ -6361,6 +6369,9 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     from.1..text_end,
                     texture,
                 );
+            }
+            if clips[i].is_some() {
+                r.device.set_scissor(None);
             }
             from = (shapes_end, text_end);
         }

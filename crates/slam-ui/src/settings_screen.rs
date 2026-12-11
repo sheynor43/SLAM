@@ -26,7 +26,8 @@ pub mod panel;
 pub mod view;
 
 pub use view::{
-    KeyLabels, RowLabels, SettingsLabels, SettingsView, StripPlacement, measure_rows, short_hints,
+    KeyLabels, PanelLayers, RowLabels, SettingsLabels, SettingsView, StripPlacement, measure_rows,
+    short_hints,
 };
 
 /// Most rows; more are ignored.

@@ -143,15 +143,19 @@ fn a_full_set_of_images_is_drawn_within_the_shape_budget() {
 }
 
 #[test]
-fn nothing_is_drawn_while_the_strip_is_not_whole_in_view_or_faded_out() {
+fn nothing_is_drawn_when_faded_out_and_a_partly_scrolled_strip_is_drawn_for_the_clip() {
     let skin = PreviewSkin {
         loaded: true,
         ..PreviewSkin::default()
     };
     let images = full();
     assert!(drawn(&placement(0.0, 1.0), &skin, &images) > 0);
-    // The list's top is below the strip's top: part of it is under the header.
-    assert_eq!(drawn(&placement(250.0, 1.0), &skin, &images), 0);
+    // The list's top is below the strip's top: part of it is under the header; the layer's
+    // clip cuts it, the sprites are all written.
+    assert_eq!(
+        drawn(&placement(250.0, 1.0), &skin, &images),
+        drawn(&placement(0.0, 1.0), &skin, &images)
+    );
     assert_eq!(drawn(&placement(0.0, 0.0), &skin, &images), 0);
     // An unanswered skin draws nothing through the view either.
     let view = PreviewView::new(None, None);

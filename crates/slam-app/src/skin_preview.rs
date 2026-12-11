@@ -533,8 +533,8 @@ impl PreviewView {
     }
 
     /// Writes the strip's sprites over `strip` (see [`StripPlacement`]): nothing unless the
-    /// skin answered and the whole strip lies in the list's visible area, as the sprites are
-    /// not clipped. Allocation-free once `shapes` has room for [`MAX_PREVIEW_SHAPES`].
+    /// skin answered. The caller draws them in the list's clipped layer, so a strip partly
+    /// scrolled out is cut there. Allocation-free once `shapes` has room for [`MAX_PREVIEW_SHAPES`].
     pub fn push(&self, shapes: &mut ShapeBatch, strip: &StripPlacement, skin: &PreviewSkin) {
         if skin.loaded {
             draw(shapes, strip, skin, &self.resolve(skin));
@@ -549,7 +549,7 @@ pub fn draw(
     skin: &PreviewSkin,
     images: &Resolved,
 ) {
-    if strip.opacity <= 0.0 || !inside(&strip.rect, &strip.content) {
+    if strip.opacity <= 0.0 {
         return;
     }
     let rect = strip.rect;
@@ -639,14 +639,6 @@ pub fn draw(
             piece(middle, at, size, tint(white, 1.0));
         }
     }
-}
-
-/// Whether `rect` lies within `area`.
-fn inside(rect: &Rect, area: &Rect) -> bool {
-    rect.x >= area.x - 0.5
-        && rect.y >= area.y - 0.5
-        && rect.x + rect.width <= area.x + area.width + 0.5
-        && rect.y + rect.height <= area.y + area.height + 0.5
 }
 
 #[cfg(test)]

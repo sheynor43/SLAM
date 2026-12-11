@@ -232,7 +232,7 @@ fn an_open_list_is_a_layer_over_the_rows_whose_texts_stay_under_it() {
         for frame in 1..=12_u64 {
             shapes.clear();
             text.clear();
-            layer = view.push(
+            layer = Some(view.push(
                 &mut shapes,
                 &mut text,
                 &mut glyphs,
@@ -242,12 +242,12 @@ fn an_open_list_is_a_layer_over_the_rows_whose_texts_stay_under_it() {
                 pose,
                 white,
                 1 + frame * 100_000_000,
-            );
+            ));
         }
         let slots: Vec<usize> = (0..specs.len())
             .map(|i| usize::from(snapshot.slots[i]))
             .collect();
-        let split = layer.expect("the open list is a layer of its own").1 as usize;
+        let split = layer.expect("pushed").over.1 as usize;
         (text, list, slots, split)
     };
     let options = label("Rate", "", &["60 Hz", "144 Hz", "Unlimited"]);
