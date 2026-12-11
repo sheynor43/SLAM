@@ -258,7 +258,7 @@ const fn alpha(colour: Color, a: f32) -> Color {
 
 /// The settings panel's size against the one its reference sizes give: lazer's panel is 460
 /// units wide (400 and a 60 sidebar), the reference sizes make it 560.
-const SETTINGS_SCALE: f32 = 460.0 / 560.0;
+pub(crate) const SETTINGS_SCALE: f32 = 460.0 / 560.0;
 
 /// Corner radii in the settings panel, in its reference units (the mockups': cards 12 px,
 /// controls 9, plates and chips 7, tiles and the search field 10, on a panel a tenth narrower).
@@ -586,7 +586,7 @@ pub struct Theme {
     pub widget_knob_pad: f32,
     /// Thickness of a slider's track.
     pub widget_track_height: f32,
-    /// Size of a slider's knob.
+    /// Size of a slider's knob: a circle when both are equal.
     pub widget_knob_width: f32,
     pub widget_knob_height: f32,
     /// Width reserved for a slider's value text, and the gap before it.
@@ -1374,8 +1374,8 @@ impl Theme {
             widget_toggle_height: 28.0,
             widget_knob_pad: 3.0,
             widget_track_height: 6.0,
-            widget_knob_width: 14.0,
-            widget_knob_height: 26.0,
+            widget_knob_width: 16.5,
+            widget_knob_height: 16.5,
             widget_value_width: 96.0,
             widget_value_gap: 16.0,
             widget_accent_fill: alpha(p.primary, 0.85),
@@ -1867,6 +1867,13 @@ pub fn faded(colour: Color, opacity: f32) -> Color {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_slider_knob_is_a_circle() {
+        let theme = Theme::default();
+        assert_eq!(theme.widget_knob_width, theme.widget_knob_height);
+        assert!(theme.widget_knob_width > theme.widget_track_height);
+    }
+
     #[test]
     fn caption_tokens_are_small_and_lighter() {
         let theme = Theme::new(ColourScheme::default(), 1.0);

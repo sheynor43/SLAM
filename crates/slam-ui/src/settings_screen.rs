@@ -25,7 +25,7 @@ pub mod icons;
 pub mod panel;
 pub mod view;
 
-pub use view::{KeyLabels, RowLabels, SettingsLabels, SettingsView, StripPlacement};
+pub use view::{KeyLabels, RowLabels, SettingsLabels, SettingsView, StripPlacement, short_hints};
 
 /// Most rows; more are ignored.
 pub const MAX_ROWS: usize = 340;
@@ -63,6 +63,8 @@ pub const FIELD_HINT_CELLS: u16 = 12;
 /// Cells of a toggle row, and of one that also shows a hint.
 pub const TOGGLE_CELLS: u16 = 6;
 pub const TOGGLE_HINT_CELLS: u16 = 9;
+/// Cells of a toggle row whose hint is a single line.
+pub const TOGGLE_SHORT_HINT_CELLS: u16 = 7;
 /// Cells of a big button (a button row: no name above it, ADR-0210) and of a row of link tiles.
 pub const BUTTON_CELLS: u16 = 8;
 pub const TILE_CELLS: u16 = 14;
@@ -71,7 +73,14 @@ pub const WHEEL_CELLS: f32 = 6.0;
 
 /// The cells a row with `widget` takes, `hinted` when its hint shows.
 pub fn row_cells(widget: &RowWidget, hinted: bool) -> u16 {
+    row_cells_short(widget, hinted, false)
+}
+
+/// [`row_cells`] of a row whose hint is a single line when `short` (the toggles' are taller
+/// with a second one).
+pub fn row_cells_short(widget: &RowWidget, hinted: bool, short: bool) -> u16 {
     match widget {
+        RowWidget::Toggle(_) if hinted && short => TOGGLE_SHORT_HINT_CELLS,
         RowWidget::Note | RowWidget::Preview => NOTE_CELLS,
         RowWidget::Strip => STRIP_CELLS,
         RowWidget::Nav => NAV_CELLS,
@@ -345,6 +354,11 @@ pub enum SettingsInput {
     Clear,
     /// The key that activates went up (matters to a hold).
     ActivateRelease,
+    /// The key that resets the focused row to its default went down: a hold, as the reset
+    /// button's (a no-op on a row that is not changed).
+    ResetRow,
+    /// The key of [`SettingsInput::ResetRow`] went up.
+    ResetRowRelease,
 }
 
 /// What the screen asks the application to do.
@@ -375,6 +389,11 @@ pub enum SettingsAction {
         row: usize,
         key: KeyValue,
         apply: bool,
+    },
+    /// The reset button of row `row` was held to the end: the application puts the row's
+    /// setting back to its default.
+    Reset {
+        row: usize,
     },
     Close,
 }
@@ -821,6 +840,32 @@ impl SettingsLayout {
         }
     }
 
+    /// Where the reset button of the row at `slot` of `cells` cells is: at the right end of
+    /// the name's line, left of the track on a toggle's row (`toggle`).
+    pub fn reset_button(&self, slot: usize, cells: u16, toggle: bool) -> Rect {
+        if self.single {
+            return Rect::default();
+        }
+        let inner = self.inner(slot, cells);
+        let side = 3.0 * self.cell;
+        let track = if toggle {
+            (self.theme.widget_toggle_width + 1.5 * self.theme.widget_pad) * self.scale
+        } else {
+            0.0
+        };
+        let y = if toggle && cells == TOGGLE_CELLS {
+            inner.y + (inner.height - side) / 2.0
+        } else {
+            inner.y + self.cell
+        };
+        Rect {
+            x: inner.x + inner.width - track - side,
+            y,
+            width: side,
+            height: side,
+        }
+    }
+
     /// Where the widget of the row at `slot` is: below its name in a list (the whole width
     /// of the card's inside), right of it in a single row.
     pub fn widget(&self, slot: usize) -> Rect {
@@ -943,6 +988,15 @@ pub struct SettingsSnapshot {
     pub disabled: [bool; MAX_ROWS],
     /// Per row: its hint text ([`RowLabels::hint`]) is shown.
     pub hinted: [bool; MAX_ROWS],
+    /// Per row: its hint is a single line, so a toggle's row is shorter
+    /// ([`SettingsScreen::set_short_hint`]).
+    pub short_hint: [bool; MAX_ROWS],
+    /// Per row: its value differs from the default; the draw side marks it.
+    pub changed: [bool; MAX_ROWS],
+    /// The row the reset button is shown on (the focused one, if it is changed), and the
+    /// button's state.
+    pub reset_row: Option<usize>,
+    pub reset: Button,
     /// Per row: it is not shown and takes no room; the draw side skips it.
     pub hidden: [bool; MAX_ROWS],
     /// Per row: its line in the one continuous list (section headers count as lines), as
@@ -1035,6 +1089,11 @@ pub struct SettingsScreen {
     value_text: Arc<str>,
     disabled: [bool; MAX_ROWS],
     hinted: [bool; MAX_ROWS],
+    short_hint: [bool; MAX_ROWS],
+    changed: [bool; MAX_ROWS],
+    /// The hold button that resets the focused changed row, and the row its hold began on.
+    reset: Button,
+    reset_row: usize,
     hidden: [bool; MAX_ROWS],
     search: SearchQuery,
     /// The key bindings page is open: only [`PAGE_SECTION`] rows show, under the page's own
@@ -1251,6 +1310,10 @@ impl SettingsScreen {
             value_text: Arc::from(""),
             disabled: [false; MAX_ROWS],
             hinted: [false; MAX_ROWS],
+            short_hint: [false; MAX_ROWS],
+            changed: [false; MAX_ROWS],
+            reset: Button::reset(&Theme::default()),
+            reset_row: 0,
             hidden: [false; MAX_ROWS],
             search: SearchQuery::default(),
             page: false,
@@ -1326,6 +1389,19 @@ impl SettingsScreen {
             self.shown = ease_scroll(self.shown, self.scroll, elapsed);
         }
         let mut action = None;
+        self.reset.retime(&layout.theme);
+        // A hold on a row that lost the focus, or stopped being changed, is dropped.
+        if self.reset.hold().is_some_and(|h| h.is_held())
+            && self.reset_target() != Some(self.reset_row)
+        {
+            self.reset.set_enabled(false, now_ns);
+            self.reset.set_enabled(true, now_ns);
+        }
+        if self.reset.update(now_ns) == Some(ButtonAction::Confirmed) {
+            action = Some(SettingsAction::Reset {
+                row: self.reset_row,
+            });
+        }
         for row in 0..self.len {
             if let RowWidget::Hold(button) = &mut self.widgets[row] {
                 button.retime(&layout.theme);
@@ -1352,11 +1428,20 @@ impl SettingsScreen {
             widgets: self.widgets,
             len: self.len,
             focus: self.focus,
-            section: self.section(),
+            // The key bindings page belongs to the section of the nav row that opens it.
+            section: if self.page {
+                usize::from(self.parent.0)
+            } else {
+                self.section()
+            },
             conflict: self.conflict,
             value_text: Arc::clone(&self.value_text),
             disabled: self.disabled,
             hinted: self.hinted,
+            short_hint: self.short_hint,
+            changed: self.changed,
+            reset_row: self.reset_target(),
+            reset: self.reset,
             hidden: std::array::from_fn(|row| !self.visible(row)),
             slots: self.slots,
             groups: std::array::from_fn(|row| self.group_of(row)),
@@ -1773,7 +1858,7 @@ impl SettingsScreen {
 
     /// The cells row `row` takes.
     pub fn cells(&self, row: usize) -> u16 {
-        row_cells(&self.widgets[row], self.hinted[row])
+        row_cells_short(&self.widgets[row], self.hinted[row], self.short_hint[row])
     }
 
     /// Makes toggle or slider row `row` unchangeable (or changeable again): input to it is
@@ -1796,6 +1881,87 @@ impl SettingsScreen {
             // A toggle's row is taller with its hint.
             self.recompute_slots();
         }
+    }
+
+    /// Tells that the hint of row `row` is a single line (or two again): a toggle's row is
+    /// shorter with one. The application measures it ([`short_hints`]).
+    pub fn set_short_hint(&mut self, row: usize, short: bool) {
+        if row < self.len && self.short_hint[row] != short {
+            self.short_hint[row] = short;
+            self.recompute_slots();
+        }
+    }
+
+    /// Marks row `row` as differing from its default (or not): the draw side shows a dot by
+    /// its name, and a reset button while it holds the focus.
+    pub fn set_changed(&mut self, row: usize, changed: bool) {
+        if row < self.len {
+            self.changed[row] = changed;
+        }
+    }
+
+    /// Whether row `row` is marked as changed.
+    pub fn is_changed(&self, row: usize) -> bool {
+        row < self.len && self.changed[row]
+    }
+
+    /// The row the reset button is on: the focused one if it is shown, changed and takes
+    /// input; the row of a hold in progress till it ends.
+    pub fn reset_target(&self) -> Option<usize> {
+        let held = self.reset.hold().is_some_and(|h| h.is_held());
+        let row = self.focus;
+        let can = row < self.len
+            && self.changed[row]
+            && self.shown(row)
+            && !self.page
+            && !self.disabled[row]
+            && !is_inert(&self.widgets[row])
+            && !matches!(self.widgets[row], RowWidget::Key(_));
+        if can {
+            Some(row)
+        } else if held && self.reset_row < self.len && self.changed[self.reset_row] {
+            Some(self.reset_row)
+        } else {
+            None
+        }
+    }
+
+    /// Where the reset button of `row` is under `layout` (scrolled).
+    fn reset_bounds(&self, row: usize, layout: &SettingsLayout) -> ButtonLayout {
+        let toggle = matches!(self.widgets[row], RowWidget::Toggle(_));
+        ButtonLayout::new(
+            layout.reset_button(self.slot(row), self.cells(row), toggle),
+            layout.scale,
+        )
+    }
+
+    /// Gives the reset button `input` (pointer or key); its action when held to the end.
+    fn route_reset(
+        &mut self,
+        input: ButtonInput,
+        layout: &SettingsLayout,
+    ) -> Option<SettingsAction> {
+        let row = self.reset_target()?;
+        if matches!(
+            input,
+            ButtonInput::PointerPress { .. } | ButtonInput::Activate
+        ) {
+            self.reset_row = row;
+        }
+        let bounds = self.reset_bounds(row, layout);
+        (self.reset.input(input, &bounds, self.now_ns) == Some(ButtonAction::Confirmed))
+            .then_some(SettingsAction::Reset { row })
+    }
+
+    /// Whether the reset button of the focused row is under the point.
+    fn on_reset(&self, layout: &SettingsLayout, x: f32, y: f32) -> bool {
+        self.reset_target()
+            .is_some_and(|row| self.reset_bounds(row, layout).bounds.contains(x, y))
+    }
+
+    /// Whether the hint of row `row` is a single line.
+    pub fn is_short_hint(&self, row: usize) -> bool {
+        row < self.len && self.short_hint[row]
     }
 
     /// Whether the hint of row `row` is shown.
@@ -2074,6 +2240,26 @@ impl SettingsScreen {
             && !s.is_dragging()
         {
             s.set_at(value, self.now_ns, self.slide_ns);
+        }
+    }
+
+    /// Shows option `selected` in dropdown or segmented row `row`, changed from outside the
+    /// screen (a reset to the default). Anything else is left alone.
+    pub fn set_choice(&mut self, row: usize, selected: usize) {
+        match self.widgets[..self.len].get_mut(row) {
+            Some(RowWidget::Dropdown(d)) => *d = Dropdown::new(d.count(), selected),
+            Some(RowWidget::Segmented(g)) => *g = Segmented::new(g.count(), selected),
+            _ => {}
+        }
+    }
+
+    /// Shows `value` in row `row` as [`SettingsScreen::set_toggle`], [`SettingsScreen::set_slider`]
+    /// and [`SettingsScreen::set_choice`] do.
+    pub fn set_value(&mut self, row: usize, value: RowValue) {
+        match value {
+            RowValue::Toggle(on) => self.set_toggle(row, on),
+            RowValue::Slider(v) => self.set_slider(row, v),
+            RowValue::Choice(i) => self.set_choice(row, i),
         }
     }
 
@@ -2425,6 +2611,10 @@ impl SettingsScreen {
                 self.route(self.focus, input, layout)
             }
             SettingsInput::ActivateRelease => self.route_holds(input, layout),
+            SettingsInput::ResetRow => self.route_reset(ButtonInput::Activate, layout),
+            SettingsInput::ResetRowRelease => {
+                self.route_reset(ButtonInput::ActivateRelease, layout)
+            }
             SettingsInput::Back => {
                 if let Some(row) = self.open_dropdown() {
                     return self.route(row, input, layout);
@@ -2474,7 +2664,24 @@ impl SettingsScreen {
                     self.focus = row;
                 }
                 // A hold dropped when the pointer leaves it, a hover when it enters.
-                self.route_holds(input, layout)
+                let reset = if self.reset_target().is_some() {
+                    self.route_reset(ButtonInput::PointerMove { x, y }, layout)
+                } else {
+                    // Off every row: the button forgets its hover.
+                    self.reset
+                        .input(
+                            ButtonInput::PointerMove {
+                                x: f32::MIN,
+                                y: f32::MIN,
+                            },
+                            &ButtonLayout::new(Rect::default(), layout.scale),
+                            self.now_ns,
+                        )
+                        .map(|_| SettingsAction::Reset {
+                            row: self.reset_row,
+                        })
+                };
+                self.route_holds(input, layout).or(reset)
             }
             SettingsInput::PointerPress { x, y } => {
                 // An open list takes the press, inside it or not.
@@ -2512,6 +2719,9 @@ impl SettingsScreen {
                 }
                 let row = self.row_at(layout, x, y)?;
                 self.focus = row;
+                if self.on_reset(layout, x, y) {
+                    return self.route_reset(ButtonInput::PointerPress { x, y }, layout);
+                }
                 self.route(row, input, layout)
             }
             SettingsInput::Scroll { lines } => {
@@ -2534,7 +2744,10 @@ impl SettingsScreen {
                         action = self.route_widget(row, input, layout).or(action);
                     }
                 }
-                action
+                let at = self.pointer;
+                let reset =
+                    self.route_reset(ButtonInput::PointerRelease { x: at[0], y: at[1] }, layout);
+                action.or(reset)
             }
         }
     }
@@ -2777,3 +2990,5 @@ mod tests;
 mod tests_layout;
 #[cfg(test)]
 mod tests_page;
+#[cfg(test)]
+mod tests_reset;

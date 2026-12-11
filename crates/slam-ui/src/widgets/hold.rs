@@ -6,7 +6,8 @@
 //! setting.
 
 use slam_render::atlas::AtlasRegion;
-use slam_render::shape::ShapeBatch;
+use slam_render::shape::{Shape, ShapeBatch};
+use slam_render::sprite::Affine;
 
 use super::rounded;
 use crate::menu::Rect;
@@ -43,14 +44,14 @@ pub struct HoldLayout {
 /// Which mark a hold's progress takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HoldShape {
-    /// A ring of dots lighting up round the rectangle's inscribed circle.
+    /// A ring lighting up round the rectangle's inscribed circle.
     Ring,
     /// A bar filling from the left.
     Bar,
 }
 
-/// The dots of a ring.
-pub const RING_DOTS: usize = 24;
+/// The short bars a ring is drawn of, so that it reads as one arc.
+pub const RING_SEGMENTS: usize = 96;
 
 /// A hold's state on the update thread. Does not allocate.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -189,7 +190,7 @@ impl HoldView {
     }
 
     /// Writes the progress into `shapes` over `rect`, in `colour` (a dim track and a lit
-    /// fill). Does not allocate once the batch has room: at most [`RING_DOTS`] shapes.
+    /// fill). Does not allocate once the batch has room: at most [`RING_SEGMENTS`] + 2 shapes.
     #[allow(clippy::too_many_arguments)]
     pub fn push(
         &self,
@@ -221,31 +222,45 @@ impl HoldView {
                 );
             }
             HoldShape::Ring => {
+                // At rest the control shows no ring at all.
+                if progress <= 0.0 {
+                    return;
+                }
                 let side = rect.width.min(rect.height);
-                let radius = side / 2.0;
-                let dot = (side * 0.12).max(2.0 * scale);
+                let thick = (side * 0.12).max(2.0 * scale);
+                let r = side / 2.0 - thick / 2.0;
                 let centre = rect.centre();
-                let lit = progress * RING_DOTS as f32;
-                for i in 0..RING_DOTS {
-                    let angle = (i as f32 / RING_DOTS as f32) * std::f32::consts::TAU
-                        - std::f32::consts::FRAC_PI_2;
-                    let (sin, cos) = angle.sin_cos();
-                    let r = radius - dot / 2.0;
-                    let strength = (lit - i as f32).clamp(0.0, 1.0);
-                    let dot_rect = Rect {
-                        x: centre[0] + cos * r - dot / 2.0,
-                        y: centre[1] + sin * r - dot / 2.0,
-                        width: dot,
-                        height: dot,
-                    };
-                    let alpha = 0.25 + 0.75 * strength;
-                    rounded(
-                        shapes,
-                        white,
-                        &dot_rect,
-                        dot / 2.0,
-                        faded(colour, opacity * alpha),
+                let step = std::f32::consts::TAU / RING_SEGMENTS as f32;
+                // Each segment is a short bar lying along the tangent at the top of the
+                // ring, then turned about the centre into place.
+                let len = (r + thick / 2.0) * step + 0.6;
+                let lit = progress * RING_SEGMENTS as f32;
+                let mut segment = |angle: f32, size: [f32; 2], radius: f32, alpha: f32| {
+                    let first = shapes.len();
+                    shapes.push_shape(&Shape {
+                        radius,
+                        ..Shape::new(
+                            white.texture,
+                            white.uv,
+                            [centre[0] - size[0] / 2.0, centre[1] - r - size[1] / 2.0],
+                            size,
+                            faded(colour, opacity * alpha),
+                        )
+                    });
+                    shapes.transform_from(
+                        first,
+                        &Affine::about(centre, 1.0, angle, [0.0, 0.0]),
+                        [1.0; 4],
                     );
+                };
+                for i in 0..RING_SEGMENTS {
+                    let strength = (lit - i as f32).clamp(0.0, 1.0);
+                    let angle = (i as f32 + 0.5) * step;
+                    segment(angle, [len, thick], 0.5, 0.25 + 0.75 * strength);
+                }
+                // Round caps at the start and at the lit end.
+                for angle in [0.0, progress * std::f32::consts::TAU] {
+                    segment(angle, [thick, thick], thick / 2.0, 1.0);
                 }
             }
         }

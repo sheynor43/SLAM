@@ -2583,3 +2583,43 @@ fn a_status_row_draws_its_badge_and_a_different_option_draws_another() {
     let (shapes2, _, _) = push_view_split(&mut view, &s.snapshot());
     assert_eq!(shapes2 + 1, shapes0);
 }
+
+#[test]
+fn a_changed_row_shows_a_dot_and_the_focused_one_the_reset_button_too() {
+    let mut view = dynamic_view();
+    let mut s = SettingsScreen::new(&[toggle(0, false), toggle(0, false)], 1);
+    let plain = push_view(&mut view, &s.snapshot());
+    // Row 1 is changed, the focus is on row 0: one dot more.
+    s.set_changed(1, true);
+    assert_eq!(push_view(&mut view, &s.snapshot()), plain + 1);
+    // Row 0, the focused one, is changed as well: its dot and the reset button's plate.
+    s.set_changed(0, true);
+    let both = push_view(&mut view, &s.snapshot());
+    assert!(both >= plain + 3, "{both} against {plain}");
+    // The dot goes with the flag.
+    s.set_changed(0, false);
+    s.set_changed(1, false);
+    assert_eq!(push_view(&mut view, &s.snapshot()), plain);
+}
+
+#[test]
+fn hints_of_one_line_are_told_from_those_of_two() {
+    let registry = Arc::new(slam_text::FontRegistry::with_builtin());
+    let layout = panel::panel_layout(1280.0, 720.0, &theme());
+    let long = "A long description of what the switch does, which cannot stand on one \
+                line of the panel and so wraps";
+    let short = view::short_hints(registry, &layout, &["Short", long, "Two\nlines", ""]);
+    assert_eq!(short, [true, false, false, false]);
+}
+
+#[test]
+fn the_toolbar_popups_name_is_laid_out_at_the_toolbars_scale() {
+    // The popup is drawn at the scale of the other screens, the panel at `SETTINGS_SCALE` of
+    // it: the name must be the larger by as much, or it looks small beside its widget.
+    let mut view = dynamic_view();
+    view.lay_out_for_panel(1920.0, 1080.0);
+    let (panel, popup) = view.label_heights(1).unwrap();
+    let ratio = popup / panel;
+    let want = 1.0 / crate::theme::SETTINGS_SCALE;
+    assert!((ratio - want).abs() < 0.06, "{ratio} against {want}");
+}

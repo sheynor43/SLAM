@@ -13,8 +13,8 @@ use super::{
     AreaPreview, BUTTON_CELLS, Conflict, EDGE_FIRST, EDGE_LAST, FIELD_CELLS, FIELD_HINT_CELLS,
     GROUP_HEAD_CELLS, KeyValue, MAX_ROWS, MAX_SECTIONS, MouseKey, NAV_CELLS, NOTE_CELLS,
     PREVIEW_LINES, RowKind, RowSpec, RowWidget, SECTION_HEAD_CELLS, STRIP_CELLS, SettingsLayout,
-    SettingsScreen, SettingsSnapshot, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS, UNBIND_CELLS,
-    icons,
+    SettingsScreen, SettingsSnapshot, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS,
+    TOGGLE_SHORT_HINT_CELLS, UNBIND_CELLS, icons,
 };
 use crate::anim::{Towards, ease_out_cubic, progress};
 use crate::menu::Rect;
@@ -23,13 +23,14 @@ use crate::screen::Pose;
 use crate::scrollbar::{Scrollbar, ScrollbarLook};
 use crate::song_select::{QUERY_CAPACITY, SearchQuery};
 use crate::theme::{
-    SETTINGS_CARD_RADIUS, SETTINGS_ICON_RADIUS, SETTINGS_PLATE_RADIUS, SETTINGS_TILE_RADIUS, Theme,
-    faded,
+    SETTINGS_CARD_RADIUS, SETTINGS_ICON_RADIUS, SETTINGS_PLATE_RADIUS, SETTINGS_SCALE,
+    SETTINGS_TILE_RADIUS, Theme, faded,
 };
 use crate::widgets::{
     BadgeKind, BadgeView, Button, ButtonIcon, ButtonInput, ButtonKind, ButtonLayout, ButtonView,
     DropdownView, LinkTile, LinkTileView, Look, SegmentedView, SliderLayout, SliderView,
-    ToggleLayout, ToggleView, TooltipLayout, TooltipView, draw, push_left,
+    ToggleLayout, ToggleView, TooltipLayout, TooltipView, draw, push_changed_dot,
+    push_dashed_outline, push_left,
 };
 
 /// The texts of one row, already localised.
@@ -264,6 +265,8 @@ pub(crate) struct RowBoxes {
     /// The help mark, after the name (and the badge).
     pub help: Option<Rect>,
     pub hints: [Rect; MAX_HINT_LINES],
+    /// Where the line of name, badge and help mark ends: the changed dot goes after it.
+    pub tail: f32,
 }
 
 /// The mark of the row under the focus or the pointer: when the focus moves, it slides and
@@ -313,8 +316,12 @@ impl Indicator {
 const ROW_HOVER_ALPHA: f32 = 0.05;
 /// The accent's share in the wash of a row under the keys' focus.
 const ROW_FOCUS_ALPHA: f32 = 0.12;
-/// The magnifier's size in the search field, as a share of the field's height.
-const SEARCH_ICON: f32 = 0.5;
+/// The magnifier's em in the search field, as a share of the field's height: its drawing
+/// fills about three quarters of it, which makes the mockup's 18 reference pixels.
+const SEARCH_ICON: f32 = 0.62;
+/// The part of the em the magnifier's drawing spans, and the gap after it (reference px).
+const SEARCH_ICON_INK: f32 = 0.725;
+const SEARCH_GAP: f32 = 10.0;
 /// Lines a toggle's hint wraps to before it is cut.
 const TOGGLE_HINT_LINES: u32 = 2;
 /// How much of a row must lie in the list for it to be drawn.
@@ -588,7 +595,7 @@ struct NavLines {
 }
 
 /// The cells a row of `view` takes with its hint `hinted` (as [`super::row_cells`]).
-fn view_cells(view: &RowView, hinted: bool) -> u16 {
+fn view_cells(view: &RowView, hinted: bool, short: bool) -> u16 {
     match view {
         RowView::Note | RowView::Preview => NOTE_CELLS,
         RowView::Strip => STRIP_CELLS,
@@ -598,6 +605,7 @@ fn view_cells(view: &RowView, hinted: bool) -> u16 {
         RowView::Status(_) => NOTE_CELLS,
         RowView::Button(_) | RowView::Action(_) => BUTTON_CELLS,
         RowView::Tile(_) => TILE_CELLS,
+        RowView::Toggle(_) if hinted && short => TOGGLE_SHORT_HINT_CELLS,
         RowView::Toggle(_) if hinted => TOGGLE_HINT_CELLS,
         RowView::Toggle(_) => TOGGLE_CELLS,
         _ if hinted => FIELD_HINT_CELLS,
@@ -793,6 +801,8 @@ pub struct SettingsView {
     labels: Vec<Line>,
     /// The rows' whole names: `labels` holds them as fitted to the label column.
     label_texts: Vec<String>,
+    /// The reset button on the focused changed row.
+    reset: ButtonView,
     /// The restart badge, and its size at the scale laid out for.
     badge: BadgeView,
     badge_size: [f32; 2],
@@ -821,6 +831,35 @@ impl std::fmt::Debug for SettingsView {
             .field("placeholder", &self.placeholder.text)
             .finish_non_exhaustive()
     }
+}
+
+/// For each of `hints` (the hint texts of toggle rows, `\n` between lines) whether it is a
+/// single line as the panel lays it out under `layout` (the panel's, made with the theme
+/// from [`Theme::settings`]): a toggle's row is then shorter ([`SettingsScreen::set_short_hint`]).
+/// Allocates: call it when the panel opens, not per frame.
+pub fn short_hints(
+    registry: Arc<FontRegistry>,
+    layout: &SettingsLayout,
+    hints: &[&str],
+) -> Vec<bool> {
+    let theme = layout.theme;
+    let mut type_setter = Typesetter::new(registry, theme.font_weight);
+    let room = (layout.inner(0, TOGGLE_HINT_CELLS).width
+        - (theme.widget_toggle_width + theme.widget_pad) * layout.scale)
+        .max(0.0);
+    let note = theme.note_face(layout.scale);
+    hints
+        .iter()
+        .map(|hint| {
+            let mut count = 0;
+            for text in hint.lines().take(MAX_HINT_LINES) {
+                let mut line = Line::new(text);
+                type_setter.lay_out_ellipsis(&mut line, note, room, TOGGLE_HINT_LINES);
+                count += line.layout.lines().len();
+            }
+            count == 1
+        })
+        .collect()
 }
 
 /// The text a row's name line starts with: a nav row's is its summary.
@@ -890,7 +929,7 @@ impl SettingsView {
                         };
                         RowView::Action(
                             ButtonView::new(Arc::clone(&registry), theme, text, row.icon)
-                                .left_aligned(row.external.then_some('\u{2197}')),
+                                .left_aligned(row.external),
                         )
                     }
                     RowKind::Tile => RowView::Tile(LinkTileView::new(
@@ -993,6 +1032,7 @@ impl SettingsView {
         let (width, height) = (1280.0, theme.reference_height);
         let mut view = SettingsView {
             help,
+            reset: ButtonView::reset(Arc::clone(&registry), theme),
             badge,
             badge_size: [0.0; 2],
             title: Line::new(&labels.title),
@@ -1340,12 +1380,13 @@ impl SettingsView {
         row: usize,
         slot: usize,
         hinted: bool,
+        short: bool,
     ) -> RowBoxes {
         let scale = layout.scale;
         let pad = self.theme.widget_pad * scale;
         let cell = layout.cell();
         let view = self.views.get(row);
-        let cells = view.map_or(FIELD_CELLS, |v| view_cells(v, hinted));
+        let cells = view.map_or(FIELD_CELLS, |v| view_cells(v, hinted, short));
         let inner = layout.inner(slot, cells);
         let toggle = matches!(view, Some(RowView::Toggle(_)));
         let area = if toggle {
@@ -1394,7 +1435,9 @@ impl SettingsView {
         });
         let help = self.help.get(row).is_some_and(Option::is_some).then(|| {
             let side = self.theme.tooltip_mark_size * scale;
-            centred(x, side, side)
+            let rect = centred(x, side, side);
+            x += side + gap;
+            rect
         });
         let mut hints = [Rect::default(); MAX_HINT_LINES];
         if let Some(lines) = self.hints.get(row) {
@@ -1427,6 +1470,8 @@ impl SettingsView {
             badge,
             help,
             hints,
+            // `x` is a gap past the last part.
+            tail: x - gap,
         }
     }
 
@@ -1445,6 +1490,15 @@ impl SettingsView {
         if let Some(line) = self.labels.get(row) {
             push_left(text, line, rect, pad, colour, glyphs, theme);
         }
+    }
+
+    /// The heights of row `row`'s name as the panel and as the toolbar's popup lay it out.
+    #[cfg(test)]
+    pub(crate) fn label_heights(&self, row: usize) -> Option<(f32, f32)> {
+        Some((
+            self.labels.get(row)?.layout.height(),
+            self.popup_labels.get(row)?.layout.height(),
+        ))
     }
 
     /// The width of line `line` of row `row`'s hint as laid out, if it exists.
@@ -1594,7 +1648,7 @@ impl SettingsView {
             let Some(view) = self.views.get(i) else {
                 continue;
             };
-            let cells = view_cells(view, false);
+            let cells = view_cells(view, false, false);
             let inner = self.layout.inner(0, cells).width;
             let plates = (2 * super::PLATE_CELLS) as f32 * self.layout.cell() + 2.0 * pad;
             let nav = (NAV_CELLS as f32 + 6.0) * self.layout.cell();
@@ -1611,16 +1665,21 @@ impl SettingsView {
             if self.help.get(i).is_some_and(Option::is_some) {
                 room -= self.theme.tooltip_mark_size * scale + gap;
             }
+            // The changed dot after the name.
+            room -= self.theme.changed_dot_size * scale + gap;
             let room = room.max(0.0);
             self.label_room[i] = room;
             self.type_setter
                 .lay_out_ellipsis(&mut self.labels[i], caption, room, 1);
-            // The toolbar's popup shows the name in the narrower column left of the widget.
-            let column =
-                (self.layout.row(0).width * self.theme.settings_label_ratio - 2.0 * pad).max(0.0);
+            // The toolbar's popup shows the name in the narrower column left of the widget,
+            // at the toolbar's own scale: the panel's is [`SETTINGS_SCALE`] of it.
+            let popup_face = self.theme.caption_face(scale / SETTINGS_SCALE);
+            let column = ((self.layout.row(0).width * self.theme.settings_label_ratio - 2.0 * pad)
+                / SETTINGS_SCALE)
+                .max(0.0);
             self.popup_labels[i].text.clone_from(&self.label_texts[i]);
             self.type_setter
-                .lay_out_ellipsis(&mut self.popup_labels[i], caption, column, 1);
+                .lay_out_ellipsis(&mut self.popup_labels[i], popup_face, column, 1);
             let hint_room = match view {
                 RowView::Toggle(_) => inner - toggle_room,
                 _ => inner,
@@ -2059,7 +2118,10 @@ impl SettingsView {
             layout.scale,
         );
         // The magnifier at the field's left; the text starts after it.
+        let em = search.height * SEARCH_ICON;
+        // The drawing starts a seventh of the em in; its left edge sits one pad from the box.
         let glass = Rect {
+            x: search.x + pad - em * 0.117 - (search.height - em) / 2.0,
             width: search.height,
             ..search
         };
@@ -2072,7 +2134,7 @@ impl SettingsView {
             icons::Icon::Search,
             &theme,
         );
-        let text_pad = pad + search.height * SEARCH_ICON;
+        let text_pad = pad + em * SEARCH_ICON_INK + SEARCH_GAP * scale;
         if snapshot.search.is_empty() {
             push_left(
                 text,
@@ -2434,9 +2496,16 @@ impl SettingsView {
             let Some(first) = first.take() else {
                 continue;
             };
-            let cells = view_cells(&self.views[i], self.hint_shown(snapshot, i));
-            let first_cells =
-                view_cells(&self.views[first_row], self.hint_shown(snapshot, first_row));
+            let cells = view_cells(
+                &self.views[i],
+                self.hint_shown(snapshot, i),
+                snapshot.short_hint[i],
+            );
+            let first_cells = view_cells(
+                &self.views[first_row],
+                self.hint_shown(snapshot, first_row),
+                snapshot.short_hint[first_row],
+            );
             // A card with no whole row in the list is left out: its rows would be too.
             if layout.fraction(first, first_cells) < WHOLE_ROW {
                 continue;
@@ -2508,7 +2577,7 @@ impl SettingsView {
                 continue;
             }
             let hinted = self.hint_shown(snapshot, i);
-            let cells = view_cells(&self.views[i], hinted);
+            let cells = view_cells(&self.views[i], hinted, snapshot.short_hint[i]);
             if matches!(self.views[i], RowView::Preview) {
                 // The preview spans several lines and shows as soon as any of them is in the
                 // content area, not only when its first line is.
@@ -2544,7 +2613,7 @@ impl SettingsView {
             if layout.fraction(slot, cells) < WHOLE_ROW {
                 continue;
             }
-            let boxes = self.row_boxes(&layout, i, slot, hinted);
+            let boxes = self.row_boxes(&layout, i, slot, hinted, snapshot.short_hint[i]);
             if matches!(self.views[i], RowView::Note) {
                 // The whole line, left-aligned; there is no theme token for a warning.
                 push_left(
@@ -2747,6 +2816,37 @@ impl SettingsView {
                 if hover {
                     help_tip = Some((i, mark, opacity));
                 }
+            }
+            if snapshot.changed[i] {
+                // The accent dot after the name; the reset button at the line's right end
+                // while the row holds the focus.
+                let size = theme.changed_dot_size * scale;
+                push_changed_dot(
+                    shapes,
+                    white,
+                    [
+                        boxes.tail + pad / 2.0 + size / 2.0,
+                        boxes.label.y + boxes.label.height / 2.0,
+                    ],
+                    &theme,
+                    scale,
+                    opacity,
+                );
+            }
+            if snapshot.reset_row == Some(i) {
+                let toggle = matches!(self.views[i], RowView::Toggle(_));
+                let bounds = ButtonLayout::new(layout.reset_button(slot, cells, toggle), scale);
+                self.reset.set_theme(&self.theme);
+                self.reset.push(
+                    shapes,
+                    text,
+                    glyphs,
+                    &snapshot.reset,
+                    &bounds,
+                    opacity,
+                    white,
+                    now_ns,
+                );
             }
             let widget = layout.widget(slot);
             match (&mut self.views[i], &snapshot.widgets[i]) {
@@ -3067,13 +3167,14 @@ impl SettingsView {
         let conflict = snapshot.key_conflicts.get(i).is_some_and(|t| !t.is_empty());
         let empty = key.value() == KeyValue::Empty;
         if empty && !listening {
-            // An empty slot: no fill, a faint outline round "Not set".
-            self.push_outline(
+            // An empty slot: no fill, a faint dashed outline round "Not set".
+            push_dashed_outline(
                 shapes,
                 white,
                 &plate,
+                SETTINGS_PLATE_RADIUS * scale,
+                (theme.focus_ring_width * scale).max(1.0),
                 faded(theme.disabled_text, opacity * 0.5),
-                scale,
             );
         } else {
             let hover = plate.contains(pointer[0], pointer[1]);

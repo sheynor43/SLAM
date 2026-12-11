@@ -496,6 +496,10 @@ pub struct ShellState {
     settings: Settings,
     /// The options of the settings screen's dropdowns, fixed for the run.
     rows: Rows,
+    /// The rate the audio output runs at, 0 until it is known: the settings' latency line.
+    audio_rate: u32,
+    /// The fonts the settings panel's hints are measured with, to size its rows.
+    fonts: Option<Arc<FontRegistry>>,
     /// The "Tablet" section: OpenTabletDriver through its daemon (ADR-0166).
     otd: otd::OtdSection,
     /// The settings being edited while the screen is open; committed when it closes.
@@ -709,6 +713,8 @@ impl ShellState {
             screenshots: None,
             settings: Settings::default(),
             rows: Rows::new(&Settings::default()),
+            audio_rate: 0,
+            fonts: None,
             otd: otd::OtdSection::new(Dirs::detect().map(|dirs| otd::presets::file_in(&dirs.data))),
             editing: None,
             save_request: None,
@@ -1141,6 +1147,7 @@ impl ShellState {
         screen.restore_position(scroll, pinned);
         *panel.screen = screen;
         self.refresh_updates();
+        self.refresh_latency();
     }
 
     fn open_data_folder(&self) {
@@ -1189,6 +1196,26 @@ impl ShellState {
             self.selected_mods.apply_selection(offered.mods());
         }
         self.sync_mod_flags();
+    }
+
+    /// A shell that measures the settings panel's hints with `fonts`, so that a toggle's row
+    /// is as tall as its hint's lines.
+    pub fn with_fonts(mut self, fonts: Arc<FontRegistry>) -> ShellState {
+        self.fonts = Some(fonts);
+        self
+    }
+
+    /// Measures which toggles' hints fit one line in the panel as laid out now. Allocates:
+    /// call it as the panel opens.
+    fn measure_hints(&mut self) {
+        let (Some(fonts), Some(localizer)) = (&self.fonts, &self.localizer) else {
+            return;
+        };
+        let labels = self.rows.labels(localizer);
+        let hints: Vec<&str> = labels.rows.iter().map(|row| row.hint.as_str()).collect();
+        let short =
+            slam_ui::settings_screen::short_hints(Arc::clone(fonts), &self.settings_layout, &hints);
+        self.rows.set_short_hints(short);
     }
 
     /// A shell whose settings screen offers the output devices the backend lists (#286).
@@ -1678,6 +1705,7 @@ impl ShellState {
             return;
         }
         self.editing = Some(self.settings.clone());
+        self.measure_hints();
         let mut screen = SettingsScreen::new(&self.rows.specs(&self.settings), SECTIONS);
         self.rows.refresh(&mut screen, &self.settings);
         self.otd.panel_opened();
@@ -1695,6 +1723,7 @@ impl ShellState {
         });
         self.refresh_updates();
         self.refresh_key_page();
+        self.refresh_latency();
         self.device_list_request = true;
     }
 
@@ -2405,6 +2434,20 @@ impl ShellState {
             }
             _ => {}
         }
+        // Delete held on a changed row of the settings panel resets it, as holding its reset
+        // button does.
+        if self.settings_open()
+            && let InputKind::Key {
+                scancode: KEY_DELETE,
+                down,
+            } = kind
+        {
+            return Some(if down {
+                ScreenInput::ResetRow
+            } else {
+                ScreenInput::ResetRowRelease
+            });
+        }
         // A held Enter confirms a hold button of the settings panel; its release ends it.
         if let InputKind::Key {
             scancode: KEY_ENTER | KEY_KEYPAD_ENTER,
@@ -2611,6 +2654,27 @@ impl ShellState {
         }
         self.otd.refresh(&mut panel.screen);
         self.updates.refresh(&mut panel.screen);
+    }
+
+    /// Shows the output latency of the buffer size on the open panel's line under it
+    /// (ADR-0210). Allocates: call it when the buffer size, the output's rate or the panel
+    /// changes.
+    fn refresh_latency(&mut self) {
+        let (Some(panel), Some(localizer)) = (&mut self.panel, &self.localizer) else {
+            return;
+        };
+        let settings = self.editing.as_ref().unwrap_or(&self.settings);
+        let text = rows::latency_text(localizer, settings.audio.buffer_frames, self.audio_rate);
+        self.otd.set_extra_name(Row::BufferLatency as usize, &text);
+        self.otd.refresh(&mut panel.screen);
+    }
+
+    /// Tells the settings which rate the output runs at (0: not open), for the latency line.
+    pub fn set_audio_rate(&mut self, rate: u32) {
+        if self.audio_rate != rate {
+            self.audio_rate = rate;
+            self.refresh_latency();
+        }
     }
 
     /// Shows the key bindings page's texts on the open panel: the conflicts, the key names
@@ -2860,8 +2924,20 @@ impl ShellState {
         };
         let screen = &mut panel.screen;
         match action {
-            Some(SettingsAction::Changed { row, value }) => {
+            Some(action @ (SettingsAction::Changed { .. } | SettingsAction::Reset { .. })) => {
                 use crate::menu_sounds::MenuSound;
+                // A reset puts the row's default in; then it is a change like any other.
+                let (row, value, reset) = match action {
+                    SettingsAction::Changed { row, value } => (row, Some(value), false),
+                    SettingsAction::Reset { row } => (row, self.rows.default_value(row), true),
+                    _ => return,
+                };
+                let Some(value) = value else {
+                    return;
+                };
+                if otd::OtdRow::at(row).is_some() && reset {
+                    return;
+                }
                 self.ui_sounds.push(match value {
                     slam_ui::settings_screen::RowValue::Toggle(true) => MenuSound::ToggleOn,
                     slam_ui::settings_screen::RowValue::Toggle(false) => MenuSound::ToggleOff,
@@ -2873,11 +2949,17 @@ impl ShellState {
                     self.otd.refresh(screen);
                 } else if let Some(editing) = &mut self.editing {
                     self.rows.apply(editing, row, value);
+                    if reset {
+                        screen.set_value(row, value);
+                    }
                     self.rows.refresh(screen, editing);
                     if row == rows::skin_row() {
                         let skin = editing.skin.name.clone();
                         self.list_presets_for(skin);
                         self.offer_lazer_layout();
+                    }
+                    if Row::ALL.get(row) == Some(&Row::BufferFrames) {
+                        self.refresh_latency();
                     }
                 }
             }
@@ -3441,6 +3523,10 @@ enum ScreenInput {
     Release,
     /// Enter went up while the settings panel is open (a hold button ends).
     ActivateRelease,
+    /// Delete went down or up while the settings panel is open and no key row listens: the
+    /// hold that resets the focused changed row.
+    ResetRow,
+    ResetRowRelease,
     /// Any key or mouse button, while a key row listens.
     Capture(KeyValue),
     /// Delete, while a key row listens.
@@ -3510,6 +3596,8 @@ fn settings_input(input: ScreenInput) -> Option<SettingsInput> {
         ScreenInput::Tab => SettingsInput::NextSection,
         ScreenInput::Release => SettingsInput::PointerRelease,
         ScreenInput::ActivateRelease => SettingsInput::ActivateRelease,
+        ScreenInput::ResetRow => SettingsInput::ResetRow,
+        ScreenInput::ResetRowRelease => SettingsInput::ResetRowRelease,
         ScreenInput::Capture(key) => SettingsInput::Captured(key),
         ScreenInput::Clear => SettingsInput::Clear,
         ScreenInput::Retry
@@ -3648,6 +3736,8 @@ fn results_input(input: ScreenInput) -> Option<ResultsInput> {
         ScreenInput::Tab
         | ScreenInput::Release
         | ScreenInput::ActivateRelease
+        | ScreenInput::ResetRow
+        | ScreenInput::ResetRowRelease
         | ScreenInput::Capture(_)
         | ScreenInput::Clear
         | ScreenInput::ModSpeed(_)
@@ -5004,6 +5094,8 @@ impl Shell {
             self.window_reported((actual, position), now_ns);
         }
         self.state.set_title_bar(self.window.title_bar());
+        let rate = self.host.as_ref().map_or(0, |host| host.audio.sample_rate);
+        self.state.set_audio_rate(rate);
         let live = *self.state.live_window();
         self.window
             .set_minimise_on_focus_loss(live.minimise_on_focus_loss);
@@ -6789,7 +6881,8 @@ fn run_with<B: render::Backend>(
                 })
                 .unwrap_or_default(),
         )
-        .with_devices(output_devices(&settings.audio));
+        .with_devices(output_devices(&settings.audio))
+        .with_fonts(Arc::clone(&registry));
     state.set_localizer(Arc::clone(&localizer));
     // The intro flies into the menu's title, in the language the menu opens in (ADR-0114).
     let intro_title = settings

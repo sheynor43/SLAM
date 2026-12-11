@@ -16,6 +16,7 @@ use super::{Look, draw, push_left};
 use crate::anim::{Towards, ease_out_cubic};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
+use crate::settings_screen::icons::{Icon, push_icon};
 use crate::theme::{Theme, faded};
 
 /// What a dropdown understands.
@@ -442,7 +443,10 @@ impl DropdownView {
         white: AtlasRegion,
         now_ns: u64,
     ) {
-        let width = layout.bounds.width - 2.0 * self.theme.widget_pad * layout.scale;
+        // The chevron at the right keeps its room, and a pad of its own.
+        let width = layout.bounds.width
+            - 2.0 * self.theme.widget_pad * layout.scale
+            - self.theme.caption_size * layout.scale * 1.3;
         if layout.scale != self.scale || width != self.width {
             self.scale = layout.scale;
             self.width = width;
@@ -466,6 +470,27 @@ impl DropdownView {
         if let Some(line) = self.options.get(state.selected) {
             push_left(text, line, &layout.bounds, pad, colour, glyphs, theme);
         }
+        // The chevron points down while closed and up while open.
+        let side = theme.caption_size * s * 1.3;
+        let chevron = Rect {
+            x: layout.bounds.x + layout.bounds.width - pad - side * 0.85,
+            width: side,
+            ..layout.bounds
+        };
+        let icon = if state.open {
+            Icon::ChevronUp
+        } else {
+            Icon::Chevron
+        };
+        push_icon(
+            text,
+            glyphs,
+            &chevron,
+            1.0,
+            faded(theme.disabled_text, opacity),
+            icon,
+            theme,
+        );
         let slide = Theme::ns(theme.control_slide_ms);
         if !self.seen {
             self.seen = true;

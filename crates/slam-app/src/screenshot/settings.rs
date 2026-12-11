@@ -14,9 +14,10 @@ use slam_render::upload::TextureLoaderConfig;
 use slam_render::{Device, Extent};
 use slam_text::{FontRegistry, GlyphAtlasConfig, GlyphCache, glyph_atlas};
 use slam_ui::i18n::Localizer;
-use slam_ui::settings_screen::SettingsView;
 use slam_ui::settings_screen::panel::{panel_pose, panel_width, push_backdrop};
+use slam_ui::settings_screen::{RowKind, SettingsView, widget_of};
 use slam_ui::theme::{ColourScheme, Theme};
+use slam_ui::toolbar::{NowPlayingText, Toolbar, ToolbarFrame, ToolbarLabels, ToolbarView};
 
 use super::intro::{Gl, Gpu, draw_layers, settle, with_headless_gl};
 use super::{Frame, LOAD_TIMEOUT, REFERENCE_RENDERER};
@@ -34,6 +35,7 @@ const KEY_ENTER: u16 = 40;
 const KEY_ESCAPE: u16 = 41;
 const KEY_TAB: u16 = 43;
 const KEY_DOWN: u16 = 81;
+const KEY_DELETE: u16 = 76;
 /// The default right hit key, X.
 const KEY_X: u16 = 27;
 
@@ -67,6 +69,10 @@ struct Scene {
     /// The draw clock in nanoseconds, and how many frames of the shot it has moved for.
     clock: u64,
     moved: u32,
+    /// The draw clock does not move: a hold is drawn as it is at that instant.
+    frozen: bool,
+    /// The toolbar and its frame, drawn instead of the panel.
+    toolbar: Option<(ToolbarView, ToolbarFrame)>,
 }
 
 /// The shell and its clock.
@@ -166,8 +172,63 @@ fn draw_on(
             }
         }
     }
+    // The toolbar's quick settings: a slider and a toggle, in the toolbar's own scale.
+    if let Ok(frames) = &mut frames {
+        for (name, row, kind) in [
+            (
+                "toolbar-slider",
+                Row::MasterVolume,
+                RowKind::Slider {
+                    min: 0.0,
+                    max: 100.0,
+                    step: 1.0,
+                    value: 70.0,
+                },
+            ),
+            (
+                "toolbar-toggle",
+                Row::MenuMusic,
+                RowKind::Toggle { value: true },
+            ),
+        ] {
+            match build(device, theme, size)
+                .and_then(|(scene, _)| toolbar_popup(device, &mut gpu, scene, size, row, kind))
+            {
+                Ok(frame) => frames.push((name.to_owned(), frame)),
+                Err(e) => {
+                    gpu.destroy(device);
+                    return Err(format!("{name}: {e}"));
+                }
+            }
+        }
+    }
     gpu.destroy(device);
     frames
+}
+
+/// The toolbar with the popup of the pinned `row` open, drawn over a plain background.
+fn toolbar_popup(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    mut scene: Scene,
+    size: Extent,
+    row: Row,
+    kind: RowKind,
+) -> Result<Frame, String> {
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let labels = ToolbarLabels {
+        settings: "Settings".to_owned(),
+        home: "Home".to_owned(),
+        player: "Player".to_owned(),
+        nothing_playing: "Nothing is playing".to_owned(),
+    };
+    let mut view = ToolbarView::new(registry, scene.theme, &labels);
+    view.lay_out_for(size.width as f32, size.height as f32);
+    let mut bar = Toolbar::new();
+    bar.set_pins(&[row as u16]);
+    bar.show_popup(0, widget_of(kind), 0);
+    scene.toolbar = Some((view, bar.frame(true, 12 * 60 + 51)));
+    shoot_frame(device, gpu, &mut scene, size)
 }
 
 /// The views and the shell for `theme`.
@@ -180,14 +241,20 @@ fn build(device: &mut Gl, theme: Theme, size: Extent) -> Result<(Scene, Driver),
         mods: Mods::default(),
         input: Input::Key(KEY_X),
     });
+    // A few settings off their defaults: their rows show the changed dot.
+    settings.audio.master_volume = 0.7;
+    settings.audio.menu_music = false;
     let rows = Rows::new(&settings);
     let (link, uploads, shown, _loader) =
         crate::skin_preview::spawn(&TextureLoaderConfig::new(device.limits()))
             .map_err(|e| format!("the skin preview loader: {e}"))?;
     let mut shell = ShellState::new(theme, size.width as f32, size.height as f32, 1.0)
         .with_settings(settings.clone())
-        .with_preview_link(link);
+        .with_preview_link(link)
+        .with_fonts(Arc::clone(&registry));
     shell.set_localizer(Arc::clone(&localizer));
+    // The output's rate, for the latency line under the buffer size.
+    shell.set_audio_rate(48_000);
     let scene = Scene {
         glyphs: glyph_atlas(
             Arc::clone(&registry),
@@ -207,6 +274,8 @@ fn build(device: &mut Gl, theme: Theme, size: Extent) -> Result<(Scene, Driver),
         theme,
         clock: 0,
         moved: 0,
+        frozen: false,
+        toolbar: None,
     };
     Ok((scene, Driver { shell, now: 0 }))
 }
@@ -244,6 +313,8 @@ fn states(
     if !driver.shell.settings_open() {
         return Err("the settings panel did not open".to_owned());
     }
+    // Whether a shot lets the animations end first: not while a hold is filling.
+    let settles = std::cell::Cell::new(true);
     let mut shoot = |name: &str,
                      driver: &mut Driver,
                      snapshot: &mut ShellSnapshot,
@@ -251,7 +322,9 @@ fn states(
                      device: &mut Gl,
                      gpu: &mut Gpu|
      -> Result<(), String> {
-        driver.settle(snapshot);
+        if settles.get() {
+            driver.settle(snapshot);
+        }
         scene.snapshot = std::mem::take(snapshot);
         let frame = shoot_frame(device, gpu, scene, size).map_err(|e| format!("{name}: {e}"));
         *snapshot = std::mem::take(&mut scene.snapshot);
@@ -263,6 +336,22 @@ fn states(
     shoot("general", driver, &mut snapshot, scene, device, gpu)?;
     driver.tab_to(1, &mut snapshot)?;
     shoot("audio", driver, &mut snapshot, scene, device, gpu)?;
+    // Delete held on the focused changed row: the reset button's ring fills.
+    driver.tick(&[key(KEY_DELETE, true)], &mut snapshot);
+    for _ in 0..30 {
+        driver.tick(&[], &mut snapshot);
+    }
+    settles.set(false);
+    // The draw clock reads what the update clock does for the hold.
+    scene.clock = driver.now;
+    scene.frozen = true;
+    shoot("reset-hold", driver, &mut snapshot, scene, device, gpu)?;
+    scene.frozen = false;
+    settles.set(true);
+    driver.tick(&[key(KEY_DELETE, false)], &mut snapshot);
+    // Down to the buffer size, which has the latency line under it.
+    driver.press(&[KEY_DOWN; 12], &mut snapshot);
+    shoot("audio-buffer", driver, &mut snapshot, scene, device, gpu)?;
     driver.tab_to(3, &mut snapshot)?;
     shoot("input", driver, &mut snapshot, scene, device, gpu)?;
 
@@ -371,7 +460,7 @@ fn shoot_frame(
         |device, gpu, scene| {
             // The clock runs for a while so that the fades (tabs, hover) end, then stops: the
             // frames, and the caret's blink with them, become still.
-            if scene.moved < MOVING_FRAMES {
+            if scene.moved < MOVING_FRAMES && !scene.frozen {
                 scene.moved += 1;
                 scene.clock += FRAME_NS;
             }
@@ -391,6 +480,21 @@ fn draw_panel(
     scene.shapes.clear();
     scene.text.clear();
     let mut split = None;
+    if let Some((view, frame)) = &mut scene.toolbar {
+        split = view.push(
+            &mut scene.shapes,
+            &mut scene.text,
+            &mut scene.glyphs,
+            &mut scene.settings,
+            frame,
+            &NowPlayingText::default(),
+            None,
+            width,
+            height,
+            scene.clock,
+            gpu.white,
+        );
+    }
     if let Some(panel) = &scene.snapshot.panel {
         push_backdrop(
             &mut scene.shapes,

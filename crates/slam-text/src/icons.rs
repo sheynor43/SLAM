@@ -350,11 +350,23 @@ pub enum Icon {
     Power,
     /// Magnifying glass.
     Search,
+    /// Bug.
+    Bug,
+    /// Document with a folded corner and text lines.
+    File,
+    /// Arrow leaving a box.
+    External,
+    /// Branching line between three nodes.
+    Branch,
+    /// Chevron pointing down.
+    Chevron,
+    /// Chevron pointing up.
+    ChevronUp,
 }
 
 impl Icon {
     /// Every icon, by glyph id.
-    pub const ALL: [Icon; 24] = [
+    pub const ALL: [Icon; 30] = [
         Icon::Audio,
         Icon::Offset,
         Icon::Keys,
@@ -379,6 +391,12 @@ impl Icon {
         Icon::Random,
         Icon::Power,
         Icon::Search,
+        Icon::Bug,
+        Icon::File,
+        Icon::External,
+        Icon::Branch,
+        Icon::Chevron,
+        Icon::ChevronUp,
     ];
 
     /// The glyph id of this icon.
@@ -418,6 +436,12 @@ impl Icon {
             Icon::Random => die(&mut c),
             Icon::Power => power(&mut c),
             Icon::Search => search(&mut c),
+            Icon::Bug => bug(&mut c),
+            Icon::File => file(&mut c),
+            Icon::External => external(&mut c),
+            Icon::Branch => branch(&mut c),
+            Icon::Chevron => chevron(&mut c, false),
+            Icon::ChevronUp => chevron(&mut c, true),
         }
         c
     }
@@ -713,6 +737,66 @@ fn search(c: &mut Canvas) {
     c.fill(capsule([15.6, 15.6], [20.2, 20.2], 1.35));
 }
 
+fn bug(c: &mut Canvas) {
+    c.fill(circle(12.0, 6.6, 3.0));
+    c.fill(rrect(7.4, 8.6, 9.2, 12.4, 4.6));
+    c.hole(capsule([12.0, 11.4], [12.0, 18.0], 0.9));
+    for side in [-1.0f32, 1.0] {
+        let x = |v: f32| 12.0 + side * v;
+        c.fill(capsule([x(2.0), 4.4], [x(4.2), 2.4], 1.4));
+        c.fill(capsule([x(4.6), 11.6], [x(8.4), 9.6], 1.5));
+        c.fill(capsule([x(4.6), 14.8], [x(8.6), 14.8], 1.5));
+        c.fill(capsule([x(4.6), 18.0], [x(8.2), 20.0], 1.5));
+    }
+}
+
+fn file(c: &mut Canvas) {
+    c.fill(rpoly(
+        &[
+            [5.0, 2.5],
+            [14.0, 2.5],
+            [19.5, 8.0],
+            [19.5, 21.5],
+            [5.0, 21.5],
+        ],
+        1.6,
+    ));
+    // The folded corner.
+    c.hole(rpoly(&[[14.2, 4.6], [14.2, 7.8], [17.4, 7.8]], 0.4));
+    c.hole(rrect(8.0, 12.0, 8.5, 1.5, 0.75));
+    c.hole(rrect(8.0, 15.0, 8.5, 1.5, 0.75));
+    c.hole(rrect(8.0, 18.0, 5.0, 1.5, 0.75));
+}
+
+fn external(c: &mut Canvas) {
+    let w = 2.2;
+    let (a, b, d, e) = ([10.0, 5.0], [5.0, 5.0], [5.0, 19.0], [19.0, 19.0]);
+    c.fill(capsule(a, b, w));
+    c.fill(capsule(b, d, w));
+    c.fill(capsule(d, e, w));
+    c.fill(capsule(e, [19.0, 14.0], w));
+    c.fill(capsule([11.0, 13.0], [19.6, 4.4], w));
+    c.fill(capsule([14.6, 4.4], [19.6, 4.4], w));
+    c.fill(capsule([19.6, 4.4], [19.6, 9.4], w));
+}
+
+fn branch(c: &mut Canvas) {
+    for (x, y) in [(6.0, 5.0), (6.0, 19.0), (18.0, 6.0)] {
+        c.fill(circle(x, y, 3.2));
+        c.hole(circle(x, y, 1.4));
+    }
+    c.fill(capsule([6.0, 8.2], [6.0, 15.8], 2.0));
+    c.fill(capsule([18.0, 9.2], [18.0, 10.0], 2.0));
+    c.arc_band([12.0, 10.0], 6.0, 2.0, 0.0, 90.0);
+    c.fill(capsule([12.0, 16.0], [6.0, 16.0], 2.0));
+}
+
+fn chevron(c: &mut Canvas, up: bool) {
+    let y = |v: f32| if up { 24.0 - v } else { v };
+    c.fill(capsule([6.0, y(9.0)], [12.0, y(15.0)], 2.4));
+    c.fill(capsule([12.0, y(15.0)], [18.0, y(9.0)], 2.4));
+}
+
 fn die(c: &mut Canvas) {
     c.fill(rrect(3.0, 3.0, 18.0, 18.0, 4.4));
     for (x, y) in [
@@ -746,7 +830,10 @@ mod tests {
                 icon.bounds()
             );
             // Big enough to read, and centred within a grid unit and a half.
-            assert!(x1 - x0 > 12.0 && y1 - y0 > 12.0, "{icon:?} too small");
+            assert!(
+                (x1 - x0).max(y1 - y0) > 12.0 && (x1 - x0).min(y1 - y0) > 7.0,
+                "{icon:?} too small"
+            );
             let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
             assert!(
                 (cx - 12.0).abs() < 1.6 && (cy - 12.0).abs() < 1.6,
@@ -797,6 +884,26 @@ mod tests {
         // Clock: face filled, hands cut out.
         assert!(inside(Icon::Offset, 5.0, 12.0));
         assert!(!inside(Icon::Offset, 12.0, 8.0));
+        // Document: body filled, a text line cut out, outside empty.
+        assert!(inside(Icon::File, 7.0, 6.0));
+        assert!(!inside(Icon::File, 12.0, 12.75));
+        assert!(!inside(Icon::File, 2.0, 12.0));
+        // Bug: body filled, the centre line cut out.
+        assert!(inside(Icon::Bug, 9.0, 16.0));
+        assert!(!inside(Icon::Bug, 12.0, 15.0));
+        // External: the box has an open top right corner, the arrow runs through it.
+        assert!(inside(Icon::External, 5.0, 12.0));
+        assert!(!inside(Icon::External, 16.0, 12.0));
+        assert!(inside(Icon::External, 15.0, 8.8));
+        // Branch: nodes are rings joined by lines.
+        assert!(inside(Icon::Branch, 6.0, 2.4));
+        assert!(!inside(Icon::Branch, 6.0, 5.0));
+        assert!(inside(Icon::Branch, 6.0, 12.0));
+        // Chevron: the tip is filled, the space above it is not.
+        assert!(inside(Icon::Chevron, 12.0, 14.0));
+        assert!(!inside(Icon::Chevron, 12.0, 8.0));
+        assert!(inside(Icon::ChevronUp, 12.0, 10.0));
+        assert!(!inside(Icon::ChevronUp, 12.0, 16.0));
     }
 
     #[test]

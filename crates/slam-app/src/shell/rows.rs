@@ -298,6 +298,9 @@ pub enum Row {
     /// The output device, applied at the next start (#286).
     Device,
     BufferFrames,
+    /// The output latency the buffer size gives, a line under its control: its name is
+    /// the computed text (see [`latency_text`]).
+    BufferLatency,
     GlobalOffset,
     /// The button that opens the key bindings page (ADR-0210); its summary counts the
     /// actions and the conflicts.
@@ -517,7 +520,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 144] = [
+    pub const ALL: [Row; 145] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -531,6 +534,7 @@ impl Row {
         Row::Backend,
         Row::Device,
         Row::BufferFrames,
+        Row::BufferLatency,
         Row::GlobalOffset,
         Row::KeyBindings,
         Row::MouseButtons,
@@ -788,7 +792,7 @@ impl Row {
     pub fn icon(self) -> Option<ButtonIcon> {
         let icon = match self {
             Row::OpenDataFolder | Row::SongsFolder => Icon::Library,
-            Row::OpenLogFile => Icon::Note,
+            Row::OpenLogFile => Icon::File,
             Row::UpdatesStatus => Icon::Reset,
             Row::UpdatesInstall => Icon::Plus,
             Row::UpdatesRestart => Icon::Power,
@@ -796,9 +800,9 @@ impl Row {
             Row::ResetKeys | Row::ResetAll => Icon::Reset,
             Row::SkinBuilder => Icon::Skin,
             Row::HudLayouts => Icon::Layout,
-            Row::FeedbackBug => Icon::Pin,
+            Row::FeedbackBug => Icon::Bug,
             Row::FeedbackFeature => Icon::Mods,
-            Row::FeedbackHome => Icon::Home,
+            Row::FeedbackHome => Icon::Branch,
             _ => return None,
         };
         Some(ButtonIcon::Msdf(icon))
@@ -850,7 +854,9 @@ impl Row {
             }
             Row::MenuMusic | Row::MenuMusicVolume => "settings-group-main-menu",
             Row::HitsoundDelay | Row::PositionalHitsoundsLevel => "settings-group-hitsounds",
-            Row::Backend | Row::Device | Row::BufferFrames => "settings-group-device",
+            Row::Backend | Row::Device | Row::BufferFrames | Row::BufferLatency => {
+                "settings-group-device"
+            }
             Row::GlobalOffset => "settings-group-offset",
             Row::KeyBindings => "settings-group-bindings",
             Row::MouseButtons
@@ -984,7 +990,8 @@ impl Row {
             | Row::PositionalHitsoundsLevel
             | Row::Backend
             | Row::Device
-            | Row::BufferFrames => section::AUDIO,
+            | Row::BufferFrames
+            | Row::BufferLatency => section::AUDIO,
             Row::GlobalOffset => section::OFFSET,
             Row::KeyBindings
             | Row::MouseButtons
@@ -1137,6 +1144,7 @@ impl Row {
             Row::Backend => "settings-audio-backend",
             Row::Device => "settings-audio-device",
             Row::BufferFrames => "settings-audio-buffer",
+            Row::BufferLatency => "settings-audio-latency-note",
             Row::GlobalOffset => "settings-offset-global",
             Row::KeyBindings => "settings-keys-edit-bindings",
             Row::MouseButtons => "settings-keys-mouse-buttons",
@@ -1309,6 +1317,10 @@ pub struct Rows {
     /// Height of the window's title bar in points, as the window last reported it
     /// (ADR-0073).
     title_bar: i32,
+    /// The settings every row's default value is read from.
+    defaults: Box<Settings>,
+    /// Per row: its hint is a single line as the panel lays it out ([`Rows::set_short_hints`]).
+    short_hints: Vec<bool>,
 }
 
 /// An option of the output device row (#286).
@@ -1584,6 +1596,34 @@ fn with_current<T: PartialOrd + Copy>(presets: &[T], current: T) -> Vec<T> {
     list
 }
 
+/// `value` with at most one decimal and the language's separator.
+fn one_decimal(localizer: &Localizer, value: f64) -> String {
+    let text = format!("{value:.1}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    let separator = localizer.format("number-decimal-separator", None);
+    text.replace('.', &separator)
+}
+
+/// The latency line under the buffer size (ADR-0210): the time `frames` frames take at
+/// `rate` hertz, "≈1.3 ms of output latency at 48 kHz". A rate of 0 (the output is not
+/// open yet) is assumed to be 48 kHz, and not named.
+pub fn latency_text(localizer: &Localizer, frames: u32, rate: u32) -> String {
+    let known = rate > 0;
+    let hertz = if known { rate } else { 48_000 };
+    let ms = f64::from(frames) * 1000.0 / f64::from(hertz);
+    let mut args = FluentArgs::new();
+    args.set("ms", one_decimal(localizer, ms));
+    if !known {
+        return localizer
+            .format("settings-audio-latency-unknown", Some(&args))
+            .into_owned();
+    }
+    args.set("rate", one_decimal(localizer, f64::from(hertz) / 1000.0));
+    localizer
+        .format("settings-audio-latency", Some(&args))
+        .into_owned()
+}
+
 impl Rows {
     pub fn new(settings: &Settings) -> Rows {
         let mut backends: Vec<Option<String>> = std::iter::once(None)
@@ -1625,7 +1665,66 @@ impl Rows {
             layouts: Vec::new(),
             displays: Box::default(),
             title_bar: 0,
+            defaults: Box::default(),
+            short_hints: Vec::new(),
         }
+    }
+
+    /// The value of the row `row` (a screen row index) in the default settings, if it is one
+    /// the player can put back with the row's reset button: a toggle, slider or choice whose
+    /// options are not the machine's (the backend, device, display and sizes) or the
+    /// language's, which switches behind a curtain.
+    pub fn default_value(&self, row: usize) -> Option<RowValue> {
+        let row = *Row::ALL.get(row)?;
+        if matches!(
+            row,
+            Row::Backend
+                | Row::Device
+                | Row::Display
+                | Row::FullscreenSize
+                | Row::WindowedSize
+                | Row::Language
+        ) {
+            return None;
+        }
+        match self.kind(row, &self.defaults) {
+            RowKind::Toggle { value } => Some(RowValue::Toggle(value)),
+            RowKind::Slider { value, .. } => Some(RowValue::Slider(value)),
+            RowKind::Dropdown { selected, .. } | RowKind::Segmented { selected, .. } => {
+                Some(RowValue::Choice(selected))
+            }
+            _ => None,
+        }
+    }
+
+    /// Tells which rows' hints are a single line (measured by [`slam_ui::settings_screen::short_hints`]),
+    /// which [`Rows::refresh`] gives the screen.
+    pub fn set_short_hints(&mut self, short: Vec<bool>) {
+        self.short_hints = short;
+    }
+
+    /// Whether screen row `row` has a default and `settings` hold another value for it.
+    pub fn is_changed(&self, row: usize, settings: &Settings) -> bool {
+        let Some(default) = self.default_value(row) else {
+            return false;
+        };
+        let now = match self.kind(Row::ALL[row], settings) {
+            RowKind::Toggle { value } => RowValue::Toggle(value),
+            RowKind::Slider { value, .. } => RowValue::Slider(value),
+            RowKind::Dropdown { selected, .. } | RowKind::Segmented { selected, .. } => {
+                RowValue::Choice(selected)
+            }
+            _ => return false,
+        };
+        now != default
+    }
+
+    /// Puts screen row `row` of `settings` back to its default; the value it now has, if the
+    /// row has a default.
+    pub fn reset(&self, settings: &mut Settings, row: usize) -> Option<RowValue> {
+        let value = self.default_value(row)?;
+        self.apply(settings, row, value);
+        Some(value)
     }
 
     /// The rows with the output devices the backend lists, `saved` being the chosen one
@@ -1876,7 +1975,7 @@ impl Rows {
                 Channel::ALL.len(),
                 Channel::ALL.iter().position(|c| *c == s.updates.channel),
             ),
-            Row::NotFullscreenNote => RowKind::Note,
+            Row::NotFullscreenNote | Row::BufferLatency => RowKind::Note,
             Row::SkinPreview => RowKind::Strip,
             Row::UpdatesVersion => RowKind::Status {
                 tones: &super::updates::BADGE_TONES,
@@ -2723,6 +2822,8 @@ impl Rows {
         let high_precision = settings.input.high_precision_mouse;
         let mode = settings.window.mode;
         for (i, row) in Row::ALL.iter().enumerate() {
+            screen.set_changed(i, self.is_changed(i, settings));
+            screen.set_short_hint(i, self.short_hints.get(i).copied().unwrap_or(false));
             match row {
                 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Overlays/Settings/Sections/Graphics/LayoutSettings.cs (updateDisplaySettingsVisibility, updateScreenModeWarning)
                 Row::NotFullscreenNote => screen.set_hidden(i, mode == WindowMode::Fullscreen),
@@ -3060,7 +3161,7 @@ impl Rows {
                     zero_text,
                     hint,
                     // The status line takes the state's text (ADR-0185).
-                    dynamic_label: *row == Row::UpdatesStatus,
+                    dynamic_label: matches!(row, Row::UpdatesStatus | Row::BufferLatency),
                 }
             })
             .chain(super::otd::labels(localizer))
@@ -5032,5 +5133,123 @@ mod tests {
         assert_eq!(Row::OpenLogFile.group(), Row::OpenDataFolder.group());
         assert_eq!(Row::ResetAll.group(), "settings-group-danger-zone");
         assert_eq!(*Row::ALL.last().unwrap(), Row::ResetAll);
+    }
+
+    #[test]
+    fn rows_know_their_defaults_and_can_be_put_back() {
+        let (rows, mut s) = rows();
+        let master = index(Row::MasterVolume);
+        let menu_music = index(Row::MenuMusic);
+        let channel = index(Row::UpdatesChannel);
+        for row in [master, menu_music, channel] {
+            assert!(!rows.is_changed(row, &s));
+        }
+        s.audio.master_volume = 0.5;
+        s.audio.menu_music = !s.audio.menu_music;
+        s.updates.channel = Channel::ALL[Channel::ALL.len() - 1];
+        let default_channel = Settings::default().updates.channel;
+        assert_ne!(s.updates.channel, default_channel);
+        for row in [master, menu_music, channel] {
+            assert!(rows.is_changed(row, &s), "{row}");
+        }
+        assert_eq!(
+            rows.reset(&mut s, master),
+            Some(RowValue::Slider(
+                (Settings::default().audio.master_volume * 100.0).round()
+            ))
+        );
+        assert_eq!(
+            s.audio.master_volume,
+            Settings::default().audio.master_volume
+        );
+        assert!(rows.reset(&mut s, menu_music).is_some());
+        assert!(rows.reset(&mut s, channel).is_some());
+        assert_eq!(s.updates.channel, default_channel);
+        for row in [master, menu_music, channel] {
+            assert!(!rows.is_changed(row, &s));
+        }
+    }
+
+    #[test]
+    fn rows_without_a_value_or_with_the_machines_own_have_no_reset() {
+        let (rows, mut s) = rows();
+        for row in [
+            Row::OpenDataFolder,
+            Row::NotFullscreenNote,
+            Row::BufferLatency,
+            Row::ResetAll,
+            Row::LeftKey1,
+            Row::Language,
+            Row::Device,
+            Row::Backend,
+            Row::Display,
+        ] {
+            assert_eq!(rows.default_value(index(row)), None, "{row:?}");
+            assert!(!rows.is_changed(index(row), &s));
+            assert_eq!(rows.reset(&mut s, index(row)), None);
+        }
+        assert_eq!(rows.default_value(Row::ALL.len() + 5), None);
+    }
+
+    #[test]
+    fn refresh_flags_the_changed_rows_on_the_screen() {
+        let (mut rows, mut s) = rows();
+        s.audio.music_volume = 0.1;
+        let mut screen = SettingsScreen::new(&rows.specs(&s), SECTIONS);
+        rows.set_short_hints(vec![true; Row::ALL.len()]);
+        rows.refresh(&mut screen, &s);
+        assert!(screen.is_changed(index(Row::MusicVolume)));
+        assert!(!screen.is_changed(index(Row::MasterVolume)));
+        assert!(screen.is_short_hint(index(Row::MenuMusic)));
+        // The reset button's action puts the default back, and the flag goes.
+        rows.reset(&mut s, index(Row::MusicVolume));
+        rows.refresh(&mut screen, &s);
+        assert!(!screen.is_changed(index(Row::MusicVolume)));
+    }
+
+    #[test]
+    fn the_latency_line_is_worded_in_both_languages_with_the_rate_or_without() {
+        let localizer = Localizer::builtin().unwrap();
+        assert_eq!(
+            latency_text(&localizer, 64, 48_000),
+            "\u{2248}1.3 ms of output latency at 48 kHz"
+        );
+        assert_eq!(
+            latency_text(&localizer, 64, 44_100),
+            "\u{2248}1.5 ms of output latency at 44.1 kHz"
+        );
+        // The rate is not known: it is not named.
+        assert_eq!(
+            latency_text(&localizer, 480, 0),
+            "\u{2248}10 ms of output latency"
+        );
+        localizer.set_language("ru").unwrap();
+        assert_eq!(
+            latency_text(&localizer, 64, 44_100),
+            "\u{2248}1,5 \u{43c}\u{441} \u{437}\u{430}\u{434}\u{435}\u{440}\u{436}\u{43a}\u{438} \u{432}\u{44b}\u{432}\u{43e}\u{434}\u{430} \u{43f}\u{440}\u{438} 44,1 \u{43a}\u{413}\u{446}"
+        );
+    }
+
+    #[test]
+    fn the_latency_row_is_a_dynamic_note_under_the_buffer_size() {
+        let (rows, _) = rows();
+        let localizer = Localizer::builtin().unwrap();
+        let labels = rows.labels(&localizer);
+        let latency = index(Row::BufferLatency);
+        assert_eq!(latency, index(Row::BufferFrames) + 1);
+        assert!(labels.rows[latency].dynamic_label);
+        assert_eq!(Row::BufferLatency.group(), Row::BufferFrames.group());
+        assert_eq!(Row::BufferLatency.section(), section::AUDIO);
+    }
+
+    #[test]
+    fn the_new_icons_mark_the_log_the_bug_and_the_project() {
+        let icon = |row: Row| row.icon();
+        assert_eq!(icon(Row::OpenLogFile), Some(ButtonIcon::Msdf(Icon::File)));
+        assert_eq!(icon(Row::FeedbackBug), Some(ButtonIcon::Msdf(Icon::Bug)));
+        assert_eq!(
+            icon(Row::FeedbackHome),
+            Some(ButtonIcon::Msdf(Icon::Branch))
+        );
     }
 }

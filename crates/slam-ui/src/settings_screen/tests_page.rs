@@ -364,3 +364,25 @@ fn hiding_and_the_page_state_are_part_of_the_screen_without_allocating() {
     open(&mut s);
     assert!(matches!(s.widget(RESET), Some(RowWidget::Hold(_))));
 }
+
+#[test]
+fn the_strip_keeps_the_section_of_the_nav_row_on_the_page() {
+    let main = |section, kind, group| RowSpec {
+        section,
+        kind,
+        restart_required: false,
+        group,
+    };
+    let rows = [
+        main(0, RowKind::Toggle { value: false }, 0),
+        main(1, RowKind::Nav, 1),
+        bind(2, KeyValue::Key(22), false),
+    ];
+    let mut s = SettingsScreen::new(&rows, 2);
+    s.focus = 1;
+    assert_eq!(input(&mut s, SettingsInput::Activate), None);
+    assert!(s.page_open());
+    assert_eq!(s.snapshot().section, 1);
+    s.close_page();
+    assert!(!s.snapshot().page);
+}

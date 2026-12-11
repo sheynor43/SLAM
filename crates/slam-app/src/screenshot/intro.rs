@@ -52,23 +52,31 @@ pub(crate) fn with_headless_gl<T: Send + 'static>(
     let context = window
         .create_gl_context_with(PriorityRequest::Default)
         .map_err(|e| e.to_string())?;
-    let (result, surface) = std::thread::spawn(move || {
-        let mut device = match GlDevice::new(SdlGlSurface(context), GlDebug::Off) {
-            Ok(device) => device,
-            Err(e) => return (Err(format!("OpenGL: {e}")), None),
-        };
-        let result = work(&mut device);
-        match device.into_surface() {
-            Ok(surface) => (result, Some(surface)),
-            Err(e) => (result.and(Err(format!("releasing the context: {e}"))), None),
-        }
-    })
-    .join()
-    .map_err(|_| "the draw thread panicked".to_owned())?;
+    // The shell's frames in a debug build are big: the default 2 MiB is not enough for it.
+    let worker = std::thread::Builder::new()
+        .stack_size(DRAW_STACK)
+        .spawn(move || {
+            let mut device = match GlDevice::new(SdlGlSurface(context), GlDebug::Off) {
+                Ok(device) => device,
+                Err(e) => return (Err(format!("OpenGL: {e}")), None),
+            };
+            let result = work(&mut device);
+            match device.into_surface() {
+                Ok(surface) => (result, Some(surface)),
+                Err(e) => (result.and(Err(format!("releasing the context: {e}"))), None),
+            }
+        });
+    let (result, surface) = worker
+        .map_err(|e| format!("the draw thread did not start: {e}"))?
+        .join()
+        .map_err(|_| "the draw thread panicked".to_owned())?;
     drop(surface);
     drop(window);
     result
 }
+
+/// Stack of the thread the frames are drawn on.
+const DRAW_STACK: usize = 16 << 20;
 
 /// The GPU side: textures and the three sprite renderers the shell draws with.
 pub(crate) struct Gpu {

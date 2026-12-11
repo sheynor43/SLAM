@@ -1423,3 +1423,95 @@ fn the_key_bindings_page_runs_and_draws_without_allocating() {
         }
     });
 }
+
+/// The changed dots, the reset button with its ring filling, and the holds of both keyboard
+/// and pointer run without touching the allocator once warm.
+#[test]
+fn the_changed_dots_and_the_reset_button_run_without_allocating() {
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let limits = Limits {
+        max_texture_size: 4096,
+        max_uniform_block_size: 16384,
+        max_uniform_buffer_slots: 12,
+        max_texture_slots: 16,
+    };
+    let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(limits)).unwrap();
+    let theme = Theme::default();
+    let specs = rows();
+    let mut screen = SettingsScreen::new(&specs, 3);
+    let mut view = SettingsView::new(registry, theme, &specs, &labels());
+    let white = AtlasRegion {
+        texture: TextureId(0),
+        origin: Origin::new(0, 0),
+        size: Extent::new(1, 1),
+        uv: UvRect {
+            u0: 0.0,
+            v0: 0.0,
+            u1: 1.0,
+            v1: 1.0,
+        },
+    };
+    let (mut shapes, mut text) = (
+        ShapeBatch::with_capacity(2048),
+        SpriteBatch::with_capacity(1024),
+    );
+    let pose = Pose {
+        opacity: 1.0,
+        offset: 0.0,
+        scale: 1.0,
+    };
+    let layout = SettingsLayout::new(1280.0, 720.0, &theme);
+    let mut now = 0_u64;
+    let mut frame = |screen: &SettingsScreen, glyphs: &mut _, now: u64| {
+        shapes.clear();
+        text.clear();
+        view.push(
+            &mut shapes,
+            &mut text,
+            glyphs,
+            1280.0,
+            720.0,
+            &screen.snapshot(),
+            pose,
+            white,
+            now,
+        );
+    };
+    for row in 0..3 {
+        screen.set_changed(row, true);
+    }
+    let mut round = |screen: &mut SettingsScreen, glyphs: &mut _, now: &mut u64| {
+        for input in [
+            SettingsInput::ResetRow,
+            SettingsInput::ResetRowRelease,
+            SettingsInput::Down,
+            SettingsInput::ResetRow,
+        ] {
+            *now += 137_000_000;
+            std::hint::black_box(screen.tick(*now, &layout));
+            std::hint::black_box(screen.input(input, &layout));
+            frame(screen, glyphs, *now);
+        }
+        // The hold fills over several frames, and the pointer takes over.
+        for _ in 0..10 {
+            *now += 90_000_000;
+            std::hint::black_box(screen.tick(*now, &layout));
+            frame(screen, glyphs, *now);
+        }
+        screen.input(SettingsInput::ResetRowRelease, &layout);
+        screen.input(SettingsInput::PointerMove { x: 400.0, y: 200.0 }, &layout);
+        screen.input(SettingsInput::PointerPress { x: 400.0, y: 200.0 }, &layout);
+        screen.input(SettingsInput::PointerRelease, &layout);
+        screen.input(SettingsInput::Up, &layout);
+        frame(screen, glyphs, *now);
+    };
+    for _ in 0..3 {
+        round(&mut screen, &mut glyphs, &mut now);
+    }
+    assert_no_alloc(|| {
+        for _ in 0..20 {
+            round(&mut screen, &mut glyphs, &mut now);
+        }
+    });
+    assert!(shapes.len() >= 3);
+}

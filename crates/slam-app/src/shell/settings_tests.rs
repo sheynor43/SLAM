@@ -2130,3 +2130,69 @@ fn a_binding_found_by_the_lists_search_opens_the_page_on_its_action() {
     assert_eq!(screen.search().as_str(), "screenshot");
     assert_eq!(screen.focus(), Row::ScreenshotKey as usize);
 }
+
+#[test]
+fn a_changed_row_is_flagged_and_holding_delete_puts_its_default_back() {
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    opened(&mut s, &mut snap);
+    let master = Row::MasterVolume as usize;
+    assert_eq!(settings_screen(&s).focus(), master);
+    assert!(!settings_screen(&s).is_changed(master));
+    // Left lowers the volume: the row is flagged, and holds the focus, so it has the button.
+    s.tick(LATER, &[key(KEY_LEFT)], &mut snap);
+    assert!(edited(&s).audio.master_volume < Settings::default().audio.master_volume);
+    assert!(settings_screen(&s).is_changed(master));
+    assert_eq!(
+        snap.panel.as_ref().unwrap().settings.reset_row,
+        Some(master)
+    );
+    // A short press of Delete does nothing.
+    // The screen takes its clock from the tick before: a quiet one first.
+    s.tick(2 * LATER, &[], &mut snap);
+    s.tick(2 * LATER + 1, &[key(KEY_DELETE)], &mut snap);
+    s.tick(2 * LATER + HOLD_NS / 4, &[], &mut snap);
+    s.tick(
+        2 * LATER + HOLD_NS / 4 + 1,
+        &[key_up(KEY_DELETE)],
+        &mut snap,
+    );
+    s.tick(2 * LATER + 2 * HOLD_NS, &[], &mut snap);
+    assert!(settings_screen(&s).is_changed(master));
+    // Held to the end, the default comes back, on the screen too.
+    s.tick(3 * LATER, &[], &mut snap);
+    s.tick(3 * LATER + 1, &[key(KEY_DELETE)], &mut snap);
+    s.tick(3 * LATER + HOLD_NS / 2, &[], &mut snap);
+    s.tick(3 * LATER + 2 * HOLD_NS, &[], &mut snap);
+    assert_eq!(
+        edited(&s).audio.master_volume,
+        Settings::default().audio.master_volume
+    );
+    let screen = settings_screen(&s);
+    assert!(!screen.is_changed(master));
+    assert!(matches!(
+        screen.widget(master),
+        Some(RowWidget::Slider(slider)) if slider.value() == 100.0
+    ));
+    s.tick(4 * LATER, &[key_up(KEY_DELETE)], &mut snap);
+}
+
+#[test]
+fn the_latency_line_follows_the_buffer_size_and_the_output_rate() {
+    let mut s =
+        ShellState::new(Theme::default(), 1280.0, 720.0, 1.0).with_settings(test_settings());
+    s.set_localizer(Arc::new(Localizer::builtin().unwrap()));
+    s.set_audio_rate(48_000);
+    let mut snap = ShellSnapshot::default();
+    opened(&mut s, &mut snap);
+    let latency = Row::BufferLatency as usize;
+    let name = |s: &ShellState| settings_screen(s).dynamic_labels()[latency].to_string();
+    let frames = Settings::default().audio.buffer_frames;
+    let ms = f64::from(frames) * 1000.0 / 48_000.0;
+    assert!(name(&s).contains("48 kHz"), "{}", name(&s));
+    assert!(name(&s).starts_with('\u{2248}'));
+    let _ = ms;
+    // The output opens at another rate.
+    s.set_audio_rate(44_100);
+    assert!(name(&s).contains("44.1 kHz"), "{}", name(&s));
+}

@@ -93,7 +93,7 @@ fn settings_frames() {
     let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-shots");
     std::fs::create_dir_all(&out).unwrap();
     let frames = render_settings((1920, 1080), false).unwrap_or_else(|e| panic!("settings: {e}"));
-    assert_eq!(frames.len(), 11);
+    assert_eq!(frames.len(), 15);
     for (name, frame) in &frames {
         frame.write_png(&out.join(format!("{name}.png"))).unwrap();
     }

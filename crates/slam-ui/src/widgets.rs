@@ -39,8 +39,13 @@ pub use button::{
 pub use dropdown::{
     Dropdown, DropdownAction, DropdownInput, DropdownLayout, DropdownView, MAX_VISIBLE_OPTIONS,
 };
-pub use focus::{push_changed_dot, push_focus_ring, push_focus_ring_rounded};
-pub use hold::{HoldAction, HoldConfirm, HoldInput, HoldLayout, HoldShape, HoldView, RING_DOTS};
+pub use focus::{
+    DASHED_OUTLINE_MAX, push_changed_dot, push_dashed_outline, push_focus_ring,
+    push_focus_ring_rounded,
+};
+pub use hold::{
+    HoldAction, HoldConfirm, HoldInput, HoldLayout, HoldShape, HoldView, RING_SEGMENTS,
+};
 pub use keybind::{KeyBind, KeyBindAction, KeyBindInput, KeyBindLayout, KeyBindView};
 pub use segmented::{
     MAX_SEGMENTS, Segmented, SegmentedAction, SegmentedInput, SegmentedLayout, SegmentedView,

@@ -413,7 +413,8 @@ pub struct ButtonView {
     ring: HoldView,
     /// A big button: its content from the left edge, a larger text, and a mark at the right.
     left: bool,
-    mark: Line,
+    /// The arrow-out-of-a-box icon at the right: the button opens something outside the game.
+    external: bool,
     /// How far the hover has come, 0 to 1: the fill fades between its idle and hovered colours.
     hover: Towards,
 }
@@ -449,7 +450,7 @@ impl ButtonView {
             hold: HoldView::new(theme, HoldShape::Bar),
             ring: HoldView::new(theme, HoldShape::Ring),
             left: false,
-            mark: Line::new(""),
+            external: false,
             hover: Towards::rest(0.0, 0),
             theme,
         };
@@ -458,10 +459,11 @@ impl ButtonView {
     }
 
     /// A big button (ADR-0210): the icon and the text from the left edge, in the size of
-    /// widget texts, and `mark` (an arrow for what opens outside the game) at the right.
-    pub fn left_aligned(mut self, mark: Option<char>) -> ButtonView {
+    /// widget texts, and, if `external`, the arrow-out-of-a-box icon at the right (for what
+    /// opens outside the game).
+    pub fn left_aligned(mut self, external: bool) -> ButtonView {
         self.left = true;
-        self.mark = Line::new(&mark.map(String::from).unwrap_or_default());
+        self.external = external;
         self.lay_out();
         self
     }
@@ -503,8 +505,14 @@ impl ButtonView {
         if matches!(self.icon, Some(ButtonIcon::Char(_))) {
             self.type_setter.lay_out_face(&mut self.glyph, face);
         }
-        if !self.mark.text.is_empty() {
-            self.type_setter.lay_out_face(&mut self.mark, face);
+    }
+
+    /// The side of the external icon's box: its drawing fills three quarters of it.
+    fn mark_side(&self) -> f32 {
+        if self.external {
+            self.face().size * 1.25
+        } else {
+            0.0
         }
     }
 
@@ -540,7 +548,6 @@ impl ButtonView {
             .glyphs()
             .iter()
             .chain(self.glyph.layout.glyphs())
-            .chain(self.mark.layout.glyphs())
             .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
             .count()
     }
@@ -564,10 +571,10 @@ impl ButtonView {
         let width = if icon_only {
             0.0
         } else {
-            let mark = if self.mark.text.is_empty() {
-                0.0
+            let mark = if self.external {
+                self.mark_side() + pad
             } else {
-                self.mark.layout.width() + pad
+                0.0
             };
             (layout.bounds.width - 2.0 * pad - self.icon_side() - self.gap() - mark).max(0.0)
         };
@@ -674,12 +681,15 @@ impl ButtonView {
             ];
             crate::text::push_text(text, &self.label.layout, position, ink, glyphs, theme);
         }
-        if !self.mark.text.is_empty() {
-            let position = [
-                plate.x + plate.width - pad - self.mark.layout.width(),
-                plate.y + (plate.height - self.mark.layout.height()) / 2.0,
-            ];
-            crate::text::push_text(text, &self.mark.layout, position, ink, glyphs, theme);
+        if self.external {
+            let side = self.mark_side();
+            let rect = Rect {
+                x: plate.x + plate.width - pad - side * 0.9,
+                y: plate.y,
+                width: side,
+                height: plate.height,
+            };
+            push_icon(text, glyphs, &rect, 1.0, ink, Icon::External, theme);
         }
     }
 }

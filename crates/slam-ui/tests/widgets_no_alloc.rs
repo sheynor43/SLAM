@@ -447,3 +447,39 @@ fn the_text_field_and_the_small_views_do_not_allocate_once_warm() {
         }
     });
 }
+
+/// The hold ring (a smooth arc of short bars) and the dashed outline of an empty slot write
+/// only into a batch that has room.
+#[test]
+fn the_hold_ring_and_the_dashed_outline_do_not_allocate() {
+    use slam_ui::widgets::{
+        DASHED_OUTLINE_MAX, HoldConfirm, HoldInput, HoldLayout, HoldShape, HoldView, RING_SEGMENTS,
+        push_dashed_outline,
+    };
+    let theme = Theme::default();
+    let layout = HoldLayout {
+        bounds: BOUNDS,
+        scale: 1.0,
+    };
+    let mut hold = HoldConfirm::new(&theme);
+    hold.input(HoldInput::PointerPress { x: 120.0, y: 120.0 }, &layout, 0);
+    let ring = HoldView::new(theme, HoldShape::Ring);
+    let mut shapes = ShapeBatch::with_capacity(RING_SEGMENTS + 2 + DASHED_OUTLINE_MAX);
+    assert_no_alloc(|| {
+        for step in 0..20_u64 {
+            shapes.clear();
+            ring.push(
+                &mut shapes,
+                &hold,
+                &BOUNDS,
+                theme.error,
+                1.0,
+                step * 50_000_000,
+                white(),
+                1.0,
+            );
+            push_dashed_outline(&mut shapes, white(), &BOUNDS, 9.0, 1.5, theme.error);
+        }
+    });
+    assert!(shapes.len() > RING_SEGMENTS);
+}
