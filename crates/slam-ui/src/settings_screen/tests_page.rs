@@ -386,3 +386,47 @@ fn the_strip_keeps_the_section_of_the_nav_row_on_the_page() {
     s.close_page();
     assert!(!s.snapshot().page);
 }
+
+#[test]
+fn a_single_plate_row_names_itself_up_to_its_plate() {
+    use slam_text::FontRegistry;
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let long = "A binding name that is far too long for any column of the page at all. ".repeat(8);
+    let labels = SettingsLabels {
+        sections: vec!["A".to_owned()],
+        rows: (0..3)
+            .map(|_| RowLabels {
+                label: long.clone(),
+                ..RowLabels::default()
+            })
+            .collect(),
+        ..SettingsLabels::default()
+    };
+    let rows = [
+        bind(0, KeyValue::Key(22), false),
+        bind(0, KeyValue::Key(7), true),
+        bind(1, KeyValue::Key(7), false),
+    ];
+    let theme = Theme::default();
+    let mut view = SettingsView::new(registry, theme, &rows, &labels);
+    view.lay_out_for(1280.0, 720.0);
+    let layout = SettingsLayout::new(1280.0, 720.0, &theme.settings());
+    let inner = layout.inner(0, TOGGLE_CELLS);
+    let pad = theme.settings().widget_pad * layout.scale;
+    let (_, pair) = view.shown_label(0).unwrap();
+    let (_, single) = view.shown_label(2).unwrap();
+    // The name starts a pad in and ends before the first plate of its line.
+    let first_plate = layout.plate(0, 2).x - inner.x;
+    let only_plate = layout.plate(0, 1).x - inner.x;
+    assert!(pair + pad <= first_plate, "{pair} past {first_plate}");
+    assert!(single + pad <= only_plate, "{single} past {only_plate}");
+    // It reaches within a few gaps of that plate, not further off.
+    assert!(
+        single + 6.0 * pad > only_plate,
+        "{single} short of {only_plate}"
+    );
+    assert!(
+        pair + 6.0 * pad > first_plate,
+        "{pair} short of {first_plate}"
+    );
+}

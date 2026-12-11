@@ -551,12 +551,10 @@ impl KeyLines {
 /// The button row that shows a runtime text, such as a folder path.
 struct ValueButton {
     row: usize,
-    /// The text shown, cut from the left to fit the button; buffers reserved up front.
-    line: Line,
-    /// The whole text `line` was made from, to tell when it changes.
+    /// The text of the button when the value is empty ("Not selected").
+    fallback: String,
+    /// The value shown, to tell when it changes; buffer reserved up front.
     seen: String,
-    /// Width of the ellipsis at the widget text size.
-    ellipsis: f32,
 }
 
 /// Bytes reserved up front for the value text; longer ones are cut from the left first.
@@ -567,7 +565,6 @@ const ELLIPSIS: char = '\u{2026}';
 #[allow(clippy::large_enum_variant)]
 enum RowView {
     Key,
-    Button(Line),
     Note,
     Preview,
     Strip,
@@ -603,7 +600,7 @@ fn view_cells(view: &RowView, hinted: bool, short: bool) -> u16 {
         RowView::Bind if hinted => TOGGLE_HINT_CELLS,
         RowView::Bind => TOGGLE_CELLS,
         RowView::Status(_) => NOTE_CELLS,
-        RowView::Button(_) | RowView::Action(_) => BUTTON_CELLS,
+        RowView::Action(_) => BUTTON_CELLS,
         RowView::Tile(_) => TILE_CELLS,
         RowView::Toggle(_) if hinted && short => TOGGLE_SHORT_HINT_CELLS,
         RowView::Toggle(_) if hinted => TOGGLE_HINT_CELLS,
@@ -812,6 +809,9 @@ pub struct SettingsView {
     popup_labels: Vec<Line>,
     /// Per row: its section, its position in it and whether it needs a restart.
     meta: Vec<(usize, usize, bool)>,
+    /// How many plates a page row's line holds, counted at its name's row: 2 for the first
+    /// of a primary and alternative pair, 1 otherwise.
+    plate_count: Vec<u8>,
     views: Vec<RowView>,
     /// Per row: the lines of its hint, empty without one.
     hints: Vec<Vec<Line>>,
@@ -911,6 +911,18 @@ impl SettingsView {
             .enumerate()
             .map(|(i, spec)| (screen.section_of(i), screen.slot(i), spec.restart_required))
             .collect();
+        let plate_count = rows
+            .iter()
+            .enumerate()
+            .map(|(i, spec)| {
+                let pair = matches!(spec.kind, RowKind::Bind { alt: false, .. })
+                    && matches!(
+                        rows.get(i + 1).map(|next| &next.kind),
+                        Some(RowKind::Bind { alt: true, .. })
+                    );
+                if pair { 2 } else { 1 }
+            })
+            .collect();
         let views = rows
             .iter()
             .enumerate()
@@ -918,19 +930,20 @@ impl SettingsView {
                 let row = labels.rows.get(i).cloned().unwrap_or_default();
                 match spec.kind {
                     RowKind::Key { .. } => RowView::Key,
-                    RowKind::Button | RowKind::Primary | RowKind::Hold if row.shows_value => {
-                        RowView::Button(Line::new(&row.button))
-                    }
                     RowKind::Button | RowKind::Primary | RowKind::Hold => {
                         let text = if row.button.is_empty() {
                             &row.label
                         } else {
                             &row.button
                         };
-                        RowView::Action(
-                            ButtonView::new(Arc::clone(&registry), theme, text, row.icon)
-                                .left_aligned(row.external),
-                        )
+                        let view = ButtonView::new(Arc::clone(&registry), theme, text, row.icon)
+                            .left_aligned(row.external);
+                        // A button that shows a value, such as a folder path.
+                        RowView::Action(if row.shows_value {
+                            view.with_tail_cut(VALUE_CAPACITY)
+                        } else {
+                            view
+                        })
                     }
                     RowKind::Tile => RowView::Tile(LinkTileView::new(
                         Arc::clone(&registry),
@@ -993,15 +1006,10 @@ impl SettingsView {
             .enumerate()
             .zip(&labels.rows)
             .find(|(_, row)| row.shows_value)
-            .map(|((row, _), _)| {
-                let mut line = Line::new("");
-                line.text.reserve(VALUE_CAPACITY + ELLIPSIS.len_utf8());
-                ValueButton {
-                    row,
-                    line,
-                    seen: String::with_capacity(VALUE_CAPACITY + ELLIPSIS.len_utf8()),
-                    ellipsis: 0.0,
-                }
+            .map(|((row, _), _)| ValueButton {
+                row,
+                fallback: labels.rows[row].button.clone(),
+                seen: String::with_capacity(VALUE_CAPACITY + ELLIPSIS.len_utf8()),
             });
         let help = rows
             .iter()
@@ -1154,6 +1162,7 @@ impl SettingsView {
             dynamic_seen: 0,
             keys: KeyLines::new(&labels.keys),
             meta,
+            plate_count,
             views,
             hints: (0..rows.len())
                 .map(|i| {
@@ -1619,21 +1628,7 @@ impl SettingsView {
                 self.type_setter.lay_out_face(line, note);
             }
         }
-        for view in &mut self.views {
-            if let RowView::Button(line) = view {
-                // Button labels are Bold (ADR-0174).
-                self.type_setter
-                    .lay_out_face(line, self.theme.heading_face(text));
-            }
-        }
         self.cut_rows();
-        if let Some(value) = &mut self.value {
-            let mut probe = Line::new(&ELLIPSIS.to_string());
-            self.type_setter
-                .lay_out_face(&mut probe, self.theme.caption_face(scale));
-            value.ellipsis = probe.layout.width();
-        }
-        self.lay_out_value();
     }
 
     /// Cuts every row's name and hint lines to their boxes with an ellipsis (ADR-0210):
@@ -1650,7 +1645,11 @@ impl SettingsView {
             };
             let cells = view_cells(view, false, false);
             let inner = self.layout.inner(0, cells).width;
-            let plates = (2 * super::PLATE_CELLS) as f32 * self.layout.cell() + 2.0 * pad;
+            // The name stands left of the first plate of its line, a gap short of it
+            // (the name starts a pad into the row; the plates are a pad apart).
+            let count = f32::from(self.plate_count.get(i).copied().unwrap_or(1));
+            let plates =
+                count * super::PLATE_CELLS as f32 * self.layout.cell() + (count + 1.0) * pad;
             let nav = (NAV_CELLS as f32 + 6.0) * self.layout.cell();
             let mut room = match view {
                 RowView::Toggle(_) => inner - toggle_room,
@@ -1751,52 +1750,6 @@ impl SettingsView {
         }
     }
 
-    /// Lays the value text out, cut from the left with an ellipsis to fit its button. Reuses
-    /// the buffers.
-    fn lay_out_value(&mut self) {
-        let Some(value) = &mut self.value else {
-            return;
-        };
-        let face = self.theme.caption_face(self.layout.scale);
-        // Only the width is used, which is the same for every slot, so the row's position
-        // (which hiding rows changes) does not matter.
-        let avail = self.layout.widget(0).width - 2.0 * self.theme.widget_pad * self.layout.scale;
-        // Start from the end when the text is longer than the buffer.
-        let mut start = value.seen.len().saturating_sub(VALUE_CAPACITY);
-        while !value.seen.is_char_boundary(start) {
-            start += 1;
-        }
-        value.line.text.clear();
-        if start > 0 {
-            value.line.text.push(ELLIPSIS);
-        }
-        value.line.text.push_str(&value.seen[start..]);
-        self.type_setter.lay_out_face(&mut value.line, face);
-        let total = value.line.layout.width();
-        if total <= avail {
-            return;
-        }
-        // Drop the head until the rest and an ellipsis fit.
-        let need = total - (avail - value.ellipsis);
-        let cut = value
-            .line
-            .layout
-            .glyphs()
-            .iter()
-            .find(|g| g.x >= need)
-            .map_or(value.line.text.len(), |g| g.cluster as usize)
-            .min(value.line.text.len());
-        let mut cut = cut;
-        while !value.line.text.is_char_boundary(cut) {
-            cut += 1;
-        }
-        // `need` is positive, so the cut is past the first glyph (which may be an ellipsis
-        // already).
-        value.line.text.replace_range(..cut, "");
-        value.line.text.insert(0, ELLIPSIS);
-        self.type_setter.lay_out_face(&mut value.line, face);
-    }
-
     /// Exchanges `view` with the view of the dropdown row `row`; returns whether `row` is a
     /// dropdown (otherwise `view` is left as it is). The caller frees the old view off the
     /// hot paths. Does not allocate; the new view lays itself out again at the current
@@ -1869,25 +1822,10 @@ impl SettingsView {
                     RowView::Segmented(v) => v.request_glyphs(glyphs),
                     RowView::Action(v) => v.request_glyphs(glyphs),
                     RowView::Tile(v) => v.request_glyphs(glyphs),
-                    RowView::Button(line) => line
-                        .layout
-                        .glyphs()
-                        .iter()
-                        .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
-                        .count(),
                     RowView::Slider(v) => v.request_glyphs(glyphs),
                     RowView::Dropdown(v) => v.request_glyphs(glyphs),
                 })
                 .sum::<usize>()
-            + self.value.as_ref().map_or(0, |value| {
-                value
-                    .line
-                    .layout
-                    .glyphs()
-                    .iter()
-                    .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
-                    .count()
-            })
     }
 
     /// Draws the sprite strip's plate at `slot` (clipped to the content area, as the cards
@@ -1982,16 +1920,19 @@ impl SettingsView {
             self.dynamic_seen = snapshot.dynamic_generation;
             self.refresh_dynamic(&snapshot.dynamic_labels);
         }
-        if self
-            .value
-            .as_ref()
-            .is_some_and(|value| value.seen != *snapshot.value_text)
+        if let Some(value) = &mut self.value
+            && value.seen != *snapshot.value_text
         {
-            if let Some(value) = &mut self.value {
-                value.seen.clear();
-                value.seen.push_str(&snapshot.value_text);
+            value.seen.clear();
+            value.seen.push_str(&snapshot.value_text);
+            let text = if value.seen.is_empty() {
+                &value.fallback
+            } else {
+                &value.seen
+            };
+            if let Some(RowView::Action(button)) = self.views.get_mut(value.row) {
+                button.set_label(text);
             }
-            self.lay_out_value();
         }
         if !Arc::ptr_eq(&self.conflicts_seen, &snapshot.key_conflicts) {
             self.conflicts_seen = Arc::clone(&snapshot.key_conflicts);
@@ -2714,44 +2655,6 @@ impl SettingsView {
                     tile.button.set_focused(focused);
                     view.set_theme(&self.theme);
                     view.push(shapes, text, glyphs, &tile, &bounds, opacity, white, now_ns);
-                    continue;
-                }
-                RowView::Button(line) => {
-                    // A button that shows a value, such as a folder path.
-                    let rect = layout.button(slot);
-                    let on = i == snapshot.focus;
-                    let fill = if on {
-                        theme.button_hover_fill
-                    } else {
-                        theme.button_fill
-                    };
-                    let look = Look::Button {
-                        highlighted: on,
-                        seed: i as f32 * 0.23,
-                        fade: opacity,
-                    };
-                    draw(
-                        shapes,
-                        white,
-                        &rect,
-                        faded(fill, opacity),
-                        look,
-                        &theme,
-                        scale,
-                    );
-                    let line = match &self.value {
-                        Some(value) if value.row == i && !value.seen.is_empty() => &value.line,
-                        _ => &*line,
-                    };
-                    push_left(
-                        text,
-                        line,
-                        &rect,
-                        pad,
-                        faded(theme.text, opacity),
-                        glyphs,
-                        &theme,
-                    );
                     continue;
                 }
                 _ => {}

@@ -76,7 +76,7 @@ pub(crate) fn with_headless_gl<T: Send + 'static>(
 }
 
 /// Stack of the thread the frames are drawn on.
-const DRAW_STACK: usize = 16 << 20;
+pub(super) const DRAW_STACK: usize = 16 << 20;
 
 /// The GPU side: textures and the three sprite renderers the shell draws with.
 pub(crate) struct Gpu {
