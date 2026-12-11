@@ -10,6 +10,7 @@ pub mod corpus;
 mod intro;
 mod offline;
 pub mod preview;
+mod settings;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -26,6 +27,7 @@ use slam_ui::i18n::Localizer;
 use crate::play::scene::{self, PlaySettings, Prepared};
 pub use intro::render_intro;
 use offline::OfflinePlay;
+pub use settings::render_settings;
 
 pub const USAGE: &str = "usage: slam-app screenshot MAP.osu --time MS [--time MS ...] \
                          [--skin DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--out DIR] [--any-renderer]";

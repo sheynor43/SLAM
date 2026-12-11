@@ -63,6 +63,10 @@ hitsound *ARGS:
 screenshots:
     {{lp}} cargo test -p slam-app --test screenshots -- --ignored
 
+# Панель настроек в разных состояниях, 1920x1080, для сравнения с макетами: PNG в target/tmp/settings-shots (без эталонов)
+settings-shots:
+    {{lp}} cargo test -p slam-app --test screenshots settings_frames -- --ignored
+
 # Перезаписать эталоны скриншотов; каждый изменённый эталон просмотреть перед коммитом
 screenshots-update:
     SLAM_UPDATE_SCREENSHOTS=1 {{lp}} cargo test -p slam-app --test screenshots -- --ignored
