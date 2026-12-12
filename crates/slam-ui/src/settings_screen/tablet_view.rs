@@ -1066,6 +1066,8 @@ impl TabletView {
             p.shapes.push_shape(&Shape {
                 position: [rect.x, rect.y + 1.0 * p.scale],
                 glow: 4.0 * p.scale,
+                shadow: true,
+                phase: 1.0 * p.scale,
                 radius: 3.0 * p.scale,
                 colour: faded(Color::rgb(0.0, 0.0, 0.0), 0.5 * p.opacity),
                 ..Shape::new(

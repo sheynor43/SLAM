@@ -5710,3 +5710,109 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod fit_tests {
+    use std::sync::Arc;
+
+    use slam_text::FontRegistry;
+    use slam_ui::settings_screen::RowKind;
+    use slam_ui::theme::Theme;
+    use slam_ui::widgets::{ButtonLayout, ButtonView, SegmentedView};
+
+    use super::*;
+
+    /// Every button, segmented control and skin action of the settings panel shows its whole
+    /// text, in every language and at several window sizes: a label may shrink to fit but
+    /// is never cut by an ellipsis.
+    #[test]
+    fn button_and_segment_labels_fit_in_both_languages() {
+        let settings = Settings::default();
+        let rows = Rows::new(&settings);
+        let specs = rows.specs(&settings);
+        let localizer = Localizer::builtin().unwrap();
+        let registry = Arc::new(FontRegistry::with_builtin());
+        let theme = Theme::default();
+        let mut failures = Vec::new();
+        let mut checked = 0;
+        for language in ["en", "ru"] {
+            localizer.set_language(language).unwrap();
+            let labels = rows.labels(&localizer);
+            for (w, h) in [(1280.0, 720.0), (1920.0, 1080.0), (2560.0, 1440.0)] {
+                let layout = slam_ui::settings_screen::panel::panel_layout(w, h, &theme);
+                for (i, spec) in specs.iter().enumerate() {
+                    let row = &labels.rows[i];
+                    let slot = 0;
+                    checked += usize::from(matches!(
+                        spec.kind,
+                        RowKind::Button
+                            | RowKind::Primary
+                            | RowKind::Hold
+                            | RowKind::SkinActions
+                            | RowKind::Segmented { .. }
+                            | RowKind::SegmentedBare { .. }
+                    ));
+                    match spec.kind {
+                        RowKind::Button | RowKind::Primary | RowKind::Hold if !row.shows_value => {
+                            let text = if row.button.is_empty() {
+                                &row.label
+                            } else {
+                                &row.button
+                            };
+                            let view = ButtonView::new(
+                                Arc::clone(&registry),
+                                theme.settings(),
+                                text,
+                                row.icon,
+                            );
+                            let mut view = if row.centred {
+                                view.centred(row.external)
+                            } else {
+                                view.left_aligned(row.external)
+                            };
+                            let at = ButtonLayout::new(layout.button(slot), layout.scale);
+                            if !view.fit(&at) {
+                                failures.push(format!("{language} {w}: button {text:?}"));
+                            }
+                        }
+                        RowKind::SkinActions => {
+                            let rects = layout.skin_buttons(slot);
+                            for (k, text) in row.options.iter().enumerate() {
+                                let mut view = ButtonView::new(
+                                    Arc::clone(&registry),
+                                    theme.settings(),
+                                    text,
+                                    Some(slam_ui::widgets::ButtonIcon::Msdf(
+                                        slam_ui::settings_screen::icons::Icon::Pen,
+                                    )),
+                                );
+                                if !view.fit(&ButtonLayout::new(rects[k], layout.scale)) {
+                                    failures.push(format!("{language} {w}: skin action {text:?}"));
+                                }
+                            }
+                        }
+                        RowKind::Segmented { .. } | RowKind::SegmentedBare { .. } => {
+                            let mut view = SegmentedView::new(
+                                Arc::clone(&registry),
+                                theme.settings(),
+                                &row.options,
+                            );
+                            let at = if matches!(spec.kind, RowKind::SegmentedBare { .. }) {
+                                layout.segmented_bare(slot, row.options.len())
+                            } else {
+                                layout.segmented_at(slot, row.options.len())
+                            };
+                            if !view.fit(&at) {
+                                failures
+                                    .push(format!("{language} {w}: segments {:?}", row.options));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert!(checked > 50, "the test looked at {checked} rows");
+        assert!(failures.is_empty(), "cut labels: {failures:#?}");
+    }
+}

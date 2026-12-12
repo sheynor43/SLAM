@@ -755,6 +755,20 @@ pub struct StripPlacement {
 const SHADOW_CELLS: f32 = 2.5;
 const SHADOW_ALPHA: f32 = 0.7;
 const SHADOW_SCROLL_CELLS: f32 = 3.0;
+/// The straight pieces the head's shadow falloff is drawn in.
+const HEAD_SHADOW_STEPS: usize = 8;
+
+/// How much of the head's shadow is at `y` pixels below the head's edge: the Gaussian CDF of a
+/// shadow dropped by `drop`, of sigma `sigma` (CSS `box-shadow` of blur twice the sigma).
+fn head_shadow(y: f32, drop: f32, sigma: f32) -> f32 {
+    let z = (y - drop) / (sigma * std::f32::consts::SQRT_2);
+    let t = 1.0 / (1.0 + 0.327_591_1 * z.abs());
+    let poly = ((((1.061_405_4 * t - 1.453_152) * t + 1.421_413_7) * t - 0.284_496_74) * t
+        + 0.254_829_6)
+        * t;
+    let erf = (1.0 - poly * (-z * z).exp()).copysign(z);
+    0.5 * (1.0 - erf)
+}
 
 /// How much larger than a row's text a section header's is (ADR-0133).
 const HEADER_TEXT: f32 = 1.25;
@@ -3040,8 +3054,6 @@ impl SettingsView {
         if lit > 0.0 {
             let content = layout.content();
             let depth = SHADOW_CELLS * layout.cell();
-            // Two linear fades end to end (dark, a third of it, none): a soft falloff with no
-            // bands, over the whole width the list is clipped to.
             let wide = Rect {
                 // To the panel's right edge, which moves with the panel as it slides away
                 // (`content` is shifted, the panel's own width is not).
@@ -3051,26 +3063,33 @@ impl SettingsView {
             // It leaves with the panel: gone when the panel is.
             let open = (1.0 + pose.offset).clamp(0.0, 1.0);
             let alpha = SHADOW_ALPHA * lit * opacity * open;
-            for (from, to, top, bottom) in [(0.0, 0.4, 1.0, 0.3), (0.4, 1.0, 0.3, 0.0)] {
+            // The head's shadow as the popups' (a Gaussian of the head's edge, dropped a
+            // little, drawn only below it), as strips with straight fades between samples of
+            // it: the strips stop at the panel's sides, which a Gaussian shape could not.
+            let sigma = depth * 0.35;
+            let drop = sigma * 0.7;
+            let end = drop + 3.0 * sigma;
+            let at = |y: f32| alpha * head_shadow(y, drop, sigma);
+            let mut from = 0.0_f32;
+            for k in 1..=HEAD_SHADOW_STEPS {
+                let to = end * k as f32 / HEAD_SHADOW_STEPS as f32;
                 let strip = Rect {
-                    y: wide.y + from * depth,
-                    height: (to - from) * depth,
+                    y: wide.y + from,
+                    height: to - from,
                     ..wide
                 };
-                let colour = |a: f32| Color {
-                    a: alpha * a,
-                    ..theme.bg[0]
-                };
+                let colour = |a: f32| Color { a, ..theme.bg[0] };
                 shapes.push_shape(&Shape {
-                    gradient: Some(Gradient::Vertical(colour(bottom))),
+                    gradient: Some(Gradient::Vertical(colour(at(to)))),
                     ..Shape::new(
                         white.texture,
                         white.uv,
                         [strip.x, strip.y],
                         [strip.width, strip.height],
-                        colour(top),
+                        colour(at(from)),
                     )
                 });
+                from = to;
             }
         }
         // The scrollbar over the rows, under an open list.

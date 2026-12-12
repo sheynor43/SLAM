@@ -128,6 +128,8 @@ pub(crate) fn push_shadow(
     shapes.push_shape(&Shape {
         position: [shape.position[0], shape.position[1] + drop],
         glow: theme.shadow_radius * scale * (0.5 + 0.5 * strength),
+        shadow: true,
+        phase: drop,
         pattern: 0.0,
         gradient: None,
         blend: slam_render::Blend::Alpha,
@@ -761,8 +763,10 @@ mod look_tests {
 
     /// The strongest pattern among the quads drawn.
     fn pattern_of(theme: &Theme, colour: Color, look: Look) -> f32 {
+        // The shadow's flag (a glow) is not a pattern.
         quads(theme, colour, look)
             .iter()
+            .filter(|q| q.edge >= 0.0)
             .map(|q| q.pattern)
             .fold(0.0, f32::max)
     }

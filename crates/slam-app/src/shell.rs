@@ -2914,11 +2914,12 @@ impl ShellState {
             // Where the pen is, from the system cursor (Absolute and Artist).
             if self.otd.is_live() {
                 // The pointer over the game window, plus the window's place on the desktop.
-                let cursor = self.pointer.as_ref().and_then(|p| {
-                    let [x, y] = p.position()?;
-                    let [ox, oy] = p.origin()?;
-                    Some([ox as f32 + x, oy as f32 + y])
-                });
+                let (position, origin) = self
+                    .pointer
+                    .as_ref()
+                    .map_or((None, None), |p| (p.position(), p.origin()));
+                self.otd.trace_pen(position, origin);
+                let cursor = otd::desktop_cursor(position, origin);
                 self.otd.update_pen(cursor, &mut panel.screen);
             }
         }

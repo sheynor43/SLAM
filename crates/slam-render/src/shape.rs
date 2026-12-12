@@ -163,6 +163,11 @@ pub struct Shape {
     /// Width in pixels of a soft glow outside the edge: then the shape is only that glow,
     /// pulsing by `sheen` (0: none).
     pub glow: f32,
+    /// The glow is a drop shadow, a CSS `box-shadow` without spread: `glow` is its blur
+    /// radius (a Gaussian of sigma `glow / 2` about the edge), the shape is the dropped
+    /// outline and `phase` is how far (pixels) it dropped. It fills under the shape too, and
+    /// is left out where the undropped shape is, so a translucent body does not show it.
+    pub shadow: bool,
     /// Strength, 0 to 1, of the pattern of triangles and circles floating up the fill
     /// (ADR-0131); 0: none, and the shader skips it. Rises faster the stronger it is.
     pub pattern: f32,
@@ -201,6 +206,7 @@ impl Shape {
             sheen: 0.0,
             phase: 0.0,
             glow: 0.0,
+            shadow: false,
             pattern: 0.0,
             upright: false,
             pattern_seed: 0,
@@ -301,6 +307,10 @@ impl ShapeBatch {
             // Radius and edge width (outline or glow) are lengths.
             v.params[0] *= scale;
             v.params[1] *= scale;
+            // A shadow's drop is a length too (its flag is the pattern strength of a glow).
+            if v.params[1] < 0.0 && unpack_effects(v.params[2]).1 > 0.0 {
+                v.params[3] *= scale;
+            }
         }
     }
 
@@ -331,6 +341,7 @@ impl ShapeBatch {
         let centre = [shape.position[0] + half[0], shape.position[1] + half[1]];
         let radius = shape.radius.clamp(0.0, half[0].min(half[1]));
         let glow = shape.glow.max(0.0);
+        let shadow = shape.shadow && glow > 0.0;
         let edge = if glow > 0.0 {
             -glow
         } else {
@@ -342,19 +353,31 @@ impl ShapeBatch {
         // The quad reaches EDGE_MARGIN (and the glow) past the shape; the texture
         // coordinates go on at the same rate, so the shape's own edges still take the
         // region's edges.
-        let margin = EDGE_MARGIN + glow;
+        // A shadow's Gaussian is cut at three sigma.
+        let margin = EDGE_MARGIN + if shadow { glow * 1.5 } else { glow };
         let (mx, my) = (margin / w, margin / h);
         let params = [
             radius,
             edge,
-            // A glow has no pattern.
+            // A glow has no pattern; a shadow's flag takes the pattern's place.
             pack_effects(
                 shape.sheen,
-                if glow > 0.0 { 0.0 } else { shape.pattern },
+                if shadow {
+                    1.0
+                } else if glow > 0.0 {
+                    0.0
+                } else {
+                    shape.pattern
+                },
                 shape.pattern_seed,
                 shape.kind,
             ),
-            shape.phase + self.drift,
+            // A shadow's drop does not drift.
+            if shadow {
+                shape.phase
+            } else {
+                shape.phase + self.drift
+            },
         ];
         // A gradient's corners take the colour where they are, a margin past the edges, so
         // that the interpolation across the quad is the gradient's within the shape.
@@ -653,6 +676,40 @@ mod tests {
             unpack_effects(v[0].params[2]),
             (102.0 / 255.0, 0.0, 0, ShapeKind::Rect)
         );
+    }
+
+    #[test]
+    fn a_shadow_flags_itself_reaches_one_and_a_half_blurs_and_keeps_its_drop() {
+        let mut batch = ShapeBatch::new();
+        batch.set_drift(0.25);
+        batch.push_shape(&Shape {
+            glow: 8.0,
+            shadow: true,
+            phase: 3.0,
+            ..shape([100.0, 100.0], [40.0, 20.0])
+        });
+        let v = batch.vertices();
+        // The quad reaches the margin plus one and a half blurs past the shape.
+        let reach = EDGE_MARGIN + 12.0;
+        assert!(close(v[0].position, [100.0 - reach, 100.0 - reach]));
+        assert_eq!(v[0].params[1], -8.0);
+        // The pattern's byte flags a shadow; the drop is not drifted.
+        assert_eq!(unpack_effects(v[0].params[2]).1, 1.0);
+        assert_eq!(v[0].params[3], 3.0);
+        // A layer scaled after it was recorded scales the drop with the blur.
+        batch.scale_from(0, [0.0, 0.0], 2.0);
+        assert_eq!(batch.vertices()[0].params[1], -16.0);
+        assert_eq!(batch.vertices()[0].params[3], 6.0);
+        // A plain glow is no shadow, and its phase drifts.
+        let mut plain = ShapeBatch::new();
+        plain.set_drift(0.25);
+        plain.push_shape(&Shape {
+            glow: 8.0,
+            phase: 0.5,
+            ..shape([100.0, 100.0], [40.0, 20.0])
+        });
+        assert_eq!(unpack_effects(plain.vertices()[0].params[2]).1, 0.0);
+        assert_eq!(plain.vertices()[0].params[3], 0.75);
     }
 
     #[test]

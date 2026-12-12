@@ -2279,3 +2279,73 @@ fn delete_erases_a_character_after_the_caret_in_the_search() {
     s.tick(LATER, &[key(KEY_DELETE), key_up(KEY_DELETE)], &mut snap);
     assert_eq!(settings_screen(&s).search().as_str(), "ab");
 }
+
+/// Opens the skin picker of a shell listing 40 skins, with the pointer over its list.
+fn skin_picker_open(snap: &mut ShellSnapshot) -> (ShellState, (f32, f32)) {
+    let skins: Vec<String> = (0..40).map(|i| format!("Skin {i:02}")).collect();
+    let mut s = state().with_skins(skins);
+    s.set_localizer(Arc::new(slam_ui::i18n::Localizer::builtin().unwrap()));
+    opened(&mut s, snap);
+    let skin = Row::ALL.iter().position(|r| *r == Row::Skin).unwrap();
+    const MS: u64 = 1_000_000;
+    let mut now = LATER;
+    for _ in 0..80 {
+        if settings_screen(&s).focus() == skin {
+            break;
+        }
+        now += MS;
+        let next = if settings_screen(&s).focus() > skin {
+            KEY_UP
+        } else {
+            KEY_DOWN
+        };
+        let pressed = if settings_screen(&s).section()
+            < Rows::new(&Settings::default()).specs(&Settings::default())[skin].section
+        {
+            KEY_TAB
+        } else {
+            next
+        };
+        s.tick(now, &[key(pressed)], snap);
+    }
+    assert_eq!(settings_screen(&s).focus(), skin);
+    s.tick(now + MS, &[key(KEY_ENTER)], snap);
+    s.tick(now + 400 * MS, &[], snap);
+    let screen = settings_screen(&s);
+    assert!(screen.snapshot().picker.is_some(), "the picker is open");
+    let layout = s.settings_layout.scrolled(screen.shown_scroll());
+    let bounds = layout
+        .dropdown_at_g(screen.slot(skin), 40, screen.grow(skin))
+        .bounds;
+    let popup = slam_ui::widgets::PickerLayout::with_unit(
+        bounds,
+        layout.picker_unit(),
+        screen.snapshot().picker.unwrap().1.shown.into(),
+        true,
+        layout.scale,
+    );
+    let item = popup.item(2);
+    (s, (item.x + 5.0, item.y + 2.0))
+}
+
+fn first_of_picker(s: &ShellState) -> u16 {
+    settings_screen(s).snapshot().picker.expect("open").1.first
+}
+
+#[test]
+fn the_wheel_scrolls_the_open_skin_list_through_the_shell() {
+    let mut snap = ShellSnapshot::default();
+    let (mut s, (x, y)) = skin_picker_open(&mut snap);
+    let panel = settings_screen(&s).scroll();
+    const MS: u64 = 1_000_000;
+    let at = LATER * 2;
+    let event = |kind| InputEvent { time_ns: 0, kind };
+    s.tick(at, &[event(InputKind::MouseMove { x, y })], &mut snap);
+    s.tick(
+        at + MS,
+        &[event(InputKind::MouseWheel { x: 0.0, y: -2.0 })],
+        &mut snap,
+    );
+    assert!(first_of_picker(&s) > 0, "the list scrolled");
+    assert_eq!(settings_screen(&s).scroll(), panel, "the panel stayed");
+}

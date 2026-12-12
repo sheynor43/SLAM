@@ -883,3 +883,18 @@ fn the_pen_is_worked_out_through_the_applied_areas_not_the_draft() {
         "{at:?}"
     );
 }
+
+#[test]
+fn the_cursor_on_the_desktop_needs_both_the_pointer_and_the_windows_place() {
+    assert_eq!(
+        super::desktop_cursor(Some([10.5, 20.0]), Some([1920, -40])),
+        Some([1930.5, -20.0])
+    );
+    // A fullscreen window on the primary display: its origin is the display's.
+    assert_eq!(
+        super::desktop_cursor(Some([960.0, 540.0]), Some([0, 0])),
+        Some([960.0, 540.0])
+    );
+    assert_eq!(super::desktop_cursor(None, Some([0, 0])), None);
+    assert_eq!(super::desktop_cursor(Some([1.0, 1.0]), None), None);
+}

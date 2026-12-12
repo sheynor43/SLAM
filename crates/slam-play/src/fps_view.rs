@@ -596,6 +596,8 @@ impl FpsView {
             batch.push_shape(&Shape {
                 position: [position[0], position[1] + theme.shadow_offset * scale],
                 glow: theme.shadow_radius * scale * (0.5 + 0.5 * strength),
+                shadow: true,
+                phase: theme.shadow_offset * scale,
                 colour: Color {
                     a: (theme.shadow_alpha * strength).min(0.95) * self.alpha,
                     ..Color::rgb(0.0, 0.0, 0.0)

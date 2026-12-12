@@ -394,6 +394,8 @@ impl TooltipView {
             shapes.push_shape(&Shape {
                 position: [shape.position[0], shape.position[1] + TIP_SHADOW_DROP * s],
                 glow: TIP_SHADOW_BLUR * s,
+                shadow: true,
+                phase: TIP_SHADOW_DROP * s,
                 colour: faded(Color::rgb(0.0, 0.0, 0.0), TIP_SHADOW_ALPHA * opacity),
                 ..shape
             });

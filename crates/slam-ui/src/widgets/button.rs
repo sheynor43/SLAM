@@ -419,6 +419,8 @@ pub struct ButtonView {
     hover: Towards,
     /// A label that is cut from its start (a path); set by [`ButtonView::with_tail_cut`].
     tail: Option<TailCut>,
+    /// The label did not fit even shrunk and got an ellipsis.
+    cut: bool,
 }
 
 /// The state of a label cut from its start.
@@ -431,6 +433,9 @@ struct TailCut {
 }
 
 const ELLIPSIS: char = '\u{2026}';
+
+/// How small a label shrinks to fit its button before it gets an ellipsis.
+const SHRINK_MIN: f32 = 0.75;
 
 /// The hold ring's size over the bare icon it goes round.
 const RING_OVER_ICON: f32 = 1.45;
@@ -469,6 +474,7 @@ impl ButtonView {
             external: false,
             hover: Towards::rest(0.0, 0),
             tail: None,
+            cut: false,
             theme,
         };
         view.lay_out();
@@ -560,6 +566,19 @@ impl ButtonView {
         if self.tail.is_some() {
             self.lay_out_tail(face);
         } else {
+            // A label too long for the button first shrinks, down to SHRINK_MIN of its size,
+            // and only then is cut with an ellipsis.
+            let mut face = face;
+            self.cut = false;
+            if self.width.is_finite() && !self.label.text.is_empty() {
+                self.type_setter.lay_out_face(&mut self.label, face);
+                let natural = self.label.layout.width();
+                if natural > self.width && natural > 0.0 {
+                    let k = (self.width / natural).clamp(SHRINK_MIN, 1.0);
+                    face.size *= k;
+                    self.cut = natural * k > self.width + 0.5;
+                }
+            }
             self.type_setter
                 .lay_out_ellipsis(&mut self.label, face, self.width, 1);
         }
@@ -651,6 +670,28 @@ impl ButtonView {
             .count()
     }
 
+    /// Lays the label out for `layout` if that changed. Returns whether the label shows
+    /// whole (shrunk at most), not cut by an ellipsis.
+    pub fn fit(&mut self, layout: &ButtonLayout) -> bool {
+        let pad = self.theme.widget_pad * layout.scale;
+        let width = if self.label.text.is_empty() {
+            0.0
+        } else {
+            let mark = if self.external {
+                self.mark_side() + pad
+            } else {
+                0.0
+            };
+            (layout.bounds.width - 2.0 * pad - self.icon_side() - self.gap() - mark).max(0.0)
+        };
+        if layout.scale != self.scale || width != self.width {
+            self.scale = layout.scale;
+            self.width = width;
+            self.lay_out();
+        }
+        !self.cut
+    }
+
     /// Writes the button into `shapes` and its content into `text`. Allocation-free once
     /// warm and once the batches have room.
     #[allow(clippy::too_many_arguments)]
@@ -666,22 +707,8 @@ impl ButtonView {
         now_ns: u64,
     ) {
         let pad = self.theme.widget_pad * layout.scale;
+        self.fit(layout);
         let icon_only = self.label.text.is_empty();
-        let width = if icon_only {
-            0.0
-        } else {
-            let mark = if self.external {
-                self.mark_side() + pad
-            } else {
-                0.0
-            };
-            (layout.bounds.width - 2.0 * pad - self.icon_side() - self.gap() - mark).max(0.0)
-        };
-        if layout.scale != self.scale || width != self.width {
-            self.scale = layout.scale;
-            self.width = width;
-            self.lay_out();
-        }
         let theme = &self.theme;
         let s = layout.scale;
         let pressed = button.is_pressed();

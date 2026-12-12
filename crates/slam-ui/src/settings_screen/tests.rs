@@ -659,6 +659,15 @@ fn the_wheel_scrolls_an_open_long_dropdown_and_is_ignored_otherwise() {
     assert_eq!(input(&mut s, SettingsInput::Scroll { lines: 2.0 }), None);
     input(&mut s, SettingsInput::Down);
     input(&mut s, SettingsInput::Activate);
+    let l = layout();
+    let list = l.dropdown_at_g(s.slot(1), 30, s.grow(1)).list();
+    input(
+        &mut s,
+        SettingsInput::PointerMove {
+            x: list.x + 5.0,
+            y: list.y + 5.0,
+        },
+    );
     input(&mut s, SettingsInput::Scroll { lines: 4.0 });
     let RowWidget::Dropdown(d) = s.snapshot().widgets[1] else {
         panic!("a dropdown");
@@ -1265,6 +1274,9 @@ fn the_wheel_scrolls_an_open_dropdown_not_the_rows() {
     let l = SettingsLayout::new(1280.0, 500.0, &theme());
     let mut s = SettingsScreen::new(&rows, 1);
     s.input(SettingsInput::Activate, &l);
+    let list = l.dropdown_at_g(s.slot(0), 40, s.grow(0)).list();
+    let [x, y] = [list.x + 5.0, list.y + 5.0];
+    s.input(SettingsInput::PointerMove { x, y }, &l);
     s.input(SettingsInput::Scroll { lines: 4.0 }, &l);
     assert_eq!(s.scroll(), 0.0);
 }

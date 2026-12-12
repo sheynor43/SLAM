@@ -8,7 +8,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use slam_input::{InputEvent, InputKind, MouseButton, TextChunk};
-use slam_render::shape::ShapeBatch;
+use slam_render::Color;
+use slam_render::atlas::AtlasRegion;
+use slam_render::shape::{Shape, ShapeBatch};
 use slam_render::sprite::SpriteBatch;
 use slam_render::upload::TextureLoaderConfig;
 use slam_render::{Device, Extent};
@@ -117,6 +119,15 @@ fn shadows(
         format!("help-popup-{tag}"),
         shoot_frame(device, gpu, &mut scene, size)?,
     ));
+    snapshot = std::mem::take(&mut scene.snapshot);
+    // The probe: bodies with shadows on the bare background, for the CSS comparison.
+    scene.probe = true;
+    scene.snapshot = std::mem::take(&mut snapshot);
+    frames.push((
+        format!("shadow-probe-{tag}"),
+        shoot_frame(device, gpu, &mut scene, size)?,
+    ));
+    scene.probe = false;
     snapshot = std::mem::take(&mut scene.snapshot);
     driver.tick(&[mouse(0.0, 0.0)], &mut snapshot);
     // An open dropdown list.
@@ -288,6 +299,9 @@ struct Scene {
     moved: u32,
     /// The draw clock does not move: a hold is drawn as it is at that instant.
     frozen: bool,
+    /// Draws the shadow probe: bodies with drop shadows on the bare background, to be
+    /// measured against CSS `box-shadow`.
+    probe: bool,
     /// The toolbar and its frame, drawn instead of the panel.
     toolbar: Option<(ToolbarView, ToolbarFrame)>,
     /// The notification over the panel, as the shell draws it.
@@ -457,6 +471,25 @@ fn draw_on(
                     gpu.destroy(device);
                     return Err(format!("{name}: {e}"));
                 }
+            }
+        }
+    }
+    // The skin row's action buttons in Russian, whose labels are the longest.
+    if let Ok(frames) = &mut frames {
+        match build_in(device, theme, size, "ru").and_then(|(mut scene, mut driver)| {
+            let mut snapshot = std::mem::take(&mut scene.snapshot);
+            driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+            driver.settle(&mut snapshot);
+            driver.tab_to(5, &mut snapshot)?;
+            driver.focus_row(Row::Skin, &mut snapshot)?;
+            driver.settle(&mut snapshot);
+            scene.snapshot = snapshot;
+            shoot_frame(device, &mut gpu, &mut scene, size)
+        }) {
+            Ok(frame) => frames.push(("ru-skin-actions".to_owned(), frame)),
+            Err(e) => {
+                gpu.destroy(device);
+                return Err(format!("ru-skin-actions: {e}"));
             }
         }
     }
@@ -1067,6 +1100,7 @@ fn build_in(
         clock: 0,
         moved: 0,
         frozen: false,
+        probe: false,
         toolbar: None,
         toast: slam_ui::toast::ToastView::new(
             Arc::clone(&registry),
@@ -1297,6 +1331,15 @@ fn states(
     driver.press(&[KEY_ENTER], &mut snapshot);
     // The whole list of 48 skins: capped at lazer's 200 units, scrolling inside.
     shoot("skin-list-open", driver, &mut snapshot, scene, device, gpu)?;
+    // The wheel over the list scrolls the list; the scrollbar's thumb drags it.
+    driver.tick(&[mouse(300.0, 560.0)], &mut snapshot);
+    driver.tick(&[wheel(-3.0)], &mut snapshot);
+    driver.tick(&[], &mut snapshot);
+    shoot("skin-list-wheel", driver, &mut snapshot, scene, device, gpu)?;
+    driver.tick(&[mouse(597.0, 520.0), button(true)], &mut snapshot);
+    driver.tick(&[mouse(597.0, 640.0)], &mut snapshot);
+    shoot("skin-list-drag", driver, &mut snapshot, scene, device, gpu)?;
+    driver.tick(&[button(false)], &mut snapshot);
     driver.press(&[KEY_DOWN; 20], &mut snapshot);
     shoot(
         "skin-list-scrolled",
@@ -1465,6 +1508,62 @@ fn shoot_frame(
     )
 }
 
+/// The probe's bodies: (x, y, width, height, radius, drop, blur, alpha) in reference pixels,
+/// as the CSS `box-shadow`s of the mockups: a popup (0 6px 18px .5) and a button (0 3px 10px
+/// .35), on the bare background right of the panel.
+const PROBE: [[f32; 8]; 2] = [
+    [800.0, 300.0, 300.0, 80.0, 10.0, 6.0, 18.0, 0.5],
+    [1300.0, 300.0, 300.0, 54.0, 10.0, 3.0, 10.0, 0.35],
+];
+/// The body's colour of both.
+const PROBE_BODY: Color = Color {
+    r: 0.169,
+    g: 0.133,
+    b: 0.212,
+    a: 1.0,
+};
+
+fn push_shadow_probe(shapes: &mut ShapeBatch, white: AtlasRegion, scale: f32) {
+    // A mid grey ground, so that the shadow's alpha is read with a fine step.
+    shapes.push_shape(&Shape::new(
+        white.texture,
+        white.uv,
+        [700.0 * scale, 150.0 * scale],
+        [900.0 * scale, 600.0 * scale],
+        Color::rgb(0.5, 0.5, 0.5),
+    ));
+    // The new shadows at y, the old ones (a quadratic glow of the dropped outline) 300 lower.
+    for (old, [x, y, w, h, radius, drop, blur, alpha]) in PROBE
+        .iter()
+        .map(|p| (false, *p))
+        .chain(PROBE.iter().map(|p| (true, *p)))
+    {
+        let y = if old { y + 300.0 } else { y };
+        let body = Shape {
+            radius: radius * scale,
+            ..Shape::new(
+                white.texture,
+                white.uv,
+                [x * scale, y * scale],
+                [w * scale, h * scale],
+                PROBE_BODY,
+            )
+        };
+        shapes.push_shape(&Shape {
+            position: [body.position[0], body.position[1] + drop * scale],
+            glow: blur * scale,
+            shadow: !old,
+            phase: if old { 0.0 } else { drop * scale },
+            colour: Color {
+                a: alpha,
+                ..Color::rgb(0.0, 0.0, 0.0)
+            },
+            ..body
+        });
+        shapes.push_shape(&body);
+    }
+}
+
 fn draw_panel(
     device: &mut Gl,
     gpu: &mut Gpu,
@@ -1474,6 +1573,9 @@ fn draw_panel(
     let (width, height) = (size.width as f32, size.height as f32);
     scene.shapes.clear();
     scene.text.clear();
+    if scene.probe {
+        push_shadow_probe(&mut scene.shapes, gpu.white, scene.theme.scale(height));
+    }
     let mut split = None;
     if let Some((view, frame)) = &mut scene.toolbar {
         split = view.push(

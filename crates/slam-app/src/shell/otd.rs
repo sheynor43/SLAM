@@ -573,6 +573,8 @@ pub struct OtdSection {
     /// The screen and tablet areas of the profile shown while it maps absolutely: what the
     /// pen's place is worked out from, kept so that polling does not allocate.
     pen_map: Option<(Area, Area)>,
+    /// What the pen dot's inputs were when last logged, so that a line is written per change.
+    pen_trace: Option<PenTrace>,
     /// The language of the texts built here, and how a chip's width is measured.
     localizer: Option<Arc<Localizer>>,
     measure: Option<ChipMeasure>,
@@ -606,6 +608,7 @@ impl Default for OtdSection {
             same_axes: false,
             pen: None,
             pen_map: None,
+            pen_trace: None,
             localizer: None,
             measure: None,
             chips_seen: Vec::new(),
@@ -754,6 +757,38 @@ impl OtdSection {
     /// Whether the section talks to a daemon (not in tests, nor in the screenshots).
     pub fn is_live(&self) -> bool {
         self.enabled
+    }
+
+    /// Writes a debug line when what the pen dot is worked out from changed: the pointer over
+    /// the window, the window's place on the desktop, the applied screen area and whether the
+    /// cursor falls inside it. Not per tick; does not allocate while nothing changes.
+    pub fn trace_pen(&mut self, position: Option<[f32; 2]>, origin: Option<[i32; 2]>) {
+        let cursor = desktop_cursor(position, origin);
+        let inside = match (cursor, &self.pen_map) {
+            (Some(c), Some((display, tablet))) => {
+                screens::pen_on_surface(c, display, tablet).is_some()
+            }
+            _ => false,
+        };
+        let now = PenTrace {
+            position: position.is_some(),
+            origin,
+            screen_area: self
+                .pen_map
+                .map(|(d, _)| [d.x, d.y, d.width, d.height].map(|v| v.round() as i32)),
+            inside,
+        };
+        if self.pen_trace != Some(now) {
+            self.pen_trace = Some(now);
+            tracing::debug!(
+                ?position,
+                ?origin,
+                ?cursor,
+                screen_area = ?now.screen_area,
+                inside,
+                "pen dot inputs changed"
+            );
+        }
     }
 
     /// Shows where the pen is: `cursor`, the system cursor on the desktop, mapped back through
@@ -1804,6 +1839,24 @@ fn decade(x: f64) -> f64 {
 /// A slider's value without float noise: to the construction step.
 fn round_fine(v: f64) -> f64 {
     (v / FINE_STEP).round() / (1.0 / FINE_STEP)
+}
+
+/// What the pen dot's inputs were, for the log (see [`Otd::trace_pen`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PenTrace {
+    position: bool,
+    origin: Option<[i32; 2]>,
+    /// The applied screen area as centre and size, rounded to pixels.
+    screen_area: Option<[i32; 4]>,
+    inside: bool,
+}
+
+/// The pointer on the desktop: its place in the game window plus the window's place on the
+/// desktop; `None` while either is unknown.
+pub fn desktop_cursor(position: Option<[f32; 2]>, origin: Option<[i32; 2]>) -> Option<[f32; 2]> {
+    let [x, y] = position?;
+    let [ox, oy] = origin?;
+    Some([ox as f32 + x, oy as f32 + y])
 }
 
 #[cfg(test)]

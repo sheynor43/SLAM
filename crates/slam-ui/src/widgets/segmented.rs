@@ -204,6 +204,8 @@ pub struct SegmentedView {
     width: f32,
     labels: Vec<Line>,
     bare: bool,
+    /// A label did not fit even shrunk and got an ellipsis.
+    cut: bool,
 }
 
 impl std::fmt::Debug for SegmentedView {
@@ -239,6 +241,7 @@ impl SegmentedView {
                 .collect(),
             theme,
             bare: false,
+            cut: false,
         };
         view.lay_out();
         view
@@ -260,6 +263,7 @@ impl SegmentedView {
 
     fn lay_out(&mut self) {
         let face = self.theme.caption_face(self.scale);
+        self.cut = false;
         for label in &mut self.labels {
             // A label that does not fit shrinks to 85 % of its size before it is cut.
             let mut fitted = false;
@@ -275,6 +279,7 @@ impl SegmentedView {
                 }
             }
             if !fitted {
+                self.cut = true;
                 let smallest = crate::menu::view::Face {
                     size: face.size * 0.85,
                     ..face
@@ -294,6 +299,18 @@ impl SegmentedView {
             .count()
     }
 
+    /// Lays the labels out for `layout` if that changed. Returns whether every label shows
+    /// whole (shrunk at most), not cut by an ellipsis.
+    pub fn fit(&mut self, layout: &SegmentedLayout) -> bool {
+        let width = (layout.segment(0).width - 2.0 * self.theme.widget_pad * layout.scale).max(0.0);
+        if layout.scale != self.scale || width != self.width {
+            self.scale = layout.scale;
+            self.width = width;
+            self.lay_out();
+        }
+        !self.cut
+    }
+
     /// Writes the control into `shapes` and its labels into `text`. Allocation-free once
     /// warm and once the batches have room.
     #[allow(clippy::too_many_arguments)]
@@ -308,12 +325,7 @@ impl SegmentedView {
         white: AtlasRegion,
         now_ns: u64,
     ) {
-        let width = (layout.segment(0).width - 2.0 * self.theme.widget_pad * layout.scale).max(0.0);
-        if layout.scale != self.scale || width != self.width {
-            self.scale = layout.scale;
-            self.width = width;
-            self.lay_out();
-        }
+        self.fit(layout);
         let theme = &self.theme;
         let s = layout.scale;
         draw(

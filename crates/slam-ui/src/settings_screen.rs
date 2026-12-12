@@ -912,12 +912,20 @@ impl SettingsLayout {
         let inner = self.inner(slot, BUTTON_CELLS);
         let height = (self.theme.settings_button_height * self.scale).min(inner.height);
         let gap = self.card_pad() / 2.0;
-        let width = ((inner.width - 2.0 * gap) / 3.0).max(0.0);
-        std::array::from_fn(|i| Rect {
-            x: inner.x + (width + gap) * i as f32,
-            y: inner.y + (inner.height - height) / 2.0,
-            width,
-            height,
+        // Rename has the longest label (in Russian by far): it gets a larger share.
+        const SHARES: [f32; 3] = [1.3, 1.0, 1.0];
+        let unit = ((inner.width - 2.0 * gap) / SHARES.iter().sum::<f32>()).max(0.0);
+        let mut x = inner.x;
+        std::array::from_fn(|i| {
+            let width = unit * SHARES[i];
+            let rect = Rect {
+                x,
+                y: inner.y + (inner.height - height) / 2.0,
+                width,
+                height,
+            };
+            x += width + gap;
+            rect
         })
     }
 
@@ -1676,6 +1684,8 @@ pub struct SettingsScreen {
     /// The dropdown row whose list is searchable, and its state ([`SettingsScreen::set_picker`]).
     picker_row: Option<usize>,
     picker: SearchList,
+    /// The drag of the open popup's scrollbar.
+    picker_bar: ScrollbarDrag,
     /// The rename in progress and the error under its field.
     rename: Option<Rename>,
     rename_error: Option<Arc<str>>,
@@ -1985,6 +1995,7 @@ impl SettingsScreen {
             active: None,
             picker_row: None,
             picker: SearchList::new(),
+            picker_bar: ScrollbarDrag::new(),
             rename: None,
             rename_error: None,
         };
@@ -3907,7 +3918,10 @@ impl SettingsScreen {
                 self.route(row, input, layout)
             }
             SettingsInput::Scroll { lines } | SettingsInput::FineScroll { lines } => {
-                if let Some(row) = self.open_dropdown() {
+                // Over an open list the wheel scrolls the list; anywhere else, the panel.
+                if let Some(row) = self.open_dropdown()
+                    && self.pointer_over_list(row, layout)
+                {
                     return self.route(row, SettingsInput::Scroll { lines }, layout);
                 }
                 // The wheel changes a slider only while it is active and the pointer is on it;
@@ -3933,6 +3947,7 @@ impl SettingsScreen {
             | SettingsInput::Copy
             | SettingsInput::Cut => None,
             SettingsInput::PointerRelease => {
+                self.picker_bar.release();
                 let mut action = None;
                 for row in 0..self.len {
                     if matches!(
@@ -3953,6 +3968,38 @@ impl SettingsScreen {
                 action.or(reset)
             }
         }
+    }
+
+    /// Whether the pointer is over the open list of dropdown row `row`.
+    fn pointer_over_list(&self, row: usize, layout: &SettingsLayout) -> bool {
+        let RowWidget::Dropdown(dropdown) = &self.widgets[row] else {
+            return false;
+        };
+        let [x, y] = self.pointer;
+        let boxed = layout.dropdown_at_g(self.slot(row), dropdown.count(), self.grow[row]);
+        if self.picker_row == Some(row) {
+            self.picker_layout(row, layout).panel.contains(x, y)
+        } else {
+            boxed.list().contains(x, y)
+        }
+    }
+
+    /// Where the open searchable popup of row `row` is.
+    fn picker_layout(&self, row: usize, layout: &SettingsLayout) -> PickerLayout {
+        let count = match &self.widgets[row] {
+            RowWidget::Dropdown(d) => d.count(),
+            _ => 0,
+        };
+        let bounds = layout
+            .dropdown_at_g(self.slot(row), count, self.grow[row])
+            .bounds;
+        PickerLayout::with_unit(
+            bounds,
+            layout.picker_unit(),
+            self.picker.shown(),
+            self.hotkey_hints,
+            layout.scale,
+        )
     }
 
     /// The row of the rate slider whose control is under the pointer, if any.
@@ -4106,6 +4153,28 @@ impl SettingsScreen {
             self.hotkey_hints,
             layout.scale,
         );
+        // The popup's scrollbar: a press takes hold, moves drag the list, the release lets go.
+        let bar = popup.scrollbar(self.picker.matched());
+        match input {
+            SettingsInput::PointerPress { x, y } if bar.is_scrollable() => {
+                let offset = self.picker.first() as f32;
+                if let Some(first) = self.picker_bar.press(&bar, offset, x, y) {
+                    self.picker.set_first(first.round() as usize);
+                    return None;
+                }
+            }
+            SettingsInput::PointerMove { y, .. } if self.picker_bar.is_dragging() => {
+                if let Some(first) = self.picker_bar.drag(&bar, y) {
+                    self.picker.set_first(first.round() as usize);
+                }
+                return None;
+            }
+            SettingsInput::PointerRelease if self.picker_bar.is_dragging() => {
+                self.picker_bar.release();
+                return None;
+            }
+            _ => {}
+        }
         match input {
             SettingsInput::Type(c) => self.picker.type_char(c),
             SettingsInput::Erase => self.picker.erase(),
