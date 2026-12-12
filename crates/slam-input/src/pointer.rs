@@ -18,6 +18,10 @@ struct Shared {
     buttons: AtomicU32,
     /// Non-zero while the pointer is outside the window (the OS cursor shows there).
     outside: AtomicU32,
+    /// The window's top-left on the desktop, `x` in the high half and `y` in the low half as
+    /// `i32` bits; valid while `origin_known` is non-zero.
+    origin: AtomicU64,
+    origin_known: AtomicU32,
 }
 
 /// A read handle on the pointer: the position in window points of the last motion the
@@ -52,6 +56,29 @@ impl PointerWatch {
             f32::from_bits((bits >> 32) as u32),
             f32::from_bits(bits as u32),
         ])
+    }
+
+    /// Where the window's top-left is on the desktop, in the units of the display bounds, as
+    /// the window thread last knew it; `None` where the platform does not tell (a Wayland
+    /// window that is not fullscreen) or before it is known.
+    pub fn origin(&self) -> Option<[i32; 2]> {
+        if self.shared.origin_known.load(Ordering::Acquire) == 0 {
+            return None;
+        }
+        let bits = self.shared.origin.load(Ordering::Relaxed);
+        Some([(bits >> 32) as u32 as i32, bits as u32 as i32])
+    }
+
+    /// Records where the window is on the desktop; for the window thread.
+    pub fn record_origin(&self, origin: Option<[i32; 2]>) {
+        match origin {
+            Some([x, y]) => {
+                let bits = (u64::from(x as u32) << 32) | u64::from(y as u32);
+                self.shared.origin.store(bits, Ordering::Relaxed);
+                self.shared.origin_known.store(1, Ordering::Release);
+            }
+            None => self.shared.origin_known.store(0, Ordering::Release),
+        }
     }
 
     /// Whether any mouse button is held.
@@ -150,5 +177,16 @@ mod tests {
         pointer.record_button(MouseButton::X2, true);
         pointer.release_all();
         assert!(!pointer.pressed());
+    }
+
+    #[test]
+    fn the_window_origin_is_shared_and_can_be_unknown() {
+        let pointer = PointerWatch::default();
+        assert_eq!(pointer.origin(), None);
+        let reader = pointer.clone();
+        pointer.record_origin(Some([-1920, 40]));
+        assert_eq!(reader.origin(), Some([-1920, 40]));
+        pointer.record_origin(None);
+        assert_eq!(reader.origin(), None);
     }
 }

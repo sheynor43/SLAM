@@ -140,6 +140,8 @@ pub struct InputWindow {
     scale: WindowScale,
     /// Whether the video driver is Wayland (fullscreen sizes are in pixels there).
     wayland: bool,
+    /// The window's place on the desktop was published once ([`Self::publish_origin`]).
+    origin_published: bool,
     /// Gets the display list on display events (ADR-0072).
     displays: Option<DisplaysCallback>,
     /// A display event came since the list was last collected.
@@ -453,6 +455,7 @@ impl InputWindow {
             window_settings,
             scale,
             wayland,
+            origin_published: false,
             displays: None,
             displays_changed: false,
             drop: None,
@@ -669,6 +672,24 @@ impl InputWindow {
         self.report(state);
     }
 
+    /// Tells the pointer handle where the window's top-left is on the desktop: the display's
+    /// own origin while the window covers it, the window's position otherwise, and nothing on
+    /// Wayland, which does not tell a window its place. Main thread, on the events that
+    /// change it; the update thread reads it without a lock.
+    fn publish_origin(&mut self) {
+        self.origin_published = true;
+        let origin = if self.covers_display() {
+            windowing::display_bounds(self.display_id).map(|b| [b[0], b[1]])
+        } else if self.wayland {
+            None
+        } else {
+            let (mut x, mut y) = (0, 0);
+            // SAFETY: `window` is valid; `x` and `y` are valid out pointers.
+            unsafe { SDL_GetWindowPosition(self.window, &mut x, &mut y) }.then_some([x, y])
+        };
+        self.pointer.record_origin(origin);
+    }
+
     /// The window moved: follows its display, and keeps a windowed window's place as
     /// fractions of the display's free space.
     // Ported from osu-framework 2026.921.1: osu.Framework/Platform/SDL3/SDL3Window.Windowing.cs (SDL_EVENT_WINDOW_MOVED)
@@ -881,7 +902,18 @@ impl InputWindow {
     /// Window events [`RelativeMouse`] follows. Returns whether `event` was one.
     fn follow_window(&mut self, event: &SDL_Event) -> bool {
         // SAFETY: `type` is the common prefix of every SDL_Event variant.
-        let change = match SDL_EventType(unsafe { event.r#type }) {
+        let kind = SDL_EventType(unsafe { event.r#type });
+        // What can change where the window is on the desktop.
+        let places = matches!(
+            kind,
+            SDL_EVENT_WINDOW_MOVED
+                | SDL_EVENT_WINDOW_DISPLAY_CHANGED
+                | SDL_EVENT_WINDOW_RESIZED
+                | SDL_EVENT_WINDOW_ENTER_FULLSCREEN
+                | SDL_EVENT_WINDOW_LEAVE_FULLSCREEN
+                | SDL_EVENT_WINDOW_FOCUS_GAINED
+        );
+        let change = match kind {
             SDL_EVENT_WINDOW_FOCUS_GAINED => {
                 self.focused = true;
                 self.relative.set_focused(true)
@@ -936,6 +968,9 @@ impl InputWindow {
             _ => return false,
         };
         self.apply_change(change);
+        if places {
+            self.publish_origin();
+        }
         true
     }
 
@@ -992,6 +1027,9 @@ impl InputWindow {
         S: FnMut() -> u64,
     {
         mapper.calibrate();
+        if !self.origin_published {
+            self.publish_origin();
+        }
         let mut event = SDL_Event::default();
         loop {
             self.apply_cursor();

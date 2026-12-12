@@ -94,6 +94,8 @@ pub struct Segmented {
     selected: usize,
     focused: bool,
     plate: Towards,
+    /// The row has no name above the control (a card whose title says it).
+    bare: bool,
 }
 
 impl Segmented {
@@ -106,7 +108,18 @@ impl Segmented {
             selected,
             focused: false,
             plate: Towards::rest(selected as f32, 0),
+            bare: false,
         }
+    }
+
+    /// A control without a name above it.
+    pub fn bare(mut self) -> Segmented {
+        self.bare = true;
+        self
+    }
+
+    pub fn is_bare(&self) -> bool {
+        self.bare
     }
 
     pub fn count(&self) -> usize {
@@ -190,6 +203,7 @@ pub struct SegmentedView {
     scale: f32,
     width: f32,
     labels: Vec<Line>,
+    bare: bool,
 }
 
 impl std::fmt::Debug for SegmentedView {
@@ -224,9 +238,20 @@ impl SegmentedView {
                 .map(|l| Line::new(l.as_ref()))
                 .collect(),
             theme,
+            bare: false,
         };
         view.lay_out();
         view
+    }
+
+    /// A view of a control without a name above it.
+    pub fn bare(mut self) -> SegmentedView {
+        self.bare = true;
+        self
+    }
+
+    pub fn is_bare(&self) -> bool {
+        self.bare
     }
 
     pub fn set_theme(&mut self, theme: &Theme) {
@@ -236,8 +261,27 @@ impl SegmentedView {
     fn lay_out(&mut self) {
         let face = self.theme.caption_face(self.scale);
         for label in &mut self.labels {
-            self.type_setter
-                .lay_out_ellipsis(label, face, self.width, 1);
+            // A label that does not fit shrinks to 85 % of its size before it is cut.
+            let mut fitted = false;
+            for shrink in [1.0, 0.925, 0.85] {
+                let smaller = crate::menu::view::Face {
+                    size: face.size * shrink,
+                    ..face
+                };
+                self.type_setter.lay_out_face(label, smaller);
+                if label.layout.width() <= self.width {
+                    fitted = true;
+                    break;
+                }
+            }
+            if !fitted {
+                let smallest = crate::menu::view::Face {
+                    size: face.size * 0.85,
+                    ..face
+                };
+                self.type_setter
+                    .lay_out_ellipsis(label, smallest, self.width, 1);
+            }
         }
     }
 

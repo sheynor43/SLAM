@@ -550,6 +550,20 @@ pub(crate) fn fill(shapes: &mut ShapeBatch, white: AtlasRegion, rect: &Rect, col
     shapes.push(&sprite);
 }
 
+/// Half the height of capital letters in an em: the middle of a line of text, as the eye
+/// takes it, is this far over its baseline.
+const CAP_HALF: f32 = 0.35;
+
+/// Where the top of `layout` goes so that the middle of its capitals (the baseline and the
+/// font's cap height, not the line box with its room for descenders) is on `centre`.
+pub(crate) fn optical_top(layout: &slam_text::Layout, centre: f32) -> f32 {
+    let baseline = layout
+        .lines()
+        .first()
+        .map_or(layout.height() / 2.0, |line| line.baseline);
+    centre - (baseline - CAP_HALF * layout.font_size())
+}
+
 /// Draws `line` inside `rect`, vertically centred, `pad` from the left edge.
 pub(crate) fn push_left(
     batch: &mut SpriteBatch,

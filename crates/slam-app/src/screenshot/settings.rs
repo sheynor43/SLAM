@@ -61,6 +61,74 @@ pub fn render_settings(
     with_headless_gl(size, move |device| draw_on(device, extent, any_renderer))
 }
 
+/// The shadows at UI scale `ui`: the head's (the list scrolled), a help popup and an open
+/// dropdown list, to be looked at close up.
+fn shadows(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    size: Extent,
+    ui: f32,
+) -> Result<Vec<(String, Frame)>, String> {
+    let theme = Theme::new(ColourScheme::default(), ui);
+    let tag = format!("{ui:.2}");
+    let mut frames = Vec::new();
+    let (mut scene, mut driver) = build(device, theme, size)?;
+    let mut snapshot = std::mem::take(&mut scene.snapshot);
+    driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+    driver.settle(&mut snapshot);
+    driver.tab_to(1, &mut snapshot)?;
+    driver.settle(&mut snapshot);
+    // The head's shadow: the list scrolled by a few rows.
+    driver.tick(&[wheel(-3.0)], &mut snapshot);
+    driver.settle(&mut snapshot);
+    scene.clock = scene.clock.max(driver.now);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    frames.push((
+        format!("header-shadow-{tag}"),
+        shoot_frame(device, gpu, &mut scene, size)?,
+    ));
+    snapshot = std::mem::take(&mut scene.snapshot);
+    // A help popup: the pointer on the help mark of the hitsound delay row.
+    driver.tick(&[wheel(3.0)], &mut snapshot);
+    driver.settle(&mut snapshot);
+    let at = {
+        let screen = driver.screen()?;
+        let row = Row::HitsoundDelay as usize;
+        let layout = slam_ui::settings_screen::panel::panel_layout(
+            size.width as f32,
+            size.height as f32,
+            &scene.theme,
+        )
+        .scrolled(screen.shown_scroll());
+        scene
+            .settings
+            .help_mark(&layout, row, screen.slot(row), screen.grow(row))
+            .map(|r| r.centre())
+            .ok_or("the row has no help mark")?
+    };
+    driver.tick(&[mouse(at[0], at[1])], &mut snapshot);
+    driver.settle(&mut snapshot);
+    scene.clock = scene.clock.max(driver.now);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    frames.push((
+        format!("help-popup-{tag}"),
+        shoot_frame(device, gpu, &mut scene, size)?,
+    ));
+    snapshot = std::mem::take(&mut scene.snapshot);
+    driver.tick(&[mouse(0.0, 0.0)], &mut snapshot);
+    // An open dropdown list.
+    driver.focus_row(Row::Backend, &mut snapshot)?;
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    driver.settle(&mut snapshot);
+    scene.clock = scene.clock.max(driver.now);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    frames.push((
+        format!("dropdown-open-{tag}"),
+        shoot_frame(device, gpu, &mut scene, size)?,
+    ));
+    Ok(frames)
+}
+
 /// The views and what they draw.
 struct Scene {
     glyphs: GlyphCache,
@@ -211,6 +279,50 @@ fn draw_on(
                 Err(e) => {
                     gpu.destroy(device);
                     return Err(format!("ru-{tab}: {e}"));
+                }
+            }
+        }
+    }
+    // The tablet page in Russian: its top and the empty state.
+    if let Ok(frames) = &mut frames {
+        for (name, empty) in [("ru-tablet-top", false), ("ru-tablet-empty", true)] {
+            match build_in(device, theme, size, "ru").and_then(|(mut scene, mut driver)| {
+                let mut snapshot = std::mem::take(&mut scene.snapshot);
+                driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+                driver.settle(&mut snapshot);
+                driver.tab_to(3, &mut snapshot)?;
+                driver
+                    .shell
+                    .demo_tablet(crate::shell::TabletDemo::Connected, None);
+                driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+                driver
+                    .shell
+                    .demo_tablet(crate::shell::TabletDemo::Connected, None);
+                if empty {
+                    driver
+                        .shell
+                        .demo_tablet(crate::shell::TabletDemo::NotRunning, None);
+                }
+                driver.settle(&mut snapshot);
+                scene.snapshot = snapshot;
+                shoot_frame(device, &mut gpu, &mut scene, size)
+            }) {
+                Ok(frame) => frames.push((name.to_owned(), frame)),
+                Err(e) => {
+                    gpu.destroy(device);
+                    return Err(format!("{name}: {e}"));
+                }
+            }
+        }
+    }
+    // The shadows, close up: at 1.0 and at a UI scale that is not a whole number.
+    if let Ok(frames) = &mut frames {
+        for ui in [1.0, 1.25] {
+            match shadows(device, &mut gpu, size, ui) {
+                Ok(more) => frames.extend(more),
+                Err(e) => {
+                    gpu.destroy(device);
+                    return Err(format!("shadows {ui}: {e}"));
                 }
             }
         }
@@ -453,24 +565,42 @@ fn motion(device: &mut Gl, gpu: &mut Gpu, size: Extent) -> Result<Vec<(String, F
         from,
         300,
     )?);
-    let reset = {
+    let (reset, on_row) = {
         let screen = driver.screen()?;
-        let row = screen.focus();
+        // The master volume is the changed row; the pointer on it gives it the focus.
+        let row = Row::MasterVolume as usize;
         let layout = slam_ui::settings_screen::panel::panel_layout(
             size.width as f32,
             size.height as f32,
             &scene.theme,
         )
         .scrolled(screen.shown_scroll());
-        layout
-            .reset_button_for(
-                screen.slot(row),
-                screen.cells(row),
-                false,
-                screen.is_hinted(row),
-            )
-            .centre()
+        let band = layout.row_cells(screen.slot(row), screen.cells(row));
+        (
+            layout
+                .reset_pill(screen.slot(row), screen.cells(row))
+                .centre(),
+            [band.x + 60.0, band.y + band.height / 2.0],
+        )
     };
+    // The pointer comes on the row: the pill slides out of the card's edge.
+    driver.now = driver.now.max(scene.clock);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[mouse(on_row[0], on_row[1])], &mut snapshot);
+    for ms in [60, 300] {
+        let name = format!("reset-slide-{ms}");
+        frames.push(shoot_at(
+            device,
+            gpu,
+            &mut scene,
+            &mut driver,
+            &mut snapshot,
+            size,
+            name,
+            from,
+            ms,
+        )?);
+    }
     driver.now = driver.now.max(scene.clock);
     let from = driver.now + STEP_NS;
     driver.tick(&[mouse(reset[0], reset[1])], &mut snapshot);
@@ -488,7 +618,7 @@ fn motion(device: &mut Gl, gpu: &mut Gpu, size: Extent) -> Result<Vec<(String, F
     let from = scene.clock + STEP_NS;
     driver.now = driver.now.max(scene.clock);
     driver.tick(&[button(true)], &mut snapshot);
-    for ms in [250, 550] {
+    for ms in [250, 550, 1500] {
         let name = format!("reset-hold-{ms}");
         frames.push(shoot_at(
             device,
@@ -756,6 +886,7 @@ fn build_in(
         .with_skins(skins)
         .with_preview_link(link)
         .with_fonts(Arc::clone(&registry));
+    shell.disable_tablet_daemon();
     shell.set_localizer(Arc::clone(&localizer));
     // The output's rate, for the latency line under the buffer size.
     shell.set_audio_rate(48_000);
@@ -907,6 +1038,69 @@ fn states(
         return Err("the key bindings page did not close".to_owned());
     }
 
+    // The tablet page (ADR-0213), with a fake daemon: the button in the input section, then
+    // the page in its states.
+    driver
+        .shell
+        .demo_tablet(crate::shell::TabletDemo::Connected, None);
+    driver.press(&[KEY_DOWN], &mut snapshot);
+    shoot("tablet-input", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    if driver.screen()?.page_section() != Some(slam_ui::settings_screen::TABLET_SECTION) {
+        return Err("the tablet page did not open".to_owned());
+    }
+    driver
+        .shell
+        .demo_tablet(crate::shell::TabletDemo::Connected, None);
+    shoot("tablet-top", driver, &mut snapshot, scene, device, gpu)?;
+    driver
+        .shell
+        .demo_tablet(crate::shell::TabletDemo::Presets, None);
+    driver.tick(&[mouse(HOVER_AT.0, HOVER_AT.1)], &mut snapshot);
+    driver.tick(&[wheel(-9.0)], &mut snapshot);
+    shoot("tablet-screen", driver, &mut snapshot, scene, device, gpu)?;
+    driver
+        .shell
+        .demo_tablet(crate::shell::TabletDemo::Connected, Some(4));
+    driver.tick(&[wheel(-9.0)], &mut snapshot);
+    shoot("tablet-filters", driver, &mut snapshot, scene, device, gpu)?;
+    driver.tick(&[wheel(-40.0)], &mut snapshot);
+    shoot("tablet-presets", driver, &mut snapshot, scene, device, gpu)?;
+    driver.tick(&[wheel(60.0)], &mut snapshot);
+    driver
+        .shell
+        .demo_tablet(crate::shell::TabletDemo::Dirty, None);
+    shoot("tablet-unsaved", driver, &mut snapshot, scene, device, gpu)?;
+    driver
+        .shell
+        .demo_tablet(crate::shell::TabletDemo::Displays, None);
+    driver.tick(&[wheel(-9.0)], &mut snapshot);
+    shoot(
+        "tablet-whole-off",
+        driver,
+        &mut snapshot,
+        scene,
+        device,
+        gpu,
+    )?;
+    driver.tick(&[wheel(60.0)], &mut snapshot);
+    driver
+        .shell
+        .demo_tablet(crate::shell::TabletDemo::Artist, None);
+    shoot("tablet-artist", driver, &mut snapshot, scene, device, gpu)?;
+    driver
+        .shell
+        .demo_tablet(crate::shell::TabletDemo::Relative, None);
+    shoot("tablet-relative", driver, &mut snapshot, scene, device, gpu)?;
+    driver
+        .shell
+        .demo_tablet(crate::shell::TabletDemo::NotRunning, None);
+    shoot("tablet-empty", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_ESCAPE], &mut snapshot);
+    if driver.screen()?.page_open() {
+        return Err("the tablet page did not close".to_owned());
+    }
+
     // Skin: wait for the preview's images.
     driver.tab_to(5, &mut snapshot)?;
     let deadline = Instant::now() + LOAD_TIMEOUT;
@@ -1021,7 +1215,7 @@ fn states(
     );
     shoot("hover-toggle", driver, &mut snapshot, scene, device, gpu)?;
 
-    driver.tab_to(10, &mut snapshot)?;
+    driver.tab_to(9, &mut snapshot)?;
     shoot("feedback", driver, &mut snapshot, scene, device, gpu)?;
 
     // The frame rates: sliders on a log scale with notches, a typed number, one out of range,

@@ -208,7 +208,16 @@ fn the_scroll_to_show_a_list_is_animated_not_a_jump() {
 
 #[test]
 fn a_wrapped_name_pushes_the_widget_down_and_lengthens_the_row() {
-    let rows = [slider(), toggle()];
+    let dropdown = RowSpec {
+        section: 0,
+        kind: RowKind::Dropdown {
+            options: 3,
+            selected: 0,
+        },
+        restart_required: false,
+        group: 0,
+    };
+    let rows = [dropdown, toggle()];
     let mut s = SettingsScreen::new(&rows, 1);
     let plain = s.cells(0);
     let l = layout();
@@ -219,6 +228,7 @@ fn a_wrapped_name_pushes_the_widget_down_and_lengthens_the_row() {
             label: LINE_CELLS,
             value: 0,
             hint: 0,
+            ..Grow::default()
         },
     );
     assert_eq!(s.cells(0), plain + u16::from(LINE_CELLS));
@@ -233,6 +243,7 @@ fn a_wrapped_name_pushes_the_widget_down_and_lengthens_the_row() {
             label: 0,
             value: LINE_CELLS,
             hint: 0,
+            ..Grow::default()
         },
     );
     let tall = l.widget_g(s.slot(0), s.grow(0));
@@ -249,6 +260,7 @@ fn a_toggle_without_its_hint_adds_no_hint_lines_but_wraps_its_name_in_place() {
             label: LINE_CELLS,
             value: 0,
             hint: LINE_CELLS,
+            ..Grow::default()
         },
     );
     assert_eq!(
@@ -256,7 +268,8 @@ fn a_toggle_without_its_hint_adds_no_hint_lines_but_wraps_its_name_in_place() {
         Grow {
             label: LINE_CELLS,
             value: 0,
-            hint: 0
+            hint: 0,
+            ..Grow::default()
         }
     );
     s.set_hint(0, true);

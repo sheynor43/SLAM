@@ -136,6 +136,9 @@ pub fn key_labels(localizer: &Localizer) -> KeyLabels {
         page_title: text("settings-keybind-page-title"),
         page_path: text("settings-keybind-page-path"),
         page_placeholder: text("settings-keybind-page-placeholder"),
+        tablet_title: text("settings-tablet-page-title"),
+        tablet_path: text("settings-tablet-page-path"),
+        tablet_placeholder: text("settings-tablet-page-placeholder"),
     }
 }
 

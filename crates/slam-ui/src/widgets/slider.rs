@@ -153,6 +153,12 @@ pub enum SliderInput {
     DecreaseCoarse,
     /// [`COARSE_STEPS`] steps up.
     IncreaseCoarse,
+    /// Exactly one unit down: 1 (1 Hz on a rate slider, 0.01 where the slider's own step is
+    /// a fraction), whatever the slider's step or notches are. The arrows and the wheel of an
+    /// active slider.
+    DecreaseUnit,
+    /// One unit up, as [`SliderInput::DecreaseUnit`].
+    IncreaseUnit,
     /// Primary button pressed at `x`, `y`: on the track it starts dragging and jumps there.
     PointerPress { x: f32, y: f32 },
     /// Pointer moved; only matters while dragging.
@@ -373,6 +379,8 @@ impl Slider {
                 | SliderInput::Increase
                 | SliderInput::DecreaseCoarse
                 | SliderInput::IncreaseCoarse
+                | SliderInput::DecreaseUnit
+                | SliderInput::IncreaseUnit
                 | SliderInput::Activate
         );
         self.fill = Towards::rest(from, now_ns);
@@ -579,6 +587,8 @@ impl Slider {
                 | SliderInput::PointerRelease
                 | SliderInput::Decrease
                 | SliderInput::Increase
+                | SliderInput::DecreaseUnit
+                | SliderInput::IncreaseUnit
                 | SliderInput::DecreaseCoarse
                 | SliderInput::IncreaseCoarse => return None,
             }
@@ -605,6 +615,25 @@ impl Slider {
                     return if up { None } else { self.change(scale.max) };
                 }
                 self.change(self.value + if up { 1.0 } else { -1.0 })
+            }
+            SliderInput::DecreaseUnit | SliderInput::IncreaseUnit => {
+                let up = matches!(input, SliderInput::IncreaseUnit);
+                if let Some(scale) = self.rate {
+                    if self.value <= 0.0 {
+                        // From unlimited, one hertz down is the top rate; up stays.
+                        return if up { None } else { self.change(scale.max) };
+                    }
+                    return self.change(self.value + if up { 1.0 } else { -1.0 });
+                }
+                let unit = if self.step < 1.0 { 0.01 } else { 1.0 };
+                let target = (self.value + if up { unit } else { -unit }).clamp(self.min, self.max);
+                // The value is exact to a hundredth: no float dust, no snapping to the step.
+                let exact = (target * 100.0).round() / 100.0;
+                if exact == self.value {
+                    return None;
+                }
+                self.value = exact;
+                Some(SliderAction::Changed(exact))
             }
             SliderInput::Decrease => self.change(self.value - self.step),
             SliderInput::Increase => self.change(self.value + self.step),

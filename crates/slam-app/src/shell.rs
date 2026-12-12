@@ -108,6 +108,7 @@ use menu_music::{MenuMusic, Picked, Want};
 mod file_assoc;
 mod hud_layouts;
 mod otd;
+pub use otd::Demo as TabletDemo;
 mod output;
 mod player_loader;
 pub(crate) mod results;
@@ -503,6 +504,8 @@ pub struct ShellState {
     fonts: Option<Arc<FontRegistry>>,
     /// The "Tablet" section: OpenTabletDriver through its daemon (ADR-0166).
     otd: otd::OtdSection,
+    /// The window's pointer and place on the desktop, for the tablet page's pen dot.
+    pointer: Option<slam_input::PointerWatch>,
     /// The settings being edited while the screen is open; committed when it closes.
     editing: Option<Settings>,
     /// Settings to write to the file, not yet taken by [`ShellState::take_save_request`].
@@ -720,6 +723,7 @@ impl ShellState {
             rows: Rows::new(&Settings::default()),
             audio_rate: 0,
             fonts: None,
+            pointer: None,
             otd: otd::OtdSection::new(Dirs::detect().map(|dirs| otd::presets::file_in(&dirs.data))),
             editing: None,
             save_request: None,
@@ -1740,6 +1744,10 @@ impl ShellState {
         self.rows.refresh(&mut screen, &self.settings);
         skin_manage::set_picker(&self.rows, self.localizer.as_deref(), &mut screen);
         self.otd.panel_opened();
+        // The daemon is asked as the panel opens, so the input section's button names the
+        // tablet from the start (the page then shows what is there).
+        self.otd.page_shown();
+        self.otd_text_sources();
         self.otd.refresh(&mut screen);
         screen.set_value_text(Arc::clone(&self.songs_folder));
         if let Some(localizer) = &self.localizer {
@@ -2649,6 +2657,62 @@ impl ShellState {
         }))
     }
 
+    /// A shell that knows where the pointer is on the desktop (the window's pointer handle),
+    /// for the pen dot of the tablet page.
+    pub fn with_pointer(mut self, pointer: slam_input::PointerWatch) -> ShellState {
+        self.pointer = Some(pointer);
+        self
+    }
+
+    /// Whether the tablet daemon has answered (or failed to) since the panel opened: for
+    /// tests that measure only after the answer was taken.
+    #[doc(hidden)]
+    pub fn tablet_daemon_answered(&self) -> bool {
+        self.otd.has_answer()
+    }
+
+    /// Stops the tablet page from asking a daemon: for the screenshots.
+    #[doc(hidden)]
+    pub fn disable_tablet_daemon(&mut self) {
+        self.otd.disable_daemon();
+    }
+
+    /// Puts the tablet page in a state of the screenshots' fake daemon, and the filter
+    /// `expand` open. Does nothing without an open panel.
+    #[doc(hidden)]
+    pub fn demo_tablet(&mut self, step: TabletDemo, expand: Option<u8>) {
+        self.otd.demo(step);
+        let summary = self.otd.summary();
+        self.otd
+            .set_extra_name(Row::ConfigureTablet as usize, &summary);
+        if let Some(panel) = &mut self.panel {
+            self.otd.refresh(&mut panel.screen);
+            if let Some(f) = expand {
+                panel
+                    .screen
+                    .set_filter_expanded(otd::OtdRow::Filter(f).index(), true);
+            }
+        }
+    }
+
+    /// Gives the tablet page the language and the fonts its texts are built and measured
+    /// with, and the tablet name for the input section's button.
+    fn otd_text_sources(&mut self) {
+        let Some(localizer) = &self.localizer else {
+            return;
+        };
+        let measure = self.fonts.as_ref().map(|fonts| {
+            let (fonts, layout) = (Arc::clone(fonts), self.settings_layout);
+            Box::new(move |text: &str, icon: bool| {
+                slam_ui::settings_screen::measure_chip(Arc::clone(&fonts), &layout, text, icon)
+            }) as otd::ChipMeasure
+        });
+        self.otd.set_text_sources(Arc::clone(localizer), measure);
+        let summary = self.otd.summary();
+        self.otd
+            .set_extra_name(Row::ConfigureTablet as usize, &summary);
+    }
+
     /// Takes the newest display lists, if any, and shows them on the open settings panel.
     /// The old lists go back to the `slam-displays` thread.
     fn receive_displays(&mut self) {
@@ -2659,7 +2723,17 @@ impl ShellState {
             return;
         };
         self.rows.swap_displays(&mut lists);
+        let infos = lists
+            .names
+            .iter()
+            .zip(&lists.displays)
+            .map(|(name, d)| otd::screens::DisplayInfo {
+                name: name.clone(),
+                bounds: d.bounds,
+            })
+            .collect();
         link.give_back(lists);
+        self.otd.set_displays(infos);
         if self.panel.is_some() {
             // New names may wrap differently.
             self.measure_hints();
@@ -2669,6 +2743,7 @@ impl ShellState {
                 &mut panel.screen,
                 self.editing.as_ref().unwrap_or(&self.settings),
             );
+            self.otd.refresh(&mut panel.screen);
         }
     }
 
@@ -2758,11 +2833,24 @@ impl ShellState {
         let Some(panel) = &mut self.panel else {
             return;
         };
-        // The daemon is asked once the section shows, not on every opening of the panel.
-        if panel.screen.section() == otd::SECTION {
-            self.otd.section_shown();
+        // The daemon is asked once the tablet page shows, not on every opening of the panel.
+        if panel.screen.page_section() == Some(otd::SECTION) {
+            self.otd.page_shown();
+            // Where the pen is, from the system cursor (Absolute and Artist).
+            if self.otd.is_live() {
+                // The pointer over the game window, plus the window's place on the desktop.
+                let cursor = self.pointer.as_ref().and_then(|p| {
+                    let [x, y] = p.position()?;
+                    let [ox, oy] = p.origin()?;
+                    Some([ox as f32 + x, oy as f32 + y])
+                });
+                self.otd.update_pen(cursor, &mut panel.screen);
+            }
         }
         if self.otd.poll(now_ns) {
+            let summary = self.otd.summary();
+            self.otd
+                .set_extra_name(Row::ConfigureTablet as usize, &summary);
             self.otd.refresh(&mut panel.screen);
         }
     }
@@ -3013,6 +3101,27 @@ impl ShellState {
                     }
                 }
             }
+            Some(SettingsAction::Slot { row, slot }) if otd::OtdRow::at(row).is_some() => {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                if let Some(row) = otd::OtdRow::at(row) {
+                    self.otd.press_slot(row, slot);
+                }
+                self.otd.refresh(screen);
+            }
+            Some(SettingsAction::Area {
+                row, size, centre, ..
+            }) if otd::OtdRow::at(row) == Some(otd::OtdRow::Area) => {
+                self.otd.set_tablet_area(size, centre);
+                self.otd.refresh(screen);
+            }
+            Some(SettingsAction::Number { row, field, value })
+                if otd::OtdRow::at(row).is_some() =>
+            {
+                if let Some(row) = otd::OtdRow::at(row) {
+                    self.otd.set_number(row, usize::from(field), value);
+                }
+                self.otd.refresh(screen);
+            }
             Some(SettingsAction::Pressed { row }) if otd::OtdRow::at(row).is_some() => {
                 self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
                 if let Some(row) = otd::OtdRow::at(row)
@@ -3085,7 +3194,14 @@ impl ShellState {
             }
             Some(SettingsAction::RenameSubmit { .. }) => self.skin_rename_submit(now_ns),
             Some(SettingsAction::Close) => self.close_settings(now_ns),
-            None => {}
+            // The tablet page's actions are wired with the page (ADR-0213).
+            Some(
+                SettingsAction::Slot { .. }
+                | SettingsAction::Area { .. }
+                | SettingsAction::Number { .. }
+                | SettingsAction::Expanded { .. },
+            )
+            | None => {}
         }
     }
 
@@ -6950,7 +7066,8 @@ fn run_with<B: render::Backend>(
                 .unwrap_or_default(),
         )
         .with_devices(output_devices(&settings.audio))
-        .with_fonts(Arc::clone(&registry));
+        .with_fonts(Arc::clone(&registry))
+        .with_pointer(window.pointer());
     state.set_localizer(Arc::clone(&localizer));
     // The intro flies into the menu's title, in the language the menu opens in (ADR-0114).
     let intro_title = settings

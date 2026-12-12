@@ -322,3 +322,36 @@ fn cards_have_their_tail_and_the_gap_between_them() {
             * layout.cell();
     assert!((gap - expected).abs() < 0.01, "{gap} vs {expected}");
 }
+
+#[test]
+fn a_slider_row_is_dense_and_nothing_in_it_overlaps() {
+    let rows = [
+        spec(RowKind::Slider {
+            min: 0.0,
+            max: 100.0,
+            step: 1.0,
+            value: 50.0,
+        }),
+        spec(RowKind::Toggle { value: false }),
+    ];
+    let s = SettingsScreen::new(&rows, 1);
+    assert_eq!(s.cells(0), SLIDER_CELLS);
+    let theme = Theme::new(ColourScheme::default(), 1.0).settings();
+    let l = SettingsLayout::new(1920.0, 1080.0, &theme);
+    let grow = s.grow(0);
+    assert!(grow.tight);
+    let row = l.row_cells(s.slot(0), SLIDER_CELLS);
+    let label = l.label_g(s.slot(0), grow);
+    let widget = l.widget_g(s.slot(0), grow);
+    // The name, then the control a few pixels under it, the row's padding below.
+    assert!(label.y + label.height <= widget.y + 0.01);
+    assert!(widget.y - (label.y + label.height) <= l.cell());
+    assert!(inside(&label, &row) && inside(&widget, &row));
+    assert!(row.y + row.height - (widget.y + widget.height) >= 0.5 * l.cell() - 0.01);
+    // The chip and the knob stay in the control's box at both ends.
+    let layout = l.slider_for_test(s.slot(0), grow);
+    assert!(inside(&layout.value, &widget));
+    assert!(inside(&layout.track, &widget));
+    // About 66 px at 1080p (cells of 8 px), as the toggles' rows are padded.
+    assert!(row.height <= 68.0 * l.scale / (1080.0 / 1080.0) + 0.01 || row.height <= 70.0);
+}

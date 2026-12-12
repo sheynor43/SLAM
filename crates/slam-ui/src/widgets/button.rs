@@ -478,6 +478,12 @@ impl ButtonView {
     /// A big button (ADR-0210): the icon and the text from the left edge, in the size of
     /// widget texts, and, if `external`, the arrow-out-of-a-box icon at the right (for what
     /// opens outside the game).
+    pub fn centred(mut self, external: bool) -> ButtonView {
+        self.left = false;
+        self.external = external;
+        self
+    }
+
     pub fn left_aligned(mut self, external: bool) -> ButtonView {
         self.left = true;
         self.external = external;
@@ -625,7 +631,13 @@ impl ButtonView {
     /// The width of the icon, the gap and the text at the scale last drawn (or 1): what a
     /// button of this content needs without its padding.
     pub fn content_width(&self) -> f32 {
-        self.icon_side() + self.gap() + self.label.layout.width()
+        // A centred button's external mark follows its text.
+        let mark = if self.external && !self.left {
+            self.mark_side() * 0.9 + self.theme.widget_pad * 0.5 * self.scale
+        } else {
+            0.0
+        };
+        self.icon_side() + self.gap() + self.label.layout.width() + mark
     }
 
     /// Asks `glyphs` for every glyph the button shows. Returns how many are not ready yet.
@@ -761,13 +773,32 @@ impl ButtonView {
             push_focus_ring(shapes, white, &layout.bounds, theme, s, opacity);
         }
         let ink = faded(ink, opacity);
-        let content = self.content_width();
+        let (icon_side, gap) = (self.icon_side(), self.gap());
+        // A centred button's icon and text are one group, centred by what is drawn: the
+        // icon's ink (its drawing has margins in its box), the text's width and the mark.
+        let (ink_width, ink_inset) = match self.icon {
+            Some(ButtonIcon::Msdf(icon)) if !self.left => {
+                let [x0, _, x1, _] = icon.bounds();
+                // The outline's control points, and the stroke round them (one grid unit).
+                (
+                    (x1 - x0 + 2.0) / 24.0 * icon_side,
+                    (x0 - 1.0) / 24.0 * icon_side,
+                )
+            }
+            _ => (icon_side, 0.0),
+        };
+        let mark = if self.external && !self.left {
+            self.mark_side() * 0.9 + self.theme.widget_pad * 0.5 * s
+        } else {
+            0.0
+        };
+        let group = ink_width + gap + self.label.layout.width() + mark;
         let mut x = if self.left {
             plate.x + pad
         } else {
-            plate.x + (plate.width - content) / 2.0
+            plate.x + (plate.width - group).max(0.0) / 2.0
         };
-        let (icon_side, gap) = (self.icon_side(), self.gap());
+        x -= ink_inset;
         match self.icon {
             Some(ButtonIcon::Msdf(icon)) => {
                 let rect = Rect {
@@ -787,18 +818,22 @@ impl ButtonView {
             }
             None => {}
         }
-        x += icon_side + gap;
+        x += ink_inset + ink_width + gap;
         if !icon_only {
             let position = [
                 x,
-                plate.y + (plate.height - self.label.layout.height()) / 2.0,
+                super::optical_top(&self.label.layout, plate.y + plate.height / 2.0),
             ];
             crate::text::push_text(text, &self.label.layout, position, ink, glyphs, theme);
         }
         if self.external {
             let side = self.mark_side();
             let rect = Rect {
-                x: plate.x + plate.width - pad - side * 0.9,
+                x: if self.left {
+                    plate.x + plate.width - pad - side * 0.9
+                } else {
+                    x + self.label.layout.width() + self.theme.widget_pad * 0.5 * s
+                },
                 y: plate.y,
                 width: side,
                 height: plate.height,

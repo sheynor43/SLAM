@@ -115,7 +115,7 @@ fn holding_the_button_with_the_pointer_resets_and_does_not_flip_the_toggle() {
     tick(&mut s, 1_000_000);
     s.input(SettingsInput::Down, &l);
     let scrolled = l.scrolled(s.shown_scroll());
-    let button = scrolled.reset_button(s.slot(1), s.cells(1), true);
+    let button = scrolled.reset_pill(s.slot(1), s.cells(1));
     let (x, y) = (
         button.x + button.width / 2.0,
         button.y + button.height / 2.0,
@@ -133,7 +133,7 @@ fn holding_the_button_with_the_pointer_resets_and_does_not_flip_the_toggle() {
 }
 
 #[test]
-fn the_reset_button_sits_on_the_name_line_clear_of_the_control() {
+fn the_reset_pill_is_as_high_as_the_row_flush_to_the_card_and_in_the_gutter() {
     let l = layout();
     let specs = [
         spec(RowKind::Slider {
@@ -148,30 +148,64 @@ fn the_reset_button_sits_on_the_name_line_clear_of_the_control() {
             selected: 0,
         }),
     ];
+    let card_edge = l.content().x + l.content().width;
     for (kind, hinted) in [(0, false), (1, false), (1, true), (2, false)] {
         let cells = row_cells_short(&widget_of(specs[kind].kind), hinted, false);
-        let toggle = kind == 1;
-        let button = l.reset_button(0, cells, toggle);
-        let inner = l.inner(0, cells);
-        assert!(button.width > 0.0 && button.height > 0.0);
+        let pill = l.reset_pill(3, cells);
+        let band = l.row_cells(3, cells);
+        assert_eq!((pill.y, pill.height), (band.y, band.height), "{kind}");
+        assert_eq!(pill.x, card_edge, "flush against the card");
+        assert!(pill.width > 0.0 && pill.width <= 2.5 * l.cell() + 0.01);
         assert!(
-            button.x >= inner.x
-                && button.x + button.width <= inner.x + inner.width + 0.01
-                && button.y >= inner.y
-                && button.y + button.height <= inner.y + inner.height + 0.01,
-            "{kind} {hinted}: {button:?} leaves {inner:?}"
+            pill.x + pill.width <= l.width() + 0.01,
+            "inside the panel's gutter"
         );
-        if toggle {
-            let track = ToggleLayout::new(inner, &l.theme, l.scale).track;
-            assert!(button.x + button.width <= track.x + 0.01, "over the track");
-        } else {
-            // Above the control.
-            assert!(
-                button.y + button.height <= l.widget(0).y + 0.01,
-                "over the control"
-            );
-        }
     }
+    // The name keeps the whole line: nothing is reserved for the pill.
+    assert_eq!(l.reset_reserve(false), 0.0);
+    assert_eq!(l.reset_reserve(true), 0.0);
+}
+
+#[test]
+fn the_pill_slides_out_with_the_pointer_on_the_row_and_back_when_it_leaves() {
+    let mut s = screen();
+    s.set_changed(1, true);
+    let l = layout();
+    tick(&mut s, 1_000_000);
+    s.input(SettingsInput::Down, &l);
+    let scrolled = l.scrolled(s.shown_scroll());
+    // The keys have the focus: out.
+    assert!(s.snapshot().reset_open);
+    let band = scrolled.row_cells(s.slot(1), s.cells(1));
+    // The pointer on the row: out; away: back (the keyboard's claim is let go).
+    s.input(
+        SettingsInput::PointerMove {
+            x: band.x + 40.0,
+            y: band.y + band.height / 2.0,
+        },
+        &l,
+    );
+    assert!(s.snapshot().reset_open && s.snapshot().reset_row == Some(1));
+    let pill = scrolled.reset_pill(s.slot(1), s.cells(1));
+    s.input(
+        SettingsInput::PointerMove {
+            x: pill.x + pill.width / 2.0,
+            y: pill.y + 2.0,
+        },
+        &l,
+    );
+    assert!(s.snapshot().reset_open, "on the pill itself it stays out");
+    s.input(
+        SettingsInput::PointerMove {
+            x: pill.x + pill.width / 2.0,
+            y: pill.y - 400.0,
+        },
+        &l,
+    );
+    assert!(
+        !s.snapshot().reset_open,
+        "off the row and the pill it goes back"
+    );
 }
 
 #[test]

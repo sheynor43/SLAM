@@ -9,12 +9,13 @@ const SH: usize = SECTION_HEAD_CELLS as usize;
 const GH: usize = GROUP_HEAD_CELLS as usize;
 const GT: usize = GROUP_TAIL_CELLS as usize;
 const FC: usize = FIELD_CELLS as usize;
+const SC: usize = SLIDER_CELLS as usize;
 const TC: usize = TOGGLE_CELLS as usize;
 const NC: usize = NOTE_CELLS as usize;
 
 /// The cells of a section of `n` field rows in one group, header to tail.
 fn block(n: usize) -> usize {
-    SH + GH + n * FC + GT
+    SH + GH + n * SC + GT
 }
 
 /// A wheel input that scrolls `cells` cells.
@@ -82,11 +83,11 @@ fn starts_on_the_first_row_of_the_first_section() {
     let s = screen();
     assert_eq!((s.section(), s.focus(), s.sections()), (0, 0, 2));
     // The one list: header, group head, three rows, group tail; header, head, one row, tail.
-    let second = SH + GH + FC + TC + FC + GT;
+    let second = SH + GH + SC + TC + FC + GT;
     assert_eq!((s.header(0), s.header(1)), (Some(0), Some(second)));
     assert_eq!(
         (s.slot(0), s.slot(1), s.slot(2), s.slot(3)),
-        (SH + GH, SH + GH + FC, SH + GH + FC + TC, second + SH + GH)
+        (SH + GH, SH + GH + SC, SH + GH + SC + TC, second + SH + GH)
     );
     assert_eq!(s.lines(), second + block(1));
 }
@@ -1046,7 +1047,7 @@ fn a_section_without_rows_has_no_header_and_is_skipped() {
     // Hide the only row of section 1.
     s.set_hidden(3, true);
     assert_eq!((s.header(0), s.header(1)), (Some(0), None));
-    assert_eq!(s.lines(), SH + GH + FC + TC + FC + GT);
+    assert_eq!(s.lines(), SH + GH + SC + TC + FC + GT);
     input(&mut s, SettingsInput::NextSection);
     assert_eq!(s.section(), 0);
     assert_eq!(s.focus(), 0);
@@ -1126,10 +1127,10 @@ fn search_lists_matches_of_all_sections_with_global_slots() {
     let snap = s.snapshot();
     assert_eq!(snap.hidden[..5], [false, false, true, false, true]);
     // The results take no section headers: each group is under its path instead.
-    let second = GH + 2 * FC + GT;
+    let second = GH + 2 * SC + GT;
     assert_eq!(
         (s.slot(0), s.slot(1), s.slot(3)),
-        (GH, GH + FC, second + GH)
+        (GH, GH + SC, second + GH)
     );
     assert_eq!(snap.headers[..2], [Some(0), Some(second as u16)]);
     assert!(snap.search.as_str() == "volume");
@@ -1192,7 +1193,7 @@ fn long_screen() -> (SettingsScreen, SettingsLayout) {
     let rows: Vec<RowSpec> = (0..30).map(|i| slider(0, f64::from(i))).collect();
     let layout = SettingsLayout::new(1280.0, 500.0, &theme());
     assert!(
-        layout.visible_rows() >= 3.0 * FC as f32 && layout.visible_rows() < 20.0 * FC as f32,
+        layout.visible_rows() >= 3.0 * SC as f32 && layout.visible_rows() < 20.0 * SC as f32,
         "{}",
         layout.visible_rows()
     );
@@ -1206,7 +1207,7 @@ fn moving_the_focus_past_the_bottom_scrolls_to_keep_it_visible() {
     // The header and the group's head come first: the rows under them fit until the
     // first one whose end is below the content.
     let fits = (0..30)
-        .take_while(|row| (s.slot(*row) + FC) as f32 <= l.visible_rows())
+        .take_while(|row| (s.slot(*row) + SC) as f32 <= l.visible_rows())
         .count();
     for _ in 0..fits - 1 {
         s.input(SettingsInput::Down, &l);
@@ -1215,15 +1216,21 @@ fn moving_the_focus_past_the_bottom_scrolls_to_keep_it_visible() {
     s.input(SettingsInput::Down, &l);
     assert_eq!(s.focus(), fits);
     // The least scroll that shows the row whole.
-    assert_eq!(s.scroll(), (s.slot(fits) + FC) as f32 - l.visible_rows());
+    assert_eq!(s.scroll(), (s.slot(fits) + SC) as f32 - l.visible_rows());
     settle(&mut s, &l);
-    assert!(l.scrolled(s.shown_scroll()).shows(s.slot(s.focus())));
+    assert!(
+        l.scrolled(s.shown_scroll())
+            .shows_cells(s.slot(s.focus()), SLIDER_CELLS)
+    );
     for _ in 0..30 {
         s.input(SettingsInput::Down, &l);
     }
     assert_eq!(s.focus(), 29);
     settle(&mut s, &l);
-    assert!(l.scrolled(s.shown_scroll()).shows(s.slot(29)));
+    assert!(
+        l.scrolled(s.shown_scroll())
+            .shows_cells(s.slot(29), SLIDER_CELLS)
+    );
     // And back up, to the header.
     for _ in 0..30 {
         s.input(SettingsInput::Up, &l);
@@ -1243,7 +1250,7 @@ fn the_wheel_scrolls_the_rows_and_is_clamped() {
     let max = block(30) as f32 - l.visible_rows();
     assert_eq!(s.scroll(), max);
     // The last row is shown whole at the end.
-    assert!(l.scrolled(s.scroll()).shows(s.slot(29)));
+    assert!(l.scrolled(s.scroll()).shows_cells(s.slot(29), SLIDER_CELLS));
     // A short list does not scroll.
     let mut short = screen();
     short.input(SettingsInput::Scroll { lines: 5.0 }, &layout());
@@ -1266,19 +1273,24 @@ fn the_wheel_scrolls_an_open_dropdown_not_the_rows() {
 fn pointing_respects_the_scroll() {
     let (mut s, l) = long_screen();
     // Scrolled by exactly five rows' worth of cells.
-    s.input(wheel((SH + GH + 5 * FC) as f32), &l);
+    s.input(wheel((SH + GH + 5 * SC) as f32), &l);
     s.tick(1_000_000_000, &l);
     let scrolled = l.scrolled(s.shown_scroll());
-    // Row 2 is above the content now: not found, wherever it lies.
+    // Row 1 is above the content now: not found, wherever it lies.
     assert_eq!(s.row_at(&scrolled, 0.0, 0.0), None);
-    let (x, y) = centre(scrolled.row(s.slot(2)));
+    let (x, y) = centre(scrolled.row(s.slot(1)));
     assert_eq!(s.row_at(&scrolled, x, y), None);
     let (x, y) = centre(scrolled.row(s.slot(5)));
     assert_eq!(s.row_at(&scrolled, x, y), Some(5));
     let (x, y) = centre(scrolled.row(s.slot(6)));
     assert_eq!(s.row_at(&scrolled, x, y), Some(6));
     // A row past the content area is not pointed at either.
-    let below = (6..30).find(|row| !scrolled.shows(s.slot(*row))).unwrap();
+    let below = (6..30)
+        .find(|row| {
+            let (x, y) = centre(scrolled.row(s.slot(*row)));
+            !scrolled.in_content(x, y)
+        })
+        .unwrap();
     let (x, y) = centre(scrolled.row(s.slot(below)));
     assert_eq!(s.row_at(&scrolled, x, y), None);
     // A press at the unscrolled first row's place focuses the row there now, not row 0.
@@ -1321,7 +1333,7 @@ fn all_sections_are_one_list_with_a_header_each() {
     );
     assert_eq!(s.slot(0), SH + GH);
     assert_eq!(s.slot(20), b + SH + GH);
-    assert_eq!(s.slot(59), 2 * b + SH + GH + 19 * FC);
+    assert_eq!(s.slot(59), 2 * b + SH + GH + 19 * SC);
     let snap = s.snapshot();
     assert_eq!(
         snap.headers[..3],
@@ -1413,7 +1425,7 @@ fn the_keyboard_scrolls_the_list_and_shows_a_sections_header_with_its_first_row(
     }
     assert_eq!(s.focus(), 20);
     // Its header and group head are above the first row: they scroll in with it.
-    let bottom = (s.slot(20) + FC) as f32;
+    let bottom = (s.slot(20) + SC) as f32;
     assert!(s.scroll() <= b && s.scroll() + l.visible_rows() >= bottom);
     // Page down goes to the header of the section after the one at the top of the list.
     s.input(SettingsInput::NextSection, &l);
@@ -1634,7 +1646,7 @@ fn tabs_are_square_icon_buttons_in_a_narrow_column() {
     }
     // Narrower than the old 880-wide panel with its 170-wide tab plates.
     assert!(panel::panel_width(1920.0, 1080.0, &theme) < 880.0 * l.scale);
-    let last = l.tabs[MAX_SECTIONS - 1];
+    let last = l.tabs[icons::ICONS - 1];
     assert!(last.y + last.height <= 1080.0);
 }
 
@@ -1651,24 +1663,23 @@ fn every_section_has_its_own_icon() {
 }
 
 #[test]
-fn the_tablet_icon_comes_before_the_feedback_one() {
-    // The sections' order: general (0), ..., library (8), tablet (9), feedback (10).
+fn the_feedback_icon_is_the_last_one() {
+    // The sections' order: general (0), ..., library (8), feedback (9).
     assert_eq!(icons::icon(0), icons::Icon::Gear);
-    assert_eq!(icons::icon(9), icons::Icon::Tablet);
-    assert_eq!(icons::icon(10), icons::Icon::Feedback);
+    assert_eq!(icons::icon(9), icons::Icon::Feedback);
 }
 
 #[test]
-fn eleven_sections_have_eleven_tabs_and_icons() {
-    assert_eq!((MAX_SECTIONS, MAX_ROWS, icons::ICONS), (12, 340, 11));
-    let rows: Vec<RowSpec> = (0..11).map(|i| toggle(i, false)).collect();
-    let s = SettingsScreen::new(&rows, 11);
-    assert_eq!(s.sections(), 11);
+fn ten_sections_have_ten_tabs_and_icons() {
+    assert_eq!((MAX_SECTIONS, MAX_ROWS, icons::ICONS), (13, 340, 10));
+    let rows: Vec<RowSpec> = (0..10).map(|i| toggle(i, false)).collect();
+    let s = SettingsScreen::new(&rows, 10);
+    assert_eq!(s.sections(), 10);
     let l = layout();
-    for i in 0..11 {
-        assert_eq!(l.tab_at(11, l.tabs[i].x + 1.0, l.tabs[i].y + 1.0), Some(i));
+    for i in 0..10 {
+        assert_eq!(l.tab_at(10, l.tabs[i].x + 1.0, l.tabs[i].y + 1.0), Some(i));
     }
-    assert!(s.snapshot().headers[..11].iter().all(Option::is_some));
+    assert!(s.snapshot().headers[..10].iter().all(Option::is_some));
 }
 
 fn labels_arc(texts: &[&str]) -> Arc<[Box<str>]> {
@@ -2644,7 +2655,14 @@ fn the_list_layer_is_clipped_to_the_content_area_and_the_layers_are_ordered() {
     let s = SettingsScreen::new(&[toggle(0, false), toggle(0, false)], 1);
     let (shapes, text, split) = push_view_split(&mut view, &s.snapshot());
     let l = SettingsLayout::new(1280.0, 720.0, &theme().settings());
-    assert_eq!(split.clip, l.content());
+    // The list's clip reaches over the gutter at the right, where the reset pills stand.
+    assert_eq!(
+        split.clip,
+        Rect {
+            width: l.width() - l.content().x,
+            ..l.content()
+        }
+    );
     assert!(split.list.0 < split.over.0, "the list draws shapes");
     assert!(split.over.0 as usize <= shapes && split.over.1 as usize <= text);
     // The head (strip, title, search, tabs) is before the list.

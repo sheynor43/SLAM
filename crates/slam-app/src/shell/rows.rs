@@ -34,7 +34,7 @@ use slam_ui::volume::{Edge, MeterStyle};
 use slam_ui::widgets::{ButtonIcon, MAX_SEGMENTS};
 
 /// Sections, in order; the keys of their names are in [`SECTION_KEYS`].
-const SECTION_KEYS: [&str; 11] = [
+const SECTION_KEYS: [&str; 10] = [
     "settings-section-general",
     "settings-section-audio",
     "settings-section-offset",
@@ -44,7 +44,6 @@ const SECTION_KEYS: [&str; 11] = [
     "settings-section-frame",
     "settings-section-gameplay",
     "settings-section-library",
-    super::otd::SECTION_KEY,
     "settings-section-feedback",
 ];
 /// The indices of the sections, in the order they show; [`SECTION_KEYS`] has their names in
@@ -60,13 +59,10 @@ mod section {
     pub const FRAME: usize = 6;
     pub const GAMEPLAY: usize = 7;
     pub const LIBRARY: usize = 8;
-    /// OpenTabletDriver (ADR-0166): its rows follow `Row::ALL`, see `super::otd`.
-    pub const TABLET: usize = 9;
-    pub const FEEDBACK: usize = 10;
+    pub const FEEDBACK: usize = 9;
     /// The key bindings page's rows (ADR-0210): in no section of the list.
     pub const PAGE: usize = slam_ui::settings_screen::PAGE_SECTION;
 }
-const _: () = assert!(section::TABLET == super::otd::SECTION);
 
 /// The keys of the group names, as the screen's [`RowSpec::group`] indexes them: the groups of
 /// [`Row::ALL`] by first appearance, then the tablet section's.
@@ -123,12 +119,37 @@ pub fn device_view(
 }
 
 /// The indices of the display, fullscreen size and windowed size rows (ADR-0072).
-pub fn display_rows() -> [usize; 3] {
-    [Row::Display, Row::FullscreenSize, Row::WindowedSize].map(|row| {
-        Row::ALL
-            .iter()
-            .position(|r| *r == row)
-            .expect("Row::ALL lists every row")
+pub fn display_rows() -> [usize; 4] {
+    let [display, fullscreen, windowed] = [Row::Display, Row::FullscreenSize, Row::WindowedSize]
+        .map(|row| {
+            Row::ALL
+                .iter()
+                .position(|r| *r == row)
+                .expect("Row::ALL lists every row")
+        });
+    [
+        display,
+        fullscreen,
+        windowed,
+        super::otd::OtdRow::Display.index(),
+    ]
+}
+
+/// The option texts of the displays: model and size, the connector for equal ones (ADR-0072).
+pub fn display_texts(localizer: &Localizer, entries: Vec<(String, [i32; 4])>) -> Vec<String> {
+    super::super::displays::display_labels(&entries, |model, width, height, connector| {
+        let mut args = FluentArgs::new();
+        args.set("name", model.to_owned());
+        args.set("width", width.to_string());
+        args.set("height", height.to_string());
+        match connector {
+            Some(c) => {
+                args.set("connector", c.to_owned());
+                localizer.format("settings-option-display-connector", Some(&args))
+            }
+            None => localizer.format("settings-option-display", Some(&args)),
+        }
+        .into_owned()
     })
 }
 
@@ -150,27 +171,27 @@ pub fn display_views(
             .into_owned()
     };
     let view = |options: &[String]| DropdownView::new(Arc::clone(registry), theme, options);
-    let names: Vec<String> = displays
-        .list
-        .iter()
-        .enumerate()
-        .map(|(i, display)| {
-            let mut args = FluentArgs::new();
-            args.set("index", i.to_string());
-            args.set("name", display.name.clone());
-            args.set("width", display.bounds[2].to_string());
-            args.set("height", display.bounds[3].to_string());
-            localizer
-                .format("settings-option-display", Some(&args))
-                .into_owned()
-        })
-        .collect();
+    let names = display_texts(
+        localizer,
+        displays
+            .list
+            .iter()
+            .map(|d| (d.name.clone(), d.bounds))
+            .collect(),
+    );
     let default = localizer
         .format("settings-option-default", None)
         .into_owned();
+    let mut tablet = names.clone();
+    tablet.push(
+        localizer
+            .format("settings-tablet-all-displays", None)
+            .into_owned(),
+    );
     DisplayViews {
         generation: lists.generation,
         display: view(&names),
+        tablet: view(&tablet),
         fullscreen: lists
             .displays
             .iter()
@@ -372,6 +393,8 @@ pub enum Row {
     /// The button that opens the key bindings page (ADR-0210); its summary counts the
     /// actions and the conflicts.
     KeyBindings,
+    /// The button that opens the tablet page (ADR-0213); its summary is the tablet's name.
+    ConfigureTablet,
     MouseButtons,
     HighPrecisionMouse,
     MouseSideButtons,
@@ -589,7 +612,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 146] = [
+    pub const ALL: [Row; 147] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -606,6 +629,7 @@ impl Row {
         Row::BufferLatency,
         Row::GlobalOffset,
         Row::KeyBindings,
+        Row::ConfigureTablet,
         Row::MouseButtons,
         Row::HighPrecisionMouse,
         Row::MouseSideButtons,
@@ -912,6 +936,7 @@ impl Row {
         let icon = match self {
             Row::OpenDataFolder | Row::SongsFolder => Icon::Library,
             Row::OpenLogFile => Icon::File,
+            Row::ConfigureTablet => Icon::Tablet,
             Row::UpdatesStatus => Icon::Reset,
             Row::UpdatesInstall => Icon::Plus,
             Row::UpdatesRestart => Icon::Power,
@@ -980,6 +1005,7 @@ impl Row {
             }
             Row::GlobalOffset => "settings-group-offset",
             Row::KeyBindings => "settings-group-bindings",
+            Row::ConfigureTablet => "settings-group-tablet-configure",
             Row::MouseButtons
             | Row::HighPrecisionMouse
             | Row::MouseSideButtons
@@ -1116,6 +1142,7 @@ impl Row {
             | Row::BufferLatency => section::AUDIO,
             Row::GlobalOffset => section::OFFSET,
             Row::KeyBindings
+            | Row::ConfigureTablet
             | Row::MouseButtons
             | Row::HighPrecisionMouse
             | Row::MouseSideButtons
@@ -1270,6 +1297,7 @@ impl Row {
             Row::BufferLatency => "settings-audio-latency-note",
             Row::GlobalOffset => "settings-offset-global",
             Row::KeyBindings => "settings-keys-edit-bindings",
+            Row::ConfigureTablet => "settings-tablet-configure",
             Row::MouseButtons => "settings-keys-mouse-buttons",
             Row::HighPrecisionMouse => "settings-input-high-precision",
             Row::MouseSideButtons => "settings-input-mouse-side-buttons",
@@ -1830,17 +1858,19 @@ impl Rows {
         let at = |row: Row| Row::ALL.iter().position(|r| *r == row);
         let mut out = Vec::new();
         if let Some(row) = at(Row::Display) {
-            let names = self.displays.names.iter().enumerate().map(|(i, name)| {
-                let mut args = FluentArgs::new();
-                args.set("index", i.to_string());
-                args.set("name", name.clone());
-                let bounds = self.displays.displays.get(i).map_or([0; 4], |d| d.bounds);
-                args.set("width", bounds[2].to_string());
-                args.set("height", bounds[3].to_string());
-                localizer
-                    .format("settings-option-display", Some(&args))
-                    .into_owned()
-            });
+            let names = display_texts(
+                localizer,
+                self.displays
+                    .names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, name)| {
+                        let bounds = self.displays.displays.get(i).map_or([0; 4], |d| d.bounds);
+                        (name.clone(), bounds)
+                    })
+                    .collect(),
+            )
+            .into_iter();
             out.push((row, names.collect()));
         }
         if let Some(row) = at(Row::Device) {
@@ -2105,6 +2135,9 @@ impl Rows {
             // Dangerous: a hold confirms them (ADR-0210).
             Row::ResetKeys | Row::ResetAll => RowKind::Hold,
             Row::KeyBindings => RowKind::Nav,
+            Row::ConfigureTablet => RowKind::NavTo {
+                page: slam_ui::settings_screen::TABLET_SECTION,
+            },
             Row::FeedbackHome | Row::FeedbackBug | Row::FeedbackFeature => RowKind::Tile,
             // The main action of the updates group.
             Row::UpdatesStatus | Row::UpdatesInstall | Row::UpdatesRestart => RowKind::Primary,
@@ -3339,6 +3372,8 @@ impl Rows {
                 RowLabels {
                     label,
                     icon: row.icon(),
+                    icons: Vec::new(),
+                    centred: false,
                     external: row.external(),
                     subtitle,
                     unit,
@@ -3393,7 +3428,16 @@ impl Rows {
             .collect(),
             title: text("settings-title"),
             subtitle: text("settings-subtitle"),
-            groups: group_keys().iter().map(|key| text(key)).collect(),
+            groups: group_keys()
+                .iter()
+                .map(|key| {
+                    if super::otd::UNTITLED_GROUPS.contains(key) {
+                        String::new()
+                    } else {
+                        text(key)
+                    }
+                })
+                .collect(),
             help_mark: text("settings-help-mark"),
             search_placeholder: text("settings-search-placeholder"),
             no_results: text("settings-search-no-results"),
@@ -3934,7 +3978,8 @@ mod tests {
         assert!(
             specs
                 .iter()
-                .all(|s| s.section < SECTIONS || s.section == section::PAGE)
+                .all(|s| s.section < SECTIONS
+                    || slam_ui::settings_screen::is_page_section(s.section))
         );
     }
 
@@ -4711,8 +4756,7 @@ mod tests {
             specs[skin_row()].group
         );
         // Every section has rows, and a row's index is its place in `Row::ALL`.
-        for s in (0..SECTIONS).filter(|s| *s != section::TABLET) {
-            // The tablet section's rows follow `Row::ALL` (`super::otd`).
+        for s in 0..SECTIONS {
             assert!(Row::ALL.iter().any(|row| row.section() == s), "{s}");
         }
         for (i, row) in Row::ALL.iter().enumerate() {
@@ -4807,7 +4851,7 @@ mod tests {
     #[test]
     fn the_songs_folder_row_is_a_button_in_its_own_section() {
         let (rows, s) = rows();
-        assert_eq!(Row::SongsFolder.section(), SECTIONS - 3);
+        assert_eq!(Row::SongsFolder.section(), SECTIONS - 2);
         assert_eq!(
             choice_kind(rows.specs(&s)[index(Row::SongsFolder)].kind),
             RowKind::Button
@@ -4819,7 +4863,7 @@ mod tests {
         assert_eq!(row.label, "Songs folder");
         assert_eq!(row.button, "Not selected");
         assert!(row.shows_value);
-        assert_eq!(labels.sections[SECTIONS - 3], "Library");
+        assert_eq!(labels.sections[SECTIONS - 2], "Library");
         // Only this row shows a value.
         assert_eq!(labels.rows.iter().filter(|r| r.shows_value).count(), 1);
     }
@@ -5236,6 +5280,7 @@ mod tests {
             label: 2,
             value: 0,
             hint: 0,
+            ..Grow::default()
         };
         rows.set_grows(grows);
         let screen = opened(&rows, &settings);
@@ -5303,7 +5348,7 @@ mod tests {
         let mut used = [false; SECTIONS];
         for spec in rows.specs(&s) {
             // The key bindings page's rows are in no section of the list.
-            if spec.section != section::PAGE {
+            if !slam_ui::settings_screen::is_page_section(spec.section) {
                 used[spec.section] = true;
             }
         }
@@ -5326,7 +5371,6 @@ mod tests {
         // The icons follow the sections' order, General first.
         assert_eq!(icons::icon(section::GENERAL), icons::Icon::Gear);
         assert_eq!(icons::icon(section::AUDIO), icons::Icon::Audio);
-        assert_eq!(icons::icon(section::TABLET), icons::Icon::Tablet);
         assert_eq!(icons::icon(section::FEEDBACK), icons::Icon::Feedback);
         assert_eq!(section::FEEDBACK, SECTIONS - 1);
     }
@@ -5363,7 +5407,8 @@ mod tests {
             for (key, name) in keys.iter().zip(&labels.groups) {
                 // An unknown key formats as itself.
                 assert!(
-                    !name.is_empty() && !name.starts_with("settings-"),
+                    (name.is_empty() == super::super::otd::UNTITLED_GROUPS.contains(key))
+                        && !name.starts_with("settings-"),
                     "{language}: {key} has no text"
                 );
             }
@@ -5408,7 +5453,7 @@ mod tests {
                     _ => 10,
                 };
                 if longest > room {
-                    bad.push(format!("{language}: {:?} {names:?}", Row::ALL[i]));
+                    bad.push(format!("{language}: {:?} {names:?}", Row::ALL.get(i)));
                 }
             }
         }

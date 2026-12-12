@@ -99,15 +99,14 @@ fn the_frame_section_changes_the_draw_rates() {
     // Audio, offset, keys, layout, skin, frame rates.
     let tabs = [key(KEY_TAB); 5];
     s.tick(LATER, &tabs, &mut snap);
-    // Update rate, gameplay rate: the next notch after 1000 Hz is 2000 Hz.
+    // Update rate, gameplay rate: the arrows change a rate by one hertz.
     s.tick(LATER, &[key(KEY_DOWN), key(KEY_RIGHT)], &mut snap);
     s.tick(LATER, &[key(KEY_DOWN), key(KEY_LEFT)], &mut snap);
     assert_eq!(s.settings().frame.draw, Settings::default().frame.draw);
     s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     let frame = &s.settings().frame;
-    assert_eq!(frame.draw, DrawRate::Hz(2000.0));
-    // Below the first 1000 Hz notch the stop is the 60 Hz floor.
-    assert_eq!(frame.menu_draw, DrawRate::Hz(60.0));
+    assert_eq!(frame.draw, DrawRate::Hz(1001.0));
+    assert_eq!(frame.menu_draw, DrawRate::Hz(999.0));
     assert_eq!(frame.update_hz, 1000.0);
 }
 
@@ -156,6 +155,8 @@ fn a_released_primary_button_ends_a_slider_drag() {
     // Press at the middle, drag to the left end, release, move again.
     s.tick(LATER, &[at(x), button(true), at(widget.track.x)], &mut snap);
     s.tick(LATER, &[button(false), at(x)], &mut snap);
+    // The clicked slider is active: Escape lets it go first, the next closes the panel.
+    s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     assert_eq!(s.settings().audio.master_volume, 0.0);
 }
@@ -423,7 +424,7 @@ fn a_committed_update_rate_reaches_the_engine() {
     assert_eq!(control.hz(), 1000.0);
     shell.state.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     shell.apply_settings(LATER);
-    assert_eq!(control.hz(), 2000.0);
+    assert_eq!(control.hz(), 1001.0);
 }
 
 #[test]
@@ -862,9 +863,9 @@ fn the_songs_folder_row_shows_the_folder_and_opens_the_picker() {
     assert_eq!(settings_screen(&s).value_text(), "/games/osu/Songs");
     let view = &snap.panel.as_ref().expect("the panel").settings;
     assert_eq!(&*view.value_text, "/games/osu/Songs");
-    // The library section is the third from the end (Tablet and Feedback follow); its only row
-    // is the focused one.
-    let tabs = [key(KEY_TAB); SECTIONS - 4];
+    // The library section is the second from the end (Feedback follows); its only row is the
+    // focused one.
+    let tabs = [key(KEY_TAB); SECTIONS - 3];
     s.tick(LATER, &tabs, &mut snap);
     assert_eq!(settings_screen(&s).focus(), Row::SongsFolder as usize);
     s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
@@ -930,7 +931,13 @@ fn on_mouse_rows(s: &mut ShellState, snap: &mut ShellSnapshot) -> usize {
     opened(s, snap);
     s.tick(
         LATER,
-        &[key(KEY_TAB), key(KEY_TAB), key(KEY_DOWN), key(KEY_DOWN)],
+        &[
+            key(KEY_TAB),
+            key(KEY_TAB),
+            key(KEY_DOWN),
+            key(KEY_DOWN),
+            key(KEY_DOWN),
+        ],
         snap,
     );
     assert_eq!(settings_screen(s).focus(), Row::HighPrecisionMouse as usize);

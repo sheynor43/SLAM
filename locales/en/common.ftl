@@ -10,7 +10,7 @@ settings-audio-menu-music-volume = Menu music volume
 settings-audio-effects-volume = Effects
 settings-audio-hitsound-delay = Hitsound delay
 settings-audio-positional-hitsounds-level = Hitsound stereo separation
-settings-keybind-listening = Press a key...
+settings-keybind-listening = Press a key…
 song-select-beatmap-count =
     { $count ->
         [one] { $count } beatmap
@@ -214,7 +214,7 @@ settings-group-tablet-device = Tablet
 settings-group-tablet-output-mode = Output mode
 settings-group-tablet-area = Tablet area
 settings-group-tablet-screen-area = Screen area
-settings-group-tablet-relative = Relative mode
+settings-group-tablet-relative = Sensitivity
 settings-group-tablet-filters = Filters
 settings-search-placeholder = Type to search
 settings-search-no-results = No matching settings
@@ -249,7 +249,6 @@ settings-section-library = Library
 settings-section-feedback = Feedback
 settings-general-data-folder = Game folder
 settings-general-data-folder-button = Open game folder
-settings-section-tablet = Tablet
 settings-restart-marker = after restart
 settings-unit-percent = %
 settings-unit-ms = { " " }ms
@@ -278,7 +277,8 @@ settings-option-x11 = X11
 settings-option-opengl = OpenGL
 settings-option-direct3d11 = Direct3D 11
 settings-option-size = { $width }x{ $height }
-settings-option-display = { $index }: { $name } ({ $width }x{ $height })
+settings-option-display = { $name } · { $width } × { $height }
+settings-option-display-connector = { $name } · { $width } × { $height } · { $connector }
 settings-option-frames = { $value } frames
 settings-option-top-left = Top left
 settings-option-top-right = Top right
@@ -789,7 +789,7 @@ settings-otd-preset-delete-button = Delete preset
 settings-otd-output-mode = Output mode
 settings-otd-mode-absolute = Absolute
 settings-otd-mode-relative = Relative
-settings-otd-mode-artist = Artist mode
+settings-otd-mode-artist = Artist
 settings-otd-mode-other = Other (plugin)
 settings-otd-tablet-area = Tablet area
 settings-otd-preview = Area preview
@@ -908,3 +908,59 @@ toast-show-in-folder = Show in folder
 skin-action-failed = The skin action failed
 skin-action-no-folder = There is no folder to work in
 skin-action-failed-thread = The skin worker is not running
+
+# The tablet page (ADR-0213)
+settings-tablet-page-title = Tablet
+settings-tablet-page-path = Settings › Input
+settings-tablet-page-placeholder = Search tablet settings
+settings-tablet-configure = Configure tablet
+settings-tablet-device-connected = OpenTabletDriver { $version } · connected
+settings-tablet-device-next = Next tablet
+settings-tablet-device-refresh = Refresh
+settings-tablet-unsaved = Unsaved changes
+settings-tablet-revert = Revert
+settings-tablet-save = Save
+settings-tablet-area-caption = Drag to move · corners to resize
+settings-tablet-area-size = { $width } × { $height } mm
+settings-tablet-width = Width
+settings-tablet-height = Height
+settings-tablet-x = X
+settings-tablet-y = Y
+settings-tablet-unit-mm = mm
+settings-tablet-unit-px = px
+settings-tablet-keep-aspect = Keep the screen's proportions
+settings-tablet-full-area = Full area
+settings-tablet-centre = Centre
+settings-tablet-filters-count = { $on } of { $total } on
+settings-tablet-filter-settings =
+    { $count ->
+        [one] { $count } setting
+       *[other] { $count } settings
+    }
+settings-tablet-filter-off = Off
+settings-tablet-preset-add = Save current
+settings-tablet-preset-apply = Apply
+settings-tablet-preset-delete = Delete
+settings-tablet-empty-title = OpenTabletDriver isn't running
+settings-tablet-empty-body = SLAM sets the tablet up through OpenTabletDriver. Install it or start its daemon — this section updates by itself.
+settings-tablet-empty-download = Download OpenTabletDriver
+settings-tablet-empty-check = Check again
+settings-tablet-empty-steps =
+    __Already installed?__
+    Start the daemon: __otd-daemon__
+    Version 0.6.x is needed.
+settings-tablet-artist-note = Artist mode maps the area like Absolute, with the driver's own cursor handling.
+settings-tablet-all-displays = All displays
+settings-tablet-unsupported-title = This OpenTabletDriver is not supported
+settings-group-tablet-behaviour = Behaviour
+settings-tablet-same-axes = Same for both axes
+settings-tablet-horizontal = Horizontal
+settings-tablet-vertical = Vertical
+settings-tablet-unit-px-mm = {" "}px/mm
+settings-tablet-display = Display
+settings-tablet-whole-screen = Whole screen
+settings-tablet-output-mode = Output mode
+settings-tablet-no-presets = No presets yet
+settings-tablet-not-running = OpenTabletDriver isn't running
+settings-group-tablet-configure = Tablet
+settings-tablet-checking = Checking…
