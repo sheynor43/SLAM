@@ -180,6 +180,10 @@ pub fn interface_views(
                 home: text("toolbar-home"),
                 player: text("toolbar-player"),
                 nothing_playing: text("player-nothing-playing"),
+                pinned: text("toolbar-pinned"),
+                notifications: text("toolbar-notifications"),
+                value_on: text("toolbar-value-on"),
+                value_off: text("toolbar-value-off"),
             },
         ),
         loader: slam_ui::player_loader::PlayerLoaderView::new(

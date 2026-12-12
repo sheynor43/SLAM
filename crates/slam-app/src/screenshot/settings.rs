@@ -19,7 +19,10 @@ use slam_ui::i18n::Localizer;
 use slam_ui::settings_screen::panel::{panel_pose, panel_width, push_backdrop};
 use slam_ui::settings_screen::{RowKind, SettingsView, widget_of};
 use slam_ui::theme::{ColourScheme, Theme};
-use slam_ui::toolbar::{NowPlayingText, Toolbar, ToolbarFrame, ToolbarLabels, ToolbarView};
+use slam_ui::toolbar::{
+    MAX_PINS, NowPlayingText, PinnedStyle, Toolbar, ToolbarFrame, ToolbarLabels, ToolbarLayout,
+    ToolbarStyle, ToolbarView,
+};
 
 use super::intro::{Gl, Gpu, draw_clipped_layers, draw_layers, settle, with_headless_gl};
 use super::{Frame, LOAD_TIMEOUT, REFERENCE_RENDERER};
@@ -563,6 +566,42 @@ fn draw_on(
             }
         }
     }
+    if let Ok(frames) = &mut frames {
+        for language in ["en", "ru"] {
+            let shot =
+                build_in(device, theme, size, language).and_then(|(mut scene, mut driver)| {
+                    let mut snapshot = std::mem::take(&mut scene.snapshot);
+                    driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+                    driver.settle(&mut snapshot);
+                    driver.focus_row(Row::Design, &mut snapshot)?;
+                    driver.press(&[KEY_ENTER], &mut snapshot);
+                    driver.settle(&mut snapshot);
+                    if driver.screen()?.page_section()
+                        != Some(slam_ui::settings_screen::DESIGN_SECTION)
+                    {
+                        return Err("the Design button did not open its page".to_owned());
+                    }
+                    scene.snapshot = snapshot;
+                    scene.clock = driver.now;
+                    shoot_frame(device, &mut gpu, &mut scene, size)
+                });
+            match shot {
+                Ok(frame) => frames.push((format!("{language}-design"), frame)),
+                Err(e) => {
+                    gpu.destroy(device);
+                    return Err(format!("{language}-design: {e}"));
+                }
+            }
+        }
+        let more = toolbar_variants(device, &mut gpu, theme, size);
+        match more {
+            Ok(more) => frames.extend(more),
+            Err(e) => {
+                gpu.destroy(device);
+                return Err(format!("toolbar styles: {e}"));
+            }
+        }
+    }
     gpu.destroy(device);
     frames
 }
@@ -1044,6 +1083,7 @@ fn toolbar_popup(
         home: "Home".to_owned(),
         player: "Player".to_owned(),
         nothing_playing: "Nothing is playing".to_owned(),
+        ..ToolbarLabels::default()
     };
     let mut view = ToolbarView::new(registry, scene.theme, &labels);
     view.lay_out_for(size.width as f32, size.height as f32);
@@ -1052,6 +1092,68 @@ fn toolbar_popup(
     bar.show_popup(0, widget_of(kind), 0);
     scene.toolbar = Some((view, bar.frame(true, 12 * 60 + 51)));
     shoot_frame(device, gpu, &mut scene, size)
+}
+
+fn toolbar_variants(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    theme: Theme,
+    size: Extent,
+) -> Result<Vec<(String, Frame)>, String> {
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let localizer = Localizer::builtin().map_err(|e| e.to_string())?;
+    let text = |key| localizer.format(key, None).into_owned();
+    let labels = ToolbarLabels {
+        settings: text("toolbar-settings"),
+        home: text("toolbar-home"),
+        player: text("toolbar-player"),
+        nothing_playing: text("player-nothing-playing"),
+        pinned: text("toolbar-pinned"),
+        notifications: text("toolbar-notifications"),
+        value_on: text("toolbar-value-on"),
+        value_off: text("toolbar-value-off"),
+    };
+    let settings = Settings::default();
+    let rows = Rows::new(&settings);
+    let pins = [Row::MasterVolume, Row::MenuMusic, Row::GlobalOffset];
+    let widgets =
+        std::array::from_fn::<_, MAX_PINS, _>(|pin| rows.pin_widget(*pins.get(pin)?, &settings));
+    let mut shots = Vec::new();
+    for (name, toolbar_style, pinned_style) in [
+        ("solid-icons", ToolbarStyle::Solid, PinnedStyle::Icons),
+        ("glass-chips", ToolbarStyle::Glass, PinnedStyle::Chips),
+        ("floating-menu", ToolbarStyle::Floating, PinnedStyle::Menu),
+        ("fade-slider", ToolbarStyle::Fade, PinnedStyle::Slider),
+    ] {
+        let theme = Theme {
+            toolbar_style,
+            pinned_style,
+            ..theme
+        };
+        let (mut scene, _) = build(device, theme, size)?;
+        let mut view = ToolbarView::new(Arc::clone(&registry), theme, &labels);
+        let (width, height) = (size.width as f32, size.height as f32);
+        view.lay_out_for(width, height);
+        let mut bar = Toolbar::new();
+        bar.set_pins(&pins.map(|row| row as u16));
+        if pinned_style == PinnedStyle::Menu {
+            bar.show_pin_menu(widgets, 0);
+        }
+        let mut frame = bar.frame(true, 13 * 60 + 58);
+        frame.pin_widgets = widgets;
+        frame.unread_notifications = 3;
+        if pinned_style == PinnedStyle::Slider {
+            let layout = ToolbarLayout::with_inline(width, height, &theme, pins.len(), Some(0));
+            assert!(layout.pins()[0].width > layout.pins()[0].height);
+            frame.inline_pin = Some(0);
+        }
+        scene.toolbar = Some((view, frame));
+        shots.push((
+            format!("toolbar-{name}"),
+            shoot_frame(device, gpu, &mut scene, size)?,
+        ));
+    }
+    Ok(shots)
 }
 
 /// The views and the shell for `theme`.

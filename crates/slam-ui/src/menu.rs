@@ -176,7 +176,7 @@ impl MenuLayout {
             width,
             height,
             scale: theme.scale(height),
-            toolbar: theme.toolbar_height * theme.scale(height),
+            toolbar: theme.toolbar_extent() * theme.scale(height),
         }
     }
 

@@ -3,6 +3,7 @@
 
 use slam_ui::screen::TRANSITION_NS;
 use slam_ui::toast::ToastFrame;
+use slam_ui::toolbar::{PinnedStyle, ToolbarFrame, ToolbarStyle};
 
 use super::super::*;
 use super::MusicCommands;
@@ -72,6 +73,105 @@ fn click_pin(s: &mut ShellState, snap: &mut ShellSnapshot, now: u64, pin: usize)
 
 const MUSIC: &str = "audio-menu-music";
 const VOLUME: &str = "audio-master-volume";
+
+#[test]
+fn the_design_settings_keep_glass_and_pins_independent() {
+    let mut settings = settings(&[]);
+    let default = interface_theme(&settings, &settings);
+    assert_eq!(default.toolbar_style, ToolbarStyle::Solid);
+    assert_eq!(default.toolbar_fill.a, 1.0);
+    settings.general.toolbar_style = ToolbarStyle::Glass;
+    settings.general.toolbar_transparency = 0.65;
+    settings.general.toolbar_blur = 0.15;
+    let glass = interface_theme(&settings, &settings);
+    assert_eq!(glass.toolbar_style, ToolbarStyle::Glass);
+    assert_eq!(glass.background_blur, default.background_blur);
+    let mut shell = ShellState::new(glass, 1280.0, 720.0, 1.0).with_settings(settings);
+    let mut snapshot = ShellSnapshot::default();
+    shell.tick(0, &[], &mut snapshot);
+    assert_eq!(snapshot.toolbar.transparency, 0.65);
+    assert_eq!(snapshot.toolbar.blur, 0.15);
+    let frame = ToolbarFrame {
+        visible: true,
+        follows: true,
+        slide: 1.0,
+        ..snapshot.toolbar
+    };
+    let full = super::super::toolbar_glass_height(&glass, &frame, 720.0);
+    assert_eq!(
+        full,
+        (glass.toolbar_height * glass.scale(720.0)).round() as u32
+    );
+    let halfway = ToolbarFrame {
+        slide: 0.5,
+        ..frame
+    };
+    let half = super::super::toolbar_glass_height(&glass, &halfway, 720.0);
+    assert!(full.abs_diff(2 * half) <= 1);
+    assert_eq!(
+        super::super::toolbar_glass_height(&default, &frame, 720.0),
+        0
+    );
+}
+
+#[test]
+fn the_pins_menu_changes_and_saves_more_than_one_setting() {
+    let mut settings = settings(&[MUSIC, VOLUME]);
+    settings.general.pinned_style = PinnedStyle::Menu;
+    let theme = interface_theme(&settings, &settings);
+    let mut s = ShellState::new(theme, 1280.0, 720.0, 1.0).with_settings(settings);
+    let mut snap = ShellSnapshot::default();
+    let layout = s.toolbar_layout();
+    let before = s.settings().audio.menu_music;
+    click(&mut s, &mut snap, LATER, layout.pin_menu.unwrap().centre());
+    assert!(snap.toolbar.pin_menu_since_ns.is_some());
+    let toggle =
+        slam_ui::widgets::ToggleLayout::new(layout.row(0, 0.0).row(0), &theme, layout.scale);
+    click(&mut s, &mut snap, LATER + 1, toggle.track.centre());
+    let slider = layout.row(1, 0.0).slider(0, Default::default()).track;
+    click(&mut s, &mut snap, LATER + 2, slider.centre());
+    assert_ne!(s.live_settings().audio.menu_music, before);
+    assert_ne!(
+        s.live_settings().audio.master_volume,
+        s.settings().audio.master_volume
+    );
+    s.tick(LATER + 3, &[key(KEY_ESCAPE)], &mut snap);
+    assert!(!s.toolbar.popup_open());
+    let saved = s
+        .take_save_request()
+        .expect("pin menu changes are saved together");
+    assert_eq!(saved.audio.master_volume, s.settings().audio.master_volume);
+    assert_ne!(s.settings().audio.menu_music, before);
+}
+
+#[test]
+fn the_wheel_changes_the_value_of_the_chip_under_the_pointer() {
+    let mut settings = settings(&[MUSIC, VOLUME]);
+    settings.general.pinned_style = PinnedStyle::Chips;
+    settings.audio.master_volume = 0.6;
+    let theme = interface_theme(&settings, &settings);
+    let mut state = ShellState::new(theme, 1280.0, 720.0, 1.0).with_settings(settings);
+    let mut snapshot = ShellSnapshot::default();
+    let [x, y] = pin_centre(&state, 1);
+    let before = state.settings().audio.master_volume;
+    state.tick(
+        LATER,
+        &[
+            at(x, y),
+            InputEvent {
+                time_ns: 0,
+                kind: InputKind::MouseWheel { x: 0.0, y: 1.0 },
+            },
+        ],
+        &mut snapshot,
+    );
+    assert!(state.settings().audio.master_volume > before);
+    assert_eq!(
+        state.take_save_request().unwrap().audio.master_volume,
+        state.settings().audio.master_volume
+    );
+    assert!(!state.toolbar.popup_open());
+}
 
 #[test]
 fn the_toolbar_shows_on_the_menus_and_not_in_a_play() {

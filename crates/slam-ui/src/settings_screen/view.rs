@@ -274,6 +274,10 @@ pub struct KeyLabels {
     pub tablet_title: String,
     pub tablet_path: String,
     pub tablet_placeholder: String,
+    /// The same three texts of the Design page.
+    pub design_title: String,
+    pub design_subtitle: String,
+    pub design_placeholder: String,
 }
 
 /// The screen's localised texts, already formatted.
@@ -506,11 +510,8 @@ struct KeyLines {
     cancel: Line,
     del: Line,
     clear: Line,
-    page_title: Line,
-    page_path: Line,
-    page_placeholder: Line,
-    /// The tablet page's title, path and search placeholder.
-    tablet: [Line; 3],
+    /// Each page's title, subtitle and search placeholder, in page-index order.
+    pages: [[Line; 3]; super::PAGE_COUNT],
     /// The back button's and the nav button's marks.
     back: Line,
     chevron: Line,
@@ -534,24 +535,33 @@ impl KeyLines {
             cancel: Line::new(&labels.cancel),
             del: Line::new(&labels.del),
             clear: Line::new(&labels.clear),
-            page_title: Line::new(&labels.page_title),
-            page_path: Line::new(&labels.page_path),
-            page_placeholder: Line::new(&labels.page_placeholder),
-            tablet: [
-                Line::new(&labels.tablet_title),
-                Line::new(&labels.tablet_path),
-                Line::new(&labels.tablet_placeholder),
+            pages: [
+                [
+                    &labels.page_title,
+                    &labels.page_path,
+                    &labels.page_placeholder,
+                ]
+                .map(|text| Line::new(text)),
+                [
+                    &labels.tablet_title,
+                    &labels.tablet_path,
+                    &labels.tablet_placeholder,
+                ]
+                .map(|text| Line::new(text)),
+                [
+                    &labels.design_title,
+                    &labels.design_subtitle,
+                    &labels.design_placeholder,
+                ]
+                .map(|text| Line::new(text)),
             ],
             back: Line::new("\u{2039}"),
             chevron: Line::new("\u{203a}"),
         }
     }
 
-    fn extras(&self) -> [&Line; 15] {
+    fn extras(&self) -> [&Line; 9] {
         [
-            &self.tablet[0],
-            &self.tablet[1],
-            &self.tablet[2],
             &self.primary,
             &self.alternative,
             &self.unbind,
@@ -559,9 +569,6 @@ impl KeyLines {
             &self.cancel,
             &self.del,
             &self.clear,
-            &self.page_title,
-            &self.page_path,
-            &self.page_placeholder,
             &self.back,
             &self.chevron,
         ]
@@ -588,6 +595,7 @@ impl KeyLines {
         .chain(&self.mouse)
         .chain(&self.mods)
         .chain(self.extras())
+        .chain(self.pages.iter().flatten())
     }
 
     fn all_mut(&mut self) -> impl Iterator<Item = &mut Line> {
@@ -2015,6 +2023,43 @@ impl SettingsView {
         }
     }
 
+    pub(crate) fn pin_value_line(
+        &mut self,
+        row: usize,
+        widget: &RowWidget,
+        scale: f32,
+    ) -> Option<&Line> {
+        match (self.views.get_mut(row)?, widget) {
+            (RowView::Slider(view), RowWidget::Slider(slider)) => {
+                Some(view.value_line(slider.value(), scale))
+            }
+            (RowView::Dropdown(view), RowWidget::Dropdown(choice)) => {
+                view.option_line(choice.selected())
+            }
+            (RowView::Segmented(view), RowWidget::Segmented(choice)) => {
+                view.option_line(choice.selected())
+            }
+            _ => None,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn push_pin_slider(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        row: usize,
+        slider: &crate::widgets::Slider,
+        layout: &SliderLayout,
+        white: AtlasRegion,
+        now_ns: u64,
+    ) {
+        if let Some(RowView::Slider(view)) = self.views.get_mut(row) {
+            view.push(shapes, text, glyphs, slider, layout, 1.0, white, now_ns);
+        }
+    }
+
     /// The heights of row `row`'s name as the panel and as the toolbar's popup lay it out.
     #[cfg(test)]
     pub(crate) fn label_heights(&self, row: usize) -> Option<(f32, f32)> {
@@ -2147,21 +2192,14 @@ impl SettingsView {
                     .heading_face(self.theme.section_text_size * scale),
             );
         }
-        self.type_setter.lay_out_face(
-            &mut keys.page_title,
-            self.theme
-                .heading_face(self.theme.settings_title_size * scale),
-        );
-        self.type_setter.lay_out_face(&mut keys.page_path, subtitle);
-        self.type_setter
-            .lay_out(&mut keys.page_placeholder, search_size);
-        self.type_setter.lay_out_face(
-            &mut keys.tablet[0],
-            self.theme
-                .heading_face(self.theme.settings_title_size * scale),
-        );
-        self.type_setter.lay_out_face(&mut keys.tablet[1], subtitle);
-        self.type_setter.lay_out(&mut keys.tablet[2], search_size);
+        let title = self
+            .theme
+            .heading_face(self.theme.settings_title_size * scale);
+        for [head, path, placeholder] in &mut keys.pages {
+            self.type_setter.lay_out_face(head, title);
+            self.type_setter.lay_out_face(path, subtitle);
+            self.type_setter.lay_out(placeholder, search_size);
+        }
         for view in &mut self.views {
             if let RowView::Tablet(t) = view {
                 t.lay_out(&mut self.type_setter, &self.theme, &self.layout);
@@ -2597,18 +2635,9 @@ impl SettingsView {
         // The head's texts follow the page (the title, its path, the search's hint); while a
         // page comes or goes the old ones fade out and slide away as the new ones come in.
         let lines_of = |page: bool, section: usize| -> [&Line; 3] {
-            if page && section == super::TABLET_SECTION {
-                [
-                    &self.keys.tablet[0],
-                    &self.keys.tablet[1],
-                    &self.keys.tablet[2],
-                ]
-            } else if page {
-                [
-                    &self.keys.page_title,
-                    &self.keys.page_path,
-                    &self.keys.page_placeholder,
-                ]
+            if page {
+                let [title, subtitle, placeholder] = &self.keys.pages[super::page_index(section)];
+                [title, subtitle, placeholder]
             } else {
                 [&self.title, &self.subtitle, &self.placeholder]
             }

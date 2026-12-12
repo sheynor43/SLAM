@@ -11,6 +11,7 @@ use slam_play::input::{Binding, Bindings, Input, MAX_BINDINGS};
 use slam_play::{BackgroundSettings, FpsCorner};
 use slam_ui::cursor::CursorStyle;
 use slam_ui::theme::{Animations, ColourScheme};
+use slam_ui::toolbar::{PinnedStyle, ToolbarStyle};
 use slam_ui::volume::{Edge, MeterStyle};
 
 use super::dirs::{Os, resolve};
@@ -1627,6 +1628,47 @@ fn the_volume_meter_setting_round_trips_and_falls_back() {
         "{:?}",
         loaded.warnings
     );
+}
+
+#[test]
+fn toolbar_settings_default_round_trip_and_recover_invalid_values() {
+    let defaults = Settings::default();
+    assert_eq!(defaults.general.toolbar_style, ToolbarStyle::Solid);
+    assert_eq!(defaults.general.pinned_style, PinnedStyle::Icons);
+    assert_eq!(defaults.general.toolbar_transparency, 0.35);
+    assert_eq!(defaults.general.toolbar_blur, 0.50);
+
+    let loaded = file::from_toml_str(
+        "[general]\ntoolbar_style = \"glass\"\npinned_style = \"chips\"\n\
+         toolbar_transparency = 0.65\ntoolbar_blur = 0.8\n",
+    );
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    assert_eq!(loaded.settings.general.toolbar_style, ToolbarStyle::Glass);
+    assert_eq!(loaded.settings.general.pinned_style, PinnedStyle::Chips);
+    assert_eq!(loaded.settings.general.toolbar_transparency, 0.65);
+    assert_eq!(loaded.settings.general.toolbar_blur, 0.8);
+    let text = file::to_toml_string(&loaded.settings).unwrap();
+    assert!(text.contains("toolbar_style = \"glass\""), "{text}");
+    assert!(text.contains("pinned_style = \"chips\""), "{text}");
+    assert_eq!(file::from_toml_str(&text).settings, loaded.settings);
+
+    for (field, value) in [
+        ("toolbar_style", "\"translucent\""),
+        ("pinned_style", "\"cards\""),
+        ("toolbar_transparency", "1.1"),
+        ("toolbar_blur", "-0.1"),
+    ] {
+        let invalid = file::from_toml_str(&format!("[general]\n{field} = {value}\n"));
+        assert_eq!(invalid.status, LoadStatus::Recovered, "{field}");
+        assert!(
+            invalid
+                .warnings
+                .iter()
+                .any(|warning| warning.starts_with(&format!("general.{field}"))),
+            "{field}: {:?}",
+            invalid.warnings
+        );
+    }
 }
 
 #[test]

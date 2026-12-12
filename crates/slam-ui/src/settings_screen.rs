@@ -48,20 +48,23 @@ pub const MAX_ROWS: usize = 340;
 pub const MAX_SECTIONS: usize = 13;
 /// The section of the rows of the key bindings page (ADR-0210): never in the main list, they
 /// show on the page opened by the [`RowKind::Nav`] row, and in the main search's results
-/// under the nav row's section and group. A screen has at most `MAX_SECTIONS - 1` real sections.
+/// under the nav row's section and group.
 pub const PAGE_SECTION: usize = MAX_SECTIONS - 1;
 /// The section of the rows of the tablet page (ADR-0213), opened by a [`RowKind::NavTo`] row
 /// with this page; like [`PAGE_SECTION`] it is never in the main list.
 pub const TABLET_SECTION: usize = MAX_SECTIONS - 2;
+/// Detailed interface appearance, opened by the Design button (ADR-0219).
+pub const DESIGN_SECTION: usize = MAX_SECTIONS - 3;
+const PAGE_COUNT: usize = 3;
 
 /// Whether `section` is a page's: its rows show on the page only.
 pub const fn is_page_section(section: usize) -> bool {
-    section == PAGE_SECTION || section == TABLET_SECTION
+    matches!(section, PAGE_SECTION | TABLET_SECTION | DESIGN_SECTION)
 }
 
 /// The index of a page section in [`SettingsScreen`]'s per-page tables.
 const fn page_index(section: usize) -> usize {
-    if section == TABLET_SECTION { 1 } else { 0 }
+    PAGE_SECTION - section
 }
 
 // The list is laid out on a grid of cells (the theme's `settings_cell` each): every item
@@ -1626,7 +1629,7 @@ pub struct SettingsScreen {
     /// What the main list was when the page opened, put back when it closes.
     saved: SavedList,
     /// The section and group of the nav row, which the page's rows take in the main search.
-    parents: [(u8, u16); 2],
+    parents: [(u8, u16); PAGE_COUNT],
     /// The page open: the section of its rows (meaningful while `page`).
     page_at: u8,
     /// Per nav row: the section of the page it opens.
@@ -1792,6 +1795,34 @@ pub fn route_value_at(
     )
 }
 
+pub(crate) fn route_slider(
+    slider: &mut Slider,
+    input: SettingsInput,
+    layout: &SliderLayout,
+    now_ns: u64,
+    slide_ns: u64,
+) -> Option<RowValue> {
+    let input = match input {
+        // Arrows change one unit. With Shift they follow the slider's step or rate notch.
+        SettingsInput::Left => SliderInput::DecreaseUnit,
+        SettingsInput::Right => SliderInput::IncreaseUnit,
+        SettingsInput::FineLeft => SliderInput::Decrease,
+        SettingsInput::FineRight => SliderInput::Increase,
+        SettingsInput::Activate => SliderInput::Activate,
+        SettingsInput::Type(c) => SliderInput::Type(c),
+        SettingsInput::Erase => SliderInput::Erase,
+        SettingsInput::EraseWord => SliderInput::EraseWord,
+        SettingsInput::Back => SliderInput::Back,
+        SettingsInput::Edit(key) => SliderInput::Edit(key),
+        SettingsInput::PointerPress { x, y } => SliderInput::PointerPress { x, y },
+        SettingsInput::PointerMove { x, y } => SliderInput::PointerMove { x, y },
+        SettingsInput::PointerRelease => SliderInput::PointerRelease,
+        _ => return None,
+    };
+    let SliderAction::Changed(value) = slider.input_at(input, layout, now_ns, slide_ns)?;
+    Some(RowValue::Slider(value))
+}
+
 /// [`route_value_at`] for a row that grew by `grow`, its toggle sliding over `toggle_ns`.
 #[allow(clippy::too_many_arguments)]
 pub fn route_value_grown(
@@ -1816,27 +1847,7 @@ pub fn route_value_grown(
             RowValue::Toggle(v)
         }
         RowWidget::Slider(slider) => {
-            let input = match input {
-                // The arrows change a slider by one unit (a hundredth where its values are
-                // fractions, a hertz on a rate); with Shift, by its step (a rate's notch).
-                SettingsInput::Left => SliderInput::DecreaseUnit,
-                SettingsInput::Right => SliderInput::IncreaseUnit,
-                SettingsInput::FineLeft => SliderInput::Decrease,
-                SettingsInput::FineRight => SliderInput::Increase,
-                SettingsInput::Activate => SliderInput::Activate,
-                SettingsInput::Type(c) => SliderInput::Type(c),
-                SettingsInput::Erase => SliderInput::Erase,
-                SettingsInput::EraseWord => SliderInput::EraseWord,
-                SettingsInput::Back => SliderInput::Back,
-                SettingsInput::Edit(key) => SliderInput::Edit(key),
-                SettingsInput::PointerPress { x, y } => SliderInput::PointerPress { x, y },
-                SettingsInput::PointerMove { x, y } => SliderInput::PointerMove { x, y },
-                SettingsInput::PointerRelease => SliderInput::PointerRelease,
-                _ => return None,
-            };
-            let SliderAction::Changed(v) =
-                slider.input_at(input, &layout.slider(slot, grow), now_ns, slide_ns)?;
-            RowValue::Slider(v)
+            return route_slider(slider, input, &layout.slider(slot, grow), now_ns, slide_ns);
         }
         RowWidget::Dropdown(dropdown) => {
             let open = dropdown.is_open();
@@ -1887,8 +1898,8 @@ impl SettingsScreen {
         let mut section_of = [0_u8; MAX_ROWS];
         let mut groups = [0_u16; MAX_ROWS];
         let len = rows.len().min(MAX_ROWS);
-        let mut parents = [(0_u8, 0_u16); 2];
-        let mut parents_found = [false; 2];
+        let mut parents = [(0_u8, 0_u16); PAGE_COUNT];
+        let mut parents_found = [false; PAGE_COUNT];
         let mut nav_page = [PAGE_SECTION as u8; MAX_ROWS];
         let mut parent_filter = [u16::MAX; MAX_ROWS];
         let mut header: Option<usize> = None;

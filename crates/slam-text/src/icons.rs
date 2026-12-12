@@ -638,11 +638,13 @@ pub enum Icon {
     Download,
     /// Chevron pointing left (the back button).
     ChevronLeft,
+    /// Notification bell.
+    Bell,
 }
 
 impl Icon {
     /// Every icon, by glyph id.
-    pub const ALL: [Icon; 41] = [
+    pub const ALL: [Icon; 42] = [
         Icon::Audio,
         Icon::Offset,
         Icon::Keys,
@@ -684,6 +686,7 @@ impl Icon {
         Icon::Warning,
         Icon::Download,
         Icon::ChevronLeft,
+        Icon::Bell,
     ];
 
     /// The glyph id of this icon.
@@ -752,6 +755,10 @@ impl Icon {
                 c.path("M12 4v10.95");
                 c.path("M7.5 10.5L12 15l4.5-4.5");
                 c.path("M5 20h14");
+            }
+            Icon::Bell => {
+                c.path("M12 3c-3.1 0-5.5 2.4-5.5 5.5 0 4-1 6-2.5 8.5h16c-1.5-2.5-2.5-4.5-2.5-8.5C17.5 5.4 15.1 3 12 3z");
+                c.path("M10 20c1 1.3 3 1.3 4 0");
             }
         }
         c

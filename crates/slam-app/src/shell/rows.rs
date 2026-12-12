@@ -30,6 +30,7 @@ use slam_ui::hud_layout::Builtin;
 use slam_ui::settings_screen::icons::Icon;
 use slam_ui::song_select::DifficultyInfo;
 use slam_ui::theme::{Animations, ColourScheme, UI_SCALE_RANGE};
+use slam_ui::toolbar::{PinnedStyle, ToolbarStyle};
 use slam_ui::volume::{Edge, MeterStyle};
 use slam_ui::widgets::{ButtonIcon, MAX_SEGMENTS};
 
@@ -62,6 +63,8 @@ mod section {
     pub const FEEDBACK: usize = 9;
     /// The key bindings page's rows (ADR-0210): in no section of the list.
     pub const PAGE: usize = slam_ui::settings_screen::PAGE_SECTION;
+    /// The design settings page (ADR-0219).
+    pub const DESIGN: usize = slam_ui::settings_screen::DESIGN_SECTION;
 }
 
 /// The keys of the group names, as the screen's [`RowSpec::group`] indexes them: the groups of
@@ -439,8 +442,18 @@ pub enum Row {
     Renderer,
     /// Whether the startup intro plays; read at start (ADR-0114).
     Intro,
+    /// Opens the interface's design settings page (ADR-0219).
+    Design,
     /// How the main menu's buttons come out (ADR-0186).
     MenuStyle,
+    /// The menus' top toolbar appearance (ADR-0218).
+    ToolbarStyle,
+    /// How settings pinned to the toolbar are shown (ADR-0218).
+    PinnedStyle,
+    /// Toolbar transparency in Glass mode (ADR-0218).
+    ToolbarTransparency,
+    /// Toolbar background blur in Glass mode (ADR-0218).
+    ToolbarBlur,
     /// The interface colour scheme (ADR-0117).
     ColourScheme,
     /// The window edge the volume overlay stands at (ADR-0145).
@@ -612,7 +625,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 147] = [
+    pub const ALL: [Row; 152] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -664,7 +677,12 @@ impl Row {
         Row::VideoDriver,
         Row::Renderer,
         Row::Intro,
+        Row::Design,
         Row::MenuStyle,
+        Row::ToolbarStyle,
+        Row::PinnedStyle,
+        Row::ToolbarTransparency,
+        Row::ToolbarBlur,
         Row::ColourScheme,
         Row::VolumeOverlay,
         Row::VolumeMeter,
@@ -866,6 +884,7 @@ impl Row {
                     | Row::UpdatesInstall
                     | Row::UpdatesRestart
                     | Row::UpdatesPage
+                    | Row::Design
             )
     }
 
@@ -881,6 +900,11 @@ impl Row {
             Row::MouseSideButtons => Some("settings-input-mouse-side-buttons-hint"),
             Row::VolumeOverlay => Some("settings-general-volume-overlay-hint"),
             Row::VolumeMeter => Some("settings-general-volume-meter-hint"),
+            Row::Design => Some("settings-general-design-hint"),
+            Row::ToolbarStyle => Some("settings-general-toolbar-style-hint"),
+            Row::PinnedStyle => Some("settings-general-pinned-style-hint"),
+            Row::ToolbarTransparency => Some("settings-general-toolbar-transparency-hint"),
+            Row::ToolbarBlur => Some("settings-general-toolbar-blur-hint"),
             Row::Effects => Some("settings-general-effects-hint"),
             Row::Animations => Some("settings-general-animations-hint"),
             Row::ShowHotkeyHints => Some("settings-general-show-hotkey-hints-hint"),
@@ -937,6 +961,7 @@ impl Row {
             Row::OpenDataFolder | Row::SongsFolder => Icon::Library,
             Row::OpenLogFile => Icon::File,
             Row::ConfigureTablet => Icon::Tablet,
+            Row::Design => Icon::Layout,
             Row::UpdatesStatus => Icon::Reset,
             Row::UpdatesInstall => Icon::Plus,
             Row::UpdatesRestart => Icon::Power,
@@ -972,6 +997,7 @@ impl Row {
                 | Row::Skin
                 | Row::SkinActions
                 | Row::SkinProfile
+                | Row::ToolbarStyle
                 | Row::HudLayout
                 | Row::Device
                 | Row::Language
@@ -1006,6 +1032,7 @@ impl Row {
             Row::GlobalOffset => "settings-group-offset",
             Row::KeyBindings => "settings-group-bindings",
             Row::ConfigureTablet => "settings-group-tablet-configure",
+            Row::Design => "settings-group-design",
             Row::MouseButtons
             | Row::HighPrecisionMouse
             | Row::MouseSideButtons
@@ -1041,7 +1068,11 @@ impl Row {
             | Row::MenuStyle
             | Row::ColourScheme
             | Row::VolumeOverlay
-            | Row::VolumeMeter => "settings-group-menu",
+            | Row::VolumeMeter
+            | Row::ToolbarStyle
+            | Row::PinnedStyle
+            | Row::ToolbarTransparency
+            | Row::ToolbarBlur => "settings-group-menu",
             Row::Effects
             | Row::ParallaxEnabled
             | Row::Parallax
@@ -1178,7 +1209,13 @@ impl Row {
             | Row::VideoDriver
             | Row::Renderer
             | Row::Intro
-            | Row::MenuStyle
+            | Row::Design
+            | Row::GameScale => section::LAYOUT,
+            Row::MenuStyle
+            | Row::ToolbarStyle
+            | Row::PinnedStyle
+            | Row::ToolbarTransparency
+            | Row::ToolbarBlur
             | Row::ColourScheme
             | Row::VolumeOverlay
             | Row::VolumeMeter
@@ -1193,7 +1230,26 @@ impl Row {
             | Row::AnimationSpeed
             | Row::ShowHotkeyHints
             | Row::MenuScale
-            | Row::GameScale => section::LAYOUT,
+            | Row::MenuBackground
+            | Row::MenuCursor
+            | Row::MenuCursorRotate
+            | Row::MenuCursorSpin
+            | Row::MenuCursorTrail
+            | Row::MenuCursorSize
+            | Row::MenuCursorRipple
+            | Row::PauseMenuStyle
+            | Row::ResultsStyle
+            | Row::PauseMenuScale
+            | Row::SongSelectDim
+            | Row::SongSelectSetHeight
+            | Row::SongSelectDifficultyHeight
+            | Row::SongSelectCurve
+            | Row::SongSelectInfoWidth
+            | Row::SongSelectInfoHeight
+            | Row::SongSelectInfoAutoWidth
+            | Row::SongSelectDifficultyInfo
+            | Row::SongSelectThumbnails
+            | Row::SongSelectThumbnailStyle => section::DESIGN,
             // Everything that takes its look or sound from the skin, or is about the
             // cursor (ADR-0133). The rows show in the order of `Row::ALL`.
             Row::SkinPreview
@@ -1210,12 +1266,6 @@ impl Row {
             | Row::BeatmapSkinOverProfile
             | Row::BeatmapColours
             | Row::BeatmapHitsounds
-            | Row::MenuCursor
-            | Row::MenuCursorRotate
-            | Row::MenuCursorSpin
-            | Row::MenuCursorTrail
-            | Row::MenuCursorSize
-            | Row::MenuCursorRipple
             | Row::CursorStyle
             | Row::CursorSize
             | Row::AutoCursorSize
@@ -1223,10 +1273,7 @@ impl Row {
             | Row::CursorRipple
             | Row::HitLighting
             | Row::MenuSounds
-            | Row::MenuBackground
-            | Row::PauseMenuStyle
-            | Row::SkipButton
-            | Row::ResultsStyle => section::SKIN,
+            | Row::SkipButton => section::SKIN,
             Row::UpdateHz
             | Row::DrawHz
             | Row::MenuDrawHz
@@ -1234,20 +1281,10 @@ impl Row {
             | Row::FpsCorner
             | Row::FpsScreens
             | Row::FpsMode => section::FRAME,
-            Row::Rules
+            Row::SongSelectModHotkeys
+            | Row::Rules
             | Row::Dim
             | Row::PlayerLoader
-            | Row::SongSelectDim
-            | Row::SongSelectSetHeight
-            | Row::SongSelectDifficultyHeight
-            | Row::SongSelectCurve
-            | Row::SongSelectInfoWidth
-            | Row::SongSelectInfoHeight
-            | Row::SongSelectInfoAutoWidth
-            | Row::SongSelectDifficultyInfo
-            | Row::SongSelectModHotkeys
-            | Row::SongSelectThumbnails
-            | Row::SongSelectThumbnailStyle
             | Row::AlwaysPlayFirstComboBreak
             | Row::WarningArrows
             | Row::Countdown
@@ -1259,7 +1296,6 @@ impl Row {
             | Row::KeyOverlay
             | Row::KeyOverlayAnimation
             | Row::HudAnimations
-            | Row::PauseMenuScale
             | Row::HoldToConfirm
             | Row::RestartAnimation => section::GAMEPLAY,
             Row::OpenDataFolder
@@ -1298,6 +1334,7 @@ impl Row {
             Row::GlobalOffset => "settings-offset-global",
             Row::KeyBindings => "settings-keys-edit-bindings",
             Row::ConfigureTablet => "settings-tablet-configure",
+            Row::Design => "settings-general-design",
             Row::MouseButtons => "settings-keys-mouse-buttons",
             Row::HighPrecisionMouse => "settings-input-high-precision",
             Row::MouseSideButtons => "settings-input-mouse-side-buttons",
@@ -1327,6 +1364,10 @@ impl Row {
             Row::ColourScheme => "settings-general-colour-scheme",
             Row::VolumeOverlay => "settings-general-volume-overlay",
             Row::VolumeMeter => "settings-general-volume-meter",
+            Row::ToolbarStyle => "settings-general-toolbar-style",
+            Row::PinnedStyle => "settings-general-pinned-style",
+            Row::ToolbarTransparency => "settings-general-toolbar-transparency",
+            Row::ToolbarBlur => "settings-general-toolbar-blur",
             Row::Effects => "settings-general-effects",
             Row::Parallax => "settings-general-parallax",
             Row::ParallaxEnabled => "settings-general-parallax-enabled",
@@ -1565,6 +1606,24 @@ fn menu_style_key(style: MenuStyle) -> &'static str {
     match style {
         MenuStyle::Lazer => "settings-option-menu-style-lazer",
         MenuStyle::Stable => "settings-option-menu-style-stable",
+    }
+}
+
+fn toolbar_style_key(style: ToolbarStyle) -> &'static str {
+    match style {
+        ToolbarStyle::Solid => "settings-option-toolbar-style-solid",
+        ToolbarStyle::Glass => "settings-option-toolbar-style-glass",
+        ToolbarStyle::Floating => "settings-option-toolbar-style-floating",
+        ToolbarStyle::Fade => "settings-option-toolbar-style-fade",
+    }
+}
+
+fn pinned_style_key(style: PinnedStyle) -> &'static str {
+    match style {
+        PinnedStyle::Icons => "settings-option-pinned-style-icons",
+        PinnedStyle::Chips => "settings-option-pinned-style-chips",
+        PinnedStyle::Menu => "settings-option-pinned-style-menu",
+        PinnedStyle::Slider => "settings-option-pinned-style-slider",
     }
 }
 
@@ -2147,6 +2206,9 @@ impl Rows {
             Row::ConfigureTablet => RowKind::NavTo {
                 page: slam_ui::settings_screen::TABLET_SECTION,
             },
+            Row::Design => RowKind::NavTo {
+                page: slam_ui::settings_screen::DESIGN_SECTION,
+            },
             Row::FeedbackHome | Row::FeedbackBug | Row::FeedbackFeature => RowKind::Tile,
             // The main action of the updates group.
             Row::UpdatesStatus | Row::UpdatesInstall | Row::UpdatesRestart => RowKind::Primary,
@@ -2387,6 +2449,20 @@ impl Rows {
                     .iter()
                     .position(|p| *p == s.general.menu_style),
             ),
+            Row::ToolbarStyle => choice(
+                ToolbarStyle::ALL.len(),
+                ToolbarStyle::ALL
+                    .iter()
+                    .position(|style| *style == s.general.toolbar_style),
+            ),
+            Row::PinnedStyle => choice(
+                PinnedStyle::ALL.len(),
+                PinnedStyle::ALL
+                    .iter()
+                    .position(|style| *style == s.general.pinned_style),
+            ),
+            Row::ToolbarTransparency => normalized_percent_slider(s.general.toolbar_transparency),
+            Row::ToolbarBlur => normalized_percent_slider(s.general.toolbar_blur),
             Row::ResultsStyle => choice(
                 ResultsStyle::ALL.len(),
                 ResultsStyle::ALL
@@ -2732,6 +2808,22 @@ impl Rows {
                 if let Some(style) = MenuStyle::ALL.get(i) {
                     settings.general.menu_style = *style;
                 }
+            }
+            (Row::ToolbarStyle, RowValue::Choice(i)) => {
+                if let Some(style) = ToolbarStyle::ALL.get(i) {
+                    settings.general.toolbar_style = *style;
+                }
+            }
+            (Row::PinnedStyle, RowValue::Choice(i)) => {
+                if let Some(style) = PinnedStyle::ALL.get(i) {
+                    settings.general.pinned_style = *style;
+                }
+            }
+            (Row::ToolbarTransparency, RowValue::Slider(v)) => {
+                settings.general.toolbar_transparency = normalized_percent_from_slider(v);
+            }
+            (Row::ToolbarBlur, RowValue::Slider(v)) => {
+                settings.general.toolbar_blur = normalized_percent_from_slider(v);
             }
             (Row::ResultsStyle, RowValue::Choice(i)) => {
                 if let Some(style) = ResultsStyle::ALL.get(i) {
@@ -3149,6 +3241,14 @@ impl Rows {
                         .iter()
                         .map(|style| text(menu_style_key(*style)))
                         .collect(),
+                    Row::ToolbarStyle => ToolbarStyle::ALL
+                        .iter()
+                        .map(|style| text(toolbar_style_key(*style)))
+                        .collect(),
+                    Row::PinnedStyle => PinnedStyle::ALL
+                        .iter()
+                        .map(|style| text(pinned_style_key(*style)))
+                        .collect(),
                     Row::UpdatesChannel => Channel::ALL
                         .iter()
                         .map(|channel| text(channel_key(*channel)))
@@ -3282,6 +3382,8 @@ impl Rows {
                     | Row::EffectsVolume
                     | Row::Parallax
                     | Row::AnimationSpeed
+                    | Row::ToolbarTransparency
+                    | Row::ToolbarBlur
                     | Row::BlurStrength
                     | Row::ShadowStrength
                     | Row::Dim
@@ -3473,6 +3575,20 @@ fn percent_slider(strength: f64) -> RowKind {
     percent_slider_between(strength, 0.0)
 }
 
+/// A normalized 0.0..=1.0 value as a 0..=100 % slider in steps of 5 %.
+fn normalized_percent_slider(value: f64) -> RowKind {
+    RowKind::Slider {
+        min: 0.0,
+        max: 100.0,
+        step: 5.0,
+        value: (value * 100.0).round(),
+    }
+}
+
+fn normalized_percent_from_slider(value: f64) -> f64 {
+    round_to((value / 5.0).round() * 5.0 / 100.0, 2).clamp(0.0, 1.0)
+}
+
 /// A percent slider from `min` percent to 200, in steps of 5 %.
 fn percent_slider_between(strength: f64, min: f64) -> RowKind {
     RowKind::Slider {
@@ -3508,6 +3624,8 @@ pub fn round_for_save(settings: &mut Settings) {
         &mut settings.general.parallax,
         &mut settings.general.blur_strength,
         &mut settings.general.shadow_strength,
+        &mut settings.general.toolbar_transparency,
+        &mut settings.general.toolbar_blur,
         &mut settings.general.animation_speed,
     ] {
         *volume = round_to(*volume, 2);
@@ -4157,7 +4275,15 @@ mod tests {
     fn the_interface_rows_edit_their_settings() {
         let (rows, mut s) = rows();
         let specs = rows.specs(&s);
-        assert_eq!(Row::ColourScheme.section(), section::LAYOUT);
+        assert_eq!(Row::ColourScheme.section(), section::DESIGN);
+        assert_eq!(Row::Design.section(), section::LAYOUT);
+        assert!(!Row::Design.pinnable());
+        assert_eq!(
+            choice_kind(specs[index(Row::Design)].kind),
+            RowKind::NavTo {
+                page: slam_ui::settings_screen::DESIGN_SECTION,
+            }
+        );
         assert_eq!(Row::MenuSounds.section(), section::SKIN);
         assert_eq!(
             choice_kind(specs[index(Row::MenuScale)].kind),
@@ -4248,7 +4374,7 @@ mod tests {
         rows.apply(&mut s, index(Row::PlayerLoader), RowValue::Toggle(false));
         assert!(!s.gameplay.player_loader);
         assert_eq!(Row::PlayerLoader.section(), Row::Dim.section());
-        assert_eq!(Row::Animations.section(), section::LAYOUT);
+        assert_eq!(Row::Animations.section(), section::DESIGN);
         assert!(matches!(
             choice_kind(rows.specs(&s)[index(Row::Animations)].kind),
             RowKind::Dropdown { selected: 1, .. }
@@ -4737,7 +4863,6 @@ mod tests {
             Row::BeatmapSkinOverProfile,
             Row::BeatmapColours,
             Row::BeatmapHitsounds,
-            Row::MenuCursor,
             Row::CursorStyle,
             Row::CursorSize,
             Row::AutoCursorSize,
@@ -4745,10 +4870,7 @@ mod tests {
             Row::CursorRipple,
             Row::HitLighting,
             Row::MenuSounds,
-            Row::MenuBackground,
-            Row::PauseMenuStyle,
             Row::SkipButton,
-            Row::ResultsStyle,
         ] {
             assert_eq!(row.section(), section::SKIN, "{row:?}");
         }
@@ -4774,6 +4896,46 @@ mod tests {
         for (i, row) in Row::ALL.iter().enumerate() {
             assert_eq!(*row as usize, i);
         }
+    }
+
+    #[test]
+    fn design_page_holds_menu_and_song_select_appearance_settings() {
+        for row in [
+            Row::ColourScheme,
+            Row::VolumeOverlay,
+            Row::VolumeMeter,
+            Row::MenuStyle,
+            Row::MenuBackground,
+            Row::MenuScale,
+            Row::MenuCursor,
+            Row::MenuCursorSize,
+            Row::Effects,
+            Row::Animations,
+            Row::ToolbarStyle,
+            Row::PinnedStyle,
+            Row::ToolbarTransparency,
+            Row::ToolbarBlur,
+            Row::SongSelectDim,
+            Row::SongSelectSetHeight,
+            Row::SongSelectInfoWidth,
+            Row::PauseMenuStyle,
+            Row::PauseMenuScale,
+            Row::ResultsStyle,
+        ] {
+            assert_eq!(row.section(), section::DESIGN, "{row:?}");
+        }
+        for row in [
+            Row::GameScale,
+            Row::CursorStyle,
+            Row::CursorSize,
+            Row::HudLayout,
+            Row::Renderer,
+            Row::ScreenMode,
+            Row::SongSelectModHotkeys,
+        ] {
+            assert_ne!(row.section(), section::DESIGN, "{row:?}");
+        }
+        assert_eq!(Row::Design.name(), "general-design");
     }
 
     fn index_of(row: Row) -> usize {
@@ -4905,6 +5067,79 @@ mod tests {
     }
 
     #[test]
+    fn toolbar_rows_expose_live_styles_and_glass_percent_sliders() {
+        let rows = Rows::new(&Settings::default());
+        let mut settings = Settings::default();
+        assert_eq!(Row::ToolbarStyle.section(), Row::MenuStyle.section());
+        assert_eq!(Row::PinnedStyle.section(), Row::MenuStyle.section());
+        assert_eq!(
+            choice_kind(rows.specs(&settings)[index(Row::ToolbarStyle)].kind),
+            RowKind::Dropdown {
+                options: ToolbarStyle::ALL.len(),
+                selected: 0,
+            }
+        );
+        assert_eq!(
+            choice_kind(rows.specs(&settings)[index(Row::PinnedStyle)].kind),
+            RowKind::Dropdown {
+                options: PinnedStyle::ALL.len(),
+                selected: 0,
+            }
+        );
+        for (row, value) in [(Row::ToolbarTransparency, 35.0), (Row::ToolbarBlur, 50.0)] {
+            assert_eq!(
+                choice_kind(rows.specs(&settings)[index(row)].kind),
+                RowKind::Slider {
+                    min: 0.0,
+                    max: 100.0,
+                    step: 5.0,
+                    value,
+                }
+            );
+        }
+
+        rows.apply(&mut settings, index(Row::ToolbarStyle), RowValue::Choice(1));
+        rows.apply(&mut settings, index(Row::PinnedStyle), RowValue::Choice(3));
+        rows.apply(
+            &mut settings,
+            index(Row::ToolbarTransparency),
+            RowValue::Slider(65.0),
+        );
+        rows.apply(
+            &mut settings,
+            index(Row::ToolbarBlur),
+            RowValue::Slider(80.0),
+        );
+        assert_eq!(settings.general.toolbar_style, ToolbarStyle::Glass);
+        assert_eq!(settings.general.pinned_style, PinnedStyle::Slider);
+        assert_eq!(settings.general.toolbar_transparency, 0.65);
+        assert_eq!(settings.general.toolbar_blur, 0.8);
+
+        rows.apply(
+            &mut settings,
+            index(Row::ToolbarTransparency),
+            RowValue::Slider(200.0),
+        );
+        rows.apply(
+            &mut settings,
+            index(Row::ToolbarBlur),
+            RowValue::Slider(-1.0),
+        );
+        assert_eq!(settings.general.toolbar_transparency, 1.0);
+        assert_eq!(settings.general.toolbar_blur, 0.0);
+
+        let labels = rows.labels(&Localizer::builtin().unwrap());
+        assert_eq!(labels.rows[index(Row::ToolbarStyle)].options.len(), 4);
+        assert_eq!(labels.rows[index(Row::PinnedStyle)].options.len(), 4);
+        assert!(
+            labels.rows[index(Row::ToolbarTransparency)]
+                .hint
+                .contains("Glass")
+        );
+        assert!(labels.rows[index(Row::ToolbarBlur)].hint.contains("Glass"));
+    }
+
+    #[test]
     fn the_look_rows_edit_their_settings_and_sit_with_their_neighbours() {
         assert_eq!(Row::ParallaxEnabled.section(), Row::Effects.section());
         assert_eq!(Row::Blur.section(), Row::Effects.section());
@@ -4978,7 +5213,7 @@ mod tests {
     #[test]
     fn the_song_select_dim_row_follows_the_dim_row() {
         assert_eq!(index(Row::SongSelectDim), index(Row::Dim) + 1);
-        assert_eq!(Row::SongSelectDim.section(), Row::Dim.section());
+        assert_eq!(Row::SongSelectDim.section(), section::DESIGN);
         let rows = Rows::new(&Settings::default());
         let mut s = Settings::default();
         rows.apply(&mut s, index(Row::SongSelectDim), RowValue::Slider(35.0));
@@ -5000,10 +5235,7 @@ mod tests {
             index(Row::SongSelectDifficultyHeight),
             index(Row::SongSelectDim) + 2
         );
-        assert_eq!(
-            Row::SongSelectSetHeight.section(),
-            Row::SongSelectDim.section()
-        );
+        assert_eq!(Row::SongSelectSetHeight.section(), section::DESIGN);
         let rows = Rows::new(&Settings::default());
         let mut s = Settings::default();
         rows.apply(
@@ -5194,6 +5426,11 @@ mod tests {
             Row::MouseSideButtons,
             Row::VolumeOverlay,
             Row::VolumeMeter,
+            Row::Design,
+            Row::ToolbarStyle,
+            Row::PinnedStyle,
+            Row::ToolbarTransparency,
+            Row::ToolbarBlur,
             Row::Effects,
             Row::Animations,
             Row::ShowHotkeyHints,
@@ -5393,19 +5630,23 @@ mod tests {
         let specs = rows.specs(&s);
         let keys = group_keys();
         // A group's rows follow one another within a section: once left, never met again.
-        let mut left: Vec<(usize, u16)> = Vec::new();
-        let mut current: Option<(usize, u16)> = None;
-        for (i, spec) in specs.iter().enumerate() {
-            let at = (spec.section, spec.group);
-            if current != Some(at) {
-                assert!(
-                    !left.contains(&at),
-                    "row {i}: group {:?} of section {} is split",
-                    keys[usize::from(spec.group)],
-                    spec.section
-                );
-                left.extend(current);
-                current = Some(at);
+        for section in 0..=slam_ui::settings_screen::PAGE_SECTION {
+            let mut left = Vec::new();
+            let mut current = None;
+            for (i, spec) in specs
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.section == section)
+            {
+                if current != Some(spec.group) {
+                    assert!(
+                        !left.contains(&spec.group),
+                        "row {i}: group {:?} of section {section} is split",
+                        keys[usize::from(spec.group)],
+                    );
+                    left.extend(current);
+                    current = Some(spec.group);
+                }
             }
         }
         for (i, row) in Row::ALL.iter().enumerate() {
@@ -5475,6 +5716,7 @@ mod tests {
         for row in [
             Row::Display,
             Row::Backend,
+            Row::ToolbarStyle,
             Row::Skin,
             Row::Device,
             Row::Language,

@@ -98,7 +98,7 @@ impl ModSelectLayout {
         // Under the toolbar (ADR-0168), above the footer (ADR-0175, ADR-0177).
         let title = Rect {
             x: margin,
-            y: (theme.toolbar_height + theme.song_top_gap) * scale,
+            y: (theme.toolbar_extent() + theme.song_top_gap) * scale,
             width: width - 2.0 * margin,
             height: theme.song_header_height * scale,
         };

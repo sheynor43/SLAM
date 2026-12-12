@@ -16,6 +16,7 @@ use slam_play::{BackgroundSettings, FpsCorner, FpsMode};
 use slam_ui::cursor::CursorStyle;
 use slam_ui::song_select::DifficultyInfo;
 use slam_ui::theme::{Animations, ColourScheme};
+use slam_ui::toolbar::{DEFAULT_BLUR, DEFAULT_TRANSPARENCY, PinnedStyle, ToolbarStyle};
 use slam_ui::volume::{Edge, MeterStyle};
 
 use super::keys;
@@ -189,6 +190,16 @@ pub struct General {
     /// The names of the settings rows pinned to the menus' toolbar, in the order they show
     /// (ADR-0168), at most [`General::MAX_PINNED`]. Unknown names are dropped on read.
     pub pinned_settings: Vec<String>,
+    /// The appearance of the menus' top toolbar (ADR-0218). Applies live.
+    #[serde(serialize_with = "serialize_toolbar_style")]
+    pub toolbar_style: ToolbarStyle,
+    /// How settings pinned to the toolbar are shown (ADR-0218). Applies live.
+    #[serde(serialize_with = "serialize_pinned_style")]
+    pub pinned_style: PinnedStyle,
+    /// Toolbar transparency in Glass mode, 0.0..=1.0 (ADR-0218). Applies live.
+    pub toolbar_transparency: f64,
+    /// Toolbar background blur in Glass mode, 0.0..=1.0 (ADR-0218). Applies live.
+    pub toolbar_blur: f64,
 }
 
 impl General {
@@ -231,7 +242,63 @@ impl Default for General {
             screenshot_format: ScreenshotFormat::default(),
             screenshot_quality: DEFAULT_SCREENSHOT_QUALITY,
             pinned_settings: Vec::new(),
+            toolbar_style: ToolbarStyle::default(),
+            pinned_style: PinnedStyle::default(),
+            toolbar_transparency: DEFAULT_TRANSPARENCY,
+            toolbar_blur: DEFAULT_BLUR,
         }
+    }
+}
+
+fn serialize_toolbar_style<S: Serializer>(
+    style: &ToolbarStyle,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(toolbar_style_name(*style))
+}
+
+pub(super) fn toolbar_style_name(style: ToolbarStyle) -> &'static str {
+    match style {
+        ToolbarStyle::Solid => "solid",
+        ToolbarStyle::Glass => "glass",
+        ToolbarStyle::Floating => "floating",
+        ToolbarStyle::Fade => "fade",
+    }
+}
+
+pub(super) fn toolbar_style_from_name(name: &str) -> Option<ToolbarStyle> {
+    match name {
+        "solid" => Some(ToolbarStyle::Solid),
+        "glass" => Some(ToolbarStyle::Glass),
+        "floating" => Some(ToolbarStyle::Floating),
+        "fade" => Some(ToolbarStyle::Fade),
+        _ => None,
+    }
+}
+
+fn serialize_pinned_style<S: Serializer>(
+    style: &PinnedStyle,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(pinned_style_name(*style))
+}
+
+pub(super) fn pinned_style_name(style: PinnedStyle) -> &'static str {
+    match style {
+        PinnedStyle::Icons => "icons",
+        PinnedStyle::Chips => "chips",
+        PinnedStyle::Menu => "menu",
+        PinnedStyle::Slider => "slider",
+    }
+}
+
+pub(super) fn pinned_style_from_name(name: &str) -> Option<PinnedStyle> {
+    match name {
+        "icons" => Some(PinnedStyle::Icons),
+        "chips" => Some(PinnedStyle::Chips),
+        "menu" => Some(PinnedStyle::Menu),
+        "slider" => Some(PinnedStyle::Slider),
+        _ => None,
     }
 }
 

@@ -101,6 +101,116 @@ fn the_bar_takes_presses_on_it_but_not_below() {
 }
 
 #[test]
+fn floating_controls_and_popups_follow_the_inset_bar() {
+    let theme = Theme {
+        toolbar_style: ToolbarStyle::Floating,
+        ..theme()
+    };
+    let layout = ToolbarLayout::new(W, H, &theme, 2);
+    assert!(layout.bar.x > 0.0 && layout.bar.y > 0.0);
+    let [x, y] = layout.notifications.centre();
+    assert_eq!(layout.target_at(x, y), Some(Target::Notifications));
+    assert_eq!(
+        Toolbar::new().press(x, y, &layout),
+        Some(ToolbarEvent::OpenNotifications)
+    );
+    assert_eq!(layout.target_at(x, layout.bar.y / 2.0), None);
+    assert!(layout.popup(1).y > layout.height());
+}
+
+#[test]
+fn chips_use_their_full_width_and_overflow_pins_use_one_menu() {
+    let theme = Theme {
+        pinned_style: PinnedStyle::Chips,
+        ..theme()
+    };
+    let layout = ToolbarLayout::new(W, H, &theme, MAX_PINS);
+    assert_eq!(layout.pins().len(), MAX_PINS);
+    for (i, chip) in layout.pins().iter().enumerate() {
+        assert!(chip.width > chip.height);
+        assert_eq!(
+            layout.target_at(chip.x + chip.width - 1.0, chip.y + 1.0),
+            Some(Target::Pin(i))
+        );
+    }
+    let layout = ToolbarLayout::new(480.0, H, &theme, MAX_PINS);
+    assert!(layout.pins().is_empty());
+    let [x, y] = layout.pin_menu.unwrap().centre();
+    assert_eq!(
+        Toolbar::new().press(x, y, &layout),
+        Some(ToolbarEvent::OpenPinMenu)
+    );
+}
+
+#[test]
+fn the_pin_menu_routes_each_control_and_closes_with_escape() {
+    let theme = Theme {
+        pinned_style: PinnedStyle::Menu,
+        ..theme()
+    };
+    let layout = ToolbarLayout::new(W, H, &theme, 2);
+    let mut bar = with_pins(&[41, 52]);
+    let mut widgets = [None; MAX_PINS];
+    widgets[..2].fill(Some(toggle()));
+    bar.show_pin_menu(widgets, 17);
+    let toggle = crate::widgets::ToggleLayout::new(layout.row(1, 0.0).row(0), &theme, layout.scale);
+    let [x, y] = toggle.track.centre();
+    assert_eq!(
+        bar.press(x, y, &layout),
+        Some(ToolbarEvent::Changed {
+            row: 52,
+            value: RowValue::Toggle(true)
+        })
+    );
+    let frame = bar.frame(true, 0);
+    assert_eq!(frame.pin_menu_since_ns, Some(17));
+    assert!(matches!(frame.pin_widgets[0], Some(RowWidget::Toggle(t)) if !t.value()));
+    assert!(matches!(frame.pin_widgets[1], Some(RowWidget::Toggle(t)) if t.value()));
+    assert_eq!(bar.back(&layout), Some(ToolbarEvent::ClosePopup));
+    assert!(!bar.popup_open());
+}
+
+#[test]
+fn the_inline_slider_expands_in_place_and_takes_the_first_press() {
+    let theme = Theme {
+        pinned_style: PinnedStyle::Slider,
+        ..theme()
+    };
+    let closed = ToolbarLayout::new(W, H, &theme, 2);
+    let mut bar = with_pins(&[5, 6]);
+    bar.set_slider_pins([true, false, false, false, false, false, false, false]);
+    let [x, y] = closed.pins()[0].centre();
+    bar.pointer(x, y, &closed);
+    let opened = ToolbarLayout::with_inline(W, H, &theme, 2, bar.inline_pin());
+    assert!(opened.pins()[0].contains(x, y));
+    assert!(opened.pins()[0].width > closed.pins()[0].width);
+    let track = opened.inline_slider(0).unwrap().track;
+    let [x, y] = track.centre();
+    assert_eq!(
+        bar.press(x, y, &opened),
+        Some(ToolbarEvent::OpenInline { pin: 0, x, y })
+    );
+    bar.show_popup(
+        0,
+        RowWidget::Slider(crate::widgets::Slider::new(0.0, 100.0, 1.0, 0.0)),
+        0,
+    );
+    assert_eq!(
+        bar.press(x, y, &opened),
+        Some(ToolbarEvent::Changed {
+            row: 5,
+            value: RowValue::Slider(50.0)
+        })
+    );
+    bar.release(&opened);
+    assert_eq!(
+        bar.pointer(0.0, H / 2.0, &opened),
+        Some(ToolbarEvent::ClosePopup)
+    );
+    assert_eq!(bar.inline_pin(), None);
+}
+
+#[test]
 fn a_click_outside_closes_the_popup_and_takes_the_click() {
     let layout = layout(2);
     let mut bar = with_pins(&[1, 2]);

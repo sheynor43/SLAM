@@ -5631,6 +5631,8 @@ struct Resources<D: Device> {
     blurs: [BlurSlot<D>; 2],
     /// The last blur that failed, not tried again.
     blur_failed: Option<BlurKey>,
+    glass_blurs: [BlurSlot<D>; 2],
+    glass_blur_failed: Option<BlurKey>,
 }
 
 /// A background blurred into a render target, and which image at which window size.
@@ -5648,6 +5650,44 @@ type BlurKey = (slam_render::upload::TextureHandle, Extent, f32);
 
 /// Texture ids the blurred backgrounds are drawn by: past any the registry hands out.
 const BLUR_TEXTURES: [TextureId; 2] = [TextureId(u32::MAX - 1), TextureId(u32::MAX - 2)];
+const GLASS_TEXTURES: [TextureId; 2] = [TextureId(u32::MAX - 3), TextureId(u32::MAX - 4)];
+
+fn blurred_region<D: Device>(
+    region: AtlasRegion,
+    image: slam_render::upload::TextureHandle,
+    slots: &[BlurSlot<D>; 2],
+    ids: [TextureId; 2],
+    window: Extent,
+    radius: f32,
+) -> AtlasRegion {
+    let slot = slots.iter().position(|slot| {
+        radius > 0.0 && slot.image == Some(image) && slot.window == window && slot.radius == radius
+    });
+    slot.map_or(region, |slot| AtlasRegion {
+        texture: ids[slot],
+        uv: slam_render::atlas::UvRect::FULL,
+        ..region
+    })
+}
+
+fn toolbar_glass_height(
+    theme: &Theme,
+    toolbar: &slam_ui::toolbar::ToolbarFrame,
+    height: f32,
+) -> u32 {
+    if toolbar.visible
+        && toolbar.slide > 0.0
+        && toolbar.transparency > 0.0
+        && theme.toolbar_style == slam_ui::toolbar::ToolbarStyle::Glass
+    {
+        let (away, _) = toolbar.slide_pose();
+        (theme.toolbar_height * theme.scale(height) * (1.0 - away))
+            .round()
+            .clamp(0.0, height) as u32
+    } else {
+        0
+    }
+}
 
 /// Blurs the background images `wanted` that are not blurred at the `window`'s size yet
 /// (ADR-0123), at a quarter of the window, `blur` window pixels wide. Draws into render
@@ -5878,6 +5918,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             radius: 0.0,
         };
         let blurs = [blur_slot(&mut device), blur_slot(&mut device)];
+        let glass_blurs = [blur_slot(&mut device), blur_slot(&mut device)];
         self.resources = Some(Resources {
             device,
             textures,
@@ -5888,6 +5929,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             logo,
             blurs,
             blur_failed: None,
+            glass_blurs,
+            glass_blur_failed: None,
         });
     }
 
@@ -6040,6 +6083,11 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         if let Some(shown) = &self.thumb_shown {
             shown.set(snapshot.thumbnails.seq);
         }
+        let glass_height = toolbar_glass_height(&self.theme, &snapshot.toolbar, size.height as f32);
+        let scale = self.theme.scale(size.height as f32);
+        let blur_radius = self.theme.background_blur * scale;
+        let glass_radius = self.theme.toolbar_blur_radius * snapshot.toolbar.blur * scale;
+        let glass_separate = glass_height > 0 && glass_radius != blur_radius;
         if let Some((uploads, fade)) = &mut self.backgrounds {
             uploads.process(&mut r.device, &mut r.textures);
             fade.set_dim(snapshot.background_dim);
@@ -6054,37 +6102,37 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     ScreenView::SongSelect(_) => true,
                     _ => false,
                 });
-            if self.theme.background_blur > 0.0
-                && shows_background
-                && size.width > 0
-                && size.height > 0
-            {
-                blur_backgrounds(
-                    &mut r.device,
-                    &r.textures,
-                    &mut r.blurs,
-                    &mut r.blur_failed,
-                    uploads,
-                    fade.visible(info.wait.woke_ns),
-                    size,
-                    self.theme.background_blur * self.theme.scale(size.height as f32),
-                );
+            if shows_background && size.width > 0 && size.height > 0 {
+                let visible = fade.visible(info.wait.woke_ns);
+                if blur_radius > 0.0 {
+                    blur_backgrounds(
+                        &mut r.device,
+                        &r.textures,
+                        &mut r.blurs,
+                        &mut r.blur_failed,
+                        uploads,
+                        visible,
+                        size,
+                        blur_radius,
+                    );
+                }
+                if glass_separate && glass_radius > 0.0 {
+                    blur_backgrounds(
+                        &mut r.device,
+                        &r.textures,
+                        &mut r.glass_blurs,
+                        &mut r.glass_blur_failed,
+                        uploads,
+                        visible,
+                        size,
+                        glass_radius,
+                    );
+                }
             }
         }
-        // The blurred image of each background shown, if any: drawn in its place.
         let effects = self.theme.effects;
-        let blur_on = self.theme.background_blur > 0.0;
-        let blurred = |image| {
-            let slot = r.blurs.iter().position(|s| s.image == Some(image))?;
-            blur_on.then_some(BLUR_TEXTURES[slot])
-        };
-        let in_place = |region: AtlasRegion, image| match blurred(image) {
-            Some(texture) => AtlasRegion {
-                texture,
-                uv: slam_render::atlas::UvRect::FULL,
-                ..region
-            },
-            None => region,
+        let in_place = |region, image| {
+            blurred_region(region, image, &r.blurs, BLUR_TEXTURES, size, blur_radius)
         };
         // The main menu's background drifts in and back out (ADR-0123).
         let zoom = if effects {
@@ -6147,36 +6195,75 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             }
         }
         // The screens' layers and the settings panel's.
-        // Two per screen (the song select's mod panel is a layer of its own), and the panel.
-        let mut ends = [(0_u32, 0_u32, false); 4 * MAX_LAYERS + 4];
-        // The scissor of a layer that is drawn clipped (ADR-0211): the settings list.
-        let mut clips: [Option<ScissorRect>; 4 * MAX_LAYERS + 4] = [None; 4 * MAX_LAYERS + 4];
+        const DRAW_LAYERS: usize = 6 * MAX_LAYERS + 4;
+        let mut ends = [(0_u32, 0_u32, false); DRAW_LAYERS];
+        let mut clips: [Option<ScissorRect>; DRAW_LAYERS] = [None; DRAW_LAYERS];
         let mut layers = 0;
         for layer in snapshot.layers.iter().flatten() {
             // Where the screen's own quads start: its background is not scaled.
             let mut layer_from = (self.shapes.len(), self.text.len());
+            let background_zoom = match &layer.view {
+                ScreenView::Menu(_) if snapshot.menu_background => Some(zoom),
+                ScreenView::SongSelect(_) => Some(1.0),
+                _ => None,
+            };
+            if let (Some(zoom), Some((uploads, fade))) = (background_zoom, &self.backgrounds) {
+                let mut push_background = |glass| {
+                    let from = self.shapes.len();
+                    fade.push(
+                        &mut self.shapes,
+                        width,
+                        height,
+                        info.wait.woke_ns,
+                        layer.pose.opacity,
+                        zoom,
+                        |h| {
+                            let TextureState::Ready(region) = uploads.get(h) else {
+                                return None;
+                            };
+                            Some(if glass {
+                                blurred_region(
+                                    region,
+                                    h,
+                                    &r.glass_blurs,
+                                    GLASS_TEXTURES,
+                                    size,
+                                    glass_radius,
+                                )
+                            } else {
+                                in_place(region, h)
+                            })
+                        },
+                    );
+                    self.shapes.transform_from(from, &background_map, [1.0; 4]);
+                    (self.shapes.len() as u32, self.text.len() as u32, false)
+                };
+                if glass_separate {
+                    // Draw each pixel of the backdrop once, using independent blur widths
+                    // above and below the strip. Its crop, dimming and fade stay identical.
+                    let top = ScissorRect {
+                        x: 0,
+                        y: 0,
+                        width: size.width,
+                        height: glass_height,
+                    };
+                    let bottom = ScissorRect {
+                        y: glass_height,
+                        height: size.height - glass_height,
+                        ..top
+                    };
+                    for (glass, clip) in [(true, top), (false, bottom)] {
+                        ends[layers] = push_background(glass);
+                        clips[layers] = Some(clip);
+                        layers += 1;
+                    }
+                } else {
+                    push_background(false);
+                }
+                layer_from.0 = self.shapes.len();
+            }
             match &layer.view {
                 ScreenView::Menu(menu) => {
-                    // Under the menu and without its slide, as on the song select (ADR-0119).
-                    if snapshot.menu_background
-                        && let Some((uploads, fade)) = &self.backgrounds
-                    {
-                        let from = self.shapes.len();
-                        fade.push(
-                            &mut self.shapes,
-                            width,
-                            height,
-                            info.wait.woke_ns,
-                            layer.pose.opacity,
-                            zoom,
-                            |h| match uploads.get(h) {
-                                TextureState::Ready(region) => Some(in_place(region, h)),
-                                _ => None,
-                            },
-                        );
-                        self.shapes.transform_from(from, &background_map, [1.0; 4]);
-                    }
-                    layer_from = (self.shapes.len(), self.text.len());
                     self.menu.push(
                         &mut self.shapes,
                         &mut self.text,
@@ -6200,24 +6287,6 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     );
                 }
                 ScreenView::SongSelect(song_select) => {
-                    // Under the screen and without its slide, as lazer's background stack.
-                    if let Some((uploads, fade)) = &self.backgrounds {
-                        let from = self.shapes.len();
-                        fade.push(
-                            &mut self.shapes,
-                            width,
-                            height,
-                            info.wait.woke_ns,
-                            layer.pose.opacity,
-                            1.0,
-                            |h| match uploads.get(h) {
-                                TextureState::Ready(region) => Some(in_place(region, h)),
-                                _ => None,
-                            },
-                        );
-                        self.shapes.transform_from(from, &background_map, [1.0; 4]);
-                    }
-                    layer_from = (self.shapes.len(), self.text.len());
                     let split = self.song_select.push(
                         &mut self.shapes,
                         &mut self.text,
@@ -6577,9 +6646,18 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             r.blurs[0].blur.result(&r.device),
             r.blurs[1].blur.result(&r.device),
         ];
-        let texture = |id: TextureId| match BLUR_TEXTURES.iter().position(|b| *b == id) {
-            Some(slot) => blur_results[slot],
-            None => gpu_textures.get(id),
+        let glass_results = [
+            r.glass_blurs[0].blur.result(&r.device),
+            r.glass_blurs[1].blur.result(&r.device),
+        ];
+        let texture = |id: TextureId| {
+            if let Some(slot) = BLUR_TEXTURES.iter().position(|b| *b == id) {
+                blur_results[slot]
+            } else if let Some(slot) = GLASS_TEXTURES.iter().position(|b| *b == id) {
+                glass_results[slot]
+            } else {
+                gpu_textures.get(id)
+            }
         };
         // A failed draw or present loses one frame; the next one tries again.
         let shapes = r
@@ -7131,6 +7209,8 @@ pub fn interface_theme(live: &Settings, committed: &Settings) -> Theme {
     } else {
         0.0
     };
+    theme.toolbar_style = general.toolbar_style;
+    theme.pinned_style = general.pinned_style;
     theme.song_set_height = live.song_select.set_height;
     theme.song_difficulty_height = live.song_select.difficulty_height;
     theme.song_difficulty_info = live.song_select.difficulty_info;

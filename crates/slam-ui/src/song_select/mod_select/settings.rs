@@ -121,7 +121,7 @@ impl CustomisationLayout {
         let panel_width = (2.0 * SETTINGS_TILE_BASIS + theme.mod_column_gap) * scale;
         let header = Rect {
             x: width - margin - panel_width,
-            y: (theme.toolbar_height + theme.song_top_gap) * scale,
+            y: (theme.toolbar_extent() + theme.song_top_gap) * scale,
             width: panel_width,
             height: theme.widget_height * scale,
         };

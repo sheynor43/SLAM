@@ -208,6 +208,12 @@ pub struct SegmentedView {
     cut: bool,
 }
 
+impl SegmentedView {
+    pub(crate) fn option_line(&self, index: usize) -> Option<&Line> {
+        self.labels.get(index)
+    }
+}
+
 impl std::fmt::Debug for SegmentedView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SegmentedView")

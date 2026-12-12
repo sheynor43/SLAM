@@ -4,10 +4,10 @@
 //! A popup edits a copy of the settings, as the settings panel does, and commits it when it
 //! closes: live settings follow the popup's changes, and the file is saved once.
 
-use slam_ui::settings_screen::RowValue;
+use slam_ui::settings_screen::{RowValue, route_value};
 use slam_ui::toolbar::{
-    MAX_PINS, NowPlayingFrame, NowPlayingText, PlayerAction, ToolbarEvent, ToolbarFrame,
-    ToolbarLayout,
+    MAX_PINS, NowPlayingFrame, NowPlayingText, PinnedStyle, PlayerAction, Target, ToolbarEvent,
+    ToolbarFrame, ToolbarLayout,
 };
 
 use super::*;
@@ -27,12 +27,21 @@ pub struct MusicCommands {
 impl ShellState {
     /// Where the toolbar's parts are in the window.
     fn toolbar_layout(&self) -> ToolbarLayout {
-        ToolbarLayout::new(
+        ToolbarLayout::with_inline(
             self.size[0],
             self.size[1],
             &self.theme,
             self.toolbar.pins().len(),
+            self.toolbar.inline_pin(),
         )
+    }
+
+    fn pin_widgets(&self) -> [Option<RowWidget>; MAX_PINS] {
+        std::array::from_fn(|pin| {
+            let row = *self.toolbar.pins().get(pin)?;
+            self.rows
+                .pin_widget(Row::ALL[usize::from(row)], self.live_settings())
+        })
     }
 
     /// Whether the toolbar is wanted in view: on the song select and the main menu, not in
@@ -180,6 +189,10 @@ impl ShellState {
         if self.toolbar.set_pins(&rows[..count]) {
             self.close_popup();
         }
+        self.toolbar.set_slider_pins(
+            self.pin_widgets()
+                .map(|widget| matches!(widget, Some(RowWidget::Slider(_)))),
+        );
     }
 
     /// The toolbar's part of the input, before the screens'. Returns whether it took the
@@ -220,6 +233,20 @@ impl ShellState {
             } => self.toolbar.back(&layout),
             InputKind::MouseWheel { y, .. } => {
                 let [px, py] = self.cursor;
+                if y != 0.0
+                    && !self.toolbar.popup_open()
+                    && self.theme.pinned_style == PinnedStyle::Chips
+                    && let Some(Target::Pin(pin)) = layout.target_at(px, py)
+                {
+                    self.toolbar_event(
+                        ToolbarEvent::StepPin {
+                            pin,
+                            increase: y > 0.0,
+                        },
+                        now_ns,
+                    );
+                    return true;
+                }
                 return self.toolbar.scroll(-y, px, py, &layout);
             }
             // A slider of the popup typed into (ADR-0173): Enter starts and commits, text and
@@ -287,7 +314,29 @@ impl ShellState {
                 self.close_popup();
                 self.go_home(now_ns);
             }
+            ToolbarEvent::OpenNotifications => {
+                self.close_popup();
+                // The notification centre supplies the unread count and handles this action.
+            }
+            ToolbarEvent::OpenPinMenu => {
+                self.close_popup();
+                let widgets = self.pin_widgets();
+                self.editing = Some(self.settings.clone());
+                self.popup_editing = true;
+                self.toolbar.show_pin_menu(widgets, now_ns);
+            }
             ToolbarEvent::OpenPopup { pin } => self.open_popup(pin, now_ns),
+            ToolbarEvent::OpenInline { pin, x, y } => {
+                self.open_popup(pin, now_ns);
+                let layout = self.toolbar_layout();
+                if self.toolbar.popup_open()
+                    && let Some(ToolbarEvent::Changed { row, value }) =
+                        self.toolbar.press(x, y, &layout)
+                {
+                    self.toolbar_event(ToolbarEvent::Changed { row, value }, now_ns);
+                }
+            }
+            ToolbarEvent::StepPin { pin, increase } => self.step_pin(pin, increase, now_ns),
             ToolbarEvent::ClosePopup => self.close_popup(),
             ToolbarEvent::OpenPlayer => {
                 self.close_popup();
@@ -307,6 +356,40 @@ impl ShellState {
                 }
             }
         }
+    }
+
+    fn step_pin(&mut self, pin: usize, increase: bool, now_ns: u64) {
+        let Some(&row) = self.toolbar.pins().get(pin) else {
+            return;
+        };
+        let Some(mut widget) = self
+            .rows
+            .pin_widget(Row::ALL[usize::from(row)], &self.settings)
+        else {
+            return;
+        };
+        let input = match widget {
+            RowWidget::Toggle(toggle) if toggle.value() != increase => SettingsInput::Activate,
+            RowWidget::Toggle(_) => return,
+            RowWidget::Slider(_) if increase => SettingsInput::FineRight,
+            RowWidget::Slider(_) => SettingsInput::FineLeft,
+            _ if increase => SettingsInput::Right,
+            _ => SettingsInput::Left,
+        };
+        let layout = self.toolbar_layout().row(pin, 0.0);
+        let Some(value) = route_value(&mut widget, input, &layout, 0) else {
+            return;
+        };
+        self.editing = Some(self.settings.clone());
+        self.popup_editing = true;
+        self.toolbar_event(
+            ToolbarEvent::Changed {
+                row: usize::from(row),
+                value,
+            },
+            now_ns,
+        );
+        self.close_popup();
     }
 
     /// Shows the popup of the pin at `pin` over the settings to edit. Allocates, as opening
@@ -415,6 +498,11 @@ impl ShellState {
     /// and writes the frame. Does not allocate.
     pub(super) fn tick_toolbar(&mut self, now_ns: u64, snapshot: &mut ShellSnapshot) {
         let wanted = self.toolbar_wanted(now_ns);
+        if self.toolbar.popup_open()
+            && self.toolbar.pin_menu_open() != self.toolbar_layout().pin_menu.is_some()
+        {
+            self.close_popup();
+        }
         if !wanted {
             if self.toolbar.popup_open() || self.popup_editing {
                 self.close_popup();
@@ -440,9 +528,19 @@ impl ShellState {
             self.clock_at_ns = now_ns.saturating_add(1_000_000_000);
         }
         let mut frame: ToolbarFrame = self.toolbar.frame(wanted || slide > 0.0, self.clock);
+        frame.transparency = self.live_settings().general.toolbar_transparency as f32;
+        frame.blur = self.live_settings().general.toolbar_blur as f32;
         frame.slide = slide;
         frame.follows = followed.is_some();
         frame.now_playing = self.now_playing;
+        if !self.toolbar.pin_menu_open()
+            && matches!(
+                self.theme.pinned_style,
+                PinnedStyle::Chips | PinnedStyle::Slider
+            )
+        {
+            frame.pin_widgets = self.pin_widgets();
+        }
         snapshot.toolbar = frame;
         snapshot.now_playing = self.now_text.clone();
     }

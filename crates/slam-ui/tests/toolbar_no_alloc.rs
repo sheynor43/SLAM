@@ -16,7 +16,8 @@ use slam_ui::settings_screen::{
 };
 use slam_ui::theme::Theme;
 use slam_ui::toolbar::{
-    NowPlayingFrame, NowPlayingText, Toolbar, ToolbarLabels, ToolbarLayout, ToolbarView,
+    MAX_PINS, NowPlayingFrame, NowPlayingText, PinnedStyle, Toolbar, ToolbarLabels, ToolbarLayout,
+    ToolbarView,
 };
 
 slam_testkit::install_counting_allocator!();
@@ -82,13 +83,14 @@ fn input_and_drawing_do_not_allocate_once_warm() {
     let theme = Theme::default();
     let mut rows = SettingsView::new(Arc::clone(&registry), theme, &specs(), &labels());
     let mut view = ToolbarView::new(
-        registry,
+        Arc::clone(&registry),
         theme,
         &ToolbarLabels {
             settings: "Settings".into(),
             home: "Main menu".into(),
             player: "Now playing".into(),
             nothing_playing: "Nothing is playing".into(),
+            ..ToolbarLabels::default()
         },
     );
     let white = AtlasRegion {
@@ -221,4 +223,52 @@ fn input_and_drawing_do_not_allocate_once_warm() {
             frame(&bar, (k * 13 % 1440) as u16, &mut glyphs, at);
         }
     });
+
+    let pins = std::array::from_fn::<_, MAX_PINS, _>(|pin| widgets.get(pin).copied());
+    for pinned_style in [PinnedStyle::Chips, PinnedStyle::Menu, PinnedStyle::Slider] {
+        let theme = Theme {
+            pinned_style,
+            ..theme
+        };
+        let mut view = ToolbarView::new(
+            Arc::clone(&registry),
+            theme,
+            &ToolbarLabels {
+                pinned: "Pinned settings".into(),
+                value_on: "On".into(),
+                value_off: "Off".into(),
+                ..ToolbarLabels::default()
+            },
+        );
+        let mut shown = bar.frame(true, 61);
+        shown.pin_widgets = pins;
+        shown.pin_menu_since_ns = (pinned_style == PinnedStyle::Menu).then_some(0);
+        shown.inline_pin = (pinned_style == PinnedStyle::Slider).then_some(1);
+        let mut push = |count, now| {
+            shapes.clear();
+            text.clear();
+            shown.unread_notifications = count;
+            view.push(
+                &mut shapes,
+                &mut text,
+                &mut glyphs,
+                &mut rows,
+                &shown,
+                &words,
+                None,
+                width,
+                height,
+                now,
+                white,
+            );
+        };
+        for count in 0..=100 {
+            push(count, now);
+        }
+        assert_no_alloc(|| {
+            for count in (0..100).rev() {
+                push(count, now + u64::from(count) * MS);
+            }
+        });
+    }
 }

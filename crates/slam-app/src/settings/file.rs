@@ -20,7 +20,7 @@ use super::model::{
     BindingEntry, BreakDisplay, Combo, DrawRate, FpsScreens, General, HitsoundDelay, InputSettings,
     KeyOverlayAnimation, KeySlot, MenuBackground, MenuSounds, PauseMenuStyle, RendererChoice,
     Settings, ThumbnailStyle, Thumbnails, Timing, Window, corner_from_name, parse_size,
-    window_mode_from_name,
+    pinned_style_from_name, toolbar_style_from_name, window_mode_from_name,
 };
 
 /// The schema version this build writes.
@@ -339,6 +339,20 @@ fn from_table(mut table: Table) -> Loaded {
     cx.float(
         &mut general,
         "general",
+        "toolbar_transparency",
+        &mut settings.general.toolbar_transparency,
+        0.0..=1.0,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_blur",
+        &mut settings.general.toolbar_blur,
+        0.0..=1.0,
+    );
+    cx.float(
+        &mut general,
+        "general",
         "shadow_strength",
         &mut settings.general.shadow_strength,
         0.0..=2.0,
@@ -439,6 +453,26 @@ fn from_table(mut table: Table) -> Loaded {
             ));
         } else {
             settings.general.pinned_settings.push(name);
+        }
+    }
+    let mut toolbar_style: Option<String> = None;
+    cx.opt(&mut general, "general", "toolbar_style", &mut toolbar_style);
+    if let Some(name) = toolbar_style {
+        match toolbar_style_from_name(&name) {
+            Some(style) => settings.general.toolbar_style = style,
+            None => cx.warn(format!(
+                "general.toolbar_style: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
+    let mut pinned_style: Option<String> = None;
+    cx.opt(&mut general, "general", "pinned_style", &mut pinned_style);
+    if let Some(name) = pinned_style {
+        match pinned_style_from_name(&name) {
+            Some(style) => settings.general.pinned_style = style,
+            None => cx.warn(format!(
+                "general.pinned_style: unknown value \"{name}\", using the default"
+            )),
         }
     }
     let mut scheme: Option<String> = None;

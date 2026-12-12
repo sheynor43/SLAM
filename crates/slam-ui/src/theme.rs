@@ -755,6 +755,9 @@ pub struct Theme {
     pub toolbar_icon_share: f32,
     pub toolbar_gap: f32,
     pub toolbar_fill: Color,
+    pub toolbar_style: crate::toolbar::ToolbarStyle,
+    pub pinned_style: crate::toolbar::PinnedStyle,
+    pub toolbar_blur_radius: f32,
     pub toolbar_clock_size: f32,
     pub toolbar_popup_ms: f32,
     pub toolbar_popup_slide: f32,
@@ -1542,7 +1545,10 @@ impl Theme {
             toolbar_height: 40.0,
             toolbar_icon_share: 0.5,
             toolbar_gap: 2.0,
-            toolbar_fill: alpha(p.panel(), 0.88),
+            toolbar_fill: p.panel(),
+            toolbar_style: crate::toolbar::ToolbarStyle::Solid,
+            pinned_style: crate::toolbar::PinnedStyle::Icons,
+            toolbar_blur_radius: 24.0,
             toolbar_clock_size: typography::LG,
             toolbar_popup_ms: 200.0,
             toolbar_popup_slide: 10.0,
@@ -1938,6 +1944,16 @@ impl Theme {
     /// Factor from reference sizes to pixels on a window `height` pixels high.
     pub fn scale(&self, height: f32) -> f32 {
         height / self.reference_height * self.ui_scale
+    }
+
+    /// Space above menu content in reference units, including a floating bar's top inset.
+    pub fn toolbar_extent(&self) -> f32 {
+        self.toolbar_height
+            + if self.toolbar_style == crate::toolbar::ToolbarStyle::Floating {
+                self.widget_pad
+            } else {
+                0.0
+            }
     }
 
     /// The pattern's strength on the selected beatmap card (ADR-0131, ADR-0210): 0 with the

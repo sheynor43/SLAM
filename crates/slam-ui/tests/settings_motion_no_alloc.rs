@@ -145,6 +145,7 @@ fn labels() -> SettingsLabels {
             tablet_title: "Tablet".into(),
             tablet_path: "Settings > Input".into(),
             tablet_placeholder: "Search tablet".into(),
+            ..KeyLabels::default()
         },
     }
 }

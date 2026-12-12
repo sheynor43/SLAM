@@ -946,6 +946,16 @@ impl SliderView {
         self.type_setter.lay_out_face(&mut self.value_line, face);
     }
 
+    pub(crate) fn value_line(&mut self, value: f64, scale: f32) -> &Line {
+        if scale != self.scale {
+            self.scale = scale;
+            self.shown = None;
+            self.lay_out_charset();
+        }
+        self.update_text(value);
+        &self.value_line
+    }
+
     /// A rate slider's rates under the track and the line under them.
     #[allow(clippy::too_many_arguments)]
     fn push_rate_lines(

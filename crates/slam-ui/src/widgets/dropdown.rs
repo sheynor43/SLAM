@@ -516,6 +516,10 @@ impl DropdownView {
         self.options.len()
     }
 
+    pub(crate) fn option_line(&self, index: usize) -> Option<&Line> {
+        self.options.get(index)
+    }
+
     /// Whether the list is still showing, opening or closing: the screen draws it over the
     /// rows then, as it does an open one.
     pub fn is_showing(&self) -> bool {

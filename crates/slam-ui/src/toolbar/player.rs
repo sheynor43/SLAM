@@ -127,7 +127,7 @@ impl ToolbarLayout {
         let popup = Rect {
             x: (self.player.x + self.player.width - width)
                 .clamp(0.0, (self.window[0] - width).max(0.0)),
-            y: self.bar.height + gap + dy,
+            y: self.height() + gap + dy,
             width,
             height,
         };
@@ -294,6 +294,8 @@ impl Toolbar {
             Some(Target::Pin(pin)) => ToolbarEvent::OpenPopup { pin },
             Some(Target::Settings) => ToolbarEvent::OpenSettings,
             Some(Target::Home) => ToolbarEvent::Home,
+            Some(Target::Notifications) => ToolbarEvent::OpenNotifications,
+            Some(Target::PinMenu) => ToolbarEvent::OpenPinMenu,
         }
     }
 }
