@@ -464,3 +464,32 @@ fn warm_ellipsis_relayout_does_not_allocate() {
     let (_, stats) = count_allocs(|| ctx.layout_into(&reg, "Short", &style, &mut out));
     assert_eq!(stats.total(), 0, "{stats}");
 }
+
+#[test]
+fn heading_tracking_spaces_clusters_without_shifting_the_next_line() {
+    let (registry, style) = setup();
+    let text = "VOLUME\nГРОМКОСТЬ";
+    let mut layout = lay(&registry, text, &style);
+    let before = layout.clone();
+    let (_, allocs) = count_allocs(|| layout.track_heading(text, 1.4));
+    assert_eq!(allocs.total(), 0);
+    for line in layout.lines() {
+        let start = line.glyphs.start;
+        assert_eq!(layout.glyphs()[start].x, before.glyphs()[start].x);
+        let last = line.glyphs.end - 1;
+        let delta = layout.glyphs()[last].x - before.glyphs()[last].x;
+        assert!((delta - 1.4 * (last - start) as f32).abs() < 0.001);
+    }
+    assert!((layout.width() - layout.lines()[1].width).abs() < 0.001);
+}
+
+#[test]
+fn heading_tracking_excludes_trailing_spaces() {
+    let (registry, style) = setup();
+    for text in ["A  ", "   ", "", "Я  "] {
+        let mut layout = lay(&registry, text, &style);
+        let width = layout.width();
+        layout.track_heading(text, 1.4);
+        assert_eq!(layout.width(), width);
+    }
+}

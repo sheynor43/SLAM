@@ -140,12 +140,12 @@ impl KeyBindView {
     pub fn set_label(&mut self, label: &str) {
         self.label.text.clear();
         self.label.text.push_str(label);
-        let size = self.theme.widget_text_size * self.scale;
+        let size = self.theme.value_text_size * self.scale;
         self.type_setter.lay_out(&mut self.label, size);
     }
 
     fn lay_out(&mut self) {
-        let size = self.theme.widget_text_size * self.scale;
+        let size = self.theme.value_text_size * self.scale;
         self.type_setter.lay_out(&mut self.label, size);
         self.type_setter.lay_out(&mut self.prompt, size);
     }

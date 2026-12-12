@@ -77,8 +77,84 @@ pub struct DisplayViews<V = DropdownView> {
     /// The [`DisplayLists::generation`] these show.
     pub generation: u64,
     pub display: V,
+    /// The tablet page's display list: the displays, then "all displays".
+    pub tablet: V,
     pub fullscreen: Vec<V>,
     pub windowed: Vec<V>,
+}
+
+/// Whether `part` of a display's name is a connector ("DP-2", "HDMI-A-1", "eDP-1", "USB-C").
+fn is_connector(part: &str) -> bool {
+    let up = part.to_ascii_uppercase();
+    [
+        "DP-",
+        "EDP-",
+        "HDMI-",
+        "DVI-",
+        "VGA-",
+        "LVDS-",
+        "USB-C",
+        "DISPLAYPORT",
+        "THUNDERBOLT",
+    ]
+    .iter()
+    .any(|p| up.starts_with(p))
+        || matches!(up.as_str(), "DP" | "HDMI" | "DVI" | "VGA" | "EDP")
+}
+
+/// What a display's name says, shortened: the model, without the vendor prefix, and the
+/// connector if the name has one. SDL names read "Xiaomi Corporation - Mi Monitor - DP-2" on
+/// Linux and "Mi Monitor" or "Generic PnP Monitor" on Windows.
+pub fn split_display_name(name: &str) -> (String, Option<String>) {
+    let parts: Vec<&str> = name
+        .split(" - ")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    match parts.as_slice() {
+        [] => (String::new(), None),
+        [only] if is_connector(only) => (String::new(), Some((*only).to_owned())),
+        [only] => ((*only).to_owned(), None),
+        [first, last] if is_connector(last) => ((*first).to_owned(), Some((*last).to_owned())),
+        // Vendor and model.
+        [_, model] => ((*model).to_owned(), None),
+        [_, middle @ .., last] if is_connector(last) => {
+            (middle.join(" - "), Some((*last).to_owned()))
+        }
+        [_, rest @ ..] => (rest.join(" - "), None),
+    }
+}
+
+/// The text of each display in a list: the model and the size, with the connector added to
+/// the ones that would read the same. `format(model, width, height, connector)` makes the
+/// text in the interface language; computed once per display event.
+pub fn display_labels(
+    entries: &[(String, [i32; 4])],
+    format: impl Fn(&str, i32, i32, Option<&str>) -> String,
+) -> Vec<String> {
+    let split: Vec<(String, Option<String>)> =
+        entries.iter().map(|(n, _)| split_display_name(n)).collect();
+    let plain: Vec<String> = split
+        .iter()
+        .zip(entries)
+        .map(|((model, _), (_, b))| format(model, b[2], b[3], None))
+        .collect();
+    (0..entries.len())
+        .map(|i| {
+            let same = plain.iter().filter(|p| **p == plain[i]).count() > 1;
+            if !same {
+                return plain[i].clone();
+            }
+            // The connector tells them apart; the position when the name has none.
+            let connector = split[i].1.clone().unwrap_or_else(|| format!("#{}", i + 1));
+            format(
+                &split[i].0,
+                entries[i].1[2],
+                entries[i].1[3],
+                Some(&connector),
+            )
+        })
+        .collect()
 }
 
 /// The sizes of `display`'s modes the settings screen lists, largest first.
@@ -262,20 +338,22 @@ pub struct ShownViews<V = DropdownView> {
     /// Arrived, waiting for the update thread to show their lists.
     pending: Option<Box<DisplayViews<V>>>,
     /// The screen's rows: display, fullscreen size, windowed size.
-    rows: [usize; 3],
+    rows: [usize; 4],
     display_in: bool,
+    tablet_in: bool,
     /// The display whose resolution lists the screen holds.
     shown: Option<usize>,
 }
 
 impl<V> ShownViews<V> {
-    pub fn new(link: ViewsLink<V>, rows: [usize; 3]) -> ShownViews<V> {
+    pub fn new(link: ViewsLink<V>, rows: [usize; 4]) -> ShownViews<V> {
         ShownViews {
             link,
             views: None,
             pending: None,
             rows,
             display_in: false,
+            tablet_in: false,
             shown: None,
         }
     }
@@ -310,6 +388,7 @@ impl<V> ShownViews<V> {
             }
             if let Some(views) = &mut self.views {
                 self.display_in = screen.swap_dropdown(self.rows[0], &mut views.display);
+                self.tablet_in = screen.swap_dropdown(self.rows[3], &mut views.tablet);
             }
         }
         if self
@@ -342,11 +421,14 @@ impl<V> ShownViews<V> {
     /// Moves our dropdowns from `from` to `to`, which replaces it (a settings screen laid
     /// out in another language, ADR-0091): `from` gets its own back. Does not allocate.
     pub fn move_screen(&mut self, from: &mut impl DropdownRows<V>, to: &mut impl DropdownRows<V>) {
-        let display_in = self.display_in;
+        let (display_in, tablet_in) = (self.display_in, self.tablet_in);
         self.take_back(from);
         // The resolution lists follow at the next `show`.
         if display_in && let Some(views) = &mut self.views {
             self.display_in = to.swap_dropdown(self.rows[0], &mut views.display);
+        }
+        if tablet_in && let Some(views) = &mut self.views {
+            self.tablet_in = to.swap_dropdown(self.rows[3], &mut views.tablet);
         }
     }
 
@@ -359,7 +441,13 @@ impl<V> ShownViews<V> {
         {
             screen.swap_dropdown(self.rows[0], &mut views.display);
         }
+        if self.tablet_in
+            && let Some(views) = &mut self.views
+        {
+            screen.swap_dropdown(self.rows[3], &mut views.tablet);
+        }
         self.display_in = false;
+        self.tablet_in = false;
     }
 
     /// Swaps the resolution lists of the shown display with the screen's.

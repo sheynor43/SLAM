@@ -84,7 +84,7 @@ impl ValueLineView {
         self.line.text.push_str(&self.prefix);
         self.line.text.push_str(&self.value);
         self.line.text.push_str(&self.suffix);
-        let face = self.theme.caption_face(self.scale * 0.9);
+        let face = self.theme.value_face(self.scale);
         self.type_setter.lay_out_face(&mut self.line, face);
         self.dirty = false;
     }

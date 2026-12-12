@@ -99,15 +99,14 @@ fn the_frame_section_changes_the_draw_rates() {
     // Audio, offset, keys, layout, skin, frame rates.
     let tabs = [key(KEY_TAB); 5];
     s.tick(LATER, &tabs, &mut snap);
-    // Update rate, gameplay rate: the next notch after 1000 Hz is 2000 Hz.
+    // Update rate, gameplay rate: the arrows change a rate by one hertz.
     s.tick(LATER, &[key(KEY_DOWN), key(KEY_RIGHT)], &mut snap);
     s.tick(LATER, &[key(KEY_DOWN), key(KEY_LEFT)], &mut snap);
     assert_eq!(s.settings().frame.draw, Settings::default().frame.draw);
     s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     let frame = &s.settings().frame;
-    assert_eq!(frame.draw, DrawRate::Hz(2000.0));
-    // Below the first 1000 Hz notch the stop is the 60 Hz floor.
-    assert_eq!(frame.menu_draw, DrawRate::Hz(60.0));
+    assert_eq!(frame.draw, DrawRate::Hz(1001.0));
+    assert_eq!(frame.menu_draw, DrawRate::Hz(999.0));
     assert_eq!(frame.update_hz, 1000.0);
 }
 
@@ -156,6 +155,8 @@ fn a_released_primary_button_ends_a_slider_drag() {
     // Press at the middle, drag to the left end, release, move again.
     s.tick(LATER, &[at(x), button(true), at(widget.track.x)], &mut snap);
     s.tick(LATER, &[button(false), at(x)], &mut snap);
+    // The clicked slider is active: Escape lets it go first, the next closes the panel.
+    s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     assert_eq!(s.settings().audio.master_volume, 0.0);
 }
@@ -423,7 +424,7 @@ fn a_committed_update_rate_reaches_the_engine() {
     assert_eq!(control.hz(), 1000.0);
     shell.state.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     shell.apply_settings(LATER);
-    assert_eq!(control.hz(), 2000.0);
+    assert_eq!(control.hz(), 1001.0);
 }
 
 #[test]
@@ -862,9 +863,9 @@ fn the_songs_folder_row_shows_the_folder_and_opens_the_picker() {
     assert_eq!(settings_screen(&s).value_text(), "/games/osu/Songs");
     let view = &snap.panel.as_ref().expect("the panel").settings;
     assert_eq!(&*view.value_text, "/games/osu/Songs");
-    // The library section is the third from the end (Tablet and Feedback follow); its only row
-    // is the focused one.
-    let tabs = [key(KEY_TAB); SECTIONS - 4];
+    // The library section is the second from the end (Feedback follows); its only row is the
+    // focused one.
+    let tabs = [key(KEY_TAB); SECTIONS - 3];
     s.tick(LATER, &tabs, &mut snap);
     assert_eq!(settings_screen(&s).focus(), Row::SongsFolder as usize);
     s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
@@ -930,7 +931,13 @@ fn on_mouse_rows(s: &mut ShellState, snap: &mut ShellSnapshot) -> usize {
     opened(s, snap);
     s.tick(
         LATER,
-        &[key(KEY_TAB), key(KEY_TAB), key(KEY_DOWN), key(KEY_DOWN)],
+        &[
+            key(KEY_TAB),
+            key(KEY_TAB),
+            key(KEY_DOWN),
+            key(KEY_DOWN),
+            key(KEY_DOWN),
+        ],
         snap,
     );
     assert_eq!(settings_screen(s).focus(), Row::HighPrecisionMouse as usize);
@@ -2199,4 +2206,146 @@ fn the_latency_line_follows_the_buffer_size_and_the_output_rate() {
     // The output opens at another rate.
     s.set_audio_rate(44_100);
     assert!(name(&s).contains("44.1 kHz"), "{}", name(&s));
+}
+
+/// Presses `scancode` with `held` down.
+fn chord(s: &mut ShellState, snap: &mut ShellSnapshot, held: u16, scancode: u16) {
+    s.tick(LATER, &[key(held)], snap);
+    s.tick(LATER, &[key(scancode), key_up(scancode)], snap);
+    s.tick(LATER, &[key_up(held)], snap);
+}
+
+const KEY_BACKSPACE_CODE: u16 = 42;
+const KEY_A_CODE: u16 = 4;
+const KEY_C_CODE: u16 = 6;
+const KEY_V_CODE: u16 = 25;
+const KEY_X_CODE: u16 = 27;
+const KEY_LEFT_CTRL_CODE: u16 = 224;
+const KEY_LEFT_SHIFT_CODE: u16 = 225;
+
+#[test]
+fn ctrl_a_c_x_v_select_copy_cut_and_paste_in_the_panels_search() {
+    let clipboard = slam_input::Clipboard::default();
+    let mut s = state().with_clipboard(clipboard.clone());
+    let mut snap = ShellSnapshot::default();
+    opened(&mut s, &mut snap);
+    s.tick(LATER, &[text("volume")], &mut snap);
+    assert_eq!(settings_screen(&s).search().as_str(), "volume");
+    // Ctrl+A selects it all, Ctrl+C copies it.
+    chord(&mut s, &mut snap, KEY_LEFT_CTRL_CODE, KEY_A_CODE);
+    assert_eq!(
+        settings_screen(&s).search_selection().selected("volume"),
+        "volume"
+    );
+    chord(&mut s, &mut snap, KEY_LEFT_CTRL_CODE, KEY_C_CODE);
+    clipboard.request_paste();
+    assert_eq!(clipboard.take_paste().as_deref(), Some("volume"));
+    // Backspace erases the selection; Ctrl+V brings the text back on the next tick.
+    s.tick(LATER, &[key(KEY_BACKSPACE_CODE)], &mut snap);
+    assert_eq!(settings_screen(&s).search().as_str(), "");
+    chord(&mut s, &mut snap, KEY_LEFT_CTRL_CODE, KEY_V_CODE);
+    s.tick(LATER, &[], &mut snap);
+    assert_eq!(settings_screen(&s).search().as_str(), "volume");
+    // Ctrl+X cuts a selection made with Shift and the arrows.
+    s.tick(LATER, &[key(KEY_LEFT_SHIFT_CODE)], &mut snap);
+    s.tick(
+        LATER,
+        &[
+            key(KEY_LEFT),
+            key_up(KEY_LEFT),
+            key(KEY_LEFT),
+            key_up(KEY_LEFT),
+        ],
+        &mut snap,
+    );
+    s.tick(LATER, &[key_up(KEY_LEFT_SHIFT_CODE)], &mut snap);
+    assert_eq!(
+        settings_screen(&s).search_selection().selected("volume"),
+        "me"
+    );
+    chord(&mut s, &mut snap, KEY_LEFT_CTRL_CODE, KEY_X_CODE);
+    assert_eq!(settings_screen(&s).search().as_str(), "volu");
+    clipboard.request_paste();
+    assert_eq!(clipboard.take_paste().as_deref(), Some("me"));
+}
+
+#[test]
+fn delete_erases_a_character_after_the_caret_in_the_search() {
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    opened(&mut s, &mut snap);
+    s.tick(LATER, &[text("abc")], &mut snap);
+    s.tick(LATER, &[key(KEY_LEFT), key_up(KEY_LEFT)], &mut snap);
+    s.tick(LATER, &[key(KEY_DELETE), key_up(KEY_DELETE)], &mut snap);
+    assert_eq!(settings_screen(&s).search().as_str(), "ab");
+}
+
+/// Opens the skin picker of a shell listing 40 skins, with the pointer over its list.
+fn skin_picker_open(snap: &mut ShellSnapshot) -> (ShellState, (f32, f32)) {
+    let skins: Vec<String> = (0..40).map(|i| format!("Skin {i:02}")).collect();
+    let mut s = state().with_skins(skins);
+    s.set_localizer(Arc::new(slam_ui::i18n::Localizer::builtin().unwrap()));
+    opened(&mut s, snap);
+    let skin = Row::ALL.iter().position(|r| *r == Row::Skin).unwrap();
+    const MS: u64 = 1_000_000;
+    let mut now = LATER;
+    for _ in 0..80 {
+        if settings_screen(&s).focus() == skin {
+            break;
+        }
+        now += MS;
+        let next = if settings_screen(&s).focus() > skin {
+            KEY_UP
+        } else {
+            KEY_DOWN
+        };
+        let pressed = if settings_screen(&s).section()
+            < Rows::new(&Settings::default()).specs(&Settings::default())[skin].section
+        {
+            KEY_TAB
+        } else {
+            next
+        };
+        s.tick(now, &[key(pressed)], snap);
+    }
+    assert_eq!(settings_screen(&s).focus(), skin);
+    s.tick(now + MS, &[key(KEY_ENTER)], snap);
+    s.tick(now + 400 * MS, &[], snap);
+    let screen = settings_screen(&s);
+    assert!(screen.snapshot().picker.is_some(), "the picker is open");
+    let layout = s.settings_layout.scrolled(screen.shown_scroll());
+    let bounds = layout
+        .dropdown_at_g(screen.slot(skin), 40, screen.grow(skin))
+        .bounds;
+    let popup = slam_ui::widgets::PickerLayout::with_unit(
+        bounds,
+        layout.picker_unit(),
+        screen.snapshot().picker.unwrap().1.shown.into(),
+        true,
+        layout.scale,
+    );
+    let item = popup.item(2);
+    (s, (item.x + 5.0, item.y + 2.0))
+}
+
+fn first_of_picker(s: &ShellState) -> u16 {
+    settings_screen(s).snapshot().picker.expect("open").1.first
+}
+
+#[test]
+fn the_wheel_scrolls_the_open_skin_list_through_the_shell() {
+    let mut snap = ShellSnapshot::default();
+    let (mut s, (x, y)) = skin_picker_open(&mut snap);
+    let panel = settings_screen(&s).scroll();
+    const MS: u64 = 1_000_000;
+    let at = LATER * 2;
+    let event = |kind| InputEvent { time_ns: 0, kind };
+    s.tick(at, &[event(InputKind::MouseMove { x, y })], &mut snap);
+    s.tick(
+        at + MS,
+        &[event(InputKind::MouseWheel { x: 0.0, y: -2.0 })],
+        &mut snap,
+    );
+    assert!(first_of_picker(&s) > 0, "the list scrolled");
+    assert_eq!(settings_screen(&s).scroll(), panel, "the panel stayed");
 }

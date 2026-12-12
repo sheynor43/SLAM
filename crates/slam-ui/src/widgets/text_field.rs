@@ -13,14 +13,16 @@ use slam_render::sprite::SpriteBatch;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
 use super::button::ButtonIcon;
+use super::edit::{EditKey, Selection};
+use super::edit_line::{EditLineView, Stops, follow};
 use super::focus::push_focus_ring;
 use super::{Look, draw};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::settings_screen::icons::push_icon;
-use crate::song_select::filter::{QUERY_CAPACITY, SearchQuery};
+use crate::song_select::filter::SearchQuery;
 use crate::theme::{Theme, faded};
-use crate::typing::{TypeFeedback, push_caret};
+use crate::typing::TypeFeedback;
 
 /// What a text field understands.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,6 +41,8 @@ pub enum TextFieldInput {
     Activate,
     /// Escape: drops the focus.
     Back,
+    /// Delete, the arrows, selecting, placing the caret.
+    Edit(EditKey),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,13 +106,18 @@ impl TextFieldLayout {
 }
 
 /// A text field's state on the update thread. Does not allocate.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TextField {
     text: SearchQuery,
     focused: bool,
     error: bool,
-    /// The whole text is selected: typing replaces it, erasing empties it.
-    selected: bool,
+    /// The caret and the selection: typing replaces the selected text.
+    sel: Selection,
+    /// How far the text is scrolled left, pixels; kept by [`TextField::follow_caret`].
+    scroll: f32,
+    /// Whoever owns the field keeps `scroll` ([`TextField::follow_caret`]); else the view
+    /// scrolls to the caret on its own.
+    managed: bool,
 }
 
 impl TextField {
@@ -130,24 +139,71 @@ impl TextField {
         self.text.is_empty()
     }
 
-    /// Replaces the text without reporting an action.
+    /// Replaces the text without reporting an action; the caret goes to its end.
     pub fn set_text(&mut self, text: &str) {
-        self.selected = false;
         self.text.clear();
         for c in text.chars().filter(|c| !c.is_control()) {
             if !self.text.push(c) {
                 break;
             }
         }
+        self.sel.to_end(self.text.as_str());
+        self.scroll = 0.0;
     }
 
     /// Selects the whole text (a rename starts with the old name selected).
     pub fn select_all(&mut self) {
-        self.selected = !self.text.is_empty();
+        self.sel.select_all(self.text.as_str());
     }
 
+    /// Part of the text is selected.
     pub fn is_selected(&self) -> bool {
-        self.selected
+        !self.sel.is_empty()
+    }
+
+    pub fn selection(&self) -> &Selection {
+        &self.sel
+    }
+
+    /// The selected text (what Ctrl+C copies).
+    pub fn selected_text(&self) -> &str {
+        self.sel.selected(self.text.as_str())
+    }
+
+    /// The scroll the view draws with when [`TextField::follow_caret`] keeps it.
+    pub fn scroll(&self) -> f32 {
+        self.scroll
+    }
+
+    /// Whether the owner keeps the scroll with [`TextField::follow_caret`].
+    pub fn is_managed(&self) -> bool {
+        self.managed
+    }
+
+    /// Takes over the scroll: the view then draws what [`TextField::follow_caret`] left.
+    pub fn manage_scroll(&mut self) {
+        self.managed = true;
+    }
+
+    /// Scrolls the text the least that shows the caret in a window of `inner` pixels, given
+    /// where the text's boundaries lie.
+    pub fn follow_caret(&mut self, stops: &Stops, inner: f32, margin: f32) {
+        self.scroll = follow(
+            self.scroll,
+            stops.x(self.sel.head()),
+            stops.width(),
+            inner,
+            margin,
+        );
+    }
+
+    /// Replaces the selection with `text` (a paste). Control characters are dropped.
+    pub fn paste(&mut self, text: &str) -> Option<TextFieldAction> {
+        if !self.focused {
+            return None;
+        }
+        let did = self.sel.insert(&mut self.text, text);
+        self.changed(did)
     }
 
     pub fn is_focused(&self) -> bool {
@@ -187,40 +243,33 @@ impl TextField {
             }
             return None;
         }
-        let selected = std::mem::take(&mut self.selected);
+        self.sel.clamp(self.text.as_str());
         match input {
             TextFieldInput::Type(c) if !c.is_control() => {
-                if selected {
-                    self.text.clear();
-                }
-                let did = self.text.push(c);
+                let mut utf8 = [0u8; 4];
+                let did = self.sel.insert(&mut self.text, c.encode_utf8(&mut utf8));
                 self.changed(did)
             }
-            TextFieldInput::Type(_) | TextFieldInput::PointerPress { .. } => {
-                self.selected = selected;
-                None
-            }
-            TextFieldInput::Erase | TextFieldInput::EraseWord if selected => {
-                self.text.clear();
-                Some(TextFieldAction::Changed)
-            }
+            TextFieldInput::Type(_) | TextFieldInput::PointerPress { .. } => None,
             TextFieldInput::Erase => {
-                let did = self.text.pop();
+                let did = self.sel.erase(&mut self.text, true, false);
                 self.changed(did)
             }
             TextFieldInput::EraseWord => {
-                let did = self.text.pop_word();
+                let did = self.sel.erase(&mut self.text, true, true);
+                self.changed(did)
+            }
+            TextFieldInput::Edit(key) => {
+                let did = key.apply(&mut self.sel, &mut self.text);
                 self.changed(did)
             }
             TextFieldInput::Clear => {
                 let did = !self.text.is_empty();
                 self.text.clear();
+                self.sel = Selection::default();
                 self.changed(did)
             }
-            TextFieldInput::Activate => {
-                self.selected = selected;
-                Some(TextFieldAction::Submitted)
-            }
+            TextFieldInput::Activate => Some(TextFieldAction::Submitted),
             TextFieldInput::Back => {
                 self.focused = false;
                 None
@@ -238,12 +287,13 @@ pub struct TextFieldView {
     icon: Option<ButtonIcon>,
     glyph: Line,
     placeholder: Line,
-    line: Line,
+    line: EditLineView,
     error: Line,
-    shown: SearchQuery,
     feedback: TypeFeedback,
     was_focused: bool,
     error_width: f32,
+    /// The scroll of a field nobody else scrolls ([`TextField::is_managed`]).
+    own_scroll: f32,
 }
 
 impl std::fmt::Debug for TextFieldView {
@@ -263,8 +313,6 @@ impl TextFieldView {
         placeholder: &str,
         icon: Option<ButtonIcon>,
     ) -> TextFieldView {
-        let mut line = Line::new("");
-        line.text.reserve(QUERY_CAPACITY);
         let glyph = match icon {
             Some(ButtonIcon::Char(c)) => Line::new(&c.to_string()),
             _ => Line::new(""),
@@ -276,12 +324,12 @@ impl TextFieldView {
             icon,
             glyph,
             placeholder: Line::new(placeholder),
-            line,
+            line: EditLineView::new(),
             error: Line::new(""),
-            shown: SearchQuery::default(),
             feedback: TypeFeedback::new(),
             was_focused: false,
             error_width: f32::INFINITY,
+            own_scroll: 0.0,
             theme,
         };
         view.lay_out();
@@ -300,7 +348,7 @@ impl TextFieldView {
     }
 
     fn lay_out_error(&mut self) {
-        let face = self.theme.caption_face(self.scale * 0.9);
+        let face = self.theme.value_face(self.scale);
         self.type_setter
             .lay_out_ellipsis(&mut self.error, face, self.error_width, 1);
     }
@@ -309,24 +357,15 @@ impl TextFieldView {
         let face = self.theme.caption_face(self.scale);
         self.type_setter
             .lay_out_ellipsis(&mut self.placeholder, face, self.width, 1);
-        self.lay_out_text();
         if matches!(self.icon, Some(ButtonIcon::Char(_))) {
             self.type_setter.lay_out_face(&mut self.glyph, face);
         }
         self.lay_out_error();
     }
 
-    fn lay_out_text(&mut self) {
-        self.line.text.clear();
-        self.line.text.push_str(self.shown.as_str());
-        let face = self.theme.caption_face(self.scale);
-        self.type_setter
-            .lay_out_ellipsis(&mut self.line, face, self.width, 1);
-    }
-
     /// Asks `glyphs` for every glyph the field shows now. Returns how many are not ready.
     pub fn request_glyphs(&self, glyphs: &mut GlyphCache) -> usize {
-        [&self.placeholder, &self.line, &self.glyph, &self.error]
+        [&self.placeholder, &self.line.line, &self.glyph, &self.error]
             .into_iter()
             .flat_map(|line| line.layout.glyphs())
             .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
@@ -357,10 +396,9 @@ impl TextFieldView {
             self.error_width = error_width;
             self.lay_out();
         }
-        if self.shown != field.text {
-            self.shown = field.text;
-            self.lay_out_text();
-        }
+        let face = self.theme.caption_face(self.scale);
+        self.line
+            .sync(&mut self.type_setter, face, field.text.as_str());
         if field.focused && !self.was_focused {
             self.feedback.reset(now_ns);
         }
@@ -409,47 +447,51 @@ impl TextFieldView {
             None => {}
         }
         let empty = field.is_empty();
-        let shown = if empty { &self.placeholder } else { &self.line };
-        let ink = if empty {
-            muted
-        } else {
-            faded(theme.text, opacity)
-        };
-        let y = b.y + (b.height - shown.layout.height()) / 2.0;
-        if field.selected && !empty {
-            let pad = s;
-            draw(
-                shapes,
-                white,
-                &Rect {
-                    x: layout.text.x - pad,
-                    y,
-                    width: self.line.layout.width() + 2.0 * pad,
-                    height: shown.layout.height(),
-                },
-                faded(theme.highlight, opacity * 0.45),
-                Look::Radius(3.0),
+        if empty {
+            let y = b.y + (b.height - self.placeholder.layout.height()) / 2.0;
+            crate::text::push_text(
+                text,
+                &self.placeholder.layout,
+                [layout.text.x, y],
+                muted,
+                glyphs,
                 theme,
-                s,
             );
         }
-        crate::text::push_text(text, &shown.layout, [layout.text.x, y], ink, glyphs, theme);
-        if field.focused {
-            let alpha = self.feedback.caret_alpha(now_ns, theme, true);
-            if alpha > 0.0 {
-                let x = layout.text.x + if empty { 0.0 } else { self.line.layout.width() };
-                push_caret(
-                    shapes,
-                    white,
-                    x + s,
-                    b.y + b.height / 2.0,
-                    self.line.layout.height().max(theme.caption_size * s),
-                    opacity * alpha,
-                    theme,
-                    s,
-                );
-            }
-        }
+        // The text shows through a window of the field's inner width, scrolled to the caret.
+        let margin = 2.0 * s;
+        let scroll = if field.managed {
+            field.scroll
+        } else {
+            let stops = self.line.stops();
+            self.own_scroll = follow(
+                self.own_scroll,
+                stops.x(field.sel.head()),
+                stops.width(),
+                layout.text.width,
+                margin,
+            );
+            self.own_scroll
+        };
+        let y = b.y + (b.height - self.line.line.layout.height()) / 2.0;
+        let alpha = field
+            .focused
+            .then(|| self.feedback.caret_alpha(now_ns, theme, true));
+        self.line.push(
+            shapes,
+            text,
+            glyphs,
+            white,
+            theme,
+            &layout.text,
+            y,
+            scroll,
+            &field.sel,
+            faded(theme.text, opacity),
+            alpha,
+            opacity,
+            s,
+        );
         if field.error && !self.error.text.is_empty() {
             let colour: Color = faded(theme.error, opacity);
             crate::text::push_text(

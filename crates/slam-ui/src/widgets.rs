@@ -20,6 +20,8 @@ use crate::theme::{Theme, faded};
 pub mod badge;
 pub mod button;
 pub mod dropdown;
+pub mod edit;
+pub(crate) mod edit_line;
 pub mod focus;
 pub mod hold;
 pub mod keybind;
@@ -40,6 +42,8 @@ pub use button::{
 pub use dropdown::{
     Dropdown, DropdownAction, DropdownInput, DropdownLayout, DropdownView, MAX_VISIBLE_OPTIONS,
 };
+pub use edit::{EditBuffer, EditKey, Move, Selection};
+pub use edit_line::{Stops, follow};
 pub use focus::{
     DASHED_OUTLINE_MAX, push_changed_dot, push_dashed_outline, push_focus_ring,
     push_focus_ring_rounded,
@@ -124,6 +128,8 @@ pub(crate) fn push_shadow(
     shapes.push_shape(&Shape {
         position: [shape.position[0], shape.position[1] + drop],
         glow: theme.shadow_radius * scale * (0.5 + 0.5 * strength),
+        shadow: true,
+        phase: drop,
         pattern: 0.0,
         gradient: None,
         blend: slam_render::Blend::Alpha,
@@ -550,6 +556,39 @@ pub(crate) fn fill(shapes: &mut ShapeBatch, white: AtlasRegion, rect: &Rect, col
     shapes.push(&sprite);
 }
 
+/// Where an icon's drawing is on its 24-unit grid, `[left, width]`: its outline's points and
+/// the stroke round them. Worked out once per icon (it builds the outline): the first call
+/// for each may allocate, later ones never.
+pub(crate) fn icon_ink(icon: slam_text::Icon) -> [f32; 2] {
+    static INK: std::sync::OnceLock<Vec<[f32; 2]>> = std::sync::OnceLock::new();
+    let all = INK.get_or_init(|| {
+        slam_text::Icon::ALL
+            .iter()
+            .map(|i| {
+                let [x0, _, x1, _] = i.bounds();
+                [x0 - 1.0, x1 - x0 + 2.0]
+            })
+            .collect()
+    });
+    all.get(usize::from(icon.id()))
+        .copied()
+        .unwrap_or([0.0, 24.0])
+}
+
+/// Half the height of capital letters in an em: the middle of a line of text, as the eye
+/// takes it, is this far over its baseline.
+const CAP_HALF: f32 = 0.35;
+
+/// Where the top of `layout` goes so that the middle of its capitals (the baseline and the
+/// font's cap height, not the line box with its room for descenders) is on `centre`.
+pub(crate) fn optical_top(layout: &slam_text::Layout, centre: f32) -> f32 {
+    let baseline = layout
+        .lines()
+        .first()
+        .map_or(layout.height() / 2.0, |line| line.baseline);
+    centre - (baseline - CAP_HALF * layout.font_size())
+}
+
 /// Draws `line` inside `rect`, vertically centred, `pad` from the left edge.
 pub(crate) fn push_left(
     batch: &mut SpriteBatch,
@@ -586,6 +625,8 @@ pub(crate) fn push_right(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_text;
 
 #[cfg(test)]
 mod look_tests {
@@ -722,8 +763,10 @@ mod look_tests {
 
     /// The strongest pattern among the quads drawn.
     fn pattern_of(theme: &Theme, colour: Color, look: Look) -> f32 {
+        // The shadow's flag (a glow) is not a pattern.
         quads(theme, colour, look)
             .iter()
+            .filter(|q| q.edge >= 0.0)
             .map(|q| q.pattern)
             .fold(0.0, f32::max)
     }

@@ -311,6 +311,17 @@ impl SearchList {
         }
     }
 
+    /// The position among the matches of the first option shown.
+    pub fn first(&self) -> usize {
+        self.first
+    }
+
+    /// Scrolls to put option `first` of the matches at the top, held to the last page. The
+    /// highlight stays.
+    pub fn set_first(&mut self, first: usize) {
+        self.first = first.min(self.matches.len().saturating_sub(self.rows));
+    }
+
     /// Wheel: positive `lines` scroll towards the end. The highlight stays.
     pub fn scroll_by(&mut self, lines: f32) {
         if lines == 0.0 || lines.is_nan() {
@@ -411,6 +422,32 @@ impl PickerLayout {
             hints: hints_rect,
             scale,
         }
+    }
+
+    /// The scrollbar of a popup of `matched` options with `first` at the top: its track is
+    /// the strip right of the options, as tall as the thumb's way ([`super::push_list_thumb`]),
+    /// its offsets are positions among the options.
+    pub fn scrollbar(&self, matched: usize) -> crate::scrollbar::Scrollbar {
+        let items = self.items();
+        let edge = self.panel.x + self.panel.width;
+        let width = ((edge - (items.x + items.width)).max(0.0)).max(10.0 * self.scale);
+        let margin = 4.0 * self.scale;
+        crate::scrollbar::Scrollbar::new(
+            Rect {
+                x: edge - width,
+                y: items.y + margin,
+                width,
+                height: (items.height - 2.0 * margin).max(0.0),
+            },
+            matched as f32,
+            self.shown as f32,
+            14.0 * self.scale,
+        )
+    }
+
+    /// The strip the scrollbar answers in.
+    pub fn scrollbar_track(&self) -> Rect {
+        self.scrollbar(1).track
     }
 
     /// The rectangle the shown options are in.

@@ -143,7 +143,7 @@ impl DropdownRows<String> for Screen {
     }
 }
 
-const ROWS: [usize; 3] = [0, 1, 2];
+const ROWS: [usize; 4] = [0, 1, 2, 3];
 
 fn screen() -> Screen {
     Screen(vec![
@@ -157,6 +157,7 @@ fn views(generation: u64, displays: usize) -> Box<DisplayViews<String>> {
     Box::new(DisplayViews {
         generation,
         display: format!("g{generation} displays"),
+        tablet: format!("g{generation} tablet displays"),
         fullscreen: (0..displays)
             .map(|d| format!("g{generation} full {d}"))
             .collect(),
@@ -340,4 +341,67 @@ fn a_fitted_windowed_size_keeps_the_settings_limits() {
     let (size, position) = fit_windowed([800, 600], [0, 0, 800, 600], [0, 0, 600, 400], 30.0);
     assert_eq!(size, [640, 480]);
     assert!(position.iter().all(|p| (-0.5..=1.5).contains(p)));
+}
+
+fn label(model: &str, w: i32, h: i32, connector: Option<&str>) -> String {
+    match connector {
+        Some(c) => format!("{model} · {w} × {h} · {c}"),
+        None => format!("{model} · {w} × {h}"),
+    }
+}
+
+#[test]
+fn display_names_lose_the_index_and_the_vendor() {
+    for (name, model, connector) in [
+        (
+            "Xiaomi Corporation - Mi Monitor - DP-2",
+            "Mi Monitor",
+            Some("DP-2"),
+        ),
+        (
+            "Dell Inc. - DELL U2723QE - HDMI-A-1",
+            "DELL U2723QE",
+            Some("HDMI-A-1"),
+        ),
+        (
+            "LG Electronics - LG ULTRAGEAR - DP-1",
+            "LG ULTRAGEAR",
+            Some("DP-1"),
+        ),
+        ("Samsung Electric Company - C27G7x", "C27G7x", None),
+        ("Mi Monitor - DP-2", "Mi Monitor", Some("DP-2")),
+        ("Unknown display", "Unknown display", None),
+        ("Generic PnP Monitor", "Generic PnP Monitor", None),
+        ("", "", None),
+    ] {
+        let (m, c) = split_display_name(name);
+        assert_eq!((m.as_str(), c.as_deref()), (model, connector), "{name}");
+    }
+}
+
+#[test]
+fn equal_displays_get_their_connector_and_others_stay_short() {
+    let entries = vec![
+        (
+            "Xiaomi Corporation - Mi Monitor - DP-2".to_owned(),
+            [0, 0, 1920, 1080],
+        ),
+        (
+            "Dell Inc. - DELL U2723QE - DP-1".to_owned(),
+            [1920, 0, 2560, 1440],
+        ),
+        (
+            "Dell Inc. - DELL U2723QE - DP-3".to_owned(),
+            [4480, 0, 2560, 1440],
+        ),
+        ("Unknown display".to_owned(), [0, 0, 800, 600]),
+        ("Unknown display".to_owned(), [0, 0, 800, 600]),
+    ];
+    let labels = display_labels(&entries, label);
+    assert_eq!(labels[0], "Mi Monitor · 1920 × 1080");
+    assert_eq!(labels[1], "DELL U2723QE · 2560 × 1440 · DP-1");
+    assert_eq!(labels[2], "DELL U2723QE · 2560 × 1440 · DP-3");
+    // Without a connector the position tells them apart.
+    assert_eq!(labels[3], "Unknown display · 800 × 600 · #4");
+    assert_eq!(labels[4], "Unknown display · 800 × 600 · #5");
 }

@@ -8,9 +8,11 @@ use slam_render::shape::ShapeBatch;
 use slam_render::sprite::SpriteBatch;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
+use super::edit::EditKey;
+use super::edit_line::{EditLineView, follow};
 use super::focus::push_focus_ring_rounded;
 use super::value_edit::ValueEdit;
-use super::{Look, TEXT_CAPACITY, draw, push_left, push_right};
+use super::{Look, TEXT_CAPACITY, draw, push_left};
 use crate::anim::{Towards, ease_out_cubic, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
@@ -153,6 +155,12 @@ pub enum SliderInput {
     DecreaseCoarse,
     /// [`COARSE_STEPS`] steps up.
     IncreaseCoarse,
+    /// Exactly one unit down: 1 (1 Hz on a rate slider, 0.01 where the slider's own step is
+    /// a fraction), whatever the slider's step or notches are. The arrows and the wheel of an
+    /// active slider.
+    DecreaseUnit,
+    /// One unit up, as [`SliderInput::DecreaseUnit`].
+    IncreaseUnit,
     /// Primary button pressed at `x`, `y`: on the track it starts dragging and jumps there.
     PointerPress { x: f32, y: f32 },
     /// Pointer moved; only matters while dragging.
@@ -169,6 +177,8 @@ pub enum SliderInput {
     EraseWord,
     /// Escape while typing: drops the typed text.
     Back,
+    /// An arrow, Delete, selecting or placing the caret while typing.
+    Edit(EditKey),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -196,7 +206,16 @@ pub struct SliderLayout {
 impl SliderLayout {
     /// `scale` is pixels per reference unit (see [`Theme::scale`]).
     pub fn new(bounds: Rect, theme: &Theme, scale: f32) -> SliderLayout {
-        let value_width = theme.widget_value_width * scale;
+        Self::with_value_width(bounds, theme, scale, theme.widget_value_width * scale)
+    }
+
+    pub(crate) fn with_value_width(
+        bounds: Rect,
+        theme: &Theme,
+        scale: f32,
+        value_width: f32,
+    ) -> Self {
+        let value_width = value_width.min(bounds.width.max(0.0));
         let gap = theme.widget_value_gap * scale;
         let reach = (bounds.width - value_width - gap).max(0.0);
         // The track stands in from both ends by the knob's radius and a little more, so
@@ -229,11 +248,6 @@ impl SliderLayout {
         }
     }
 }
-
-/// The size of the rates named under a rate slider's track, of the note text's.
-const RATE_LABEL_SIZE: f32 = 0.82;
-/// How much larger the infinity mark is drawn than a digit label.
-const INFINITY_SCALE: f32 = 1.9;
 
 /// The room kept beside the knob at either end of the track, reference units.
 const KNOB_MARGIN: f32 = 2.0;
@@ -373,6 +387,8 @@ impl Slider {
                 | SliderInput::Increase
                 | SliderInput::DecreaseCoarse
                 | SliderInput::IncreaseCoarse
+                | SliderInput::DecreaseUnit
+                | SliderInput::IncreaseUnit
                 | SliderInput::Activate
         );
         self.fill = Towards::rest(from, now_ns);
@@ -498,6 +514,21 @@ impl Slider {
         self.edit.as_ref().map(ValueEdit::as_str)
     }
 
+    /// The value being typed, with its caret and selection.
+    pub fn edit(&self) -> Option<&ValueEdit> {
+        self.edit.as_ref()
+    }
+
+    /// Pastes `text` into the value being typed (what is no part of a number is left out).
+    /// Returns whether the text changed.
+    pub fn paste_edit(&mut self, text: &str) -> bool {
+        let done = self.edit.as_mut().is_some_and(|e| e.paste(text));
+        if done {
+            self.invalid = false;
+        }
+        done
+    }
+
     /// Starts typing the value, showing the current one (the first key replaces it).
     pub fn begin_edit(&mut self) {
         self.dragging = false;
@@ -561,6 +592,11 @@ impl Slider {
                     self.invalid = false;
                     return None;
                 }
+                SliderInput::Edit(key) => {
+                    edit.edit(key);
+                    self.invalid = false;
+                    return None;
+                }
                 SliderInput::Activate => return self.commit_edit(),
                 // A press on the value text keeps typing; elsewhere it ends the typing and
                 // goes on as a press.
@@ -579,6 +615,8 @@ impl Slider {
                 | SliderInput::PointerRelease
                 | SliderInput::Decrease
                 | SliderInput::Increase
+                | SliderInput::DecreaseUnit
+                | SliderInput::IncreaseUnit
                 | SliderInput::DecreaseCoarse
                 | SliderInput::IncreaseCoarse => return None,
             }
@@ -591,6 +629,7 @@ impl Slider {
             SliderInput::Type(_)
             | SliderInput::Erase
             | SliderInput::EraseWord
+            | SliderInput::Edit(_)
             | SliderInput::Back => None,
             // A rate slider's arrows go from notch to notch, Shift by one hertz.
             SliderInput::Decrease | SliderInput::Increase if self.rate.is_some() => {
@@ -605,6 +644,25 @@ impl Slider {
                     return if up { None } else { self.change(scale.max) };
                 }
                 self.change(self.value + if up { 1.0 } else { -1.0 })
+            }
+            SliderInput::DecreaseUnit | SliderInput::IncreaseUnit => {
+                let up = matches!(input, SliderInput::IncreaseUnit);
+                if let Some(scale) = self.rate {
+                    if self.value <= 0.0 {
+                        // From unlimited, one hertz down is the top rate; up stays.
+                        return if up { None } else { self.change(scale.max) };
+                    }
+                    return self.change(self.value + if up { 1.0 } else { -1.0 });
+                }
+                let unit = if self.step < 1.0 { 0.01 } else { 1.0 };
+                let target = (self.value + if up { unit } else { -unit }).clamp(self.min, self.max);
+                // The value is exact to a hundredth: no float dust, no snapping to the step.
+                let exact = (target * 100.0).round() / 100.0;
+                if exact == self.value {
+                    return None;
+                }
+                self.value = exact;
+                Some(SliderAction::Changed(exact))
             }
             SliderInput::Decrease => self.change(self.value - self.step),
             SliderInput::Increase => self.change(self.value + self.step),
@@ -667,6 +725,9 @@ struct RateLines {
 /// The draw side of [`Slider`]. The value text is formatted into a reserved buffer with a
 /// fixed number of decimals and laid out again only when the value changes.
 pub struct SliderView {
+    /// How much of itself a disabled slider shows, 1 when enabled: the knob stays opaque, a
+    /// dimmer colour, so that the track does not show through it.
+    dim: f32,
     theme: Theme,
     type_setter: Typesetter,
     scale: f32,
@@ -681,11 +742,12 @@ pub struct SliderView {
     value_line: Line,
     charset: Line,
     /// The text being typed, laid out, and what it did last (the caret's blink).
-    edit_line: Line,
+    edit_line: EditLineView,
+    /// Where the typed text is scrolled to in its chip, pixels.
+    edit_scroll: f32,
     edit_type: crate::typing::TypeFeedback,
     editing: bool,
-    edit_scale: f32,
-    /// How far the knob is grabbed, 0 to 1: its ring and the value bubble show.
+    /// How far the knob is grabbed, 0 to 1: its ring shows.
     grab: Towards,
     was_dragging: bool,
     /// When the knob was last let go, if it was: the value chip pops after it.
@@ -714,11 +776,10 @@ impl SliderView {
     ) -> SliderView {
         let mut value_line = Line::new("");
         value_line.text.reserve(TEXT_CAPACITY);
-        let mut edit_line = Line::new("");
-        edit_line.text.reserve(super::value_edit::EDIT_CAPACITY);
         let mut charset = Line::new(VALUE_CHARS);
         charset.text.push_str(unit);
         let mut view = SliderView {
+            dim: 1.0,
             type_setter: Typesetter::new(registry, theme.font_weight),
             scale: 1.0,
             decimals,
@@ -728,10 +789,10 @@ impl SliderView {
             shown: None,
             value_line,
             charset,
-            edit_line,
+            edit_line: EditLineView::new(),
+            edit_scroll: 0.0,
             edit_type: crate::typing::TypeFeedback::new(),
             editing: false,
-            edit_scale: 0.0,
             grab: Towards::default(),
             was_dragging: false,
             released_ns: None,
@@ -744,6 +805,11 @@ impl SliderView {
 
     /// Makes the view a rate slider's: the rates of `scale`'s labels under the track, and the
     /// lines of `texts` under them. Lays the texts out: call it off the hot paths.
+    /// Shows the slider dimmed (`dim` 0 to 1) without making its knob see-through.
+    pub fn set_dim(&mut self, dim: f32) {
+        self.dim = dim.clamp(0.0, 1.0);
+    }
+
     pub fn with_rate(mut self, scale: &RateScale, texts: &RateTexts) -> SliderView {
         let labels = scale
             .labels
@@ -797,32 +863,23 @@ impl SliderView {
         self.value_line.text.clear();
         self.value_line.text.reserve(text.len());
         self.value_line.text.push_str(text);
-        let face = self.theme.caption_face(self.scale);
+        let face = self.theme.value_face(self.scale);
         self.type_setter.lay_out_face(&mut self.value_line, face);
         self.shown = None;
         self
     }
 
     fn lay_out_charset(&mut self) {
-        let face = self.theme.caption_face(self.scale);
+        let face = self.theme.value_face(self.scale);
         self.type_setter.lay_out_face(&mut self.charset, face);
         if let Some(rate) = &mut self.rate {
             let note = self.theme.note_face(self.scale);
-            // The rates under the track are small, so that eight of them stand clear of each
-            // other on the track.
-            let small = crate::menu::view::Face {
-                size: note.size * RATE_LABEL_SIZE,
-                ..note
-            };
             for (hz, line) in &mut rate.labels {
-                // The infinity mark is a small glyph: drawn larger, to read as a digit does.
                 let face = if *hz <= 0.0 {
-                    crate::menu::view::Face {
-                        size: small.size * INFINITY_SCALE,
-                        ..small
-                    }
+                    self.theme
+                        .regular_face(self.theme.section_text_size * self.scale)
                 } else {
-                    small
+                    note
                 };
                 self.type_setter.lay_out_face(line, face);
             }
@@ -866,7 +923,7 @@ impl SliderView {
         self.value_line.text.clear();
         if value == 0.0 && !self.zero_text.is_empty() {
             self.value_line.text.push_str(&self.zero_text);
-            let face = self.theme.caption_face(self.scale);
+            let face = self.theme.value_face(self.scale);
             self.type_setter.lay_out_face(&mut self.value_line, face);
             return;
         }
@@ -885,7 +942,7 @@ impl SliderView {
             self.value_line.text.truncate(len);
         }
         self.value_line.text.push_str(&self.unit);
-        let face = self.theme.caption_face(self.scale);
+        let face = self.theme.value_face(self.scale);
         self.type_setter.lay_out_face(&mut self.value_line, face);
     }
 
@@ -1048,6 +1105,8 @@ impl SliderView {
         self.update_text(slider.value);
         let theme = &self.theme;
         let s = layout.scale;
+        let knob_opacity = opacity;
+        let opacity = opacity * self.dim;
         let track = faded(theme.bg[3], opacity);
         draw(shapes, white, &layout.track, track, Look::Pill, theme, s);
         if let Some(scale) = slider.rate_scale() {
@@ -1095,8 +1154,8 @@ impl SliderView {
             width: knob.0,
             height: knob.1,
         };
-        // Grabbed: a ring round the knob grows and a bubble with the value shows above it;
-        // let go, the value chip pops and lights up in the accent, then settles (ADR-0210).
+        // Grabbed: a ring grows around the knob. On release the value chip pops,
+        // lights up in the accent, then settles (ADR-0210).
         let grab_ns = Theme::ns(theme.slider_grab_ms);
         let dragging = slider.is_dragging();
         self.grab.aim(
@@ -1138,44 +1197,14 @@ impl SliderView {
             shapes,
             white,
             &knob,
-            faded(theme.text, opacity),
+            faded(
+                super::button::mix(theme.bg[1], theme.text, self.dim),
+                knob_opacity,
+            ),
             Look::Pill,
             theme,
             s,
         );
-        if grab > 0.0 {
-            let pad = theme.widget_pad * s * 0.6;
-            let width = self.value_line.layout.width() + 2.0 * pad;
-            let height = (CHIP_HEIGHT * 0.85 * s).max(self.value_line.layout.height());
-            let centre = knob.x + knob.width / 2.0;
-            let bubble = Rect {
-                x: (centre - width / 2.0).clamp(
-                    layout.bounds.x,
-                    layout.bounds.x + layout.bounds.width - width,
-                ),
-                y: knob.y - height - 0.35 * knob.height - 4.0 * s * (1.0 - grab),
-                width,
-                height,
-            };
-            draw(
-                shapes,
-                white,
-                &bubble,
-                faded(theme.bg[4], opacity * grab),
-                Look::Radius(crate::theme::SETTINGS_PLATE_RADIUS),
-                theme,
-                s,
-            );
-            push_left(
-                text,
-                &self.value_line,
-                &bubble,
-                pad,
-                faded(theme.text, opacity * grab),
-                glyphs,
-                theme,
-            );
-        }
         if slider.focused {
             push_focus_ring_rounded(
                 shapes,
@@ -1237,45 +1266,56 @@ impl SliderView {
             );
             return;
         };
-        // Typing the value: a field over the value text, the typed text and a caret.
+        // Typing the value: the typed text in the chip with its selection and caret.
         if !self.editing {
             self.editing = true;
             self.edit_type = crate::typing::TypeFeedback::new();
             self.edit_type.reset(now_ns);
-            self.edit_line.text.clear();
+            self.edit_scroll = 0.0;
         }
         self.edit_type.observe(typed, now_ns);
-        if self.edit_line.text != typed || layout.scale != self.edit_scale {
-            self.edit_line.text.clear();
-            self.edit_line.text.push_str(typed);
-            let face = theme.caption_face(layout.scale);
-            self.type_setter.lay_out_face(&mut self.edit_line, face);
-            self.edit_scale = layout.scale;
-        }
-        push_right(
-            text,
-            &self.edit_line,
-            &layout.value,
-            layout.value_pad,
-            faded(theme.text, opacity),
-            glyphs,
-            theme,
+        let face = theme.value_face(layout.scale);
+        self.edit_line.sync(&mut self.type_setter, face, typed);
+        let selection = slider.edit().map(|e| *e.selection()).unwrap_or_default();
+        let window = Rect {
+            x: layout.value.x + layout.value_pad,
+            width: (layout.value.width - 2.0 * layout.value_pad).max(0.0),
+            ..layout.value
+        };
+        let stops = self.edit_line.stops();
+        // The text sits at the chip's right end while it fits, and scrolls to the caret
+        // when it does not.
+        self.edit_scroll = follow(
+            self.edit_scroll,
+            stops.x(selection.head()),
+            stops.width(),
+            window.width,
+            2.0 * s,
         );
+        let spare = (window.width - stops.width()).max(0.0);
+        let scroll = if spare > 0.0 {
+            -spare
+        } else {
+            self.edit_scroll
+        };
+        let height = self.edit_line.line.layout.height();
         // The value being edited is always in use.
         let caret_alpha = self.edit_type.caret_alpha(now_ns, theme, true);
-        if caret_alpha > 0.0 {
-            let end = layout.value.x + layout.value.width - layout.value_pad;
-            crate::typing::push_caret(
-                shapes,
-                white,
-                end + s,
-                layout.value.y + layout.value.height / 2.0,
-                self.edit_line.layout.height().max(theme.caption_size * s),
-                opacity * caret_alpha,
-                theme,
-                s,
-            );
-        }
+        self.edit_line.push(
+            shapes,
+            text,
+            glyphs,
+            white,
+            theme,
+            &window,
+            layout.value.y + (layout.value.height - height) / 2.0,
+            scroll,
+            &selection,
+            faded(theme.text, opacity),
+            Some(caret_alpha),
+            opacity,
+            s,
+        );
     }
 }
 

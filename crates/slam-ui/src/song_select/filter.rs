@@ -85,6 +85,27 @@ impl SearchQuery {
     pub fn clear(&mut self) {
         self.len = 0;
     }
+
+    /// Replaces the bytes `from..to` with `with`. Returns whether it did: the range must
+    /// lie on character boundaries and the result fit the capacity.
+    pub fn replace_range(&mut self, from: usize, to: usize, with: &str) -> bool {
+        let len = usize::from(self.len);
+        let text = self.as_str();
+        if from > to
+            || to > len
+            || !text.is_char_boundary(from)
+            || !text.is_char_boundary(to)
+            || len - (to - from) + with.len() > QUERY_CAPACITY
+        {
+            return false;
+        }
+        let tail = len - to;
+        let new_to = from + with.len();
+        self.bytes.copy_within(to..len, new_to);
+        self.bytes[from..new_to].copy_from_slice(with.as_bytes());
+        self.len = (new_to + tail) as u8;
+        true
+    }
 }
 
 /// Calls `f` with the words of `query`, lowercased into stack buffers: what a search

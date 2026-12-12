@@ -74,6 +74,8 @@ fn labels() -> SettingsLabels {
         hint: String::new(),
         dynamic_label: false,
         icon: None,
+        icons: Vec::new(),
+        centred: false,
         external: false,
         subtitle: String::new(),
         picker: None,
@@ -129,6 +131,9 @@ fn labels() -> SettingsLabels {
             page_title: "Key bindings".into(),
             page_path: "Settings > Input".into(),
             page_placeholder: "Search actions or keys".into(),
+            tablet_title: "Tablet".into(),
+            tablet_path: "Settings > Input".into(),
+            tablet_placeholder: "Search tablet".into(),
         },
     }
 }
@@ -756,6 +761,8 @@ fn new_dynamic_names_lay_out_without_allocating() {
         hint: String::new(),
         dynamic_label: true,
         icon: None,
+        icons: Vec::new(),
+        centred: false,
         external: false,
         subtitle: String::new(),
         picker: None,

@@ -115,6 +115,17 @@ fn arrow(p: vec2<f32>, hs: vec2<f32>) -> f32 {
     return s * sqrt(d);
 }
 
+// The error function, after Abramowitz and Stegun 7.1.26 (error below 1.5e-7).
+fn erf_approx(x: f32) -> f32 {
+    let a = abs(x);
+    let t = 1.0 / (1.0 + 0.3275911 * a);
+    let poly = ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t
+        + 0.254829592) * t;
+    let y = 1.0 - poly * exp(-a * a);
+    // `select`, not `sign`: HLSL's `sign` gives an integer.
+    return select(-y, y, x >= 0.0);
+}
+
 // Coverage in [0, 1] of the outlines of triangles floating up the shape under `local`
 // (pixels from its centre), after lazer's `TrianglesV2`: columns a cell wide, each rising at
 // its own speed, a cell holding at most one triangle of hashed size and place; neighbouring
@@ -204,6 +215,16 @@ fn fs_main(
     // Gradients write corner colours a margin past the shape, which may step out of range.
     let tint = clamp(colour, vec4<f32>(0.0), vec4<f32>(1.0));
     let texel = tint * textureSample(shape_texture, shape_sampler, uv);
+    if (edge < 0.0 && strength > 0.0) {
+        // A drop shadow (CSS `box-shadow` without spread): the shape blurred by a Gaussian of
+        // sigma half the glow's width, so a half at the edge, filled inside; left out where
+        // the shape was before it dropped by `phase` pixels (the same distance, moved).
+        let sigma = max(-edge * 0.5, 1e-3);
+        let blurred = 0.5 * (1.0 - erf_approx(d / (sigma * 1.41421356)));
+        let body = shape_distance(kind, local + vec2<f32>(0.0, phase), half_size, radius);
+        let outside_body = clamp(0.5 + body / aa, 0.0, 1.0);
+        return vec4<f32>(tint.rgb, tint.a * blurred * outside_body);
+    }
     if (edge < 0.0) {
         let width = -edge;
         let outside = clamp(0.5 + d / aa, 0.0, 1.0);

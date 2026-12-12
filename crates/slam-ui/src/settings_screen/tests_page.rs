@@ -388,6 +388,42 @@ fn the_strip_keeps_the_section_of_the_nav_row_on_the_page() {
 }
 
 #[test]
+fn russian_hit_names_fit_beside_both_bindings_before_ellipsis() {
+    let rows = [
+        bind(0, KeyValue::Key(22), false),
+        bind(0, KeyValue::Mouse(MouseKey::Left), true),
+        bind(0, KeyValue::Key(7), false),
+        bind(0, KeyValue::Mouse(MouseKey::Right), true),
+    ];
+    let labels = SettingsLabels {
+        sections: vec!["A".to_owned()],
+        rows: ["Левый удар", "Левый удар", "Правый удар", "Правый удар"]
+            .map(|name| RowLabels {
+                label: name.to_owned(),
+                ..RowLabels::default()
+            })
+            .into(),
+        ..SettingsLabels::default()
+    };
+    let theme = Theme::default();
+    let registry = Arc::new(slam_text::FontRegistry::with_builtin());
+    let mut view = SettingsView::new(registry, theme, &rows, &labels);
+    for (width, height) in [(1920.0, 1080.0), (1280.0, 720.0)] {
+        view.lay_out_for_panel(width, height);
+        let layout = panel::panel_layout(width, height, &theme);
+        let inner = layout.inner(0, TOGGLE_CELLS);
+        let pad = theme.settings().widget_pad * layout.scale;
+        for i in [0, 2] {
+            let lines = view.label_lines(i).map(str::trim).collect::<Vec<_>>();
+            assert!(lines.len() <= 2);
+            assert_eq!(lines.join(" "), labels.rows[i].label);
+            assert!(view.label_heights(i).unwrap().0 <= inner.height);
+            assert!(inner.x + pad + view.shown_label(i).unwrap().1 <= layout.plate(0, 2).x);
+        }
+    }
+}
+
+#[test]
 fn a_single_plate_row_names_itself_up_to_its_plate() {
     use slam_text::FontRegistry;
     let registry = Arc::new(FontRegistry::with_builtin());
@@ -415,6 +451,8 @@ fn a_single_plate_row_names_itself_up_to_its_plate() {
     let pad = theme.settings().widget_pad * layout.scale;
     let (_, pair) = view.shown_label(0).unwrap();
     let (_, single) = view.shown_label(2).unwrap();
+    assert_eq!(view.label_lines(0).count(), 2);
+    assert_eq!(view.label_lines(2).count(), 2);
     // The name starts a pad in and ends before the first plate of its line.
     let first_plate = layout.plate(0, 2).x - inner.x;
     let only_plate = layout.plate(0, 1).x - inner.x;

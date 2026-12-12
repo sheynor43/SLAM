@@ -419,6 +419,8 @@ pub struct ButtonView {
     hover: Towards,
     /// A label that is cut from its start (a path); set by [`ButtonView::with_tail_cut`].
     tail: Option<TailCut>,
+    /// The label did not fit even shrunk and got an ellipsis.
+    cut: bool,
 }
 
 /// The state of a label cut from its start.
@@ -431,6 +433,9 @@ struct TailCut {
 }
 
 const ELLIPSIS: char = '\u{2026}';
+
+/// How small a label shrinks to fit its button before it gets an ellipsis.
+const SHRINK_MIN: f32 = crate::theme::typography::MIN_FIT;
 
 /// The hold ring's size over the bare icon it goes round.
 const RING_OVER_ICON: f32 = 1.45;
@@ -469,6 +474,7 @@ impl ButtonView {
             external: false,
             hover: Towards::rest(0.0, 0),
             tail: None,
+            cut: false,
             theme,
         };
         view.lay_out();
@@ -478,6 +484,12 @@ impl ButtonView {
     /// A big button (ADR-0210): the icon and the text from the left edge, in the size of
     /// widget texts, and, if `external`, the arrow-out-of-a-box icon at the right (for what
     /// opens outside the game).
+    pub fn centred(mut self, external: bool) -> ButtonView {
+        self.left = false;
+        self.external = external;
+        self
+    }
+
     pub fn left_aligned(mut self, external: bool) -> ButtonView {
         self.left = true;
         self.external = external;
@@ -530,12 +542,8 @@ impl ButtonView {
 
     /// The face of the label and the mark.
     fn face(&self) -> crate::menu::view::Face {
-        if self.left {
-            self.theme
-                .semibold_face(self.theme.widget_text_size * self.scale * 0.85)
-        } else {
-            self.theme.caption_face(self.scale)
-        }
+        self.theme
+            .semibold_face(self.theme.button_text_size * self.scale)
     }
 
     /// The view of [`Button::reset`]: the reset icon, drawn with a ring while held.
@@ -554,6 +562,19 @@ impl ButtonView {
         if self.tail.is_some() {
             self.lay_out_tail(face);
         } else {
+            // A label too long for the button first shrinks, down to SHRINK_MIN of its size,
+            // and only then is cut with an ellipsis.
+            let mut face = face;
+            self.cut = false;
+            if self.width.is_finite() && !self.label.text.is_empty() {
+                self.type_setter.lay_out_face(&mut self.label, face);
+                let natural = self.label.layout.width();
+                if natural > self.width && natural > 0.0 {
+                    let k = (self.width / natural).clamp(SHRINK_MIN, 1.0);
+                    face.size *= k;
+                    self.cut = natural * k > self.width + 0.5;
+                }
+            }
             self.type_setter
                 .lay_out_ellipsis(&mut self.label, face, self.width, 1);
         }
@@ -607,7 +628,7 @@ impl ButtonView {
         match self.icon {
             Some(ButtonIcon::Char(_)) => self.glyph.layout.width(),
             Some(ButtonIcon::Msdf(_)) if self.left => {
-                self.theme.widget_text_size * self.scale * 0.85 * 1.3
+                self.theme.button_text_size * self.scale * 1.3
             }
             Some(ButtonIcon::Msdf(_)) => self.theme.caption_size * self.scale * 1.3,
             None => 0.0,
@@ -625,7 +646,13 @@ impl ButtonView {
     /// The width of the icon, the gap and the text at the scale last drawn (or 1): what a
     /// button of this content needs without its padding.
     pub fn content_width(&self) -> f32 {
-        self.icon_side() + self.gap() + self.label.layout.width()
+        // A centred button's external mark follows its text.
+        let mark = if self.external && !self.left {
+            self.mark_side() * 0.9 + self.theme.widget_pad * 0.5 * self.scale
+        } else {
+            0.0
+        };
+        self.icon_side() + self.gap() + self.label.layout.width() + mark
     }
 
     /// Asks `glyphs` for every glyph the button shows. Returns how many are not ready yet.
@@ -637,6 +664,28 @@ impl ButtonView {
             .chain(self.glyph.layout.glyphs())
             .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
             .count()
+    }
+
+    /// Lays the label out for `layout` if that changed. Returns whether the label shows
+    /// whole (shrunk at most), not cut by an ellipsis.
+    pub fn fit(&mut self, layout: &ButtonLayout) -> bool {
+        let pad = self.theme.widget_pad * layout.scale;
+        let width = if self.label.text.is_empty() {
+            0.0
+        } else {
+            let mark = if self.external {
+                self.mark_side() + pad
+            } else {
+                0.0
+            };
+            (layout.bounds.width - 2.0 * pad - self.icon_side() - self.gap() - mark).max(0.0)
+        };
+        if layout.scale != self.scale || width != self.width {
+            self.scale = layout.scale;
+            self.width = width;
+            self.lay_out();
+        }
+        !self.cut
     }
 
     /// Writes the button into `shapes` and its content into `text`. Allocation-free once
@@ -654,22 +703,8 @@ impl ButtonView {
         now_ns: u64,
     ) {
         let pad = self.theme.widget_pad * layout.scale;
+        self.fit(layout);
         let icon_only = self.label.text.is_empty();
-        let width = if icon_only {
-            0.0
-        } else {
-            let mark = if self.external {
-                self.mark_side() + pad
-            } else {
-                0.0
-            };
-            (layout.bounds.width - 2.0 * pad - self.icon_side() - self.gap() - mark).max(0.0)
-        };
-        if layout.scale != self.scale || width != self.width {
-            self.scale = layout.scale;
-            self.width = width;
-            self.lay_out();
-        }
         let theme = &self.theme;
         let s = layout.scale;
         let pressed = button.is_pressed();
@@ -761,13 +796,28 @@ impl ButtonView {
             push_focus_ring(shapes, white, &layout.bounds, theme, s, opacity);
         }
         let ink = faded(ink, opacity);
-        let content = self.content_width();
+        let (icon_side, gap) = (self.icon_side(), self.gap());
+        // A centred button's icon and text are one group, centred by what is drawn: the
+        // icon's ink (its drawing has margins in its box), the text's width and the mark.
+        let (ink_width, ink_inset) = match self.icon {
+            Some(ButtonIcon::Msdf(icon)) if !self.left => {
+                let [left, width] = super::icon_ink(icon);
+                (width / 24.0 * icon_side, left / 24.0 * icon_side)
+            }
+            _ => (icon_side, 0.0),
+        };
+        let mark = if self.external && !self.left {
+            self.mark_side() * 0.9 + self.theme.widget_pad * 0.5 * s
+        } else {
+            0.0
+        };
+        let group = ink_width + gap + self.label.layout.width() + mark;
         let mut x = if self.left {
             plate.x + pad
         } else {
-            plate.x + (plate.width - content) / 2.0
+            plate.x + (plate.width - group).max(0.0) / 2.0
         };
-        let (icon_side, gap) = (self.icon_side(), self.gap());
+        x -= ink_inset;
         match self.icon {
             Some(ButtonIcon::Msdf(icon)) => {
                 let rect = Rect {
@@ -787,18 +837,22 @@ impl ButtonView {
             }
             None => {}
         }
-        x += icon_side + gap;
+        x += ink_inset + ink_width + gap;
         if !icon_only {
             let position = [
                 x,
-                plate.y + (plate.height - self.label.layout.height()) / 2.0,
+                super::optical_top(&self.label.layout, plate.y + plate.height / 2.0),
             ];
             crate::text::push_text(text, &self.label.layout, position, ink, glyphs, theme);
         }
         if self.external {
             let side = self.mark_side();
             let rect = Rect {
-                x: plate.x + plate.width - pad - side * 0.9,
+                x: if self.left {
+                    plate.x + plate.width - pad - side * 0.9
+                } else {
+                    x + self.label.layout.width() + self.theme.widget_pad * 0.5 * s
+                },
                 y: plate.y,
                 width: side,
                 height: plate.height,

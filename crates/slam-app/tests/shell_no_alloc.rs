@@ -8,6 +8,25 @@ use slam_ui::theme::Theme;
 
 slam_testkit::install_counting_allocator!();
 
+/// Opening the settings asks the tablet daemon on a worker thread, and its answer is taken
+/// on the update thread with a few allocations (the names, the summary, the rows), like a
+/// navigation. This ticks, outside any measuring, until that answer has been taken (or the
+/// worker has failed), so what follows is the steady state.
+fn wait_for_the_tablet_answer(state: &mut ShellState, snapshot: &mut ShellSnapshot, now: u64) {
+    if !state.settings_open() {
+        return;
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !state.tablet_daemon_answered() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the tablet daemon never answered"
+        );
+        state.tick(now, &[], snapshot);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn ticks_without_navigation_do_not_allocate() {
     let mut state = ShellState::new(Theme::default(), 1280.0, 720.0, 1.0);
@@ -44,6 +63,7 @@ fn ticks_without_navigation_do_not_allocate() {
     };
     // Navigation may allocate.
     state.tick(0, &[enter], &mut snapshot);
+    wait_for_the_tablet_answer(&mut state, &mut snapshot, 1);
     let moves = [InputEvent {
         time_ns: 0,
         kind: InputKind::MouseMove { x: 5.0, y: 5.0 },
@@ -587,6 +607,7 @@ fn searching_and_moving_in_the_open_settings_panel_does_not_allocate() {
     state.tick(0, &[key(224, true)], &mut snapshot);
     state.tick(1, &[key(18, true), key(18, false)], &mut snapshot);
     assert!(state.settings_open());
+    wait_for_the_tablet_answer(&mut state, &mut snapshot, 2);
     let start = TRANSITION_NS;
     for now in start..start + 20 {
         state.tick(now, &[], &mut snapshot);

@@ -207,8 +207,6 @@ const LAZER_CHEVRON_SPACING: f32 = 5.0;
 /// Where the chevrons and the text are, fractions of the button's height.
 pub const LAZER_CHEVRONS_Y: f32 = 0.4;
 pub const LAZER_TEXT_Y: f32 = 0.7;
-/// The text's size, lazer pixels.
-pub const LAZER_TEXT_SIZE: f32 = 12.0;
 
 /// The window box lazer's skip band takes on a window of `width` × `height`, where a
 /// click skips: `[left, top, right, bottom]`. `unit` is window pixels per lazer pixel.

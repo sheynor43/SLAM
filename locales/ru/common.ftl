@@ -10,7 +10,7 @@ settings-audio-menu-music-volume = Громкость музыки в меню
 settings-audio-effects-volume = Эффекты
 settings-audio-hitsound-delay = Задержка хитсаундов
 settings-audio-positional-hitsounds-level = Разделение стерео хитсаундов
-settings-keybind-listening = Нажмите клавишу...
+settings-keybind-listening = Нажмите клавишу…
 song-select-beatmap-count =
     { $count ->
         [one] { $count } карта
@@ -218,7 +218,7 @@ settings-group-tablet-device = Планшет
 settings-group-tablet-output-mode = Режим вывода
 settings-group-tablet-area = Область планшета
 settings-group-tablet-screen-area = Область экрана
-settings-group-tablet-relative = Относительный режим
+settings-group-tablet-relative = Чувствительность
 settings-group-tablet-filters = Фильтры
 settings-search-placeholder = Введите для поиска
 settings-search-no-results = Ничего не найдено
@@ -254,7 +254,6 @@ settings-section-library = Библиотека
 settings-section-feedback = Связь
 settings-general-data-folder = Папка игры
 settings-general-data-folder-button = Открыть папку игры
-settings-section-tablet = Планшет
 settings-restart-marker = после перезапуска
 settings-unit-percent = %
 settings-unit-ms = { " " }мс
@@ -283,7 +282,8 @@ settings-option-x11 = X11
 settings-option-opengl = OpenGL
 settings-option-direct3d11 = Direct3D 11
 settings-option-size = { $width }x{ $height }
-settings-option-display = { $index }: { $name } ({ $width }x{ $height })
+settings-option-display = { $name } · { $width } × { $height }
+settings-option-display-connector = { $name } · { $width } × { $height } · { $connector }
 settings-option-frames = { $value } фреймов
 settings-option-top-left = Слева сверху
 settings-option-top-right = Справа сверху
@@ -315,8 +315,7 @@ settings-input-high-precision = Высокоточная мышь
 settings-input-mouse-side-buttons = Боковые кнопки мыши
 settings-input-sensitivity = Чувствительность курсора
 settings-input-high-precision-warning =
-    На вашей платформе эта настройка работает с ошибками. При проблемах
-    меняйте чувствительность вне игры, а эту настройку пока не включайте.
+    При сбоях отключите режим. Настройте чувствительность в системе.
 settings-input-sensitivity-hint = Включите высокоточную мышь, чтобы менять чувствительность
 settings-layout-language = Язык
 settings-general-intro = Заставка при запуске
@@ -796,7 +795,7 @@ settings-otd-preset-delete-button = Удалить пресет
 settings-otd-output-mode = Режим вывода
 settings-otd-mode-absolute = Абсолютный
 settings-otd-mode-relative = Относительный
-settings-otd-mode-artist = Режим художника
+settings-otd-mode-artist = Художник
 settings-otd-mode-other = Другой (плагин)
 settings-otd-tablet-area = Область планшета
 settings-otd-preview = Схема области
@@ -891,7 +890,7 @@ settings-updates-channel-hint = Предварительные версии вы
 ## Действия со скином и список с поиском (ADR-0210)
 settings-skin-actions = Переименовать, экспортировать или удалить скин
 settings-skin-action-rename = Переименовать
-settings-skin-action-export = Экспорт .osk
+settings-skin-action-export = Экспорт
 settings-skin-action-delete = Удалить
 settings-skin-delete-caption = Скин уйдёт в корзину системы; выбор перейдёт на скин SLAM по умолчанию.
 settings-skin-search-placeholder = Поиск скинов
@@ -915,3 +914,60 @@ toast-show-in-folder = Показать в папке
 skin-action-failed = Не удалось выполнить действие со скином
 skin-action-no-folder = Нет папки, в которой можно работать
 skin-action-failed-thread = Поток скинов не запущен
+
+# Страница планшета (ADR-0213)
+settings-tablet-page-title = Планшет
+settings-tablet-page-path = Настройки › Ввод
+settings-tablet-page-placeholder = Поиск по настройкам планшета
+settings-tablet-configure = Настроить планшет
+settings-tablet-device-connected = OpenTabletDriver { $version } · подключён
+settings-tablet-device-next = Следующий планшет
+settings-tablet-device-refresh = Обновить
+settings-tablet-unsaved = Несохранённые изменения
+settings-tablet-revert = Отменить
+settings-tablet-save = Сохранить
+settings-tablet-area-caption = Сдвиг — тянуть · размер — за углы
+settings-tablet-area-size = { $width } × { $height } мм
+settings-tablet-width = Ширина
+settings-tablet-height = Высота
+settings-tablet-x = X
+settings-tablet-y = Y
+settings-tablet-unit-mm = мм
+settings-tablet-unit-px = px
+settings-tablet-keep-aspect = Сохранять пропорции экрана
+settings-tablet-full-area = Вся область
+settings-tablet-centre = По центру
+settings-tablet-filters-count = Включено { $on } из { $total }
+settings-tablet-filter-settings =
+    { $count ->
+        [one] { $count } настройка
+        [few] { $count } настройки
+       *[other] { $count } настроек
+    }
+settings-tablet-filter-off = Выкл.
+settings-tablet-preset-add = Сохранить текущие
+settings-tablet-preset-apply = Применить
+settings-tablet-preset-delete = Удалить
+settings-tablet-empty-title = OpenTabletDriver не запущен
+settings-tablet-empty-body = SLAM настраивает планшет через OpenTabletDriver. Установите его или запустите демон — раздел обновится сам.
+settings-tablet-empty-download = Скачать OpenTabletDriver
+settings-tablet-empty-check = Проверить снова
+settings-tablet-empty-steps =
+    __Уже установлен?__
+    Запустите демон: __otd-daemon__
+    Нужна версия 0.6.x.
+settings-tablet-artist-note = Режим Artist отображает область как Absolute, но курсором управляет сам драйвер.
+settings-tablet-all-displays = Все дисплеи
+settings-tablet-unsupported-title = Эта версия OpenTabletDriver не поддерживается
+settings-group-tablet-behaviour = Поведение
+settings-tablet-same-axes = Одинаково по осям
+settings-tablet-horizontal = По горизонтали
+settings-tablet-vertical = По вертикали
+settings-tablet-unit-px-mm = {" "}px/мм
+settings-tablet-display = Дисплей
+settings-tablet-whole-screen = Весь экран
+settings-tablet-output-mode = Режим вывода
+settings-tablet-no-presets = Пресетов пока нет
+settings-tablet-not-running = OpenTabletDriver не запущен
+settings-group-tablet-configure = Планшет
+settings-tablet-checking = Проверяю…
