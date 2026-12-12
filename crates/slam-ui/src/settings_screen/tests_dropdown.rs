@@ -303,3 +303,29 @@ fn a_slider_lets_go_on_a_press_elsewhere_escape_and_a_scroll_off_it() {
     assert_eq!(value_of(&s, 1), before);
     assert!(s.scroll() > 0.0);
 }
+
+#[test]
+fn a_dropdown_is_as_tall_as_the_option_it_shows_not_its_longest() {
+    let mut s = SettingsScreen::new(&[dropdown(3), dropdown(3)], 1);
+    // The second option of each wraps to two lines; the others fit one.
+    s.set_option_grows(0, Arc::from([0, LINE_CELLS, 0]));
+    s.set_option_grows(1, Arc::from([0, LINE_CELLS, 0]));
+    let l = layout_of(1920.0, 1080.0);
+    let height = |s: &SettingsScreen, row: usize| l.widget_g(s.slot(row), s.grow(row)).height;
+    // Two one-line values side by side are the same height, whatever their lists hold.
+    assert_eq!(height(&s, 0), height(&s, 1));
+    assert_eq!(s.grow(0).value, 0);
+    let one_line = height(&s, 0);
+    // That is the plain box's height: nothing was added for the long option.
+    assert_eq!(one_line, l.widget_g(s.slot(0), Grow::default()).height);
+    // Only the row whose shown option wraps grows, by a line, and the row under it moves down.
+    let below = s.slot(1);
+    s.set_choice(0, 1);
+    assert_eq!(s.grow(0).value, LINE_CELLS);
+    assert!(height(&s, 0) > one_line);
+    assert_eq!(s.grow(1).value, 0);
+    assert!(s.slot(1) > below, "the rows below make room");
+    s.set_choice(0, 2);
+    assert_eq!(s.grow(0).value, 0);
+    assert_eq!(s.slot(1), below, "and give it back");
+}

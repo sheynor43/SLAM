@@ -637,6 +637,10 @@ pub struct Theme {
     pub settings_wave_ms: f32,
     pub settings_wave_stagger_ms: f32,
     pub settings_wave_rise: f32,
+    /// Rows that a search brings into the results fade in over `settings_results_ms`, rising
+    /// `settings_results_rise` reference units (0 when reduced).
+    pub settings_results_ms: f32,
+    pub settings_results_rise: f32,
     /// The key bindings page sliding in over the list, and back.
     pub settings_page_ms: f32,
     /// How long a held confirm button (ADR-0210) takes to fill. Not scaled by the animation
@@ -1442,6 +1446,8 @@ impl Theme {
             settings_wave_ms: 330.0,
             settings_wave_stagger_ms: 60.0,
             settings_wave_rise: 28.0,
+            settings_results_ms: 130.0,
+            settings_results_rise: 10.0,
             settings_page_ms: 250.0,
             hold_confirm_ms: 1000.0,
             hold_cancel_ms: 150.0,
@@ -1845,6 +1851,7 @@ impl Theme {
             restart_flash_ms,
             settings_wave_ms,
             settings_wave_stagger_ms,
+            settings_results_ms,
             settings_page_ms,
             hold_cancel_ms,
             tooltip_fade_ms,
@@ -1865,6 +1872,7 @@ impl Theme {
             t.settings_badge_from = 1.0;
             t.settings_badge_bump = 0.0;
             t.settings_wave_rise = 0.0;
+            t.settings_results_rise = 0.0;
             t.loader_card_from = 1.0;
             t.volume_select_scale = 1.0;
             t.volume_sparks = 0;

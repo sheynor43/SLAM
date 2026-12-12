@@ -290,6 +290,16 @@ impl NumberGrid {
             .map(|(i, e)| (usize::from(*i), e.as_str()))
     }
 
+    /// The value being typed, with its caret and selection.
+    pub fn edit(&self) -> Option<&ValueEdit> {
+        self.edit.as_ref().map(|(_, e)| e)
+    }
+
+    /// Pastes `text` into the number being typed. Returns whether it changed.
+    pub fn paste(&mut self, text: &str) -> bool {
+        self.edit.as_mut().is_some_and(|(_, e)| e.paste(text))
+    }
+
     fn begin(&mut self, field: u8) {
         self.focus = field;
         self.edit = Some((
@@ -883,6 +893,10 @@ impl SettingsScreen {
                 }
                 SettingsInput::Back => {
                     n.edit = None;
+                    None
+                }
+                SettingsInput::Edit(key) => {
+                    edit.edit(key);
                     None
                 }
                 SettingsInput::Activate => commit(n),

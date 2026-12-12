@@ -2207,3 +2207,75 @@ fn the_latency_line_follows_the_buffer_size_and_the_output_rate() {
     s.set_audio_rate(44_100);
     assert!(name(&s).contains("44.1 kHz"), "{}", name(&s));
 }
+
+/// Presses `scancode` with `held` down.
+fn chord(s: &mut ShellState, snap: &mut ShellSnapshot, held: u16, scancode: u16) {
+    s.tick(LATER, &[key(held)], snap);
+    s.tick(LATER, &[key(scancode), key_up(scancode)], snap);
+    s.tick(LATER, &[key_up(held)], snap);
+}
+
+const KEY_BACKSPACE_CODE: u16 = 42;
+const KEY_A_CODE: u16 = 4;
+const KEY_C_CODE: u16 = 6;
+const KEY_V_CODE: u16 = 25;
+const KEY_X_CODE: u16 = 27;
+const KEY_LEFT_CTRL_CODE: u16 = 224;
+const KEY_LEFT_SHIFT_CODE: u16 = 225;
+
+#[test]
+fn ctrl_a_c_x_v_select_copy_cut_and_paste_in_the_panels_search() {
+    let clipboard = slam_input::Clipboard::default();
+    let mut s = state().with_clipboard(clipboard.clone());
+    let mut snap = ShellSnapshot::default();
+    opened(&mut s, &mut snap);
+    s.tick(LATER, &[text("volume")], &mut snap);
+    assert_eq!(settings_screen(&s).search().as_str(), "volume");
+    // Ctrl+A selects it all, Ctrl+C copies it.
+    chord(&mut s, &mut snap, KEY_LEFT_CTRL_CODE, KEY_A_CODE);
+    assert_eq!(
+        settings_screen(&s).search_selection().selected("volume"),
+        "volume"
+    );
+    chord(&mut s, &mut snap, KEY_LEFT_CTRL_CODE, KEY_C_CODE);
+    clipboard.request_paste();
+    assert_eq!(clipboard.take_paste().as_deref(), Some("volume"));
+    // Backspace erases the selection; Ctrl+V brings the text back on the next tick.
+    s.tick(LATER, &[key(KEY_BACKSPACE_CODE)], &mut snap);
+    assert_eq!(settings_screen(&s).search().as_str(), "");
+    chord(&mut s, &mut snap, KEY_LEFT_CTRL_CODE, KEY_V_CODE);
+    s.tick(LATER, &[], &mut snap);
+    assert_eq!(settings_screen(&s).search().as_str(), "volume");
+    // Ctrl+X cuts a selection made with Shift and the arrows.
+    s.tick(LATER, &[key(KEY_LEFT_SHIFT_CODE)], &mut snap);
+    s.tick(
+        LATER,
+        &[
+            key(KEY_LEFT),
+            key_up(KEY_LEFT),
+            key(KEY_LEFT),
+            key_up(KEY_LEFT),
+        ],
+        &mut snap,
+    );
+    s.tick(LATER, &[key_up(KEY_LEFT_SHIFT_CODE)], &mut snap);
+    assert_eq!(
+        settings_screen(&s).search_selection().selected("volume"),
+        "me"
+    );
+    chord(&mut s, &mut snap, KEY_LEFT_CTRL_CODE, KEY_X_CODE);
+    assert_eq!(settings_screen(&s).search().as_str(), "volu");
+    clipboard.request_paste();
+    assert_eq!(clipboard.take_paste().as_deref(), Some("me"));
+}
+
+#[test]
+fn delete_erases_a_character_after_the_caret_in_the_search() {
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    opened(&mut s, &mut snap);
+    s.tick(LATER, &[text("abc")], &mut snap);
+    s.tick(LATER, &[key(KEY_LEFT), key_up(KEY_LEFT)], &mut snap);
+    s.tick(LATER, &[key(KEY_DELETE), key_up(KEY_DELETE)], &mut snap);
+    assert_eq!(settings_screen(&s).search().as_str(), "ab");
+}

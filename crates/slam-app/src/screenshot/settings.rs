@@ -40,6 +40,9 @@ const KEY_UP: u16 = 82;
 const KEY_RIGHT: u16 = 79;
 /// The default right hit key, X.
 const KEY_X: u16 = 27;
+const KEY_A: u16 = 4;
+const KEY_LEFT_CTRL: u16 = 224;
+const KEY_LEFT_SHIFT: u16 = 225;
 
 /// How many frames of a shot the draw clock moves for, and by how much each.
 const MOVING_FRAMES: u32 = 40;
@@ -126,6 +129,148 @@ fn shadows(
         format!("dropdown-open-{tag}"),
         shoot_frame(device, gpu, &mut scene, size)?,
     ));
+    Ok(frames)
+}
+
+/// Types `text` in pieces the input accepts.
+fn type_long(driver: &mut Driver, snapshot: &mut ShellSnapshot, text: &str) -> Result<(), String> {
+    let mut piece = String::new();
+    for c in text.chars() {
+        if piece.len() + c.len_utf8() > 12 {
+            driver.tick(&[typed(&piece)?], snapshot);
+            piece.clear();
+        }
+        piece.push(c);
+    }
+    if !piece.is_empty() {
+        driver.tick(&[typed(&piece)?], snapshot);
+    }
+    Ok(())
+}
+
+/// Holds `held` while pressing `scancodes`.
+fn press_with(driver: &mut Driver, snapshot: &mut ShellSnapshot, held: u16, scancodes: &[u16]) {
+    driver.tick(&[key(held, true)], snapshot);
+    driver.press(scancodes, snapshot);
+    driver.tick(&[key(held, false)], snapshot);
+}
+
+/// The panel's text fields: the search with long text (the counter keeps clear of it), with a
+/// selection, the words of a search lit in a wrapped label, two dropdown boxes of one line side
+/// by side, and the results fading in.
+fn editing(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    theme: Theme,
+    size: Extent,
+    language: &str,
+) -> Result<Vec<(String, Frame)>, String> {
+    let mut frames = Vec::new();
+    let word = match language {
+        "ru" => "приложение",
+        _ => "another",
+    };
+    let fresh = |device: &mut Gl| -> Result<(Scene, Driver, ShellSnapshot), String> {
+        let (mut scene, mut driver) = build_in(device, theme, size, language)?;
+        let mut snapshot = std::mem::take(&mut scene.snapshot);
+        driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+        driver.settle(&mut snapshot);
+        Ok((scene, driver, snapshot))
+    };
+    let mut shoot = |name: String,
+                     scene: &mut Scene,
+                     driver: &mut Driver,
+                     snapshot: &mut ShellSnapshot,
+                     device: &mut Gl,
+                     gpu: &mut Gpu|
+     -> Result<(), String> {
+        driver.settle(snapshot);
+        scene.clock = scene.clock.max(driver.now);
+        scene.snapshot = std::mem::take(snapshot);
+        let frame = shoot_frame(device, gpu, scene, size).map_err(|e| format!("{name}: {e}"));
+        *snapshot = std::mem::take(&mut scene.snapshot);
+        frames.push((name, frame?));
+        Ok(())
+    };
+    // Long text in the search: it stops before the counter, and the end is in view.
+    let (mut scene, mut driver, mut snapshot) = fresh(device)?;
+    type_long(&mut driver, &mut snapshot, &"hit ".repeat(14))?;
+    shoot(
+        format!("search-long-{language}"),
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        device,
+        gpu,
+    )?;
+    // A selection made with the keys: Shift and the arrows by characters, then by words.
+    let (mut scene, mut driver, mut snapshot) = fresh(device)?;
+    type_long(&mut driver, &mut snapshot, "hit sound delay")?;
+    press_with(&mut driver, &mut snapshot, KEY_LEFT_SHIFT, &[KEY_LEFT; 3]);
+    shoot(
+        format!("search-selection-{language}"),
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        device,
+        gpu,
+    )?;
+    // Ctrl+A: everything selected.
+    press_with(&mut driver, &mut snapshot, KEY_LEFT_CTRL, &[KEY_A]);
+    shoot(
+        format!("search-select-all-{language}"),
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        device,
+        gpu,
+    )?;
+    // The words of a search lit in a label that wraps to two lines.
+    let (mut scene, mut driver, mut snapshot) = fresh(device)?;
+    type_long(&mut driver, &mut snapshot, word)?;
+    shoot(
+        format!("search-highlight-{language}"),
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        device,
+        gpu,
+    )?;
+    // Two dropdowns of one line, one under the other: the same height.
+    let (mut scene, mut driver, mut snapshot) = fresh(device)?;
+    driver.focus_row(Row::FpsScreens, &mut snapshot)?;
+    shoot(
+        format!("dropdowns-one-line-{language}"),
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        device,
+        gpu,
+    )?;
+    // The results fading in a moment after the first letter.
+    let (mut scene, mut driver, mut snapshot) = fresh(device)?;
+    driver.settle(&mut snapshot);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tick(
+        &[typed(if language == "ru" { "гром" } else { "volu" })?],
+        &mut snapshot,
+    );
+    for ms in [40, 90] {
+        frames.push(shoot_at(
+            device,
+            gpu,
+            &mut scene,
+            &mut driver,
+            &mut snapshot,
+            size,
+            format!("results-fade-{language}-{ms}"),
+            from,
+            ms,
+        )?);
+    }
     Ok(frames)
 }
 
@@ -311,6 +456,18 @@ fn draw_on(
                 Err(e) => {
                     gpu.destroy(device);
                     return Err(format!("{name}: {e}"));
+                }
+            }
+        }
+    }
+    // The panel's text fields: long text, a selection, the highlight of a search's words.
+    for language in ["en", "ru"] {
+        if let Ok(frames) = &mut frames {
+            match editing(device, &mut gpu, theme, size, language) {
+                Ok(more) => frames.extend(more),
+                Err(e) => {
+                    gpu.destroy(device);
+                    return Err(format!("editing {language}: {e}"));
                 }
             }
         }

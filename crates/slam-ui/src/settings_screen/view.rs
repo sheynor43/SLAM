@@ -30,14 +30,15 @@ fn ease_out_quint(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(5)
 }
 use crate::menu::Rect;
-use crate::menu::view::{Frame, Line, Typesetter};
+use crate::menu::view::{Face, Frame, Line, Typesetter};
 use crate::screen::Pose;
 use crate::scrollbar::{Scrollbar, ScrollbarLook};
-use crate::song_select::{QUERY_CAPACITY, SearchQuery};
+use crate::song_select::SearchQuery;
 use crate::theme::{
     Animations, SETTINGS_CARD_RADIUS, SETTINGS_CONTROL_RADIUS, SETTINGS_ICON_RADIUS,
     SETTINGS_PLATE_RADIUS, SETTINGS_SCALE, SETTINGS_TILE_RADIUS, Theme, faded,
 };
+use crate::widgets::edit_line::EditLineView;
 use crate::widgets::{
     BadgeKind, BadgeView, Button, ButtonIcon, ButtonInput, ButtonKind, ButtonLayout, ButtonView,
     DropdownView, LinkTile, LinkTileView, Look, PickerLabels, SegmentedView, SliderLayout,
@@ -130,40 +131,50 @@ pub(crate) fn push_marks(
     colour: Color,
     scale: f32,
 ) {
-    let glyphs = line.layout.glyphs();
-    let (height, top) = (
-        line.layout.height(),
-        rect.y + (rect.height - line.layout.height()) / 2.0,
-    );
+    let layout = &line.layout;
+    let lines = layout.lines();
+    if lines.is_empty() {
+        return;
+    }
+    // Every line of a layout is as tall as the next; the text is centred in `rect`.
+    let line_height = layout.height() / lines.len() as f32;
+    let top = rect.y + (rect.height - layout.height()) / 2.0;
+    let pad = 1.5 * scale;
     for &mark in marks {
         // What was cut away for an ellipsis is not lit, nor is the ellipsis.
         let Some((from, to)) = visible_mark(line, mark) else {
             continue;
         };
-        let Some(start) = glyphs
-            .iter()
-            .find(|g| g.cluster as usize >= usize::from(from))
-        else {
-            continue;
-        };
-        let end = glyphs
-            .iter()
-            .find(|g| g.cluster as usize >= usize::from(to))
-            .map_or(line.layout.width(), |g| g.x);
-        if end <= start.x {
-            continue;
+        let (from, to) = (usize::from(from), usize::from(to));
+        // One band per line of the layout the mark reaches, from the first glyph of the range
+        // on that line to the first glyph after it (or the line's end).
+        for (n, l) in lines.iter().enumerate() {
+            let (a, b) = (from.max(l.text.start), to.min(l.text.end));
+            if a >= b {
+                continue;
+            }
+            let glyphs = &layout.glyphs()[l.glyphs.clone()];
+            let Some(start) = glyphs.iter().find(|g| g.cluster as usize >= a) else {
+                continue;
+            };
+            let end = glyphs
+                .iter()
+                .find(|g| g.cluster as usize >= b)
+                .map_or(l.width, |g| g.x);
+            if end <= start.x {
+                continue;
+            }
+            shapes.push_shape(&Shape {
+                radius: (crate::theme::SETTINGS_PLATE_RADIUS * scale).min(line_height * 0.4),
+                ..Shape::new(
+                    white.texture,
+                    white.uv,
+                    [rect.x + start.x - pad, top + n as f32 * line_height],
+                    [end - start.x + 2.0 * pad, line_height],
+                    colour,
+                )
+            });
         }
-        let pad = scale;
-        shapes.push_shape(&Shape {
-            radius: 3.0 * scale,
-            ..Shape::new(
-                white.texture,
-                white.uv,
-                [rect.x + start.x - pad, top],
-                [end - start.x + 2.0 * pad, height],
-                colour,
-            )
-        });
     }
 }
 
@@ -364,10 +375,13 @@ const ROW_HOVER_ALPHA: f32 = 0.035;
 const ROW_FOCUS_ALPHA: f32 = 0.12;
 /// The magnifier's em in the search field, as a share of the field's height: its drawing
 /// fills about three quarters of it, which makes the mockup's 18 reference pixels.
-const SEARCH_ICON: f32 = 0.62;
+pub(super) const SEARCH_ICON: f32 = 0.62;
 /// The part of the em the magnifier's drawing spans, and the gap after it (reference px).
-const SEARCH_ICON_INK: f32 = 0.725;
-const SEARCH_GAP: f32 = 10.0;
+pub(super) const SEARCH_ICON_INK: f32 = 0.725;
+pub(super) const SEARCH_GAP: f32 = 10.0;
+/// The room kept at the search box's right end, before the clear button, for the results
+/// counter (reference pixels): text never runs under it.
+pub(super) const SEARCH_COUNTER_ROOM: f32 = 86.0;
 /// Lines a toggle's hint wraps to before it is cut.
 const TOGGLE_HINT_LINES: u32 = 2;
 /// How long without a frame makes the next one an opening panel's (the list rises again).
@@ -869,7 +883,7 @@ pub struct SettingsView {
     placeholder: Line,
     no_results: Line,
     /// The search as typed, laid out when it changes; its buffers are reserved up front.
-    search: Line,
+    search: EditLineView,
     search_seen: SearchQuery,
     /// The results counter's text and the number it shows; the clear button's mark.
     counter: Line,
@@ -923,6 +937,11 @@ pub struct SettingsView {
     /// When the panel was last drawn, and when its list last began to rise into place.
     last_push_ns: Option<u64>,
     wave_start_ns: u64,
+    /// Per row: whether it was hidden the frame before, and when it last came into a
+    /// search's results (`u64::MAX`: not lately), for the fade-in of new results.
+    seen_hidden: [bool; MAX_ROWS],
+    row_in_ns: [u64; MAX_ROWS],
+    seen_searching: bool,
     /// The list rises into place as the panel opens (off for tests of the rest).
     wave_on: bool,
     /// Per row: how much of its "changed" dot shows.
@@ -1119,16 +1138,6 @@ pub fn measure_rows(
                 label: (label.saturating_sub(1) as u8) * LINE_CELLS,
                 ..Grow::default()
             };
-            if matches!(spec.kind, RowKind::Dropdown { .. }) {
-                let room = inner - 2.0 * pad - theme.caption_size * scale * 1.3;
-                let value = row
-                    .options
-                    .iter()
-                    .map(|o| lines_of(&mut type_setter, o, caption, room, MAX_WRAP_LINES))
-                    .max()
-                    .unwrap_or(1);
-                grow.value = (value.saturating_sub(1) as u8) * LINE_CELLS;
-            }
             if toggle {
                 let room = inner - toggle_room;
                 let total: usize = row
@@ -1140,6 +1149,41 @@ pub fn measure_rows(
                 grow.hint = (total.saturating_sub(2) as u8) * LINE_CELLS;
             }
             grow
+        })
+        .collect()
+}
+
+/// Per row: the cells a dropdown's box grows by when each of its options is the one shown
+/// ([`SettingsScreen::set_option_grows`]); an option that fits one line adds none, so
+/// dropdowns with short values are all as tall as each other whatever their longest option.
+/// Rows that are not dropdowns have an empty list. Allocates: call it as the panel opens.
+pub fn measure_options(
+    registry: Arc<FontRegistry>,
+    layout: &SettingsLayout,
+    rows: &[RowSpec],
+    labels: &SettingsLabels,
+) -> Vec<Arc<[u8]>> {
+    let theme = layout.theme;
+    let scale = layout.scale;
+    let mut type_setter = Typesetter::new(registry, theme.font_weight);
+    let caption = theme.caption_face(scale);
+    let pad = theme.widget_pad * scale;
+    let inner = layout.inner(0, FIELD_CELLS).width;
+    let room = (inner - 2.0 * pad - theme.caption_size * scale * 1.3).max(0.0);
+    rows.iter()
+        .zip(&labels.rows)
+        .map(|(spec, row)| {
+            if !matches!(spec.kind, RowKind::Dropdown { .. }) {
+                return Arc::from([]);
+            }
+            row.options
+                .iter()
+                .map(|option| {
+                    let mut line = Line::new(option);
+                    type_setter.lay_out_ellipsis(&mut line, caption, room, MAX_WRAP_LINES);
+                    (line.layout.lines().len().max(1) as u8 - 1) * LINE_CELLS
+                })
+                .collect()
         })
         .collect()
 }
@@ -1462,11 +1506,7 @@ impl SettingsView {
             layout: SettingsLayout::new(width, height, &theme),
             placeholder: Line::new(&labels.search_placeholder),
             no_results: Line::new(&labels.no_results),
-            search: {
-                let mut line = Line::new("");
-                line.text.reserve(QUERY_CAPACITY);
-                line
-            },
+            search: EditLineView::new(),
             search_seen: SearchQuery::default(),
             counter: {
                 let mut line = Line::new("");
@@ -1555,6 +1595,9 @@ impl SettingsView {
             band_fade: Towards::default(),
             last_push_ns: None,
             wave_start_ns: 0,
+            seen_hidden: [true; MAX_ROWS],
+            row_in_ns: [u64::MAX; MAX_ROWS],
+            seen_searching: false,
             wave_on: true,
             dots: vec![Towards::default(); rows.len()],
             reset_fade: Towards::default(),
@@ -2015,11 +2058,7 @@ impl SettingsView {
             let face = self.theme.regular_face(text * HEADER_TEXT);
             self.type_setter.lay_out_face(line, face);
         }
-        for line in [
-            &mut self.placeholder,
-            &mut self.no_results,
-            &mut self.search,
-        ] {
+        for line in [&mut self.placeholder, &mut self.no_results] {
             self.type_setter.lay_out(line, text);
         }
         self.type_setter.lay_out_face(
@@ -2292,7 +2331,7 @@ impl SettingsView {
         let own = [
             &self.placeholder,
             &self.no_results,
-            &self.search,
+            &self.search.line,
             &self.title,
             &self.subtitle,
         ]
@@ -2436,12 +2475,14 @@ impl SettingsView {
             self.lay_out();
         }
         // The list rises into place when the panel opens: it was not drawn just before.
+        let mut opened = false;
         if self
             .last_push_ns
             .is_none_or(|last| now_ns.saturating_sub(last) > WAVE_GAP_NS)
         {
             self.wave_start_ns = now_ns;
             self.last_page = snapshot.page;
+            opened = true;
         }
         self.last_push_ns = Some(now_ns);
         // The key bindings page slides over the list, and back: the list as it was the frame
@@ -2478,6 +2519,7 @@ impl SettingsView {
             self.conflicts_seen = Arc::clone(&snapshot.key_conflicts);
             self.refresh_conflicts();
         }
+        self.note_results(snapshot, now_ns, opened);
         if self.marks_seen != snapshot.search {
             self.marks_seen = snapshot.search;
             self.compute_marks(&snapshot.search);
@@ -2498,13 +2540,14 @@ impl SettingsView {
         if self.search_seen != snapshot.search {
             self.search_seen = snapshot.search;
             self.search_type.observe(snapshot.search.as_str(), now_ns);
-            self.search.text.clear();
-            self.search.text.push_str(snapshot.search.as_str());
-            self.type_setter.lay_out(
-                &mut self.search,
-                self.theme.widget_text_size * self.layout.scale,
-            );
         }
+        let search_face = Face {
+            size: self.theme.widget_text_size * self.layout.scale,
+            weight: self.type_setter.weight(),
+            width: slam_text::NORMAL_WIDTH,
+        };
+        self.search
+            .sync(&mut self.type_setter, search_face, snapshot.search.as_str());
         let layout = self
             .layout
             .shifted(pose.offset * width)
@@ -2669,43 +2712,58 @@ impl SettingsView {
         let text_pad = pad + em * SEARCH_ICON_INK + SEARCH_GAP * scale;
         if snapshot.search.is_empty() {
             push_head(text, glyphs, 2, &search, text_pad, theme.disabled_text);
-        } else {
-            // The newest character slides in; an erase pops the text (ADR-0167).
-            let line = &self.search;
-            let pose = self.search_type.pose(now_ns, &theme, layout.scale);
-            let position = [
-                search.x + text_pad,
-                search.y + (search.height - line.layout.height()) / 2.0,
-            ];
-            crate::text::push_text_styled(
-                text,
-                &line.layout,
-                position,
-                faded(theme.text, opacity),
-                glyphs,
-                &theme,
-                crate::typing::styler(&line.layout, faded(theme.text, opacity), pose),
-            );
         }
-        // The caret: at the end of the typed text, at the start of the placeholder.
+        // The text shows through a window that stops before the counter and the clear
+        // button; it scrolls to the caret, and a selection is a band behind it. The newest
+        // character slides in while the text fits (ADR-0167).
+        let window = layout.search_text();
+        let type_pose = self.search_type.pose(now_ns, &theme, layout.scale);
+        let fits = self.search.stops().width() <= window.width;
         let caret_alpha = self
             .search_type
             .caret_alpha(now_ns, &theme, !snapshot.search.is_empty());
-        if caret_alpha > 0.0 {
-            let reach = if snapshot.search.is_empty() {
-                0.0
-            } else {
-                self.search.layout.width()
-            };
-            let height = self.search.layout.height();
-            crate::typing::push_caret(
+        let line_y = search.y + (search.height - self.search.line.layout.height()) / 2.0;
+        if fits && !snapshot.search.is_empty() && type_pose != crate::typing::TypePose::SETTLED {
+            // The selection band and the caret, then the text with its pose.
+            self.search.push(
                 shapes,
+                text,
+                glyphs,
                 white,
-                search.x + text_pad + reach,
-                search.y + search.height / 2.0,
-                height,
-                opacity * caret_alpha,
                 &theme,
+                &window,
+                line_y,
+                snapshot.search_scroll,
+                &snapshot.search_sel,
+                Color::TRANSPARENT,
+                Some(caret_alpha),
+                opacity,
+                layout.scale,
+            );
+            let line = &self.search.line;
+            crate::text::push_text_styled(
+                text,
+                &line.layout,
+                [window.x - snapshot.search_scroll, line_y],
+                faded(theme.text, opacity),
+                glyphs,
+                &theme,
+                crate::typing::styler(&line.layout, faded(theme.text, opacity), type_pose),
+            );
+        } else {
+            self.search.push(
+                shapes,
+                text,
+                glyphs,
+                white,
+                &theme,
+                &window,
+                line_y,
+                snapshot.search_scroll,
+                &snapshot.search_sel,
+                faded(theme.text, opacity),
+                Some(caret_alpha),
+                opacity,
                 layout.scale,
             );
         }
@@ -2985,10 +3043,14 @@ impl SettingsView {
             // Two linear fades end to end (dark, a third of it, none): a soft falloff with no
             // bands, over the whole width the list is clipped to.
             let wide = Rect {
-                width: (layout.width() - content.x).max(content.width),
+                // To the panel's right edge, which moves with the panel as it slides away
+                // (`content` is shifted, the panel's own width is not).
+                width: (layout.width() - self.layout.content().x).max(content.width),
                 ..content
             };
-            let alpha = SHADOW_ALPHA * lit * opacity;
+            // It leaves with the panel: gone when the panel is.
+            let open = (1.0 + pose.offset).clamp(0.0, 1.0);
+            let alpha = SHADOW_ALPHA * lit * opacity * open;
             for (from, to, top, bottom) in [(0.0, 0.4, 1.0, 0.3), (0.4, 1.0, 0.3, 0.0)] {
                 let strip = Rect {
                     y: wide.y + from * depth,
@@ -3150,6 +3212,17 @@ impl SettingsView {
         let wave_ns = Theme::ns(theme.settings_wave_ms);
         let stagger = Theme::ns(theme.settings_wave_stagger_ms);
         let rise = theme.settings_wave_rise * scale;
+        // Rows that came into a search's results fade in and rise, shortly.
+        let row_in = self.row_in_ns;
+        let results_ns = Theme::ns(theme.settings_results_ms);
+        let results_rise = theme.settings_results_rise * scale;
+        let arrive = |row: usize| -> (f32, f32) {
+            if ghost || theme.animations == Animations::Off || row_in[row] == u64::MAX {
+                return (0.0, 1.0);
+            }
+            let t = progress(row_in[row], now_ns, results_ns);
+            ((1.0 - ease_out_cubic(t)) * results_rise, ease_out_cubic(t))
+        };
         let wave = |n: usize| -> (f32, f32) {
             if ghost || !wave_on {
                 return (0.0, 1.0);
@@ -3286,9 +3359,15 @@ impl SettingsView {
                 + rate_extra(snapshot, i);
             let (dy, alpha) = wave(ranks[card_n.min(MAX_ROWS - 1)].into());
             card_n += 1;
+            // A card of results that are all new arrives with them.
+            let (arrive_dy, arrive_alpha) = if arrive(first_row).1 < 1.0 && arrive(i).1 < 1.0 {
+                arrive(first_row)
+            } else {
+                (0.0, 1.0)
+            };
             let (shift_first, shift_last) = (self.shift[first_row], self.shift[i]);
-            let layout = &layout.lifted(dy + shift_first);
-            let opacity = opacity * alpha;
+            let layout = &layout.lifted(dy + arrive_dy + shift_first);
+            let opacity = opacity * alpha * arrive_alpha;
             // A card wholly outside the list is left out.
             let mut card = layout.card_with(first, snapshot.heads[first_row], slot, cells);
             // An accordion opening or closing inside the card grows or shrinks it.
@@ -3382,8 +3461,9 @@ impl SettingsView {
                 row_card += 1;
             }
             let (dy, alpha) = wave(ranks[row_card.saturating_sub(1).min(MAX_ROWS - 1)].into());
-            let layout = &layout.lifted(dy + self.shift[i]);
-            let opacity = opacity * alpha;
+            let (arrive_dy, arrive_alpha) = arrive(i);
+            let layout = &layout.lifted(dy + arrive_dy + self.shift[i]);
+            let opacity = opacity * alpha * arrive_alpha;
             let hinted = self.hint_shown(snapshot, i);
             let grow = snapshot.grow[i];
             let renaming = snapshot.rename.is_some_and(|r| r.row == i);
@@ -3914,6 +3994,25 @@ impl SettingsView {
         if t >= 1.0 { 0.0 } else { 1.0 - t }
     }
 
+    /// Notes which rows came into the results this frame: they fade in and rise
+    /// ([`Theme::settings_results_ms`]). When a search starts or ends the whole list is new.
+    /// Does not allocate.
+    fn note_results(&mut self, snapshot: &SettingsSnapshot, now_ns: u64, opened: bool) {
+        let len = snapshot.len.min(MAX_ROWS);
+        let mode_change = self.seen_searching != snapshot.searching && !snapshot.page;
+        let changed = self.marks_seen != snapshot.search;
+        for row in 0..len {
+            let shown = !snapshot.hidden[row];
+            if opened {
+                self.row_in_ns[row] = u64::MAX;
+            } else if shown && (self.seen_hidden[row] || mode_change) && (changed || mode_change) {
+                self.row_in_ns[row] = now_ns;
+            }
+            self.seen_hidden[row] = !shown;
+        }
+        self.seen_searching = snapshot.searching;
+    }
+
     /// The place of each group in the opening wave, by group in list order: 0 for a group out
     /// of view and for the first one in view, 1 for the next one down the list, and so on.
     /// The groups stand in the list by section, not in the order of the rows, so they are
@@ -4000,8 +4099,17 @@ impl SettingsView {
             ) + snapshot.grow[focus].total();
             let row = layout.row_cells(slot, cells);
             let [x, y] = snapshot.pointer;
+            // The reset pill is part of its row: pointing at it keeps the row's band.
+            let content = layout.content();
+            let on_pill = snapshot.reset_row == Some(focus)
+                && snapshot.reset_open
+                && layout.reset_pill(slot, cells).contains(x, y)
+                && y >= content.y
+                && y < content.y + content.height;
             show = layout.fraction(slot, cells) >= WHOLE_ROW
-                && (snapshot.keyboard_focus || (row.contains(x, y) && layout.in_content(x, y)));
+                && (snapshot.keyboard_focus
+                    || on_pill
+                    || (row.contains(x, y) && layout.in_content(x, y)));
         }
         let fade_ns = Theme::ns(self.theme.row_fade_ms);
         self.band_fade

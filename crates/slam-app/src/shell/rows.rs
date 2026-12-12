@@ -1473,6 +1473,8 @@ pub struct Rows {
     short_hints: Vec<bool>,
     /// Per row: the cells its wrapped texts add ([`Rows::set_grows`]).
     grows: Vec<Grow>,
+    /// Per dropdown row: the cells its box grows by for each option shown.
+    option_grows: Vec<Arc<[u8]>>,
 }
 
 /// An option of the output device row (#286).
@@ -1808,6 +1810,7 @@ impl Rows {
             defaults: Box::default(),
             short_hints: Vec::new(),
             grows: Vec::new(),
+            option_grows: Vec::new(),
         }
     }
 
@@ -1850,6 +1853,12 @@ impl Rows {
     /// [`slam_ui::settings_screen::measure_rows`]); [`Rows::refresh`] gives them to the screen.
     pub fn set_grows(&mut self, grows: Vec<Grow>) {
         self.grows = grows;
+    }
+
+    /// Tells how many cells each option of each dropdown makes its box grow by when shown
+    /// ([`slam_ui::settings_screen::measure_options`]).
+    pub fn set_option_grows(&mut self, grows: Vec<Arc<[u8]>>) {
+        self.option_grows = grows;
     }
 
     /// The options of the rows whose lists come from outside, as shown: the displays by
@@ -3005,6 +3014,9 @@ impl Rows {
             screen.set_changed(i, self.is_changed(i, settings));
             screen.set_short_hint(i, self.short_hints.get(i).copied().unwrap_or(false));
             screen.set_grow(i, self.grows.get(i).copied().unwrap_or_default());
+            if let Some(options) = self.option_grows.get(i) {
+                screen.set_option_grows(i, Arc::clone(options));
+            }
             // A toggle shows its description under its name; other rows have a "?" popup.
             if row.hint_key().is_some() && matches!(screen.widget(i), Some(RowWidget::Toggle(_))) {
                 screen.set_hint(i, true);

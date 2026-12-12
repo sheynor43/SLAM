@@ -8,9 +8,11 @@ use slam_render::shape::ShapeBatch;
 use slam_render::sprite::SpriteBatch;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
+use super::edit::EditKey;
+use super::edit_line::{EditLineView, follow};
 use super::focus::push_focus_ring_rounded;
 use super::value_edit::ValueEdit;
-use super::{Look, TEXT_CAPACITY, draw, push_left, push_right};
+use super::{Look, TEXT_CAPACITY, draw, push_left};
 use crate::anim::{Towards, ease_out_cubic, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
@@ -175,6 +177,8 @@ pub enum SliderInput {
     EraseWord,
     /// Escape while typing: drops the typed text.
     Back,
+    /// An arrow, Delete, selecting or placing the caret while typing.
+    Edit(EditKey),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -506,6 +510,21 @@ impl Slider {
         self.edit.as_ref().map(ValueEdit::as_str)
     }
 
+    /// The value being typed, with its caret and selection.
+    pub fn edit(&self) -> Option<&ValueEdit> {
+        self.edit.as_ref()
+    }
+
+    /// Pastes `text` into the value being typed (what is no part of a number is left out).
+    /// Returns whether the text changed.
+    pub fn paste_edit(&mut self, text: &str) -> bool {
+        let done = self.edit.as_mut().is_some_and(|e| e.paste(text));
+        if done {
+            self.invalid = false;
+        }
+        done
+    }
+
     /// Starts typing the value, showing the current one (the first key replaces it).
     pub fn begin_edit(&mut self) {
         self.dragging = false;
@@ -569,6 +588,11 @@ impl Slider {
                     self.invalid = false;
                     return None;
                 }
+                SliderInput::Edit(key) => {
+                    edit.edit(key);
+                    self.invalid = false;
+                    return None;
+                }
                 SliderInput::Activate => return self.commit_edit(),
                 // A press on the value text keeps typing; elsewhere it ends the typing and
                 // goes on as a press.
@@ -601,6 +625,7 @@ impl Slider {
             SliderInput::Type(_)
             | SliderInput::Erase
             | SliderInput::EraseWord
+            | SliderInput::Edit(_)
             | SliderInput::Back => None,
             // A rate slider's arrows go from notch to notch, Shift by one hertz.
             SliderInput::Decrease | SliderInput::Increase if self.rate.is_some() => {
@@ -713,10 +738,11 @@ pub struct SliderView {
     value_line: Line,
     charset: Line,
     /// The text being typed, laid out, and what it did last (the caret's blink).
-    edit_line: Line,
+    edit_line: EditLineView,
+    /// Where the typed text is scrolled to in its chip, pixels.
+    edit_scroll: f32,
     edit_type: crate::typing::TypeFeedback,
     editing: bool,
-    edit_scale: f32,
     /// How far the knob is grabbed, 0 to 1: its ring and the value bubble show.
     grab: Towards,
     was_dragging: bool,
@@ -746,8 +772,6 @@ impl SliderView {
     ) -> SliderView {
         let mut value_line = Line::new("");
         value_line.text.reserve(TEXT_CAPACITY);
-        let mut edit_line = Line::new("");
-        edit_line.text.reserve(super::value_edit::EDIT_CAPACITY);
         let mut charset = Line::new(VALUE_CHARS);
         charset.text.push_str(unit);
         let mut view = SliderView {
@@ -761,10 +785,10 @@ impl SliderView {
             shown: None,
             value_line,
             charset,
-            edit_line,
+            edit_line: EditLineView::new(),
+            edit_scroll: 0.0,
             edit_type: crate::typing::TypeFeedback::new(),
             editing: false,
-            edit_scale: 0.0,
             grab: Towards::default(),
             was_dragging: false,
             released_ns: None,
@@ -1280,45 +1304,56 @@ impl SliderView {
             );
             return;
         };
-        // Typing the value: a field over the value text, the typed text and a caret.
+        // Typing the value: the typed text in the chip with its selection and caret.
         if !self.editing {
             self.editing = true;
             self.edit_type = crate::typing::TypeFeedback::new();
             self.edit_type.reset(now_ns);
-            self.edit_line.text.clear();
+            self.edit_scroll = 0.0;
         }
         self.edit_type.observe(typed, now_ns);
-        if self.edit_line.text != typed || layout.scale != self.edit_scale {
-            self.edit_line.text.clear();
-            self.edit_line.text.push_str(typed);
-            let face = theme.caption_face(layout.scale);
-            self.type_setter.lay_out_face(&mut self.edit_line, face);
-            self.edit_scale = layout.scale;
-        }
-        push_right(
-            text,
-            &self.edit_line,
-            &layout.value,
-            layout.value_pad,
-            faded(theme.text, opacity),
-            glyphs,
-            theme,
+        let face = theme.caption_face(layout.scale);
+        self.edit_line.sync(&mut self.type_setter, face, typed);
+        let selection = slider.edit().map(|e| *e.selection()).unwrap_or_default();
+        let window = Rect {
+            x: layout.value.x + layout.value_pad,
+            width: (layout.value.width - 2.0 * layout.value_pad).max(0.0),
+            ..layout.value
+        };
+        let stops = self.edit_line.stops();
+        // The text sits at the chip's right end while it fits, and scrolls to the caret
+        // when it does not.
+        self.edit_scroll = follow(
+            self.edit_scroll,
+            stops.x(selection.head()),
+            stops.width(),
+            window.width,
+            2.0 * s,
         );
+        let spare = (window.width - stops.width()).max(0.0);
+        let scroll = if spare > 0.0 {
+            -spare
+        } else {
+            self.edit_scroll
+        };
+        let height = self.edit_line.line.layout.height();
         // The value being edited is always in use.
         let caret_alpha = self.edit_type.caret_alpha(now_ns, theme, true);
-        if caret_alpha > 0.0 {
-            let end = layout.value.x + layout.value.width - layout.value_pad;
-            crate::typing::push_caret(
-                shapes,
-                white,
-                end + s,
-                layout.value.y + layout.value.height / 2.0,
-                self.edit_line.layout.height().max(theme.caption_size * s),
-                opacity * caret_alpha,
-                theme,
-                s,
-            );
-        }
+        self.edit_line.push(
+            shapes,
+            text,
+            glyphs,
+            white,
+            theme,
+            &window,
+            layout.value.y + (layout.value.height - height) / 2.0,
+            scroll,
+            &selection,
+            faded(theme.text, opacity),
+            Some(caret_alpha),
+            opacity,
+            s,
+        );
     }
 }
 

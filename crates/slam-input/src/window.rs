@@ -33,6 +33,7 @@ use sdl3_sys::video::{
     SDL_Window, SDL_WindowFlags,
 };
 
+use crate::clipboard::{CLIPBOARD_CODE, Clipboard, Shared as ClipboardShared};
 use crate::dialog::{self, FolderDialog};
 use crate::displays::{self, DisplaysCallback};
 use crate::drop::{DropCallback, drop_path};
@@ -119,6 +120,8 @@ pub struct InputWindow {
     /// The SDL event type that wakes the window for a new [`WindowState`]; 0 when none
     /// could be registered.
     wake_event: u32,
+    /// What [`Clipboard`] handles ask, served on this thread.
+    clipboard: Arc<ClipboardShared>,
     /// Mode, display and sizes, set by any thread (ADR-0070).
     window_settings: WindowSettings,
     /// The [`WindowState`] word applied last, or reported by the window itself.
@@ -446,6 +449,7 @@ impl InputWindow {
             relative,
             dialog_event,
             wake_event,
+            clipboard: Arc::default(),
             state_applied: window_settings.word(),
             minimise_applied: None,
             borderless_hack: false,
@@ -989,6 +993,15 @@ impl InputWindow {
         }
     }
 
+    /// A handle that copies to and pastes from the clipboard from any thread.
+    pub fn clipboard(&self) -> Clipboard {
+        Clipboard::linked(
+            Arc::clone(&self.clipboard),
+            Arc::clone(&self.alive),
+            self.wake_event,
+        )
+    }
+
     /// A handle that shows the OS folder picker over this window (ADR-0064).
     pub fn folder_dialog(&self) -> FolderDialog {
         FolderDialog::new(Arc::clone(&self.alive), self.dialog_event)
@@ -1062,7 +1075,9 @@ impl InputWindow {
                 // A WindowSettings wake-up (its new state is applied at the loop's top) or a
                 // RaiseHandle request.
                 // SAFETY: events of this registered type are pushed only as `user` events.
-                if unsafe { event.user.code } == RAISE_CODE {
+                if unsafe { event.user.code } == CLIPBOARD_CODE {
+                    self.clipboard.serve();
+                } else if unsafe { event.user.code } == RAISE_CODE {
                     // A minimised window (fullscreen after alt-tab) is restored first: raising
                     // alone does not show it on every backend.
                     // SAFETY: `self.window` is valid; this is the thread that owns it.

@@ -22,6 +22,7 @@ use crate::menu::view::{Face, Line, Typesetter};
 use crate::theme::{
     SETTINGS_CARD_RADIUS, SETTINGS_ICON_RADIUS, SETTINGS_TILE_RADIUS, Theme, faded,
 };
+use crate::widgets::edit_line::{EditLineView, follow};
 use crate::widgets::{ButtonIcon, Look, ToggleLayout, ToggleView, draw, push_left};
 
 pub use slam_text::Icon;
@@ -57,6 +58,9 @@ pub(super) struct TabletView {
     icon: Option<Icon>,
     icons: [Option<Icon>; 2],
     scratch: String,
+    /// The number being typed, and how far it is scrolled in its field.
+    edit_line: EditLineView,
+    edit_scroll: f32,
     /// How open a filter header is, 0 to 1.
     pub expand: Towards,
     toggle: Option<ToggleView>,
@@ -139,6 +143,8 @@ impl TabletView {
             icon: msdf(row.icon),
             icons: slot_icons,
             scratch: String::with_capacity(TEXT_CAPACITY),
+            edit_line: EditLineView::new(),
+            edit_scroll: 0.0,
             expand: Towards::default(),
             toggle: (kind == TabletKind::Filter).then(|| ToggleView::new(theme)),
             hover: [Towards::default(); 3],
@@ -776,18 +782,10 @@ impl TabletView {
         };
         for i in 0..count {
             let rect = layout.number_field(slot, n.count, i);
-            // The value as shown, or as typed; laid out again only when it changed.
-            self.scratch.clear();
+            // The value as shown; the one being typed is drawn below with its caret.
             let editing = n.editing().filter(|(f, _)| *f == i);
-            match editing {
-                Some((_, typed)) => {
-                    self.scratch.push_str(typed);
-                    self.scratch.push('|');
-                }
-                None => {
-                    let _ = write!(self.scratch, "{:.*}", usize::from(n.decimals), n.values[i]);
-                }
-            }
+            self.scratch.clear();
+            let _ = write!(self.scratch, "{:.*}", usize::from(n.decimals), n.values[i]);
             let value = &mut self.lines[count + i];
             if value.text != self.scratch {
                 value.text.clear();
@@ -808,10 +806,44 @@ impl TabletView {
             }
             let caption = layout.number_caption(slot, n.count, i);
             p.line(&self.lines[i], &caption, 0.5 * cell, theme.disabled_text);
-            let value = &self.lines[count + i];
-            p.line(value, &rect, 1.25 * cell, theme.text);
             let unit = &self.lines[2 * count];
             let at = rect.width - unit.layout.width() - 1.25 * cell;
+            if let (Some(edit), Some(_)) = (n.edit(), editing) {
+                // The typed text in a window that stops before the unit.
+                self.edit_line.sync(ts, face, edit.as_str());
+                let window = Rect {
+                    x: rect.x + 1.25 * cell,
+                    width: (at - 1.25 * cell - 0.5 * cell).max(0.0),
+                    ..rect
+                };
+                let stops = self.edit_line.stops();
+                self.edit_scroll = follow(
+                    self.edit_scroll,
+                    stops.x(edit.selection().head()),
+                    stops.width(),
+                    window.width,
+                    2.0 * p.scale,
+                );
+                let y = rect.y + (rect.height - self.edit_line.line.layout.height()) / 2.0;
+                self.edit_line.push(
+                    p.shapes,
+                    p.text,
+                    p.glyphs,
+                    p.white,
+                    &theme,
+                    &window,
+                    y,
+                    self.edit_scroll,
+                    edit.selection(),
+                    faded(theme.text, p.opacity),
+                    Some(1.0),
+                    p.opacity,
+                    p.scale,
+                );
+            } else {
+                let value = &self.lines[count + i];
+                p.line(value, &rect, 1.25 * cell, theme.text);
+            }
             p.line(unit, &rect, at, theme.disabled_text);
         }
     }

@@ -4,31 +4,52 @@
 
 use std::fmt;
 
+use super::edit::{EditBuffer, EditKey, Selection};
+
 /// The most characters of an edit.
 pub const EDIT_CAPACITY: usize = 24;
 
-/// A number being typed. Starts "fresh": the first key replaces what was shown (as a
-/// selected text would), later ones append.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A number being typed. Starts with all of the shown text selected: the first key replaces
+/// it, as in a browser's text box; the arrows, Home and End, Shift and the clipboard work as
+/// everywhere ([`Selection`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ValueEdit {
     buf: [u8; EDIT_CAPACITY],
     len: u8,
-    fresh: bool,
+    sel: Selection,
+    /// How far the text is scrolled in its chip, pixels: the view keeps it.
+    scroll: f32,
+}
+
+/// Whether `text` is made of what a number is: digits, one point, a minus first.
+fn acceptable(text: &[u8]) -> bool {
+    let mut points = 0;
+    text.iter().enumerate().all(|(i, b)| match b {
+        b'0'..=b'9' => true,
+        b'.' => {
+            points += 1;
+            points == 1
+        }
+        b'-' => i == 0,
+        _ => false,
+    })
 }
 
 impl ValueEdit {
-    /// An edit that shows `text` (cut to the capacity); the first key replaces it.
+    /// An edit that shows `text` (cut to the capacity), all selected.
     pub fn new(text: &str) -> ValueEdit {
         let mut edit = ValueEdit {
             buf: [0; EDIT_CAPACITY],
             len: 0,
-            fresh: true,
+            sel: Selection::default(),
+            scroll: 0.0,
         };
         for c in text.chars() {
             if !edit.push(c) {
                 break;
             }
         }
+        edit.select_all();
         edit
     }
 
@@ -45,8 +66,14 @@ impl ValueEdit {
                 edit.len -= 1;
             }
         }
-        edit.fresh = true;
+        edit.select_all();
         edit
+    }
+
+    fn select_all(&mut self) {
+        let mut sel = Selection::default();
+        sel.select_all(self.as_str());
+        self.sel = sel;
     }
 
     fn last(&self) -> Option<u8> {
@@ -59,9 +86,27 @@ impl ValueEdit {
         std::str::from_utf8(&self.buf[..usize::from(self.len)]).unwrap_or("")
     }
 
-    /// Nothing has been typed yet: the next key replaces the text.
+    /// All the text is selected: the next key replaces it.
     pub fn is_fresh(&self) -> bool {
-        self.fresh
+        self.len > 0 && self.sel.range() == (0, usize::from(self.len))
+    }
+
+    pub fn selection(&self) -> &Selection {
+        &self.sel
+    }
+
+    /// The selected text (what Ctrl+C copies).
+    pub fn selected_text(&self) -> &str {
+        self.sel.selected(self.as_str())
+    }
+
+    /// The scroll the view keeps (pixels).
+    pub fn scroll(&self) -> f32 {
+        self.scroll
+    }
+
+    pub fn set_scroll(&mut self, scroll: f32) {
+        self.scroll = scroll;
     }
 
     fn push(&mut self, c: char) -> bool {
@@ -74,50 +119,82 @@ impl ValueEdit {
     }
 
     /// Types `c`: a digit; `.` or `,` (one, as a point); `-` (only first). Anything else is
-    /// refused. Returns whether the text changed.
+    /// refused. Replaces the selection. Returns whether the text changed.
     pub fn type_char(&mut self, c: char) -> bool {
         let c = if c == ',' { '.' } else { c };
-        let ok = match c {
-            '0'..='9' => true,
-            '.' => self.fresh || !self.as_str().contains('.'),
-            '-' => self.fresh || self.len == 0,
-            _ => false,
-        };
-        if !ok {
-            return false;
+        let mut sel = self.sel;
+        let mut utf8 = [0u8; 4];
+        let done = sel.insert(self, c.encode_utf8(&mut utf8));
+        if done {
+            self.sel = sel;
         }
-        if self.fresh {
-            self.len = 0;
-            self.fresh = false;
-        }
-        self.push(c)
+        done
     }
 
-    /// Backspace: erases the last character (all of a fresh text). Returns whether the
-    /// text changed.
+    /// Pastes `text`: what is not part of a number is left out (`,` is a point). Returns
+    /// whether the text changed.
+    pub fn paste(&mut self, text: &str) -> bool {
+        let mut changed = false;
+        for c in text.chars() {
+            changed |= self.type_char(c);
+        }
+        changed
+    }
+
+    /// Backspace: erases the selection, else the character before the caret. Returns
+    /// whether the text changed.
     pub fn erase(&mut self) -> bool {
-        if self.fresh {
-            return self.erase_all();
-        }
-        if self.len == 0 {
-            return false;
-        }
-        self.len -= 1;
-        true
+        let mut sel = self.sel;
+        let done = sel.erase(self, true, false);
+        self.sel = sel;
+        done
     }
 
     /// Ctrl+Backspace: a number is one word, so it all goes.
     pub fn erase_all(&mut self) -> bool {
-        self.fresh = false;
         let changed = self.len != 0;
         self.len = 0;
+        self.sel = Selection::default();
         changed
+    }
+
+    /// An editing key that is not typing. Returns whether the text changed.
+    pub fn edit(&mut self, key: EditKey) -> bool {
+        let mut sel = self.sel;
+        let done = key.apply(&mut sel, self);
+        self.sel = sel;
+        done
     }
 
     /// The typed number, `None` for text that is no number yet (`""`, `"-"`, `"."`).
     pub fn parse(&self) -> Option<f64> {
         let value: f64 = self.as_str().parse().ok()?;
         value.is_finite().then_some(value)
+    }
+}
+
+impl EditBuffer for ValueEdit {
+    fn text(&self) -> &str {
+        self.as_str()
+    }
+
+    fn replace(&mut self, from: usize, to: usize, with: &str) -> bool {
+        let len = usize::from(self.len);
+        if from > to || to > len || len - (to - from) + with.len() > EDIT_CAPACITY {
+            return false;
+        }
+        let mut next = [0u8; EDIT_CAPACITY];
+        let mut n = 0;
+        for part in [&self.buf[..from], with.as_bytes(), &self.buf[to..len]] {
+            next[n..n + part.len()].copy_from_slice(part);
+            n += part.len();
+        }
+        if !acceptable(&next[..n]) {
+            return false;
+        }
+        self.buf = next;
+        self.len = n as u8;
+        true
     }
 }
 
@@ -196,6 +273,39 @@ mod tests {
     fn the_buffer_is_bounded() {
         let long = "1".repeat(100);
         assert_eq!(typed(&long).as_str().len(), EDIT_CAPACITY);
+    }
+
+    #[test]
+    fn the_caret_edits_in_the_middle_and_a_selection_is_replaced() {
+        use super::super::edit::Move;
+        let mut edit = ValueEdit::new("1234");
+        edit.edit(EditKey::Move {
+            by: Move::Home,
+            extend: false,
+        });
+        edit.edit(EditKey::Move {
+            by: Move::Right,
+            extend: true,
+        });
+        assert_eq!(edit.selected_text(), "1");
+        assert!(edit.type_char('9'));
+        assert_eq!(edit.as_str(), "9234");
+        assert!(edit.edit(EditKey::Delete { word: false }));
+        assert_eq!(edit.as_str(), "934");
+        // A minus only goes first, a point only once.
+        assert!(!edit.type_char('-'));
+        assert!(edit.type_char('.'));
+        assert!(!edit.type_char('.'));
+        assert_eq!(edit.as_str(), "9.34");
+    }
+
+    #[test]
+    fn a_paste_keeps_what_a_number_is_made_of() {
+        let mut edit = ValueEdit::new("5");
+        assert!(edit.paste(" -1,5 kg"));
+        assert_eq!(edit.as_str(), "-1.5");
+        assert_eq!(edit.parse(), Some(-1.5));
+        assert!(!ValueEdit::new("").paste("abc"));
     }
 
     #[test]

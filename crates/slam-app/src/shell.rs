@@ -182,7 +182,11 @@ const WINDOW_SAVE_DELAY_NS: u64 = 500_000_000;
 // USB HID usage ids, as `SDL_Scancode`.
 const KEY_ENTER: u16 = 40;
 const KEY_ESCAPE: u16 = 41;
+const KEY_A: u16 = 4;
+const KEY_C: u16 = 6;
 const KEY_R: u16 = 21;
+const KEY_V: u16 = 25;
+const KEY_X: u16 = 27;
 const KEY_BACKSPACE: u16 = 42;
 const KEY_F1: u16 = 58;
 const KEY_F3: u16 = 60;
@@ -502,6 +506,10 @@ pub struct ShellState {
     audio_rate: u32,
     /// The fonts the settings panel's hints are measured with, to size its rows.
     fonts: Option<Arc<FontRegistry>>,
+    /// Measures the settings panel's text fields for the pointer and the scrolling.
+    edit_measure: Option<slam_ui::settings_screen::EditMeasure>,
+    /// Copies to and pastes from the system clipboard (through the window's thread).
+    clipboard: slam_input::Clipboard,
     /// The "Tablet" section: OpenTabletDriver through its daemon (ADR-0166).
     otd: otd::OtdSection,
     /// The window's pointer and place on the desktop, for the tablet page's pen dot.
@@ -723,6 +731,8 @@ impl ShellState {
             rows: Rows::new(&Settings::default()),
             audio_rate: 0,
             fonts: None,
+            edit_measure: None,
+            clipboard: slam_input::Clipboard::default(),
             pointer: None,
             otd: otd::OtdSection::new(Dirs::detect().map(|dirs| otd::presets::file_in(&dirs.data))),
             editing: None,
@@ -1220,7 +1230,17 @@ impl ShellState {
     /// A shell that measures the settings panel's hints with `fonts`, so that a toggle's row
     /// is as tall as its hint's lines.
     pub fn with_fonts(mut self, fonts: Arc<FontRegistry>) -> ShellState {
+        self.edit_measure = Some(slam_ui::settings_screen::EditMeasure::new(
+            Arc::clone(&fonts),
+            &self.theme,
+        ));
         self.fonts = Some(fonts);
+        self
+    }
+
+    /// A shell that copies to and pastes from the system clipboard through `clipboard`.
+    pub fn with_clipboard(mut self, clipboard: slam_input::Clipboard) -> ShellState {
+        self.clipboard = clipboard;
         self
     }
 
@@ -1250,6 +1270,13 @@ impl ShellState {
             &labels,
         );
         self.rows.set_grows(grows);
+        let options = slam_ui::settings_screen::measure_options(
+            Arc::clone(fonts),
+            &self.settings_layout,
+            &specs,
+            &labels,
+        );
+        self.rows.set_option_grows(options);
     }
 
     /// A shell whose settings screen offers the output devices the backend lists (#286).
@@ -2420,6 +2447,49 @@ impl ShellState {
         }
     }
 
+    /// The keys of a text box in the settings panel (Ctrl+A/C/X/V, Home, End, Delete, Ctrl
+    /// with the arrows): what is not typing. The plain arrows, with and without Shift, go
+    /// the usual way; the panel decides whether they move a caret.
+    fn text_key(&self, kind: InputKind) -> Option<ScreenInput> {
+        use slam_ui::widgets::{EditKey, Move};
+        let (scancode, repeat) = match kind {
+            InputKind::Key {
+                scancode,
+                down: true,
+            } => (scancode, false),
+            InputKind::KeyRepeat { scancode } => (scancode, true),
+            _ => return None,
+        };
+        let mods = self.mods();
+        let (ctrl, shift) = (mods.contains(Mods::CTRL), mods.contains(Mods::SHIFT));
+        let panel = self.panel.as_ref()?;
+        let caret = panel.screen.has_caret();
+        let word = ctrl;
+        match scancode {
+            KEY_A if ctrl && !repeat => Some(ScreenInput::Edit(EditKey::SelectAll)),
+            KEY_C if ctrl && !repeat => Some(ScreenInput::Copy),
+            KEY_X if ctrl && !repeat => Some(ScreenInput::Cut),
+            KEY_V if ctrl && !repeat => Some(ScreenInput::Paste),
+            KEY_HOME => Some(ScreenInput::Edit(EditKey::Move {
+                by: Move::Home,
+                extend: shift,
+            })),
+            KEY_END => Some(ScreenInput::Edit(EditKey::Move {
+                by: Move::End,
+                extend: shift,
+            })),
+            KEY_DELETE if caret => Some(ScreenInput::Edit(EditKey::Delete { word })),
+            KEY_LEFT | KEY_RIGHT if ctrl => Some(ScreenInput::Edit(EditKey::Move {
+                by: match (scancode == KEY_LEFT, word) {
+                    (true, _) => Move::WordLeft,
+                    (false, _) => Move::WordRight,
+                },
+                extend: shift,
+            })),
+            _ => None,
+        }
+    }
+
     /// The input of the screens, as the song select (the larger set) understands it, and
     /// the key only the results use.
     fn screen_input(&mut self, kind: InputKind) -> Option<ScreenInput> {
@@ -2484,6 +2554,11 @@ impl ShellState {
                 return Some(ScreenInput::SkinKey(switch));
             }
             _ => {}
+        }
+        if self.settings_open()
+            && let Some(input) = self.text_key(kind)
+        {
+            return Some(input);
         }
         // Delete held on a changed row of the settings panel resets it, as holding its reset
         // button does.
@@ -2983,6 +3058,7 @@ impl ShellState {
                         .input(SettingsInput::Type(c), &self.settings_layout);
                 }
             }
+            self.sync_text_fields();
             return;
         }
         if matches!(self.stack.top(), AppScreen::SkinBuilder(_)) {
@@ -3012,9 +3088,17 @@ impl ShellState {
     /// Gives `input` to the open settings panel: its screen, laid out where the panel is
     /// now, or, outside the panel, a press and release that close it (ADR-0095).
     fn panel_input(&mut self, input: ScreenInput, now_ns: u64) {
+        if input == ScreenInput::Paste {
+            // The window's thread reads the clipboard; the text comes back to `tick`.
+            self.clipboard.request_paste();
+            return;
+        }
         let Some(panel) = &mut self.panel else {
             return;
         };
+        panel
+            .screen
+            .set_shift(mods_of(self.modifiers).contains(Mods::SHIFT));
         let width = self.settings_layout.width();
         let shift = panel.motion.shift(now_ns, width);
         let outside = |x: f32| x >= width + shift;
@@ -3052,7 +3136,22 @@ impl ShellState {
                 other => other,
             })
             .and_then(|input| panel.screen.input(input, &layout));
+        self.sync_text_fields();
         self.settings_action(action, now_ns);
+    }
+
+    /// After the panel's text fields changed: measures them, and hands what a copy or cut
+    /// selected to the clipboard.
+    fn sync_text_fields(&mut self) {
+        let Some(panel) = &mut self.panel else {
+            return;
+        };
+        if let Some(measure) = &mut self.edit_measure {
+            measure.sync(&mut panel.screen, &self.settings_layout);
+        }
+        if let Some(clip) = panel.screen.take_clip() {
+            self.clipboard.copy(clip.as_str());
+        }
     }
 
     /// Does what the settings screen asked for: an edit, a press, the close.
@@ -3668,6 +3767,12 @@ impl ShellState {
             }
         }
         let layout = self.settings_layout;
+        if let Some(text) = self.clipboard.take_paste()
+            && let Some(panel) = &mut self.panel
+        {
+            panel.screen.paste(&text);
+            self.sync_text_fields();
+        }
         if let Some(panel) = &mut self.panel {
             // The list scrolls smoothly (ADR-0133).
             let confirmed = panel.screen.tick(now_ns, &layout);
@@ -3719,6 +3824,13 @@ enum ScreenInput {
     MenuHotkey(slam_ui::menu::MenuItem),
     /// A skin key, on any screen the scope allows (ADR-0201).
     SkinKey(skin_keys::SkinSwitch),
+    /// An editing key of a text field of the settings panel (Ctrl+arrows, Home, End, Delete,
+    /// Ctrl+A).
+    Edit(slam_ui::widgets::EditKey),
+    /// Ctrl+C, Ctrl+X and Ctrl+V in the settings panel.
+    Copy,
+    Cut,
+    Paste,
 }
 
 impl ScreenInput {
@@ -3772,6 +3884,10 @@ fn settings_input(input: ScreenInput) -> Option<SettingsInput> {
         ScreenInput::ResetRowRelease => SettingsInput::ResetRowRelease,
         ScreenInput::Capture(key) => SettingsInput::Captured(key),
         ScreenInput::Clear => SettingsInput::Clear,
+        ScreenInput::Edit(key) => SettingsInput::Edit(key),
+        ScreenInput::Copy => SettingsInput::Copy,
+        ScreenInput::Cut => SettingsInput::Cut,
+        ScreenInput::Paste => return None,
         ScreenInput::Retry
         | ScreenInput::ModSpeed(_)
         | ScreenInput::ApproachRate(_)
@@ -3912,6 +4028,10 @@ fn results_input(input: ScreenInput) -> Option<ResultsInput> {
         | ScreenInput::ResetRowRelease
         | ScreenInput::Capture(_)
         | ScreenInput::Clear
+        | ScreenInput::Edit(_)
+        | ScreenInput::Copy
+        | ScreenInput::Cut
+        | ScreenInput::Paste
         | ScreenInput::ModSpeed(_)
         | ScreenInput::ApproachRate(_)
         | ScreenInput::Rescan
@@ -7067,7 +7187,8 @@ fn run_with<B: render::Backend>(
         )
         .with_devices(output_devices(&settings.audio))
         .with_fonts(Arc::clone(&registry))
-        .with_pointer(window.pointer());
+        .with_pointer(window.pointer())
+        .with_clipboard(window.clipboard());
     state.set_localizer(Arc::clone(&localizer));
     // The intro flies into the menu's title, in the language the menu opens in (ADR-0114).
     let intro_title = settings

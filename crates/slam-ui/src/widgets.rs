@@ -20,6 +20,8 @@ use crate::theme::{Theme, faded};
 pub mod badge;
 pub mod button;
 pub mod dropdown;
+pub mod edit;
+pub(crate) mod edit_line;
 pub mod focus;
 pub mod hold;
 pub mod keybind;
@@ -40,6 +42,8 @@ pub use button::{
 pub use dropdown::{
     Dropdown, DropdownAction, DropdownInput, DropdownLayout, DropdownView, MAX_VISIBLE_OPTIONS,
 };
+pub use edit::{EditBuffer, EditKey, Move, Selection};
+pub use edit_line::{Stops, follow};
 pub use focus::{
     DASHED_OUTLINE_MAX, push_changed_dot, push_dashed_outline, push_focus_ring,
     push_focus_ring_rounded,
@@ -619,6 +623,8 @@ pub(crate) fn push_right(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_text;
 
 #[cfg(test)]
 mod look_tests {

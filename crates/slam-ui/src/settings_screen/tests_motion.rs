@@ -53,6 +53,26 @@ fn dropdown(options: usize) -> RowSpec {
 
 /// Pushes `snapshot` at `now_ns` into fresh batches; the view keeps what it animates.
 fn push(view: &mut SettingsView, snapshot: &SettingsSnapshot, now_ns: u64) -> ShapeBatch {
+    push_at(view, snapshot, now_ns, 0.0)
+}
+
+/// [`push`] with the panel moved by `offset` of its width (-1: out of the screen).
+fn push_at(
+    view: &mut SettingsView,
+    snapshot: &SettingsSnapshot,
+    now_ns: u64,
+    offset: f32,
+) -> ShapeBatch {
+    push_split(view, snapshot, now_ns, offset).0
+}
+
+/// [`push_at`] with the layers the application draws ([`PanelLayers`]).
+fn push_split(
+    view: &mut SettingsView,
+    snapshot: &SettingsSnapshot,
+    now_ns: u64,
+    offset: f32,
+) -> (ShapeBatch, PanelLayers) {
     use slam_render::atlas::{AtlasRegion, UvRect};
     use slam_render::hal::Origin;
     use slam_render::textures::TextureId;
@@ -73,7 +93,7 @@ fn push(view: &mut SettingsView, snapshot: &SettingsSnapshot, now_ns: u64) -> Sh
     };
     let mut shapes = ShapeBatch::with_capacity(4096);
     let mut text = SpriteBatch::with_capacity(4096);
-    view.push(
+    let layers = view.push(
         &mut shapes,
         &mut text,
         &mut glyphs,
@@ -82,13 +102,13 @@ fn push(view: &mut SettingsView, snapshot: &SettingsSnapshot, now_ns: u64) -> Sh
         snapshot,
         crate::screen::Pose {
             opacity: 1.0,
-            offset: 0.0,
+            offset,
             scale: 1.0,
         },
         white,
         now_ns,
     );
-    shapes
+    (shapes, layers)
 }
 
 /// Pushes a frame every 100 ms from `from` to `to`, as the shell draws every frame (a gap
@@ -317,7 +337,7 @@ fn measuring_finds_the_names_and_values_that_wrap() {
         ],
         ..SettingsLabels::default()
     };
-    let grows = measure_rows(registry, &layout, &rows, &labels);
+    let grows = measure_rows(Arc::clone(&registry), &layout, &rows, &labels);
     assert_eq!(grows.len(), rows.len());
     assert_eq!(grows[0], Grow::default());
     assert_eq!(
@@ -325,8 +345,19 @@ fn measuring_finds_the_names_and_values_that_wrap() {
         "a long toggle name takes two lines"
     );
     assert_eq!(grows[2], Grow::default());
-    assert_eq!(grows[3].value, LINE_CELLS, "the longest option wraps");
+    assert_eq!(
+        grows[3].value, 0,
+        "a dropdown's height follows its shown option"
+    );
     assert_eq!(grows[3].label, 0);
+    let options = measure_options(Arc::clone(&registry), &layout, &rows, &labels);
+    assert_eq!(&*options[2], &[0, 0][..], "short options add nothing");
+    assert_eq!(
+        &*options[3],
+        &[0, LINE_CELLS][..],
+        "only the long option wraps"
+    );
+    assert!(options[1].is_empty(), "a toggle has no options");
     assert_eq!(grows[4].label, LINE_CELLS);
     assert_eq!(grows[4].value, 0);
 }
@@ -709,4 +740,278 @@ fn the_strip_badges_have_no_pop_when_reduced_or_off() {
     let off = base.with_animations(Animations::Off, 1.0);
     assert!(off.settings_badge_ms < 0.01);
     assert!(base.settings_badge_from < 1.0);
+}
+
+/// Where the cards are and how opaque: the vertices of the shapes in the cards' colour, as
+/// (the sum of their y, the sum of their opacity).
+fn cards(shapes: &ShapeBatch, theme: &Theme) -> (f32, f32) {
+    let colour = theme.settings().bg[1];
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+    shapes
+        .vertices()
+        .iter()
+        .filter(|v| {
+            near(v.colour[0], colour.r)
+                && near(v.colour[1], colour.g)
+                && near(v.colour[2], colour.b)
+        })
+        .fold((0.0, 0.0), |(y, a), v| (y + v.position[1], a + v.colour[3]))
+}
+
+/// A panel with two rows, opened and settled, whose search then brings them into results.
+fn searched(theme: Theme) -> (SettingsView, SettingsSnapshot) {
+    let rows = [slider(), slider()];
+    let mut s = SettingsScreen::new(&rows, 1);
+    s.set_search_texts(Arc::from([
+        Box::<str>::from("volume"),
+        Box::<str>::from("music"),
+    ]));
+    let labels = [("Volume", &[][..]), ("Music", &[][..])];
+    let mut view = view_of(&rows, theme, &labels);
+    let before = s.snapshot();
+    run(&mut view, &before, 1000 * MS, 4000 * MS);
+    s.input(SettingsInput::Type('v'), &layout());
+    (view, s.snapshot())
+}
+
+const START: u64 = 4100 * MS;
+
+#[test]
+fn rows_that_a_search_brings_in_fade_in_and_rise_shortly() {
+    let t = theme();
+    let (mut view, after) = searched(t);
+    let first = cards(&push(&mut view, &after, START), &t);
+    let mid = cards(&push(&mut view, &after, START + 60 * MS), &t);
+    let end = cards(&push(&mut view, &after, START + 160 * MS), &t);
+    let settled = cards(
+        &run(&mut view, &after, START + 260 * MS, START + 1000 * MS),
+        &t,
+    );
+    assert!(
+        first.1 < mid.1 && mid.1 < end.1,
+        "fading in: {first:?} {mid:?} {end:?}"
+    );
+    assert!(
+        first.0 > mid.0 && mid.0 > end.0,
+        "rising: {first:?} {mid:?} {end:?}"
+    );
+    // Done within the token's length, with no layout jump after it.
+    assert!(
+        (end.1 - settled.1).abs() < 1e-3 * settled.1,
+        "{end:?} {settled:?}"
+    );
+    assert!(
+        (end.0 - settled.0).abs() < 1e-3 * settled.0,
+        "{end:?} {settled:?}"
+    );
+    assert!(
+        t.settings_results_ms <= 150.0,
+        "{} ms",
+        t.settings_results_ms
+    );
+}
+
+#[test]
+fn the_results_fade_follows_the_animation_speed_and_mode() {
+    // Twice as fast: over at 70 ms.
+    let fast = theme().with_animations(Animations::Full, 2.0);
+    let (mut view, after) = searched(fast);
+    push(&mut view, &after, START);
+    let at_70 = cards(&push(&mut view, &after, START + 70 * MS), &fast);
+    let settled = cards(
+        &run(&mut view, &after, START + 170 * MS, START + 1000 * MS),
+        &fast,
+    );
+    assert!(
+        (at_70.1 - settled.1).abs() < 1e-3 * settled.1,
+        "{at_70:?} {settled:?}"
+    );
+    // Reduced: a fade only, no rise.
+    let reduced = theme().with_animations(Animations::Reduced, 1.0);
+    let (mut view, after) = searched(reduced);
+    let first = cards(&push(&mut view, &after, START), &reduced);
+    let settled = cards(
+        &run(&mut view, &after, START + 100 * MS, START + 1000 * MS),
+        &reduced,
+    );
+    assert!(first.1 < settled.1, "fades");
+    assert!((first.0 - settled.0).abs() < 1e-3 * settled.0, "no rise");
+    // Off: in place at once.
+    let off = theme().with_animations(Animations::Off, 1.0);
+    let (mut view, after) = searched(off);
+    let first = cards(&push(&mut view, &after, START), &off);
+    let later = cards(&push(&mut view, &after, START + 5_000), &off);
+    assert!((first.1 - later.1).abs() < 1e-3 * later.1);
+    assert!((first.0 - later.0).abs() < 1e-3 * later.0);
+}
+
+#[test]
+fn rows_that_stay_in_the_results_do_not_fade_again() {
+    let t = theme();
+    let rows = [slider(), slider()];
+    let mut s = SettingsScreen::new(&rows, 1);
+    s.set_search_texts(Arc::from([
+        Box::<str>::from("volume"),
+        Box::<str>::from("music"),
+    ]));
+    let labels = [("Volume", &[][..]), ("Music", &[][..])];
+    let mut view = view_of(&rows, t, &labels);
+    run(&mut view, &s.snapshot(), 1000 * MS, 4000 * MS);
+    s.input(SettingsInput::Type('v'), &layout());
+    run(&mut view, &s.snapshot(), START, START + 1000 * MS);
+    // A second letter that keeps the same results: nothing comes in again.
+    s.input(SettingsInput::Type('o'), &layout());
+    let settled = cards(
+        &run(
+            &mut view,
+            &s.snapshot(),
+            START + 1000 * MS,
+            START + 1100 * MS,
+        ),
+        &t,
+    );
+    let next = cards(&push(&mut view, &s.snapshot(), START + 1200 * MS), &t);
+    assert!(
+        (next.1 - settled.1).abs() < 1e-3 * settled.1,
+        "{next:?} {settled:?}"
+    );
+    assert!(
+        (next.0 - settled.0).abs() < 1e-3 * settled.0,
+        "{next:?} {settled:?}"
+    );
+}
+
+#[test]
+fn the_head_shadow_slides_out_with_the_panel_and_leaves_nothing_behind() {
+    // A long list scrolled down, so that the shadow under the head shows.
+    let rows = vec![slider(); 30];
+    let mut s = SettingsScreen::new(&rows, 1);
+    let l = layout();
+    s.tick(0, &l);
+    s.input(SettingsInput::Scroll { lines: 30.0 }, &l);
+    for step in 1..40 {
+        s.tick(step * 16 * MS, &l);
+    }
+    let snap = s.snapshot();
+    assert!(snap.scroll > 1.0, "scrolled: {}", snap.scroll);
+    let labels: Vec<(&str, &[&str])> = vec![("Row", &[]); 30];
+    let mut view = view_of(&rows, theme(), &labels);
+    run(&mut view, &snap, 1000 * MS, 3000 * MS);
+    let open = push_at(&mut view, &snap, 3100 * MS, 0.0);
+    let right = |shapes: &ShapeBatch| {
+        shapes
+            .vertices()
+            .iter()
+            .map(|v| v.position[0])
+            .fold(f32::MIN, f32::max)
+    };
+    let panel_right = right(&open);
+    // Half way out, nothing reaches past where the panel's edge has got to.
+    let half = push_at(&mut view, &snap, 3200 * MS, -0.5);
+    assert!(
+        right(&half) <= panel_right * 0.5 + 2.0,
+        "half out: {} of {panel_right}",
+        right(&half)
+    );
+    // Out: nothing is left on the screen.
+    let out = push_at(&mut view, &snap, 3300 * MS, -1.0);
+    assert!(right(&out) <= 2.0, "closed: {}", right(&out));
+}
+
+/// How many corners are drawn in the faint wash of a pointed row.
+fn band_corners(shapes: &ShapeBatch) -> usize {
+    shapes
+        .vertices()
+        .iter()
+        .filter(|v| (v.colour[3] - 0.035).abs() < 1e-4)
+        .count()
+}
+
+#[test]
+fn a_row_keeps_its_hover_band_while_the_pointer_is_on_its_reset_pill() {
+    let rows = [slider(), slider()];
+    let mut s = SettingsScreen::new(&rows, 1);
+    s.set_changed(0, true);
+    let l = panel_layout();
+    s.tick(0, &l);
+    let labels = [("Volume", &[][..]), ("Music", &[][..])];
+    let mut view = view_of(&rows, theme(), &labels);
+    run(&mut view, &s.snapshot(), 1000 * MS, 3000 * MS);
+    let scrolled = l.scrolled(s.shown_scroll());
+    let row = scrolled.row_cells(s.slot(0), s.cells(0));
+    // On the row: the band shows.
+    s.input(
+        SettingsInput::PointerMove {
+            x: row.x + row.width / 2.0,
+            y: row.y + row.height / 2.0,
+        },
+        &l,
+    );
+    assert!(s.snapshot().reset_open, "the pill is out");
+    let on_row = band_corners(&run(&mut view, &s.snapshot(), 3000 * MS, 3600 * MS));
+    assert!(on_row > 0, "the row is washed");
+    // On the pill, in the gutter beside the row: still washed.
+    let pill = scrolled.reset_pill(s.slot(0), s.cells(0));
+    s.input(
+        SettingsInput::PointerMove {
+            x: pill.x + pill.width / 2.0,
+            y: pill.y + pill.height / 2.0,
+        },
+        &l,
+    );
+    assert!(s.snapshot().reset_open && s.snapshot().reset_row == Some(0));
+    let on_pill = band_corners(&run(&mut view, &s.snapshot(), 3600 * MS, 4200 * MS));
+    assert_eq!(on_pill, on_row, "the row keeps its band under the pill");
+    // Off both: it fades away.
+    s.input(SettingsInput::PointerMove { x: 5.0, y: 5.0 }, &l);
+    let off = band_corners(&run(&mut view, &s.snapshot(), 4200 * MS, 4800 * MS));
+    assert_eq!(off, 0, "the band is gone");
+}
+
+/// The first quad (by index in the batch) drawn in `colour`, an opaque or faint panel fill.
+fn first_quad_of(shapes: &ShapeBatch, colour: slam_render::Color) -> Option<usize> {
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+    shapes.vertices().chunks(4).position(|q| {
+        near(q[0].colour[0], colour.r)
+            && near(q[0].colour[1], colour.g)
+            && near(q[0].colour[2], colour.b)
+            && near(q[0].colour[3], colour.a)
+    })
+}
+
+#[test]
+fn an_open_dropdown_list_is_drawn_over_the_list_layer_not_in_it() {
+    let rows = [slider(), dropdown(4), slider()];
+    let mut s = SettingsScreen::new(&rows, 1);
+    let l = panel_layout();
+    s.tick(0, &l);
+    s.input(SettingsInput::Down, &l);
+    s.input(SettingsInput::Activate, &l);
+    let snap = s.snapshot();
+    let labels = [
+        ("A", &[][..]),
+        ("Choice", &["One", "Two", "Three", "Four"][..]),
+        ("C", &[][..]),
+    ];
+    let mut view = view_of(&rows, theme(), &labels);
+    run(&mut view, &snap, 1000 * MS, 3000 * MS);
+    let (shapes, layers) = push_split(&mut view, &snap, 3100 * MS, 0.0);
+    let popup = theme().settings().widget_popup_fill;
+    let popup = slam_render::Color { a: 1.0, ..popup };
+    let at = first_quad_of(&shapes, popup).expect("the popup is drawn");
+    // Over the list's rows, not clipped with them: its body and its shadow are in the layer
+    // the application draws unclipped.
+    assert!(
+        at as u32 >= layers.over.0,
+        "the popup is quad {at}, the layer over the list starts at {}",
+        layers.over.0
+    );
+    // The list's own layer holds no quad of the popup's colour.
+    let list_quads = &shapes.vertices()[layers.list.0 as usize * 4..layers.over.0 as usize * 4];
+    assert!(
+        !list_quads.iter().any(|v| (v.colour[3] - 1.0).abs() < 1e-3
+            && (v.colour[0] - popup.r).abs() < 1e-3
+            && (v.colour[1] - popup.g).abs() < 1e-3),
+        "no popup body in the clipped layer"
+    );
 }

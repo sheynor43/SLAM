@@ -21,9 +21,11 @@ use crate::widgets::{
     SliderAction, SliderInput, SliderLayout, TextField, TextFieldInput, TextFieldLayout, Toggle,
     ToggleAction, ToggleInput, ToggleLayout,
 };
+use crate::widgets::{EditKey, Selection};
 use crate::widgets::{PICKER_ROWS, PickerFrame, PickerLayout, PickerTexts, SearchList};
 
 mod area_edit;
+mod edit;
 pub mod icons;
 pub mod panel;
 mod skin_actions;
@@ -32,11 +34,12 @@ mod tablet_view;
 pub mod view;
 
 pub use area_edit::{AreaEdit, Handle as AreaHandle, aspect as area_aspect};
+pub use edit::EditMeasure;
 pub use tablet::{AreaEditor, AreaMap, FilterHead, NumberGrid, SlotKind, SlotRow, Tone};
 
 pub use view::{
     KeyLabels, PanelLayers, RowLabels, SettingsLabels, SettingsView, StripPlacement, measure_chip,
-    measure_rows, short_hints,
+    measure_options, measure_rows, short_hints,
 };
 
 /// Most rows; more are ignored.
@@ -579,6 +582,14 @@ pub enum SettingsInput {
     /// Ctrl+Backspace: erases the last word of the search.
     EraseWord,
     PointerRelease,
+    /// An editing key of a text field that is not an arrow: Ctrl+arrows, Home, End,
+    /// Delete, Ctrl+A. The plain arrows are [`SettingsInput::Left`] and `Right` (with Shift,
+    /// the fine ones), which move the caret where text is being edited.
+    Edit(EditKey),
+    /// Ctrl+C: leaves the selected text for [`SettingsScreen::take_clip`].
+    Copy,
+    /// Ctrl+X: [`SettingsInput::Copy`], then erases the selection.
+    Cut,
     /// An input the application captured while a key row listens. `Empty` is ignored.
     Captured(KeyValue),
     /// Delete while a key row listens: empties the slot.
@@ -843,6 +854,22 @@ impl SettingsLayout {
     /// Where the search box is: under the title and subtitle.
     pub fn search(&self) -> Rect {
         self.search_box
+    }
+
+    /// Where the search text shows: after the magnifier, before the results counter and the
+    /// clear button, which are always given room. Text longer than this is cut and scrolls.
+    pub fn search_text(&self) -> Rect {
+        let search = self.search_box;
+        let pad = self.theme.widget_pad * self.scale;
+        let em = search.height * view::SEARCH_ICON;
+        let left = search.x + pad + em * view::SEARCH_ICON_INK + view::SEARCH_GAP * self.scale;
+        let right =
+            search.x + search.width - search.height - view::SEARCH_COUNTER_ROOM * self.scale;
+        Rect {
+            x: left,
+            width: (right - left).max(0.0),
+            ..search
+        }
     }
 
     /// The clear button at the right end of the search box (a square the box's height).
@@ -1459,8 +1486,11 @@ pub struct SettingsSnapshot {
     pub hotkey_hints: bool,
     /// Per section: the line of its header, `None` when the section has no row shown.
     pub headers: [Option<u16>; MAX_SECTIONS],
-    /// What the player typed in the search box.
+    /// What the player typed in the search box, its caret and selection, and how far it is
+    /// scrolled in the box (pixels).
     pub search: SearchQuery,
+    pub search_sel: Selection,
+    pub search_scroll: f32,
     /// The list shows the search's results only; a row that does not match is `hidden`.
     /// Not set on the key bindings page, whose search filters its own rows in place.
     pub searching: bool,
@@ -1555,6 +1585,9 @@ pub struct SettingsScreen {
     /// toggle's name only grows its row under a hint).
     grow_set: [Grow; MAX_ROWS],
     grow: [Grow; MAX_ROWS],
+    /// Per dropdown row: the cells its box grows by for each option shown
+    /// ([`SettingsScreen::set_option_grows`]); empty for none.
+    option_grow: Vec<Arc<[u8]>>,
     changed: [bool; MAX_ROWS],
     /// The hold button that resets the focused changed row, and the row its hold began on.
     reset: Button,
@@ -1563,6 +1596,20 @@ pub struct SettingsScreen {
     reset_open: bool,
     hidden: [bool; MAX_ROWS],
     search: SearchQuery,
+    /// The caret and selection in the search box, and how far its text is scrolled.
+    search_sel: Selection,
+    search_scroll: f32,
+    /// The search box has the keys: the arrows move its caret instead of walking the rows.
+    search_focus: bool,
+    /// Where the characters of the search and of the rename field lie.
+    search_m: edit::Measured,
+    rename_m: edit::Measured,
+    /// The text a copy left for the clipboard.
+    clip_out: Option<SearchQuery>,
+    /// The field a drag selects in, and when and where the last press was.
+    edit_drag: Option<edit::EditTarget>,
+    last_press: Option<(u64, [f32; 2])>,
+    shift_held: bool,
     /// The key bindings page is open: only [`PAGE_SECTION`] rows show, under the page's own
     /// search.
     page: bool,
@@ -1769,6 +1816,7 @@ pub fn route_value_grown(
                 SettingsInput::Erase => SliderInput::Erase,
                 SettingsInput::EraseWord => SliderInput::EraseWord,
                 SettingsInput::Back => SliderInput::Back,
+                SettingsInput::Edit(key) => SliderInput::Edit(key),
                 SettingsInput::PointerPress { x, y } => SliderInput::PointerPress { x, y },
                 SettingsInput::PointerMove { x, y } => SliderInput::PointerMove { x, y },
                 SettingsInput::PointerRelease => SliderInput::PointerRelease,
@@ -1887,6 +1935,7 @@ impl SettingsScreen {
             short_hint: [false; MAX_ROWS],
             grow_set: [Grow::default(); MAX_ROWS],
             grow: [Grow::default(); MAX_ROWS],
+            option_grow: Vec::new(),
             listed: None,
             open_room: 0.0,
             changed: [false; MAX_ROWS],
@@ -1895,6 +1944,15 @@ impl SettingsScreen {
             reset_open: false,
             hidden: [false; MAX_ROWS],
             search: SearchQuery::default(),
+            search_sel: Selection::default(),
+            search_scroll: 0.0,
+            search_focus: false,
+            search_m: edit::Measured::default(),
+            rename_m: edit::Measured::default(),
+            clip_out: None,
+            edit_drag: None,
+            last_press: None,
+            shift_held: false,
             page: false,
             saved: SavedList::default(),
             parents,
@@ -2065,6 +2123,8 @@ impl SettingsScreen {
             keyboard_focus: self.keyboard_focus,
             headers: self.headers,
             search: self.search,
+            search_sel: self.search_sel,
+            search_scroll: self.search_scroll,
             searching: self.searching() && !self.page,
             page: self.page,
             page_section: usize::from(self.page_at),
@@ -2278,7 +2338,7 @@ impl SettingsScreen {
         };
         self.close_dropdowns();
         self.page = true;
-        self.search = SearchQuery::default();
+        self.set_search(SearchQuery::default());
         self.before_search = 0.0;
         self.refilter();
         self.scroll = 0.0;
@@ -2310,7 +2370,7 @@ impl SettingsScreen {
         }
         self.page = false;
         let saved = std::mem::take(&mut self.saved);
-        self.search = saved.search;
+        self.set_search(saved.search);
         self.compute_matches();
         self.recompute_slots();
         self.before_search = saved.before_search;
@@ -2417,23 +2477,21 @@ impl SettingsScreen {
         if c.is_control() || (c.is_whitespace() && self.search.is_empty()) {
             return;
         }
-        let began = self.search.is_empty();
-        if self.search.push(c) {
-            if began {
-                self.before_search = self.scroll;
-            }
-            self.refilter();
-        }
+        self.search_focus = true;
+        let mut utf8 = [0u8; 4];
+        self.search_insert(c.encode_utf8(&mut utf8));
     }
 
     fn erase(&mut self) {
-        if self.search.pop() {
+        self.search_focus = true;
+        if self.search_sel.erase(&mut self.search, true, false) {
             self.refilter();
         }
     }
 
     fn erase_word(&mut self) {
-        if self.search.pop_word() {
+        self.search_focus = true;
+        if self.search_sel.erase(&mut self.search, true, true) {
             self.refilter();
         }
     }
@@ -2444,6 +2502,8 @@ impl SettingsScreen {
             return false;
         }
         self.search.clear();
+        self.search_sel = Selection::default();
+        self.search_scroll = 0.0;
         self.refilter();
         true
     }
@@ -2570,6 +2630,22 @@ impl SettingsScreen {
     pub fn set_grow(&mut self, row: usize, grow: Grow) {
         if row < self.len && self.grow_set[row] != grow {
             self.grow_set[row] = grow;
+            self.recompute_slots();
+        }
+    }
+
+    /// Tells how many cells each option of dropdown row `row` makes its box grow by when it is
+    /// the one shown ([`view::measure_options`]): the box is as tall as the option it shows
+    /// needs, not the longest one.
+    pub fn set_option_grows(&mut self, row: usize, grows: Arc<[u8]>) {
+        if row >= self.len {
+            return;
+        }
+        if self.option_grow.len() <= row {
+            self.option_grow.resize(row + 1, Arc::from([]));
+        }
+        if self.option_grow[row] != grows {
+            self.option_grow[row] = grows;
             self.recompute_slots();
         }
     }
@@ -2803,6 +2879,17 @@ impl SettingsScreen {
                     ..set
                 },
                 RowWidget::Key(key) if key.compact => Grow::default(),
+                RowWidget::Dropdown(d) => Grow {
+                    hint: 0,
+                    // The box is as tall as the option it shows needs.
+                    value: self
+                        .option_grow
+                        .get(row)
+                        .and_then(|grows| grows.get(d.selected()))
+                        .copied()
+                        .unwrap_or(set.value),
+                    ..set
+                },
                 _ => Grow { hint: 0, ..set },
             };
         }
@@ -3170,6 +3257,7 @@ impl SettingsScreen {
             }
             _ => {}
         }
+        self.sync_option_grow();
     }
 
     /// Shows `value` in row `row` as [`SettingsScreen::set_toggle`], [`SettingsScreen::set_slider`]
@@ -3514,6 +3602,7 @@ impl SettingsScreen {
                     | SettingsInput::Type(_)
                     | SettingsInput::Erase
                     | SettingsInput::EraseWord
+                    | SettingsInput::Edit(_)
                     | SettingsInput::Back
                     | SettingsInput::NextSection
                     | SettingsInput::PrevSection
@@ -3525,7 +3614,22 @@ impl SettingsScreen {
         // A row that started or stopped listening shows or hides its line.
         self.sync_key_hints();
         self.reset_open = self.pill_open(&layout);
+        self.sync_edit(&layout);
+        self.sync_option_grow();
         action
+    }
+
+    /// Re-places the rows when a dropdown now shows an option that needs more or fewer lines
+    /// than the one before.
+    fn sync_option_grow(&mut self) {
+        let stale = (0..self.len).any(|row| {
+            matches!(&self.widgets[row], RowWidget::Dropdown(d)
+                if self.option_grow.get(row).and_then(|g| g.get(d.selected()))
+                    .is_some_and(|v| *v != self.grow[row].value))
+        });
+        if stale {
+            self.recompute_slots();
+        }
     }
 
     /// The scrollbar over the list's left edge, as the screen is laid out now.
@@ -3590,6 +3694,9 @@ impl SettingsScreen {
         if self.len == 0 {
             return matches!(input, SettingsInput::Back).then_some(SettingsAction::Close);
         }
+        if let Some(done) = self.edit_input(input, layout) {
+            return done;
+        }
         // Shift with an arrow means something to a slider only.
         let input = match input {
             SettingsInput::FineLeft
@@ -3635,6 +3742,7 @@ impl SettingsScreen {
                 if self.open_dropdown().is_some() {
                     return self.route(self.focus, input, layout);
                 }
+                self.search_focus = false;
                 self.move_focus(matches!(input, SettingsInput::Down));
                 None
             }
@@ -3820,7 +3928,10 @@ impl SettingsScreen {
             // Captured keys only matter while a key row listens; Delete on a conflicting row
             // of the page takes its key there, as its button does.
             SettingsInput::Clear => self.page_unbind(self.focus),
-            SettingsInput::Captured(_) => None,
+            SettingsInput::Captured(_)
+            | SettingsInput::Edit(_)
+            | SettingsInput::Copy
+            | SettingsInput::Cut => None,
             SettingsInput::PointerRelease => {
                 let mut action = None;
                 for row in 0..self.len {
@@ -4327,7 +4438,11 @@ mod tests;
 #[cfg(test)]
 mod tests_dropdown;
 #[cfg(test)]
+mod tests_edit;
+#[cfg(test)]
 mod tests_layout;
+#[cfg(test)]
+mod tests_marks;
 #[cfg(test)]
 mod tests_motion;
 #[cfg(test)]

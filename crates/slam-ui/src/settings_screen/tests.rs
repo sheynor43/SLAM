@@ -25,11 +25,11 @@ fn wheel(cells: f32) -> SettingsInput {
     }
 }
 
-fn layout() -> SettingsLayout {
+pub(super) fn layout() -> SettingsLayout {
     SettingsLayout::new(1280.0, 720.0, &theme())
 }
 
-fn slider(section: usize, value: f64) -> RowSpec {
+pub(super) fn slider(section: usize, value: f64) -> RowSpec {
     RowSpec {
         section,
         kind: RowKind::Slider {
@@ -43,7 +43,7 @@ fn slider(section: usize, value: f64) -> RowSpec {
     }
 }
 
-fn toggle(section: usize, value: bool) -> RowSpec {
+pub(super) fn toggle(section: usize, value: bool) -> RowSpec {
     RowSpec {
         section,
         kind: RowKind::Toggle { value },
@@ -52,7 +52,7 @@ fn toggle(section: usize, value: bool) -> RowSpec {
     }
 }
 
-fn dropdown(section: usize, options: usize, selected: usize) -> RowSpec {
+pub(super) fn dropdown(section: usize, options: usize, selected: usize) -> RowSpec {
     RowSpec {
         section,
         kind: RowKind::Dropdown { options, selected },
@@ -74,7 +74,7 @@ fn screen() -> SettingsScreen {
     )
 }
 
-fn input(screen: &mut SettingsScreen, input: SettingsInput) -> Option<SettingsAction> {
+pub(super) fn input(screen: &mut SettingsScreen, input: SettingsInput) -> Option<SettingsAction> {
     screen.input(input, &layout())
 }
 
@@ -1085,18 +1085,18 @@ fn an_open_list_always_opens_below_its_row_and_covers_the_rows_there() {
     assert!(!l.covered_by_list(0, count, 100, cells));
 }
 
-fn texts(list: &[&str]) -> Arc<[Box<str>]> {
+pub(super) fn texts(list: &[&str]) -> Arc<[Box<str>]> {
     list.iter().map(|t| Box::<str>::from(*t)).collect()
 }
 
-fn type_str(s: &mut SettingsScreen, text: &str) {
+pub(super) fn type_str(s: &mut SettingsScreen, text: &str) {
     for c in text.chars() {
         input(s, SettingsInput::Type(c));
     }
 }
 
 /// Section 0: master volume, music volume, hit lighting. Section 1: effect volume, skin.
-fn searchable() -> SettingsScreen {
+pub(super) fn searchable() -> SettingsScreen {
     let mut s = SettingsScreen::new(
         &[
             slider(0, 50.0),
