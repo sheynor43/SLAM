@@ -432,15 +432,10 @@ pub(super) fn push_row_state(
         b: Color::WHITE.b + (theme.accent.b - Color::WHITE.b) * keys,
         a: alpha,
     };
-    let band = Rect {
-        y: fill.y + cell * 0.5,
-        height: (fill.height - cell).max(0.0),
-        ..*fill
-    };
     draw(
         shapes,
         white,
-        &band,
+        fill,
         faded(wash, opacity * fade),
         Look::Plain,
         theme,
@@ -448,10 +443,10 @@ pub(super) fn push_row_state(
     );
     if keys > 0.0 {
         let bar = Rect {
-            x: band.x,
-            y: band.y + cell / 2.0,
+            x: fill.x,
+            y: fill.y + cell / 2.0,
             width: ROW_BAR * scale,
-            height: (band.height - cell).max(0.0),
+            height: (fill.height - cell).max(0.0),
         };
         draw(
             shapes,
