@@ -41,33 +41,39 @@ impl Shared {
             unsafe { SDL_SetClipboardText(text.as_ptr()) };
         }
         if self.paste_wanted.swap(false, Ordering::AcqRel) {
+            // On X11 and Wayland this asks the clipboard's owner and can hold the input thread
+            // for a round trip (up to SDL's timeout if the owner hangs). It only runs on an
+            // explicit paste, never during play.
             // SAFETY: SDL video is initialised on this thread. The result is NUL-terminated
-            // and ours to free; it is copied before that.
+            // and ours to free; only its first `MAX_PASTE` bytes are copied before that.
             let text = unsafe {
                 let raw = SDL_GetClipboardText();
                 if raw.is_null() {
                     String::new()
                 } else {
-                    let text = CStr::from_ptr(raw).to_string_lossy().into_owned();
+                    let text = utf8_prefix(CStr::from_ptr(raw).to_bytes(), MAX_PASTE);
                     SDL_free(raw.cast());
                     text
                 }
             };
-            *self.incoming.lock().unwrap_or_else(PoisonError::into_inner) =
-                Some(cut(text, MAX_PASTE));
+            *self.incoming.lock().unwrap_or_else(PoisonError::into_inner) = Some(text);
         }
     }
 }
 
-fn cut(mut text: String, max: usize) -> String {
-    if text.len() > max {
-        let mut end = max;
-        while !text.is_char_boundary(end) {
-            end -= 1;
+/// The first `max` bytes of `bytes` as text: a character cut by the limit is dropped, other
+/// invalid UTF-8 becomes U+FFFD. Only the kept bytes are copied.
+fn utf8_prefix(bytes: &[u8], max: usize) -> String {
+    let mut head = &bytes[..bytes.len().min(max)];
+    if head.len() < bytes.len() {
+        // Drop a character split by the cut (at most 3 continuation bytes).
+        if let Err(e) = std::str::from_utf8(head)
+            && e.error_len().is_none()
+        {
+            head = &head[..e.valid_up_to()];
         }
-        text.truncate(end);
     }
-    text
+    String::from_utf8_lossy(head).into_owned()
 }
 
 /// Copies text to the clipboard and asks for it back, from any thread. Both go through the
@@ -78,6 +84,9 @@ fn cut(mut text: String, max: usize) -> String {
 pub struct Clipboard {
     shared: Arc<Shared>,
     link: Option<Link>,
+    /// Belongs to a window whose wake event could not be registered: requests are dropped
+    /// rather than faking a clipboard.
+    dead: bool,
 }
 
 #[derive(Clone)]
@@ -92,13 +101,26 @@ impl Clipboard {
         alive: Arc<Mutex<bool>>,
         wake_event: u32,
     ) -> Clipboard {
+        if wake_event == 0 {
+            tracing::warn!("no wake event for the window: clipboard copy and paste are off");
+        }
         Clipboard {
             shared,
             link: (wake_event != 0).then_some(Link { alive, wake_event }),
+            dead: wake_event == 0,
         }
     }
 
     fn wake(&self) {
+        if self.dead {
+            self.shared
+                .outgoing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            self.shared.paste_wanted.store(false, Ordering::Release);
+            return;
+        }
         let Some(link) = &self.link else {
             // No window: answer at once.
             let out = self
@@ -172,7 +194,17 @@ mod tests {
 
     #[test]
     fn a_long_text_is_cut_on_a_character_boundary() {
-        assert_eq!(cut("ab".repeat(10), 5), "ababa");
-        assert_eq!(cut("жж".to_string(), 3), "ж");
+        assert_eq!(utf8_prefix("ab".repeat(10).as_bytes(), 5), "ababa");
+        assert_eq!(utf8_prefix("жж".as_bytes(), 3), "ж");
+        assert_eq!(utf8_prefix("жж".as_bytes(), 4), "жж");
+        assert_eq!(utf8_prefix(b"a\xffb", 10), "a\u{FFFD}b");
+    }
+
+    #[test]
+    fn a_window_without_a_wake_event_drops_requests() {
+        let clipboard = Clipboard::linked(Arc::default(), Arc::new(Mutex::new(true)), 0);
+        clipboard.copy("hello");
+        clipboard.request_paste();
+        assert_eq!(clipboard.take_paste(), None);
     }
 }
