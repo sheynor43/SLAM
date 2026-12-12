@@ -636,11 +636,13 @@ pub enum Icon {
     Warning,
     /// Arrow into a tray.
     Download,
+    /// Chevron pointing left (the back button).
+    ChevronLeft,
 }
 
 impl Icon {
     /// Every icon, by glyph id.
-    pub const ALL: [Icon; 40] = [
+    pub const ALL: [Icon; 41] = [
         Icon::Audio,
         Icon::Offset,
         Icon::Keys,
@@ -681,6 +683,7 @@ impl Icon {
         Icon::Centre,
         Icon::Warning,
         Icon::Download,
+        Icon::ChevronLeft,
     ];
 
     /// The glyph id of this icon.
@@ -730,6 +733,7 @@ impl Icon {
             Icon::Export => export(&mut c),
             Icon::Trash => trash(&mut c),
             Icon::Check => check(&mut c),
+            Icon::ChevronLeft => c.path("M15 5l-7 7 7 7"),
             Icon::Swap => c.path("M7 7h12l-3-3M17 17H5l3 3"),
             Icon::Save => {
                 c.path("M5 4h11l3 3v13H5z");

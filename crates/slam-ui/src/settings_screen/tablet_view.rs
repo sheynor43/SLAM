@@ -420,8 +420,8 @@ impl Paint<'_> {
         // The icon's ink, not its box (the drawing has margins), is what is centred.
         let (icon_w, inset) = match icon {
             Some(i) => {
-                let [x0, _, x1, _] = i.bounds();
-                ((x1 - x0 + 2.0) / 24.0 * side, (x0 - 1.0) / 24.0 * side)
+                let [left, width] = crate::widgets::icon_ink(i);
+                (width / 24.0 * side, left / 24.0 * side)
             }
             None => (0.0, 0.0),
         };
@@ -708,27 +708,20 @@ impl TabletView {
         let theme = *p.theme;
         let cell = layout.cell();
         let inner = layout.inner(slot, self.cells);
-        let head = Rect {
-            x: inner.x - cell,
-            width: inner.width + 2.0 * cell,
-            ..inner
-        };
-        let ns = Theme::ns(theme.row_fade_ms);
-        self.expand.aim(
-            f32::from(u8::from(f.expanded)),
-            p.now_ns,
-            ns,
-            ease_out_cubic,
-        );
-        let open = self.expand.at(p.now_ns, ns, ease_out_cubic);
-        if open > 0.0 {
-            p.fill(
-                &head,
-                faded(theme.accent, 0.14 * open),
-                SETTINGS_TILE_RADIUS,
+        // As any row: a white strip over the card's width under the pointer, the accent
+        // strip and bar for the keys' focus.
+        let band = layout.row_cells(slot, self.cells);
+        if p.focused {
+            super::view::push_row_state(
+                p.shapes, p.white, &theme, &band, 1.0, 1.0, cell, p.opacity, p.scale,
             );
-        } else if p.hovered(&head) {
-            p.fill(&head, faded(theme.text, 0.035), SETTINGS_TILE_RADIUS);
+        } else {
+            let lit = self.lit(p, 0, &band);
+            if lit > 0.0 {
+                super::view::push_row_state(
+                    p.shapes, p.white, &theme, &band, 0.0, lit, cell, p.opacity, p.scale,
+                );
+            }
         }
         let toggle = layout.filter_toggle(slot);
         if let Some(view) = &self.toggle {
@@ -763,9 +756,6 @@ impl TabletView {
             Icon::Chevron
         };
         p.icon(icon, &chev, 1.0, theme.disabled_text);
-        if p.focused {
-            p.focus_ring(&head, SETTINGS_TILE_RADIUS * p.scale);
-        }
     }
 
     fn push_numbers(

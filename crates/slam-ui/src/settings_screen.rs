@@ -95,6 +95,8 @@ pub const BUTTON_CELLS: u16 = 8;
 /// Cells of a slider row: the name, a small gap and the track with its value, the padding of
 /// a toggle's row above and below (ADR-0210).
 pub const SLIDER_CELLS: u16 = 8;
+/// Cells of a slider row with its note under the track.
+pub const SLIDER_HINT_CELLS: u16 = 10;
 /// Cells of a segmented control with no name above it.
 pub const SEGMENT_BARE_CELLS: u16 = 6;
 /// Cells a row of the skin's action buttons takes: the buttons and the line under them.
@@ -131,6 +133,7 @@ pub fn row_cells_short(widget: &RowWidget, hinted: bool, short: bool) -> u16 {
         RowWidget::Status(_) => NOTE_CELLS,
         RowWidget::Segmented(s) if s.is_bare() => SEGMENT_BARE_CELLS,
         RowWidget::Slider(_) if !hinted => SLIDER_CELLS,
+        RowWidget::Slider(_) => SLIDER_HINT_CELLS,
         RowWidget::Slots(s) => s.cells(),
         RowWidget::Area(_) => tablet::AREA_CELLS,
         RowWidget::Numbers(n) => n.cells(),
@@ -2794,7 +2797,7 @@ impl SettingsScreen {
                     ..set
                 },
                 RowWidget::Toggle(_) => set,
-                RowWidget::Slider(_) if !self.hinted[row] => Grow {
+                RowWidget::Slider(_) => Grow {
                     hint: 0,
                     tight: true,
                     ..set

@@ -265,8 +265,8 @@ fn the_tablet_page_runs_without_allocating_once_warm() {
             }
         }
     };
-    // Warm: the same flow, twice.
-    for _ in 0..2 {
+    // Warm: the same flow, three times (what is typed starts from what the last typed).
+    for _ in 0..3 {
         flow(&mut screen, &mut glyphs);
     }
     assert_no_alloc(|| {

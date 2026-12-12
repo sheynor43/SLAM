@@ -696,6 +696,9 @@ struct RateLines {
 /// The draw side of [`Slider`]. The value text is formatted into a reserved buffer with a
 /// fixed number of decimals and laid out again only when the value changes.
 pub struct SliderView {
+    /// How much of itself a disabled slider shows, 1 when enabled: the knob stays opaque, a
+    /// dimmer colour, so that the track does not show through it.
+    dim: f32,
     theme: Theme,
     type_setter: Typesetter,
     scale: f32,
@@ -748,6 +751,7 @@ impl SliderView {
         let mut charset = Line::new(VALUE_CHARS);
         charset.text.push_str(unit);
         let mut view = SliderView {
+            dim: 1.0,
             type_setter: Typesetter::new(registry, theme.font_weight),
             scale: 1.0,
             decimals,
@@ -773,6 +777,11 @@ impl SliderView {
 
     /// Makes the view a rate slider's: the rates of `scale`'s labels under the track, and the
     /// lines of `texts` under them. Lays the texts out: call it off the hot paths.
+    /// Shows the slider dimmed (`dim` 0 to 1) without making its knob see-through.
+    pub fn set_dim(&mut self, dim: f32) {
+        self.dim = dim.clamp(0.0, 1.0);
+    }
+
     pub fn with_rate(mut self, scale: &RateScale, texts: &RateTexts) -> SliderView {
         let labels = scale
             .labels
@@ -1077,6 +1086,8 @@ impl SliderView {
         self.update_text(slider.value);
         let theme = &self.theme;
         let s = layout.scale;
+        let knob_opacity = opacity;
+        let opacity = opacity * self.dim;
         let track = faded(theme.bg[3], opacity);
         draw(shapes, white, &layout.track, track, Look::Pill, theme, s);
         if let Some(scale) = slider.rate_scale() {
@@ -1167,7 +1178,10 @@ impl SliderView {
             shapes,
             white,
             &knob,
-            faded(theme.text, opacity),
+            faded(
+                super::button::mix(theme.bg[1], theme.text, self.dim),
+                knob_opacity,
+            ),
             Look::Pill,
             theme,
             s,

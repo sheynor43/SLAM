@@ -550,6 +550,25 @@ pub(crate) fn fill(shapes: &mut ShapeBatch, white: AtlasRegion, rect: &Rect, col
     shapes.push(&sprite);
 }
 
+/// Where an icon's drawing is on its 24-unit grid, `[left, width]`: its outline's points and
+/// the stroke round them. Worked out once per icon (it builds the outline): the first call
+/// for each may allocate, later ones never.
+pub(crate) fn icon_ink(icon: slam_text::Icon) -> [f32; 2] {
+    static INK: std::sync::OnceLock<Vec<[f32; 2]>> = std::sync::OnceLock::new();
+    let all = INK.get_or_init(|| {
+        slam_text::Icon::ALL
+            .iter()
+            .map(|i| {
+                let [x0, _, x1, _] = i.bounds();
+                [x0 - 1.0, x1 - x0 + 2.0]
+            })
+            .collect()
+    });
+    all.get(usize::from(icon.id()))
+        .copied()
+        .unwrap_or([0.0, 24.0])
+}
+
 /// Half the height of capital letters in an em: the middle of a line of text, as the eye
 /// takes it, is this far over its baseline.
 const CAP_HALF: f32 = 0.35;

@@ -91,7 +91,15 @@ fn name_badge_help_and_hint_boxes_of_every_row_kind_never_overlap() {
                     let mut view = SettingsView::new(registry.clone(), theme, &rows, &labels);
                     view.lay_out_for(width, height);
                     let layout = SettingsLayout::new(width, height, &theme.settings());
-                    let boxes = view.row_boxes(&layout, 0, 0, true, false, Grow::default());
+                    // A slider's row is tight, and its long names wrap: the screen adds the
+                    // measured line.
+                    let slider = matches!(kind, RowKind::Slider { .. });
+                    let grow = Grow {
+                        tight: slider,
+                        label: if slider { LINE_CELLS } else { 0 },
+                        ..Grow::default()
+                    };
+                    let boxes = view.row_boxes(&layout, 0, 0, true, false, grow);
                     let badge = boxes.badge.expect("a restart row has a badge box");
                     let mut parts = vec![("label", boxes.label), ("badge", badge)];
                     let toggle = matches!(kind, RowKind::Toggle { .. });
@@ -109,6 +117,8 @@ fn name_badge_help_and_hint_boxes_of_every_row_kind_never_overlap() {
                     }
                     let cells = if toggle {
                         TOGGLE_HINT_CELLS
+                    } else if slider {
+                        SLIDER_HINT_CELLS + u16::from(LINE_CELLS)
                     } else {
                         FIELD_HINT_CELLS
                     };
@@ -172,7 +182,7 @@ fn name_badge_help_and_hint_boxes_of_every_row_kind_never_overlap() {
                         }
                     } else {
                         // The control sits under the name and clear of the hint line.
-                        let control = layout.widget(0);
+                        let control = layout.widget_g(0, grow);
                         for (name, part) in &parts {
                             assert!(!overlaps(part, &control), "{name} over the control");
                         }

@@ -398,7 +398,7 @@ const ROW_BAR: f32 = 3.0;
 /// band shows at all; `cell` is the layout's cell, the bar keeps half of it off the row's top
 /// and bottom.
 #[allow(clippy::too_many_arguments)]
-fn push_row_state(
+pub(super) fn push_row_state(
     shapes: &mut ShapeBatch,
     white: AtlasRegion,
     theme: &Theme,
@@ -710,6 +710,7 @@ fn view_cells(view: &RowView, hinted: bool, short: bool) -> u16 {
         RowView::Tablet(t) => t.cells,
         RowView::Segmented(v) if v.is_bare() => super::SEGMENT_BARE_CELLS,
         RowView::Slider(_) if !hinted => super::SLIDER_CELLS,
+        RowView::Slider(_) => super::SLIDER_HINT_CELLS,
         RowView::Toggle(_) if hinted && short => TOGGLE_SHORT_HINT_CELLS,
         RowView::Toggle(_) if hinted => TOGGLE_HINT_CELLS,
         RowView::Toggle(_) => TOGGLE_CELLS,
@@ -1925,7 +1926,12 @@ impl SettingsView {
                 let below = widget.y + widget.height;
                 let height = line.layout.height();
                 hints[0] = Rect {
-                    y: below + (3.0 * cell - height) / 2.0,
+                    y: below
+                        + if grow.tight {
+                            0.25 * cell
+                        } else {
+                            (3.0 * cell - height) / 2.0
+                        },
                     height,
                     ..inner
                 };
@@ -2520,22 +2526,73 @@ impl SettingsView {
         // The pinned head: title, subtitle and the search box; on the key bindings page the
         // back button, the page's title and the path to it.
         let page = snapshot.page;
-        let (title_line, subtitle_line, placeholder) =
-            if page && snapshot.page_section == super::TABLET_SECTION {
-                (
+        // The head's texts follow the page (the title, its path, the search's hint); while a
+        // page comes or goes the old ones fade out and slide away as the new ones come in.
+        let lines_of = |page: bool, section: usize| -> [&Line; 3] {
+            if page && section == super::TABLET_SECTION {
+                [
                     &self.keys.tablet[0],
                     &self.keys.tablet[1],
                     &self.keys.tablet[2],
-                )
+                ]
             } else if page {
-                (
+                [
                     &self.keys.page_title,
                     &self.keys.page_path,
                     &self.keys.page_placeholder,
-                )
+                ]
             } else {
-                (&self.title, &self.subtitle, &self.placeholder)
+                [&self.title, &self.subtitle, &self.placeholder]
+            }
+        };
+        let new_lines = lines_of(page, snapshot.page_section);
+        let old_lines = self
+            .ghost
+            .as_ref()
+            .map(|g| lines_of(g.page, g.page_section));
+        // How far the change is (0 to 1) and which way it goes.
+        let head_move = self.page_move.map(|(start, direction)| {
+            let t = progress(start, now_ns, Theme::ns(theme.settings_page_ms));
+            (ease_out_cubic(t), direction)
+        });
+        let head_slide = 10.0 * scale;
+        // Draws the texts `which` (0 title, 1 path, 2 the search's hint) of both sets.
+        let push_head = |text: &mut SpriteBatch,
+                         glyphs: &mut GlyphCache,
+                         which: usize,
+                         rect: &Rect,
+                         dx: f32,
+                         colour: Color| {
+            let sets: [(Option<[&Line; 3]>, f32, f32); 2] = match head_move {
+                Some((t, direction)) => [
+                    (Some(new_lines), t, direction * (1.0 - t) * head_slide),
+                    (old_lines, 1.0 - t, -direction * t * head_slide),
+                ],
+                None => [(Some(new_lines), 1.0, 0.0), (None, 0.0, 0.0)],
             };
+            for (set, alpha, slide) in sets {
+                let Some(set) = set else {
+                    continue;
+                };
+                if alpha <= 0.0 {
+                    continue;
+                }
+                let first = text.len();
+                push_left(
+                    text,
+                    set[which],
+                    rect,
+                    dx,
+                    faded(colour, opacity * alpha),
+                    glyphs,
+                    &theme,
+                );
+                if slide != 0.0 {
+                    let by = Affine::about([0.0; 2], 1.0, 0.0, [slide, 0.0]);
+                    text.transform_from(first, &by, [1.0; 4]);
+                }
+            }
+        };
         let shift = if page {
             let back = layout.back_button();
             let hover = back.contains(snapshot.pointer[0], snapshot.pointer[1]);
@@ -2554,12 +2611,14 @@ impl SettingsView {
                 &theme,
                 scale,
             );
-            self.push_centred(
+            icons::push_icon(
                 text,
                 glyphs,
-                &self.keys.back,
                 &back,
+                0.5,
                 faded(theme.text, opacity),
+                icons::Icon::ChevronLeft,
+                &theme,
             );
             back.width + pad
         } else {
@@ -2570,23 +2629,14 @@ impl SettingsView {
             width: (rect.width - shift).max(0.0),
             ..rect
         };
-        push_left(
+        push_head(text, glyphs, 0, &shifted(layout.title), 0.0, theme.text);
+        push_head(
             text,
-            title_line,
-            &shifted(layout.title),
-            0.0,
-            faded(theme.text, opacity),
             glyphs,
-            &theme,
-        );
-        push_left(
-            text,
-            subtitle_line,
+            1,
             &shifted(layout.subtitle),
             0.0,
-            faded(theme.disabled_text, opacity),
-            glyphs,
-            &theme,
+            theme.disabled_text,
         );
         let search = layout.search();
         let field = faded(theme.button_fill, opacity);
@@ -2618,15 +2668,7 @@ impl SettingsView {
         );
         let text_pad = pad + em * SEARCH_ICON_INK + SEARCH_GAP * scale;
         if snapshot.search.is_empty() {
-            push_left(
-                text,
-                placeholder,
-                &search,
-                text_pad,
-                faded(theme.disabled_text, opacity),
-                glyphs,
-                &theme,
-            );
+            push_head(text, glyphs, 2, &search, text_pad, theme.disabled_text);
         } else {
             // The newest character slides in; an erase pops the text (ADR-0167).
             let line = &self.search;
@@ -2716,54 +2758,8 @@ impl SettingsView {
                 glyphs,
                 &theme,
             );
-            if snapshot.hotkey_hints {
-                // "↑↓ move · Enter edit · Esc clear": each key on a small plate.
-                let row = layout.search_hints();
-                let mut x = row.x;
-                let small = pad / 2.0;
-                for (key, what) in self.hint_keys.iter().zip(&self.hint_texts) {
-                    let plate = Rect {
-                        x,
-                        y: row.y + (row.height - key.layout.height() - small) / 2.0,
-                        width: key.layout.width() + 2.0 * small,
-                        height: key.layout.height() + small,
-                    };
-                    draw(
-                        shapes,
-                        white,
-                        &plate,
-                        faded(theme.bg[3], opacity),
-                        Look::Round,
-                        &theme,
-                        scale,
-                    );
-                    push_left(
-                        text,
-                        key,
-                        &plate,
-                        small,
-                        faded(theme.text, opacity),
-                        glyphs,
-                        &theme,
-                    );
-                    x += plate.width + small;
-                    let label = Rect {
-                        x,
-                        width: what.layout.width(),
-                        ..plate
-                    };
-                    push_left(
-                        text,
-                        what,
-                        &label,
-                        0.0,
-                        faded(theme.disabled_text, opacity),
-                        glyphs,
-                        &theme,
-                    );
-                    x += label.width + pad;
-                }
-            }
+            // (The key hints that stood under the search box are gone: they lay over the
+            // results.)
         }
         let mut hovered = None;
         let mut marker = None;
@@ -3428,40 +3424,10 @@ impl SettingsView {
             if !layout.touches(slot, cells) {
                 continue;
             }
-            // The settings of an open filter stand on a tinted panel with an accent bar at
-            // its left, fading in with the header's opening.
+            // The settings of an open filter are rows like any: they fade in with it.
             let opacity = if snapshot.subs[i] == 2 {
                 let open = self.filter_open(snapshot, i, now_ns);
-                let row = layout.row_cells(slot, cells);
-                let panel = Rect {
-                    x: row.x + layout.card_pad() / 2.0,
-                    width: (row.width - layout.card_pad()).max(0.0),
-                    ..row
-                };
-                let fade = opacity * open;
-                draw(
-                    shapes,
-                    white,
-                    &panel,
-                    faded(theme.accent, 0.07 * fade),
-                    Look::Plain,
-                    &theme,
-                    scale,
-                );
-                let bar = Rect {
-                    width: 3.0 * scale,
-                    ..panel
-                };
-                draw(
-                    shapes,
-                    white,
-                    &bar,
-                    faded(theme.accent, fade),
-                    Look::Plain,
-                    &theme,
-                    scale,
-                );
-                fade
+                opacity * open
             } else {
                 opacity
             };
@@ -3766,15 +3732,10 @@ impl SettingsView {
                 }
                 (RowView::Slider(view), RowWidget::Slider(slider)) => {
                     let bounds = SliderLayout::new(widget, &theme, scale);
+                    // A disabled slider is dimmed, its knob stays opaque.
+                    view.set_dim(if disabled { DISABLED_OPACITY } else { 1.0 });
                     view.push(
-                        shapes,
-                        text,
-                        glyphs,
-                        slider,
-                        &bounds,
-                        widget_opacity,
-                        white,
-                        now_ns,
+                        shapes, text, glyphs, slider, &bounds, opacity, white, now_ns,
                     );
                 }
                 (RowView::Dropdown(_), RowWidget::Dropdown(_))

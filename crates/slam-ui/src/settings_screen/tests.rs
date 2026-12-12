@@ -916,7 +916,7 @@ fn showing_a_row_again_restores_its_state() {
     assert!(s.is_disabled(0) && s.is_hinted(0) && !s.is_hidden(0));
     assert_eq!(s.slot(0), SH + GH);
     // The row is taller with its hint.
-    assert_eq!(s.slot(1), SH + GH + usize::from(FIELD_HINT_CELLS));
+    assert_eq!(s.slot(1), SH + GH + usize::from(SLIDER_HINT_CELLS));
     assert!(matches!(s.widget(0), Some(RowWidget::Slider(w)) if w.value() > 50.0));
 }
 

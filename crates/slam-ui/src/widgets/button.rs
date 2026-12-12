@@ -778,12 +778,8 @@ impl ButtonView {
         // icon's ink (its drawing has margins in its box), the text's width and the mark.
         let (ink_width, ink_inset) = match self.icon {
             Some(ButtonIcon::Msdf(icon)) if !self.left => {
-                let [x0, _, x1, _] = icon.bounds();
-                // The outline's control points, and the stroke round them (one grid unit).
-                (
-                    (x1 - x0 + 2.0) / 24.0 * icon_side,
-                    (x0 - 1.0) / 24.0 * icon_side,
-                )
+                let [left, width] = super::icon_ink(icon);
+                (width / 24.0 * icon_side, left / 24.0 * icon_side)
             }
             _ => (icon_side, 0.0),
         };
