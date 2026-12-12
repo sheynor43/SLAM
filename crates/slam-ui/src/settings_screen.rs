@@ -114,8 +114,10 @@ pub const RENAME_ERROR_CELLS: u16 = 3;
 pub const fn rename_cells(error: bool) -> u16 {
     RENAME_CELLS + if error { RENAME_ERROR_CELLS } else { 0 }
 }
-// Reserve room for the icon and two lines of each text, with one cell between rows.
-pub const TILE_CELLS: u16 = 22;
+/// Height of a compact link tile and the gap under it.
+pub const TILE_CELLS: u16 = 9;
+/// Space between the subtitle and search, and between search and the list.
+const SEARCH_GAP_CELLS: f32 = 1.5;
 /// Cells one wheel line scrolls the list.
 pub const WHEEL_CELLS: f32 = 6.0;
 
@@ -164,6 +166,8 @@ pub struct Grow {
     pub label: u8,
     pub value: u8,
     pub hint: u8,
+    /// Extra horizontal cells for a slider value plate with a long localized label.
+    pub value_width: u8,
     /// The row is a slider's with its tight spacing ([`SLIDER_CELLS`]): set by the screen,
     /// never by the application.
     pub tight: bool,
@@ -213,11 +217,6 @@ fn is_inert(widget: &RowWidget) -> bool {
             | RowWidget::Hero
             | RowWidget::Steps
     )
-}
-
-/// Whether `widget` stands two to a line: link tiles.
-fn is_paired(widget: &RowWidget) -> bool {
-    matches!(widget, RowWidget::Tile)
 }
 
 /// A mouse button, as the screen names it; the application converts to and from its own.
@@ -346,7 +345,7 @@ pub enum RowKind {
     Button,
     /// A [`RowKind::Button`] in the scheme's solid colour: the group's main action.
     Primary,
-    /// A link tile: icon, title and hint. Consecutive tiles of a group stand two to a row.
+    /// A compact link tile with an icon, title and hint.
     Tile,
     /// A dangerous action: a button that confirms only when held ([`Button::with_hold`]).
     Hold,
@@ -752,7 +751,7 @@ impl SettingsLayout {
             ..title
         };
         let search_box = Rect {
-            y: subtitle.y + subtitle.height + 1.5 * cell,
+            y: subtitle.y + subtitle.height + SEARCH_GAP_CELLS * cell,
             height: theme.widget_height * scale,
             ..title
         };
@@ -767,8 +766,7 @@ impl SettingsLayout {
                 height: tab_size,
             };
         }
-        // The list scrolls up to the pinned search field.
-        let content_top = search_box.y + search_box.height;
+        let content_top = search_box.y + search_box.height + SEARCH_GAP_CELLS * cell;
         let content = Rect {
             x: left,
             y: content_top,
@@ -992,14 +990,10 @@ impl SettingsLayout {
         }
     }
 
-    /// The link tile of the row at `slot` in column `column` (0 or 1) of a pair.
-    pub fn tile(&self, slot: usize, column: usize) -> Rect {
+    /// The compact link tile of the row at `slot`.
+    pub fn tile(&self, slot: usize) -> Rect {
         let inner = self.inner(slot, TILE_CELLS);
-        let gap = self.theme.widget_pad * self.scale;
-        let width = ((inner.width - gap) / 2.0).max(0.0);
         Rect {
-            x: inner.x + column as f32 * (width + gap),
-            width,
             height: (self.theme.link_tile_height * self.scale).min(inner.height),
             ..inner
         }
@@ -1354,8 +1348,16 @@ impl SettingsLayout {
         self.slider(slot, grow)
     }
 
-    fn slider(&self, slot: usize, grow: Grow) -> SliderLayout {
-        SliderLayout::new(self.widget_g(slot, grow), &self.theme, self.scale)
+    /// Slider geometry shared by drawing, hit-testing and pointer-to-value mapping.
+    pub fn slider(&self, slot: usize, grow: Grow) -> SliderLayout {
+        let value_width =
+            self.theme.widget_value_width * self.scale + f32::from(grow.value_width) * self.cell;
+        SliderLayout::with_value_width(
+            self.widget_g(slot, grow),
+            &self.theme,
+            self.scale,
+            value_width,
+        )
     }
 
     /// In the panel the list always opens below the box, whatever room there is: the panel
@@ -2885,7 +2887,7 @@ impl SettingsScreen {
                 },
                 RowWidget::Toggle(_) => set,
                 RowWidget::Slider(_) => Grow {
-                    hint: 0,
+                    hint: if self.hinted[row] { set.hint } else { 0 },
                     tight: true,
                     ..set
                 },
@@ -2923,8 +2925,6 @@ impl SettingsScreen {
             let mut last: Option<usize> = None;
             // The last row was a page row that an alternative binding may stand beside.
             let mut pair_open = false;
-            // Link tiles of a group in a run: the second of a pair stands beside the first.
-            let mut tiles = 0_usize;
             // Preset chips of a group in a run: the right edge of the last and its line.
             let mut chips: Option<(f32, usize)> = None;
             for row in 0..self.len {
@@ -2953,7 +2953,6 @@ impl SettingsScreen {
                     self.edges[row] |= EDGE_FIRST;
                     chips = None;
                     group = Some(self.group_of(row));
-                    tiles = 0;
                     pair_open = false;
                 }
                 if let RowWidget::Key(key) = &self.widgets[row]
@@ -2998,19 +2997,6 @@ impl SettingsScreen {
                     continue;
                 }
                 chips = None;
-                if matches!(self.widgets[row], RowWidget::Tile) {
-                    tiles += 1;
-                    if tiles.is_multiple_of(2)
-                        && let Some(first) = last
-                    {
-                        self.slots[row] = self.slots[first];
-                        self.columns[row] = 1;
-                        last = Some(row);
-                        continue;
-                    }
-                } else {
-                    tiles = 0;
-                }
                 self.slots[row] = next.min(usize::from(u16::MAX)) as u16;
                 next += usize::from(self.cells(row));
                 last = Some(row);
@@ -3766,10 +3752,6 @@ impl SettingsScreen {
                 self.step_chip(matches!(input, SettingsInput::Right));
                 None
             }
-            SettingsInput::Left | SettingsInput::Right if is_paired(&self.widgets[self.focus]) => {
-                self.step_tile(matches!(input, SettingsInput::Right));
-                None
-            }
             SettingsInput::Left | SettingsInput::Right if matches!(&self.widgets[self.focus], RowWidget::Key(k) if k.compact) =>
             {
                 self.step_plate(matches!(input, SettingsInput::Right));
@@ -4263,24 +4245,6 @@ impl SettingsScreen {
         }
     }
 
-    /// Moves the focus to the other tile of the pair the focused tile is in, if it has one.
-    fn step_tile(&mut self, right: bool) {
-        let (slot, column) = (self.slots[self.focus], self.columns[self.focus]);
-        let want = u8::from(right);
-        if column == want {
-            return;
-        }
-        if let Some(sibling) = (0..self.len).find(|row| {
-            self.visible(*row)
-                && is_paired(&self.widgets[*row])
-                && self.slots[*row] == slot
-                && self.columns[*row] == want
-        }) {
-            self.focus = sibling;
-            self.keyboard_focus = true;
-        }
-    }
-
     /// Moves the focus to the other plate of the line the focused page row is in.
     fn step_plate(&mut self, right: bool) {
         let (slot, column) = (self.slots[self.focus], self.columns[self.focus]);
@@ -4469,9 +4433,7 @@ impl SettingsScreen {
             .find(|row| {
                 let slot = self.slot(*row);
                 if matches!(self.widgets[*row], RowWidget::Tile) {
-                    return layout
-                        .tile(slot, usize::from(self.columns[*row]))
-                        .contains(x, y);
+                    return layout.tile(slot).contains(x, y);
                 }
                 if matches!(self.widgets[*row], RowWidget::Chip(_) | RowWidget::ChipAdd) {
                     let [at, width] = self.chip_box[*row];

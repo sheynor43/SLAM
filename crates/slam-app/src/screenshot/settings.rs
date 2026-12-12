@@ -434,22 +434,16 @@ fn draw_on(
             }
         }
     }
-    // Long names wrap: the panel in Russian, a few sections.
+    // Long names and values in the Russian panel.
     if let Ok(frames) = &mut frames {
-        for tab in [0, 1, 3, 4, 5, 6, 7, 9] {
-            match build_in(device, theme, size, "ru").and_then(|(mut scene, mut driver)| {
-                let mut snapshot = std::mem::take(&mut scene.snapshot);
-                driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
-                driver.settle(&mut snapshot);
-                driver.tab_to(tab, &mut snapshot)?;
-                driver.settle(&mut snapshot);
-                scene.snapshot = snapshot;
-                shoot_frame(device, &mut gpu, &mut scene, size)
-            }) {
-                Ok(frame) => frames.push((format!("ru-{tab}"), frame)),
+        let sections = [0, 1, 3, 4, 5, 6, 7, 9].into_iter().map(Some);
+        for tab in sections.chain([None]) {
+            let name = tab.map_or_else(|| "ru-slider-off".to_owned(), |tab| format!("ru-{tab}"));
+            match russian_frame(device, &mut gpu, theme, size, tab) {
+                Ok(frame) => frames.push((name, frame)),
                 Err(e) => {
                     gpu.destroy(device);
-                    return Err(format!("ru-{tab}: {e}"));
+                    return Err(format!("{name}: {e}"));
                 }
             }
         }
@@ -723,8 +717,7 @@ fn motion(device: &mut Gl, gpu: &mut Gpu, size: Extent) -> Result<Vec<(String, F
             &scene.theme,
         )
         .scrolled(screen.shown_scroll());
-        let bounds = layout.widget_g(screen.slot(row), screen.grow(row));
-        slam_ui::widgets::SliderLayout::new(bounds, &scene.theme.settings(), layout.scale).track
+        layout.slider(screen.slot(row), screen.grow(row)).track
     };
     let [x, y] = track.centre();
     driver.tick(&[mouse(x, y)], &mut snapshot);
@@ -1673,6 +1666,58 @@ fn draw_panel(
         return draw_clipped_layers(device, gpu, &scene.shapes, &scene.text, size, &all);
     }
     draw_layers(device, gpu, &scene.shapes, &scene.text, size, split)
+}
+
+/// A Russian section, or the spatial hitsound slider at zero.
+fn russian_frame(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    theme: Theme,
+    size: Extent,
+    tab: Option<usize>,
+) -> Result<Frame, String> {
+    let (mut scene, mut driver) = build_in(device, theme, size, "ru")?;
+    let mut snapshot = std::mem::take(&mut scene.snapshot);
+    driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+    driver.settle(&mut snapshot);
+    if let Some(tab) = tab {
+        driver.tab_to(tab, &mut snapshot)?;
+    } else {
+        driver.focus_row(Row::PositionalHitsoundsLevel, &mut snapshot)?;
+        driver.press(&[KEY_LEFT; 20], &mut snapshot);
+        if !matches!(
+            driver.screen()?.widget(Row::PositionalHitsoundsLevel as usize),
+            Some(slam_ui::settings_screen::RowWidget::Slider(s)) if s.value() == 0.0
+        ) {
+            return Err("the spatial hitsound slider did not reach zero".into());
+        }
+    }
+    driver.settle(&mut snapshot);
+    scene.snapshot = snapshot;
+    shoot_frame(device, gpu, &mut scene, size)
+}
+
+#[test]
+#[ignore = "requires Mesa with llvmpipe"]
+fn russian_text_frames() {
+    let out =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/settings-text");
+    std::fs::create_dir_all(&out).unwrap();
+    let size = Extent::new(1920, 1080);
+    with_headless_gl((size.width, size.height), move |device| {
+        let mut gpu = Gpu::new(device)?;
+        let result = (|| {
+            for (name, tab) in [("ru-input", Some(3)), ("ru-slider-off", None)] {
+                russian_frame(device, &mut gpu, Theme::default(), size, tab)?
+                    .write_png(&out.join(format!("{name}.png")))
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        })();
+        gpu.destroy(device);
+        result
+    })
+    .unwrap();
 }
 
 /// Matching text-only samples for an external browser and the actual MSDF pipeline.

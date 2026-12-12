@@ -260,7 +260,7 @@ fn headers_titles_cards_and_rows_of_the_list_never_overlap() {
             let slot = screen.slot(row);
             let cells = screen.cells(row);
             let rect = match (snapshot.widgets[row], rows[row].kind) {
-                (_, RowKind::Tile) => layout.tile(slot, usize::from(snapshot.columns[row])),
+                (_, RowKind::Tile) => layout.tile(slot),
                 (_, RowKind::Button | RowKind::Primary | RowKind::Hold) => layout.button(slot),
                 _ => layout.inner(slot, cells),
             };

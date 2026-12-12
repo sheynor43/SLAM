@@ -315,8 +315,7 @@ settings-input-high-precision = Высокоточная мышь
 settings-input-mouse-side-buttons = Боковые кнопки мыши
 settings-input-sensitivity = Чувствительность курсора
 settings-input-high-precision-warning =
-    На вашей платформе эта настройка работает с ошибками. При проблемах
-    меняйте чувствительность вне игры, а эту настройку пока не включайте.
+    При сбоях отключите режим. Настройте чувствительность в системе.
 settings-input-sensitivity-hint = Включите высокоточную мышь, чтобы менять чувствительность
 settings-layout-language = Язык
 settings-general-intro = Заставка при запуске

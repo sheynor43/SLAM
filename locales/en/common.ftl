@@ -310,8 +310,7 @@ settings-input-high-precision = High precision mouse
 settings-input-mouse-side-buttons = Mouse side buttons
 settings-input-sensitivity = Cursor sensitivity
 settings-input-high-precision-warning =
-    This setting has known issues on your platform. If you run into problems,
-    adjust sensitivity externally and keep this disabled for now.
+    This setting has known issues. If it causes problems, turn it off and adjust sensitivity in your system settings.
 settings-input-sensitivity-hint = Enable high precision mouse to adjust sensitivity
 settings-layout-language = Language
 settings-general-intro = Startup intro

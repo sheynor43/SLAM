@@ -3358,7 +3358,7 @@ impl Rows {
                 let mut hint = row.hint_key().map(text).unwrap_or_default();
                 if *row == Row::HighPrecisionMouse && PLATFORM_WARNING {
                     // The platform's warning follows the plain description.
-                    hint.push(' ');
+                    hint.push('\n');
                     hint.push_str(&text("settings-input-high-precision-warning"));
                 }
                 // A tile's title is what its button said.
@@ -5721,6 +5721,61 @@ mod fit_tests {
     use slam_ui::widgets::{ButtonLayout, ButtonView, SegmentedView};
 
     use super::*;
+
+    #[test]
+    fn russian_window_mode_and_slider_labels_fit_without_shrinking() {
+        use slam_text::{LayoutContext, TextStyle, UI_FAMILY};
+        use slam_ui::settings_screen::{LINE_CELLS, measure_rows, panel::panel_layout};
+
+        let localizer = Localizer::builtin().unwrap();
+        localizer.set_language("ru").unwrap();
+        let settings = Settings::default();
+        let rows = Rows::new(&settings);
+        let labels = rows.labels(&localizer);
+        let specs = rows.specs(&settings);
+        let fonts = Arc::new(FontRegistry::with_builtin());
+        let family = fonts.family(UI_FAMILY).unwrap();
+        let menu = Theme::default();
+        let theme = menu.settings();
+        let mut ctx = LayoutContext::new();
+
+        for (window_width, window_height) in [(1280.0, 720.0), (1920.0, 1080.0)] {
+            let layout = panel_layout(window_width, window_height, &menu);
+            let scale = layout.scale;
+            let grow = measure_rows(Arc::clone(&fonts), &layout, &specs, &labels);
+            let face = TextStyle::new(family, theme.font_weight, theme.value_text_size * scale);
+
+            let mode = Row::ScreenMode as usize;
+            let fullscreen = &labels.rows[mode].options[2];
+            let segment = layout.segmented_at(0, 3).segment(2);
+            let width = ctx.layout(&fonts, fullscreen, &face).width();
+            assert!(
+                width + theme.widget_pad * scale <= segment.width,
+                "{fullscreen}"
+            );
+
+            let row = Row::PositionalHitsoundsLevel as usize;
+            let off = &labels.rows[row].zero_text;
+            let width = ctx.layout(&fonts, off, &face).width();
+            let slider = layout.slider(0, grow[row]);
+            assert!(
+                width + 2.0 * slider.value_pad <= slider.value.width,
+                "{off}"
+            );
+            assert!(slider.track.width > 0.0);
+
+            let sensitivity = Row::Sensitivity as usize;
+            assert_eq!(grow[sensitivity].hint, LINE_CELLS);
+            let mut note = TextStyle::new(family, theme.font_weight, theme.note_size * scale);
+            let room = layout.inner(0, slam_ui::settings_screen::FIELD_CELLS).width;
+            note.max_width = Some(room - (theme.widget_toggle_width + theme.widget_pad) * scale);
+            let mouse = &labels.rows[Row::HighPrecisionMouse as usize].hint;
+            for paragraph in mouse.lines() {
+                let wrapped = ctx.layout(&fonts, paragraph, &note);
+                assert!(wrapped.lines().len() <= 2, "{paragraph}");
+            }
+        }
+    }
 
     /// Every button, segmented control and skin action of the settings panel shows its whole
     /// text, in every language and at several window sizes: a label may shrink to fit but

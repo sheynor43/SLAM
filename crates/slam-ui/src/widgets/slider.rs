@@ -206,7 +206,16 @@ pub struct SliderLayout {
 impl SliderLayout {
     /// `scale` is pixels per reference unit (see [`Theme::scale`]).
     pub fn new(bounds: Rect, theme: &Theme, scale: f32) -> SliderLayout {
-        let value_width = theme.widget_value_width * scale;
+        Self::with_value_width(bounds, theme, scale, theme.widget_value_width * scale)
+    }
+
+    pub(crate) fn with_value_width(
+        bounds: Rect,
+        theme: &Theme,
+        scale: f32,
+        value_width: f32,
+    ) -> Self {
+        let value_width = value_width.min(bounds.width.max(0.0));
         let gap = theme.widget_value_gap * scale;
         let reach = (bounds.width - value_width - gap).max(0.0);
         // The track stands in from both ends by the knob's radius and a little more, so

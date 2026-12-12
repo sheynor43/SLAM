@@ -384,6 +384,8 @@ pub(super) const SEARCH_GAP: f32 = 10.0;
 pub(super) const SEARCH_COUNTER_ROOM: f32 = 86.0;
 /// Lines a toggle's hint wraps to before it is cut.
 const TOGGLE_HINT_LINES: u32 = 2;
+/// Lines a slider's description wraps to below its track.
+const SLIDER_HINT_LINES: u32 = 2;
 /// How long without a frame makes the next one an opening panel's (the list rises again).
 const WAVE_GAP_NS: u64 = 250_000_000;
 /// Groups that rise one after another; the later ones rise with the last of them.
@@ -430,10 +432,15 @@ pub(super) fn push_row_state(
         b: Color::WHITE.b + (theme.accent.b - Color::WHITE.b) * keys,
         a: alpha,
     };
+    let band = Rect {
+        y: fill.y + cell * 0.5,
+        height: (fill.height - cell).max(0.0),
+        ..*fill
+    };
     draw(
         shapes,
         white,
-        fill,
+        &band,
         faded(wash, opacity * fade),
         Look::Plain,
         theme,
@@ -441,10 +448,10 @@ pub(super) fn push_row_state(
     );
     if keys > 0.0 {
         let bar = Rect {
-            x: fill.x,
-            y: fill.y + cell / 2.0,
+            x: band.x,
+            y: band.y + cell / 2.0,
             width: ROW_BAR * scale,
-            height: (fill.height - cell).max(0.0),
+            height: (band.height - cell).max(0.0),
         };
         draw(
             shapes,
@@ -1132,6 +1139,17 @@ pub fn measure_rows(
                 label: (label.saturating_sub(1) as u8) * LINE_CELLS,
                 ..Grow::default()
             };
+            if matches!(spec.kind, RowKind::Slider { .. }) {
+                let lines = lines_of(&mut type_setter, &row.hint, note, inner, SLIDER_HINT_LINES);
+                grow.hint = (lines.saturating_sub(1) as u8) * LINE_CELLS;
+                if !row.zero_text.is_empty() && layout.cell() > 0.0 {
+                    let mut value = Line::new(&row.zero_text);
+                    type_setter.lay_out_face(&mut value, theme.value_face(scale));
+                    let width = value.layout.width() + 2.0 * pad;
+                    let extra = (width - theme.widget_value_width * scale).max(0.0);
+                    grow.value_width = (extra / layout.cell()).ceil() as u8;
+                }
+            }
             if toggle {
                 let room = inner - toggle_room;
                 let total: usize = row
@@ -2242,11 +2260,10 @@ impl SettingsView {
                 RowView::Toggle(_) => inner - toggle_room,
                 _ => inner,
             };
-            // A toggle's hint is its description: it wraps to two lines before the ellipsis.
-            let lines = if matches!(view, RowView::Toggle(_)) {
-                TOGGLE_HINT_LINES
-            } else {
-                1
+            let lines = match view {
+                RowView::Toggle(_) => TOGGLE_HINT_LINES,
+                RowView::Slider(_) => SLIDER_HINT_LINES,
+                _ => 1,
             };
             for line in &mut self.hints[i] {
                 self.type_setter
@@ -3054,18 +3071,20 @@ impl SettingsView {
             width: (layout.width() - self.layout.content().x).max(content.width),
             ..content
         };
-        // Darken the first rows with one continuous fade from the list's top edge.
+        // Start the fade at the search field and continue it across the gutter into the list.
+        let search_bottom = layout.search().y + layout.search().height;
         let scrolled = (snapshot.scroll / SHADOW_SCROLL_CELLS).clamp(0.0, 1.0);
         let open = (1.0 + pose.offset).clamp(0.0, 1.0);
         let alpha = (theme.shadow_alpha * theme.shadow).min(0.95) * scrolled * opacity * open;
         if theme.effects && alpha > 0.0 {
-            let depth = (SHADOW_DEPTH_CELLS * layout.cell()).min(clip.height);
+            let depth = (SHADOW_DEPTH_CELLS * layout.cell()).min(clip.height)
+                + (clip.y - search_bottom).max(0.0);
             shapes.push_shape(&Shape {
                 gradient: Some(Gradient::Vertical(faded(theme.bg[0], 0.0))),
                 ..Shape::new(
                     white.texture,
                     white.uv,
-                    [clip.x, clip.y],
+                    [clip.x, search_bottom],
                     [clip.width, depth],
                     faded(theme.bg[0], alpha),
                 )
@@ -3632,10 +3651,7 @@ impl SettingsView {
                     continue;
                 }
                 RowView::Tile(view) => {
-                    let bounds = ButtonLayout::new(
-                        layout.tile(slot, usize::from(snapshot.columns[i])),
-                        scale,
-                    );
+                    let bounds = ButtonLayout::new(layout.tile(slot), scale);
                     let mut tile = LinkTile::new();
                     tile.button.input(hover_at, &bounds, now_ns);
                     tile.button.set_focused(focused);
@@ -3804,7 +3820,7 @@ impl SettingsView {
                     view.push_at(shapes, toggle, &bounds, widget_opacity, white, now_ns);
                 }
                 (RowView::Slider(view), RowWidget::Slider(slider)) => {
-                    let bounds = SliderLayout::new(widget, &theme, scale);
+                    let bounds = layout.slider(slot, grow);
                     // A disabled slider is dimmed, its knob stays opaque.
                     view.set_dim(if disabled { DISABLED_OPACITY } else { 1.0 });
                     view.push(

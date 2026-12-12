@@ -2229,47 +2229,31 @@ fn centre_of(rect: Rect) -> (f32, f32) {
 }
 
 #[test]
-fn link_tiles_stand_two_to_a_row_and_the_arrows_cross_between_them() {
+fn link_tiles_are_compact_separate_rows() {
     let mut s = buttons_screen();
     let snap = s.snapshot();
-    // The second tile shares the first's cells; the third starts the next row.
-    assert_eq!(s.slot(0), s.slot(1));
-    assert_eq!(s.slot(2), s.slot(0) + usize::from(TILE_CELLS));
-    assert_eq!(snap.columns[..3], [0, 1, 0]);
-    // Both belong to one card, which ends under the second row of tiles.
+    let l = panel::panel_layout(1280.0, 720.0, &theme());
+    for row in 0..2 {
+        assert_eq!(s.slot(row + 1), s.slot(row) + usize::from(TILE_CELLS));
+        let tile = l.tile(s.slot(row));
+        assert!(tile.y + tile.height < l.tile(s.slot(row + 1)).y);
+    }
+    assert_eq!(snap.columns[..3], [0, 0, 0]);
     assert_eq!(snap.edges[0], EDGE_FIRST);
     assert_eq!(snap.edges[1], 0);
     assert_eq!(snap.edges[2], EDGE_LAST);
-    let l = layout();
-    assert_eq!(s.focus(), 0);
-    input(&mut s, SettingsInput::Right);
-    assert_eq!(s.focus(), 1);
-    input(&mut s, SettingsInput::Left);
-    assert_eq!(s.focus(), 0);
-    // Down goes to the next row of tiles, not to the neighbour; Up comes back.
     input(&mut s, SettingsInput::Down);
-    assert_eq!(s.focus(), 2);
+    assert_eq!(s.focus(), 1);
     input(&mut s, SettingsInput::Up);
-    assert!(s.focus() < 2);
-    // A press on a tile's own rectangle gives its action, only there.
-    let l = l.scrolled(s.shown_scroll());
-    let (x, y) = centre_of(l.tile(s.slot(1), 1));
+    assert_eq!(s.focus(), 0);
+    let at = l.tile(s.slot(1));
+    let (x, y) = centre_of(at);
     assert_eq!(
-        s.input(SettingsInput::PointerPress { x, y }, &layout()),
+        s.input(SettingsInput::PointerPress { x, y }, &l),
         Some(SettingsAction::Pressed { row: 1 })
     );
-    let gap = l.tile(s.slot(1), 0);
-    let between = (gap.x + gap.width + 0.5, gap.y + gap.height / 2.0);
-    assert_eq!(
-        s.input(
-            SettingsInput::PointerPress {
-                x: between.0,
-                y: between.1
-            },
-            &layout()
-        ),
-        None
-    );
+    let y = (at.y + at.height + l.tile(s.slot(2)).y) / 2.0;
+    assert_eq!(s.input(SettingsInput::PointerPress { x, y }, &l), None);
 }
 
 #[test]

@@ -19,8 +19,6 @@ use crate::theme::{SETTINGS_ICON_RADIUS, SETTINGS_TILE_RADIUS, Theme, faded};
 /// The accent's share in the square behind the icon, and the glyph's size in the square.
 const ICON_TINT: f32 = 0.2;
 const ICON_SHARE: f32 = 0.56;
-/// Maximum lines for each text in a tile.
-const TEXT_LINES: u32 = 2;
 
 pub struct LinkTileView {
     theme: Theme,
@@ -81,15 +79,26 @@ impl LinkTileView {
             .heading_face(self.theme.widget_text_size * self.scale);
         let small = self.theme.note_face(self.scale);
         self.type_setter
-            .lay_out_ellipsis(&mut self.title, face, self.width, TEXT_LINES);
+            .lay_out_ellipsis(&mut self.title, face, self.width, 1);
         self.type_setter
-            .lay_out_ellipsis(&mut self.hint, small, self.width, TEXT_LINES);
+            .lay_out_ellipsis(&mut self.hint, small, self.width, 1);
         if matches!(self.icon, ButtonIcon::Char(_)) {
             let big = crate::menu::view::Face {
                 size: self.theme.link_tile_icon * self.scale,
                 ..face
             };
             self.type_setter.lay_out_face(&mut self.glyph, big);
+        }
+    }
+
+    fn fit_text(&mut self, tile_width: f32, scale: f32) {
+        let pad = self.theme.widget_pad * scale;
+        let icon_side = self.theme.link_tile_icon * scale;
+        let width = (tile_width - icon_side - 3.0 * pad).max(0.0);
+        if scale != self.scale || width != self.width {
+            self.scale = scale;
+            self.width = width;
+            self.lay_out();
         }
     }
 
@@ -118,12 +127,7 @@ impl LinkTileView {
         let s = layout.scale;
         let pad = self.theme.widget_pad * s;
         let icon_side = self.theme.link_tile_icon * s;
-        let width = (layout.bounds.width - 2.0 * pad).max(0.0);
-        if layout.scale != self.scale || width != self.width {
-            self.scale = layout.scale;
-            self.width = width;
-            self.lay_out();
-        }
+        self.fit_text(layout.bounds.width, s);
         let theme = &self.theme;
         let button = &tile.button;
         let fade = Theme::ns(theme.control_slide_ms / 2.0);
@@ -167,7 +171,7 @@ impl LinkTileView {
         }
         let icon_rect = Rect {
             x: b.x + pad,
-            y: b.y + pad,
+            y: b.y + (b.height - icon_side) / 2.0,
             width: icon_side,
             height: icon_side,
         };
@@ -206,9 +210,9 @@ impl LinkTileView {
                 crate::text::push_text(text, &self.glyph.layout, position, primary, glyphs, theme);
             }
         }
-        // The title under the icon, the hint (up to two lines) under it.
-        let x = b.x + pad;
-        let y = icon_rect.y + icon_side + pad * 0.75;
+        let x = icon_rect.x + icon_side + pad;
+        let text_height = self.title.layout.height() + self.hint.layout.height();
+        let y = b.y + (b.height - text_height) / 2.0;
         crate::text::push_text(
             text,
             &self.title.layout,
@@ -231,50 +235,93 @@ impl LinkTileView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings_screen::panel::panel_layout;
+    use crate::i18n::Localizer;
+    use crate::settings_screen::{TILE_CELLS, panel::panel_layout};
 
     #[test]
-    fn russian_feedback_fits_with_the_shared_tile_faces() {
+    fn feedback_text_fits_on_one_line_in_both_languages() {
+        let localizer = Localizer::builtin().unwrap();
         let fonts = Arc::new(FontRegistry::with_builtin());
-        for menu_scale in [0.8, 1.0, 1.25] {
-            let menu = Theme::default().with_ui_scale(menu_scale);
-            let layout = panel_layout(1280.0, 720.0, &menu);
-            let theme = menu.settings();
-            let tile = layout.tile(0, 0);
-            let pad = theme.widget_pad * layout.scale;
-            for (title, hint) in [
-                ("Сообщить об ошибке", "Откроет заявку для заполнения"),
-                ("Предложить функцию", "Расскажите, чего не хватает"),
-                ("Открыть GitHub", "SLAM на GitHub"),
-            ] {
-                let mut view = LinkTileView::new(
-                    Arc::clone(&fonts),
-                    theme,
-                    ButtonIcon::Char('!'),
-                    title,
-                    hint,
-                );
-                view.width = tile.width - 2.0 * pad;
-                view.scale = layout.scale;
-                view.lay_out();
+        for language in ["en", "ru"] {
+            localizer.set_language(language).unwrap();
+            for (row, (title_key, hint_key, icon)) in [
+                (
+                    "settings-feedback-bug-button",
+                    "settings-feedback-bug-subtitle",
+                    slam_text::Icon::Bug,
+                ),
+                (
+                    "settings-feedback-feature-button",
+                    "settings-feedback-feature-subtitle",
+                    slam_text::Icon::Mods,
+                ),
+                (
+                    "settings-feedback-home-button",
+                    "settings-feedback-home-subtitle",
+                    slam_text::Icon::Branch,
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let title = localizer.format(title_key, None);
+                let hint = localizer.format(hint_key, None);
+                for (width, height) in [(1280.0, 720.0), (1920.0, 1080.0)] {
+                    for menu_scale in [0.8, 1.0, 1.25] {
+                        let menu = Theme::default().with_ui_scale(menu_scale);
+                        let layout = panel_layout(width, height, &menu);
+                        let theme = menu.settings();
+                        let tile = layout.tile(row * usize::from(TILE_CELLS));
+                        let mut view = LinkTileView::new(
+                            Arc::clone(&fonts),
+                            theme,
+                            ButtonIcon::Msdf(icon),
+                            &title,
+                            &hint,
+                        );
+                        view.fit_text(tile.width, layout.scale);
 
-                let bottom = 1.75 * pad
-                    + theme.link_tile_icon * layout.scale
-                    + view.title.layout.height()
-                    + view.hint.layout.height();
-                assert!(
-                    bottom + pad <= tile.height,
-                    "{title} at {menu_scale}: {bottom} + {pad} > {}",
-                    tile.height
-                );
-                for line in [&view.title, &view.hint] {
-                    assert_eq!(
-                        line.layout.lines().last().unwrap().text.end,
-                        line.text.len()
-                    );
-                    assert!(line.layout.width() <= view.width);
+                        let text_height = view.title.layout.height() + view.hint.layout.height();
+                        assert!(text_height <= tile.height, "{title} at {menu_scale}");
+                        assert!(theme.link_tile_icon * layout.scale <= tile.height);
+                        for line in [&view.title, &view.hint] {
+                            assert_eq!(line.layout.lines().len(), 1);
+                            assert_eq!(
+                                line.layout.lines()[0].text.end,
+                                line.text.len(),
+                                "{} at {width} × {height}, scale {menu_scale}",
+                                line.text
+                            );
+                            assert!(line.layout.width() <= view.width);
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn narrow_tile_ellipsizes_each_line() {
+        let mut view = LinkTileView::new(
+            Arc::new(FontRegistry::with_builtin()),
+            Theme::default().settings(),
+            ButtonIcon::Msdf(slam_text::Icon::Bug),
+            "Report a bug",
+            "Opens an issue to fill in",
+        );
+        view.fit_text(110.0, 1.0);
+
+        for line in [&view.title, &view.hint] {
+            assert_eq!(line.layout.lines().len(), 1);
+            let cut = line.layout.lines()[0].text.end;
+            assert!(cut < line.text.len());
+            assert!(
+                line.layout
+                    .glyphs()
+                    .iter()
+                    .any(|g| g.cluster as usize == cut)
+            );
+            assert!(line.layout.width() <= view.width);
         }
     }
 }

@@ -1220,9 +1220,9 @@ impl Theme {
             // The slider's value sits in a chip of at least this width, a gap from the track.
             widget_value_width: 78.0,
             widget_value_gap: 14.0,
-            // Two text lines each for the title and hint, under the square icon.
+            // The title and hint are stacked beside the square icon.
             link_tile_icon: 34.0,
-            link_tile_height: 168.0,
+            link_tile_height: 64.0,
             ..*self
         }
     }

@@ -437,14 +437,14 @@ fn reduced_animations_only_fade_the_groups_and_off_shows_them_at_once() {
 }
 
 #[test]
-fn the_pointed_row_gets_a_flat_band_across_the_whole_card() {
+fn the_pointed_row_gets_a_flat_band_with_equal_vertical_insets() {
     let rows = [slider(), slider()];
     let mut s = SettingsScreen::new(&rows, 1);
     let l = panel_layout();
     let labels = [("A", &[][..]), ("B", &[][..])];
     let mut view = view_of(&rows, theme(), &labels);
     // Point at the second row.
-    let row = l.row_cells(s.slot(1), FIELD_CELLS);
+    let row = l.row_cells(s.slot(1), s.cells(1));
     s.input(
         SettingsInput::PointerMove {
             x: row.x + row.width / 2.0,
@@ -458,7 +458,7 @@ fn the_pointed_row_gets_a_flat_band_across_the_whole_card() {
     let shapes = run(&mut view, &s.snapshot(), t0 + 100 * MS, t0 + 700 * MS);
     let content = panel_layout().content();
     // A quad as wide as the card with a faint white wash: the band.
-    let band = shapes.vertices().as_chunks::<4>().0.iter().any(|quad| {
+    let band = shapes.vertices().as_chunks::<4>().0.iter().find(|quad| {
         let (min, max) = quad.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| {
             (lo.min(v.position[0]), hi.max(v.position[0]))
         });
@@ -467,7 +467,12 @@ fn the_pointed_row_gets_a_flat_band_across_the_whole_card() {
             && quad[0].colour[3] > 0.02
             && quad[0].colour[3] < 0.06
     });
-    assert!(band, "a flat band flush with the card");
+    let quad = band.expect("a flat band flush with the card");
+    let (top, bottom) = quad.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| {
+        (lo.min(v.position[1]), hi.max(v.position[1]))
+    });
+    assert!((top - row.y - 0.5 * l.cell()).abs() < 0.001);
+    assert!((row.y + row.height - bottom - 0.5 * l.cell()).abs() < 0.001);
 }
 
 #[test]
@@ -895,7 +900,10 @@ fn the_head_shadow_fades_once_from_the_search_field_to_the_list() {
         snap.scroll = 0.0;
         let (top, layers) = push_split(&mut view, &snap, 0, 0.0);
         assert!(head_shadows(&top, layers).next().is_none());
-        assert!(near(layers.clip.y, l.search().y + l.search().height));
+        let search_bottom = l.search().y + l.search().height;
+        let gap_above = l.search().y - (l.subtitle.y + l.subtitle.height);
+        assert!(gap_above > 0.0);
+        assert!(near(layers.clip.y - search_bottom, gap_above));
 
         snap.scroll = 3.0;
         let (scrolled, layers) = push_split(&mut view, &snap, 16 * MS, 0.0);
@@ -906,9 +914,9 @@ fn the_head_shadow_fades_once_from_the_search_field_to_the_list() {
         let x = corner.position[0] - corner.local[0] - corner.half_size[0];
         let y = corner.position[1] - corner.local[1] - corner.half_size[1];
         assert!(near(x, layers.clip.x));
-        assert!(near(y, layers.clip.y));
+        assert!(near(y, search_bottom));
         assert!(near(2.0 * corner.half_size[0], layers.clip.width));
-        assert!(2.0 * corner.half_size[1] <= layers.clip.height);
+        assert!(2.0 * corner.half_size[1] <= layers.clip.height + gap_above + 0.001);
         assert!(quad[3].colour[3] <= 0.0);
 
         snap.scroll = 1.5;

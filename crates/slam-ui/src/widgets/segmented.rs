@@ -302,7 +302,8 @@ impl SegmentedView {
     /// Lays the labels out for `layout` if that changed. Returns whether every label shows
     /// whole (shrunk at most), not cut by an ellipsis.
     pub fn fit(&mut self, layout: &SegmentedLayout) -> bool {
-        let width = (layout.segment(0).width - 2.0 * self.theme.widget_pad * layout.scale).max(0.0);
+        // The label is centred in a segment without icons, so one pad is enough in total.
+        let width = (layout.segment(0).width - self.theme.widget_pad * layout.scale).max(0.0);
         if layout.scale != self.scale || width != self.width {
             self.scale = layout.scale;
             self.width = width;
