@@ -907,14 +907,13 @@ impl SettingsLayout {
         }
     }
 
-    /// The three buttons of the skin action row at `slot`: equal, side by side across the
-    /// card's inside.
+    /// The three buttons of the skin action row at `slot`, across the card's inside.
     pub fn skin_buttons(&self, slot: usize) -> [Rect; 3] {
         let inner = self.inner(slot, BUTTON_CELLS);
         let height = (self.theme.settings_button_height * self.scale).min(inner.height);
         let gap = self.card_pad() / 2.0;
         // Rename has the longest label (in Russian by far): it gets a larger share.
-        const SHARES: [f32; 3] = [1.3, 1.0, 1.0];
+        const SHARES: [f32; 3] = [1.45, 1.0, 1.0];
         let unit = ((inner.width - 2.0 * gap) / SHARES.iter().sum::<f32>()).max(0.0);
         let mut x = inner.x;
         std::array::from_fn(|i| {
