@@ -1540,8 +1540,10 @@ fn pressing_a_feedback_row_asks_to_open_its_page_once() {
     s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
     assert_eq!(s.take_feedback_request(), Some(Kind::Bug));
     assert_eq!(s.take_feedback_request(), None);
-    // The tiles stand two to a row: Right crosses to the second, Down to the next row.
-    s.tick(LATER, &[key(KEY_RIGHT), key(KEY_ENTER)], &mut snap);
+    // The links occupy separate rows. Right leaves the focus in place.
+    s.tick(LATER, &[key(KEY_RIGHT)], &mut snap);
+    assert_eq!(settings_screen(&s).focus(), Row::FeedbackBug as usize);
+    s.tick(LATER, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
     assert_eq!(s.take_feedback_request(), Some(Kind::Feature));
     s.tick(LATER, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
     assert_eq!(s.take_feedback_request(), Some(Kind::Github));
