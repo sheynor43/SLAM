@@ -1078,6 +1078,9 @@ impl InputWindow {
             {
                 self.displays_changed = false;
                 self.publish_displays();
+                // Rearranging displays can move the fullscreen origin without moving
+                // the window to another display or sending a window event.
+                self.publish_origin();
             }
             // SAFETY: SDL is initialised on this thread; `event` is a valid out pointer.
             if !unsafe { SDL_WaitEvent(&mut event) } {

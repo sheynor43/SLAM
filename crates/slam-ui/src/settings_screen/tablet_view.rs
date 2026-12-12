@@ -197,7 +197,7 @@ impl TabletView {
                     - pad
                     - layout.slot_reserve(&SlotRow::new(SlotKind::Device, self.count, 0));
                 ts.lay_out_ellipsis(&mut self.lines[0], theme.heading_face(text), room, 1);
-                ts.lay_out_ellipsis(&mut self.lines[1], note, room - 2.0 * cell, 1);
+                ts.lay_out_ellipsis(&mut self.lines[1], note, room - 2.0 * cell, 2);
             }
             TabletKind::Unsaved => {
                 let buttons = layout.slot_buttons(0, &SlotRow::new(SlotKind::Unsaved, 2, 0));
@@ -601,7 +601,12 @@ impl TabletView {
             Tone::Error => theme.error,
         };
         let dot = cell;
-        let centre = [x + dot / 2.0, status_rect.y + status_rect.height / 2.0];
+        // Keep the indicator beside the first line when the connection status wraps.
+        let lines = status.layout.lines().len().max(1) as f32;
+        let centre = [
+            x + dot / 2.0,
+            status_rect.y + status_rect.height / (2.0 * lines),
+        ];
         p.dot(centre, dot * 2.0, faded(tone, 0.25));
         p.dot(centre, dot, tone);
         p.line(status, &status_rect, 2.0 * cell, theme.disabled_text);
@@ -1111,5 +1116,44 @@ impl TabletView {
             .flat_map(|l| l.layout.glyphs())
             .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
             .count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings_screen::{panel::panel_layout, tablet::DEVICE_CELLS};
+    use std::sync::Arc;
+
+    #[test]
+    fn device_card_shows_the_full_connection_status_beside_both_buttons() {
+        let theme = Theme::default();
+        let layout = panel_layout(1920.0, 1080.0, &theme);
+        let theme = theme.settings();
+        let mut ts = Typesetter::new(
+            Arc::new(slam_text::FontRegistry::with_builtin()),
+            theme.font_weight,
+        );
+        let mut view = TabletView::new(
+            TabletKind::Device,
+            DEVICE_CELLS,
+            2,
+            theme,
+            &RowLabels::default(),
+        );
+        for status in [
+            "OpenTabletDriver 0.6.8.1 · connected",
+            "OpenTabletDriver 0.6.8.1 · подключён",
+        ] {
+            view.set_dynamic(&format!("Wacom CTH-680\n{status}"), true);
+            view.lay_out(&mut ts, &theme, &layout);
+            let name = &view.lines[0].layout;
+            let info = &view.lines[1].layout;
+            assert_eq!(info.lines().last().unwrap().text.end, status.len());
+            assert!(
+                name.height() + info.height() + 0.25 * layout.cell()
+                    <= layout.inner(0, DEVICE_CELLS).height
+            );
+        }
     }
 }

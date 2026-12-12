@@ -1771,9 +1771,6 @@ impl ShellState {
         self.rows.refresh(&mut screen, &self.settings);
         skin_manage::set_picker(&self.rows, self.localizer.as_deref(), &mut screen);
         self.otd.panel_opened();
-        // The daemon is asked as the panel opens, so the input section's button names the
-        // tablet from the start (the page then shows what is there).
-        self.otd.page_shown();
         self.otd_text_sources();
         self.otd.refresh(&mut screen);
         screen.set_value_text(Arc::clone(&self.songs_folder));
@@ -2908,20 +2905,12 @@ impl ShellState {
         let Some(panel) = &mut self.panel else {
             return;
         };
-        // The daemon is asked once the tablet page shows, not on every opening of the panel.
-        if panel.screen.page_section() == Some(otd::SECTION) {
-            self.otd.page_shown();
-            // Where the pen is, from the system cursor (Absolute and Artist).
-            if self.otd.is_live() {
-                // The pointer over the game window, plus the window's place on the desktop.
-                let (position, origin) = self
-                    .pointer
-                    .as_ref()
-                    .map_or((None, None), |p| (p.position(), p.origin()));
-                self.otd.trace_pen(position, origin);
-                let cursor = otd::desktop_cursor(position, origin);
-                self.otd.update_pen(cursor, &mut panel.screen);
-            }
+        if panel.screen.page_section() == Some(otd::SECTION) && self.otd.is_live() {
+            let cursor = self
+                .pointer
+                .as_ref()
+                .and_then(|p| otd::desktop_cursor(p.position(), p.origin()));
+            self.otd.update_pen(cursor, &mut panel.screen);
         }
         if self.otd.poll(now_ns) {
             let summary = self.otd.summary();

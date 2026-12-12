@@ -230,7 +230,7 @@ fn the_summary_names_the_tablet_or_says_the_daemon_is_not_running() {
     assert_eq!(OtdSection::default().summary(), "");
     // Asked and not answered yet: the button says it is looking.
     let mut waiting = OtdSection::default();
-    waiting.page_shown();
+    waiting.panel_opened();
     assert_eq!(waiting.summary(), "settings-tablet-checking");
 }
 
@@ -823,6 +823,69 @@ fn camel_case_names_are_split_into_words() {
     ] {
         assert_eq!(split_words(name), words, "{name}");
     }
+}
+
+#[test]
+#[ignore = "requires a running OpenTabletDriver daemon and an absolute-mode tablet"]
+fn live_tablet_page_maps_the_pointer_through_the_connected_profile() {
+    use crate::shell::{ShellSnapshot, ShellState};
+    use slam_input::PointerWatch;
+    use slam_ui::theme::Theme;
+    use std::time::{Duration, Instant};
+
+    // Read the real profile without applying any changes or loading local presets.
+    let pointer = PointerWatch::default();
+    let mut shell =
+        ShellState::new(Theme::default(), 1920.0, 1080.0, 1.0).with_pointer(pointer.clone());
+    shell.otd.enabled = true;
+    shell.otd.presets_path = None;
+    let mut snapshot = ShellSnapshot::default();
+    let start = Instant::now();
+    shell.open_settings(0);
+    while !shell.tablet_daemon_answered() {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        shell.tick(start.elapsed().as_nanos() as u64, &[], &mut snapshot);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(shell.otd.status, Status::Ready);
+    let areas = shell.otd.applied_absolute().expect("absolute tablet");
+    let screen = &mut shell.panel.as_mut().unwrap().screen;
+    screen.open_page_at(TABLET_SECTION);
+    assert!(shown(screen, OtdRow::Device));
+    assert!(shown(screen, OtdRow::Area));
+
+    // The same window-local cursor after a display rearrangement.
+    let origin = [
+        areas.display.x.floor() as i32,
+        areas.display.y.floor() as i32,
+    ];
+    pointer.record_move(
+        areas.display.x - origin[0] as f32,
+        areas.display.y - origin[1] as f32,
+    );
+    let mut read_pen = |offset| {
+        pointer.record_origin(offset);
+        shell.tick(start.elapsed().as_nanos() as u64, &[], &mut snapshot);
+        match shell
+            .settings_screen()
+            .unwrap()
+            .widget(OtdRow::Area.index())
+        {
+            Some(RowWidget::Area(editor)) => editor.pen,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(read_pen(None), None);
+    let pen = read_pen(Some(origin)).expect("visible pen at the centre");
+    assert!((pen[0] - areas.tablet.x).abs() < 1e-3);
+    assert!((pen[1] - areas.tablet.y).abs() < 1e-3);
+    assert_eq!(
+        read_pen(Some([
+            origin[0] + areas.display.width.ceil() as i32,
+            origin[1]
+        ])),
+        None
+    );
 }
 
 #[test]

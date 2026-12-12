@@ -247,6 +247,18 @@ fn editing(
         device,
         gpu,
     )?;
+    // Paired bindings leave a narrow column for the highlighted name.
+    let (mut scene, mut driver, mut snapshot) = fresh(device)?;
+    let hit = if language == "ru" { "удар" } else { "hit" };
+    type_long(&mut driver, &mut snapshot, hit)?;
+    shoot(
+        format!("search-bindings-{language}"),
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        device,
+        gpu,
+    )?;
     // Two dropdowns of one line, one under the other: the same height.
     let (mut scene, mut driver, mut snapshot) = fresh(device)?;
     driver.focus_row(Row::FpsScreens, &mut snapshot)?;

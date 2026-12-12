@@ -23,10 +23,19 @@ pub(crate) struct Shared {
     outgoing: Mutex<Option<String>>,
     /// The clipboard's text, left for [`Clipboard::take_paste`].
     incoming: Mutex<Option<String>>,
+    /// Polling an idle clipboard on the update thread only reads this flag.
+    paste_ready: AtomicBool,
     paste_wanted: AtomicBool,
 }
 
 impl Shared {
+    fn publish_paste(&self, text: String) {
+        let mut incoming = self.incoming.lock().unwrap_or_else(PoisonError::into_inner);
+        *incoming = Some(text);
+        // Change the flag under the same lock as the text, including on replacement.
+        self.paste_ready.store(true, Ordering::Release);
+    }
+
     /// Does what the handles asked, on the window thread.
     pub(crate) fn serve(&self) {
         let out = self
@@ -56,7 +65,7 @@ impl Shared {
                     text
                 }
             };
-            *self.incoming.lock().unwrap_or_else(PoisonError::into_inner) = Some(text);
+            self.publish_paste(text);
         }
     }
 }
@@ -130,11 +139,7 @@ impl Clipboard {
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone();
             if self.shared.paste_wanted.swap(false, Ordering::AcqRel) {
-                *self
-                    .shared
-                    .incoming
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = Some(out.unwrap_or_default());
+                self.shared.publish_paste(out.unwrap_or_default());
             }
             return;
         };
@@ -174,13 +179,36 @@ impl Clipboard {
     /// The text asked for with [`Clipboard::request_paste`], once it has arrived (empty
     /// when the clipboard holds none). Never waits for a lock.
     pub fn take_paste(&self) -> Option<String> {
-        self.shared.incoming.try_lock().ok()?.take()
+        if !self.shared.paste_ready.load(Ordering::Acquire) {
+            return None;
+        }
+        let mut incoming = self.shared.incoming.try_lock().ok()?;
+        self.shared.paste_ready.store(false, Ordering::Release);
+        incoming.take()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn polling_skips_unpublished_text_and_retries_a_busy_paste() {
+        let clipboard = Clipboard::default();
+        let shared = &clipboard.shared;
+        *shared.incoming.lock().unwrap() = Some("unpublished".into());
+        assert_eq!(clipboard.take_paste(), None);
+        shared.publish_paste("first".into());
+        let busy = shared.incoming.lock().unwrap();
+        assert_eq!(clipboard.take_paste(), None);
+        drop(busy);
+        assert_eq!(clipboard.take_paste().as_deref(), Some("first"));
+        assert!(!shared.paste_ready.load(Ordering::Acquire));
+        shared.publish_paste("second".into());
+        shared.publish_paste("latest".into());
+        assert_eq!(clipboard.take_paste().as_deref(), Some("latest"));
+        assert_eq!(clipboard.take_paste(), None);
+    }
 
     #[test]
     fn a_handle_without_a_window_gives_back_what_was_copied() {

@@ -2032,6 +2032,15 @@ impl SettingsView {
         ))
     }
 
+    #[cfg(test)]
+    pub(crate) fn label_lines(&self, row: usize) -> impl Iterator<Item = &str> {
+        let line = &self.labels[row];
+        line.layout
+            .lines()
+            .iter()
+            .map(|l| &line.text[l.text.clone()])
+    }
+
     /// Where the help mark of row `row` (at `slot`, grown by `grow`) is under `layout`, for the
     /// screenshots; `None` for a row without one.
     pub fn help_mark(
@@ -2217,8 +2226,10 @@ impl SettingsView {
             if self.help.get(i).is_some_and(Option::is_some) {
                 room -= self.theme.tooltip_mark_size * scale + gap;
             }
-            // The changed dot after the name.
-            room -= self.theme.changed_dot_size * scale + gap;
+            // Binding names have only the fields beside them, no changed dot.
+            if !matches!(view, RowView::Bind) {
+                room -= self.theme.changed_dot_size * scale + gap;
+            }
             // The reset button at the end of the name's line.
             if wraps(view) {
                 room -= self
@@ -2227,7 +2238,12 @@ impl SettingsView {
             }
             let room = room.max(0.0);
             self.label_room[i] = room;
-            let lines = if wraps(view) { MAX_WRAP_LINES } else { 1 };
+            // A binding's fixed-height row already has room for two lines.
+            let lines = if wraps(view) || matches!(view, RowView::Bind) {
+                MAX_WRAP_LINES
+            } else {
+                1
+            };
             self.type_setter
                 .lay_out_ellipsis(&mut self.labels[i], caption, room, lines);
             // The toolbar's popup shows the name in the narrower column left of the widget,
@@ -4424,15 +4440,27 @@ impl SettingsView {
                     scale,
                 );
             }
+            let inner = layout.inner(slot, TOGGLE_CELLS);
             let name = Rect {
+                x: inner.x + pad,
+                width: self.label_room[i],
                 height: row.height,
-                ..layout.inner(slot, TOGGLE_CELLS)
+                ..inner
             };
+            push_marks(
+                shapes,
+                white,
+                &self.labels[i],
+                &name,
+                &self.marks[i].label,
+                faded(theme.highlight, opacity * MARK_OPACITY),
+                scale,
+            );
             push_left(
                 text,
                 &self.labels[i],
                 &name,
-                pad,
+                0.0,
                 faded(theme.text, opacity),
                 glyphs,
                 theme,
