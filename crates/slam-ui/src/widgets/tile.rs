@@ -19,8 +19,8 @@ use crate::theme::{SETTINGS_ICON_RADIUS, SETTINGS_TILE_RADIUS, Theme, faded};
 /// The accent's share in the square behind the icon, and the glyph's size in the square.
 const ICON_TINT: f32 = 0.2;
 const ICON_SHARE: f32 = 0.56;
-/// Lines of the hint under the title.
-const HINT_LINES: u32 = 2;
+/// Maximum lines for each text in a tile.
+const TEXT_LINES: u32 = 2;
 
 pub struct LinkTileView {
     theme: Theme,
@@ -79,11 +79,11 @@ impl LinkTileView {
         let face = self
             .theme
             .heading_face(self.theme.widget_text_size * self.scale);
-        let small = self.theme.caption_face(self.scale);
+        let small = self.theme.note_face(self.scale);
         self.type_setter
-            .lay_out_ellipsis(&mut self.title, face, self.width, 1);
+            .lay_out_ellipsis(&mut self.title, face, self.width, TEXT_LINES);
         self.type_setter
-            .lay_out_ellipsis(&mut self.hint, small, self.width, HINT_LINES);
+            .lay_out_ellipsis(&mut self.hint, small, self.width, TEXT_LINES);
         if matches!(self.icon, ButtonIcon::Char(_)) {
             let big = crate::menu::view::Face {
                 size: self.theme.link_tile_icon * self.scale,
@@ -225,5 +225,56 @@ impl LinkTileView {
             glyphs,
             theme,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings_screen::panel::panel_layout;
+
+    #[test]
+    fn russian_feedback_fits_with_the_shared_tile_faces() {
+        let fonts = Arc::new(FontRegistry::with_builtin());
+        for menu_scale in [0.8, 1.0, 1.25] {
+            let menu = Theme::default().with_ui_scale(menu_scale);
+            let layout = panel_layout(1280.0, 720.0, &menu);
+            let theme = menu.settings();
+            let tile = layout.tile(0, 0);
+            let pad = theme.widget_pad * layout.scale;
+            for (title, hint) in [
+                ("Сообщить об ошибке", "Откроет заявку для заполнения"),
+                ("Предложить функцию", "Расскажите, чего не хватает"),
+                ("Открыть GitHub", "SLAM на GitHub"),
+            ] {
+                let mut view = LinkTileView::new(
+                    Arc::clone(&fonts),
+                    theme,
+                    ButtonIcon::Char('!'),
+                    title,
+                    hint,
+                );
+                view.width = tile.width - 2.0 * pad;
+                view.scale = layout.scale;
+                view.lay_out();
+
+                let bottom = 1.75 * pad
+                    + theme.link_tile_icon * layout.scale
+                    + view.title.layout.height()
+                    + view.hint.layout.height();
+                assert!(
+                    bottom + pad <= tile.height,
+                    "{title} at {menu_scale}: {bottom} + {pad} > {}",
+                    tile.height
+                );
+                for line in [&view.title, &view.hint] {
+                    assert_eq!(
+                        line.layout.lines().last().unwrap().text.end,
+                        line.text.len()
+                    );
+                    assert!(line.layout.width() <= view.width);
+                }
+            }
+        }
     }
 }

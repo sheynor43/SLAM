@@ -2300,7 +2300,11 @@ fn a_hold_button_confirms_only_when_held_to_the_end_with_the_pointer() {
     let mut s = buttons_screen();
     let l = layout();
     s.tick(0, &l);
-    let (x, y) = centre_of(l.button(s.slot(5)));
+    // The test starts with the hold button in view, even with taller link tiles above it.
+    s.scroll = s.max_scroll();
+    s.shown = s.scroll;
+    let (x, y) = centre_of(l.scrolled(s.shown_scroll()).button(s.slot(5)));
+    assert!(l.content().contains(x, y));
     // A click is not enough.
     assert_eq!(s.input(SettingsInput::PointerPress { x, y }, &l), None);
     assert_eq!(s.tick(HOLD / 2, &l), None);
@@ -2323,7 +2327,11 @@ fn leaving_a_hold_button_with_the_pointer_drops_the_hold() {
     let mut s = buttons_screen();
     let l = layout();
     s.tick(0, &l);
-    let (x, y) = centre_of(l.button(s.slot(5)));
+    // The test starts with the hold button in view, even with taller link tiles above it.
+    s.scroll = s.max_scroll();
+    s.shown = s.scroll;
+    let (x, y) = centre_of(l.scrolled(s.shown_scroll()).button(s.slot(5)));
+    assert!(l.content().contains(x, y));
     s.input(SettingsInput::PointerPress { x, y }, &l);
     s.tick(HOLD / 2, &l);
     s.input(SettingsInput::PointerMove { x: 1.0, y: 1.0 }, &l);
@@ -2358,7 +2366,11 @@ fn a_hold_runs_on_the_clock_with_the_animations_off() {
     let l = SettingsLayout::new(1280.0, 720.0, &theme);
     let mut s = buttons_screen();
     s.tick(0, &l);
-    let (x, y) = centre_of(l.button(s.slot(5)));
+    // The test starts with the hold button in view, even with taller link tiles above it.
+    s.scroll = s.max_scroll();
+    s.shown = s.scroll;
+    let (x, y) = centre_of(l.scrolled(s.shown_scroll()).button(s.slot(5)));
+    assert!(l.content().contains(x, y));
     s.input(SettingsInput::PointerPress { x, y }, &l);
     assert_eq!(s.tick(HOLD / 2, &l), None);
     assert_eq!(

@@ -738,7 +738,7 @@ pub struct SliderView {
     edit_scroll: f32,
     edit_type: crate::typing::TypeFeedback,
     editing: bool,
-    /// How far the knob is grabbed, 0 to 1: its ring and the value bubble show.
+    /// How far the knob is grabbed, 0 to 1: its ring shows.
     grab: Towards,
     was_dragging: bool,
     /// When the knob was last let go, if it was: the value chip pops after it.
@@ -1145,8 +1145,8 @@ impl SliderView {
             width: knob.0,
             height: knob.1,
         };
-        // Grabbed: a ring round the knob grows and a bubble with the value shows above it;
-        // let go, the value chip pops and lights up in the accent, then settles (ADR-0210).
+        // Grabbed: a ring grows around the knob. On release the value chip pops,
+        // lights up in the accent, then settles (ADR-0210).
         let grab_ns = Theme::ns(theme.slider_grab_ms);
         let dragging = slider.is_dragging();
         self.grab.aim(
@@ -1196,39 +1196,6 @@ impl SliderView {
             theme,
             s,
         );
-        if grab > 0.0 {
-            let pad = theme.widget_pad * s * 0.6;
-            let width = self.value_line.layout.width() + 2.0 * pad;
-            let height = (CHIP_HEIGHT * 0.85 * s).max(self.value_line.layout.height());
-            let centre = knob.x + knob.width / 2.0;
-            let bubble = Rect {
-                x: (centre - width / 2.0).clamp(
-                    layout.bounds.x,
-                    layout.bounds.x + layout.bounds.width - width,
-                ),
-                y: knob.y - height - 0.35 * knob.height - 4.0 * s * (1.0 - grab),
-                width,
-                height,
-            };
-            draw(
-                shapes,
-                white,
-                &bubble,
-                faded(theme.bg[4], opacity * grab),
-                Look::Radius(crate::theme::SETTINGS_PLATE_RADIUS),
-                theme,
-                s,
-            );
-            push_left(
-                text,
-                &self.value_line,
-                &bubble,
-                pad,
-                faded(theme.text, opacity * grab),
-                glyphs,
-                theme,
-            );
-        }
         if slider.focused {
             push_focus_ring_rounded(
                 shapes,

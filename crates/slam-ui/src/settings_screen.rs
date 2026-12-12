@@ -114,7 +114,8 @@ pub const RENAME_ERROR_CELLS: u16 = 3;
 pub const fn rename_cells(error: bool) -> u16 {
     RENAME_CELLS + if error { RENAME_ERROR_CELLS } else { 0 }
 }
-pub const TILE_CELLS: u16 = 14;
+// Reserve room for the icon and two lines of each text, with one cell between rows.
+pub const TILE_CELLS: u16 = 22;
 /// Cells one wheel line scrolls the list.
 pub const WHEEL_CELLS: f32 = 6.0;
 

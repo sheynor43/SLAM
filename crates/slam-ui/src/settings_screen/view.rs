@@ -2061,16 +2061,18 @@ impl SettingsView {
                 .heading_face(self.theme.section_text_size * scale);
             self.type_setter.lay_out_face(line, face);
         }
-        for line in [&mut self.placeholder, &mut self.no_results] {
-            self.type_setter.lay_out(line, text);
-        }
+        let search_size = self.theme.settings_search_size * scale;
+        self.type_setter.lay_out(&mut self.placeholder, search_size);
+        self.type_setter.lay_out(&mut self.no_results, text);
         self.type_setter.lay_out_face(
             &mut self.title,
             self.theme
                 .heading_face(self.theme.settings_title_size * scale),
         );
-        self.type_setter
-            .lay_out_face(&mut self.subtitle, self.theme.caption_face(scale));
+        let subtitle = self
+            .theme
+            .regular_face(self.theme.settings_subtitle_size * scale);
+        self.type_setter.lay_out_face(&mut self.subtitle, subtitle);
         let group_face = crate::menu::view::Face {
             weight: crate::theme::typography::CAPS,
             ..self.theme.note_face(scale)
@@ -2137,17 +2139,16 @@ impl SettingsView {
             self.theme
                 .heading_face(self.theme.settings_title_size * scale),
         );
+        self.type_setter.lay_out_face(&mut keys.page_path, subtitle);
         self.type_setter
-            .lay_out_face(&mut keys.page_path, self.theme.caption_face(scale));
-        self.type_setter.lay_out(&mut keys.page_placeholder, text);
+            .lay_out(&mut keys.page_placeholder, search_size);
         self.type_setter.lay_out_face(
             &mut keys.tablet[0],
             self.theme
                 .heading_face(self.theme.settings_title_size * scale),
         );
-        self.type_setter
-            .lay_out_face(&mut keys.tablet[1], self.theme.caption_face(scale));
-        self.type_setter.lay_out(&mut keys.tablet[2], text);
+        self.type_setter.lay_out_face(&mut keys.tablet[1], subtitle);
+        self.type_setter.lay_out(&mut keys.tablet[2], search_size);
         for view in &mut self.views {
             if let RowView::Tablet(t) = view {
                 t.lay_out(&mut self.type_setter, &self.theme, &self.layout);
@@ -2554,7 +2555,7 @@ impl SettingsView {
             self.search_type.observe(snapshot.search.as_str(), now_ns);
         }
         let search_face = Face {
-            size: self.theme.caption_size * self.layout.scale,
+            size: self.theme.settings_search_size * self.layout.scale,
             weight: self.type_setter.weight(),
             width: slam_text::NORMAL_WIDTH,
         };

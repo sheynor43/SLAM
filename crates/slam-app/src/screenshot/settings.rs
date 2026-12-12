@@ -436,7 +436,7 @@ fn draw_on(
     }
     // Long names wrap: the panel in Russian, a few sections.
     if let Ok(frames) = &mut frames {
-        for tab in [0, 1, 3, 4, 5, 6, 7] {
+        for tab in [0, 1, 3, 4, 5, 6, 7, 9] {
             match build_in(device, theme, size, "ru").and_then(|(mut scene, mut driver)| {
                 let mut snapshot = std::mem::take(&mut scene.snapshot);
                 driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
@@ -714,11 +714,30 @@ fn motion(device: &mut Gl, gpu: &mut Gpu, size: Extent) -> Result<Vec<(String, F
     scene.snapshot = std::mem::take(&mut snapshot);
     advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
     snapshot = std::mem::take(&mut scene.snapshot);
-    driver.tick(&[mouse(280.0, 349.0)], &mut snapshot);
+    let row = Row::MasterVolume as usize;
+    let track = {
+        let screen = driver.screen()?;
+        let layout = slam_ui::settings_screen::panel::panel_layout(
+            size.width as f32,
+            size.height as f32,
+            &scene.theme,
+        )
+        .scrolled(screen.shown_scroll());
+        let bounds = layout.widget_g(screen.slot(row), screen.grow(row));
+        slam_ui::widgets::SliderLayout::new(bounds, &scene.theme.settings(), layout.scale).track
+    };
+    let [x, y] = track.centre();
+    driver.tick(&[mouse(x, y)], &mut snapshot);
     driver.settle(&mut snapshot);
     let from = driver.now + STEP_NS;
     driver.tick(&[button(true)], &mut snapshot);
-    driver.tick(&[mouse(300.0, 349.0)], &mut snapshot);
+    driver.tick(&[mouse(x + track.width * 0.1, y)], &mut snapshot);
+    if !matches!(
+        driver.screen()?.widget(row),
+        Some(slam_ui::settings_screen::RowWidget::Slider(slider)) if slider.is_dragging()
+    ) {
+        return Err("the master volume slider was not grabbed".into());
+    }
     frames.push(shoot_at(
         device,
         gpu,

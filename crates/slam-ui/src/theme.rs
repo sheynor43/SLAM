@@ -628,7 +628,7 @@ pub struct Theme {
     pub settings_badge_ms: f32,
     pub settings_badge_from: f32,
     pub settings_badge_bump: f32,
-    /// A slider's grab: the knob's ring and the value bubble fade in `slider_grab_ms`; on
+    /// A slider's grab: the knob's ring fades in `slider_grab_ms`. On
     /// release, after `slider_chip_delay_ms`, the value chip pops by `slider_chip_pop` of its
     /// size (0 when reduced) and lights up in the accent for `slider_chip_ms`.
     pub slider_grab_ms: f32,
@@ -708,6 +708,8 @@ pub struct Theme {
     pub settings_card_pad: f32,
     /// Size of the subtitle under the settings title.
     pub settings_subtitle_size: f32,
+    /// Size of the search field text and its placeholder.
+    pub settings_search_size: f32,
     /// Side of the accent square behind a section header's icon.
     pub settings_section_icon: f32,
     /// Height of a settings button (ADR-0210: about 54).
@@ -1195,17 +1197,18 @@ impl Theme {
             // other screens: at menu scale 1 it is as wide as lazer's, 460 units of its
             // 1024x768 space, every size in it keeping its share.
             reference_height: self.reference_height / SETTINGS_SCALE,
-            // The panel has a narrower grid, but uses the same physical type sizes.
-            widget_text_size: self.widget_text_size / SETTINGS_SCALE,
-            value_text_size: self.value_text_size / SETTINGS_SCALE,
-            section_text_size: self.section_text_size / SETTINGS_SCALE,
+            // The panel has its own optical sizes, expressed on the menu's grid.
+            widget_text_size: typography::settings::TILE_TITLE / SETTINGS_SCALE,
+            value_text_size: typography::settings::VALUE / SETTINGS_SCALE,
+            section_text_size: typography::settings::SECTION / SETTINGS_SCALE,
             group_tracking: self.group_tracking / SETTINGS_SCALE,
-            caption_size: self.caption_size / SETTINGS_SCALE,
-            note_size: self.note_size / SETTINGS_SCALE,
-            badge_text_size: self.badge_text_size / SETTINGS_SCALE,
-            settings_title_size: self.settings_title_size / SETTINGS_SCALE,
-            settings_subtitle_size: self.settings_subtitle_size / SETTINGS_SCALE,
-            button_text_size: self.button_text_size / SETTINGS_SCALE,
+            caption_size: typography::settings::BODY / SETTINGS_SCALE,
+            note_size: typography::settings::SMALL / SETTINGS_SCALE,
+            badge_text_size: typography::settings::BADGE / SETTINGS_SCALE,
+            settings_title_size: typography::settings::TITLE / SETTINGS_SCALE,
+            settings_subtitle_size: typography::settings::SUBTITLE / SETTINGS_SCALE,
+            settings_search_size: typography::settings::SEARCH / SETTINGS_SCALE,
+            button_text_size: typography::settings::BODY / SETTINGS_SCALE,
             bg,
             button_fill: alpha(bg[2], 1.0),
             button_hover_fill: alpha(bg[3], 1.0),
@@ -1217,9 +1220,9 @@ impl Theme {
             // The slider's value sits in a chip of at least this width, a gap from the track.
             widget_value_width: 78.0,
             widget_value_gap: 14.0,
-            // The link tiles: an icon in a square over the title and a two-line hint.
+            // Two text lines each for the title and hint, under the square icon.
             link_tile_icon: 34.0,
-            link_tile_height: 104.0,
+            link_tile_height: 168.0,
             ..*self
         }
     }
@@ -1502,6 +1505,7 @@ impl Theme {
             settings_side: 20.0,
             settings_card_pad: 12.0,
             settings_subtitle_size: typography::BASE,
+            settings_search_size: typography::BASE,
             settings_section_icon: 32.0,
             settings_button_height: 54.0,
             settings_panel_width: 560.0,

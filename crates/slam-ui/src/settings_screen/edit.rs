@@ -419,7 +419,7 @@ impl EditMeasure {
         let scale = layout.scale;
         screen.sync_edit(layout);
         let search_face = Face {
-            size: theme.caption_size * scale,
+            size: theme.settings_search_size * scale,
             weight: self.type_setter.weight(),
             width: slam_text::NORMAL_WIDTH,
         };

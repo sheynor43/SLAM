@@ -21,6 +21,21 @@ pub const XXL: f32 = units(30.0);
 pub const XXXL: f32 = units(40.0);
 pub const GROUP_TRACKING: f32 = units(1.4);
 
+/// Settings use the panel's own optical sizes (ADR-0215).
+pub(super) mod settings {
+    use super::units;
+
+    pub const TITLE: f32 = units(42.0);
+    pub const SECTION: f32 = units(33.75);
+    pub const SUBTITLE: f32 = units(19.5);
+    pub const SEARCH: f32 = units(20.25);
+    pub const BODY: f32 = units(18.75);
+    pub const VALUE: f32 = units(18.0);
+    pub const TILE_TITLE: f32 = units(22.5);
+    pub const SMALL: f32 = units(16.5);
+    pub const BADGE: f32 = units(12.5);
+}
+
 /// Display figures have their own sizes, independent of the menu's heading steps.
 pub mod display {
     use super::units;
@@ -41,23 +56,34 @@ mod tests {
     use crate::theme::Theme;
 
     #[test]
-    fn menu_and_settings_use_the_same_physical_steps() {
+    fn menu_and_settings_scale_their_own_steps() {
         for height in [720.0, 1080.0, 1440.0] {
             for factor in [0.75, 1.0, 1.25, 1.5] {
                 let menu = Theme::new(Default::default(), factor);
-                for theme in [menu, menu.settings()] {
+                let settings = menu.settings();
+                for (theme, points) in [
+                    (menu, [11.0, 12.5, 14.0, 15.5, 18.0, 22.0, 30.0, 15.5, 15.5]),
+                    (
+                        settings,
+                        [12.5, 16.5, 18.0, 18.75, 22.5, 33.75, 42.0, 19.5, 20.25],
+                    ),
+                ] {
                     let scale = theme.scale(height);
-                    let check = |size: f32, px: f32| {
+                    let sizes = [
+                        theme.badge_text_size,
+                        theme.note_size,
+                        theme.value_text_size,
+                        theme.caption_size,
+                        theme.widget_text_size,
+                        theme.section_text_size,
+                        theme.settings_title_size,
+                        theme.settings_subtitle_size,
+                        theme.settings_search_size,
+                    ];
+                    for (size, px) in sizes.into_iter().zip(points) {
                         assert!((size * scale - px * factor * height / 1080.0).abs() < 0.001);
-                    };
-                    check(theme.badge_text_size, 11.0);
-                    check(theme.note_size, 12.5);
-                    check(theme.value_text_size, 14.0);
-                    check(theme.caption_size, 15.5);
-                    check(theme.button_text_size, 15.5);
-                    check(theme.widget_text_size, 18.0);
-                    check(theme.section_text_size, 22.0);
-                    check(theme.settings_title_size, 30.0);
+                    }
+                    assert_eq!(theme.button_text_size, theme.caption_size);
                     assert_eq!(theme.note_face(scale).weight, BODY);
                     assert_eq!(theme.caption_face(scale).weight, BODY);
                     assert_eq!(theme.heading_weight, STRONG);
