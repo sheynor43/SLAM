@@ -23,7 +23,7 @@ use crate::hud_layout::SlotPlacement;
 use crate::menu::Rect;
 use crate::menu::view::{Face, Frame, Line, Typesetter};
 use crate::screen::Pose;
-use crate::song_select::view::{fit, fit_face};
+use crate::song_select::view::fit_face;
 use crate::theme::{Theme, faded};
 
 const ELLIPSIS: char = '\u{2026}';
@@ -257,9 +257,11 @@ impl ResultsView {
         self.type_setter.lay_out(&mut self.no_mods, info_size);
         self.type_setter.lay_out(&mut self.not_available, info_size);
         for button in &mut self.buttons {
-            self.type_setter.lay_out(
+            self.type_setter.lay_out_face(
                 button,
-                self.theme.button_text_size * scale * self.placement.buttons.text_scale(),
+                self.theme.semibold_face(
+                    self.theme.button_text_size * scale * self.placement.buttons.text_scale(),
+                ),
             );
         }
         self.type_setter.lay_out(
@@ -267,16 +269,18 @@ impl ResultsView {
             self.theme.song_detail_size * scale * self.placement.hint.text_scale(),
         );
         let heading = Face {
-            size: self.theme.results_title_size * scale * 1.5,
-            weight: self.theme.caption_weight,
+            size: self.theme.results_title_size * scale,
+            weight: self.theme.heading_weight,
             width: slam_text::NORMAL_WIDTH,
         };
         self.type_setter
             .lay_out_face(&mut self.details_title, heading);
         let mut probe = Line::new(&ELLIPSIS.to_string());
-        self.type_setter.lay_out(
+        self.type_setter.lay_out_face(
             &mut probe,
-            self.theme.results_title_size * scale * self.placement.title.text_scale(),
+            self.theme.heading_face(
+                self.theme.results_title_size * scale * self.placement.title.text_scale(),
+            ),
         );
         self.ellipsis = probe.layout.width();
         // The title and rank depend on the data; they are laid out again from it.
@@ -291,10 +295,12 @@ impl ResultsView {
         let scale = self.layout.scale;
         self.title.text.clear();
         self.title.text.push_str(&data.title);
-        fit(
+        fit_face(
             &mut self.type_setter,
             &mut self.title,
-            self.theme.results_title_size * scale * self.placement.title.text_scale(),
+            self.theme.heading_face(
+                self.theme.results_title_size * scale * self.placement.title.text_scale(),
+            ),
             self.layout.title.width * 0.9,
             self.ellipsis,
         );
@@ -478,7 +484,7 @@ impl ResultsView {
                 width: slam_text::NORMAL_WIDTH,
             };
             let strong = Face {
-                weight: self.theme.caption_weight,
+                weight: self.theme.heading_weight,
                 ..light
             };
             self.details.truncate(data.extra.details.len());
@@ -698,7 +704,7 @@ impl ResultsView {
         let shift = pose.offset * width;
         let pad = theme.song_text_pad * scale * 1.5;
         let margin = theme.results_margin * scale;
-        let heading = theme.results_title_size * scale * 1.5;
+        let heading = theme.results_title_size * scale;
         let left = width * 0.05;
         let left_rows = self.grid.iter().filter(|row| !row.right).count();
         let right_rows = self.grid.len() - left_rows;

@@ -47,7 +47,8 @@ clean:
 [positional-arguments]
 run *ARGS:
     {{lp}} cargo build -p slam-audio-pw --release
-    {{lp}} cargo run -p slam-app --release -- "$@"
+    {{lp}} cargo build -p slam-app --release
+    SLAM_BUILD_LOCK=0 {{lp}} cargo run -p slam-app --release -- "$@"
 
 # Тестовый тон 440 Гц через аудио-HAL: just tone [--backend ИМЯ] [секунды] [кадры_буфера] [устройство]
 tone *ARGS:

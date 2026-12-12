@@ -13,6 +13,7 @@
 //! ("high precision") mouse mode on and sets its sensitivity (ADR-0069). A
 //! [`DisplaysCallback`] gets the display list for the settings screen (ADR-0072).
 
+mod clipboard;
 mod clock;
 mod convert;
 mod counters;
@@ -33,6 +34,7 @@ mod win_key;
 mod window;
 mod windowing;
 
+pub use clipboard::Clipboard;
 pub use clock::{
     MAX_BRACKET_NS, MAX_REJECTIONS, RECALIBRATE_INTERVAL_NS, RETRY_SPACING_NS, TickMapper,
     sdl_ticks_ns,

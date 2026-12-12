@@ -108,6 +108,7 @@ use menu_music::{MenuMusic, Picked, Want};
 mod file_assoc;
 mod hud_layouts;
 mod otd;
+pub use otd::Demo as TabletDemo;
 mod output;
 mod player_loader;
 pub(crate) mod results;
@@ -181,7 +182,11 @@ const WINDOW_SAVE_DELAY_NS: u64 = 500_000_000;
 // USB HID usage ids, as `SDL_Scancode`.
 const KEY_ENTER: u16 = 40;
 const KEY_ESCAPE: u16 = 41;
+const KEY_A: u16 = 4;
+const KEY_C: u16 = 6;
 const KEY_R: u16 = 21;
+const KEY_V: u16 = 25;
+const KEY_X: u16 = 27;
 const KEY_BACKSPACE: u16 = 42;
 const KEY_F1: u16 = 58;
 const KEY_F3: u16 = 60;
@@ -501,8 +506,14 @@ pub struct ShellState {
     audio_rate: u32,
     /// The fonts the settings panel's hints are measured with, to size its rows.
     fonts: Option<Arc<FontRegistry>>,
+    /// Measures the settings panel's text fields for the pointer and the scrolling.
+    edit_measure: Option<slam_ui::settings_screen::EditMeasure>,
+    /// Copies to and pastes from the system clipboard (through the window's thread).
+    clipboard: slam_input::Clipboard,
     /// The "Tablet" section: OpenTabletDriver through its daemon (ADR-0166).
     otd: otd::OtdSection,
+    /// The window's pointer and place on the desktop, for the tablet page's pen dot.
+    pointer: Option<slam_input::PointerWatch>,
     /// The settings being edited while the screen is open; committed when it closes.
     editing: Option<Settings>,
     /// Settings to write to the file, not yet taken by [`ShellState::take_save_request`].
@@ -720,6 +731,9 @@ impl ShellState {
             rows: Rows::new(&Settings::default()),
             audio_rate: 0,
             fonts: None,
+            edit_measure: None,
+            clipboard: slam_input::Clipboard::default(),
+            pointer: None,
             otd: otd::OtdSection::new(Dirs::detect().map(|dirs| otd::presets::file_in(&dirs.data))),
             editing: None,
             save_request: None,
@@ -1216,7 +1230,17 @@ impl ShellState {
     /// A shell that measures the settings panel's hints with `fonts`, so that a toggle's row
     /// is as tall as its hint's lines.
     pub fn with_fonts(mut self, fonts: Arc<FontRegistry>) -> ShellState {
+        self.edit_measure = Some(slam_ui::settings_screen::EditMeasure::new(
+            Arc::clone(&fonts),
+            &self.theme,
+        ));
         self.fonts = Some(fonts);
+        self
+    }
+
+    /// A shell that copies to and pastes from the system clipboard through `clipboard`.
+    pub fn with_clipboard(mut self, clipboard: slam_input::Clipboard) -> ShellState {
+        self.clipboard = clipboard;
         self
     }
 
@@ -1246,6 +1270,13 @@ impl ShellState {
             &labels,
         );
         self.rows.set_grows(grows);
+        let options = slam_ui::settings_screen::measure_options(
+            Arc::clone(fonts),
+            &self.settings_layout,
+            &specs,
+            &labels,
+        );
+        self.rows.set_option_grows(options);
     }
 
     /// A shell whose settings screen offers the output devices the backend lists (#286).
@@ -1740,6 +1771,7 @@ impl ShellState {
         self.rows.refresh(&mut screen, &self.settings);
         skin_manage::set_picker(&self.rows, self.localizer.as_deref(), &mut screen);
         self.otd.panel_opened();
+        self.otd_text_sources();
         self.otd.refresh(&mut screen);
         screen.set_value_text(Arc::clone(&self.songs_folder));
         if let Some(localizer) = &self.localizer {
@@ -2412,6 +2444,49 @@ impl ShellState {
         }
     }
 
+    /// The keys of a text box in the settings panel (Ctrl+A/C/X/V, Home, End, Delete, Ctrl
+    /// with the arrows): what is not typing. The plain arrows, with and without Shift, go
+    /// the usual way; the panel decides whether they move a caret.
+    fn text_key(&self, kind: InputKind) -> Option<ScreenInput> {
+        use slam_ui::widgets::{EditKey, Move};
+        let (scancode, repeat) = match kind {
+            InputKind::Key {
+                scancode,
+                down: true,
+            } => (scancode, false),
+            InputKind::KeyRepeat { scancode } => (scancode, true),
+            _ => return None,
+        };
+        let mods = self.mods();
+        let (ctrl, shift) = (mods.contains(Mods::CTRL), mods.contains(Mods::SHIFT));
+        let panel = self.panel.as_ref()?;
+        let caret = panel.screen.has_caret();
+        let word = ctrl;
+        match scancode {
+            KEY_A if ctrl && !repeat => Some(ScreenInput::Edit(EditKey::SelectAll)),
+            KEY_C if ctrl && !repeat => Some(ScreenInput::Copy),
+            KEY_X if ctrl && !repeat => Some(ScreenInput::Cut),
+            KEY_V if ctrl && !repeat => Some(ScreenInput::Paste),
+            KEY_HOME => Some(ScreenInput::Edit(EditKey::Move {
+                by: Move::Home,
+                extend: shift,
+            })),
+            KEY_END => Some(ScreenInput::Edit(EditKey::Move {
+                by: Move::End,
+                extend: shift,
+            })),
+            KEY_DELETE if caret => Some(ScreenInput::Edit(EditKey::Delete { word })),
+            KEY_LEFT | KEY_RIGHT if ctrl => Some(ScreenInput::Edit(EditKey::Move {
+                by: match (scancode == KEY_LEFT, word) {
+                    (true, _) => Move::WordLeft,
+                    (false, _) => Move::WordRight,
+                },
+                extend: shift,
+            })),
+            _ => None,
+        }
+    }
+
     /// The input of the screens, as the song select (the larger set) understands it, and
     /// the key only the results use.
     fn screen_input(&mut self, kind: InputKind) -> Option<ScreenInput> {
@@ -2476,6 +2551,11 @@ impl ShellState {
                 return Some(ScreenInput::SkinKey(switch));
             }
             _ => {}
+        }
+        if self.settings_open()
+            && let Some(input) = self.text_key(kind)
+        {
+            return Some(input);
         }
         // Delete held on a changed row of the settings panel resets it, as holding its reset
         // button does.
@@ -2649,6 +2729,62 @@ impl ShellState {
         }))
     }
 
+    /// A shell that knows where the pointer is on the desktop (the window's pointer handle),
+    /// for the pen dot of the tablet page.
+    pub fn with_pointer(mut self, pointer: slam_input::PointerWatch) -> ShellState {
+        self.pointer = Some(pointer);
+        self
+    }
+
+    /// Whether the tablet daemon has answered (or failed to) since the panel opened: for
+    /// tests that measure only after the answer was taken.
+    #[doc(hidden)]
+    pub fn tablet_daemon_answered(&self) -> bool {
+        self.otd.has_answer()
+    }
+
+    /// Stops the tablet page from asking a daemon: for the screenshots.
+    #[doc(hidden)]
+    pub fn disable_tablet_daemon(&mut self) {
+        self.otd.disable_daemon();
+    }
+
+    /// Puts the tablet page in a state of the screenshots' fake daemon, and the filter
+    /// `expand` open. Does nothing without an open panel.
+    #[doc(hidden)]
+    pub fn demo_tablet(&mut self, step: TabletDemo, expand: Option<u8>) {
+        self.otd.demo(step);
+        let summary = self.otd.summary();
+        self.otd
+            .set_extra_name(Row::ConfigureTablet as usize, &summary);
+        if let Some(panel) = &mut self.panel {
+            self.otd.refresh(&mut panel.screen);
+            if let Some(f) = expand {
+                panel
+                    .screen
+                    .set_filter_expanded(otd::OtdRow::Filter(f).index(), true);
+            }
+        }
+    }
+
+    /// Gives the tablet page the language and the fonts its texts are built and measured
+    /// with, and the tablet name for the input section's button.
+    fn otd_text_sources(&mut self) {
+        let Some(localizer) = &self.localizer else {
+            return;
+        };
+        let measure = self.fonts.as_ref().map(|fonts| {
+            let (fonts, layout) = (Arc::clone(fonts), self.settings_layout);
+            Box::new(move |text: &str, icon: bool| {
+                slam_ui::settings_screen::measure_chip(Arc::clone(&fonts), &layout, text, icon)
+            }) as otd::ChipMeasure
+        });
+        self.otd.set_text_sources(Arc::clone(localizer), measure);
+        let summary = self.otd.summary();
+        self.otd
+            .set_extra_name(Row::ConfigureTablet as usize, &summary);
+    }
+
     /// Takes the newest display lists, if any, and shows them on the open settings panel.
     /// The old lists go back to the `slam-displays` thread.
     fn receive_displays(&mut self) {
@@ -2659,7 +2795,17 @@ impl ShellState {
             return;
         };
         self.rows.swap_displays(&mut lists);
+        let infos = lists
+            .names
+            .iter()
+            .zip(&lists.displays)
+            .map(|(name, d)| otd::screens::DisplayInfo {
+                name: name.clone(),
+                bounds: d.bounds,
+            })
+            .collect();
         link.give_back(lists);
+        self.otd.set_displays(infos);
         if self.panel.is_some() {
             // New names may wrap differently.
             self.measure_hints();
@@ -2669,6 +2815,7 @@ impl ShellState {
                 &mut panel.screen,
                 self.editing.as_ref().unwrap_or(&self.settings),
             );
+            self.otd.refresh(&mut panel.screen);
         }
     }
 
@@ -2758,11 +2905,17 @@ impl ShellState {
         let Some(panel) = &mut self.panel else {
             return;
         };
-        // The daemon is asked once the section shows, not on every opening of the panel.
-        if panel.screen.section() == otd::SECTION {
-            self.otd.section_shown();
+        if panel.screen.page_section() == Some(otd::SECTION) && self.otd.is_live() {
+            let cursor = self
+                .pointer
+                .as_ref()
+                .and_then(|p| otd::desktop_cursor(p.position(), p.origin()));
+            self.otd.update_pen(cursor, &mut panel.screen);
         }
         if self.otd.poll(now_ns) {
+            let summary = self.otd.summary();
+            self.otd
+                .set_extra_name(Row::ConfigureTablet as usize, &summary);
             self.otd.refresh(&mut panel.screen);
         }
     }
@@ -2895,6 +3048,7 @@ impl ShellState {
                         .input(SettingsInput::Type(c), &self.settings_layout);
                 }
             }
+            self.sync_text_fields();
             return;
         }
         if matches!(self.stack.top(), AppScreen::SkinBuilder(_)) {
@@ -2924,9 +3078,17 @@ impl ShellState {
     /// Gives `input` to the open settings panel: its screen, laid out where the panel is
     /// now, or, outside the panel, a press and release that close it (ADR-0095).
     fn panel_input(&mut self, input: ScreenInput, now_ns: u64) {
+        if input == ScreenInput::Paste {
+            // The window's thread reads the clipboard; the text comes back to `tick`.
+            self.clipboard.request_paste();
+            return;
+        }
         let Some(panel) = &mut self.panel else {
             return;
         };
+        panel
+            .screen
+            .set_shift(mods_of(self.modifiers).contains(Mods::SHIFT));
         let width = self.settings_layout.width();
         let shift = panel.motion.shift(now_ns, width);
         let outside = |x: f32| x >= width + shift;
@@ -2964,7 +3126,22 @@ impl ShellState {
                 other => other,
             })
             .and_then(|input| panel.screen.input(input, &layout));
+        self.sync_text_fields();
         self.settings_action(action, now_ns);
+    }
+
+    /// After the panel's text fields changed: measures them, and hands what a copy or cut
+    /// selected to the clipboard.
+    fn sync_text_fields(&mut self) {
+        let Some(panel) = &mut self.panel else {
+            return;
+        };
+        if let Some(measure) = &mut self.edit_measure {
+            measure.sync(&mut panel.screen, &self.settings_layout);
+        }
+        if let Some(clip) = panel.screen.take_clip() {
+            self.clipboard.copy(clip.as_str());
+        }
     }
 
     /// Does what the settings screen asked for: an edit, a press, the close.
@@ -3012,6 +3189,27 @@ impl ShellState {
                         self.refresh_latency();
                     }
                 }
+            }
+            Some(SettingsAction::Slot { row, slot }) if otd::OtdRow::at(row).is_some() => {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                if let Some(row) = otd::OtdRow::at(row) {
+                    self.otd.press_slot(row, slot);
+                }
+                self.otd.refresh(screen);
+            }
+            Some(SettingsAction::Area {
+                row, size, centre, ..
+            }) if otd::OtdRow::at(row) == Some(otd::OtdRow::Area) => {
+                self.otd.set_tablet_area(size, centre);
+                self.otd.refresh(screen);
+            }
+            Some(SettingsAction::Number { row, field, value })
+                if otd::OtdRow::at(row).is_some() =>
+            {
+                if let Some(row) = otd::OtdRow::at(row) {
+                    self.otd.set_number(row, usize::from(field), value);
+                }
+                self.otd.refresh(screen);
             }
             Some(SettingsAction::Pressed { row }) if otd::OtdRow::at(row).is_some() => {
                 self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
@@ -3085,7 +3283,14 @@ impl ShellState {
             }
             Some(SettingsAction::RenameSubmit { .. }) => self.skin_rename_submit(now_ns),
             Some(SettingsAction::Close) => self.close_settings(now_ns),
-            None => {}
+            // The tablet page's actions are wired with the page (ADR-0213).
+            Some(
+                SettingsAction::Slot { .. }
+                | SettingsAction::Area { .. }
+                | SettingsAction::Number { .. }
+                | SettingsAction::Expanded { .. },
+            )
+            | None => {}
         }
     }
 
@@ -3552,6 +3757,12 @@ impl ShellState {
             }
         }
         let layout = self.settings_layout;
+        if let Some(text) = self.clipboard.take_paste()
+            && let Some(panel) = &mut self.panel
+        {
+            panel.screen.paste(&text);
+            self.sync_text_fields();
+        }
         if let Some(panel) = &mut self.panel {
             // The list scrolls smoothly (ADR-0133).
             let confirmed = panel.screen.tick(now_ns, &layout);
@@ -3603,6 +3814,13 @@ enum ScreenInput {
     MenuHotkey(slam_ui::menu::MenuItem),
     /// A skin key, on any screen the scope allows (ADR-0201).
     SkinKey(skin_keys::SkinSwitch),
+    /// An editing key of a text field of the settings panel (Ctrl+arrows, Home, End, Delete,
+    /// Ctrl+A).
+    Edit(slam_ui::widgets::EditKey),
+    /// Ctrl+C, Ctrl+X and Ctrl+V in the settings panel.
+    Copy,
+    Cut,
+    Paste,
 }
 
 impl ScreenInput {
@@ -3656,6 +3874,10 @@ fn settings_input(input: ScreenInput) -> Option<SettingsInput> {
         ScreenInput::ResetRowRelease => SettingsInput::ResetRowRelease,
         ScreenInput::Capture(key) => SettingsInput::Captured(key),
         ScreenInput::Clear => SettingsInput::Clear,
+        ScreenInput::Edit(key) => SettingsInput::Edit(key),
+        ScreenInput::Copy => SettingsInput::Copy,
+        ScreenInput::Cut => SettingsInput::Cut,
+        ScreenInput::Paste => return None,
         ScreenInput::Retry
         | ScreenInput::ModSpeed(_)
         | ScreenInput::ApproachRate(_)
@@ -3796,6 +4018,10 @@ fn results_input(input: ScreenInput) -> Option<ResultsInput> {
         | ScreenInput::ResetRowRelease
         | ScreenInput::Capture(_)
         | ScreenInput::Clear
+        | ScreenInput::Edit(_)
+        | ScreenInput::Copy
+        | ScreenInput::Cut
+        | ScreenInput::Paste
         | ScreenInput::ModSpeed(_)
         | ScreenInput::ApproachRate(_)
         | ScreenInput::Rescan
@@ -6950,7 +7176,9 @@ fn run_with<B: render::Backend>(
                 .unwrap_or_default(),
         )
         .with_devices(output_devices(&settings.audio))
-        .with_fonts(Arc::clone(&registry));
+        .with_fonts(Arc::clone(&registry))
+        .with_pointer(window.pointer())
+        .with_clipboard(window.clipboard());
     state.set_localizer(Arc::clone(&localizer));
     // The intro flies into the menu's title, in the language the menu opens in (ADR-0114).
     let intro_title = settings

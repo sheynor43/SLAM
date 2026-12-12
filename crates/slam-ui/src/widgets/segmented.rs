@@ -94,6 +94,8 @@ pub struct Segmented {
     selected: usize,
     focused: bool,
     plate: Towards,
+    /// The row has no name above the control (a card whose title says it).
+    bare: bool,
 }
 
 impl Segmented {
@@ -106,7 +108,18 @@ impl Segmented {
             selected,
             focused: false,
             plate: Towards::rest(selected as f32, 0),
+            bare: false,
         }
+    }
+
+    /// A control without a name above it.
+    pub fn bare(mut self) -> Segmented {
+        self.bare = true;
+        self
+    }
+
+    pub fn is_bare(&self) -> bool {
+        self.bare
     }
 
     pub fn count(&self) -> usize {
@@ -190,6 +203,9 @@ pub struct SegmentedView {
     scale: f32,
     width: f32,
     labels: Vec<Line>,
+    bare: bool,
+    /// A label did not fit even shrunk and got an ellipsis.
+    cut: bool,
 }
 
 impl std::fmt::Debug for SegmentedView {
@@ -224,9 +240,21 @@ impl SegmentedView {
                 .map(|l| Line::new(l.as_ref()))
                 .collect(),
             theme,
+            bare: false,
+            cut: false,
         };
         view.lay_out();
         view
+    }
+
+    /// A view of a control without a name above it.
+    pub fn bare(mut self) -> SegmentedView {
+        self.bare = true;
+        self
+    }
+
+    pub fn is_bare(&self) -> bool {
+        self.bare
     }
 
     pub fn set_theme(&mut self, theme: &Theme) {
@@ -234,10 +262,31 @@ impl SegmentedView {
     }
 
     fn lay_out(&mut self) {
-        let face = self.theme.caption_face(self.scale);
+        let face = self.theme.value_face(self.scale);
+        self.cut = false;
         for label in &mut self.labels {
-            self.type_setter
-                .lay_out_ellipsis(label, face, self.width, 1);
+            // A label that does not fit shrinks to 85 % of its size before it is cut.
+            let mut fitted = false;
+            for shrink in crate::theme::typography::FIT_STEPS {
+                let smaller = crate::menu::view::Face {
+                    size: face.size * shrink,
+                    ..face
+                };
+                self.type_setter.lay_out_face(label, smaller);
+                if label.layout.width() <= self.width {
+                    fitted = true;
+                    break;
+                }
+            }
+            if !fitted {
+                self.cut = true;
+                let smallest = crate::menu::view::Face {
+                    size: face.size * crate::theme::typography::MIN_FIT,
+                    ..face
+                };
+                self.type_setter
+                    .lay_out_ellipsis(label, smallest, self.width, 1);
+            }
         }
     }
 
@@ -248,6 +297,19 @@ impl SegmentedView {
             .flat_map(|line| line.layout.glyphs())
             .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
             .count()
+    }
+
+    /// Lays the labels out for `layout` if that changed. Returns whether every label shows
+    /// whole (shrunk at most), not cut by an ellipsis.
+    pub fn fit(&mut self, layout: &SegmentedLayout) -> bool {
+        // The label is centred in a segment without icons, so one pad is enough in total.
+        let width = (layout.segment(0).width - self.theme.widget_pad * layout.scale).max(0.0);
+        if layout.scale != self.scale || width != self.width {
+            self.scale = layout.scale;
+            self.width = width;
+            self.lay_out();
+        }
+        !self.cut
     }
 
     /// Writes the control into `shapes` and its labels into `text`. Allocation-free once
@@ -264,12 +326,7 @@ impl SegmentedView {
         white: AtlasRegion,
         now_ns: u64,
     ) {
-        let width = (layout.segment(0).width - 2.0 * self.theme.widget_pad * layout.scale).max(0.0);
-        if layout.scale != self.scale || width != self.width {
-            self.scale = layout.scale;
-            self.width = width;
-            self.lay_out();
-        }
+        self.fit(layout);
         let theme = &self.theme;
         let s = layout.scale;
         draw(

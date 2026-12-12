@@ -624,11 +624,25 @@ pub enum Icon {
     Trash,
     /// Check mark.
     Check,
+    /// Two arrows in opposite directions.
+    Swap,
+    /// Floppy disk.
+    Save,
+    /// Four corner brackets: fill the whole area.
+    Maximize,
+    /// Crosshair: centre.
+    Centre,
+    /// Triangle with an exclamation mark.
+    Warning,
+    /// Arrow into a tray.
+    Download,
+    /// Chevron pointing left (the back button).
+    ChevronLeft,
 }
 
 impl Icon {
     /// Every icon, by glyph id.
-    pub const ALL: [Icon; 34] = [
+    pub const ALL: [Icon; 41] = [
         Icon::Audio,
         Icon::Offset,
         Icon::Keys,
@@ -663,6 +677,13 @@ impl Icon {
         Icon::Export,
         Icon::Trash,
         Icon::Check,
+        Icon::Swap,
+        Icon::Save,
+        Icon::Maximize,
+        Icon::Centre,
+        Icon::Warning,
+        Icon::Download,
+        Icon::ChevronLeft,
     ];
 
     /// The glyph id of this icon.
@@ -712,6 +733,26 @@ impl Icon {
             Icon::Export => export(&mut c),
             Icon::Trash => trash(&mut c),
             Icon::Check => check(&mut c),
+            Icon::ChevronLeft => c.path("M15 5l-7 7 7 7"),
+            Icon::Swap => c.path("M7 7h12l-3-3M17 17H5l3 3"),
+            Icon::Save => {
+                c.path("M5 4h11l3 3v13H5z");
+                c.path("M8 4v5h7V4M8 20v-6h8v6");
+            }
+            Icon::Maximize => c.path("M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"),
+            Icon::Centre => {
+                c.ring(12.0, 12.0, 3.0);
+                c.path("M12 2v4M12 18v4M2 12h4M18 12h4");
+            }
+            Icon::Warning => {
+                c.path("M12 4l9 16H3z");
+                c.path("M12 10v4M12 17v.5");
+            }
+            Icon::Download => {
+                c.path("M12 4v10.95");
+                c.path("M7.5 10.5L12 15l4.5-4.5");
+                c.path("M5 20h14");
+            }
         }
         c
     }

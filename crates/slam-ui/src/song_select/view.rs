@@ -683,10 +683,9 @@ impl SongSelectView {
         for slot in &mut self.value_slots {
             slot.shown = None;
         }
-        let text_scale = self.theme.mod_tile_text_scale;
         for line in self.mod_tiles.iter_mut().flatten() {
             self.type_setter
-                .lay_out_face(line, enlarged(self.theme.caption_face(scale), text_scale));
+                .lay_out_face(line, self.theme.caption_face(scale));
         }
         self.multipliers_for = None;
         self.mods_selected_for = None;
@@ -709,7 +708,7 @@ impl SongSelectView {
         // A tile's name and description, cut to the room right of its switch (ADR-0152).
         let tile = self.layout.mods.tile_rect(0, 0);
         // The multiplier at the tile's right end takes room from the texts.
-        let multiplier_room = self.theme.note_size * text_scale * scale * MULTIPLIER_ROOM_EMS;
+        let multiplier_room = self.theme.note_size * scale * MULTIPLIER_ROOM_EMS;
         let room = (tile.width - tile.height - mod_text_gap(&self.theme, scale) - multiplier_room)
             .max(0.0);
         for (lines, texts) in self.mod_names.iter_mut().zip(&self.mod_texts) {
@@ -719,10 +718,10 @@ impl SongSelectView {
                 // Mod tile names are SemiBold (ADR-0174).
                 let caption = Face {
                     weight: self.theme.semibold_weight,
-                    ..enlarged(self.theme.caption_face(scale), text_scale)
+                    ..self.theme.caption_face(scale)
                 };
                 fit_face(&mut self.type_setter, name, caption, room, self.ellipsis[2]);
-                let note = enlarged(self.theme.note_face(scale), text_scale);
+                let note = self.theme.note_face(scale);
                 fit_face(&mut self.type_setter, desc, note, room, self.ellipsis[3]);
             }
         }
@@ -2150,7 +2149,7 @@ impl SongSelectView {
         }
         self.multipliers_for = Some(key);
         let scale = self.layout.scale;
-        let face = enlarged(self.theme.note_face(scale), self.theme.mod_tile_text_scale);
+        let face = self.theme.note_face(scale);
         for (lines, values) in self.tile_multipliers.iter_mut().zip(&mods.multipliers) {
             for (line, &value) in lines.iter_mut().zip(values) {
                 line.text.clear();
@@ -2240,14 +2239,6 @@ impl SongSelectView {
 
 /// How many ems of the note face a tile's multiplier ("1.00x" and its padding) is given.
 const MULTIPLIER_ROOM_EMS: f32 = 3.6;
-
-/// `face` made `by` times larger.
-fn enlarged(face: crate::menu::view::Face, by: f32) -> crate::menu::view::Face {
-    crate::menu::view::Face {
-        size: face.size * by,
-        ..face
-    }
-}
 
 /// Which way the column in `slot` (among the shown ones) slides in from: below for the first,
 /// above for the second, and so on (ADR-0167).
@@ -2867,7 +2858,7 @@ mod tests {
     }
 
     #[test]
-    fn lazers_faces_are_used_per_element() {
+    fn the_song_title_and_difficulty_name_emphasise_the_regular_mapper_note() {
         use crate::song_select::{DifficultyRow, SearchSource, SetRow};
         let theme = Theme::default();
         let layout = SongSelectLayout::new(1280.0, 720.0, &theme);
@@ -2920,7 +2911,7 @@ mod tests {
         );
         assert!((set.primary.layout.width() - bold).abs() < 1e-3);
         assert!(bold > regular);
-        // The mapper and the difficulty's name are semibold.
+        // The mapper is a body note; the difficulty's name is emphasised.
         let semibold = |text: &str, face: Face, type_setter: &mut Typesetter| {
             width_in(
                 type_setter,
@@ -2931,7 +2922,7 @@ mod tests {
                 },
             )
         };
-        let note = semibold("mapper", theme.note_face(scale), &mut type_setter);
+        let note = width_in(&mut type_setter, "mapper", theme.note_face(scale));
         assert!((set.secondary.layout.width() - note).abs() < 1e-3);
         let name = semibold(
             "Insane difficulty",

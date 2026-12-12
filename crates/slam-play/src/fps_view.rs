@@ -210,17 +210,17 @@ const REFERENCE_HEIGHT: f32 = 768.0;
 const MARGIN: f32 = 6.0;
 /// Padding inside the panel.
 const PAD: f32 = 8.0;
-const WEIGHT: u16 = 600;
-const LABEL_WEIGHT: u16 = 700;
+const WEIGHT: u16 = slam_ui::theme::typography::STRONG;
+const LABEL_WEIGHT: u16 = slam_ui::theme::typography::CAPS;
 
 // The compact panel: one line.
 const COMPACT_HEIGHT: f32 = 24.0;
-const COMPACT_SIZE: f32 = 13.0;
+const COMPACT_SIZE: f32 = slam_ui::theme::typography::MD;
 const ENTRY_GAP: f32 = 12.0;
 
 // The thread panel.
-const FULL_SIZE: f32 = 11.0;
-const LABEL_SIZE: f32 = 9.0;
+const FULL_SIZE: f32 = slam_ui::theme::typography::SM;
+const LABEL_SIZE: f32 = slam_ui::theme::typography::XS;
 const ROW_HEIGHT: f32 = 16.0;
 const ROW_GAP: f32 = 2.0;
 const BLOCK_GAP: f32 = 5.0;
@@ -378,7 +378,7 @@ impl FpsView {
             bar_colours: [colour(1.0), colour(0.6), colour(0.2)],
             warm: Vec::with_capacity(CELLS + 5),
         };
-        let style = TextStyle::new(view.family, WEIGHT, 1.0);
+        let style = TextStyle::new(view.family, WEIGHT, FULL_SIZE);
         for i in 0..CELLS {
             view.templates[i].write(WARM_NUMBER, &mut view.text);
             let mut warm = Layout::new();
@@ -392,7 +392,7 @@ impl FpsView {
         view.context
             .layout_into(&view.registry, WARM_NUMBER, &style, &mut number);
         view.warm.push(number);
-        let label_style = TextStyle::new(view.family, LABEL_WEIGHT, 1.0);
+        let label_style = TextStyle::new(view.family, LABEL_WEIGHT, LABEL_SIZE);
         for i in 0..4 {
             view.context.layout_into(
                 &view.registry,
@@ -596,6 +596,8 @@ impl FpsView {
             batch.push_shape(&Shape {
                 position: [position[0], position[1] + theme.shadow_offset * scale],
                 glow: theme.shadow_radius * scale * (0.5 + 0.5 * strength),
+                shadow: true,
+                phase: theme.shadow_offset * scale,
                 colour: Color {
                     a: (theme.shadow_alpha * strength).min(0.95) * self.alpha,
                     ..Color::rgb(0.0, 0.0, 0.0)

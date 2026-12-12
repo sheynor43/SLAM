@@ -110,6 +110,24 @@ impl Typesetter {
         self.lay_out_ellipsis_spaced(line, face, max_width, max_lines, 1.0);
     }
 
+    /// [`Typesetter::lay_out_ellipsis`] with every line centred in `max_width`: draw the line
+    /// at the left edge of that width.
+    pub(crate) fn lay_out_centred(
+        &mut self,
+        line: &mut Line,
+        face: Face,
+        max_width: f32,
+        max_lines: u32,
+    ) {
+        let mut style = TextStyle::new(self.family, face.weight, face.size);
+        style.width = face.width;
+        style.max_width = Some(max_width.max(0.0));
+        style.align = slam_text::Align::Center;
+        style = style.with_ellipsis(max_lines);
+        self.context
+            .layout_into(&self.registry, &line.text, &style, &mut line.layout);
+    }
+
     /// [`Typesetter::lay_out_ellipsis`] with the line advance scaled by `line_height`.
     pub(crate) fn lay_out_ellipsis_spaced(
         &mut self,

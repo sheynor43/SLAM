@@ -837,7 +837,7 @@ fn a_dragged_list_follows_the_hand_without_easing() {
 }
 
 #[test]
-fn the_sizes_match_lazers_at_full_hd() {
+fn the_list_keeps_lazer_geometry_and_uses_the_type_scale_at_full_hd() {
     let theme = Theme::default();
     let l = SongSelectLayout::new(1920.0, 1080.0, &theme);
     let near = |a: f32, b: f32| (a - b).abs() <= b * 0.06;
@@ -849,11 +849,11 @@ fn the_sizes_match_lazers_at_full_hd() {
         l.set_pitch * l.scale
     );
     assert!(near(l.difficulty_pitch * l.scale, 67.5));
-    assert!(near(theme.song_title_size * l.scale, 28.0));
-    assert!(near(theme.song_detail_size * l.scale, 18.0));
-    assert!(near(theme.song_info_title_size * l.scale, 36.0));
-    assert!(near(theme.song_info_artist_size * l.scale, 20.0));
-    assert!(near(theme.song_info_detail_size * l.scale, 16.0));
+    assert!((theme.song_title_size * l.scale - 18.0).abs() < 0.01);
+    assert!((theme.song_detail_size * l.scale - 14.0).abs() < 0.01);
+    assert!((theme.song_info_title_size * l.scale - 22.0).abs() < 0.01);
+    assert!((theme.song_info_artist_size * l.scale - 15.5).abs() < 0.01);
+    assert!((theme.song_info_detail_size * l.scale - 12.5).abs() < 0.01);
 }
 
 #[test]

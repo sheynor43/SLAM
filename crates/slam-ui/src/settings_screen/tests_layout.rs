@@ -91,7 +91,15 @@ fn name_badge_help_and_hint_boxes_of_every_row_kind_never_overlap() {
                     let mut view = SettingsView::new(registry.clone(), theme, &rows, &labels);
                     view.lay_out_for(width, height);
                     let layout = SettingsLayout::new(width, height, &theme.settings());
-                    let boxes = view.row_boxes(&layout, 0, 0, true, false, Grow::default());
+                    // A slider's row is tight, and its long names wrap: the screen adds the
+                    // measured line.
+                    let slider = matches!(kind, RowKind::Slider { .. });
+                    let grow = Grow {
+                        tight: slider,
+                        label: if slider { LINE_CELLS } else { 0 },
+                        ..Grow::default()
+                    };
+                    let boxes = view.row_boxes(&layout, 0, 0, true, false, grow);
                     let badge = boxes.badge.expect("a restart row has a badge box");
                     let mut parts = vec![("label", boxes.label), ("badge", badge)];
                     let toggle = matches!(kind, RowKind::Toggle { .. });
@@ -109,6 +117,8 @@ fn name_badge_help_and_hint_boxes_of_every_row_kind_never_overlap() {
                     }
                     let cells = if toggle {
                         TOGGLE_HINT_CELLS
+                    } else if slider {
+                        SLIDER_HINT_CELLS + u16::from(LINE_CELLS)
                     } else {
                         FIELD_HINT_CELLS
                     };
@@ -172,7 +182,7 @@ fn name_badge_help_and_hint_boxes_of_every_row_kind_never_overlap() {
                         }
                     } else {
                         // The control sits under the name and clear of the hint line.
-                        let control = layout.widget(0);
+                        let control = layout.widget_g(0, grow);
                         for (name, part) in &parts {
                             assert!(!overlaps(part, &control), "{name} over the control");
                         }
@@ -250,7 +260,7 @@ fn headers_titles_cards_and_rows_of_the_list_never_overlap() {
             let slot = screen.slot(row);
             let cells = screen.cells(row);
             let rect = match (snapshot.widgets[row], rows[row].kind) {
-                (_, RowKind::Tile) => layout.tile(slot, usize::from(snapshot.columns[row])),
+                (_, RowKind::Tile) => layout.tile(slot),
                 (_, RowKind::Button | RowKind::Primary | RowKind::Hold) => layout.button(slot),
                 _ => layout.inner(slot, cells),
             };
@@ -321,4 +331,37 @@ fn cards_have_their_tail_and_the_gap_between_them() {
         f32::from(GROUP_TAIL_CELLS - CARD_TAIL_CELLS + GROUP_HEAD_CELLS - GROUP_HEAD_CELLS)
             * layout.cell();
     assert!((gap - expected).abs() < 0.01, "{gap} vs {expected}");
+}
+
+#[test]
+fn a_slider_row_is_dense_and_nothing_in_it_overlaps() {
+    let rows = [
+        spec(RowKind::Slider {
+            min: 0.0,
+            max: 100.0,
+            step: 1.0,
+            value: 50.0,
+        }),
+        spec(RowKind::Toggle { value: false }),
+    ];
+    let s = SettingsScreen::new(&rows, 1);
+    assert_eq!(s.cells(0), SLIDER_CELLS);
+    let theme = Theme::new(ColourScheme::default(), 1.0).settings();
+    let l = SettingsLayout::new(1920.0, 1080.0, &theme);
+    let grow = s.grow(0);
+    assert!(grow.tight);
+    let row = l.row_cells(s.slot(0), SLIDER_CELLS);
+    let label = l.label_g(s.slot(0), grow);
+    let widget = l.widget_g(s.slot(0), grow);
+    // The name, then the control a few pixels under it, the row's padding below.
+    assert!(label.y + label.height <= widget.y + 0.01);
+    assert!(widget.y - (label.y + label.height) <= l.cell());
+    assert!(inside(&label, &row) && inside(&widget, &row));
+    assert!(row.y + row.height - (widget.y + widget.height) >= 0.5 * l.cell() - 0.01);
+    // The chip and the knob stay in the control's box at both ends.
+    let layout = l.slider_for_test(s.slot(0), grow);
+    assert!(inside(&layout.value, &widget));
+    assert!(inside(&layout.track, &widget));
+    // About 66 px at 1080p (cells of 8 px), as the toggles' rows are padded.
+    assert!(row.height <= 68.0 * l.scale / (1080.0 / 1080.0) + 0.01 || row.height <= 70.0);
 }

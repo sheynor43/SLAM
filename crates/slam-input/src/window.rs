@@ -33,6 +33,7 @@ use sdl3_sys::video::{
     SDL_Window, SDL_WindowFlags,
 };
 
+use crate::clipboard::{CLIPBOARD_CODE, Clipboard, Shared as ClipboardShared};
 use crate::dialog::{self, FolderDialog};
 use crate::displays::{self, DisplaysCallback};
 use crate::drop::{DropCallback, drop_path};
@@ -119,6 +120,8 @@ pub struct InputWindow {
     /// The SDL event type that wakes the window for a new [`WindowState`]; 0 when none
     /// could be registered.
     wake_event: u32,
+    /// What [`Clipboard`] handles ask, served on this thread.
+    clipboard: Arc<ClipboardShared>,
     /// Mode, display and sizes, set by any thread (ADR-0070).
     window_settings: WindowSettings,
     /// The [`WindowState`] word applied last, or reported by the window itself.
@@ -140,6 +143,10 @@ pub struct InputWindow {
     scale: WindowScale,
     /// Whether the video driver is Wayland (fullscreen sizes are in pixels there).
     wayland: bool,
+    /// The window's place on the desktop was published once ([`Self::publish_origin`]).
+    origin_published: bool,
+    /// The origin last published, for the log: one line per change.
+    origin_traced: Option<Option<[i32; 2]>>,
     /// Gets the display list on display events (ADR-0072).
     displays: Option<DisplaysCallback>,
     /// A display event came since the list was last collected.
@@ -444,6 +451,7 @@ impl InputWindow {
             relative,
             dialog_event,
             wake_event,
+            clipboard: Arc::default(),
             state_applied: window_settings.word(),
             minimise_applied: None,
             borderless_hack: false,
@@ -453,6 +461,8 @@ impl InputWindow {
             window_settings,
             scale,
             wayland,
+            origin_published: false,
+            origin_traced: None,
             displays: None,
             displays_changed: false,
             drop: None,
@@ -669,6 +679,42 @@ impl InputWindow {
         self.report(state);
     }
 
+    /// Tells the pointer handle where the window's top-left is on the desktop: the display's
+    /// own origin while the window covers it, the window's position otherwise, and nothing on
+    /// Wayland, which does not tell a window its place. Main thread, on the events that
+    /// change it; the update thread reads it without a lock.
+    fn publish_origin(&mut self) {
+        self.origin_published = true;
+        // The display the window is on now: `display_id` follows window-moved events only,
+        // which a Wayland window in fullscreen may never get, leaving it unset.
+        // SAFETY: `window` is valid.
+        let fresh = unsafe { SDL_GetDisplayForWindow(self.window) };
+        let display = SDL_DisplayID(display_to_ask(self.display_id.0, fresh.0));
+        let covers = self.covers_display();
+        let origin = window_origin(
+            covers,
+            self.wayland,
+            || windowing::display_bounds(display).map(|b| [b[0], b[1]]),
+            || {
+                let (mut x, mut y) = (0, 0);
+                // SAFETY: `window` is valid; `x` and `y` are valid out pointers.
+                unsafe { SDL_GetWindowPosition(self.window, &mut x, &mut y) }.then_some([x, y])
+            },
+        );
+        if self.origin_traced != Some(origin) {
+            self.origin_traced = Some(origin);
+            tracing::debug!(
+                ?origin,
+                covers,
+                wayland = self.wayland,
+                tracked_display = self.display_id.0,
+                window_display = fresh.0,
+                "window origin published"
+            );
+        }
+        self.pointer.record_origin(origin);
+    }
+
     /// The window moved: follows its display, and keeps a windowed window's place as
     /// fractions of the display's free space.
     // Ported from osu-framework 2026.921.1: osu.Framework/Platform/SDL3/SDL3Window.Windowing.cs (SDL_EVENT_WINDOW_MOVED)
@@ -881,7 +927,18 @@ impl InputWindow {
     /// Window events [`RelativeMouse`] follows. Returns whether `event` was one.
     fn follow_window(&mut self, event: &SDL_Event) -> bool {
         // SAFETY: `type` is the common prefix of every SDL_Event variant.
-        let change = match SDL_EventType(unsafe { event.r#type }) {
+        let kind = SDL_EventType(unsafe { event.r#type });
+        // What can change where the window is on the desktop.
+        let places = matches!(
+            kind,
+            SDL_EVENT_WINDOW_MOVED
+                | SDL_EVENT_WINDOW_DISPLAY_CHANGED
+                | SDL_EVENT_WINDOW_RESIZED
+                | SDL_EVENT_WINDOW_ENTER_FULLSCREEN
+                | SDL_EVENT_WINDOW_LEAVE_FULLSCREEN
+                | SDL_EVENT_WINDOW_FOCUS_GAINED
+        );
+        let change = match kind {
             SDL_EVENT_WINDOW_FOCUS_GAINED => {
                 self.focused = true;
                 self.relative.set_focused(true)
@@ -936,6 +993,9 @@ impl InputWindow {
             _ => return false,
         };
         self.apply_change(change);
+        if places {
+            self.publish_origin();
+        }
         true
     }
 
@@ -952,6 +1012,15 @@ impl InputWindow {
             alive: Arc::clone(&self.alive),
             wake_event: self.wake_event,
         }
+    }
+
+    /// A handle that copies to and pastes from the clipboard from any thread.
+    pub fn clipboard(&self) -> Clipboard {
+        Clipboard::linked(
+            Arc::clone(&self.clipboard),
+            Arc::clone(&self.alive),
+            self.wake_event,
+        )
     }
 
     /// A handle that shows the OS folder picker over this window (ADR-0064).
@@ -992,6 +1061,9 @@ impl InputWindow {
         S: FnMut() -> u64,
     {
         mapper.calibrate();
+        if !self.origin_published {
+            self.publish_origin();
+        }
         let mut event = SDL_Event::default();
         loop {
             self.apply_cursor();
@@ -1006,6 +1078,9 @@ impl InputWindow {
             {
                 self.displays_changed = false;
                 self.publish_displays();
+                // Rearranging displays can move the fullscreen origin without moving
+                // the window to another display or sending a window event.
+                self.publish_origin();
             }
             // SAFETY: SDL is initialised on this thread; `event` is a valid out pointer.
             if !unsafe { SDL_WaitEvent(&mut event) } {
@@ -1024,7 +1099,9 @@ impl InputWindow {
                 // A WindowSettings wake-up (its new state is applied at the loop's top) or a
                 // RaiseHandle request.
                 // SAFETY: events of this registered type are pushed only as `user` events.
-                if unsafe { event.user.code } == RAISE_CODE {
+                if unsafe { event.user.code } == CLIPBOARD_CODE {
+                    self.clipboard.serve();
+                } else if unsafe { event.user.code } == RAISE_CODE {
                     // A minimised window (fullscreen after alt-tab) is restored first: raising
                     // alone does not show it on every backend.
                     // SAFETY: `self.window` is valid; this is the thread that owns it.
@@ -1264,6 +1341,29 @@ pub(crate) fn sdl_error() -> String {
         .into_owned()
 }
 
+/// The display to ask the bounds of: the one the window is on now, else the last tracked.
+fn display_to_ask(tracked: u32, fresh: u32) -> u32 {
+    if fresh != 0 { fresh } else { tracked }
+}
+
+/// Where the window's top-left is on the desktop: the display's own origin while the window
+/// covers it, the window's position otherwise, and nothing on Wayland, which does not tell a
+/// window its place. The lookups run only when needed.
+fn window_origin(
+    covers_display: bool,
+    wayland: bool,
+    display_origin: impl FnOnce() -> Option<[i32; 2]>,
+    window_position: impl FnOnce() -> Option<[i32; 2]>,
+) -> Option<[i32; 2]> {
+    if covers_display {
+        display_origin()
+    } else if wayland {
+        None
+    } else {
+        window_position()
+    }
+}
+
 /// See [`InputWindow::covers_display`].
 // Ported from osu-framework 2026.921.1: osu.Framework/Platform/SDL3/SDL3Window.Input.cs (updateConfineMode)
 // Unlike there, SDL's own fullscreen confines too, whatever the mode wished; and only
@@ -1275,6 +1375,44 @@ fn covers_display(sdl_fullscreen: bool, mode: WindowMode) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_display_asked_is_the_one_the_window_is_on_now() {
+        // A Wayland window that never got a moved event has no tracked display.
+        assert_eq!(display_to_ask(0, 3), 3);
+        assert_eq!(display_to_ask(2, 3), 3);
+        assert_eq!(display_to_ask(2, 0), 2);
+        assert_eq!(display_to_ask(0, 0), 0);
+    }
+
+    #[test]
+    fn the_origin_is_the_displays_when_covering_it_and_unknown_on_wayland_otherwise() {
+        let display = || Some([1920, 0]);
+        let position = || Some([40, 60]);
+        assert_eq!(
+            window_origin(true, true, display, position),
+            Some([1920, 0])
+        );
+        assert_eq!(
+            window_origin(true, false, display, position),
+            Some([1920, 0])
+        );
+        assert_eq!(window_origin(false, true, display, position), None);
+        assert_eq!(
+            window_origin(false, false, display, position),
+            Some([40, 60])
+        );
+        // A display without bounds leaves it unknown, a covering window never asks the
+        // window's position.
+        assert_eq!(
+            window_origin(true, false, || None, || panic!("not asked")),
+            None
+        );
+        assert_eq!(
+            window_origin(false, false, || panic!("not asked"), position),
+            Some([40, 60])
+        );
+    }
 
     #[test]
     fn every_mode_but_windowed_confines_the_cursor() {

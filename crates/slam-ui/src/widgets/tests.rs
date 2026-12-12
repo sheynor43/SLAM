@@ -1479,7 +1479,7 @@ mod second_pass_tests {
     }
 
     #[test]
-    fn a_grabbed_slider_shows_a_bubble_and_a_released_one_pops_its_chip() {
+    fn a_grabbed_slider_adds_only_a_ring_and_a_released_one_pops_its_chip() {
         let registry = Arc::new(slam_text::FontRegistry::with_builtin());
         let theme = theme();
         let mut view = SliderView::new(registry, theme, 0, "%");
@@ -1524,10 +1524,10 @@ mod second_pass_tests {
         assert!(slider.is_dragging());
         shapes_at(&slider, 1100 * MS, &mut view);
         let grabbed = shapes_at(&slider, 1400 * MS, &mut view);
-        assert_eq!(grabbed.0, idle.0 + 2, "the ring and the bubble");
+        assert_eq!(grabbed.0, idle.0 + 1, "only the ring is added");
         slider.input(SliderInput::PointerRelease, &layout);
         shapes_at(&slider, 1500 * MS, &mut view);
-        // Let go: the ring and the bubble fade away; the chip lights after its delay.
+        // On release, the ring fades away and the chip lights after its delay.
         let chip_before = view.chip_lit(1500 * MS + 40 * MS);
         let chip_lit = view.chip_lit(1500 * MS + 90 * MS);
         let chip_settled = view.chip_lit(1500 * MS + 600 * MS);

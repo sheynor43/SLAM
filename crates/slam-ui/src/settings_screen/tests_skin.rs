@@ -230,3 +230,110 @@ fn delete_confirms_only_when_held_to_the_end() {
     s.input(SettingsInput::ActivateRelease, &l);
     assert_eq!(s.tick(5_000_000_000, &l), None);
 }
+
+fn long_screen() -> SettingsScreen {
+    let names: Vec<String> = (0..48).map(|i| format!("Skin {i:02}")).collect();
+    let mut s = SettingsScreen::new(
+        &[
+            spec(RowKind::Dropdown {
+                options: names.len(),
+                selected: 0,
+            }),
+            spec(RowKind::SkinActions),
+        ],
+        1,
+    );
+    let labels: Arc<[Box<str>]> = names.iter().map(|n| Box::from(n.as_str())).collect();
+    s.set_picker(0, labels, Arc::from(Vec::new()));
+    s
+}
+
+/// A point inside the open list's options.
+fn over_list(s: &SettingsScreen, l: &SettingsLayout) -> (f32, f32) {
+    let bounds = l.dropdown_at_g(s.slot(0), 48, s.grow(0)).bounds;
+    let popup = PickerLayout::with_unit(bounds, l.picker_unit(), 6, false, l.scale);
+    let item = popup.item(2);
+    (item.x + 5.0, item.y + 2.0)
+}
+
+fn first_shown(s: &SettingsScreen) -> u16 {
+    s.snapshot().picker.expect("open").1.first
+}
+
+#[test]
+fn the_wheel_over_the_open_list_scrolls_the_list_not_the_panel() {
+    let mut s = long_screen();
+    let l = layout();
+    s.input(SettingsInput::Activate, &l);
+    let (x, y) = over_list(&s, &l);
+    s.input(SettingsInput::PointerMove { x, y }, &l);
+    let panel = s.scroll();
+    s.input(SettingsInput::Scroll { lines: 2.0 }, &l);
+    assert!(first_shown(&s) > 0, "the list moved");
+    assert_eq!(s.scroll(), panel, "the panel stayed");
+    let after = first_shown(&s);
+    s.input(SettingsInput::Scroll { lines: -1.0 }, &l);
+    assert!(first_shown(&s) < after);
+    // Shift (a fine wheel) scrolls it too.
+    s.input(SettingsInput::FineScroll { lines: 3.0 }, &l);
+    assert!(first_shown(&s) > after);
+}
+
+#[test]
+fn the_wheel_outside_the_open_list_scrolls_the_panel() {
+    let mut s = long_screen();
+    let l = layout();
+    s.input(SettingsInput::Activate, &l);
+    // Far to the right of the panel's column, off the list.
+    s.input(
+        SettingsInput::PointerMove {
+            x: l.width() - 2.0,
+            y: 5.0,
+        },
+        &l,
+    );
+    let before = first_shown(&s);
+    s.input(SettingsInput::Scroll { lines: 2.0 }, &l);
+    assert_eq!(first_shown(&s), before, "the list stayed");
+}
+
+#[test]
+fn dragging_the_lists_scrollbar_moves_the_list() {
+    let mut s = long_screen();
+    let l = layout();
+    s.input(SettingsInput::Activate, &l);
+    let bounds = l.dropdown_at_g(s.slot(0), 48, s.grow(0)).bounds;
+    let popup = PickerLayout::with_unit(bounds, l.picker_unit(), 6, false, l.scale);
+    let track = popup.scrollbar_track();
+    let (x, y0) = (track.x + track.width / 2.0, track.y + 2.0);
+    s.input(SettingsInput::PointerMove { x, y: y0 }, &l);
+    s.input(SettingsInput::PointerPress { x, y: y0 }, &l);
+    assert!(
+        s.snapshot().picker.is_some(),
+        "a press on the bar keeps the list open"
+    );
+    s.input(
+        SettingsInput::PointerMove {
+            x,
+            y: track.y + track.height * 0.5,
+        },
+        &l,
+    );
+    let middle = first_shown(&s);
+    assert!(middle > 10, "dragged to the middle: {middle}");
+    s.input(
+        SettingsInput::PointerMove {
+            x,
+            y: track.y + track.height + 50.0,
+        },
+        &l,
+    );
+    assert_eq!(usize::from(first_shown(&s)), 48 - popup_rows(&s));
+    s.input(SettingsInput::PointerRelease, &l);
+    s.input(SettingsInput::PointerMove { x, y: track.y }, &l);
+    assert!(first_shown(&s) > 10, "released: no more drag");
+}
+
+fn popup_rows(s: &SettingsScreen) -> usize {
+    usize::from(s.snapshot().picker.unwrap().1.shown)
+}

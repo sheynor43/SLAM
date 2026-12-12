@@ -54,20 +54,20 @@ const FAIL_FOOTER_HEIGHT: f32 = 50.0;
 const FOOTER_COLOUR: Color = hex(0x33, 0x33, 0x33);
 /// The save button's size: lazer's `Width = 300` and the height `SaveFailedScoreButton` gives it.
 const SAVE_BUTTON_SIZE: [f32; 2] = [300.0, 30.0];
-const SAVE_TEXT_SIZE: f32 = 16.0;
+const SAVE_TEXT_SIZE: f32 = slam_ui::theme::typography::BASE;
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/UserInterface/OsuAnimatedButton.cs (hoverColour, DimColour)
 /// The white over a hovered button.
 const SAVE_HOVER_ALPHA: f32 = 0.1;
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/OsuColour.cs (Gray4, Gray9)
 const GRAY4: Color = hex(0x44, 0x44, 0x44);
 const GRAY9: Color = hex(0x99, 0x99, 0x99);
-const TITLE_SIZE: f32 = 48.0;
-const TITLE_WEIGHT: u16 = 600;
-const INFO_SIZE: f32 = 18.0;
+const TITLE_SIZE: f32 = slam_ui::theme::typography::XXXL;
+const TITLE_WEIGHT: u16 = slam_ui::theme::typography::STRONG;
+const INFO_SIZE: f32 = slam_ui::theme::typography::BASE;
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/OsuFont.cs (GetFont)
 /// Lazer's default weight, medium.
-const INFO_WEIGHT: u16 = 500;
-const BOLD: u16 = 700;
+const INFO_WEIGHT: u16 = slam_ui::theme::typography::BODY;
+const BOLD: u16 = slam_ui::theme::typography::STRONG;
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/UserInterface/DialogButton.cs (idle_width, hover_width, hover_duration, spriteText)
 /// The coloured part of a button, as a part of the button's width.
@@ -75,7 +75,7 @@ const IDLE_WIDTH: f32 = 0.8;
 const HOVER_WIDTH: f32 = 0.9;
 /// How long a button widens when selected, in nanoseconds; it narrows in half the time.
 const HOVER_NS: u64 = 400_000_000;
-const BUTTON_TEXT_SIZE: f32 = 28.0;
+const BUTTON_TEXT_SIZE: f32 = slam_ui::theme::typography::BASE;
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/Containers/ScalingContainer.cs (ScalingContainerTargetDrawSize)
 /// The size the interface is laid out at; it scales to fit the window.

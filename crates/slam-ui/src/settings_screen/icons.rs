@@ -25,7 +25,7 @@ pub(crate) const PREV: Icon = Icon::Prev;
 pub(crate) const NEXT: Icon = Icon::Next;
 
 /// Number of section icons: one per section.
-pub const ICONS: usize = 11;
+pub const ICONS: usize = 10;
 
 /// The icon of section `section`; the last one's for any further section.
 pub fn icon(section: usize) -> Icon {
@@ -39,7 +39,6 @@ pub fn icon(section: usize) -> Icon {
         Icon::Frame,
         Icon::Gameplay,
         Icon::Library,
-        Icon::Tablet,
         Icon::Feedback,
     ];
     ALL[section.min(ICONS - 1)]

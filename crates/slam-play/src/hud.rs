@@ -47,17 +47,17 @@ use crate::session::{HudValues, PlaySnapshot};
 use crate::song_progress::{MAX_SONG_PROGRESS_SPRITES, SongProgress};
 
 // The sizes are in lazer's HUD pixels (1024x768, [`LAZER_PIXELS_PER_UNIT`]).
-const WEIGHT: u16 = 700;
-const SCORE_SIZE: f32 = 40.0;
-const ACCURACY_SIZE: f32 = 24.0;
-const COMBO_SIZE: f32 = 40.0;
-const SKIP_SIZE: f32 = 24.0;
+const WEIGHT: u16 = slam_ui::theme::typography::STRONG;
+const SCORE_SIZE: f32 = slam_ui::theme::typography::display::SCORE;
+const ACCURACY_SIZE: f32 = slam_ui::theme::typography::display::ACCURACY;
+const COMBO_SIZE: f32 = slam_ui::theme::typography::display::COMBO;
+const SKIP_SIZE: f32 = slam_ui::theme::typography::BASE;
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/SubmittingPlayer.cs (GameplayOffsetControl Margin)
 /// The offset panel's distance from the right edge.
 const OFFSET_MARGIN: f32 = 20.0;
 // The panel's text size and padding are this module's own: lazer's panel holds a slider
 // too.
-const OFFSET_SIZE: f32 = 20.0;
+const OFFSET_SIZE: f32 = slam_ui::theme::typography::BASE;
 const OFFSET_PADDING: f32 = 8.0;
 const HEALTH_BAR: [f32; 2] = [300.0, 8.0];
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacyScoreCounter.cs
@@ -114,8 +114,8 @@ const WARM_TEXT: &str = "0123456789.%x-0123456789";
 const WARM_DIGITS: &str = "0123456789.%-";
 /// The key overlay's captions and counts.
 const WARM_KEYS: &str = "K1K2M1M2B3 4294967295";
-/// The key overlay's text size in lazer's HUD pixels: McOsu's 0.3 of the key's height (46).
-const KEY_TEXT_SIZE: f32 = 13.8;
+/// The key overlay uses the same text step as key bindings.
+const KEY_TEXT_SIZE: f32 = slam_ui::theme::typography::MD;
 
 /// Stands for the number in the localised texts around one: the offset panel's
 /// ([`HudLabels`]) and the menus' ([`crate::menu_overlay::MenuLabels`]).
@@ -663,7 +663,7 @@ impl HudView {
             warm: [Layout::new(), Layout::new(), Layout::new()],
             warm_offset: [Layout::new(), Layout::new(), Layout::new()],
         };
-        let style = hud.style(1.0);
+        let style = hud.style(SCORE_SIZE);
         for counter in [&mut hud.score, &mut hud.accuracy, &mut hud.combo] {
             hud.context
                 .layout_into(&hud.registry, WARM_DIGITS, &style, &mut counter.layout);
@@ -1403,8 +1403,8 @@ impl HudView {
                 scale,
             } = self.frame;
             let ([cx, cy], side) = crate::skip::lazer_button(width, height, scale, pose.scale);
-            let size = crate::skip::LAZER_TEXT_SIZE * scale * pose.scale;
-            let k = size / self.skip.height().max(1.0);
+            // The label already includes the HUD scale and the shared button text size.
+            let k = pose.scale;
             let centre_y = cy - side / 2.0 + side * crate::skip::LAZER_TEXT_Y;
             let first = batch.len();
             text(batch, &self.skip, [0.0, 0.0], TEXT);

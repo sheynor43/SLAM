@@ -8,7 +8,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use slam_input::{InputEvent, InputKind, MouseButton, TextChunk};
-use slam_render::shape::ShapeBatch;
+use slam_render::Color;
+use slam_render::atlas::AtlasRegion;
+use slam_render::shape::{Shape, ShapeBatch};
 use slam_render::sprite::SpriteBatch;
 use slam_render::upload::TextureLoaderConfig;
 use slam_render::{Device, Extent};
@@ -40,6 +42,9 @@ const KEY_UP: u16 = 82;
 const KEY_RIGHT: u16 = 79;
 /// The default right hit key, X.
 const KEY_X: u16 = 27;
+const KEY_A: u16 = 4;
+const KEY_LEFT_CTRL: u16 = 224;
+const KEY_LEFT_SHIFT: u16 = 225;
 
 /// How many frames of a shot the draw clock moves for, and by how much each.
 const MOVING_FRAMES: u32 = 40;
@@ -61,6 +66,237 @@ pub fn render_settings(
     with_headless_gl(size, move |device| draw_on(device, extent, any_renderer))
 }
 
+/// The shadows at UI scale `ui`: the head's (the list scrolled), a help popup and an open
+/// dropdown list, to be looked at close up.
+fn shadows(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    size: Extent,
+    ui: f32,
+) -> Result<Vec<(String, Frame)>, String> {
+    let theme = Theme::new(ColourScheme::default(), ui);
+    let tag = format!("{ui:.2}");
+    let mut frames = Vec::new();
+    let (mut scene, mut driver) = build(device, theme, size)?;
+    let mut snapshot = std::mem::take(&mut scene.snapshot);
+    driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+    driver.settle(&mut snapshot);
+    driver.tab_to(1, &mut snapshot)?;
+    driver.settle(&mut snapshot);
+    // The head's shadow: the list scrolled by a few rows.
+    driver.tick(&[wheel(-3.0)], &mut snapshot);
+    driver.settle(&mut snapshot);
+    scene.clock = scene.clock.max(driver.now);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    frames.push((
+        format!("header-shadow-{tag}"),
+        shoot_frame(device, gpu, &mut scene, size)?,
+    ));
+    snapshot = std::mem::take(&mut scene.snapshot);
+    // A help popup: the pointer on the help mark of the hitsound delay row.
+    driver.tick(&[wheel(3.0)], &mut snapshot);
+    driver.settle(&mut snapshot);
+    let at = {
+        let screen = driver.screen()?;
+        let row = Row::HitsoundDelay as usize;
+        let layout = slam_ui::settings_screen::panel::panel_layout(
+            size.width as f32,
+            size.height as f32,
+            &scene.theme,
+        )
+        .scrolled(screen.shown_scroll());
+        scene
+            .settings
+            .help_mark(&layout, row, screen.slot(row), screen.grow(row))
+            .map(|r| r.centre())
+            .ok_or("the row has no help mark")?
+    };
+    driver.tick(&[mouse(at[0], at[1])], &mut snapshot);
+    driver.settle(&mut snapshot);
+    scene.clock = scene.clock.max(driver.now);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    frames.push((
+        format!("help-popup-{tag}"),
+        shoot_frame(device, gpu, &mut scene, size)?,
+    ));
+    snapshot = std::mem::take(&mut scene.snapshot);
+    // The probe: bodies with shadows on the bare background, for the CSS comparison.
+    scene.probe = true;
+    scene.snapshot = std::mem::take(&mut snapshot);
+    frames.push((
+        format!("shadow-probe-{tag}"),
+        shoot_frame(device, gpu, &mut scene, size)?,
+    ));
+    scene.probe = false;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    driver.tick(&[mouse(0.0, 0.0)], &mut snapshot);
+    // An open dropdown list.
+    driver.focus_row(Row::Backend, &mut snapshot)?;
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    driver.settle(&mut snapshot);
+    scene.clock = scene.clock.max(driver.now);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    frames.push((
+        format!("dropdown-open-{tag}"),
+        shoot_frame(device, gpu, &mut scene, size)?,
+    ));
+    Ok(frames)
+}
+
+/// Types `text` in pieces the input accepts.
+fn type_long(driver: &mut Driver, snapshot: &mut ShellSnapshot, text: &str) -> Result<(), String> {
+    let mut piece = String::new();
+    for c in text.chars() {
+        if piece.len() + c.len_utf8() > 12 {
+            driver.tick(&[typed(&piece)?], snapshot);
+            piece.clear();
+        }
+        piece.push(c);
+    }
+    if !piece.is_empty() {
+        driver.tick(&[typed(&piece)?], snapshot);
+    }
+    Ok(())
+}
+
+/// Holds `held` while pressing `scancodes`.
+fn press_with(driver: &mut Driver, snapshot: &mut ShellSnapshot, held: u16, scancodes: &[u16]) {
+    driver.tick(&[key(held, true)], snapshot);
+    driver.press(scancodes, snapshot);
+    driver.tick(&[key(held, false)], snapshot);
+}
+
+/// The panel's text fields: the search with long text (the counter keeps clear of it), with a
+/// selection, the words of a search lit in a wrapped label, two dropdown boxes of one line side
+/// by side, and the results fading in.
+fn editing(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    theme: Theme,
+    size: Extent,
+    language: &str,
+) -> Result<Vec<(String, Frame)>, String> {
+    let mut frames = Vec::new();
+    let word = match language {
+        "ru" => "приложение",
+        _ => "another",
+    };
+    let fresh = |device: &mut Gl| -> Result<(Scene, Driver, ShellSnapshot), String> {
+        let (mut scene, mut driver) = build_in(device, theme, size, language)?;
+        let mut snapshot = std::mem::take(&mut scene.snapshot);
+        driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+        driver.settle(&mut snapshot);
+        Ok((scene, driver, snapshot))
+    };
+    let mut shoot = |name: String,
+                     scene: &mut Scene,
+                     driver: &mut Driver,
+                     snapshot: &mut ShellSnapshot,
+                     device: &mut Gl,
+                     gpu: &mut Gpu|
+     -> Result<(), String> {
+        driver.settle(snapshot);
+        scene.clock = scene.clock.max(driver.now);
+        scene.snapshot = std::mem::take(snapshot);
+        let frame = shoot_frame(device, gpu, scene, size).map_err(|e| format!("{name}: {e}"));
+        *snapshot = std::mem::take(&mut scene.snapshot);
+        frames.push((name, frame?));
+        Ok(())
+    };
+    // Long text in the search: it stops before the counter, and the end is in view.
+    let (mut scene, mut driver, mut snapshot) = fresh(device)?;
+    type_long(&mut driver, &mut snapshot, &"hit ".repeat(14))?;
+    shoot(
+        format!("search-long-{language}"),
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        device,
+        gpu,
+    )?;
+    // A selection made with the keys: Shift and the arrows by characters, then by words.
+    let (mut scene, mut driver, mut snapshot) = fresh(device)?;
+    type_long(&mut driver, &mut snapshot, "hit sound delay")?;
+    press_with(&mut driver, &mut snapshot, KEY_LEFT_SHIFT, &[KEY_LEFT; 3]);
+    shoot(
+        format!("search-selection-{language}"),
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        device,
+        gpu,
+    )?;
+    // Ctrl+A: everything selected.
+    press_with(&mut driver, &mut snapshot, KEY_LEFT_CTRL, &[KEY_A]);
+    shoot(
+        format!("search-select-all-{language}"),
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        device,
+        gpu,
+    )?;
+    // The words of a search lit in a label that wraps to two lines.
+    let (mut scene, mut driver, mut snapshot) = fresh(device)?;
+    type_long(&mut driver, &mut snapshot, word)?;
+    shoot(
+        format!("search-highlight-{language}"),
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        device,
+        gpu,
+    )?;
+    // Paired bindings leave a narrow column for the highlighted name.
+    let (mut scene, mut driver, mut snapshot) = fresh(device)?;
+    let hit = if language == "ru" { "удар" } else { "hit" };
+    type_long(&mut driver, &mut snapshot, hit)?;
+    shoot(
+        format!("search-bindings-{language}"),
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        device,
+        gpu,
+    )?;
+    // Two dropdowns of one line, one under the other: the same height.
+    let (mut scene, mut driver, mut snapshot) = fresh(device)?;
+    driver.focus_row(Row::FpsScreens, &mut snapshot)?;
+    shoot(
+        format!("dropdowns-one-line-{language}"),
+        &mut scene,
+        &mut driver,
+        &mut snapshot,
+        device,
+        gpu,
+    )?;
+    // The results fading in a moment after the first letter.
+    let (mut scene, mut driver, mut snapshot) = fresh(device)?;
+    driver.settle(&mut snapshot);
+    scene.snapshot = std::mem::take(&mut snapshot);
+    advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
+    snapshot = std::mem::take(&mut scene.snapshot);
+    let from = driver.now + STEP_NS;
+    driver.tick(
+        &[typed(if language == "ru" { "гром" } else { "volu" })?],
+        &mut snapshot,
+    );
+    for ms in [40, 90] {
+        frames.push(shoot_at(
+            device,
+            gpu,
+            &mut scene,
+            &mut driver,
+            &mut snapshot,
+            size,
+            format!("results-fade-{language}-{ms}"),
+            from,
+            ms,
+        )?);
+    }
+    Ok(frames)
+}
+
 /// The views and what they draw.
 struct Scene {
     glyphs: GlyphCache,
@@ -75,6 +311,9 @@ struct Scene {
     moved: u32,
     /// The draw clock does not move: a hold is drawn as it is at that instant.
     frozen: bool,
+    /// Draws the shadow probe: bodies with drop shadows on the bare background, to be
+    /// measured against CSS `box-shadow`.
+    probe: bool,
     /// The toolbar and its frame, drawn instead of the panel.
     toolbar: Option<(ToolbarView, ToolbarFrame)>,
     /// The notification over the panel, as the shell draws it.
@@ -195,22 +434,91 @@ fn draw_on(
             }
         }
     }
-    // Long names wrap: the panel in Russian, a few sections.
+    // Long names and values in the Russian panel.
     if let Ok(frames) = &mut frames {
-        for tab in [0, 1, 3, 4, 5, 6, 7] {
+        let sections = [0, 1, 3, 4, 5, 6, 7, 9].into_iter().map(Some);
+        for tab in sections.chain([None]) {
+            let name = tab.map_or_else(|| "ru-slider-off".to_owned(), |tab| format!("ru-{tab}"));
+            match russian_frame(device, &mut gpu, theme, size, tab) {
+                Ok(frame) => frames.push((name, frame)),
+                Err(e) => {
+                    gpu.destroy(device);
+                    return Err(format!("{name}: {e}"));
+                }
+            }
+        }
+    }
+    // The tablet page in Russian: its top and the empty state.
+    if let Ok(frames) = &mut frames {
+        for (name, empty) in [("ru-tablet-top", false), ("ru-tablet-empty", true)] {
             match build_in(device, theme, size, "ru").and_then(|(mut scene, mut driver)| {
                 let mut snapshot = std::mem::take(&mut scene.snapshot);
                 driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
                 driver.settle(&mut snapshot);
-                driver.tab_to(tab, &mut snapshot)?;
+                driver.tab_to(3, &mut snapshot)?;
+                driver
+                    .shell
+                    .demo_tablet(crate::shell::TabletDemo::Connected, None);
+                driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+                driver
+                    .shell
+                    .demo_tablet(crate::shell::TabletDemo::Connected, None);
+                if empty {
+                    driver
+                        .shell
+                        .demo_tablet(crate::shell::TabletDemo::NotRunning, None);
+                }
                 driver.settle(&mut snapshot);
                 scene.snapshot = snapshot;
                 shoot_frame(device, &mut gpu, &mut scene, size)
             }) {
-                Ok(frame) => frames.push((format!("ru-{tab}"), frame)),
+                Ok(frame) => frames.push((name.to_owned(), frame)),
                 Err(e) => {
                     gpu.destroy(device);
-                    return Err(format!("ru-{tab}: {e}"));
+                    return Err(format!("{name}: {e}"));
+                }
+            }
+        }
+    }
+    // The skin row's action buttons in Russian, whose labels are the longest.
+    if let Ok(frames) = &mut frames {
+        match build_in(device, theme, size, "ru").and_then(|(mut scene, mut driver)| {
+            let mut snapshot = std::mem::take(&mut scene.snapshot);
+            driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+            driver.settle(&mut snapshot);
+            driver.tab_to(5, &mut snapshot)?;
+            driver.focus_row(Row::Skin, &mut snapshot)?;
+            driver.settle(&mut snapshot);
+            scene.snapshot = snapshot;
+            shoot_frame(device, &mut gpu, &mut scene, size)
+        }) {
+            Ok(frame) => frames.push(("ru-skin-actions".to_owned(), frame)),
+            Err(e) => {
+                gpu.destroy(device);
+                return Err(format!("ru-skin-actions: {e}"));
+            }
+        }
+    }
+    // The panel's text fields: long text, a selection, the highlight of a search's words.
+    for language in ["en", "ru"] {
+        if let Ok(frames) = &mut frames {
+            match editing(device, &mut gpu, theme, size, language) {
+                Ok(more) => frames.extend(more),
+                Err(e) => {
+                    gpu.destroy(device);
+                    return Err(format!("editing {language}: {e}"));
+                }
+            }
+        }
+    }
+    // The shadows, close up: at 1.0 and at a UI scale that is not a whole number.
+    if let Ok(frames) = &mut frames {
+        for ui in [1.0, 1.25] {
+            match shadows(device, &mut gpu, size, ui) {
+                Ok(more) => frames.extend(more),
+                Err(e) => {
+                    gpu.destroy(device);
+                    return Err(format!("shadows {ui}: {e}"));
                 }
             }
         }
@@ -400,11 +708,29 @@ fn motion(device: &mut Gl, gpu: &mut Gpu, size: Extent) -> Result<Vec<(String, F
     scene.snapshot = std::mem::take(&mut snapshot);
     advance(device, gpu, &mut scene, size, driver.now + STEP_NS)?;
     snapshot = std::mem::take(&mut scene.snapshot);
-    driver.tick(&[mouse(280.0, 349.0)], &mut snapshot);
+    let row = Row::MasterVolume as usize;
+    let track = {
+        let screen = driver.screen()?;
+        let layout = slam_ui::settings_screen::panel::panel_layout(
+            size.width as f32,
+            size.height as f32,
+            &scene.theme,
+        )
+        .scrolled(screen.shown_scroll());
+        layout.slider(screen.slot(row), screen.grow(row)).track
+    };
+    let [x, y] = track.centre();
+    driver.tick(&[mouse(x, y)], &mut snapshot);
     driver.settle(&mut snapshot);
     let from = driver.now + STEP_NS;
     driver.tick(&[button(true)], &mut snapshot);
-    driver.tick(&[mouse(300.0, 349.0)], &mut snapshot);
+    driver.tick(&[mouse(x + track.width * 0.1, y)], &mut snapshot);
+    if !matches!(
+        driver.screen()?.widget(row),
+        Some(slam_ui::settings_screen::RowWidget::Slider(slider)) if slider.is_dragging()
+    ) {
+        return Err("the master volume slider was not grabbed".into());
+    }
     frames.push(shoot_at(
         device,
         gpu,
@@ -453,24 +779,42 @@ fn motion(device: &mut Gl, gpu: &mut Gpu, size: Extent) -> Result<Vec<(String, F
         from,
         300,
     )?);
-    let reset = {
+    let (reset, on_row) = {
         let screen = driver.screen()?;
-        let row = screen.focus();
+        // The master volume is the changed row; the pointer on it gives it the focus.
+        let row = Row::MasterVolume as usize;
         let layout = slam_ui::settings_screen::panel::panel_layout(
             size.width as f32,
             size.height as f32,
             &scene.theme,
         )
         .scrolled(screen.shown_scroll());
-        layout
-            .reset_button_for(
-                screen.slot(row),
-                screen.cells(row),
-                false,
-                screen.is_hinted(row),
-            )
-            .centre()
+        let band = layout.row_cells(screen.slot(row), screen.cells(row));
+        (
+            layout
+                .reset_pill(screen.slot(row), screen.cells(row))
+                .centre(),
+            [band.x + 60.0, band.y + band.height / 2.0],
+        )
     };
+    // The pointer comes on the row: the pill slides out of the card's edge.
+    driver.now = driver.now.max(scene.clock);
+    let from = driver.now + STEP_NS;
+    driver.tick(&[mouse(on_row[0], on_row[1])], &mut snapshot);
+    for ms in [60, 300] {
+        let name = format!("reset-slide-{ms}");
+        frames.push(shoot_at(
+            device,
+            gpu,
+            &mut scene,
+            &mut driver,
+            &mut snapshot,
+            size,
+            name,
+            from,
+            ms,
+        )?);
+    }
     driver.now = driver.now.max(scene.clock);
     let from = driver.now + STEP_NS;
     driver.tick(&[mouse(reset[0], reset[1])], &mut snapshot);
@@ -488,7 +832,7 @@ fn motion(device: &mut Gl, gpu: &mut Gpu, size: Extent) -> Result<Vec<(String, F
     let from = scene.clock + STEP_NS;
     driver.now = driver.now.max(scene.clock);
     driver.tick(&[button(true)], &mut snapshot);
-    for ms in [250, 550] {
+    for ms in [250, 550, 1500] {
         let name = format!("reset-hold-{ms}");
         frames.push(shoot_at(
             device,
@@ -756,6 +1100,7 @@ fn build_in(
         .with_skins(skins)
         .with_preview_link(link)
         .with_fonts(Arc::clone(&registry));
+    shell.disable_tablet_daemon();
     shell.set_localizer(Arc::clone(&localizer));
     // The output's rate, for the latency line under the buffer size.
     shell.set_audio_rate(48_000);
@@ -779,6 +1124,7 @@ fn build_in(
         clock: 0,
         moved: 0,
         frozen: false,
+        probe: false,
         toolbar: None,
         toast: slam_ui::toast::ToastView::new(
             Arc::clone(&registry),
@@ -907,6 +1253,69 @@ fn states(
         return Err("the key bindings page did not close".to_owned());
     }
 
+    // The tablet page (ADR-0213), with a fake daemon: the button in the input section, then
+    // the page in its states.
+    driver
+        .shell
+        .demo_tablet(crate::shell::TabletDemo::Connected, None);
+    driver.press(&[KEY_DOWN], &mut snapshot);
+    shoot("tablet-input", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    if driver.screen()?.page_section() != Some(slam_ui::settings_screen::TABLET_SECTION) {
+        return Err("the tablet page did not open".to_owned());
+    }
+    driver
+        .shell
+        .demo_tablet(crate::shell::TabletDemo::Connected, None);
+    shoot("tablet-top", driver, &mut snapshot, scene, device, gpu)?;
+    driver
+        .shell
+        .demo_tablet(crate::shell::TabletDemo::Presets, None);
+    driver.tick(&[mouse(HOVER_AT.0, HOVER_AT.1)], &mut snapshot);
+    driver.tick(&[wheel(-9.0)], &mut snapshot);
+    shoot("tablet-screen", driver, &mut snapshot, scene, device, gpu)?;
+    driver
+        .shell
+        .demo_tablet(crate::shell::TabletDemo::Connected, Some(4));
+    driver.tick(&[wheel(-9.0)], &mut snapshot);
+    shoot("tablet-filters", driver, &mut snapshot, scene, device, gpu)?;
+    driver.tick(&[wheel(-40.0)], &mut snapshot);
+    shoot("tablet-presets", driver, &mut snapshot, scene, device, gpu)?;
+    driver.tick(&[wheel(60.0)], &mut snapshot);
+    driver
+        .shell
+        .demo_tablet(crate::shell::TabletDemo::Dirty, None);
+    shoot("tablet-unsaved", driver, &mut snapshot, scene, device, gpu)?;
+    driver
+        .shell
+        .demo_tablet(crate::shell::TabletDemo::Displays, None);
+    driver.tick(&[wheel(-9.0)], &mut snapshot);
+    shoot(
+        "tablet-whole-off",
+        driver,
+        &mut snapshot,
+        scene,
+        device,
+        gpu,
+    )?;
+    driver.tick(&[wheel(60.0)], &mut snapshot);
+    driver
+        .shell
+        .demo_tablet(crate::shell::TabletDemo::Artist, None);
+    shoot("tablet-artist", driver, &mut snapshot, scene, device, gpu)?;
+    driver
+        .shell
+        .demo_tablet(crate::shell::TabletDemo::Relative, None);
+    shoot("tablet-relative", driver, &mut snapshot, scene, device, gpu)?;
+    driver
+        .shell
+        .demo_tablet(crate::shell::TabletDemo::NotRunning, None);
+    shoot("tablet-empty", driver, &mut snapshot, scene, device, gpu)?;
+    driver.press(&[KEY_ESCAPE], &mut snapshot);
+    if driver.screen()?.page_open() {
+        return Err("the tablet page did not close".to_owned());
+    }
+
     // Skin: wait for the preview's images.
     driver.tab_to(5, &mut snapshot)?;
     let deadline = Instant::now() + LOAD_TIMEOUT;
@@ -946,6 +1355,15 @@ fn states(
     driver.press(&[KEY_ENTER], &mut snapshot);
     // The whole list of 48 skins: capped at lazer's 200 units, scrolling inside.
     shoot("skin-list-open", driver, &mut snapshot, scene, device, gpu)?;
+    // The wheel over the list scrolls the list; the scrollbar's thumb drags it.
+    driver.tick(&[mouse(300.0, 560.0)], &mut snapshot);
+    driver.tick(&[wheel(-3.0)], &mut snapshot);
+    driver.tick(&[], &mut snapshot);
+    shoot("skin-list-wheel", driver, &mut snapshot, scene, device, gpu)?;
+    driver.tick(&[mouse(597.0, 520.0), button(true)], &mut snapshot);
+    driver.tick(&[mouse(597.0, 640.0)], &mut snapshot);
+    shoot("skin-list-drag", driver, &mut snapshot, scene, device, gpu)?;
+    driver.tick(&[button(false)], &mut snapshot);
     driver.press(&[KEY_DOWN; 20], &mut snapshot);
     shoot(
         "skin-list-scrolled",
@@ -1021,7 +1439,7 @@ fn states(
     );
     shoot("hover-toggle", driver, &mut snapshot, scene, device, gpu)?;
 
-    driver.tab_to(10, &mut snapshot)?;
+    driver.tab_to(9, &mut snapshot)?;
     shoot("feedback", driver, &mut snapshot, scene, device, gpu)?;
 
     // The frame rates: sliders on a log scale with notches, a typed number, one out of range,
@@ -1114,6 +1532,62 @@ fn shoot_frame(
     )
 }
 
+/// The probe's bodies: (x, y, width, height, radius, drop, blur, alpha) in reference pixels,
+/// as the CSS `box-shadow`s of the mockups: a popup (0 6px 18px .5) and a button (0 3px 10px
+/// .35), on the bare background right of the panel.
+const PROBE: [[f32; 8]; 2] = [
+    [800.0, 300.0, 300.0, 80.0, 10.0, 6.0, 18.0, 0.5],
+    [1300.0, 300.0, 300.0, 54.0, 10.0, 3.0, 10.0, 0.35],
+];
+/// The body's colour of both.
+const PROBE_BODY: Color = Color {
+    r: 0.169,
+    g: 0.133,
+    b: 0.212,
+    a: 1.0,
+};
+
+fn push_shadow_probe(shapes: &mut ShapeBatch, white: AtlasRegion, scale: f32) {
+    // A mid grey ground, so that the shadow's alpha is read with a fine step.
+    shapes.push_shape(&Shape::new(
+        white.texture,
+        white.uv,
+        [700.0 * scale, 150.0 * scale],
+        [900.0 * scale, 600.0 * scale],
+        Color::rgb(0.5, 0.5, 0.5),
+    ));
+    // The new shadows at y, the old ones (a quadratic glow of the dropped outline) 300 lower.
+    for (old, [x, y, w, h, radius, drop, blur, alpha]) in PROBE
+        .iter()
+        .map(|p| (false, *p))
+        .chain(PROBE.iter().map(|p| (true, *p)))
+    {
+        let y = if old { y + 300.0 } else { y };
+        let body = Shape {
+            radius: radius * scale,
+            ..Shape::new(
+                white.texture,
+                white.uv,
+                [x * scale, y * scale],
+                [w * scale, h * scale],
+                PROBE_BODY,
+            )
+        };
+        shapes.push_shape(&Shape {
+            position: [body.position[0], body.position[1] + drop * scale],
+            glow: blur * scale,
+            shadow: !old,
+            phase: if old { 0.0 } else { drop * scale },
+            colour: Color {
+                a: alpha,
+                ..Color::rgb(0.0, 0.0, 0.0)
+            },
+            ..body
+        });
+        shapes.push_shape(&body);
+    }
+}
+
 fn draw_panel(
     device: &mut Gl,
     gpu: &mut Gpu,
@@ -1123,6 +1597,9 @@ fn draw_panel(
     let (width, height) = (size.width as f32, size.height as f32);
     scene.shapes.clear();
     scene.text.clear();
+    if scene.probe {
+        push_shadow_probe(&mut scene.shapes, gpu.white, scene.theme.scale(height));
+    }
     let mut split = None;
     if let Some((view, frame)) = &mut scene.toolbar {
         split = view.push(
@@ -1189,4 +1666,131 @@ fn draw_panel(
         return draw_clipped_layers(device, gpu, &scene.shapes, &scene.text, size, &all);
     }
     draw_layers(device, gpu, &scene.shapes, &scene.text, size, split)
+}
+
+/// A Russian section, or the spatial hitsound slider at zero.
+fn russian_frame(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    theme: Theme,
+    size: Extent,
+    tab: Option<usize>,
+) -> Result<Frame, String> {
+    let (mut scene, mut driver) = build_in(device, theme, size, "ru")?;
+    let mut snapshot = std::mem::take(&mut scene.snapshot);
+    driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+    driver.settle(&mut snapshot);
+    if let Some(tab) = tab {
+        driver.tab_to(tab, &mut snapshot)?;
+    } else {
+        driver.focus_row(Row::PositionalHitsoundsLevel, &mut snapshot)?;
+        driver.press(&[KEY_LEFT; 20], &mut snapshot);
+        if !matches!(
+            driver.screen()?.widget(Row::PositionalHitsoundsLevel as usize),
+            Some(slam_ui::settings_screen::RowWidget::Slider(s)) if s.value() == 0.0
+        ) {
+            return Err("the spatial hitsound slider did not reach zero".into());
+        }
+    }
+    driver.settle(&mut snapshot);
+    scene.snapshot = snapshot;
+    shoot_frame(device, gpu, &mut scene, size)
+}
+
+#[test]
+#[ignore = "requires Mesa with llvmpipe"]
+fn russian_text_frames() {
+    let out =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/settings-text");
+    std::fs::create_dir_all(&out).unwrap();
+    let size = Extent::new(1920, 1080);
+    with_headless_gl((size.width, size.height), move |device| {
+        let mut gpu = Gpu::new(device)?;
+        let result = (|| {
+            for (name, tab) in [("ru-input", Some(3)), ("ru-slider-off", None)] {
+                russian_frame(device, &mut gpu, Theme::default(), size, tab)?
+                    .write_png(&out.join(format!("{name}.png")))
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        })();
+        gpu.destroy(device);
+        result
+    })
+    .unwrap();
+}
+
+/// Matching text-only samples for an external browser and the actual MSDF pipeline.
+/// The marker at the end of each HTML row pins both renderers to the same baseline.
+#[test]
+#[ignore = "requires Mesa with llvmpipe"]
+fn type_scale_samples() {
+    use slam_text::{LayoutContext, TextStyle, UI_FAMILY, push_layout};
+    use std::fmt::Write as _;
+
+    const SAMPLES: &[(f32, u16, &str)] = &[
+        (15.5, 500, "Master volume · Громкость звука"),
+        (15.5, 600, "Save · Revert · Сохранить · Отменить"),
+        (22.0, 600, "Audio · Звук"),
+        (30.0, 600, "Settings · Настройки"),
+    ];
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/type-check");
+    std::fs::create_dir_all(&out).unwrap();
+    let mut html = String::from(
+        r#"<!doctype html><meta charset="utf-8"><style>
+    @font-face {font-family:Onest;src:url('Onest.ttf');font-weight:100 900}
+    body{margin:0;background:#000;color:white;font-family:Onest}
+    div{height:64px;line-height:1;padding-left:16px}
+    i{display:inline-block;height:44px}</style>"#,
+    );
+    for &(size, weight, text) in SAMPLES {
+        writeln!(
+            html,
+            r#"<div style="font-size:{size}px;font-weight:{weight}"><i></i>{text}</div>"#
+        )
+        .unwrap();
+    }
+    std::fs::write(out.join("samples.html"), html).unwrap();
+    std::fs::write(
+        out.join("Onest.ttf"),
+        include_bytes!("../../../../assets/fonts/onest/Onest-VariableFont.ttf"),
+    )
+    .unwrap();
+    let size = Extent::new(480, 256);
+    let frame = with_headless_gl((size.width, size.height), move |device| {
+        let fonts = Arc::new(FontRegistry::with_builtin());
+        let family = fonts.family(UI_FAMILY).unwrap();
+        let mut ctx = LayoutContext::new();
+        let lines = SAMPLES
+            .iter()
+            .map(|&(size, weight, text)| {
+                ctx.layout(&fonts, text, &TextStyle::new(family, weight, size))
+            })
+            .collect::<Vec<_>>();
+        let mut cache = glyph_atlas(fonts, &GlyphAtlasConfig::new(device.limits()))
+            .map_err(|e| e.to_string())?;
+        let mut gpu = Gpu::new(device)?;
+        let mut batch = SpriteBatch::new();
+        let shapes = ShapeBatch::new();
+        let result = settle(
+            device,
+            &mut gpu,
+            &mut cache,
+            |cache| cache,
+            Color::BLACK,
+            size,
+            |device, gpu, cache| {
+                batch.clear();
+                for (i, line) in lines.iter().enumerate() {
+                    let y = 44.0 + 64.0 * i as f32 - line.lines()[0].baseline;
+                    push_layout(&mut batch, line, [16.0, y], Color::WHITE, cache);
+                }
+                draw_layers(device, gpu, &shapes, &batch, size, None)
+            },
+        );
+        gpu.destroy(device);
+        result
+    })
+    .unwrap();
+    frame.write_png(&out.join("slam.png")).unwrap();
 }

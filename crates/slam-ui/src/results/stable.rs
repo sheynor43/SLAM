@@ -336,7 +336,7 @@ const NUMBER_DIGIT_HEIGHT: f32 = 26.0;
 
 /// Line height of the header's font in osu pixels: a stand-in for McOsu's font height,
 /// matched to stable's results at 1920×1080 (the title about 36 px).
-const HEADER_FONT: f32 = 16.0;
+const HEADER_FONT: f32 = crate::theme::typography::display::STABLE_HEADER;
 /// `m_fSubTitleScale`: 0.6 * 1.3.
 // Ported from McOsu db2add2: src/App/Osu/OsuUIRankingScreenInfoLabel.cpp
 pub const SUBTITLE_SCALE: f32 = 0.78;

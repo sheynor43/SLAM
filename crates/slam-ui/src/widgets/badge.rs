@@ -92,7 +92,7 @@ impl BadgeView {
     fn lay_out(&mut self) {
         let face = Face {
             size: self.theme.badge_text_size * self.scale,
-            weight: 600,
+            weight: crate::theme::typography::CAPS,
             width: self.theme.caption_width,
         };
         self.type_setter.lay_out_face(&mut self.line, face);

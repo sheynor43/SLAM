@@ -34,7 +34,7 @@ use slam_ui::volume::{Edge, MeterStyle};
 use slam_ui::widgets::{ButtonIcon, MAX_SEGMENTS};
 
 /// Sections, in order; the keys of their names are in [`SECTION_KEYS`].
-const SECTION_KEYS: [&str; 11] = [
+const SECTION_KEYS: [&str; 10] = [
     "settings-section-general",
     "settings-section-audio",
     "settings-section-offset",
@@ -44,7 +44,6 @@ const SECTION_KEYS: [&str; 11] = [
     "settings-section-frame",
     "settings-section-gameplay",
     "settings-section-library",
-    super::otd::SECTION_KEY,
     "settings-section-feedback",
 ];
 /// The indices of the sections, in the order they show; [`SECTION_KEYS`] has their names in
@@ -60,13 +59,10 @@ mod section {
     pub const FRAME: usize = 6;
     pub const GAMEPLAY: usize = 7;
     pub const LIBRARY: usize = 8;
-    /// OpenTabletDriver (ADR-0166): its rows follow `Row::ALL`, see `super::otd`.
-    pub const TABLET: usize = 9;
-    pub const FEEDBACK: usize = 10;
+    pub const FEEDBACK: usize = 9;
     /// The key bindings page's rows (ADR-0210): in no section of the list.
     pub const PAGE: usize = slam_ui::settings_screen::PAGE_SECTION;
 }
-const _: () = assert!(section::TABLET == super::otd::SECTION);
 
 /// The keys of the group names, as the screen's [`RowSpec::group`] indexes them: the groups of
 /// [`Row::ALL`] by first appearance, then the tablet section's.
@@ -123,12 +119,37 @@ pub fn device_view(
 }
 
 /// The indices of the display, fullscreen size and windowed size rows (ADR-0072).
-pub fn display_rows() -> [usize; 3] {
-    [Row::Display, Row::FullscreenSize, Row::WindowedSize].map(|row| {
-        Row::ALL
-            .iter()
-            .position(|r| *r == row)
-            .expect("Row::ALL lists every row")
+pub fn display_rows() -> [usize; 4] {
+    let [display, fullscreen, windowed] = [Row::Display, Row::FullscreenSize, Row::WindowedSize]
+        .map(|row| {
+            Row::ALL
+                .iter()
+                .position(|r| *r == row)
+                .expect("Row::ALL lists every row")
+        });
+    [
+        display,
+        fullscreen,
+        windowed,
+        super::otd::OtdRow::Display.index(),
+    ]
+}
+
+/// The option texts of the displays: model and size, the connector for equal ones (ADR-0072).
+pub fn display_texts(localizer: &Localizer, entries: Vec<(String, [i32; 4])>) -> Vec<String> {
+    super::super::displays::display_labels(&entries, |model, width, height, connector| {
+        let mut args = FluentArgs::new();
+        args.set("name", model.to_owned());
+        args.set("width", width.to_string());
+        args.set("height", height.to_string());
+        match connector {
+            Some(c) => {
+                args.set("connector", c.to_owned());
+                localizer.format("settings-option-display-connector", Some(&args))
+            }
+            None => localizer.format("settings-option-display", Some(&args)),
+        }
+        .into_owned()
     })
 }
 
@@ -150,27 +171,27 @@ pub fn display_views(
             .into_owned()
     };
     let view = |options: &[String]| DropdownView::new(Arc::clone(registry), theme, options);
-    let names: Vec<String> = displays
-        .list
-        .iter()
-        .enumerate()
-        .map(|(i, display)| {
-            let mut args = FluentArgs::new();
-            args.set("index", i.to_string());
-            args.set("name", display.name.clone());
-            args.set("width", display.bounds[2].to_string());
-            args.set("height", display.bounds[3].to_string());
-            localizer
-                .format("settings-option-display", Some(&args))
-                .into_owned()
-        })
-        .collect();
+    let names = display_texts(
+        localizer,
+        displays
+            .list
+            .iter()
+            .map(|d| (d.name.clone(), d.bounds))
+            .collect(),
+    );
     let default = localizer
         .format("settings-option-default", None)
         .into_owned();
+    let mut tablet = names.clone();
+    tablet.push(
+        localizer
+            .format("settings-tablet-all-displays", None)
+            .into_owned(),
+    );
     DisplayViews {
         generation: lists.generation,
         display: view(&names),
+        tablet: view(&tablet),
         fullscreen: lists
             .displays
             .iter()
@@ -372,6 +393,8 @@ pub enum Row {
     /// The button that opens the key bindings page (ADR-0210); its summary counts the
     /// actions and the conflicts.
     KeyBindings,
+    /// The button that opens the tablet page (ADR-0213); its summary is the tablet's name.
+    ConfigureTablet,
     MouseButtons,
     HighPrecisionMouse,
     MouseSideButtons,
@@ -589,7 +612,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 146] = [
+    pub const ALL: [Row; 147] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -606,6 +629,7 @@ impl Row {
         Row::BufferLatency,
         Row::GlobalOffset,
         Row::KeyBindings,
+        Row::ConfigureTablet,
         Row::MouseButtons,
         Row::HighPrecisionMouse,
         Row::MouseSideButtons,
@@ -912,6 +936,7 @@ impl Row {
         let icon = match self {
             Row::OpenDataFolder | Row::SongsFolder => Icon::Library,
             Row::OpenLogFile => Icon::File,
+            Row::ConfigureTablet => Icon::Tablet,
             Row::UpdatesStatus => Icon::Reset,
             Row::UpdatesInstall => Icon::Plus,
             Row::UpdatesRestart => Icon::Power,
@@ -980,6 +1005,7 @@ impl Row {
             }
             Row::GlobalOffset => "settings-group-offset",
             Row::KeyBindings => "settings-group-bindings",
+            Row::ConfigureTablet => "settings-group-tablet-configure",
             Row::MouseButtons
             | Row::HighPrecisionMouse
             | Row::MouseSideButtons
@@ -1116,6 +1142,7 @@ impl Row {
             | Row::BufferLatency => section::AUDIO,
             Row::GlobalOffset => section::OFFSET,
             Row::KeyBindings
+            | Row::ConfigureTablet
             | Row::MouseButtons
             | Row::HighPrecisionMouse
             | Row::MouseSideButtons
@@ -1270,6 +1297,7 @@ impl Row {
             Row::BufferLatency => "settings-audio-latency-note",
             Row::GlobalOffset => "settings-offset-global",
             Row::KeyBindings => "settings-keys-edit-bindings",
+            Row::ConfigureTablet => "settings-tablet-configure",
             Row::MouseButtons => "settings-keys-mouse-buttons",
             Row::HighPrecisionMouse => "settings-input-high-precision",
             Row::MouseSideButtons => "settings-input-mouse-side-buttons",
@@ -1445,6 +1473,8 @@ pub struct Rows {
     short_hints: Vec<bool>,
     /// Per row: the cells its wrapped texts add ([`Rows::set_grows`]).
     grows: Vec<Grow>,
+    /// Per dropdown row: the cells its box grows by for each option shown.
+    option_grows: Vec<Arc<[u8]>>,
 }
 
 /// An option of the output device row (#286).
@@ -1780,6 +1810,7 @@ impl Rows {
             defaults: Box::default(),
             short_hints: Vec::new(),
             grows: Vec::new(),
+            option_grows: Vec::new(),
         }
     }
 
@@ -1824,23 +1855,31 @@ impl Rows {
         self.grows = grows;
     }
 
+    /// Tells how many cells each option of each dropdown makes its box grow by when shown
+    /// ([`slam_ui::settings_screen::measure_options`]).
+    pub fn set_option_grows(&mut self, grows: Vec<Arc<[u8]>>) {
+        self.option_grows = grows;
+    }
+
     /// The options of the rows whose lists come from outside, as shown: the displays by
     /// their names and the output devices; for measuring how they wrap. Allocates.
     pub fn outside_options(&self, localizer: &Localizer) -> Vec<(usize, Vec<String>)> {
         let at = |row: Row| Row::ALL.iter().position(|r| *r == row);
         let mut out = Vec::new();
         if let Some(row) = at(Row::Display) {
-            let names = self.displays.names.iter().enumerate().map(|(i, name)| {
-                let mut args = FluentArgs::new();
-                args.set("index", i.to_string());
-                args.set("name", name.clone());
-                let bounds = self.displays.displays.get(i).map_or([0; 4], |d| d.bounds);
-                args.set("width", bounds[2].to_string());
-                args.set("height", bounds[3].to_string());
-                localizer
-                    .format("settings-option-display", Some(&args))
-                    .into_owned()
-            });
+            let names = display_texts(
+                localizer,
+                self.displays
+                    .names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, name)| {
+                        let bounds = self.displays.displays.get(i).map_or([0; 4], |d| d.bounds);
+                        (name.clone(), bounds)
+                    })
+                    .collect(),
+            )
+            .into_iter();
             out.push((row, names.collect()));
         }
         if let Some(row) = at(Row::Device) {
@@ -2105,6 +2144,9 @@ impl Rows {
             // Dangerous: a hold confirms them (ADR-0210).
             Row::ResetKeys | Row::ResetAll => RowKind::Hold,
             Row::KeyBindings => RowKind::Nav,
+            Row::ConfigureTablet => RowKind::NavTo {
+                page: slam_ui::settings_screen::TABLET_SECTION,
+            },
             Row::FeedbackHome | Row::FeedbackBug | Row::FeedbackFeature => RowKind::Tile,
             // The main action of the updates group.
             Row::UpdatesStatus | Row::UpdatesInstall | Row::UpdatesRestart => RowKind::Primary,
@@ -2972,6 +3014,9 @@ impl Rows {
             screen.set_changed(i, self.is_changed(i, settings));
             screen.set_short_hint(i, self.short_hints.get(i).copied().unwrap_or(false));
             screen.set_grow(i, self.grows.get(i).copied().unwrap_or_default());
+            if let Some(options) = self.option_grows.get(i) {
+                screen.set_option_grows(i, Arc::clone(options));
+            }
             // A toggle shows its description under its name; other rows have a "?" popup.
             if row.hint_key().is_some() && matches!(screen.widget(i), Some(RowWidget::Toggle(_))) {
                 screen.set_hint(i, true);
@@ -3313,7 +3358,7 @@ impl Rows {
                 let mut hint = row.hint_key().map(text).unwrap_or_default();
                 if *row == Row::HighPrecisionMouse && PLATFORM_WARNING {
                     // The platform's warning follows the plain description.
-                    hint.push(' ');
+                    hint.push('\n');
                     hint.push_str(&text("settings-input-high-precision-warning"));
                 }
                 // A tile's title is what its button said.
@@ -3339,6 +3384,8 @@ impl Rows {
                 RowLabels {
                     label,
                     icon: row.icon(),
+                    icons: Vec::new(),
+                    centred: false,
                     external: row.external(),
                     subtitle,
                     unit,
@@ -3393,7 +3440,16 @@ impl Rows {
             .collect(),
             title: text("settings-title"),
             subtitle: text("settings-subtitle"),
-            groups: group_keys().iter().map(|key| text(key)).collect(),
+            groups: group_keys()
+                .iter()
+                .map(|key| {
+                    if super::otd::UNTITLED_GROUPS.contains(key) {
+                        String::new()
+                    } else {
+                        text(key)
+                    }
+                })
+                .collect(),
             help_mark: text("settings-help-mark"),
             search_placeholder: text("settings-search-placeholder"),
             no_results: text("settings-search-no-results"),
@@ -3934,7 +3990,8 @@ mod tests {
         assert!(
             specs
                 .iter()
-                .all(|s| s.section < SECTIONS || s.section == section::PAGE)
+                .all(|s| s.section < SECTIONS
+                    || slam_ui::settings_screen::is_page_section(s.section))
         );
     }
 
@@ -4711,8 +4768,7 @@ mod tests {
             specs[skin_row()].group
         );
         // Every section has rows, and a row's index is its place in `Row::ALL`.
-        for s in (0..SECTIONS).filter(|s| *s != section::TABLET) {
-            // The tablet section's rows follow `Row::ALL` (`super::otd`).
+        for s in 0..SECTIONS {
             assert!(Row::ALL.iter().any(|row| row.section() == s), "{s}");
         }
         for (i, row) in Row::ALL.iter().enumerate() {
@@ -4807,7 +4863,7 @@ mod tests {
     #[test]
     fn the_songs_folder_row_is_a_button_in_its_own_section() {
         let (rows, s) = rows();
-        assert_eq!(Row::SongsFolder.section(), SECTIONS - 3);
+        assert_eq!(Row::SongsFolder.section(), SECTIONS - 2);
         assert_eq!(
             choice_kind(rows.specs(&s)[index(Row::SongsFolder)].kind),
             RowKind::Button
@@ -4819,7 +4875,7 @@ mod tests {
         assert_eq!(row.label, "Songs folder");
         assert_eq!(row.button, "Not selected");
         assert!(row.shows_value);
-        assert_eq!(labels.sections[SECTIONS - 3], "Library");
+        assert_eq!(labels.sections[SECTIONS - 2], "Library");
         // Only this row shows a value.
         assert_eq!(labels.rows.iter().filter(|r| r.shows_value).count(), 1);
     }
@@ -5236,6 +5292,7 @@ mod tests {
             label: 2,
             value: 0,
             hint: 0,
+            ..Grow::default()
         };
         rows.set_grows(grows);
         let screen = opened(&rows, &settings);
@@ -5303,7 +5360,7 @@ mod tests {
         let mut used = [false; SECTIONS];
         for spec in rows.specs(&s) {
             // The key bindings page's rows are in no section of the list.
-            if spec.section != section::PAGE {
+            if !slam_ui::settings_screen::is_page_section(spec.section) {
                 used[spec.section] = true;
             }
         }
@@ -5326,7 +5383,6 @@ mod tests {
         // The icons follow the sections' order, General first.
         assert_eq!(icons::icon(section::GENERAL), icons::Icon::Gear);
         assert_eq!(icons::icon(section::AUDIO), icons::Icon::Audio);
-        assert_eq!(icons::icon(section::TABLET), icons::Icon::Tablet);
         assert_eq!(icons::icon(section::FEEDBACK), icons::Icon::Feedback);
         assert_eq!(section::FEEDBACK, SECTIONS - 1);
     }
@@ -5363,7 +5419,8 @@ mod tests {
             for (key, name) in keys.iter().zip(&labels.groups) {
                 // An unknown key formats as itself.
                 assert!(
-                    !name.is_empty() && !name.starts_with("settings-"),
+                    (name.is_empty() == super::super::otd::UNTITLED_GROUPS.contains(key))
+                        && !name.starts_with("settings-"),
                     "{language}: {key} has no text"
                 );
             }
@@ -5408,7 +5465,7 @@ mod tests {
                     _ => 10,
                 };
                 if longest > room {
-                    bad.push(format!("{language}: {:?} {names:?}", Row::ALL[i]));
+                    bad.push(format!("{language}: {:?} {names:?}", Row::ALL.get(i)));
                 }
             }
         }
@@ -5651,5 +5708,166 @@ mod tests {
             icon(Row::FeedbackHome),
             Some(ButtonIcon::Msdf(Icon::Branch))
         );
+    }
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use std::sync::Arc;
+
+    use slam_text::FontRegistry;
+    use slam_ui::settings_screen::RowKind;
+    use slam_ui::theme::Theme;
+    use slam_ui::widgets::{ButtonLayout, ButtonView, SegmentedView};
+
+    use super::*;
+
+    #[test]
+    fn russian_window_mode_and_slider_labels_fit_without_shrinking() {
+        use slam_text::{LayoutContext, TextStyle, UI_FAMILY};
+        use slam_ui::settings_screen::{LINE_CELLS, measure_rows, panel::panel_layout};
+
+        let localizer = Localizer::builtin().unwrap();
+        localizer.set_language("ru").unwrap();
+        let settings = Settings::default();
+        let rows = Rows::new(&settings);
+        let labels = rows.labels(&localizer);
+        let specs = rows.specs(&settings);
+        let fonts = Arc::new(FontRegistry::with_builtin());
+        let family = fonts.family(UI_FAMILY).unwrap();
+        let menu = Theme::default();
+        let theme = menu.settings();
+        let mut ctx = LayoutContext::new();
+
+        for (window_width, window_height) in [(1280.0, 720.0), (1920.0, 1080.0)] {
+            let layout = panel_layout(window_width, window_height, &menu);
+            let scale = layout.scale;
+            let grow = measure_rows(Arc::clone(&fonts), &layout, &specs, &labels);
+            let face = TextStyle::new(family, theme.font_weight, theme.value_text_size * scale);
+
+            let mode = Row::ScreenMode as usize;
+            let fullscreen = &labels.rows[mode].options[2];
+            let segment = layout.segmented_at(0, 3).segment(2);
+            let width = ctx.layout(&fonts, fullscreen, &face).width();
+            assert!(
+                width + theme.widget_pad * scale <= segment.width,
+                "{fullscreen}"
+            );
+
+            let row = Row::PositionalHitsoundsLevel as usize;
+            let off = &labels.rows[row].zero_text;
+            let width = ctx.layout(&fonts, off, &face).width();
+            let slider = layout.slider(0, grow[row]);
+            assert!(
+                width + 2.0 * slider.value_pad <= slider.value.width,
+                "{off}"
+            );
+            assert!(slider.track.width > 0.0);
+
+            let sensitivity = Row::Sensitivity as usize;
+            assert_eq!(grow[sensitivity].hint, LINE_CELLS);
+            let mut note = TextStyle::new(family, theme.font_weight, theme.note_size * scale);
+            let room = layout.inner(0, slam_ui::settings_screen::FIELD_CELLS).width;
+            note.max_width = Some(room - (theme.widget_toggle_width + theme.widget_pad) * scale);
+            let mouse = &labels.rows[Row::HighPrecisionMouse as usize].hint;
+            for paragraph in mouse.lines() {
+                let wrapped = ctx.layout(&fonts, paragraph, &note);
+                assert!(wrapped.lines().len() <= 2, "{paragraph}");
+            }
+        }
+    }
+
+    /// Every button, segmented control and skin action of the settings panel shows its whole
+    /// text, in every language and at several window sizes: a label may shrink to fit but
+    /// is never cut by an ellipsis.
+    #[test]
+    fn button_and_segment_labels_fit_in_both_languages() {
+        let settings = Settings::default();
+        let rows = Rows::new(&settings);
+        let specs = rows.specs(&settings);
+        let localizer = Localizer::builtin().unwrap();
+        let registry = Arc::new(FontRegistry::with_builtin());
+        let theme = Theme::default();
+        let mut failures = Vec::new();
+        let mut checked = 0;
+        for language in ["en", "ru"] {
+            localizer.set_language(language).unwrap();
+            let labels = rows.labels(&localizer);
+            for (w, h) in [(1280.0, 720.0), (1920.0, 1080.0), (2560.0, 1440.0)] {
+                let layout = slam_ui::settings_screen::panel::panel_layout(w, h, &theme);
+                for (i, spec) in specs.iter().enumerate() {
+                    let row = &labels.rows[i];
+                    let slot = 0;
+                    checked += usize::from(matches!(
+                        spec.kind,
+                        RowKind::Button
+                            | RowKind::Primary
+                            | RowKind::Hold
+                            | RowKind::SkinActions
+                            | RowKind::Segmented { .. }
+                            | RowKind::SegmentedBare { .. }
+                    ));
+                    match spec.kind {
+                        RowKind::Button | RowKind::Primary | RowKind::Hold if !row.shows_value => {
+                            let text = if row.button.is_empty() {
+                                &row.label
+                            } else {
+                                &row.button
+                            };
+                            let view = ButtonView::new(
+                                Arc::clone(&registry),
+                                theme.settings(),
+                                text,
+                                row.icon,
+                            );
+                            let mut view = if row.centred {
+                                view.centred(row.external)
+                            } else {
+                                view.left_aligned(row.external)
+                            };
+                            let at = ButtonLayout::new(layout.button(slot), layout.scale);
+                            if !view.fit(&at) {
+                                failures.push(format!("{language} {w}: button {text:?}"));
+                            }
+                        }
+                        RowKind::SkinActions => {
+                            let rects = layout.skin_buttons(slot);
+                            for (k, text) in row.options.iter().enumerate() {
+                                let mut view = ButtonView::new(
+                                    Arc::clone(&registry),
+                                    theme.settings(),
+                                    text,
+                                    Some(slam_ui::widgets::ButtonIcon::Msdf(
+                                        slam_ui::settings_screen::icons::Icon::Pen,
+                                    )),
+                                );
+                                if !view.fit(&ButtonLayout::new(rects[k], layout.scale)) {
+                                    failures.push(format!("{language} {w}: skin action {text:?}"));
+                                }
+                            }
+                        }
+                        RowKind::Segmented { .. } | RowKind::SegmentedBare { .. } => {
+                            let mut view = SegmentedView::new(
+                                Arc::clone(&registry),
+                                theme.settings(),
+                                &row.options,
+                            );
+                            let at = if matches!(spec.kind, RowKind::SegmentedBare { .. }) {
+                                layout.segmented_bare(slot, row.options.len())
+                            } else {
+                                layout.segmented_at(slot, row.options.len())
+                            };
+                            if !view.fit(&at) {
+                                failures
+                                    .push(format!("{language} {w}: segments {:?}", row.options));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert!(checked > 50, "the test looked at {checked} rows");
+        assert!(failures.is_empty(), "cut labels: {failures:#?}");
     }
 }

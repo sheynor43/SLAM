@@ -4,6 +4,8 @@
 
 use slam_render::Color;
 
+pub mod typography;
+
 /// A built-in set of interface colours (ADR-0117).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ColourScheme {
@@ -462,8 +464,6 @@ pub struct Theme {
     pub mod_tile_height: f32,
     pub mod_tile_pitch: f32,
     pub mod_column_gap: f32,
-    /// How much larger a mod tile's texts are than the caption and note faces.
-    pub mod_tile_text_scale: f32,
     /// The colour of a score multiplier above and below 1 (lazer's `#ff6666` and `#b2ff66`);
     /// 1 itself is in the text colour (ADR-0167).
     pub mod_multiplier_up: Color,
@@ -568,7 +568,7 @@ pub struct Theme {
     /// Gap between the two columns.
     pub results_column_gap: f32,
     /// Font weight of the stable look's header lines and of the labels of its details
-    /// (regular, like stable's text; the values use `caption_weight`).
+    /// (regular, like stable's text; the values use `heading_weight`).
     pub results_header_weight: u16,
     /// Colour of the rank letter of a silver rank (Hidden, Flashlight).
     pub rank_silver: Color,
@@ -576,6 +576,12 @@ pub struct Theme {
     pub widget_height: f32,
     /// Size of the texts inside widgets.
     pub widget_text_size: f32,
+    /// Values, key plates, segmented choices and chips.
+    pub value_text_size: f32,
+    /// Section headings.
+    pub section_text_size: f32,
+    /// Extra space between adjacent letter clusters of a group heading.
+    pub group_tracking: f32,
     /// Size of captions: setting names, dropdown texts, slider values, difficulty names.
     pub caption_size: f32,
     /// Size of notes: setting hints, mapper names.
@@ -622,7 +628,7 @@ pub struct Theme {
     pub settings_badge_ms: f32,
     pub settings_badge_from: f32,
     pub settings_badge_bump: f32,
-    /// A slider's grab: the knob's ring and the value bubble fade in `slider_grab_ms`; on
+    /// A slider's grab: the knob's ring fades in `slider_grab_ms`. On
     /// release, after `slider_chip_delay_ms`, the value chip pops by `slider_chip_pop` of its
     /// size (0 when reduced) and lights up in the accent for `slider_chip_ms`.
     pub slider_grab_ms: f32,
@@ -637,6 +643,10 @@ pub struct Theme {
     pub settings_wave_ms: f32,
     pub settings_wave_stagger_ms: f32,
     pub settings_wave_rise: f32,
+    /// Rows that a search brings into the results fade in over `settings_results_ms`, rising
+    /// `settings_results_rise` reference units (0 when reduced).
+    pub settings_results_ms: f32,
+    pub settings_results_rise: f32,
     /// The key bindings page sliding in over the list, and back.
     pub settings_page_ms: f32,
     /// How long a held confirm button (ADR-0210) takes to fill. Not scaled by the animation
@@ -698,6 +708,8 @@ pub struct Theme {
     pub settings_card_pad: f32,
     /// Size of the subtitle under the settings title.
     pub settings_subtitle_size: f32,
+    /// Size of the search field text and its placeholder.
+    pub settings_search_size: f32,
     /// Side of the accent square behind a section header's icon.
     pub settings_section_icon: f32,
     /// Height of a settings button (ADR-0210: about 54).
@@ -1003,8 +1015,8 @@ pub struct Theme {
     pub cursor_ripple_alpha: f32,
     /// The volume overlay (ADR-0145): diameters of the master meter's ring and of the
     /// others' (reference pixels), the padding of a meter's card, the gap between cards and
-    /// their margin from the edge, the label's text size and the value's (a part of the
-    /// ring's diameter); the gauges' thickness as parts of the ring's diameter: the arc's
+    /// their margin from the edge, the label and value text sizes in reference units,
+    /// the gauges' thickness as parts of the ring's diameter: the arc's
     /// stroke, the column's width, the bar's height; the track's opacity.
     pub volume_ring_master: f32,
     pub volume_ring: f32,
@@ -1154,11 +1166,15 @@ impl Theme {
         }
     }
 
-    /// The note face at layout scale `scale`: SemiBold, as lazer's notes and captions.
+    /// The value in a control at layout scale `scale`.
+    pub(crate) fn value_face(&self, scale: f32) -> crate::menu::view::Face {
+        self.regular_face(self.value_text_size * scale)
+    }
+
+    /// The note face at layout scale `scale`.
     pub(crate) fn note_face(&self, scale: f32) -> crate::menu::view::Face {
         crate::menu::view::Face {
             size: self.note_size * scale,
-            weight: self.semibold_weight,
             ..self.caption_face(scale)
         }
     }
@@ -1181,6 +1197,18 @@ impl Theme {
             // other screens: at menu scale 1 it is as wide as lazer's, 460 units of its
             // 1024x768 space, every size in it keeping its share.
             reference_height: self.reference_height / SETTINGS_SCALE,
+            // The panel has its own optical sizes, expressed on the menu's grid.
+            widget_text_size: typography::settings::TILE_TITLE / SETTINGS_SCALE,
+            value_text_size: typography::settings::VALUE / SETTINGS_SCALE,
+            section_text_size: typography::settings::SECTION / SETTINGS_SCALE,
+            group_tracking: self.group_tracking / SETTINGS_SCALE,
+            caption_size: typography::settings::BODY / SETTINGS_SCALE,
+            note_size: typography::settings::SMALL / SETTINGS_SCALE,
+            badge_text_size: typography::settings::BADGE / SETTINGS_SCALE,
+            settings_title_size: typography::settings::TITLE / SETTINGS_SCALE,
+            settings_subtitle_size: typography::settings::SUBTITLE / SETTINGS_SCALE,
+            settings_search_size: typography::settings::SEARCH / SETTINGS_SCALE,
+            button_text_size: typography::settings::BODY / SETTINGS_SCALE,
             bg,
             button_fill: alpha(bg[2], 1.0),
             button_hover_fill: alpha(bg[3], 1.0),
@@ -1192,9 +1220,9 @@ impl Theme {
             // The slider's value sits in a chip of at least this width, a gap from the track.
             widget_value_width: 78.0,
             widget_value_gap: 14.0,
-            // The link tiles: an icon in a square over the title and a two-line hint.
+            // The title and hint are stacked beside the square icon.
             link_tile_icon: 34.0,
-            link_tile_height: 104.0,
+            link_tile_height: 64.0,
             ..*self
         }
     }
@@ -1226,9 +1254,9 @@ impl Theme {
                 a: 0.35,
             },
             reference_height: 768.0,
-            font_weight: 500,
-            heading_weight: 700,
-            semibold_weight: 600,
+            font_weight: typography::BODY,
+            heading_weight: typography::STRONG,
+            semibold_weight: typography::STRONG,
             type_in_ms: 120.0,
             type_slide: 5.0,
             erase_pop_ms: 140.0,
@@ -1262,9 +1290,9 @@ impl Theme {
             settings_tab_icon_share: 0.5,
             settings_tab_idle_alpha: 0.5,
             settings_tab_fade_ms: 200.0,
-            title_size: 96.0,
-            button_text_size: 28.0,
-            message_size: 28.0,
+            title_size: typography::XXXL,
+            button_text_size: typography::BASE,
+            message_size: typography::XL,
             button_width: 320.0,
             button_height: 56.0,
             button_spacing: 12.0,
@@ -1316,14 +1344,14 @@ impl Theme {
             song_plate_dim_left: 0.5,
             song_plate_dim_right: 0.8,
             song_expand_ms: 250.0,
-            song_title_size: 20.0,
-            song_detail_size: 13.0,
-            song_info_title_size: 26.0,
-            song_info_artist_size: 14.0,
-            song_info_detail_size: 11.5,
+            song_title_size: typography::LG,
+            song_detail_size: typography::MD,
+            song_info_title_size: typography::XL,
+            song_info_artist_size: typography::BASE,
+            song_info_detail_size: typography::SM,
             song_search_height: 44.0,
             song_header_height: 36.0,
-            song_status_size: 18.0,
+            song_status_size: typography::LG,
             song_bar_height: 6.0,
             song_bar_track_fill: Color {
                 r: 1.0,
@@ -1332,9 +1360,9 @@ impl Theme {
                 a: 0.16,
             },
             song_score_row_height: 40.0,
-            song_score_size: 20.0,
-            song_score_caption_size: 9.5,
-            song_score_value_size: 11.5,
+            song_score_size: typography::XL,
+            song_score_caption_size: typography::SM,
+            song_score_value_size: typography::MD,
             song_score_enter_delay_ms: 200.0,
             song_score_enter_stagger_ms: 30.0,
             song_score_enter_ms: 300.0,
@@ -1345,7 +1373,6 @@ impl Theme {
             mod_tile_height: 56.0,
             mod_tile_pitch: 62.0,
             mod_column_gap: 10.0,
-            mod_tile_text_scale: 1.25,
             // Harder, scores more: red; easier: green, as lazer's.
             mod_multiplier_up: error,
             mod_multiplier_down: success,
@@ -1401,19 +1428,22 @@ impl Theme {
             mod_column_stagger_ms: 30.0,
             mod_panel_distance: 700.0,
             results_margin: 24.0,
-            results_title_size: 24.0,
-            results_rank_size: 160.0,
-            results_text_size: 22.0,
+            results_title_size: typography::XXXL,
+            results_rank_size: typography::display::RANK,
+            results_text_size: typography::BASE,
             results_row_height: 34.0,
             results_panel_width: 400.0,
             results_column_gap: 48.0,
-            results_header_weight: 400,
+            results_header_weight: typography::BODY,
             rank_silver: Color::rgb(0.78, 0.82, 0.88),
             widget_height: 40.0,
-            widget_text_size: 20.0,
-            caption_size: 16.0,
-            note_size: 14.0,
-            caption_weight: 500,
+            widget_text_size: typography::LG,
+            value_text_size: typography::MD,
+            section_text_size: typography::XL,
+            group_tracking: typography::GROUP_TRACKING,
+            caption_size: typography::BASE,
+            note_size: typography::SM,
+            caption_weight: typography::BODY,
             caption_width: 100,
             widget_pad: 12.0,
             widget_toggle_width: 52.0,
@@ -1442,6 +1472,8 @@ impl Theme {
             settings_wave_ms: 330.0,
             settings_wave_stagger_ms: 60.0,
             settings_wave_rise: 28.0,
+            settings_results_ms: 130.0,
+            settings_results_rise: 10.0,
             settings_page_ms: 250.0,
             hold_confirm_ms: 1000.0,
             hold_cancel_ms: 150.0,
@@ -1457,12 +1489,12 @@ impl Theme {
             tooltip_max_width: 280.0,
             tooltip_mark_size: 18.0,
             tooltip_gap: 6.0,
-            badge_text_size: 11.0,
+            badge_text_size: typography::XS,
             badge_pad: 6.0,
             badge_plate_alpha: 0.18,
             text_field_error_gap: 4.0,
             settings_margin: 32.0,
-            settings_title_size: 40.0,
+            settings_title_size: typography::XXL,
             settings_tab_size: 48.0,
             settings_tab_gap: 8.0,
             settings_row_pitch: 52.0,
@@ -1472,7 +1504,8 @@ impl Theme {
             settings_strip_width: 73.0,
             settings_side: 20.0,
             settings_card_pad: 12.0,
-            settings_subtitle_size: 14.0,
+            settings_subtitle_size: typography::BASE,
+            settings_search_size: typography::BASE,
             settings_section_icon: 32.0,
             settings_button_height: 54.0,
             settings_panel_width: 560.0,
@@ -1510,15 +1543,15 @@ impl Theme {
             toolbar_icon_share: 0.5,
             toolbar_gap: 2.0,
             toolbar_fill: alpha(p.panel(), 0.88),
-            toolbar_clock_size: 18.0,
+            toolbar_clock_size: typography::LG,
             toolbar_popup_ms: 200.0,
             toolbar_popup_slide: 10.0,
             toolbar_slide_ms: 500.0,
             player_width: 400.0,
             player_height: 140.0,
             player_pad: 14.0,
-            player_title_size: 20.0,
-            player_artist_size: 14.0,
+            player_title_size: typography::LG,
+            player_artist_size: typography::MD,
             player_bar_height: 6.0,
             player_button: 36.0,
             player_cover_dim: 0.62,
@@ -1550,8 +1583,8 @@ impl Theme {
             loader_margin: 16.0,
             loader_group_gap: 10.0,
             loader_header: 26.0,
-            loader_title_size: 24.0,
-            loader_artist_size: 17.0,
+            loader_title_size: typography::XXL,
+            loader_artist_size: typography::LG,
             loader_cover_width: 300.0,
             loader_cover_height: 64.0,
             loader_reveal_zone: 48.0,
@@ -1624,7 +1657,7 @@ impl Theme {
             menu_lazer_tints: scheme.menu_tints(&p),
             menu_bar_fill: alpha(Color::rgb(0.13, 0.13, 0.15), 0.85),
             menu_lazer_icon_size: 30.0,
-            menu_lazer_label_size: 15.0,
+            menu_lazer_label_size: typography::BASE,
             menu_particle_colours: [Color::rgb(1.0, 0.62, 0.94), Color::rgb(0.72, 0.96, 0.88)],
             menu_side_flash: alpha(p.primary, 0.6),
             menu_panel_fill: alpha(p.panel(), 0.62),
@@ -1677,8 +1710,8 @@ impl Theme {
             volume_card_pad: 10.0,
             volume_gap: 10.0,
             volume_margin: 12.0,
-            volume_label_size: 13.0,
-            volume_value_size: 0.26,
+            volume_label_size: typography::SM,
+            volume_value_size: typography::display::VOLUME,
             volume_stroke: 0.11,
             volume_column: 0.26,
             volume_bar: 0.14,
@@ -1845,6 +1878,7 @@ impl Theme {
             restart_flash_ms,
             settings_wave_ms,
             settings_wave_stagger_ms,
+            settings_results_ms,
             settings_page_ms,
             hold_cancel_ms,
             tooltip_fade_ms,
@@ -1865,6 +1899,7 @@ impl Theme {
             t.settings_badge_from = 1.0;
             t.settings_badge_bump = 0.0;
             t.settings_wave_rise = 0.0;
+            t.settings_results_rise = 0.0;
             t.loader_card_from = 1.0;
             t.volume_select_scale = 1.0;
             t.volume_sparks = 0;
@@ -1959,7 +1994,7 @@ mod tests {
         assert!(theme.note_size < theme.caption_size);
         assert!(theme.caption_weight <= theme.font_weight);
         assert!(theme.font_weight < theme.semibold_weight);
-        assert!(theme.semibold_weight < theme.heading_weight);
+        assert_eq!(theme.semibold_weight, theme.heading_weight);
         let face = theme.caption_face(2.0);
         assert_eq!(face.size, theme.caption_size * 2.0);
         assert_eq!(theme.note_face(2.0).size, theme.note_size * 2.0);

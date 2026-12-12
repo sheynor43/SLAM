@@ -110,12 +110,12 @@ impl LayoutsView {
     fn lay_out(&mut self, rows: &Arc<[LayoutRow]>, rename: Option<&str>, scale: f32) {
         let fresh = self.scale != scale;
         let theme = self.theme;
-        let face = theme.regular_face(theme.widget_text_size * scale);
+        let face = theme.caption_face(scale);
         let ts = &mut self.type_setter;
         if fresh {
             for (i, line) in self.labels.iter_mut().enumerate() {
                 let face = match i {
-                    TITLE => theme.heading_face(theme.widget_text_size * scale * 1.3),
+                    TITLE => theme.heading_face(theme.settings_title_size * scale),
                     NAME_TAKEN | NAME_EMPTY | FAILED => theme.caption_face(scale),
                     _ => face,
                 };
