@@ -128,6 +128,31 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// Adds tracking to an already shaped, left-aligned heading. Apply once after
+    /// layout with the same source text. Never separate glyphs of one cluster or
+    /// include trailing whitespace in the measured width.
+    pub fn track_heading(&mut self, text: &str, spacing: f32) {
+        self.width = 0.0;
+        for line in &mut self.lines {
+            let end = line.text.start + text[line.text.clone()].trim_end().len();
+            let mut visible_shift = 0.0;
+            let mut shift = 0.0;
+            let mut previous = None;
+            for glyph in &mut self.glyphs[line.glyphs.clone()] {
+                if previous.is_some_and(|cluster| cluster != glyph.cluster) {
+                    shift += spacing;
+                }
+                glyph.x += shift;
+                if (glyph.cluster as usize) < end {
+                    visible_shift = shift;
+                }
+                previous = Some(glyph.cluster);
+            }
+            line.width += visible_shift;
+            self.width = self.width.max(line.width);
+        }
+    }
+
     /// Empty layout.
     pub fn new() -> Self {
         Self::default()

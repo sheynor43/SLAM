@@ -16,8 +16,6 @@ use crate::menu::view::{Line, Typesetter};
 use crate::settings_screen::icons::push_icon;
 use crate::theme::{SETTINGS_ICON_RADIUS, SETTINGS_TILE_RADIUS, Theme, faded};
 
-/// How much smaller than the title the hint is.
-const HINT_SHARE: f32 = 0.85;
 /// The accent's share in the square behind the icon, and the glyph's size in the square.
 const ICON_TINT: f32 = 0.2;
 const ICON_SHARE: f32 = 0.56;
@@ -78,9 +76,10 @@ impl LinkTileView {
     }
 
     fn lay_out(&mut self) {
-        let face = self.theme.caption_face(self.scale);
-        let mut small = face;
-        small.size *= HINT_SHARE;
+        let face = self
+            .theme
+            .heading_face(self.theme.widget_text_size * self.scale);
+        let small = self.theme.caption_face(self.scale);
         self.type_setter
             .lay_out_ellipsis(&mut self.title, face, self.width, 1);
         self.type_setter

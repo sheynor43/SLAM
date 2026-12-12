@@ -766,8 +766,8 @@ impl SettingsLayout {
                 height: tab_size,
             };
         }
-        // Room under the search box for the keys' hint row and its gap to the box.
-        let content_top = search_box.y + search_box.height + 2.0 * cell;
+        // The list scrolls up to the pinned search field.
+        let content_top = search_box.y + search_box.height;
         let content = Rect {
             x: left,
             y: content_top,

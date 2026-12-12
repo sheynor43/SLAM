@@ -348,7 +348,7 @@ impl TextFieldView {
     }
 
     fn lay_out_error(&mut self) {
-        let face = self.theme.caption_face(self.scale * 0.9);
+        let face = self.theme.value_face(self.scale);
         self.type_setter
             .lay_out_ellipsis(&mut self.error, face, self.error_width, 1);
     }

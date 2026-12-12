@@ -38,8 +38,7 @@ use crate::shell::language::{InterfaceViews, interface_views};
 use crate::shell::{Rows, SECTIONS};
 use slam_osu::RulesProfile;
 
-pub const USAGE: &str =
-    "usage: slam-app ui-preview --out DIR [--size WxH] [--any-renderer] [--skin DIR]";
+pub const USAGE: &str = "usage: slam-app ui-preview --out DIR [--size WxH] [--any-renderer] [--skin DIR] [--language LANG]";
 
 /// Size of the previews unless given.
 pub const DEFAULT_SIZE: (u32, u32) = (1280, 720);
@@ -57,12 +56,14 @@ pub struct Options {
     pub any_renderer: bool,
     /// A skin folder: the `results-stable` scenes are drawn with its ranking images.
     pub skin: Option<PathBuf>,
+    pub language: String,
 }
 
 impl Options {
     /// Parses the arguments after `ui-preview`.
     pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Options, String> {
         let mut args = args.into_iter();
+        let mut language = slam_ui::i18n::FALLBACK_LANGUAGE.to_owned();
         let (mut out, mut size, mut any_renderer, mut skin) = (None, DEFAULT_SIZE, false, None);
         while let Some(arg) = args.next() {
             let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -70,6 +71,7 @@ impl Options {
                 "--out" => out = Some(PathBuf::from(value()?)),
                 "--size" => size = super::parse_size(&value()?)?,
                 "--any-renderer" => any_renderer = true,
+                "--language" => language = value()?,
                 "--skin" => skin = Some(PathBuf::from(value()?)),
                 other => return Err(format!("unknown argument {other}")),
             }
@@ -79,6 +81,7 @@ impl Options {
             size,
             any_renderer,
             skin,
+            language,
         })
     }
 }
@@ -86,7 +89,12 @@ impl Options {
 /// Draws every preview and writes them to `options.out`.
 pub fn run(options: &Options) -> Result<(), String> {
     std::fs::create_dir_all(&options.out).map_err(|e| format!("{}: {e}", options.out.display()))?;
-    let frames = render_with(options.size, options.any_renderer, options.skin.as_deref())?;
+    let frames = render_language(
+        options.size,
+        options.any_renderer,
+        options.skin.as_deref(),
+        &options.language,
+    )?;
     for (name, frame) in frames {
         let path = options.out.join(format!("{name}.png"));
         frame.write_png(&path)?;
@@ -247,6 +255,19 @@ pub fn render_with(
     any_renderer: bool,
     skin: Option<&Path>,
 ) -> Result<Vec<(&'static str, Frame)>, String> {
+    render_language(size, any_renderer, skin, slam_ui::i18n::FALLBACK_LANGUAGE)
+}
+
+fn render_language(
+    size: (u32, u32),
+    any_renderer: bool,
+    skin: Option<&Path>,
+    language: &str,
+) -> Result<Vec<(&'static str, Frame)>, String> {
+    let localizer = Localizer::builtin().map_err(|e| e.to_string())?;
+    localizer
+        .set_language(language)
+        .map_err(|e| e.to_string())?;
     let skin = skin.map(Path::to_path_buf);
     let extent = Extent::new(size.0, size.1);
     with_headless_gl(size, move |device| {
@@ -257,7 +278,7 @@ pub fn render_with(
             ));
         }
         let mut gpu = Gpu::new(device)?;
-        let frames = draw_scenes(device, &mut gpu, extent, skin.as_deref());
+        let frames = draw_scenes(device, &mut gpu, extent, skin.as_deref(), &localizer);
         gpu.destroy(device);
         frames
     })
@@ -268,8 +289,9 @@ fn draw_scenes(
     gpu: &mut Gpu,
     size: Extent,
     skin: Option<&Path>,
+    localizer: &Localizer,
 ) -> Result<Vec<(&'static str, Frame)>, String> {
-    let mut state = State::new(device, size)?;
+    let mut state = State::new(device, size, localizer)?;
     if let Some(dir) = skin {
         state.stable = Some(load_ranking_skin(device, gpu, dir)?);
     }
@@ -320,20 +342,19 @@ struct State {
 }
 
 impl State {
-    fn new(device: &mut Gl, size: Extent) -> Result<State, String> {
+    fn new(device: &mut Gl, size: Extent, localizer: &Localizer) -> Result<State, String> {
         // Every text a difficulty row can show (ADR-0151).
         let theme = Theme {
             song_difficulty_info: slam_ui::song_select::DifficultyInfo::StarsAndPp,
             ..Theme::default()
         };
         let registry = Arc::new(FontRegistry::with_builtin());
-        let localizer = Localizer::builtin().map_err(|e| e.to_string())?;
         let settings = Settings::default();
         let rows = Rows::new(&settings);
-        let views = interface_views(&registry, theme, &localizer, &rows, &settings);
+        let views = interface_views(&registry, theme, localizer, &rows, &settings);
         let plain = theme.with_effects(false).with_shadow(0.0);
-        let plain_views = interface_views(&registry, plain, &localizer, &rows, &settings);
-        let labels = crate::play::scene::hud_labels(&localizer).fps;
+        let plain_views = interface_views(&registry, plain, localizer, &rows, &settings);
+        let labels = crate::play::scene::hud_labels(localizer).fps;
         let fps = [
             (FpsMode::Fps, FpsCorner::TopLeft),
             (FpsMode::Draw, FpsCorner::TopRight),
@@ -361,8 +382,8 @@ impl State {
             shapes: ShapeBatch::with_capacity(64),
             text: SpriteBatch::with_capacity(64),
             stable: None,
-            results_en: Some(early_text(&localizer)),
-            results_extra: sample_extra(&localizer),
+            results_en: Some(early_text(localizer)),
+            results_extra: sample_extra(localizer),
         })
     }
 
@@ -486,6 +507,8 @@ impl State {
             Scene::Settings => {
                 let mut screen = SettingsScreen::new(&self.rows.specs(&self.settings), SECTIONS);
                 self.rows.refresh(&mut screen, &self.settings);
+                // The preview clock stays at zero, before any rows have faded in.
+                self.views.settings.disable_wave();
                 self.views.settings.push(
                     &mut self.shapes,
                     &mut self.text,
@@ -1000,6 +1023,12 @@ mod tests {
         assert!(options.any_renderer);
         assert_eq!(parse(&["--out", "d"]).unwrap().size, DEFAULT_SIZE);
         assert_eq!(options.skin, None);
+        assert_eq!(options.language, "en");
+        assert_eq!(
+            parse(&["--out", "d", "--language", "ru"]).unwrap().language,
+            "ru"
+        );
+        assert!(parse(&["--out", "d", "--language"]).is_err());
         let with_skin = parse(&["--out", "d", "--skin", "s"]).unwrap();
         assert_eq!(with_skin.skin, Some(PathBuf::from("s")));
         assert!(parse(&["--out", "d", "--skin"]).is_err());

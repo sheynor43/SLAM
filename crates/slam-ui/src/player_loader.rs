@@ -549,7 +549,7 @@ impl PlayerLoaderView {
             &mut self.version,
             theme.semibold_face(theme.loader_artist_size * scale),
         );
-        let small = theme.widget_text_size * scale * 0.75;
+        let small = theme.value_text_size * scale;
         ts.lay_out_face(&mut self.stars, theme.heading_face(small));
         for line in [
             &mut self.source_label,
@@ -561,10 +561,10 @@ impl PlayerLoaderView {
             ts.lay_out_face(line, theme.regular_face(small));
         }
         for line in &mut self.mods[..self.mod_count] {
-            ts.lay_out_face(line, theme.heading_face(small * 0.85));
+            ts.lay_out_face(line, theme.heading_face(theme.note_size * scale));
         }
         for line in &mut self.groups {
-            ts.lay_out_face(line, theme.heading_face(small * 0.9));
+            ts.lay_out_face(line, theme.heading_face(theme.note_size * scale));
         }
         self.scale = scale;
         self.seen = Some(card.key);

@@ -1655,3 +1655,78 @@ fn draw_panel(
     }
     draw_layers(device, gpu, &scene.shapes, &scene.text, size, split)
 }
+
+/// Matching text-only samples for an external browser and the actual MSDF pipeline.
+/// The marker at the end of each HTML row pins both renderers to the same baseline.
+#[test]
+#[ignore = "requires Mesa with llvmpipe"]
+fn type_scale_samples() {
+    use slam_text::{LayoutContext, TextStyle, UI_FAMILY, push_layout};
+    use std::fmt::Write as _;
+
+    const SAMPLES: &[(f32, u16, &str)] = &[
+        (15.5, 500, "Master volume · Громкость звука"),
+        (15.5, 600, "Save · Revert · Сохранить · Отменить"),
+        (22.0, 600, "Audio · Звук"),
+        (30.0, 600, "Settings · Настройки"),
+    ];
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/type-check");
+    std::fs::create_dir_all(&out).unwrap();
+    let mut html = String::from(
+        r#"<!doctype html><meta charset="utf-8"><style>
+    @font-face {font-family:Onest;src:url('Onest.ttf');font-weight:100 900}
+    body{margin:0;background:#000;color:white;font-family:Onest}
+    div{height:64px;line-height:1;padding-left:16px}
+    i{display:inline-block;height:44px}</style>"#,
+    );
+    for &(size, weight, text) in SAMPLES {
+        writeln!(
+            html,
+            r#"<div style="font-size:{size}px;font-weight:{weight}"><i></i>{text}</div>"#
+        )
+        .unwrap();
+    }
+    std::fs::write(out.join("samples.html"), html).unwrap();
+    std::fs::write(
+        out.join("Onest.ttf"),
+        include_bytes!("../../../../assets/fonts/onest/Onest-VariableFont.ttf"),
+    )
+    .unwrap();
+    let size = Extent::new(480, 256);
+    let frame = with_headless_gl((size.width, size.height), move |device| {
+        let fonts = Arc::new(FontRegistry::with_builtin());
+        let family = fonts.family(UI_FAMILY).unwrap();
+        let mut ctx = LayoutContext::new();
+        let lines = SAMPLES
+            .iter()
+            .map(|&(size, weight, text)| {
+                ctx.layout(&fonts, text, &TextStyle::new(family, weight, size))
+            })
+            .collect::<Vec<_>>();
+        let mut cache = glyph_atlas(fonts, &GlyphAtlasConfig::new(device.limits()))
+            .map_err(|e| e.to_string())?;
+        let mut gpu = Gpu::new(device)?;
+        let mut batch = SpriteBatch::new();
+        let shapes = ShapeBatch::new();
+        let result = settle(
+            device,
+            &mut gpu,
+            &mut cache,
+            |cache| cache,
+            Color::BLACK,
+            size,
+            |device, gpu, cache| {
+                batch.clear();
+                for (i, line) in lines.iter().enumerate() {
+                    let y = 44.0 + 64.0 * i as f32 - line.lines()[0].baseline;
+                    push_layout(&mut batch, line, [16.0, y], Color::WHITE, cache);
+                }
+                draw_layers(device, gpu, &shapes, &batch, size, None)
+            },
+        );
+        gpu.destroy(device);
+        result
+    })
+    .unwrap();
+    frame.write_png(&out.join("slam.png")).unwrap();
+}

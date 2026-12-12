@@ -266,8 +266,8 @@ impl TooltipView {
     fn lay_out(&mut self) {
         let s = self.scale;
         let mark_face = crate::menu::view::Face {
-            size: self.theme.tooltip_mark_size * s * 0.65,
-            weight: 600,
+            size: self.theme.badge_text_size * s,
+            weight: self.theme.semibold_weight,
             width: self.theme.caption_width,
         };
         self.type_setter.lay_out_face(&mut self.mark, mark_face);

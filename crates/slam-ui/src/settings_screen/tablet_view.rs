@@ -18,7 +18,7 @@ use super::tablet::{AreaEditor, CHIP_CELLS, FilterHead, NumberGrid, SlotKind, Sl
 use super::{RowWidget, SettingsLayout, view::RowLabels};
 use crate::anim::{Towards, ease_out_cubic};
 use crate::menu::Rect;
-use crate::menu::view::{Face, Line, Typesetter};
+use crate::menu::view::{Line, Typesetter};
 use crate::theme::{
     SETTINGS_CARD_RADIUS, SETTINGS_ICON_RADIUS, SETTINGS_TILE_RADIUS, Theme, faded,
 };
@@ -225,18 +225,12 @@ impl TabletView {
             }
             TabletKind::Numbers => {
                 let field = layout.number_field(0, self.count, 0);
-                let small = Face {
-                    size: 1.55 * cell,
-                    ..note
-                };
+                let small = note;
                 // The captions wrap, then are cut, at the field's width.
                 for line in &mut self.lines[..count] {
                     ts.lay_out_ellipsis(line, small, field.width, 1);
                 }
-                let value = Face {
-                    size: 1.75 * cell,
-                    ..theme.semibold_face(text)
-                };
+                let value = theme.value_face(scale);
                 for line in &mut self.lines[count..2 * count] {
                     ts.lay_out_face(line, value);
                 }
@@ -255,10 +249,7 @@ impl TabletView {
             }
             TabletKind::Chip | TabletKind::ChipAdd => {
                 let room = layout.inner(0, CHIP_CELLS).width - 3.0 * cell;
-                let face = Face {
-                    size: 1.7 * cell,
-                    ..caption
-                };
+                let face = theme.value_face(scale);
                 ts.lay_out_ellipsis(&mut self.lines[0], face, room, 1);
             }
             TabletKind::Steps => {
@@ -273,7 +264,12 @@ impl TabletView {
             }
             TabletKind::Hero => {
                 let room = inner.width - 2.0 * pad;
-                ts.lay_out_centred(&mut self.lines[0], theme.heading_face(text * 1.25), room, 2);
+                ts.lay_out_centred(
+                    &mut self.lines[0],
+                    theme.heading_face(theme.section_text_size * scale),
+                    room,
+                    2,
+                );
                 ts.lay_out_centred(&mut self.lines[1], caption, room, 4);
             }
         }
@@ -780,11 +776,7 @@ impl TabletView {
         let theme = *p.theme;
         let cell = layout.cell();
         let count = usize::from(n.count);
-        let text = theme.widget_text_size * p.scale;
-        let face = Face {
-            size: 1.75 * cell,
-            ..theme.semibold_face(text)
-        };
+        let face = theme.value_face(p.scale);
         for i in 0..count {
             let rect = layout.number_field(slot, n.count, i);
             // The value as shown; the one being typed is drawn below with its caret.

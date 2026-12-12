@@ -2650,15 +2650,12 @@ fn hints_of_one_line_are_told_from_those_of_two() {
 }
 
 #[test]
-fn the_toolbar_popups_name_is_laid_out_at_the_toolbars_scale() {
-    // The popup is drawn at the scale of the other screens, the panel at `SETTINGS_SCALE` of
-    // it: the name must be the larger by as much, or it looks small beside its widget.
+fn the_toolbar_popup_and_panel_share_the_same_label_size() {
     let mut view = dynamic_view();
     view.lay_out_for_panel(1920.0, 1080.0);
     let (panel, popup) = view.label_heights(1).unwrap();
-    let ratio = popup / panel;
-    let want = 1.0 / crate::theme::SETTINGS_SCALE;
-    assert!((ratio - want).abs() < 0.06, "{ratio} against {want}");
+    assert!(panel > 0.0);
+    assert!((popup - panel).abs() < 0.01, "{popup} against {panel}");
 }
 
 #[test]

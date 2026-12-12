@@ -399,7 +399,7 @@ const WHOLE_ROW: f32 = 0.999;
 const CARET_BLINK_NS: u64 = 530_000_000;
 
 /// How much smaller a key combination that does not fit its field is drawn.
-const KEY_SHRINK: f32 = 0.85;
+const KEY_SHRINK: f32 = crate::theme::typography::MIN_FIT;
 /// How far the darker edge under a key plate shows, in reference px.
 const KEY_EDGE: f32 = 2.0;
 /// Width of the accent bar at the left edge of a row under the keys' focus, in reference px.
@@ -750,28 +750,11 @@ pub struct StripPlacement {
     pub hovered: bool,
 }
 
-/// The soft shadow under the pinned head: how far down it reaches (cells), in how many
-/// strips, how dark it is at the head, and the scroll (cells) at which it is whole.
-const SHADOW_CELLS: f32 = 2.5;
-const SHADOW_ALPHA: f32 = 0.7;
+/// The depth of the pinned head's shadow and the scroll at which it reaches full opacity,
+/// both in list cells.
+const SHADOW_DEPTH_CELLS: f32 = 2.5;
 const SHADOW_SCROLL_CELLS: f32 = 3.0;
-/// The straight pieces the head's shadow falloff is drawn in.
-const HEAD_SHADOW_STEPS: usize = 8;
 
-/// How much of the head's shadow is at `y` pixels below the head's edge: the Gaussian CDF of a
-/// shadow dropped by `drop`, of sigma `sigma` (CSS `box-shadow` of blur twice the sigma).
-fn head_shadow(y: f32, drop: f32, sigma: f32) -> f32 {
-    let z = (y - drop) / (sigma * std::f32::consts::SQRT_2);
-    let t = 1.0 / (1.0 + 0.327_591_1 * z.abs());
-    let poly = ((((1.061_405_4 * t - 1.453_152) * t + 1.421_413_7) * t - 0.284_496_74) * t
-        + 0.254_829_6)
-        * t;
-    let erf = (1.0 - poly * (-z * z).exp()).copysign(z);
-    0.5 * (1.0 - erf)
-}
-
-/// How much larger than a row's text a section header's is (ADR-0133).
-const HEADER_TEXT: f32 = 1.25;
 /// How much of its brightness the icon of a section without results keeps.
 const EMPTY_TAB_ALPHA: f32 = 0.35;
 /// How opaque the strip of section icons is, over the panel.
@@ -1089,10 +1072,7 @@ pub fn measure_chip(
     let mut line = Line::new(text);
     let cell = layout.cell();
     // As the mockup's preset chip: 14 px text, 14 px at each side, 36 px high.
-    let face = crate::menu::view::Face {
-        size: 1.7 * cell,
-        ..theme.caption_face(layout.scale)
-    };
+    let face = theme.value_face(layout.scale);
     type_setter.lay_out_face(&mut line, face);
     line.layout.width() / cell + if with_icon { 4.5 } else { 3.0 }
 }
@@ -1792,8 +1772,7 @@ impl SettingsView {
     }
 
     /// Draws the list at once, as it is after the panel's opening motion.
-    #[cfg(test)]
-    pub(crate) fn disable_wave(&mut self) {
+    pub fn disable_wave(&mut self) {
         self.wave_on = false;
     }
 
@@ -1948,7 +1927,7 @@ impl SettingsView {
         let mut x = area.x + last_width + gap;
         let centred = |x: f32, width: f32, height: f32| Rect {
             x,
-            y: line_cy - height / 2.0,
+            y: (line_cy - height / 2.0).min(area.y + area.height - height),
             width,
             height,
         };
@@ -2065,7 +2044,7 @@ impl SettingsView {
         let Frame { width, height } = self.frame;
         self.layout = SettingsLayout::new(width, height, &self.theme);
         let scale = self.layout.scale;
-        let text = self.theme.widget_text_size * scale;
+        let text = self.theme.caption_size * scale;
         // Every text class has one size: a name that does not fit its column is cut with
         // an ellipsis (ADR-0173, ADR-0210).
         let caption = self.theme.caption_face(scale);
@@ -2077,8 +2056,9 @@ impl SettingsView {
             self.type_setter.lay_out(line, text);
         }
         for line in &mut self.headers {
-            // Section headers are Regular in lazer (ADR-0174).
-            let face = self.theme.regular_face(text * HEADER_TEXT);
+            let face = self
+                .theme
+                .heading_face(self.theme.section_text_size * scale);
             self.type_setter.lay_out_face(line, face);
         }
         for line in [&mut self.placeholder, &mut self.no_results] {
@@ -2087,15 +2067,23 @@ impl SettingsView {
         self.type_setter.lay_out_face(
             &mut self.title,
             self.theme
-                .heading_face(self.theme.settings_title_size * scale * 0.8),
+                .heading_face(self.theme.settings_title_size * scale),
         );
         self.type_setter
             .lay_out_face(&mut self.subtitle, self.theme.caption_face(scale));
-        let group_face = self.theme.note_face(scale);
+        let group_face = crate::menu::view::Face {
+            weight: crate::theme::typography::CAPS,
+            ..self.theme.note_face(scale)
+        };
+        for line in &mut self.group_lines {
+            self.type_setter.lay_out_face(line, group_face);
+            line.layout
+                .track_heading(&line.text, self.theme.group_tracking * scale);
+        }
+        let note = self.theme.note_face(scale);
         for line in self
-            .group_lines
+            .path_lines
             .iter_mut()
-            .chain(&mut self.path_lines)
             .chain(&mut self.hint_keys)
             .chain(&mut self.hint_texts)
             .chain(&mut self.rename_keys)
@@ -2103,7 +2091,7 @@ impl SettingsView {
             .chain(&mut self.count_lines)
             .chain([&mut self.counter])
         {
-            self.type_setter.lay_out_face(line, group_face);
+            self.type_setter.lay_out_face(line, note);
         }
         self.type_setter
             .lay_out_face(&mut self.clear_mark, self.theme.heading_face(text));
@@ -2113,13 +2101,8 @@ impl SettingsView {
         }
         // The keys' names in their fields: 14 px at 1080p, regular, like a slider's value; the
         // second set, a shade smaller, is for a combination too long for its field.
-        let cell = self.layout.cell();
         for (keys, shrink) in [(&mut self.keys, 1.0), (&mut self.keys_small, KEY_SHRINK)] {
-            let plate_face = crate::menu::view::Face {
-                size: 1.75 * cell * shrink,
-                weight: self.theme.font_weight,
-                ..self.theme.caption_face(scale)
-            };
+            let plate_face = self.theme.value_face(scale * shrink);
             for line in [&mut keys.empty, &mut keys.prompt]
                 .into_iter()
                 .chain(&mut keys.keys)
@@ -2143,13 +2126,16 @@ impl SettingsView {
             self.type_setter.lay_out_face(line, note);
         }
         for line in [&mut keys.back, &mut keys.chevron] {
-            self.type_setter
-                .lay_out_face(line, self.theme.heading_face(text * HEADER_TEXT));
+            self.type_setter.lay_out_face(
+                line,
+                self.theme
+                    .heading_face(self.theme.section_text_size * scale),
+            );
         }
         self.type_setter.lay_out_face(
             &mut keys.page_title,
             self.theme
-                .heading_face(self.theme.settings_title_size * scale * 0.8),
+                .heading_face(self.theme.settings_title_size * scale),
         );
         self.type_setter
             .lay_out_face(&mut keys.page_path, self.theme.caption_face(scale));
@@ -2157,7 +2143,7 @@ impl SettingsView {
         self.type_setter.lay_out_face(
             &mut keys.tablet[0],
             self.theme
-                .heading_face(self.theme.settings_title_size * scale * 0.8),
+                .heading_face(self.theme.settings_title_size * scale),
         );
         self.type_setter
             .lay_out_face(&mut keys.tablet[1], self.theme.caption_face(scale));
@@ -2171,10 +2157,7 @@ impl SettingsView {
             if let RowView::Nav(nav) = view {
                 self.type_setter.lay_out_face(
                     &mut nav.title,
-                    crate::menu::view::Face {
-                        size: text,
-                        ..self.theme.caption_face(scale)
-                    },
+                    self.theme.heading_face(self.theme.widget_text_size * scale),
                 );
             }
         }
@@ -2246,9 +2229,8 @@ impl SettingsView {
             };
             self.type_setter
                 .lay_out_ellipsis(&mut self.labels[i], caption, room, lines);
-            // The toolbar's popup shows the name in the narrower column left of the widget,
-            // at the toolbar's own scale: the panel's is [`SETTINGS_SCALE`] of it.
-            let popup_face = self.theme.caption_face(scale / SETTINGS_SCALE);
+            // The popup has a narrower column, but the same physical type size.
+            let popup_face = self.theme.caption_face(scale);
             let column = ((self.layout.row(0).width * self.theme.settings_label_ratio - 2.0 * pad)
                 / SETTINGS_SCALE)
                 .max(0.0);
@@ -2572,7 +2554,7 @@ impl SettingsView {
             self.search_type.observe(snapshot.search.as_str(), now_ns);
         }
         let search_face = Face {
-            size: self.theme.widget_text_size * self.layout.scale,
+            size: self.theme.caption_size * self.layout.scale,
             weight: self.type_setter.weight(),
             width: slam_text::NORMAL_WIDTH,
         };
@@ -3064,49 +3046,29 @@ impl SettingsView {
         let (open_row, help_tip) = (out.open_row, out.help_tip);
         // What follows is drawn unclipped, over the list.
         let over = (shapes.len() as u32, text.len() as u32);
-        // A soft shadow under the head, over the list, that fades in as the list leaves its
-        // top (and is not there at the top).
-        let lit = (snapshot.scroll / SHADOW_SCROLL_CELLS).clamp(0.0, 1.0);
-        if lit > 0.0 {
-            let content = layout.content();
-            let depth = SHADOW_CELLS * layout.cell();
-            let wide = Rect {
-                // To the panel's right edge, which moves with the panel as it slides away
-                // (`content` is shifted, the panel's own width is not).
-                width: (layout.width() - self.layout.content().x).max(content.width),
-                ..content
-            };
-            // It leaves with the panel: gone when the panel is.
-            let open = (1.0 + pose.offset).clamp(0.0, 1.0);
-            let alpha = SHADOW_ALPHA * lit * opacity * open;
-            // The head's shadow as the popups' (a Gaussian of the head's edge, dropped a
-            // little, drawn only below it), as strips with straight fades between samples of
-            // it: the strips stop at the panel's sides, which a Gaussian shape could not.
-            let sigma = depth * 0.35;
-            let drop = sigma * 0.7;
-            let end = drop + 3.0 * sigma;
-            let at = |y: f32| alpha * head_shadow(y, drop, sigma);
-            let mut from = 0.0_f32;
-            for k in 1..=HEAD_SHADOW_STEPS {
-                let to = end * k as f32 / HEAD_SHADOW_STEPS as f32;
-                let strip = Rect {
-                    y: wide.y + from,
-                    height: to - from,
-                    ..wide
-                };
-                let colour = |a: f32| Color { a, ..theme.bg[0] };
-                shapes.push_shape(&Shape {
-                    gradient: Some(Gradient::Vertical(colour(at(to)))),
-                    ..Shape::new(
-                        white.texture,
-                        white.uv,
-                        [strip.x, strip.y],
-                        [strip.width, strip.height],
-                        colour(at(from)),
-                    )
-                });
-                from = to;
-            }
+        let content = layout.content();
+        let clip = Rect {
+            // Include the reset pills in the right gutter. The width is measured on the
+            // panel at rest so its right edge slides with the list.
+            width: (layout.width() - self.layout.content().x).max(content.width),
+            ..content
+        };
+        // Darken the first rows with one continuous fade from the list's top edge.
+        let scrolled = (snapshot.scroll / SHADOW_SCROLL_CELLS).clamp(0.0, 1.0);
+        let open = (1.0 + pose.offset).clamp(0.0, 1.0);
+        let alpha = (theme.shadow_alpha * theme.shadow).min(0.95) * scrolled * opacity * open;
+        if theme.effects && alpha > 0.0 {
+            let depth = (SHADOW_DEPTH_CELLS * layout.cell()).min(clip.height);
+            shapes.push_shape(&Shape {
+                gradient: Some(Gradient::Vertical(faded(theme.bg[0], 0.0))),
+                ..Shape::new(
+                    white.texture,
+                    white.uv,
+                    [clip.x, clip.y],
+                    [clip.width, depth],
+                    faded(theme.bg[0], alpha),
+                )
+            });
         }
         // The scrollbar over the rows, under an open list.
         let bar = Scrollbar::new(
@@ -3209,12 +3171,7 @@ impl SettingsView {
         PanelLayers {
             list: list_from,
             over,
-            // The list's rows and the reset pills stand in it: the pills in the gutter at the
-            // right of the cards, cut on the same line as the rows.
-            clip: Rect {
-                width: (layout.width() - layout.content().x).max(layout.content().width),
-                ..layout.content()
-            },
+            clip,
         }
     }
 

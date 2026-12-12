@@ -435,7 +435,7 @@ struct TailCut {
 const ELLIPSIS: char = '\u{2026}';
 
 /// How small a label shrinks to fit its button before it gets an ellipsis.
-const SHRINK_MIN: f32 = 0.75;
+const SHRINK_MIN: f32 = crate::theme::typography::MIN_FIT;
 
 /// The hold ring's size over the bare icon it goes round.
 const RING_OVER_ICON: f32 = 1.45;
@@ -542,12 +542,8 @@ impl ButtonView {
 
     /// The face of the label and the mark.
     fn face(&self) -> crate::menu::view::Face {
-        if self.left {
-            self.theme
-                .semibold_face(self.theme.widget_text_size * self.scale * 0.85)
-        } else {
-            self.theme.caption_face(self.scale)
-        }
+        self.theme
+            .semibold_face(self.theme.button_text_size * self.scale)
     }
 
     /// The view of [`Button::reset`]: the reset icon, drawn with a ring while held.
@@ -632,7 +628,7 @@ impl ButtonView {
         match self.icon {
             Some(ButtonIcon::Char(_)) => self.glyph.layout.width(),
             Some(ButtonIcon::Msdf(_)) if self.left => {
-                self.theme.widget_text_size * self.scale * 0.85 * 1.3
+                self.theme.button_text_size * self.scale * 1.3
             }
             Some(ButtonIcon::Msdf(_)) => self.theme.caption_size * self.scale * 1.3,
             None => 0.0,

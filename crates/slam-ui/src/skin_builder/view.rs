@@ -223,7 +223,7 @@ impl SkinBuilderView {
     fn lay_out(&mut self, frame: &BuilderFrame, scale: f32) {
         let fresh = self.scale != scale;
         let theme = self.theme;
-        let face = theme.regular_face(theme.widget_text_size * scale);
+        let face = theme.caption_face(scale);
         let ts = &mut self.type_setter;
         if fresh {
             let f = &mut self.fixed;
@@ -257,7 +257,7 @@ impl SkinBuilderView {
             }
             ts.lay_out_face(
                 &mut f.title,
-                theme.heading_face(theme.widget_text_size * scale * 1.3),
+                theme.heading_face(theme.settings_title_size * scale),
             );
             for line in self.categories.iter_mut().chain(self.elements.iter_mut()) {
                 ts.lay_out_face(line, face);

@@ -29,17 +29,16 @@ const VERTICAL_MARGIN: f32 = 15.0;
 const BAR_HEIGHT: f32 = 8.0;
 /// The counter slides in from this far left, in lazer pixels.
 const COUNTER_SLIDE: f32 = 50.0;
-// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/Break/RemainingTimeCounter.cs
-/// The counter's size, in lazer pixels.
-const COUNTER_SIZE: f32 = 33.0;
-/// The weight of lazer's numeric font (Venera Bold).
-const WEIGHT: u16 = 700;
+/// The countdown's display size in reference units.
+const COUNTER_SIZE: f32 = slam_ui::theme::typography::display::COUNTDOWN;
+/// Emphasis shared with the other overlays.
+const WEIGHT: u16 = slam_ui::theme::typography::STRONG;
 
 /// SLAM's panel, in lazer pixels.
 const PANEL_SIZE: [f32; 2] = [200.0, 76.0];
 const PANEL_PADDING: f32 = 12.0;
 const PANEL_BAR_HEIGHT: f32 = 6.0;
-const PANEL_TEXT_SIZE: f32 = 32.0;
+const PANEL_TEXT_SIZE: f32 = slam_ui::theme::typography::display::COUNTDOWN;
 
 /// The most shapes [`BreakCountdownView::push_shapes`] writes: the panel with its shadow
 /// and pattern, the track and the bar.
@@ -148,7 +147,7 @@ impl BreakCountdownView {
             height: 0.0,
             unit: 0.0,
         };
-        let style = TextStyle::new(view.family, WEIGHT, 1.0);
+        let style = TextStyle::new(view.family, WEIGHT, COUNTER_SIZE);
         view.context
             .layout_into(&view.registry, WARM_DIGITS, &style, &mut view.layout);
         view

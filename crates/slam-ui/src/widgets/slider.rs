@@ -240,11 +240,6 @@ impl SliderLayout {
     }
 }
 
-/// The size of the rates named under a rate slider's track, of the note text's.
-const RATE_LABEL_SIZE: f32 = 0.82;
-/// How much larger the infinity mark is drawn than a digit label.
-const INFINITY_SCALE: f32 = 1.9;
-
 /// The room kept beside the knob at either end of the track, reference units.
 const KNOB_MARGIN: f32 = 2.0;
 
@@ -859,32 +854,23 @@ impl SliderView {
         self.value_line.text.clear();
         self.value_line.text.reserve(text.len());
         self.value_line.text.push_str(text);
-        let face = self.theme.caption_face(self.scale);
+        let face = self.theme.value_face(self.scale);
         self.type_setter.lay_out_face(&mut self.value_line, face);
         self.shown = None;
         self
     }
 
     fn lay_out_charset(&mut self) {
-        let face = self.theme.caption_face(self.scale);
+        let face = self.theme.value_face(self.scale);
         self.type_setter.lay_out_face(&mut self.charset, face);
         if let Some(rate) = &mut self.rate {
             let note = self.theme.note_face(self.scale);
-            // The rates under the track are small, so that eight of them stand clear of each
-            // other on the track.
-            let small = crate::menu::view::Face {
-                size: note.size * RATE_LABEL_SIZE,
-                ..note
-            };
             for (hz, line) in &mut rate.labels {
-                // The infinity mark is a small glyph: drawn larger, to read as a digit does.
                 let face = if *hz <= 0.0 {
-                    crate::menu::view::Face {
-                        size: small.size * INFINITY_SCALE,
-                        ..small
-                    }
+                    self.theme
+                        .regular_face(self.theme.section_text_size * self.scale)
                 } else {
-                    small
+                    note
                 };
                 self.type_setter.lay_out_face(line, face);
             }
@@ -928,7 +914,7 @@ impl SliderView {
         self.value_line.text.clear();
         if value == 0.0 && !self.zero_text.is_empty() {
             self.value_line.text.push_str(&self.zero_text);
-            let face = self.theme.caption_face(self.scale);
+            let face = self.theme.value_face(self.scale);
             self.type_setter.lay_out_face(&mut self.value_line, face);
             return;
         }
@@ -947,7 +933,7 @@ impl SliderView {
             self.value_line.text.truncate(len);
         }
         self.value_line.text.push_str(&self.unit);
-        let face = self.theme.caption_face(self.scale);
+        let face = self.theme.value_face(self.scale);
         self.type_setter.lay_out_face(&mut self.value_line, face);
     }
 
@@ -1312,7 +1298,7 @@ impl SliderView {
             self.edit_scroll = 0.0;
         }
         self.edit_type.observe(typed, now_ns);
-        let face = theme.caption_face(layout.scale);
+        let face = theme.value_face(layout.scale);
         self.edit_line.sync(&mut self.type_setter, face, typed);
         let selection = slider.edit().map(|e| *e.selection()).unwrap_or_default();
         let window = Rect {

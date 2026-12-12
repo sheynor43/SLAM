@@ -294,8 +294,10 @@ impl ToastView {
     fn lay_out(&mut self, scale: f32) {
         self.scale = scale;
         for title in &mut self.title {
-            self.type_setter
-                .lay_out_face(title, self.theme.caption_face(scale));
+            self.type_setter.lay_out_face(
+                title,
+                self.theme.heading_face(self.theme.widget_text_size * scale),
+            );
         }
         for hint in &mut self.hint {
             self.type_setter
@@ -304,13 +306,14 @@ impl ToastView {
         self.lay_out_body();
         self.type_setter.lay_out_face(
             &mut self.action,
-            self.theme.semibold_face(self.theme.note_size * scale),
+            self.theme
+                .semibold_face(self.theme.button_text_size * scale),
         );
     }
 
     fn lay_out_body(&mut self) {
         self.type_setter
-            .lay_out_face(&mut self.body, self.theme.note_face(self.scale));
+            .lay_out_face(&mut self.body, self.theme.caption_face(self.scale));
     }
 
     /// Lays the dynamic text out again when it is not the one laid out. Allocates once per

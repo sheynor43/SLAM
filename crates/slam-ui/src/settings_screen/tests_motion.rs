@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::theme::Animations;
-use slam_render::shape::ShapeBatch;
+use slam_render::shape::{ShapeBatch, ShapeVertex};
 use slam_render::sprite::SpriteBatch;
 
 const MS: u64 = 1_000_000;
@@ -882,6 +882,54 @@ fn rows_that_stay_in_the_results_do_not_fade_again() {
 }
 
 #[test]
+fn the_head_shadow_fades_once_from_the_search_field_to_the_list() {
+    let rows = vec![slider(); 30];
+    let labels: Vec<(&str, &[&str])> = vec![("Row", &[]); 30];
+    let mut snap = SettingsScreen::new(&rows, 1).snapshot();
+    let near = |a: f32, b: f32| (a - b).abs() < 0.001;
+    for scale in [1.0, 1.25] {
+        let theme = Theme::new(Default::default(), scale).with_animations(Animations::Off, 1.0);
+        let l = SettingsLayout::new(1280.0, 720.0, &theme.settings());
+        let mut view = view_of(&rows, theme, &labels);
+
+        snap.scroll = 0.0;
+        let (top, layers) = push_split(&mut view, &snap, 0, 0.0);
+        assert!(head_shadows(&top, layers).next().is_none());
+        assert!(near(layers.clip.y, l.search().y + l.search().height));
+
+        snap.scroll = 3.0;
+        let (scrolled, layers) = push_split(&mut view, &snap, 16 * MS, 0.0);
+        let mut shadows = head_shadows(&scrolled, layers);
+        let quad = shadows.next().expect("shadow below the search field");
+        assert!(shadows.next().is_none(), "one gradient across the list");
+        let corner = &quad[0];
+        let x = corner.position[0] - corner.local[0] - corner.half_size[0];
+        let y = corner.position[1] - corner.local[1] - corner.half_size[1];
+        assert!(near(x, layers.clip.x));
+        assert!(near(y, layers.clip.y));
+        assert!(near(2.0 * corner.half_size[0], layers.clip.width));
+        assert!(2.0 * corner.half_size[1] <= layers.clip.height);
+        assert!(quad[3].colour[3] <= 0.0);
+
+        snap.scroll = 1.5;
+        let (partial, layers) = push_split(&mut view, &snap, 32 * MS, 0.0);
+        let partial = head_shadows(&partial, layers).next().unwrap();
+        assert!(near(partial[0].colour[3], 0.5 * quad[0].colour[3]));
+    }
+}
+
+fn head_shadows(
+    shapes: &ShapeBatch,
+    layers: PanelLayers,
+) -> impl Iterator<Item = &[ShapeVertex; 4]> {
+    shapes.vertices()[layers.over.0 as usize * 4..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|quad| quad[0].colour[3] > quad[3].colour[3])
+}
+
+#[test]
 fn the_head_shadow_slides_out_with_the_panel_and_leaves_nothing_behind() {
     // A long list scrolled down, so that the shadow under the head shows.
     let rows = vec![slider(); 30];
@@ -897,7 +945,7 @@ fn the_head_shadow_slides_out_with_the_panel_and_leaves_nothing_behind() {
     let labels: Vec<(&str, &[&str])> = vec![("Row", &[]); 30];
     let mut view = view_of(&rows, theme(), &labels);
     run(&mut view, &snap, 1000 * MS, 3000 * MS);
-    let open = push_at(&mut view, &snap, 3100 * MS, 0.0);
+    let (open, open_layers) = push_split(&mut view, &snap, 3100 * MS, 0.0);
     let right = |shapes: &ShapeBatch| {
         shapes
             .vertices()
@@ -907,15 +955,22 @@ fn the_head_shadow_slides_out_with_the_panel_and_leaves_nothing_behind() {
     };
     let panel_right = right(&open);
     // Half way out, nothing reaches past where the panel's edge has got to.
-    let half = push_at(&mut view, &snap, 3200 * MS, -0.5);
+    let (half, half_layers) = push_split(&mut view, &snap, 3200 * MS, -0.5);
     assert!(
         right(&half) <= panel_right * 0.5 + 2.0,
         "half out: {} of {panel_right}",
         right(&half)
     );
+    let open_shadow = head_shadows(&open, open_layers).next().unwrap();
+    let half_shadow = head_shadows(&half, half_layers).next().unwrap();
+    let moved = half_shadow[1].position[0] - open_shadow[1].position[0];
+    assert!((moved - (half_layers.clip.x - open_layers.clip.x)).abs() < 0.001);
+    assert!((half_layers.clip.x + half_layers.clip.width - 640.0).abs() < 0.001);
+    assert!((half_shadow[0].colour[3] - 0.5 * open_shadow[0].colour[3]).abs() < 0.001);
     // Out: nothing is left on the screen.
-    let out = push_at(&mut view, &snap, 3300 * MS, -1.0);
+    let (out, layers) = push_split(&mut view, &snap, 3300 * MS, -1.0);
     assert!(right(&out) <= 2.0, "closed: {}", right(&out));
+    assert!(head_shadows(&out, layers).next().is_none());
 }
 
 /// How many corners are drawn in the faint wash of a pointed row.

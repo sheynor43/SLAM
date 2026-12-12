@@ -532,7 +532,7 @@ impl VolumeLayout {
                 } else {
                     theme.volume_ring
                 };
-            let small_value = theme.volume_label_size * scale * 1.5;
+            let small_value = theme.widget_text_size * scale;
             match style {
                 MeterStyle::Arc => {
                     let w = ring + 2.0 * pad;
@@ -556,7 +556,11 @@ impl VolumeLayout {
                             width: w,
                             height: label_h,
                         },
-                        value_size: theme.volume_value_size * ring,
+                        value_size: if big {
+                            theme.volume_value_size
+                        } else {
+                            theme.settings_title_size
+                        } * scale,
                     }
                 }
                 MeterStyle::Column => {
@@ -835,7 +839,7 @@ impl VolumeView {
             .into_iter()
             .max()
             .unwrap_or(3);
-        let size = self.theme.volume_value_size * self.theme.volume_ring_master * scale;
+        let size = self.theme.volume_value_size * scale;
         for line in &mut self.values {
             line.text.clear();
             line.text.reserve(longest);
@@ -864,7 +868,7 @@ impl VolumeView {
         for line in &mut self.labels {
             self.type_setter.lay_out(line, label);
         }
-        let value = self.theme.volume_value_size * self.theme.volume_ring * scale;
+        let value = self.theme.volume_value_size * scale;
         self.type_setter.lay_out(&mut self.charset, value);
         self.shown = [None; METERS];
     }

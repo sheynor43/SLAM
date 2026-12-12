@@ -262,12 +262,12 @@ impl SegmentedView {
     }
 
     fn lay_out(&mut self) {
-        let face = self.theme.caption_face(self.scale);
+        let face = self.theme.value_face(self.scale);
         self.cut = false;
         for label in &mut self.labels {
             // A label that does not fit shrinks to 85 % of its size before it is cut.
             let mut fitted = false;
-            for shrink in [1.0, 0.925, 0.85] {
+            for shrink in crate::theme::typography::FIT_STEPS {
                 let smaller = crate::menu::view::Face {
                     size: face.size * shrink,
                     ..face
@@ -281,7 +281,7 @@ impl SegmentedView {
             if !fitted {
                 self.cut = true;
                 let smallest = crate::menu::view::Face {
-                    size: face.size * 0.85,
+                    size: face.size * crate::theme::typography::MIN_FIT,
                     ..face
                 };
                 self.type_setter
