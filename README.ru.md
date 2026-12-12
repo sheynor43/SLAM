@@ -79,6 +79,9 @@ Issue можно писать на русском или английском.
 - [Эталонная версия osu!lazer](docs/LAZER_REFERENCE.md)
 - [Текущие задачи](https://github.com/sheynor43/SLAM/milestones)
 
+## Как делается
+SLAM разрабатывается с помощью ИИ-агентов — [Claude Code](https://claude.com/claude-code) и [Codex](https://openai.com/codex) — под руководством и с проверкой человека. Их коммиты помечены строками соавторов.
+
 ## Лицензия
 SLAM — свободная программа под лицензией GNU General Public License версии 3 или любой более поздней (`GPL-3.0-or-later`), см. [`LICENSE`](LICENSE). Выпуски до `v0.1.0-alpha` включительно выходили под MIT или Apache-2.0.
 

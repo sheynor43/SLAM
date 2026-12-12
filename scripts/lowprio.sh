@@ -3,7 +3,19 @@
 # two hardware threads stay free, memory is capped below the total,
 # CPU and disk get the lowest priority. Override the number of free
 # threads with SLAM_FREE_THREADS; disable all limits with SLAM_LOWPRIO=0.
+# Only one wrapped command runs at a time on the machine (a shared lock file), so two
+# working copies never build at once; the second waits. SLAM_BUILD_LOCK=0 skips the lock
+# (for running an already built binary).
 set -euo pipefail
+
+if [[ "${SLAM_BUILD_LOCK:-1}" != "0" && -z "${SLAM_BUILD_LOCK_HELD:-}" ]] && command -v flock &>/dev/null; then
+  exec 9>"${TMPDIR:-/tmp}/slam-build.lock"
+  if ! flock -n 9; then
+    echo "lowprio: another build is running, waiting..." >&2
+    flock 9
+  fi
+  export SLAM_BUILD_LOCK_HELD=1
+fi
 
 if [[ "${SLAM_LOWPRIO:-1}" == "0" ]]; then
   exec "$@"

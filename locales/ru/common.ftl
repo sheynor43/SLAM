@@ -891,7 +891,7 @@ settings-updates-channel-hint = Предварительные версии вы
 ## Действия со скином и список с поиском (ADR-0210)
 settings-skin-actions = Переименовать, экспортировать или удалить скин
 settings-skin-action-rename = Переименовать
-settings-skin-action-export = Экспорт .osk
+settings-skin-action-export = Экспорт
 settings-skin-action-delete = Удалить
 settings-skin-delete-caption = Скин уйдёт в корзину системы; выбор перейдёт на скин SLAM по умолчанию.
 settings-skin-search-placeholder = Поиск скинов

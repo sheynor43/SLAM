@@ -884,7 +884,7 @@ settings-updates-channel-hint = Pre-releases come earlier and may be less stable
 ## The skin's actions and searchable list (ADR-0210)
 settings-skin-actions = Rename, export or delete the skin
 settings-skin-action-rename = Rename
-settings-skin-action-export = Export .osk
+settings-skin-action-export = Export
 settings-skin-action-delete = Delete
 settings-skin-delete-caption = The skin goes to the system trash; the selection moves to SLAM default.
 settings-skin-search-placeholder = Search skins

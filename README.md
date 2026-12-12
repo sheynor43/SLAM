@@ -80,6 +80,9 @@ The design documents are written in Russian.
 - [Reference osu!lazer version](docs/LAZER_REFERENCE.md)
 - [Current work](https://github.com/sheynor43/SLAM/milestones)
 
+## How it is made
+SLAM is developed with AI coding agents — [Claude Code](https://claude.com/claude-code) and [Codex](https://openai.com/codex) — under human direction and review. Their commits carry co-author lines.
+
 ## License
 SLAM is free software, licensed under the GNU General Public License v3.0 or later (`GPL-3.0-or-later`), see [`LICENSE`](LICENSE). Releases up to and including `v0.1.0-alpha` were published under MIT or Apache-2.0.
 
