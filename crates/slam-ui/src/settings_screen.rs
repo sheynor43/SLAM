@@ -106,7 +106,7 @@ pub const SLIDER_HINT_CELLS: u16 = 10;
 /// Cells of a segmented control with no name above it.
 pub const SEGMENT_BARE_CELLS: u16 = 6;
 /// Cells a row of the skin's action buttons takes: the buttons and the line under them.
-pub const SKIN_ACTIONS_CELLS: u16 = BUTTON_CELLS + 3;
+pub const SKIN_ACTIONS_CELLS: u16 = BUTTON_CELLS + 4;
 /// Cells a dropdown row grows by while its text is renamed: a gap and the line of key hints
 /// under the field.
 pub const RENAME_CELLS: u16 = 5;
@@ -910,11 +910,17 @@ impl SettingsLayout {
 
     /// The three buttons of the skin action row at `slot`, across the card's inside.
     pub fn skin_buttons(&self, slot: usize) -> [Rect; 3] {
-        let inner = self.inner(slot, BUTTON_CELLS);
-        let height = (self.theme.settings_button_height * self.scale).min(inner.height);
+        self.skin_buttons_g(slot, Grow::default())
+    }
+
+    pub fn skin_buttons_g(&self, slot: usize, grow: Grow) -> [Rect; 3] {
+        let inner = self.inner(slot, BUTTON_CELLS + u16::from(grow.value));
+        let height = (self.theme.settings_button_height * self.scale
+            + f32::from(grow.value) * self.cell)
+            .min(inner.height);
         let gap = self.card_pad() / 2.0;
-        // Rename has the longest label (in Russian by far): it gets a larger share.
-        const SHARES: [f32; 3] = [1.45, 1.0, 1.0];
+        // The Russian rename label is the longest, with delete slightly wider than export.
+        const SHARES: [f32; 3] = [1.52, 1.08, 1.05];
         let unit = ((inner.width - 2.0 * gap) / SHARES.iter().sum::<f32>()).max(0.0);
         let mut x = inner.x;
         std::array::from_fn(|i| {
@@ -3476,7 +3482,7 @@ impl SettingsScreen {
                 return self.route_picker(row, input, layout);
             }
             RowWidget::SkinActions(skin) => {
-                let rects = layout.skin_buttons(slot);
+                let rects = layout.skin_buttons_g(slot, self.grow[row]);
                 let (at, now, scale) = (self.pointer, self.now_ns, layout.scale);
                 let place = |i: usize| ButtonLayout::new(rects[i], scale);
                 let mut pressed = None;

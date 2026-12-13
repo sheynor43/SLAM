@@ -1167,7 +1167,8 @@ fn toolbar_refinement_frames() {
             for (name, row) in [
                 ("design-button", Row::Design),
                 ("tablet-button-disconnected", Row::ConfigureTablet),
-                ("design-toolbar-size", Row::ToolbarMarginLeft),
+                ("design-toolbar-size", Row::ToolbarShadowStrength),
+                ("ru-skin-actions", Row::SkinActions),
             ] {
                 let (mut scene, mut driver) = build_in(device, Theme::default(), size, "ru")?;
                 let mut snapshot = std::mem::take(&mut scene.snapshot);
@@ -1178,7 +1179,7 @@ fn toolbar_refinement_frames() {
                         .shell
                         .demo_tablet(crate::shell::TabletDemo::NoTablet, None);
                 }
-                if row == Row::ToolbarMarginLeft {
+                if row == Row::ToolbarShadowStrength {
                     driver.focus_row(Row::Design, &mut snapshot)?;
                     driver.press(&[KEY_ENTER], &mut snapshot);
                     driver.focus_page_row(row, &mut snapshot)?;

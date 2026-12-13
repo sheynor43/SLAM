@@ -390,6 +390,7 @@ pub struct ToolbarFrame {
     /// The glass fill's transparency and its backdrop blur, each 0 to 1.
     pub transparency: f32,
     pub blur: f32,
+    pub shadow_strength: f32,
     pub hover: Option<Target>,
     /// The pinned rows' indices on the settings screen, `pin_count` of them.
     pub pins: [u16; MAX_PINS],
@@ -420,6 +421,7 @@ impl Default for ToolbarFrame {
             bar_hover: false,
             transparency: DEFAULT_TRANSPARENCY as f32,
             blur: DEFAULT_BLUR as f32,
+            shadow_strength: 1.0,
             hover: None,
             pins: [0; MAX_PINS],
             pin_count: 0,
@@ -913,8 +915,40 @@ pub struct ToolbarView {
     clock: Line,
     clock_seen: u16,
     shadow_hover: Towards,
+    tip: TipMotion,
+    width: f32,
     /// All the digits, so their glyphs are asked for up front.
     warm: Line,
+}
+
+#[derive(Default)]
+struct TipMotion {
+    target: Option<Target>,
+    fade: Towards,
+}
+
+impl TipMotion {
+    fn update(
+        &mut self,
+        next: Option<Target>,
+        now_ns: u64,
+        duration: u64,
+    ) -> Option<(Target, f32)> {
+        if next.is_some() && self.target != next {
+            self.target = next;
+            self.fade = Towards::rest(0.0, now_ns);
+        }
+        let opacity = if next.is_some() { 1.0 } else { 0.0 };
+        self.fade.aim(opacity, now_ns, duration, ease_out_cubic);
+        let shown = self.fade.at(now_ns, duration, ease_out_cubic);
+        if shown <= 0.0 {
+            if next.is_none() {
+                self.target = None;
+            }
+            return None;
+        }
+        Some((self.target?, shown))
+    }
 }
 
 impl std::fmt::Debug for ToolbarView {
@@ -942,10 +976,12 @@ impl ToolbarView {
             clock,
             clock_seen: NO_CLOCK,
             shadow_hover: Towards::default(),
+            tip: TipMotion::default(),
+            width: f32::INFINITY,
             warm: Line::new("0123456789:+"),
             theme,
         };
-        view.lay_out(1.0);
+        view.lay_out(1.0, f32::INFINITY);
         view
     }
 
@@ -953,8 +989,8 @@ impl ToolbarView {
     /// Allocates: call it off the hot paths.
     pub fn lay_out_for(&mut self, width: f32, height: f32) {
         let scale = ToolbarLayout::new(width, height, &self.theme, 0).scale;
-        if scale != self.scale {
-            self.lay_out(scale);
+        if scale != self.scale || width != self.width {
+            self.lay_out(scale, width);
         }
     }
 
@@ -977,17 +1013,22 @@ impl ToolbarView {
         .count()
     }
 
-    fn lay_out(&mut self, scale: f32) {
+    fn lay_out(&mut self, scale: f32, width: f32) {
         self.scale = scale;
+        self.width = width;
         let text = self.theme.widget_text_size * scale;
         // Toolbar buttons are Bold (ADR-0174).
         let bold = self.theme.heading_face(text);
-        self.type_setter.lay_out_face(&mut self.settings, bold);
-        self.type_setter.lay_out_face(&mut self.home, bold);
-        self.type_setter.lay_out_face(&mut self.player_tip, bold);
-        self.type_setter.lay_out_face(&mut self.pinned_tip, bold);
-        self.type_setter
-            .lay_out_face(&mut self.notifications_tip, bold);
+        let tip_room = width - 2.0 * self.theme.widget_pad * scale;
+        for line in [
+            &mut self.settings,
+            &mut self.home,
+            &mut self.player_tip,
+            &mut self.pinned_tip,
+            &mut self.notifications_tip,
+        ] {
+            self.type_setter.lay_out_wrapped(line, bold, tip_room);
+        }
         let value_face = self.theme.note_face(scale);
         for line in self.toggle_values.iter_mut().chain(&mut self.counts) {
             self.type_setter.lay_out_face(line, value_face);
@@ -1055,7 +1096,9 @@ impl ToolbarView {
             0.5
         };
         let shadow_theme = Theme {
-            shadow_radius: theme.shadow_radius * (1.0 + 0.65 * hover),
+            shadow: (theme.shadow * frame.shadow_strength).clamp(0.0, 2.0),
+            shadow_radius: theme.shadow_radius * (1.0 + 0.90 * hover),
+            shadow_alpha: theme.shadow_alpha * (1.0 + 0.55 * hover),
             ..theme
         };
         push_shadow(
@@ -1112,6 +1155,7 @@ impl ToolbarView {
         white: AtlasRegion,
     ) -> Option<(u32, u32)> {
         if !frame.visible || frame.slide <= 0.0 {
+            self.tip = TipMotion::default();
             return None;
         }
         let first = (shapes.len(), text.len());
@@ -1146,8 +1190,8 @@ impl ToolbarView {
     ) -> Option<(u32, u32)> {
         let pins = usize::from(frame.pin_count).min(MAX_PINS);
         let layout = ToolbarLayout::with_inline(width, height, &self.theme, pins, frame.inline_pin);
-        if layout.scale != self.scale {
-            self.lay_out(layout.scale);
+        if layout.scale != self.scale || width != self.width {
+            self.lay_out(layout.scale, width);
         }
         if frame.clock != self.clock_seen {
             self.clock_seen = frame.clock;
@@ -1381,16 +1425,30 @@ impl ToolbarView {
                 shapes, text, glyphs, rows, &layout, frame, since, now_ns, white,
             )
         {
+            self.tip = TipMotion::default();
             return Some(split);
         }
         // The tooltip of the hovered button, over everything; a pin whose popup is open
         // (or the player's) shows its row instead.
-        let tip = frame
+        let target = frame
             .hover
             .filter(|t| !matches!(t, Target::Pin(i) if popup_pin == Some(*i)))
             .filter(|t| !matches!(t, Target::Pin(i) if layout.inline == Some(*i)))
             .filter(|t| !(*t == Target::PinMenu && frame.pin_menu_since_ns.is_some()))
-            .filter(|t| !(*t == Target::Player && frame.player.is_some()))?;
+            .filter(|t| !(*t == Target::Player && frame.player.is_some()));
+        if target.is_none()
+            && (frame.popup.is_some()
+                || frame.pin_menu_since_ns.is_some()
+                || frame.player.is_some())
+        {
+            self.tip = TipMotion::default();
+        }
+        let duration = if theme.animations == Animations::Off {
+            0
+        } else {
+            Theme::ns(theme.tooltip_fade_ms)
+        };
+        let (tip, opacity) = self.tip.update(target, now_ns, duration)?;
         let (rect, label) = match tip {
             Target::Settings => (layout.settings, &self.settings),
             Target::Home => (layout.home, &self.home),
@@ -1399,14 +1457,15 @@ impl ToolbarView {
             Target::PinMenu => (layout.pin_menu?, &self.pinned_tip),
             Target::Pin(i) => {
                 let rect = *layout.pins().get(i)?;
-                let width = rows.shown_label(usize::from(frame.pins[i]))?.1;
+                let size = rows.label_extent(usize::from(frame.pins[i]))?;
                 return Some(self.push_tip(
                     shapes,
                     text,
                     glyphs,
                     &layout,
                     &rect,
-                    width,
+                    size,
+                    opacity,
                     |text, glyphs, plate, pad| {
                         rows.push_label(
                             text,
@@ -1422,16 +1481,16 @@ impl ToolbarView {
                 ));
             }
         };
-        let (width, line) = (label.layout.width(), label);
         Some(self.push_tip(
             shapes,
             text,
             glyphs,
             &layout,
             &rect,
-            width,
+            [label.layout.width(), label.layout.height()],
+            opacity,
             |text, glyphs, plate, pad| {
-                push_left(text, line, plate, pad, theme.text, glyphs, &theme)
+                push_left(text, label, plate, pad, theme.text, glyphs, &theme)
             },
             white,
         ))
@@ -1603,7 +1662,7 @@ impl ToolbarView {
         }
     }
 
-    /// The tooltip plate under `icon`, `label_width` wide; `label` draws the text on it.
+    /// The tooltip plate under `icon`; `label` draws the text on it.
     /// Returns the split before it.
     #[allow(clippy::too_many_arguments)]
     fn push_tip(
@@ -1613,20 +1672,21 @@ impl ToolbarView {
         glyphs: &mut GlyphCache,
         layout: &ToolbarLayout,
         icon: &Rect,
-        label_width: f32,
+        size: [f32; 2],
+        opacity: f32,
         label: impl FnOnce(&mut SpriteBatch, &mut GlyphCache, &Rect, f32),
         white: AtlasRegion,
     ) -> (u32, u32) {
         let split = (shapes.len() as u32, text.len() as u32);
         let theme = &self.theme;
         let pad = theme.widget_pad * layout.scale;
-        let width = label_width + 2.0 * pad;
+        let width = (size[0] + 2.0 * pad).min(layout.window[0]);
         let plate = Rect {
             x: (icon.x + icon.width / 2.0 - width / 2.0)
                 .clamp(0.0, (layout.window[0] - width).max(0.0)),
             y: layout.height() + theme.toolbar_gap * layout.scale * 2.0,
             width,
-            height: theme.widget_height * layout.scale * 0.8,
+            height: (theme.widget_height * layout.scale * 0.8).max(size[1] + pad / 2.0),
         };
         draw(
             shapes,
@@ -1638,6 +1698,11 @@ impl ToolbarView {
             layout.scale,
         );
         label(text, glyphs, &plate, pad);
+        let lift = -theme.toolbar_gap * layout.scale * (1.0 - opacity);
+        let map = Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, lift]);
+        let tint = [1.0, 1.0, 1.0, opacity];
+        shapes.transform_from(split.0 as usize, &map, tint);
+        text.transform_from(split.1 as usize, &map, tint);
         split
     }
 

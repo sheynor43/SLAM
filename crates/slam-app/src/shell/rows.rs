@@ -472,6 +472,8 @@ pub enum Row {
     ToolbarMarginBottom,
     /// Space to the left of the top toolbar (ADR-0220).
     ToolbarMarginLeft,
+    /// Strength of the top toolbar's shadow, independent of global shadows (ADR-0221).
+    ToolbarShadowStrength,
     /// Whether the interface effects are on; applies live (ADR-0123).
     Effects,
     /// Whether the menus' parallax is on; applies live (ADR-0136).
@@ -637,7 +639,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 158] = [
+    pub const ALL: [Row; 159] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -704,6 +706,7 @@ impl Row {
         Row::ToolbarMarginRight,
         Row::ToolbarMarginBottom,
         Row::ToolbarMarginLeft,
+        Row::ToolbarShadowStrength,
         Row::Effects,
         Row::ParallaxEnabled,
         Row::Parallax,
@@ -923,6 +926,7 @@ impl Row {
             Row::PinnedStyle => Some("settings-general-pinned-style-hint"),
             Row::ToolbarTransparency => Some("settings-general-toolbar-transparency-hint"),
             Row::ToolbarBlur => Some("settings-general-toolbar-blur-hint"),
+            Row::ToolbarShadowStrength => Some("settings-general-toolbar-shadow-strength-hint"),
             Row::Effects => Some("settings-general-effects-hint"),
             Row::Animations => Some("settings-general-animations-hint"),
             Row::ShowHotkeyHints => Some("settings-general-show-hotkey-hints-hint"),
@@ -1096,7 +1100,8 @@ impl Row {
             | Row::ToolbarMarginTop
             | Row::ToolbarMarginRight
             | Row::ToolbarMarginBottom
-            | Row::ToolbarMarginLeft => "settings-group-toolbar",
+            | Row::ToolbarMarginLeft
+            | Row::ToolbarShadowStrength => "settings-group-toolbar",
             Row::Effects
             | Row::ParallaxEnabled
             | Row::Parallax
@@ -1246,6 +1251,7 @@ impl Row {
             | Row::ToolbarMarginRight
             | Row::ToolbarMarginBottom
             | Row::ToolbarMarginLeft
+            | Row::ToolbarShadowStrength
             | Row::ColourScheme
             | Row::VolumeOverlay
             | Row::VolumeMeter
@@ -1404,6 +1410,7 @@ impl Row {
             Row::ToolbarMarginRight => "settings-general-toolbar-margin-right",
             Row::ToolbarMarginBottom => "settings-general-toolbar-margin-bottom",
             Row::ToolbarMarginLeft => "settings-general-toolbar-margin-left",
+            Row::ToolbarShadowStrength => "settings-general-toolbar-shadow-strength",
             Row::Effects => "settings-general-effects",
             Row::Parallax => "settings-general-parallax",
             Row::ParallaxEnabled => "settings-general-parallax-enabled",
@@ -2510,6 +2517,7 @@ impl Rows {
             Row::ToolbarMarginRight => pixel_slider(0.0, 96.0, s.general.toolbar_margin_right),
             Row::ToolbarMarginBottom => pixel_slider(0.0, 96.0, s.general.toolbar_margin_bottom),
             Row::ToolbarMarginLeft => pixel_slider(0.0, 96.0, s.general.toolbar_margin_left),
+            Row::ToolbarShadowStrength => percent_slider(s.general.toolbar_shadow_strength),
             Row::ResultsStyle => choice(
                 ResultsStyle::ALL.len(),
                 ResultsStyle::ALL
@@ -2889,6 +2897,9 @@ impl Rows {
             }
             (Row::ToolbarMarginLeft, RowValue::Slider(v)) => {
                 settings.general.toolbar_margin_left = v.round().clamp(0.0, 96.0);
+            }
+            (Row::ToolbarShadowStrength, RowValue::Slider(v)) => {
+                settings.general.toolbar_shadow_strength = percent_from_slider(v);
             }
             (Row::ResultsStyle, RowValue::Choice(i)) => {
                 if let Some(style) = ResultsStyle::ALL.get(i) {
@@ -3449,6 +3460,7 @@ impl Rows {
                     | Row::AnimationSpeed
                     | Row::ToolbarTransparency
                     | Row::ToolbarBlur
+                    | Row::ToolbarShadowStrength
                     | Row::ToolbarIconSize
                     | Row::BlurStrength
                     | Row::ShadowStrength
@@ -3707,6 +3719,7 @@ pub fn round_for_save(settings: &mut Settings) {
         &mut settings.general.shadow_strength,
         &mut settings.general.toolbar_transparency,
         &mut settings.general.toolbar_blur,
+        &mut settings.general.toolbar_shadow_strength,
         &mut settings.general.toolbar_icon_size,
         &mut settings.general.animation_speed,
     ] {
@@ -5008,6 +5021,7 @@ mod tests {
             Row::ToolbarMarginRight,
             Row::ToolbarMarginBottom,
             Row::ToolbarMarginLeft,
+            Row::ToolbarShadowStrength,
             Row::SongSelectDim,
             Row::SongSelectSetHeight,
             Row::SongSelectInfoWidth,
@@ -5172,6 +5186,10 @@ mod tests {
         assert_eq!(Row::ToolbarMarginBottom.group(), Row::ToolbarHeight.group());
         assert_eq!(Row::ToolbarMarginLeft.group(), Row::ToolbarHeight.group());
         assert_eq!(
+            Row::ToolbarShadowStrength.group(),
+            Row::ToolbarHeight.group()
+        );
+        assert_eq!(
             choice_kind(rows.specs(&settings)[index(Row::ToolbarStyle)].kind),
             RowKind::Dropdown {
                 options: ToolbarStyle::ALL.len(),
@@ -5196,20 +5214,21 @@ mod tests {
                 }
             );
         }
-        for (row, min, max, value) in [
-            (Row::ToolbarHeight, 28.0, 80.0, 40.0),
-            (Row::ToolbarIconSize, 25.0, 85.0, 50.0),
-            (Row::ToolbarMarginTop, 0.0, 96.0, 12.0),
-            (Row::ToolbarMarginRight, 0.0, 96.0, 12.0),
-            (Row::ToolbarMarginBottom, 0.0, 96.0, 0.0),
-            (Row::ToolbarMarginLeft, 0.0, 96.0, 12.0),
+        for (row, min, max, step, value) in [
+            (Row::ToolbarHeight, 28.0, 80.0, 1.0, 40.0),
+            (Row::ToolbarIconSize, 25.0, 85.0, 1.0, 50.0),
+            (Row::ToolbarMarginTop, 0.0, 96.0, 1.0, 12.0),
+            (Row::ToolbarMarginRight, 0.0, 96.0, 1.0, 12.0),
+            (Row::ToolbarMarginBottom, 0.0, 96.0, 1.0, 0.0),
+            (Row::ToolbarMarginLeft, 0.0, 96.0, 1.0, 12.0),
+            (Row::ToolbarShadowStrength, 0.0, 200.0, 5.0, 100.0),
         ] {
             assert_eq!(
                 choice_kind(rows.specs(&settings)[index(row)].kind),
                 RowKind::Slider {
                     min,
                     max,
-                    step: 1.0,
+                    step,
                     value,
                 },
                 "{row:?}"
@@ -5235,6 +5254,7 @@ mod tests {
             (Row::ToolbarMarginRight, 30.0),
             (Row::ToolbarMarginBottom, 10.0),
             (Row::ToolbarMarginLeft, 25.0),
+            (Row::ToolbarShadowStrength, 125.0),
         ] {
             rows.apply(&mut settings, index(row), RowValue::Slider(value));
         }
@@ -5248,6 +5268,8 @@ mod tests {
         assert_eq!(settings.general.toolbar_margin_right, 30.0);
         assert_eq!(settings.general.toolbar_margin_bottom, 10.0);
         assert_eq!(settings.general.toolbar_margin_left, 25.0);
+        assert_eq!(settings.general.toolbar_shadow_strength, 1.25);
+        assert!(settings.general.shadows, "toolbar shadows are independent");
 
         rows.apply(
             &mut settings,
@@ -5279,6 +5301,18 @@ mod tests {
         assert_eq!(settings.general.toolbar_height, 80.0);
         assert_eq!(settings.general.toolbar_icon_size, 0.85);
         assert_eq!(settings.general.toolbar_margin_left, 0.0);
+        rows.apply(
+            &mut settings,
+            index(Row::ToolbarShadowStrength),
+            RowValue::Slider(900.0),
+        );
+        assert_eq!(settings.general.toolbar_shadow_strength, 2.0);
+        rows.apply(
+            &mut settings,
+            index(Row::ToolbarShadowStrength),
+            RowValue::Slider(-5.0),
+        );
+        assert_eq!(settings.general.toolbar_shadow_strength, 0.0);
 
         let localizer = Localizer::builtin().unwrap();
         let labels = rows.labels(&localizer);
@@ -5290,6 +5324,12 @@ mod tests {
                 .contains("Glass")
         );
         assert!(labels.rows[index(Row::ToolbarBlur)].hint.contains("Glass"));
+        assert_eq!(labels.rows[index(Row::ToolbarShadowStrength)].unit, "%");
+        assert!(
+            labels.rows[index(Row::ToolbarShadowStrength)]
+                .hint
+                .contains("global shadows")
+        );
         assert_eq!(
             labels.rows[index(Row::Design)].subtitle,
             localizer.format("settings-general-design-description", None)
@@ -5588,6 +5628,7 @@ mod tests {
             Row::PinnedStyle,
             Row::ToolbarTransparency,
             Row::ToolbarBlur,
+            Row::ToolbarShadowStrength,
             Row::Effects,
             Row::Animations,
             Row::ShowHotkeyHints,
@@ -6194,6 +6235,12 @@ mod fit_tests {
             let labels = rows.labels(&localizer);
             for (w, h) in [(1280.0, 720.0), (1920.0, 1080.0), (2560.0, 1440.0)] {
                 let layout = slam_ui::settings_screen::panel::panel_layout(w, h, &theme);
+                let grows = slam_ui::settings_screen::measure_rows(
+                    Arc::clone(&registry),
+                    &layout,
+                    &specs,
+                    &labels,
+                );
                 for (i, spec) in specs.iter().enumerate() {
                     let row = &labels.rows[i];
                     let slot = 0;
@@ -6230,7 +6277,7 @@ mod fit_tests {
                             }
                         }
                         RowKind::SkinActions => {
-                            let rects = layout.skin_buttons(slot);
+                            let rects = layout.skin_buttons_g(slot, grows[i]);
                             for (k, text) in row.options.iter().enumerate() {
                                 let mut view = ButtonView::new(
                                     Arc::clone(&registry),
@@ -6239,9 +6286,13 @@ mod fit_tests {
                                     Some(slam_ui::widgets::ButtonIcon::Msdf(
                                         slam_ui::settings_screen::icons::Icon::Pen,
                                     )),
-                                );
-                                if !view.fit(&ButtonLayout::new(rects[k], layout.scale)) {
-                                    failures.push(format!("{language} {w}: skin action {text:?}"));
+                                )
+                                .with_wrap();
+                                view.fit(&ButtonLayout::new(rects[k], layout.scale));
+                                if view.label_height() > rects[k].height {
+                                    failures.push(format!(
+                                        "{language} {w}: skin action {text:?} needs more height"
+                                    ));
                                 }
                             }
                         }

@@ -395,6 +395,13 @@ fn from_table(mut table: Table) -> Loaded {
     cx.float(
         &mut general,
         "general",
+        "toolbar_shadow_strength",
+        &mut settings.general.toolbar_shadow_strength,
+        0.0..=2.0,
+    );
+    cx.float(
+        &mut general,
+        "general",
         "shadow_strength",
         &mut settings.general.shadow_strength,
         0.0..=2.0,

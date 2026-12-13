@@ -205,6 +205,13 @@ fn glass_shadow_fades_and_grows_only_after_hover() {
     assert!(mid.colour[3] < full.colour[3]);
     assert!(mid.params[1].abs() < full.params[1].abs());
     batch.clear();
+    let softer = ToolbarFrame {
+        shadow_strength: 0.3,
+        ..hovered
+    };
+    view.push_fill(&mut batch, &layout, &softer, duration, white);
+    assert!(batch.vertices()[0].colour[3] < full.colour[3]);
+    batch.clear();
     view.push_fill(&mut batch, &layout, &idle, duration, white);
     assert_eq!(batch.len(), 2);
     batch.clear();
@@ -219,6 +226,30 @@ fn glass_shadow_fades_and_grows_only_after_hover() {
     batch.clear();
     view.push_fill(&mut batch, &layout, &hovered, duration * 2, white);
     assert_eq!(batch.len(), 1);
+}
+
+#[test]
+fn the_tooltip_fades_in_and_out_and_switches_to_the_new_target() {
+    let mut tip = TipMotion::default();
+    let settings = Some(Target::Settings);
+    assert_eq!(tip.update(settings, 0, 100), None);
+    let (target, alpha) = tip.update(settings, 50, 100).unwrap();
+    assert_eq!(target, Target::Settings);
+    assert!(alpha > 0.0 && alpha < 1.0);
+    assert_eq!(
+        tip.update(settings, 100, 100),
+        Some((Target::Settings, 1.0))
+    );
+    assert_eq!(tip.update(None, 100, 100), Some((Target::Settings, 1.0)));
+    let (target, alpha) = tip.update(None, 150, 100).unwrap();
+    assert_eq!(target, Target::Settings);
+    assert!(alpha > 0.0 && alpha < 1.0);
+    assert_eq!(tip.update(None, 200, 100), None);
+    assert_eq!(
+        tip.update(Some(Target::Home), 201, 0),
+        Some((Target::Home, 1.0))
+    );
+    assert_eq!(tip.update(None, 202, 0), None);
 }
 
 #[test]

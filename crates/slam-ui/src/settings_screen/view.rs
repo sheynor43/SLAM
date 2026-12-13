@@ -512,9 +512,8 @@ struct KeyLines {
     clear: Line,
     /// Each page's title, subtitle and search placeholder, in page-index order.
     pages: [[Line; 3]; super::PAGE_COUNT],
-    /// The back button's and the nav button's marks.
+    /// The back button's mark.
     back: Line,
-    chevron: Line,
 }
 
 impl KeyLines {
@@ -556,11 +555,10 @@ impl KeyLines {
                 .map(|text| Line::new(text)),
             ],
             back: Line::new("\u{2039}"),
-            chevron: Line::new("\u{203a}"),
         }
     }
 
-    fn extras(&self) -> [&Line; 9] {
+    fn extras(&self) -> [&Line; 8] {
         [
             &self.primary,
             &self.alternative,
@@ -570,7 +568,6 @@ impl KeyLines {
             &self.del,
             &self.clear,
             &self.back,
-            &self.chevron,
         ]
     }
 
@@ -1107,7 +1104,13 @@ pub fn measure_rows(
     let gap = pad / 2.0;
     let inner = layout.inner(0, FIELD_CELLS).width;
     let toggle_room = (theme.widget_toggle_width + theme.widget_pad) * scale;
-    let badge = BadgeView::new(registry, theme, BadgeKind::Restart, &labels.restart).size(scale)[0];
+    let badge = BadgeView::new(
+        Arc::clone(&registry),
+        theme,
+        BadgeKind::Restart,
+        &labels.restart,
+    )
+    .size(scale)[0];
     let lines_of = |type_setter: &mut Typesetter, text: &str, face, room: f32, max: u32| {
         let mut line = Line::new(text);
         type_setter.lay_out_ellipsis(&mut line, face, room.max(0.0), max);
@@ -1116,6 +1119,9 @@ pub fn measure_rows(
     rows.iter()
         .zip(&labels.rows)
         .map(|(spec, row)| {
+            if matches!(spec.kind, RowKind::SkinActions) {
+                return SkinActionsView::measure(Arc::clone(&registry), layout, row);
+            }
             let toggle = matches!(spec.kind, RowKind::Toggle { .. });
             let field = matches!(
                 spec.kind,
@@ -1804,6 +1810,11 @@ impl SettingsView {
             .map(|line| (line.text.as_str(), line.layout.width()))
     }
 
+    pub(crate) fn label_extent(&self, row: usize) -> Option<[f32; 2]> {
+        let line = self.labels.get(row)?;
+        Some([line.layout.width(), line.layout.height()])
+    }
+
     /// The section row `row` is in, if the row exists.
     pub fn section_of(&self, row: usize) -> Option<usize> {
         self.meta.get(row).map(|(section, _, _)| *section)
@@ -2185,13 +2196,11 @@ impl SettingsView {
         ] {
             self.type_setter.lay_out_face(line, note);
         }
-        for line in [&mut keys.back, &mut keys.chevron] {
-            self.type_setter.lay_out_face(
-                line,
-                self.theme
-                    .heading_face(self.theme.section_text_size * scale),
-            );
-        }
+        self.type_setter.lay_out_face(
+            &mut keys.back,
+            self.theme
+                .heading_face(self.theme.section_text_size * scale),
+        );
         let title = self
             .theme
             .heading_face(self.theme.settings_title_size * scale);
@@ -2203,6 +2212,9 @@ impl SettingsView {
         for view in &mut self.views {
             if let RowView::Tablet(t) = view {
                 t.lay_out(&mut self.type_setter, &self.theme, &self.layout);
+            }
+            if let RowView::SkinActions(actions) = view {
+                actions.lay_out_for(&self.layout);
             }
         }
         for view in &mut self.views {
@@ -3668,8 +3680,8 @@ impl SettingsView {
                     if let RowWidget::SkinActions(state) = &snapshot.widgets[i] {
                         view.set_theme(&self.theme);
                         view.push(
-                            shapes, text, glyphs, layout, slot, state, focused, &theme, opacity,
-                            white, now_ns,
+                            shapes, text, glyphs, layout, slot, grow, state, focused, &theme,
+                            opacity, white, now_ns,
                         );
                     }
                     continue;
@@ -4792,21 +4804,24 @@ impl SettingsView {
                 theme,
             );
         }
-        let chevron = &self.keys.chevron;
+        let arrow_size = theme.caption_size * scale;
         let at = Rect {
-            x: rect.x + rect.width - pad - chevron.layout.width(),
-            width: chevron.layout.width(),
+            x: rect.x + rect.width - pad - arrow_size,
+            width: arrow_size,
             ..rect
         };
-        push_left(
+        let first = text.len();
+        icons::push_icon(
             text,
-            chevron,
-            &at,
-            0.0,
-            faded(theme.disabled_text, opacity),
             glyphs,
+            &at,
+            0.85,
+            faded(theme.disabled_text, opacity),
+            icons::Icon::ChevronLeft,
             theme,
         );
+        let turn = Affine::about(at.centre(), 1.0, std::f32::consts::PI, [0.0, 0.0]);
+        text.transform_from(first, &turn, [1.0; 4]);
     }
 
     /// The question about a taken key, in place of the rows.

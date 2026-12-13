@@ -1758,6 +1758,13 @@ fn toolbar_left_margin_setting_round_trips_and_validates() {
 }
 
 #[test]
+fn toolbar_shadow_strength_setting_round_trips_and_validates() {
+    assert_toolbar_float_setting("toolbar_shadow_strength", 1.0, 1.45, 0.0, 2.0, |s| {
+        s.general.toolbar_shadow_strength
+    });
+}
+
+#[test]
 fn bad_interface_settings_fall_back_with_a_warning() {
     let loaded = file::from_toml_str(
         "[general]\ncolour_scheme = \"teal\"\nmenu_scale = 3.0\ngame_scale = \"big\"\n\

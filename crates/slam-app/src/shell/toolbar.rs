@@ -530,6 +530,7 @@ impl ShellState {
         let mut frame: ToolbarFrame = self.toolbar.frame(wanted || slide > 0.0, self.clock);
         frame.transparency = self.live_settings().general.toolbar_transparency as f32;
         frame.blur = self.live_settings().general.toolbar_blur as f32;
+        frame.shadow_strength = self.live_settings().general.toolbar_shadow_strength as f32;
         frame.slide = slide;
         frame.follows = followed.is_some();
         frame.now_playing = self.now_playing;

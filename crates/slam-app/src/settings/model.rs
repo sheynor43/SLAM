@@ -212,6 +212,8 @@ pub struct General {
     pub toolbar_margin_bottom: f64,
     /// Space to the left of the toolbar in reference pixels, 0..=96 (ADR-0220). Applies live.
     pub toolbar_margin_left: f64,
+    /// Toolbar drop shadow strength, 0.0..=2.0 (ADR-0221). Independent of global shadows.
+    pub toolbar_shadow_strength: f64,
 }
 
 impl General {
@@ -264,6 +266,7 @@ impl Default for General {
             toolbar_margin_right: 12.0,
             toolbar_margin_bottom: 0.0,
             toolbar_margin_left: 12.0,
+            toolbar_shadow_strength: 1.0,
         }
     }
 }
