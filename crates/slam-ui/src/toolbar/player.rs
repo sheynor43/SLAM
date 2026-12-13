@@ -290,7 +290,7 @@ impl Toolbar {
         self.player = None;
         match target {
             // The button of the open popup closes it.
-            Some(Target::Player) | None => ToolbarEvent::ClosePlayer,
+            Some(Target::Player | Target::Clock) | None => ToolbarEvent::ClosePlayer,
             Some(Target::Pin(pin)) => ToolbarEvent::OpenPopup { pin },
             Some(Target::Settings) => ToolbarEvent::OpenSettings,
             Some(Target::Home) => ToolbarEvent::Home,

@@ -747,6 +747,8 @@ fn view_cells(view: &RowView, hinted: bool, short: bool) -> u16 {
 /// scrolled partly under the header or off the bottom shows cut at `content`'s edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StripPlacement {
+    /// The settings row that reserved the strip.
+    pub row: usize,
     /// The strip's plate, pixels.
     pub rect: Rect,
     /// The list's visible area, pixels.
@@ -1121,6 +1123,15 @@ pub fn measure_rows(
         .map(|(spec, row)| {
             if matches!(spec.kind, RowKind::SkinActions) {
                 return SkinActionsView::measure(Arc::clone(&registry), layout, row);
+            }
+            if matches!(spec.kind, RowKind::Note) {
+                let mut line = Line::new(&row.label);
+                type_setter.lay_out_wrapped(&mut line, caption, inner);
+                let extra = (line.layout.height() - f32::from(NOTE_CELLS) * layout.cell()).max(0.0);
+                return Grow {
+                    label: (extra / layout.cell().max(f32::EPSILON)).ceil() as u8,
+                    ..Grow::default()
+                };
             }
             let toggle = matches!(spec.kind, RowKind::Toggle { .. });
             let field = matches!(
@@ -1863,6 +1874,23 @@ impl SettingsView {
             glyphs,
             &theme,
         );
+        if matches!(widget, RowWidget::Nav) {
+            let arrow = Rect {
+                x: layout.row(0).x + layout.row(0).width - 24.0 * scale,
+                width: 24.0 * scale,
+                ..layout.row(0)
+            };
+            icons::push_icon(
+                text,
+                glyphs,
+                &arrow,
+                0.72,
+                faded(theme.text, opacity),
+                icons::Icon::Link,
+                &theme,
+            );
+            return;
+        }
         match (view, widget) {
             (RowView::Toggle(view), RowWidget::Toggle(toggle)) => {
                 let bounds = ToggleLayout::new(layout.row(0), &theme, scale);
@@ -2291,8 +2319,13 @@ impl SettingsView {
             } else {
                 1
             };
-            self.type_setter
-                .lay_out_ellipsis(&mut self.labels[i], caption, room, lines);
+            if matches!(view, RowView::Note) {
+                self.type_setter
+                    .lay_out_wrapped(&mut self.labels[i], caption, inner);
+            } else {
+                self.type_setter
+                    .lay_out_ellipsis(&mut self.labels[i], caption, room, lines);
+            }
             // The popup has a narrower column, but the same physical type size.
             let popup_face = self.theme.caption_face(scale);
             let column = ((self.layout.row(0).width * self.theme.settings_label_ratio - 2.0 * pad)
@@ -2300,7 +2333,7 @@ impl SettingsView {
                 .max(0.0);
             self.popup_labels[i].text.clone_from(&self.label_texts[i]);
             self.type_setter
-                .lay_out_ellipsis(&mut self.popup_labels[i], popup_face, column, 1);
+                .lay_out_wrapped(&mut self.popup_labels[i], popup_face, column);
             let hint_room = match view {
                 RowView::Toggle(_) => inner - toggle_room,
                 _ => inner,
@@ -2467,12 +2500,12 @@ impl SettingsView {
         shapes: &mut ShapeBatch,
         white: AtlasRegion,
         layout: &SettingsLayout,
-        slot: usize,
+        row: usize,
         snapshot: &SettingsSnapshot,
         opacity: f32,
     ) {
         let (theme, scale) = (self.theme, layout.scale);
-        let rect = layout.inner(slot, STRIP_CELLS);
+        let rect = layout.inner(usize::from(snapshot.slots[row]), STRIP_CELLS);
         let content = layout.content();
         let top = rect.y.max(content.y);
         let bottom = (rect.y + rect.height).min(content.y + content.height);
@@ -2510,6 +2543,7 @@ impl SettingsView {
             });
         }
         self.strip = Some(StripPlacement {
+            row,
             rect,
             content,
             opacity,
@@ -3545,7 +3579,7 @@ impl SettingsView {
             }
             if matches!(self.views[i], RowView::Strip) {
                 if !ghost && layout.touches(slot, cells) {
-                    self.push_strip(shapes, white, layout, slot, snapshot, opacity);
+                    self.push_strip(shapes, white, layout, i, snapshot, opacity);
                 }
                 continue;
             }

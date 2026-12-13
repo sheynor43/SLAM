@@ -389,6 +389,7 @@ pub struct ShellSnapshot {
     pub aside: f32,
     /// The display lists the settings screen shows (ADR-0072).
     pub display_generation: u64,
+    pub display_selection: usize,
     /// How many language switches asked for views so far: a new one closes the curtain
     /// (ADR-0091).
     pub language_switch: u64,
@@ -530,6 +531,9 @@ pub struct ShellState {
     /// (`editing`) to commit on closing, and the clock it shows: minutes into the local day,
     /// read again at `clock_at_ns`.
     toolbar: slam_ui::toolbar::Toolbar,
+    toolbar_drag: Option<toolbar::Drag>,
+    toolbar_selected_pin: Option<u16>,
+    toolbar_pin_pulse: Option<(u16, u64)>,
     popup_editing: bool,
     /// The screen before play edits a copy of the settings (ADR-0190).
     loader_editing: bool,
@@ -743,6 +747,9 @@ impl ShellState {
             toast_text: slam_ui::toast::ToastText::default(),
             skin_rng: now_ns() | 1,
             toolbar: slam_ui::toolbar::Toolbar::new(),
+            toolbar_drag: None,
+            toolbar_selected_pin: None,
+            toolbar_pin_pulse: None,
             popup_editing: false,
             loader_editing: false,
             loader_dirty: false,
@@ -1316,6 +1323,7 @@ impl ShellState {
                 .screen
                 .set_dropdown(rows::device_row(), options, selected);
         }
+        self.sync_open_pins(&[Row::Device]);
     }
 
     /// The settings in force.
@@ -1796,6 +1804,7 @@ impl ShellState {
             return;
         };
         panel.motion.close(now_ns);
+        self.toolbar_drag = None;
         let associations = self.settings.general.file_associations;
         if commit_settings(
             &mut self.settings,
@@ -2806,6 +2815,7 @@ impl ShellState {
             .collect();
         link.give_back(lists);
         self.otd.set_displays(infos);
+        self.sync_open_pins(&[Row::Display, Row::FullscreenSize, Row::WindowedSize]);
         if self.panel.is_some() {
             // New names may wrap differently.
             self.measure_hints();
@@ -3310,7 +3320,10 @@ impl ShellState {
             }
             // The toolbar over the menus, and the pin toggle of the settings rows
             // (ADR-0168).
-            if self.toolbar_input(event.kind, now_ns) || self.pin_input(event.kind, now_ns) {
+            if self.toolbar_customization_input(event.kind, now_ns)
+                || self.toolbar_input(event.kind, now_ns)
+                || self.pin_input(event.kind, now_ns)
+            {
                 continue;
             }
             if self.intro_input(event.kind, now_ns) {
@@ -3557,6 +3570,10 @@ impl ShellState {
             self.rebuild_setting_rows();
         }
         snapshot.display_generation = self.rows.display_generation();
+        snapshot.display_selection = self
+            .rows
+            .display_choice(Row::Display, self.live_settings())
+            .1;
         snapshot.fps = FpsDisplay::of(&self.editing.as_ref().unwrap_or(&self.settings).frame);
         snapshot.background_dim = self
             .editing
@@ -6482,6 +6499,13 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         }
         // The toolbar over the menus, under the settings panel (ADR-0168); its tooltip is a
         // layer of its own, over the popup's texts.
+        if let Some(views) = &mut self.display_views {
+            views.show(
+                &mut self.settings,
+                snapshot.display_generation,
+                snapshot.display_selection,
+            );
+        }
         if snapshot.toolbar.visible {
             // The player's popup lies on the playing beatmap's background, which is the
             // one the menus show (ADR-0178); looked up while it closes too.
@@ -6517,16 +6541,6 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         // The settings panel over the screens and the play, under the curtain (ADR-0095).
         if let Some(panel) = &snapshot.panel {
             let settings = &panel.settings;
-            if let Some(views) = &mut self.display_views
-                && let Some(RowWidget::Dropdown(display)) =
-                    settings.widgets.get(views.display_row())
-            {
-                views.show(
-                    &mut self.settings,
-                    snapshot.display_generation,
-                    display.selected(),
-                );
-            }
             push_backdrop(
                 &mut self.shapes,
                 &self.theme,
@@ -6548,10 +6562,24 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             );
             // The skin preview's sprites over the strip the panel just drew, in a clipped
             // layer of their own.
-            let preview_from = self.shapes.len() as u32;
+            let preview_from = (self.shapes.len() as u32, self.text.len() as u32);
             if let Some(strip) = self.settings.strip() {
-                self.skin_preview
-                    .push(&mut self.shapes, &strip, &snapshot.skin_preview);
+                if strip.row == ShellState::toolbar_editor_row() {
+                    self.toolbar.push_editor(
+                        &mut self.shapes,
+                        &mut self.text,
+                        &mut self.glyphs,
+                        &self.settings,
+                        &snapshot.toolbar,
+                        strip,
+                        height,
+                        r.white,
+                        info.wait.woke_ns,
+                    );
+                } else {
+                    self.skin_preview
+                        .push(&mut self.shapes, &strip, &snapshot.skin_preview);
+                }
             }
             // The list is clipped to its viewport; the scrollbar, an open list and the
             // tooltips lie over its texts.

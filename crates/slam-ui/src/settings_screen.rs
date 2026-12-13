@@ -43,7 +43,7 @@ pub use view::{
 };
 
 /// Most rows; more are ignored.
-pub const MAX_ROWS: usize = 346;
+pub const MAX_ROWS: usize = 348;
 /// Most sections; rows of later ones go into the last.
 pub const MAX_SECTIONS: usize = 13;
 /// The section of the rows of the key bindings page (ADR-0210): never in the main list, they
@@ -2114,6 +2114,42 @@ impl SettingsScreen {
     /// Index of the focused row.
     pub fn focus(&self) -> usize {
         self.focus
+    }
+
+    /// Jump to a settings row when another screen opens it.
+    pub fn reveal_row(&mut self, row: usize, layout: &SettingsLayout) {
+        if row >= self.len {
+            return;
+        }
+        let section = usize::from(self.section_of[row]);
+        self.visible_lines = layout.visible_rows();
+        if self.page && self.page_section() != Some(section) {
+            self.close_page();
+        }
+        if is_page_section(section) {
+            self.open_page_at(section);
+        }
+        self.set_search(SearchQuery::default());
+        self.refilter();
+        if self.shown(row) {
+            self.focus = row;
+            self.keyboard_focus = true;
+            self.scroll_to_focus();
+            self.shown = self.scroll;
+        }
+    }
+
+    /// The bounds of a visible strip whose application-owned controls can take input.
+    pub fn interactive_strip(&self, layout: &SettingsLayout, row: usize) -> Option<Rect> {
+        if self.listed.is_some() || !self.shown(row) || self.widget(row) != Some(&RowWidget::Strip)
+        {
+            return None;
+        }
+        let layout = layout.scrolled(self.shown);
+        let slot = self.slot(row);
+        layout
+            .shows_cells(slot, STRIP_CELLS)
+            .then(|| layout.inner(slot, STRIP_CELLS))
     }
 
     /// The widget of row `row`.

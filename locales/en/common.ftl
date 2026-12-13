@@ -777,7 +777,7 @@ import-unsupported = Unsupported file
 toolbar-settings = Settings
 toolbar-home = Main menu
 toolbar-player = Now playing
-toolbar-pinned = Pinned settings
+toolbar-pinned = Pinned
 toolbar-notifications = Notifications
 player-nothing-playing = Nothing is playing
 settings-row-pin = Pinned to the toolbar
@@ -1000,3 +1000,8 @@ settings-tablet-no-presets = No presets yet
 settings-tablet-not-running = OpenTabletDriver isn't running
 settings-group-tablet-configure = Tablet
 settings-tablet-checking = Checking…
+
+toolbar-edit-pins = Customize
+settings-group-toolbar-layout = Toolbar layout
+settings-toolbar-editor = Toolbar preview
+settings-toolbar-editor-help = Drag to reorder. Click a pin to change its icon. On the toolbar, hold Ctrl to drag.

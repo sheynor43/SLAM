@@ -2699,3 +2699,29 @@ fn a_row_partly_scrolled_out_is_drawn_and_one_wholly_out_is_not() {
         "{partly} shapes with the row cut, {gone} without"
     );
 }
+
+#[test]
+fn long_notes_wrap_and_reserve_room_for_every_line() {
+    let registry = Arc::new(slam_text::FontRegistry::with_builtin());
+    let theme = theme();
+    let rows = [RowSpec {
+        kind: RowKind::Note,
+        ..toggle(0, false)
+    }];
+    let label = "Drag to reorder the toolbar. Click a pinned setting to choose a different icon. On the toolbar itself, hold Ctrl while dragging.";
+    let labels = SettingsLabels {
+        rows: vec![RowLabels {
+            label: label.to_owned(),
+            ..RowLabels::default()
+        }],
+        ..SettingsLabels::default()
+    };
+    let layout = panel::panel_layout(960.0, 720.0, &theme);
+    let measured = measure_rows(Arc::clone(&registry), &layout, &rows, &labels);
+    let mut view = SettingsView::new(registry, theme, &rows, &labels);
+    view.lay_out_for_panel(960.0, 720.0);
+    let lines: Vec<_> = view.label_lines(0).collect();
+    assert!(lines.len() > 2, "{lines:?}");
+    assert!(lines.last().unwrap().trim_end().ends_with("dragging."));
+    assert!(measured[0].label > 0);
+}

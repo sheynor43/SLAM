@@ -1109,6 +1109,7 @@ fn toolbar_variants(
         player: text("toolbar-player"),
         nothing_playing: text("player-nothing-playing"),
         pinned: text("toolbar-pinned"),
+        edit_pins: text("toolbar-edit-pins"),
         notifications: text("toolbar-notifications"),
         value_on: text("toolbar-value-on"),
         value_off: text("toolbar-value-off"),
@@ -1227,6 +1228,116 @@ fn toolbar_refinement_frames() {
     for (name, shot) in shots {
         shot.write_png(&out.join(format!("{name}.png"))).unwrap();
     }
+}
+
+#[test]
+#[ignore = "needs headless OpenGL"]
+fn toolbar_pin_customization_frames() {
+    let size = Extent::new(1280, 720);
+    let output =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/settings-shots");
+    std::fs::create_dir_all(&output).unwrap();
+    with_headless_gl((size.width, size.height), move |device| {
+        let mut gpu = Gpu::new(device)?;
+        let result = (|| {
+            let registry = Arc::new(FontRegistry::with_builtin());
+            let localizer = Localizer::builtin().map_err(|error| error.to_string())?;
+            localizer
+                .set_language("ru")
+                .map_err(|error| error.to_string())?;
+            let label = |key| localizer.format(key, None).into_owned();
+            let labels = ToolbarLabels {
+                pinned: label("toolbar-pinned"),
+                edit_pins: label("toolbar-edit-pins"),
+                value_on: label("toolbar-value-on"),
+                value_off: label("toolbar-value-off"),
+                ..ToolbarLabels::default()
+            };
+            let pins = [Row::GlobalOffset, Row::MenuMusicVolume, Row::MenuMusic];
+            let theme = Theme {
+                background: Color::rgb(0.24, 0.125, 0.20),
+                ..Theme::default()
+            };
+            let mut settings = Settings::default();
+            settings.general.pinned_settings = pins.map(|row| row.name().to_owned()).into();
+            let rows = Rows::new(&settings);
+            let mut bar = Toolbar::new();
+            bar.set_pins(&pins.map(|row| row as u16));
+            bar.show_pin_menu(
+                std::array::from_fn(|i| rows.pin_widget(*pins.get(i)?, &settings)),
+                0,
+            );
+            let (width, height) = (size.width as f32, size.height as f32);
+            for (name, style, hover, pulse) in [
+                ("toolbar-default-pins", ToolbarStyle::Solid, false, false),
+                ("toolbar-glass-verified", ToolbarStyle::Glass, false, false),
+                (
+                    "toolbar-fade-idle-verified",
+                    ToolbarStyle::Fade,
+                    false,
+                    false,
+                ),
+                (
+                    "toolbar-fade-hover-verified",
+                    ToolbarStyle::Fade,
+                    true,
+                    false,
+                ),
+                ("toolbar-pin-pulse", ToolbarStyle::Solid, false, true),
+            ] {
+                let theme = Theme {
+                    toolbar_style: style,
+                    ..theme
+                };
+                let (mut scene, _) = build_in(device, theme, size, "ru")?;
+                let mut frame = bar.frame(true, 13 * 60 + 58);
+                frame.bar_hover = hover;
+                frame.pin_icons = std::array::from_fn(|pin| Some(pins.get(pin)?.pin_icons()[0]));
+                if pulse {
+                    frame.pin_pulse = Some((pins[0] as u16, 950_000_000));
+                    scene.clock = 1_000_000_000;
+                    scene.frozen = true;
+                }
+                scene.toolbar = Some((
+                    ToolbarView::new(Arc::clone(&registry), theme, &labels),
+                    frame,
+                ));
+                shoot_frame(device, &mut gpu, &mut scene, size)?
+                    .write_png(&output.join(format!("{name}.png")))
+                    .map_err(|err| err.to_string())?;
+            }
+            let (mut scene, _) = build_in(device, theme, size, "ru")?;
+            let mut driver = Driver {
+                shell: ShellState::new(theme, width, height, 1.0)
+                    .with_settings(settings)
+                    .with_fonts(Arc::clone(&registry)),
+                now: 0,
+            };
+            driver.shell.disable_tablet_daemon();
+            driver.shell.set_localizer(Arc::new(localizer));
+            let layout = ToolbarLayout::new(width, height, &theme, pins.len());
+            let [x, y] = layout.pin_menu.unwrap().centre();
+            let mut snapshot = ShellSnapshot::default();
+            driver.tick(&[mouse(x, y), button(true), button(false)], &mut snapshot);
+            let [x, y] = layout.pin_editor_button(0.0).centre();
+            driver.tick(&[mouse(x, y), button(true), button(false)], &mut snapshot);
+            driver.settle(&mut snapshot);
+            assert_eq!(
+                driver.screen()?.page_section(),
+                Some(slam_ui::settings_screen::DESIGN_SECTION)
+            );
+            scene.toolbar = Some((ToolbarView::new(registry, theme, &labels), snapshot.toolbar));
+            scene.snapshot = snapshot;
+            scene.clock = driver.now;
+            shoot_frame(device, &mut gpu, &mut scene, size)?
+                .write_png(&output.join("design-toolbar-editor.png"))
+                .map_err(|err| err.to_string())?;
+            Ok(())
+        })();
+        gpu.destroy(device);
+        result
+    })
+    .unwrap();
 }
 
 /// The views and the shell for `theme`.
@@ -1811,11 +1922,27 @@ fn draw_panel(
             gpu.white,
             scene.clock,
         );
-        let preview_from = scene.shapes.len() as u32;
+        let preview_from = (scene.shapes.len() as u32, scene.text.len() as u32);
         if let Some(strip) = scene.settings.strip() {
-            scene
-                .preview
-                .push(&mut scene.shapes, &strip, &scene.snapshot.skin_preview);
+            if strip.row == ShellState::toolbar_editor_row() {
+                if let Some((view, frame)) = &scene.toolbar {
+                    view.push_editor(
+                        &mut scene.shapes,
+                        &mut scene.text,
+                        &mut scene.glyphs,
+                        &scene.settings,
+                        frame,
+                        strip,
+                        height,
+                        gpu.white,
+                        scene.clock,
+                    );
+                }
+            } else {
+                scene
+                    .preview
+                    .push(&mut scene.shapes, &strip, &scene.snapshot.skin_preview);
+            }
         }
         let end = (scene.shapes.len() as u32, scene.text.len() as u32);
         let layers = crate::panel_layers::panel_layers(&layers, preview_from, end);

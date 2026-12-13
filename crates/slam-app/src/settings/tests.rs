@@ -1634,7 +1634,7 @@ fn the_volume_meter_setting_round_trips_and_falls_back() {
 fn toolbar_settings_default_round_trip_and_recover_invalid_values() {
     let defaults = Settings::default();
     assert_eq!(defaults.general.toolbar_style, ToolbarStyle::Solid);
-    assert_eq!(defaults.general.pinned_style, PinnedStyle::Icons);
+    assert_eq!(defaults.general.pinned_style, PinnedStyle::Menu);
     assert_eq!(defaults.general.toolbar_transparency, 0.35);
     assert_eq!(defaults.general.toolbar_blur, 0.50);
 
@@ -2342,7 +2342,7 @@ fn pinned_settings_default_to_none_and_round_trip_in_order() {
 #[test]
 fn unknown_unpinnable_and_repeated_pins_are_dropped_on_read() {
     let loaded = file::from_toml_str(
-        "[general]\npinned_settings = [\"audio-menu-music\", \"no-such-row\", \"audio-menu-music\", \"language\", \"audio-master-volume\"]\n",
+        "[general]\npinned_settings = [\"audio-menu-music\", \"no-such-row\", \"audio-menu-music\", \"skin-preview\", \"audio-master-volume\"]\n",
     );
     assert_eq!(
         loaded.settings.general.pinned_settings,
@@ -2658,4 +2658,31 @@ fn rates_below_the_minimums_are_clamped_up_when_read() {
     // The setter's check refuses what the file would have raised.
     assert!(DrawRate::Hz(29.0).validate().is_err());
     assert!(DrawRate::Hz(30.0).validate().is_ok());
+}
+
+#[test]
+fn toolbar_customization_round_trips_alongside_explicit_pin_style() {
+    let source = r#"
+[general]
+pinned_style = "icons"
+pinned_settings = ["audio-menu-music", "audio-master-volume"]
+toolbar_order = ["clock", "split", "pin:audio-master-volume", "pin:audio-menu-music"]
+[general.pinned_icons]
+audio-menu-music = 3
+"#;
+    let loaded = file::from_toml_str(source);
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    assert_eq!(loaded.settings.general.pinned_style, PinnedStyle::Icons);
+    assert_eq!(loaded.settings.general.pinned_icons["audio-menu-music"], 3);
+    let saved = file::to_toml_string(&loaded.settings).unwrap();
+    let reloaded = file::from_toml_str(&saved);
+    assert_eq!(reloaded.status, LoadStatus::Ok, "{:?}", reloaded.warnings);
+    assert_eq!(reloaded.settings.general, loaded.settings.general);
+    assert_eq!(
+        file::from_toml_str("[general]\npinned_settings = [\"audio-menu-music\"]")
+            .settings
+            .general
+            .pinned_style,
+        PinnedStyle::Menu
+    );
 }

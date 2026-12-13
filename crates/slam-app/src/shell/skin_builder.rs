@@ -317,6 +317,7 @@ impl ShellState {
                 .screen
                 .set_dropdown(super::rows::profile_row(), options, selected);
         }
+        self.sync_open_pins(&[super::Row::SkinProfile]);
     }
 
     /// Asks for the presets of the skin `skin` (ADR-0194): the settings' skin row changed.

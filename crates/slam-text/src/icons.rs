@@ -640,11 +640,31 @@ pub enum Icon {
     ChevronLeft,
     /// Notification bell.
     Bell,
+    /// Sun with radial marks.
+    Sun,
+    /// Crescent moon.
+    Moon,
+    /// Split circle for contrast.
+    Contrast,
+    /// Three tracks with adjustable knobs.
+    Sliders,
+    /// Sound wave.
+    Wave,
+    /// Headphones.
+    Headphones,
+    /// Mouse pointer.
+    Cursor,
+    /// Three stacked layers.
+    Layers,
+    /// Link between two items.
+    Link,
+    /// Monitor.
+    Monitor,
 }
 
 impl Icon {
     /// Every icon, by glyph id.
-    pub const ALL: [Icon; 42] = [
+    pub const ALL: [Icon; 52] = [
         Icon::Audio,
         Icon::Offset,
         Icon::Keys,
@@ -687,6 +707,16 @@ impl Icon {
         Icon::Download,
         Icon::ChevronLeft,
         Icon::Bell,
+        Icon::Sun,
+        Icon::Moon,
+        Icon::Contrast,
+        Icon::Sliders,
+        Icon::Wave,
+        Icon::Headphones,
+        Icon::Cursor,
+        Icon::Layers,
+        Icon::Link,
+        Icon::Monitor,
     ];
 
     /// The glyph id of this icon.
@@ -760,6 +790,22 @@ impl Icon {
                 c.path("M12 3c-3.1 0-5.5 2.4-5.5 5.5 0 4-1 6-2.5 8.5h16c-1.5-2.5-2.5-4.5-2.5-8.5C17.5 5.4 15.1 3 12 3z");
                 c.path("M10 20c1 1.3 3 1.3 4 0");
             }
+            Icon::Sun => {
+                c.ring(12.0, 12.0, 4.0);
+                c.path("M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5");
+            }
+            Icon::Moon => c.path("M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.6 8.6 0 1 0 10.7 10.7Z"),
+            Icon::Contrast => {
+                c.ring(12.0, 12.0, 8.0);
+                c.path("M12 4v16m0-14 3 3m-3 1 5 5m-5-1 3 3");
+            }
+            Icon::Sliders => c.path("M4 6h7m4 0h5M4 12h3m4 0h9M4 18h10m4 0h2M11 4v4m-4 2v4m7 2v4"),
+            Icon::Wave => c.path("M3 12h3l3-7 4 14 3-7h5"),
+            Icon::Headphones => c.path("M4 14v-2a8 8 0 0 1 16 0v2M4 14h4v6H6a2 2 0 0 1-2-2v-4Zm16 0h-4v6h2a2 2 0 0 0 2-2v-4Z"),
+            Icon::Cursor => c.path("m4 3 15 10-7 1-3 7L4 3Z"),
+            Icon::Layers => c.path("m12 4 9 5-9 5-9-5 9-5Zm-8 9 8 4 8-4M4 17l8 4 8-4"),
+            Icon::Link => c.path("m9 15 6-6m-9 7-1 1a3 3 0 0 0 4 4l4-4m-2-10 4-4a3 3 0 0 1 4 4l-1 1"),
+            Icon::Monitor => monitor(&mut c),
         }
         c
     }

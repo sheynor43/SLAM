@@ -784,7 +784,7 @@ import-unsupported = Файл не поддерживается
 toolbar-settings = Настройки
 toolbar-home = Главное меню
 toolbar-player = Сейчас играет
-toolbar-pinned = Закреплённые настройки
+toolbar-pinned = Закреплённые
 toolbar-notifications = Уведомления
 player-nothing-playing = Ничего не играет
 settings-row-pin = Закреплено на панели
@@ -1008,3 +1008,8 @@ settings-tablet-no-presets = Пресетов пока нет
 settings-tablet-not-running = OpenTabletDriver не запущен
 settings-group-tablet-configure = Планшет
 settings-tablet-checking = Проверяю…
+
+toolbar-edit-pins = Настроить
+settings-group-toolbar-layout = Порядок верхней панели
+settings-toolbar-editor = Миниатюра верхней панели
+settings-toolbar-editor-help = Перетащите элементы мышью. Нажмите на закрепление, чтобы сменить значок. На верхней панели удерживайте Ctrl.

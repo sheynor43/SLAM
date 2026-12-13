@@ -181,6 +181,7 @@ pub fn interface_views(
                 player: text("toolbar-player"),
                 nothing_playing: text("player-nothing-playing"),
                 pinned: text("toolbar-pinned"),
+                edit_pins: text("toolbar-edit-pins"),
                 notifications: text("toolbar-notifications"),
                 value_on: text("toolbar-value-on"),
                 value_off: text("toolbar-value-off"),

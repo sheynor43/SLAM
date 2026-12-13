@@ -452,6 +452,8 @@ pub enum Row {
     VolumeOverlay,
     /// How the volume overlay's meters show their level (ADR-0145).
     VolumeMeter,
+    ToolbarEditorHelp,
+    ToolbarEditor,
     /// The menus' top toolbar appearance (ADR-0218).
     ToolbarStyle,
     /// How settings pinned to the toolbar are shown (ADR-0218).
@@ -639,7 +641,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 159] = [
+    pub const ALL: [Row; 161] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -696,6 +698,8 @@ impl Row {
         Row::ColourScheme,
         Row::VolumeOverlay,
         Row::VolumeMeter,
+        Row::ToolbarEditorHelp,
+        Row::ToolbarEditor,
         Row::ToolbarStyle,
         Row::PinnedStyle,
         Row::ToolbarTransparency,
@@ -869,44 +873,60 @@ impl Row {
         Row::ALL.into_iter().find(|row| row.name() == name)
     }
 
-    /// Whether the row can be pinned to the toolbar (ADR-0168): a toggle, a slider or a
-    /// dropdown that applies as it changes and whose options are fixed. Not the rows with
-    /// lists that come from outside (skin, device, displays), the language (it switches
-    /// behind a curtain), the sensitivity (disabled without high precision), and the rows
-    /// this platform does not show.
+    /// Settings values and destinations can be pinned. Status, irreversible actions and
+    /// controls missing on this platform stay in the settings panel.
     pub fn pinnable(self) -> bool {
-        let hidden = match self {
-            Row::VideoDriver => !VIDEO_DRIVER_ROW,
-            Row::Renderer => !RENDERER_ROW,
-            Row::DisableWinKey => !WIN_KEY_ROW,
-            Row::MenuCursorSpin => true,
-            _ => false,
-        };
-        !hidden
-            && self.key_slot().is_none()
-            && !matches!(
-                self,
-                Row::Skin
-                    | Row::SkinActions
-                    | Row::SkinProfile
-                    | Row::SkinBuilder
-                    | Row::HudLayout
-                    | Row::HudLayouts
-                    | Row::Device
-                    | Row::Display
-                    | Row::FullscreenSize
-                    | Row::WindowedSize
-                    | Row::Language
-                    | Row::Sensitivity
-                    | Row::FileAssociations
-                    | Row::UpdatesCheck
-                    | Row::UpdatesChannel
-                    | Row::UpdatesStatus
-                    | Row::UpdatesInstall
-                    | Row::UpdatesRestart
-                    | Row::UpdatesPage
-                    | Row::Design
-            )
+        match self {
+            Row::VideoDriver => VIDEO_DRIVER_ROW,
+            Row::Renderer => RENDERER_ROW,
+            Row::DisableWinKey => WIN_KEY_ROW,
+            Row::MenuCursorSpin
+            | Row::BufferLatency
+            | Row::SkinPreview
+            | Row::SkinActions
+            | Row::NotFullscreenNote
+            | Row::ToolbarEditor
+            | Row::ToolbarEditorHelp
+            | Row::ResetAll
+            | Row::ResetKeys
+            | Row::OpenDataFolder
+            | Row::OpenLogFile
+            | Row::UpdatesVersion
+            | Row::UpdatesStatus
+            | Row::UpdatesInstall
+            | Row::UpdatesRestart
+            | Row::UpdatesPage
+            | Row::FeedbackHome
+            | Row::FeedbackBug
+            | Row::FeedbackFeature => false,
+            _ => true,
+        }
+    }
+
+    pub fn pin_icons(self) -> [Icon; 4] {
+        use Icon::*;
+        match self {
+            Row::Dim | Row::SongSelectDim => [Sun, Moon, Contrast, Monitor],
+            Row::GlobalOffset => [Offset, Wave, Sliders, Centre],
+            Row::MasterVolume
+            | Row::MusicVolume
+            | Row::MenuMusicVolume
+            | Row::EffectsVolume
+            | Row::HitsoundVolume => [Audio, Wave, Headphones, Note],
+            Row::MenuMusic => [Note, Audio, Headphones, Wave],
+            Row::Skin | Row::SkinProfile | Row::SkinBuilder => [Skin, Layers, Library, Pin],
+            Row::Display | Row::WindowedSize | Row::FullscreenSize | Row::ScreenMode => {
+                [Monitor, Layers, Centre, Gear]
+            }
+            Row::Sensitivity => [Cursor, Centre, Frame, Sliders],
+            Row::ConfigureTablet => [Tablet, Centre, Sliders, Link],
+            Row::KeyBindings => [Keys, Gear, Link, Pin],
+            _ if self.key_slot().is_some() => [Keys, Gear, Link, Pin],
+            _ => {
+                let first = slam_ui::settings_screen::icons::icon(self.section());
+                [first, Sliders, Pin, Link]
+            }
+        }
     }
 
     /// The key of the row's hint text, if it has one.
@@ -1091,6 +1111,7 @@ impl Row {
             | Row::ColourScheme
             | Row::VolumeOverlay
             | Row::VolumeMeter => "settings-group-menu",
+            Row::ToolbarEditorHelp | Row::ToolbarEditor => "settings-group-toolbar-layout",
             Row::ToolbarStyle
             | Row::PinnedStyle
             | Row::ToolbarTransparency
@@ -1252,6 +1273,8 @@ impl Row {
             | Row::ToolbarMarginBottom
             | Row::ToolbarMarginLeft
             | Row::ToolbarShadowStrength
+            | Row::ToolbarEditorHelp
+            | Row::ToolbarEditor
             | Row::ColourScheme
             | Row::VolumeOverlay
             | Row::VolumeMeter
@@ -1411,6 +1434,8 @@ impl Row {
             Row::ToolbarMarginBottom => "settings-general-toolbar-margin-bottom",
             Row::ToolbarMarginLeft => "settings-general-toolbar-margin-left",
             Row::ToolbarShadowStrength => "settings-general-toolbar-shadow-strength",
+            Row::ToolbarEditorHelp => "settings-toolbar-editor-help",
+            Row::ToolbarEditor => "settings-toolbar-editor",
             Row::Effects => "settings-general-effects",
             Row::Parallax => "settings-general-parallax",
             Row::ParallaxEnabled => "settings-general-parallax-enabled",
@@ -2052,7 +2077,7 @@ impl Rows {
     }
 
     /// The option count and choice of the display and resolution rows for `settings`.
-    fn display_choice(&self, row: Row, settings: &Settings) -> (usize, usize) {
+    pub(super) fn display_choice(&self, row: Row, settings: &Settings) -> (usize, usize) {
         let window = &settings.window;
         let Some((shown, sizes)) = self.shown_display(settings) else {
             return (0, 0);
@@ -2187,14 +2212,46 @@ impl Rows {
             return None;
         }
         let kind = self.kind(row, settings);
-        matches!(
-            kind,
+        let widget = match kind {
+            _ if matches!(
+                row,
+                Row::Language | Row::FileAssociations | Row::UpdatesCheck | Row::UpdatesChannel
+            ) =>
+            {
+                RowWidget::Nav
+            }
+            _ if row == Row::Sensitivity && !settings.input.high_precision_mouse => RowWidget::Nav,
+            _ if row == Row::FullscreenSize && settings.window.mode != WindowMode::Fullscreen => {
+                RowWidget::Nav
+            }
+            _ if row == Row::WindowedSize && settings.window.mode != WindowMode::Windowed => {
+                RowWidget::Nav
+            }
+            _ if row == Row::ScreenshotQuality
+                && settings.general.screenshot_format != ScreenshotFormat::Jpeg =>
+            {
+                RowWidget::Nav
+            }
+            _ if row == Row::MinimiseOnFocusLoss
+                && settings.window.mode != WindowMode::Fullscreen =>
+            {
+                RowWidget::Nav
+            }
+            RowKind::Slider { .. } if row == Row::Sensitivity => {
+                match slam_ui::settings_screen::widget_of(kind) {
+                    RowWidget::Slider(slider) => RowWidget::Slider(slider.with_free(true)),
+                    widget => widget,
+                }
+            }
             RowKind::Toggle { .. }
-                | RowKind::Slider { .. }
-                | RowKind::Dropdown { .. }
-                | RowKind::Segmented { .. }
-        )
-        .then(|| slam_ui::settings_screen::widget_of(kind))
+            | RowKind::Slider { .. }
+            | RowKind::Rate { .. }
+            | RowKind::Dropdown { options: 1.., .. }
+            | RowKind::Segmented { .. }
+            | RowKind::SegmentedBare { .. } => slam_ui::settings_screen::widget_of(kind),
+            _ => RowWidget::Nav,
+        };
+        Some(widget)
     }
 
     /// The widget of row `row` with the values of `settings`, for the quick settings of the
@@ -2268,8 +2325,8 @@ impl Rows {
                 Channel::ALL.len(),
                 Channel::ALL.iter().position(|c| *c == s.updates.channel),
             ),
-            Row::NotFullscreenNote | Row::BufferLatency => RowKind::Note,
-            Row::SkinPreview => RowKind::Strip,
+            Row::NotFullscreenNote | Row::BufferLatency | Row::ToolbarEditorHelp => RowKind::Note,
+            Row::SkinPreview | Row::ToolbarEditor => RowKind::Strip,
             Row::SkinActions => RowKind::SkinActions,
             Row::UpdatesVersion => RowKind::Status {
                 tones: &super::updates::BADGE_TONES,
@@ -3803,14 +3860,36 @@ mod tests {
         let (rows, settings) = rows();
         assert!(Row::MenuCursor.pinnable());
         assert!(Row::MasterVolume.pinnable());
-        for row in [Row::Skin, Row::Device, Row::Language, Row::LeftKey1] {
+        for row in [
+            Row::ResetKeys,
+            Row::NotFullscreenNote,
+            Row::BufferLatency,
+            Row::SkinActions,
+        ] {
             assert!(!row.pinnable(), "{row:?}");
             assert!(rows.pin_widget(row, &settings).is_none());
         }
-        // Buttons and notes are not pinnable whatever the table says.
-        for row in [Row::SongsFolder, Row::ResetKeys, Row::NotFullscreenNote] {
-            assert!(rows.pin_widget(row, &settings).is_none(), "{row:?}");
+        for row in [
+            Row::Skin,
+            Row::Device,
+            Row::Display,
+            Row::Sensitivity,
+            Row::DrawHz,
+            Row::ConfigureTablet,
+            Row::LeftKey1,
+            Row::Language,
+        ] {
+            assert!(row.pinnable(), "{row:?}");
+            assert!(rows.pin_widget(row, &settings).is_some());
         }
+        assert_eq!(
+            rows.pin_widget(Row::Language, &settings),
+            Some(RowWidget::Nav)
+        );
+        assert_eq!(
+            rows.pin_widget(Row::KeyBindings, &settings),
+            Some(RowWidget::Nav)
+        );
         assert!(matches!(
             rows.pin_widget(Row::MenuCursor, &settings),
             Some(RowWidget::Dropdown(_) | RowWidget::Segmented(_))
@@ -4377,7 +4456,7 @@ mod tests {
         let specs = rows.specs(&s);
         assert_eq!(Row::ColourScheme.section(), section::DESIGN);
         assert_eq!(Row::Design.section(), section::LAYOUT);
-        assert!(!Row::Design.pinnable());
+        assert!(Row::Design.pinnable());
         assert_eq!(
             choice_kind(specs[index(Row::Design)].kind),
             RowKind::NavTo {
@@ -5200,7 +5279,7 @@ mod tests {
             choice_kind(rows.specs(&settings)[index(Row::PinnedStyle)].kind),
             RowKind::Dropdown {
                 options: PinnedStyle::ALL.len(),
-                selected: 0,
+                selected: 2,
             }
         );
         for (row, value) in [(Row::ToolbarTransparency, 35.0), (Row::ToolbarBlur, 50.0)] {
@@ -5747,7 +5826,10 @@ mod tests {
             Row::UpdatesPage,
         ] {
             assert_eq!(row.section(), section::GENERAL, "{row:?}");
-            assert!(!row.pinnable());
+            assert_eq!(
+                row.pinnable(),
+                matches!(row, Row::UpdatesCheck | Row::UpdatesChannel)
+            );
         }
         let specs = rows.specs(&s);
         assert!(matches!(

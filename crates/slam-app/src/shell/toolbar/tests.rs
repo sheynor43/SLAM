@@ -3,7 +3,7 @@
 
 use slam_ui::screen::TRANSITION_NS;
 use slam_ui::toast::ToastFrame;
-use slam_ui::toolbar::{PinnedStyle, ToolbarFrame, ToolbarStyle};
+use slam_ui::toolbar::{PinnedStyle, ToolbarEvent, ToolbarFrame, ToolbarStyle};
 
 use super::super::*;
 use super::MusicCommands;
@@ -12,12 +12,15 @@ const LATER: u64 = 10 * TRANSITION_NS;
 
 fn settings(pins: &[&str]) -> Settings {
     let mut settings = Settings::default();
+    settings.general.pinned_style = PinnedStyle::Icons;
     settings.general.pinned_settings = pins.iter().map(|p| (*p).to_owned()).collect();
     settings
 }
 
 fn state(pins: &[&str]) -> ShellState {
-    ShellState::new(Theme::default(), 1280.0, 720.0, 1.0).with_settings(settings(pins))
+    let settings = settings(pins);
+    ShellState::new(interface_theme(&settings, &settings), 1280.0, 720.0, 1.0)
+        .with_settings(settings)
 }
 
 fn key(scancode: u16) -> InputEvent {
@@ -267,9 +270,12 @@ fn a_right_click_off_the_rows_or_on_a_button_row_pins_nothing() {
         &mut snap,
     );
     assert!(s.live_settings().general.pinned_settings.is_empty());
-    // A row that cannot be pinned: the language dropdown.
-    let language = Row::ALL.iter().position(|r| *r == Row::Language).unwrap();
-    s.toggle_pin(language, LATER);
+    // A status row cannot be pinned.
+    let preview = Row::ALL
+        .iter()
+        .position(|r| *r == Row::SkinPreview)
+        .unwrap();
+    s.toggle_pin(preview, LATER);
     assert!(s.live_settings().general.pinned_settings.is_empty());
 }
 
@@ -706,4 +712,122 @@ fn arrows_go_to_the_screen_without_a_slider_popup() {
     let before = s.live_settings().audio.master_volume;
     s.tick(1, &[key(KEY_LEFT)], &mut snap);
     assert_eq!(s.live_settings().audio.master_volume, before);
+}
+
+#[test]
+fn the_default_shows_only_the_menu_and_the_menu_opens_the_editor() {
+    let settings = Settings::default();
+    let mut settings = settings;
+    let pins = [Row::MenuMusic, Row::ConfigureTablet];
+    settings.general.pinned_settings = pins.map(|row| row.name().to_owned()).into();
+    let mut s = ShellState::new(interface_theme(&settings, &settings), 1280.0, 720.0, 1.0)
+        .with_settings(settings);
+    let mut snap = ShellSnapshot::default();
+    let layout = s.toolbar_layout();
+    assert!(layout.pins().is_empty());
+    let [x, y] = layout.pin_menu.unwrap().centre();
+    s.handle(&[at(x, y), button(MouseButton::Left, true)], LATER);
+    assert!(s.toolbar.pin_menu_open());
+    s.toolbar_event(ToolbarEvent::EditPins, LATER);
+    s.tick(LATER + TRANSITION_NS, &[], &mut snap);
+    let panel = s.settings_screen().unwrap();
+    assert_eq!(
+        panel.page_section(),
+        Some(slam_ui::settings_screen::DESIGN_SECTION)
+    );
+    assert!(s.editor_layout(LATER + TRANSITION_NS).is_some());
+}
+
+#[test]
+fn ctrl_drag_reorders_fixed_items_and_saves_without_opening_them() {
+    let mut s = state(&[VOLUME]);
+    let layout = s.toolbar_layout();
+    let [x, y] = layout.home.centre();
+    s.handle(
+        &[
+            key(KEY_LEFT_CTRL),
+            at(x, y),
+            button(MouseButton::Left, true),
+            at(layout.settings.x + layout.settings.width / 4.0, y),
+            button(MouseButton::Left, false),
+        ],
+        LATER,
+    );
+    let layout = s.toolbar_layout();
+    assert!(layout.home.x < layout.settings.x);
+    assert!(!s.settings_open());
+    let saved = s.take_save_request().expect("the order is saved");
+    assert_eq!(
+        &saved.general.toolbar_order[..3],
+        ["home", "settings", "split"]
+    );
+    assert_eq!(saved.general.pinned_settings, [VOLUME]);
+}
+
+#[test]
+fn the_design_preview_edits_the_icon_and_reorders_without_ctrl() {
+    let mut s = state(&[VOLUME]);
+    let mut snap = ShellSnapshot::default();
+    s.toolbar_event(ToolbarEvent::EditPins, LATER);
+    let now = LATER + TRANSITION_NS;
+    s.tick(now, &[], &mut snap);
+    let editor = s.editor_layout(now).expect("editor revealed");
+    let [x, y] = editor.choices[2].centre();
+    s.handle(
+        &[
+            at(x, y),
+            button(MouseButton::Left, true),
+            button(MouseButton::Left, false),
+        ],
+        now,
+    );
+    s.tick(now + 1, &[], &mut snap);
+    assert_eq!(s.live_settings().general.pinned_icons.get(VOLUME), Some(&2));
+    assert_eq!(
+        snap.toolbar.pin_icons[0],
+        Some(slam_ui::settings_screen::icons::Icon::Headphones)
+    );
+    let [x, y] = editor.bar.home.centre();
+    s.handle(
+        &[
+            at(x, y),
+            button(MouseButton::Left, true),
+            at(editor.bar.settings.x + editor.bar.settings.width / 4.0, y),
+            button(MouseButton::Left, false),
+        ],
+        now + 2,
+    );
+    assert!(s.toolbar_layout().home.x < s.toolbar_layout().settings.x);
+    assert!(s.settings_open());
+    s.close_settings(now + 3);
+    assert_eq!(
+        s.take_save_request().unwrap().general.pinned_icons[VOLUME],
+        2
+    );
+}
+
+#[test]
+fn pin_addition_pulses_for_a_second_and_complex_pins_open_their_page() {
+    use super::customize::row_index;
+    let mut s = state(&[]);
+    let mut snap = ShellSnapshot::default();
+    s.open_settings(0);
+    let row = row_index(Row::ConfigureTablet);
+    s.toggle_pin(row, LATER);
+    s.tick(LATER + 999_999_999, &[], &mut snap);
+    assert_eq!(snap.toolbar.pin_pulse, Some((row as u16, LATER)));
+    s.tick(LATER + 1_000_000_000, &[], &mut snap);
+    assert!(snap.toolbar.pin_pulse.is_none());
+    s.close_settings(LATER + 1_000_000_001);
+    s.tick(LATER + 1_000_000_001 + TRANSITION_NS, &[], &mut snap);
+    s.toolbar_event(ToolbarEvent::OpenPopup { pin: 0 }, LATER + 2_000_000_000);
+    let [x, y] = s.toolbar_layout().popup(0).centre();
+    s.handle(
+        &[at(x, y), button(MouseButton::Left, true)],
+        LATER + 2_000_000_001,
+    );
+    assert_eq!(
+        s.settings_screen().unwrap().page_section(),
+        Some(slam_ui::settings_screen::TABLET_SECTION)
+    );
 }

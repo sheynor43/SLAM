@@ -5,7 +5,10 @@ const W: f32 = 1280.0;
 const H: f32 = 720.0;
 
 fn theme() -> Theme {
-    Theme::default()
+    Theme {
+        pinned_style: PinnedStyle::Icons,
+        ..Theme::default()
+    }
 }
 
 fn layout(pins: usize) -> ToolbarLayout {
@@ -191,13 +194,13 @@ fn glass_shadow_fades_and_grows_only_after_hover() {
     };
     let duration = Theme::ns(theme.control_slide_ms);
     view.push_fill(&mut batch, &layout, &idle, 0, white);
-    assert_eq!(batch.len(), 1);
+    assert_eq!(batch.len(), 2);
     batch.clear();
     view.push_fill(&mut batch, &layout, &hovered, 0, white);
-    assert_eq!(batch.len(), 1);
+    assert_eq!(batch.len(), 2);
     batch.clear();
     view.push_fill(&mut batch, &layout, &hovered, duration / 2, white);
-    assert_eq!(batch.len(), 2);
+    assert_eq!(batch.len(), 3);
     let mid = batch.vertices()[0];
     batch.clear();
     view.push_fill(&mut batch, &layout, &hovered, duration, white);
@@ -213,19 +216,19 @@ fn glass_shadow_fades_and_grows_only_after_hover() {
     assert!(batch.vertices()[0].colour[3] < full.colour[3]);
     batch.clear();
     view.push_fill(&mut batch, &layout, &idle, duration, white);
-    assert_eq!(batch.len(), 2);
+    assert_eq!(batch.len(), 3);
     batch.clear();
     view.push_fill(&mut batch, &layout, &idle, duration * 2, white);
-    assert_eq!(batch.len(), 1);
+    assert_eq!(batch.len(), 2);
 
     view.theme = theme.with_animations(Animations::Off, 1.0);
     batch.clear();
     view.push_fill(&mut batch, &layout, &hovered, duration * 2, white);
-    assert_eq!(batch.len(), 2);
+    assert_eq!(batch.len(), 3);
     view.theme.shadow = 0.0;
     batch.clear();
     view.push_fill(&mut batch, &layout, &hovered, duration * 2, white);
-    assert_eq!(batch.len(), 1);
+    assert_eq!(batch.len(), 2);
 }
 
 #[test]
@@ -607,5 +610,104 @@ fn a_click_outside_commits_the_typed_value_instead_of_closing() {
     assert_eq!(
         bar.press(5.0, 600.0, &layout),
         Some(ToolbarEvent::ClosePopup)
+    );
+}
+
+#[test]
+fn the_fade_fill_keeps_its_gradient_and_only_the_shadow_changes() {
+    use slam_render::{Extent, Origin, atlas::UvRect, textures::TextureId};
+
+    let theme = Theme {
+        toolbar_style: ToolbarStyle::Fade,
+        ..theme()
+    };
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let mut view = ToolbarView::new(registry, theme, &ToolbarLabels::default());
+    let layout = ToolbarLayout::new(W, H, &theme, 0);
+    let white = AtlasRegion {
+        texture: TextureId(0),
+        uv: UvRect::FULL,
+        size: Extent::new(1, 1),
+        origin: Origin::new(0, 0),
+    };
+    let mut batch = ShapeBatch::with_capacity(2);
+    let idle = ToolbarFrame::default();
+    let hovered = ToolbarFrame {
+        bar_hover: true,
+        ..idle
+    };
+    let duration = Theme::ns(theme.control_slide_ms);
+    view.push_fill(&mut batch, &layout, &idle, 0, white);
+    assert_eq!(batch.len(), 1);
+    let alphas: Vec<_> = batch
+        .vertices()
+        .iter()
+        .map(|vertex| vertex.colour[3])
+        .collect();
+    assert!(alphas.iter().copied().any(|a| a < alphas[0]));
+    batch.clear();
+    view.push_fill(&mut batch, &layout, &hovered, 0, white);
+    assert_eq!(batch.len(), 1);
+    batch.clear();
+    view.push_fill(&mut batch, &layout, &hovered, duration, white);
+    assert_eq!(batch.len(), 2);
+    let hover_fill = &batch.vertices()[batch.vertices().len() - alphas.len()..];
+    assert!(
+        hover_fill
+            .iter()
+            .zip(alphas)
+            .all(|(vertex, alpha)| vertex.colour[3] == alpha)
+    );
+}
+
+#[test]
+fn moving_fixed_items_across_the_split_keeps_hit_testing_and_fits_narrow_bars() {
+    let mut order = ToolbarOrder::new([], 2);
+    assert!(order.move_item(Target::Clock, Slot::Item(Target::Settings), false));
+    assert!(order.move_item(Target::Home, Slot::Item(Target::PinMenu), false));
+    let narrow = ToolbarLayout::with_order(
+        220.0,
+        H,
+        &Theme {
+            pinned_style: PinnedStyle::Menu,
+            ..theme()
+        },
+        2,
+        None,
+        &order,
+    );
+    assert!(narrow.clock.x < narrow.settings.x);
+    assert!(narrow.settings.x + narrow.settings.width <= narrow.home.x + 0.01);
+    let [x, y] = narrow.clock.centre();
+    assert_eq!(narrow.drag_target(x, y), Some(Target::Clock));
+    assert!(narrow.pin_menu.unwrap().x > narrow.home.x);
+}
+
+#[test]
+fn the_menu_scrolls_to_pins_offscreen_without_squeezing_controls() {
+    let theme = Theme {
+        pinned_style: PinnedStyle::Menu,
+        widget_height: 170.0,
+        ..theme()
+    };
+    let layout = ToolbarLayout::new(W, H, &theme, MAX_PINS);
+    assert!(layout.menu_visible() < MAX_PINS);
+    let mut bar = with_pins(&[10, 11, 12, 13, 14, 15, 16, 17]);
+    bar.show_pin_menu([Some(toggle()); MAX_PINS], 0);
+    let [x, y] = layout.popup(0).centre();
+    assert!(bar.scroll(MAX_PINS as f32, x, y, &layout));
+    let layout = layout.with_menu_first(bar.pin_menu_first());
+    let last = layout.menu_pins().last().unwrap();
+    assert_eq!(last, MAX_PINS - 1);
+    let row = layout.row(last, 0.0).row(0);
+    let [x, y] = crate::widgets::ToggleLayout::new(row, &theme, layout.scale)
+        .track
+        .centre();
+    assert_eq!(
+        bar.press(x, y, &layout),
+        Some(ToolbarEvent::Changed {
+            row: 17,
+            value: RowValue::Toggle(true)
+        })
     );
 }

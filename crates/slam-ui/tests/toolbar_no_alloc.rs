@@ -80,7 +80,10 @@ fn input_and_drawing_do_not_allocate_once_warm() {
         max_texture_slots: 16,
     };
     let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(limits)).unwrap();
-    let theme = Theme::default();
+    let theme = Theme {
+        pinned_style: slam_ui::toolbar::PinnedStyle::Icons,
+        ..Theme::default()
+    };
     let mut rows = SettingsView::new(Arc::clone(&registry), theme, &specs(), &labels());
     let mut view = ToolbarView::new(
         Arc::clone(&registry),

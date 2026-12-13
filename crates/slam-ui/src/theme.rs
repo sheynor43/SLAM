@@ -1550,7 +1550,7 @@ impl Theme {
             toolbar_gap: 2.0,
             toolbar_fill: p.panel(),
             toolbar_style: crate::toolbar::ToolbarStyle::Solid,
-            pinned_style: crate::toolbar::PinnedStyle::Icons,
+            pinned_style: crate::toolbar::PinnedStyle::default(),
             toolbar_blur_radius: 24.0,
             toolbar_clock_size: typography::LG,
             toolbar_popup_ms: 200.0,

@@ -1,5 +1,6 @@
 //! The settings model and its defaults.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Serialize, Serializer};
@@ -190,6 +191,12 @@ pub struct General {
     /// The names of the settings rows pinned to the menus' toolbar, in the order they show
     /// (ADR-0168), at most [`General::MAX_PINNED`]. Unknown names are dropped on read.
     pub pinned_settings: Vec<String>,
+    /// Alternative icons keyed by the setting's stable name (ADR-0222).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub pinned_icons: BTreeMap<String, u8>,
+    /// Toolbar items and the separator, in the chosen order (ADR-0222).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub toolbar_order: Vec<String>,
     /// The appearance of the menus' top toolbar (ADR-0218). Applies live.
     #[serde(serialize_with = "serialize_toolbar_style")]
     pub toolbar_style: ToolbarStyle,
@@ -256,6 +263,8 @@ impl Default for General {
             screenshot_format: ScreenshotFormat::default(),
             screenshot_quality: DEFAULT_SCREENSHOT_QUALITY,
             pinned_settings: Vec::new(),
+            pinned_icons: BTreeMap::new(),
+            toolbar_order: Vec::new(),
             toolbar_style: ToolbarStyle::default(),
             pinned_style: PinnedStyle::default(),
             toolbar_transparency: DEFAULT_TRANSPARENCY,

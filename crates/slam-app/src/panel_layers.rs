@@ -23,12 +23,12 @@ pub fn clip_rect(rect: &Rect) -> ScissorRect {
 }
 
 /// The layers of the panel's quads: the panel itself, the clipped list, what lies over the
-/// list, and the skin preview's sprites (`preview_from` is where they start in the shapes;
-/// they write no text) over the strip, clipped to the list as well. `end` is the shape and
+/// list, and the preview's artwork (`preview_from` is its start), clipped to the list as well.
+/// `end` is the shape and
 /// text counts after everything.
 pub fn panel_layers(
     split: &PanelLayers,
-    preview_from: u32,
+    preview_from: (u32, u32),
     end: (u32, u32),
 ) -> [PanelLayer; PANEL_LAYER_COUNT] {
     let clip = Some(clip_rect(&split.clip));
@@ -44,8 +44,8 @@ pub fn panel_layers(
             clip,
         },
         PanelLayer {
-            shapes_end: preview_from,
-            text_end: end.1,
+            shapes_end: preview_from.0,
+            text_end: preview_from.1,
             clip: None,
         },
         PanelLayer {
@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn the_layers_are_contiguous_and_ordered() {
-        let layers = panel_layers(&split(), 55, (60, 80));
+        let layers = panel_layers(&split(), (55, 80), (60, 80));
         let mut from = (0, 0);
         for layer in layers {
             assert!(layer.shapes_end >= from.0 && layer.text_end >= from.1);
@@ -86,7 +86,7 @@ mod tests {
 
     #[test]
     fn only_the_list_and_the_preview_are_clipped_to_the_viewport() {
-        let layers = panel_layers(&split(), 55, (60, 80));
+        let layers = panel_layers(&split(), (55, 80), (60, 80));
         let clip = ScissorRect::from_f32(100.4, 200.0, 300.2, 400.0);
         assert_eq!(
             clip,
@@ -103,7 +103,7 @@ mod tests {
 
     #[test]
     fn the_preview_layer_has_no_text() {
-        let layers = panel_layers(&split(), 55, (60, 80));
+        let layers = panel_layers(&split(), (55, 80), (60, 80));
         assert_eq!(layers[3].text_end, layers[2].text_end);
         assert_eq!(layers[2].shapes_end, 55);
     }

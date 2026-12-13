@@ -94,6 +94,7 @@ fn full() -> Resolved {
 
 fn placement(content_y: f32, opacity: f32) -> StripPlacement {
     StripPlacement {
+        row: 0,
         rect: strip(468.0),
         content: Rect {
             x: 0.0,

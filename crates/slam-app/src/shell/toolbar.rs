@@ -13,6 +13,10 @@ use slam_ui::toolbar::{
 use super::*;
 use crate::menu_sounds::MenuSound;
 
+mod customize;
+pub(super) use customize::Drag;
+use customize::row_index;
+
 /// What the toolbar's music player asked of the menu music since the shell last took it
 /// (ADR-0178). A seek keeps the latest position of a drag.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -27,13 +31,15 @@ pub struct MusicCommands {
 impl ShellState {
     /// Where the toolbar's parts are in the window.
     fn toolbar_layout(&self) -> ToolbarLayout {
-        ToolbarLayout::with_inline(
+        ToolbarLayout::with_order(
             self.size[0],
             self.size[1],
             &self.theme,
             self.toolbar.pins().len(),
             self.toolbar.inline_pin(),
+            &self.toolbar_order(),
         )
+        .with_menu_first(self.toolbar.pin_menu_first())
     }
 
     fn pin_widgets(&self) -> [Option<RowWidget>; MAX_PINS] {
@@ -325,6 +331,8 @@ impl ShellState {
                 self.popup_editing = true;
                 self.toolbar.show_pin_menu(widgets, now_ns);
             }
+            ToolbarEvent::EditPins => self.open_pin_setting(row_index(Row::ToolbarEditor), now_ns),
+            ToolbarEvent::OpenPinSetting { row } => self.open_pin_setting(row, now_ns),
             ToolbarEvent::OpenPopup { pin } => self.open_popup(pin, now_ns),
             ToolbarEvent::OpenInline { pin, x, y } => {
                 self.open_popup(pin, now_ns);
@@ -354,8 +362,57 @@ impl ShellState {
                 if let Some(editing) = &mut self.editing {
                     self.rows.apply(editing, row, value);
                 }
+                match Row::ALL.get(row) {
+                    Some(Row::Skin) => {
+                        let skin = self.live_settings().skin.name.clone();
+                        self.list_presets_for(skin);
+                        self.offer_lazer_layout();
+                        self.sync_open_pins(&[Row::SkinProfile]);
+                    }
+                    Some(Row::Display | Row::ScreenMode) => self.sync_open_pins(&[
+                        Row::FullscreenSize,
+                        Row::WindowedSize,
+                        Row::MinimiseOnFocusLoss,
+                    ]),
+                    Some(Row::HighPrecisionMouse) => self.sync_open_pins(&[Row::Sensitivity]),
+                    Some(Row::ScreenshotFormat) => self.sync_open_pins(&[Row::ScreenshotQuality]),
+                    _ => {}
+                }
             }
         }
+    }
+
+    fn open_pin_setting(&mut self, row: usize, now_ns: u64) {
+        self.close_popup();
+        if !self.settings_allowed() {
+            return;
+        }
+        self.open_settings(now_ns);
+        if let Some(panel) = &mut self.panel {
+            let page = match Row::ALL.get(row) {
+                Some(Row::KeyBindings) => Some(slam_ui::settings_screen::PAGE_SECTION),
+                Some(Row::ConfigureTablet) => Some(slam_ui::settings_screen::TABLET_SECTION),
+                Some(Row::Design) => Some(slam_ui::settings_screen::DESIGN_SECTION),
+                _ => None,
+            };
+            if let Some(page) = page {
+                panel.screen.open_page_at(page);
+            } else {
+                panel.screen.reveal_row(row, &self.settings_layout);
+            }
+        }
+    }
+
+    pub(super) fn sync_open_pins(&mut self, rows: &[Row]) {
+        if !self.toolbar.popup_open() {
+            return;
+        }
+        let mut indices = [usize::MAX; 4];
+        for (index, row) in indices.iter_mut().zip(rows.iter().copied()) {
+            *index = row_index(row);
+        }
+        self.toolbar
+            .update_pin_widgets(self.pin_widgets(), &indices);
     }
 
     fn step_pin(&mut self, pin: usize, increase: bool, now_ns: u64) {
@@ -369,6 +426,7 @@ impl ShellState {
             return;
         };
         let input = match widget {
+            RowWidget::Nav => return,
             RowWidget::Toggle(toggle) if toggle.value() != increase => SettingsInput::Activate,
             RowWidget::Toggle(_) => return,
             RowWidget::Slider(_) if increase => SettingsInput::FineRight,
@@ -474,13 +532,23 @@ impl ShellState {
         let Some(row) = Row::ALL.get(row).copied() else {
             return;
         };
-        let pinnable = self.rows.pin_widget(row, &self.settings).is_some();
+        let pinnable = row.pinnable();
         let Some(editing) = &mut self.editing else {
             return;
         };
         let pins = &mut editing.general.pinned_settings;
         let variant = if let Some(at) = pins.iter().position(|name| name == row.name()) {
             pins.remove(at);
+            editing
+                .general
+                .toolbar_order
+                .retain(|name| name.strip_prefix("pin:") != Some(row.name()));
+            if self
+                .toolbar_pin_pulse
+                .is_some_and(|(pin, _)| pin as usize == row_index(row))
+            {
+                self.toolbar_pin_pulse = None;
+            }
             crate::import::TOAST_UNPINNED
         } else if !pinnable {
             return;
@@ -488,6 +556,8 @@ impl ShellState {
             crate::import::TOAST_PIN_FULL
         } else {
             pins.push(row.name().to_owned());
+            self.toolbar_pin_pulse = Some((row_index(row) as u16, now_ns));
+            self.toolbar_selected_pin = Some(row_index(row) as u16);
             crate::import::TOAST_PINNED
         };
         self.refresh_pins();
@@ -502,6 +572,9 @@ impl ShellState {
             && self.toolbar.pin_menu_open() != self.toolbar_layout().pin_menu.is_some()
         {
             self.close_popup();
+        }
+        if !wanted && !self.settings_open() {
+            self.toolbar_drag = None;
         }
         if !wanted {
             if self.toolbar.popup_open() || self.popup_editing {
@@ -534,6 +607,14 @@ impl ShellState {
         frame.slide = slide;
         frame.follows = followed.is_some();
         frame.now_playing = self.now_playing;
+        if self
+            .toolbar_pin_pulse
+            .is_some_and(|(_, since)| now_ns.saturating_sub(since) >= 1_000_000_000)
+        {
+            self.toolbar_pin_pulse = None;
+        }
+        frame.pin_pulse = self.toolbar_pin_pulse;
+        self.toolbar_design_frame(&mut frame);
         if !self.toolbar.pin_menu_open()
             && matches!(
                 self.theme.pinned_style,

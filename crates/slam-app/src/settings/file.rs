@@ -1,5 +1,6 @@
 //! Reading and writing `slam.toml`.
 
+use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -502,6 +503,36 @@ fn from_table(mut table: Table) -> Loaded {
             ));
         } else {
             settings.general.pinned_settings.push(name);
+        }
+    }
+    let mut pinned_icons: Option<BTreeMap<String, u8>> = None;
+    cx.opt(&mut general, "general", "pinned_icons", &mut pinned_icons);
+    for (name, variant) in pinned_icons.into_iter().flatten() {
+        if variant > 0 && variant < 4 && crate::shell::is_setting_name(&name) {
+            settings.general.pinned_icons.insert(name, variant);
+        } else {
+            cx.warn(format!("general.pinned_icons: invalid icon for \"{name}\""));
+        }
+    }
+    let mut order: Option<Vec<String>> = None;
+    cx.opt(&mut general, "general", "toolbar_order", &mut order);
+    for name in order.into_iter().flatten() {
+        let known = matches!(
+            name.as_str(),
+            "settings" | "home" | "player" | "clock" | "notifications" | "pins" | "split"
+        ) || name.strip_prefix("pin:").is_some_and(|pin| {
+            settings
+                .general
+                .pinned_settings
+                .iter()
+                .any(|name| name == pin)
+        });
+        if known && !settings.general.toolbar_order.contains(&name) {
+            settings.general.toolbar_order.push(name);
+        } else {
+            cx.warn(format!(
+                "general.toolbar_order: invalid or duplicate item \"{name}\""
+            ));
         }
     }
     let mut toolbar_style: Option<String> = None;
