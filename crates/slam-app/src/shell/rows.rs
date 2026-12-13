@@ -34,6 +34,36 @@ use slam_ui::toolbar::{PinnedStyle, ToolbarStyle};
 use slam_ui::volume::{Edge, MeterStyle};
 use slam_ui::widgets::{ButtonIcon, MAX_SEGMENTS};
 
+fn toolbar_icon_labels() -> impl Iterator<Item = (Icon, &'static str)> {
+    [
+        (Icon::Gear, "toolbar-icon-gear"),
+        (Icon::Audio, "toolbar-icon-audio"),
+        (Icon::Offset, "toolbar-icon-clock"),
+        (Icon::Keys, "toolbar-icon-keys"),
+        (Icon::Layout, "toolbar-icon-layout"),
+        (Icon::Skin, "toolbar-icon-skin"),
+        (Icon::Frame, "toolbar-icon-gauge"),
+        (Icon::Gameplay, "toolbar-icon-gameplay"),
+        (Icon::Library, "toolbar-icon-folder"),
+        (Icon::Feedback, "toolbar-icon-feedback"),
+        (Icon::Tablet, "toolbar-icon-tablet"),
+        (Icon::Note, "toolbar-icon-note"),
+        (Icon::Pin, "toolbar-icon-pin"),
+        (Icon::Centre, "toolbar-icon-target"),
+        (Icon::Sun, "toolbar-icon-sun"),
+        (Icon::Moon, "toolbar-icon-moon"),
+        (Icon::Contrast, "toolbar-icon-contrast"),
+        (Icon::Sliders, "toolbar-icon-sliders"),
+        (Icon::Wave, "toolbar-icon-wave"),
+        (Icon::Headphones, "toolbar-icon-headphones"),
+        (Icon::Cursor, "toolbar-icon-cursor"),
+        (Icon::Layers, "toolbar-icon-layers"),
+        (Icon::Link, "toolbar-icon-link"),
+        (Icon::Monitor, "toolbar-icon-monitor"),
+    ]
+    .into_iter()
+}
+
 /// Sections, in order; the keys of their names are in [`SECTION_KEYS`].
 const SECTION_KEYS: [&str; 10] = [
     "settings-section-general",
@@ -3238,7 +3268,11 @@ impl Rows {
         for (i, row) in Row::ALL.iter().enumerate() {
             screen.set_changed(i, self.is_changed(i, settings));
             screen.set_short_hint(i, self.short_hints.get(i).copied().unwrap_or(false));
-            screen.set_grow(i, self.grows.get(i).copied().unwrap_or_default());
+            let mut grow = self.grows.get(i).copied().unwrap_or_default();
+            if *row == Row::ToolbarEditor {
+                grow.label += slam_ui::toolbar::EDITOR_EXTRA_CELLS;
+            }
+            screen.set_grow(i, grow);
             if let Some(options) = self.option_grows.get(i) {
                 screen.set_option_grows(i, Arc::clone(options));
             }
@@ -3658,6 +3692,9 @@ impl Rows {
                 .into_owned()
         };
         SettingsLabels {
+            toolbar_icons: toolbar_icon_labels()
+                .map(|(icon, key)| (icon, text(key)))
+                .collect(),
             results: (0..=slam_ui::settings_screen::MAX_ROWS)
                 .map(count)
                 .collect(),

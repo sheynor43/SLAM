@@ -560,6 +560,9 @@ impl ShellState {
             self.toolbar_selected_pin = Some(row_index(row) as u16);
             crate::import::TOAST_PINNED
         };
+        if variant != crate::import::TOAST_PIN_FULL {
+            self.toolbar_pin_feedback = Some((row_index(row), now_ns));
+        }
         self.refresh_pins();
         self.toast.show_variant(variant, now_ns);
     }

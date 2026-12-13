@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use slam_play::FpsView;
 use slam_text::FontRegistry;
-use slam_ui::curtain::Curtain;
 use slam_ui::i18n::{FALLBACK_LANGUAGE, Localizer};
 use slam_ui::menu::{MenuLabels, MenuView};
 use slam_ui::results::{ResultsLabels, ResultsView, StatKind};
@@ -262,22 +261,17 @@ impl Numbered for Box<InterfaceViews> {
     }
 }
 
-/// The draw thread's side of a switch: closes the curtain for each new switch, holds views
-/// until it is closed and opens it once those of the last switch show (ADR-0091).
-/// Does not allocate.
+/// Keeps the screen visible until the background thread has prepared the views for the
+/// latest snapshot (ADR-0223). Neither switching nor returning old views allocates here.
 pub struct LanguageSwap<V> {
-    curtain: Curtain,
-    /// Views that arrived while the curtain was not closed yet.
     held: Option<V>,
-    /// The last switch the curtain closed for, and the one whose views show.
     seen: u64,
     shown: u64,
 }
 
 impl<V: Numbered> Default for LanguageSwap<V> {
-    fn default() -> LanguageSwap<V> {
-        LanguageSwap {
-            curtain: Curtain::new(),
+    fn default() -> Self {
+        Self {
             held: None,
             seen: 0,
             shown: 0,
@@ -286,45 +280,29 @@ impl<V: Numbered> Default for LanguageSwap<V> {
 }
 
 impl<V: Numbered> LanguageSwap<V> {
-    /// Takes the snapshot's switch number at `now_ns` and the newest views that `arrived`;
-    /// returns views they replace, to give back.
-    /// Views of a switch the snapshot has not shown yet close the curtain for it too: the
-    /// two may arrive in either order.
-    pub fn receive(&mut self, now_ns: u64, switch: u64, arrived: Option<V>) -> Option<V> {
-        let newest = arrived
-            .as_ref()
-            .map_or(switch, |views| views.switch().max(switch));
-        if newest > self.seen {
-            self.seen = newest;
-            self.curtain.close(now_ns);
+    pub fn receive(&mut self, switch: u64, arrived: Option<V>) -> Option<V> {
+        self.seen = self.seen.max(switch);
+        let views = arrived?;
+        let generation = views.switch();
+        if generation < self.seen
+            || generation <= self.shown
+            || self
+                .held
+                .as_ref()
+                .is_some_and(|held| held.switch() >= generation)
+        {
+            return Some(views);
         }
-        arrived.and_then(|views| self.held.replace(views))
+        self.held.replace(views)
     }
 
-    /// The views to swap in now: behind the closed curtain, or at once when it is not shown.
     pub fn take(&mut self) -> Option<V> {
-        if !(self.curtain.is_closed() || !self.curtain.is_shown()) {
+        if self.held.as_ref()?.switch() != self.seen {
             return None;
         }
         let views = self.held.take()?;
         self.shown = views.switch();
         Some(views)
-    }
-
-    /// Moves the curtain on to `now_ns`: it opens once the last switch's views show and
-    /// `glyphs_pending` (asked only while closed) says their glyphs are made.
-    pub fn advance(&mut self, now_ns: u64, glyphs_pending: impl FnOnce() -> usize) {
-        let ready = self.curtain.is_closed() && self.shown == self.seen && glyphs_pending() == 0;
-        self.curtain.advance(now_ns, ready);
-    }
-
-    /// Takes the curtain's animation lengths from `theme` (ADR-0210).
-    pub fn set_motion(&mut self, theme: &Theme) {
-        self.curtain.set_motion(theme);
-    }
-
-    pub fn curtain(&self) -> &Curtain {
-        &self.curtain
     }
 }
 

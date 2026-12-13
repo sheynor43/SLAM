@@ -711,3 +711,17 @@ fn the_menu_scrolls_to_pins_offscreen_without_squeezing_controls() {
         })
     );
 }
+
+#[test]
+fn the_anchored_card_has_a_separate_heading_and_a_full_width_control() {
+    let layout = layout(1);
+    let controls = layout.row(0, 0.0);
+    let close = layout.header_close(0, 0.0);
+    assert!(close.y + close.height <= controls.row(0).y + 0.01);
+    assert_eq!(controls.label(0).width, 0.0);
+    assert_eq!(controls.widget(0), controls.row(0));
+    let mut bar = with_pins(&[9]);
+    bar.show_popup(0, toggle(), 0);
+    let [x, y] = centre(&close);
+    assert_eq!(bar.press(x, y, &layout), Some(ToolbarEvent::ClosePopup));
+}

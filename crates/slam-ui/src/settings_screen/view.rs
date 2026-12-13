@@ -283,6 +283,7 @@ pub struct KeyLabels {
 /// The screen's localised texts, already formatted.
 #[derive(Clone, Debug, Default)]
 pub struct SettingsLabels {
+    pub toolbar_icons: Vec<(icons::Icon, String)>,
     /// The screen's title, and the line under it.
     pub title: String,
     pub subtitle: String,
@@ -461,6 +462,12 @@ pub(super) fn push_row_state(
             theme,
             scale,
         );
+    }
+}
+
+fn apply_pin_feedback(text: &mut SpriteBatch, feedback: Option<(usize, Affine)>) {
+    if let Some((first, transform)) = feedback {
+        text.transform_from(first, &transform, [1.0; 4]);
     }
 }
 
@@ -914,6 +921,7 @@ pub struct SettingsView {
     marks_seen: SearchQuery,
     /// Where the sprite strip was drawn by the last [`Self::push`].
     strip: Option<StripPlacement>,
+    toolbar_editor: crate::toolbar::EditorView,
     /// Per row of the key bindings page: the text of its conflict, laid out; and the texts
     /// of the snapshot they were made from.
     conflict_lines: Vec<Line>,
@@ -1124,6 +1132,27 @@ pub fn measure_rows(
             if matches!(spec.kind, RowKind::SkinActions) {
                 return SkinActionsView::measure(Arc::clone(&registry), layout, row);
             }
+            if matches!(spec.kind, RowKind::Hold) {
+                let text = if row.button.is_empty() {
+                    &row.label
+                } else {
+                    &row.button
+                };
+                let button = ButtonView::new(Arc::clone(&registry), theme, text, row.icon);
+                let mut button = if row.centred {
+                    button.centred(row.external)
+                } else {
+                    button.left_aligned(row.external)
+                }
+                .with_wrap();
+                let bounds = layout.button(0);
+                button.fit(&ButtonLayout::new(bounds, scale));
+                let extra = (button.label_height() + 2.0 * scale - bounds.height).max(0.0);
+                return Grow {
+                    value: (extra / layout.cell().max(f32::EPSILON)).ceil() as u8,
+                    ..Grow::default()
+                };
+            }
             if matches!(spec.kind, RowKind::Note) {
                 let mut line = Line::new(&row.label);
                 type_setter.lay_out_wrapped(&mut line, caption, inner);
@@ -1308,6 +1337,8 @@ impl SettingsView {
                         // A button that shows a value, such as a folder path.
                         RowView::Action(if row.shows_value {
                             view.with_tail_cut(VALUE_CAPACITY)
+                        } else if matches!(spec.kind, RowKind::Hold) {
+                            view.with_wrap()
                         } else {
                             view
                         })
@@ -1601,6 +1632,7 @@ impl SettingsView {
             marks: vec![RowMarks::default(); rows.len()],
             marks_seen: SearchQuery::default(),
             strip: None,
+            toolbar_editor: crate::toolbar::EditorView::new(&labels.toolbar_icons),
             conflict_lines: Vec::new(),
             conflicts_seen: Arc::from([]),
             hint_full: (0..rows.len())
@@ -1809,6 +1841,21 @@ impl SettingsView {
         self.lay_out_for(panel, height);
     }
 
+    /// Keeps the active list and pointer animations when the worker replaces the layout.
+    pub fn carry_motion(&mut self, old: &mut Self) {
+        self.last_push_ns = old.last_push_ns;
+        self.wave_start_ns = old.wave_start_ns;
+        self.last_page = old.last_page;
+        self.page_move = old.page_move;
+        self.tabs_ready = old.tabs_ready;
+        self.tab_lit = old.tab_lit;
+        self.tab_bar = old.tab_bar;
+        self.tab_marker = old.tab_marker;
+        self.toolbar_editor.carry_motion(&old.toolbar_editor);
+        std::mem::swap(&mut self.prev, &mut old.prev);
+        std::mem::swap(&mut self.ghost, &mut old.ghost);
+    }
+
     /// Draws the list at once, as it is after the panel's opening motion.
     pub fn disable_wave(&mut self) {
         self.wave_on = false;
@@ -1865,15 +1912,18 @@ impl SettingsView {
         else {
             return;
         };
-        push_left(
-            text,
-            label,
-            &layout.label(0),
-            pad,
-            faded(theme.text, opacity),
-            glyphs,
-            &theme,
-        );
+        let caption = layout.label(0);
+        if caption.width > 0.0 {
+            push_left(
+                text,
+                label,
+                &caption,
+                pad,
+                faded(theme.text, opacity),
+                glyphs,
+                &theme,
+            );
+        }
         if matches!(widget, RowWidget::Nav) {
             let arrow = Rect {
                 x: layout.row(0).x + layout.row(0).width - 24.0 * scale,
@@ -2141,6 +2191,10 @@ impl SettingsView {
         let Frame { width, height } = self.frame;
         self.layout = SettingsLayout::new(width, height, &self.theme);
         let scale = self.layout.scale;
+        let editor_width = self.layout.inner(0, STRIP_CELLS).width;
+        self.toolbar_editor
+            .lay_out(&mut self.type_setter, &self.theme, scale, editor_width);
+
         let text = self.theme.caption_size * scale;
         // Every text class has one size: a name that does not fit its column is cut with
         // an ellipsis (ADR-0173, ADR-0210).
@@ -2464,6 +2518,7 @@ impl SettingsView {
                 .flatten()
                 .map(|tip| tip.request_glyphs(glyphs))
                 .sum::<usize>()
+            + self.toolbar_editor.pending(glyphs)
             + self
                 .views
                 .iter()
@@ -3265,6 +3320,23 @@ impl SettingsView {
         }
     }
 
+    fn pin_press(snapshot: &SettingsSnapshot, now: u64, theme: &Theme) -> Option<(usize, f32)> {
+        let (row, since) = snapshot.pin_feedback?;
+        if theme.animations != Animations::Full {
+            return None;
+        }
+        let t = progress(since, now, Theme::ns(theme.control_slide_ms * 1.5));
+        if t >= 1.0 {
+            return None;
+        }
+        let wave = if t < 0.34 {
+            (t / 0.34).min(1.0)
+        } else {
+            1.0 - ease_out_back((t - 0.34) / 0.66)
+        };
+        Some((row, 1.0 - 0.07 * wave))
+    }
+
     /// The list: section headers, cards and rows of `snapshot` as `layout` places them.
     /// `ghost`: the list that a page transition fades out, drawn as it was and without
     /// touching what the live list animates. Returns what is drawn over the rows' texts.
@@ -3534,7 +3606,10 @@ impl SettingsView {
             self.row_band(snapshot, layout, now_ns)
         };
         let mut row_card = 0_usize;
+        let press = Self::pin_press(snapshot, now_ns, &theme).filter(|_| !ghost);
+        let mut pressed_text = None;
         for i in 0..snapshot.len.min(self.meta.len()) {
+            apply_pin_feedback(text, pressed_text.take());
             let slot = usize::from(snapshot.slots[i]);
             if snapshot.hidden[i] {
                 continue;
@@ -3578,13 +3653,60 @@ impl SettingsView {
                 continue;
             }
             if matches!(self.views[i], RowView::Strip) {
-                if !ghost && layout.touches(slot, cells) {
-                    self.push_strip(shapes, white, layout, i, snapshot, opacity);
+                if layout.touches(slot, cells) {
+                    if let Some((_, editor)) = snapshot.toolbar_editor.filter(|(row, _)| *row == i)
+                    {
+                        let rect = layout.inner(slot, cells);
+                        draw(
+                            shapes,
+                            white,
+                            &rect,
+                            faded(theme.bg[0], opacity),
+                            Look::Round,
+                            &theme,
+                            scale,
+                        );
+                        let order = editor.order.unwrap_or_else(|| {
+                            crate::toolbar::ToolbarOrder::new([], usize::from(editor.count))
+                        });
+                        let bounds = crate::toolbar::EditorLayout::new(
+                            rect,
+                            layout.content(),
+                            screen.height,
+                            &theme,
+                            &order,
+                            usize::from(editor.count),
+                        );
+                        let label = editor
+                            .selected
+                            .and_then(|pin| self.labels.get(usize::from(editor.pins[pin])));
+                        self.toolbar_editor.push(
+                            shapes,
+                            text,
+                            glyphs,
+                            &editor,
+                            label,
+                            &bounds,
+                            &theme,
+                            opacity,
+                            (!ghost).then_some(snapshot.pointer),
+                            white,
+                            now_ns,
+                        );
+                    } else if !ghost {
+                        self.push_strip(shapes, white, layout, i, snapshot, opacity);
+                    }
                 }
                 continue;
             }
             if !layout.touches(slot, cells) {
                 continue;
+            }
+            if let Some((row, size)) = press
+                && row == i
+            {
+                let centre = layout.inner(slot, cells).centre();
+                pressed_text = Some((text.len(), Affine::about(centre, size, 0.0, [0.0; 2])));
             }
             // The settings of an open filter are rows like any: they fade in with it.
             let opacity = if snapshot.subs[i] == 2 {
@@ -3694,7 +3816,7 @@ impl SettingsView {
             match &mut self.views[i] {
                 RowView::Action(view) => {
                     // A big button: no name above it, its own focus ring and hold bar.
-                    let bounds = ButtonLayout::new(layout.button(slot), scale);
+                    let bounds = ButtonLayout::new(layout.button_g(slot, grow), scale);
                     let mut state = match &snapshot.widgets[i] {
                         RowWidget::Hold(held) => *held,
                         RowWidget::Primary => Button::new(ButtonKind::Primary),
@@ -4027,6 +4149,7 @@ impl SettingsView {
                 }
             }
         }
+        apply_pin_feedback(text, pressed_text);
         if !ghost && !self.indicator_drawn {
             self.indicator.live = false;
             if band.fade > 0.0 {

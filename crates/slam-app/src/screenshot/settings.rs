@@ -1306,6 +1306,16 @@ fn toolbar_pin_customization_frames() {
                     .write_png(&output.join(format!("{name}.png")))
                     .map_err(|err| err.to_string())?;
             }
+            let icons_theme = Theme { pinned_style: PinnedStyle::Icons, ..theme };
+            let (mut card_scene, _) = build_in(device, icons_theme, size, "ru")?;
+            bar.close_popup();
+            bar.show_popup(0, rows.pin_widget(pins[0], &settings).unwrap(), 0);
+            let mut card = bar.frame(true, 13 * 60 + 58);
+            card.pin_icons[0] = Some(pins[0].pin_icons()[0]);
+            card_scene.toolbar = Some((ToolbarView::new(Arc::clone(&registry), icons_theme, &labels), card));
+            shoot_frame(device, &mut gpu, &mut card_scene, size)?
+                .write_png(&output.join("toolbar-anchored-card.png"))
+                .map_err(|err| err.to_string())?;
             let (mut scene, _) = build_in(device, theme, size, "ru")?;
             let mut driver = Driver {
                 shell: ShellState::new(theme, width, height, 1.0)
@@ -1331,6 +1341,53 @@ fn toolbar_pin_customization_frames() {
             scene.clock = driver.now;
             shoot_frame(device, &mut gpu, &mut scene, size)?
                 .write_png(&output.join("design-toolbar-editor.png"))
+                .map_err(|err| err.to_string())?;
+            let mut snapshot = std::mem::take(&mut scene.snapshot);
+            let one_third = Theme::ns(scene.theme.settings_page_ms) / 3;
+            scene.frozen = true;
+            scene.clock += FRAME_NS;
+            driver.press(&[KEY_ESCAPE], &mut snapshot);
+            scene.snapshot = snapshot.clone();
+            shoot_frame(device, &mut gpu, &mut scene, size)?;
+            scene.clock += one_third;
+            shoot_frame(device, &mut gpu, &mut scene, size)?
+                .write_png(&output.join("design-toolbar-leaving.png"))
+                .map_err(|err| err.to_string())?;
+
+            driver.focus_row(Row::Design, &mut snapshot)?;
+            driver.settle(&mut snapshot);
+            scene.snapshot = snapshot.clone();
+            scene.clock += SETTLE_NS;
+            shoot_frame(device, &mut gpu, &mut scene, size)?;
+            driver.press(&[KEY_ENTER], &mut snapshot);
+            driver.settle(&mut snapshot);
+            scene.snapshot = snapshot.clone();
+            scene.clock += FRAME_NS;
+            shoot_frame(device, &mut gpu, &mut scene, size)?;
+            scene.clock += one_third;
+            shoot_frame(device, &mut gpu, &mut scene, size)?
+                .write_png(&output.join("design-toolbar-entering.png"))
+                .map_err(|err| err.to_string())?;
+
+            driver.press(&[KEY_ESCAPE], &mut snapshot);
+            driver.focus_row(Row::ResetAll, &mut snapshot)?;
+            driver.settle(&mut snapshot);
+            driver.now = driver.now.max(scene.clock + SETTLE_NS);
+            let row = Row::ResetAll as usize;
+            let panel = &snapshot.panel.as_ref().unwrap().settings;
+            let bounds = slam_ui::settings_screen::panel::panel_layout(width, height, &theme)
+                .scrolled(panel.scroll)
+                .button_g(usize::from(panel.slots[row]), panel.grow[row]);
+            let [x, y] = bounds.centre();
+            driver.tick(&[mouse(x, y), button(true)], &mut snapshot);
+            let held_at = driver.now;
+            driver.tick(&[], &mut snapshot);
+            assert!(matches!(snapshot.panel.as_ref().unwrap().settings.widgets[row], slam_ui::settings_screen::RowWidget::Hold(button) if button.is_pressed()));
+            scene.snapshot = snapshot;
+            scene.clock = held_at + 100_000_000;
+            scene.settings.disable_wave();
+            shoot_frame(device, &mut gpu, &mut scene, size)?
+                .write_png(&output.join("ru-reset-held.png"))
                 .map_err(|err| err.to_string())?;
             Ok(())
         })();
@@ -1924,25 +1981,9 @@ fn draw_panel(
         );
         let preview_from = (scene.shapes.len() as u32, scene.text.len() as u32);
         if let Some(strip) = scene.settings.strip() {
-            if strip.row == ShellState::toolbar_editor_row() {
-                if let Some((view, frame)) = &scene.toolbar {
-                    view.push_editor(
-                        &mut scene.shapes,
-                        &mut scene.text,
-                        &mut scene.glyphs,
-                        &scene.settings,
-                        frame,
-                        strip,
-                        height,
-                        gpu.white,
-                        scene.clock,
-                    );
-                }
-            } else {
-                scene
-                    .preview
-                    .push(&mut scene.shapes, &strip, &scene.snapshot.skin_preview);
-            }
+            scene
+                .preview
+                .push(&mut scene.shapes, &strip, &scene.snapshot.skin_preview);
         }
         let end = (scene.shapes.len() as u32, scene.text.len() as u32);
         let layers = crate::panel_layers::panel_layers(&layers, preview_from, end);

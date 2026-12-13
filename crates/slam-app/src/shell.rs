@@ -155,13 +155,12 @@ const MAX_TEXTURES: usize = 16
     + crate::skin_preview::MAX_PREVIEW_TEXTURES as usize;
 /// Rectangles of one frame: the buttons or rows of up to two layers (each a few layers deep,
 /// ADR-0136), the FPS counter's
-/// box, two backgrounds of each layer, the language curtain (ADR-0091) and the intro's
+/// box, two backgrounds of each layer and the intro's
 /// black (ADR-0114).
 const MAX_SHAPES: usize = 1024
     + crate::play::fps::MAX_FPS_SHAPES
     + 1
     + 2 * MAX_LAYERS
-    + slam_ui::curtain::MAX_SPRITES
     + 1
     + crate::menu_cursor::MAX_MENU_CURSOR_SHAPES
     + crate::skin_preview::MAX_PREVIEW_SHAPES
@@ -390,8 +389,7 @@ pub struct ShellSnapshot {
     /// The display lists the settings screen shows (ADR-0072).
     pub display_generation: u64,
     pub display_selection: usize,
-    /// How many language switches asked for views so far: a new one closes the curtain
-    /// (ADR-0091).
+    /// Generation of the layout and language the interface is showing (ADR-0223).
     pub language_switch: u64,
     /// The settings panel over the screens, while it shows.
     pub panel: Option<PanelView>,
@@ -534,6 +532,7 @@ pub struct ShellState {
     toolbar_drag: Option<toolbar::Drag>,
     toolbar_selected_pin: Option<u16>,
     toolbar_pin_pulse: Option<(u16, u64)>,
+    toolbar_pin_feedback: Option<(usize, u64)>,
     popup_editing: bool,
     /// The screen before play edits a copy of the settings (ADR-0190).
     loader_editing: bool,
@@ -750,6 +749,7 @@ impl ShellState {
             toolbar_drag: None,
             toolbar_selected_pin: None,
             toolbar_pin_pulse: None,
+            toolbar_pin_feedback: None,
             popup_editing: false,
             loader_editing: false,
             loader_dirty: false,
@@ -1770,7 +1770,12 @@ impl ShellState {
         // in force (ADR-0168).
         self.close_popup();
         if let Some(panel) = &mut self.panel {
-            panel.motion.reopen(now_ns);
+            if !panel.motion.is_open() {
+                panel.screen.close_page();
+                panel.pressed_outside = false;
+                panel.motion.reopen(now_ns);
+                self.editing = Some(self.settings.clone());
+            }
             return;
         }
         self.editing = Some(self.settings.clone());
@@ -3116,8 +3121,8 @@ impl ShellState {
                 }
                 return;
             }
-            // Each language choice is a switch behind the curtain: a held arrow on the
-            // language row would close it again and again (ADR-0092).
+            // Each language choice rebuilds the interface; a held arrow must not keep
+            // queuing builds while a previous choice is settling (ADR-0223).
             ScreenInput::Repeat(SongSelectInput::Left | SongSelectInput::Right)
                 if Row::ALL.get(panel.screen.focus()) == Some(&Row::Language) =>
             {
@@ -3770,7 +3775,7 @@ impl ShellState {
         {
             // Navigation: the screen goes with the panel, the place in its list stays.
             if let Some(panel) = self.panel.take() {
-                self.settings_position = panel.screen.position();
+                self.settings_position = panel.screen.main_position();
             }
         }
         let layout = self.settings_layout;
@@ -3785,9 +3790,15 @@ impl ShellState {
             let confirmed = panel.screen.tick(now_ns, &layout);
             self.settings_action(confirmed, now_ns);
         }
-        snapshot.panel = self.panel.as_ref().map(|p| PanelView {
-            settings: p.screen.snapshot(),
-            openness: p.motion.openness(now_ns),
+        snapshot.panel = self.panel.as_ref().map(|p| {
+            let mut settings = p.screen.snapshot();
+            settings.toolbar_editor =
+                Some((ShellState::toolbar_editor_row(), snapshot.toolbar.editor()));
+            settings.pin_feedback = self.toolbar_pin_feedback;
+            PanelView {
+                settings,
+                openness: p.motion.openness(now_ns),
+            }
         });
         navigated
     }
@@ -5475,9 +5486,8 @@ impl Shell {
             // The open screen's device list in the new language too.
             self.state.relist_devices();
         }
-        // Another colour scheme or menu scale: the update side lays out at once, the draw
-        // side swaps views laid out with it behind the curtain, as for a language. Without
-        // the thread laying them out the draw side never would: the theme stays.
+        // Update the input layout while the view thread prepares the matching draw layout.
+        // Without that thread the theme stays, so both sides keep the same layout.
         if self.language.lays_out_views() {
             let theme = interface_theme(self.state.live_settings(), self.state.settings());
             self.state.set_theme(theme);
@@ -5838,7 +5848,7 @@ struct View<B: render::Backend> {
     profile_views: Option<crate::skin_builder::ProfileViews>,
     /// Views laid out in a language switched to (ADR-0091).
     languages: Option<LanguageViews>,
-    /// The curtain over a language switch and the views it waits for.
+    /// Prepared interface views waiting for their matching layout generation.
     swap: LanguageSwap<Box<language::InterfaceViews>>,
     /// The menu's texture loader and the song select's background (ADR-0066).
     backgrounds: Option<(TextureUploads, BackgroundFade)>,
@@ -6030,9 +6040,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         if let Some(views) = &mut self.display_views {
             views.receive();
         }
-        let now = info.wait.woke_ns;
         let arrived = self.languages.as_mut().and_then(LanguageViews::take);
-        if let Some(older) = self.swap.receive(now, snapshot.language_switch, arrived)
+        if let Some(older) = self.swap.receive(snapshot.language_switch, arrived)
             && let Some(languages) = &mut self.languages
         {
             languages.give_back(older);
@@ -6051,6 +6060,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             std::mem::swap(&mut self.menu, &mut views.menu);
             std::mem::swap(&mut self.song_select, &mut views.song_select);
             std::mem::swap(&mut self.results, &mut views.results);
+            views.settings.carry_motion(&mut self.settings);
+            views.toolbar.carry_motion(&self.toolbar);
             std::mem::swap(&mut self.settings, &mut views.settings);
             self.fps.swap_view(&mut views.fps);
             std::mem::swap(&mut self.volume, &mut views.volume);
@@ -6062,20 +6073,6 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             self.theme = views.theme;
             languages.give_back(views);
         }
-        self.swap.set_motion(&self.theme);
-        self.swap.advance(now, || {
-            glyphs_pending(
-                &mut self.glyphs,
-                &self.menu,
-                &self.song_select,
-                &self.results,
-                &self.settings,
-                &self.fps,
-                &self.volume,
-                &self.toast,
-                &self.toolbar,
-            )
-        });
         self.glyphs.process(&mut r.device, &mut r.textures);
         self.menu_cursor.process(&mut r.device, &mut r.textures);
         self.ranking.process(&mut r.device, &mut r.textures);
@@ -6564,22 +6561,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             // layer of their own.
             let preview_from = (self.shapes.len() as u32, self.text.len() as u32);
             if let Some(strip) = self.settings.strip() {
-                if strip.row == ShellState::toolbar_editor_row() {
-                    self.toolbar.push_editor(
-                        &mut self.shapes,
-                        &mut self.text,
-                        &mut self.glyphs,
-                        &self.settings,
-                        &snapshot.toolbar,
-                        strip,
-                        height,
-                        r.white,
-                        info.wait.woke_ns,
-                    );
-                } else {
-                    self.skin_preview
-                        .push(&mut self.shapes, &strip, &snapshot.skin_preview);
-                }
+                self.skin_preview
+                    .push(&mut self.shapes, &strip, &snapshot.skin_preview);
             }
             // The list is clipped to its viewport; the scrollbar, an open list and the
             // tooltips lie over its texts.
@@ -6614,16 +6597,6 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 target,
             );
         }
-        // Over every screen, under the FPS counter.
-        self.swap.curtain().push(
-            &mut self.shapes,
-            &self.theme,
-            width,
-            height,
-            info.wait.woke_ns,
-            r.white,
-        );
-        // Over the curtain too, so a change under a language switch shows (ADR-0145).
         self.volume.push(
             &mut self.shapes,
             &mut self.text,

@@ -844,6 +844,14 @@ impl SettingsLayout {
         }
     }
 
+    /// One control under a separate popover heading.
+    pub(crate) fn single_control(row: Rect, window_height: f32, theme: &Theme) -> Self {
+        Self {
+            label_width: 0.0,
+            ..Self::single(row, window_height, theme)
+        }
+    }
+
     /// The layout with its list scrolled by `cells` (the snapshot's
     /// [`SettingsSnapshot::scroll`]).
     pub fn scrolled(&self, cells: f32) -> SettingsLayout {
@@ -899,8 +907,15 @@ impl SettingsLayout {
     /// The button of the row at `slot`: the theme's button height, centred in its cells and
     /// as wide as the card's inside.
     pub fn button(&self, slot: usize) -> Rect {
-        let inner = self.inner(slot, BUTTON_CELLS);
-        let height = (self.theme.settings_button_height * self.scale).min(inner.height);
+        self.button_g(slot, Grow::default())
+    }
+
+    pub fn button_g(&self, slot: usize, grow: Grow) -> Rect {
+        let extra = u16::from(grow.value);
+        let inner = self.inner(slot, BUTTON_CELLS + extra);
+        let height = (self.theme.settings_button_height * self.scale
+            + f32::from(extra) * self.cell)
+            .min(inner.height);
         Rect {
             y: inner.y + (inner.height - height) / 2.0,
             height,
@@ -1273,7 +1288,11 @@ impl SettingsLayout {
     pub fn widget_g(&self, slot: usize, grow: Grow) -> Rect {
         if self.single {
             let row = self.row(slot);
-            let gap = self.theme.widget_pad * self.scale;
+            let gap = if self.label_width > 0.0 {
+                self.theme.widget_pad * self.scale
+            } else {
+                0.0
+            };
             return Rect {
                 x: row.x + self.label_width + gap,
                 width: (row.width - self.label_width - gap).max(0.0),
@@ -1458,6 +1477,10 @@ impl SettingsLayout {
 /// What the draw side needs; cloning copies fixed-size data and an `Arc`, no allocation.
 #[derive(Clone, Debug)]
 pub struct SettingsSnapshot {
+    /// The toolbar editor in the list, with its current choices.
+    pub toolbar_editor: Option<(usize, crate::toolbar::EditorFrame)>,
+    /// A right-click that pinned or unpinned a settings row.
+    pub pin_feedback: Option<(usize, u64)>,
     pub widgets: [RowWidget; MAX_ROWS],
     pub len: usize,
     /// Index of the focused row.
@@ -2147,9 +2170,10 @@ impl SettingsScreen {
         }
         let layout = layout.scrolled(self.shown);
         let slot = self.slot(row);
+        let cells = self.cells(row);
         layout
-            .shows_cells(slot, STRIP_CELLS)
-            .then(|| layout.inner(slot, STRIP_CELLS))
+            .touches(slot, cells)
+            .then(|| layout.inner(slot, cells))
     }
 
     /// The widget of row `row`.
@@ -2159,6 +2183,8 @@ impl SettingsScreen {
 
     pub fn snapshot(&self) -> SettingsSnapshot {
         SettingsSnapshot {
+            toolbar_editor: None,
+            pin_feedback: None,
             widgets: self.widgets,
             len: self.len,
             focus: self.focus,
@@ -2252,6 +2278,20 @@ impl SettingsScreen {
             self.scroll
         };
         (scroll, self.pinned)
+    }
+
+    /// The main list's position, including while a settings subpage is still showing.
+    pub fn main_position(&self) -> (f32, Option<usize>) {
+        if self.page {
+            let scroll = if self.saved.search.is_empty() {
+                self.saved.scroll
+            } else {
+                self.saved.before_search
+            };
+            (scroll, self.saved.pinned)
+        } else {
+            self.position()
+        }
     }
 
     /// The section picked in the sidebar and highlighted until the list is scrolled by hand.
@@ -3587,7 +3627,7 @@ impl SettingsScreen {
                     }
                     _ => return None,
                 };
-                let bounds = ButtonLayout::new(layout.button(slot), layout.scale);
+                let bounds = ButtonLayout::new(layout.button_g(slot, self.grow[row]), layout.scale);
                 return (button.input(input, &bounds, self.now_ns)
                     == Some(ButtonAction::Confirmed))
                 .then_some(SettingsAction::Pressed { row });

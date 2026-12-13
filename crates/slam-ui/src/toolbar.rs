@@ -28,7 +28,8 @@ use crate::widgets::{Look, SliderLayout, draw, push_left, push_right, push_shado
 mod editor;
 mod order;
 mod player;
-pub use editor::EditorLayout;
+pub(crate) use editor::EditorView;
+pub use editor::{EDITOR_EXTRA_CELLS, EditorFrame, EditorLayout};
 pub use order::{Slot, ToolbarOrder};
 
 pub(crate) use player::push_cover;
@@ -130,6 +131,18 @@ impl ToolbarLayout {
         inline: Option<usize>,
         order: &ToolbarOrder,
     ) -> Self {
+        Self::place(width, height, theme, pin_count, inline, order, 4.65)
+    }
+
+    fn place(
+        width: f32,
+        height: f32,
+        theme: &Theme,
+        pin_count: usize,
+        inline: Option<usize>,
+        order: &ToolbarOrder,
+        menu_width: f32,
+    ) -> Self {
         let scale = theme.scale(height);
         let side = theme.toolbar_height * scale;
         let gap = theme.toolbar_gap * scale;
@@ -179,7 +192,7 @@ impl ToolbarLayout {
             button_width
         };
         let pin_menu = menu.then_some(Rect {
-            width: (pin_room - gap).clamp(0.0, side * 4.65),
+            width: (pin_room - gap).clamp(0.0, side * menu_width),
             ..button
         });
         let extra = (pin_room - count * (pin_width + gap)).clamp(0.0, side * 5.0);
@@ -364,7 +377,7 @@ impl ToolbarLayout {
         } else {
             1
         };
-        let height = self.popup_row_height() * rows as f32 + 2.0 * pad + self.menu_header_height();
+        let height = self.popup_row_height() * rows as f32 + 2.0 * pad + self.popup_header_height();
         let gap = self.theme.toolbar_gap * self.scale * 2.0;
         Rect {
             x: (icon.x + (icon.width - width) / 2.0).clamp(0.0, (self.window[0] - width).max(0.0)),
@@ -382,7 +395,7 @@ impl ToolbarLayout {
             x: popup.x + popup.width - width - pad,
             y: popup.y + pad + dy,
             width,
-            height: self.menu_header_height(),
+            height: self.popup_header_height(),
         }
     }
 
@@ -390,11 +403,19 @@ impl ToolbarLayout {
         self.theme.widget_pad * self.scale * 2.0
     }
 
-    fn menu_header_height(&self) -> f32 {
-        if self.pin_menu.is_some() {
-            self.theme.widget_text_size * self.scale * 1.65
-        } else {
-            0.0
+    fn popup_header_height(&self) -> f32 {
+        self.theme.widget_text_size * self.scale * 1.65
+    }
+
+    fn header_close(&self, pin: usize, dy: f32) -> Rect {
+        let popup = self.popup(pin);
+        let height = self.popup_header_height();
+        let pad = self.popup_pad();
+        Rect {
+            x: popup.x + popup.width - pad - height,
+            y: popup.y + pad + dy,
+            width: height,
+            height,
         }
     }
 
@@ -406,7 +427,7 @@ impl ToolbarLayout {
     fn menu_available_height(&self) -> f32 {
         (self.window[1]
             - self.height()
-            - self.menu_header_height()
+            - self.popup_header_height()
             - 2.0 * (self.popup_pad() + self.theme.toolbar_gap * self.scale))
             .max(0.0)
     }
@@ -444,8 +465,10 @@ impl ToolbarLayout {
             let icon_width = (self.theme.widget_text_size * self.scale * 1.7).min(row.width);
             row.x += icon_width;
             row.width -= icon_width;
+            SettingsLayout::single(row, self.window[1], &self.theme)
+        } else {
+            SettingsLayout::single_control(row, self.window[1], &self.theme)
         }
-        SettingsLayout::single(row, self.window[1], &self.theme)
     }
 
     fn popup_row(&self, pin: usize, dy: f32) -> Rect {
@@ -459,7 +482,7 @@ impl ToolbarLayout {
         };
         Rect {
             x: popup.x + pad,
-            y: popup.y + pad + self.menu_header_height() + slot * height + dy,
+            y: popup.y + pad + self.popup_header_height() + slot * height + dy,
             width: (popup.width - 2.0 * pad).max(0.0),
             height,
         }
@@ -993,6 +1016,15 @@ impl Toolbar {
             if self.pin_menu.is_some() && layout.pin_editor_button(0.0).contains(x, y) {
                 return Some(ToolbarEvent::EditPins);
             }
+            if let Some(popup) = self.popup
+                && layout.inline != Some(usize::from(popup.pin))
+                && layout
+                    .header_close(usize::from(popup.pin), 0.0)
+                    .contains(x, y)
+            {
+                self.close_popup();
+                return Some(ToolbarEvent::ClosePopup);
+            }
             if self.on_popup(x, y, layout) {
                 return Some(
                     self.route(SettingsInput::PointerPress { x, y }, layout)
@@ -1162,7 +1194,7 @@ pub struct ToolbarView {
     warm: Line,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct TipMotion {
     target: Option<Target>,
     fade: Towards,
@@ -1225,6 +1257,11 @@ impl ToolbarView {
         };
         view.lay_out(1.0, f32::INFINITY);
         view
+    }
+
+    pub fn carry_motion(&mut self, old: &Self) {
+        self.shadow_hover = old.shadow_hover;
+        self.tip = old.tip;
     }
 
     /// Lays the texts out for a `width` × `height` window ahead of the first showing there.
@@ -1705,7 +1742,17 @@ impl ToolbarView {
             .popup
             .filter(|p| layout.inline != Some(usize::from(p.pin)))
         {
-            self.push_popup(shapes, text, glyphs, rows, &layout, &popup, now_ns, white);
+            self.push_popup(
+                shapes,
+                text,
+                glyphs,
+                rows,
+                &layout,
+                &popup,
+                frame.pin_icons[usize::from(popup.pin)],
+                now_ns,
+                white,
+            );
         }
         // Also drawn without a popup open: it goes on while the popup closes.
         self.player.push(
@@ -1924,7 +1971,7 @@ impl ToolbarView {
         let head = Rect {
             x: plate.x + layout.popup_pad(),
             y: plate.y + layout.popup_pad(),
-            height: layout.menu_header_height(),
+            height: layout.popup_header_height(),
             ..plate
         };
         let edit = layout.pin_editor_button(dy);
@@ -2083,6 +2130,7 @@ impl ToolbarView {
         rows: &mut SettingsView,
         layout: &ToolbarLayout,
         popup: &PopupFrame,
+        custom_icon: Option<icons::Icon>,
         now_ns: u64,
         white: AtlasRegion,
     ) {
@@ -2103,6 +2151,38 @@ impl ToolbarView {
             &theme,
             layout.scale,
         );
+        let pad = layout.popup_pad();
+        let close = layout.header_close(pin, dy);
+        let head_icon = Rect {
+            x: rect.x + pad,
+            y: close.y,
+            width: close.width,
+            height: close.height,
+        };
+        let row = usize::from(popup.row);
+        let icon = custom_icon.unwrap_or_else(|| icons::icon(rows.section_of(row).unwrap_or(0)));
+        let ink = faded(theme.text, t);
+        icons::push_icon(text, glyphs, &head_icon, 0.68, ink, icon, &theme);
+        let x = head_icon.x + head_icon.width + 2.0 * layout.scale;
+        let headline = Rect {
+            x,
+            width: (close.x - x).max(0.0),
+            ..head_icon
+        };
+        rows.push_label(text, glyphs, row, &headline, 0.0, ink, &theme);
+        draw(
+            shapes,
+            white,
+            &close,
+            faded(theme.bg[3], t),
+            Look::Round,
+            &theme,
+            layout.scale,
+        );
+        let first = text.len();
+        icons::push_icon(text, glyphs, &close, 0.58, ink, icons::Icon::Plus, &theme);
+        let turn = Affine::about(close.centre(), 1.0, std::f32::consts::FRAC_PI_4, [0.0; 2]);
+        text.transform_from(first, &turn, [1.0; 4]);
         let row = layout.row(pin, dy);
         rows.push_row(
             shapes,
@@ -2220,7 +2300,7 @@ fn push_drag(
             shapes,
             white,
             &plate,
-            faded(theme.control_accent, 0.45),
+            faded(theme.primary, 0.45),
             Look::Round,
             theme,
             layout.scale,
@@ -2246,7 +2326,7 @@ fn push_drag(
             shapes,
             white,
             &mark,
-            theme.control_accent,
+            theme.primary,
             Look::Round,
             theme,
             layout.scale,

@@ -95,7 +95,7 @@ impl ShellState {
             rect,
             layout.content(),
             self.size[1],
-            &self.theme,
+            &self.theme.settings(),
             &self.toolbar_order(),
             self.toolbar.pins().len(),
         ))

@@ -815,6 +815,10 @@ impl ButtonView {
         if button.focused && !bare {
             push_focus_ring(shapes, white, &layout.bounds, theme, s, opacity);
         }
+        // The text and marks shrink with the plate. Fitting the text against the
+        // unpressed bounds is then valid throughout the hold.
+        let first = text.len();
+        let plate = layout.bounds;
         let ink = faded(ink, opacity);
         let (icon_side, gap) = (self.icon_side(), self.gap());
         // A centred button's icon and text are one group, centred by what is drawn: the
@@ -880,6 +884,10 @@ impl ButtonView {
                 height: plate.height,
             };
             push_icon(text, glyphs, &rect, 1.0, ink, Icon::External, theme);
+        }
+        if shrink != 1.0 {
+            let map = slam_render::sprite::Affine::about(plate.centre(), shrink, 0.0, [0.0; 2]);
+            text.transform_from(first, &map, [1.0; 4]);
         }
     }
 }
