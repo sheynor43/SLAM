@@ -115,6 +115,24 @@ fn the_design_settings_keep_glass_and_pins_independent() {
 }
 
 #[test]
+fn the_toolbar_geometry_follows_live_settings() {
+    let committed = Settings::default();
+    let mut live = committed.clone();
+    live.general.toolbar_style = ToolbarStyle::Floating;
+    live.general.toolbar_height = 64.0;
+    live.general.toolbar_icon_size = 0.75;
+    live.general.toolbar_margin_top = 10.0;
+    live.general.toolbar_margin_right = 20.0;
+    live.general.toolbar_margin_bottom = 30.0;
+    live.general.toolbar_margin_left = 40.0;
+    let theme = interface_theme(&live, &committed);
+    assert_eq!(theme.toolbar_height, 64.0);
+    assert_eq!(theme.toolbar_icon_share, 0.75);
+    assert_eq!(theme.toolbar_floating_margins, [10.0, 20.0, 30.0, 40.0]);
+    assert_eq!(theme.toolbar_extent(), 104.0);
+}
+
+#[test]
 fn the_pins_menu_changes_and_saves_more_than_one_setting() {
     let mut settings = settings(&[MUSIC, VOLUME]);
     settings.general.pinned_style = PinnedStyle::Menu;

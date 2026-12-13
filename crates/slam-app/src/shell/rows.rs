@@ -446,6 +446,12 @@ pub enum Row {
     Design,
     /// How the main menu's buttons come out (ADR-0186).
     MenuStyle,
+    /// The interface colour scheme (ADR-0117).
+    ColourScheme,
+    /// The window edge the volume overlay stands at (ADR-0145).
+    VolumeOverlay,
+    /// How the volume overlay's meters show their level (ADR-0145).
+    VolumeMeter,
     /// The menus' top toolbar appearance (ADR-0218).
     ToolbarStyle,
     /// How settings pinned to the toolbar are shown (ADR-0218).
@@ -454,12 +460,18 @@ pub enum Row {
     ToolbarTransparency,
     /// Toolbar background blur in Glass mode (ADR-0218).
     ToolbarBlur,
-    /// The interface colour scheme (ADR-0117).
-    ColourScheme,
-    /// The window edge the volume overlay stands at (ADR-0145).
-    VolumeOverlay,
-    /// How the volume overlay's meters show their level (ADR-0145).
-    VolumeMeter,
+    /// Height of the top toolbar (ADR-0220).
+    ToolbarHeight,
+    /// Size of icons on the top toolbar (ADR-0220).
+    ToolbarIconSize,
+    /// Space above the top toolbar (ADR-0220).
+    ToolbarMarginTop,
+    /// Space to the right of the top toolbar (ADR-0220).
+    ToolbarMarginRight,
+    /// Space below the top toolbar (ADR-0220).
+    ToolbarMarginBottom,
+    /// Space to the left of the top toolbar (ADR-0220).
+    ToolbarMarginLeft,
     /// Whether the interface effects are on; applies live (ADR-0123).
     Effects,
     /// Whether the menus' parallax is on; applies live (ADR-0136).
@@ -625,7 +637,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 152] = [
+    pub const ALL: [Row; 158] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -679,13 +691,19 @@ impl Row {
         Row::Intro,
         Row::Design,
         Row::MenuStyle,
+        Row::ColourScheme,
+        Row::VolumeOverlay,
+        Row::VolumeMeter,
         Row::ToolbarStyle,
         Row::PinnedStyle,
         Row::ToolbarTransparency,
         Row::ToolbarBlur,
-        Row::ColourScheme,
-        Row::VolumeOverlay,
-        Row::VolumeMeter,
+        Row::ToolbarHeight,
+        Row::ToolbarIconSize,
+        Row::ToolbarMarginTop,
+        Row::ToolbarMarginRight,
+        Row::ToolbarMarginBottom,
+        Row::ToolbarMarginLeft,
         Row::Effects,
         Row::ParallaxEnabled,
         Row::Parallax,
@@ -1068,11 +1086,17 @@ impl Row {
             | Row::MenuStyle
             | Row::ColourScheme
             | Row::VolumeOverlay
-            | Row::VolumeMeter
-            | Row::ToolbarStyle
+            | Row::VolumeMeter => "settings-group-menu",
+            Row::ToolbarStyle
             | Row::PinnedStyle
             | Row::ToolbarTransparency
-            | Row::ToolbarBlur => "settings-group-menu",
+            | Row::ToolbarBlur
+            | Row::ToolbarHeight
+            | Row::ToolbarIconSize
+            | Row::ToolbarMarginTop
+            | Row::ToolbarMarginRight
+            | Row::ToolbarMarginBottom
+            | Row::ToolbarMarginLeft => "settings-group-toolbar",
             Row::Effects
             | Row::ParallaxEnabled
             | Row::Parallax
@@ -1216,6 +1240,12 @@ impl Row {
             | Row::PinnedStyle
             | Row::ToolbarTransparency
             | Row::ToolbarBlur
+            | Row::ToolbarHeight
+            | Row::ToolbarIconSize
+            | Row::ToolbarMarginTop
+            | Row::ToolbarMarginRight
+            | Row::ToolbarMarginBottom
+            | Row::ToolbarMarginLeft
             | Row::ColourScheme
             | Row::VolumeOverlay
             | Row::VolumeMeter
@@ -1368,6 +1398,12 @@ impl Row {
             Row::PinnedStyle => "settings-general-pinned-style",
             Row::ToolbarTransparency => "settings-general-toolbar-transparency",
             Row::ToolbarBlur => "settings-general-toolbar-blur",
+            Row::ToolbarHeight => "settings-general-toolbar-height",
+            Row::ToolbarIconSize => "settings-general-toolbar-icon-size",
+            Row::ToolbarMarginTop => "settings-general-toolbar-margin-top",
+            Row::ToolbarMarginRight => "settings-general-toolbar-margin-right",
+            Row::ToolbarMarginBottom => "settings-general-toolbar-margin-bottom",
+            Row::ToolbarMarginLeft => "settings-general-toolbar-margin-left",
             Row::Effects => "settings-general-effects",
             Row::Parallax => "settings-general-parallax",
             Row::ParallaxEnabled => "settings-general-parallax-enabled",
@@ -2463,6 +2499,17 @@ impl Rows {
             ),
             Row::ToolbarTransparency => normalized_percent_slider(s.general.toolbar_transparency),
             Row::ToolbarBlur => normalized_percent_slider(s.general.toolbar_blur),
+            Row::ToolbarHeight => pixel_slider(28.0, 80.0, s.general.toolbar_height),
+            Row::ToolbarIconSize => RowKind::Slider {
+                min: 25.0,
+                max: 85.0,
+                step: 1.0,
+                value: (s.general.toolbar_icon_size * 100.0).round(),
+            },
+            Row::ToolbarMarginTop => pixel_slider(0.0, 96.0, s.general.toolbar_margin_top),
+            Row::ToolbarMarginRight => pixel_slider(0.0, 96.0, s.general.toolbar_margin_right),
+            Row::ToolbarMarginBottom => pixel_slider(0.0, 96.0, s.general.toolbar_margin_bottom),
+            Row::ToolbarMarginLeft => pixel_slider(0.0, 96.0, s.general.toolbar_margin_left),
             Row::ResultsStyle => choice(
                 ResultsStyle::ALL.len(),
                 ResultsStyle::ALL
@@ -2824,6 +2871,24 @@ impl Rows {
             }
             (Row::ToolbarBlur, RowValue::Slider(v)) => {
                 settings.general.toolbar_blur = normalized_percent_from_slider(v);
+            }
+            (Row::ToolbarHeight, RowValue::Slider(v)) => {
+                settings.general.toolbar_height = v.round().clamp(28.0, 80.0);
+            }
+            (Row::ToolbarIconSize, RowValue::Slider(v)) => {
+                settings.general.toolbar_icon_size = (v.round() / 100.0).clamp(0.25, 0.85);
+            }
+            (Row::ToolbarMarginTop, RowValue::Slider(v)) => {
+                settings.general.toolbar_margin_top = v.round().clamp(0.0, 96.0);
+            }
+            (Row::ToolbarMarginRight, RowValue::Slider(v)) => {
+                settings.general.toolbar_margin_right = v.round().clamp(0.0, 96.0);
+            }
+            (Row::ToolbarMarginBottom, RowValue::Slider(v)) => {
+                settings.general.toolbar_margin_bottom = v.round().clamp(0.0, 96.0);
+            }
+            (Row::ToolbarMarginLeft, RowValue::Slider(v)) => {
+                settings.general.toolbar_margin_left = v.round().clamp(0.0, 96.0);
             }
             (Row::ResultsStyle, RowValue::Choice(i)) => {
                 if let Some(style) = ResultsStyle::ALL.get(i) {
@@ -3384,6 +3449,7 @@ impl Rows {
                     | Row::AnimationSpeed
                     | Row::ToolbarTransparency
                     | Row::ToolbarBlur
+                    | Row::ToolbarIconSize
                     | Row::BlurStrength
                     | Row::ShadowStrength
                     | Row::Dim
@@ -3392,6 +3458,11 @@ impl Rows {
                     | Row::GameScale
                     | Row::PauseMenuScale
                     | Row::PositionalHitsoundsLevel => text("settings-unit-percent"),
+                    Row::ToolbarHeight
+                    | Row::ToolbarMarginTop
+                    | Row::ToolbarMarginRight
+                    | Row::ToolbarMarginBottom
+                    | Row::ToolbarMarginLeft => text("settings-unit-px"),
                     Row::Sensitivity | Row::CursorSize | Row::MenuCursorSize => {
                         text("settings-unit-times")
                     }
@@ -3481,6 +3552,7 @@ impl Rows {
                     Row::FeedbackBug => text("settings-feedback-bug-subtitle"),
                     Row::FeedbackFeature => text("settings-feedback-feature-subtitle"),
                     Row::SkinActions => text("settings-skin-delete-caption"),
+                    Row::Design => text("settings-general-design-description"),
                     _ => String::new(),
                 };
                 RowLabels {
@@ -3585,6 +3657,15 @@ fn normalized_percent_slider(value: f64) -> RowKind {
     }
 }
 
+fn pixel_slider(min: f64, max: f64, value: f64) -> RowKind {
+    RowKind::Slider {
+        min,
+        max,
+        step: 1.0,
+        value: value.round(),
+    }
+}
+
 fn normalized_percent_from_slider(value: f64) -> f64 {
     round_to((value / 5.0).round() * 5.0 / 100.0, 2).clamp(0.0, 1.0)
 }
@@ -3626,10 +3707,16 @@ pub fn round_for_save(settings: &mut Settings) {
         &mut settings.general.shadow_strength,
         &mut settings.general.toolbar_transparency,
         &mut settings.general.toolbar_blur,
+        &mut settings.general.toolbar_icon_size,
         &mut settings.general.animation_speed,
     ] {
         *volume = round_to(*volume, 2);
     }
+    settings.general.toolbar_height = settings.general.toolbar_height.round();
+    settings.general.toolbar_margin_top = settings.general.toolbar_margin_top.round();
+    settings.general.toolbar_margin_right = settings.general.toolbar_margin_right.round();
+    settings.general.toolbar_margin_bottom = settings.general.toolbar_margin_bottom.round();
+    settings.general.toolbar_margin_left = settings.general.toolbar_margin_left.round();
     settings.audio.positional_hitsounds_level =
         round_to(f64::from(settings.audio.positional_hitsounds_level), 2) as f32;
     settings.input.sensitivity = InputSettings::clean_sensitivity(settings.input.sensitivity);
@@ -4915,6 +5002,12 @@ mod tests {
             Row::PinnedStyle,
             Row::ToolbarTransparency,
             Row::ToolbarBlur,
+            Row::ToolbarHeight,
+            Row::ToolbarIconSize,
+            Row::ToolbarMarginTop,
+            Row::ToolbarMarginRight,
+            Row::ToolbarMarginBottom,
+            Row::ToolbarMarginLeft,
             Row::SongSelectDim,
             Row::SongSelectSetHeight,
             Row::SongSelectInfoWidth,
@@ -5072,6 +5165,12 @@ mod tests {
         let mut settings = Settings::default();
         assert_eq!(Row::ToolbarStyle.section(), Row::MenuStyle.section());
         assert_eq!(Row::PinnedStyle.section(), Row::MenuStyle.section());
+        assert_eq!(Row::ToolbarHeight.group(), "settings-group-toolbar");
+        assert_eq!(Row::ToolbarIconSize.group(), Row::ToolbarHeight.group());
+        assert_eq!(Row::ToolbarMarginTop.group(), Row::ToolbarHeight.group());
+        assert_eq!(Row::ToolbarMarginRight.group(), Row::ToolbarHeight.group());
+        assert_eq!(Row::ToolbarMarginBottom.group(), Row::ToolbarHeight.group());
+        assert_eq!(Row::ToolbarMarginLeft.group(), Row::ToolbarHeight.group());
         assert_eq!(
             choice_kind(rows.specs(&settings)[index(Row::ToolbarStyle)].kind),
             RowKind::Dropdown {
@@ -5097,6 +5196,25 @@ mod tests {
                 }
             );
         }
+        for (row, min, max, value) in [
+            (Row::ToolbarHeight, 28.0, 80.0, 40.0),
+            (Row::ToolbarIconSize, 25.0, 85.0, 50.0),
+            (Row::ToolbarMarginTop, 0.0, 96.0, 12.0),
+            (Row::ToolbarMarginRight, 0.0, 96.0, 12.0),
+            (Row::ToolbarMarginBottom, 0.0, 96.0, 0.0),
+            (Row::ToolbarMarginLeft, 0.0, 96.0, 12.0),
+        ] {
+            assert_eq!(
+                choice_kind(rows.specs(&settings)[index(row)].kind),
+                RowKind::Slider {
+                    min,
+                    max,
+                    step: 1.0,
+                    value,
+                },
+                "{row:?}"
+            );
+        }
 
         rows.apply(&mut settings, index(Row::ToolbarStyle), RowValue::Choice(1));
         rows.apply(&mut settings, index(Row::PinnedStyle), RowValue::Choice(3));
@@ -5110,10 +5228,26 @@ mod tests {
             index(Row::ToolbarBlur),
             RowValue::Slider(80.0),
         );
+        for (row, value) in [
+            (Row::ToolbarHeight, 55.0),
+            (Row::ToolbarIconSize, 67.0),
+            (Row::ToolbarMarginTop, 20.0),
+            (Row::ToolbarMarginRight, 30.0),
+            (Row::ToolbarMarginBottom, 10.0),
+            (Row::ToolbarMarginLeft, 25.0),
+        ] {
+            rows.apply(&mut settings, index(row), RowValue::Slider(value));
+        }
         assert_eq!(settings.general.toolbar_style, ToolbarStyle::Glass);
         assert_eq!(settings.general.pinned_style, PinnedStyle::Slider);
         assert_eq!(settings.general.toolbar_transparency, 0.65);
         assert_eq!(settings.general.toolbar_blur, 0.8);
+        assert_eq!(settings.general.toolbar_height, 55.0);
+        assert_eq!(settings.general.toolbar_icon_size, 0.67);
+        assert_eq!(settings.general.toolbar_margin_top, 20.0);
+        assert_eq!(settings.general.toolbar_margin_right, 30.0);
+        assert_eq!(settings.general.toolbar_margin_bottom, 10.0);
+        assert_eq!(settings.general.toolbar_margin_left, 25.0);
 
         rows.apply(
             &mut settings,
@@ -5127,8 +5261,27 @@ mod tests {
         );
         assert_eq!(settings.general.toolbar_transparency, 1.0);
         assert_eq!(settings.general.toolbar_blur, 0.0);
+        rows.apply(
+            &mut settings,
+            index(Row::ToolbarHeight),
+            RowValue::Slider(100.0),
+        );
+        rows.apply(
+            &mut settings,
+            index(Row::ToolbarIconSize),
+            RowValue::Slider(100.0),
+        );
+        rows.apply(
+            &mut settings,
+            index(Row::ToolbarMarginLeft),
+            RowValue::Slider(-1.0),
+        );
+        assert_eq!(settings.general.toolbar_height, 80.0);
+        assert_eq!(settings.general.toolbar_icon_size, 0.85);
+        assert_eq!(settings.general.toolbar_margin_left, 0.0);
 
-        let labels = rows.labels(&Localizer::builtin().unwrap());
+        let localizer = Localizer::builtin().unwrap();
+        let labels = rows.labels(&localizer);
         assert_eq!(labels.rows[index(Row::ToolbarStyle)].options.len(), 4);
         assert_eq!(labels.rows[index(Row::PinnedStyle)].options.len(), 4);
         assert!(
@@ -5137,6 +5290,10 @@ mod tests {
                 .contains("Glass")
         );
         assert!(labels.rows[index(Row::ToolbarBlur)].hint.contains("Glass"));
+        assert_eq!(
+            labels.rows[index(Row::Design)].subtitle,
+            localizer.format("settings-general-design-description", None)
+        );
     }
 
     #[test]

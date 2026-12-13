@@ -111,7 +111,7 @@ impl LayoutsLayout {
         let avail = (width - 2.0 * m).max(0.0);
         let title = Rect {
             x: m,
-            y: m,
+            y: m.max(theme.toolbar_extent() * scale + gap),
             width: avail,
             height: row,
         };

@@ -753,6 +753,8 @@ pub struct Theme {
     /// takes to fade in and how far it slides.
     pub toolbar_height: f32,
     pub toolbar_icon_share: f32,
+    /// Top, right, bottom and left margin of a floating toolbar, in reference units.
+    pub toolbar_floating_margins: [f32; 4],
     pub toolbar_gap: f32,
     pub toolbar_fill: Color,
     pub toolbar_style: crate::toolbar::ToolbarStyle,
@@ -1544,6 +1546,7 @@ impl Theme {
             footer_flash_mix: 0.55,
             toolbar_height: 40.0,
             toolbar_icon_share: 0.5,
+            toolbar_floating_margins: [12.0, 12.0, 0.0, 12.0],
             toolbar_gap: 2.0,
             toolbar_fill: p.panel(),
             toolbar_style: crate::toolbar::ToolbarStyle::Solid,
@@ -1946,14 +1949,18 @@ impl Theme {
         height / self.reference_height * self.ui_scale
     }
 
-    /// Space above menu content in reference units, including a floating bar's top inset.
+    /// Space above menu content in reference units, including the floating bar's margins.
     pub fn toolbar_extent(&self) -> f32 {
-        self.toolbar_height
-            + if self.toolbar_style == crate::toolbar::ToolbarStyle::Floating {
-                self.widget_pad
-            } else {
-                0.0
-            }
+        let [top, _, bottom, _] = self.toolbar_margins();
+        top + self.toolbar_height + bottom
+    }
+
+    pub(crate) fn toolbar_margins(&self) -> [f32; 4] {
+        if self.toolbar_style == crate::toolbar::ToolbarStyle::Floating {
+            self.toolbar_floating_margins
+        } else {
+            [0.0; 4]
+        }
     }
 
     /// The pattern's strength on the selected beatmap card (ADR-0131, ADR-0210): 0 with the

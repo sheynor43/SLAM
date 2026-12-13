@@ -7211,6 +7211,14 @@ pub fn interface_theme(live: &Settings, committed: &Settings) -> Theme {
     };
     theme.toolbar_style = general.toolbar_style;
     theme.pinned_style = general.pinned_style;
+    theme.toolbar_height = general.toolbar_height as f32;
+    theme.toolbar_icon_share = general.toolbar_icon_size as f32;
+    theme.toolbar_floating_margins = [
+        general.toolbar_margin_top as f32,
+        general.toolbar_margin_right as f32,
+        general.toolbar_margin_bottom as f32,
+        general.toolbar_margin_left as f32,
+    ];
     theme.song_set_height = live.song_select.set_height;
     theme.song_difficulty_height = live.song_select.difficulty_height;
     theme.song_difficulty_info = live.song_select.difficulty_info;

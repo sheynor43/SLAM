@@ -12,8 +12,8 @@ use slam_testkit::assert_no_alloc;
 use slam_text::{FontRegistry, GlyphAtlasConfig, glyph_atlas};
 use slam_ui::screen::Pose;
 use slam_ui::settings_screen::{
-    KeyLabels, KeyValue, MouseKey, RowKind, RowLabels, RowSpec, SettingsAction, SettingsInput,
-    SettingsLabels, SettingsLayout, SettingsScreen, SettingsView,
+    KeyLabels, KeyValue, MAX_ROWS, MouseKey, RowKind, RowLabels, RowSpec, SettingsAction,
+    SettingsInput, SettingsLabels, SettingsLayout, SettingsScreen, SettingsView,
 };
 use slam_ui::theme::Theme;
 use slam_ui::widgets::BadgeKind;
@@ -1080,7 +1080,7 @@ fn buttons_tiles_holds_and_the_search_ui_run_without_allocating() {
             named("Hold to reset", icon, false, ""),
             named("Hit sounds", None, false, "Where the hit is"),
         ],
-        results: (0..=340).map(|n| format!("{n} results")).collect(),
+        results: (0..=MAX_ROWS).map(|n| format!("{n} results")).collect(),
         rename_hints: vec![],
         search_hints: ["\u{2191}\u{2193}", "move", "Enter", "edit", "Esc", "clear"]
             .map(String::from)

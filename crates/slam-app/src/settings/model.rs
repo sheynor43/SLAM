@@ -200,6 +200,18 @@ pub struct General {
     pub toolbar_transparency: f64,
     /// Toolbar background blur in Glass mode, 0.0..=1.0 (ADR-0218). Applies live.
     pub toolbar_blur: f64,
+    /// Toolbar height in reference pixels, 28..=80 (ADR-0220). Applies live.
+    pub toolbar_height: f64,
+    /// Toolbar icon size, 0.25..=0.85 (ADR-0220). Applies live.
+    pub toolbar_icon_size: f64,
+    /// Space above the toolbar in reference pixels, 0..=96 (ADR-0220). Applies live.
+    pub toolbar_margin_top: f64,
+    /// Space to the right of the toolbar in reference pixels, 0..=96 (ADR-0220). Applies live.
+    pub toolbar_margin_right: f64,
+    /// Space below the toolbar in reference pixels, 0..=96 (ADR-0220). Applies live.
+    pub toolbar_margin_bottom: f64,
+    /// Space to the left of the toolbar in reference pixels, 0..=96 (ADR-0220). Applies live.
+    pub toolbar_margin_left: f64,
 }
 
 impl General {
@@ -246,6 +258,12 @@ impl Default for General {
             pinned_style: PinnedStyle::default(),
             toolbar_transparency: DEFAULT_TRANSPARENCY,
             toolbar_blur: DEFAULT_BLUR,
+            toolbar_height: 40.0,
+            toolbar_icon_size: 0.50,
+            toolbar_margin_top: 12.0,
+            toolbar_margin_right: 12.0,
+            toolbar_margin_bottom: 0.0,
+            toolbar_margin_left: 12.0,
         }
     }
 }

@@ -14,7 +14,7 @@ use slam_render::shape::{Gradient, Shape, ShapeBatch};
 use slam_render::sprite::{Affine, SpriteBatch};
 use slam_text::{Clip, FontRegistry, Glyph, GlyphCache, GlyphKey};
 
-use crate::anim::{ease_out_cubic, ease_out_quint, progress};
+use crate::anim::{Towards, ease_out_cubic, ease_out_quint, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::settings_screen::icons;
@@ -22,7 +22,7 @@ use crate::settings_screen::panel::panel_width;
 use crate::settings_screen::{
     RowValue, RowWidget, SettingsInput, SettingsLayout, SettingsView, route_slider, route_value,
 };
-use crate::theme::{Theme, faded};
+use crate::theme::{Animations, Theme, faded};
 use crate::widgets::{Look, SliderLayout, draw, push_left, push_right, push_shadow};
 
 mod player;
@@ -116,23 +116,33 @@ impl ToolbarLayout {
         let side = theme.toolbar_height * scale;
         let gap = theme.toolbar_gap * scale;
         let pin_count = pin_count.min(MAX_PINS);
-        let inset = (theme.toolbar_extent() - theme.toolbar_height) * scale;
-        let bar = Rect {
-            x: inset,
-            y: inset,
-            width: (width - 2.0 * inset).max(0.0),
-            height: side,
-        };
-        let button = |i: usize| Rect {
-            x: bar.x + i as f32 * (side + gap),
-            y: bar.y,
-            width: side,
-            height: side,
-        };
+        let [top, right, _, left] = theme.toolbar_margins().map(|margin| margin * scale);
         let pad = theme.widget_pad * scale;
         let clock_width = theme.toolbar_clock_size * scale * 3.2 + 2.0 * pad;
+        // Keep room for the four fixed buttons and at least the compact pins menu.
+        let units = if pin_count == 0 { 4.0 } else { 5.0 };
+        let controls = units * side + clock_width;
+        let gaps = (units - 2.0) * gap;
+        let margin_room = (width - controls - gaps).max(0.0);
+        let margin_scale = (margin_room / (left + right).max(f32::EPSILON)).min(1.0);
+        let bar = Rect {
+            x: left * margin_scale,
+            y: top,
+            width: (width - (left + right) * margin_scale).max(0.0),
+            height: side,
+        };
+        let control_scale = (bar.width / (controls + gaps).max(f32::EPSILON)).min(1.0);
+        let button_width = side * control_scale;
+        let clock_width = clock_width * control_scale;
+        let gap = gap * control_scale;
+        let button = |i: usize| Rect {
+            x: bar.x + i as f32 * (button_width + gap),
+            y: bar.y,
+            width: button_width,
+            height: side,
+        };
         let notifications = Rect {
-            x: (bar.x + bar.width - side).max(bar.x),
+            x: bar.x + bar.width - button_width,
             ..button(0)
         };
         let clock = Rect {
@@ -142,9 +152,9 @@ impl ToolbarLayout {
             height: side,
         };
         let player = Rect {
-            x: (clock.x - side - gap).max(bar.x),
+            x: (clock.x - button_width - gap).max(bar.x),
             y: bar.y,
-            width: side,
+            width: button_width,
             height: side,
         };
         let home = button(1);
@@ -152,13 +162,17 @@ impl ToolbarLayout {
         let pin_room = (pin_edge - home.x - home.width - gap).max(0.0);
         let count = pin_count as f32;
         let chips = theme.pinned_style == PinnedStyle::Chips;
-        let chip_min = if chips { side * 1.55 } else { side };
+        let chip_min = if chips {
+            button_width * 1.55
+        } else {
+            button_width
+        };
         let menu = pin_count != 0
             && (theme.pinned_style == PinnedStyle::Menu || pin_room < count * (chip_min + gap));
-        let pin_width = if chips && !menu {
+        let pin_width = if chips && !menu && pin_count != 0 {
             (pin_room / count - gap).min(side * 3.2)
         } else {
-            side
+            button_width
         };
         let pin_menu = menu.then_some(Rect {
             x: pin_edge - pin_room.min(side * 1.55),
@@ -207,7 +221,7 @@ impl ToolbarLayout {
         }
     }
 
-    /// The bar's height in pixels: what the menus below it make room for.
+    /// The bottom edge of the visible bar, in window pixels.
     pub fn height(&self) -> f32 {
         self.bar.y + self.bar.height
     }
@@ -898,6 +912,7 @@ pub struct ToolbarView {
     player: PlayerView,
     clock: Line,
     clock_seen: u16,
+    shadow_hover: Towards,
     /// All the digits, so their glyphs are asked for up front.
     warm: Line,
 }
@@ -926,6 +941,7 @@ impl ToolbarView {
             player: PlayerView::new(&labels.nothing_playing),
             clock,
             clock_seen: NO_CLOCK,
+            shadow_hover: Towards::default(),
             warm: Line::new("0123456789:+"),
             theme,
         };
@@ -1005,13 +1021,14 @@ impl ToolbarView {
     }
 
     fn push_fill(
-        &self,
+        &mut self,
         shapes: &mut ShapeBatch,
         layout: &ToolbarLayout,
         frame: &ToolbarFrame,
+        now_ns: u64,
         white: AtlasRegion,
     ) {
-        let theme = &self.theme;
+        let theme = self.theme;
         let bar = layout.bar;
         let shape = Shape {
             radius: if theme.toolbar_style == ToolbarStyle::Floating {
@@ -1031,22 +1048,44 @@ impl ToolbarView {
                 },
             )
         };
+        let hover = self.shadow_progress(frame.bar_hover, now_ns);
+        let idle = if theme.toolbar_style == ToolbarStyle::Glass {
+            0.0
+        } else {
+            0.5
+        };
+        let shadow_theme = Theme {
+            shadow_radius: theme.shadow_radius * (1.0 + 0.65 * hover),
+            ..theme
+        };
         push_shadow(
             shapes,
             &shape,
-            theme,
+            &shadow_theme,
             layout.scale,
-            if frame.bar_hover { 1.0 } else { 0.5 },
+            idle + (1.0 - idle) * hover,
         );
-        if theme.toolbar_style == ToolbarStyle::Fade && !frame.bar_hover {
+        if theme.toolbar_style == ToolbarStyle::Fade && hover < 1.0 {
             shapes.push_shape(&Shape {
-                colour: faded(theme.toolbar_fill, 0.65),
-                gradient: Some(Gradient::Vertical(faded(theme.toolbar_fill, 0.0))),
+                colour: faded(theme.toolbar_fill, 0.65 + 0.35 * hover),
+                gradient: Some(Gradient::Vertical(faded(theme.toolbar_fill, hover))),
                 ..shape
             });
         } else {
             shapes.push_shape(&shape);
         }
+    }
+
+    fn shadow_progress(&mut self, hovered: bool, now_ns: u64) -> f32 {
+        let target = if hovered { 1.0 } else { 0.0 };
+        let duration = if self.theme.animations == Animations::Off {
+            0
+        } else {
+            Theme::ns(self.theme.control_slide_ms)
+        };
+        self.shadow_hover
+            .aim(target, now_ns, duration, ease_out_cubic);
+        self.shadow_hover.at(now_ns, duration, ease_out_cubic)
     }
 
     /// Draws the toolbar of `frame` on a `width` × `height` window at `now_ns`; the pinned
@@ -1125,7 +1164,7 @@ impl ToolbarView {
         }
         let theme = self.theme;
         let scale = layout.scale;
-        self.push_fill(shapes, &layout, frame, white);
+        self.push_fill(shapes, &layout, frame, now_ns, white);
         let popup_pin = frame.popup.map(|p| usize::from(p.pin));
         let button = |shapes: &mut ShapeBatch,
                       text: &mut SpriteBatch,
@@ -1252,7 +1291,7 @@ impl ToolbarView {
                 text,
                 glyphs,
                 &icon,
-                0.6,
+                theme.toolbar_icon_share,
                 theme.text,
                 icons::Icon::Pin,
                 &theme,
@@ -1438,7 +1477,15 @@ impl ToolbarView {
             width: rect.height * 0.66,
             ..plate
         };
-        icons::push_icon(text, glyphs, &icon_rect, 0.53, theme.text, icon, theme);
+        icons::push_icon(
+            text,
+            glyphs,
+            &icon_rect,
+            theme.toolbar_icon_share,
+            theme.text,
+            icon,
+            theme,
+        );
         let line = match widget {
             RowWidget::Toggle(toggle) => Some(&self.toggle_values[usize::from(toggle.value())]),
             _ => rows.pin_value_line(row, widget, scale),

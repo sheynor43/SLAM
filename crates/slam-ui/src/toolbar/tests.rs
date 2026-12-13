@@ -119,6 +119,109 @@ fn floating_controls_and_popups_follow_the_inset_bar() {
 }
 
 #[test]
+fn floating_margins_and_height_have_separate_roles() {
+    let theme = Theme {
+        toolbar_style: ToolbarStyle::Floating,
+        toolbar_height: 68.0,
+        toolbar_floating_margins: [25.0, 40.0, 32.0, 8.0],
+        ..theme()
+    };
+    let layout = ToolbarLayout::new(W, H, &theme, 2);
+    let scale = theme.scale(H);
+    assert_eq!(layout.bar.x, 8.0 * scale);
+    assert_eq!(layout.bar.y, 25.0 * scale);
+    assert_eq!(layout.bar.width, W - 48.0 * scale);
+    assert_eq!(layout.bar.height, 68.0 * scale);
+    assert_eq!(theme.toolbar_extent(), 125.0);
+    assert!(layout.popup(0).y < theme.toolbar_extent() * scale);
+    assert_eq!(
+        layout.target_at(4.0 * scale, layout.settings.centre()[1]),
+        None
+    );
+
+    let narrow = ToolbarLayout::new(280.0, H, &theme, MAX_PINS);
+    let controls = [
+        narrow.settings,
+        narrow.home,
+        narrow.player,
+        narrow.clock,
+        narrow.notifications,
+    ];
+    assert!(
+        controls
+            .windows(2)
+            .all(|c| c[0].x + c[0].width <= c[1].x + 0.01)
+    );
+    assert!(narrow.pin_menu.is_some());
+
+    let solid = Theme {
+        toolbar_style: ToolbarStyle::Solid,
+        ..theme
+    };
+    let layout = ToolbarLayout::new(W, H, &solid, 2);
+    assert_eq!(
+        (layout.bar.x, layout.bar.y, layout.bar.width),
+        (0.0, 0.0, W)
+    );
+    assert_eq!(solid.toolbar_extent(), solid.toolbar_height);
+}
+
+#[test]
+fn glass_shadow_fades_and_grows_only_after_hover() {
+    use slam_render::{Extent, Origin, atlas::UvRect, textures::TextureId};
+
+    let theme = Theme {
+        toolbar_style: ToolbarStyle::Glass,
+        ..theme()
+    };
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let mut view = ToolbarView::new(registry, theme, &ToolbarLabels::default());
+    let layout = ToolbarLayout::new(W, H, &theme, 0);
+    let white = AtlasRegion {
+        texture: TextureId(0),
+        uv: UvRect::FULL,
+        size: Extent::new(1, 1),
+        origin: Origin::new(0, 0),
+    };
+    let mut batch = ShapeBatch::with_capacity(2);
+    let idle = ToolbarFrame::default();
+    let hovered = ToolbarFrame {
+        bar_hover: true,
+        ..idle
+    };
+    let duration = Theme::ns(theme.control_slide_ms);
+    view.push_fill(&mut batch, &layout, &idle, 0, white);
+    assert_eq!(batch.len(), 1);
+    batch.clear();
+    view.push_fill(&mut batch, &layout, &hovered, 0, white);
+    assert_eq!(batch.len(), 1);
+    batch.clear();
+    view.push_fill(&mut batch, &layout, &hovered, duration / 2, white);
+    assert_eq!(batch.len(), 2);
+    let mid = batch.vertices()[0];
+    batch.clear();
+    view.push_fill(&mut batch, &layout, &hovered, duration, white);
+    let full = batch.vertices()[0];
+    assert!(mid.colour[3] < full.colour[3]);
+    assert!(mid.params[1].abs() < full.params[1].abs());
+    batch.clear();
+    view.push_fill(&mut batch, &layout, &idle, duration, white);
+    assert_eq!(batch.len(), 2);
+    batch.clear();
+    view.push_fill(&mut batch, &layout, &idle, duration * 2, white);
+    assert_eq!(batch.len(), 1);
+
+    view.theme = theme.with_animations(Animations::Off, 1.0);
+    batch.clear();
+    view.push_fill(&mut batch, &layout, &hovered, duration * 2, white);
+    assert_eq!(batch.len(), 2);
+    view.theme.shadow = 0.0;
+    batch.clear();
+    view.push_fill(&mut batch, &layout, &hovered, duration * 2, white);
+    assert_eq!(batch.len(), 1);
+}
+
+#[test]
 fn chips_use_their_full_width_and_overflow_pins_use_one_menu() {
     let theme = Theme {
         pinned_style: PinnedStyle::Chips,

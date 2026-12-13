@@ -1671,6 +1671,92 @@ fn toolbar_settings_default_round_trip_and_recover_invalid_values() {
     }
 }
 
+fn assert_toolbar_float_setting(
+    field: &str,
+    default: f64,
+    value: f64,
+    min: f64,
+    max: f64,
+    get: impl Fn(&Settings) -> f64,
+) {
+    assert_eq!(get(&Settings::default()), default, "{field} default");
+    let loaded = file::from_toml_str(&format!("[general]\n{field} = {value}\n"));
+    assert_eq!(
+        loaded.status,
+        LoadStatus::Ok,
+        "{field}: {:?}",
+        loaded.warnings
+    );
+    assert_eq!(get(&loaded.settings), value, "{field} read");
+    let text = file::to_toml_string(&loaded.settings).unwrap();
+    let round_trip = file::from_toml_str(&text);
+    assert_eq!(
+        get(&round_trip.settings),
+        value,
+        "{field} round trip: {text}"
+    );
+
+    for invalid_value in [min - 1.0, max + 1.0] {
+        let invalid = file::from_toml_str(&format!("[general]\n{field} = {invalid_value}\n"));
+        assert_eq!(
+            invalid.status,
+            LoadStatus::Recovered,
+            "{field} {invalid_value}"
+        );
+        assert_eq!(get(&invalid.settings), default, "{field} fallback");
+        assert!(
+            invalid
+                .warnings
+                .iter()
+                .any(|warning| warning.starts_with(&format!("general.{field}"))),
+            "{field}: {:?}",
+            invalid.warnings
+        );
+    }
+}
+
+#[test]
+fn toolbar_height_setting_round_trips_and_validates() {
+    assert_toolbar_float_setting("toolbar_height", 40.0, 57.0, 28.0, 80.0, |s| {
+        s.general.toolbar_height
+    });
+}
+
+#[test]
+fn toolbar_icon_size_setting_round_trips_and_validates() {
+    assert_toolbar_float_setting("toolbar_icon_size", 0.50, 0.64, 0.25, 0.85, |s| {
+        s.general.toolbar_icon_size
+    });
+}
+
+#[test]
+fn toolbar_top_margin_setting_round_trips_and_validates() {
+    assert_toolbar_float_setting("toolbar_margin_top", 12.0, 31.0, 0.0, 96.0, |s| {
+        s.general.toolbar_margin_top
+    });
+}
+
+#[test]
+fn toolbar_right_margin_setting_round_trips_and_validates() {
+    assert_toolbar_float_setting("toolbar_margin_right", 12.0, 42.0, 0.0, 96.0, |s| {
+        s.general.toolbar_margin_right
+    });
+}
+
+#[test]
+fn toolbar_bottom_margin_setting_round_trips_and_validates() {
+    assert_toolbar_float_setting("toolbar_margin_bottom", 0.0, 17.0, 0.0, 96.0, |s| {
+        s.general.toolbar_margin_bottom
+    });
+}
+
+#[test]
+fn toolbar_left_margin_setting_round_trips_and_validates() {
+    assert_toolbar_float_setting("toolbar_margin_left", 12.0, 27.0, 0.0, 96.0, |s| {
+        s.general.toolbar_margin_left
+    });
+}
+
 #[test]
 fn bad_interface_settings_fall_back_with_a_warning() {
     let loaded = file::from_toml_str(

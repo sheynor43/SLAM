@@ -4745,7 +4745,12 @@ impl SettingsView {
         );
         let summary = &self.labels[i];
         let x = square.x + side + pad;
-        let total = nav.title.layout.height() + summary.layout.height();
+        let summary_height = if nav.danger.text.is_empty() {
+            summary.layout.height()
+        } else {
+            summary.layout.height().max(nav.danger.layout.height())
+        };
+        let total = nav.title.layout.height() + summary_height;
         let y = rect.y + (rect.height - total) / 2.0;
         let title = Rect {
             x,
@@ -4764,7 +4769,7 @@ impl SettingsView {
         );
         let sub = Rect {
             y: y + title.height,
-            height: summary.layout.height(),
+            height: summary_height,
             ..title
         };
         push_left(

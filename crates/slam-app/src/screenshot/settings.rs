@@ -1156,6 +1156,78 @@ fn toolbar_variants(
     Ok(shots)
 }
 
+#[test]
+#[ignore = "needs headless OpenGL"]
+fn toolbar_refinement_frames() {
+    let size = Extent::new(1280, 720);
+    let shots = with_headless_gl((size.width, size.height), move |device| {
+        let mut gpu = Gpu::new(device)?;
+        let result = (|| {
+            let mut shots = Vec::new();
+            for (name, row) in [
+                ("design-button", Row::Design),
+                ("tablet-button-disconnected", Row::ConfigureTablet),
+                ("design-toolbar-size", Row::ToolbarMarginLeft),
+            ] {
+                let (mut scene, mut driver) = build_in(device, Theme::default(), size, "ru")?;
+                let mut snapshot = std::mem::take(&mut scene.snapshot);
+                driver.shell.disable_tablet_daemon();
+                driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+                if row == Row::ConfigureTablet {
+                    driver
+                        .shell
+                        .demo_tablet(crate::shell::TabletDemo::NoTablet, None);
+                }
+                if row == Row::ToolbarMarginLeft {
+                    driver.focus_row(Row::Design, &mut snapshot)?;
+                    driver.press(&[KEY_ENTER], &mut snapshot);
+                    driver.focus_page_row(row, &mut snapshot)?;
+                } else {
+                    driver.focus_row(row, &mut snapshot)?;
+                }
+                driver.settle(&mut snapshot);
+                scene.snapshot = snapshot;
+                scene.clock = driver.now;
+                shots.push((name, shoot_frame(device, &mut gpu, &mut scene, size)?));
+            }
+            let theme = Theme {
+                toolbar_style: ToolbarStyle::Floating,
+                toolbar_height: 68.0,
+                toolbar_icon_share: 0.7,
+                toolbar_floating_margins: [26.0, 64.0, 28.0, 20.0],
+                background: Color::rgb(0.28, 0.22, 0.33),
+                ..Theme::default()
+            };
+            let (mut scene, _) = build_in(device, theme, size, "ru")?;
+            let registry = Arc::new(FontRegistry::with_builtin());
+            let frame = ToolbarFrame {
+                visible: true,
+                bar_hover: true,
+                clock: 13 * 60 + 58,
+                ..ToolbarFrame::default()
+            };
+            scene.toolbar = Some((
+                ToolbarView::new(registry, theme, &ToolbarLabels::default()),
+                frame,
+            ));
+            shots.push((
+                "toolbar-floating-adjusted",
+                shoot_frame(device, &mut gpu, &mut scene, size)?,
+            ));
+            Ok(shots)
+        })();
+        gpu.destroy(device);
+        result
+    })
+    .unwrap();
+    let out =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/settings-shots");
+    std::fs::create_dir_all(&out).unwrap();
+    for (name, shot) in shots {
+        shot.write_png(&out.join(format!("{name}.png"))).unwrap();
+    }
+}
+
 /// The views and the shell for `theme`.
 fn build(device: &mut Gl, theme: Theme, size: Extent) -> Result<(Scene, Driver), String> {
     build_in(device, theme, size, "en")

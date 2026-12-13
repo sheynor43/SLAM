@@ -763,7 +763,7 @@ impl PlayerView {
                     ..plate
                 });
             }
-            let share = theme.toolbar_icon_share + 0.2 + 0.04 * hover;
+            let share = 0.7 + 0.04 * hover;
             if i == 1 {
                 let pause = faded(theme.text, live * (1.0 - swap));
                 let play = faded(theme.text, live * swap);

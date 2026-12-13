@@ -353,6 +353,48 @@ fn from_table(mut table: Table) -> Loaded {
     cx.float(
         &mut general,
         "general",
+        "toolbar_height",
+        &mut settings.general.toolbar_height,
+        28.0..=80.0,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_icon_size",
+        &mut settings.general.toolbar_icon_size,
+        0.25..=0.85,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_margin_top",
+        &mut settings.general.toolbar_margin_top,
+        0.0..=96.0,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_margin_right",
+        &mut settings.general.toolbar_margin_right,
+        0.0..=96.0,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_margin_bottom",
+        &mut settings.general.toolbar_margin_bottom,
+        0.0..=96.0,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_margin_left",
+        &mut settings.general.toolbar_margin_left,
+        0.0..=96.0,
+    );
+    cx.float(
+        &mut general,
+        "general",
         "shadow_strength",
         &mut settings.general.shadow_strength,
         0.0..=2.0,

@@ -515,6 +515,8 @@ pub enum Pressed {
 pub enum Demo {
     /// A tablet with a profile, as OTD 0.6 gives it.
     Connected,
+    /// OTD answered with an empty tablet list.
+    NoTablet,
     NotRunning,
     Relative,
     Artist,
@@ -626,16 +628,20 @@ impl OtdSection {
         // No daemon is asked: the page shows what the steps put in.
         self.enabled = false;
         match step {
-            Demo::Connected => {
+            Demo::Connected | Demo::NoTablet => {
                 let snapshot = Box::new(Snapshot {
                     app: slam_otd::AppInfo::from_value(&demo_result(include_str!(
                         "../../../slam-otd/tests/data/get_application_info.json"
                     )))
                     .expect("the sample is valid"),
-                    tablets: slam_otd::model::parse_tablets(&demo_result(include_str!(
-                        "../../../slam-otd/tests/data/get_tablets_ctl470.json"
-                    )))
-                    .expect("the sample is valid"),
+                    tablets: if step == Demo::Connected {
+                        slam_otd::model::parse_tablets(&demo_result(include_str!(
+                            "../../../slam-otd/tests/data/get_tablets_ctl470.json"
+                        )))
+                        .expect("the sample is valid")
+                    } else {
+                        Vec::new()
+                    },
                     settings: {
                         let mut settings = Settings::from_value(demo_result(include_str!(
                             "../../../slam-otd/tests/data/get_settings.json"
@@ -656,7 +662,7 @@ impl OtdSection {
                         settings
                     },
                 });
-                self.pen = Some([78.0, 44.0]);
+                self.pen = (step == Demo::Connected).then_some([78.0, 44.0]);
                 self.take(Event::Snapshot(snapshot));
             }
             Demo::NotRunning => self.take(Event::NotRunning),
@@ -768,8 +774,7 @@ impl OtdSection {
         }
     }
 
-    /// The tablet's name for the input section's button, or the line that says OTD is not
-    /// running (the part after the line break is shown in the warning colour).
+    /// The tablet's name or connection status on the input section's button.
     pub fn summary(&self) -> String {
         match (
             self.status,
@@ -778,9 +783,12 @@ impl OtdSection {
                 .and_then(|s| s.tablets.get(self.tablet)),
         ) {
             (Status::Ready | Status::Failed, Some(t)) => t.name.clone(),
-            (Status::NotRunning | Status::Unsupported, _) => {
+            (Status::Ready, None) => self.fmt("settings-tablet-none-connected", None),
+            (Status::NotRunning, _) => {
                 format!("\n{}", self.fmt("settings-tablet-not-running", None))
             }
+            (Status::Unsupported, _) => self.fmt("settings-otd-unsupported", None),
+            (Status::Failed, None) => self.fmt("settings-otd-failed", None),
             (Status::Unknown, _) if self.asked => self.fmt("settings-tablet-checking", None),
             _ => String::new(),
         }
