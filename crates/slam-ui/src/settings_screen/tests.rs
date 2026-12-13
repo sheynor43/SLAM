@@ -2646,12 +2646,12 @@ fn hints_of_one_line_are_told_from_those_of_two() {
 }
 
 #[test]
-fn the_toolbar_popup_and_panel_share_the_same_label_size() {
+fn the_toolbar_popup_uses_compact_label_size() {
     let mut view = dynamic_view();
     view.lay_out_for_panel(1920.0, 1080.0);
     let (panel, popup) = view.label_heights(1).unwrap();
     assert!(panel > 0.0);
-    assert!((popup - panel).abs() < 0.01, "{popup} against {panel}");
+    assert!(popup > 0.0 && popup < panel, "{popup} against {panel}");
 }
 
 #[test]

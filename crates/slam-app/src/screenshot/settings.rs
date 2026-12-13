@@ -1397,6 +1397,172 @@ fn toolbar_pin_customization_frames() {
     .unwrap();
 }
 
+#[test]
+#[ignore = "needs headless OpenGL"]
+fn toolbar_and_skin_preview_motion_frames() {
+    let size = Extent::new(1920, 1080);
+    let output =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/settings-shots");
+    std::fs::create_dir_all(&output).unwrap();
+    with_headless_gl((size.width, size.height), move |device| {
+        let mut gpu = Gpu::new(device)?;
+        let result = (|| {
+            let registry = Arc::new(FontRegistry::with_builtin());
+            let localizer = Localizer::builtin().map_err(|error| error.to_string())?;
+            localizer
+                .set_language("ru")
+                .map_err(|error| error.to_string())?;
+            let label = |key| localizer.format(key, None).into_owned();
+            let labels = ToolbarLabels {
+                pinned: label("toolbar-pinned"),
+                edit_pins: label("toolbar-edit-pins"),
+                value_on: label("toolbar-value-on"),
+                value_off: label("toolbar-value-off"),
+                ..ToolbarLabels::default()
+            };
+            let base = Theme {
+                background: Color::rgb(0.24, 0.125, 0.20),
+                ..Theme::default()
+            };
+            let mut settings = Settings::default();
+            settings.timing.global_offset_ms = -5.0;
+            settings.audio.menu_music_volume = 0.3;
+            let rows = Rows::new(&settings);
+            let (width, height) = (size.width as f32, size.height as f32);
+            for (file, style, look, selected) in [
+                (
+                    "toolbar-compact-icons",
+                    PinnedStyle::Icons,
+                    ToolbarStyle::Solid,
+                    Row::GlobalOffset,
+                ),
+                (
+                    "toolbar-compact-chips",
+                    PinnedStyle::Chips,
+                    ToolbarStyle::Glass,
+                    Row::Skin,
+                ),
+                (
+                    "toolbar-compact-menu",
+                    PinnedStyle::Menu,
+                    ToolbarStyle::Floating,
+                    Row::MenuMusicVolume,
+                ),
+                (
+                    "toolbar-compact-inline",
+                    PinnedStyle::Slider,
+                    ToolbarStyle::Fade,
+                    Row::MenuMusicVolume,
+                ),
+            ] {
+                let theme = Theme {
+                    pinned_style: style,
+                    toolbar_style: look,
+                    ..base
+                };
+                let (mut scene, _) = build_in(device, theme, size, "ru")?;
+                let pins = [
+                    Row::GlobalOffset,
+                    Row::MenuMusicVolume,
+                    Row::Skin,
+                    Row::MenuMusic,
+                ];
+                let i = pins.iter().position(|row| *row == selected).unwrap();
+                let widgets = std::array::from_fn::<_, MAX_PINS, _>(|pin| {
+                    rows.pin_widget(*pins.get(pin)?, &settings)
+                });
+                let mut bar = Toolbar::new();
+                bar.set_pins(&pins.map(|row| row as u16));
+                if style == PinnedStyle::Menu {
+                    bar.show_pin_menu(widgets, 0);
+                } else {
+                    bar.show_popup(i, widgets[i].unwrap(), 0);
+                }
+                let mut frame = bar.frame(true, 13 * 60 + 58);
+                frame.pin_widgets = widgets;
+                frame.pin_icons = std::array::from_fn(|pin| Some(pins.get(pin)?.pin_icons()[0]));
+                if style == PinnedStyle::Slider {
+                    frame.inline_pin = Some(i);
+                }
+                scene.toolbar = Some((
+                    ToolbarView::new(Arc::clone(&registry), theme, &labels),
+                    frame,
+                ));
+                shoot_frame(device, &mut gpu, &mut scene, size)?
+                    .write_png(&output.join(format!("{file}.png")))
+                    .map_err(|error| error.to_string())?;
+                if style == PinnedStyle::Menu {
+                    let toolbar = scene.toolbar.as_mut().unwrap();
+                    let layout = ToolbarLayout::new(width, height, &theme, pins.len());
+                    let start = layout.pin_menu.unwrap().centre();
+                    toolbar.1.pin_menu_since_ns = None;
+                    toolbar.1.drag = Some((
+                        slam_ui::toolbar::Target::PinMenu,
+                        start,
+                        [width * 0.48, start[1] + 74.0],
+                    ));
+                    shoot_frame(device, &mut gpu, &mut scene, size)?
+                        .write_png(&output.join("toolbar-dragged-menu.png"))
+                        .map_err(|error| error.to_string())?;
+                }
+            }
+
+            let (mut scene, mut driver) = build_in(device, base, size, "ru")?;
+            let mut settings = std::mem::take(&mut scene.snapshot);
+            driver.press(&[KEY_DOWN, KEY_ENTER], &mut settings);
+            driver.focus_row(Row::Skin, &mut settings)?;
+            driver.settle(&mut settings);
+            scene.snapshot = settings;
+            scene.settings.disable_wave();
+            let folder = crate::default_skin::dir().map_err(|error| error.to_string())?;
+            let skin = slam_skin::Skin::load_default(&folder).map_err(|error| error.to_string())?;
+            let chain = slam_skin::SkinChain::new(None, skin);
+            let (mut requests, uploads) =
+                slam_render::upload::texture_loader(&TextureLoaderConfig {
+                    max_textures: crate::skin_preview::MAX_PREVIEW_TEXTURES,
+                    request_capacity: 4 * crate::skin_preview::IMAGES,
+                    ..TextureLoaderConfig::new(device.limits())
+                })
+                .map_err(|error| error.to_string())?;
+            let first = crate::skin_preview::load_chain(&mut requests, &chain);
+            let mut second = crate::skin_preview::load_chain(&mut requests, &chain);
+            second.combo = [[0.35, 0.55, 1.0, 1.0], [1.0, 0.5, 0.25, 1.0]];
+            assert!(first.circle.is_some() && second.circle.is_some());
+            scene.preview = PreviewView::new(Some(uploads), None);
+            let start = Instant::now();
+            while !scene.preview.uploads_ready(&first) || !scene.preview.uploads_ready(&second) {
+                if start.elapsed() >= LOAD_TIMEOUT {
+                    return Err("skin preview uploads timed out".to_owned());
+                }
+                scene.preview.process(device, &mut gpu.textures);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            scene.snapshot.skin_preview = first;
+            scene.clock = driver.now;
+            shoot_frame(device, &mut gpu, &mut scene, size)?
+                .write_png(&output.join("skin-preview-first.png"))
+                .map_err(|error| error.to_string())?;
+            scene.snapshot.skin_preview = second;
+            scene.frozen = true;
+            scene.clock += FRAME_NS;
+            shoot_frame(device, &mut gpu, &mut scene, size)?;
+            let half = Theme::ns(base.control_slide_ms * 1.65) / 2;
+            scene.clock += half;
+            shoot_frame(device, &mut gpu, &mut scene, size)?
+                .write_png(&output.join("skin-preview-crossfade.png"))
+                .map_err(|error| error.to_string())?;
+            scene.clock += half + FRAME_NS;
+            shoot_frame(device, &mut gpu, &mut scene, size)?
+                .write_png(&output.join("skin-preview-second.png"))
+                .map_err(|error| error.to_string())?;
+            Ok(())
+        })();
+        gpu.destroy(device);
+        result
+    })
+    .unwrap();
+}
+
 /// The views and the shell for `theme`.
 fn build(device: &mut Gl, theme: Theme, size: Extent) -> Result<(Scene, Driver), String> {
     build_in(device, theme, size, "en")
@@ -1968,7 +2134,13 @@ fn draw_panel(
             height,
             panel.openness,
         );
-        let layers = scene.settings.push(
+        scene.preview.advance(
+            scene.clock,
+            scene.snapshot.skin_preview_seq,
+            scene.snapshot.skin_preview,
+            &scene.theme,
+        );
+        let layers = scene.settings.push_with_strip(
             &mut scene.shapes,
             &mut scene.text,
             &mut scene.glyphs,
@@ -1978,15 +2150,10 @@ fn draw_panel(
             panel_pose(panel.openness),
             gpu.white,
             scene.clock,
+            &mut |shapes, strip| scene.preview.push(shapes, strip),
         );
-        let preview_from = (scene.shapes.len() as u32, scene.text.len() as u32);
-        if let Some(strip) = scene.settings.strip() {
-            scene
-                .preview
-                .push(&mut scene.shapes, &strip, &scene.snapshot.skin_preview);
-        }
         let end = (scene.shapes.len() as u32, scene.text.len() as u32);
-        let layers = crate::panel_layers::panel_layers(&layers, preview_from, end);
+        let layers = crate::panel_layers::panel_layers(&layers, end);
         // The toast is the last layer of its own, unclipped, over the panel.
         let (width, height) = (size.width as f32, size.height as f32);
         scene.toast.push(

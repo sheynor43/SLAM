@@ -163,7 +163,7 @@ const MAX_SHAPES: usize = 1024
     + 2 * MAX_LAYERS
     + 1
     + crate::menu_cursor::MAX_MENU_CURSOR_SHAPES
-    + crate::skin_preview::MAX_PREVIEW_SHAPES
+    + crate::skin_preview::MAX_PREVIEW_TRANSITION_SHAPES
     + slam_ui::results::stable::MAX_STABLE_SPRITES
     + slam_ui::results::stable::MAX_HEALTH_SEGMENTS
     + 16
@@ -6078,7 +6078,12 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         self.ranking.process(&mut r.device, &mut r.textures);
         self.ranking.acknowledge(snapshot.ranking_seq);
         self.skin_preview.process(&mut r.device, &mut r.textures);
-        self.skin_preview.acknowledge(snapshot.skin_preview_seq);
+        self.skin_preview.advance(
+            info.wait.woke_ns,
+            snapshot.skin_preview_seq,
+            snapshot.skin_preview,
+            &self.theme,
+        );
         self.builder_textures
             .process(&mut r.device, &mut r.textures);
         if let Some(views) = &mut self.profile_views
@@ -6546,7 +6551,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 height,
                 panel.openness,
             );
-            let split = self.settings.push(
+            let split = self.settings.push_with_strip(
                 &mut self.shapes,
                 &mut self.text,
                 &mut self.glyphs,
@@ -6556,18 +6561,12 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 panel_pose(panel.openness),
                 r.white,
                 info.wait.woke_ns,
+                &mut |shapes, strip| self.skin_preview.push(shapes, strip),
             );
-            // The skin preview's sprites over the strip the panel just drew, in a clipped
-            // layer of their own.
-            let preview_from = (self.shapes.len() as u32, self.text.len() as u32);
-            if let Some(strip) = self.settings.strip() {
-                self.skin_preview
-                    .push(&mut self.shapes, &strip, &snapshot.skin_preview);
-            }
             // The list is clipped to its viewport; the scrollbar, an open list and the
             // tooltips lie over its texts.
             let end = (self.shapes.len() as u32, self.text.len() as u32);
-            for layer in crate::panel_layers::panel_layers(&split, preview_from, end) {
+            for layer in crate::panel_layers::panel_layers(&split, end) {
                 ends[layers] = (layer.shapes_end, layer.text_end, false);
                 clips[layers] = layer.clip;
                 layers += 1;

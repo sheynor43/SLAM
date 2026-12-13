@@ -687,7 +687,7 @@ fn moving_fixed_items_across_the_split_keeps_hit_testing_and_fits_narrow_bars() 
 fn the_menu_scrolls_to_pins_offscreen_without_squeezing_controls() {
     let theme = Theme {
         pinned_style: PinnedStyle::Menu,
-        widget_height: 170.0,
+        toolbar_height: 555.0,
         ..theme()
     };
     let layout = ToolbarLayout::new(W, H, &theme, MAX_PINS);
@@ -724,4 +724,29 @@ fn the_anchored_card_has_a_separate_heading_and_a_full_width_control() {
     bar.show_popup(0, toggle(), 0);
     let [x, y] = centre(&close);
     assert_eq!(bar.press(x, y, &layout), Some(ToolbarEvent::ClosePopup));
+}
+
+#[test]
+fn the_1080p_pins_use_the_approved_preview_dimensions() {
+    let layout = ToolbarLayout::new(1920.0, 1080.0, &theme(), 1);
+    let design = layout.design_scale();
+    assert!((layout.popup(0).width - 340.0).abs() < 0.01);
+    assert!((pin_plate(layout.pins()[0], design).height - 34.0).abs() < 0.01);
+    let row = layout.row(0, 0.0);
+    let metrics = pin_theme(&theme());
+    let slider = SliderLayout::new(row.widget(0), &metrics, row.scale);
+    assert!((slider.track.height - 5.0).abs() < 0.01);
+    assert!((slider.value.width - 55.0).abs() < 0.01);
+
+    let menu = ToolbarLayout::new(
+        1920.0,
+        1080.0,
+        &Theme {
+            pinned_style: PinnedStyle::Menu,
+            ..theme()
+        },
+        2,
+    );
+    assert!((menu.popup(0).width - 390.0).abs() < 0.01);
+    assert!((menu.pin_menu.unwrap().width - 162.0).abs() < 0.01);
 }

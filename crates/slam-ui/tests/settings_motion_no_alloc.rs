@@ -100,6 +100,7 @@ fn labels() -> SettingsLabels {
     let many: Vec<&str> = many.iter().map(String::as_str).collect();
     SettingsLabels {
         toolbar_icons: Vec::new(),
+        toolbar_pin_names: Vec::new(),
         title: "Settings".into(),
         subtitle: "Subtitle".into(),
         groups: vec!["Group".into()],

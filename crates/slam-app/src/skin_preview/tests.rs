@@ -159,10 +159,15 @@ fn nothing_is_drawn_when_faded_out_and_a_partly_scrolled_strip_is_drawn_for_the_
     );
     assert_eq!(drawn(&placement(0.0, 0.0), &skin, &images), 0);
     // An unanswered skin draws nothing through the view either.
-    let view = PreviewView::new(None, None);
+    let mut view = PreviewView::new(None, None);
     let mut shapes = ShapeBatch::with_capacity(MAX_PREVIEW_SHAPES);
-    view.push(&mut shapes, &placement(0.0, 1.0), &PreviewSkin::default());
-    view.push(&mut shapes, &placement(0.0, 1.0), &skin);
+    view.advance(
+        0,
+        0,
+        PreviewSkin::default(),
+        &slam_ui::theme::Theme::default(),
+    );
+    view.push(&mut shapes, &placement(0.0, 1.0));
     assert_eq!(shapes.len(), 0);
 }
 
@@ -184,6 +189,7 @@ fn rig() -> (
         generation: 0,
         loading: false,
         asked: None,
+        published: None,
         current: PreviewSkin::default(),
         retiring: [None; MAX_PREVIEW_TEXTURES as usize],
     };
@@ -215,42 +221,93 @@ fn requests() -> TextureRequests {
 }
 
 #[test]
-fn a_new_wish_waits_for_the_old_images_to_be_released() {
+fn the_next_set_loads_over_the_current_set_and_retires_it_after_ack() {
     let mut requests = requests();
     let (mut link, mut commands, mut replies, shown) = rig();
-    let (a, b) = (wish("a"), wish("b"));
+    let (a, b, c) = (wish("a"), wish("b"), wish("c"));
     link.tick(Some(&a));
     let Ok(Command::Load { generation, .. }) = commands.pop() else {
-        panic!("a load was asked for");
+        panic!("first load")
     };
     let handle = requests
         .load(vec![0], slam_render::upload::TextureKind::Standalone)
         .unwrap();
-    let skin = PreviewSkin {
+    let first = PreviewSkin {
         loaded: true,
         circle: Some(SkinImage { handle, scale: 1.0 }),
         ..PreviewSkin::default()
     };
-    replies.push(Reply { generation, skin }).ok().unwrap();
-    assert_eq!(link.tick(Some(&a)), skin);
-    // The same wish again asks for nothing.
-    link.tick(Some(&a));
+    replies
+        .push(Reply {
+            generation,
+            skin: first,
+        })
+        .ok()
+        .unwrap();
+    assert_eq!(link.tick(Some(&a)), first);
     assert!(commands.pop().is_err());
-    // A new wish (another skin, or the same one with another profile): the images go off
-    // the screen and are released after the draw thread moved past this tick.
-    let shown_with = link.seq();
-    assert_eq!(link.tick(Some(&b)), PreviewSkin::default());
-    let swapped = link.seq();
+
+    assert_eq!(link.tick(Some(&b)), first);
+    let Ok(Command::Load { generation, .. }) = commands.pop() else {
+        panic!("replacement load")
+    };
+    let second = PreviewSkin {
+        combo: [[0.5; 4]; 2],
+        ..first
+    };
+    let new_handle = requests
+        .load(vec![1], slam_render::upload::TextureKind::Standalone)
+        .unwrap();
+    let second = PreviewSkin {
+        circle: Some(SkinImage {
+            handle: new_handle,
+            scale: 1.0,
+        }),
+        ..second
+    };
+    replies
+        .push(Reply {
+            generation,
+            skin: second,
+        })
+        .ok()
+        .unwrap();
+    assert_eq!(link.tick(Some(&b)), second);
+    let replaced = link.seq();
     assert_eq!(link.retiring(), 1);
+    shown.set(replaced.wrapping_sub(1));
+    assert_eq!(link.tick(Some(&c)), second);
     assert!(commands.pop().is_err());
-    shown.set(shown_with);
-    link.tick(Some(&b));
-    assert!(commands.pop().is_err());
-    shown.set(swapped);
-    link.tick(Some(&b));
+    shown.set(replaced);
+    assert_eq!(link.tick(Some(&c)), second);
     assert!(matches!(commands.pop(), Ok(Command::Release(h)) if h == handle));
-    link.tick(Some(&b));
     assert!(matches!(commands.pop(), Ok(Command::Load { .. })));
+}
+
+#[test]
+fn the_draw_side_waits_for_uploads_and_acks_only_after_the_fade() {
+    let first = PreviewSkin {
+        loaded: true,
+        combo: [[1.0; 4]; 2],
+        ..PreviewSkin::default()
+    };
+    let next = PreviewSkin {
+        combo: [[0.5; 4]; 2],
+        ..first
+    };
+    let mut motion = PreviewMotion {
+        active: first,
+        ..PreviewMotion::default()
+    };
+    assert!(!motion.advance(10, next, false, 100));
+    assert_eq!(motion.active, first);
+    assert!(motion.incoming.is_none());
+    assert!(!motion.advance(20, next, true, 100));
+    assert!(!motion.advance(70, next, true, 100));
+    assert_eq!(motion.mix, 0.5);
+    assert!(motion.advance(120, next, true, 100));
+    assert_eq!(motion.active, next);
+    assert!(motion.incoming.is_none());
 }
 
 #[test]

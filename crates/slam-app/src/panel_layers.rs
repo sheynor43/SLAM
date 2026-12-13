@@ -15,22 +15,15 @@ pub struct PanelLayer {
 }
 
 /// How many layers [`panel_layers`] gives.
-pub const PANEL_LAYER_COUNT: usize = 4;
+pub const PANEL_LAYER_COUNT: usize = 3;
 
 /// The pixels of a viewport `rect`, rounded outwards.
 pub fn clip_rect(rect: &Rect) -> ScissorRect {
     ScissorRect::from_f32(rect.x, rect.y, rect.width, rect.height)
 }
 
-/// The layers of the panel's quads: the panel itself, the clipped list, what lies over the
-/// list, and the preview's artwork (`preview_from` is its start), clipped to the list as well.
-/// `end` is the shape and
-/// text counts after everything.
-pub fn panel_layers(
-    split: &PanelLayers,
-    preview_from: (u32, u32),
-    end: (u32, u32),
-) -> [PanelLayer; PANEL_LAYER_COUNT] {
+/// The panel itself, the clipped list including its artwork, and what lies over it.
+pub fn panel_layers(split: &PanelLayers, end: (u32, u32)) -> [PanelLayer; PANEL_LAYER_COUNT] {
     let clip = Some(clip_rect(&split.clip));
     [
         PanelLayer {
@@ -44,14 +37,9 @@ pub fn panel_layers(
             clip,
         },
         PanelLayer {
-            shapes_end: preview_from.0,
-            text_end: preview_from.1,
-            clip: None,
-        },
-        PanelLayer {
             shapes_end: end.0,
             text_end: end.1,
-            clip,
+            clip: None,
         },
     ]
 }
@@ -75,7 +63,7 @@ mod tests {
 
     #[test]
     fn the_layers_are_contiguous_and_ordered() {
-        let layers = panel_layers(&split(), (55, 80), (60, 80));
+        let layers = panel_layers(&split(), (60, 80));
         let mut from = (0, 0);
         for layer in layers {
             assert!(layer.shapes_end >= from.0 && layer.text_end >= from.1);
@@ -85,8 +73,8 @@ mod tests {
     }
 
     #[test]
-    fn only_the_list_and_the_preview_are_clipped_to_the_viewport() {
-        let layers = panel_layers(&split(), (55, 80), (60, 80));
+    fn only_the_list_is_clipped_to_the_viewport() {
+        let layers = panel_layers(&split(), (60, 80));
         let clip = ScissorRect::from_f32(100.4, 200.0, 300.2, 400.0);
         assert_eq!(
             clip,
@@ -98,13 +86,6 @@ mod tests {
             }
         );
         let clips = layers.map(|layer| layer.clip);
-        assert_eq!(clips, [None, Some(clip), None, Some(clip)]);
-    }
-
-    #[test]
-    fn the_preview_layer_has_no_text() {
-        let layers = panel_layers(&split(), (55, 80), (60, 80));
-        assert_eq!(layers[3].text_end, layers[2].text_end);
-        assert_eq!(layers[2].shapes_end, 55);
+        assert_eq!(clips, [None, Some(clip), None]);
     }
 }

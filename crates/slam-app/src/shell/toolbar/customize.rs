@@ -257,7 +257,7 @@ impl ShellState {
         }
         if let Some(drag) = self.toolbar_drag.filter(|drag| drag.moved) {
             match drag.surface {
-                Surface::Bar => frame.drag = Some((drag.item, self.cursor)),
+                Surface::Bar => frame.drag = Some((drag.item, drag.start, self.cursor)),
                 Surface::Preview => frame.editor_drag = Some((drag.item, self.cursor, false)),
                 Surface::Pins => frame.editor_drag = Some((drag.item, self.cursor, true)),
             }

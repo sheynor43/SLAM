@@ -1030,3 +1030,7 @@ toolbar-icon-cursor = Pointer
 toolbar-icon-layers = Layers
 toolbar-icon-link = Link
 toolbar-icon-monitor = Display
+
+toolbar-pin-background = Background
+toolbar-pin-offset = Offset
+toolbar-pin-music = Music

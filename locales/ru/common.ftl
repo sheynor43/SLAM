@@ -1038,3 +1038,7 @@ toolbar-icon-cursor = Указатель
 toolbar-icon-layers = Слои
 toolbar-icon-link = Переход
 toolbar-icon-monitor = Экран
+
+toolbar-pin-background = Фон
+toolbar-pin-offset = Смещение
+toolbar-pin-music = Музыка

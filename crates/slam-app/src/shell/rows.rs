@@ -3692,6 +3692,19 @@ impl Rows {
                 .into_owned()
         };
         SettingsLabels {
+            toolbar_pin_names: [
+                (Row::Dim, "toolbar-pin-background"),
+                (Row::SongSelectDim, "toolbar-pin-background"),
+                (Row::GlobalOffset, "toolbar-pin-offset"),
+                (Row::MusicVolume, "toolbar-pin-music"),
+                (Row::MenuMusicVolume, "toolbar-pin-music"),
+            ]
+            .into_iter()
+            .filter_map(|(row, key)| {
+                let index = Row::ALL.iter().position(|candidate| *candidate == row)?;
+                Some((index, text(key)))
+            })
+            .collect(),
             toolbar_icons: toolbar_icon_labels()
                 .map(|(icon, key)| (icon, text(key)))
                 .collect(),

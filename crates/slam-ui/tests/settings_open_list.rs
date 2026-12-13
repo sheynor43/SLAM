@@ -176,6 +176,7 @@ fn an_open_list_is_a_layer_over_the_rows_whose_texts_stay_under_it() {
     };
     let with_rows = |rows: Vec<RowLabels>| SettingsLabels {
         toolbar_icons: Vec::new(),
+        toolbar_pin_names: Vec::new(),
         sections: vec!["Frame".into()],
         rows,
         restart: String::new(),

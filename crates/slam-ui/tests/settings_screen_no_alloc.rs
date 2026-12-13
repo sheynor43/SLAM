@@ -83,6 +83,7 @@ fn labels() -> SettingsLabels {
     };
     SettingsLabels {
         toolbar_icons: Vec::new(),
+        toolbar_pin_names: Vec::new(),
         title: "Settings".into(),
         subtitle: "Subtitle".into(),
         groups: vec!["Group".into()],
@@ -465,6 +466,7 @@ fn hints_and_disabled_rows_draw_without_allocating() {
     ];
     let labels = SettingsLabels {
         toolbar_icons: Vec::new(),
+        toolbar_pin_names: Vec::new(),
         sections: vec!["Input".into()],
         rows: vec![
             RowLabels {
@@ -773,6 +775,7 @@ fn new_dynamic_names_lay_out_without_allocating() {
     };
     let labels = SettingsLabels {
         toolbar_icons: Vec::new(),
+        toolbar_pin_names: Vec::new(),
         title: "Settings".into(),
         subtitle: "Subtitle".into(),
         groups: vec!["Group".into()],

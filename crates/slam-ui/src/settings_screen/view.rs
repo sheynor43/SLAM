@@ -284,6 +284,7 @@ pub struct KeyLabels {
 #[derive(Clone, Debug, Default)]
 pub struct SettingsLabels {
     pub toolbar_icons: Vec<(icons::Icon, String)>,
+    pub toolbar_pin_names: Vec<(usize, String)>,
     /// The screen's title, and the line under it.
     pub title: String,
     pub subtitle: String,
@@ -990,6 +991,8 @@ pub struct SettingsView {
     help: Vec<Option<TooltipView>>,
     /// The rows' names cut to the label column of a single row (the toolbar's popup).
     popup_labels: Vec<Line>,
+    pin_headings: Vec<Line>,
+    pin_names: Vec<(usize, Line)>,
     /// Per row: its section, its position in it and whether it needs a restart.
     meta: Vec<(usize, usize, bool)>,
     /// How many plates a page row's line holds, counted at its name's row: 2 for the first
@@ -1560,6 +1563,14 @@ impl SettingsView {
                 .iter()
                 .map(|g| Line::new(&g.to_uppercase()))
                 .collect(),
+            pin_headings: (0..rows.len())
+                .map(|i| Line::new(labels.rows.get(i).map_or("", |row| &row.label)))
+                .collect(),
+            pin_names: labels
+                .toolbar_pin_names
+                .iter()
+                .map(|(row, text)| (*row, Line::new(text)))
+                .collect(),
             popup_labels: (0..rows.len())
                 .map(|i| Line::new(labels.rows.get(i).map_or("", |r| &r.label)))
                 .collect(),
@@ -1906,7 +1917,7 @@ impl SettingsView {
             self.frame = frame;
             self.lay_out();
         }
-        let (theme, scale) = (self.theme, layout.scale);
+        let (theme, scale) = (layout.theme, layout.scale);
         let pad = theme.widget_pad * scale;
         let (Some(view), Some(label)) = (self.views.get_mut(row), self.popup_labels.get(row))
         else {
@@ -1942,14 +1953,14 @@ impl SettingsView {
             return;
         }
         match (view, widget) {
-            (RowView::Toggle(view), RowWidget::Toggle(toggle)) => {
+            (RowView::Toggle(_), RowWidget::Toggle(toggle)) => {
                 let bounds = ToggleLayout::new(layout.row(0), &theme, scale);
-                view.push_at(shapes, toggle, &bounds, opacity, white, now_ns);
+                ToggleView::new(theme).push_at(shapes, toggle, &bounds, opacity, white, now_ns);
             }
             (RowView::Slider(view), RowWidget::Slider(slider)) => {
                 let bounds = SliderLayout::new(layout.widget(0), &theme, scale);
-                view.push(
-                    shapes, text, glyphs, slider, &bounds, opacity, white, now_ns,
+                view.push_themed(
+                    shapes, text, glyphs, slider, &bounds, opacity, white, now_ns, &theme, false,
                 );
             }
             (RowView::Dropdown(view), RowWidget::Dropdown(dropdown)) => {
@@ -2112,6 +2123,18 @@ impl SettingsView {
         }
     }
 
+    pub(crate) fn pin_name(&self, row: usize) -> Option<&Line> {
+        self.pin_names
+            .iter()
+            .find(|(index, _)| *index == row)
+            .map(|(_, line)| line)
+            .or_else(|| self.popup_labels.get(row))
+    }
+
+    pub(crate) fn pin_heading(&self, row: usize) -> Option<&Line> {
+        self.pin_headings.get(row)
+    }
+
     pub(crate) fn pin_value_line(
         &mut self,
         row: usize,
@@ -2143,9 +2166,12 @@ impl SettingsView {
         layout: &SliderLayout,
         white: AtlasRegion,
         now_ns: u64,
+        theme: &Theme,
     ) {
         if let Some(RowView::Slider(view)) = self.views.get_mut(row) {
-            view.push(shapes, text, glyphs, slider, layout, 1.0, white, now_ns);
+            view.push_themed(
+                shapes, text, glyphs, slider, layout, 1.0, white, now_ns, theme, false,
+            );
         }
     }
 
@@ -2194,6 +2220,22 @@ impl SettingsView {
         let editor_width = self.layout.inner(0, STRIP_CELLS).width;
         self.toolbar_editor
             .lay_out(&mut self.type_setter, &self.theme, scale, editor_width);
+
+        let pin_scale = scale * (768.0 / 1080.0) / SETTINGS_SCALE;
+        for (_, line) in &mut self.pin_names {
+            self.type_setter.lay_out_wrapped(
+                line,
+                self.theme.semibold_face(13.0 * pin_scale),
+                104.0 * pin_scale,
+            );
+        }
+        for line in &mut self.pin_headings {
+            self.type_setter.lay_out_wrapped(
+                line,
+                self.theme.semibold_face(15.0 * pin_scale),
+                252.0 * pin_scale,
+            );
+        }
 
         let text = self.theme.caption_size * scale;
         // Every text class has one size: a name that does not fit its column is cut with
@@ -2380,14 +2422,14 @@ impl SettingsView {
                 self.type_setter
                     .lay_out_ellipsis(&mut self.labels[i], caption, room, lines);
             }
-            // The popup has a narrower column, but the same physical type size.
-            let popup_face = self.theme.caption_face(scale);
-            let column = ((self.layout.row(0).width * self.theme.settings_label_ratio - 2.0 * pad)
-                / SETTINGS_SCALE)
-                .max(0.0);
+            let pin_scale = scale * (768.0 / 1080.0) / SETTINGS_SCALE;
+            let popup_face = self.theme.semibold_face(14.0 * pin_scale);
             self.popup_labels[i].text.clone_from(&self.label_texts[i]);
-            self.type_setter
-                .lay_out_wrapped(&mut self.popup_labels[i], popup_face, column);
+            self.type_setter.lay_out_wrapped(
+                &mut self.popup_labels[i],
+                popup_face,
+                154.0 * pin_scale,
+            );
             let hint_room = match view {
                 RowView::Toggle(_) => inner - toggle_room,
                 _ => inner,
@@ -2520,6 +2562,13 @@ impl SettingsView {
                 .sum::<usize>()
             + self.toolbar_editor.pending(glyphs)
             + self
+                .pin_headings
+                .iter()
+                .chain(self.pin_names.iter().map(|(_, line)| line))
+                .flat_map(|line| line.layout.glyphs())
+                .filter(|glyph| matches!(glyphs.glyph(GlyphKey::of(glyph)), Glyph::Pending))
+                .count()
+            + self
                 .views
                 .iter()
                 .map(|view| match view {
@@ -2558,16 +2607,18 @@ impl SettingsView {
         row: usize,
         snapshot: &SettingsSnapshot,
         opacity: f32,
-    ) {
+    ) -> Option<StripPlacement> {
         let (theme, scale) = (self.theme, layout.scale);
         let rect = layout.inner(usize::from(snapshot.slots[row]), STRIP_CELLS);
         let content = layout.content();
         let top = rect.y.max(content.y);
         let bottom = (rect.y + rect.height).min(content.y + content.height);
         if bottom <= top || rect.height <= 0.0 {
-            return;
+            return None;
         }
         let clipped = rect;
+        // A short fade at the viewport edge keeps the scroll reveal and its reverse soft.
+        let opacity = opacity * ((bottom - top) / (rect.height * 0.28)).clamp(0.0, 1.0);
         let hovered = Rect {
             y: top,
             height: bottom - top,
@@ -2597,13 +2648,13 @@ impl SettingsView {
                 )
             });
         }
-        self.strip = Some(StripPlacement {
+        Some(StripPlacement {
             row,
             rect,
             content,
             opacity,
             hovered,
-        });
+        })
     }
 
     /// Where the sprite strip was drawn by the last [`Self::push`]; `None` when there is no
@@ -2631,6 +2682,35 @@ impl SettingsView {
         pose: Pose,
         white: AtlasRegion,
         now_ns: u64,
+    ) -> PanelLayers {
+        self.push_with_strip(
+            shapes,
+            text,
+            glyphs,
+            width,
+            height,
+            snapshot,
+            pose,
+            white,
+            now_ns,
+            &mut |_, _| {},
+        )
+    }
+
+    /// Draws app-owned artwork in the clipped list, including its outgoing page.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_with_strip(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        width: f32,
+        height: f32,
+        snapshot: &SettingsSnapshot,
+        pose: Pose,
+        white: AtlasRegion,
+        now_ns: u64,
+        artwork: &mut dyn FnMut(&mut ShapeBatch, &StripPlacement),
     ) -> PanelLayers {
         self.strip = None;
         let frame = Frame { width, height };
@@ -3166,6 +3246,7 @@ impl SettingsView {
                     let held = layout.scrolled(ghost.scroll);
                     self.push_list(
                         shapes, text, glyphs, white, &held, &ghost, opacity, now_ns, true, &screen,
+                        artwork,
                     );
                     self.ghost = Some(ghost);
                 }
@@ -3180,6 +3261,7 @@ impl SettingsView {
         let (first_shape, first_text) = (shapes.len(), text.len());
         let out = self.push_list(
             shapes, text, glyphs, white, &layout, snapshot, opacity, now_ns, false, &screen,
+            artwork,
         );
         if fade_in < 1.0 {
             let coming = Affine::about([0.0; 2], 1.0, 0.0, [slide, 0.0]);
@@ -3353,6 +3435,7 @@ impl SettingsView {
         now_ns: u64,
         ghost: bool,
         screen: &Rect,
+        artwork: &mut dyn FnMut(&mut ShapeBatch, &StripPlacement),
     ) -> ListLayers {
         let content = layout.content();
         let theme = self.theme;
@@ -3693,8 +3776,13 @@ impl SettingsView {
                             white,
                             now_ns,
                         );
-                    } else if !ghost {
-                        self.push_strip(shapes, white, layout, i, snapshot, opacity);
+                    } else if let Some(strip) =
+                        self.push_strip(shapes, white, layout, i, snapshot, opacity)
+                    {
+                        artwork(shapes, &strip);
+                        if !ghost {
+                            self.strip = Some(strip);
+                        }
                     }
                 }
                 continue;
