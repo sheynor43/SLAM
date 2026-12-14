@@ -52,6 +52,9 @@ impl ShellState {
                 &localizer.format("toolbar-pinned", None),
             );
             self.toolbar.set_menu_label_width(width);
+            if self.theme.pinned_style != PinnedStyle::Chips {
+                return;
+            }
             let mut labels = self.rows.labels(localizer);
             for (row, options) in self.rows.outside_options(localizer) {
                 labels.rows[row].options = options;

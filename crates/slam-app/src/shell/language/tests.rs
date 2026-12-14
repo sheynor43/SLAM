@@ -235,12 +235,14 @@ impl Numbered for Views {
 }
 
 #[test]
-fn prepared_views_swap_as_soon_as_the_matching_snapshot_shows() {
+fn prepared_views_wait_for_glyphs_while_the_old_views_stay_shown() {
     let mut swap = LanguageSwap::<Views>::default();
     assert_eq!(swap.receive(1, None), None);
-    assert_eq!(swap.take(), None);
+    assert_eq!(swap.take(|_| true), None);
     assert_eq!(swap.receive(1, Some(Views(1))), None);
-    assert_eq!(swap.take(), Some(Views(1)));
+    assert_eq!(swap.take(|_| false), None);
+    assert_eq!(swap.shown, 0);
+    assert_eq!(swap.take(|_| true), Some(Views(1)));
     assert_eq!(swap.receive(1, Some(Views(1))), Some(Views(1)));
 }
 
@@ -248,19 +250,19 @@ fn prepared_views_swap_as_soon_as_the_matching_snapshot_shows() {
 fn an_obsolete_rebuild_is_returned_and_never_shown() {
     let mut swap = LanguageSwap::<Views>::default();
     assert_eq!(swap.receive(2, Some(Views(1))), Some(Views(1)));
-    assert_eq!(swap.take(), None);
+    assert_eq!(swap.take(|_| true), None);
     assert_eq!(swap.receive(2, Some(Views(2))), None);
-    assert_eq!(swap.take(), Some(Views(2)));
+    assert_eq!(swap.take(|_| true), Some(Views(2)));
 }
 
 #[test]
 fn views_that_arrive_first_wait_for_their_matching_snapshot() {
     let mut swap = LanguageSwap::<Views>::default();
     assert_eq!(swap.receive(0, Some(Views(1))), None);
-    assert_eq!(swap.take(), None);
+    assert_eq!(swap.take(|_| true), None);
     assert_eq!(swap.receive(0, Some(Views(2))), Some(Views(1)));
     assert_eq!(swap.receive(1, None), None);
-    assert_eq!(swap.take(), None);
+    assert_eq!(swap.take(|_| true), None);
     assert_eq!(swap.receive(2, None), None);
-    assert_eq!(swap.take(), Some(Views(2)));
+    assert_eq!(swap.take(|_| true), Some(Views(2)));
 }

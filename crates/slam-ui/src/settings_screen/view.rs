@@ -2174,12 +2174,15 @@ impl SettingsView {
             .iter()
             .find(|(index, _)| *index == row)
             .map(|(_, line)| line);
+        let face = self
+            .theme
+            .semibold_face(crate::toolbar::CHIP_LABEL_SIZE * scale);
         let source = match (self.views.get_mut(row), widget) {
             (Some(RowView::Slider(view)), RowWidget::Slider(slider)) => {
                 Some(view.value_line(slider.value(), scale))
             }
             (Some(RowView::Dropdown(view)), RowWidget::Dropdown(choice)) => {
-                view.option_line(choice.selected())
+                return (name, view.chip_line(choice.selected(), face, width));
             }
             (Some(RowView::Segmented(view)), RowWidget::Segmented(choice)) => {
                 view.option_line(choice.selected())
@@ -2190,9 +2193,6 @@ impl SettingsView {
             let (line, metrics) = &mut self.pin_values[row];
             if line.text != source.text || *metrics != Some((scale, width)) {
                 line.text.clone_from(&source.text);
-                let face = self
-                    .theme
-                    .semibold_face(crate::toolbar::CHIP_LABEL_SIZE * scale);
                 self.type_setter.lay_out_ellipsis(line, face, width, 1);
                 *metrics = Some((scale, width));
             }

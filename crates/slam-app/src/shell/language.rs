@@ -296,8 +296,9 @@ impl<V: Numbered> LanguageSwap<V> {
         self.held.replace(views)
     }
 
-    pub fn take(&mut self) -> Option<V> {
-        if self.held.as_ref()?.switch() != self.seen {
+    pub fn take(&mut self, ready: impl FnOnce(&V) -> bool) -> Option<V> {
+        let held = self.held.as_ref()?;
+        if held.switch() != self.seen || !ready(held) {
             return None;
         }
         let views = self.held.take()?;

@@ -2467,10 +2467,16 @@ impl ShellState {
     }
 
     /// Lays the screens out with `theme` (another colour scheme or interface scale,
-    /// ADR-0117, ADR-0118) when it differs from the one in force. Allocates nothing.
+    /// ADR-0117, ADR-0118) when it differs from the one in force. Measures chip labels
+    /// when entering the chip style, which allocates once on that style change.
     pub fn set_theme(&mut self, theme: Theme) {
         if theme != self.theme {
+            let entered_chips = theme.pinned_style == slam_ui::toolbar::PinnedStyle::Chips
+                && self.theme.pinned_style != theme.pinned_style;
             self.theme = theme;
+            if entered_chips {
+                self.measure_pin_menu();
+            }
             let [width, height] = self.size;
             self.set_size(width, height);
         }
@@ -6064,8 +6070,19 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         {
             languages.give_back(older);
         }
-        if let Some(mut views) = self.swap.take()
-            && let Some(languages) = &mut self.languages
+        if let Some(mut views) = self.swap.take(|views| {
+            glyphs_pending(
+                &mut self.glyphs,
+                &views.menu,
+                &views.song_select,
+                &views.results,
+                &views.settings,
+                |glyphs| views.fps.request_glyphs(glyphs),
+                &views.volume,
+                &views.toast,
+                &views.toolbar,
+            ) == 0
+        }) && let Some(languages) = &mut self.languages
         {
             language::carry_dropdowns(
                 &mut self.settings,
@@ -6819,9 +6836,10 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             text_renderer,
             outline_renderer,
             blurs,
+            glass_blurs,
             ..
         } = self.resources.take().expect("started");
-        for slot in blurs {
+        for slot in blurs.into_iter().chain(glass_blurs) {
             slot.blur.destroy(&mut device);
         }
         retire(&mut self.scene, &mut self.scene_trash, &mut device);
@@ -6844,7 +6862,7 @@ impl<B: render::Backend> View<B> {
             &self.song_select,
             &self.results,
             &self.settings,
-            &self.fps,
+            |glyphs| self.fps.request_glyphs(glyphs),
             &self.volume,
             &self.toast,
             &self.toolbar,
@@ -6860,7 +6878,7 @@ fn glyphs_pending(
     song_select: &SongSelectView,
     results: &ResultsView,
     settings: &SettingsView,
-    fps: &FpsOverlay,
+    fps: impl FnOnce(&mut GlyphCache) -> usize,
     volume: &VolumeView,
     toast: &slam_ui::toast::ToastView,
     toolbar: &slam_ui::toolbar::ToolbarView,
@@ -6869,7 +6887,7 @@ fn glyphs_pending(
         + song_select.request_glyphs(glyphs)
         + results.request_glyphs(glyphs)
         + settings.request_glyphs(glyphs)
-        + fps.request_glyphs(glyphs)
+        + fps(glyphs)
         + volume.request_glyphs(glyphs)
         + toast.request_glyphs(glyphs)
         + toolbar.request_glyphs(glyphs)

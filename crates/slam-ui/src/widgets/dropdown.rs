@@ -16,10 +16,10 @@ use super::search_list::{PickerFrame, PickerLabels, PickerView};
 use super::{Look, draw, push_left};
 use crate::anim::{Towards, ease_out_back, ease_out_cubic, ease_out_quad, progress};
 use crate::menu::Rect;
-use crate::menu::view::{Line, Typesetter};
+use crate::menu::view::{Face, Line, Typesetter};
 use crate::settings_screen::icons::{Icon, push_icon};
 use crate::theme::{Animations, Theme, faded};
-use crate::toolbar::surfaces;
+use crate::toolbar::{CHIP_LABEL_SIZE, surfaces};
 use slam_render::Color;
 
 /// What a dropdown understands.
@@ -435,6 +435,8 @@ pub struct DropdownView {
     /// Full-width list labels for a searchable row used in a toolbar card.
     pin_options: Vec<Line>,
     pin_layout: Option<(f32, f32)>,
+    chip_line: Line,
+    chip_layout: Option<(usize, Face, f32)>,
     /// The width the options are cut to with an ellipsis (ADR-0210), pixels; infinite
     /// until the first draw.
     width: f32,
@@ -491,6 +493,8 @@ impl DropdownView {
             width: f32::INFINITY,
             pin_options: options.iter().map(|o| Line::new(o.as_ref())).collect(),
             pin_layout: None,
+            chip_line: Line::new(""),
+            chip_layout: None,
             list: ListMotion::default(),
             pin_list: ListMotion::default(),
             compact: false,
@@ -501,6 +505,7 @@ impl DropdownView {
             theme,
         };
         view.lay_out();
+        view.prepare_chip_line();
         view
     }
 
@@ -543,6 +548,7 @@ impl DropdownView {
             self.pin_options = labels.iter().map(|t| Line::new(t)).collect();
             self.pin_layout = None;
             self.lay_out();
+            self.prepare_chip_line();
         }
     }
 
@@ -589,8 +595,30 @@ impl DropdownView {
         self.options.len()
     }
 
-    pub(crate) fn option_line(&self, index: usize) -> Option<&Line> {
-        self.options.get(index)
+    /// Warms the reusable chip layout when the options are built, including fonts and
+    /// scripts that only occur in user-supplied names.
+    fn prepare_chip_line(&mut self) {
+        let face = self.theme.semibold_face(CHIP_LABEL_SIZE);
+        self.chip_line.text.clear();
+        self.chip_line.text.push('…');
+        self.type_setter.lay_out_face(&mut self.chip_line, face);
+        for option in &self.options {
+            self.chip_line.text.clone_from(&option.text);
+            self.type_setter.lay_out_face(&mut self.chip_line, face);
+        }
+        self.chip_layout = None;
+    }
+
+    pub(crate) fn chip_line(&mut self, index: usize, face: Face, width: f32) -> Option<&Line> {
+        let option = self.options.get(index)?;
+        let key = (index, face, width);
+        if self.chip_layout != Some(key) {
+            self.chip_line.text.clone_from(&option.text);
+            self.type_setter
+                .lay_out_ellipsis(&mut self.chip_line, face, width, 1);
+            self.chip_layout = Some(key);
+        }
+        Some(&self.chip_line)
     }
 
     /// Whether the list is still showing, opening or closing: the screen draws it over the

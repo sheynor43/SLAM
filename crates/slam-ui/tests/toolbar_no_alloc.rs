@@ -19,6 +19,7 @@ use slam_ui::toolbar::{
     MAX_PINS, NowPlayingFrame, NowPlayingText, PinnedStyle, Toolbar, ToolbarLabels, ToolbarLayout,
     ToolbarView,
 };
+use slam_ui::widgets::DropdownView;
 
 slam_testkit::install_counting_allocator!();
 
@@ -227,7 +228,23 @@ fn input_and_drawing_do_not_allocate_once_warm() {
         }
     });
 
+    // Skin and device lists arrive separately from the settings view. The first chip frame
+    // after changing to a long name may not allocate, even if it has drawn only a short one.
+    let mut external_list = DropdownView::new(
+        Arc::clone(&registry),
+        theme,
+        &[
+            "SLAM",
+            "Classic",
+            "Очень длинное название скина для проверки плашки на верхней панели",
+        ],
+    );
+    assert!(rows.swap_dropdown(2, &mut external_list));
     let pins = std::array::from_fn::<_, MAX_PINS, _>(|pin| widgets.get(pin).copied());
+    let long_value = widget_of(RowKind::Dropdown {
+        options: 3,
+        selected: 2,
+    });
     for pinned_style in [PinnedStyle::Chips, PinnedStyle::Menu, PinnedStyle::Slider] {
         let theme = Theme {
             pinned_style,
@@ -247,10 +264,11 @@ fn input_and_drawing_do_not_allocate_once_warm() {
         shown.pin_widgets = pins;
         shown.pin_menu_since_ns = (pinned_style == PinnedStyle::Menu).then_some(0);
         shown.slider_pins[1] = pinned_style == PinnedStyle::Slider;
-        let mut push = |count, now| {
+        let mut push = |count, now, long_name| {
             shapes.clear();
             text.clear();
             shown.unread_notifications = count;
+            shown.pin_widgets[2] = Some(if long_name { long_value } else { widgets[2] });
             view.push(
                 &mut shapes,
                 &mut text,
@@ -266,11 +284,11 @@ fn input_and_drawing_do_not_allocate_once_warm() {
             );
         };
         for count in 0..=100 {
-            push(count, now);
+            push(count, now, false);
         }
         assert_no_alloc(|| {
             for count in (0..100).rev() {
-                push(count, now + u64::from(count) * MS);
+                push(count, now + u64::from(count) * MS, count % 2 == 1);
             }
         });
     }
