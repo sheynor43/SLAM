@@ -147,6 +147,10 @@ impl EditorLayout {
             .flatten()
     }
 
+    pub fn pin_rect(&self, pin: usize) -> Option<Rect> {
+        self.pins[..self.count].get(pin).copied()
+    }
+
     pub fn pin_drop(&self, x: f32, y: f32) -> Option<(Slot, bool)> {
         let pin = self.pin_at(x, y)?;
         Some((

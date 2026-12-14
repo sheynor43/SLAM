@@ -29,6 +29,9 @@ use crate::theme::{Animations, Theme, faded};
 use crate::widgets::{Look, SliderLayout, draw, push_left, push_right, push_shadow};
 
 mod editor;
+mod motion;
+pub use motion::ThrownPin;
+use motion::{Fill, StyleMotion};
 mod order;
 mod player;
 pub(crate) use editor::EditorView;
@@ -220,7 +223,7 @@ pub enum PinnedStyle {
 }
 
 impl PinnedStyle {
-    pub const ALL: [Self; 4] = [Self::Icons, Self::Chips, Self::Menu, Self::Slider];
+    pub const ALL: [Self; 4] = [Self::Menu, Self::Icons, Self::Chips, Self::Slider];
 }
 
 /// Something on the toolbar a pointer can be over.
@@ -810,6 +813,7 @@ pub struct ToolbarFrame {
     pub pin_pulse: Option<(u16, u64)>,
     /// Dragged item, original grab point, and current pointer.
     pub drag: Option<(Target, [f32; 2], [f32; 2])>,
+    pub thrown_pin: Option<ThrownPin>,
     pub editor_pin: Option<usize>,
     pub editor_choices: Option<[icons::Icon; 4]>,
     pub editor_variant: u8,
@@ -851,6 +855,7 @@ impl Default for ToolbarFrame {
             pin_icons: [None; MAX_PINS],
             pin_pulse: None,
             drag: None,
+            thrown_pin: None,
             editor_pin: None,
             editor_choices: None,
             editor_variant: 0,
@@ -1424,6 +1429,7 @@ pub struct ToolbarView {
     shadow_hover: Towards,
     tip: TipMotion,
     pin_motion: PinMotion,
+    style_motion: StyleMotion,
     pin_list_row: Option<u16>,
     width: f32,
     /// All the digits, so their glyphs are asked for up front.
@@ -1531,6 +1537,7 @@ impl ToolbarView {
             shadow_hover: Towards::default(),
             tip: TipMotion::default(),
             pin_motion: PinMotion::default(),
+            style_motion: StyleMotion::default(),
             pin_list_row: None,
             width: f32::INFINITY,
             warm: Line::new("0123456789:+"),
@@ -1544,6 +1551,7 @@ impl ToolbarView {
         self.shadow_hover = old.shadow_hover;
         self.tip = old.tip;
         self.pin_motion = old.pin_motion;
+        self.style_motion = old.style_motion;
         self.pin_list_row = old.pin_list_row;
     }
 
@@ -1641,6 +1649,7 @@ impl ToolbarView {
         line
     }
 
+    #[cfg(test)]
     fn push_fill(
         &mut self,
         shapes: &mut ShapeBatch,
@@ -1649,35 +1658,38 @@ impl ToolbarView {
         now_ns: u64,
         white: AtlasRegion,
     ) {
+        self.draw_fill(
+            shapes,
+            layout.scale,
+            Fill::new(layout, frame),
+            frame,
+            now_ns,
+            white,
+        );
+    }
+
+    fn draw_fill(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        scale: f32,
+        look: Fill,
+        frame: &ToolbarFrame,
+        now_ns: u64,
+        white: AtlasRegion,
+    ) {
         let theme = self.theme;
-        let bar = layout.bar;
+        let bar = look.rect;
         let shape = Shape {
-            radius: if theme.toolbar_style == ToolbarStyle::Floating {
-                theme.button_radius * layout.scale
-            } else {
-                0.0
-            },
+            radius: look.radius,
             ..Shape::new(
                 white.texture,
                 white.uv,
                 [bar.x, bar.y],
                 [bar.width, bar.height],
-                match theme.toolbar_style {
-                    ToolbarStyle::Glass => faded(theme.bg[2], 1.0 - frame.transparency),
-                    ToolbarStyle::Floating => faded(theme.toolbar_fill, 0.94),
-                    _ => theme.toolbar_fill,
-                },
+                look.top,
             )
         };
         let hover = self.shadow_progress(frame.bar_hover, now_ns);
-        let idle = if matches!(
-            theme.toolbar_style,
-            ToolbarStyle::Glass | ToolbarStyle::Fade
-        ) {
-            0.0
-        } else {
-            0.5
-        };
         let shadow_theme = Theme {
             shadow: (theme.shadow * frame.shadow_strength).clamp(0.0, 2.0),
             shadow_radius: theme.shadow_radius * (1.0 + 0.90 * hover),
@@ -1688,28 +1700,28 @@ impl ToolbarView {
             shapes,
             &shape,
             &shadow_theme,
-            layout.scale,
-            idle + (1.0 - idle) * hover,
+            scale,
+            look.idle_shadow + (1.0 - look.idle_shadow) * hover,
         );
-        if theme.toolbar_style == ToolbarStyle::Fade {
-            shapes.push_shape(&Shape {
-                colour: faded(theme.toolbar_fill, 0.95),
-                gradient: Some(Gradient::Vertical(faded(theme.toolbar_fill, 0.27))),
-                ..shape
-            });
-        } else {
-            shapes.push_shape(&shape);
-            if theme.toolbar_style == ToolbarStyle::Glass {
-                let height = layout.scale.min(bar.height);
-                shapes.push_shape(&Shape::new(
-                    white.texture,
-                    white.uv,
-                    [bar.x, bar.y + bar.height - height],
-                    [bar.width, height],
-                    faded(theme.text, 0.17),
-                ));
-            }
+        shapes.push_shape(&Shape {
+            gradient: (look.top != look.bottom).then_some(Gradient::Vertical(look.bottom)),
+            ..shape
+        });
+        if look.glass > 0.0 {
+            let height = scale.min(bar.height);
+            shapes.push_shape(&Shape::new(
+                white.texture,
+                white.uv,
+                [bar.x, bar.y + bar.height - height],
+                [bar.width, height],
+                faded(theme.text, 0.17 * look.glass),
+            ));
         }
+    }
+
+    /// The glass share used by the background pass, before the bar itself is drawn.
+    pub fn glass_mix(&self, now_ns: u64) -> f32 {
+        self.style_motion.glass(&self.theme, now_ns)
     }
 
     fn shadow_progress(&mut self, hovered: bool, now_ns: u64) -> f32 {
@@ -1749,6 +1761,7 @@ impl ToolbarView {
     ) -> Option<(u32, u32)> {
         if !frame.visible || frame.slide <= 0.0 {
             self.tip = TipMotion::default();
+            self.style_motion.clear();
             return None;
         }
         let first = (shapes.len(), text.len());
@@ -1764,6 +1777,98 @@ impl ToolbarView {
             text.transform_from(first.1, &map, tint);
         }
         tip
+    }
+
+    /// Draws an unpinned item above the panel, even if it was released past its clip.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_thrown_pin(
+        &self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        rows: &mut SettingsView,
+        pin: ThrownPin,
+        height: f32,
+        now_ns: u64,
+        white: AtlasRegion,
+    ) {
+        let theme = &self.theme;
+        if !pin.is_visible(theme, now_ns) {
+            return;
+        }
+        let first = (shapes.len(), text.len());
+        let scale = theme.scale(height);
+        let design = scale * PIN_DESIGN_UNIT * bar_height_ratio(theme);
+        let compact = pin_theme(theme);
+        let rect = pin.rect;
+        let width = rect.width.min(theme.toolbar_height * scale);
+        if let Some(widget) = pin.widget
+            && theme.pinned_style == PinnedStyle::Chips
+        {
+            self.push_chip(
+                shapes,
+                text,
+                glyphs,
+                rows,
+                usize::from(pin.row),
+                &rect,
+                width,
+                &widget,
+                pin.icon,
+                false,
+                false,
+                white,
+            );
+        } else {
+            let plate = pin_plate(rect, design);
+            push_pin_plate(shapes, white, plate, &compact, design, false, false);
+            let slider = match pin.widget {
+                Some(RowWidget::Slider(slider))
+                    if theme.pinned_style == PinnedStyle::Slider
+                        && rect.width > width + 60.0 * design =>
+                {
+                    Some(slider)
+                }
+                _ => None,
+            };
+            let icon = if slider.is_some() {
+                Rect { width, ..rect }
+            } else {
+                rect
+            };
+            icons::push_icon(
+                text,
+                glyphs,
+                &icon,
+                theme.toolbar_icon_share,
+                theme.text,
+                pin.icon,
+                theme,
+            );
+            if let Some(slider) = slider {
+                let slider_rect = Rect {
+                    x: rect.x + width,
+                    width: rect.width - width - 7.0 * design,
+                    ..rect
+                };
+                let layout = SliderLayout::new(slider_rect, &compact, design);
+                rows.push_pin_slider(
+                    shapes,
+                    text,
+                    glyphs,
+                    usize::from(pin.row),
+                    &slider,
+                    &layout,
+                    white,
+                    now_ns,
+                    &compact,
+                );
+            }
+        }
+        let (map, alpha) = pin.pose(theme, now_ns, scale);
+        let tint = [1.0, 1.0, 1.0, alpha];
+        shapes.transform_from(first.0, &map, tint);
+        text.transform_from(first.1, &map, tint);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1811,21 +1916,69 @@ impl ToolbarView {
             self.lay_out_clock();
         }
         let theme = self.theme;
-        self.push_fill(shapes, &layout, frame, now_ns, white);
+        let style = self.style_motion.advance(layout, *frame, &order, now_ns);
+        self.draw_fill(shapes, layout.scale, style.fill, frame, now_ns, white);
         let popup_pin = frame.popup.map(|p| usize::from(p.pin));
         let pulse = frame.pin_pulse.and_then(|(row, since)| {
             let time = progress(since, now_ns, 1_000_000_000);
             (time < 1.0).then_some((row, 1.0 - ease_out_cubic(time)))
         });
+        if let Some((old_layout, mut old_frame, alpha)) = style.old_pins {
+            old_frame.popup = None;
+            old_frame.pin_menu_since_ns = None;
+            old_frame.hover = None;
+            let order = old_frame
+                .order
+                .unwrap_or_else(|| ToolbarOrder::new([], usize::from(old_frame.pin_count)));
+            let first = (shapes.len(), text.len());
+            for &slot in order.items() {
+                if let Slot::Item(item @ (Target::Pin(_) | Target::PinMenu)) = slot
+                    && let Some(rect) = old_layout.item(item)
+                {
+                    self.push_bar_item(
+                        shapes,
+                        text,
+                        glyphs,
+                        rows,
+                        &old_frame,
+                        &old_layout,
+                        item,
+                        rect,
+                        None,
+                        now_ns,
+                        white,
+                    );
+                }
+            }
+            tint_pins(
+                shapes,
+                text,
+                first,
+                -5.0 * layout.scale * (1.0 - alpha),
+                alpha,
+                &theme,
+            );
+        }
         for slot in order.items() {
             let Slot::Item(item) = *slot else { continue };
             if frame.drag.is_some_and(|(drag, _, _)| drag == item) {
                 continue;
             }
-            if let Some(rect) = layout.item(item) {
+            if let Some(rect) = style.item(item) {
+                let first = (shapes.len(), text.len());
                 self.push_bar_item(
                     shapes, text, glyphs, rows, frame, &layout, item, rect, pulse, now_ns, white,
                 );
+                if matches!(item, Target::Pin(_) | Target::PinMenu) && style.new_pins < 1.0 {
+                    tint_pins(
+                        shapes,
+                        text,
+                        first,
+                        5.0 * layout.scale * (1.0 - style.new_pins),
+                        style.new_pins,
+                        &theme,
+                    );
+                }
             }
         }
         if let Some((item, start, pointer)) = frame.drag
@@ -2028,7 +2181,7 @@ impl ToolbarView {
         now_ns: u64,
         white: AtlasRegion,
     ) {
-        let theme = self.theme;
+        let theme = layout.theme;
         let compact = pin_theme(&theme);
         let design = layout.bar_scale();
         let plate = pin_plate(rect, design);
@@ -2561,6 +2714,25 @@ impl ToolbarView {
             now_ns,
         );
     }
+}
+
+fn tint_pins(
+    shapes: &mut ShapeBatch,
+    text: &mut SpriteBatch,
+    first: (usize, usize),
+    dy: f32,
+    alpha: f32,
+    theme: &Theme,
+) {
+    let y = if theme.animations == Animations::Full {
+        dy
+    } else {
+        0.0
+    };
+    let map = Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, y]);
+    let tint = [1.0, 1.0, 1.0, alpha];
+    shapes.transform_from(first.0, &map, tint);
+    text.transform_from(first.1, &map, tint);
 }
 
 fn pin_popup_offset(theme: &Theme, scale: f32, openness: f32) -> f32 {

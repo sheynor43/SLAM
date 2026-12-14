@@ -100,7 +100,7 @@ fn the_design_settings_keep_glass_and_pins_independent() {
         slide: 1.0,
         ..snapshot.toolbar
     };
-    let full = super::super::toolbar_glass_height(&glass, &frame, 720.0);
+    let full = super::super::toolbar_glass_height(&glass, &frame, 720.0, 1.0);
     assert_eq!(
         full,
         (glass.toolbar_height * glass.scale(720.0)).round() as u32
@@ -109,10 +109,10 @@ fn the_design_settings_keep_glass_and_pins_independent() {
         slide: 0.5,
         ..frame
     };
-    let half = super::super::toolbar_glass_height(&glass, &halfway, 720.0);
+    let half = super::super::toolbar_glass_height(&glass, &halfway, 720.0, 1.0);
     assert!(full.abs_diff(2 * half) <= 1);
     assert_eq!(
-        super::super::toolbar_glass_height(&default, &frame, 720.0),
+        super::super::toolbar_glass_height(&default, &frame, 720.0, 0.0),
         0
     );
 }
@@ -877,6 +877,19 @@ fn throwing_a_pin_off_the_toolbar_unpins_it_and_saves() {
         s.take_save_request().unwrap().general.pinned_settings,
         [MUSIC]
     );
+
+    let thrown = snap
+        .toolbar
+        .thrown_pin
+        .expect("the removed pin still has a visual");
+    assert_eq!(usize::from(thrown.row), Row::MasterVolume as usize);
+    assert!((thrown.rect.centre()[1] - (y + 100.0)).abs() < 0.01);
+    s.tick(
+        LATER + slam_ui::toolbar::ThrownPin::duration(&s.theme),
+        &[],
+        &mut snap,
+    );
+    assert!(snap.toolbar.thrown_pin.is_none());
 }
 
 #[test]
@@ -904,6 +917,12 @@ fn throwing_a_pin_off_the_preview_unpins_it_in_the_settings_edit() {
         toast_variant(snap.toast),
         Some(crate::import::TOAST_UNPINNED)
     );
+
+    let thrown = snap
+        .toolbar
+        .thrown_pin
+        .expect("the released preview pin is an overlay");
+    assert!((thrown.rect.centre()[0] - 1050.0).abs() < 0.01);
 }
 
 #[test]

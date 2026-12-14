@@ -5343,7 +5343,7 @@ mod tests {
             choice_kind(rows.specs(&settings)[index(Row::PinnedStyle)].kind),
             RowKind::Dropdown {
                 options: PinnedStyle::ALL.len(),
-                selected: 2,
+                selected: 0,
             }
         );
         for (row, value) in [(Row::ToolbarTransparency, 35.0), (Row::ToolbarBlur, 50.0)] {

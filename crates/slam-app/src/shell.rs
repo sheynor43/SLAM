@@ -531,6 +531,7 @@ pub struct ShellState {
     toolbar: slam_ui::toolbar::Toolbar,
     toolbar_chip_text: slam_ui::toolbar::ChipTextWidths,
     toolbar_drag: Option<toolbar::Drag>,
+    toolbar_thrown: Option<slam_ui::toolbar::ThrownPin>,
     toolbar_selected_pin: Option<u16>,
     toolbar_pin_pulse: Option<(u16, u64)>,
     toolbar_pin_feedback: Option<(usize, u64)>,
@@ -750,6 +751,7 @@ impl ShellState {
             toolbar: slam_ui::toolbar::Toolbar::new(),
             toolbar_chip_text: slam_ui::toolbar::ChipTextWidths::default(),
             toolbar_drag: None,
+            toolbar_thrown: None,
             toolbar_selected_pin: None,
             toolbar_pin_pulse: None,
             toolbar_pin_feedback: None,
@@ -5716,12 +5718,9 @@ fn toolbar_glass_height(
     theme: &Theme,
     toolbar: &slam_ui::toolbar::ToolbarFrame,
     height: f32,
+    glass_mix: f32,
 ) -> u32 {
-    if toolbar.visible
-        && toolbar.slide > 0.0
-        && toolbar.transparency > 0.0
-        && theme.toolbar_style == slam_ui::toolbar::ToolbarStyle::Glass
-    {
+    if toolbar.visible && toolbar.slide > 0.0 && toolbar.transparency > 0.0 && glass_mix > 0.0 {
         let (away, _) = toolbar.slide_pose();
         (theme.toolbar_height * theme.scale(height) * (1.0 - away))
             .round()
@@ -6117,7 +6116,13 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         if let Some(shown) = &self.thumb_shown {
             shown.set(snapshot.thumbnails.seq);
         }
-        let glass_height = toolbar_glass_height(&self.theme, &snapshot.toolbar, size.height as f32);
+        let glass_mix = self.toolbar.glass_mix(info.wait.woke_ns);
+        let glass_height = toolbar_glass_height(
+            &self.theme,
+            &snapshot.toolbar,
+            size.height as f32,
+            glass_mix,
+        );
         let scale = self.theme.scale(size.height as f32);
         let blur_radius = self.theme.background_blur * scale;
         let glass_radius = self.theme.toolbar_blur_radius * snapshot.toolbar.blur * scale;
@@ -6242,14 +6247,14 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 _ => None,
             };
             if let (Some(zoom), Some((uploads, fade))) = (background_zoom, &self.backgrounds) {
-                let mut push_background = |glass| {
+                let mut push_background = |glass, opacity| {
                     let from = self.shapes.len();
                     fade.push(
                         &mut self.shapes,
                         width,
                         height,
                         info.wait.woke_ns,
-                        layer.pose.opacity,
+                        layer.pose.opacity * opacity,
                         zoom,
                         |h| {
                             let TextureState::Ready(region) = uploads.get(h) else {
@@ -6273,26 +6278,34 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     (self.shapes.len() as u32, self.text.len() as u32, false)
                 };
                 if glass_separate {
-                    // Draw each pixel of the backdrop once, using independent blur widths
-                    // above and below the strip. Its crop, dimming and fade stay identical.
                     let top = ScissorRect {
                         x: 0,
                         y: 0,
                         width: size.width,
                         height: glass_height,
                     };
-                    let bottom = ScissorRect {
-                        y: glass_height,
-                        height: size.height - glass_height,
-                        ..top
-                    };
-                    for (glass, clip) in [(true, top), (false, bottom)] {
-                        ends[layers] = push_background(glass);
-                        clips[layers] = Some(clip);
+                    if glass_mix < 1.0 {
+                        // Only the transition overlaps two backdrop draws. Both blur
+                        // textures keep their original radii so they remain cached.
+                        ends[layers] = push_background(false, 1.0);
                         layers += 1;
+                        ends[layers] = push_background(true, glass_mix);
+                        clips[layers] = Some(top);
+                        layers += 1;
+                    } else {
+                        let bottom = ScissorRect {
+                            y: glass_height,
+                            height: size.height - glass_height,
+                            ..top
+                        };
+                        for (glass, clip) in [(true, top), (false, bottom)] {
+                            ends[layers] = push_background(glass, 1.0);
+                            clips[layers] = Some(clip);
+                            layers += 1;
+                        }
                     }
                 } else {
-                    push_background(false);
+                    push_background(false, 1.0);
                 }
                 layer_from.0 = self.shapes.len();
             }
@@ -6609,6 +6622,18 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 r.white,
                 r.logo.as_ref(),
                 target,
+            );
+        }
+        if let Some(pin) = snapshot.toolbar.thrown_pin {
+            self.toolbar.push_thrown_pin(
+                &mut self.shapes,
+                &mut self.text,
+                &mut self.glyphs,
+                &mut self.settings,
+                pin,
+                height,
+                info.wait.woke_ns,
+                r.white,
             );
         }
         self.volume.push(

@@ -649,6 +649,10 @@ impl ShellState {
         }
         frame.pin_pulse = self.toolbar_pin_pulse;
         self.toolbar_design_frame(&mut frame);
+        self.toolbar_thrown = self
+            .toolbar_thrown
+            .filter(|pin| pin.is_visible(&self.theme, now_ns));
+        frame.thrown_pin = self.toolbar_thrown;
         frame.pin_chip_widths = self.pin_chip_widths();
         if !self.toolbar.pin_menu_open()
             && matches!(

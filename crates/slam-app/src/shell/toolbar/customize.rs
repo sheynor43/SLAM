@@ -1,4 +1,4 @@
-use slam_ui::toolbar::{EditorLayout, Slot, Target, ToolbarOrder};
+use slam_ui::toolbar::{EditorLayout, Slot, Target, ThrownPin, ToolbarOrder};
 
 use super::*;
 
@@ -216,10 +216,14 @@ impl ShellState {
         }
 
         let [x, y] = self.cursor;
-        let (drop, outside) = match drag.surface {
+        let (drop, outside, rect) = match drag.surface {
             Surface::Bar if !self.settings_open() && self.toolbar_wanted(now_ns) => {
                 let layout = self.toolbar_layout();
-                (layout.drop_anchor(x, y), !layout.bar.contains(x, y))
+                (
+                    layout.drop_anchor(x, y),
+                    !layout.bar.contains(x, y),
+                    layout.item(drag.item),
+                )
             }
             Surface::Bar => return,
             Surface::Preview | Surface::Pins => {
@@ -235,10 +239,45 @@ impl ShellState {
                         .drop_anchor(x, y)
                         .or_else(|| editor.pin_drop(x, y)),
                 };
-                (drop, !editor.contains(x, y))
+                let rect = match (drag.surface, drag.item) {
+                    (Surface::Pins, Target::Pin(pin)) => editor.pin_rect(pin),
+                    _ => editor.bar.item(drag.item),
+                };
+                (drop, !editor.contains(x, y), rect)
             }
         };
         if outside && let Some(row) = drag.row {
+            if let Some(mut rect) = rect {
+                let setting = Row::ALL[usize::from(row)];
+                let variant = self
+                    .live_settings()
+                    .general
+                    .pinned_icons
+                    .get(setting.name())
+                    .copied()
+                    .unwrap_or(0) as usize;
+                let choices = setting.pin_icons();
+                let dx = x - drag.start[0];
+                let dy = y - drag.start[1];
+                let distance = dx.hypot(dy).max(1.0);
+                if drag.surface == Surface::Bar {
+                    rect.x += dx;
+                    rect.y += dy;
+                } else {
+                    rect.x = x - rect.width / 2.0;
+                    rect.y = y - rect.height / 2.0;
+                }
+                self.toolbar_thrown = Some(ThrownPin {
+                    rect,
+                    direction: [dx / distance, dy / distance],
+                    since_ns: now_ns,
+                    row,
+                    icon: choices.get(variant).copied().unwrap_or(choices[0]),
+                    widget: (drag.surface == Surface::Bar)
+                        .then(|| self.rows.pin_widget(setting, self.live_settings()))
+                        .flatten(),
+                });
+            }
             self.editing.get_or_insert_with(|| self.settings.clone());
             self.toggle_pin(usize::from(row), now_ns);
             if !self.settings_open() {
