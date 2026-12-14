@@ -208,6 +208,7 @@ impl ShellState {
         if !self.toolbar_wanted(now_ns) || self.intro.is_some() || self.settings_open() {
             return false;
         }
+        self.sync_open_pins(now_ns);
         let layout = self.toolbar_layout();
         let event = match kind {
             InputKind::MouseMove { x, y } => {
@@ -277,16 +278,17 @@ impl ShellState {
             }
             // Arrows step a popup's slider, held ones repeat.
             InputKind::Key {
-                scancode: code @ (KEY_LEFT | KEY_RIGHT),
+                scancode: code @ (KEY_LEFT | KEY_RIGHT | KEY_UP | KEY_DOWN),
                 down: true,
             }
             | InputKind::KeyRepeat {
-                scancode: code @ (KEY_LEFT | KEY_RIGHT),
-            } if !self.mods().contains(Mods::ALT) => {
-                let step = if code == KEY_LEFT {
-                    SettingsInput::Left
-                } else {
-                    SettingsInput::Right
+                scancode: code @ (KEY_LEFT | KEY_RIGHT | KEY_UP | KEY_DOWN),
+            } if self.mods().is_empty() => {
+                let step = match code {
+                    KEY_LEFT => SettingsInput::Left,
+                    KEY_RIGHT => SettingsInput::Right,
+                    KEY_UP => SettingsInput::Up,
+                    _ => SettingsInput::Down,
                 };
                 self.toolbar.key(step, &layout)
             }
@@ -362,21 +364,10 @@ impl ShellState {
                 if let Some(editing) = &mut self.editing {
                     self.rows.apply(editing, row, value);
                 }
-                match Row::ALL.get(row) {
-                    Some(Row::Skin) => {
-                        let skin = self.live_settings().skin.name.clone();
-                        self.list_presets_for(skin);
-                        self.offer_lazer_layout();
-                        self.sync_open_pins(&[Row::SkinProfile]);
-                    }
-                    Some(Row::Display | Row::ScreenMode) => self.sync_open_pins(&[
-                        Row::FullscreenSize,
-                        Row::WindowedSize,
-                        Row::MinimiseOnFocusLoss,
-                    ]),
-                    Some(Row::HighPrecisionMouse) => self.sync_open_pins(&[Row::Sensitivity]),
-                    Some(Row::ScreenshotFormat) => self.sync_open_pins(&[Row::ScreenshotQuality]),
-                    _ => {}
+                if Row::ALL.get(row) == Some(&Row::Skin) {
+                    let skin = self.live_settings().skin.name.clone();
+                    self.list_presets_for(skin);
+                    self.offer_lazer_layout();
                 }
             }
         }
@@ -396,23 +387,21 @@ impl ShellState {
                 _ => None,
             };
             if let Some(page) = page {
-                panel.screen.open_page_at(page);
+                if panel.screen.page_section() != Some(page) {
+                    panel.screen.close_page();
+                    panel.screen.open_page_at(page);
+                }
             } else {
                 panel.screen.reveal_row(row, &self.settings_layout);
             }
         }
     }
 
-    pub(super) fn sync_open_pins(&mut self, rows: &[Row]) {
-        if !self.toolbar.popup_open() {
-            return;
+    fn sync_open_pins(&mut self, now_ns: u64) {
+        if self.toolbar.popup_open() {
+            self.toolbar
+                .update_pin_widgets(self.pin_widgets(), now_ns, &self.theme);
         }
-        let mut indices = [usize::MAX; 4];
-        for (index, row) in indices.iter_mut().zip(rows.iter().copied()) {
-            *index = row_index(row);
-        }
-        self.toolbar
-            .update_pin_widgets(self.pin_widgets(), &indices);
     }
 
     fn step_pin(&mut self, pin: usize, increase: bool, now_ns: u64) {
@@ -603,6 +592,7 @@ impl ShellState {
             self.clock = crate::local_time::minute_now();
             self.clock_at_ns = now_ns.saturating_add(1_000_000_000);
         }
+        self.sync_open_pins(now_ns);
         let mut frame: ToolbarFrame = self.toolbar.frame(wanted || slide > 0.0, self.clock);
         frame.transparency = self.live_settings().general.toolbar_transparency as f32;
         frame.blur = self.live_settings().general.toolbar_blur as f32;

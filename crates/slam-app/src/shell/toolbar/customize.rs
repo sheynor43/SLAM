@@ -151,12 +151,6 @@ impl ShellState {
             if !editor.contains(x, y) {
                 return false;
             }
-            if editor.reset.contains(x, y) {
-                if let Some(editing) = &mut self.editing {
-                    editing.general.toolbar_order.clear();
-                }
-                return true;
-            }
             if let Some(variant) = editor.choices.iter().position(|rect| rect.contains(x, y)) {
                 if let Some(row) = self.selected_toolbar_pin()
                     && let Some(editing) = &mut self.editing

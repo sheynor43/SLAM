@@ -283,7 +283,7 @@ pub struct KeyLabels {
 /// The screen's localised texts, already formatted.
 #[derive(Clone, Debug, Default)]
 pub struct SettingsLabels {
-    pub toolbar_icons: Vec<(icons::Icon, String)>,
+    pub toolbar_icon_hint: String,
     pub toolbar_pin_names: Vec<(usize, String)>,
     /// The screen's title, and the line under it.
     pub title: String,
@@ -1643,7 +1643,7 @@ impl SettingsView {
             marks: vec![RowMarks::default(); rows.len()],
             marks_seen: SearchQuery::default(),
             strip: None,
-            toolbar_editor: crate::toolbar::EditorView::new(&labels.toolbar_icons),
+            toolbar_editor: crate::toolbar::EditorView::new(&labels.toolbar_icon_hint),
             conflict_lines: Vec::new(),
             conflicts_seen: Arc::from([]),
             hint_full: (0..rows.len())
@@ -1966,7 +1966,7 @@ impl SettingsView {
             (RowView::Dropdown(view), RowWidget::Dropdown(dropdown)) => {
                 let bounds = layout.dropdown_at(0, dropdown.count());
                 view.set_theme(&theme);
-                view.push(
+                view.push_plain(
                     shapes, text, glyphs, dropdown, &bounds, opacity, white, now_ns,
                 );
             }
@@ -2221,7 +2221,7 @@ impl SettingsView {
         self.toolbar_editor
             .lay_out(&mut self.type_setter, &self.theme, scale, editor_width);
 
-        let pin_scale = scale * (768.0 / 1080.0) / SETTINGS_SCALE;
+        let pin_scale = scale * crate::toolbar::PIN_DESIGN_UNIT / SETTINGS_SCALE;
         for (_, line) in &mut self.pin_names {
             self.type_setter.lay_out_wrapped(
                 line,
@@ -2422,7 +2422,7 @@ impl SettingsView {
                 self.type_setter
                     .lay_out_ellipsis(&mut self.labels[i], caption, room, lines);
             }
-            let pin_scale = scale * (768.0 / 1080.0) / SETTINGS_SCALE;
+            let pin_scale = scale * crate::toolbar::PIN_DESIGN_UNIT / SETTINGS_SCALE;
             let popup_face = self.theme.semibold_face(14.0 * pin_scale);
             self.popup_labels[i].text.clone_from(&self.label_texts[i]);
             self.type_setter.lay_out_wrapped(

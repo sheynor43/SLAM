@@ -2353,30 +2353,30 @@ fn the_wheel_scrolls_the_open_skin_list_through_the_shell() {
 }
 
 #[test]
-fn closing_from_a_subpage_restores_the_main_list_even_when_reopened_mid_slide() {
+fn closing_from_a_subpage_restores_its_section_and_scroll() {
     use slam_ui::settings_screen::{DESIGN_SECTION, PAGE_SECTION, TABLET_SECTION};
     for page in [DESIGN_SECTION, PAGE_SECTION, TABLET_SECTION] {
         let mut s = state();
         let mut snap = ShellSnapshot::default();
         s.open_settings(0);
         s.tick(LATER, &[], &mut snap);
-        s.panel.as_mut().unwrap().screen.open_page_at(page);
+        let screen = &mut s.panel.as_mut().unwrap().screen;
+        screen.open_page_at(page);
+        let scroll = 8.0_f32.min(screen.lines().saturating_sub(1) as f32);
+        screen.restore_position(scroll, None);
+
         s.close_settings(LATER + 1);
-        assert!(
-            s.settings_screen().unwrap().page_open(),
-            "the page animates out"
-        );
+        assert_eq!(settings_screen(&s).page_section(), Some(page));
         s.open_settings(LATER + 2);
-        assert!(!s.settings_screen().unwrap().page_open());
-        assert!(
-            s.editing.is_some(),
-            "reopened settings can be edited and saved"
-        );
-        s.panel.as_mut().unwrap().screen.open_page_at(page);
+        assert_eq!(settings_screen(&s).page_section(), Some(page));
+        assert_eq!(settings_screen(&s).scroll(), scroll);
+        assert!(s.editing.is_some());
+
         s.close_settings(LATER + 3);
         s.tick(LATER + 3 + PANEL_NS, &[], &mut snap);
         assert!(s.settings_screen().is_none());
         s.open_settings(LATER + 4 + PANEL_NS);
-        assert!(!s.settings_screen().unwrap().page_open());
+        assert_eq!(settings_screen(&s).page_section(), Some(page));
+        assert_eq!(settings_screen(&s).scroll(), scroll);
     }
 }

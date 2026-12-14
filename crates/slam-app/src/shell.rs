@@ -55,8 +55,8 @@ use slam_ui::settings_screen::panel::{
     PanelMotion, panel_layout, panel_pose, panel_width, push_backdrop, screen_shift,
 };
 use slam_ui::settings_screen::{
-    KeyValue, RowWidget, SettingsAction, SettingsInput, SettingsLayout, SettingsScreen,
-    SettingsSnapshot, SettingsView,
+    KeyValue, RowWidget, SettingsAction, SettingsInput, SettingsLayout, SettingsPagePosition,
+    SettingsScreen, SettingsSnapshot, SettingsView,
 };
 use slam_ui::song_select::{
     BeatmapDetails, DetailStats, ModColumns, ModSelect, ScoreRow, SettingValue, SongFilter,
@@ -589,6 +589,7 @@ pub struct ShellState {
     /// Where the settings list was when the panel went: its scroll and the sidebar's pick,
     /// put back when it opens again; not saved (ADR-0136).
     settings_position: (f32, Option<usize>),
+    settings_page_position: Option<SettingsPagePosition>,
     /// The play shows its pause or fail menu: the settings panel may open over it.
     play_menu: bool,
     /// The settings panel closed with changes not yet looked at by the play (ADR-0096).
@@ -781,6 +782,7 @@ impl ShellState {
             modifiers: 0,
             panel: None,
             settings_position: (0.0, None),
+            settings_page_position: None,
             play_menu: false,
             settings_changed: false,
             localizer: None,
@@ -1181,6 +1183,9 @@ impl ShellState {
             screen.set_search_texts(Rows::search_texts(localizer));
         }
         screen.restore_position(scroll, pinned);
+        if let Some(position) = self.settings_page_position {
+            screen.restore_page(position);
+        }
         *panel.screen = screen;
         self.refresh_updates();
         self.refresh_latency();
@@ -1323,7 +1328,6 @@ impl ShellState {
                 .screen
                 .set_dropdown(rows::device_row(), options, selected);
         }
-        self.sync_open_pins(&[Row::Device]);
     }
 
     /// The settings in force.
@@ -1771,7 +1775,6 @@ impl ShellState {
         self.close_popup();
         if let Some(panel) = &mut self.panel {
             if !panel.motion.is_open() {
-                panel.screen.close_page();
                 panel.pressed_outside = false;
                 panel.motion.reopen(now_ns);
                 self.editing = Some(self.settings.clone());
@@ -1792,6 +1795,9 @@ impl ShellState {
         }
         let (scroll, pinned) = self.settings_position;
         screen.restore_position(scroll, pinned);
+        if let Some(position) = self.settings_page_position {
+            screen.restore_page(position);
+        }
         self.panel = Some(Panel {
             screen: Box::new(screen),
             motion: PanelMotion::opening(now_ns, &self.theme),
@@ -2820,7 +2826,6 @@ impl ShellState {
             .collect();
         link.give_back(lists);
         self.otd.set_displays(infos);
-        self.sync_open_pins(&[Row::Display, Row::FullscreenSize, Row::WindowedSize]);
         if self.panel.is_some() {
             // New names may wrap differently.
             self.measure_hints();
@@ -3776,6 +3781,7 @@ impl ShellState {
             // Navigation: the screen goes with the panel, the place in its list stays.
             if let Some(panel) = self.panel.take() {
                 self.settings_position = panel.screen.main_position();
+                self.settings_page_position = panel.screen.page_position();
             }
         }
         let layout = self.settings_layout;

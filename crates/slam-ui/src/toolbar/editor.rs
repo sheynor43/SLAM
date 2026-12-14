@@ -41,12 +41,12 @@ impl ToolbarFrame {
 pub struct EditorLayout {
     pub bar: ToolbarLayout,
     pub choices: [Rect; 4],
-    pub reset: Rect,
     bounds: Rect,
     viewport: Rect,
     pins: [Rect; MAX_PINS],
     count: usize,
     pin_name: Rect,
+    hint: Rect,
 }
 
 impl EditorLayout {
@@ -63,11 +63,12 @@ impl EditorLayout {
         let pad = theme.widget_pad * scale * 0.6;
         let width = (bounds.width - 2.0 * pad).max(0.0);
         let height_room = (bounds.height - 2.0 * pad).max(0.0);
-        let lane = height_room * 0.23;
+        let bar_lane = height_room * 0.32;
+        let pin_lane = height_room * 0.19;
         let mut margins = theme.toolbar_floating_margins.map(|margin| margin * 0.22);
         let unit = scale.max(f32::EPSILON);
-        margins[0] = margins[0].min(lane * 0.18 / unit);
-        let bar_height = lane * (theme.toolbar_height / 56.0).clamp(0.55, 1.0);
+        margins[0] = margins[0].min(bar_lane * 0.18 / unit);
+        let bar_height = bar_lane * (theme.toolbar_height / 56.0).clamp(0.55, 1.0);
         let mini_theme = Theme {
             toolbar_height: (bar_height / unit - margins[0]).max(0.0),
             toolbar_floating_margins: margins,
@@ -85,38 +86,40 @@ impl EditorLayout {
                 rect.y += origin[1];
             }
         }
-        let size = lane.min(width / (MAX_PINS + 1) as f32);
+        let size = pin_lane.min(width / MAX_PINS as f32);
         let pins = std::array::from_fn(|i| Rect {
             x: origin[0] + size * i as f32,
-            y: origin[1] + lane,
+            y: origin[1] + bar_lane,
             width: size,
-            height: lane,
+            height: pin_lane,
         });
-        let reset = Rect {
-            x: origin[0] + width - size,
-            ..pins[0]
-        };
         let pin_name = Rect {
             x: origin[0] + scale * 2.0,
-            y: origin[1] + 2.0 * lane,
-            width: width - 2.0 * scale,
-            height: height_room * 0.16,
+            y: origin[1] + bar_lane + pin_lane,
+            width: (width - 2.0 * scale).max(0.0),
+            height: height_room * 0.14,
         };
-        let choices = std::array::from_fn(|i| Rect {
-            x: origin[0] + width * i as f32 / 4.0,
+        let hint = Rect {
             y: pin_name.y + pin_name.height,
-            width: width / 4.0,
-            height: height_room - 2.0 * lane - pin_name.height,
+            height: height_room * 0.14,
+            ..pin_name
+        };
+        let tile = (origin[1] + height_room - hint.y - hint.height).min(width / 4.0);
+        let choices = std::array::from_fn(|i| Rect {
+            x: origin[0] + tile * i as f32,
+            y: hint.y + hint.height,
+            width: tile,
+            height: tile,
         });
         Self {
             bar,
             choices,
-            reset,
             bounds,
             viewport,
             pins,
             count,
             pin_name,
+            hint,
         }
     }
 
@@ -152,7 +155,7 @@ struct ItemMotion {
 }
 
 pub(crate) struct EditorView {
-    labels: Vec<(icons::Icon, Line)>,
+    hint: Line,
     bar: [ItemMotion; MAX_PINS + 6],
     pins: [ItemMotion; MAX_PINS],
     chosen: Option<(u16, u8)>,
@@ -160,12 +163,9 @@ pub(crate) struct EditorView {
 }
 
 impl EditorView {
-    pub fn new(labels: &[(icons::Icon, String)]) -> Self {
+    pub fn new(hint: &str) -> Self {
         Self {
-            labels: labels
-                .iter()
-                .map(|(icon, text)| (*icon, Line::new(text)))
-                .collect(),
+            hint: Line::new(hint),
             bar: [ItemMotion::default(); MAX_PINS + 6],
             pins: [ItemMotion::default(); MAX_PINS],
             chosen: None,
@@ -174,10 +174,8 @@ impl EditorView {
     }
 
     pub fn lay_out(&mut self, typesetter: &mut Typesetter, theme: &Theme, scale: f32, width: f32) {
-        let room = (width - 1.2 * theme.widget_pad * scale) / 4.0 - 8.0 * scale;
-        for (_, line) in &mut self.labels {
-            typesetter.lay_out_wrapped(line, theme.note_face(scale), room.max(0.0));
-        }
+        let room = width - (1.2 * theme.widget_pad + 2.0) * scale;
+        typesetter.lay_out_wrapped(&mut self.hint, theme.note_face(scale), room.max(0.0));
     }
 
     pub fn carry_motion(&mut self, old: &Self) {
@@ -188,9 +186,10 @@ impl EditorView {
     }
 
     pub fn pending(&self, glyphs: &mut GlyphCache) -> usize {
-        self.labels
+        self.hint
+            .layout
+            .glyphs()
             .iter()
-            .flat_map(|(_, line)| line.layout.glyphs())
             .filter(|glyph| matches!(glyphs.glyph(GlyphKey::of(glyph)), Glyph::Pending))
             .count()
     }
@@ -272,7 +271,7 @@ impl EditorView {
                 text,
                 glyphs,
                 &at,
-                (theme.toolbar_icon_share + 0.05 * hover).min(1.0),
+                (theme.toolbar_icon_share * 1.25 + 0.05 * hover).min(1.0),
                 faded(theme.text, opacity),
                 icon,
                 theme,
@@ -334,26 +333,6 @@ impl EditorView {
                 theme,
             );
         }
-        let reset = inset_item(layout.reset, scale, 2.5);
-        draw(
-            shapes,
-            white,
-            &reset,
-            faded(theme.bg[2], opacity),
-            Look::Round,
-            theme,
-            scale,
-        );
-        icons::push_icon(
-            text,
-            glyphs,
-            &layout.reset,
-            0.49,
-            faded(theme.text, opacity),
-            icons::Icon::Reset,
-            theme,
-        );
-
         if let Some((item, [x, y], pins)) = frame.drag
             && pointer.is_some()
         {
@@ -414,6 +393,15 @@ impl EditorView {
                 theme,
             );
         }
+        push_left(
+            text,
+            &self.hint,
+            &layout.hint,
+            0.0,
+            faded(theme.disabled_text, opacity),
+            glyphs,
+            theme,
+        );
         for (i, (rect, icon)) in layout.choices.into_iter().zip(choices).enumerate() {
             let plate = inset_item(rect, scale, 2.3);
             let selected = usize::from(frame.variant) == i;
@@ -441,40 +429,15 @@ impl EditorView {
                     opacity * if selected { 1.0 } else { 0.55 },
                 );
             }
-            let name = self
-                .labels
-                .iter()
-                .find(|(candidate, _)| *candidate == icon)
-                .map(|(_, line)| line);
-            let height = name.map_or(plate.height, |line| {
-                (plate.height - line.layout.height()).max(0.0)
-            });
-            let pict = Rect { height, ..plate };
             icons::push_icon(
                 text,
                 glyphs,
-                &pict,
-                0.68 + if selected { bounce } else { 0.0 },
+                &plate,
+                0.66 + if selected { bounce } else { 0.0 },
                 faded(theme.text, opacity),
                 icon,
                 theme,
             );
-            if let Some(name) = name {
-                let label = Rect {
-                    y: plate.y + height,
-                    height: plate.height - height,
-                    ..plate
-                };
-                push_left(
-                    text,
-                    name,
-                    &label,
-                    (plate.width - name.layout.width()) / 2.0,
-                    faded(theme.disabled_text, opacity),
-                    glyphs,
-                    theme,
-                );
-            }
         }
     }
 }

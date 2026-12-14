@@ -1395,6 +1395,7 @@ impl SettingsLayout {
         if self.single {
             // The toolbar's popup keeps its list within the window, either side.
             list.within(self.window_height)
+                .widened(self.row(slot).width)
         } else {
             list.below(self.window_height)
                 .capped(self.dropdown_max_height())
@@ -1579,7 +1580,18 @@ pub struct SettingsSnapshot {
     pub rename_error: Option<Arc<str>>,
 }
 
-/// The main list's place and search, kept while the key bindings page is open.
+/// A subpage's location, saved when the settings panel closes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SettingsPagePosition {
+    section: usize,
+    search: SearchQuery,
+    scroll: f32,
+    before_search: f32,
+    pinned: Option<usize>,
+    focus: usize,
+}
+
+/// The main list's place and search, kept while a subpage is open.
 #[derive(Clone, Debug, PartialEq, Default)]
 struct SavedList {
     search: SearchQuery,
@@ -2101,7 +2113,7 @@ impl SettingsScreen {
         }
         let mut action = None;
         self.reset.retime(&layout.theme);
-        // A hold on a row that lost the focus, or stopped being changed, is dropped.
+        // A hold stops when its row is unavailable or has returned to its default.
         if self.reset.hold().is_some_and(|h| h.is_held())
             && self.reset_target() != Some(self.reset_row)
         {
@@ -2292,6 +2304,31 @@ impl SettingsScreen {
         } else {
             self.position()
         }
+    }
+
+    /// The current subpage's search, focus and scroll target.
+    pub fn page_position(&self) -> Option<SettingsPagePosition> {
+        Some(SettingsPagePosition {
+            section: self.page_section()?,
+            search: self.search,
+            scroll: self.scroll,
+            before_search: self.before_search,
+            pinned: self.pinned,
+            focus: self.focus,
+        })
+    }
+
+    /// Restores a subpage over the current main list.
+    pub fn restore_page(&mut self, position: SettingsPagePosition) {
+        self.open_page_at(position.section);
+        self.set_search(position.search);
+        self.refilter();
+        self.restore_position(position.scroll, position.pinned);
+        self.before_search = position.before_search;
+        if self.shown(position.focus) {
+            self.focus = position.focus;
+        }
+        self.sync_key_hints();
     }
 
     /// The section picked in the sidebar and highlighted until the list is scrolled by hand.
@@ -2808,22 +2845,18 @@ impl SettingsScreen {
     /// The row the reset button is on: the focused one if it is shown, changed and takes
     /// input; the row of a hold in progress till it ends.
     pub fn reset_target(&self) -> Option<usize> {
-        let held = self.reset.hold().is_some_and(|h| h.is_held());
-        let row = self.focus;
-        let can = row < self.len
+        let row = if self.reset.hold().is_some_and(|h| h.is_held()) {
+            self.reset_row
+        } else {
+            self.focus
+        };
+        (row < self.len
             && self.changed[row]
             && self.shown(row)
-            && !self.page
             && !self.disabled[row]
             && !is_inert(&self.widgets[row])
-            && !matches!(self.widgets[row], RowWidget::Key(_));
-        if can {
-            Some(row)
-        } else if held && self.reset_row < self.len && self.changed[self.reset_row] {
-            Some(self.reset_row)
-        } else {
-            None
-        }
+            && !matches!(self.widgets[row], RowWidget::Key(_)))
+        .then_some(row)
     }
 
     /// Where the reset button of `row` is under `layout` (scrolled).
@@ -3132,13 +3165,16 @@ impl SettingsScreen {
         self.value_text = text;
     }
 
-    /// Gives the dropdown row `row` `options` options with `selected` chosen (clamped),
-    /// closed: its options changed while the screen was open. Other rows are left alone.
+    /// Updates a dropdown's options and selected value in place.
     pub fn set_dropdown(&mut self, row: usize, options: usize, selected: usize) {
         if let Some(RowWidget::Dropdown(dropdown)) = self.widgets[..self.len].get_mut(row) {
-            *dropdown = Dropdown::new(options, selected);
+            let before = dropdown.selected();
+            dropdown.reconcile(options, selected);
             if self.picker_row == Some(row) {
-                self.picker.close();
+                self.picker.set_selected(dropdown.selected());
+            }
+            if before != dropdown.selected() {
+                self.sync_option_grow();
             }
         }
     }

@@ -727,16 +727,17 @@ fn the_anchored_card_has_a_separate_heading_and_a_full_width_control() {
 }
 
 #[test]
-fn the_1080p_pins_use_the_approved_preview_dimensions() {
+fn the_1080p_pins_scale_the_approved_preview_dimensions() {
     let layout = ToolbarLayout::new(1920.0, 1080.0, &theme(), 1);
     let design = layout.design_scale();
-    assert!((layout.popup(0).width - 340.0).abs() < 0.01);
-    assert!((pin_plate(layout.pins()[0], design).height - 34.0).abs() < 0.01);
+    let ratio = 1080.0 * 0.9 / 768.0;
+    assert!((layout.popup(0).width - 340.0 * ratio).abs() < 0.01);
+    assert!((pin_plate(layout.pins()[0], design).height - 34.0 * ratio).abs() < 0.01);
     let row = layout.row(0, 0.0);
     let metrics = pin_theme(&theme());
     let slider = SliderLayout::new(row.widget(0), &metrics, row.scale);
-    assert!((slider.track.height - 5.0).abs() < 0.01);
-    assert!((slider.value.width - 55.0).abs() < 0.01);
+    assert!((slider.track.height - 5.0 * ratio).abs() < 0.01);
+    assert!((slider.value.width - 55.0 * ratio).abs() < 0.01);
 
     let menu = ToolbarLayout::new(
         1920.0,
@@ -747,6 +748,6 @@ fn the_1080p_pins_use_the_approved_preview_dimensions() {
         },
         2,
     );
-    assert!((menu.popup(0).width - 390.0).abs() < 0.01);
-    assert!((menu.pin_menu.unwrap().width - 162.0).abs() < 0.01);
+    assert!((menu.popup(0).width - 390.0 * ratio).abs() < 0.01);
+    assert!((menu.pin_menu.unwrap().width - 162.0 * ratio).abs() < 0.01);
 }

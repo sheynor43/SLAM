@@ -175,6 +175,11 @@ impl SearchList {
         (Arc::clone(&self.labels), Arc::clone(&self.sources))
     }
 
+    /// Updates the selected mark while keeping the open list's query and scroll.
+    pub fn set_selected(&mut self, selected: usize) {
+        self.selected = selected;
+    }
+
     /// Opens the list on an empty query with the chosen option highlighted.
     pub fn open(&mut self, selected: usize) {
         self.selected = selected;
@@ -401,7 +406,14 @@ impl PickerLayout {
             height: item,
             ..field
         };
-        let hint_height = if hints { item } else { 0.0 };
+        let hint_rows = if field.width >= 300.0 * scale {
+            1.0
+        } else if field.width >= 192.0 * scale {
+            2.0
+        } else {
+            3.0
+        };
+        let hint_height = if hints { item * hint_rows } else { 0.0 };
         let items_bottom = first_item.y + item * shown as f32;
         let hints_rect = Rect {
             y: items_bottom + if hints { pad * 0.5 } else { 0.0 },
@@ -883,11 +895,19 @@ impl PickerView {
         if frame.hints && layout.hints.height > 0.0 {
             let row = moved(layout.hints);
             let small = pad / 2.0;
+            let item = layout.first_item.height;
+            let right = row.x + row.width;
             let mut x = row.x;
+            let mut y = row.y;
             for (key, what) in self.hint_keys.iter().zip(&self.hint_texts) {
+                let width = key.layout.width() + 3.0 * small + what.layout.width();
+                if x > row.x && x + width > right {
+                    x = row.x;
+                    y += item;
+                }
                 let plate = Rect {
                     x,
-                    y: row.y + (row.height - key.layout.height() - small) / 2.0,
+                    y: y + (item - key.layout.height() - small) / 2.0,
                     width: key.layout.width() + 2.0 * small,
                     height: key.layout.height() + small,
                 };

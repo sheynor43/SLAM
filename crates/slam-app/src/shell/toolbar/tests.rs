@@ -166,6 +166,92 @@ fn the_pins_menu_changes_and_saves_more_than_one_setting() {
 }
 
 #[test]
+fn the_skin_hotkey_updates_an_open_pinned_dropdown() {
+    for style in [PinnedStyle::Menu, PinnedStyle::Icons] {
+        let mut settings = settings(&[Row::Skin.name()]);
+        settings.general.pinned_style = style;
+        let theme = interface_theme(&settings, &settings);
+        let mut s = ShellState::new(theme, 1280.0, 720.0, 1.0)
+            .with_settings(settings)
+            .with_skins((0..30).map(|i| format!("Skin {i:02}")).collect());
+        let mut snap = ShellSnapshot::default();
+        s.tick(0, &[], &mut snap);
+        let layout = s.toolbar_layout();
+        let point = layout
+            .pin_menu
+            .unwrap_or_else(|| layout.pins()[layout.pins().len() - 1])
+            .centre();
+        click(&mut s, &mut snap, LATER, point);
+        let dropdown = layout.row(0, 0.0).dropdown_at(0, 31);
+        click(&mut s, &mut snap, LATER + 1, dropdown.bounds.centre());
+        let [x, y] = dropdown.list().centre();
+        s.tick(
+            LATER + 2,
+            &[
+                at(x, y),
+                InputEvent {
+                    time_ns: 0,
+                    kind: InputKind::MouseWheel { x: 0.0, y: -4.0 },
+                },
+            ],
+            &mut snap,
+        );
+        let widget = |snap: &ShellSnapshot| {
+            let item = snap
+                .toolbar
+                .popup
+                .map(|p| p.widget)
+                .or(snap.toolbar.pin_widgets[0]);
+            let Some(RowWidget::Dropdown(dropdown)) = item else {
+                panic!("skin dropdown")
+            };
+            dropdown
+        };
+        let before = widget(&snap);
+        assert!(before.is_open());
+        assert!(before.scroll() > 0);
+        s.tick(
+            LATER + 3,
+            &[key(KEY_LEFT_CTRL), key(KEY_LEFT_SHIFT), key(KEY_RIGHT)],
+            &mut snap,
+        );
+        assert_eq!(s.live_settings().skin.name.as_deref(), Some("Skin 00"));
+        let after = widget(&snap);
+        assert_eq!(after.selected(), 1);
+        assert!(after.is_open());
+        assert_eq!(after.scroll(), before.scroll());
+    }
+}
+
+#[test]
+fn an_external_toggle_change_moves_the_knob_of_an_open_pin() {
+    let mut s = state(&[Row::ShowFps.name()]);
+    let mut snap = ShellSnapshot::default();
+    s.tick(0, &[], &mut snap);
+    let point = s.toolbar_layout().pins()[0].centre();
+    click(&mut s, &mut snap, LATER, point);
+    let read = |snap: &ShellSnapshot| {
+        let RowWidget::Toggle(toggle) = snap.toolbar.popup.unwrap().widget else {
+            panic!("FPS toggle");
+        };
+        toggle
+    };
+    let before = read(&snap);
+    s.toggle_fps();
+    let now = LATER + 1;
+    s.tick(now, &[], &mut snap);
+    let after = read(&snap);
+    let duration = Theme::ns(s.theme.toggle_ms);
+    assert_ne!(before.value(), after.value());
+    let start = f32::from(before.value());
+    let end = f32::from(after.value());
+    assert_eq!(after.knob_at(now, duration), start);
+    let mid = after.knob_at(now + duration / 2, duration);
+    assert!(start.min(end) < mid && mid < start.max(end));
+    assert_eq!(after.knob_at(now + duration, duration), end);
+}
+
+#[test]
 fn the_wheel_changes_the_value_of_the_chip_under_the_pointer() {
     let mut settings = settings(&[MUSIC, VOLUME]);
     settings.general.pinned_style = PinnedStyle::Chips;

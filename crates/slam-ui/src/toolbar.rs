@@ -45,8 +45,42 @@ pub const NO_CLOCK: u16 = u16::MAX;
 pub const DEFAULT_TRANSPARENCY: f64 = 0.35;
 pub const DEFAULT_BLUR: f64 = 0.50;
 
-/// The approved preview is drawn at 1080 px on the 768-unit layout grid.
-const PIN_DESIGN_UNIT: f32 = 768.0 / 1080.0;
+/// Scale for the pinned cards and controls relative to the reference UI grid.
+pub(crate) const PIN_DESIGN_UNIT: f32 = 0.9;
+
+fn update_pin_widget(current: &mut RowWidget, next: RowWidget, now_ns: u64, theme: &Theme) {
+    let slide_ns = Theme::ns(theme.control_slide_ms);
+    match (current, next) {
+        (RowWidget::Toggle(current), RowWidget::Toggle(next)) => {
+            if current.value() != next.value() {
+                current.set_at(next.value(), now_ns, Theme::ns(theme.toggle_ms));
+            }
+        }
+        (RowWidget::Slider(current), RowWidget::Slider(next))
+            if (
+                current.min(),
+                current.max(),
+                current.step(),
+                current.is_free(),
+            ) == (next.min(), next.max(), next.step(), next.is_free()) =>
+        {
+            if current.value() != next.value() {
+                current.set_at(next.value(), now_ns, slide_ns);
+            }
+        }
+        (RowWidget::Dropdown(current), RowWidget::Dropdown(next)) => {
+            current.reconcile(next.count(), next.selected());
+        }
+        (RowWidget::Segmented(current), RowWidget::Segmented(next))
+            if current.count() == next.count() && current.is_bare() == next.is_bare() =>
+        {
+            if current.selected() != next.selected() {
+                current.set_at(next.selected(), now_ns, slide_ns);
+            }
+        }
+        (current, next) => *current = next,
+    }
+}
 
 fn pin_colour(red: u8, green: u8, blue: u8) -> Color {
     Color::rgb(
@@ -61,9 +95,10 @@ fn pin_theme(theme: &Theme) -> Theme {
         reference_height: theme.reference_height / PIN_DESIGN_UNIT,
         widget_pad: 7.0,
         widget_height: 27.0,
-        widget_text_size: 13.0,
-        value_text_size: 13.0,
-        button_text_size: 13.0,
+        widget_text_size: 15.0,
+        caption_size: 15.0,
+        value_text_size: 15.0,
+        button_text_size: 15.0,
         button_radius: 8.0,
         widget_toggle_width: 37.0,
         widget_toggle_height: 21.0,
@@ -83,6 +118,7 @@ fn pin_theme(theme: &Theme) -> Theme {
         compact.button_hover_fill = pin_colour(53, 38, 75);
         compact.widget_popup_fill = pin_colour(27, 20, 36);
         compact.primary = pin_colour(173, 119, 247);
+        compact.control_accent = compact.primary;
     }
     compact
 }
@@ -512,7 +548,7 @@ impl ToolbarLayout {
     }
 
     fn popup_base_row_height(&self) -> f32 {
-        (if self.pin_menu.is_some() { 37.0 } else { 28.0 }) * self.design_scale()
+        (if self.pin_menu.is_some() { 42.0 } else { 35.0 }) * self.design_scale()
     }
 
     fn popup_row_height(&self) -> f32 {
@@ -893,20 +929,26 @@ impl Toolbar {
         }
     }
 
-    pub fn update_pin_widgets(&mut self, widgets: [Option<RowWidget>; MAX_PINS], rows: &[usize]) {
-        for (i, &pin) in self.pins.iter().enumerate().take(self.pin_count) {
-            if !rows.contains(&usize::from(pin)) {
-                continue;
+    /// Updates open controls from the live settings while preserving their input state.
+    pub fn update_pin_widgets(
+        &mut self,
+        widgets: [Option<RowWidget>; MAX_PINS],
+        now_ns: u64,
+        theme: &Theme,
+    ) {
+        if let Some(menu) = &mut self.pin_menu {
+            for (current, next) in menu.widgets.iter_mut().zip(widgets) {
+                if let (Some(current), Some(next)) = (current.as_mut(), next) {
+                    update_pin_widget(current, next, now_ns, theme);
+                } else {
+                    *current = next;
+                }
             }
-            if let Some(menu) = &mut self.pin_menu {
-                menu.widgets[i] = widgets[i];
-            }
-            if let Some(popup) = &mut self.popup
-                && usize::from(popup.pin) == i
-                && let Some(widget) = widgets[i]
-            {
-                popup.widget = widget;
-            }
+        }
+        if let Some(popup) = &mut self.popup
+            && let Some(next) = widgets[usize::from(popup.pin)]
+        {
+            update_pin_widget(&mut popup.widget, next, now_ns, theme);
         }
     }
 
@@ -1060,8 +1102,10 @@ impl Toolbar {
     /// [`ToolbarEvent::Absorbed`].
     pub fn key(&mut self, input: SettingsInput, layout: &ToolbarLayout) -> Option<ToolbarEvent> {
         let slider = matches!(self.active_widget(), Some(RowWidget::Slider(_)));
+        let dropdown = matches!(self.active_widget(), Some(RowWidget::Dropdown(d)) if d.is_open());
         let taken = match input {
-            SettingsInput::Activate => slider,
+            SettingsInput::Activate => slider || dropdown,
+            SettingsInput::Up | SettingsInput::Down => dropdown,
             SettingsInput::Left | SettingsInput::Right => slider && !self.is_editing(),
             SettingsInput::Type(_) | SettingsInput::Erase | SettingsInput::EraseWord => {
                 self.is_editing()

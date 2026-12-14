@@ -1563,6 +1563,116 @@ fn toolbar_and_skin_preview_motion_frames() {
     .unwrap();
 }
 
+#[test]
+#[ignore = "needs headless OpenGL"]
+fn toolbar_live_pin_frames_in_both_languages() {
+    let size = Extent::new(1280, 720);
+    let output =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/settings-shots");
+    std::fs::create_dir_all(&output).unwrap();
+    with_headless_gl((size.width, size.height), move |device| {
+        let mut gpu = Gpu::new(device)?;
+        let result = (|| {
+            let registry = Arc::new(FontRegistry::with_builtin());
+            for language in ["en", "ru"] {
+                let (width, height) = (size.width as f32, size.height as f32);
+                let mut settings = Settings::default();
+                settings.general.pinned_settings = [Row::CursorSize, Row::Skin]
+                    .map(|row| row.name().to_owned())
+                    .into();
+                settings.general.toolbar_shadow_strength = 0.8;
+                let theme = crate::shell::interface_theme(&settings, &settings);
+                let (mut scene, built) = build_in(device, theme, size, language)?;
+                let skins = built.shell.rows().skins().to_vec();
+                let localizer = Arc::new(Localizer::builtin().map_err(|error| error.to_string())?);
+                localizer
+                    .set_language(language)
+                    .map_err(|error| error.to_string())?;
+                let label = |key| localizer.format(key, None).into_owned();
+                let labels = ToolbarLabels {
+                    pinned: label("toolbar-pinned"),
+                    edit_pins: label("toolbar-edit-pins"),
+                    ..ToolbarLabels::default()
+                };
+                let mut driver = Driver {
+                    shell: ShellState::new(theme, width, height, 1.0)
+                        .with_settings(settings)
+                        .with_skins(skins)
+                        .with_fonts(Arc::clone(&registry)),
+                    now: 0,
+                };
+                driver.shell.disable_tablet_daemon();
+                driver.shell.set_localizer(localizer);
+                let mut snapshot = ShellSnapshot::default();
+                let layout = ToolbarLayout::new(width, height, &theme, 2);
+                let [x, y] = layout.pin_menu.unwrap().centre();
+                driver.tick(&[mouse(x, y), button(true), button(false)], &mut snapshot);
+                let [x, y] = layout.row(1, 0.0).widget(0).centre();
+                driver.tick(&[mouse(x, y), button(true), button(false)], &mut snapshot);
+                assert!(matches!(snapshot.toolbar.pin_widgets[1],
+                    Some(slam_ui::settings_screen::RowWidget::Dropdown(value)) if value.is_open()));
+                driver.settle(&mut snapshot);
+                scene.clock = driver.now;
+                scene.frozen = true;
+                scene.toolbar = Some((
+                    ToolbarView::new(Arc::clone(&registry), theme, &labels),
+                    snapshot.toolbar,
+                ));
+                let save = |device: &mut Gl, gpu: &mut Gpu, scene: &mut Scene, name| {
+                    shoot_frame(device, gpu, scene, size)?
+                        .write_png(&output.join(format!("{name}-{language}.png")))
+                        .map_err(|err| err.to_string())
+                };
+                save(device, &mut gpu, &mut scene, "pinned-skin-list")?;
+                driver.tick(
+                    &[
+                        key(KEY_LEFT_CTRL, true),
+                        key(KEY_LEFT_SHIFT, true),
+                        key(KEY_RIGHT, true),
+                        key(KEY_RIGHT, false),
+                        key(KEY_LEFT_SHIFT, false),
+                        key(KEY_LEFT_CTRL, false),
+                    ],
+                    &mut snapshot,
+                );
+                scene.toolbar.as_mut().unwrap().1 = snapshot.toolbar;
+                advance(device, &mut gpu, &mut scene, size, driver.now)?;
+                scene.clock += 30_000_000;
+                save(device, &mut gpu, &mut scene, "pinned-skin-change")?;
+                driver.press(&[KEY_ESCAPE], &mut snapshot);
+
+                let [x, y] = layout.pin_editor_button(0.0).centre();
+                driver.tick(&[mouse(x, y), button(true), button(false)], &mut snapshot);
+                driver.settle(&mut snapshot);
+                scene.toolbar.as_mut().unwrap().1 = snapshot.toolbar;
+                scene.clock = driver.now;
+                scene.snapshot = snapshot.clone();
+                scene.frozen = false;
+                save(device, &mut gpu, &mut scene, "toolbar-icon-chooser")?;
+
+                driver.focus_page_row(Row::ToolbarShadowStrength, &mut snapshot)?;
+                driver.settle(&mut snapshot);
+                scene.clock = driver.now;
+                scene.snapshot = snapshot.clone();
+                scene.frozen = false;
+                save(device, &mut gpu, &mut scene, "design-row-reset")?;
+
+                driver.press(&[KEY_ESCAPE], &mut snapshot);
+                driver.focus_row(Row::Skin, &mut snapshot)?;
+                driver.press(&[KEY_ENTER], &mut snapshot);
+                driver.settle(&mut snapshot);
+                scene.clock = driver.now;
+                scene.snapshot = snapshot;
+                save(device, &mut gpu, &mut scene, "settings-skin-list")?;
+            }
+            Ok(())
+        })();
+        gpu.destroy(device);
+        result
+    })
+    .unwrap();
+}
+
 /// The views and the shell for `theme`.
 fn build(device: &mut Gl, theme: Theme, size: Extent) -> Result<(Scene, Driver), String> {
     build_in(device, theme, size, "en")

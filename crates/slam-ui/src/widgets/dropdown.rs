@@ -14,11 +14,11 @@ use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 use super::focus::push_focus_ring;
 use super::search_list::{PickerFrame, PickerLabels, PickerView};
 use super::{Look, draw, push_left};
-use crate::anim::{Towards, ease_out_cubic};
+use crate::anim::{Towards, ease_out_cubic, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::settings_screen::icons::{Icon, push_icon};
-use crate::theme::{Theme, faded};
+use crate::theme::{Animations, Theme, faded};
 use slam_render::Color;
 
 /// What a dropdown understands.
@@ -73,6 +73,7 @@ pub struct DropdownLayout {
     down: bool,
     /// The most the open list's height may be, pixels: longer lists scroll inside it.
     max_height: f32,
+    list_width: f32,
 }
 
 impl DropdownLayout {
@@ -85,6 +86,7 @@ impl DropdownLayout {
             scroll: 0,
             down: false,
             max_height: f32::INFINITY,
+            list_width: bounds.width,
         }
     }
 
@@ -92,6 +94,12 @@ impl DropdownLayout {
     /// a longer list scrolls inside it.
     pub fn capped(mut self, height: f32) -> DropdownLayout {
         self.max_height = height;
+        self
+    }
+
+    /// Widens the open list to the left of the field, within its parent row.
+    pub(crate) fn widened(mut self, width: f32) -> Self {
+        self.list_width = width.max(self.bounds.width);
         self
     }
 
@@ -167,13 +175,13 @@ impl DropdownLayout {
         let (visible, above) = self.fit();
         let height = self.bounds.height * visible as f32;
         Rect {
-            x: self.bounds.x,
+            x: self.bounds.x + self.bounds.width - self.list_width,
             y: if above {
                 self.bounds.y - height
             } else {
                 self.bounds.y + self.bounds.height
             },
-            width: self.bounds.width,
+            width: self.list_width,
             height,
         }
     }
@@ -251,6 +259,23 @@ impl Dropdown {
     pub fn set(&mut self, index: usize) {
         self.selected = index.min(self.count.saturating_sub(1));
         self.highlight = self.selected;
+    }
+
+    /// Reconciles an external change without dropping the open list or keyboard focus.
+    pub fn reconcile(&mut self, count: usize, selected: usize) {
+        let last = count.saturating_sub(1);
+        let selected = selected.min(last);
+        if self.highlight == self.selected {
+            self.highlight = selected;
+        } else {
+            self.highlight = self.highlight.min(last);
+        }
+        self.count = count;
+        self.selected = selected;
+        self.scroll = self.scroll.min(last);
+        if count == 0 {
+            self.close();
+        }
     }
 
     fn close(&mut self) {
@@ -382,6 +407,9 @@ pub struct DropdownView {
     type_setter: Typesetter,
     scale: f32,
     options: Vec<Line>,
+    /// Full-width list labels for a searchable row used in a toolbar card.
+    pin_options: Vec<Line>,
+    pin_layout: Option<(f32, f32)>,
     /// The width the options are cut to with an ellipsis (ADR-0210), pixels; infinite
     /// until the first draw.
     width: f32,
@@ -399,6 +427,14 @@ pub struct DropdownView {
     /// and what it shows: the last frame given, kept while the popup fades out.
     picker: Option<PickerView>,
     frame: PickerFrame,
+    selection: Option<SelectionMotion>,
+}
+
+#[derive(Clone, Copy)]
+struct SelectionMotion {
+    from: usize,
+    to: usize,
+    since: u64,
 }
 
 /// How far the list slides while it opens, in reference units.
@@ -425,6 +461,8 @@ impl DropdownView {
             scale: 1.0,
             options: options.iter().map(|o| Line::new(o.as_ref())).collect(),
             width: f32::INFINITY,
+            pin_options: Vec::new(),
+            pin_layout: None,
             open: Towards::rest(0.0, 0),
             shown: 0.0,
             seen: false,
@@ -432,6 +470,7 @@ impl DropdownView {
             lines: 1,
             picker: None,
             frame: PickerFrame::default(),
+            selection: None,
             theme,
         };
         view.lay_out();
@@ -456,6 +495,11 @@ impl DropdownView {
         labels: &PickerLabels,
     ) -> DropdownView {
         self.picker = Some(PickerView::new(registry, self.theme, labels));
+        self.pin_options = self
+            .options
+            .iter()
+            .map(|line| Line::new(&line.text))
+            .collect();
         self
     }
 
@@ -469,6 +513,8 @@ impl DropdownView {
         };
         if picker.sync(labels, sources) {
             self.options = labels.iter().map(|t| Line::new(t)).collect();
+            self.pin_options = labels.iter().map(|t| Line::new(t)).collect();
+            self.pin_layout = None;
             self.lay_out();
         }
     }
@@ -549,6 +595,7 @@ impl DropdownView {
         let own = self
             .options
             .iter()
+            .chain(&self.pin_options)
             .flat_map(|line| line.layout.glyphs())
             .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
             .count();
@@ -568,6 +615,42 @@ impl DropdownView {
         opacity: f32,
         white: AtlasRegion,
         now_ns: u64,
+    ) {
+        self.push_with_list(
+            shapes, text, glyphs, state, layout, opacity, white, now_ns, true,
+        );
+    }
+
+    /// Draws a plain list even if this row uses a searchable picker in the settings panel.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn push_plain(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        state: &Dropdown,
+        layout: &DropdownLayout,
+        opacity: f32,
+        white: AtlasRegion,
+        now_ns: u64,
+    ) {
+        self.push_with_list(
+            shapes, text, glyphs, state, layout, opacity, white, now_ns, false,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_with_list(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        state: &Dropdown,
+        layout: &DropdownLayout,
+        opacity: f32,
+        white: AtlasRegion,
+        now_ns: u64,
+        searchable: bool,
     ) {
         // The chevron at the right keeps its room, and a pad of its own.
         let width = layout.bounds.width
@@ -592,10 +675,52 @@ impl DropdownView {
         if state.focused {
             push_focus_ring(shapes, white, &layout.bounds, theme, s, opacity);
         }
-        let colour = faded(theme.text, opacity);
-        if let Some(line) = self.options.get(state.selected) {
-            push_left(text, line, &layout.bounds, pad, colour, glyphs, theme);
+        let slide = Theme::ns(theme.control_slide_ms);
+        let selection = self.selection.get_or_insert(SelectionMotion {
+            from: state.selected,
+            to: state.selected,
+            since: now_ns,
+        });
+        if selection.to != state.selected {
+            *selection = SelectionMotion {
+                from: selection.to,
+                to: state.selected,
+                since: now_ns,
+            };
         }
+        let mix = if selection.from == selection.to {
+            1.0
+        } else {
+            ease_out_cubic(progress(selection.since, now_ns, slide))
+        };
+        let draw_value =
+            |text: &mut SpriteBatch, glyphs: &mut GlyphCache, index: usize, alpha, rise| {
+                if let Some(line) = self.options.get(index) {
+                    let room = (layout.bounds.height - line.layout.height()).max(0.0) / 2.0;
+                    let travel = if theme.animations == Animations::Full {
+                        (3.0 * s).min(room)
+                    } else {
+                        0.0
+                    };
+                    let rect = Rect {
+                        y: layout.bounds.y + rise * travel,
+                        ..layout.bounds
+                    };
+                    push_left(
+                        text,
+                        line,
+                        &rect,
+                        pad,
+                        faded(theme.text, opacity * alpha),
+                        glyphs,
+                        theme,
+                    );
+                }
+            };
+        if mix < 1.0 {
+            draw_value(text, glyphs, selection.from, 1.0 - mix, -mix);
+        }
+        draw_value(text, glyphs, selection.to, mix, 1.0 - mix);
         // The chevron points down while closed and up while open.
         let side = theme.caption_size * s * 1.3;
         let chevron = Rect {
@@ -617,7 +742,6 @@ impl DropdownView {
             icon,
             theme,
         );
-        let slide = Theme::ns(theme.control_slide_ms);
         if !self.seen {
             self.seen = true;
             self.open = Towards::rest(f32::from(u8::from(state.open)), now_ns);
@@ -638,7 +762,7 @@ impl DropdownView {
             return;
         }
         let opacity = opacity * open;
-        if let Some(picker) = &mut self.picker {
+        if searchable && let Some(picker) = &mut self.picker {
             // The popup starts a little nearer the box and settles away from it, too.
             let dy = (open - 1.0) * LIST_SLIDE * s;
             let frame = self.frame;
@@ -673,6 +797,20 @@ impl DropdownView {
             opacity,
         );
         draw(shapes, white, &moved(list), popup, Look::Panel, theme, s);
+        let options = if !searchable && !self.pin_options.is_empty() {
+            let width = (list.width - 3.0 * pad).max(0.0);
+            if self.pin_layout != Some((s, width)) {
+                self.pin_layout = Some((s, width));
+                let face = theme.caption_face(s);
+                for option in &mut self.pin_options {
+                    self.type_setter
+                        .lay_out_ellipsis(option, face, width, self.lines);
+                }
+            }
+            &self.pin_options
+        } else {
+            &self.options
+        };
         let first = layout.first();
         let lag = self
             .scroll
@@ -682,7 +820,7 @@ impl DropdownView {
         let from = first.saturating_sub(1);
         let to = (first + layout.visible() + 1).min(layout.count);
         for i in from..to {
-            let Some(line) = self.options.get(i) else {
+            let Some(line) = options.get(i) else {
                 break;
             };
             let mut rect = moved(layout.option(first));
@@ -692,8 +830,13 @@ impl DropdownView {
                 continue;
             }
             let opacity = opacity * fade;
-            if i == state.highlight {
-                let hover = faded(theme.button_hover_fill, opacity);
+            if i == state.highlight || (!searchable && i == state.selected) {
+                let fill = if !searchable && i == state.selected {
+                    super::button::mix(theme.button_hover_fill, theme.control_accent, 0.22)
+                } else {
+                    theme.button_hover_fill
+                };
+                let hover = faded(fill, opacity);
                 draw(shapes, white, &rect, hover, Look::Round, theme, s);
             }
             push_left(
