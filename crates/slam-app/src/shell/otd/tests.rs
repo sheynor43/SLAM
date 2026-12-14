@@ -808,6 +808,21 @@ fn the_search_finds_the_configure_tablet_button() {
 }
 
 #[test]
+fn the_tablet_button_reports_an_empty_tablet_list() {
+    let localizer = Arc::new(Localizer::builtin().unwrap());
+    let mut otd = OtdSection::default();
+    otd.set_text_sources(Arc::clone(&localizer), None);
+    otd.demo(Demo::Connected);
+    assert!(!otd.summary().is_empty());
+    otd.demo(Demo::NoTablet);
+    assert_eq!(otd.summary(), "No tablet connected");
+    localizer.set_language("ru").unwrap();
+    assert_eq!(otd.summary(), "Планшет не подключён");
+    otd.demo(Demo::NotRunning);
+    assert_eq!(otd.summary(), "\nOpenTabletDriver не запущен");
+}
+
+#[test]
 fn camel_case_names_are_split_into_words() {
     for (name, words) in [
         (

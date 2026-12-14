@@ -371,7 +371,7 @@ impl SongSelectLayout {
         // search line's place.
         let header = Rect {
             x,
-            y: (theme.toolbar_height + theme.song_top_gap) * scale,
+            y: (theme.toolbar_extent() + theme.song_top_gap) * scale,
             width: panel,
             height: theme.song_search_height * scale,
         };
@@ -401,7 +401,7 @@ impl SongSelectLayout {
         // The wedge's backing reaches `margin / 2` above and left of its content: keep it
         // below the toolbar (ADR-0168) and start the texts where lazer's do.
         let info_x = theme.song_wedge_content_margin * scale;
-        let info_y = (theme.toolbar_height * scale + margin / 2.0).max(header.y);
+        let info_y = (theme.toolbar_extent() * scale + margin / 2.0).max(header.y);
         let info_height = (content_bottom - info_y).max(0.0);
         let info = Rect {
             x: info_x,

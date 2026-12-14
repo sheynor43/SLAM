@@ -139,6 +139,9 @@ pub fn key_labels(localizer: &Localizer) -> KeyLabels {
         tablet_title: text("settings-tablet-page-title"),
         tablet_path: text("settings-tablet-page-path"),
         tablet_placeholder: text("settings-tablet-page-placeholder"),
+        design_title: text("settings-design-title"),
+        design_subtitle: text("settings-design-subtitle"),
+        design_placeholder: text("settings-design-search-placeholder"),
     }
 }
 

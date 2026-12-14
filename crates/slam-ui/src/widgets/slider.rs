@@ -946,6 +946,16 @@ impl SliderView {
         self.type_setter.lay_out_face(&mut self.value_line, face);
     }
 
+    pub(crate) fn value_line(&mut self, value: f64, scale: f32) -> &Line {
+        if scale != self.scale {
+            self.scale = scale;
+            self.shown = None;
+            self.lay_out_charset();
+        }
+        self.update_text(value);
+        &self.value_line
+    }
+
     /// A rate slider's rates under the track and the line under them.
     #[allow(clippy::too_many_arguments)]
     fn push_rate_lines(
@@ -1097,13 +1107,32 @@ impl SliderView {
         white: AtlasRegion,
         now_ns: u64,
     ) {
+        let theme = self.theme;
+        self.push_themed(
+            shapes, text, glyphs, slider, layout, opacity, white, now_ns, &theme, true,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn push_themed(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        slider: &Slider,
+        layout: &SliderLayout,
+        opacity: f32,
+        white: AtlasRegion,
+        now_ns: u64,
+        theme: &Theme,
+        rate_captions: bool,
+    ) {
         if layout.scale != self.scale {
             self.scale = layout.scale;
             self.shown = None;
             self.lay_out_charset();
         }
         self.update_text(slider.value);
-        let theme = &self.theme;
         let s = layout.scale;
         let knob_opacity = opacity;
         let opacity = opacity * self.dim;
@@ -1234,7 +1263,9 @@ impl SliderView {
         } else {
             chip_fill
         };
-        self.push_rate_lines(shapes, text, glyphs, slider, layout, opacity, white);
+        if rate_captions {
+            self.push_rate_lines(shapes, text, glyphs, slider, layout, opacity, white);
+        }
         let lit = self.chip_lit(now_ns);
         let pop = 1.0 + theme.slider_chip_pop * lit;
         let popped = Rect {
@@ -1255,6 +1286,7 @@ impl SliderView {
         let Some(typed) = typed else {
             self.editing = false;
             let room = (chip.width - self.value_line.layout.width()) / 2.0;
+            let first = text.len();
             push_left(
                 text,
                 &self.value_line,
@@ -1264,6 +1296,11 @@ impl SliderView {
                 glyphs,
                 theme,
             );
+            let size = theme.value_text_size / self.theme.value_text_size;
+            if (size - 1.0).abs() > f32::EPSILON {
+                let map = slam_render::sprite::Affine::about(chip.centre(), size, 0.0, [0.0; 2]);
+                text.transform_from(first, &map, [1.0; 4]);
+            }
             return;
         };
         // Typing the value: the typed text in the chip with its selection and caret.

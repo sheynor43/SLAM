@@ -2351,3 +2351,32 @@ fn the_wheel_scrolls_the_open_skin_list_through_the_shell() {
     assert!(first_of_picker(&s) > 0, "the list scrolled");
     assert_eq!(settings_screen(&s).scroll(), panel, "the panel stayed");
 }
+
+#[test]
+fn closing_from_a_subpage_restores_its_section_and_scroll() {
+    use slam_ui::settings_screen::{DESIGN_SECTION, PAGE_SECTION, TABLET_SECTION};
+    for page in [DESIGN_SECTION, PAGE_SECTION, TABLET_SECTION] {
+        let mut s = state();
+        let mut snap = ShellSnapshot::default();
+        s.open_settings(0);
+        s.tick(LATER, &[], &mut snap);
+        let screen = &mut s.panel.as_mut().unwrap().screen;
+        screen.open_page_at(page);
+        let scroll = 8.0_f32.min(screen.lines().saturating_sub(1) as f32);
+        screen.restore_position(scroll, None);
+
+        s.close_settings(LATER + 1);
+        assert_eq!(settings_screen(&s).page_section(), Some(page));
+        s.open_settings(LATER + 2);
+        assert_eq!(settings_screen(&s).page_section(), Some(page));
+        assert_eq!(settings_screen(&s).scroll(), scroll);
+        assert!(s.editing.is_some());
+
+        s.close_settings(LATER + 3);
+        s.tick(LATER + 3 + PANEL_NS, &[], &mut snap);
+        assert!(s.settings_screen().is_none());
+        s.open_settings(LATER + 4 + PANEL_NS);
+        assert_eq!(settings_screen(&s).page_section(), Some(page));
+        assert_eq!(settings_screen(&s).scroll(), scroll);
+    }
+}

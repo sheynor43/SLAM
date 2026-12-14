@@ -1683,7 +1683,7 @@ fn the_feedback_icon_is_the_last_one() {
 
 #[test]
 fn ten_sections_have_ten_tabs_and_icons() {
-    assert_eq!((MAX_SECTIONS, MAX_ROWS, icons::ICONS), (13, 340, 10));
+    assert_eq!((MAX_SECTIONS, icons::ICONS), (13, 10));
     let rows: Vec<RowSpec> = (0..10).map(|i| toggle(i, false)).collect();
     let s = SettingsScreen::new(&rows, 10);
     assert_eq!(s.sections(), 10);
@@ -2646,12 +2646,12 @@ fn hints_of_one_line_are_told_from_those_of_two() {
 }
 
 #[test]
-fn the_toolbar_popup_and_panel_share_the_same_label_size() {
+fn the_toolbar_popup_uses_compact_label_size() {
     let mut view = dynamic_view();
     view.lay_out_for_panel(1920.0, 1080.0);
     let (panel, popup) = view.label_heights(1).unwrap();
     assert!(panel > 0.0);
-    assert!((popup - panel).abs() < 0.01, "{popup} against {panel}");
+    assert!(popup > 0.0 && popup < panel, "{popup} against {panel}");
 }
 
 #[test]
@@ -2698,4 +2698,30 @@ fn a_row_partly_scrolled_out_is_drawn_and_one_wholly_out_is_not() {
         partly > gone,
         "{partly} shapes with the row cut, {gone} without"
     );
+}
+
+#[test]
+fn long_notes_wrap_and_reserve_room_for_every_line() {
+    let registry = Arc::new(slam_text::FontRegistry::with_builtin());
+    let theme = theme();
+    let rows = [RowSpec {
+        kind: RowKind::Note,
+        ..toggle(0, false)
+    }];
+    let label = "Drag to reorder the toolbar. Click a pinned setting to choose a different icon. On the toolbar itself, hold Ctrl while dragging.";
+    let labels = SettingsLabels {
+        rows: vec![RowLabels {
+            label: label.to_owned(),
+            ..RowLabels::default()
+        }],
+        ..SettingsLabels::default()
+    };
+    let layout = panel::panel_layout(960.0, 720.0, &theme);
+    let measured = measure_rows(Arc::clone(&registry), &layout, &rows, &labels);
+    let mut view = SettingsView::new(registry, theme, &rows, &labels);
+    view.lay_out_for_panel(960.0, 720.0);
+    let lines: Vec<_> = view.label_lines(0).collect();
+    assert!(lines.len() > 2, "{lines:?}");
+    assert!(lines.last().unwrap().trim_end().ends_with("dragging."));
+    assert!(measured[0].label > 0);
 }

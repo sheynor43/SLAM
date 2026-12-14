@@ -1,5 +1,6 @@
 //! The settings model and its defaults.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Serialize, Serializer};
@@ -16,6 +17,9 @@ use slam_play::{BackgroundSettings, FpsCorner, FpsMode};
 use slam_ui::cursor::CursorStyle;
 use slam_ui::song_select::DifficultyInfo;
 use slam_ui::theme::{Animations, ColourScheme};
+use slam_ui::toolbar::{
+    DEFAULT_BLUR, DEFAULT_TRANSPARENCY, PinnedStyle, ToolbarStyle, ToolbarVisibility,
+};
 use slam_ui::volume::{Edge, MeterStyle};
 
 use super::keys;
@@ -189,6 +193,44 @@ pub struct General {
     /// The names of the settings rows pinned to the menus' toolbar, in the order they show
     /// (ADR-0168), at most [`General::MAX_PINNED`]. Unknown names are dropped on read.
     pub pinned_settings: Vec<String>,
+    /// Alternative icons keyed by the setting's stable name (ADR-0222).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub pinned_icons: BTreeMap<String, u8>,
+    /// Toolbar items and the separator, in the chosen order (ADR-0222).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub toolbar_order: Vec<String>,
+    /// The appearance of the menus' top toolbar (ADR-0218). Applies live.
+    #[serde(serialize_with = "serialize_toolbar_style")]
+    pub toolbar_style: ToolbarStyle,
+    #[serde(serialize_with = "serialize_toolbar_visibility")]
+    pub toolbar_visibility: ToolbarVisibility,
+    /// How settings pinned to the toolbar are shown (ADR-0218). Applies live.
+    #[serde(serialize_with = "serialize_pinned_style")]
+    pub pinned_style: PinnedStyle,
+    /// Toolbar transparency in Glass mode, 0.0..=1.0 (ADR-0218). Applies live.
+    pub toolbar_transparency: f64,
+    /// Toolbar background blur in Glass mode, 0.0..=1.0 (ADR-0218). Applies live.
+    pub toolbar_blur: f64,
+    /// Toolbar height in reference pixels, 28..=80 (ADR-0220). Applies live.
+    pub toolbar_height: f64,
+    /// Toolbar icon size, 0.25..=0.85 (ADR-0220). Applies live.
+    pub toolbar_icon_size: f64,
+    /// Size relative to the default.
+    pub toolbar_chip_width: f64,
+    /// Size relative to the default.
+    pub toolbar_popup_width: f64,
+    /// Size relative to the default.
+    pub toolbar_popup_height: f64,
+    /// Space above the toolbar in reference pixels, 0..=96 (ADR-0220). Applies live.
+    pub toolbar_margin_top: f64,
+    /// Space to the right of the toolbar in reference pixels, 0..=96 (ADR-0220). Applies live.
+    pub toolbar_margin_right: f64,
+    /// Space below the toolbar in reference pixels, 0..=96 (ADR-0220). Applies live.
+    pub toolbar_margin_bottom: f64,
+    /// Space to the left of the toolbar in reference pixels, 0..=96 (ADR-0220). Applies live.
+    pub toolbar_margin_left: f64,
+    /// Toolbar drop shadow strength, 0.0..=2.0 (ADR-0221). Independent of global shadows.
+    pub toolbar_shadow_strength: f64,
 }
 
 impl General {
@@ -231,7 +273,83 @@ impl Default for General {
             screenshot_format: ScreenshotFormat::default(),
             screenshot_quality: DEFAULT_SCREENSHOT_QUALITY,
             pinned_settings: Vec::new(),
+            pinned_icons: BTreeMap::new(),
+            toolbar_order: Vec::new(),
+            toolbar_style: ToolbarStyle::default(),
+            toolbar_visibility: ToolbarVisibility::default(),
+            pinned_style: PinnedStyle::default(),
+            toolbar_transparency: DEFAULT_TRANSPARENCY,
+            toolbar_blur: DEFAULT_BLUR,
+            toolbar_height: 40.0,
+            toolbar_icon_size: 0.50,
+            toolbar_chip_width: 1.0,
+            toolbar_popup_width: 1.0,
+            toolbar_popup_height: 1.0,
+            toolbar_margin_top: 12.0,
+            toolbar_margin_right: 12.0,
+            toolbar_margin_bottom: 0.0,
+            toolbar_margin_left: 12.0,
+            toolbar_shadow_strength: 1.0,
         }
+    }
+}
+
+fn serialize_toolbar_style<S: Serializer>(
+    style: &ToolbarStyle,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(toolbar_style_name(*style))
+}
+
+pub(super) fn toolbar_style_name(style: ToolbarStyle) -> &'static str {
+    match style {
+        ToolbarStyle::Solid => "solid",
+        ToolbarStyle::Glass => "glass",
+        ToolbarStyle::Floating => "floating",
+        ToolbarStyle::Fade => "fade",
+    }
+}
+
+pub(super) fn toolbar_style_from_name(name: &str) -> Option<ToolbarStyle> {
+    match name {
+        "solid" => Some(ToolbarStyle::Solid),
+        "glass" => Some(ToolbarStyle::Glass),
+        "floating" => Some(ToolbarStyle::Floating),
+        "fade" => Some(ToolbarStyle::Fade),
+        _ => None,
+    }
+}
+
+fn serialize_toolbar_visibility<S: Serializer>(
+    visibility: &ToolbarVisibility,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(visibility.name())
+}
+
+fn serialize_pinned_style<S: Serializer>(
+    style: &PinnedStyle,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(pinned_style_name(*style))
+}
+
+pub(super) fn pinned_style_name(style: PinnedStyle) -> &'static str {
+    match style {
+        PinnedStyle::Icons => "icons",
+        PinnedStyle::Chips => "chips",
+        PinnedStyle::Menu => "menu",
+        PinnedStyle::Slider => "slider",
+    }
+}
+
+pub(super) fn pinned_style_from_name(name: &str) -> Option<PinnedStyle> {
+    match name {
+        "icons" => Some(PinnedStyle::Icons),
+        "chips" => Some(PinnedStyle::Chips),
+        "menu" => Some(PinnedStyle::Menu),
+        "slider" => Some(PinnedStyle::Slider),
+        _ => None,
     }
 }
 

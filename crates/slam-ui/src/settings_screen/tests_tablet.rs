@@ -135,6 +135,47 @@ fn a_page_does_not_open_over_another() {
 }
 
 #[test]
+fn design_rows_are_hidden_until_their_page_opens() {
+    let specs = [
+        row(
+            0,
+            0,
+            RowKind::NavTo {
+                page: DESIGN_SECTION,
+            },
+        ),
+        row(DESIGN_SECTION, 1, RowKind::Toggle { value: false }),
+        row(TABLET_SECTION, 2, RowKind::Toggle { value: true }),
+    ];
+    let mut s = SettingsScreen::new(&specs, 1);
+    assert_eq!(shown(&s), vec![0]);
+    input(&mut s, SettingsInput::Activate);
+    assert_eq!(s.page_section(), Some(DESIGN_SECTION));
+    assert_eq!(shown(&s), vec![1]);
+    input(&mut s, SettingsInput::Activate);
+    assert!(matches!(s.widget(1), Some(RowWidget::Toggle(t)) if t.value()));
+    input(&mut s, SettingsInput::Back);
+    assert_eq!(shown(&s), vec![0]);
+
+    s.set_search_texts(Arc::from([
+        Box::<str>::from("design"),
+        Box::<str>::from("toolbar transparency"),
+        Box::<str>::from("tablet mode"),
+    ]));
+    for ch in "transparency".chars() {
+        input(&mut s, SettingsInput::Type(ch));
+    }
+    assert_eq!(shown(&s), vec![1]);
+    assert_eq!(s.section_of(1), 0);
+    s.open_page_at(DESIGN_SECTION);
+    assert_eq!(s.page_section(), Some(DESIGN_SECTION));
+    assert_eq!(s.focus(), 1);
+    assert!(s.search().is_empty());
+    input(&mut s, SettingsInput::Back);
+    assert_eq!(s.search().as_str(), "transparency");
+}
+
+#[test]
 fn rows_of_a_button_row_press_the_focused_or_pointed_button() {
     let mut s = screen();
     open_tablet(&mut s);

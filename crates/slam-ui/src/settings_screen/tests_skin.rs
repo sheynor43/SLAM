@@ -205,6 +205,33 @@ fn disabled_actions_are_inert_and_the_rest_work() {
 }
 
 #[test]
+fn the_extra_height_for_wrapped_skin_actions_is_clickable() {
+    let mut s = screen();
+    let l = layout();
+    let base = l.skin_buttons(s.slot(1))[1];
+    s.set_grow(
+        1,
+        Grow {
+            value: 4,
+            ..Grow::default()
+        },
+    );
+    let grown = l.skin_buttons_g(s.slot(1), s.grow(1))[1];
+    let x = grown.centre()[0];
+    let y = grown.y + grown.height - 1.0;
+    assert!(y > base.y + base.height);
+    s.input(SettingsInput::PointerMove { x, y }, &l);
+    s.input(SettingsInput::PointerPress { x, y }, &l);
+    assert_eq!(
+        s.input(SettingsInput::PointerRelease, &l),
+        Some(SettingsAction::Skin {
+            row: 1,
+            action: SkinAction::Export
+        })
+    );
+}
+
+#[test]
 fn delete_confirms_only_when_held_to_the_end() {
     let mut s = screen();
     let l = layout();

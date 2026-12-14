@@ -82,6 +82,31 @@ fn holding_the_reset_key_resets_the_row_once() {
 }
 
 #[test]
+fn a_changed_design_row_can_be_reset_by_holding_its_button() {
+    let mut s = SettingsScreen::new(
+        &[super::tests::slider(DESIGN_SECTION, 42.0)],
+        DESIGN_SECTION + 1,
+    );
+    let l = layout();
+    s.tick(1_000_000, &l);
+    s.open_page_at(DESIGN_SECTION);
+    s.set_changed(0, true);
+    let [x, y] = l.row_cells(s.slot(0), s.cells(0)).centre();
+    s.input(SettingsInput::PointerMove { x, y }, &l);
+    assert_eq!(s.reset_target(), Some(0));
+    assert!(s.snapshot().reset_open);
+
+    let [x, y] = l.reset_pill(s.slot(0), s.cells(0)).centre();
+    s.input(SettingsInput::PointerMove { x, y }, &l);
+    assert_eq!(s.input(SettingsInput::PointerPress { x, y }, &l), None);
+    assert!(s.snapshot().reset.hold().unwrap().is_held());
+    assert_eq!(
+        s.tick(2_000_000_000, &l),
+        Some(SettingsAction::Reset { row: 0 })
+    );
+}
+
+#[test]
 fn an_early_release_resets_nothing() {
     let mut s = screen();
     s.set_changed(0, true);

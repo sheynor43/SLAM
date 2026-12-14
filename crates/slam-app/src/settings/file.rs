@@ -1,5 +1,6 @@
 //! Reading and writing `slam.toml`.
 
+use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -20,7 +21,7 @@ use super::model::{
     BindingEntry, BreakDisplay, Combo, DrawRate, FpsScreens, General, HitsoundDelay, InputSettings,
     KeyOverlayAnimation, KeySlot, MenuBackground, MenuSounds, PauseMenuStyle, RendererChoice,
     Settings, ThumbnailStyle, Thumbnails, Timing, Window, corner_from_name, parse_size,
-    window_mode_from_name,
+    pinned_style_from_name, toolbar_style_from_name, window_mode_from_name,
 };
 
 /// The schema version this build writes.
@@ -339,6 +340,90 @@ fn from_table(mut table: Table) -> Loaded {
     cx.float(
         &mut general,
         "general",
+        "toolbar_transparency",
+        &mut settings.general.toolbar_transparency,
+        0.0..=1.0,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_blur",
+        &mut settings.general.toolbar_blur,
+        0.0..=1.0,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_height",
+        &mut settings.general.toolbar_height,
+        28.0..=80.0,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_icon_size",
+        &mut settings.general.toolbar_icon_size,
+        0.25..=0.85,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_chip_width",
+        &mut settings.general.toolbar_chip_width,
+        0.60..=2.00,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_popup_width",
+        &mut settings.general.toolbar_popup_width,
+        0.70..=1.60,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_popup_height",
+        &mut settings.general.toolbar_popup_height,
+        0.75..=1.50,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_margin_top",
+        &mut settings.general.toolbar_margin_top,
+        0.0..=96.0,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_margin_right",
+        &mut settings.general.toolbar_margin_right,
+        0.0..=96.0,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_margin_bottom",
+        &mut settings.general.toolbar_margin_bottom,
+        0.0..=96.0,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_margin_left",
+        &mut settings.general.toolbar_margin_left,
+        0.0..=96.0,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_shadow_strength",
+        &mut settings.general.toolbar_shadow_strength,
+        0.0..=2.0,
+    );
+    cx.float(
+        &mut general,
+        "general",
         "shadow_strength",
         &mut settings.general.shadow_strength,
         0.0..=2.0,
@@ -439,6 +524,74 @@ fn from_table(mut table: Table) -> Loaded {
             ));
         } else {
             settings.general.pinned_settings.push(name);
+        }
+    }
+    let mut pinned_icons: Option<BTreeMap<String, u8>> = None;
+    cx.opt(&mut general, "general", "pinned_icons", &mut pinned_icons);
+    for (name, variant) in pinned_icons.into_iter().flatten() {
+        if variant > 0 && variant < 4 && crate::shell::is_setting_name(&name) {
+            settings.general.pinned_icons.insert(name, variant);
+        } else {
+            cx.warn(format!("general.pinned_icons: invalid icon for \"{name}\""));
+        }
+    }
+    let mut order: Option<Vec<String>> = None;
+    cx.opt(&mut general, "general", "toolbar_order", &mut order);
+    for name in order.into_iter().flatten() {
+        let known = matches!(
+            name.as_str(),
+            "settings" | "home" | "player" | "clock" | "notifications" | "pins" | "split"
+        ) || name.strip_prefix("pin:").is_some_and(|pin| {
+            settings
+                .general
+                .pinned_settings
+                .iter()
+                .any(|name| name == pin)
+        });
+        if known && !settings.general.toolbar_order.contains(&name) {
+            settings.general.toolbar_order.push(name);
+        } else {
+            cx.warn(format!(
+                "general.toolbar_order: invalid or duplicate item \"{name}\""
+            ));
+        }
+    }
+    let mut toolbar_style: Option<String> = None;
+    cx.opt(&mut general, "general", "toolbar_style", &mut toolbar_style);
+    if let Some(name) = toolbar_style {
+        match toolbar_style_from_name(&name) {
+            Some(style) => settings.general.toolbar_style = style,
+            None => cx.warn(format!(
+                "general.toolbar_style: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
+    let mut toolbar_visibility: Option<String> = None;
+    cx.opt(
+        &mut general,
+        "general",
+        "toolbar_visibility",
+        &mut toolbar_visibility,
+    );
+    if let Some(name) = toolbar_visibility {
+        match slam_ui::toolbar::ToolbarVisibility::ALL
+            .into_iter()
+            .find(|mode| mode.name() == name)
+        {
+            Some(mode) => settings.general.toolbar_visibility = mode,
+            None => cx.warn(format!(
+                "general.toolbar_visibility: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
+    let mut pinned_style: Option<String> = None;
+    cx.opt(&mut general, "general", "pinned_style", &mut pinned_style);
+    if let Some(name) = pinned_style {
+        match pinned_style_from_name(&name) {
+            Some(style) => settings.general.pinned_style = style,
+            None => cx.warn(format!(
+                "general.pinned_style: unknown value \"{name}\", using the default"
+            )),
         }
     }
     let mut scheme: Option<String> = None;

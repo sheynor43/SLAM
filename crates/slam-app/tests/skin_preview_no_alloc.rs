@@ -35,6 +35,7 @@ fn the_strip_frame_does_not_allocate() {
         ..PreviewSkin::default()
     };
     let strip = StripPlacement {
+        row: 0,
         rect: Rect {
             x: 100.0,
             y: 200.0,

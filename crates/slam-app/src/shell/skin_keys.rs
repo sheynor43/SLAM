@@ -113,6 +113,8 @@ impl ShellState {
                 .set_dropdown(rows::skin_row(), options, selected);
             self.rows.refresh(&mut panel.screen, live);
             self.list_presets_for(name);
+        } else if self.toolbar.popup_open() {
+            self.list_presets_for(name);
         } else {
             self.presets_due = true;
         }

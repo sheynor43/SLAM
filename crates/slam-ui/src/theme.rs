@@ -753,8 +753,17 @@ pub struct Theme {
     /// takes to fade in and how far it slides.
     pub toolbar_height: f32,
     pub toolbar_icon_share: f32,
+    pub toolbar_chip_width: f32,
+    pub toolbar_popup_width: f32,
+    pub toolbar_popup_height: f32,
+    /// Top, right, bottom and left margin of a floating toolbar, in reference units.
+    pub toolbar_floating_margins: [f32; 4],
     pub toolbar_gap: f32,
     pub toolbar_fill: Color,
+    pub toolbar_style: crate::toolbar::ToolbarStyle,
+    pub toolbar_visibility: crate::toolbar::ToolbarVisibility,
+    pub pinned_style: crate::toolbar::PinnedStyle,
+    pub toolbar_blur_radius: f32,
     pub toolbar_clock_size: f32,
     pub toolbar_popup_ms: f32,
     pub toolbar_popup_slide: f32,
@@ -1541,8 +1550,16 @@ impl Theme {
             footer_flash_mix: 0.55,
             toolbar_height: 40.0,
             toolbar_icon_share: 0.5,
+            toolbar_chip_width: 1.0,
+            toolbar_popup_width: 1.0,
+            toolbar_popup_height: 1.0,
+            toolbar_floating_margins: [12.0, 12.0, 0.0, 12.0],
             toolbar_gap: 2.0,
-            toolbar_fill: alpha(p.panel(), 0.88),
+            toolbar_fill: p.panel(),
+            toolbar_style: crate::toolbar::ToolbarStyle::Solid,
+            toolbar_visibility: crate::toolbar::ToolbarVisibility::Always,
+            pinned_style: crate::toolbar::PinnedStyle::default(),
+            toolbar_blur_radius: 24.0,
             toolbar_clock_size: typography::LG,
             toolbar_popup_ms: 200.0,
             toolbar_popup_slide: 10.0,
@@ -1938,6 +1955,23 @@ impl Theme {
     /// Factor from reference sizes to pixels on a window `height` pixels high.
     pub fn scale(&self, height: f32) -> f32 {
         height / self.reference_height * self.ui_scale
+    }
+
+    /// Space above menu content in reference units, including the floating bar's margins.
+    pub fn toolbar_extent(&self) -> f32 {
+        if self.toolbar_visibility != crate::toolbar::ToolbarVisibility::Always {
+            return 0.0;
+        }
+        let [top, _, bottom, _] = self.toolbar_margins();
+        top + self.toolbar_height + bottom
+    }
+
+    pub(crate) fn toolbar_margins(&self) -> [f32; 4] {
+        if self.toolbar_style == crate::toolbar::ToolbarStyle::Floating {
+            self.toolbar_floating_margins
+        } else {
+            [0.0; 4]
+        }
     }
 
     /// The pattern's strength on the selected beatmap card (ADR-0131, ADR-0210): 0 with the

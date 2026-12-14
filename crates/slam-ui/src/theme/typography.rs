@@ -36,6 +36,15 @@ pub(super) mod settings {
     pub const BADGE: f32 = units(12.5);
 }
 
+/// Pinned controls draw in 1080p design coordinates before the toolbar scale is applied.
+pub(crate) mod pins {
+    pub const MENU: f32 = 13.0;
+    pub const CHIP: f32 = 14.0;
+    pub const CARD_LABEL: f32 = 14.0;
+    pub const CARD_TITLE: f32 = 15.0;
+    pub const CONTROL: f32 = 15.0;
+}
+
 /// Display figures have their own sizes, independent of the menu's heading steps.
 pub mod display {
     use super::units;

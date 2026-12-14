@@ -19,7 +19,10 @@ use slam_ui::i18n::Localizer;
 use slam_ui::settings_screen::panel::{panel_pose, panel_width, push_backdrop};
 use slam_ui::settings_screen::{RowKind, SettingsView, widget_of};
 use slam_ui::theme::{ColourScheme, Theme};
-use slam_ui::toolbar::{NowPlayingText, Toolbar, ToolbarFrame, ToolbarLabels, ToolbarView};
+use slam_ui::toolbar::{
+    MAX_PINS, NowPlayingText, PinnedStyle, Toolbar, ToolbarFrame, ToolbarLabels, ToolbarLayout,
+    ToolbarStyle, ToolbarView,
+};
 
 use super::intro::{Gl, Gpu, draw_clipped_layers, draw_layers, settle, with_headless_gl};
 use super::{Frame, LOAD_TIMEOUT, REFERENCE_RENDERER};
@@ -563,6 +566,42 @@ fn draw_on(
             }
         }
     }
+    if let Ok(frames) = &mut frames {
+        for language in ["en", "ru"] {
+            let shot =
+                build_in(device, theme, size, language).and_then(|(mut scene, mut driver)| {
+                    let mut snapshot = std::mem::take(&mut scene.snapshot);
+                    driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+                    driver.settle(&mut snapshot);
+                    driver.focus_row(Row::Design, &mut snapshot)?;
+                    driver.press(&[KEY_ENTER], &mut snapshot);
+                    driver.settle(&mut snapshot);
+                    if driver.screen()?.page_section()
+                        != Some(slam_ui::settings_screen::DESIGN_SECTION)
+                    {
+                        return Err("the Design button did not open its page".to_owned());
+                    }
+                    scene.snapshot = snapshot;
+                    scene.clock = driver.now;
+                    shoot_frame(device, &mut gpu, &mut scene, size)
+                });
+            match shot {
+                Ok(frame) => frames.push((format!("{language}-design"), frame)),
+                Err(e) => {
+                    gpu.destroy(device);
+                    return Err(format!("{language}-design: {e}"));
+                }
+            }
+        }
+        let more = toolbar_variants(device, &mut gpu, theme, size);
+        match more {
+            Ok(more) => frames.extend(more),
+            Err(e) => {
+                gpu.destroy(device);
+                return Err(format!("toolbar styles: {e}"));
+            }
+        }
+    }
     gpu.destroy(device);
     frames
 }
@@ -1044,6 +1083,7 @@ fn toolbar_popup(
         home: "Home".to_owned(),
         player: "Player".to_owned(),
         nothing_playing: "Nothing is playing".to_owned(),
+        ..ToolbarLabels::default()
     };
     let mut view = ToolbarView::new(registry, scene.theme, &labels);
     view.lay_out_for(size.width as f32, size.height as f32);
@@ -1052,6 +1092,930 @@ fn toolbar_popup(
     bar.show_popup(0, widget_of(kind), 0);
     scene.toolbar = Some((view, bar.frame(true, 12 * 60 + 51)));
     shoot_frame(device, gpu, &mut scene, size)
+}
+
+fn toolbar_variants(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    theme: Theme,
+    size: Extent,
+) -> Result<Vec<(String, Frame)>, String> {
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let localizer = Localizer::builtin().map_err(|e| e.to_string())?;
+    let text = |key| localizer.format(key, None).into_owned();
+    let labels = ToolbarLabels {
+        settings: text("toolbar-settings"),
+        home: text("toolbar-home"),
+        player: text("toolbar-player"),
+        nothing_playing: text("player-nothing-playing"),
+        pinned: text("toolbar-pinned"),
+        edit_pins: text("toolbar-edit-pins"),
+        notifications: text("toolbar-notifications"),
+        value_on: text("toolbar-value-on"),
+        value_off: text("toolbar-value-off"),
+    };
+    let settings = Settings::default();
+    let rows = Rows::new(&settings);
+    let pins = [Row::MasterVolume, Row::MenuMusic, Row::GlobalOffset];
+    let widgets =
+        std::array::from_fn::<_, MAX_PINS, _>(|pin| rows.pin_widget(*pins.get(pin)?, &settings));
+    let mut shots = Vec::new();
+    for (name, toolbar_style, pinned_style) in [
+        ("solid-icons", ToolbarStyle::Solid, PinnedStyle::Icons),
+        ("glass-chips", ToolbarStyle::Glass, PinnedStyle::Chips),
+        ("floating-menu", ToolbarStyle::Floating, PinnedStyle::Menu),
+        ("fade-slider", ToolbarStyle::Fade, PinnedStyle::Slider),
+    ] {
+        let theme = Theme {
+            toolbar_style,
+            pinned_style,
+            ..theme
+        };
+        let (mut scene, _) = build(device, theme, size)?;
+        let mut view = ToolbarView::new(Arc::clone(&registry), theme, &labels);
+        let (width, height) = (size.width as f32, size.height as f32);
+        view.lay_out_for(width, height);
+        let mut bar = Toolbar::new();
+        bar.set_pins(&pins.map(|row| row as u16));
+        if pinned_style == PinnedStyle::Menu {
+            bar.show_pin_menu(widgets, 0);
+        }
+        let mut frame = bar.frame(true, 13 * 60 + 58);
+        frame.pin_widgets = widgets;
+        frame.unread_notifications = 3;
+        if pinned_style == PinnedStyle::Slider {
+            frame.slider_pins = widgets.map(|widget| {
+                matches!(widget, Some(slam_ui::settings_screen::RowWidget::Slider(_)))
+            });
+            let layout =
+                ToolbarLayout::with_sliders(width, height, &theme, pins.len(), frame.slider_pins);
+            assert!(layout.pins()[0].width > layout.pins()[0].height);
+        }
+        scene.toolbar = Some((view, frame));
+        shots.push((
+            format!("toolbar-{name}"),
+            shoot_frame(device, gpu, &mut scene, size)?,
+        ));
+    }
+    Ok(shots)
+}
+
+#[test]
+#[ignore = "needs headless OpenGL"]
+fn toolbar_refinement_frames() {
+    let size = Extent::new(1280, 720);
+    let shots = with_headless_gl((size.width, size.height), move |device| {
+        let mut gpu = Gpu::new(device)?;
+        let result = (|| {
+            let mut shots = Vec::new();
+            for (name, row) in [
+                ("design-button", Row::Design),
+                ("tablet-button-disconnected", Row::ConfigureTablet),
+                ("design-toolbar-size", Row::ToolbarShadowStrength),
+                ("ru-skin-actions", Row::SkinActions),
+            ] {
+                let (mut scene, mut driver) = build_in(device, Theme::default(), size, "ru")?;
+                let mut snapshot = std::mem::take(&mut scene.snapshot);
+                driver.shell.disable_tablet_daemon();
+                driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+                if row == Row::ConfigureTablet {
+                    driver
+                        .shell
+                        .demo_tablet(crate::shell::TabletDemo::NoTablet, None);
+                }
+                if row == Row::ToolbarShadowStrength {
+                    driver.focus_row(Row::Design, &mut snapshot)?;
+                    driver.press(&[KEY_ENTER], &mut snapshot);
+                    driver.focus_page_row(row, &mut snapshot)?;
+                } else {
+                    driver.focus_row(row, &mut snapshot)?;
+                }
+                driver.settle(&mut snapshot);
+                scene.snapshot = snapshot;
+                scene.clock = driver.now;
+                shots.push((name, shoot_frame(device, &mut gpu, &mut scene, size)?));
+            }
+            let theme = Theme {
+                toolbar_style: ToolbarStyle::Floating,
+                toolbar_height: 68.0,
+                toolbar_icon_share: 0.7,
+                toolbar_floating_margins: [26.0, 64.0, 28.0, 20.0],
+                background: Color::rgb(0.28, 0.22, 0.33),
+                ..Theme::default()
+            };
+            let (mut scene, _) = build_in(device, theme, size, "ru")?;
+            let registry = Arc::new(FontRegistry::with_builtin());
+            let frame = ToolbarFrame {
+                visible: true,
+                bar_hover: true,
+                clock: 13 * 60 + 58,
+                ..ToolbarFrame::default()
+            };
+            scene.toolbar = Some((
+                ToolbarView::new(registry, theme, &ToolbarLabels::default()),
+                frame,
+            ));
+            shots.push((
+                "toolbar-floating-adjusted",
+                shoot_frame(device, &mut gpu, &mut scene, size)?,
+            ));
+            Ok(shots)
+        })();
+        gpu.destroy(device);
+        result
+    })
+    .unwrap();
+    let out =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/settings-shots");
+    std::fs::create_dir_all(&out).unwrap();
+    for (name, shot) in shots {
+        shot.write_png(&out.join(format!("{name}.png"))).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "needs headless OpenGL"]
+fn toolbar_pin_customization_frames() {
+    let size = Extent::new(1280, 720);
+    let output =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/settings-shots");
+    std::fs::create_dir_all(&output).unwrap();
+    with_headless_gl((size.width, size.height), move |device| {
+        let mut gpu = Gpu::new(device)?;
+        let result = (|| {
+            let registry = Arc::new(FontRegistry::with_builtin());
+            let localizer = Localizer::builtin().map_err(|error| error.to_string())?;
+            localizer
+                .set_language("ru")
+                .map_err(|error| error.to_string())?;
+            let label = |key| localizer.format(key, None).into_owned();
+            let labels = ToolbarLabels {
+                pinned: label("toolbar-pinned"),
+                edit_pins: label("toolbar-edit-pins"),
+                value_on: label("toolbar-value-on"),
+                value_off: label("toolbar-value-off"),
+                ..ToolbarLabels::default()
+            };
+            let pins = [Row::GlobalOffset, Row::MenuMusicVolume, Row::MenuMusic];
+            let theme = Theme {
+                background: Color::rgb(0.24, 0.125, 0.20),
+                ..Theme::default()
+            };
+            let mut settings = Settings::default();
+            settings.general.pinned_settings = pins.map(|row| row.name().to_owned()).into();
+            let rows = Rows::new(&settings);
+            let mut bar = Toolbar::new();
+            bar.set_pins(&pins.map(|row| row as u16));
+            bar.show_pin_menu(
+                std::array::from_fn(|i| rows.pin_widget(*pins.get(i)?, &settings)),
+                0,
+            );
+            let (width, height) = (size.width as f32, size.height as f32);
+            for (name, style, hover, pulse) in [
+                ("toolbar-default-pins", ToolbarStyle::Solid, false, false),
+                ("toolbar-glass-verified", ToolbarStyle::Glass, false, false),
+                (
+                    "toolbar-fade-idle-verified",
+                    ToolbarStyle::Fade,
+                    false,
+                    false,
+                ),
+                (
+                    "toolbar-fade-hover-verified",
+                    ToolbarStyle::Fade,
+                    true,
+                    false,
+                ),
+                ("toolbar-pin-pulse", ToolbarStyle::Solid, false, true),
+            ] {
+                let theme = Theme {
+                    toolbar_style: style,
+                    ..theme
+                };
+                let (mut scene, _) = build_in(device, theme, size, "ru")?;
+                let mut frame = bar.frame(true, 13 * 60 + 58);
+                frame.bar_hover = hover;
+                frame.pin_icons = std::array::from_fn(|pin| Some(pins.get(pin)?.pin_icons()[0]));
+                if pulse {
+                    frame.pin_pulse = Some((pins[0] as u16, 950_000_000));
+                    scene.clock = 1_000_000_000;
+                    scene.frozen = true;
+                }
+                scene.toolbar = Some((
+                    ToolbarView::new(Arc::clone(&registry), theme, &labels),
+                    frame,
+                ));
+                shoot_frame(device, &mut gpu, &mut scene, size)?
+                    .write_png(&output.join(format!("{name}.png")))
+                    .map_err(|err| err.to_string())?;
+            }
+            let icons_theme = Theme { pinned_style: PinnedStyle::Icons, ..theme };
+            let (mut card_scene, _) = build_in(device, icons_theme, size, "ru")?;
+            bar.close_popup();
+            bar.show_popup(0, rows.pin_widget(pins[0], &settings).unwrap(), 0);
+            let mut card = bar.frame(true, 13 * 60 + 58);
+            card.pin_icons[0] = Some(pins[0].pin_icons()[0]);
+            card_scene.toolbar = Some((ToolbarView::new(Arc::clone(&registry), icons_theme, &labels), card));
+            shoot_frame(device, &mut gpu, &mut card_scene, size)?
+                .write_png(&output.join("toolbar-anchored-card.png"))
+                .map_err(|err| err.to_string())?;
+            let (mut scene, _) = build_in(device, theme, size, "ru")?;
+            let mut driver = Driver {
+                shell: ShellState::new(theme, width, height, 1.0)
+                    .with_settings(settings)
+                    .with_fonts(Arc::clone(&registry)),
+                now: 0,
+            };
+            driver.shell.disable_tablet_daemon();
+            driver.shell.set_localizer(Arc::new(localizer));
+            let layout = ToolbarLayout::new(width, height, &theme, pins.len());
+            let [x, y] = layout.pin_menu.unwrap().centre();
+            let mut snapshot = ShellSnapshot::default();
+            driver.tick(&[mouse(x, y), button(true), button(false)], &mut snapshot);
+            let [x, y] = layout.pin_editor_button(0.0).centre();
+            driver.tick(&[mouse(x, y), button(true), button(false)], &mut snapshot);
+            driver.settle(&mut snapshot);
+            assert_eq!(
+                driver.screen()?.page_section(),
+                Some(slam_ui::settings_screen::DESIGN_SECTION)
+            );
+            scene.toolbar = Some((ToolbarView::new(registry, theme, &labels), snapshot.toolbar));
+            scene.snapshot = snapshot;
+            scene.clock = driver.now;
+            shoot_frame(device, &mut gpu, &mut scene, size)?
+                .write_png(&output.join("design-toolbar-editor.png"))
+                .map_err(|err| err.to_string())?;
+            let mut snapshot = std::mem::take(&mut scene.snapshot);
+            let one_third = Theme::ns(scene.theme.settings_page_ms) / 3;
+            scene.frozen = true;
+            scene.clock += FRAME_NS;
+            driver.press(&[KEY_ESCAPE], &mut snapshot);
+            scene.snapshot = snapshot.clone();
+            shoot_frame(device, &mut gpu, &mut scene, size)?;
+            scene.clock += one_third;
+            shoot_frame(device, &mut gpu, &mut scene, size)?
+                .write_png(&output.join("design-toolbar-leaving.png"))
+                .map_err(|err| err.to_string())?;
+
+            driver.focus_row(Row::Design, &mut snapshot)?;
+            driver.settle(&mut snapshot);
+            scene.snapshot = snapshot.clone();
+            scene.clock += SETTLE_NS;
+            shoot_frame(device, &mut gpu, &mut scene, size)?;
+            driver.press(&[KEY_ENTER], &mut snapshot);
+            driver.settle(&mut snapshot);
+            scene.snapshot = snapshot.clone();
+            scene.clock += FRAME_NS;
+            shoot_frame(device, &mut gpu, &mut scene, size)?;
+            scene.clock += one_third;
+            shoot_frame(device, &mut gpu, &mut scene, size)?
+                .write_png(&output.join("design-toolbar-entering.png"))
+                .map_err(|err| err.to_string())?;
+
+            driver.press(&[KEY_ESCAPE], &mut snapshot);
+            driver.focus_row(Row::ResetAll, &mut snapshot)?;
+            driver.settle(&mut snapshot);
+            driver.now = driver.now.max(scene.clock + SETTLE_NS);
+            let row = Row::ResetAll as usize;
+            let panel = &snapshot.panel.as_ref().unwrap().settings;
+            let bounds = slam_ui::settings_screen::panel::panel_layout(width, height, &theme)
+                .scrolled(panel.scroll)
+                .button_g(usize::from(panel.slots[row]), panel.grow[row]);
+            let [x, y] = bounds.centre();
+            driver.tick(&[mouse(x, y), button(true)], &mut snapshot);
+            let held_at = driver.now;
+            driver.tick(&[], &mut snapshot);
+            assert!(matches!(snapshot.panel.as_ref().unwrap().settings.widgets[row], slam_ui::settings_screen::RowWidget::Hold(button) if button.is_pressed()));
+            scene.snapshot = snapshot;
+            scene.clock = held_at + 100_000_000;
+            scene.settings.disable_wave();
+            shoot_frame(device, &mut gpu, &mut scene, size)?
+                .write_png(&output.join("ru-reset-held.png"))
+                .map_err(|err| err.to_string())?;
+            Ok(())
+        })();
+        gpu.destroy(device);
+        result
+    })
+    .unwrap();
+}
+
+#[test]
+#[ignore = "needs headless OpenGL"]
+fn toolbar_and_skin_preview_motion_frames() {
+    let size = Extent::new(1920, 1080);
+    let output =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/settings-shots");
+    std::fs::create_dir_all(&output).unwrap();
+    with_headless_gl((size.width, size.height), move |device| {
+        let mut gpu = Gpu::new(device)?;
+        let result = (|| {
+            let registry = Arc::new(FontRegistry::with_builtin());
+            let localizer = Localizer::builtin().map_err(|error| error.to_string())?;
+            localizer
+                .set_language("ru")
+                .map_err(|error| error.to_string())?;
+            let label = |key| localizer.format(key, None).into_owned();
+            let labels = ToolbarLabels {
+                pinned: label("toolbar-pinned"),
+                edit_pins: label("toolbar-edit-pins"),
+                value_on: label("toolbar-value-on"),
+                value_off: label("toolbar-value-off"),
+                ..ToolbarLabels::default()
+            };
+            let base = Theme {
+                background: Color::rgb(0.24, 0.125, 0.20),
+                ..Theme::default()
+            };
+            let mut settings = Settings::default();
+            settings.timing.global_offset_ms = -5.0;
+            settings.audio.menu_music_volume = 0.3;
+            let rows = Rows::new(&settings);
+            let (width, height) = (size.width as f32, size.height as f32);
+            for (file, style, look, selected) in [
+                (
+                    "toolbar-compact-icons",
+                    PinnedStyle::Icons,
+                    ToolbarStyle::Solid,
+                    Row::GlobalOffset,
+                ),
+                (
+                    "toolbar-compact-chips",
+                    PinnedStyle::Chips,
+                    ToolbarStyle::Glass,
+                    Row::Skin,
+                ),
+                (
+                    "toolbar-compact-menu",
+                    PinnedStyle::Menu,
+                    ToolbarStyle::Floating,
+                    Row::MenuMusicVolume,
+                ),
+                (
+                    "toolbar-compact-inline",
+                    PinnedStyle::Slider,
+                    ToolbarStyle::Fade,
+                    Row::MenuMusicVolume,
+                ),
+            ] {
+                let theme = Theme {
+                    pinned_style: style,
+                    toolbar_style: look,
+                    ..base
+                };
+                let (mut scene, _) = build_in(device, theme, size, "ru")?;
+                let pins = [
+                    Row::GlobalOffset,
+                    Row::MenuMusicVolume,
+                    Row::Skin,
+                    Row::MenuMusic,
+                ];
+                let i = pins.iter().position(|row| *row == selected).unwrap();
+                let widgets = std::array::from_fn::<_, MAX_PINS, _>(|pin| {
+                    rows.pin_widget(*pins.get(pin)?, &settings)
+                });
+                let mut bar = Toolbar::new();
+                bar.set_pins(&pins.map(|row| row as u16));
+                bar.set_menu_label_width(slam_ui::toolbar::pin_menu_label_width(
+                    Arc::clone(&registry),
+                    &theme,
+                    &labels.pinned,
+                ));
+                if style == PinnedStyle::Menu {
+                    bar.show_pin_menu(widgets, 0);
+                } else {
+                    bar.show_popup(i, widgets[i].unwrap(), 0);
+                }
+                let mut frame = bar.frame(true, 13 * 60 + 58);
+                frame.pin_widgets = widgets;
+                frame.pin_icons = std::array::from_fn(|pin| Some(pins.get(pin)?.pin_icons()[0]));
+                if style == PinnedStyle::Slider {
+                    frame.slider_pins = widgets.map(|widget| {
+                        matches!(widget, Some(slam_ui::settings_screen::RowWidget::Slider(_)))
+                    });
+                }
+                scene.toolbar = Some((
+                    ToolbarView::new(Arc::clone(&registry), theme, &labels),
+                    frame,
+                ));
+                shoot_frame(device, &mut gpu, &mut scene, size)?
+                    .write_png(&output.join(format!("{file}.png")))
+                    .map_err(|error| error.to_string())?;
+                if style == PinnedStyle::Menu {
+                    let toolbar = scene.toolbar.as_mut().unwrap();
+                    let layout = ToolbarLayout::with_order(
+                        width,
+                        height,
+                        &theme,
+                        pins.len(),
+                        frame.slider_pins,
+                        frame.pin_menu_label_width,
+                        &slam_ui::toolbar::ToolbarOrder::new([], pins.len()),
+                    );
+                    let start = layout.pin_menu.unwrap().centre();
+                    toolbar.1.pin_menu_since_ns = None;
+                    toolbar.1.drag = Some((
+                        slam_ui::toolbar::Target::PinMenu,
+                        start,
+                        [width * 0.48, start[1] + 74.0],
+                    ));
+                    shoot_frame(device, &mut gpu, &mut scene, size)?
+                        .write_png(&output.join("toolbar-dragged-menu.png"))
+                        .map_err(|error| error.to_string())?;
+                }
+            }
+
+            let (mut scene, mut driver) = build_in(device, base, size, "ru")?;
+            let mut settings = std::mem::take(&mut scene.snapshot);
+            driver.press(&[KEY_DOWN, KEY_ENTER], &mut settings);
+            driver.focus_row(Row::Skin, &mut settings)?;
+            driver.settle(&mut settings);
+            scene.snapshot = settings;
+            scene.settings.disable_wave();
+            let folder = crate::default_skin::dir().map_err(|error| error.to_string())?;
+            let skin = slam_skin::Skin::load_default(&folder).map_err(|error| error.to_string())?;
+            let chain = slam_skin::SkinChain::new(None, skin);
+            let (mut requests, uploads) =
+                slam_render::upload::texture_loader(&TextureLoaderConfig {
+                    max_textures: crate::skin_preview::MAX_PREVIEW_TEXTURES,
+                    request_capacity: 4 * crate::skin_preview::IMAGES,
+                    ..TextureLoaderConfig::new(device.limits())
+                })
+                .map_err(|error| error.to_string())?;
+            let first = crate::skin_preview::load_chain(&mut requests, &chain);
+            let mut second = crate::skin_preview::load_chain(&mut requests, &chain);
+            second.combo = [[0.35, 0.55, 1.0, 1.0], [1.0, 0.5, 0.25, 1.0]];
+            assert!(first.circle.is_some() && second.circle.is_some());
+            scene.preview = PreviewView::new(Some(uploads), None);
+            let start = Instant::now();
+            while !scene.preview.uploads_ready(&first) || !scene.preview.uploads_ready(&second) {
+                if start.elapsed() >= LOAD_TIMEOUT {
+                    return Err("skin preview uploads timed out".to_owned());
+                }
+                scene.preview.process(device, &mut gpu.textures);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            scene.snapshot.skin_preview = first;
+            scene.clock = driver.now;
+            shoot_frame(device, &mut gpu, &mut scene, size)?
+                .write_png(&output.join("skin-preview-first.png"))
+                .map_err(|error| error.to_string())?;
+            scene.snapshot.skin_preview = second;
+            scene.frozen = true;
+            scene.clock += FRAME_NS;
+            shoot_frame(device, &mut gpu, &mut scene, size)?;
+            let half = Theme::ns(base.control_slide_ms * 1.65) / 2;
+            scene.clock += half;
+            shoot_frame(device, &mut gpu, &mut scene, size)?
+                .write_png(&output.join("skin-preview-crossfade.png"))
+                .map_err(|error| error.to_string())?;
+            scene.clock += half + FRAME_NS;
+            shoot_frame(device, &mut gpu, &mut scene, size)?
+                .write_png(&output.join("skin-preview-second.png"))
+                .map_err(|error| error.to_string())?;
+            Ok(())
+        })();
+        gpu.destroy(device);
+        result
+    })
+    .unwrap();
+}
+
+#[test]
+#[ignore = "needs headless OpenGL"]
+fn toolbar_live_pin_frames_in_both_languages() {
+    let size = Extent::new(1280, 720);
+    let output =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/settings-shots");
+    std::fs::create_dir_all(&output).unwrap();
+    with_headless_gl((size.width, size.height), move |device| {
+        let mut gpu = Gpu::new(device)?;
+        let result = (|| {
+            let registry = Arc::new(FontRegistry::with_builtin());
+            for language in ["en", "ru"] {
+                let (width, height) = (size.width as f32, size.height as f32);
+                let mut settings = Settings::default();
+                settings.general.pinned_settings = [Row::CursorSize, Row::Skin]
+                    .map(|row| row.name().to_owned())
+                    .into();
+                settings.general.toolbar_shadow_strength = 0.8;
+                let theme = crate::shell::interface_theme(&settings, &settings);
+                let (mut scene, built) = build_in(device, theme, size, language)?;
+                let skins = built.shell.rows().skins().to_vec();
+                let localizer = Arc::new(Localizer::builtin().map_err(|error| error.to_string())?);
+                localizer
+                    .set_language(language)
+                    .map_err(|error| error.to_string())?;
+                let label = |key| localizer.format(key, None).into_owned();
+                let labels = ToolbarLabels {
+                    pinned: label("toolbar-pinned"),
+                    edit_pins: label("toolbar-edit-pins"),
+                    ..ToolbarLabels::default()
+                };
+                let mut driver = Driver {
+                    shell: ShellState::new(theme, width, height, 1.0)
+                        .with_settings(settings)
+                        .with_skins(skins)
+                        .with_fonts(Arc::clone(&registry)),
+                    now: 0,
+                };
+                driver.shell.disable_tablet_daemon();
+                driver.shell.set_localizer(localizer);
+                let mut snapshot = ShellSnapshot::default();
+                let label_width = slam_ui::toolbar::pin_menu_label_width(
+                    Arc::clone(&registry),
+                    &theme,
+                    &labels.pinned,
+                );
+                let layout = ToolbarLayout::with_order(
+                    width,
+                    height,
+                    &theme,
+                    2,
+                    [false; MAX_PINS],
+                    label_width,
+                    &slam_ui::toolbar::ToolbarOrder::new([], 2),
+                );
+                let [x, y] = layout.pin_menu.unwrap().centre();
+                driver.tick(&[mouse(x, y), button(true), button(false)], &mut snapshot);
+                let [x, y] = layout.row(1, 0.0).widget(0).centre();
+                driver.tick(&[mouse(x, y), button(true), button(false)], &mut snapshot);
+                assert!(matches!(snapshot.toolbar.pin_widgets[1],
+                    Some(slam_ui::settings_screen::RowWidget::Dropdown(value)) if value.is_open()));
+                driver.settle(&mut snapshot);
+                scene.clock = driver.now;
+                scene.frozen = false;
+                scene.toolbar = Some((
+                    ToolbarView::new(Arc::clone(&registry), theme, &labels),
+                    snapshot.toolbar,
+                ));
+                let save = |device: &mut Gl, gpu: &mut Gpu, scene: &mut Scene, name| {
+                    shoot_frame(device, gpu, scene, size)?
+                        .write_png(&output.join(format!("{name}-{language}.png")))
+                        .map_err(|err| err.to_string())
+                };
+                save(device, &mut gpu, &mut scene, "pinned-skin-list")?;
+                scene.frozen = true;
+                driver.now = driver.now.max(scene.clock + STEP_NS);
+                driver.tick(
+                    &[
+                        key(KEY_LEFT_CTRL, true),
+                        key(KEY_LEFT_SHIFT, true),
+                        key(KEY_RIGHT, true),
+                        key(KEY_RIGHT, false),
+                        key(KEY_LEFT_SHIFT, false),
+                        key(KEY_LEFT_CTRL, false),
+                    ],
+                    &mut snapshot,
+                );
+                scene.toolbar.as_mut().unwrap().1 = snapshot.toolbar;
+                advance(device, &mut gpu, &mut scene, size, driver.now)?;
+                scene.clock += 30_000_000;
+                save(device, &mut gpu, &mut scene, "pinned-skin-change")?;
+                driver.now = driver.now.max(scene.clock + STEP_NS);
+                driver.press(&[KEY_ESCAPE], &mut snapshot);
+                scene.toolbar.as_mut().unwrap().1 = snapshot.toolbar;
+                advance(device, &mut gpu, &mut scene, size, driver.now)?;
+                scene.clock += Theme::ns(theme.toolbar_popup_ms) / 3;
+                save(device, &mut gpu, &mut scene, "pinned-skin-list-closing")?;
+
+                let [x, y] = layout.pin_editor_button(0.0).centre();
+                driver.tick(&[mouse(x, y), button(true), button(false)], &mut snapshot);
+                driver.settle(&mut snapshot);
+                scene.toolbar.as_mut().unwrap().1 = snapshot.toolbar;
+                scene.clock = driver.now;
+                scene.snapshot = snapshot.clone();
+                scene.frozen = false;
+                save(device, &mut gpu, &mut scene, "toolbar-icon-chooser")?;
+
+                driver.focus_page_row(Row::ToolbarShadowStrength, &mut snapshot)?;
+                driver.settle(&mut snapshot);
+                scene.clock = driver.now;
+                scene.snapshot = snapshot.clone();
+                scene.frozen = false;
+                save(device, &mut gpu, &mut scene, "design-row-reset")?;
+
+                driver.press(&[KEY_ESCAPE], &mut snapshot);
+                driver.focus_row(Row::Skin, &mut snapshot)?;
+                driver.press(&[KEY_ENTER], &mut snapshot);
+                driver.settle(&mut snapshot);
+                scene.clock = driver.now;
+                scene.snapshot = snapshot;
+                save(device, &mut gpu, &mut scene, "settings-skin-list")?;
+            }
+            Ok(())
+        })();
+        gpu.destroy(device);
+        result
+    })
+    .unwrap();
+}
+
+#[test]
+#[ignore = "needs headless OpenGL"]
+fn the_toolbar_size_controls_and_adaptive_chips_render_in_both_languages() {
+    let size = Extent::new(1280, 720);
+    let output =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/settings-shots");
+    std::fs::create_dir_all(&output).unwrap();
+    with_headless_gl((size.width, size.height), move |device| {
+        let mut gpu = Gpu::new(device)?;
+        let result = (|| {
+            let registry = Arc::new(FontRegistry::with_builtin());
+            for language in ["en", "ru"] {
+                let localizer = Arc::new(Localizer::builtin().map_err(|error| error.to_string())?);
+                localizer
+                    .set_language(language)
+                    .map_err(|error| error.to_string())?;
+                let label = |key| localizer.format(key, None).into_owned();
+                let labels = ToolbarLabels {
+                    pinned: label("toolbar-pinned"),
+                    edit_pins: label("toolbar-edit-pins"),
+                    value_on: label("toolbar-value-on"),
+                    value_off: label("toolbar-value-off"),
+                    ..ToolbarLabels::default()
+                };
+                for (name, height) in [("default-chips", 40.0), ("low-chips", 28.0)] {
+                    let mut settings = Settings::default();
+                    settings.general.pinned_style = PinnedStyle::Chips;
+                    settings.general.toolbar_height = height;
+                    settings.general.pinned_settings =
+                        [Row::Skin, Row::MenuMusic, Row::MasterVolume]
+                            .map(|row| row.name().to_owned())
+                            .into();
+                    let theme = crate::shell::interface_theme(&settings, &settings);
+                    let (mut scene, built) = build_in(device, theme, size, language)?;
+                    let skins = built.shell.rows().skins().to_vec();
+                    settings.skin.name = skins.first().cloned();
+                    let [width, height] = [size.width as f32, size.height as f32];
+                    let mut driver = Driver {
+                        shell: ShellState::new(theme, width, height, 1.0)
+                            .with_settings(settings)
+                            .with_skins(skins)
+                            .with_fonts(Arc::clone(&registry)),
+                        now: 0,
+                    };
+                    driver.shell.disable_tablet_daemon();
+                    driver.shell.set_localizer(Arc::clone(&localizer));
+                    let mut snapshot = ShellSnapshot::default();
+                    driver.settle(&mut snapshot);
+                    assert!(
+                        snapshot.toolbar.pin_chip_widths[0] > snapshot.toolbar.pin_chip_widths[1]
+                    );
+                    scene.clock = driver.now;
+                    scene.toolbar = Some((
+                        ToolbarView::new(Arc::clone(&registry), theme, &labels),
+                        snapshot.toolbar,
+                    ));
+                    shoot_frame(device, &mut gpu, &mut scene, size)?
+                        .write_png(&output.join(format!("{name}-{language}.png")))
+                        .map_err(|error| error.to_string())?;
+                    if name == "default-chips" {
+                        let head = ToolbarLayout::new(width, height, &theme, 3);
+                        let [x, y] = head.settings.centre();
+                        driver.tick(&[mouse(x, y), button(true), button(false)], &mut snapshot);
+                        driver.focus_row(Row::Design, &mut snapshot)?;
+                        driver.press(&[KEY_ENTER], &mut snapshot);
+                        driver.focus_page_row(Row::ToolbarPopupHeight, &mut snapshot)?;
+                        driver.settle(&mut snapshot);
+                        scene.clock = driver.now;
+                        scene.snapshot = snapshot;
+                        shoot_frame(device, &mut gpu, &mut scene, size)?
+                            .write_png(&output.join(format!("pin-size-controls-{language}.png")))
+                            .map_err(|error| error.to_string())?;
+                    }
+                }
+            }
+            Ok(())
+        })();
+        gpu.destroy(device);
+        result
+    })
+    .unwrap();
+}
+
+#[test]
+#[ignore = "needs headless OpenGL"]
+fn toolbar_style_and_throw_motion_frames() {
+    let size = Extent::new(1280, 720);
+    let output =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/settings-shots");
+    std::fs::create_dir_all(&output).unwrap();
+    with_headless_gl((size.width, size.height), move |device| {
+        let mut gpu = Gpu::new(device)?;
+        let result = (|| {
+            let fonts = Arc::new(FontRegistry::with_builtin());
+            let localizer = Localizer::builtin().map_err(|error| error.to_string())?;
+            localizer
+                .set_language("ru")
+                .map_err(|error| error.to_string())?;
+            let label = |key| localizer.format(key, None).into_owned();
+            let labels = ToolbarLabels {
+                pinned: label("toolbar-pinned"),
+                value_on: label("toolbar-value-on"),
+                value_off: label("toolbar-value-off"),
+                ..ToolbarLabels::default()
+            };
+            let old = Theme {
+                toolbar_style: ToolbarStyle::Floating,
+                pinned_style: PinnedStyle::Menu,
+                background: Color::rgb(0.25, 0.18, 0.31),
+                ..Theme::default()
+            };
+            let new = Theme {
+                toolbar_style: ToolbarStyle::Glass,
+                pinned_style: PinnedStyle::Chips,
+                ..old
+            };
+            let pins = [Row::MenuMusicVolume, Row::MenuMusic];
+            let mut settings = Settings::default();
+            settings.general.pinned_style = new.pinned_style;
+            settings.general.toolbar_style = new.toolbar_style;
+            settings.general.pinned_settings = pins.map(|row| row.name().to_owned()).into();
+            let (mut scene, _) = build_in(device, old, size, "ru")?;
+            let mut driver = Driver {
+                shell: ShellState::new(new, size.width as f32, size.height as f32, 1.0)
+                    .with_settings(settings)
+                    .with_fonts(Arc::clone(&fonts)),
+                now: 0,
+            };
+            driver.shell.disable_tablet_daemon();
+            driver.shell.set_localizer(Arc::new(localizer));
+            let mut snapshot = ShellSnapshot::default();
+            driver.settle(&mut snapshot);
+            scene.clock = driver.now;
+            scene.frozen = true;
+            scene.toolbar = Some((
+                ToolbarView::new(Arc::clone(&fonts), old, &labels),
+                snapshot.toolbar,
+            ));
+            let save = |device: &mut Gl, gpu: &mut Gpu, scene: &mut Scene, name| {
+                shoot_frame(device, gpu, scene, size)?
+                    .write_png(&output.join(format!("{name}.png")))
+                    .map_err(|error| error.to_string())
+            };
+            save(device, &mut gpu, &mut scene, "pin-style-before")?;
+            let mut next = ToolbarView::new(fonts, new, &labels);
+            next.carry_motion(&scene.toolbar.as_ref().unwrap().0);
+            scene.toolbar.as_mut().unwrap().0 = next;
+            scene.theme = new;
+            let change = scene.clock + STEP_NS;
+            advance(device, &mut gpu, &mut scene, size, change)?;
+            scene.clock += 55_000_000;
+            save(device, &mut gpu, &mut scene, "pin-style-changing")?;
+            scene.clock += SETTLE_NS;
+            save(device, &mut gpu, &mut scene, "pin-style-after")?;
+
+            let frame = snapshot.toolbar;
+            let layout = ToolbarLayout::with_pin_widths(
+                size.width as f32,
+                size.height as f32,
+                &new,
+                usize::from(frame.pin_count),
+                frame.slider_pins,
+                frame.pin_menu_label_width,
+                frame.pin_chip_widths,
+                &frame.order.unwrap(),
+            );
+            let [x, y] = layout.pins()[0].centre();
+            driver.now = scene.clock;
+            driver.tick(
+                &[
+                    key(KEY_LEFT_CTRL, true),
+                    mouse(x, y),
+                    button(true),
+                    mouse(x - 100.0, y + 100.0),
+                    button(false),
+                    key(KEY_LEFT_CTRL, false),
+                ],
+                &mut snapshot,
+            );
+            assert_eq!(snapshot.toolbar.pin_count, 1);
+            assert!(snapshot.toolbar.thrown_pin.is_some());
+            scene.toolbar.as_mut().unwrap().1 = snapshot.toolbar;
+            scene.clock = driver.now + 65_000_000;
+            save(device, &mut gpu, &mut scene, "pin-throw-moving")?;
+            scene.clock += SETTLE_NS;
+            save(device, &mut gpu, &mut scene, "pin-throw-settled")?;
+            Ok(())
+        })();
+        gpu.destroy(device);
+        result
+    })
+    .unwrap();
+}
+
+#[test]
+#[ignore = "needs headless OpenGL"]
+fn the_styled_toolbar_lists_and_visibility_controls_render() {
+    use slam_ui::toolbar::ToolbarVisibility;
+
+    let size = Extent::new(1280, 720);
+    let output =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/settings-shots");
+    std::fs::create_dir_all(&output).unwrap();
+    with_headless_gl((size.width, size.height), move |device| {
+        let mut gpu = Gpu::new(device)?;
+        let result = (|| {
+            let fonts = Arc::new(FontRegistry::with_builtin());
+            let save = |device: &mut Gl, gpu: &mut Gpu, scene: &mut Scene, name: &str| {
+                shoot_frame(device, gpu, scene, size)?
+                    .write_png(&output.join(format!("{name}.png")))
+                    .map_err(|error| error.to_string())
+            };
+            for (name, style) in [("glass", ToolbarStyle::Glass), ("fade", ToolbarStyle::Fade)] {
+                let mut config = Settings::default();
+                config.general.toolbar_style = style;
+                let theme = Theme {
+                    background: Color::rgb(0.26, 0.34, 0.48),
+                    ..crate::shell::interface_theme(&config, &config)
+                };
+                let (mut scene, built) = build_in(device, theme, size, "ru")?;
+                let names = built.shell.rows().skins();
+                let mut rows = Rows::new(&config);
+                rows.swap_skins(&mut names.to_vec());
+                let localizer = Localizer::builtin().map_err(|error| error.to_string())?;
+                localizer.set_language("ru").map_err(|error| error.to_string())?;
+                let label = |key| localizer.format(key, None).into_owned();
+                let labels = ToolbarLabels {
+                    pinned: label("toolbar-pinned"),
+                    edit_pins: label("toolbar-edit-pins"),
+                    ..ToolbarLabels::default()
+                };
+                let pins = [Row::CursorSize, Row::Skin];
+                let mut toolbar = Toolbar::new();
+                toolbar.set_pins(&pins.map(|row| row as u16));
+                toolbar.set_menu_label_width(slam_ui::toolbar::pin_menu_label_width(
+                    Arc::clone(&fonts), &theme, &labels.pinned,
+                ));
+                toolbar.show_pin_menu(std::array::from_fn(|i| {
+                    rows.pin_widget(*pins.get(i)?, &config)
+                }), 0);
+                let layout = ToolbarLayout::with_order(
+                    size.width as f32, size.height as f32, &theme, pins.len(), [false; MAX_PINS],
+                    toolbar.menu_label_width(), &slam_ui::toolbar::ToolbarOrder::new([], pins.len()),
+                );
+                let [x, y] = layout.row(1, 0.0).widget(0).centre();
+                toolbar.press(x, y, &layout);
+                let frame = toolbar.frame(true, 13 * 60 + 58);
+                assert!(matches!(frame.pin_widgets[1],
+                    Some(slam_ui::settings_screen::RowWidget::Dropdown(choice)) if choice.is_open()));
+                scene.toolbar = Some((ToolbarView::new(Arc::clone(&fonts), theme, &labels), frame));
+                save(device, &mut gpu, &mut scene, &format!("toolbar-list-{name}"))?;
+            }
+
+            for language in ["en", "ru"] {
+                let mut config = Settings::default();
+                config.general.toolbar_visibility = ToolbarVisibility::AutoHide;
+                let theme = crate::shell::interface_theme(&config, &config);
+                let (mut scene, _) = build_in(device, theme, size, language)?;
+                let localizer = Arc::new(Localizer::builtin().map_err(|error| error.to_string())?);
+                localizer.set_language(language).map_err(|error| error.to_string())?;
+                let labels = ToolbarLabels::default();
+                let mut driver = Driver {
+                    shell: ShellState::new(theme, size.width as f32, size.height as f32, 1.0)
+                        .with_settings(config)
+                        .with_fonts(Arc::clone(&fonts)),
+                    now: 0,
+                };
+                driver.shell.disable_tablet_daemon();
+                driver.shell.set_localizer(localizer);
+                let mut snapshot = ShellSnapshot::default();
+                driver.tick(&[mouse(640.0, 1.0)], &mut snapshot);
+                driver.settle(&mut snapshot);
+                assert_eq!(snapshot.toolbar.slide, 1.0);
+                if language == "ru" {
+                    driver.tick(&[mouse(640.0, 240.0)], &mut snapshot);
+                    for _ in 0..49 {
+                        driver.tick(&[], &mut snapshot);
+                    }
+                    assert!(snapshot.toolbar.slide > 0.0 && snapshot.toolbar.slide < 1.0);
+                    scene.clock = driver.now;
+                    scene.toolbar = Some((
+                        ToolbarView::new(Arc::clone(&fonts), theme, &labels),
+                        snapshot.toolbar,
+                    ));
+                    save(device, &mut gpu, &mut scene, "toolbar-auto-hiding")?;
+                }
+                driver.tick(
+                    &[key(KEY_LEFT_CTRL, true), key(18, true), key(18, false), key(KEY_LEFT_CTRL, false)],
+                    &mut snapshot,
+                );
+                driver.focus_row(Row::Design, &mut snapshot)?;
+                driver.press(&[KEY_ENTER], &mut snapshot);
+                driver.focus_page_row(Row::ToolbarVisibility, &mut snapshot)?;
+                driver.settle(&mut snapshot);
+                scene.toolbar = None;
+                scene.snapshot = snapshot;
+                scene.clock = driver.now;
+                save(device, &mut gpu, &mut scene, &format!("toolbar-visibility-{language}"))?;
+            }
+            Ok(())
+        })();
+        gpu.destroy(device);
+        result
+    })
+    .unwrap();
 }
 
 /// The views and the shell for `theme`.
@@ -1625,7 +2589,13 @@ fn draw_panel(
             height,
             panel.openness,
         );
-        let layers = scene.settings.push(
+        scene.preview.advance(
+            scene.clock,
+            scene.snapshot.skin_preview_seq,
+            scene.snapshot.skin_preview,
+            &scene.theme,
+        );
+        let layers = scene.settings.push_with_strip(
             &mut scene.shapes,
             &mut scene.text,
             &mut scene.glyphs,
@@ -1635,15 +2605,10 @@ fn draw_panel(
             panel_pose(panel.openness),
             gpu.white,
             scene.clock,
+            &mut |shapes, strip| scene.preview.push(shapes, strip),
         );
-        let preview_from = scene.shapes.len() as u32;
-        if let Some(strip) = scene.settings.strip() {
-            scene
-                .preview
-                .push(&mut scene.shapes, &strip, &scene.snapshot.skin_preview);
-        }
         let end = (scene.shapes.len() as u32, scene.text.len() as u32);
-        let layers = crate::panel_layers::panel_layers(&layers, preview_from, end);
+        let layers = crate::panel_layers::panel_layers(&layers, end);
         // The toast is the last layer of its own, unclipped, over the panel.
         let (width, height) = (size.width as f32, size.height as f32);
         scene.toast.push(
@@ -1664,6 +2629,20 @@ fn draw_panel(
             clip: None,
         });
         return draw_clipped_layers(device, gpu, &scene.shapes, &scene.text, size, &all);
+    }
+    if let Some((view, frame)) = &scene.toolbar
+        && let Some(pin) = frame.thrown_pin
+    {
+        view.push_thrown_pin(
+            &mut scene.shapes,
+            &mut scene.text,
+            &mut scene.glyphs,
+            &mut scene.settings,
+            pin,
+            height,
+            scene.clock,
+            gpu.white,
+        );
     }
     draw_layers(device, gpu, &scene.shapes, &scene.text, size, split)
 }

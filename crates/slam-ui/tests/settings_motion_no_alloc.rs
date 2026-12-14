@@ -99,6 +99,8 @@ fn labels() -> SettingsLabels {
     let many: Vec<String> = (0..12).map(|i| format!("{} Hz", 60 + i)).collect();
     let many: Vec<&str> = many.iter().map(String::as_str).collect();
     SettingsLabels {
+        toolbar_icon_hint: String::new(),
+        toolbar_pin_names: Vec::new(),
         title: "Settings".into(),
         subtitle: "Subtitle".into(),
         groups: vec!["Group".into()],
@@ -145,6 +147,7 @@ fn labels() -> SettingsLabels {
             tablet_title: "Tablet".into(),
             tablet_path: "Settings > Input".into(),
             tablet_placeholder: "Search tablet".into(),
+            ..KeyLabels::default()
         },
     }
 }

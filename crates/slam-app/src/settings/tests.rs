@@ -11,6 +11,7 @@ use slam_play::input::{Binding, Bindings, Input, MAX_BINDINGS};
 use slam_play::{BackgroundSettings, FpsCorner};
 use slam_ui::cursor::CursorStyle;
 use slam_ui::theme::{Animations, ColourScheme};
+use slam_ui::toolbar::{PinnedStyle, ToolbarStyle};
 use slam_ui::volume::{Edge, MeterStyle};
 
 use super::dirs::{Os, resolve};
@@ -1630,6 +1631,182 @@ fn the_volume_meter_setting_round_trips_and_falls_back() {
 }
 
 #[test]
+fn toolbar_settings_default_round_trip_and_recover_invalid_values() {
+    let defaults = Settings::default();
+    assert_eq!(defaults.general.toolbar_style, ToolbarStyle::Solid);
+    assert_eq!(defaults.general.pinned_style, PinnedStyle::Menu);
+    assert_eq!(defaults.general.toolbar_transparency, 0.35);
+    assert_eq!(defaults.general.toolbar_blur, 0.50);
+
+    let loaded = file::from_toml_str(
+        "[general]\ntoolbar_style = \"glass\"\npinned_style = \"chips\"\n\
+         toolbar_transparency = 0.65\ntoolbar_blur = 0.8\n",
+    );
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    assert_eq!(loaded.settings.general.toolbar_style, ToolbarStyle::Glass);
+    assert_eq!(loaded.settings.general.pinned_style, PinnedStyle::Chips);
+    assert_eq!(loaded.settings.general.toolbar_transparency, 0.65);
+    assert_eq!(loaded.settings.general.toolbar_blur, 0.8);
+    let text = file::to_toml_string(&loaded.settings).unwrap();
+    assert!(text.contains("toolbar_style = \"glass\""), "{text}");
+    assert!(text.contains("pinned_style = \"chips\""), "{text}");
+    assert_eq!(file::from_toml_str(&text).settings, loaded.settings);
+
+    for (field, value) in [
+        ("toolbar_style", "\"translucent\""),
+        ("pinned_style", "\"cards\""),
+        ("toolbar_transparency", "1.1"),
+        ("toolbar_blur", "-0.1"),
+    ] {
+        let invalid = file::from_toml_str(&format!("[general]\n{field} = {value}\n"));
+        assert_eq!(invalid.status, LoadStatus::Recovered, "{field}");
+        assert!(
+            invalid
+                .warnings
+                .iter()
+                .any(|warning| warning.starts_with(&format!("general.{field}"))),
+            "{field}: {:?}",
+            invalid.warnings
+        );
+    }
+}
+
+fn assert_toolbar_float_setting(
+    field: &str,
+    default: f64,
+    value: f64,
+    min: f64,
+    max: f64,
+    get: impl Fn(&Settings) -> f64,
+) {
+    assert_eq!(get(&Settings::default()), default, "{field} default");
+    let loaded = file::from_toml_str(&format!("[general]\n{field} = {value}\n"));
+    assert_eq!(
+        loaded.status,
+        LoadStatus::Ok,
+        "{field}: {:?}",
+        loaded.warnings
+    );
+    assert_eq!(get(&loaded.settings), value, "{field} read");
+    let text = file::to_toml_string(&loaded.settings).unwrap();
+    let round_trip = file::from_toml_str(&text);
+    assert_eq!(
+        get(&round_trip.settings),
+        value,
+        "{field} round trip: {text}"
+    );
+
+    for invalid_value in [min - 1.0, max + 1.0] {
+        let invalid = file::from_toml_str(&format!("[general]\n{field} = {invalid_value}\n"));
+        assert_eq!(
+            invalid.status,
+            LoadStatus::Recovered,
+            "{field} {invalid_value}"
+        );
+        assert_eq!(get(&invalid.settings), default, "{field} fallback");
+        assert!(
+            invalid
+                .warnings
+                .iter()
+                .any(|warning| warning.starts_with(&format!("general.{field}"))),
+            "{field}: {:?}",
+            invalid.warnings
+        );
+    }
+}
+
+#[test]
+fn toolbar_visibility_round_trips_and_defaults_to_always() {
+    use slam_ui::toolbar::ToolbarVisibility;
+    assert_eq!(
+        Settings::default().general.toolbar_visibility,
+        ToolbarVisibility::Always
+    );
+    for mode in ToolbarVisibility::ALL {
+        let config = format!("[general]\ntoolbar_visibility = \"{}\"\n", mode.name());
+        let loaded = file::from_toml_str(&config);
+        assert_eq!(loaded.status, LoadStatus::Ok);
+        assert_eq!(loaded.settings.general.toolbar_visibility, mode);
+        let text = toml::to_string(&loaded.settings).unwrap();
+        assert_eq!(
+            file::from_toml_str(&text)
+                .settings
+                .general
+                .toolbar_visibility,
+            mode
+        );
+    }
+    let unknown = file::from_toml_str("[general]\ntoolbar_visibility = \"invalid\"");
+    assert_eq!(unknown.status, LoadStatus::Recovered);
+    assert_eq!(
+        unknown.settings.general.toolbar_visibility,
+        ToolbarVisibility::Always
+    );
+}
+
+#[test]
+fn toolbar_height_setting_round_trips_and_validates() {
+    assert_toolbar_float_setting("toolbar_height", 40.0, 57.0, 28.0, 80.0, |s| {
+        s.general.toolbar_height
+    });
+}
+
+#[test]
+fn toolbar_icon_size_setting_round_trips_and_validates() {
+    assert_toolbar_float_setting("toolbar_icon_size", 0.50, 0.64, 0.25, 0.85, |s| {
+        s.general.toolbar_icon_size
+    });
+}
+
+#[test]
+fn toolbar_pin_size_settings_round_trip_and_validate() {
+    assert_toolbar_float_setting("toolbar_chip_width", 1.0, 1.35, 0.60, 2.0, |s| {
+        s.general.toolbar_chip_width
+    });
+    assert_toolbar_float_setting("toolbar_popup_width", 1.0, 1.25, 0.70, 1.60, |s| {
+        s.general.toolbar_popup_width
+    });
+    assert_toolbar_float_setting("toolbar_popup_height", 1.0, 0.85, 0.75, 1.50, |s| {
+        s.general.toolbar_popup_height
+    });
+}
+
+#[test]
+fn toolbar_top_margin_setting_round_trips_and_validates() {
+    assert_toolbar_float_setting("toolbar_margin_top", 12.0, 31.0, 0.0, 96.0, |s| {
+        s.general.toolbar_margin_top
+    });
+}
+
+#[test]
+fn toolbar_right_margin_setting_round_trips_and_validates() {
+    assert_toolbar_float_setting("toolbar_margin_right", 12.0, 42.0, 0.0, 96.0, |s| {
+        s.general.toolbar_margin_right
+    });
+}
+
+#[test]
+fn toolbar_bottom_margin_setting_round_trips_and_validates() {
+    assert_toolbar_float_setting("toolbar_margin_bottom", 0.0, 17.0, 0.0, 96.0, |s| {
+        s.general.toolbar_margin_bottom
+    });
+}
+
+#[test]
+fn toolbar_left_margin_setting_round_trips_and_validates() {
+    assert_toolbar_float_setting("toolbar_margin_left", 12.0, 27.0, 0.0, 96.0, |s| {
+        s.general.toolbar_margin_left
+    });
+}
+
+#[test]
+fn toolbar_shadow_strength_setting_round_trips_and_validates() {
+    assert_toolbar_float_setting("toolbar_shadow_strength", 1.0, 1.45, 0.0, 2.0, |s| {
+        s.general.toolbar_shadow_strength
+    });
+}
+
+#[test]
 fn bad_interface_settings_fall_back_with_a_warning() {
     let loaded = file::from_toml_str(
         "[general]\ncolour_scheme = \"teal\"\nmenu_scale = 3.0\ngame_scale = \"big\"\n\
@@ -2207,7 +2384,7 @@ fn pinned_settings_default_to_none_and_round_trip_in_order() {
 #[test]
 fn unknown_unpinnable_and_repeated_pins_are_dropped_on_read() {
     let loaded = file::from_toml_str(
-        "[general]\npinned_settings = [\"audio-menu-music\", \"no-such-row\", \"audio-menu-music\", \"language\", \"audio-master-volume\"]\n",
+        "[general]\npinned_settings = [\"audio-menu-music\", \"no-such-row\", \"audio-menu-music\", \"skin-preview\", \"audio-master-volume\"]\n",
     );
     assert_eq!(
         loaded.settings.general.pinned_settings,
@@ -2523,4 +2700,31 @@ fn rates_below_the_minimums_are_clamped_up_when_read() {
     // The setter's check refuses what the file would have raised.
     assert!(DrawRate::Hz(29.0).validate().is_err());
     assert!(DrawRate::Hz(30.0).validate().is_ok());
+}
+
+#[test]
+fn toolbar_customization_round_trips_alongside_explicit_pin_style() {
+    let source = r#"
+[general]
+pinned_style = "icons"
+pinned_settings = ["audio-menu-music", "audio-master-volume"]
+toolbar_order = ["clock", "split", "pin:audio-master-volume", "pin:audio-menu-music"]
+[general.pinned_icons]
+audio-menu-music = 3
+"#;
+    let loaded = file::from_toml_str(source);
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    assert_eq!(loaded.settings.general.pinned_style, PinnedStyle::Icons);
+    assert_eq!(loaded.settings.general.pinned_icons["audio-menu-music"], 3);
+    let saved = file::to_toml_string(&loaded.settings).unwrap();
+    let reloaded = file::from_toml_str(&saved);
+    assert_eq!(reloaded.status, LoadStatus::Ok, "{:?}", reloaded.warnings);
+    assert_eq!(reloaded.settings.general, loaded.settings.general);
+    assert_eq!(
+        file::from_toml_str("[general]\npinned_settings = [\"audio-menu-music\"]")
+            .settings
+            .general
+            .pinned_style,
+        PinnedStyle::Menu
+    );
 }

@@ -55,8 +55,8 @@ use slam_ui::settings_screen::panel::{
     PanelMotion, panel_layout, panel_pose, panel_width, push_backdrop, screen_shift,
 };
 use slam_ui::settings_screen::{
-    KeyValue, RowWidget, SettingsAction, SettingsInput, SettingsLayout, SettingsScreen,
-    SettingsSnapshot, SettingsView,
+    KeyValue, RowWidget, SettingsAction, SettingsInput, SettingsLayout, SettingsPagePosition,
+    SettingsScreen, SettingsSnapshot, SettingsView,
 };
 use slam_ui::song_select::{
     BeatmapDetails, DetailStats, ModColumns, ModSelect, ScoreRow, SettingValue, SongFilter,
@@ -155,16 +155,15 @@ const MAX_TEXTURES: usize = 16
     + crate::skin_preview::MAX_PREVIEW_TEXTURES as usize;
 /// Rectangles of one frame: the buttons or rows of up to two layers (each a few layers deep,
 /// ADR-0136), the FPS counter's
-/// box, two backgrounds of each layer, the language curtain (ADR-0091) and the intro's
+/// box, two backgrounds of each layer and the intro's
 /// black (ADR-0114).
 const MAX_SHAPES: usize = 1024
     + crate::play::fps::MAX_FPS_SHAPES
     + 1
     + 2 * MAX_LAYERS
-    + slam_ui::curtain::MAX_SPRITES
     + 1
     + crate::menu_cursor::MAX_MENU_CURSOR_SHAPES
-    + crate::skin_preview::MAX_PREVIEW_SHAPES
+    + crate::skin_preview::MAX_PREVIEW_TRANSITION_SHAPES
     + slam_ui::results::stable::MAX_STABLE_SPRITES
     + slam_ui::results::stable::MAX_HEALTH_SEGMENTS
     + 16
@@ -389,8 +388,8 @@ pub struct ShellSnapshot {
     pub aside: f32,
     /// The display lists the settings screen shows (ADR-0072).
     pub display_generation: u64,
-    /// How many language switches asked for views so far: a new one closes the curtain
-    /// (ADR-0091).
+    pub display_selection: usize,
+    /// Generation of the layout and language the interface is showing (ADR-0223).
     pub language_switch: u64,
     /// The settings panel over the screens, while it shows.
     pub panel: Option<PanelView>,
@@ -530,6 +529,12 @@ pub struct ShellState {
     /// (`editing`) to commit on closing, and the clock it shows: minutes into the local day,
     /// read again at `clock_at_ns`.
     toolbar: slam_ui::toolbar::Toolbar,
+    toolbar_chip_text: slam_ui::toolbar::ChipTextWidths,
+    toolbar_drag: Option<toolbar::Drag>,
+    toolbar_thrown: Option<slam_ui::toolbar::ThrownPin>,
+    toolbar_selected_pin: Option<u16>,
+    toolbar_pin_pulse: Option<(u16, u64)>,
+    toolbar_pin_feedback: Option<(usize, u64)>,
     popup_editing: bool,
     /// The screen before play edits a copy of the settings (ADR-0190).
     loader_editing: bool,
@@ -546,6 +551,8 @@ pub struct ShellState {
     /// texts of its set (by the set's key) and what the player asked for since the shell
     /// last took it.
     toolbar_slide: slam_ui::toolbar::Slide,
+    toolbar_auto_until: u64,
+    toolbar_pointer_seen: bool,
     now_playing: slam_ui::toolbar::NowPlayingFrame,
     now_text: slam_ui::toolbar::NowPlayingText,
     now_key: Option<u64>,
@@ -586,6 +593,7 @@ pub struct ShellState {
     /// Where the settings list was when the panel went: its scroll and the sidebar's pick,
     /// put back when it opens again; not saved (ADR-0136).
     settings_position: (f32, Option<usize>),
+    settings_page_position: Option<SettingsPagePosition>,
     /// The play shows its pause or fail menu: the settings panel may open over it.
     play_menu: bool,
     /// The settings panel closed with changes not yet looked at by the play (ADR-0096).
@@ -743,6 +751,12 @@ impl ShellState {
             toast_text: slam_ui::toast::ToastText::default(),
             skin_rng: now_ns() | 1,
             toolbar: slam_ui::toolbar::Toolbar::new(),
+            toolbar_chip_text: slam_ui::toolbar::ChipTextWidths::default(),
+            toolbar_drag: None,
+            toolbar_thrown: None,
+            toolbar_selected_pin: None,
+            toolbar_pin_pulse: None,
+            toolbar_pin_feedback: None,
             popup_editing: false,
             loader_editing: false,
             loader_dirty: false,
@@ -752,6 +766,8 @@ impl ShellState {
             clock: slam_ui::toolbar::NO_CLOCK,
             clock_at_ns: 0,
             toolbar_slide: slam_ui::toolbar::Slide::default(),
+            toolbar_auto_until: 0,
+            toolbar_pointer_seen: false,
             now_playing: slam_ui::toolbar::NowPlayingFrame::default(),
             now_text: slam_ui::toolbar::NowPlayingText::default(),
             now_key: None,
@@ -774,6 +790,7 @@ impl ShellState {
             modifiers: 0,
             panel: None,
             settings_position: (0.0, None),
+            settings_page_position: None,
             play_menu: false,
             settings_changed: false,
             localizer: None,
@@ -1120,6 +1137,7 @@ impl ShellState {
     /// would (ADR-0064): the screenshots' skin list.
     pub fn with_skins(mut self, mut skins: Vec<String>) -> ShellState {
         self.rows.swap_skins(&mut skins);
+        self.measure_pin_menu();
         self
     }
 
@@ -1174,6 +1192,9 @@ impl ShellState {
             screen.set_search_texts(Rows::search_texts(localizer));
         }
         screen.restore_position(scroll, pinned);
+        if let Some(position) = self.settings_page_position {
+            screen.restore_page(position);
+        }
         *panel.screen = screen;
         self.refresh_updates();
         self.refresh_latency();
@@ -1235,6 +1256,7 @@ impl ShellState {
             &self.theme,
         ));
         self.fonts = Some(fonts);
+        self.measure_pin_menu();
         self
     }
 
@@ -1309,6 +1331,7 @@ impl ShellState {
     pub fn set_devices(&mut self, list: &mut DeviceList) {
         self.rows
             .set_devices(std::mem::take(&mut list.devices), list.saved.as_deref());
+        self.measure_pin_menu();
         if let Some(panel) = &mut self.panel {
             let settings = self.editing.as_ref().unwrap_or(&self.settings);
             let (options, selected) = self.rows.device_choice(settings);
@@ -1716,6 +1739,7 @@ impl ShellState {
     /// Gives the settings panel the localizer for its search texts.
     pub fn set_localizer(&mut self, localizer: Arc<Localizer>) {
         self.localizer = Some(localizer);
+        self.measure_pin_menu();
     }
 
     /// Whether the settings panel is open or opening, and so takes the input.
@@ -1762,7 +1786,11 @@ impl ShellState {
         // in force (ADR-0168).
         self.close_popup();
         if let Some(panel) = &mut self.panel {
-            panel.motion.reopen(now_ns);
+            if !panel.motion.is_open() {
+                panel.pressed_outside = false;
+                panel.motion.reopen(now_ns);
+                self.editing = Some(self.settings.clone());
+            }
             return;
         }
         self.editing = Some(self.settings.clone());
@@ -1779,6 +1807,9 @@ impl ShellState {
         }
         let (scroll, pinned) = self.settings_position;
         screen.restore_position(scroll, pinned);
+        if let Some(position) = self.settings_page_position {
+            screen.restore_page(position);
+        }
         self.panel = Some(Panel {
             screen: Box::new(screen),
             motion: PanelMotion::opening(now_ns, &self.theme),
@@ -1796,6 +1827,7 @@ impl ShellState {
             return;
         };
         panel.motion.close(now_ns);
+        self.toolbar_drag = None;
         let associations = self.settings.general.file_associations;
         if commit_settings(
             &mut self.settings,
@@ -2435,10 +2467,16 @@ impl ShellState {
     }
 
     /// Lays the screens out with `theme` (another colour scheme or interface scale,
-    /// ADR-0117, ADR-0118) when it differs from the one in force. Allocates nothing.
+    /// ADR-0117, ADR-0118) when it differs from the one in force. Measures chip labels
+    /// when entering the chip style, which allocates once on that style change.
     pub fn set_theme(&mut self, theme: Theme) {
         if theme != self.theme {
+            let entered_chips = theme.pinned_style == slam_ui::toolbar::PinnedStyle::Chips
+                && self.theme.pinned_style != theme.pinned_style;
             self.theme = theme;
+            if entered_chips {
+                self.measure_pin_menu();
+            }
             let [width, height] = self.size;
             self.set_size(width, height);
         }
@@ -2805,6 +2843,7 @@ impl ShellState {
             })
             .collect();
         link.give_back(lists);
+        self.measure_pin_menu();
         self.otd.set_displays(infos);
         if self.panel.is_some() {
             // New names may wrap differently.
@@ -3034,6 +3073,7 @@ impl ShellState {
     fn change_folder(&mut self, change: &mut FolderChange) {
         std::mem::swap(&mut self.settings.paths.songs, &mut change.songs);
         self.rows.swap_skins(&mut change.skins);
+        self.measure_pin_menu();
         self.refresh_skin_panel(change.texts.as_mut());
     }
 
@@ -3106,8 +3146,8 @@ impl ShellState {
                 }
                 return;
             }
-            // Each language choice is a switch behind the curtain: a held arrow on the
-            // language row would close it again and again (ADR-0092).
+            // Each language choice rebuilds the interface; a held arrow must not keep
+            // queuing builds while a previous choice is settling (ADR-0223).
             ScreenInput::Repeat(SongSelectInput::Left | SongSelectInput::Right)
                 if Row::ALL.get(panel.screen.focus()) == Some(&Row::Language) =>
             {
@@ -3310,7 +3350,10 @@ impl ShellState {
             }
             // The toolbar over the menus, and the pin toggle of the settings rows
             // (ADR-0168).
-            if self.toolbar_input(event.kind, now_ns) || self.pin_input(event.kind, now_ns) {
+            if self.toolbar_customization_input(event.kind, now_ns)
+                || self.toolbar_input(event.kind, now_ns)
+                || self.pin_input(event.kind, now_ns)
+            {
                 continue;
             }
             if self.intro_input(event.kind, now_ns) {
@@ -3557,6 +3600,10 @@ impl ShellState {
             self.rebuild_setting_rows();
         }
         snapshot.display_generation = self.rows.display_generation();
+        snapshot.display_selection = self
+            .rows
+            .display_choice(Row::Display, self.live_settings())
+            .1;
         snapshot.fps = FpsDisplay::of(&self.editing.as_ref().unwrap_or(&self.settings).frame);
         snapshot.background_dim = self
             .editing
@@ -3753,7 +3800,8 @@ impl ShellState {
         {
             // Navigation: the screen goes with the panel, the place in its list stays.
             if let Some(panel) = self.panel.take() {
-                self.settings_position = panel.screen.position();
+                self.settings_position = panel.screen.main_position();
+                self.settings_page_position = panel.screen.page_position();
             }
         }
         let layout = self.settings_layout;
@@ -3768,9 +3816,15 @@ impl ShellState {
             let confirmed = panel.screen.tick(now_ns, &layout);
             self.settings_action(confirmed, now_ns);
         }
-        snapshot.panel = self.panel.as_ref().map(|p| PanelView {
-            settings: p.screen.snapshot(),
-            openness: p.motion.openness(now_ns),
+        snapshot.panel = self.panel.as_ref().map(|p| {
+            let mut settings = p.screen.snapshot();
+            settings.toolbar_editor =
+                Some((ShellState::toolbar_editor_row(), snapshot.toolbar.editor()));
+            settings.pin_feedback = self.toolbar_pin_feedback;
+            PanelView {
+                settings,
+                openness: p.motion.openness(now_ns),
+            }
         });
         navigated
     }
@@ -5457,10 +5511,10 @@ impl Shell {
         {
             // The open screen's device list in the new language too.
             self.state.relist_devices();
+            self.state.measure_pin_menu();
         }
-        // Another colour scheme or menu scale: the update side lays out at once, the draw
-        // side swaps views laid out with it behind the curtain, as for a language. Without
-        // the thread laying them out the draw side never would: the theme stays.
+        // Update the input layout while the view thread prepares the matching draw layout.
+        // Without that thread the theme stays, so both sides keep the same layout.
         if self.language.lays_out_views() {
             let theme = interface_theme(self.state.live_settings(), self.state.settings());
             self.state.set_theme(theme);
@@ -5631,6 +5685,8 @@ struct Resources<D: Device> {
     blurs: [BlurSlot<D>; 2],
     /// The last blur that failed, not tried again.
     blur_failed: Option<BlurKey>,
+    glass_blurs: [BlurSlot<D>; 2],
+    glass_blur_failed: Option<BlurKey>,
 }
 
 /// A background blurred into a render target, and which image at which window size.
@@ -5648,6 +5704,41 @@ type BlurKey = (slam_render::upload::TextureHandle, Extent, f32);
 
 /// Texture ids the blurred backgrounds are drawn by: past any the registry hands out.
 const BLUR_TEXTURES: [TextureId; 2] = [TextureId(u32::MAX - 1), TextureId(u32::MAX - 2)];
+const GLASS_TEXTURES: [TextureId; 2] = [TextureId(u32::MAX - 3), TextureId(u32::MAX - 4)];
+
+fn blurred_region<D: Device>(
+    region: AtlasRegion,
+    image: slam_render::upload::TextureHandle,
+    slots: &[BlurSlot<D>; 2],
+    ids: [TextureId; 2],
+    window: Extent,
+    radius: f32,
+) -> AtlasRegion {
+    let slot = slots.iter().position(|slot| {
+        radius > 0.0 && slot.image == Some(image) && slot.window == window && slot.radius == radius
+    });
+    slot.map_or(region, |slot| AtlasRegion {
+        texture: ids[slot],
+        uv: slam_render::atlas::UvRect::FULL,
+        ..region
+    })
+}
+
+fn toolbar_glass_height(
+    theme: &Theme,
+    toolbar: &slam_ui::toolbar::ToolbarFrame,
+    height: f32,
+    glass_mix: f32,
+) -> u32 {
+    if toolbar.visible && toolbar.slide > 0.0 && toolbar.transparency > 0.0 && glass_mix > 0.0 {
+        let (away, _) = toolbar.slide_pose();
+        (theme.toolbar_height * theme.scale(height) * (1.0 - away))
+            .round()
+            .clamp(0.0, height) as u32
+    } else {
+        0
+    }
+}
 
 /// Blurs the background images `wanted` that are not blurred at the `window`'s size yet
 /// (ADR-0123), at a quarter of the window, `blur` window pixels wide. Draws into render
@@ -5781,7 +5872,7 @@ struct View<B: render::Backend> {
     profile_views: Option<crate::skin_builder::ProfileViews>,
     /// Views laid out in a language switched to (ADR-0091).
     languages: Option<LanguageViews>,
-    /// The curtain over a language switch and the views it waits for.
+    /// Prepared interface views waiting for their matching layout generation.
     swap: LanguageSwap<Box<language::InterfaceViews>>,
     /// The menu's texture loader and the song select's background (ADR-0066).
     backgrounds: Option<(TextureUploads, BackgroundFade)>,
@@ -5878,6 +5969,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             radius: 0.0,
         };
         let blurs = [blur_slot(&mut device), blur_slot(&mut device)];
+        let glass_blurs = [blur_slot(&mut device), blur_slot(&mut device)];
         self.resources = Some(Resources {
             device,
             textures,
@@ -5888,6 +5980,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             logo,
             blurs,
             blur_failed: None,
+            glass_blurs,
+            glass_blur_failed: None,
         });
     }
 
@@ -5970,15 +6064,25 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         if let Some(views) = &mut self.display_views {
             views.receive();
         }
-        let now = info.wait.woke_ns;
         let arrived = self.languages.as_mut().and_then(LanguageViews::take);
-        if let Some(older) = self.swap.receive(now, snapshot.language_switch, arrived)
+        if let Some(older) = self.swap.receive(snapshot.language_switch, arrived)
             && let Some(languages) = &mut self.languages
         {
             languages.give_back(older);
         }
-        if let Some(mut views) = self.swap.take()
-            && let Some(languages) = &mut self.languages
+        if let Some(mut views) = self.swap.take(|views| {
+            glyphs_pending(
+                &mut self.glyphs,
+                &views.menu,
+                &views.song_select,
+                &views.results,
+                &views.settings,
+                |glyphs| views.fps.request_glyphs(glyphs),
+                &views.volume,
+                &views.toast,
+                &views.toolbar,
+            ) == 0
+        }) && let Some(languages) = &mut self.languages
         {
             language::carry_dropdowns(
                 &mut self.settings,
@@ -5991,6 +6095,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             std::mem::swap(&mut self.menu, &mut views.menu);
             std::mem::swap(&mut self.song_select, &mut views.song_select);
             std::mem::swap(&mut self.results, &mut views.results);
+            views.settings.carry_motion(&mut self.settings);
+            views.toolbar.carry_motion(&self.toolbar);
             std::mem::swap(&mut self.settings, &mut views.settings);
             self.fps.swap_view(&mut views.fps);
             std::mem::swap(&mut self.volume, &mut views.volume);
@@ -6002,26 +6108,17 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             self.theme = views.theme;
             languages.give_back(views);
         }
-        self.swap.set_motion(&self.theme);
-        self.swap.advance(now, || {
-            glyphs_pending(
-                &mut self.glyphs,
-                &self.menu,
-                &self.song_select,
-                &self.results,
-                &self.settings,
-                &self.fps,
-                &self.volume,
-                &self.toast,
-                &self.toolbar,
-            )
-        });
         self.glyphs.process(&mut r.device, &mut r.textures);
         self.menu_cursor.process(&mut r.device, &mut r.textures);
         self.ranking.process(&mut r.device, &mut r.textures);
         self.ranking.acknowledge(snapshot.ranking_seq);
         self.skin_preview.process(&mut r.device, &mut r.textures);
-        self.skin_preview.acknowledge(snapshot.skin_preview_seq);
+        self.skin_preview.advance(
+            info.wait.woke_ns,
+            snapshot.skin_preview_seq,
+            snapshot.skin_preview,
+            &self.theme,
+        );
         self.builder_textures
             .process(&mut r.device, &mut r.textures);
         if let Some(views) = &mut self.profile_views
@@ -6040,6 +6137,17 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         if let Some(shown) = &self.thumb_shown {
             shown.set(snapshot.thumbnails.seq);
         }
+        let glass_mix = self.toolbar.glass_mix(info.wait.woke_ns);
+        let glass_height = toolbar_glass_height(
+            &self.theme,
+            &snapshot.toolbar,
+            size.height as f32,
+            glass_mix,
+        );
+        let scale = self.theme.scale(size.height as f32);
+        let blur_radius = self.theme.background_blur * scale;
+        let glass_radius = self.theme.toolbar_blur_radius * snapshot.toolbar.blur * scale;
+        let glass_separate = glass_height > 0 && glass_radius != blur_radius;
         if let Some((uploads, fade)) = &mut self.backgrounds {
             uploads.process(&mut r.device, &mut r.textures);
             fade.set_dim(snapshot.background_dim);
@@ -6054,37 +6162,37 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     ScreenView::SongSelect(_) => true,
                     _ => false,
                 });
-            if self.theme.background_blur > 0.0
-                && shows_background
-                && size.width > 0
-                && size.height > 0
-            {
-                blur_backgrounds(
-                    &mut r.device,
-                    &r.textures,
-                    &mut r.blurs,
-                    &mut r.blur_failed,
-                    uploads,
-                    fade.visible(info.wait.woke_ns),
-                    size,
-                    self.theme.background_blur * self.theme.scale(size.height as f32),
-                );
+            if shows_background && size.width > 0 && size.height > 0 {
+                let visible = fade.visible(info.wait.woke_ns);
+                if blur_radius > 0.0 {
+                    blur_backgrounds(
+                        &mut r.device,
+                        &r.textures,
+                        &mut r.blurs,
+                        &mut r.blur_failed,
+                        uploads,
+                        visible,
+                        size,
+                        blur_radius,
+                    );
+                }
+                if glass_separate && glass_radius > 0.0 {
+                    blur_backgrounds(
+                        &mut r.device,
+                        &r.textures,
+                        &mut r.glass_blurs,
+                        &mut r.glass_blur_failed,
+                        uploads,
+                        visible,
+                        size,
+                        glass_radius,
+                    );
+                }
             }
         }
-        // The blurred image of each background shown, if any: drawn in its place.
         let effects = self.theme.effects;
-        let blur_on = self.theme.background_blur > 0.0;
-        let blurred = |image| {
-            let slot = r.blurs.iter().position(|s| s.image == Some(image))?;
-            blur_on.then_some(BLUR_TEXTURES[slot])
-        };
-        let in_place = |region: AtlasRegion, image| match blurred(image) {
-            Some(texture) => AtlasRegion {
-                texture,
-                uv: slam_render::atlas::UvRect::FULL,
-                ..region
-            },
-            None => region,
+        let in_place = |region, image| {
+            blurred_region(region, image, &r.blurs, BLUR_TEXTURES, size, blur_radius)
         };
         // The main menu's background drifts in and back out (ADR-0123).
         let zoom = if effects {
@@ -6147,36 +6255,83 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             }
         }
         // The screens' layers and the settings panel's.
-        // Two per screen (the song select's mod panel is a layer of its own), and the panel.
-        let mut ends = [(0_u32, 0_u32, false); 4 * MAX_LAYERS + 4];
-        // The scissor of a layer that is drawn clipped (ADR-0211): the settings list.
-        let mut clips: [Option<ScissorRect>; 4 * MAX_LAYERS + 4] = [None; 4 * MAX_LAYERS + 4];
+        const DRAW_LAYERS: usize = 6 * MAX_LAYERS + 4;
+        let mut ends = [(0_u32, 0_u32, false); DRAW_LAYERS];
+        let mut clips: [Option<ScissorRect>; DRAW_LAYERS] = [None; DRAW_LAYERS];
         let mut layers = 0;
         for layer in snapshot.layers.iter().flatten() {
             // Where the screen's own quads start: its background is not scaled.
             let mut layer_from = (self.shapes.len(), self.text.len());
+            let background_zoom = match &layer.view {
+                ScreenView::Menu(_) if snapshot.menu_background => Some(zoom),
+                ScreenView::SongSelect(_) => Some(1.0),
+                _ => None,
+            };
+            if let (Some(zoom), Some((uploads, fade))) = (background_zoom, &self.backgrounds) {
+                let mut push_background = |glass, opacity| {
+                    let from = self.shapes.len();
+                    fade.push(
+                        &mut self.shapes,
+                        width,
+                        height,
+                        info.wait.woke_ns,
+                        layer.pose.opacity * opacity,
+                        zoom,
+                        |h| {
+                            let TextureState::Ready(region) = uploads.get(h) else {
+                                return None;
+                            };
+                            Some(if glass {
+                                blurred_region(
+                                    region,
+                                    h,
+                                    &r.glass_blurs,
+                                    GLASS_TEXTURES,
+                                    size,
+                                    glass_radius,
+                                )
+                            } else {
+                                in_place(region, h)
+                            })
+                        },
+                    );
+                    self.shapes.transform_from(from, &background_map, [1.0; 4]);
+                    (self.shapes.len() as u32, self.text.len() as u32, false)
+                };
+                if glass_separate {
+                    let top = ScissorRect {
+                        x: 0,
+                        y: 0,
+                        width: size.width,
+                        height: glass_height,
+                    };
+                    if glass_mix < 1.0 {
+                        // Only the transition overlaps two backdrop draws. Both blur
+                        // textures keep their original radii so they remain cached.
+                        ends[layers] = push_background(false, 1.0);
+                        layers += 1;
+                        ends[layers] = push_background(true, glass_mix);
+                        clips[layers] = Some(top);
+                        layers += 1;
+                    } else {
+                        let bottom = ScissorRect {
+                            y: glass_height,
+                            height: size.height - glass_height,
+                            ..top
+                        };
+                        for (glass, clip) in [(true, top), (false, bottom)] {
+                            ends[layers] = push_background(glass, 1.0);
+                            clips[layers] = Some(clip);
+                            layers += 1;
+                        }
+                    }
+                } else {
+                    push_background(false, 1.0);
+                }
+                layer_from.0 = self.shapes.len();
+            }
             match &layer.view {
                 ScreenView::Menu(menu) => {
-                    // Under the menu and without its slide, as on the song select (ADR-0119).
-                    if snapshot.menu_background
-                        && let Some((uploads, fade)) = &self.backgrounds
-                    {
-                        let from = self.shapes.len();
-                        fade.push(
-                            &mut self.shapes,
-                            width,
-                            height,
-                            info.wait.woke_ns,
-                            layer.pose.opacity,
-                            zoom,
-                            |h| match uploads.get(h) {
-                                TextureState::Ready(region) => Some(in_place(region, h)),
-                                _ => None,
-                            },
-                        );
-                        self.shapes.transform_from(from, &background_map, [1.0; 4]);
-                    }
-                    layer_from = (self.shapes.len(), self.text.len());
                     self.menu.push(
                         &mut self.shapes,
                         &mut self.text,
@@ -6200,24 +6355,6 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     );
                 }
                 ScreenView::SongSelect(song_select) => {
-                    // Under the screen and without its slide, as lazer's background stack.
-                    if let Some((uploads, fade)) = &self.backgrounds {
-                        let from = self.shapes.len();
-                        fade.push(
-                            &mut self.shapes,
-                            width,
-                            height,
-                            info.wait.woke_ns,
-                            layer.pose.opacity,
-                            1.0,
-                            |h| match uploads.get(h) {
-                                TextureState::Ready(region) => Some(in_place(region, h)),
-                                _ => None,
-                            },
-                        );
-                        self.shapes.transform_from(from, &background_map, [1.0; 4]);
-                    }
-                    layer_from = (self.shapes.len(), self.text.len());
                     let split = self.song_select.push(
                         &mut self.shapes,
                         &mut self.text,
@@ -6413,6 +6550,13 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         }
         // The toolbar over the menus, under the settings panel (ADR-0168); its tooltip is a
         // layer of its own, over the popup's texts.
+        if let Some(views) = &mut self.display_views {
+            views.show(
+                &mut self.settings,
+                snapshot.display_generation,
+                snapshot.display_selection,
+            );
+        }
         if snapshot.toolbar.visible {
             // The player's popup lies on the playing beatmap's background, which is the
             // one the menus show (ADR-0178); looked up while it closes too.
@@ -6448,16 +6592,6 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         // The settings panel over the screens and the play, under the curtain (ADR-0095).
         if let Some(panel) = &snapshot.panel {
             let settings = &panel.settings;
-            if let Some(views) = &mut self.display_views
-                && let Some(RowWidget::Dropdown(display)) =
-                    settings.widgets.get(views.display_row())
-            {
-                views.show(
-                    &mut self.settings,
-                    snapshot.display_generation,
-                    display.selected(),
-                );
-            }
             push_backdrop(
                 &mut self.shapes,
                 &self.theme,
@@ -6466,7 +6600,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 height,
                 panel.openness,
             );
-            let split = self.settings.push(
+            let split = self.settings.push_with_strip(
                 &mut self.shapes,
                 &mut self.text,
                 &mut self.glyphs,
@@ -6476,18 +6610,12 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 panel_pose(panel.openness),
                 r.white,
                 info.wait.woke_ns,
+                &mut |shapes, strip| self.skin_preview.push(shapes, strip),
             );
-            // The skin preview's sprites over the strip the panel just drew, in a clipped
-            // layer of their own.
-            let preview_from = self.shapes.len() as u32;
-            if let Some(strip) = self.settings.strip() {
-                self.skin_preview
-                    .push(&mut self.shapes, &strip, &snapshot.skin_preview);
-            }
             // The list is clipped to its viewport; the scrollbar, an open list and the
             // tooltips lie over its texts.
             let end = (self.shapes.len() as u32, self.text.len() as u32);
-            for layer in crate::panel_layers::panel_layers(&split, preview_from, end) {
+            for layer in crate::panel_layers::panel_layers(&split, end) {
                 ends[layers] = (layer.shapes_end, layer.text_end, false);
                 clips[layers] = layer.clip;
                 layers += 1;
@@ -6517,16 +6645,18 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 target,
             );
         }
-        // Over every screen, under the FPS counter.
-        self.swap.curtain().push(
-            &mut self.shapes,
-            &self.theme,
-            width,
-            height,
-            info.wait.woke_ns,
-            r.white,
-        );
-        // Over the curtain too, so a change under a language switch shows (ADR-0145).
+        if let Some(pin) = snapshot.toolbar.thrown_pin {
+            self.toolbar.push_thrown_pin(
+                &mut self.shapes,
+                &mut self.text,
+                &mut self.glyphs,
+                &mut self.settings,
+                pin,
+                height,
+                info.wait.woke_ns,
+                r.white,
+            );
+        }
         self.volume.push(
             &mut self.shapes,
             &mut self.text,
@@ -6577,9 +6707,18 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             r.blurs[0].blur.result(&r.device),
             r.blurs[1].blur.result(&r.device),
         ];
-        let texture = |id: TextureId| match BLUR_TEXTURES.iter().position(|b| *b == id) {
-            Some(slot) => blur_results[slot],
-            None => gpu_textures.get(id),
+        let glass_results = [
+            r.glass_blurs[0].blur.result(&r.device),
+            r.glass_blurs[1].blur.result(&r.device),
+        ];
+        let texture = |id: TextureId| {
+            if let Some(slot) = BLUR_TEXTURES.iter().position(|b| *b == id) {
+                blur_results[slot]
+            } else if let Some(slot) = GLASS_TEXTURES.iter().position(|b| *b == id) {
+                glass_results[slot]
+            } else {
+                gpu_textures.get(id)
+            }
         };
         // A failed draw or present loses one frame; the next one tries again.
         let shapes = r
@@ -6697,9 +6836,10 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             text_renderer,
             outline_renderer,
             blurs,
+            glass_blurs,
             ..
         } = self.resources.take().expect("started");
-        for slot in blurs {
+        for slot in blurs.into_iter().chain(glass_blurs) {
             slot.blur.destroy(&mut device);
         }
         retire(&mut self.scene, &mut self.scene_trash, &mut device);
@@ -6722,7 +6862,7 @@ impl<B: render::Backend> View<B> {
             &self.song_select,
             &self.results,
             &self.settings,
-            &self.fps,
+            |glyphs| self.fps.request_glyphs(glyphs),
             &self.volume,
             &self.toast,
             &self.toolbar,
@@ -6738,7 +6878,7 @@ fn glyphs_pending(
     song_select: &SongSelectView,
     results: &ResultsView,
     settings: &SettingsView,
-    fps: &FpsOverlay,
+    fps: impl FnOnce(&mut GlyphCache) -> usize,
     volume: &VolumeView,
     toast: &slam_ui::toast::ToastView,
     toolbar: &slam_ui::toolbar::ToolbarView,
@@ -6747,7 +6887,7 @@ fn glyphs_pending(
         + song_select.request_glyphs(glyphs)
         + results.request_glyphs(glyphs)
         + settings.request_glyphs(glyphs)
-        + fps.request_glyphs(glyphs)
+        + fps(glyphs)
         + volume.request_glyphs(glyphs)
         + toast.request_glyphs(glyphs)
         + toolbar.request_glyphs(glyphs)
@@ -7131,6 +7271,20 @@ pub fn interface_theme(live: &Settings, committed: &Settings) -> Theme {
     } else {
         0.0
     };
+    theme.toolbar_style = general.toolbar_style;
+    theme.toolbar_visibility = general.toolbar_visibility;
+    theme.pinned_style = general.pinned_style;
+    theme.toolbar_height = general.toolbar_height as f32;
+    theme.toolbar_icon_share = general.toolbar_icon_size as f32;
+    theme.toolbar_chip_width = general.toolbar_chip_width as f32;
+    theme.toolbar_popup_width = general.toolbar_popup_width as f32;
+    theme.toolbar_popup_height = general.toolbar_popup_height as f32;
+    theme.toolbar_floating_margins = [
+        general.toolbar_margin_top as f32,
+        general.toolbar_margin_right as f32,
+        general.toolbar_margin_bottom as f32,
+        general.toolbar_margin_left as f32,
+    ];
     theme.song_set_height = live.song_select.set_height;
     theme.song_difficulty_height = live.song_select.difficulty_height;
     theme.song_difficulty_info = live.song_select.difficulty_info;

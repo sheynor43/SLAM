@@ -234,82 +234,35 @@ impl Numbered for Views {
     }
 }
 
-const MS: u64 = 1_000_000;
-const PHASE: u64 = slam_ui::curtain::PHASE_NS;
-
 #[test]
-fn views_wait_behind_the_closed_curtain_which_opens_once_their_glyphs_are_made() {
+fn prepared_views_wait_for_glyphs_while_the_old_views_stay_shown() {
     let mut swap = LanguageSwap::<Views>::default();
-    assert_eq!(swap.receive(0, 1, None), None);
-    assert!(swap.curtain().is_shown(), "closing");
-    // The views come while it closes: held.
-    assert_eq!(swap.receive(10 * MS, 1, Some(Views(1))), None);
-    assert_eq!(swap.take(), None);
-    swap.advance(PHASE, || 0);
-    assert!(swap.curtain().is_closed());
-    assert_eq!(swap.take(), Some(Views(1)));
-    swap.advance(PHASE + MS, || 5);
-    assert!(swap.curtain().is_closed(), "glyphs still pending");
-    swap.advance(PHASE + 2 * MS, || 0);
-    assert!(!swap.curtain().is_closed(), "opening");
-    swap.advance(2 * PHASE + 2 * MS, || 0);
-    assert!(!swap.curtain().is_shown());
+    assert_eq!(swap.receive(1, None), None);
+    assert_eq!(swap.take(|_| true), None);
+    assert_eq!(swap.receive(1, Some(Views(1))), None);
+    assert_eq!(swap.take(|_| false), None);
+    assert_eq!(swap.shown, 0);
+    assert_eq!(swap.take(|_| true), Some(Views(1)));
+    assert_eq!(swap.receive(1, Some(Views(1))), Some(Views(1)));
 }
 
 #[test]
-fn the_curtain_waits_for_the_last_switch_views_and_older_ones_go_back() {
+fn an_obsolete_rebuild_is_returned_and_never_shown() {
     let mut swap = LanguageSwap::<Views>::default();
-    swap.receive(0, 1, Some(Views(1)));
-    // A second switch before the curtain closed: its views replace the first ones.
-    assert_eq!(swap.receive(MS, 2, Some(Views(2))), Some(Views(1)));
-    swap.advance(PHASE, || 0);
-    assert_eq!(swap.take(), Some(Views(2)));
-    swap.advance(PHASE + MS, || 0);
-    assert!(!swap.curtain().is_closed());
-    // A third while opening shows behind the curtain closing again.
-    swap.receive(PHASE + 2 * MS, 3, None);
-    swap.advance(2 * PHASE + MS, || 0);
-    assert!(swap.curtain().is_shown(), "closing again");
-    swap.advance(3 * PHASE + MS, || 0);
-    assert!(swap.curtain().is_closed());
-    swap.advance(3 * PHASE + 2 * MS, || 0);
-    assert!(
-        swap.curtain().is_closed(),
-        "views of switch 3 not shown yet"
-    );
-    swap.receive(3 * PHASE + 3 * MS, 3, Some(Views(3)));
-    assert_eq!(swap.take(), Some(Views(3)));
-    swap.advance(3 * PHASE + 4 * MS, || 0);
-    assert!(!swap.curtain().is_closed());
+    assert_eq!(swap.receive(2, Some(Views(1))), Some(Views(1)));
+    assert_eq!(swap.take(|_| true), None);
+    assert_eq!(swap.receive(2, Some(Views(2))), None);
+    assert_eq!(swap.take(|_| true), Some(Views(2)));
 }
 
 #[test]
-fn views_never_made_open_the_curtain_after_the_hold_limit() {
+fn views_that_arrive_first_wait_for_their_matching_snapshot() {
     let mut swap = LanguageSwap::<Views>::default();
-    swap.receive(0, 1, None);
-    swap.advance(PHASE, || 0);
-    swap.advance(PHASE + slam_ui::curtain::HOLD_LIMIT_NS, || 0);
-    assert!(!swap.curtain().is_closed());
-    swap.advance(2 * PHASE + slam_ui::curtain::HOLD_LIMIT_NS, || 0);
-    // Late views swap in at once, with the curtain open.
-    swap.receive(
-        3 * PHASE + slam_ui::curtain::HOLD_LIMIT_NS,
-        1,
-        Some(Views(1)),
-    );
-    assert_eq!(swap.take(), Some(Views(1)));
-}
-
-#[test]
-fn views_ahead_of_the_snapshot_still_wait_behind_the_curtain() {
-    let mut swap = LanguageSwap::<Views>::default();
-    // The views of switch 1 come before a snapshot numbers it.
-    swap.receive(0, 0, Some(Views(1)));
-    assert!(swap.curtain().is_shown(), "closing");
-    assert_eq!(swap.take(), None);
-    swap.receive(MS, 1, None);
-    swap.advance(PHASE, || 0);
-    assert_eq!(swap.take(), Some(Views(1)));
-    swap.advance(PHASE + MS, || 0);
-    assert!(!swap.curtain().is_closed(), "opening");
+    assert_eq!(swap.receive(0, Some(Views(1))), None);
+    assert_eq!(swap.take(|_| true), None);
+    assert_eq!(swap.receive(0, Some(Views(2))), Some(Views(1)));
+    assert_eq!(swap.receive(1, None), None);
+    assert_eq!(swap.take(|_| true), None);
+    assert_eq!(swap.receive(2, None), None);
+    assert_eq!(swap.take(|_| true), Some(Views(2)));
 }

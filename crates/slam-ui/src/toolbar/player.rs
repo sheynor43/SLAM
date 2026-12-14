@@ -20,7 +20,7 @@ use slam_render::sprite::{Affine, SpriteBatch};
 use slam_text::GlyphCache;
 
 use self::anim::{PlayerAnim, Target as AnimTarget};
-use super::{Target, Toolbar, ToolbarEvent, ToolbarLayout};
+use super::{Target, Toolbar, ToolbarEvent, ToolbarLayout, surfaces};
 use crate::anim::{ease_out_cubic, ease_out_quint};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
@@ -127,7 +127,7 @@ impl ToolbarLayout {
         let popup = Rect {
             x: (self.player.x + self.player.width - width)
                 .clamp(0.0, (self.window[0] - width).max(0.0)),
-            y: self.bar.height + gap + dy,
+            y: self.height() + gap + dy,
             width,
             height,
         };
@@ -290,10 +290,12 @@ impl Toolbar {
         self.player = None;
         match target {
             // The button of the open popup closes it.
-            Some(Target::Player) | None => ToolbarEvent::ClosePlayer,
+            Some(Target::Player | Target::Clock) | None => ToolbarEvent::ClosePlayer,
             Some(Target::Pin(pin)) => ToolbarEvent::OpenPopup { pin },
             Some(Target::Settings) => ToolbarEvent::OpenSettings,
             Some(Target::Home) => ToolbarEvent::Home,
+            Some(Target::Notifications) => ToolbarEvent::OpenNotifications,
+            Some(Target::PinMenu) => ToolbarEvent::OpenPinMenu,
         }
     }
 }
@@ -499,7 +501,7 @@ impl PlayerView {
         push_shadow(shapes, &plate, &theme, scale, 1.0);
         let tint = self.step_tint(&now, &theme, now_ns);
         self.push_glow(shapes, &plate, &theme, scale, &now, tint, now_ns);
-        shapes.push_shape(&plate);
+        surfaces::fill(shapes, &plate, surfaces::Surface::Popup, &theme);
         // The cover, cut by the plate's rounded edge, the previous one under
         // the one fading in (or fading out alone); then the dim, as strong as the cover.
         let mix = ease_out_cubic(self.anim.cover);
@@ -520,6 +522,7 @@ impl PlayerView {
                 ..plate
             });
         }
+        surfaces::rim(shapes, &plate, &theme, scale);
         let swap = ease_out_cubic(self.anim.text);
         if now.available {
             if self.has_old && swap < 1.0 {
@@ -753,7 +756,8 @@ impl PlayerView {
                 scale,
                 theme.player_button_shadow * (1.0 - 0.6 * press),
             );
-            shapes.push_shape(&plate);
+            surfaces::fill(shapes, &plate, surfaces::Surface::Button, theme);
+            surfaces::rim(shapes, &plate, theme, scale);
             if theme.effects && hover > 0.0 {
                 shapes.push_shape(&Shape {
                     outline: theme.outline_width * scale,
@@ -761,7 +765,7 @@ impl PlayerView {
                     ..plate
                 });
             }
-            let share = theme.toolbar_icon_share + 0.2 + 0.04 * hover;
+            let share = 0.7 + 0.04 * hover;
             if i == 1 {
                 let pause = faded(theme.text, live * (1.0 - swap));
                 let play = faded(theme.text, live * swap);

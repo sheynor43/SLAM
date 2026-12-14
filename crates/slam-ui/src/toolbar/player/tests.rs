@@ -6,7 +6,11 @@ const W: f32 = 1280.0;
 const H: f32 = 720.0;
 
 fn layout(pins: usize) -> ToolbarLayout {
-    ToolbarLayout::new(W, H, &Theme::default(), pins)
+    let theme = Theme {
+        pinned_style: crate::toolbar::PinnedStyle::Icons,
+        ..Theme::default()
+    };
+    ToolbarLayout::new(W, H, &theme, pins)
 }
 
 fn open_bar(pins: usize) -> (Toolbar, ToolbarLayout) {

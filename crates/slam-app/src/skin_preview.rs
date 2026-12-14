@@ -6,8 +6,8 @@
 //! `slam-skin-preview` thread reads the skin chain and queues the images on its own texture
 //! loader; the draw thread's [`PreviewView`] uploads them and draws them over the strip.
 //!
-//! The strip is a still frame. Missing images (still loading, or the skin lacks them and so
-//! does the default skin) are left out: the strip's plate stays.
+//! The prepared sets crossfade when the selection changes. Images absent from both skins
+//! are left out.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -40,6 +40,8 @@ pub const IMAGES: usize = 13;
 pub const MAX_PREVIEW_TEXTURES: u32 = 2 * IMAGES as u32;
 /// Shapes one frame of the strip writes at most.
 pub const MAX_PREVIEW_SHAPES: usize = 1 + 2 * 3 + 4 + TRAIL_PARTS + 2;
+/// Both lists may be rendered in a page transition, each with a skin change in progress.
+pub const MAX_PREVIEW_TRANSITION_SHAPES: usize = 4 * MAX_PREVIEW_SHAPES;
 
 const RING: usize = 16;
 const PARK: Duration = Duration::from_millis(100);
@@ -253,9 +255,8 @@ struct Retiring {
 
 /// The update thread's end. Neither blocks nor allocates.
 ///
-/// Textures are let go of by the draw thread's say (ADR-0066): a skin's images are released
-/// only after the draw thread acknowledged a snapshot without them, and a new skin's images
-/// are asked for once the old ones are gone, so that the loader never holds more than two sets.
+/// One visible set and one replacement may be resident (ADR-0224). The draw thread
+/// acknowledges the replacement once it no longer samples the previous set.
 pub struct PreviewLink {
     commands: rtrb::Producer<Command>,
     replies: rtrb::Consumer<Reply>,
@@ -265,6 +266,7 @@ pub struct PreviewLink {
     generation: u32,
     loading: bool,
     asked: Option<Arc<PreviewWish>>,
+    published: Option<Arc<PreviewWish>>,
     current: PreviewSkin,
     retiring: [Option<Retiring>; MAX_PREVIEW_TEXTURES as usize],
 }
@@ -303,6 +305,7 @@ pub fn spawn(
             generation: 0,
             loading: false,
             asked: None,
+            published: None,
             current: PreviewSkin::default(),
             retiring: [None; MAX_PREVIEW_TEXTURES as usize],
         },
@@ -323,43 +326,48 @@ impl PreviewLink {
     pub fn tick(&mut self, wanted: Option<&Arc<PreviewWish>>) -> PreviewSkin {
         self.seq = self.seq.wrapping_add(1);
         while let Ok(reply) = self.replies.pop() {
+            if reply.generation != self.generation {
+                self.retire(reply.skin, None);
+                continue;
+            }
             self.loading = false;
-            if reply.generation == self.generation && self.asked.is_some() {
-                self.current = reply.skin;
+            let asked = self.asked.take();
+            if asked
+                .as_ref()
+                .zip(wanted)
+                .is_some_and(|(asked, wanted)| Arc::ptr_eq(asked, wanted))
+            {
+                let old = std::mem::replace(&mut self.current, reply.skin);
+                self.retire(old, Some(self.seq));
+                self.published = asked;
             } else {
-                // Never shown: nothing to wait for.
                 self.retire(reply.skin, None);
             }
         }
-        self.flush();
-        let same = match (&self.asked, wanted) {
-            (None, None) => true,
-            (Some(asked), Some(wanted)) => Arc::ptr_eq(asked, wanted),
-            _ => false,
-        };
-        if same {
+        let Some(wish) = wanted else {
+            if self.published.take().is_some() {
+                let old = std::mem::take(&mut self.current);
+                self.retire(old, Some(self.seq));
+            }
+            self.flush();
             return self.current;
-        }
-        if self.asked.take().is_some() {
-            // An answer still on its way is released as it comes.
-            self.generation = self.generation.wrapping_add(1);
-            let old = std::mem::take(&mut self.current);
-            self.retire(old, Some(self.seq));
-        }
-        if let Some(wish) = wanted {
-            let idle = !self.loading && self.retiring.iter().all(Option::is_none);
-            if idle {
-                let generation = self.generation.wrapping_add(1);
-                let command = Command::Load {
-                    generation,
-                    wish: Arc::clone(wish),
-                };
-                if self.commands.push(command).is_ok() {
-                    self.generation = generation;
-                    self.loading = true;
-                    self.asked = Some(Arc::clone(wish));
-                    self.thread.unpark();
-                }
+        };
+        self.flush();
+        let same = self
+            .published
+            .as_ref()
+            .is_some_and(|old| Arc::ptr_eq(old, wish));
+        if !same && !self.loading && self.retiring.iter().all(Option::is_none) {
+            let generation = self.generation.wrapping_add(1);
+            let command = Command::Load {
+                generation,
+                wish: Arc::clone(wish),
+            };
+            if self.commands.push(command).is_ok() {
+                self.generation = generation;
+                self.loading = true;
+                self.asked = Some(Arc::clone(wish));
+                self.thread.unpark();
             }
         }
         self.current
@@ -459,6 +467,50 @@ fn circle_scale(strip: &Rect) -> f32 {
 pub struct PreviewView {
     uploads: Option<TextureUploads>,
     shown: Option<CursorShown>,
+    motion: PreviewMotion,
+}
+
+#[derive(Default)]
+struct PreviewMotion {
+    active: PreviewSkin,
+    incoming: Option<(PreviewSkin, u64)>,
+    mix: f32,
+}
+
+impl PreviewMotion {
+    fn advance(&mut self, now: u64, skin: PreviewSkin, ready: bool, duration: u64) -> bool {
+        if !skin.loaded {
+            *self = Self::default();
+            return true;
+        }
+        if self.active == skin {
+            self.incoming = None;
+            self.mix = 0.0;
+            return true;
+        }
+        if !ready {
+            return false;
+        }
+        let (next, since) = *self.incoming.get_or_insert((skin, now));
+        if next != skin {
+            self.incoming = Some((skin, now));
+            self.mix = 0.0;
+            return false;
+        }
+        let t = if duration == 0 {
+            1.0
+        } else {
+            (now.saturating_sub(since) as f32 / duration as f32).min(1.0)
+        };
+        if t >= 1.0 {
+            self.active = skin;
+            self.incoming = None;
+            self.mix = 0.0;
+            return true;
+        }
+        self.mix = t * t * (3.0 - 2.0 * t);
+        false
+    }
 }
 
 /// An uploaded image ready to place: its texture and size in display units.
@@ -486,7 +538,11 @@ pub struct Resolved {
 impl PreviewView {
     /// `uploads` of [`spawn`]; without them the strip shows its plate only.
     pub fn new(uploads: Option<TextureUploads>, shown: Option<CursorShown>) -> Self {
-        PreviewView { uploads, shown }
+        PreviewView {
+            uploads,
+            shown,
+            motion: PreviewMotion::default(),
+        }
     }
 
     /// Uploads the images that came in; once per frame before drawing.
@@ -496,11 +552,34 @@ impl PreviewView {
         }
     }
 
-    /// Acknowledges the snapshot `seq`.
-    pub fn acknowledge(&self, seq: u32) {
-        if let Some(shown) = &self.shown {
+    /// Keep a snapshot unacknowledged until its incoming textures are ready and have
+    /// taken the old set's place. This also settles transitions when the strip is offscreen.
+    pub fn advance(
+        &mut self,
+        now: u64,
+        seq: u32,
+        skin: PreviewSkin,
+        theme: &slam_ui::theme::Theme,
+    ) {
+        use slam_ui::theme::{Animations, Theme};
+        let ready = self.uploads_ready(&skin);
+        let duration = if theme.animations == Animations::Off {
+            0
+        } else {
+            Theme::ns(theme.control_slide_ms * 1.65)
+        };
+        if self.motion.advance(now, skin, ready, duration)
+            && let Some(shown) = &self.shown
+        {
             shown.set(seq);
         }
+    }
+
+    pub(crate) fn uploads_ready(&self, skin: &PreviewSkin) -> bool {
+        self.uploads.as_ref().is_none_or(|uploads| {
+            skin.handles()
+                .all(|handle| !matches!(uploads.get(handle), TextureState::Pending))
+        })
     }
 
     fn ready(&self, image: Option<SkinImage>) -> Option<Ready> {
@@ -532,12 +611,23 @@ impl PreviewView {
         }
     }
 
-    /// Writes the strip's sprites over `strip` (see [`StripPlacement`]): nothing unless the
-    /// skin answered. The caller draws them in the list's clipped layer, so a strip partly
-    /// scrolled out is cut there. Allocation-free once `shapes` has room for [`MAX_PREVIEW_SHAPES`].
-    pub fn push(&self, shapes: &mut ShapeBatch, strip: &StripPlacement, skin: &PreviewSkin) {
-        if skin.loaded {
-            draw(shapes, strip, skin, &self.resolve(skin));
+    /// Writes both sets in the list's clip. Does not allocate once the batch has room.
+    pub fn push(&self, shapes: &mut ShapeBatch, strip: &StripPlacement) {
+        let active = self.motion.active;
+        let mix = self.motion.mix;
+        if active.loaded && mix < 1.0 {
+            let placement = StripPlacement {
+                opacity: strip.opacity * (1.0 - mix),
+                ..*strip
+            };
+            draw(shapes, &placement, &active, &self.resolve(&active));
+        }
+        if let Some((incoming, _)) = self.motion.incoming.filter(|_| mix > 0.0) {
+            let placement = StripPlacement {
+                opacity: strip.opacity * mix,
+                ..*strip
+            };
+            draw(shapes, &placement, &incoming, &self.resolve(&incoming));
         }
     }
 }

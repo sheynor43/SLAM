@@ -9,7 +9,7 @@ use slam_render::sprite::SpriteBatch;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
 use super::view::RowLabels;
-use super::{SettingsLayout, SkinButtons};
+use super::{Grow, SettingsLayout, SkinButtons};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::settings_screen::icons::Icon;
@@ -41,6 +41,7 @@ impl SkinActionsView {
                 text,
                 Some(ButtonIcon::Msdf(ICONS[i])),
             )
+            .with_wrap()
         };
         let mut view = SkinActionsView {
             buttons: [button(0), button(1), button(2)],
@@ -62,7 +63,44 @@ impl SkinActionsView {
     fn lay_out(&mut self, theme: &Theme) {
         let face = theme.note_face(self.scale.max(0.01));
         self.type_setter
-            .lay_out_ellipsis(&mut self.caption, face, self.width, 1);
+            .lay_out_wrapped(&mut self.caption, face, self.width);
+    }
+
+    pub(super) fn lay_out_for(&mut self, layout: &SettingsLayout) {
+        self.scale = layout.scale;
+        self.width = layout.inner(0, super::SKIN_ACTIONS_CELLS).width;
+        self.lay_out(&layout.theme);
+        for (button, rect) in self.buttons.iter_mut().zip(layout.skin_buttons(0)) {
+            button.fit(&ButtonLayout::new(rect, layout.scale));
+        }
+    }
+
+    pub(super) fn measure(
+        registry: Arc<FontRegistry>,
+        layout: &SettingsLayout,
+        labels: &RowLabels,
+    ) -> Grow {
+        let theme = &layout.theme;
+        let mut view = Self::new(registry, *theme, labels);
+        view.lay_out_for(layout);
+        let rects = layout.skin_buttons(0);
+        let cell = layout.cell();
+        if cell <= 0.0 {
+            return Grow::default();
+        }
+        let mut text_height = 0.0_f32;
+        for button in &view.buttons {
+            text_height = text_height.max(button.label_height());
+        }
+        Grow {
+            value: ((text_height + cell - rects[0].height) / cell)
+                .ceil()
+                .max(0.0) as u8,
+            hint: ((view.caption.layout.height() - 2.5 * cell) / cell)
+                .ceil()
+                .max(0.0) as u8,
+            ..Grow::default()
+        }
     }
 
     pub(super) fn request_glyphs(&self, glyphs: &mut GlyphCache) -> usize {
@@ -90,6 +128,7 @@ impl SkinActionsView {
         glyphs: &mut GlyphCache,
         layout: &SettingsLayout,
         slot: usize,
+        grow: Grow,
         state: &SkinButtons,
         focused: bool,
         theme: &Theme,
@@ -97,9 +136,9 @@ impl SkinActionsView {
         white: AtlasRegion,
         now_ns: u64,
     ) {
-        let rects = layout.skin_buttons(slot);
+        let rects = layout.skin_buttons_g(slot, grow);
         let scale = layout.scale;
-        let inner = layout.inner(slot, super::SKIN_ACTIONS_CELLS);
+        let inner = layout.inner(slot, super::SKIN_ACTIONS_CELLS + grow.total());
         if scale != self.scale || inner.width != self.width {
             self.scale = scale;
             self.width = inner.width;
@@ -120,8 +159,8 @@ impl SkinActionsView {
             );
         }
         let below = Rect {
-            y: rects[0].y + rects[0].height + layout.cell() * 0.5,
-            height: layout.cell() * 2.5,
+            y: rects[0].y + rects[0].height + layout.cell() * 1.5,
+            height: layout.cell() * (2.5 + f32::from(grow.hint)),
             ..inner
         };
         push_left(

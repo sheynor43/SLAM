@@ -12,8 +12,8 @@ use slam_testkit::assert_no_alloc;
 use slam_text::{FontRegistry, GlyphAtlasConfig, glyph_atlas};
 use slam_ui::screen::Pose;
 use slam_ui::settings_screen::{
-    KeyLabels, KeyValue, MouseKey, RowKind, RowLabels, RowSpec, SettingsAction, SettingsInput,
-    SettingsLabels, SettingsLayout, SettingsScreen, SettingsView,
+    KeyLabels, KeyValue, MAX_ROWS, MouseKey, RowKind, RowLabels, RowSpec, SettingsAction,
+    SettingsInput, SettingsLabels, SettingsLayout, SettingsScreen, SettingsView,
 };
 use slam_ui::theme::Theme;
 use slam_ui::widgets::BadgeKind;
@@ -82,6 +82,8 @@ fn labels() -> SettingsLabels {
         rate: Default::default(),
     };
     SettingsLabels {
+        toolbar_icon_hint: String::new(),
+        toolbar_pin_names: Vec::new(),
         title: "Settings".into(),
         subtitle: "Subtitle".into(),
         groups: vec!["Group".into()],
@@ -134,6 +136,7 @@ fn labels() -> SettingsLabels {
             tablet_title: "Tablet".into(),
             tablet_path: "Settings > Input".into(),
             tablet_placeholder: "Search tablet".into(),
+            ..KeyLabels::default()
         },
     }
 }
@@ -462,6 +465,8 @@ fn hints_and_disabled_rows_draw_without_allocating() {
         },
     ];
     let labels = SettingsLabels {
+        toolbar_icon_hint: String::new(),
+        toolbar_pin_names: Vec::new(),
         sections: vec!["Input".into()],
         rows: vec![
             RowLabels {
@@ -769,6 +774,8 @@ fn new_dynamic_names_lay_out_without_allocating() {
         rate: Default::default(),
     };
     let labels = SettingsLabels {
+        toolbar_icon_hint: String::new(),
+        toolbar_pin_names: Vec::new(),
         title: "Settings".into(),
         subtitle: "Subtitle".into(),
         groups: vec!["Group".into()],
@@ -1079,7 +1086,7 @@ fn buttons_tiles_holds_and_the_search_ui_run_without_allocating() {
             named("Hold to reset", icon, false, ""),
             named("Hit sounds", None, false, "Where the hit is"),
         ],
-        results: (0..=340).map(|n| format!("{n} results")).collect(),
+        results: (0..=MAX_ROWS).map(|n| format!("{n} results")).collect(),
         rename_hints: vec![],
         search_hints: ["\u{2191}\u{2193}", "move", "Enter", "edit", "Esc", "clear"]
             .map(String::from)

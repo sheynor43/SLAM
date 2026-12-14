@@ -135,6 +135,15 @@ impl Segmented {
         self.selected = selected.min(self.count - 1);
     }
 
+    /// Sets the selection and slides the plate to it.
+    pub fn set_at(&mut self, selected: usize, now_ns: u64, slide_ns: u64) {
+        let from = self.plate_at(now_ns, slide_ns);
+        self.set(selected);
+        self.plate = Towards::rest(from, now_ns);
+        self.plate
+            .aim(self.selected as f32, now_ns, slide_ns, ease_out_cubic);
+    }
+
     pub fn is_focused(&self) -> bool {
         self.focused
     }
@@ -206,6 +215,12 @@ pub struct SegmentedView {
     bare: bool,
     /// A label did not fit even shrunk and got an ellipsis.
     cut: bool,
+}
+
+impl SegmentedView {
+    pub(crate) fn option_line(&self, index: usize) -> Option<&Line> {
+        self.labels.get(index)
+    }
 }
 
 impl std::fmt::Debug for SegmentedView {

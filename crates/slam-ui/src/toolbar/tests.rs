@@ -5,7 +5,10 @@ const W: f32 = 1280.0;
 const H: f32 = 720.0;
 
 fn theme() -> Theme {
-    Theme::default()
+    Theme {
+        pinned_style: PinnedStyle::Icons,
+        ..Theme::default()
+    }
 }
 
 fn layout(pins: usize) -> ToolbarLayout {
@@ -98,6 +101,271 @@ fn the_bar_takes_presses_on_it_but_not_below() {
         Some(ToolbarEvent::Absorbed)
     );
     assert_eq!(bar.press(W / 2.0, layout.height() + 5.0, &layout), None);
+}
+
+#[test]
+fn floating_controls_and_popups_follow_the_inset_bar() {
+    let theme = Theme {
+        toolbar_style: ToolbarStyle::Floating,
+        ..theme()
+    };
+    let layout = ToolbarLayout::new(W, H, &theme, 2);
+    assert!(layout.bar.x > 0.0 && layout.bar.y > 0.0);
+    let [x, y] = layout.notifications.centre();
+    assert_eq!(layout.target_at(x, y), Some(Target::Notifications));
+    assert_eq!(
+        Toolbar::new().press(x, y, &layout),
+        Some(ToolbarEvent::OpenNotifications)
+    );
+    assert_eq!(layout.target_at(x, layout.bar.y / 2.0), None);
+    assert!(layout.popup(1).y > layout.height());
+}
+
+#[test]
+fn floating_margins_and_height_have_separate_roles() {
+    let theme = Theme {
+        toolbar_style: ToolbarStyle::Floating,
+        toolbar_height: 68.0,
+        toolbar_floating_margins: [25.0, 40.0, 32.0, 8.0],
+        ..theme()
+    };
+    let layout = ToolbarLayout::new(W, H, &theme, 2);
+    let scale = theme.scale(H);
+    assert_eq!(layout.bar.x, 8.0 * scale);
+    assert_eq!(layout.bar.y, 25.0 * scale);
+    assert_eq!(layout.bar.width, W - 48.0 * scale);
+    assert_eq!(layout.bar.height, 68.0 * scale);
+    assert_eq!(theme.toolbar_extent(), 125.0);
+    assert!(layout.popup(0).y < theme.toolbar_extent() * scale);
+    assert_eq!(
+        layout.target_at(4.0 * scale, layout.settings.centre()[1]),
+        None
+    );
+
+    let narrow = ToolbarLayout::new(280.0, H, &theme, MAX_PINS);
+    let controls = [
+        narrow.settings,
+        narrow.home,
+        narrow.player,
+        narrow.clock,
+        narrow.notifications,
+    ];
+    assert!(
+        controls
+            .windows(2)
+            .all(|c| c[0].x + c[0].width <= c[1].x + 0.01)
+    );
+    assert!(narrow.pin_menu.is_some());
+
+    let solid = Theme {
+        toolbar_style: ToolbarStyle::Solid,
+        ..theme
+    };
+    let layout = ToolbarLayout::new(W, H, &solid, 2);
+    assert_eq!(
+        (layout.bar.x, layout.bar.y, layout.bar.width),
+        (0.0, 0.0, W)
+    );
+    assert_eq!(solid.toolbar_extent(), solid.toolbar_height);
+}
+
+#[test]
+fn glass_shadow_fades_and_grows_only_after_hover() {
+    use slam_render::{Extent, Origin, atlas::UvRect, textures::TextureId};
+
+    let theme = Theme {
+        toolbar_style: ToolbarStyle::Glass,
+        ..theme()
+    };
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let mut view = ToolbarView::new(registry, theme, &ToolbarLabels::default());
+    let layout = ToolbarLayout::new(W, H, &theme, 0);
+    let white = AtlasRegion {
+        texture: TextureId(0),
+        uv: UvRect::FULL,
+        size: Extent::new(1, 1),
+        origin: Origin::new(0, 0),
+    };
+    let mut batch = ShapeBatch::with_capacity(2);
+    let idle = ToolbarFrame::default();
+    let hovered = ToolbarFrame {
+        bar_hover: true,
+        ..idle
+    };
+    let duration = Theme::ns(theme.control_slide_ms);
+    view.push_fill(&mut batch, &layout, &idle, 0, white);
+    assert_eq!(batch.len(), 2);
+    batch.clear();
+    view.push_fill(&mut batch, &layout, &hovered, 0, white);
+    assert_eq!(batch.len(), 2);
+    batch.clear();
+    view.push_fill(&mut batch, &layout, &hovered, duration / 2, white);
+    assert_eq!(batch.len(), 3);
+    let mid = batch.vertices()[0];
+    batch.clear();
+    view.push_fill(&mut batch, &layout, &hovered, duration, white);
+    let full = batch.vertices()[0];
+    assert!(mid.colour[3] < full.colour[3]);
+    assert!(mid.params[1].abs() < full.params[1].abs());
+    batch.clear();
+    let softer = ToolbarFrame {
+        shadow_strength: 0.3,
+        ..hovered
+    };
+    view.push_fill(&mut batch, &layout, &softer, duration, white);
+    assert!(batch.vertices()[0].colour[3] < full.colour[3]);
+    batch.clear();
+    view.push_fill(&mut batch, &layout, &idle, duration, white);
+    assert_eq!(batch.len(), 3);
+    batch.clear();
+    view.push_fill(&mut batch, &layout, &idle, duration * 2, white);
+    assert_eq!(batch.len(), 2);
+
+    view.theme = theme.with_animations(Animations::Off, 1.0);
+    batch.clear();
+    view.push_fill(&mut batch, &layout, &hovered, duration * 2, white);
+    assert_eq!(batch.len(), 3);
+    view.theme.shadow = 0.0;
+    batch.clear();
+    view.push_fill(&mut batch, &layout, &hovered, duration * 2, white);
+    assert_eq!(batch.len(), 2);
+}
+
+#[test]
+fn the_tooltip_fades_in_and_out_and_switches_to_the_new_target() {
+    let mut tip = TipMotion::default();
+    let settings = Some(Target::Settings);
+    assert_eq!(tip.update(settings, 0, 100), None);
+    let (target, alpha) = tip.update(settings, 50, 100).unwrap();
+    assert_eq!(target, Target::Settings);
+    assert!(alpha > 0.0 && alpha < 1.0);
+    assert_eq!(
+        tip.update(settings, 100, 100),
+        Some((Target::Settings, 1.0))
+    );
+    assert_eq!(tip.update(None, 100, 100), Some((Target::Settings, 1.0)));
+    let (target, alpha) = tip.update(None, 150, 100).unwrap();
+    assert_eq!(target, Target::Settings);
+    assert!(alpha > 0.0 && alpha < 1.0);
+    assert_eq!(tip.update(None, 200, 100), None);
+    assert_eq!(
+        tip.update(Some(Target::Home), 201, 0),
+        Some((Target::Home, 1.0))
+    );
+    assert_eq!(tip.update(None, 202, 0), None);
+}
+
+#[test]
+fn chips_use_their_full_width_and_overflow_pins_use_one_menu() {
+    let theme = Theme {
+        pinned_style: PinnedStyle::Chips,
+        ..theme()
+    };
+    let layout = ToolbarLayout::new(W, H, &theme, MAX_PINS);
+    assert_eq!(layout.pins().len(), MAX_PINS);
+    for (i, chip) in layout.pins().iter().enumerate() {
+        assert!(chip.width > chip.height);
+        assert_eq!(
+            layout.target_at(chip.x + chip.width - 1.0, chip.y + 1.0),
+            Some(Target::Pin(i))
+        );
+    }
+    let layout = ToolbarLayout::new(480.0, H, &theme, MAX_PINS);
+    assert!(layout.pins().is_empty());
+    let [x, y] = layout.pin_menu.unwrap().centre();
+    assert_eq!(
+        Toolbar::new().press(x, y, &layout),
+        Some(ToolbarEvent::OpenPinMenu)
+    );
+}
+
+#[test]
+fn the_pin_menu_routes_each_control_and_closes_with_escape() {
+    let theme = Theme {
+        pinned_style: PinnedStyle::Menu,
+        ..theme()
+    };
+    let layout = ToolbarLayout::new(W, H, &theme, 2);
+    let mut bar = with_pins(&[41, 52]);
+    let mut widgets = [None; MAX_PINS];
+    widgets[..2].fill(Some(toggle()));
+    bar.show_pin_menu(widgets, 17);
+    let toggle = crate::widgets::ToggleLayout::new(layout.row(1, 0.0).row(0), &theme, layout.scale);
+    let [x, y] = toggle.track.centre();
+    assert_eq!(
+        bar.press(x, y, &layout),
+        Some(ToolbarEvent::Changed {
+            row: 52,
+            value: RowValue::Toggle(true)
+        })
+    );
+    let frame = bar.frame(true, 0);
+    assert_eq!(frame.pin_menu_since_ns, Some(17));
+    assert!(matches!(frame.pin_widgets[0], Some(RowWidget::Toggle(t)) if !t.value()));
+    assert!(matches!(frame.pin_widgets[1], Some(RowWidget::Toggle(t)) if t.value()));
+    assert_eq!(bar.back(&layout), Some(ToolbarEvent::ClosePopup));
+    assert!(!bar.popup_open());
+}
+
+#[test]
+fn inline_sliders_are_visible_without_hover_and_take_the_first_press() {
+    let theme = Theme {
+        pinned_style: PinnedStyle::Slider,
+        ..theme()
+    };
+    let sliders = [true, false, true, false, false, false, false, false];
+    let layout = ToolbarLayout::with_sliders(W, H, &theme, 3, sliders);
+    assert!(layout.pins()[0].width > layout.player.width);
+    assert_eq!(layout.pins()[1].width, layout.player.width);
+    assert!(layout.pins()[2].width > layout.player.width);
+    let mut bar = with_pins(&[5, 6, 7]);
+    bar.set_slider_pins(sliders);
+    let track = layout.inline_slider(0).unwrap().track;
+    let [x, y] = track.centre();
+    assert_eq!(
+        bar.press(x, y, &layout),
+        Some(ToolbarEvent::OpenInline { pin: 0, x, y })
+    );
+    bar.show_popup(
+        0,
+        RowWidget::Slider(crate::widgets::Slider::new(0.0, 100.0, 1.0, 0.0)),
+        0,
+    );
+    assert_eq!(
+        bar.press(x, y, &layout),
+        Some(ToolbarEvent::Changed {
+            row: 5,
+            value: RowValue::Slider(50.0)
+        })
+    );
+    bar.release(&layout);
+    assert_eq!(
+        bar.pointer(0.0, H / 2.0, &layout),
+        Some(ToolbarEvent::ClosePopup)
+    );
+    assert_eq!(bar.frame(true, 0).slider_pins, sliders);
+}
+
+#[test]
+fn a_popup_reverses_its_motion_when_reopened_mid_close() {
+    let mut motion = PinMotion::default();
+    let layout = layout(2);
+    let frame = ToolbarFrame::default();
+    let surface = PinSurface::Card(3);
+    let duration = 100;
+    let sample =
+        |motion: &mut PinMotion, next, now| motion.update(next, layout, &frame, now, duration);
+    assert_eq!(sample(&mut motion, Some((surface, 0)), 0), 0.0);
+    assert_eq!(sample(&mut motion, Some((surface, 0)), 100), 1.0);
+    assert_eq!(sample(&mut motion, None, 100), 1.0);
+    let closing = sample(&mut motion, None, 136);
+    assert!(closing > 0.0 && closing < 1.0);
+    assert!(motion.frame.is_some());
+    assert_eq!(sample(&mut motion, Some((surface, 136)), 136), closing);
+    assert!(sample(&mut motion, Some((surface, 136)), 160) > closing);
+    sample(&mut motion, None, 200);
+    assert_eq!(sample(&mut motion, None, 300), 0.0);
+    assert!(motion.frame.is_none());
 }
 
 #[test]
@@ -364,4 +632,216 @@ fn a_click_outside_commits_the_typed_value_instead_of_closing() {
         bar.press(5.0, 600.0, &layout),
         Some(ToolbarEvent::ClosePopup)
     );
+}
+
+#[test]
+fn the_fade_fill_keeps_its_gradient_and_only_the_shadow_changes() {
+    use slam_render::{Extent, Origin, atlas::UvRect, textures::TextureId};
+
+    let theme = Theme {
+        toolbar_style: ToolbarStyle::Fade,
+        ..theme()
+    };
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let mut view = ToolbarView::new(registry, theme, &ToolbarLabels::default());
+    let layout = ToolbarLayout::new(W, H, &theme, 0);
+    let white = AtlasRegion {
+        texture: TextureId(0),
+        uv: UvRect::FULL,
+        size: Extent::new(1, 1),
+        origin: Origin::new(0, 0),
+    };
+    let mut batch = ShapeBatch::with_capacity(2);
+    let idle = ToolbarFrame::default();
+    let hovered = ToolbarFrame {
+        bar_hover: true,
+        ..idle
+    };
+    let duration = Theme::ns(theme.control_slide_ms);
+    view.push_fill(&mut batch, &layout, &idle, 0, white);
+    assert_eq!(batch.len(), 1);
+    let alphas: Vec<_> = batch
+        .vertices()
+        .iter()
+        .map(|vertex| vertex.colour[3])
+        .collect();
+    assert!(alphas.iter().copied().any(|a| a < alphas[0]));
+    batch.clear();
+    view.push_fill(&mut batch, &layout, &hovered, 0, white);
+    assert_eq!(batch.len(), 1);
+    batch.clear();
+    view.push_fill(&mut batch, &layout, &hovered, duration, white);
+    assert_eq!(batch.len(), 2);
+    let hover_fill = &batch.vertices()[batch.vertices().len() - alphas.len()..];
+    assert!(
+        hover_fill
+            .iter()
+            .zip(alphas)
+            .all(|(vertex, alpha)| vertex.colour[3] == alpha)
+    );
+}
+
+#[test]
+fn moving_fixed_items_across_the_split_keeps_hit_testing_and_fits_narrow_bars() {
+    let mut order = ToolbarOrder::new([], 2);
+    assert!(order.move_item(Target::Clock, Slot::Item(Target::Settings), false));
+    assert!(order.move_item(Target::Home, Slot::Item(Target::PinMenu), false));
+    let narrow = ToolbarLayout::with_order(
+        220.0,
+        H,
+        &Theme {
+            pinned_style: PinnedStyle::Menu,
+            ..theme()
+        },
+        2,
+        [false; MAX_PINS],
+        DEFAULT_PIN_MENU_LABEL_WIDTH,
+        &order,
+    );
+    assert!(narrow.clock.x < narrow.settings.x);
+    assert!(narrow.settings.x + narrow.settings.width <= narrow.home.x + 0.01);
+    let [x, y] = narrow.clock.centre();
+    assert_eq!(narrow.drag_target(x, y), Some(Target::Clock));
+    assert!(narrow.pin_menu.unwrap().x > narrow.home.x);
+}
+
+#[test]
+fn the_menu_scrolls_to_pins_offscreen_without_squeezing_controls() {
+    let theme = Theme {
+        pinned_style: PinnedStyle::Menu,
+        toolbar_height: 555.0,
+        ..theme()
+    };
+    let layout = ToolbarLayout::new(W, H, &theme, MAX_PINS);
+    assert!(layout.menu_visible() < MAX_PINS);
+    let mut bar = with_pins(&[10, 11, 12, 13, 14, 15, 16, 17]);
+    bar.show_pin_menu([Some(toggle()); MAX_PINS], 0);
+    let [x, y] = layout.popup(0).centre();
+    assert!(bar.scroll(MAX_PINS as f32, x, y, &layout));
+    let layout = layout.with_menu_first(bar.pin_menu_first());
+    let last = layout.menu_pins().last().unwrap();
+    assert_eq!(last, MAX_PINS - 1);
+    let row = layout.row(last, 0.0).row(0);
+    let [x, y] = crate::widgets::ToggleLayout::new(row, &theme, layout.scale)
+        .track
+        .centre();
+    assert_eq!(
+        bar.press(x, y, &layout),
+        Some(ToolbarEvent::Changed {
+            row: 17,
+            value: RowValue::Toggle(true)
+        })
+    );
+}
+
+#[test]
+fn the_anchored_card_has_a_heading_and_closes_from_its_anchor() {
+    let layout = layout(1);
+    let controls = layout.row(0, 0.0);
+    assert!(
+        layout.popup(0).y + layout.popup_pad() + layout.popup_header_height() <= controls.row(0).y
+    );
+    assert_eq!(controls.label(0).width, 0.0);
+    assert_eq!(controls.widget(0), controls.row(0));
+    let mut bar = with_pins(&[9]);
+    bar.show_popup(0, toggle(), 0);
+    let [x, y] = layout.pins()[0].centre();
+    assert_eq!(bar.press(x, y, &layout), Some(ToolbarEvent::ClosePopup));
+}
+
+#[test]
+fn the_1080p_pins_scale_the_approved_preview_dimensions() {
+    let layout = ToolbarLayout::new(1920.0, 1080.0, &theme(), 1);
+    let design = layout.design_scale();
+    let ratio = 1080.0 * 0.9 / 768.0;
+    assert!((layout.popup(0).width - 340.0 * ratio).abs() < 0.01);
+    assert!((pin_plate(layout.pins()[0], design).height - 34.0 * ratio).abs() < 0.01);
+    let row = layout.row(0, 0.0);
+    let metrics = pin_theme(&theme());
+    let slider = SliderLayout::new(row.widget(0), &metrics, row.scale);
+    assert!((slider.track.height - 5.0 * ratio).abs() < 0.01);
+    assert!((slider.value.width - 55.0 * ratio).abs() < 0.01);
+
+    let menu = ToolbarLayout::new(
+        1920.0,
+        1080.0,
+        &Theme {
+            pinned_style: PinnedStyle::Menu,
+            ..theme()
+        },
+        2,
+    );
+    assert!((menu.popup(0).width - 390.0 * ratio).abs() < 0.01);
+    let menu_width = menu.player.width * menu.theme.toolbar_icon_share
+        + (DEFAULT_PIN_MENU_LABEL_WIDTH + 22.0) * ratio;
+    assert!((menu.pin_menu.unwrap().width - menu_width).abs() < 0.01);
+}
+
+#[test]
+fn chip_widths_follow_content_with_a_limit_and_scale_with_bar_height() {
+    let theme = Theme {
+        pinned_style: PinnedStyle::Chips,
+        ..theme()
+    };
+    let mut widths = [30.0; MAX_PINS];
+    widths[1] = 1000.0;
+    let layout = |theme: &Theme| {
+        ToolbarLayout::with_pin_widths(
+            W,
+            H,
+            theme,
+            2,
+            [false; MAX_PINS],
+            DEFAULT_PIN_MENU_LABEL_WIDTH,
+            widths,
+            &ToolbarOrder::new([], 2),
+        )
+    };
+    let default = layout(&theme);
+    let [short, long] = default.pins() else {
+        panic!("both chips must fit")
+    };
+    assert!(short.width < long.width);
+    assert!(long.width <= 2.0 * (default.player.width + 76.0 * default.bar_scale()));
+    let compact = layout(&Theme {
+        toolbar_height: 28.0,
+        ..theme
+    });
+    assert!(compact.pins()[0].width < short.width);
+    assert!(compact.pins()[1].width < long.width);
+    let wider = layout(&Theme {
+        toolbar_chip_width: 1.4,
+        ..theme
+    });
+    assert!(wider.pins()[0].width > short.width);
+    assert_eq!(wider.pins()[1].width, long.width);
+}
+
+#[test]
+fn popup_width_and_height_controls_resize_their_own_axes() {
+    let theme = theme();
+    let default = ToolbarLayout::new(W, H, &theme, 1);
+    let wide = ToolbarLayout::new(
+        W,
+        H,
+        &Theme {
+            toolbar_popup_width: 1.25,
+            ..theme
+        },
+        1,
+    );
+    let tall = ToolbarLayout::new(
+        W,
+        H,
+        &Theme {
+            toolbar_popup_height: 1.25,
+            ..theme
+        },
+        1,
+    );
+    assert_eq!(wide.popup(0).height, default.popup(0).height);
+    assert_eq!(wide.popup(0).width, default.popup(0).width * 1.25);
+    assert_eq!(tall.popup(0).width, default.popup(0).width);
+    assert!((tall.popup(0).height - default.popup(0).height * 1.25).abs() < 0.01);
+    assert_eq!(tall.pins(), default.pins());
 }

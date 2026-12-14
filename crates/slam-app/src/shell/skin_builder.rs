@@ -56,6 +56,7 @@ impl ShellState {
     /// A shell whose settings list `profiles` in the skin profile row (ADR-0193).
     pub fn with_profiles(mut self, profiles: Vec<String>) -> ShellState {
         self.rows.set_profiles(profiles);
+        self.measure_pin_menu();
         self
     }
 
@@ -274,6 +275,7 @@ impl ShellState {
         let open = state.open.as_ref().map(|(name, _)| name.clone());
         if *state.profiles != *self.rows.profiles() {
             self.rows.set_profiles(state.profiles.to_vec());
+            self.measure_pin_menu();
         }
         if open != self.settings.skin.profile {
             self.settings.skin.profile = open;
@@ -310,6 +312,7 @@ impl ShellState {
     /// Takes the presets of the skin the settings show (ADR-0194).
     fn take_profile_list(&mut self, profiles: &[String]) {
         self.rows.set_profiles(profiles.to_vec());
+        self.measure_pin_menu();
         if let Some(panel) = &mut self.panel {
             let settings = self.editing.as_ref().unwrap_or(&self.settings);
             let (options, selected) = self.rows.profile_choice(settings);

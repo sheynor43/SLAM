@@ -358,11 +358,6 @@ impl<V> ShownViews<V> {
         }
     }
 
-    /// The display row's index on the screen.
-    pub fn display_row(&self) -> usize {
-        self.rows[0]
-    }
-
     /// Takes the newest dropdowns, if any arrived, to wait for their lists. Call every
     /// frame, so that replaced ones go back soon. Does not allocate.
     pub fn receive(&mut self) {

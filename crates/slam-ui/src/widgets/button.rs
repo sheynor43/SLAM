@@ -419,6 +419,7 @@ pub struct ButtonView {
     hover: Towards,
     /// A label that is cut from its start (a path); set by [`ButtonView::with_tail_cut`].
     tail: Option<TailCut>,
+    wrap: bool,
     /// The label did not fit even shrunk and got an ellipsis.
     cut: bool,
 }
@@ -474,6 +475,7 @@ impl ButtonView {
             external: false,
             hover: Towards::rest(0.0, 0),
             tail: None,
+            wrap: false,
             cut: false,
             theme,
         };
@@ -488,6 +490,16 @@ impl ButtonView {
         self.left = false;
         self.external = external;
         self
+    }
+
+    /// Keep the full label in a compact button, wrapping it when needed.
+    pub fn with_wrap(mut self) -> Self {
+        self.wrap = true;
+        self
+    }
+
+    pub fn label_height(&self) -> f32 {
+        self.label.layout.height()
     }
 
     pub fn left_aligned(mut self, external: bool) -> ButtonView {
@@ -561,6 +573,9 @@ impl ButtonView {
         let face = self.face();
         if self.tail.is_some() {
             self.lay_out_tail(face);
+        } else if self.wrap {
+            self.type_setter
+                .lay_out_wrapped(&mut self.label, face, self.width);
         } else {
             // A label too long for the button first shrinks, down to SHRINK_MIN of its size,
             // and only then is cut with an ellipsis.
@@ -637,10 +652,14 @@ impl ButtonView {
 
     fn gap(&self) -> f32 {
         if self.icon.is_some() && !self.label.text.is_empty() {
-            self.theme.widget_pad * 0.5 * self.scale
+            self.padding() * 0.5
         } else {
             0.0
         }
+    }
+
+    fn padding(&self) -> f32 {
+        self.theme.widget_pad * self.scale * if self.wrap { 0.5 } else { 1.0 }
     }
 
     /// The width of the icon, the gap and the text at the scale last drawn (or 1): what a
@@ -669,7 +688,9 @@ impl ButtonView {
     /// Lays the label out for `layout` if that changed. Returns whether the label shows
     /// whole (shrunk at most), not cut by an ellipsis.
     pub fn fit(&mut self, layout: &ButtonLayout) -> bool {
-        let pad = self.theme.widget_pad * layout.scale;
+        let changed_scale = layout.scale != self.scale;
+        self.scale = layout.scale;
+        let pad = self.padding();
         let width = if self.label.text.is_empty() {
             0.0
         } else {
@@ -680,8 +701,7 @@ impl ButtonView {
             };
             (layout.bounds.width - 2.0 * pad - self.icon_side() - self.gap() - mark).max(0.0)
         };
-        if layout.scale != self.scale || width != self.width {
-            self.scale = layout.scale;
+        if changed_scale || width != self.width {
             self.width = width;
             self.lay_out();
         }
@@ -702,8 +722,8 @@ impl ButtonView {
         white: AtlasRegion,
         now_ns: u64,
     ) {
-        let pad = self.theme.widget_pad * layout.scale;
         self.fit(layout);
+        let pad = self.padding();
         let icon_only = self.label.text.is_empty();
         let theme = &self.theme;
         let s = layout.scale;
@@ -795,6 +815,10 @@ impl ButtonView {
         if button.focused && !bare {
             push_focus_ring(shapes, white, &layout.bounds, theme, s, opacity);
         }
+        // The text and marks shrink with the plate. Fitting the text against the
+        // unpressed bounds is then valid throughout the hold.
+        let first = text.len();
+        let plate = layout.bounds;
         let ink = faded(ink, opacity);
         let (icon_side, gap) = (self.icon_side(), self.gap());
         // A centred button's icon and text are one group, centred by what is drawn: the
@@ -839,10 +863,12 @@ impl ButtonView {
         }
         x += ink_inset + ink_width + gap;
         if !icon_only {
-            let position = [
-                x,
-                super::optical_top(&self.label.layout, plate.y + plate.height / 2.0),
-            ];
+            let y = if self.label.layout.lines().len() > 1 {
+                plate.y + (plate.height - self.label.layout.height()) / 2.0
+            } else {
+                super::optical_top(&self.label.layout, plate.y + plate.height / 2.0)
+            };
+            let position = [x, y];
             crate::text::push_text(text, &self.label.layout, position, ink, glyphs, theme);
         }
         if self.external {
@@ -858,6 +884,10 @@ impl ButtonView {
                 height: plate.height,
             };
             push_icon(text, glyphs, &rect, 1.0, ink, Icon::External, theme);
+        }
+        if shrink != 1.0 {
+            let map = slam_render::sprite::Affine::about(plate.centre(), shrink, 0.0, [0.0; 2]);
+            text.transform_from(first, &map, [1.0; 4]);
         }
     }
 }

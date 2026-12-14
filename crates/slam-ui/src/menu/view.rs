@@ -97,6 +97,15 @@ impl Typesetter {
             .layout_into(&self.registry, &line.text, &style, &mut line.layout);
     }
 
+    /// Wraps the whole text to the width of its container.
+    pub(crate) fn lay_out_wrapped(&mut self, line: &mut Line, face: Face, max_width: f32) {
+        let mut style = TextStyle::new(self.family, face.weight, face.size);
+        style.width = face.width;
+        style.max_width = Some(max_width.max(0.0));
+        self.context
+            .layout_into(&self.registry, &line.text, &style, &mut line.layout);
+    }
+
     /// Lays `line` out in `face` cut to `max_width` pixels: wrapped to at most
     /// `max_lines` lines, the last one ending with an ellipsis if text is left out
     /// (ADR-0210).

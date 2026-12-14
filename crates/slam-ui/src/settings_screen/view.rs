@@ -34,6 +34,7 @@ use crate::menu::view::{Face, Frame, Line, Typesetter};
 use crate::screen::Pose;
 use crate::scrollbar::{Scrollbar, ScrollbarLook};
 use crate::song_select::SearchQuery;
+use crate::theme::typography::pins;
 use crate::theme::{
     Animations, SETTINGS_CARD_RADIUS, SETTINGS_CONTROL_RADIUS, SETTINGS_ICON_RADIUS,
     SETTINGS_PLATE_RADIUS, SETTINGS_SCALE, SETTINGS_TILE_RADIUS, Theme, faded,
@@ -274,11 +275,17 @@ pub struct KeyLabels {
     pub tablet_title: String,
     pub tablet_path: String,
     pub tablet_placeholder: String,
+    /// The same three texts of the Design page.
+    pub design_title: String,
+    pub design_subtitle: String,
+    pub design_placeholder: String,
 }
 
 /// The screen's localised texts, already formatted.
 #[derive(Clone, Debug, Default)]
 pub struct SettingsLabels {
+    pub toolbar_icon_hint: String,
+    pub toolbar_pin_names: Vec<(usize, String)>,
     /// The screen's title, and the line under it.
     pub title: String,
     pub subtitle: String,
@@ -460,6 +467,12 @@ pub(super) fn push_row_state(
     }
 }
 
+fn apply_pin_feedback(text: &mut SpriteBatch, feedback: Option<(usize, Affine)>) {
+    if let Some((first, transform)) = feedback {
+        text.transform_from(first, &transform, [1.0; 4]);
+    }
+}
+
 /// How [`SettingsView::push`] splits what it wrote, for the layers the application draws
 /// (ADR-0211): `[0, list)` is the panel itself, `[list, over)` the list's rows and cards, to be
 /// drawn clipped to `clip`, `[over, end)` what lies over the list. Each is a point in
@@ -506,14 +519,10 @@ struct KeyLines {
     cancel: Line,
     del: Line,
     clear: Line,
-    page_title: Line,
-    page_path: Line,
-    page_placeholder: Line,
-    /// The tablet page's title, path and search placeholder.
-    tablet: [Line; 3],
-    /// The back button's and the nav button's marks.
+    /// Each page's title, subtitle and search placeholder, in page-index order.
+    pages: [[Line; 3]; super::PAGE_COUNT],
+    /// The back button's mark.
     back: Line,
-    chevron: Line,
 }
 
 impl KeyLines {
@@ -534,24 +543,32 @@ impl KeyLines {
             cancel: Line::new(&labels.cancel),
             del: Line::new(&labels.del),
             clear: Line::new(&labels.clear),
-            page_title: Line::new(&labels.page_title),
-            page_path: Line::new(&labels.page_path),
-            page_placeholder: Line::new(&labels.page_placeholder),
-            tablet: [
-                Line::new(&labels.tablet_title),
-                Line::new(&labels.tablet_path),
-                Line::new(&labels.tablet_placeholder),
+            pages: [
+                [
+                    &labels.page_title,
+                    &labels.page_path,
+                    &labels.page_placeholder,
+                ]
+                .map(|text| Line::new(text)),
+                [
+                    &labels.tablet_title,
+                    &labels.tablet_path,
+                    &labels.tablet_placeholder,
+                ]
+                .map(|text| Line::new(text)),
+                [
+                    &labels.design_title,
+                    &labels.design_subtitle,
+                    &labels.design_placeholder,
+                ]
+                .map(|text| Line::new(text)),
             ],
             back: Line::new("\u{2039}"),
-            chevron: Line::new("\u{203a}"),
         }
     }
 
-    fn extras(&self) -> [&Line; 15] {
+    fn extras(&self) -> [&Line; 8] {
         [
-            &self.tablet[0],
-            &self.tablet[1],
-            &self.tablet[2],
             &self.primary,
             &self.alternative,
             &self.unbind,
@@ -559,11 +576,7 @@ impl KeyLines {
             &self.cancel,
             &self.del,
             &self.clear,
-            &self.page_title,
-            &self.page_path,
-            &self.page_placeholder,
             &self.back,
-            &self.chevron,
         ]
     }
 
@@ -588,6 +601,7 @@ impl KeyLines {
         .chain(&self.mouse)
         .chain(&self.mods)
         .chain(self.extras())
+        .chain(self.pages.iter().flatten())
     }
 
     fn all_mut(&mut self) -> impl Iterator<Item = &mut Line> {
@@ -742,6 +756,8 @@ fn view_cells(view: &RowView, hinted: bool, short: bool) -> u16 {
 /// scrolled partly under the header or off the bottom shows cut at `content`'s edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StripPlacement {
+    /// The settings row that reserved the strip.
+    pub row: usize,
     /// The strip's plate, pixels.
     pub rect: Rect,
     /// The list's visible area, pixels.
@@ -907,6 +923,7 @@ pub struct SettingsView {
     marks_seen: SearchQuery,
     /// Where the sprite strip was drawn by the last [`Self::push`].
     strip: Option<StripPlacement>,
+    toolbar_editor: crate::toolbar::EditorView,
     /// Per row of the key bindings page: the text of its conflict, laid out; and the texts
     /// of the snapshot they were made from.
     conflict_lines: Vec<Line>,
@@ -975,6 +992,10 @@ pub struct SettingsView {
     help: Vec<Option<TooltipView>>,
     /// The rows' names cut to the label column of a single row (the toolbar's popup).
     popup_labels: Vec<Line>,
+    pin_headings: Vec<Line>,
+    pin_rows: Vec<(Line, Option<(f32, f32)>)>,
+    pin_names: Vec<(usize, Line)>,
+    pin_values: Vec<(Line, Option<(f32, f32)>)>,
     /// Per row: its section, its position in it and whether it needs a restart.
     meta: Vec<(usize, usize, bool)>,
     /// How many plates a page row's line holds, counted at its name's row: 2 for the first
@@ -1099,7 +1120,13 @@ pub fn measure_rows(
     let gap = pad / 2.0;
     let inner = layout.inner(0, FIELD_CELLS).width;
     let toggle_room = (theme.widget_toggle_width + theme.widget_pad) * scale;
-    let badge = BadgeView::new(registry, theme, BadgeKind::Restart, &labels.restart).size(scale)[0];
+    let badge = BadgeView::new(
+        Arc::clone(&registry),
+        theme,
+        BadgeKind::Restart,
+        &labels.restart,
+    )
+    .size(scale)[0];
     let lines_of = |type_setter: &mut Typesetter, text: &str, face, room: f32, max: u32| {
         let mut line = Line::new(text);
         type_setter.lay_out_ellipsis(&mut line, face, room.max(0.0), max);
@@ -1108,6 +1135,39 @@ pub fn measure_rows(
     rows.iter()
         .zip(&labels.rows)
         .map(|(spec, row)| {
+            if matches!(spec.kind, RowKind::SkinActions) {
+                return SkinActionsView::measure(Arc::clone(&registry), layout, row);
+            }
+            if matches!(spec.kind, RowKind::Hold) {
+                let text = if row.button.is_empty() {
+                    &row.label
+                } else {
+                    &row.button
+                };
+                let button = ButtonView::new(Arc::clone(&registry), theme, text, row.icon);
+                let mut button = if row.centred {
+                    button.centred(row.external)
+                } else {
+                    button.left_aligned(row.external)
+                }
+                .with_wrap();
+                let bounds = layout.button(0);
+                button.fit(&ButtonLayout::new(bounds, scale));
+                let extra = (button.label_height() + 2.0 * scale - bounds.height).max(0.0);
+                return Grow {
+                    value: (extra / layout.cell().max(f32::EPSILON)).ceil() as u8,
+                    ..Grow::default()
+                };
+            }
+            if matches!(spec.kind, RowKind::Note) {
+                let mut line = Line::new(&row.label);
+                type_setter.lay_out_wrapped(&mut line, caption, inner);
+                let extra = (line.layout.height() - f32::from(NOTE_CELLS) * layout.cell()).max(0.0);
+                return Grow {
+                    label: (extra / layout.cell().max(f32::EPSILON)).ceil() as u8,
+                    ..Grow::default()
+                };
+            }
             let toggle = matches!(spec.kind, RowKind::Toggle { .. });
             let field = matches!(
                 spec.kind,
@@ -1283,6 +1343,8 @@ impl SettingsView {
                         // A button that shows a value, such as a folder path.
                         RowView::Action(if row.shows_value {
                             view.with_tail_cut(VALUE_CAPACITY)
+                        } else if matches!(spec.kind, RowKind::Hold) {
+                            view.with_wrap()
                         } else {
                             view
                         })
@@ -1504,6 +1566,32 @@ impl SettingsView {
                 .iter()
                 .map(|g| Line::new(&g.to_uppercase()))
                 .collect(),
+            pin_rows: (0..rows.len())
+                .map(|i| {
+                    (
+                        Line::new(labels.rows.get(i).map_or("", |row| &row.label)),
+                        None,
+                    )
+                })
+                .collect(),
+            pin_headings: (0..rows.len())
+                .map(|i| Line::new(labels.rows.get(i).map_or("", |row| &row.label)))
+                .collect(),
+            pin_values: (0..rows.len())
+                .map(|i| {
+                    let mut line = Line::new("");
+                    if let Some(row) = labels.rows.get(i) {
+                        line.text
+                            .reserve(row.options.iter().map(String::len).max().unwrap_or(32));
+                    }
+                    (line, None)
+                })
+                .collect(),
+            pin_names: labels
+                .toolbar_pin_names
+                .iter()
+                .map(|(row, text)| (*row, Line::new(text)))
+                .collect(),
             popup_labels: (0..rows.len())
                 .map(|i| Line::new(labels.rows.get(i).map_or("", |r| &r.label)))
                 .collect(),
@@ -1576,6 +1664,7 @@ impl SettingsView {
             marks: vec![RowMarks::default(); rows.len()],
             marks_seen: SearchQuery::default(),
             strip: None,
+            toolbar_editor: crate::toolbar::EditorView::new(&labels.toolbar_icon_hint),
             conflict_lines: Vec::new(),
             conflicts_seen: Arc::from([]),
             hint_full: (0..rows.len())
@@ -1784,6 +1873,21 @@ impl SettingsView {
         self.lay_out_for(panel, height);
     }
 
+    /// Keeps the active list and pointer animations when the worker replaces the layout.
+    pub fn carry_motion(&mut self, old: &mut Self) {
+        self.last_push_ns = old.last_push_ns;
+        self.wave_start_ns = old.wave_start_ns;
+        self.last_page = old.last_page;
+        self.page_move = old.page_move;
+        self.tabs_ready = old.tabs_ready;
+        self.tab_lit = old.tab_lit;
+        self.tab_bar = old.tab_bar;
+        self.tab_marker = old.tab_marker;
+        self.toolbar_editor.carry_motion(&old.toolbar_editor);
+        std::mem::swap(&mut self.prev, &mut old.prev);
+        std::mem::swap(&mut self.ghost, &mut old.ghost);
+    }
+
     /// Draws the list at once, as it is after the panel's opening motion.
     pub fn disable_wave(&mut self) {
         self.wave_on = false;
@@ -1794,6 +1898,11 @@ impl SettingsView {
         self.labels
             .get(row)
             .map(|line| (line.text.as_str(), line.layout.width()))
+    }
+
+    pub(crate) fn label_extent(&self, row: usize) -> Option<[f32; 2]> {
+        let line = self.labels.get(row)?;
+        Some([line.layout.width(), line.layout.height()])
     }
 
     /// The section row `row` is in, if the row exists.
@@ -1829,36 +1938,71 @@ impl SettingsView {
             self.frame = frame;
             self.lay_out();
         }
-        let (theme, scale) = (self.theme, layout.scale);
+        let (theme, scale) = (layout.theme, layout.scale);
         let pad = theme.widget_pad * scale;
-        let (Some(view), Some(label)) = (self.views.get_mut(row), self.popup_labels.get(row))
-        else {
+        let Some(view) = self.views.get_mut(row) else {
             return;
         };
-        push_left(
-            text,
-            label,
-            &layout.label(0),
-            pad,
-            faded(theme.text, opacity),
-            glyphs,
-            &theme,
-        );
+        let caption = layout.label(0);
+        if caption.width > 0.0 {
+            let label = if layout.pin_row {
+                let (line, metrics) = &mut self.pin_rows[row];
+                let width = (caption.width - pad).max(0.0);
+                if *metrics != Some((scale, width)) {
+                    *metrics = Some((scale, width));
+                    self.type_setter.lay_out_ellipsis(
+                        line,
+                        theme.semibold_face(pins::CARD_LABEL * scale),
+                        width,
+                        1,
+                    );
+                }
+                line
+            } else {
+                &self.popup_labels[row]
+            };
+            push_left(
+                text,
+                label,
+                &caption,
+                pad,
+                faded(theme.text, opacity),
+                glyphs,
+                &theme,
+            );
+        }
+        if matches!(widget, RowWidget::Nav) {
+            let arrow = Rect {
+                x: layout.row(0).x + layout.row(0).width - 24.0 * scale,
+                width: 24.0 * scale,
+                ..layout.row(0)
+            };
+            icons::push_icon(
+                text,
+                glyphs,
+                &arrow,
+                0.72,
+                faded(theme.text, opacity),
+                icons::Icon::Link,
+                &theme,
+            );
+            return;
+        }
         match (view, widget) {
-            (RowView::Toggle(view), RowWidget::Toggle(toggle)) => {
+            (RowView::Toggle(_), RowWidget::Toggle(toggle)) => {
                 let bounds = ToggleLayout::new(layout.row(0), &theme, scale);
-                view.push_at(shapes, toggle, &bounds, opacity, white, now_ns);
+                ToggleView::new(theme).push_at(shapes, toggle, &bounds, opacity, white, now_ns);
             }
             (RowView::Slider(view), RowWidget::Slider(slider)) => {
                 let bounds = SliderLayout::new(layout.widget(0), &theme, scale);
-                view.push(
-                    shapes, text, glyphs, slider, &bounds, opacity, white, now_ns,
+                view.push_themed(
+                    shapes, text, glyphs, slider, &bounds, opacity, white, now_ns, &theme, false,
                 );
             }
             (RowView::Dropdown(view), RowWidget::Dropdown(dropdown)) => {
                 let bounds = layout.dropdown_at(0, dropdown.count());
                 view.set_theme(&theme);
-                view.push(
+                view.push_plain(
                     shapes, text, glyphs, dropdown, &bounds, opacity, white, now_ns,
                 );
             }
@@ -2015,6 +2159,77 @@ impl SettingsView {
         }
     }
 
+    pub(crate) fn pin_heading(&self, row: usize) -> Option<&Line> {
+        self.pin_headings.get(row)
+    }
+
+    pub(crate) fn pin_chip_lines(
+        &mut self,
+        row: usize,
+        widget: &RowWidget,
+        scale: f32,
+        width: f32,
+    ) -> (Option<&Line>, Option<&Line>) {
+        let name = self
+            .pin_names
+            .iter()
+            .find(|(index, _)| *index == row)
+            .map(|(_, line)| line);
+        let face = self.theme.semibold_face(pins::CHIP * scale);
+        let source = match (self.views.get_mut(row), widget) {
+            (Some(RowView::Slider(view)), RowWidget::Slider(slider)) => {
+                Some(view.value_line(slider.value(), scale))
+            }
+            (Some(RowView::Dropdown(view)), RowWidget::Dropdown(choice)) => {
+                return (name, view.chip_line(choice.selected(), face, width));
+            }
+            (Some(RowView::Segmented(view)), RowWidget::Segmented(choice)) => {
+                view.option_line(choice.selected())
+            }
+            _ => None,
+        };
+        let value = source.map(|source| {
+            let (line, metrics) = &mut self.pin_values[row];
+            if line.text != source.text || *metrics != Some((scale, width)) {
+                line.text.clone_from(&source.text);
+                self.type_setter.lay_out_ellipsis(line, face, width, 1);
+                *metrics = Some((scale, width));
+            }
+            &*line
+        });
+        (name, value)
+    }
+
+    pub(crate) fn pin_list_showing(&self, row: usize) -> bool {
+        matches!(self.views.get(row), Some(RowView::Dropdown(view)) if view.is_pin_list_showing())
+    }
+
+    pub(crate) fn clear_pin_list(&mut self, row: usize) {
+        if let Some(RowView::Dropdown(view)) = self.views.get_mut(row) {
+            view.clear_pin_list();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn push_pin_slider(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        row: usize,
+        slider: &crate::widgets::Slider,
+        layout: &SliderLayout,
+        white: AtlasRegion,
+        now_ns: u64,
+        theme: &Theme,
+    ) {
+        if let Some(RowView::Slider(view)) = self.views.get_mut(row) {
+            view.push_themed(
+                shapes, text, glyphs, slider, layout, 1.0, white, now_ns, theme, false,
+            );
+        }
+    }
+
     /// The heights of row `row`'s name as the panel and as the toolbar's popup lay it out.
     #[cfg(test)]
     pub(crate) fn label_heights(&self, row: usize) -> Option<(f32, f32)> {
@@ -2057,6 +2272,29 @@ impl SettingsView {
         let Frame { width, height } = self.frame;
         self.layout = SettingsLayout::new(width, height, &self.theme);
         let scale = self.layout.scale;
+        let editor_width = self.layout.inner(0, STRIP_CELLS).width;
+        self.toolbar_editor
+            .lay_out(&mut self.type_setter, &self.theme, scale, editor_width);
+
+        let pin_scale = scale * crate::toolbar::PIN_DESIGN_UNIT / SETTINGS_SCALE;
+        let bar_scale = pin_scale * crate::toolbar::bar_height_ratio(&self.theme);
+        for (_, line) in &mut self.pin_names {
+            self.type_setter.lay_out_ellipsis(
+                line,
+                self.theme.semibold_face(pins::CHIP * bar_scale),
+                104.0 * bar_scale,
+                1,
+            );
+        }
+        for line in &mut self.pin_headings {
+            self.type_setter.lay_out_ellipsis(
+                line,
+                self.theme.semibold_face(pins::CARD_TITLE * pin_scale),
+                274.0 * pin_scale,
+                1,
+            );
+        }
+
         let text = self.theme.caption_size * scale;
         // Every text class has one size: a name that does not fit its column is cut with
         // an ellipsis (ADR-0173, ADR-0210).
@@ -2140,31 +2378,25 @@ impl SettingsView {
         ] {
             self.type_setter.lay_out_face(line, note);
         }
-        for line in [&mut keys.back, &mut keys.chevron] {
-            self.type_setter.lay_out_face(
-                line,
-                self.theme
-                    .heading_face(self.theme.section_text_size * scale),
-            );
+        self.type_setter.lay_out_face(
+            &mut keys.back,
+            self.theme
+                .heading_face(self.theme.section_text_size * scale),
+        );
+        let title = self
+            .theme
+            .heading_face(self.theme.settings_title_size * scale);
+        for [head, path, placeholder] in &mut keys.pages {
+            self.type_setter.lay_out_face(head, title);
+            self.type_setter.lay_out_face(path, subtitle);
+            self.type_setter.lay_out(placeholder, search_size);
         }
-        self.type_setter.lay_out_face(
-            &mut keys.page_title,
-            self.theme
-                .heading_face(self.theme.settings_title_size * scale),
-        );
-        self.type_setter.lay_out_face(&mut keys.page_path, subtitle);
-        self.type_setter
-            .lay_out(&mut keys.page_placeholder, search_size);
-        self.type_setter.lay_out_face(
-            &mut keys.tablet[0],
-            self.theme
-                .heading_face(self.theme.settings_title_size * scale),
-        );
-        self.type_setter.lay_out_face(&mut keys.tablet[1], subtitle);
-        self.type_setter.lay_out(&mut keys.tablet[2], search_size);
         for view in &mut self.views {
             if let RowView::Tablet(t) = view {
                 t.lay_out(&mut self.type_setter, &self.theme, &self.layout);
+            }
+            if let RowView::SkinActions(actions) = view {
+                actions.lay_out_for(&self.layout);
             }
         }
         for view in &mut self.views {
@@ -2241,16 +2473,21 @@ impl SettingsView {
             } else {
                 1
             };
-            self.type_setter
-                .lay_out_ellipsis(&mut self.labels[i], caption, room, lines);
-            // The popup has a narrower column, but the same physical type size.
-            let popup_face = self.theme.caption_face(scale);
-            let column = ((self.layout.row(0).width * self.theme.settings_label_ratio - 2.0 * pad)
-                / SETTINGS_SCALE)
-                .max(0.0);
+            if matches!(view, RowView::Note) {
+                self.type_setter
+                    .lay_out_wrapped(&mut self.labels[i], caption, inner);
+            } else {
+                self.type_setter
+                    .lay_out_ellipsis(&mut self.labels[i], caption, room, lines);
+            }
+            let pin_scale = scale * crate::toolbar::PIN_DESIGN_UNIT / SETTINGS_SCALE;
+            let popup_face = self.theme.semibold_face(pins::CARD_LABEL * pin_scale);
             self.popup_labels[i].text.clone_from(&self.label_texts[i]);
-            self.type_setter
-                .lay_out_ellipsis(&mut self.popup_labels[i], popup_face, column, 1);
+            self.type_setter.lay_out_wrapped(
+                &mut self.popup_labels[i],
+                popup_face,
+                154.0 * pin_scale,
+            );
             let hint_room = match view {
                 RowView::Toggle(_) => inner - toggle_room,
                 _ => inner,
@@ -2381,6 +2618,15 @@ impl SettingsView {
                 .flatten()
                 .map(|tip| tip.request_glyphs(glyphs))
                 .sum::<usize>()
+            + self.toolbar_editor.pending(glyphs)
+            + self
+                .pin_headings
+                .iter()
+                .chain(self.pin_names.iter().map(|(_, line)| line))
+                .chain(self.pin_rows.iter().map(|(line, _)| line))
+                .flat_map(|line| line.layout.glyphs())
+                .filter(|glyph| matches!(glyphs.glyph(GlyphKey::of(glyph)), Glyph::Pending))
+                .count()
             + self
                 .views
                 .iter()
@@ -2417,19 +2663,21 @@ impl SettingsView {
         shapes: &mut ShapeBatch,
         white: AtlasRegion,
         layout: &SettingsLayout,
-        slot: usize,
+        row: usize,
         snapshot: &SettingsSnapshot,
         opacity: f32,
-    ) {
+    ) -> Option<StripPlacement> {
         let (theme, scale) = (self.theme, layout.scale);
-        let rect = layout.inner(slot, STRIP_CELLS);
+        let rect = layout.inner(usize::from(snapshot.slots[row]), STRIP_CELLS);
         let content = layout.content();
         let top = rect.y.max(content.y);
         let bottom = (rect.y + rect.height).min(content.y + content.height);
         if bottom <= top || rect.height <= 0.0 {
-            return;
+            return None;
         }
         let clipped = rect;
+        // A short fade at the viewport edge keeps the scroll reveal and its reverse soft.
+        let opacity = opacity * ((bottom - top) / (rect.height * 0.28)).clamp(0.0, 1.0);
         let hovered = Rect {
             y: top,
             height: bottom - top,
@@ -2459,12 +2707,13 @@ impl SettingsView {
                 )
             });
         }
-        self.strip = Some(StripPlacement {
+        Some(StripPlacement {
+            row,
             rect,
             content,
             opacity,
             hovered,
-        });
+        })
     }
 
     /// Where the sprite strip was drawn by the last [`Self::push`]; `None` when there is no
@@ -2492,6 +2741,35 @@ impl SettingsView {
         pose: Pose,
         white: AtlasRegion,
         now_ns: u64,
+    ) -> PanelLayers {
+        self.push_with_strip(
+            shapes,
+            text,
+            glyphs,
+            width,
+            height,
+            snapshot,
+            pose,
+            white,
+            now_ns,
+            &mut |_, _| {},
+        )
+    }
+
+    /// Draws app-owned artwork in the clipped list, including its outgoing page.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_with_strip(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        width: f32,
+        height: f32,
+        snapshot: &SettingsSnapshot,
+        pose: Pose,
+        white: AtlasRegion,
+        now_ns: u64,
+        artwork: &mut dyn FnMut(&mut ShapeBatch, &StripPlacement),
     ) -> PanelLayers {
         self.strip = None;
         let frame = Frame { width, height };
@@ -2597,18 +2875,9 @@ impl SettingsView {
         // The head's texts follow the page (the title, its path, the search's hint); while a
         // page comes or goes the old ones fade out and slide away as the new ones come in.
         let lines_of = |page: bool, section: usize| -> [&Line; 3] {
-            if page && section == super::TABLET_SECTION {
-                [
-                    &self.keys.tablet[0],
-                    &self.keys.tablet[1],
-                    &self.keys.tablet[2],
-                ]
-            } else if page {
-                [
-                    &self.keys.page_title,
-                    &self.keys.page_path,
-                    &self.keys.page_placeholder,
-                ]
+            if page {
+                let [title, subtitle, placeholder] = &self.keys.pages[super::page_index(section)];
+                [title, subtitle, placeholder]
             } else {
                 [&self.title, &self.subtitle, &self.placeholder]
             }
@@ -3036,6 +3305,7 @@ impl SettingsView {
                     let held = layout.scrolled(ghost.scroll);
                     self.push_list(
                         shapes, text, glyphs, white, &held, &ghost, opacity, now_ns, true, &screen,
+                        artwork,
                     );
                     self.ghost = Some(ghost);
                 }
@@ -3050,6 +3320,7 @@ impl SettingsView {
         let (first_shape, first_text) = (shapes.len(), text.len());
         let out = self.push_list(
             shapes, text, glyphs, white, &layout, snapshot, opacity, now_ns, false, &screen,
+            artwork,
         );
         if fade_in < 1.0 {
             let coming = Affine::about([0.0; 2], 1.0, 0.0, [slide, 0.0]);
@@ -3190,6 +3461,23 @@ impl SettingsView {
         }
     }
 
+    fn pin_press(snapshot: &SettingsSnapshot, now: u64, theme: &Theme) -> Option<(usize, f32)> {
+        let (row, since) = snapshot.pin_feedback?;
+        if theme.animations != Animations::Full {
+            return None;
+        }
+        let t = progress(since, now, Theme::ns(theme.control_slide_ms * 1.5));
+        if t >= 1.0 {
+            return None;
+        }
+        let wave = if t < 0.34 {
+            (t / 0.34).min(1.0)
+        } else {
+            1.0 - ease_out_back((t - 0.34) / 0.66)
+        };
+        Some((row, 1.0 - 0.07 * wave))
+    }
+
     /// The list: section headers, cards and rows of `snapshot` as `layout` places them.
     /// `ghost`: the list that a page transition fades out, drawn as it was and without
     /// touching what the live list animates. Returns what is drawn over the rows' texts.
@@ -3206,6 +3494,7 @@ impl SettingsView {
         now_ns: u64,
         ghost: bool,
         screen: &Rect,
+        artwork: &mut dyn FnMut(&mut ShapeBatch, &StripPlacement),
     ) -> ListLayers {
         let content = layout.content();
         let theme = self.theme;
@@ -3459,7 +3748,10 @@ impl SettingsView {
             self.row_band(snapshot, layout, now_ns)
         };
         let mut row_card = 0_usize;
+        let press = Self::pin_press(snapshot, now_ns, &theme).filter(|_| !ghost);
+        let mut pressed_text = None;
         for i in 0..snapshot.len.min(self.meta.len()) {
+            apply_pin_feedback(text, pressed_text.take());
             let slot = usize::from(snapshot.slots[i]);
             if snapshot.hidden[i] {
                 continue;
@@ -3503,13 +3795,65 @@ impl SettingsView {
                 continue;
             }
             if matches!(self.views[i], RowView::Strip) {
-                if !ghost && layout.touches(slot, cells) {
-                    self.push_strip(shapes, white, layout, slot, snapshot, opacity);
+                if layout.touches(slot, cells) {
+                    if let Some((_, editor)) = snapshot.toolbar_editor.filter(|(row, _)| *row == i)
+                    {
+                        let rect = layout.inner(slot, cells);
+                        draw(
+                            shapes,
+                            white,
+                            &rect,
+                            faded(theme.bg[0], opacity),
+                            Look::Round,
+                            &theme,
+                            scale,
+                        );
+                        let order = editor.order.unwrap_or_else(|| {
+                            crate::toolbar::ToolbarOrder::new([], usize::from(editor.count))
+                        });
+                        let bounds = crate::toolbar::EditorLayout::new(
+                            rect,
+                            layout.content(),
+                            screen.height,
+                            &theme,
+                            &order,
+                            usize::from(editor.count),
+                        );
+                        let label = editor
+                            .selected
+                            .and_then(|pin| self.labels.get(usize::from(editor.pins[pin])));
+                        self.toolbar_editor.push(
+                            shapes,
+                            text,
+                            glyphs,
+                            &editor,
+                            label,
+                            &bounds,
+                            &theme,
+                            opacity,
+                            (!ghost).then_some(snapshot.pointer),
+                            white,
+                            now_ns,
+                        );
+                    } else if let Some(strip) =
+                        self.push_strip(shapes, white, layout, i, snapshot, opacity)
+                    {
+                        artwork(shapes, &strip);
+                        if !ghost {
+                            self.strip = Some(strip);
+                        }
+                    }
                 }
                 continue;
             }
             if !layout.touches(slot, cells) {
                 continue;
+            }
+            if let Some((row, size)) = press
+                && row == i
+            {
+                let centre = layout.inner(slot, cells).centre();
+                pressed_text = Some((text.len(), Affine::about(centre, size, 0.0, [0.0; 2])));
             }
             // The settings of an open filter are rows like any: they fade in with it.
             let opacity = if snapshot.subs[i] == 2 {
@@ -3619,7 +3963,7 @@ impl SettingsView {
             match &mut self.views[i] {
                 RowView::Action(view) => {
                     // A big button: no name above it, its own focus ring and hold bar.
-                    let bounds = ButtonLayout::new(layout.button(slot), scale);
+                    let bounds = ButtonLayout::new(layout.button_g(slot, grow), scale);
                     let mut state = match &snapshot.widgets[i] {
                         RowWidget::Hold(held) => *held,
                         RowWidget::Primary => Button::new(ButtonKind::Primary),
@@ -3639,8 +3983,8 @@ impl SettingsView {
                     if let RowWidget::SkinActions(state) = &snapshot.widgets[i] {
                         view.set_theme(&self.theme);
                         view.push(
-                            shapes, text, glyphs, layout, slot, state, focused, &theme, opacity,
-                            white, now_ns,
+                            shapes, text, glyphs, layout, slot, grow, state, focused, &theme,
+                            opacity, white, now_ns,
                         );
                     }
                     continue;
@@ -3952,6 +4296,7 @@ impl SettingsView {
                 }
             }
         }
+        apply_pin_feedback(text, pressed_text);
         if !ghost && !self.indicator_drawn {
             self.indicator.live = false;
             if band.fade > 0.0 {
@@ -4716,7 +5061,12 @@ impl SettingsView {
         );
         let summary = &self.labels[i];
         let x = square.x + side + pad;
-        let total = nav.title.layout.height() + summary.layout.height();
+        let summary_height = if nav.danger.text.is_empty() {
+            summary.layout.height()
+        } else {
+            summary.layout.height().max(nav.danger.layout.height())
+        };
+        let total = nav.title.layout.height() + summary_height;
         let y = rect.y + (rect.height - total) / 2.0;
         let title = Rect {
             x,
@@ -4735,7 +5085,7 @@ impl SettingsView {
         );
         let sub = Rect {
             y: y + title.height,
-            height: summary.layout.height(),
+            height: summary_height,
             ..title
         };
         push_left(
@@ -4758,21 +5108,24 @@ impl SettingsView {
                 theme,
             );
         }
-        let chevron = &self.keys.chevron;
+        let arrow_size = theme.caption_size * scale;
         let at = Rect {
-            x: rect.x + rect.width - pad - chevron.layout.width(),
-            width: chevron.layout.width(),
+            x: rect.x + rect.width - pad - arrow_size,
+            width: arrow_size,
             ..rect
         };
-        push_left(
+        let first = text.len();
+        icons::push_icon(
             text,
-            chevron,
-            &at,
-            0.0,
-            faded(theme.disabled_text, opacity),
             glyphs,
+            &at,
+            0.85,
+            faded(theme.disabled_text, opacity),
+            icons::Icon::ChevronLeft,
             theme,
         );
+        let turn = Affine::about(at.centre(), 1.0, std::f32::consts::PI, [0.0, 0.0]);
+        text.transform_from(first, &turn, [1.0; 4]);
     }
 
     /// The question about a taken key, in place of the rows.
