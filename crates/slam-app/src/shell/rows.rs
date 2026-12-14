@@ -30,7 +30,7 @@ use slam_ui::hud_layout::Builtin;
 use slam_ui::settings_screen::icons::Icon;
 use slam_ui::song_select::DifficultyInfo;
 use slam_ui::theme::{Animations, ColourScheme, UI_SCALE_RANGE};
-use slam_ui::toolbar::{PinnedStyle, ToolbarStyle};
+use slam_ui::toolbar::{PinnedStyle, ToolbarStyle, ToolbarVisibility};
 use slam_ui::volume::{Edge, MeterStyle};
 use slam_ui::widgets::{ButtonIcon, MAX_SEGMENTS};
 
@@ -456,6 +456,7 @@ pub enum Row {
     ToolbarEditor,
     /// The menus' top toolbar appearance (ADR-0218).
     ToolbarStyle,
+    ToolbarVisibility,
     /// How settings pinned to the toolbar are shown (ADR-0218).
     PinnedStyle,
     /// Toolbar transparency in Glass mode (ADR-0218).
@@ -644,7 +645,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 164] = [
+    pub const ALL: [Row; 165] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -704,6 +705,7 @@ impl Row {
         Row::ToolbarEditorHelp,
         Row::ToolbarEditor,
         Row::ToolbarStyle,
+        Row::ToolbarVisibility,
         Row::PinnedStyle,
         Row::ToolbarTransparency,
         Row::ToolbarBlur,
@@ -949,6 +951,7 @@ impl Row {
             Row::VolumeMeter => Some("settings-general-volume-meter-hint"),
             Row::Design => Some("settings-general-design-hint"),
             Row::ToolbarStyle => Some("settings-general-toolbar-style-hint"),
+            Row::ToolbarVisibility => Some("settings-general-toolbar-visibility-hint"),
             Row::PinnedStyle => Some("settings-general-pinned-style-hint"),
             Row::ToolbarTransparency => Some("settings-general-toolbar-transparency-hint"),
             Row::ToolbarBlur => Some("settings-general-toolbar-blur-hint"),
@@ -1119,6 +1122,7 @@ impl Row {
             | Row::VolumeMeter => "settings-group-menu",
             Row::ToolbarEditorHelp | Row::ToolbarEditor => "settings-group-toolbar-layout",
             Row::ToolbarStyle
+            | Row::ToolbarVisibility
             | Row::PinnedStyle
             | Row::ToolbarTransparency
             | Row::ToolbarBlur
@@ -1272,6 +1276,7 @@ impl Row {
             | Row::GameScale => section::LAYOUT,
             Row::MenuStyle
             | Row::ToolbarStyle
+            | Row::ToolbarVisibility
             | Row::PinnedStyle
             | Row::ToolbarTransparency
             | Row::ToolbarBlur
@@ -1436,6 +1441,7 @@ impl Row {
             Row::VolumeOverlay => "settings-general-volume-overlay",
             Row::VolumeMeter => "settings-general-volume-meter",
             Row::ToolbarStyle => "settings-general-toolbar-style",
+            Row::ToolbarVisibility => "settings-general-toolbar-visibility",
             Row::PinnedStyle => "settings-general-pinned-style",
             Row::ToolbarTransparency => "settings-general-toolbar-transparency",
             Row::ToolbarBlur => "settings-general-toolbar-blur",
@@ -2570,6 +2576,12 @@ impl Rows {
                     .iter()
                     .position(|style| *style == s.general.toolbar_style),
             ),
+            Row::ToolbarVisibility => choice(
+                ToolbarVisibility::ALL.len(),
+                ToolbarVisibility::ALL
+                    .iter()
+                    .position(|mode| *mode == s.general.toolbar_visibility),
+            ),
             Row::PinnedStyle => choice(
                 PinnedStyle::ALL.len(),
                 PinnedStyle::ALL
@@ -2946,6 +2958,11 @@ impl Rows {
             (Row::ToolbarStyle, RowValue::Choice(i)) => {
                 if let Some(style) = ToolbarStyle::ALL.get(i) {
                     settings.general.toolbar_style = *style;
+                }
+            }
+            (Row::ToolbarVisibility, RowValue::Choice(i)) => {
+                if let Some(mode) = ToolbarVisibility::ALL.get(i) {
+                    settings.general.toolbar_visibility = *mode;
                 }
             }
             (Row::PinnedStyle, RowValue::Choice(i)) => {
@@ -3412,6 +3429,10 @@ impl Rows {
                     Row::ToolbarStyle => ToolbarStyle::ALL
                         .iter()
                         .map(|style| text(toolbar_style_key(*style)))
+                        .collect(),
+                    Row::ToolbarVisibility => ToolbarVisibility::ALL
+                        .iter()
+                        .map(|mode| text(mode.label_key()))
                         .collect(),
                     Row::PinnedStyle => PinnedStyle::ALL
                         .iter()

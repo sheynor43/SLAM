@@ -761,6 +761,7 @@ pub struct Theme {
     pub toolbar_gap: f32,
     pub toolbar_fill: Color,
     pub toolbar_style: crate::toolbar::ToolbarStyle,
+    pub toolbar_visibility: crate::toolbar::ToolbarVisibility,
     pub pinned_style: crate::toolbar::PinnedStyle,
     pub toolbar_blur_radius: f32,
     pub toolbar_clock_size: f32,
@@ -1556,6 +1557,7 @@ impl Theme {
             toolbar_gap: 2.0,
             toolbar_fill: p.panel(),
             toolbar_style: crate::toolbar::ToolbarStyle::Solid,
+            toolbar_visibility: crate::toolbar::ToolbarVisibility::Always,
             pinned_style: crate::toolbar::PinnedStyle::default(),
             toolbar_blur_radius: 24.0,
             toolbar_clock_size: typography::LG,
@@ -1957,6 +1959,9 @@ impl Theme {
 
     /// Space above menu content in reference units, including the floating bar's margins.
     pub fn toolbar_extent(&self) -> f32 {
+        if self.toolbar_visibility != crate::toolbar::ToolbarVisibility::Always {
+            return 0.0;
+        }
         let [top, _, bottom, _] = self.toolbar_margins();
         top + self.toolbar_height + bottom
     }

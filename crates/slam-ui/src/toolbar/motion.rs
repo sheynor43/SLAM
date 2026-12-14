@@ -130,7 +130,7 @@ impl Bar {
     }
 
     fn pins_differ(&self, next: &Self) -> bool {
-        self.layout.theme.pinned_style != next.layout.theme.pinned_style
+        self.key() != next.key()
             || self.layout.pin_menu.is_some() != next.layout.pin_menu.is_some()
             || self.frame.pins[..usize::from(self.frame.pin_count).min(MAX_PINS)]
                 != next.frame.pins[..usize::from(next.frame.pin_count).min(MAX_PINS)]
@@ -204,7 +204,7 @@ impl StyleMotion {
                 if moving {
                     for (i, rect) in next.rects.iter_mut().enumerate() {
                         if let (Some(a), Some(b)) = (from.rects[i], *rect)
-                            && (i < 5 || !replace_pins)
+                            && (i < 6 || from.frame.pins[i - 6] == next.frame.pins[i - 6])
                         {
                             *rect = Some(mix_rect(a, b, t));
                         }

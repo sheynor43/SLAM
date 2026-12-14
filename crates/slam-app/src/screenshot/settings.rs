@@ -1905,6 +1905,119 @@ fn toolbar_style_and_throw_motion_frames() {
     .unwrap();
 }
 
+#[test]
+#[ignore = "needs headless OpenGL"]
+fn the_styled_toolbar_lists_and_visibility_controls_render() {
+    use slam_ui::toolbar::ToolbarVisibility;
+
+    let size = Extent::new(1280, 720);
+    let output =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/settings-shots");
+    std::fs::create_dir_all(&output).unwrap();
+    with_headless_gl((size.width, size.height), move |device| {
+        let mut gpu = Gpu::new(device)?;
+        let result = (|| {
+            let fonts = Arc::new(FontRegistry::with_builtin());
+            let save = |device: &mut Gl, gpu: &mut Gpu, scene: &mut Scene, name: &str| {
+                shoot_frame(device, gpu, scene, size)?
+                    .write_png(&output.join(format!("{name}.png")))
+                    .map_err(|error| error.to_string())
+            };
+            for (name, style) in [("glass", ToolbarStyle::Glass), ("fade", ToolbarStyle::Fade)] {
+                let mut config = Settings::default();
+                config.general.toolbar_style = style;
+                let theme = Theme {
+                    background: Color::rgb(0.26, 0.34, 0.48),
+                    ..crate::shell::interface_theme(&config, &config)
+                };
+                let (mut scene, built) = build_in(device, theme, size, "ru")?;
+                let names = built.shell.rows().skins();
+                let mut rows = Rows::new(&config);
+                rows.swap_skins(&mut names.to_vec());
+                let localizer = Localizer::builtin().map_err(|error| error.to_string())?;
+                localizer.set_language("ru").map_err(|error| error.to_string())?;
+                let label = |key| localizer.format(key, None).into_owned();
+                let labels = ToolbarLabels {
+                    pinned: label("toolbar-pinned"),
+                    edit_pins: label("toolbar-edit-pins"),
+                    ..ToolbarLabels::default()
+                };
+                let pins = [Row::CursorSize, Row::Skin];
+                let mut toolbar = Toolbar::new();
+                toolbar.set_pins(&pins.map(|row| row as u16));
+                toolbar.set_menu_label_width(slam_ui::toolbar::pin_menu_label_width(
+                    Arc::clone(&fonts), &theme, &labels.pinned,
+                ));
+                toolbar.show_pin_menu(std::array::from_fn(|i| {
+                    rows.pin_widget(*pins.get(i)?, &config)
+                }), 0);
+                let layout = ToolbarLayout::with_order(
+                    size.width as f32, size.height as f32, &theme, pins.len(), [false; MAX_PINS],
+                    toolbar.menu_label_width(), &slam_ui::toolbar::ToolbarOrder::new([], pins.len()),
+                );
+                let [x, y] = layout.row(1, 0.0).widget(0).centre();
+                toolbar.press(x, y, &layout);
+                let frame = toolbar.frame(true, 13 * 60 + 58);
+                assert!(matches!(frame.pin_widgets[1],
+                    Some(slam_ui::settings_screen::RowWidget::Dropdown(choice)) if choice.is_open()));
+                scene.toolbar = Some((ToolbarView::new(Arc::clone(&fonts), theme, &labels), frame));
+                save(device, &mut gpu, &mut scene, &format!("toolbar-list-{name}"))?;
+            }
+
+            for language in ["en", "ru"] {
+                let mut config = Settings::default();
+                config.general.toolbar_visibility = ToolbarVisibility::AutoHide;
+                let theme = crate::shell::interface_theme(&config, &config);
+                let (mut scene, _) = build_in(device, theme, size, language)?;
+                let localizer = Arc::new(Localizer::builtin().map_err(|error| error.to_string())?);
+                localizer.set_language(language).map_err(|error| error.to_string())?;
+                let labels = ToolbarLabels::default();
+                let mut driver = Driver {
+                    shell: ShellState::new(theme, size.width as f32, size.height as f32, 1.0)
+                        .with_settings(config)
+                        .with_fonts(Arc::clone(&fonts)),
+                    now: 0,
+                };
+                driver.shell.disable_tablet_daemon();
+                driver.shell.set_localizer(localizer);
+                let mut snapshot = ShellSnapshot::default();
+                driver.tick(&[mouse(640.0, 1.0)], &mut snapshot);
+                driver.settle(&mut snapshot);
+                assert_eq!(snapshot.toolbar.slide, 1.0);
+                if language == "ru" {
+                    driver.tick(&[mouse(640.0, 240.0)], &mut snapshot);
+                    for _ in 0..49 {
+                        driver.tick(&[], &mut snapshot);
+                    }
+                    assert!(snapshot.toolbar.slide > 0.0 && snapshot.toolbar.slide < 1.0);
+                    scene.clock = driver.now;
+                    scene.toolbar = Some((
+                        ToolbarView::new(Arc::clone(&fonts), theme, &labels),
+                        snapshot.toolbar,
+                    ));
+                    save(device, &mut gpu, &mut scene, "toolbar-auto-hiding")?;
+                }
+                driver.tick(
+                    &[key(KEY_LEFT_CTRL, true), key(18, true), key(18, false), key(KEY_LEFT_CTRL, false)],
+                    &mut snapshot,
+                );
+                driver.focus_row(Row::Design, &mut snapshot)?;
+                driver.press(&[KEY_ENTER], &mut snapshot);
+                driver.focus_page_row(Row::ToolbarVisibility, &mut snapshot)?;
+                driver.settle(&mut snapshot);
+                scene.toolbar = None;
+                scene.snapshot = snapshot;
+                scene.clock = driver.now;
+                save(device, &mut gpu, &mut scene, &format!("toolbar-visibility-{language}"))?;
+            }
+            Ok(())
+        })();
+        gpu.destroy(device);
+        result
+    })
+    .unwrap();
+}
+
 /// The views and the shell for `theme`.
 fn build(device: &mut Gl, theme: Theme, size: Extent) -> Result<(Scene, Driver), String> {
     build_in(device, theme, size, "en")

@@ -19,6 +19,7 @@ use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::settings_screen::icons::{Icon, push_icon};
 use crate::theme::{Animations, Theme, faded};
+use crate::toolbar::surfaces;
 use slam_render::Color;
 
 /// What a dropdown understands.
@@ -707,7 +708,11 @@ impl DropdownView {
         };
         let s = layout.scale;
         let boxed = faded(box_fill, opacity);
-        draw(shapes, white, &layout.bounds, boxed, Look::Round, theme, s);
+        if layout.compact {
+            surfaces::button(shapes, white, &layout.bounds, boxed, theme, s);
+        } else {
+            draw(shapes, white, &layout.bounds, boxed, Look::Round, theme, s);
+        }
         if state.focused {
             push_focus_ring(shapes, white, &layout.bounds, theme, s, opacity);
         }
@@ -847,7 +852,7 @@ impl DropdownView {
             y: rect.y + dy,
             ..rect
         };
-        // Opaque: the rows it lies over keep drawn behind it and must not show through.
+        // Toolbar lists use the panel material with a dense fill under their text.
         let popup = faded(
             Color {
                 a: 1.0,
@@ -855,7 +860,23 @@ impl DropdownView {
             },
             opacity,
         );
-        draw(shapes, white, &moved(list), popup, Look::Panel, theme, s);
+        if layout.compact {
+            let rect = moved(list);
+            let plate = slam_render::shape::Shape {
+                radius: theme.panel_radius * s,
+                ..slam_render::shape::Shape::new(
+                    white.texture,
+                    white.uv,
+                    [rect.x, rect.y],
+                    [rect.width, rect.height],
+                    popup,
+                )
+            };
+            surfaces::fill(shapes, &plate, surfaces::Surface::Popup, theme);
+            surfaces::rim(shapes, &plate, theme, s);
+        } else {
+            draw(shapes, white, &moved(list), popup, Look::Panel, theme, s);
+        }
         let options = if layout.compact && !self.pin_options.is_empty() {
             let width = (layout.option(0).width - 4.5 * pad).max(0.0);
             if self.pin_layout != Some((s, width)) {
@@ -890,15 +911,12 @@ impl DropdownView {
             let opacity = opacity * fade;
             let selected = layout.compact && i == state.selected;
             if i == state.highlight || selected {
-                draw(
-                    shapes,
-                    white,
-                    &rect,
-                    faded(theme.button_hover_fill, opacity),
-                    Look::Round,
-                    theme,
-                    s,
-                );
+                let fill = faded(theme.button_hover_fill, opacity);
+                if layout.compact {
+                    surfaces::button(shapes, white, &rect, fill, theme, s);
+                } else {
+                    draw(shapes, white, &rect, fill, Look::Round, theme, s);
+                }
             }
             if selected {
                 let mark = Rect {

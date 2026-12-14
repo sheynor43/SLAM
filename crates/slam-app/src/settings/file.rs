@@ -566,6 +566,24 @@ fn from_table(mut table: Table) -> Loaded {
             )),
         }
     }
+    let mut toolbar_visibility: Option<String> = None;
+    cx.opt(
+        &mut general,
+        "general",
+        "toolbar_visibility",
+        &mut toolbar_visibility,
+    );
+    if let Some(name) = toolbar_visibility {
+        match slam_ui::toolbar::ToolbarVisibility::ALL
+            .into_iter()
+            .find(|mode| mode.name() == name)
+        {
+            Some(mode) => settings.general.toolbar_visibility = mode,
+            None => cx.warn(format!(
+                "general.toolbar_visibility: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
     let mut pinned_style: Option<String> = None;
     cx.opt(&mut general, "general", "pinned_style", &mut pinned_style);
     if let Some(name) = pinned_style {

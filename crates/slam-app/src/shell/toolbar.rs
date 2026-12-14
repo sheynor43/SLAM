@@ -7,7 +7,7 @@
 use slam_ui::settings_screen::{RowValue, route_value};
 use slam_ui::toolbar::{
     MAX_PINS, NowPlayingFrame, NowPlayingText, PinnedStyle, PlayerAction, Target, ToolbarEvent,
-    ToolbarFrame, ToolbarLayout,
+    ToolbarFrame, ToolbarLayout, ToolbarVisibility,
 };
 
 use super::*;
@@ -91,10 +91,10 @@ impl ShellState {
         })
     }
 
-    /// Whether the toolbar is wanted in view: on the song select and the main menu, not in
+    /// Whether this screen can show the toolbar: on the song select and the main menu, not in
     /// the play and not on the results (ADR-0178). Over the intro it comes in when the
     /// black starts to fade, with the menu, so it is there as the menu is.
-    pub(super) fn toolbar_wanted(&self, now_ns: u64) -> bool {
+    fn toolbar_available(&self, now_ns: u64) -> bool {
         let screen = !matches!(
             self.stack.top(),
             AppScreen::Play(_) | AppScreen::Results(_) | AppScreen::Loader(_)
@@ -103,7 +103,52 @@ impl ShellState {
             Some(intro) => intro.reveal_at().is_some_and(|at| now_ns >= at),
             None => true,
         };
-        screen && revealed
+        screen
+            && revealed
+            && self.live_settings().general.toolbar_visibility != ToolbarVisibility::Off
+    }
+
+    pub(super) fn toolbar_wanted(&self, now_ns: u64) -> bool {
+        self.toolbar_available(now_ns)
+            && (self.live_settings().general.toolbar_visibility != ToolbarVisibility::AutoHide
+                || now_ns < self.toolbar_auto_until)
+    }
+
+    fn toolbar_input_layout(&self) -> ToolbarLayout {
+        let layout = self.toolbar_layout();
+        if self.live_settings().general.toolbar_visibility == ToolbarVisibility::AutoHide {
+            layout.shifted_y(-self.toolbar_slide.hidden_share() * layout.height())
+        } else {
+            layout
+        }
+    }
+
+    fn update_toolbar_auto_hide(&mut self, now_ns: u64) {
+        const HIDE_DELAY_NS: u64 = 360_000_000;
+        if self.live_settings().general.toolbar_visibility != ToolbarVisibility::AutoHide
+            || !self.toolbar_available(now_ns)
+        {
+            self.toolbar_auto_until = 0;
+            return;
+        }
+        let layout = self.toolbar_input_layout();
+        let engaged = self.toolbar.holds_auto_hide(&layout)
+            || (self.toolbar_drag.is_some() && !self.settings_open());
+        let pointer = match &self.pointer {
+            Some(pointer) => pointer
+                .position()
+                .map(|pos| pos.map(|v| v * self.pixels_per_point)),
+            None => self.toolbar_pointer_seen.then_some(self.cursor),
+        };
+        let over = !self.settings_open()
+            && pointer.is_some_and(|[x, y]| {
+                let at_edge = (0.0..self.size[0]).contains(&x)
+                    && (0.0..=(3.0 * self.pixels_per_point).max(2.0)).contains(&y);
+                at_edge || self.toolbar_slide.value() > 0.0 && layout.bar.contains(x, y)
+            });
+        if engaged || over {
+            self.toolbar_auto_until = now_ns.saturating_add(HIDE_DELAY_NS);
+        }
     }
 
     /// How far in the toolbar is while a screen transition runs: the opacity of the layers
@@ -246,14 +291,23 @@ impl ShellState {
     /// event: a press on the bar or its popup, Escape with a popup open, the wheel over its
     /// dropdown list.
     pub(super) fn toolbar_input(&mut self, kind: InputKind, now_ns: u64) -> bool {
-        if !self.toolbar_wanted(now_ns) || self.intro.is_some() || self.settings_open() {
+        if let InputKind::MouseMove { x, y } = kind {
+            self.cursor = [x * self.pixels_per_point, y * self.pixels_per_point];
+            self.toolbar_pointer_seen = true;
+        }
+        self.update_toolbar_auto_hide(now_ns);
+        if !self.toolbar_wanted(now_ns)
+            || self.intro.is_some()
+            || self.settings_open()
+            || (self.live_settings().general.toolbar_visibility == ToolbarVisibility::AutoHide
+                && self.toolbar_slide.value() <= 0.0)
+        {
             return false;
         }
         self.sync_open_pins(now_ns);
-        let layout = self.toolbar_layout();
+        let layout = self.toolbar_input_layout();
         let event = match kind {
-            InputKind::MouseMove { x, y } => {
-                self.cursor = [x * self.pixels_per_point, y * self.pixels_per_point];
+            InputKind::MouseMove { .. } => {
                 let [x, y] = self.cursor;
                 // A slider's drag goes on; the screens under the bar see the move too.
                 if let Some(event) = self.toolbar.pointer(x, y, &layout) {
@@ -379,7 +433,7 @@ impl ShellState {
             ToolbarEvent::OpenPopup { pin } => self.open_popup(pin, now_ns),
             ToolbarEvent::OpenInline { pin, x, y } => {
                 self.open_popup(pin, now_ns);
-                let layout = self.toolbar_layout();
+                let layout = self.toolbar_input_layout();
                 if self.toolbar.popup_open()
                     && let Some(ToolbarEvent::Changed { row, value }) =
                         self.toolbar.press(x, y, &layout)
@@ -600,6 +654,7 @@ impl ShellState {
     /// One tick of the toolbar: closes a popup the screen went from under, keeps the clock,
     /// and writes the frame. Does not allocate.
     pub(super) fn tick_toolbar(&mut self, now_ns: u64, snapshot: &mut ShellSnapshot) {
+        self.update_toolbar_auto_hide(now_ns);
         let wanted = self.toolbar_wanted(now_ns);
         if self.toolbar.popup_open()
             && self.toolbar.pin_menu_open() != self.toolbar_layout().pin_menu.is_some()
@@ -618,14 +673,19 @@ impl ShellState {
         // While screens change, the bar follows their transition (ADR-0126): it goes with
         // the leaving screen into a play and comes with the arriving one; elsewhere it
         // runs its own slide.
-        let followed = self.toolbar_transition(now_ns);
+        let followed =
+            if self.live_settings().general.toolbar_visibility == ToolbarVisibility::Always {
+                self.toolbar_transition(now_ns)
+            } else {
+                None
+            };
         let slide = match followed {
             Some(value) => self.toolbar_slide.follow(value, wanted),
             None => self.toolbar_slide.update(wanted, now_ns, &self.theme),
         };
         self.refresh_now_text();
-        if self.settings_open() {
-            // The panel covers the bar: nothing under the pointer.
+        if !wanted || self.settings_open() {
+            // A hiding bar and a covered bar no longer have anything under the pointer.
             let layout = self.toolbar_layout();
             self.toolbar.pointer(-1.0, -1.0, &layout);
         }

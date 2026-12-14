@@ -179,7 +179,7 @@ impl ShellState {
             && self.toolbar_wanted(now_ns)
             && self.intro.is_none()
         {
-            let Some(item) = self.toolbar_layout().drag_target(x, y) else {
+            let Some(item) = self.toolbar_input_layout().drag_target(x, y) else {
                 return false;
             };
             self.close_popup();
@@ -218,7 +218,7 @@ impl ShellState {
         let [x, y] = self.cursor;
         let (drop, outside, rect) = match drag.surface {
             Surface::Bar if !self.settings_open() && self.toolbar_wanted(now_ns) => {
-                let layout = self.toolbar_layout();
+                let layout = self.toolbar_input_layout();
                 (
                     layout.drop_anchor(x, y),
                     !layout.bar.contains(x, y),

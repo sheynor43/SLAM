@@ -34,6 +34,7 @@ pub use motion::ThrownPin;
 use motion::{Fill, StyleMotion};
 mod order;
 mod player;
+pub(crate) mod surfaces;
 pub(crate) use editor::EditorView;
 pub use editor::{EDITOR_EXTRA_CELLS, EditorFrame, EditorLayout};
 pub use order::{Slot, ToolbarOrder};
@@ -211,6 +212,34 @@ pub enum ToolbarStyle {
 
 impl ToolbarStyle {
     pub const ALL: [Self; 4] = [Self::Solid, Self::Glass, Self::Floating, Self::Fade];
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolbarVisibility {
+    #[default]
+    Always,
+    AutoHide,
+    Off,
+}
+
+impl ToolbarVisibility {
+    pub const ALL: [Self; 3] = [Self::Always, Self::AutoHide, Self::Off];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Always => "always",
+            Self::AutoHide => "auto_hide",
+            Self::Off => "off",
+        }
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::Always => "settings-option-toolbar-visibility-always",
+            Self::AutoHide => "settings-option-toolbar-visibility-auto-hide",
+            Self::Off => "settings-option-toolbar-visibility-off",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -535,6 +564,27 @@ impl ToolbarLayout {
         } else {
             Some((Slot::Item(item), x >= rect.x + rect.width * 0.5))
         }
+    }
+
+    /// Input follows the toolbar while it moves above the window.
+    pub fn shifted_y(mut self, dy: f32) -> Self {
+        self.bar.y += dy;
+        for rect in [
+            &mut self.settings,
+            &mut self.home,
+            &mut self.player,
+            &mut self.clock,
+            &mut self.notifications,
+        ] {
+            rect.y += dy;
+        }
+        if let Some(menu) = &mut self.pin_menu {
+            menu.y += dy;
+        }
+        for rect in &mut self.pins[..self.pin_count] {
+            rect.y += dy;
+        }
+        self
     }
 
     /// The bottom edge of the visible bar, in window pixels.
@@ -923,6 +973,14 @@ impl Slide {
         value
     }
 
+    pub fn value(&self) -> f32 {
+        self.now
+    }
+
+    pub fn hidden_share(&self) -> f32 {
+        1.0 - ease_out_quint(self.now.clamp(0.0, 1.0))
+    }
+
     /// Moves towards `shown` at `now_ns`; a change of direction turns from where it is.
     /// Returns how far in the bar is.
     pub fn update(&mut self, shown: bool, now_ns: u64, theme: &Theme) -> f32 {
@@ -933,10 +991,10 @@ impl Slide {
             self.since_ns = now_ns;
         }
         let ms = (f64::from(theme.toolbar_slide_ms.max(0.0)) * 1e6) as u64;
-        let t = if theme.effects {
-            progress(self.since_ns, now_ns, ms)
-        } else {
+        let t = if theme.animations == Animations::Off {
             1.0
+        } else {
+            progress(self.since_ns, now_ns, ms)
         };
         self.now = self.from + (self.to - self.from) * t;
         self.now
@@ -1016,6 +1074,17 @@ impl Toolbar {
 
     pub fn popup_open(&self) -> bool {
         self.popup.is_some() || self.pin_menu.is_some()
+    }
+
+    /// Confirmed popovers and a slider in use keep an auto-hidden toolbar open.
+    pub fn holds_auto_hide(&self, layout: &ToolbarLayout) -> bool {
+        self.pin_menu.is_some()
+            || self.player_open()
+            || self.popup.is_some_and(|popup| {
+                !layout.has_inline(usize::from(popup.pin))
+                    || matches!(popup.widget, RowWidget::Slider(slider)
+                        if slider.is_dragging() || slider.is_editing())
+            })
     }
 
     pub fn pin_menu_open(&self) -> bool {
@@ -2295,7 +2364,7 @@ impl ToolbarView {
                         hovered, white,
                     );
                 } else {
-                    if active || hovered {
+                    if active || hovered || shows_idle_surface(theme.toolbar_style) {
                         push_pin_plate(shapes, white, plate, &compact, design, active, hovered);
                     }
                     icons::push_icon(
@@ -2320,16 +2389,14 @@ impl ToolbarView {
             Target::Player => icons::NOTE,
             Target::Notifications => icons::Icon::Bell,
         };
-        if hovered || (item == Target::Player && frame.player.is_some()) {
-            draw(
-                shapes,
-                white,
-                &plate,
-                theme.button_hover_fill,
-                Look::Round,
-                &theme,
-                layout.scale,
-            );
+        let active = hovered || (item == Target::Player && frame.player.is_some());
+        if active || shows_idle_surface(theme.toolbar_style) {
+            let colour = if active {
+                theme.button_hover_fill
+            } else {
+                faded(theme.bg[3], 0.28)
+            };
+            surfaces::button(shapes, white, &plate, colour, &compact, design);
         }
         icons::push_icon(
             text,
@@ -2482,15 +2549,7 @@ impl ToolbarView {
             );
         }
         if self.edit_pins.layout.width() + 2.0 * scale <= edit.width {
-            draw(
-                shapes,
-                white,
-                &edit,
-                faded(theme.bg[3], t),
-                Look::Round,
-                &theme,
-                scale,
-            );
+            surfaces::button(shapes, white, &edit, faded(theme.bg[3], t), &theme, scale);
             push_left(
                 text,
                 &self.edit_pins,
@@ -2539,15 +2598,7 @@ impl ToolbarView {
                     a: 0.016 * t,
                     ..Color::WHITE
                 };
-                draw(
-                    shapes,
-                    white,
-                    &plate,
-                    wash,
-                    Look::Radius(9.0),
-                    &theme,
-                    scale,
-                );
+                surfaces::button(shapes, white, &plate, wash, &theme, scale);
                 let icon = Rect {
                     x: bounds.x + 7.0 * scale,
                     width: 22.0 * scale,
@@ -2616,12 +2667,11 @@ impl ToolbarView {
             width,
             height: (theme.widget_height * layout.scale * 0.8).max(size[1] + pad / 2.0),
         };
-        draw(
+        surfaces::button(
             shapes,
             white,
             &plate,
             theme.widget_popup_fill,
-            Look::Round,
             theme,
             layout.scale,
         );
@@ -2764,7 +2814,8 @@ fn push_popup_plate(
         )
     };
     push_shadow(shapes, &plate, theme, scale, opacity);
-    shapes.push_shape(&plate);
+    surfaces::fill(shapes, &plate, surfaces::Surface::Popup, theme);
+    surfaces::rim(shapes, &plate, theme, scale);
 }
 
 fn pin_plate(rect: Rect, scale: f32) -> Rect {
@@ -2800,7 +2851,10 @@ fn push_pin_plate(
             fill,
         )
     };
-    shapes.push_shape(&plate);
+    surfaces::fill(shapes, &plate, surfaces::Surface::Button, theme);
+    if !active {
+        surfaces::rim(shapes, &plate, theme, scale);
+    }
     if active {
         shapes.push_shape(&Shape {
             outline: scale,
@@ -2808,6 +2862,10 @@ fn push_pin_plate(
             ..plate
         });
     }
+}
+
+fn shows_idle_surface(style: ToolbarStyle) -> bool {
+    matches!(style, ToolbarStyle::Fade | ToolbarStyle::Glass)
 }
 
 fn inset_item(rect: Rect, scale: f32, gap: f32) -> Rect {

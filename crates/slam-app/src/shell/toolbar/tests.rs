@@ -118,6 +118,110 @@ fn the_design_settings_keep_glass_and_pins_independent() {
 }
 
 #[test]
+fn disabling_the_toolbar_slides_it_out_and_keeps_settings_accessible() {
+    use slam_ui::toolbar::ToolbarVisibility;
+    let mut s = state(&[VOLUME]);
+    let mut snap = ShellSnapshot::default();
+    s.tick(0, &[], &mut snap);
+    s.tick(LATER, &[], &mut snap);
+    assert_eq!(snap.toolbar.slide, 1.0);
+
+    s.settings.general.toolbar_visibility = ToolbarVisibility::Off;
+    s.tick(LATER + 1, &[], &mut snap);
+    assert!(snap.toolbar.visible);
+    let mid = LATER + 200_000_000;
+    s.tick(mid, &[], &mut snap);
+    assert!(snap.toolbar.slide > 0.0 && snap.toolbar.slide < 1.0);
+    s.tick(2 * LATER, &[], &mut snap);
+    assert!(!snap.toolbar.visible);
+    let gear = s.toolbar_layout().settings.centre();
+    click(&mut s, &mut snap, 2 * LATER + 1, gear);
+    assert!(!s.settings_open(), "the hidden gear must not take input");
+    s.toggle_settings(2 * LATER + 2);
+    assert!(s.settings_open());
+    assert_eq!(
+        interface_theme(s.live_settings(), s.settings()).toolbar_extent(),
+        0.0
+    );
+}
+
+#[test]
+fn the_auto_hidden_toolbar_reveals_from_the_edge_and_waits_for_its_popup() {
+    use slam_ui::toolbar::ToolbarVisibility;
+    let mut settings = settings(&[Row::Skin.name()]);
+    settings.general.toolbar_visibility = ToolbarVisibility::AutoHide;
+    let theme = interface_theme(&settings, &settings);
+    let mut s = ShellState::new(theme, 1280.0, 720.0, 1.0)
+        .with_settings(settings)
+        .with_skins(vec!["Example".into()]);
+    let mut snap = ShellSnapshot::default();
+    s.tick(0, &[], &mut snap);
+    s.tick(LATER, &[at(640.0, 20.0)], &mut snap);
+    assert!(!snap.toolbar.visible, "only the edge reveals it");
+    s.tick(2 * LATER, &[at(640.0, 1.0)], &mut snap);
+    s.tick(2 * LATER + 200_000_000, &[], &mut snap);
+    assert!(snap.toolbar.visible && snap.toolbar.slide > 0.0 && snap.toolbar.slide < 1.0);
+    s.tick(3 * LATER, &[], &mut snap);
+    assert_eq!(snap.toolbar.slide, 1.0);
+
+    click_pin(&mut s, &mut snap, 3 * LATER + 1, 0);
+    let choice = s
+        .toolbar_layout()
+        .row(0, 0.0)
+        .dropdown_at(0, 2)
+        .bounds
+        .centre();
+    click(&mut s, &mut snap, 3 * LATER + 2, choice);
+    assert!(
+        matches!(snap.toolbar.popup.unwrap().widget, RowWidget::Dropdown(choice) if choice.is_open())
+    );
+    s.tick(4 * LATER, &[at(640.0, 350.0)], &mut snap);
+    s.tick(5 * LATER, &[], &mut snap);
+    assert_eq!(snap.toolbar.slide, 1.0, "the open pin holds the bar");
+    s.tick(5 * LATER + 1, &[key(KEY_ESCAPE)], &mut snap);
+    assert!(
+        matches!(snap.toolbar.popup.unwrap().widget, RowWidget::Dropdown(choice) if !choice.is_open())
+    );
+    s.tick(5 * LATER + 2, &[key(KEY_ESCAPE)], &mut snap);
+    assert!(snap.toolbar.popup.is_none());
+    s.tick(6 * LATER, &[], &mut snap);
+    s.tick(6 * LATER + 200_000_000, &[], &mut snap);
+    assert!(snap.toolbar.slide > 0.0 && snap.toolbar.slide < 1.0);
+    s.tick(7 * LATER, &[], &mut snap);
+    assert!(!snap.toolbar.visible);
+
+    s.tick(8 * LATER, &[at(640.0, 1.0)], &mut snap);
+    s.tick(9 * LATER, &[], &mut snap);
+    let player = s.toolbar_layout().player.centre();
+    click(&mut s, &mut snap, 9 * LATER + 1, player);
+    s.tick(10 * LATER, &[at(160.0, 420.0)], &mut snap);
+    s.tick(11 * LATER, &[], &mut snap);
+    assert_eq!(snap.toolbar.slide, 1.0);
+    assert!(snap.toolbar.player.is_some());
+}
+
+#[test]
+fn moving_outside_the_window_releases_auto_hide() {
+    use slam_ui::toolbar::ToolbarVisibility;
+    let mut settings = Settings::default();
+    settings.general.toolbar_visibility = ToolbarVisibility::AutoHide;
+    let theme = interface_theme(&settings, &settings);
+    let pointer = slam_input::PointerWatch::default();
+    let mut s = ShellState::new(theme, 1280.0, 720.0, 1.0)
+        .with_settings(settings)
+        .with_pointer(pointer.clone());
+    let mut snap = ShellSnapshot::default();
+    pointer.record_move(640.0, 1.0);
+    s.tick(0, &[], &mut snap);
+    s.tick(LATER, &[], &mut snap);
+    assert_eq!(snap.toolbar.slide, 1.0);
+    pointer.record_outside(true);
+    s.tick(2 * LATER, &[], &mut snap);
+    s.tick(3 * LATER, &[], &mut snap);
+    assert!(!snap.toolbar.visible);
+}
+
+#[test]
 fn the_toolbar_geometry_follows_live_settings() {
     let committed = Settings::default();
     let mut live = committed.clone();

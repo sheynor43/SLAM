@@ -1716,6 +1716,35 @@ fn assert_toolbar_float_setting(
 }
 
 #[test]
+fn toolbar_visibility_round_trips_and_defaults_to_always() {
+    use slam_ui::toolbar::ToolbarVisibility;
+    assert_eq!(
+        Settings::default().general.toolbar_visibility,
+        ToolbarVisibility::Always
+    );
+    for mode in ToolbarVisibility::ALL {
+        let config = format!("[general]\ntoolbar_visibility = \"{}\"\n", mode.name());
+        let loaded = file::from_toml_str(&config);
+        assert_eq!(loaded.status, LoadStatus::Ok);
+        assert_eq!(loaded.settings.general.toolbar_visibility, mode);
+        let text = toml::to_string(&loaded.settings).unwrap();
+        assert_eq!(
+            file::from_toml_str(&text)
+                .settings
+                .general
+                .toolbar_visibility,
+            mode
+        );
+    }
+    let unknown = file::from_toml_str("[general]\ntoolbar_visibility = \"invalid\"");
+    assert_eq!(unknown.status, LoadStatus::Recovered);
+    assert_eq!(
+        unknown.settings.general.toolbar_visibility,
+        ToolbarVisibility::Always
+    );
+}
+
+#[test]
 fn toolbar_height_setting_round_trips_and_validates() {
     assert_toolbar_float_setting("toolbar_height", 40.0, 57.0, 28.0, 80.0, |s| {
         s.general.toolbar_height

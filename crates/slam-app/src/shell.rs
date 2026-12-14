@@ -551,6 +551,8 @@ pub struct ShellState {
     /// texts of its set (by the set's key) and what the player asked for since the shell
     /// last took it.
     toolbar_slide: slam_ui::toolbar::Slide,
+    toolbar_auto_until: u64,
+    toolbar_pointer_seen: bool,
     now_playing: slam_ui::toolbar::NowPlayingFrame,
     now_text: slam_ui::toolbar::NowPlayingText,
     now_key: Option<u64>,
@@ -764,6 +766,8 @@ impl ShellState {
             clock: slam_ui::toolbar::NO_CLOCK,
             clock_at_ns: 0,
             toolbar_slide: slam_ui::toolbar::Slide::default(),
+            toolbar_auto_until: 0,
+            toolbar_pointer_seen: false,
             now_playing: slam_ui::toolbar::NowPlayingFrame::default(),
             now_text: slam_ui::toolbar::NowPlayingText::default(),
             now_key: None,
@@ -7250,6 +7254,7 @@ pub fn interface_theme(live: &Settings, committed: &Settings) -> Theme {
         0.0
     };
     theme.toolbar_style = general.toolbar_style;
+    theme.toolbar_visibility = general.toolbar_visibility;
     theme.pinned_style = general.pinned_style;
     theme.toolbar_height = general.toolbar_height as f32;
     theme.toolbar_icon_share = general.toolbar_icon_size as f32;

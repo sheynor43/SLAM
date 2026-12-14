@@ -17,7 +17,9 @@ use slam_play::{BackgroundSettings, FpsCorner, FpsMode};
 use slam_ui::cursor::CursorStyle;
 use slam_ui::song_select::DifficultyInfo;
 use slam_ui::theme::{Animations, ColourScheme};
-use slam_ui::toolbar::{DEFAULT_BLUR, DEFAULT_TRANSPARENCY, PinnedStyle, ToolbarStyle};
+use slam_ui::toolbar::{
+    DEFAULT_BLUR, DEFAULT_TRANSPARENCY, PinnedStyle, ToolbarStyle, ToolbarVisibility,
+};
 use slam_ui::volume::{Edge, MeterStyle};
 
 use super::keys;
@@ -200,6 +202,8 @@ pub struct General {
     /// The appearance of the menus' top toolbar (ADR-0218). Applies live.
     #[serde(serialize_with = "serialize_toolbar_style")]
     pub toolbar_style: ToolbarStyle,
+    #[serde(serialize_with = "serialize_toolbar_visibility")]
+    pub toolbar_visibility: ToolbarVisibility,
     /// How settings pinned to the toolbar are shown (ADR-0218). Applies live.
     #[serde(serialize_with = "serialize_pinned_style")]
     pub pinned_style: PinnedStyle,
@@ -272,6 +276,7 @@ impl Default for General {
             pinned_icons: BTreeMap::new(),
             toolbar_order: Vec::new(),
             toolbar_style: ToolbarStyle::default(),
+            toolbar_visibility: ToolbarVisibility::default(),
             pinned_style: PinnedStyle::default(),
             toolbar_transparency: DEFAULT_TRANSPARENCY,
             toolbar_blur: DEFAULT_BLUR,
@@ -313,6 +318,13 @@ pub(super) fn toolbar_style_from_name(name: &str) -> Option<ToolbarStyle> {
         "fade" => Some(ToolbarStyle::Fade),
         _ => None,
     }
+}
+
+fn serialize_toolbar_visibility<S: Serializer>(
+    visibility: &ToolbarVisibility,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(visibility.name())
 }
 
 fn serialize_pinned_style<S: Serializer>(
