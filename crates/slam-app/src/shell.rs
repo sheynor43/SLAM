@@ -529,6 +529,7 @@ pub struct ShellState {
     /// (`editing`) to commit on closing, and the clock it shows: minutes into the local day,
     /// read again at `clock_at_ns`.
     toolbar: slam_ui::toolbar::Toolbar,
+    toolbar_chip_text: slam_ui::toolbar::ChipTextWidths,
     toolbar_drag: Option<toolbar::Drag>,
     toolbar_selected_pin: Option<u16>,
     toolbar_pin_pulse: Option<(u16, u64)>,
@@ -747,6 +748,7 @@ impl ShellState {
             toast_text: slam_ui::toast::ToastText::default(),
             skin_rng: now_ns() | 1,
             toolbar: slam_ui::toolbar::Toolbar::new(),
+            toolbar_chip_text: slam_ui::toolbar::ChipTextWidths::default(),
             toolbar_drag: None,
             toolbar_selected_pin: None,
             toolbar_pin_pulse: None,
@@ -1129,6 +1131,7 @@ impl ShellState {
     /// would (ADR-0064): the screenshots' skin list.
     pub fn with_skins(mut self, mut skins: Vec<String>) -> ShellState {
         self.rows.swap_skins(&mut skins);
+        self.measure_pin_menu();
         self
     }
 
@@ -1247,6 +1250,7 @@ impl ShellState {
             &self.theme,
         ));
         self.fonts = Some(fonts);
+        self.measure_pin_menu();
         self
     }
 
@@ -1321,6 +1325,7 @@ impl ShellState {
     pub fn set_devices(&mut self, list: &mut DeviceList) {
         self.rows
             .set_devices(std::mem::take(&mut list.devices), list.saved.as_deref());
+        self.measure_pin_menu();
         if let Some(panel) = &mut self.panel {
             let settings = self.editing.as_ref().unwrap_or(&self.settings);
             let (options, selected) = self.rows.device_choice(settings);
@@ -2826,6 +2831,7 @@ impl ShellState {
             })
             .collect();
         link.give_back(lists);
+        self.measure_pin_menu();
         self.otd.set_displays(infos);
         if self.panel.is_some() {
             // New names may wrap differently.
@@ -3055,6 +3061,7 @@ impl ShellState {
     fn change_folder(&mut self, change: &mut FolderChange) {
         std::mem::swap(&mut self.settings.paths.songs, &mut change.songs);
         self.rows.swap_skins(&mut change.skins);
+        self.measure_pin_menu();
         self.refresh_skin_panel(change.texts.as_mut());
     }
 
@@ -7221,6 +7228,9 @@ pub fn interface_theme(live: &Settings, committed: &Settings) -> Theme {
     theme.pinned_style = general.pinned_style;
     theme.toolbar_height = general.toolbar_height as f32;
     theme.toolbar_icon_share = general.toolbar_icon_size as f32;
+    theme.toolbar_chip_width = general.toolbar_chip_width as f32;
+    theme.toolbar_popup_width = general.toolbar_popup_width as f32;
+    theme.toolbar_popup_height = general.toolbar_popup_height as f32;
     theme.toolbar_floating_margins = [
         general.toolbar_margin_top as f32,
         general.toolbar_margin_right as f32,

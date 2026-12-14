@@ -772,6 +772,76 @@ fn the_1080p_pins_scale_the_approved_preview_dimensions() {
         2,
     );
     assert!((menu.popup(0).width - 390.0 * ratio).abs() < 0.01);
-    let menu_width = menu.player.width + (DEFAULT_PIN_MENU_LABEL_WIDTH + 19.0) * ratio;
+    let menu_width = menu.player.width * menu.theme.toolbar_icon_share
+        + (DEFAULT_PIN_MENU_LABEL_WIDTH + 22.0) * ratio;
     assert!((menu.pin_menu.unwrap().width - menu_width).abs() < 0.01);
+}
+
+#[test]
+fn chip_widths_follow_content_with_a_limit_and_scale_with_bar_height() {
+    let theme = Theme {
+        pinned_style: PinnedStyle::Chips,
+        ..theme()
+    };
+    let mut widths = [30.0; MAX_PINS];
+    widths[1] = 1000.0;
+    let layout = |theme: &Theme| {
+        ToolbarLayout::with_pin_widths(
+            W,
+            H,
+            theme,
+            2,
+            [false; MAX_PINS],
+            DEFAULT_PIN_MENU_LABEL_WIDTH,
+            widths,
+            &ToolbarOrder::new([], 2),
+        )
+    };
+    let default = layout(&theme);
+    let [short, long] = default.pins() else {
+        panic!("both chips must fit")
+    };
+    assert!(short.width < long.width);
+    assert!(long.width <= 2.0 * (default.player.width + 76.0 * default.bar_scale()));
+    let compact = layout(&Theme {
+        toolbar_height: 28.0,
+        ..theme
+    });
+    assert!(compact.pins()[0].width < short.width);
+    assert!(compact.pins()[1].width < long.width);
+    let wider = layout(&Theme {
+        toolbar_chip_width: 1.4,
+        ..theme
+    });
+    assert!(wider.pins()[0].width > short.width);
+    assert_eq!(wider.pins()[1].width, long.width);
+}
+
+#[test]
+fn popup_width_and_height_controls_resize_their_own_axes() {
+    let theme = theme();
+    let default = ToolbarLayout::new(W, H, &theme, 1);
+    let wide = ToolbarLayout::new(
+        W,
+        H,
+        &Theme {
+            toolbar_popup_width: 1.25,
+            ..theme
+        },
+        1,
+    );
+    let tall = ToolbarLayout::new(
+        W,
+        H,
+        &Theme {
+            toolbar_popup_height: 1.25,
+            ..theme
+        },
+        1,
+    );
+    assert_eq!(wide.popup(0).height, default.popup(0).height);
+    assert_eq!(wide.popup(0).width, default.popup(0).width * 1.25);
+    assert_eq!(tall.popup(0).width, default.popup(0).width);
+    assert!((tall.popup(0).height - default.popup(0).height * 1.25).abs() < 0.01);
+    assert_eq!(tall.pins(), default.pins());
 }

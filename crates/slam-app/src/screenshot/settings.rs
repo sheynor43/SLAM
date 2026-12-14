@@ -1711,6 +1711,89 @@ fn toolbar_live_pin_frames_in_both_languages() {
     .unwrap();
 }
 
+#[test]
+#[ignore = "needs headless OpenGL"]
+fn the_toolbar_size_controls_and_adaptive_chips_render_in_both_languages() {
+    let size = Extent::new(1280, 720);
+    let output =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/settings-shots");
+    std::fs::create_dir_all(&output).unwrap();
+    with_headless_gl((size.width, size.height), move |device| {
+        let mut gpu = Gpu::new(device)?;
+        let result = (|| {
+            let registry = Arc::new(FontRegistry::with_builtin());
+            for language in ["en", "ru"] {
+                let localizer = Arc::new(Localizer::builtin().map_err(|error| error.to_string())?);
+                localizer
+                    .set_language(language)
+                    .map_err(|error| error.to_string())?;
+                let label = |key| localizer.format(key, None).into_owned();
+                let labels = ToolbarLabels {
+                    pinned: label("toolbar-pinned"),
+                    edit_pins: label("toolbar-edit-pins"),
+                    value_on: label("toolbar-value-on"),
+                    value_off: label("toolbar-value-off"),
+                    ..ToolbarLabels::default()
+                };
+                for (name, height) in [("default-chips", 40.0), ("low-chips", 28.0)] {
+                    let mut settings = Settings::default();
+                    settings.general.pinned_style = PinnedStyle::Chips;
+                    settings.general.toolbar_height = height;
+                    settings.general.pinned_settings =
+                        [Row::Skin, Row::MenuMusic, Row::MasterVolume]
+                            .map(|row| row.name().to_owned())
+                            .into();
+                    let theme = crate::shell::interface_theme(&settings, &settings);
+                    let (mut scene, built) = build_in(device, theme, size, language)?;
+                    let skins = built.shell.rows().skins().to_vec();
+                    settings.skin.name = skins.first().cloned();
+                    let [width, height] = [size.width as f32, size.height as f32];
+                    let mut driver = Driver {
+                        shell: ShellState::new(theme, width, height, 1.0)
+                            .with_settings(settings)
+                            .with_skins(skins)
+                            .with_fonts(Arc::clone(&registry)),
+                        now: 0,
+                    };
+                    driver.shell.disable_tablet_daemon();
+                    driver.shell.set_localizer(Arc::clone(&localizer));
+                    let mut snapshot = ShellSnapshot::default();
+                    driver.settle(&mut snapshot);
+                    assert!(
+                        snapshot.toolbar.pin_chip_widths[0] > snapshot.toolbar.pin_chip_widths[1]
+                    );
+                    scene.clock = driver.now;
+                    scene.toolbar = Some((
+                        ToolbarView::new(Arc::clone(&registry), theme, &labels),
+                        snapshot.toolbar,
+                    ));
+                    shoot_frame(device, &mut gpu, &mut scene, size)?
+                        .write_png(&output.join(format!("{name}-{language}.png")))
+                        .map_err(|error| error.to_string())?;
+                    if name == "default-chips" {
+                        let head = ToolbarLayout::new(width, height, &theme, 3);
+                        let [x, y] = head.settings.centre();
+                        driver.tick(&[mouse(x, y), button(true), button(false)], &mut snapshot);
+                        driver.focus_row(Row::Design, &mut snapshot)?;
+                        driver.press(&[KEY_ENTER], &mut snapshot);
+                        driver.focus_page_row(Row::ToolbarPopupHeight, &mut snapshot)?;
+                        driver.settle(&mut snapshot);
+                        scene.clock = driver.now;
+                        scene.snapshot = snapshot;
+                        shoot_frame(device, &mut gpu, &mut scene, size)?
+                            .write_png(&output.join(format!("pin-size-controls-{language}.png")))
+                            .map_err(|error| error.to_string())?;
+                    }
+                }
+            }
+            Ok(())
+        })();
+        gpu.destroy(device);
+        result
+    })
+    .unwrap();
+}
+
 /// The views and the shell for `theme`.
 fn build(device: &mut Gl, theme: Theme, size: Extent) -> Result<(Scene, Driver), String> {
     build_in(device, theme, size, "en")

@@ -330,6 +330,7 @@ impl ShellState {
             .collect();
         self.layouts.entries = entries;
         self.rows.set_layouts(own);
+        self.measure_pin_menu();
         if let Some(panel) = &mut self.panel {
             let settings = self.editing.as_ref().unwrap_or(&self.settings);
             let (options, selected) = self.rows.layout_choice(settings);

@@ -81,6 +81,7 @@ impl EditorLayout {
             count,
             [false; MAX_PINS],
             0.0,
+            [0.0; MAX_PINS],
             order,
             true,
         );

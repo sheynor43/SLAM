@@ -211,6 +211,12 @@ pub struct General {
     pub toolbar_height: f64,
     /// Toolbar icon size, 0.25..=0.85 (ADR-0220). Applies live.
     pub toolbar_icon_size: f64,
+    /// Size relative to the default.
+    pub toolbar_chip_width: f64,
+    /// Size relative to the default.
+    pub toolbar_popup_width: f64,
+    /// Size relative to the default.
+    pub toolbar_popup_height: f64,
     /// Space above the toolbar in reference pixels, 0..=96 (ADR-0220). Applies live.
     pub toolbar_margin_top: f64,
     /// Space to the right of the toolbar in reference pixels, 0..=96 (ADR-0220). Applies live.
@@ -271,6 +277,9 @@ impl Default for General {
             toolbar_blur: DEFAULT_BLUR,
             toolbar_height: 40.0,
             toolbar_icon_size: 0.50,
+            toolbar_chip_width: 1.0,
+            toolbar_popup_width: 1.0,
+            toolbar_popup_height: 1.0,
             toolbar_margin_top: 12.0,
             toolbar_margin_right: 12.0,
             toolbar_margin_bottom: 0.0,

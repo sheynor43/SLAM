@@ -994,6 +994,7 @@ pub struct SettingsView {
     pin_headings: Vec<Line>,
     pin_rows: Vec<(Line, Option<(f32, f32)>)>,
     pin_names: Vec<(usize, Line)>,
+    pin_values: Vec<(Line, Option<(f32, f32)>)>,
     /// Per row: its section, its position in it and whether it needs a restart.
     meta: Vec<(usize, usize, bool)>,
     /// How many plates a page row's line holds, counted at its name's row: 2 for the first
@@ -1574,6 +1575,16 @@ impl SettingsView {
                 .collect(),
             pin_headings: (0..rows.len())
                 .map(|i| Line::new(labels.rows.get(i).map_or("", |row| &row.label)))
+                .collect(),
+            pin_values: (0..rows.len())
+                .map(|i| {
+                    let mut line = Line::new("");
+                    if let Some(row) = labels.rows.get(i) {
+                        line.text
+                            .reserve(row.options.iter().map(String::len).max().unwrap_or(32));
+                    }
+                    (line, None)
+                })
                 .collect(),
             pin_names: labels
                 .toolbar_pin_names
@@ -2156,14 +2167,14 @@ impl SettingsView {
         row: usize,
         widget: &RowWidget,
         scale: f32,
+        width: f32,
     ) -> (Option<&Line>, Option<&Line>) {
         let name = self
             .pin_names
             .iter()
             .find(|(index, _)| *index == row)
-            .map(|(_, line)| line)
-            .or_else(|| self.popup_labels.get(row));
-        let value = match (self.views.get_mut(row), widget) {
+            .map(|(_, line)| line);
+        let source = match (self.views.get_mut(row), widget) {
             (Some(RowView::Slider(view)), RowWidget::Slider(slider)) => {
                 Some(view.value_line(slider.value(), scale))
             }
@@ -2175,6 +2186,18 @@ impl SettingsView {
             }
             _ => None,
         };
+        let value = source.map(|source| {
+            let (line, metrics) = &mut self.pin_values[row];
+            if line.text != source.text || *metrics != Some((scale, width)) {
+                line.text.clone_from(&source.text);
+                let face = self
+                    .theme
+                    .semibold_face(crate::toolbar::CHIP_LABEL_SIZE * scale);
+                self.type_setter.lay_out_ellipsis(line, face, width, 1);
+                *metrics = Some((scale, width));
+            }
+            &*line
+        });
         (name, value)
     }
 
@@ -2255,11 +2278,13 @@ impl SettingsView {
             .lay_out(&mut self.type_setter, &self.theme, scale, editor_width);
 
         let pin_scale = scale * crate::toolbar::PIN_DESIGN_UNIT / SETTINGS_SCALE;
+        let bar_scale = pin_scale * crate::toolbar::bar_height_ratio(&self.theme);
         for (_, line) in &mut self.pin_names {
             self.type_setter.lay_out_ellipsis(
                 line,
-                self.theme.semibold_face(13.0 * pin_scale),
-                104.0 * pin_scale,
+                self.theme
+                    .semibold_face(crate::toolbar::CHIP_LABEL_SIZE * bar_scale),
+                104.0 * bar_scale,
                 1,
             );
         }

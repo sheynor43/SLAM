@@ -31,13 +31,14 @@ pub struct MusicCommands {
 impl ShellState {
     /// Where the toolbar's parts are in the window.
     fn toolbar_layout(&self) -> ToolbarLayout {
-        ToolbarLayout::with_order(
+        ToolbarLayout::with_pin_widths(
             self.size[0],
             self.size[1],
             &self.theme,
             self.toolbar.pins().len(),
             self.toolbar.slider_pins(),
             self.toolbar.menu_label_width(),
+            self.pin_chip_widths(),
             &self.toolbar_order(),
         )
         .with_menu_first(self.toolbar.pin_menu_first())
@@ -51,7 +52,35 @@ impl ShellState {
                 &localizer.format("toolbar-pinned", None),
             );
             self.toolbar.set_menu_label_width(width);
+            let mut labels = self.rows.labels(localizer);
+            for (row, options) in self.rows.outside_options(localizer) {
+                labels.rows[row].options = options;
+            }
+            self.toolbar_chip_text = slam_ui::toolbar::ChipTextWidths::new(
+                Arc::clone(fonts),
+                &self.theme,
+                &labels,
+                [
+                    localizer.format("toolbar-value-off", None),
+                    localizer.format("toolbar-value-on", None),
+                ]
+                .each_ref()
+                .map(|label| label.as_ref()),
+            );
         }
+    }
+
+    fn pin_chip_widths(&self) -> [f32; MAX_PINS] {
+        if self.theme.pinned_style != PinnedStyle::Chips {
+            return [-1.0; MAX_PINS];
+        }
+        let widgets = self.pin_widgets();
+        std::array::from_fn(|pin| {
+            widgets[pin].map_or(0.0, |widget| {
+                self.toolbar_chip_text
+                    .width(usize::from(self.toolbar.pins()[pin]), widget)
+            })
+        })
     }
 
     fn pin_widgets(&self) -> [Option<RowWidget>; MAX_PINS] {
@@ -620,6 +649,7 @@ impl ShellState {
         }
         frame.pin_pulse = self.toolbar_pin_pulse;
         self.toolbar_design_frame(&mut frame);
+        frame.pin_chip_widths = self.pin_chip_widths();
         if !self.toolbar.pin_menu_open()
             && matches!(
                 self.theme.pinned_style,

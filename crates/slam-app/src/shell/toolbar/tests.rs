@@ -851,6 +851,62 @@ fn ctrl_drag_reorders_fixed_items_and_saves_without_opening_them() {
 }
 
 #[test]
+fn throwing_a_pin_off_the_toolbar_unpins_it_and_saves() {
+    let mut s = state(&[VOLUME, MUSIC]);
+    s.settings.general.toolbar_order = vec![format!("pin:{VOLUME}"), format!("pin:{MUSIC}")];
+    let [x, y] = s.toolbar_layout().pins()[0].centre();
+    let mut snap = ShellSnapshot::default();
+    s.tick(
+        LATER,
+        &[
+            key(KEY_LEFT_CTRL),
+            at(x, y),
+            button(MouseButton::Left, true),
+            at(x, y + 100.0),
+            button(MouseButton::Left, false),
+        ],
+        &mut snap,
+    );
+    assert_eq!(s.settings().general.pinned_settings, [MUSIC]);
+    assert_eq!(s.settings().general.toolbar_order, [format!("pin:{MUSIC}")]);
+    assert_eq!(
+        toast_variant(snap.toast),
+        Some(crate::import::TOAST_UNPINNED)
+    );
+    assert_eq!(
+        s.take_save_request().unwrap().general.pinned_settings,
+        [MUSIC]
+    );
+}
+
+#[test]
+fn throwing_a_pin_off_the_preview_unpins_it_in_the_settings_edit() {
+    let mut s = state(&[VOLUME, MUSIC]);
+    let mut snap = ShellSnapshot::default();
+    s.toolbar_event(ToolbarEvent::EditPins, LATER);
+    let now = LATER + TRANSITION_NS;
+    s.tick(now, &[], &mut snap);
+    let editor = s.editor_layout(now).expect("editor revealed");
+    let [x, y] = editor.bar.pins()[0].centre();
+    s.tick(
+        now + 1,
+        &[
+            at(x, y),
+            button(MouseButton::Left, true),
+            at(1050.0, y),
+            button(MouseButton::Left, false),
+        ],
+        &mut snap,
+    );
+    assert_eq!(s.live_settings().general.pinned_settings, [MUSIC]);
+    assert_eq!(s.settings().general.pinned_settings, [VOLUME, MUSIC]);
+    assert_eq!(
+        toast_variant(snap.toast),
+        Some(crate::import::TOAST_UNPINNED)
+    );
+}
+
+#[test]
 fn the_design_preview_edits_the_icon_and_reorders_without_ctrl() {
     let mut s = state(&[VOLUME]);
     let mut snap = ShellSnapshot::default();

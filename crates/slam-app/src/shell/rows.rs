@@ -466,6 +466,9 @@ pub enum Row {
     ToolbarHeight,
     /// Size of icons on the top toolbar (ADR-0220).
     ToolbarIconSize,
+    ToolbarChipWidth,
+    ToolbarPopupWidth,
+    ToolbarPopupHeight,
     /// Space above the top toolbar (ADR-0220).
     ToolbarMarginTop,
     /// Space to the right of the top toolbar (ADR-0220).
@@ -641,7 +644,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 161] = [
+    pub const ALL: [Row; 164] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -706,6 +709,9 @@ impl Row {
         Row::ToolbarBlur,
         Row::ToolbarHeight,
         Row::ToolbarIconSize,
+        Row::ToolbarChipWidth,
+        Row::ToolbarPopupWidth,
+        Row::ToolbarPopupHeight,
         Row::ToolbarMarginTop,
         Row::ToolbarMarginRight,
         Row::ToolbarMarginBottom,
@@ -1118,6 +1124,9 @@ impl Row {
             | Row::ToolbarBlur
             | Row::ToolbarHeight
             | Row::ToolbarIconSize
+            | Row::ToolbarChipWidth
+            | Row::ToolbarPopupWidth
+            | Row::ToolbarPopupHeight
             | Row::ToolbarMarginTop
             | Row::ToolbarMarginRight
             | Row::ToolbarMarginBottom
@@ -1268,6 +1277,9 @@ impl Row {
             | Row::ToolbarBlur
             | Row::ToolbarHeight
             | Row::ToolbarIconSize
+            | Row::ToolbarChipWidth
+            | Row::ToolbarPopupWidth
+            | Row::ToolbarPopupHeight
             | Row::ToolbarMarginTop
             | Row::ToolbarMarginRight
             | Row::ToolbarMarginBottom
@@ -1429,6 +1441,9 @@ impl Row {
             Row::ToolbarBlur => "settings-general-toolbar-blur",
             Row::ToolbarHeight => "settings-general-toolbar-height",
             Row::ToolbarIconSize => "settings-general-toolbar-icon-size",
+            Row::ToolbarChipWidth => "settings-general-toolbar-chip-width",
+            Row::ToolbarPopupWidth => "settings-general-toolbar-popup-width",
+            Row::ToolbarPopupHeight => "settings-general-toolbar-popup-height",
             Row::ToolbarMarginTop => "settings-general-toolbar-margin-top",
             Row::ToolbarMarginRight => "settings-general-toolbar-margin-right",
             Row::ToolbarMarginBottom => "settings-general-toolbar-margin-bottom",
@@ -2570,6 +2585,13 @@ impl Rows {
                 step: 1.0,
                 value: (s.general.toolbar_icon_size * 100.0).round(),
             },
+            Row::ToolbarChipWidth => toolbar_size_slider(s.general.toolbar_chip_width, 60.0, 200.0),
+            Row::ToolbarPopupWidth => {
+                toolbar_size_slider(s.general.toolbar_popup_width, 70.0, 160.0)
+            }
+            Row::ToolbarPopupHeight => {
+                toolbar_size_slider(s.general.toolbar_popup_height, 75.0, 150.0)
+            }
             Row::ToolbarMarginTop => pixel_slider(0.0, 96.0, s.general.toolbar_margin_top),
             Row::ToolbarMarginRight => pixel_slider(0.0, 96.0, s.general.toolbar_margin_right),
             Row::ToolbarMarginBottom => pixel_slider(0.0, 96.0, s.general.toolbar_margin_bottom),
@@ -2942,6 +2964,15 @@ impl Rows {
             }
             (Row::ToolbarIconSize, RowValue::Slider(v)) => {
                 settings.general.toolbar_icon_size = (v.round() / 100.0).clamp(0.25, 0.85);
+            }
+            (Row::ToolbarChipWidth, RowValue::Slider(v)) => {
+                settings.general.toolbar_chip_width = (v.round() / 100.0).clamp(0.60, 2.00);
+            }
+            (Row::ToolbarPopupWidth, RowValue::Slider(v)) => {
+                settings.general.toolbar_popup_width = (v.round() / 100.0).clamp(0.70, 1.60);
+            }
+            (Row::ToolbarPopupHeight, RowValue::Slider(v)) => {
+                settings.general.toolbar_popup_height = (v.round() / 100.0).clamp(0.75, 1.50);
             }
             (Row::ToolbarMarginTop, RowValue::Slider(v)) => {
                 settings.general.toolbar_margin_top = v.round().clamp(0.0, 96.0);
@@ -3523,6 +3554,9 @@ impl Rows {
                     | Row::ToolbarBlur
                     | Row::ToolbarShadowStrength
                     | Row::ToolbarIconSize
+                    | Row::ToolbarChipWidth
+                    | Row::ToolbarPopupWidth
+                    | Row::ToolbarPopupHeight
                     | Row::BlurStrength
                     | Row::ShadowStrength
                     | Row::Dim
@@ -3735,6 +3769,15 @@ fn percent_slider(strength: f64) -> RowKind {
 }
 
 /// A normalized 0.0..=1.0 value as a 0..=100 % slider in steps of 5 %.
+fn toolbar_size_slider(value: f64, min: f64, max: f64) -> RowKind {
+    RowKind::Slider {
+        min,
+        max,
+        step: 5.0,
+        value: (value * 100.0).round(),
+    }
+}
+
 fn normalized_percent_slider(value: f64) -> RowKind {
     RowKind::Slider {
         min: 0.0,
@@ -3796,6 +3839,9 @@ pub fn round_for_save(settings: &mut Settings) {
         &mut settings.general.toolbar_blur,
         &mut settings.general.toolbar_shadow_strength,
         &mut settings.general.toolbar_icon_size,
+        &mut settings.general.toolbar_chip_width,
+        &mut settings.general.toolbar_popup_width,
+        &mut settings.general.toolbar_popup_height,
         &mut settings.general.animation_speed,
     ] {
         *volume = round_to(*volume, 2);

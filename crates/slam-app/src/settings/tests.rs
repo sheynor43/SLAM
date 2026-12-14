@@ -1730,6 +1730,19 @@ fn toolbar_icon_size_setting_round_trips_and_validates() {
 }
 
 #[test]
+fn toolbar_pin_size_settings_round_trip_and_validate() {
+    assert_toolbar_float_setting("toolbar_chip_width", 1.0, 1.35, 0.60, 2.0, |s| {
+        s.general.toolbar_chip_width
+    });
+    assert_toolbar_float_setting("toolbar_popup_width", 1.0, 1.25, 0.70, 1.60, |s| {
+        s.general.toolbar_popup_width
+    });
+    assert_toolbar_float_setting("toolbar_popup_height", 1.0, 0.85, 0.75, 1.50, |s| {
+        s.general.toolbar_popup_height
+    });
+}
+
+#[test]
 fn toolbar_top_margin_setting_round_trips_and_validates() {
     assert_toolbar_float_setting("toolbar_margin_top", 12.0, 31.0, 0.0, 96.0, |s| {
         s.general.toolbar_margin_top

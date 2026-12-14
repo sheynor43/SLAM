@@ -368,6 +368,27 @@ fn from_table(mut table: Table) -> Loaded {
     cx.float(
         &mut general,
         "general",
+        "toolbar_chip_width",
+        &mut settings.general.toolbar_chip_width,
+        0.60..=2.00,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_popup_width",
+        &mut settings.general.toolbar_popup_width,
+        0.70..=1.60,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_popup_height",
+        &mut settings.general.toolbar_popup_height,
+        0.75..=1.50,
+    );
+    cx.float(
+        &mut general,
+        "general",
         "toolbar_margin_top",
         &mut settings.general.toolbar_margin_top,
         0.0..=96.0,

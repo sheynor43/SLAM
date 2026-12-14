@@ -13,6 +13,7 @@ enum Surface {
 pub(in crate::shell) struct Drag {
     item: Target,
     surface: Surface,
+    row: Option<u16>,
     start: [f32; 2],
     moved: bool,
 }
@@ -187,9 +188,14 @@ impl ShellState {
         } else {
             return false;
         };
+        let row = match item {
+            Target::Pin(pin) => self.toolbar.pins().get(pin).copied(),
+            _ => None,
+        };
         self.toolbar_drag = Some(Drag {
             item,
             surface,
+            row,
             start: self.cursor,
             moved: false,
         });
@@ -197,25 +203,50 @@ impl ShellState {
     }
 
     fn finish_toolbar_drag(&mut self, drag: Drag, now_ns: u64) {
-        if let Target::Pin(pin) = drag.item
-            && drag.surface != Surface::Bar
-        {
-            self.toolbar_selected_pin = self.toolbar.pins().get(pin).copied();
+        if let Target::Pin(pin) = drag.item {
+            if self.toolbar.pins().get(pin).copied() != drag.row {
+                return;
+            }
+            if drag.surface != Surface::Bar {
+                self.toolbar_selected_pin = drag.row;
+            }
         }
         if !drag.moved {
             return;
         }
+
         let [x, y] = self.cursor;
-        let drop = match drag.surface {
-            Surface::Bar if !self.settings_open() => self.toolbar_layout().drop_anchor(x, y),
-            Surface::Bar => None,
-            Surface::Preview => self
-                .editor_layout(now_ns)
-                .and_then(|editor| editor.bar.drop_anchor(x, y)),
-            Surface::Pins => self
-                .editor_layout(now_ns)
-                .and_then(|editor| editor.pin_drop(x, y)),
+        let (drop, outside) = match drag.surface {
+            Surface::Bar if !self.settings_open() && self.toolbar_wanted(now_ns) => {
+                let layout = self.toolbar_layout();
+                (layout.drop_anchor(x, y), !layout.bar.contains(x, y))
+            }
+            Surface::Bar => return,
+            Surface::Preview | Surface::Pins => {
+                let Some(editor) = self.editor_layout(now_ns) else {
+                    return;
+                };
+                let drop = match drag.surface {
+                    Surface::Pins => editor
+                        .pin_drop(x, y)
+                        .or_else(|| editor.bar.drop_anchor(x, y)),
+                    _ => editor
+                        .bar
+                        .drop_anchor(x, y)
+                        .or_else(|| editor.pin_drop(x, y)),
+                };
+                (drop, !editor.contains(x, y))
+            }
         };
+        if outside && let Some(row) = drag.row {
+            self.editing.get_or_insert_with(|| self.settings.clone());
+            self.toggle_pin(usize::from(row), now_ns);
+            if !self.settings_open() {
+                self.popup_editing = true;
+                self.close_popup();
+            }
+            return;
+        }
         if let Some((anchor, after)) = drop {
             let mut order = self.toolbar_order();
             if order.move_item(drag.item, anchor, after) {

@@ -753,6 +753,9 @@ pub struct Theme {
     /// takes to fade in and how far it slides.
     pub toolbar_height: f32,
     pub toolbar_icon_share: f32,
+    pub toolbar_chip_width: f32,
+    pub toolbar_popup_width: f32,
+    pub toolbar_popup_height: f32,
     /// Top, right, bottom and left margin of a floating toolbar, in reference units.
     pub toolbar_floating_margins: [f32; 4],
     pub toolbar_gap: f32,
@@ -1546,6 +1549,9 @@ impl Theme {
             footer_flash_mix: 0.55,
             toolbar_height: 40.0,
             toolbar_icon_share: 0.5,
+            toolbar_chip_width: 1.0,
+            toolbar_popup_width: 1.0,
+            toolbar_popup_height: 1.0,
             toolbar_floating_margins: [12.0, 12.0, 0.0, 12.0],
             toolbar_gap: 2.0,
             toolbar_fill: p.panel(),
