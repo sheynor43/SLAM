@@ -25,6 +25,7 @@ use crate::settings_screen::panel::panel_width;
 use crate::settings_screen::{
     RowValue, RowWidget, SettingsInput, SettingsLayout, SettingsView, route_slider, route_value,
 };
+use crate::theme::typography::pins;
 use crate::theme::{Animations, Theme, faded};
 use crate::widgets::{Look, SliderLayout, draw, push_left, push_right, push_shadow};
 
@@ -89,8 +90,6 @@ fn update_pin_widget(current: &mut RowWidget, next: RowWidget, now_ns: u64, them
 }
 
 const DEFAULT_PIN_MENU_LABEL_WIDTH: f32 = 44.0;
-const PIN_MENU_LABEL_SIZE: f32 = 13.0;
-pub(crate) const CHIP_LABEL_SIZE: f32 = 14.0;
 
 pub(crate) fn bar_height_ratio(theme: &Theme) -> f32 {
     theme.toolbar_height / 40.0
@@ -101,10 +100,10 @@ fn pin_theme(theme: &Theme) -> Theme {
         reference_height: theme.reference_height / PIN_DESIGN_UNIT,
         widget_pad: 7.0,
         widget_height: 27.0,
-        widget_text_size: 15.0,
-        caption_size: 15.0,
-        value_text_size: 15.0,
-        button_text_size: 15.0,
+        widget_text_size: pins::CONTROL,
+        caption_size: pins::CONTROL,
+        value_text_size: pins::CONTROL,
+        button_text_size: pins::CONTROL,
         button_radius: 8.0,
         widget_toggle_width: 37.0,
         widget_toggle_height: 21.0,
@@ -123,7 +122,7 @@ fn pin_theme(theme: &Theme) -> Theme {
 pub fn pin_menu_label_width(registry: Arc<FontRegistry>, theme: &Theme, label: &str) -> f32 {
     let mut typesetter = Typesetter::new(registry, theme.font_weight);
     let mut label = Line::new(label);
-    typesetter.lay_out_face(&mut label, theme.semibold_face(PIN_MENU_LABEL_SIZE));
+    typesetter.lay_out_face(&mut label, theme.semibold_face(pins::MENU));
     label.layout.width()
 }
 
@@ -145,7 +144,7 @@ impl ChipTextWidths {
         toggles: [&str; 2],
     ) -> Self {
         let mut typesetter = Typesetter::new(registry, theme.font_weight);
-        let face = theme.semibold_face(CHIP_LABEL_SIZE);
+        let face = theme.semibold_face(pins::CHIP);
         let mut line = Line::new("");
         let mut width = |text: &str| {
             line.text.clear();
@@ -1673,15 +1672,17 @@ impl ToolbarView {
         let bar = design * bar_height_ratio(&self.theme);
         self.type_setter.lay_out_face(
             &mut self.pinned_tip,
-            self.theme.semibold_face(PIN_MENU_LABEL_SIZE * bar),
+            self.theme.semibold_face(pins::MENU * bar),
         );
         self.type_setter.lay_out_face(
             &mut self.pinned_heading,
-            self.theme.semibold_face(PIN_MENU_LABEL_SIZE * design),
+            self.theme.semibold_face(pins::MENU * design),
         );
-        self.type_setter
-            .lay_out_face(&mut self.edit_pins, self.theme.semibold_face(13.0 * design));
-        let chip = self.theme.semibold_face(CHIP_LABEL_SIZE * bar);
+        self.type_setter.lay_out_face(
+            &mut self.edit_pins,
+            self.theme.semibold_face(pins::MENU * design),
+        );
+        let chip = self.theme.semibold_face(pins::CHIP * bar);
         for line in &mut self.toggle_values {
             self.type_setter.lay_out_face(line, chip);
         }

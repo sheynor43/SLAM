@@ -18,8 +18,9 @@ use crate::anim::{Towards, ease_out_back, ease_out_cubic, ease_out_quad, progres
 use crate::menu::Rect;
 use crate::menu::view::{Face, Line, Typesetter};
 use crate::settings_screen::icons::{Icon, push_icon};
+use crate::theme::typography::pins;
 use crate::theme::{Animations, Theme, faded};
-use crate::toolbar::{CHIP_LABEL_SIZE, surfaces};
+use crate::toolbar::surfaces;
 use slam_render::Color;
 
 /// What a dropdown understands.
@@ -598,7 +599,7 @@ impl DropdownView {
     /// Warms the reusable chip layout when the options are built, including fonts and
     /// scripts that only occur in user-supplied names.
     fn prepare_chip_line(&mut self) {
-        let face = self.theme.semibold_face(CHIP_LABEL_SIZE);
+        let face = self.theme.semibold_face(pins::CHIP);
         self.chip_line.text.clear();
         self.chip_line.text.push('…');
         self.type_setter.lay_out_face(&mut self.chip_line, face);

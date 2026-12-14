@@ -34,6 +34,7 @@ use crate::menu::view::{Face, Frame, Line, Typesetter};
 use crate::screen::Pose;
 use crate::scrollbar::{Scrollbar, ScrollbarLook};
 use crate::song_select::SearchQuery;
+use crate::theme::typography::pins;
 use crate::theme::{
     Animations, SETTINGS_CARD_RADIUS, SETTINGS_CONTROL_RADIUS, SETTINGS_ICON_RADIUS,
     SETTINGS_PLATE_RADIUS, SETTINGS_SCALE, SETTINGS_TILE_RADIUS, Theme, faded,
@@ -1951,7 +1952,7 @@ impl SettingsView {
                     *metrics = Some((scale, width));
                     self.type_setter.lay_out_ellipsis(
                         line,
-                        theme.semibold_face(14.0 * scale),
+                        theme.semibold_face(pins::CARD_LABEL * scale),
                         width,
                         1,
                     );
@@ -2174,9 +2175,7 @@ impl SettingsView {
             .iter()
             .find(|(index, _)| *index == row)
             .map(|(_, line)| line);
-        let face = self
-            .theme
-            .semibold_face(crate::toolbar::CHIP_LABEL_SIZE * scale);
+        let face = self.theme.semibold_face(pins::CHIP * scale);
         let source = match (self.views.get_mut(row), widget) {
             (Some(RowView::Slider(view)), RowWidget::Slider(slider)) => {
                 Some(view.value_line(slider.value(), scale))
@@ -2282,8 +2281,7 @@ impl SettingsView {
         for (_, line) in &mut self.pin_names {
             self.type_setter.lay_out_ellipsis(
                 line,
-                self.theme
-                    .semibold_face(crate::toolbar::CHIP_LABEL_SIZE * bar_scale),
+                self.theme.semibold_face(pins::CHIP * bar_scale),
                 104.0 * bar_scale,
                 1,
             );
@@ -2291,7 +2289,7 @@ impl SettingsView {
         for line in &mut self.pin_headings {
             self.type_setter.lay_out_ellipsis(
                 line,
-                self.theme.semibold_face(15.0 * pin_scale),
+                self.theme.semibold_face(pins::CARD_TITLE * pin_scale),
                 274.0 * pin_scale,
                 1,
             );
@@ -2483,7 +2481,7 @@ impl SettingsView {
                     .lay_out_ellipsis(&mut self.labels[i], caption, room, lines);
             }
             let pin_scale = scale * crate::toolbar::PIN_DESIGN_UNIT / SETTINGS_SCALE;
-            let popup_face = self.theme.semibold_face(14.0 * pin_scale);
+            let popup_face = self.theme.semibold_face(pins::CARD_LABEL * pin_scale);
             self.popup_labels[i].text.clone_from(&self.label_texts[i]);
             self.type_setter.lay_out_wrapped(
                 &mut self.popup_labels[i],
