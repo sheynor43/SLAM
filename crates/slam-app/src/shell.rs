@@ -1728,6 +1728,7 @@ impl ShellState {
     /// Gives the settings panel the localizer for its search texts.
     pub fn set_localizer(&mut self, localizer: Arc<Localizer>) {
         self.localizer = Some(localizer);
+        self.measure_pin_menu();
     }
 
     /// Whether the settings panel is open or opening, and so takes the input.
@@ -5491,6 +5492,7 @@ impl Shell {
         {
             // The open screen's device list in the new language too.
             self.state.relist_devices();
+            self.state.measure_pin_menu();
         }
         // Update the input layout while the view thread prepares the matching draw layout.
         // Without that thread the theme stays, so both sides keep the same layout.

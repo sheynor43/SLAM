@@ -992,6 +992,7 @@ pub struct SettingsView {
     /// The rows' names cut to the label column of a single row (the toolbar's popup).
     popup_labels: Vec<Line>,
     pin_headings: Vec<Line>,
+    pin_rows: Vec<(Line, Option<(f32, f32)>)>,
     pin_names: Vec<(usize, Line)>,
     /// Per row: its section, its position in it and whether it needs a restart.
     meta: Vec<(usize, usize, bool)>,
@@ -1563,6 +1564,14 @@ impl SettingsView {
                 .iter()
                 .map(|g| Line::new(&g.to_uppercase()))
                 .collect(),
+            pin_rows: (0..rows.len())
+                .map(|i| {
+                    (
+                        Line::new(labels.rows.get(i).map_or("", |row| &row.label)),
+                        None,
+                    )
+                })
+                .collect(),
             pin_headings: (0..rows.len())
                 .map(|i| Line::new(labels.rows.get(i).map_or("", |row| &row.label)))
                 .collect(),
@@ -1919,12 +1928,27 @@ impl SettingsView {
         }
         let (theme, scale) = (layout.theme, layout.scale);
         let pad = theme.widget_pad * scale;
-        let (Some(view), Some(label)) = (self.views.get_mut(row), self.popup_labels.get(row))
-        else {
+        let Some(view) = self.views.get_mut(row) else {
             return;
         };
         let caption = layout.label(0);
         if caption.width > 0.0 {
+            let label = if layout.pin_row {
+                let (line, metrics) = &mut self.pin_rows[row];
+                let width = (caption.width - pad).max(0.0);
+                if *metrics != Some((scale, width)) {
+                    *metrics = Some((scale, width));
+                    self.type_setter.lay_out_ellipsis(
+                        line,
+                        theme.semibold_face(14.0 * scale),
+                        width,
+                        1,
+                    );
+                }
+                line
+            } else {
+                &self.popup_labels[row]
+            };
             push_left(
                 text,
                 label,
@@ -2123,35 +2147,44 @@ impl SettingsView {
         }
     }
 
-    pub(crate) fn pin_name(&self, row: usize) -> Option<&Line> {
-        self.pin_names
-            .iter()
-            .find(|(index, _)| *index == row)
-            .map(|(_, line)| line)
-            .or_else(|| self.popup_labels.get(row))
-    }
-
     pub(crate) fn pin_heading(&self, row: usize) -> Option<&Line> {
         self.pin_headings.get(row)
     }
 
-    pub(crate) fn pin_value_line(
+    pub(crate) fn pin_chip_lines(
         &mut self,
         row: usize,
         widget: &RowWidget,
         scale: f32,
-    ) -> Option<&Line> {
-        match (self.views.get_mut(row)?, widget) {
-            (RowView::Slider(view), RowWidget::Slider(slider)) => {
+    ) -> (Option<&Line>, Option<&Line>) {
+        let name = self
+            .pin_names
+            .iter()
+            .find(|(index, _)| *index == row)
+            .map(|(_, line)| line)
+            .or_else(|| self.popup_labels.get(row));
+        let value = match (self.views.get_mut(row), widget) {
+            (Some(RowView::Slider(view)), RowWidget::Slider(slider)) => {
                 Some(view.value_line(slider.value(), scale))
             }
-            (RowView::Dropdown(view), RowWidget::Dropdown(choice)) => {
+            (Some(RowView::Dropdown(view)), RowWidget::Dropdown(choice)) => {
                 view.option_line(choice.selected())
             }
-            (RowView::Segmented(view), RowWidget::Segmented(choice)) => {
+            (Some(RowView::Segmented(view)), RowWidget::Segmented(choice)) => {
                 view.option_line(choice.selected())
             }
             _ => None,
+        };
+        (name, value)
+    }
+
+    pub(crate) fn pin_list_showing(&self, row: usize) -> bool {
+        matches!(self.views.get(row), Some(RowView::Dropdown(view)) if view.is_pin_list_showing())
+    }
+
+    pub(crate) fn clear_pin_list(&mut self, row: usize) {
+        if let Some(RowView::Dropdown(view)) = self.views.get_mut(row) {
+            view.clear_pin_list();
         }
     }
 
@@ -2223,17 +2256,19 @@ impl SettingsView {
 
         let pin_scale = scale * crate::toolbar::PIN_DESIGN_UNIT / SETTINGS_SCALE;
         for (_, line) in &mut self.pin_names {
-            self.type_setter.lay_out_wrapped(
+            self.type_setter.lay_out_ellipsis(
                 line,
                 self.theme.semibold_face(13.0 * pin_scale),
                 104.0 * pin_scale,
+                1,
             );
         }
         for line in &mut self.pin_headings {
-            self.type_setter.lay_out_wrapped(
+            self.type_setter.lay_out_ellipsis(
                 line,
                 self.theme.semibold_face(15.0 * pin_scale),
-                252.0 * pin_scale,
+                274.0 * pin_scale,
+                1,
             );
         }
 
@@ -2565,6 +2600,7 @@ impl SettingsView {
                 .pin_headings
                 .iter()
                 .chain(self.pin_names.iter().map(|(_, line)| line))
+                .chain(self.pin_rows.iter().map(|(line, _)| line))
                 .flat_map(|line| line.layout.glyphs())
                 .filter(|glyph| matches!(glyphs.glyph(GlyphKey::of(glyph)), Glyph::Pending))
                 .count()

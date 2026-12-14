@@ -74,7 +74,16 @@ impl EditorLayout {
             toolbar_floating_margins: margins,
             ..*theme
         };
-        let mut bar = ToolbarLayout::place(width, height, &mini_theme, count, None, order, true);
+        let mut bar = ToolbarLayout::place(
+            width,
+            height,
+            &mini_theme,
+            count,
+            [false; MAX_PINS],
+            0.0,
+            order,
+            true,
+        );
         let origin = [bounds.x + pad, bounds.y + pad];
         bar.bar.x += origin[0];
         bar.bar.y += origin[1];

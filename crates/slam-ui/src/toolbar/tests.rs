@@ -308,23 +308,22 @@ fn the_pin_menu_routes_each_control_and_closes_with_escape() {
 }
 
 #[test]
-fn the_inline_slider_expands_in_place_and_takes_the_first_press() {
+fn inline_sliders_are_visible_without_hover_and_take_the_first_press() {
     let theme = Theme {
         pinned_style: PinnedStyle::Slider,
         ..theme()
     };
-    let closed = ToolbarLayout::new(W, H, &theme, 2);
-    let mut bar = with_pins(&[5, 6]);
-    bar.set_slider_pins([true, false, false, false, false, false, false, false]);
-    let [x, y] = closed.pins()[0].centre();
-    bar.pointer(x, y, &closed);
-    let opened = ToolbarLayout::with_inline(W, H, &theme, 2, bar.inline_pin());
-    assert!(opened.pins()[0].contains(x, y));
-    assert!(opened.pins()[0].width > closed.pins()[0].width);
-    let track = opened.inline_slider(0).unwrap().track;
+    let sliders = [true, false, true, false, false, false, false, false];
+    let layout = ToolbarLayout::with_sliders(W, H, &theme, 3, sliders);
+    assert!(layout.pins()[0].width > layout.player.width);
+    assert_eq!(layout.pins()[1].width, layout.player.width);
+    assert!(layout.pins()[2].width > layout.player.width);
+    let mut bar = with_pins(&[5, 6, 7]);
+    bar.set_slider_pins(sliders);
+    let track = layout.inline_slider(0).unwrap().track;
     let [x, y] = track.centre();
     assert_eq!(
-        bar.press(x, y, &opened),
+        bar.press(x, y, &layout),
         Some(ToolbarEvent::OpenInline { pin: 0, x, y })
     );
     bar.show_popup(
@@ -333,18 +332,40 @@ fn the_inline_slider_expands_in_place_and_takes_the_first_press() {
         0,
     );
     assert_eq!(
-        bar.press(x, y, &opened),
+        bar.press(x, y, &layout),
         Some(ToolbarEvent::Changed {
             row: 5,
             value: RowValue::Slider(50.0)
         })
     );
-    bar.release(&opened);
+    bar.release(&layout);
     assert_eq!(
-        bar.pointer(0.0, H / 2.0, &opened),
+        bar.pointer(0.0, H / 2.0, &layout),
         Some(ToolbarEvent::ClosePopup)
     );
-    assert_eq!(bar.inline_pin(), None);
+    assert_eq!(bar.frame(true, 0).slider_pins, sliders);
+}
+
+#[test]
+fn a_popup_reverses_its_motion_when_reopened_mid_close() {
+    let mut motion = PinMotion::default();
+    let layout = layout(2);
+    let frame = ToolbarFrame::default();
+    let surface = PinSurface::Card(3);
+    let duration = 100;
+    let sample =
+        |motion: &mut PinMotion, next, now| motion.update(next, layout, &frame, now, duration);
+    assert_eq!(sample(&mut motion, Some((surface, 0)), 0), 0.0);
+    assert_eq!(sample(&mut motion, Some((surface, 0)), 100), 1.0);
+    assert_eq!(sample(&mut motion, None, 100), 1.0);
+    let closing = sample(&mut motion, None, 136);
+    assert!(closing > 0.0 && closing < 1.0);
+    assert!(motion.frame.is_some());
+    assert_eq!(sample(&mut motion, Some((surface, 136)), 136), closing);
+    assert!(sample(&mut motion, Some((surface, 136)), 160) > closing);
+    sample(&mut motion, None, 200);
+    assert_eq!(sample(&mut motion, None, 300), 0.0);
+    assert!(motion.frame.is_none());
 }
 
 #[test]
@@ -673,7 +694,8 @@ fn moving_fixed_items_across_the_split_keeps_hit_testing_and_fits_narrow_bars() 
             ..theme()
         },
         2,
-        None,
+        [false; MAX_PINS],
+        DEFAULT_PIN_MENU_LABEL_WIDTH,
         &order,
     );
     assert!(narrow.clock.x < narrow.settings.x);
@@ -713,16 +735,17 @@ fn the_menu_scrolls_to_pins_offscreen_without_squeezing_controls() {
 }
 
 #[test]
-fn the_anchored_card_has_a_separate_heading_and_a_full_width_control() {
+fn the_anchored_card_has_a_heading_and_closes_from_its_anchor() {
     let layout = layout(1);
     let controls = layout.row(0, 0.0);
-    let close = layout.header_close(0, 0.0);
-    assert!(close.y + close.height <= controls.row(0).y + 0.01);
+    assert!(
+        layout.popup(0).y + layout.popup_pad() + layout.popup_header_height() <= controls.row(0).y
+    );
     assert_eq!(controls.label(0).width, 0.0);
     assert_eq!(controls.widget(0), controls.row(0));
     let mut bar = with_pins(&[9]);
     bar.show_popup(0, toggle(), 0);
-    let [x, y] = centre(&close);
+    let [x, y] = layout.pins()[0].centre();
     assert_eq!(bar.press(x, y, &layout), Some(ToolbarEvent::ClosePopup));
 }
 
@@ -749,5 +772,6 @@ fn the_1080p_pins_scale_the_approved_preview_dimensions() {
         2,
     );
     assert!((menu.popup(0).width - 390.0 * ratio).abs() < 0.01);
-    assert!((menu.pin_menu.unwrap().width - 162.0 * ratio).abs() < 0.01);
+    let menu_width = menu.player.width + (DEFAULT_PIN_MENU_LABEL_WIDTH + 19.0) * ratio;
+    assert!((menu.pin_menu.unwrap().width - menu_width).abs() < 0.01);
 }

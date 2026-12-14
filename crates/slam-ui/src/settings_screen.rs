@@ -715,6 +715,7 @@ pub struct SettingsLayout {
     cell: f32,
     /// A single row laid out label-left, widget-right (the toolbar's popup).
     single: bool,
+    pin_row: bool,
     row_height: f32,
     label_width: f32,
     theme: Theme,
@@ -792,6 +793,7 @@ impl SettingsLayout {
             window_height: height,
             cell,
             single: false,
+            pin_row: false,
             row_height: FIELD_CELLS as f32 * cell,
             label_width: content.width * theme.settings_label_ratio,
             theme: *theme,
@@ -836,6 +838,7 @@ impl SettingsLayout {
             window_height,
             cell: row.height,
             single: true,
+            pin_row: false,
             row_height: row.height,
             label_width: row.width * theme.settings_label_ratio,
             theme: *theme,
@@ -844,10 +847,15 @@ impl SettingsLayout {
         }
     }
 
-    /// One control under a separate popover heading.
-    pub(crate) fn single_control(row: Rect, window_height: f32, theme: &Theme) -> Self {
+    /// One pinned control or one row of the pins drawer.
+    pub(crate) fn pin_row(row: Rect, window_height: f32, theme: &Theme, label: bool) -> Self {
         Self {
-            label_width: 0.0,
+            label_width: if label {
+                row.width * theme.settings_label_ratio
+            } else {
+                0.0
+            },
+            pin_row: true,
             ..Self::single(row, window_height, theme)
         }
     }
@@ -1392,10 +1400,11 @@ impl SettingsLayout {
     /// scrolls to show it (see [`SettingsScreen`]).
     fn dropdown(&self, slot: usize, count: usize, grow: Grow) -> DropdownLayout {
         let list = DropdownLayout::new(self.widget_g(slot, grow), count, self.scale);
-        if self.single {
-            // The toolbar's popup keeps its list within the window, either side.
+        if self.pin_row {
             list.within(self.window_height)
-                .widened(self.row(slot).width)
+                .compact_list(self.row(slot).width)
+        } else if self.single {
+            list.within(self.window_height)
         } else {
             list.below(self.window_height)
                 .capped(self.dropdown_max_height())

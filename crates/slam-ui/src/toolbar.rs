@@ -11,11 +11,13 @@ use std::sync::Arc;
 
 use slam_render::Color;
 use slam_render::atlas::AtlasRegion;
-use slam_render::shape::{Gradient, Shape, ShapeBatch, ShapeKind};
+use slam_render::shape::{Gradient, Shape, ShapeBatch};
 use slam_render::sprite::{Affine, SpriteBatch};
 use slam_text::{Clip, FontRegistry, Glyph, GlyphCache, GlyphKey};
 
-use crate::anim::{Towards, ease_out_cubic, ease_out_quint, progress};
+use crate::anim::{
+    Towards, ease_out_back, ease_out_cubic, ease_out_quad, ease_out_quint, progress,
+};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::settings_screen::icons;
@@ -82,16 +84,11 @@ fn update_pin_widget(current: &mut RowWidget, next: RowWidget, now_ns: u64, them
     }
 }
 
-fn pin_colour(red: u8, green: u8, blue: u8) -> Color {
-    Color::rgb(
-        f32::from(red) / 255.0,
-        f32::from(green) / 255.0,
-        f32::from(blue) / 255.0,
-    )
-}
+const DEFAULT_PIN_MENU_LABEL_WIDTH: f32 = 44.0;
+const PIN_MENU_LABEL_SIZE: f32 = 13.0;
 
 fn pin_theme(theme: &Theme) -> Theme {
-    let mut compact = Theme {
+    Theme {
         reference_height: theme.reference_height / PIN_DESIGN_UNIT,
         widget_pad: 7.0,
         widget_height: 27.0,
@@ -109,26 +106,16 @@ fn pin_theme(theme: &Theme) -> Theme {
         widget_value_width: 55.0,
         widget_value_gap: 6.0,
         settings_label_ratio: 0.52,
-        ..*theme
-    };
-    if theme.scheme == crate::theme::ColourScheme::Slam {
-        compact.bg[2] = pin_colour(41, 31, 56);
-        compact.bg[3] = pin_colour(74, 54, 92);
-        compact.button_fill = compact.bg[2];
-        compact.button_hover_fill = pin_colour(53, 38, 75);
-        compact.widget_popup_fill = pin_colour(27, 20, 36);
-        compact.primary = pin_colour(173, 119, 247);
-        compact.control_accent = compact.primary;
+        ..theme.settings()
     }
-    compact
 }
 
-fn pin_outline(theme: &Theme) -> Color {
-    if theme.scheme == crate::theme::ColourScheme::Slam {
-        pin_colour(164, 123, 225)
-    } else {
-        theme.primary_light
-    }
+/// Width of the localized toolbar label at the reference size, for both input and drawing.
+pub fn pin_menu_label_width(registry: Arc<FontRegistry>, theme: &Theme, label: &str) -> f32 {
+    let mut typesetter = Typesetter::new(registry, theme.font_weight);
+    let mut label = Line::new(label);
+    typesetter.lay_out_face(&mut label, theme.semibold_face(PIN_MENU_LABEL_SIZE));
+    label.layout.width()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -183,7 +170,7 @@ pub struct ToolbarLayout {
     pub clock: Rect,
     pub notifications: Rect,
     pub pin_menu: Option<Rect>,
-    inline: Option<usize>,
+    inline: [bool; MAX_PINS],
     pins: [Rect; MAX_PINS],
     pin_count: usize,
     menu_first: usize,
@@ -194,18 +181,25 @@ pub struct ToolbarLayout {
 
 impl ToolbarLayout {
     pub fn new(width: f32, height: f32, theme: &Theme, pin_count: usize) -> ToolbarLayout {
-        Self::with_inline(width, height, theme, pin_count, None)
+        Self::with_sliders(width, height, theme, pin_count, [false; MAX_PINS])
     }
 
-    pub fn with_inline(
+    pub fn with_sliders(
         width: f32,
         height: f32,
         theme: &Theme,
         pin_count: usize,
-        inline: Option<usize>,
-    ) -> ToolbarLayout {
-        let order = ToolbarOrder::new([], pin_count);
-        Self::with_order(width, height, theme, pin_count, inline, &order)
+        sliders: [bool; MAX_PINS],
+    ) -> Self {
+        Self::with_order(
+            width,
+            height,
+            theme,
+            pin_count,
+            sliders,
+            DEFAULT_PIN_MENU_LABEL_WIDTH,
+            &ToolbarOrder::new([], pin_count),
+        )
     }
 
     pub fn with_order(
@@ -213,18 +207,30 @@ impl ToolbarLayout {
         height: f32,
         theme: &Theme,
         pin_count: usize,
-        inline: Option<usize>,
+        sliders: [bool; MAX_PINS],
+        menu_label_width: f32,
         order: &ToolbarOrder,
     ) -> Self {
-        Self::place(width, height, theme, pin_count, inline, order, false)
+        Self::place(
+            width,
+            height,
+            theme,
+            pin_count,
+            sliders,
+            menu_label_width,
+            order,
+            false,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn place(
         width: f32,
         height: f32,
         theme: &Theme,
         pin_count: usize,
-        inline: Option<usize>,
+        sliders: [bool; MAX_PINS],
+        menu_label_width: f32,
         order: &ToolbarOrder,
         miniature: bool,
     ) -> Self {
@@ -265,37 +271,41 @@ impl ToolbarLayout {
         let pin_room = (bar.width - 4.0 * button_width - clock_width - 4.0 * gap).max(0.0);
         let count = pin_count as f32;
         let chips = theme.pinned_style == PinnedStyle::Chips;
-        let icon_width = if miniature {
+        let sliders =
+            sliders.map(|slider| slider && !miniature && theme.pinned_style == PinnedStyle::Slider);
+        let sliders_count = sliders[..pin_count]
+            .iter()
+            .filter(|&&slider| slider)
+            .count() as f32;
+        let minimum = count * (button_width + gap)
+            + if chips {
+                count * 40.0 * design
+            } else {
+                sliders_count * 100.0 * design
+            };
+        let menu =
+            pin_count != 0 && (theme.pinned_style == PinnedStyle::Menu || pin_room < minimum);
+        let menu_width = if miniature {
             button_width
         } else {
-            (36.0 * design).min(button_width)
+            button_width + (menu_label_width + 19.0) * design
         };
-        let chip_min = if chips { icon_width * 2.15 } else { icon_width };
-        let menu = pin_count != 0
-            && (theme.pinned_style == PinnedStyle::Menu || pin_room < count * (chip_min + gap));
-        let pin_width = if chips && !menu && pin_count != 0 {
-            (pin_room / count - gap).min(149.0 * design)
-        } else {
-            icon_width
-        };
-        let menu_width = if miniature { side } else { 162.0 * design };
         let pin_menu = menu.then_some(Rect {
             width: (pin_room - gap).clamp(0.0, menu_width),
             ..button
         });
-        let extra = (pin_room - count * (pin_width + gap))
-            .clamp(0.0, (258.0 * design - icon_width).max(0.0));
-        let inline = inline.filter(|&i| {
-            !menu
-                && theme.pinned_style == PinnedStyle::Slider
-                && i < pin_count
-                && extra >= 2.0 * side
-        });
+        let available = (pin_room - count * (button_width + gap)).max(0.0);
+        let extra = if chips {
+            (available / count.max(1.0)).min(76.0 * design)
+        } else {
+            (available / sliders_count.max(1.0)).min(135.0 * design)
+        };
+        let inline = if menu { [false; MAX_PINS] } else { sliders };
         let mut pins = [Rect::default(); MAX_PINS];
         if !menu {
             for (i, pin) in pins.iter_mut().enumerate().take(pin_count) {
                 *pin = Rect {
-                    width: pin_width + if inline == Some(i) { extra } else { 0.0 },
+                    width: button_width + if chips || inline[i] { extra } else { 0.0 },
                     ..button
                 };
             }
@@ -495,11 +505,11 @@ impl ToolbarLayout {
     }
 
     fn popup_pad(&self) -> f32 {
-        12.0 * self.design_scale()
+        10.0 * self.design_scale()
     }
 
     fn popup_header_height(&self) -> f32 {
-        28.0 * self.design_scale()
+        25.0 * self.design_scale()
     }
 
     fn design_scale(&self) -> f32 {
@@ -507,19 +517,7 @@ impl ToolbarLayout {
     }
 
     fn popup_header_gap(&self) -> f32 {
-        8.0 * self.design_scale()
-    }
-
-    fn header_close(&self, pin: usize, dy: f32) -> Rect {
-        let popup = self.popup(pin);
-        let height = self.popup_header_height();
-        let pad = self.popup_pad();
-        Rect {
-            x: popup.x + popup.width - pad - height,
-            y: popup.y + pad + dy,
-            width: height,
-            height,
-        }
+        5.0 * self.design_scale()
     }
 
     pub fn with_menu_first(mut self, first: usize) -> Self {
@@ -548,7 +546,7 @@ impl ToolbarLayout {
     }
 
     fn popup_base_row_height(&self) -> f32 {
-        (if self.pin_menu.is_some() { 42.0 } else { 35.0 }) * self.design_scale()
+        (if self.pin_menu.is_some() { 36.0 } else { 32.0 }) * self.design_scale()
     }
 
     fn popup_row_height(&self) -> f32 {
@@ -569,9 +567,9 @@ impl ToolbarLayout {
             let icon_width = (23.0 * self.design_scale()).min(row.width);
             row.x += icon_width + inset;
             row.width = (row.width - icon_width - 2.0 * inset).max(0.0);
-            SettingsLayout::single(row, self.window[1], &theme)
+            SettingsLayout::pin_row(row, self.window[1], &theme, true)
         } else {
-            SettingsLayout::single_control(row, self.window[1], &theme)
+            SettingsLayout::pin_row(row, self.window[1], &theme, false)
         }
     }
 
@@ -598,16 +596,18 @@ impl ToolbarLayout {
     }
 
     fn inline_slider(&self, pin: usize) -> Option<SliderLayout> {
-        if self.inline != Some(pin) {
-            return None;
-        }
-        self.inline_slider_at(self.pins[pin])
+        self.has_inline(pin)
+            .then(|| self.inline_slider_at(self.pins[pin]))
     }
 
-    fn inline_slider_at(&self, rect: Rect) -> Option<SliderLayout> {
-        let side = 34.0 * self.design_scale();
+    fn has_inline(&self, pin: usize) -> bool {
+        self.inline.get(pin).copied().unwrap_or(false)
+    }
+
+    fn inline_slider_at(&self, rect: Rect) -> SliderLayout {
+        let side = self.settings.width;
         let inset = 7.0 * self.design_scale();
-        Some(SliderLayout::new(
+        SliderLayout::new(
             Rect {
                 x: rect.x + side,
                 width: rect.width - side - inset,
@@ -615,7 +615,7 @@ impl ToolbarLayout {
             },
             &pin_theme(&self.theme),
             self.design_scale(),
-        ))
+        )
     }
 }
 
@@ -697,7 +697,8 @@ pub struct ToolbarFrame {
     pub pin_widgets: [Option<RowWidget>; MAX_PINS],
     pub pin_menu_since_ns: Option<u64>,
     pub pin_menu_first: usize,
-    pub inline_pin: Option<usize>,
+    pub slider_pins: [bool; MAX_PINS],
+    pub pin_menu_label_width: f32,
     pub unread_notifications: u16,
     pub popup: Option<PopupFrame>,
     /// The local time as minutes into the day, or [`NO_CLOCK`].
@@ -736,7 +737,8 @@ impl Default for ToolbarFrame {
             pin_widgets: [None; MAX_PINS],
             pin_menu_since_ns: None,
             pin_menu_first: 0,
-            inline_pin: None,
+            slider_pins: [false; MAX_PINS],
+            pin_menu_label_width: DEFAULT_PIN_MENU_LABEL_WIDTH,
             unread_notifications: 0,
             popup: None,
             clock: NO_CLOCK,
@@ -831,7 +833,7 @@ pub struct Toolbar {
     bar_hover: bool,
     popup: Option<PopupFrame>,
     pin_menu: Option<PinMenu>,
-    inline_pin: Option<usize>,
+    pin_menu_label_width: f32,
     slider_pins: [bool; MAX_PINS],
     player: Option<PlayerOpen>,
 }
@@ -851,7 +853,7 @@ impl Toolbar {
             bar_hover: false,
             popup: None,
             pin_menu: None,
-            inline_pin: None,
+            pin_menu_label_width: DEFAULT_PIN_MENU_LABEL_WIDTH,
             slider_pins: [false; MAX_PINS],
             player: None,
         }
@@ -871,9 +873,6 @@ impl Toolbar {
         self.pins[..count].copy_from_slice(&rows[..count]);
         self.pin_count = count;
         self.hover = None;
-        if changed {
-            self.inline_pin = None;
-        }
         let stale = self
             .popup
             .is_some_and(|p| self.pins().get(usize::from(p.pin)) != Some(&p.row));
@@ -900,8 +899,16 @@ impl Toolbar {
         self.pin_menu.map_or(0, |menu| menu.first)
     }
 
-    pub fn inline_pin(&self) -> Option<usize> {
-        self.inline_pin
+    pub fn slider_pins(&self) -> [bool; MAX_PINS] {
+        self.slider_pins
+    }
+
+    pub fn menu_label_width(&self) -> f32 {
+        self.pin_menu_label_width
+    }
+
+    pub fn set_menu_label_width(&mut self, width: f32) {
+        self.pin_menu_label_width = width;
     }
 
     pub fn set_slider_pins(&mut self, sliders: [bool; MAX_PINS]) {
@@ -979,7 +986,7 @@ impl Toolbar {
             });
         };
         let pin = usize::from(popup.pin);
-        if layout.inline == Some(pin) {
+        if layout.has_inline(pin) {
             return layout.pins[pin].contains(x, y);
         }
         if layout.popup(usize::from(popup.pin)).contains(x, y) {
@@ -994,27 +1001,15 @@ impl Toolbar {
     pub fn pointer(&mut self, x: f32, y: f32, layout: &ToolbarLayout) -> Option<ToolbarEvent> {
         self.hover = layout.target_at(x, y);
         self.bar_hover = layout.bar.contains(x, y);
-        let inline = if layout.theme.pinned_style == PinnedStyle::Slider
-            && let Some(Target::Pin(pin)) = self.hover
-            && self.slider_pins[pin]
-        {
-            Some(pin)
-        } else {
-            None
-        };
         if let Some(event) = self.player_pointer(x, y, layout) {
             return Some(event);
         }
         if let Some(popup) = self.popup
-            && layout.inline == Some(usize::from(popup.pin))
+            && layout.has_inline(usize::from(popup.pin))
             && matches!(popup.widget, RowWidget::Slider(slider) if !slider.is_dragging() && !slider.is_editing())
-            && inline != self.inline_pin
+            && self.hover != Some(Target::Pin(usize::from(popup.pin)))
         {
-            self.inline_pin = inline;
             return Some(ToolbarEvent::ClosePopup);
-        }
-        if !self.popup_open() {
-            self.inline_pin = inline;
         }
         self.route(SettingsInput::PointerMove { x, y }, layout)
     }
@@ -1137,15 +1132,6 @@ impl Toolbar {
             if self.pin_menu.is_some() && layout.pin_editor_button(0.0).contains(x, y) {
                 return Some(ToolbarEvent::EditPins);
             }
-            if let Some(popup) = self.popup
-                && layout.inline != Some(usize::from(popup.pin))
-                && layout
-                    .header_close(usize::from(popup.pin), 0.0)
-                    .contains(x, y)
-            {
-                self.close_popup();
-                return Some(ToolbarEvent::ClosePopup);
-            }
             if self.on_popup(x, y, layout) {
                 return Some(
                     self.route(SettingsInput::PointerPress { x, y }, layout)
@@ -1156,6 +1142,9 @@ impl Toolbar {
             self.close_popup();
             return Some(match target {
                 // The pin of the open popup closes it; another one opens its own.
+                Some(Target::Pin(pin)) if Some(pin) != open && layout.has_inline(pin) => {
+                    ToolbarEvent::OpenInline { pin, x, y }
+                }
                 Some(Target::Pin(pin)) if Some(pin) != open => ToolbarEvent::OpenPopup { pin },
                 Some(Target::Settings) => ToolbarEvent::OpenSettings,
                 Some(Target::Home) => ToolbarEvent::Home,
@@ -1169,7 +1158,7 @@ impl Toolbar {
             Some(Target::Home) => Some(ToolbarEvent::Home),
             Some(Target::Notifications) => Some(ToolbarEvent::OpenNotifications),
             Some(Target::PinMenu) => Some(ToolbarEvent::OpenPinMenu),
-            Some(Target::Pin(pin)) if layout.inline == Some(pin) => {
+            Some(Target::Pin(pin)) if layout.has_inline(pin) => {
                 Some(ToolbarEvent::OpenInline { pin, x, y })
             }
             Some(Target::Pin(pin)) => Some(ToolbarEvent::OpenPopup { pin }),
@@ -1266,7 +1255,8 @@ impl Toolbar {
             pin_widgets: self.pin_menu.map_or([None; MAX_PINS], |menu| menu.widgets),
             pin_menu_since_ns: self.pin_menu.map(|menu| menu.since_ns),
             pin_menu_first: self.pin_menu_first(),
-            inline_pin: self.inline_pin,
+            slider_pins: self.slider_pins,
+            pin_menu_label_width: self.pin_menu_label_width,
             popup: self.popup,
             clock,
             player: self.player_frame(),
@@ -1310,6 +1300,8 @@ pub struct ToolbarView {
     clock_seen: u16,
     shadow_hover: Towards,
     tip: TipMotion,
+    pin_motion: PinMotion,
+    pin_list_row: Option<u16>,
     width: f32,
     /// All the digits, so their glyphs are asked for up front.
     warm: Line,
@@ -1345,6 +1337,44 @@ impl TipMotion {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PinSurface {
+    Menu,
+    Card(u16),
+}
+
+#[derive(Clone, Copy, Default)]
+struct PinMotion {
+    frame: Option<(PinSurface, ToolbarLayout, ToolbarFrame)>,
+    openness: Towards,
+}
+
+impl PinMotion {
+    fn update(
+        &mut self,
+        next: Option<(PinSurface, u64)>,
+        layout: ToolbarLayout,
+        frame: &ToolbarFrame,
+        now_ns: u64,
+        duration: u64,
+    ) -> f32 {
+        if let Some((surface, since)) = next {
+            if self.frame.is_none_or(|(old, _, _)| old != surface) {
+                self.openness = Towards::rest(0.0, since);
+                self.openness.aim(1.0, since, duration, ease_out_quad);
+            }
+            self.frame = Some((surface, layout, *frame));
+        }
+        self.openness
+            .aim(f32::from(next.is_some()), now_ns, duration, ease_out_quad);
+        let open = self.openness.at(now_ns, duration, ease_out_quad);
+        if next.is_none() && open <= 0.0 {
+            self.frame = None;
+        }
+        open
+    }
+}
+
 impl std::fmt::Debug for ToolbarView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ToolbarView").finish_non_exhaustive()
@@ -1372,6 +1402,8 @@ impl ToolbarView {
             clock_seen: NO_CLOCK,
             shadow_hover: Towards::default(),
             tip: TipMotion::default(),
+            pin_motion: PinMotion::default(),
+            pin_list_row: None,
             width: f32::INFINITY,
             warm: Line::new("0123456789:+"),
             theme,
@@ -1383,6 +1415,8 @@ impl ToolbarView {
     pub fn carry_motion(&mut self, old: &Self) {
         self.shadow_hover = old.shadow_hover;
         self.tip = old.tip;
+        self.pin_motion = old.pin_motion;
+        self.pin_list_row = old.pin_list_row;
     }
 
     /// Lays the texts out for a `width` × `height` window ahead of the first showing there.
@@ -1432,7 +1466,7 @@ impl ToolbarView {
         let design = scale * PIN_DESIGN_UNIT;
         self.type_setter.lay_out_wrapped(
             &mut self.pinned_tip,
-            self.theme.semibold_face(13.0 * design),
+            self.theme.semibold_face(PIN_MENU_LABEL_SIZE * design),
             tip_room,
         );
         let value_face = self.theme.semibold_face(13.0 * design);
@@ -1611,9 +1645,16 @@ impl ToolbarView {
     ) -> Option<(u32, u32)> {
         let pins = usize::from(frame.pin_count).min(MAX_PINS);
         let order = frame.order.unwrap_or_else(|| ToolbarOrder::new([], pins));
-        let layout =
-            ToolbarLayout::with_order(width, height, &self.theme, pins, frame.inline_pin, &order)
-                .with_menu_first(frame.pin_menu_first);
+        let layout = ToolbarLayout::with_order(
+            width,
+            height,
+            &self.theme,
+            pins,
+            frame.slider_pins,
+            frame.pin_menu_label_width,
+            &order,
+        )
+        .with_menu_first(frame.pin_menu_first);
         if layout.scale != self.scale || width != self.width {
             self.lay_out(layout.scale, width);
         }
@@ -1678,27 +1719,11 @@ impl ToolbarView {
             );
             shapes.push_shape(&Shape {
                 outline: design,
-                colour: pin_outline(&theme),
+                colour: theme.primary_light,
                 ..plate
             });
             self.tip = TipMotion::default();
             return Some(held_layer);
-        }
-        if let Some(popup) = frame
-            .popup
-            .filter(|p| layout.inline != Some(usize::from(p.pin)))
-        {
-            self.push_popup(
-                shapes,
-                text,
-                glyphs,
-                rows,
-                &layout,
-                &popup,
-                frame.pin_icons[usize::from(popup.pin)],
-                now_ns,
-                white,
-            );
         }
         // Also drawn without a popup open: it goes on while the popup closes.
         self.player.push(
@@ -1714,22 +1739,78 @@ impl ToolbarView {
             now_ns,
             white,
         );
-        if let Some(since) = frame
-            .pin_menu_since_ns
-            .filter(|_| layout.pin_menu.is_some())
-            && let Some(split) = self.push_pin_menu(
-                shapes, text, glyphs, rows, &layout, frame, since, now_ns, white,
-            )
+        let next = if layout.pin_menu.is_some() {
+            frame
+                .pin_menu_since_ns
+                .map(|since| (PinSurface::Menu, since))
+        } else {
+            frame
+                .popup
+                .filter(|popup| !layout.has_inline(usize::from(popup.pin)))
+                .map(|popup| (PinSurface::Card(popup.row), popup.since_ns))
+        };
+        let previous = self.pin_motion.frame.map(|(surface, _, _)| surface);
+        if next.is_some_and(|(surface, _)| Some(surface) != previous)
+            && let Some(row) = self.pin_list_row.take()
         {
+            rows.clear_pin_list(usize::from(row));
+        }
+        let duration = if theme.animations == Animations::Off {
+            0
+        } else {
+            Theme::ns(theme.toolbar_popup_ms * 1.25)
+        };
+        let t = self
+            .pin_motion
+            .update(next, layout, frame, now_ns, duration);
+        if let Some((surface, old_layout, old_frame)) = self.pin_motion.frame
+            && t > 0.0
+        {
+            let split = (shapes.len() as u32, text.len() as u32);
+            let above = match surface {
+                PinSurface::Menu => self.push_pin_menu(
+                    shapes,
+                    text,
+                    glyphs,
+                    rows,
+                    &old_layout,
+                    &old_frame,
+                    t,
+                    now_ns,
+                    white,
+                ),
+                PinSurface::Card(_) => {
+                    let popup = old_frame.popup.expect("card has a popup");
+                    self.pin_list_row = Some(popup.row);
+                    self.push_popup(
+                        shapes,
+                        text,
+                        glyphs,
+                        rows,
+                        &old_layout,
+                        &popup,
+                        old_frame.pin_icons[usize::from(popup.pin)],
+                        t,
+                        now_ns,
+                        white,
+                    );
+                    None
+                }
+            };
             self.tip = TipMotion::default();
-            return Some(split);
+            return Some(above.unwrap_or(split));
+        }
+        if self.pin_motion.frame.is_none()
+            && let Some(row) = self.pin_list_row.take()
+        {
+            rows.clear_pin_list(usize::from(row));
         }
         // The tooltip of the hovered button, over everything; a pin whose popup is open
         // (or the player's) shows its row instead.
         let target = frame
             .hover
             .filter(|t| !matches!(t, Target::Pin(i) if popup_pin == Some(*i)))
-            .filter(|t| !matches!(t, Target::Pin(i) if layout.inline == Some(*i)))
+            .filter(|t| !matches!(t, Target::Pin(i) if layout.has_inline(*i)))
             .filter(|t| !(*t == Target::PinMenu && frame.pin_menu_since_ns.is_some()))
             .filter(|t| !(*t == Target::Player && frame.player.is_some()));
         if target.is_none()
@@ -1834,20 +1915,37 @@ impl ToolbarView {
                 if let Some((_, strength)) = pulse {
                     push_pin_pulse(shapes, white, &plate, strength, &compact, design);
                 }
-                let name_room = self.pinned_tip.layout.width() + 42.0 * design;
-                let named = name_room <= plate.width;
-                let icon = Rect {
-                    width: if named {
-                        32.0 * design
-                    } else {
-                        plate.width * 0.53
-                    },
-                    ..plate
+                let side = layout.settings.width.min(layout.settings.height);
+                let name_width = self.pinned_tip.layout.width();
+                let named = name_width + side + 16.0 * design <= plate.width;
+                let width = if named {
+                    side + name_width + 16.0 * design
+                } else {
+                    side
                 };
+                let group = Rect {
+                    x: rect.x + (rect.width - width) / 2.0,
+                    width,
+                    ..rect
+                };
+                let icon = Rect {
+                    width: side,
+                    ..group
+                };
+                icons::push_icon(
+                    text,
+                    glyphs,
+                    &icon,
+                    theme.toolbar_icon_share,
+                    theme.text,
+                    icons::Icon::Pin,
+                    &theme,
+                );
                 if named {
                     let title = Rect {
                         x: icon.x + icon.width,
-                        ..plate
+                        width: name_width,
+                        ..group
                     };
                     push_left(
                         text,
@@ -1858,18 +1956,9 @@ impl ToolbarView {
                         glyphs,
                         &theme,
                     );
+                    let line = self.count_line(1, u16::from(frame.pin_count));
+                    push_right(text, line, &group, 3.0 * design, theme.text, glyphs, &theme);
                 }
-                icons::push_icon(
-                    text,
-                    glyphs,
-                    &icon,
-                    0.64,
-                    theme.text,
-                    icons::Icon::Pin,
-                    &theme,
-                );
-                let line = self.count_line(1, u16::from(frame.pin_count));
-                push_right(text, line, &plate, 8.0 * design, theme.text, glyphs, &theme);
                 return;
             }
             Target::Pin(pin) => {
@@ -1882,16 +1971,25 @@ impl ToolbarView {
                     .filter(|p| usize::from(p.pin) == pin)
                     .map(|p| p.widget)
                     .or(frame.pin_widgets[pin]);
-                if layout.inline == Some(pin)
-                    && let (Some(bounds), Some(RowWidget::Slider(slider))) =
-                        (layout.inline_slider_at(rect), widget)
+                let icon_side = layout.settings.width.min(layout.settings.height);
+                if layout.has_inline(pin)
+                    && let Some(RowWidget::Slider(slider)) = widget
                 {
-                    push_pin_plate(shapes, white, plate, &compact, design, true, hovered);
+                    let bounds = layout.inline_slider_at(rect);
+                    push_pin_plate(shapes, white, plate, &compact, design, active, hovered);
                     let icon_rect = Rect {
-                        width: 34.0 * design,
-                        ..plate
+                        width: icon_side,
+                        ..rect
                     };
-                    icons::push_icon(text, glyphs, &icon_rect, 0.57, theme.text, icon, &theme);
+                    icons::push_icon(
+                        text,
+                        glyphs,
+                        &icon_rect,
+                        theme.toolbar_icon_share,
+                        theme.text,
+                        icon,
+                        &theme,
+                    );
                     rows.push_pin_slider(
                         shapes, text, glyphs, row, &slider, &bounds, white, now_ns, &compact,
                     );
@@ -1899,14 +1997,22 @@ impl ToolbarView {
                     widget.filter(|_| theme.pinned_style == PinnedStyle::Chips)
                 {
                     self.push_chip(
-                        shapes, text, glyphs, rows, row, &plate, &widget, icon, active, hovered,
-                        white,
+                        shapes, text, glyphs, rows, row, &rect, icon_side, &widget, icon, active,
+                        hovered, white,
                     );
                 } else {
                     if active || hovered {
                         push_pin_plate(shapes, white, plate, &compact, design, active, hovered);
                     }
-                    icons::push_icon(text, glyphs, &plate, 0.56, theme.text, icon, &theme);
+                    icons::push_icon(
+                        text,
+                        glyphs,
+                        &rect,
+                        theme.toolbar_icon_share,
+                        theme.text,
+                        icon,
+                        &theme,
+                    );
                 }
                 if let Some((new_row, strength)) = pulse
                     && row == usize::from(new_row)
@@ -1979,7 +2085,8 @@ impl ToolbarView {
         glyphs: &mut GlyphCache,
         rows: &mut SettingsView,
         row: usize,
-        plate: &Rect,
+        rect: &Rect,
+        icon_side: f32,
         widget: &RowWidget,
         icon: icons::Icon,
         active: bool,
@@ -1989,54 +2096,66 @@ impl ToolbarView {
         let compact = pin_theme(&self.theme);
         let theme = &compact;
         let scale = self.scale * PIN_DESIGN_UNIT;
-        push_pin_plate(shapes, white, *plate, theme, scale, active, hovered);
-        let icon_rect = Rect {
-            width: (29.0 * scale).min(plate.width * 0.48),
-            ..*plate
-        };
-        icons::push_icon(text, glyphs, &icon_rect, 0.65, theme.text, icon, theme);
-        let line = match widget {
+        let plate = pin_plate(*rect, scale);
+        push_pin_plate(shapes, white, plate, theme, scale, active, hovered);
+        let (name, value) = rows.pin_chip_lines(row, widget, scale);
+        let value = match widget {
             RowWidget::Toggle(toggle) => Some(&self.toggle_values[usize::from(toggle.value())]),
-            _ => rows.pin_value_line(row, widget, scale),
+            _ => value,
         };
-        if let Some(line) = line {
-            let right = plate.x + plate.width - theme.widget_pad * scale / 2.0;
-            let left = icon_rect.x + icon_rect.width;
-            let value_x = (right - line.layout.width()).max(left);
+        let room = (plate.width - icon_side - 6.0 * scale).max(0.0);
+        let value_width = value.map_or(0.0, |line| line.layout.width().min(room));
+        let gap = 5.0 * scale;
+        let name = name.filter(|line| {
+            value.is_some()
+                && line.layout.lines().len() == 1
+                && line.layout.width() + gap + value_width <= room
+        });
+        let name_width = name.map_or(0.0, |line| line.layout.width() + gap);
+        let width = name_width + value_width;
+        let icon_rect = Rect {
+            x: rect.x + (rect.width - icon_side - width) / 2.0,
+            width: icon_side,
+            ..*rect
+        };
+        icons::push_icon(
+            text,
+            glyphs,
+            &icon_rect,
+            self.theme.toolbar_icon_share,
+            theme.text,
+            icon,
+            theme,
+        );
+        if let Some(line) = name {
+            let label = Rect {
+                x: icon_rect.x + icon_rect.width,
+                width: name_width,
+                ..plate
+            };
+            push_left(text, line, &label, 0.0, theme.disabled_text, glyphs, theme);
+        }
+        if let Some(line) = value {
+            let left = icon_rect.x + icon_rect.width + name_width;
             let clip = Clip {
                 left,
-                right,
+                right: left + value_width,
                 fade_left: 0.0,
-                fade_right: if line.layout.width() > right - left {
+                fade_right: if line.layout.width() > value_width {
                     4.0 * scale
                 } else {
                     0.0
                 },
             };
-            let position = [
-                value_x,
-                plate.y + (plate.height - line.layout.height()) / 2.0,
-            ];
             crate::text::push_text_clipped(
                 text,
                 &line.layout,
-                position,
+                [left, plate.y + (plate.height - line.layout.height()) / 2.0],
                 theme.text,
                 &clip,
                 glyphs,
                 theme,
             );
-            let name = Rect {
-                x: left,
-                width: value_x - left - theme.toolbar_gap * scale,
-                ..*plate
-            };
-            if let Some(line) = rows.pin_name(row)
-                && line.layout.width() <= name.width
-                && line.layout.height() <= name.height
-            {
-                push_left(text, line, &name, 0.0, theme.disabled_text, glyphs, theme);
-            }
         }
     }
 
@@ -2049,17 +2168,16 @@ impl ToolbarView {
         rows: &mut SettingsView,
         layout: &ToolbarLayout,
         frame: &ToolbarFrame,
-        since: u64,
+        t: f32,
         now_ns: u64,
         white: AtlasRegion,
     ) -> Option<(u32, u32)> {
         let theme = pin_theme(&self.theme);
         let scale = layout.design_scale();
-        let t = self.popup_progress(since, now_ns);
-        let dy = (t - 1.0) * theme.toolbar_popup_slide * scale;
+        let dy = pin_popup_offset(&theme, scale, t);
         let mut plate = layout.popup(0);
         plate.y += dy;
-        push_popup_plate(shapes, white, &plate, layout.pin_menu, t, &theme, scale);
+        push_popup_plate(shapes, white, &plate, t, &theme, scale);
         let head = Rect {
             x: plate.x + layout.popup_pad(),
             y: plate.y + layout.popup_pad(),
@@ -2109,9 +2227,21 @@ impl ToolbarView {
             );
         }
         let widgets = &frame.pin_widgets[..usize::from(frame.pin_count).min(MAX_PINS)];
-        let open = widgets
-            .iter()
-            .position(|widget| matches!(widget, Some(RowWidget::Dropdown(d)) if d.is_open()));
+        let open = layout
+            .menu_pins()
+            .find(|&pin| matches!(widgets[pin], Some(RowWidget::Dropdown(d)) if d.is_open()));
+        let previous = self
+            .pin_list_row
+            .and_then(|row| layout.menu_pins().find(|&pin| frame.pins[pin] == row));
+        if (previous.is_none() || open.is_some_and(|pin| Some(pin) != previous))
+            && let Some(row) = self.pin_list_row.take()
+        {
+            rows.clear_pin_list(usize::from(row));
+        }
+        let overlay = open.or_else(|| {
+            previous.filter(|&pin| rows.pin_list_showing(usize::from(frame.pins[pin])))
+        });
+        self.pin_list_row = overlay.map(|pin| frame.pins[pin]);
         let mut push = |shapes: &mut ShapeBatch, text: &mut SpriteBatch, pin: usize| {
             if let Some(widget) = &widgets[pin] {
                 let row = usize::from(frame.pins[pin]);
@@ -2164,27 +2294,15 @@ impl ToolbarView {
             }
         };
         for pin in layout.menu_pins() {
-            if open != Some(pin) {
+            if overlay != Some(pin) {
                 push(shapes, text, pin);
             }
         }
-        let pin = open.filter(|&pin| layout.menu_pins().contains(&pin))?;
+        let pin = overlay?;
         // The list needs a draw layer of its own to cover the text of the other rows.
         let split = (shapes.len() as u32, text.len() as u32);
         push(shapes, text, pin);
         Some(split)
-    }
-
-    fn popup_progress(&self, since: u64, now_ns: u64) -> f32 {
-        if self.theme.effects {
-            ease_out_cubic(progress(
-                since,
-                now_ns,
-                Theme::ns(self.theme.toolbar_popup_ms),
-            ))
-        } else {
-            1.0
-        }
     }
 
     /// The tooltip plate under `icon`; `label` draws the text on it.
@@ -2241,61 +2359,40 @@ impl ToolbarView {
         layout: &ToolbarLayout,
         popup: &PopupFrame,
         custom_icon: Option<icons::Icon>,
+        t: f32,
         now_ns: u64,
         white: AtlasRegion,
     ) {
         let theme = pin_theme(&self.theme);
         let scale = layout.design_scale();
-        let t = self.popup_progress(popup.since_ns, now_ns);
-        let dy = (t - 1.0) * theme.toolbar_popup_slide * scale;
+        let dy = pin_popup_offset(&theme, scale, t);
         let pin = usize::from(popup.pin);
         let rect = {
             let r = layout.popup(pin);
             Rect { y: r.y + dy, ..r }
         };
-        push_popup_plate(
-            shapes,
-            white,
-            &rect,
-            layout.item(Target::Pin(pin)),
-            t,
-            &theme,
-            scale,
-        );
+        push_popup_plate(shapes, white, &rect, t, &theme, scale);
         let pad = layout.popup_pad();
-        let close = layout.header_close(pin, dy);
+        let size = layout.popup_header_height();
         let head_icon = Rect {
             x: rect.x + pad,
-            y: close.y,
-            width: close.width,
-            height: close.height,
+            y: rect.y + pad,
+            width: size,
+            height: size,
         };
         let row = usize::from(popup.row);
         let icon = custom_icon.unwrap_or_else(|| icons::icon(rows.section_of(row).unwrap_or(0)));
         let ink = faded(theme.text, t);
         icons::push_icon(text, glyphs, &head_icon, 0.68, ink, icon, &theme);
-        let x = head_icon.x + head_icon.width + 2.0 * scale;
+        let x = head_icon.x + head_icon.width + 3.0 * scale;
         let headline = Rect {
             x,
-            width: (close.x - x).max(0.0),
+            width: (rect.x + rect.width - pad - x).max(0.0),
             ..head_icon
         };
         if let Some(line) = rows.pin_heading(row) {
             push_left(text, line, &headline, 0.0, ink, glyphs, &theme);
         }
-        draw(
-            shapes,
-            white,
-            &close,
-            faded(theme.bg[3], t),
-            Look::Round,
-            &theme,
-            scale,
-        );
-        let first = text.len();
-        icons::push_icon(text, glyphs, &close, 0.58, ink, icons::Icon::Plus, &theme);
-        let turn = Affine::about(close.centre(), 1.0, std::f32::consts::FRAC_PI_4, [0.0; 2]);
-        text.transform_from(first, &turn, [1.0; 4]);
         let row = layout.row(pin, dy);
         rows.push_row(
             shapes,
@@ -2313,11 +2410,18 @@ impl ToolbarView {
     }
 }
 
+fn pin_popup_offset(theme: &Theme, scale: f32, openness: f32) -> f32 {
+    if theme.animations == Animations::Full {
+        (ease_out_back(openness) - 1.0) * theme.toolbar_popup_slide * scale
+    } else {
+        0.0
+    }
+}
+
 fn push_popup_plate(
     shapes: &mut ShapeBatch,
     white: AtlasRegion,
     rect: &Rect,
-    anchor: Option<Rect>,
     opacity: f32,
     theme: &Theme,
     scale: f32,
@@ -2334,39 +2438,8 @@ fn push_popup_plate(
             fill,
         )
     };
-    if theme.shadow > 0.0 {
-        shapes.push_shape(&Shape {
-            glow: 29.0 * scale,
-            shadow: true,
-            phase: 9.0 * scale,
-            colour: Color {
-                a: (0.75 * theme.shadow * opacity).min(1.0),
-                ..Color::rgb(0.02, 0.012, 0.03)
-            },
-            ..plate
-        });
-    }
-    if let Some(anchor) = anchor
-        && rect.width >= 4.0 * radius
-    {
-        let x = anchor.centre()[0].clamp(rect.x + 2.0 * radius, rect.x + rect.width - 2.0 * radius);
-        shapes.push_shape(&Shape {
-            kind: ShapeKind::Arrow,
-            ..Shape::new(
-                white.texture,
-                white.uv,
-                [x - 5.0 * scale, rect.y - 5.0 * scale],
-                [10.0 * scale, 10.0 * scale],
-                fill,
-            )
-        });
-    }
+    push_shadow(shapes, &plate, theme, scale, opacity);
     shapes.push_shape(&plate);
-    shapes.push_shape(&Shape {
-        outline: scale,
-        colour: faded(pin_colour(89, 66, 107), 0.6 * opacity),
-        ..plate
-    });
 }
 
 fn pin_plate(rect: Rect, scale: f32) -> Rect {
@@ -2406,7 +2479,7 @@ fn push_pin_plate(
     if active {
         shapes.push_shape(&Shape {
             outline: scale,
-            colour: pin_outline(theme),
+            colour: theme.primary_light,
             ..plate
         });
     }

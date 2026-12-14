@@ -1144,9 +1144,12 @@ fn toolbar_variants(
         frame.pin_widgets = widgets;
         frame.unread_notifications = 3;
         if pinned_style == PinnedStyle::Slider {
-            let layout = ToolbarLayout::with_inline(width, height, &theme, pins.len(), Some(0));
+            frame.slider_pins = widgets.map(|widget| {
+                matches!(widget, Some(slam_ui::settings_screen::RowWidget::Slider(_)))
+            });
+            let layout =
+                ToolbarLayout::with_sliders(width, height, &theme, pins.len(), frame.slider_pins);
             assert!(layout.pins()[0].width > layout.pins()[0].height);
-            frame.inline_pin = Some(0);
         }
         scene.toolbar = Some((view, frame));
         shots.push((
@@ -1473,6 +1476,11 @@ fn toolbar_and_skin_preview_motion_frames() {
                 });
                 let mut bar = Toolbar::new();
                 bar.set_pins(&pins.map(|row| row as u16));
+                bar.set_menu_label_width(slam_ui::toolbar::pin_menu_label_width(
+                    Arc::clone(&registry),
+                    &theme,
+                    &labels.pinned,
+                ));
                 if style == PinnedStyle::Menu {
                     bar.show_pin_menu(widgets, 0);
                 } else {
@@ -1482,7 +1490,9 @@ fn toolbar_and_skin_preview_motion_frames() {
                 frame.pin_widgets = widgets;
                 frame.pin_icons = std::array::from_fn(|pin| Some(pins.get(pin)?.pin_icons()[0]));
                 if style == PinnedStyle::Slider {
-                    frame.inline_pin = Some(i);
+                    frame.slider_pins = widgets.map(|widget| {
+                        matches!(widget, Some(slam_ui::settings_screen::RowWidget::Slider(_)))
+                    });
                 }
                 scene.toolbar = Some((
                     ToolbarView::new(Arc::clone(&registry), theme, &labels),
@@ -1493,7 +1503,15 @@ fn toolbar_and_skin_preview_motion_frames() {
                     .map_err(|error| error.to_string())?;
                 if style == PinnedStyle::Menu {
                     let toolbar = scene.toolbar.as_mut().unwrap();
-                    let layout = ToolbarLayout::new(width, height, &theme, pins.len());
+                    let layout = ToolbarLayout::with_order(
+                        width,
+                        height,
+                        &theme,
+                        pins.len(),
+                        frame.slider_pins,
+                        frame.pin_menu_label_width,
+                        &slam_ui::toolbar::ToolbarOrder::new([], pins.len()),
+                    );
                     let start = layout.pin_menu.unwrap().centre();
                     toolbar.1.pin_menu_since_ns = None;
                     toolbar.1.drag = Some((
@@ -1604,7 +1622,20 @@ fn toolbar_live_pin_frames_in_both_languages() {
                 driver.shell.disable_tablet_daemon();
                 driver.shell.set_localizer(localizer);
                 let mut snapshot = ShellSnapshot::default();
-                let layout = ToolbarLayout::new(width, height, &theme, 2);
+                let label_width = slam_ui::toolbar::pin_menu_label_width(
+                    Arc::clone(&registry),
+                    &theme,
+                    &labels.pinned,
+                );
+                let layout = ToolbarLayout::with_order(
+                    width,
+                    height,
+                    &theme,
+                    2,
+                    [false; MAX_PINS],
+                    label_width,
+                    &slam_ui::toolbar::ToolbarOrder::new([], 2),
+                );
                 let [x, y] = layout.pin_menu.unwrap().centre();
                 driver.tick(&[mouse(x, y), button(true), button(false)], &mut snapshot);
                 let [x, y] = layout.row(1, 0.0).widget(0).centre();
@@ -1613,7 +1644,7 @@ fn toolbar_live_pin_frames_in_both_languages() {
                     Some(slam_ui::settings_screen::RowWidget::Dropdown(value)) if value.is_open()));
                 driver.settle(&mut snapshot);
                 scene.clock = driver.now;
-                scene.frozen = true;
+                scene.frozen = false;
                 scene.toolbar = Some((
                     ToolbarView::new(Arc::clone(&registry), theme, &labels),
                     snapshot.toolbar,
@@ -1624,6 +1655,8 @@ fn toolbar_live_pin_frames_in_both_languages() {
                         .map_err(|err| err.to_string())
                 };
                 save(device, &mut gpu, &mut scene, "pinned-skin-list")?;
+                scene.frozen = true;
+                driver.now = driver.now.max(scene.clock + STEP_NS);
                 driver.tick(
                     &[
                         key(KEY_LEFT_CTRL, true),
@@ -1639,7 +1672,12 @@ fn toolbar_live_pin_frames_in_both_languages() {
                 advance(device, &mut gpu, &mut scene, size, driver.now)?;
                 scene.clock += 30_000_000;
                 save(device, &mut gpu, &mut scene, "pinned-skin-change")?;
+                driver.now = driver.now.max(scene.clock + STEP_NS);
                 driver.press(&[KEY_ESCAPE], &mut snapshot);
+                scene.toolbar.as_mut().unwrap().1 = snapshot.toolbar;
+                advance(device, &mut gpu, &mut scene, size, driver.now)?;
+                scene.clock += Theme::ns(theme.toolbar_popup_ms) / 3;
+                save(device, &mut gpu, &mut scene, "pinned-skin-list-closing")?;
 
                 let [x, y] = layout.pin_editor_button(0.0).centre();
                 driver.tick(&[mouse(x, y), button(true), button(false)], &mut snapshot);

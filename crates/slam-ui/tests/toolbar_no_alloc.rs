@@ -246,7 +246,7 @@ fn input_and_drawing_do_not_allocate_once_warm() {
         let mut shown = bar.frame(true, 61);
         shown.pin_widgets = pins;
         shown.pin_menu_since_ns = (pinned_style == PinnedStyle::Menu).then_some(0);
-        shown.inline_pin = (pinned_style == PinnedStyle::Slider).then_some(1);
+        shown.slider_pins[1] = pinned_style == PinnedStyle::Slider;
         let mut push = |count, now| {
             shapes.clear();
             text.clear();

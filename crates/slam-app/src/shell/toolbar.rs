@@ -36,10 +36,22 @@ impl ShellState {
             self.size[1],
             &self.theme,
             self.toolbar.pins().len(),
-            self.toolbar.inline_pin(),
+            self.toolbar.slider_pins(),
+            self.toolbar.menu_label_width(),
             &self.toolbar_order(),
         )
         .with_menu_first(self.toolbar.pin_menu_first())
+    }
+
+    pub(super) fn measure_pin_menu(&mut self) {
+        if let (Some(fonts), Some(localizer)) = (&self.fonts, &self.localizer) {
+            let width = slam_ui::toolbar::pin_menu_label_width(
+                Arc::clone(fonts),
+                &self.theme,
+                &localizer.format("toolbar-pinned", None),
+            );
+            self.toolbar.set_menu_label_width(width);
+        }
     }
 
     fn pin_widgets(&self) -> [Option<RowWidget>; MAX_PINS] {
