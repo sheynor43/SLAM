@@ -802,14 +802,18 @@ fn the_menu_cursor_link_does_not_allocate_while_the_style_and_skin_change() {
 fn the_toolbar_and_its_popup_do_not_allocate_while_dragged() {
     use slam_app::settings::Settings;
     use slam_input::MouseButton;
-    use slam_ui::toolbar::ToolbarLayout;
+    use slam_ui::toolbar::{PinnedStyle, ToolbarLayout};
 
     let mut settings = Settings::default();
     settings.general.pinned_settings =
         vec!["audio-master-volume".into(), "audio-menu-music".into()];
-    let mut state = ShellState::new(Theme::default(), 1280.0, 720.0, 1.0).with_settings(settings);
+    settings.general.pinned_style = PinnedStyle::Icons;
+    let theme = Theme {
+        pinned_style: settings.general.pinned_style,
+        ..Theme::default()
+    };
+    let mut state = ShellState::new(theme, 1280.0, 720.0, 1.0).with_settings(settings);
     let mut snapshot = ShellSnapshot::default();
-    let theme = Theme::default();
     let layout = ToolbarLayout::new(1280.0, 720.0, &theme, 2);
     let event = |kind| InputEvent { time_ns: 0, kind };
     let click = |down| {
