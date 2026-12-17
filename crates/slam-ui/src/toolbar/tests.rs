@@ -351,20 +351,27 @@ fn a_popup_reverses_its_motion_when_reopened_mid_close() {
     let mut motion = PinMotion::default();
     let layout = layout(2);
     let frame = ToolbarFrame::default();
+    let theme = Theme::default();
     let surface = PinSurface::Card(3);
-    let duration = 100;
-    let sample =
-        |motion: &mut PinMotion, next, now| motion.update(next, layout, &frame, now, duration);
-    assert_eq!(sample(&mut motion, Some((surface, 0)), 0), 0.0);
-    assert_eq!(sample(&mut motion, Some((surface, 0)), 100), 1.0);
-    assert_eq!(sample(&mut motion, None, 100), 1.0);
-    let closing = sample(&mut motion, None, 136);
-    assert!(closing > 0.0 && closing < 1.0);
+    let sample = |motion: &mut PinMotion, next, ms: u64| {
+        motion.update(next, layout, &frame, ms * 1_000_000, &theme)
+    };
+    assert_eq!(sample(&mut motion, Some(surface), 0), 0.0);
+    for ms in (8..=296).step_by(8) {
+        sample(&mut motion, Some(surface), ms);
+    }
+    assert_eq!(sample(&mut motion, Some(surface), 304), 1.0);
+    // Closing is not at once: the popup is still drawn on its way out.
+    let closing = sample(&mut motion, None, 344);
+    assert!(closing > 0.0 && closing < 1.0, "{closing}");
     assert!(motion.frame.is_some());
-    assert_eq!(sample(&mut motion, Some((surface, 136)), 136), closing);
-    assert!(sample(&mut motion, Some((surface, 136)), 160) > closing);
-    sample(&mut motion, None, 200);
-    assert_eq!(sample(&mut motion, None, 300), 0.0);
+    let back = sample(&mut motion, Some(surface), 352);
+    assert!(back > 0.0, "{back}");
+    sample(&mut motion, None, 360);
+    for ms in (368..=800).step_by(8) {
+        sample(&mut motion, None, ms);
+    }
+    assert_eq!(sample(&mut motion, None, 808), 0.0);
     assert!(motion.frame.is_none());
 }
 

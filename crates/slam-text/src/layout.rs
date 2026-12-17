@@ -158,6 +158,16 @@ impl Layout {
         Self::default()
     }
 
+    /// Empty layout with room for `glyphs` glyphs and `lines` lines, so that laying out a
+    /// text that fits does not allocate.
+    pub fn with_capacity(glyphs: usize, lines: usize) -> Self {
+        Self {
+            glyphs: Vec::with_capacity(glyphs),
+            lines: Vec::with_capacity(lines),
+            ..Self::default()
+        }
+    }
+
     /// Glyphs of all lines in logical order.
     pub fn glyphs(&self) -> &[PositionedGlyph] {
         &self.glyphs

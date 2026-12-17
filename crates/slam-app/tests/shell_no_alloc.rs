@@ -869,6 +869,71 @@ fn the_toolbar_and_its_popup_do_not_allocate_while_dragged() {
 }
 
 #[test]
+fn free_toolbar_places_the_ease_and_a_ctrl_drag_with_the_grid_do_not_allocate() {
+    use slam_app::settings::Settings;
+    use slam_app::settings::model::ToolbarSlot;
+    use slam_input::MouseButton;
+    use slam_ui::toolbar::{PinnedStyle, ToolbarLayout};
+
+    let mut settings = Settings::default();
+    settings.general.pinned_style = PinnedStyle::Icons;
+    settings.general.toolbar_layout.insert(
+        "clock".into(),
+        ToolbarSlot {
+            anchor: "centre".into(),
+            offset: 96.0,
+        },
+    );
+    let theme = Theme {
+        pinned_style: PinnedStyle::Icons,
+        ..Theme::default()
+    };
+    let mut state = ShellState::new(theme, 1280.0, 720.0, 1.0).with_settings(settings);
+    let mut snapshot = ShellSnapshot::default();
+    let layout = ToolbarLayout::new(1280.0, 720.0, &theme, 0);
+    let event = |kind| InputEvent { time_ns: 0, kind };
+    let click = |down| {
+        event(InputKind::MouseButton {
+            button: MouseButton::Left,
+            down,
+        })
+    };
+    let ctrl = event(InputKind::Key {
+        scancode: 224,
+        down: true,
+    });
+    state.tick(0, &[], &mut snapshot);
+    let [x, y] = layout.home.centre();
+    state.tick(
+        1,
+        &[
+            ctrl,
+            event(InputKind::MouseMove { x, y }),
+            click(true),
+            event(InputKind::MouseMove { x: x + 40.0, y }),
+        ],
+        &mut snapshot,
+    );
+    assert!(snapshot.toolbar.drag.is_some());
+    assert!(snapshot.toolbar.grid.is_some());
+    let moves: Vec<InputEvent> = (0..30)
+        .map(|i| {
+            event(InputKind::MouseMove {
+                x: x + 40.0 + i as f32 * 7.0,
+                y,
+            })
+        })
+        .collect();
+    assert_no_alloc(|| {
+        for now in 2..120 {
+            state.tick(now, &moves, &mut snapshot);
+        }
+    });
+    assert!(snapshot.toolbar.drag.is_some());
+    assert!(!snapshot.toolbar.positions.is_empty());
+}
+
+#[test]
 fn idle_ticks_and_frames_with_screenshots_connected_do_not_allocate() {
     let dir = std::env::temp_dir().join(format!("slam-noalloc-shots-{}", std::process::id()));
     let (link, grabber, thread) = slam_app::screenshots::start(dir).unwrap();

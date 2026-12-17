@@ -6,8 +6,9 @@
 
 use slam_ui::settings_screen::{RowValue, route_value};
 use slam_ui::toolbar::{
-    MAX_PINS, NowPlayingFrame, NowPlayingText, PinnedStyle, PlayerAction, Target, ToolbarEvent,
-    ToolbarFrame, ToolbarLayout, ToolbarVisibility,
+    MAX_PINS, NowPlayingFrame, NowPlayingText, OpenPlaylist, PinnedStyle, PlayerAction,
+    PlayerSnapshot, PlaylistRow, QueueRow, Target, ToolbarEvent, ToolbarFrame, ToolbarLayout,
+    ToolbarVisibility, TrackRef,
 };
 
 use super::*;
@@ -31,6 +32,19 @@ pub struct MusicCommands {
 impl ShellState {
     /// Where the toolbar's parts are in the window.
     fn toolbar_layout(&self) -> ToolbarLayout {
+        self.toolbar_target_layout()
+            .with_item_shift(self.toolbar_shift)
+    }
+
+    /// The layout with the items at their places, not where they are on their way
+    /// (ADR-0235).
+    pub(super) fn toolbar_target_layout(&self) -> ToolbarLayout {
+        self.toolbar_base_layout()
+            .with_positions(self.toolbar_positions())
+    }
+
+    /// The layout with the saved positions, without the parting of a drag.
+    pub(super) fn toolbar_base_layout(&self) -> ToolbarLayout {
         ToolbarLayout::with_pin_widths(
             self.size[0],
             self.size[1],
@@ -42,6 +56,9 @@ impl ShellState {
             &self.toolbar_order(),
         )
         .with_menu_first(self.toolbar.pin_menu_first())
+        .with_player_look(self.now_text.look)
+        .with_player_text(self.now_text.widths)
+        .with_positions(self.toolbar_saved_positions())
     }
 
     pub(super) fn measure_pin_menu(&mut self) {
@@ -182,6 +199,41 @@ impl ShellState {
         std::mem::take(&mut self.music_commands)
     }
 
+    /// What the player asked of the queue and the playlists since the last call. Does not
+    /// allocate when there is nothing.
+    pub fn take_player_commands(&mut self) -> Vec<PlayerCommand> {
+        std::mem::take(&mut self.player_commands)
+    }
+
+    /// A command of the player for the queue or the playlists (ADR-0232). `PlayPlaylist`
+    /// takes the playlist `name` as the music source first, saved with the settings.
+    pub fn player_command(&mut self, command: PlayerCommand) {
+        self.ui_sounds.push(MenuSound::Click);
+        self.player_commands.push(command);
+    }
+
+    /// Plays the playlist `name` now: it becomes the menu music's source and replaces the
+    /// queue.
+    pub fn play_playlist(&mut self, name: &str) {
+        self.set_menu_music_source(Some(name.to_owned()));
+        self.player_command(PlayerCommand::PlayPlaylist);
+    }
+
+    /// Sets the playlist the menu music plays from (`None`: the library) and saves it.
+    pub fn set_menu_music_source(&mut self, source: Option<String>) {
+        self.edit_player_settings(|g| g.menu_music_source = source.clone());
+    }
+
+    /// Changes `general` in the settings in force and in the settings screen's edit of
+    /// them, and saves. Allocates: an action of the player.
+    fn edit_player_settings(&mut self, change: impl Fn(&mut crate::settings::model::General)) {
+        change(&mut self.settings.general);
+        if let Some(editing) = &mut self.editing {
+            change(&mut editing.general);
+        }
+        self.save_settings();
+    }
+
     /// What the menu music is doing, for the player: whether there is a track, whether it
     /// is paused, where it is and how long it is (milliseconds).
     pub fn set_now_playing(
@@ -215,24 +267,302 @@ impl ShellState {
             .menu_track
             .and_then(|(set, _)| self.song_select.list().sets.get(set));
         let key = set.map(|set| set.key);
-        if key == self.now_key {
+        if key == self.now_key && !self.now_stale {
             return;
         }
         self.now_key = key;
-        self.now_text = match set {
-            Some(set) => NowPlayingText {
-                key: set.key,
-                title: set.title.as_str().into(),
-                artist: set.artist.as_str().into(),
-            },
-            None => NowPlayingText::default(),
+        self.now_stale = false;
+        let Some(set) = set else {
+            // In place: nothing new to hold, and a text already empty (the first tick)
+            // allocates nothing.
+            let text = &mut self.now_text;
+            text.key = 0;
+            self.now_widths = [0.0; 2];
+            if !text.title.is_empty() {
+                text.title = Arc::from("");
+            }
+            if !text.artist.is_empty() {
+                text.artist = Arc::from("");
+            }
+            return;
         };
+        let model = Arc::clone(&self.now_text.model);
+        self.now_text = NowPlayingText {
+            key: set.key,
+            title: set.title.as_str().into(),
+            artist: set.artist.as_str().into(),
+            // Measured here, when the track changes, so that the layout needs no
+            // shaping.
+            // The widths shown ease to them (`now_widths`, see `tick`).
+            widths: self.now_text.widths,
+            look: self.now_text.look,
+            model,
+        };
+        self.now_widths = self.fonts.as_ref().map_or([0.0; 2], |fonts| {
+            slam_ui::toolbar::player_text_widths(
+                Arc::clone(fonts),
+                &self.theme,
+                &set.title,
+                &set.artist,
+            )
+        });
+    }
+
+    /// The player's model (queue, playlists, shuffle, repeat, source) for the toolbar,
+    /// built by the host when the picker's `revision` changed. Allocates: only then.
+    pub fn set_player_model(&mut self, next: &NextTrack) {
+        if let Some((revision, view, model)) = self.build_player_model(next) {
+            self.player_revision = revision;
+            self.player_view = view;
+            self.now_text.model = model;
+        }
+    }
+
+    /// What the model follows besides the picker's revision (ADR-0234).
+    fn current_player_view(&self) -> PlayerView {
+        PlayerView {
+            opened: self.toolbar.opened_playlist(),
+            // Only while the menu for it is open: the selection moves all the time.
+            selected: (self.toolbar.menu_track() == Some(TrackRef::Selected))
+                .then(|| self.song_select.selected())
+                .flatten(),
+            playing: self.menu_track,
+            language: self.localizer.as_ref().map_or(0, |l| l.generation()),
+        }
+    }
+
+    /// The model for `next` if it is not the one shown: the picker changed, another
+    /// playlist's card opened, or the selected or the playing map changed.
+    fn build_player_model(
+        &self,
+        next: &NextTrack,
+    ) -> Option<(u64, PlayerView, Arc<PlayerSnapshot>)> {
+        let revision = next.revision();
+        let view = self.current_player_view();
+        if revision == self.player_revision && view == self.player_view {
+            return None;
+        }
+        let list = self.song_select.list();
+        let text = |set: usize, pick: fn(&slam_ui::song_select::SetRow) -> &str| -> Arc<str> {
+            list.sets
+                .get(set)
+                .map_or_else(|| Arc::from(""), |row| pick(row).into())
+        };
+        // The texts' widths decide how many lines a row takes (ADR-0233): measured here,
+        // with the model, so that a hit and a frame size the rows alike.
+        let measure = |title: &str, artist: &str| {
+            self.fonts.as_ref().map_or([0.0; 2], |fonts| {
+                slam_ui::toolbar::row_text_widths(Arc::clone(fonts), &self.theme, title, artist)
+            })
+        };
+        // Every playlist's maps as the library has them: for the collages, the card and the
+        // check marks of the add menu.
+        let lists = next.track_lists(self.files());
+        // Which of the first 64 playlists have the map.
+        let member_of = |at: Option<(usize, usize)>| -> u64 {
+            let Some(at) = at else {
+                return 0;
+            };
+            lists
+                .iter()
+                .take(64)
+                .enumerate()
+                .filter(|(_, maps)| maps.iter().flatten().any(|m| *m == at))
+                .fold(0, |mask, (k, _)| mask | 1 << k)
+        };
+        let row_of = |at: (usize, usize), set: usize| QueueRow {
+            title: text(set, |row| &row.title),
+            artist: text(set, |row| &row.artist),
+            widths: list
+                .sets
+                .get(set)
+                .map_or([0.0; 2], |row| measure(&row.title, &row.artist)),
+            // The library does not know track lengths.
+            length_ms: 0,
+            set: set as u32,
+            in_playlists: member_of(Some(at)),
+        };
+        let queue = next
+            .queue
+            .iter()
+            .map(|entry| row_of(entry.at, entry.at.0))
+            .collect();
+        let collages = NextTrack::collages_of(&lists);
+        let playlists = next
+            .playlists
+            .list()
+            .iter()
+            .zip(collages)
+            .map(|(playlist, (sets, sets_known))| PlaylistRow {
+                name: playlist.name.as_str().into(),
+                name_width: measure(&playlist.name, "")[0],
+                count: playlist.maps.len() as u32,
+                // The library does not know track lengths.
+                minutes: 0,
+                detail: self.playlist_detail(playlist.maps.len(), 0),
+                sets,
+                sets_known,
+            })
+            .collect();
+        // The tracks of the playlist whose card is open: those the library does not have
+        // are shown by their file's name.
+        let open = view.opened.and_then(|index| {
+            let playlist = next.playlists.get(usize::from(index))?;
+            let tracks = playlist
+                .maps
+                .iter()
+                .zip(lists.get(usize::from(index))?)
+                .map(|(map, at)| match at {
+                    Some(at) => row_of(*at, at.0),
+                    None => {
+                        let name = map.path.rsplit('/').next().unwrap_or(&map.path);
+                        QueueRow {
+                            title: name.into(),
+                            widths: measure(name, ""),
+                            set: u32::MAX,
+                            ..QueueRow::default()
+                        }
+                    }
+                })
+                .collect();
+            Some(OpenPlaylist { index, tracks })
+        });
+        Some((
+            revision,
+            view,
+            Arc::new(PlayerSnapshot {
+                generation: self.now_text.model.generation.wrapping_add(1),
+                shuffle: next.shuffle(),
+                repeat: next.repeat(),
+                source: next.source().map(Arc::from),
+                queue,
+                playlists,
+                open,
+                playing_in: member_of(view.playing),
+                selected_in: member_of(view.selected),
+                playing: view.playing.is_some(),
+            }),
+        ))
+    }
+
+    /// The queue's and the playlists's side of the update tick, which needs no audio output
+    /// (ADR-0232): follows the settings and the library, carries out the player's commands,
+    /// and rebuilds the toolbar's model when something changed. Whether a playlist was
+    /// asked to play now. Allocates only on commands and changes.
+    pub fn update_player(&mut self, now_ns: u64) -> bool {
+        let live = self.editing.as_ref().unwrap_or(&self.settings);
+        let general = &live.general;
+        self.next_track.sync(
+            &self.files,
+            general.player_shuffle,
+            general.player_repeat,
+            general.menu_music_source.as_deref(),
+            &mut self.rng,
+        );
+        let mut play = false;
+        if !self.player_commands.is_empty() {
+            for command in self.take_player_commands() {
+                let source = self.live_settings().general.menu_music_source.clone();
+                play |=
+                    self.next_track
+                        .apply(command, &self.files, &mut self.rng, source.as_deref());
+            }
+        }
+        if let Some(source) = self.next_track.take_source_change() {
+            self.set_menu_music_source(source);
+        }
+        if let Some((revision, view, model)) = self.build_player_model(&self.next_track) {
+            self.player_revision = revision;
+            self.player_view = view;
+            self.now_text.model = model;
+        }
+        self.player_tick(now_ns);
+        play
+    }
+
+    /// The song select is the top screen: it owns the music (the selection's preview).
+    pub fn on_song_select(&self) -> bool {
+        matches!(self.stack.top(), AppScreen::SongSelect)
+    }
+
+    /// "Add from library": on the song select the selected difficulty joins the queue,
+    /// elsewhere the song select opens.
+    fn add_from_library(&mut self, now_ns: u64) {
+        match self.stack.top() {
+            AppScreen::SongSelect => {
+                if let Some((set, difficulty)) = self.song_select.selected() {
+                    self.player_command(PlayerCommand::QueueAdd { set, difficulty });
+                }
+            }
+            AppScreen::Play(_) | AppScreen::Loader(_) => {}
+            _ => {
+                self.toolbar.close_player();
+                self.go_home(now_ns);
+                if matches!(self.stack.top(), AppScreen::Menu(_)) {
+                    self.stack
+                        .navigate(Nav::Push(AppScreen::SongSelect), now_ns);
+                    self.ui_sounds.push(MenuSound::Click);
+                }
+            }
+        }
+    }
+
+    /// "12 songs · 24 min" in the language in force; the minutes are left out at 0.
+    fn playlist_detail(&self, songs: usize, minutes: u32) -> Arc<str> {
+        let Some(localizer) = &self.localizer else {
+            return Arc::from(songs.to_string());
+        };
+        let mut args = slam_ui::i18n::FluentArgs::new();
+        args.set("count", songs as i64);
+        let mut text = localizer
+            .format("player-playlist-songs", Some(&args))
+            .into_owned();
+        if minutes > 0 {
+            let mut args = slam_ui::i18n::FluentArgs::new();
+            args.set("minutes", i64::from(minutes));
+            text.push_str(" \u{b7} ");
+            text.push_str(&localizer.format("player-playlist-minutes", Some(&args)));
+        }
+        text.into()
+    }
+
+    /// A default name for a new playlist: "Playlist 3" in the language in force (the
+    /// playlists make it unique).
+    fn default_playlist_name(&self) -> String {
+        let number = self.now_text.model.playlists.len() + 1;
+        match &self.localizer {
+            Some(localizer) => {
+                let mut args = slam_ui::i18n::FluentArgs::new();
+                args.set("n", number as i64);
+                localizer
+                    .format("player-playlist-default-name", Some(&args))
+                    .into_owned()
+            }
+            None => format!("Playlist {number}"),
+        }
+    }
+
+    /// Follows the screen and the model every tick: what the toolbar's panel scrolls over,
+    /// the song select's selection it can add, and its holds and drags in time. Does not
+    /// allocate.
+    pub fn player_tick(&mut self, now_ns: u64) {
+        let on_song_select = matches!(self.stack.top(), AppScreen::SongSelect);
+        self.toolbar
+            .sync_player(&self.now_text.model, on_song_select);
+        if self.toolbar.panel_open() {
+            let layout = self.toolbar_input_layout();
+            if let Some(event) = self.toolbar.tick(now_ns, &layout) {
+                self.toolbar_event(event, now_ns);
+            }
+        } else {
+            self.toolbar.set_clock(now_ns);
+        }
     }
 
     /// A press in the player's popup. On the song select Previous and Next move the
     /// selection to the neighbouring set (the music follows it); elsewhere they go to the
     /// menu music with the rest.
-    fn player_action(&mut self, action: PlayerAction) {
+    fn player_action(&mut self, action: PlayerAction, now_ns: u64) {
         let on_song_select = matches!(self.stack.top(), AppScreen::SongSelect);
         match action {
             PlayerAction::Previous | PlayerAction::Next if on_song_select => {
@@ -257,6 +587,118 @@ impl ShellState {
                 self.ui_sounds.push(MenuSound::Click);
             }
             PlayerAction::Seek(share) => self.music_commands.seek = Some(share),
+            PlayerAction::ToggleShuffle => {
+                let shuffle = !self.live_settings().general.player_shuffle;
+                self.edit_player_settings(|g| g.player_shuffle = shuffle);
+                self.ui_sounds.push(MenuSound::Click);
+            }
+            PlayerAction::CycleRepeat => {
+                let repeat = self.live_settings().general.player_repeat.cycled();
+                self.edit_player_settings(|g| g.player_repeat = repeat);
+                self.ui_sounds.push(MenuSound::Click);
+            }
+            // The queue button: the toolbar keeps its state. The pill's button opens the
+            // popup the panel is in.
+            PlayerAction::ToggleQueue => {
+                if self.toolbar.queue_open() && !self.toolbar.player_open() {
+                    self.close_popup();
+                    self.toolbar.show_player(now_ns);
+                }
+                self.ui_sounds.push(MenuSound::Click);
+            }
+            PlayerAction::PanelClick => self.ui_sounds.push(MenuSound::Click),
+            PlayerAction::AddFromLibrary => self.add_from_library(now_ns),
+            PlayerAction::SaveAsPlaylist => {
+                let name = self.default_playlist_name();
+                self.player_command(PlayerCommand::PlaylistFromQueue { name });
+            }
+            PlayerAction::PlayPlaylist(i) => {
+                if let Some(row) = self.now_text.model.playlists.get(usize::from(i)) {
+                    let name = row.name.to_string();
+                    self.play_playlist(&name);
+                }
+            }
+            PlayerAction::PlaylistCreate => {
+                let name = self.default_playlist_name();
+                self.player_command(PlayerCommand::PlaylistCreate { name });
+            }
+            PlayerAction::PlaylistRename(_) => {
+                if let Some((index, name)) = self.toolbar.take_rename() {
+                    self.player_command(PlayerCommand::PlaylistRename { index, name });
+                }
+            }
+            PlayerAction::PlaylistDelete(i) => {
+                self.player_command(PlayerCommand::PlaylistDelete(usize::from(i)));
+            }
+            PlayerAction::PlaylistAddSelected(i) => {
+                if let Some((set, difficulty)) = self.song_select.selected() {
+                    self.player_command(PlayerCommand::PlaylistAddMap {
+                        index: usize::from(i),
+                        set,
+                        difficulty,
+                    });
+                }
+            }
+            PlayerAction::SetSource(choice) => {
+                let name = choice
+                    .and_then(|i| self.now_text.model.playlists.get(usize::from(i)))
+                    .map(|row| row.name.to_string());
+                self.set_menu_music_source(name);
+                self.ui_sounds.push(MenuSound::Click);
+            }
+            PlayerAction::QueueRemove(i) => {
+                self.player_command(PlayerCommand::QueueRemove(usize::from(i)));
+            }
+            PlayerAction::QueueMove { from, to } => self.player_command(PlayerCommand::QueueMove {
+                from: usize::from(from),
+                to: usize::from(to),
+            }),
+            PlayerAction::QueueShuffle => self.player_command(PlayerCommand::QueueShuffle),
+            PlayerAction::QueueClear => self.player_command(PlayerCommand::QueueClear),
+            PlayerAction::PlaylistAddTrack { playlist, track } => {
+                if let Some((set, difficulty)) = self.track_at(track) {
+                    self.player_command(PlayerCommand::PlaylistAddMap {
+                        index: usize::from(playlist),
+                        set,
+                        difficulty,
+                    });
+                }
+            }
+            PlayerAction::PlaylistCreateWith(track) => {
+                let name = self.default_playlist_name();
+                match self.track_at(track) {
+                    Some((set, difficulty)) => {
+                        self.player_command(PlayerCommand::PlaylistCreateWith {
+                            name,
+                            set,
+                            difficulty,
+                        })
+                    }
+                    None => self.player_command(PlayerCommand::PlaylistCreate { name }),
+                }
+            }
+            PlayerAction::PlaylistRemoveTrack { playlist, index } => {
+                self.player_command(PlayerCommand::PlaylistRemoveMap {
+                    index: usize::from(playlist),
+                    map: usize::from(index),
+                });
+            }
+            PlayerAction::PlaylistMoveTrack { playlist, from, to } => {
+                self.player_command(PlayerCommand::PlaylistMove {
+                    index: usize::from(playlist),
+                    from: usize::from(from),
+                    to: usize::from(to),
+                });
+            }
+        }
+    }
+
+    /// The library's `(set, difficulty)` a "+" of the player means.
+    fn track_at(&self, track: TrackRef) -> Option<(usize, usize)> {
+        match track {
+            TrackRef::Queue(i) => self.next_track.queue.get(usize::from(i)).map(|e| e.at),
+            TrackRef::Playing => self.menu_track,
+            TrackRef::Selected => self.song_select.selected(),
         }
     }
 
@@ -329,7 +771,9 @@ impl ShellState {
                 button: MouseButton::Left,
                 down: false,
             } => {
-                self.toolbar.release(&layout);
+                if let Some(event) = self.toolbar.release(&layout) {
+                    self.toolbar_event(event, now_ns);
+                }
                 return false;
             }
             InputKind::Key {
@@ -389,6 +833,12 @@ impl ShellState {
                     _ => SettingsInput::Down,
                 };
                 self.toolbar.key(step, &layout)
+            }
+            // A playlist's name typed: the screens under do not see the keys.
+            InputKind::Key { down: true, .. } | InputKind::KeyRepeat { .. }
+                if self.toolbar.is_renaming() =>
+            {
+                Some(ToolbarEvent::Absorbed)
             }
             InputKind::Text(text) if self.toolbar.is_editing() => {
                 for c in text.as_str().chars() {
@@ -451,7 +901,7 @@ impl ShellState {
                 self.toolbar.show_player(now_ns);
             }
             ToolbarEvent::ClosePlayer => {}
-            ToolbarEvent::Player(action) => self.player_action(action),
+            ToolbarEvent::Player(action) => self.player_action(action, now_ns),
             ToolbarEvent::Changed { row, value } => {
                 self.ui_sounds.push(match value {
                     RowValue::Toggle(true) => MenuSound::ToggleOn,
@@ -666,11 +1116,16 @@ impl ShellState {
         }
         if !wanted && !self.settings_open() {
             self.toolbar_drag = None;
+            self.toolbar_parting = None;
         }
         if !wanted {
             if self.toolbar.popup_open() || self.popup_editing {
                 self.close_popup();
             }
+            self.toolbar.close_player();
+        }
+        // A player thrown off the bar has no popup either (ADR-0233).
+        if self.live_settings().general.toolbar_player == slam_ui::toolbar::ToolbarPlayer::Off {
             self.toolbar.close_player();
         }
         // While screens change, the bar follows their transition (ADR-0126): it goes with
@@ -687,6 +1142,20 @@ impl ShellState {
             None => self.toolbar_slide.update(wanted, now_ns, &self.theme),
         };
         self.refresh_now_text();
+        // The chip and the pill change width smoothly (ADR-0233).
+        self.now_text.widths = self
+            .now_width_ease
+            .update(self.now_widths, now_ns, &self.theme);
+        // The player's size and the pill's place too.
+        let general = &self.live_settings().general;
+        let look = [general.toolbar_player_scale as f32, 0.5];
+        self.now_text.look = self.now_look_ease.update(look, now_ns, &self.theme);
+        // The items ease to their places; the layout of the update side follows.
+        let positions = self.toolbar_positions();
+        let target = self.toolbar_target_layout();
+        self.toolbar_shift = self
+            .toolbar_ease
+            .update(&positions, &target, now_ns, &self.theme);
         if !wanted || self.settings_open() {
             // A hiding bar and a covered bar no longer have anything under the pointer.
             let layout = self.toolbar_layout();
@@ -711,7 +1180,7 @@ impl ShellState {
             self.toolbar_pin_pulse = None;
         }
         frame.pin_pulse = self.toolbar_pin_pulse;
-        self.toolbar_design_frame(&mut frame);
+        self.toolbar_design_frame(&mut frame, now_ns);
         self.toolbar_thrown = self
             .toolbar_thrown
             .filter(|pin| pin.is_visible(&self.theme, now_ns));

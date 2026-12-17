@@ -467,9 +467,16 @@ pub(super) fn push_row_state(
     }
 }
 
-fn apply_pin_feedback(text: &mut SpriteBatch, feedback: Option<(usize, Affine)>) {
+/// The pinned row's give (ADR-0233): everything the row drew since `first` (its shapes and
+/// its texts: the focus band, the label, the control) moves as one about the row's centre.
+fn apply_pin_feedback(
+    shapes: &mut ShapeBatch,
+    text: &mut SpriteBatch,
+    feedback: Option<((usize, usize), Affine)>,
+) {
     if let Some((first, transform)) = feedback {
-        text.transform_from(first, &transform, [1.0; 4]);
+        shapes.transform_from(first.0, &transform, [1.0; 4]);
+        text.transform_from(first.1, &transform, [1.0; 4]);
     }
 }
 
@@ -2268,6 +2275,14 @@ impl SettingsView {
             .map(|line| line.layout.width())
     }
 
+    /// Takes another interface scale (ADR-0230); the next `push` lays the texts out again,
+    /// as after a resize. Nothing when it is the one in force.
+    pub fn set_ui_scale(&mut self, ui_scale: f32) {
+        if self.theme.set_ui_scale(ui_scale) {
+            self.frame = Frame::STALE;
+        }
+    }
+
     fn lay_out(&mut self) {
         let Frame { width, height } = self.frame;
         self.layout = SettingsLayout::new(width, height, &self.theme);
@@ -3751,7 +3766,7 @@ impl SettingsView {
         let press = Self::pin_press(snapshot, now_ns, &theme).filter(|_| !ghost);
         let mut pressed_text = None;
         for i in 0..snapshot.len.min(self.meta.len()) {
-            apply_pin_feedback(text, pressed_text.take());
+            apply_pin_feedback(shapes, text, pressed_text.take());
             let slot = usize::from(snapshot.slots[i]);
             if snapshot.hidden[i] {
                 continue;
@@ -3818,7 +3833,8 @@ impl SettingsView {
                             &theme,
                             &order,
                             usize::from(editor.count),
-                        );
+                        )
+                        .with_positions(editor.positions, editor.factor);
                         let label = editor
                             .selected
                             .and_then(|pin| self.labels.get(usize::from(editor.pins[pin])));
@@ -3853,7 +3869,10 @@ impl SettingsView {
                 && row == i
             {
                 let centre = layout.inner(slot, cells).centre();
-                pressed_text = Some((text.len(), Affine::about(centre, size, 0.0, [0.0; 2])));
+                pressed_text = Some((
+                    (shapes.len(), text.len()),
+                    Affine::about(centre, size, 0.0, [0.0; 2]),
+                ));
             }
             // The settings of an open filter are rows like any: they fade in with it.
             let opacity = if snapshot.subs[i] == 2 {
@@ -4296,7 +4315,7 @@ impl SettingsView {
                 }
             }
         }
-        apply_pin_feedback(text, pressed_text);
+        apply_pin_feedback(shapes, text, pressed_text);
         if !ghost && !self.indicator_drawn {
             self.indicator.live = false;
             if band.fade > 0.0 {

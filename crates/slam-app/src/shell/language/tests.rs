@@ -8,7 +8,7 @@ fn localizer() -> Arc<Localizer> {
 }
 
 fn theme_of(settings: &Settings) -> Theme {
-    super::super::interface_theme(settings, settings)
+    super::super::interface_theme(settings, settings.general.menu_scale)
 }
 
 fn russian() -> Settings {
@@ -25,7 +25,7 @@ fn a_new_language_switches_the_localizer_and_asks_for_views() {
         Arc::clone(&localizer),
         None,
         Some(link),
-        Theme::default(),
+        theme_of(&Settings::default()),
         slam_osu::RulesProfile::default(),
     );
     let settings = Settings::default();
@@ -47,14 +47,14 @@ fn a_new_language_switches_the_localizer_and_asks_for_views() {
 }
 
 #[test]
-fn another_colour_scheme_or_menu_scale_asks_for_views() {
+fn another_colour_scheme_asks_for_views_but_a_menu_scale_alone_does_not() {
     let (link, _views, (mut requests, _out, _old)) = rings();
     let localizer = localizer();
     let mut applied = AppliedLanguage::new(
         Arc::clone(&localizer),
         None,
         Some(link),
-        Theme::default(),
+        theme_of(&Settings::default()),
         slam_osu::RulesProfile::default(),
     );
     let mut settings = Settings::default();
@@ -70,7 +70,14 @@ fn another_colour_scheme_or_menu_scale_asks_for_views() {
     assert!(requests.pop().is_err());
     settings.general.menu_scale = 1.25;
     applied.apply(&settings, &rows, theme_of(&settings));
+    assert!(requests.pop().is_err(), "a scale step rebuilds no views");
+    settings.general.colour_scheme = slam_ui::theme::ColourScheme::Pink;
+    applied.apply(&settings, &rows, theme_of(&settings));
     let rebuild = requests.pop().expect("views asked for");
+    assert_eq!(
+        rebuild.theme.ui_scale, 1.25,
+        "a rebuild carries the current scale"
+    );
     assert_eq!((rebuild.switch, applied.switches()), (2, 2));
     assert_eq!(localizer.generation(), 0);
 }
@@ -83,7 +90,7 @@ fn back_to_no_language_is_english() {
         Arc::clone(&localizer),
         Some("ru".to_owned()),
         None,
-        Theme::default(),
+        theme_of(&Settings::default()),
         slam_osu::RulesProfile::default(),
     );
     let settings = Settings::default();
@@ -98,7 +105,7 @@ fn a_request_the_full_ring_refuses_goes_next_tick() {
         localizer(),
         None,
         Some(link),
-        Theme::default(),
+        theme_of(&Settings::default()),
         slam_osu::RulesProfile::default(),
     );
     let rows = Rows::new(&Settings::default());
@@ -170,7 +177,7 @@ fn take_keeps_the_newest_views_and_gives_the_older_back() {
     let make = || {
         Box::new(interface_views(
             &registry,
-            Theme::default(),
+            theme_of(&Settings::default()),
             &localizer,
             &rows,
             &settings,
@@ -195,7 +202,7 @@ fn an_unknown_language_asks_for_no_views() {
         Arc::clone(&localizer),
         None,
         Some(link),
-        Theme::default(),
+        theme_of(&Settings::default()),
         slam_osu::RulesProfile::default(),
     );
     let mut settings = Settings::default();
@@ -212,9 +219,21 @@ fn dropdowns_that_came_before_the_new_screen_move_to_it() {
     let localizer = localizer();
     let mut rows = Rows::new(&settings);
     // Laid out before the skins of a new folder came.
-    let mut new = interface_views(&registry, Theme::default(), &localizer, &rows, &settings);
+    let mut new = interface_views(
+        &registry,
+        theme_of(&Settings::default()),
+        &localizer,
+        &rows,
+        &settings,
+    );
     rows.swap_skins(&mut vec!["Alpha".to_owned(), "beta".to_owned()]);
-    let mut old = interface_views(&registry, Theme::default(), &localizer, &rows, &settings);
+    let mut old = interface_views(
+        &registry,
+        theme_of(&Settings::default()),
+        &localizer,
+        &rows,
+        &settings,
+    );
     let row = crate::shell::rows::skin_row();
     let options = |screen: &mut SettingsView| screen.dropdown_mut(row).map(|v| v.options());
     assert_eq!(options(&mut old.settings), Some(3));

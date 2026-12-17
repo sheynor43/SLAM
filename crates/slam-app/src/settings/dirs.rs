@@ -129,6 +129,11 @@ impl Dirs {
         self.data.join("skin-profiles")
     }
 
+    /// The player's playlists (ADR-0232).
+    pub fn playlists(&self) -> PathBuf {
+        self.data.join(crate::playlists::FILE_NAME)
+    }
+
     /// Where local scores are saved, a file per beatmap (ADR-0125).
     pub fn scores(&self) -> PathBuf {
         self.data.join("scores")

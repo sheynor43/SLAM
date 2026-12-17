@@ -319,8 +319,17 @@ struct Scene {
     probe: bool,
     /// The toolbar and its frame, drawn instead of the panel.
     toolbar: Option<(ToolbarView, ToolbarFrame)>,
+    /// What the toolbar's player shows: texts, pictures and a backdrop behind the bar.
+    player: Option<PlayerShot>,
     /// The notification over the panel, as the shell draws it.
     toast: slam_ui::toast::ToastView,
+}
+
+/// The toolbar player's texts and pictures for a shot, and the beatmap background behind.
+struct PlayerShot {
+    words: NowPlayingText,
+    art: slam_ui::toolbar::PlayerArt,
+    backdrop: AtlasRegion,
 }
 
 /// The shell and its clock.
@@ -1111,8 +1120,10 @@ fn toolbar_variants(
         pinned: text("toolbar-pinned"),
         edit_pins: text("toolbar-edit-pins"),
         notifications: text("toolbar-notifications"),
+        source_menu: text("player-source-menu-music"),
         value_on: text("toolbar-value-on"),
         value_off: text("toolbar-value-off"),
+        panel: slam_ui::toolbar::PanelLabels::from_localizer(&localizer),
     };
     let settings = Settings::default();
     let rows = Rows::new(&settings);
@@ -1345,6 +1356,24 @@ fn toolbar_pin_customization_frames() {
             shoot_frame(device, &mut gpu, &mut scene, size)?
                 .write_png(&output.join("design-toolbar-editor.png"))
                 .map_err(|err| err.to_string())?;
+            // An item held in the miniature: it follows the pointer, the grid shows and the
+            // neighbours part (ADR-0235).
+            let mut snapshot = std::mem::take(&mut scene.snapshot);
+            let editor = driver.shell.editor_layout(driver.now).expect("the editor");
+            let [x, y] = editor.bar.settings.centre();
+            let reach = 0.5 * editor.bar.bar.width;
+            driver.tick(
+                &[mouse(x, y), button(true), mouse(x + reach, y + 5.0)],
+                &mut snapshot,
+            );
+            scene.snapshot = snapshot.clone();
+            scene.clock = driver.now + 60_000_000;
+            shoot_frame(device, &mut gpu, &mut scene, size)?
+                .write_png(&output.join("design-toolbar-editor-dragging.png"))
+                .map_err(|err| err.to_string())?;
+            driver.tick(&[key(KEY_ESCAPE, true)], &mut snapshot);
+            scene.snapshot = std::mem::take(&mut snapshot);
+            scene.clock = driver.now;
             let mut snapshot = std::mem::take(&mut scene.snapshot);
             let one_third = Theme::ns(scene.theme.settings_page_ms) / 3;
             scene.frozen = true;
@@ -1599,7 +1628,7 @@ fn toolbar_live_pin_frames_in_both_languages() {
                     .map(|row| row.name().to_owned())
                     .into();
                 settings.general.toolbar_shadow_strength = 0.8;
-                let theme = crate::shell::interface_theme(&settings, &settings);
+                let theme = crate::shell::interface_theme(&settings, settings.general.menu_scale);
                 let (mut scene, built) = build_in(device, theme, size, language)?;
                 let skins = built.shell.rows().skins().to_vec();
                 let localizer = Arc::new(Localizer::builtin().map_err(|error| error.to_string())?);
@@ -1676,7 +1705,7 @@ fn toolbar_live_pin_frames_in_both_languages() {
                 driver.press(&[KEY_ESCAPE], &mut snapshot);
                 scene.toolbar.as_mut().unwrap().1 = snapshot.toolbar;
                 advance(device, &mut gpu, &mut scene, size, driver.now)?;
-                scene.clock += Theme::ns(theme.toolbar_popup_ms) / 3;
+                scene.clock += Theme::ns(theme.toolbar_popup_open_ms) / 3;
                 save(device, &mut gpu, &mut scene, "pinned-skin-list-closing")?;
 
                 let [x, y] = layout.pin_editor_button(0.0).centre();
@@ -1743,7 +1772,8 @@ fn the_toolbar_size_controls_and_adaptive_chips_render_in_both_languages() {
                         [Row::Skin, Row::MenuMusic, Row::MasterVolume]
                             .map(|row| row.name().to_owned())
                             .into();
-                    let theme = crate::shell::interface_theme(&settings, &settings);
+                    let theme =
+                        crate::shell::interface_theme(&settings, settings.general.menu_scale);
                     let (mut scene, built) = build_in(device, theme, size, language)?;
                     let skins = built.shell.rows().skins().to_vec();
                     settings.skin.name = skins.first().cloned();
@@ -1907,6 +1937,122 @@ fn toolbar_style_and_throw_motion_frames() {
 
 #[test]
 #[ignore = "needs headless OpenGL"]
+fn toolbar_free_layout_grid_and_fade_pin_button_frames() {
+    use crate::settings::model::ToolbarSlot;
+
+    let size = Extent::new(1280, 720);
+    let output =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/settings-shots");
+    std::fs::create_dir_all(&output).unwrap();
+    with_headless_gl((size.width, size.height), move |device| {
+        let mut gpu = Gpu::new(device)?;
+        let result = (|| {
+            let fonts = Arc::new(FontRegistry::with_builtin());
+            let localizer = Localizer::builtin().map_err(|error| error.to_string())?;
+            localizer
+                .set_language("en")
+                .map_err(|error| error.to_string())?;
+            let label = |key| localizer.format(key, None).into_owned();
+            let labels = ToolbarLabels {
+                pinned: label("toolbar-pinned"),
+                value_on: label("toolbar-value-on"),
+                value_off: label("toolbar-value-off"),
+                ..ToolbarLabels::default()
+            };
+            let localizer = Arc::new(localizer);
+            let pins = [Row::MenuMusicVolume, Row::MenuMusic];
+            for (name, style, pinned_style, rearranged) in [
+                (
+                    "toolbar-free-rearranged",
+                    ToolbarStyle::Solid,
+                    PinnedStyle::Icons,
+                    true,
+                ),
+                (
+                    "toolbar-fade-pin-button",
+                    ToolbarStyle::Fade,
+                    PinnedStyle::Menu,
+                    false,
+                ),
+            ] {
+                let theme = Theme {
+                    toolbar_style: style,
+                    pinned_style,
+                    background: Color::rgb(0.25, 0.18, 0.31),
+                    ..Theme::default()
+                };
+                let mut settings = Settings::default();
+                settings.general.pinned_style = pinned_style;
+                settings.general.toolbar_style = style;
+                settings.general.pinned_settings = pins.map(|row| row.name().to_owned()).into();
+                if rearranged {
+                    let slot = |anchor: &str, offset: f64| ToolbarSlot {
+                        anchor: anchor.into(),
+                        offset,
+                    };
+                    let layout = &mut settings.general.toolbar_layout;
+                    layout.insert("home".into(), slot("right", -230.0));
+                    layout.insert("clock".into(), slot("left", 96.0));
+                    layout.insert("notifications".into(), slot("centre", -64.0));
+                    layout.insert(format!("pin:{}", pins[0].name()), slot("centre", 120.0));
+                }
+                let (mut scene, _) = build_in(device, theme, size, "en")?;
+                let mut driver = Driver {
+                    shell: ShellState::new(theme, size.width as f32, size.height as f32, 1.0)
+                        .with_settings(settings)
+                        .with_fonts(Arc::clone(&fonts)),
+                    now: 0,
+                };
+                driver.shell.disable_tablet_daemon();
+                driver.shell.set_localizer(Arc::clone(&localizer));
+                let mut snapshot = ShellSnapshot::default();
+                driver.settle(&mut snapshot);
+                scene.clock = driver.now;
+                scene.frozen = true;
+                scene.toolbar = Some((
+                    ToolbarView::new(Arc::clone(&fonts), theme, &labels),
+                    snapshot.toolbar,
+                ));
+                let save = |device: &mut Gl, gpu: &mut Gpu, scene: &mut Scene, name: &str| {
+                    shoot_frame(device, gpu, scene, size)?
+                        .write_png(&output.join(format!("{name}.png")))
+                        .map_err(|error| error.to_string())
+                };
+                save(device, &mut gpu, &mut scene, name)?;
+                if rearranged {
+                    // Dragging an item with the snap on shows the grid's ticks.
+                    let layout = ToolbarLayout::new(
+                        size.width as f32,
+                        size.height as f32,
+                        &theme,
+                        pins.len(),
+                    );
+                    let [x, y] = layout.settings.centre();
+                    driver.now = scene.clock;
+                    driver.tick(
+                        &[
+                            key(KEY_LEFT_CTRL, true),
+                            mouse(x, y),
+                            button(true),
+                            mouse(x + 140.0, y + 6.0),
+                        ],
+                        &mut snapshot,
+                    );
+                    assert!(snapshot.toolbar.drag.is_some() && snapshot.toolbar.grid.is_some());
+                    scene.toolbar.as_mut().unwrap().1 = snapshot.toolbar;
+                    save(device, &mut gpu, &mut scene, "toolbar-grid-dragging")?;
+                }
+            }
+            Ok(())
+        })();
+        gpu.destroy(device);
+        result
+    })
+    .unwrap();
+}
+
+#[test]
+#[ignore = "needs headless OpenGL"]
 fn the_styled_toolbar_lists_and_visibility_controls_render() {
     use slam_ui::toolbar::ToolbarVisibility;
 
@@ -1928,7 +2074,7 @@ fn the_styled_toolbar_lists_and_visibility_controls_render() {
                 config.general.toolbar_style = style;
                 let theme = Theme {
                     background: Color::rgb(0.26, 0.34, 0.48),
-                    ..crate::shell::interface_theme(&config, &config)
+                    ..crate::shell::interface_theme(&config, config.general.menu_scale)
                 };
                 let (mut scene, built) = build_in(device, theme, size, "ru")?;
                 let names = built.shell.rows().skins();
@@ -1967,7 +2113,7 @@ fn the_styled_toolbar_lists_and_visibility_controls_render() {
             for language in ["en", "ru"] {
                 let mut config = Settings::default();
                 config.general.toolbar_visibility = ToolbarVisibility::AutoHide;
-                let theme = crate::shell::interface_theme(&config, &config);
+                let theme = crate::shell::interface_theme(&config, config.general.menu_scale);
                 let (mut scene, _) = build_in(device, theme, size, language)?;
                 let localizer = Arc::new(Localizer::builtin().map_err(|error| error.to_string())?);
                 localizer.set_language(language).map_err(|error| error.to_string())?;
@@ -2090,6 +2236,7 @@ fn build_in(
         frozen: false,
         probe: false,
         toolbar: None,
+        player: None,
         toast: slam_ui::toast::ToastView::new(
             Arc::clone(&registry),
             theme,
@@ -2565,6 +2712,37 @@ fn draw_panel(
         push_shadow_probe(&mut scene.shapes, gpu.white, scene.theme.scale(height));
     }
     let mut split = None;
+    let default_player = (
+        NowPlayingText::default(),
+        slam_ui::toolbar::PlayerArt::default(),
+    );
+    let (words, art) = scene
+        .player
+        .as_ref()
+        .map_or((&default_player.0, &default_player.1), |p| {
+            (&p.words, &p.art)
+        });
+    if let Some(player) = &scene.player {
+        // The beatmap's background, darkened as the menus show it.
+        let backdrop = Shape::new(
+            player.backdrop.texture,
+            player.backdrop.uv,
+            [0.0, 0.0],
+            [width, height],
+            Color::rgb(1.0, 1.0, 1.0),
+        );
+        scene.shapes.push_shape(&backdrop);
+        scene.shapes.push_shape(&Shape::new(
+            gpu.white.texture,
+            gpu.white.uv,
+            [0.0, 0.0],
+            [width, height],
+            Color {
+                a: 0.6,
+                ..Color::rgb(0.0, 0.0, 0.0)
+            },
+        ));
+    }
     if let Some((view, frame)) = &mut scene.toolbar {
         split = view.push(
             &mut scene.shapes,
@@ -2572,8 +2750,8 @@ fn draw_panel(
             &mut scene.glyphs,
             &mut scene.settings,
             frame,
-            &NowPlayingText::default(),
-            None,
+            words,
+            art,
             width,
             height,
             scene.clock,
@@ -2772,4 +2950,539 @@ fn type_scale_samples() {
     })
     .unwrap();
     frame.write_png(&out.join("slam.png")).unwrap();
+}
+
+/// The toolbar's player in both views and both languages, at `size` (the mockups'
+/// 1920x1080): the chip, the card it opens, the pill and its popup, over a beatmap
+/// background. Written by `just player-shots` to look at next to
+/// `docs/design/mockups/player-*.png`.
+pub fn render_player(size: (u32, u32)) -> Result<Vec<(String, Frame)>, String> {
+    let extent = Extent::new(size.0, size.1);
+    with_headless_gl(size, move |device| {
+        let mut gpu = Gpu::new(device)?;
+        let result = player_frames(device, &mut gpu, extent);
+        gpu.destroy(device);
+        result
+    })
+}
+
+fn player_frames(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    size: Extent,
+) -> Result<Vec<(String, Frame)>, String> {
+    use slam_render::TextureFormat;
+    use slam_render::atlas::Atlas;
+    use slam_render::image::{ImageLimits, decode_image};
+    use slam_ui::toolbar::{
+        NowPlayingFrame, PlayerArt, THUMB_SLOTS, ToolbarPlayer, player_text_widths,
+    };
+    let bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/design/mockups/bgs/b5.jpg"),
+    )
+    .map_err(|e| e.to_string())?;
+    let image = decode_image(&bytes, ImageLimits::default()).map_err(|e| e.to_string())?;
+    let side = image.size.width.max(image.size.height).next_power_of_two();
+    let mut atlas = Atlas::new(Extent::new(side, side), TextureFormat::Rgba8);
+    let backdrop = atlas
+        .add(device, &mut gpu.textures, image.size, &image.pixels)
+        .map_err(|e| e.to_string())?;
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let mut frames = Vec::new();
+    for language in ["en", "ru"] {
+        let localizer = Localizer::builtin().map_err(|e| e.to_string())?;
+        localizer
+            .set_language(language)
+            .map_err(|e| e.to_string())?;
+        let text = |key| localizer.format(key, None).into_owned();
+        let labels = ToolbarLabels {
+            settings: text("toolbar-settings"),
+            home: text("toolbar-home"),
+            player: text("toolbar-player"),
+            nothing_playing: text("player-nothing-playing"),
+            pinned: text("toolbar-pinned"),
+            edit_pins: text("toolbar-edit-pins"),
+            notifications: text("toolbar-notifications"),
+            source_menu: text("player-source-menu-music"),
+            value_on: text("toolbar-value-on"),
+            value_off: text("toolbar-value-off"),
+            panel: slam_ui::toolbar::PanelLabels::from_localizer(&localizer),
+        };
+        let (title, artist, playlist) = if language == "ru" {
+            (
+                "Очень длинное название композиции, которое не помещается в карточку",
+                "Исполнитель с длинным именем",
+                Some("Любимые треки для разминки"),
+            )
+        } else {
+            ("Cat Loving", "Akina", None)
+        };
+        for (view_name, player, popup, source, panel) in [
+            (
+                "button",
+                ToolbarPlayer::Button,
+                false,
+                None,
+                PanelShot::None,
+            ),
+            (
+                "button-card",
+                ToolbarPlayer::Button,
+                true,
+                None,
+                PanelShot::None,
+            ),
+            (
+                "button-card-playlist",
+                ToolbarPlayer::Button,
+                true,
+                playlist,
+                PanelShot::None,
+            ),
+            ("pill", ToolbarPlayer::Pill, false, None, PanelShot::None),
+            (
+                "pill-popup",
+                ToolbarPlayer::Pill,
+                true,
+                None,
+                PanelShot::None,
+            ),
+            (
+                "button-queue",
+                ToolbarPlayer::Button,
+                true,
+                None,
+                PanelShot::Queue,
+            ),
+            (
+                "button-queue-drag",
+                ToolbarPlayer::Button,
+                true,
+                None,
+                PanelShot::Drag,
+            ),
+            (
+                "button-playlists",
+                ToolbarPlayer::Button,
+                true,
+                None,
+                PanelShot::Playlists,
+            ),
+            (
+                "button-playlists-rename",
+                ToolbarPlayer::Button,
+                true,
+                None,
+                PanelShot::Rename,
+            ),
+            (
+                "pill-queue",
+                ToolbarPlayer::Pill,
+                true,
+                None,
+                PanelShot::Queue,
+            ),
+            (
+                "pill-playlists",
+                ToolbarPlayer::Pill,
+                true,
+                None,
+                PanelShot::Playlists,
+            ),
+            (
+                "pill-playlists-source",
+                ToolbarPlayer::Pill,
+                true,
+                None,
+                PanelShot::Source,
+            ),
+            (
+                "button-playlists-source",
+                ToolbarPlayer::Button,
+                true,
+                None,
+                PanelShot::Source,
+            ),
+            // ADR-0233: the pill moved along the bar, big, in the Fade style, with rows that
+            // wrap.
+            (
+                "pill-moved",
+                ToolbarPlayer::Pill,
+                false,
+                None,
+                PanelShot::None,
+            ),
+            (
+                "pill-scale",
+                ToolbarPlayer::Pill,
+                false,
+                None,
+                PanelShot::None,
+            ),
+            (
+                "button-scale",
+                ToolbarPlayer::Button,
+                false,
+                None,
+                PanelShot::None,
+            ),
+            (
+                "fade-pill",
+                ToolbarPlayer::Pill,
+                false,
+                None,
+                PanelShot::None,
+            ),
+            (
+                "fade-button",
+                ToolbarPlayer::Button,
+                false,
+                None,
+                PanelShot::None,
+            ),
+            (
+                "fade-pill-queue",
+                ToolbarPlayer::Pill,
+                true,
+                None,
+                PanelShot::Queue,
+            ),
+            (
+                "pill-queue-wrapped",
+                ToolbarPlayer::Pill,
+                true,
+                None,
+                PanelShot::Queue,
+            ),
+            // ADR-0234.
+            (
+                "button-detail",
+                ToolbarPlayer::Button,
+                true,
+                None,
+                PanelShot::Detail,
+            ),
+            (
+                "pill-detail-select",
+                ToolbarPlayer::Pill,
+                true,
+                None,
+                PanelShot::DetailSelect,
+            ),
+            (
+                "button-add-menu",
+                ToolbarPlayer::Button,
+                true,
+                None,
+                PanelShot::Menu,
+            ),
+            (
+                "button-playlists-hover",
+                ToolbarPlayer::Button,
+                true,
+                None,
+                PanelShot::HoverRow,
+            ),
+            (
+                "button-queue-removing",
+                ToolbarPlayer::Button,
+                true,
+                None,
+                PanelShot::Removing,
+            ),
+        ] {
+            if source.is_some() && language == "en" {
+                continue;
+            }
+            let scale = if view_name.ends_with("scale") {
+                1.4
+            } else {
+                1.0
+            };
+            let theme = Theme {
+                toolbar_player: player,
+                toolbar_player_scale: scale,
+                toolbar_style: if view_name.starts_with("fade") {
+                    slam_ui::toolbar::ToolbarStyle::Fade
+                } else {
+                    Theme::default().toolbar_style
+                },
+                pinned_style: PinnedStyle::Icons,
+                background: Color::rgb(0.06, 0.05, 0.07),
+                ..Theme::default()
+            };
+            let look = [0.0, if view_name == "pill-moved" { 0.12 } else { 0.5 }];
+            let (mut scene, _) = build_in(device, theme, size, language)?;
+            let mut view = ToolbarView::new(Arc::clone(&registry), theme, &labels);
+            let (width, height) = (size.width as f32, size.height as f32);
+            view.lay_out_for(width, height);
+            let words = NowPlayingText {
+                key: 1,
+                title: title.into(),
+                artist: artist.into(),
+                widths: player_text_widths(Arc::clone(&registry), &theme, title, artist),
+                look,
+                model: Arc::new(shot_model(&registry, &theme, language, source)),
+            };
+            let pins = [Row::MasterVolume, Row::GlobalOffset];
+            let layout = ToolbarLayout::new(width, height, &theme, pins.len())
+                .with_player_look(words.look)
+                .with_player_text(words.widths);
+            let mut bar = Toolbar::new();
+            bar.set_pins(&pins.map(|row| row as u16));
+            if popup {
+                bar.show_player(0);
+            }
+            if panel != PanelShot::None {
+                drive_panel(&mut bar, &layout, &words.model, panel);
+            }
+            let mut frame = bar.frame(true, 13 * 60 + 58);
+            frame.unread_notifications = 3;
+            frame.now_playing = NowPlayingFrame {
+                available: true,
+                paused: false,
+                position_ms: 43_000.0,
+                length_ms: 113_000.0,
+                beat: Some(0.7),
+                stars: Some(5.2),
+            };
+            frame.hover = (view_name == "pill").then_some(slam_ui::toolbar::Target::Player);
+            let _ = layout;
+            scene.toolbar = Some((view, frame));
+            scene.player = Some(PlayerShot {
+                words,
+                art: PlayerArt {
+                    background: Some(backdrop),
+                    thumbs: {
+                        let mut thumbs = [None; THUMB_SLOTS];
+                        thumbs[0] = Some(backdrop);
+                        // Most rows have a picture, a few are still loading.
+                        for (i, slot) in thumbs.iter_mut().enumerate().skip(1) {
+                            *slot = (i % 5 != 4).then_some(backdrop);
+                        }
+                        thumbs
+                    },
+                },
+                backdrop,
+            });
+            if panel == PanelShot::Removing {
+                // The queue settles with its seven rows; then the model has six, the
+                // third row having left 70 ms ago.
+                shoot_frame(device, gpu, &mut scene, size)?;
+                scene.frozen = true;
+                scene.clock += FRAME_NS;
+                let since_ns = scene.clock.saturating_sub(70_000_000);
+                if let Some(player) = &mut scene.player {
+                    let mut fewer = (*player.words.model).clone();
+                    fewer.queue.remove(2);
+                    fewer.generation += 1;
+                    player.words.model = Arc::new(fewer);
+                }
+                if let Some((_, frame)) = &mut scene.toolbar
+                    && let Some(popup) = &mut frame.player
+                {
+                    popup.panel.removed = Some(slam_ui::toolbar::Removal {
+                        list: slam_ui::toolbar::ListKind::Queue,
+                        row: 2,
+                        since_ns,
+                    });
+                }
+            }
+            frames.push((
+                format!("player-{view_name}-{language}"),
+                shoot_frame(device, gpu, &mut scene, size)?,
+            ));
+        }
+    }
+    Ok(frames)
+}
+
+/// What the panel is doing in a player frame.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PanelShot {
+    None,
+    Queue,
+    Drag,
+    Playlists,
+    Rename,
+    /// The playlists tab with the source list open.
+    Source,
+    /// ADR-0234: a playlist's card; on the song select with `DetailSelect`.
+    Detail,
+    DetailSelect,
+    /// The "add to playlist" menu open from a queue row.
+    Menu,
+    /// The pointer on a playlist row's pencil: the row's icons and a tooltip.
+    HoverRow,
+    /// A queue row on its way out, part of the way.
+    Removing,
+}
+
+/// The player's model of the frames: the queue and playlists of the design mockups.
+fn shot_model(
+    registry: &Arc<FontRegistry>,
+    theme: &Theme,
+    language: &str,
+    source: Option<&str>,
+) -> slam_ui::toolbar::PlayerSnapshot {
+    use slam_ui::toolbar::{PlayerSnapshot, PlaylistRow, QueueRow, Repeat, row_text_widths};
+    let ru = language == "ru";
+    let widths =
+        |title: &str, artist: &str| row_text_widths(Arc::clone(registry), theme, title, artist);
+    let row = |title: &str, artist: &str, set: u32| QueueRow {
+        title: title.into(),
+        artist: artist.into(),
+        widths: widths(title, artist),
+        length_ms: 0,
+        set,
+        in_playlists: 0,
+    };
+    let queue = vec![
+        row(
+            if ru {
+                "Тёмный полёт мечтателя в ночном небе над городом"
+            } else {
+                "Dark Flight Dreamer of the Midnight Sky Above the Quiet Sleeping City"
+            },
+            "ALiCE'S EMOTiON",
+            1,
+        ),
+        row("ATTITUDE (TV Size)", "aespa", 2),
+        row("El Mismo Sol (Cut Ver.)", "Alvaro Soler", 3),
+        row("Bunny Girl", "AKASAKI", 4),
+        row("A Dark Omen", "AngelMaker", 5),
+        row("Hold on to your hat", "Somebody", 6),
+        row("Last one", "Someone", 7),
+    ];
+    let names: [(&str, &str, u32); 3] = if ru {
+        [
+            ("Разминка", "12 песен", 4),
+            ("Стримы", "8 песен", 4),
+            (
+                "Опенинги аниме и очень длинное название плейлиста",
+                "21 песня",
+                3,
+            ),
+        ]
+    } else {
+        [
+            ("Warm-up", "12 songs", 4),
+            ("Streams", "8 songs", 4),
+            ("Anime OPs", "21 songs", 3),
+        ]
+    };
+    let playlists = names
+        .iter()
+        .map(|(name, detail, known)| PlaylistRow {
+            name: (*name).into(),
+            name_width: widths(name, "")[0],
+            count: 12,
+            minutes: 0,
+            detail: (*detail).into(),
+            sets: [1, 2, 3, 4],
+            sets_known: *known as u8,
+        })
+        .collect();
+    // The playlist "Streams" (1) has these tracks, the long title among them; the menu's
+    // check marks are on the playlists that have the second queue row.
+    let tracks = [3_usize, 0, 1, 4, 2, 5, 6]
+        .iter()
+        .map(|&i| queue[i].clone())
+        .collect();
+    let mut queue = queue;
+    queue[1].in_playlists = 0b011;
+    PlayerSnapshot {
+        generation: 1,
+        shuffle: true,
+        repeat: Repeat::All,
+        source: source.map(Arc::from),
+        queue,
+        playlists,
+        open: Some(slam_ui::toolbar::OpenPlaylist { index: 1, tracks }),
+        playing_in: 0b001,
+        selected_in: 0b100,
+        playing: true,
+    }
+}
+
+/// Presses the queue button, the tab and so on through the toolbar's own input, as a user
+/// would, so that the frame shows the real state.
+fn drive_panel(
+    bar: &mut Toolbar,
+    layout: &ToolbarLayout,
+    model: &Arc<slam_ui::toolbar::PlayerSnapshot>,
+    shot: PanelShot,
+) {
+    use slam_ui::toolbar::PanelTab;
+    let centre = |r: slam_ui::menu::Rect| (r.x + r.width / 2.0, r.y + r.height / 2.0);
+    let queue_button = if layout.is_pill() {
+        layout.pill_parts().buttons[3]
+    } else {
+        layout.player_rects(0.0).buttons[5]
+    };
+    let (x, y) = centre(queue_button);
+    bar.press(x, y, layout);
+    bar.release(layout);
+    let select = shot == PanelShot::DetailSelect;
+    bar.sync_player(model, select);
+    let panel = |bar: &Toolbar| bar.frame(true, 0).player.expect("popup open").panel;
+    if matches!(
+        shot,
+        PanelShot::Playlists
+            | PanelShot::Rename
+            | PanelShot::Source
+            | PanelShot::Detail
+            | PanelShot::DetailSelect
+            | PanelShot::HoverRow
+    ) {
+        let geom = layout.panel_geom_for(&panel(bar).shape(), model);
+        let (x, y) = centre(geom.tabs[PanelTab::Playlists.index()]);
+        bar.press(x, y, layout);
+        bar.release(layout);
+    }
+    let state = panel(bar);
+    let geom = layout.panel_geom_for(&state.shape(), model);
+    let sizes = geom.sizes(model);
+    match shot {
+        PanelShot::Drag => {
+            let row = geom.row_in(&sizes, 1, 0.0);
+            let (hx, hy) = centre(geom.queue_row(row).handle);
+            bar.press(hx, hy, layout);
+            let target = geom.row_in(&sizes, 3, 0.0);
+            bar.pointer(hx, target.y + target.height * 0.6, layout);
+        }
+        PanelShot::Rename => {
+            bar.sync_player(model, false);
+            let row = geom.row_in(&sizes, 0, 0.0);
+            let (rx, ry) = centre(geom.playlist_row(row, false).rename);
+            bar.press(rx, ry, layout);
+            bar.release(layout);
+            bar.sync_player(model, false);
+        }
+        PanelShot::Source => {
+            let (sx, sy) = centre(geom.source);
+            bar.press(sx, sy, layout);
+            bar.release(layout);
+        }
+        PanelShot::Detail | PanelShot::DetailSelect => {
+            let row = geom.row_in(&sizes, 1, 0.0);
+            let (cx, cy) = centre(geom.playlist_row(row, false).collage);
+            bar.press(cx, cy, layout);
+            bar.release(layout);
+            bar.sync_player(model, select);
+        }
+        PanelShot::Menu => {
+            let row = geom.row_in(&sizes, 1, 0.0);
+            let (px, py) = centre(geom.queue_row(row).add);
+            bar.press(px, py, layout);
+            bar.release(layout);
+        }
+        PanelShot::HoverRow => {
+            let row = geom.row_in(&sizes, 1, 0.0);
+            let (rx, ry) = centre(geom.playlist_row(row, false).rename);
+            bar.pointer(rx, ry, layout);
+        }
+        _ => {}
+    }
 }

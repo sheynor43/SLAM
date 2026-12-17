@@ -271,6 +271,12 @@ impl ToastView {
         view
     }
 
+    /// Takes another interface scale (ADR-0230); the texts are laid out again at the next
+    /// `push`, which sees the scale changed. Nothing when it is the one in force.
+    pub fn set_ui_scale(&mut self, ui_scale: f32) {
+        self.theme.set_ui_scale(ui_scale);
+    }
+
     /// Lays the texts out for a `width` × `height` window ahead of the first showing there.
     /// Allocates: call it off the hot paths.
     pub fn lay_out_for(&mut self, width: f32, height: f32) {

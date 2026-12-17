@@ -1,4 +1,6 @@
-use slam_ui::toolbar::{EditorLayout, Slot, Target, ThrownPin, ToolbarOrder};
+use slam_ui::toolbar::{
+    Anchor, EditorLayout, ItemPos, Slot, Target, ThrownPin, ToolbarOrder, ToolbarPositions,
+};
 
 use super::*;
 
@@ -15,7 +17,12 @@ pub(in crate::shell) struct Drag {
     surface: Surface,
     row: Option<u16>,
     start: [f32; 2],
-    moved: bool,
+    /// Where the item's left edge was at the press, pixels of the surface it is on.
+    origin_x: f32,
+    pub(super) moved: bool,
+    /// The held left edge and whether it is over a surface that takes it, for which the
+    /// parting was last resolved: it is resolved again only when this changes.
+    pub(super) parted: Option<(f32, bool)>,
 }
 
 impl ShellState {
@@ -45,6 +52,110 @@ impl ShellState {
             }),
             self.toolbar.pins().len(),
         )
+    }
+
+    /// The target an item name of the settings stands for.
+    fn toolbar_item(&self, name: &str) -> Option<Target> {
+        Some(match name {
+            "settings" => Target::Settings,
+            "home" => Target::Home,
+            "player" => Target::Player,
+            "clock" => Target::Clock,
+            "notifications" => Target::Notifications,
+            "pins" => Target::PinMenu,
+            name => {
+                let name = name.strip_prefix("pin:")?;
+                let index = self
+                    .toolbar
+                    .pins()
+                    .iter()
+                    .position(|&i| Row::ALL[i as usize].name() == name)?;
+                Target::Pin(index)
+            }
+        })
+    }
+
+    /// The positions of the toolbar's items from the settings (ADR-0235). Does not allocate.
+    pub(super) fn toolbar_positions(&self) -> ToolbarPositions {
+        self.toolbar_parting
+            .unwrap_or_else(|| self.toolbar_saved_positions())
+    }
+
+    /// The saved positions of the toolbar's items (ADR-0235). Does not allocate.
+    pub(super) fn toolbar_saved_positions(&self) -> ToolbarPositions {
+        let mut positions = ToolbarPositions::default();
+        for (name, slot) in &self.live_settings().general.toolbar_layout {
+            if let Some(item) = self.toolbar_item(name)
+                && let Some(anchor) = Anchor::from_name(&slot.anchor)
+            {
+                positions.set(
+                    item,
+                    Some(ItemPos {
+                        anchor,
+                        offset: slot.offset as f32,
+                    }),
+                );
+            }
+        }
+        positions
+    }
+
+    /// The grid's step in design units while the snap is on.
+    pub(super) fn toolbar_grid(&self) -> Option<f32> {
+        let general = &self.live_settings().general;
+        general
+            .toolbar_grid_snap
+            .then_some(general.toolbar_grid_size as f32)
+    }
+
+    fn set_toolbar_positions(&mut self, positions: &ToolbarPositions) {
+        let mut layout = std::collections::BTreeMap::new();
+        for (item, pos) in positions.iter() {
+            let name = match item {
+                Target::Settings => "settings".to_owned(),
+                Target::Home => "home".to_owned(),
+                Target::Player => "player".to_owned(),
+                Target::Clock => "clock".to_owned(),
+                Target::Notifications => "notifications".to_owned(),
+                Target::PinMenu => "pins".to_owned(),
+                Target::Pin(pin) => match self.toolbar.pins().get(pin) {
+                    Some(&row) => format!("pin:{}", Row::ALL[row as usize].name()),
+                    None => continue,
+                },
+            };
+            layout.insert(
+                name,
+                crate::settings::model::ToolbarSlot {
+                    anchor: pos.anchor.name().to_owned(),
+                    offset: f64::from(pos.offset),
+                },
+            );
+        }
+        let editing = self.editing.get_or_insert_with(|| self.settings.clone());
+        editing.general.toolbar_layout = layout;
+        if !self.settings_open() {
+            self.popup_editing = true;
+            self.close_popup();
+        }
+    }
+
+    /// `item` was let go on the bar with its left edge at `x` (ADR-0235): it takes the place
+    /// and eases to its final one, the overlapped items give way.
+    pub(super) fn drop_toolbar_item(&mut self, item: Target, x: f32) {
+        self.toolbar_parting = None;
+        let target = self.toolbar_base_layout();
+        self.toolbar_ease.kick(item, x, target.scale);
+        if let Some(positions) = target.drop_positions(item, x, self.toolbar_grid())
+            && positions != self.toolbar_saved_positions()
+        {
+            self.set_toolbar_positions(&positions);
+        }
+    }
+
+    /// "Reset layout": every item back to where the arrangement puts it.
+    pub(in crate::shell) fn reset_toolbar_layout(&mut self) {
+        let editing = self.editing.get_or_insert_with(|| self.settings.clone());
+        editing.general.toolbar_layout.clear();
     }
 
     fn set_toolbar_order(&mut self, order: ToolbarOrder) {
@@ -85,21 +196,70 @@ impl ShellState {
         row_index(Row::ToolbarEditor)
     }
 
-    pub(super) fn editor_layout(&self, now_ns: u64) -> Option<EditorLayout> {
+    pub(crate) fn editor_layout(&self, now_ns: u64) -> Option<EditorLayout> {
+        self.editor_layout_at(now_ns, self.toolbar_positions())
+    }
+
+    /// The miniature with the items at `positions` of the toolbar.
+    fn editor_layout_at(&self, now_ns: u64, positions: ToolbarPositions) -> Option<EditorLayout> {
         let panel = self.panel.as_ref().filter(|panel| panel.motion.is_open())?;
         let width = self.settings_layout.width();
         let shift = panel.motion.shift(now_ns, width);
         let layout = self.settings_layout.shifted(shift);
         let row = Self::toolbar_editor_row();
         let rect = panel.screen.interactive_strip(&layout, row)?;
-        Some(EditorLayout::new(
+        let editor = EditorLayout::new(
             rect,
             layout.content(),
             self.size[1],
             &self.theme.settings(),
             &self.toolbar_order(),
             self.toolbar.pins().len(),
-        ))
+        );
+        let factor = editor.bar.bar.width / self.toolbar_base_layout().bar.width.max(1.0);
+        Some(editor.with_positions(positions, factor))
+    }
+
+    /// Resolves the neighbours' parting for the held item (ADR-0235): when its left edge or
+    /// the surface under the pointer changed. Fixed capacity, no allocation.
+    fn part_toolbar(&mut self, drag: &mut Drag, now_ns: u64) {
+        let [x, y] = self.cursor;
+        let held = drag.origin_x + x - drag.start[0];
+        let parting = match drag.surface {
+            Surface::Bar if !self.settings_open() => {
+                let layout = self.toolbar_input_layout();
+                let removable = drag.row.is_some() || drag.item == Target::Player;
+                let inside = layout.bar.contains(x, y) || !removable;
+                if drag.parted == Some((held, inside)) {
+                    return;
+                }
+                drag.parted = Some((held, inside));
+                inside
+                    .then(|| {
+                        self.toolbar_base_layout().drop_positions(
+                            drag.item,
+                            held,
+                            self.toolbar_grid(),
+                        )
+                    })
+                    .flatten()
+            }
+            Surface::Preview => {
+                let editor = self.editor_layout_at(now_ns, self.toolbar_saved_positions());
+                let inside = editor
+                    .as_ref()
+                    .is_some_and(|e| e.contains(x, y) && e.pin_at(x, y).is_none());
+                if drag.parted == Some((held, inside)) {
+                    return;
+                }
+                drag.parted = Some((held, inside));
+                editor
+                    .filter(|_| inside)
+                    .and_then(|e| e.drop_positions(drag.item, held, self.toolbar_grid()))
+            }
+            _ => None,
+        };
+        self.toolbar_parting = parting.filter(|p| *p != self.toolbar_saved_positions());
     }
 
     pub(in crate::shell) fn toolbar_customization_input(
@@ -114,6 +274,9 @@ impl ShellState {
                     let [x, y] = self.cursor;
                     let [start_x, start_y] = drag.start;
                     drag.moved |= (x - start_x).abs().max((y - start_y).abs()) >= 5.0;
+                    if drag.moved {
+                        self.part_toolbar(&mut drag, now_ns);
+                    }
                     self.toolbar_drag = Some(drag);
                     return true;
                 }
@@ -122,6 +285,7 @@ impl ShellState {
                     down: false,
                 } => {
                     self.toolbar_drag = None;
+                    self.toolbar_parting = None;
                     self.finish_toolbar_drag(drag, now_ns);
                     return true;
                 }
@@ -130,6 +294,7 @@ impl ShellState {
                     down: true,
                 } => {
                     self.toolbar_drag = None;
+                    self.toolbar_parting = None;
                     return true;
                 }
                 _ => {}
@@ -145,7 +310,7 @@ impl ShellState {
             return false;
         }
         let [x, y] = self.cursor;
-        let (surface, item) = if self.settings_open() {
+        let (surface, item, origin_x) = if self.settings_open() {
             let Some(editor) = self.editor_layout(now_ns) else {
                 return false;
             };
@@ -169,9 +334,17 @@ impl ShellState {
                 return true;
             }
             if let Some(pin) = editor.pin_at(x, y) {
-                (Surface::Pins, Target::Pin(pin))
+                (
+                    Surface::Pins,
+                    Target::Pin(pin),
+                    editor.pin_rect(pin).map_or(0.0, |rect| rect.x),
+                )
             } else if let Some(item) = editor.bar.drag_target(x, y) {
-                (Surface::Preview, item)
+                (
+                    Surface::Preview,
+                    item,
+                    editor.bar.item(item).map_or(0.0, |rect| rect.x),
+                )
             } else {
                 return true;
             }
@@ -179,12 +352,14 @@ impl ShellState {
             && self.toolbar_wanted(now_ns)
             && self.intro.is_none()
         {
-            let Some(item) = self.toolbar_input_layout().drag_target(x, y) else {
+            let layout = self.toolbar_input_layout();
+            let Some(item) = layout.drag_target(x, y) else {
                 return false;
             };
+            let origin_x = layout.item(item).map_or(0.0, |rect| rect.x);
             self.close_popup();
             self.toolbar.close_player();
-            (Surface::Bar, item)
+            (Surface::Bar, item, origin_x)
         } else {
             return false;
         };
@@ -197,7 +372,9 @@ impl ShellState {
             surface,
             row,
             start: self.cursor,
+            origin_x,
             moved: false,
+            parted: None,
         });
         true
     }
@@ -219,25 +396,46 @@ impl ShellState {
         let (drop, outside, rect) = match drag.surface {
             Surface::Bar if !self.settings_open() && self.toolbar_wanted(now_ns) => {
                 let layout = self.toolbar_input_layout();
-                (
-                    layout.drop_anchor(x, y),
-                    !layout.bar.contains(x, y),
-                    layout.item(drag.item),
-                )
+                let removable = drag.row.is_some() || drag.item == Target::Player;
+                match layout.item(drag.item) {
+                    // Let go on the bar, or off it with nothing to throw away: the item
+                    // takes its place and eases to it (ADR-0235).
+                    Some(_) if layout.bar.contains(x, y) || !removable => {
+                        let held = drag.origin_x + x - drag.start[0];
+                        if layout.bar.contains(x, y) {
+                            self.drop_toolbar_item(drag.item, held);
+                        } else {
+                            let scale = layout.scale;
+                            self.toolbar_ease.kick(drag.item, held, scale);
+                        }
+                        return;
+                    }
+                    rect => (None, !layout.bar.contains(x, y), rect),
+                }
             }
             Surface::Bar => return,
             Surface::Preview | Surface::Pins => {
                 let Some(editor) = self.editor_layout(now_ns) else {
                     return;
                 };
+                // An item let go on the miniature is placed freely (ADR-0235), like on the
+                // bar; only the pins' strip still orders.
+                let on_pins = editor.pin_at(x, y).is_some();
+                if drag.surface == Surface::Preview && editor.contains(x, y) && !on_pins {
+                    let held = drag.origin_x + x - drag.start[0];
+                    if let Some(positions) =
+                        editor.drop_positions(drag.item, held, self.toolbar_grid())
+                        && positions != self.toolbar_saved_positions()
+                    {
+                        self.set_toolbar_positions(&positions);
+                    }
+                    return;
+                }
                 let drop = match drag.surface {
                     Surface::Pins => editor
                         .pin_drop(x, y)
                         .or_else(|| editor.bar.drop_anchor(x, y)),
-                    _ => editor
-                        .bar
-                        .drop_anchor(x, y)
-                        .or_else(|| editor.pin_drop(x, y)),
+                    _ => editor.pin_drop(x, y),
                 };
                 let rect = match (drag.surface, drag.item) {
                     (Surface::Pins, Target::Pin(pin)) => editor.pin_rect(pin),
@@ -246,17 +444,29 @@ impl ShellState {
                 (drop, !editor.contains(x, y), rect)
             }
         };
-        if outside && let Some(row) = drag.row {
+        if outside && (drag.row.is_some() || drag.item == Target::Player) {
             if let Some(mut rect) = rect {
-                let setting = Row::ALL[usize::from(row)];
-                let variant = self
-                    .live_settings()
-                    .general
-                    .pinned_icons
-                    .get(setting.name())
-                    .copied()
-                    .unwrap_or(0) as usize;
-                let choices = setting.pin_icons();
+                let (icon, widget) = match drag.row {
+                    Some(row) => {
+                        let setting = Row::ALL[usize::from(row)];
+                        let variant = self
+                            .live_settings()
+                            .general
+                            .pinned_icons
+                            .get(setting.name())
+                            .copied()
+                            .unwrap_or(0) as usize;
+                        let choices = setting.pin_icons();
+                        (
+                            choices.get(variant).copied().unwrap_or(choices[0]),
+                            (drag.surface == Surface::Bar)
+                                .then(|| self.rows.pin_widget(setting, self.live_settings()))
+                                .flatten(),
+                        )
+                    }
+                    // The player's plate flies off with a note (ADR-0233).
+                    None => (slam_ui::settings_screen::icons::Icon::Note, None),
+                };
                 let dx = x - drag.start[0];
                 let dy = y - drag.start[1];
                 let distance = dx.hypot(dy).max(1.0);
@@ -271,15 +481,21 @@ impl ShellState {
                     rect,
                     direction: [dx / distance, dy / distance],
                     since_ns: now_ns,
-                    row,
-                    icon: choices.get(variant).copied().unwrap_or(choices[0]),
-                    widget: (drag.surface == Surface::Bar)
-                        .then(|| self.rows.pin_widget(setting, self.live_settings()))
-                        .flatten(),
+                    row: drag.row.unwrap_or(0),
+                    icon,
+                    widget,
                 });
             }
             self.editing.get_or_insert_with(|| self.settings.clone());
-            self.toggle_pin(usize::from(row), now_ns);
+            match drag.row {
+                Some(row) => self.toggle_pin(usize::from(row), now_ns),
+                // Thrown off the bar, the player is off; settings bring it back.
+                None => {
+                    if let Some(editing) = &mut self.editing {
+                        editing.general.toolbar_player = slam_ui::toolbar::ToolbarPlayer::Off;
+                    }
+                }
+            }
             if !self.settings_open() {
                 self.popup_editing = true;
                 self.close_popup();
@@ -301,8 +517,14 @@ impl ShellState {
             .or_else(|| pins.first().copied())
     }
 
-    pub(super) fn toolbar_design_frame(&self, frame: &mut ToolbarFrame) {
+    pub(super) fn toolbar_design_frame(&self, frame: &mut ToolbarFrame, now_ns: u64) {
         frame.order = Some(self.toolbar_order());
+        frame.positions = self.toolbar_positions();
+        frame.item_shift = self.toolbar_shift;
+        frame.grid = self.toolbar_grid();
+        if let Some(editor) = self.editor_layout(now_ns) {
+            frame.editor_factor = editor.factor();
+        }
         let general = &self.live_settings().general;
         for (i, &pin) in self.toolbar.pins().iter().enumerate() {
             let row = Row::ALL[usize::from(pin)];
@@ -321,8 +543,18 @@ impl ShellState {
         }
         if let Some(drag) = self.toolbar_drag.filter(|drag| drag.moved) {
             match drag.surface {
-                Surface::Bar => frame.drag = Some((drag.item, drag.start, self.cursor)),
-                Surface::Preview => frame.editor_drag = Some((drag.item, self.cursor, false)),
+                Surface::Bar => {
+                    // The item follows the pointer from where it was shown at the press.
+                    let held = drag.origin_x + self.cursor[0] - drag.start[0];
+                    if let Some(rect) = self.toolbar_layout().item(drag.item) {
+                        frame.drag =
+                            Some((drag.item, [rect.x, drag.start[1]], [held, self.cursor[1]]));
+                    }
+                }
+                Surface::Preview => {
+                    let held = drag.origin_x + self.cursor[0] - drag.start[0];
+                    frame.editor_drag = Some((drag.item, [held, self.cursor[1]], false));
+                }
                 Surface::Pins => frame.editor_drag = Some((drag.item, self.cursor, true)),
             }
         }

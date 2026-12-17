@@ -8,10 +8,15 @@ struct Fake {
     ended: bool,
     /// The track's rate; `None` is 48 kHz.
     rate: Option<u32>,
+    /// The deck's queue is full: loads are refused.
+    full: bool,
 }
 
 impl Deck for Fake {
     fn load(&mut self, path: &Path) -> Option<u32> {
+        if self.full {
+            return None;
+        }
         self.generation += 1;
         self.ended = false;
         self.log.push(format!("load {}", path.display()));
@@ -55,10 +60,11 @@ fn preview(path: &str, preview_ms: i32) -> Want<'_> {
     Want::Preview {
         path: Path::new(path),
         preview_ms,
+        at: (0, 0),
     }
 }
 
-fn none() -> Option<Picked> {
+fn none(_: Option<&Picked>) -> Option<Picked> {
     None
 }
 
@@ -157,7 +163,7 @@ fn the_menu_picks_a_random_track_and_the_next_when_it_ends() {
     let mut d = decks();
     let picked = |name: &str| {
         let path = PathBuf::from(name);
-        move || {
+        move |_: Option<&Picked>| {
             Some(Picked {
                 path,
                 preview_ms: 10_000,
@@ -191,7 +197,7 @@ fn the_menu_keeps_the_song_select_track() {
     m.tick(0, preview("a.mp3", 0), &mut d, none);
     m.loaded(1, 1, Some(LENGTH), &mut d);
     take(&mut d[1]);
-    m.tick(MS, Want::Menu, &mut d, || panic!("nothing to pick"));
+    m.tick(MS, Want::Menu, &mut d, |_| panic!("nothing to pick"));
     assert!(take(&mut d[1]).is_empty());
 }
 
@@ -206,12 +212,12 @@ fn a_track_that_fails_is_not_tried_again_while_wanted() {
     assert!(take(&mut d[0]).is_empty() && take(&mut d[1]).is_empty());
     // The menu waits before picking another.
     let mut picks = 0;
-    m.tick(3 * MS, Want::Menu, &mut d, || {
+    m.tick(3 * MS, Want::Menu, &mut d, |_| {
         picks += 1;
         None
     });
     assert_eq!(picks, 0);
-    m.tick(MS + RETRY_NS, Want::Menu, &mut d, || {
+    m.tick(MS + RETRY_NS, Want::Menu, &mut d, |_| {
         picks += 1;
         None
     });
@@ -265,7 +271,7 @@ fn a_track_failing_while_it_plays_stops_and_is_not_looped() {
 fn a_menu_track_the_song_select_selects_loops_and_back_in_the_menu_moves_on() {
     let mut m = MenuMusic::default();
     let mut d = decks();
-    m.tick(0, Want::Menu, &mut d, || {
+    m.tick(0, Want::Menu, &mut d, |_| {
         Some(Picked {
             path: PathBuf::from("a.mp3"),
             preview_ms: 1_000,
@@ -345,7 +351,7 @@ fn open(m: &mut MenuMusic, d: &mut [Fake; 2]) {
 fn playing_a() -> (MenuMusic, [Fake; 2]) {
     let mut m = MenuMusic::default();
     let mut d = decks();
-    m.tick(0, Want::Menu, &mut d, || Some(pick("a.mp3", 0)));
+    m.tick(0, Want::Menu, &mut d, |_| Some(pick("a.mp3", 0)));
     open(&mut m, &mut d);
     d.iter_mut().for_each(|deck| deck.log.clear());
     (m, d)
@@ -443,7 +449,7 @@ fn pause_fades_out_and_nothing_but_play_resumes_it() {
     assert!(m.is_paused());
     assert_eq!(take(&mut d[1]), ["fade 0 0 150 Out"]);
     let after = MS + RETRY_NS;
-    m.tick(after, Want::Menu, &mut d, || {
+    m.tick(after, Want::Menu, &mut d, |_| {
         panic!("a paused track is still the track")
     });
     assert_eq!(take(&mut d[1]), ["pause"]);
@@ -482,7 +488,7 @@ fn seek_moves_the_active_track_in_frames_clamped_to_its_length() {
     let mut slow = decks();
     slow[1].rate = Some(44_100);
     let mut m = MenuMusic::default();
-    m.tick(0, Want::Menu, &mut slow, || Some(pick("a.mp3", 0)));
+    m.tick(0, Want::Menu, &mut slow, |_| Some(pick("a.mp3", 0)));
     open(&mut m, &mut slow);
     take(&mut slow[1]);
     m.seek_ms(1_000.0, &mut slow);
@@ -493,7 +499,7 @@ fn seek_moves_the_active_track_in_frames_clamped_to_its_length() {
 fn seek_before_the_track_opened_is_ignored() {
     let mut m = MenuMusic::default();
     let mut d = decks();
-    m.tick(0, Want::Menu, &mut d, || Some(pick("a.mp3", 0)));
+    m.tick(0, Want::Menu, &mut d, |_| Some(pick("a.mp3", 0)));
     take(&mut d[1]);
     m.seek_ms(1_000.0, &mut d);
     assert!(take(&mut d[1]).is_empty());
@@ -527,8 +533,38 @@ fn a_new_preview_plays_even_after_the_player_paused() {
 fn previous_on_a_loading_track_does_nothing() {
     let mut m = MenuMusic::default();
     let mut d = decks();
-    m.tick(0, Want::Menu, &mut d, || Some(pick("a.mp3", 0)));
+    m.tick(0, Want::Menu, &mut d, |_| Some(pick("a.mp3", 0)));
     take(&mut d[1]);
     assert_eq!(m.previous(MS, None, &mut d), Previous::Nothing);
     assert!(take(&mut d[1]).is_empty());
+}
+
+#[test]
+fn a_menu_track_the_deck_refused_is_not_reported_started() {
+    let mut m = MenuMusic::default();
+    let mut d = decks();
+    d[1].full = true;
+    let started = m.tick(0, Want::Menu, &mut d, |_| Some(pick("a.mp3", 0)));
+    assert!(!started, "the pick stays with the picker");
+    d[1].full = false;
+    assert!(m.tick(RETRY_NS, Want::Menu, &mut d, |_| Some(pick("a.mp3", 0))));
+}
+
+#[test]
+fn the_ended_track_reaches_the_pick_even_when_it_was_a_preview() {
+    let mut m = MenuMusic::default();
+    let mut d = decks();
+    m.tick(0, preview("a.mp3", 0), &mut d, none);
+    m.loaded(1, 1, Some(LENGTH), &mut d);
+    // The menu takes the preview over; it plays to its end.
+    m.tick(MS, Want::Menu, &mut d, |_| panic!("a track plays"));
+    d[1].ended = true;
+    let mut seen = None;
+    m.tick(2 * MS, Want::Menu, &mut d, |ended| {
+        seen = ended.cloned();
+        None
+    });
+    let ended = seen.expect("repeat-one has the track that ended");
+    assert_eq!(ended.path, PathBuf::from("a.mp3"));
+    assert_eq!(ended.at, (0, 0));
 }

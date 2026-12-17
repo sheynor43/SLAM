@@ -28,8 +28,14 @@ pub use worker::{Made, ThumbRequest, ThumbWorker, WorkerOut};
 pub const CAPACITY: usize = 64;
 /// Rows asked for above the snapshot's first row.
 pub const MARGIN: usize = 2;
-/// Rows the update thread wants thumbnails of: the margin and the snapshot's rows.
-pub const WANTED: usize = MARGIN + MAX_VISIBLE_ROWS;
+/// Where the song list's rows end in the wanted sets; the toolbar player's thumbnails
+/// ([`PLAYER_SLOTS`]) follow them.
+pub const ROWS_END: usize = MARGIN + MAX_VISIBLE_ROWS;
+/// Thumbnails of the toolbar's player: the playing track's, then the queue's rows.
+pub const PLAYER_SLOTS: usize = slam_ui::toolbar::THUMB_SLOTS;
+/// Sets the update thread wants thumbnails of: the margin, the snapshot's rows and the
+/// player's.
+pub const WANTED: usize = ROWS_END + PLAYER_SLOTS;
 /// Requests waiting for the thumbnail thread or for its answer at once.
 pub const MAX_IN_FLIGHT: usize = 12;
 /// Evicted textures waiting for the draw thread to let go of them.
@@ -71,6 +77,8 @@ pub struct ThumbSnapshot {
     pub full: bool,
     /// By snapshot row.
     pub handles: [Option<TextureHandle>; MAX_VISIBLE_ROWS],
+    /// The toolbar player's, by slot (the playing track's first).
+    pub player: [Option<TextureHandle>; PLAYER_SLOTS],
 }
 
 impl Default for ThumbSnapshot {
@@ -80,6 +88,7 @@ impl Default for ThumbSnapshot {
             enabled: false,
             full: false,
             handles: [None; MAX_VISIBLE_ROWS],
+            player: [None; PLAYER_SLOTS],
         }
     }
 }

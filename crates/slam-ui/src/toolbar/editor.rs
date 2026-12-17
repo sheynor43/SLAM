@@ -16,7 +16,13 @@ pub struct EditorFrame {
     pub selected: Option<usize>,
     pub choices: Option<[icons::Icon; 4]>,
     pub variant: u8,
+    /// The dragged item and the pointer; for the miniature's own items (`false`) the
+    /// item's held left edge and the pointer's y instead.
     pub drag: Option<(Target, [f32; 2], bool)>,
+    /// Where the items stand (ADR-0235), the miniature's width over the bar's, and the grid.
+    pub positions: ToolbarPositions,
+    pub factor: f32,
+    pub grid: Option<f32>,
 }
 
 impl ToolbarFrame {
@@ -32,6 +38,9 @@ impl ToolbarFrame {
             choices: self.editor_choices,
             variant: self.editor_variant,
             drag: self.editor_drag,
+            positions: self.positions,
+            factor: self.editor_factor,
+            grid: self.grid,
         }
     }
 }
@@ -47,6 +56,8 @@ pub struct EditorLayout {
     count: usize,
     pin_name: Rect,
     hint: Rect,
+    /// The miniature's bar width over the toolbar's: offsets are scaled by it.
+    factor: f32,
 }
 
 impl EditorLayout {
@@ -130,7 +141,63 @@ impl EditorLayout {
             count,
             pin_name,
             hint,
+            factor: 1.0,
         }
+    }
+
+    /// The layout with the items at the toolbar's `positions` (ADR-0235), scaled down by
+    /// `factor`, the miniature's bar width over the toolbar's.
+    pub fn with_positions(mut self, positions: ToolbarPositions, factor: f32) -> Self {
+        self.factor = if factor.is_finite() && factor > 0.0 {
+            factor
+        } else {
+            1.0
+        };
+        let mut mini = ToolbarPositions::default();
+        for (item, pos) in positions.iter() {
+            mini.set(
+                item,
+                Some(ItemPos {
+                    offset: pos.offset * self.factor,
+                    ..pos
+                }),
+            );
+        }
+        self.bar = self.bar.with_positions(mini);
+        self
+    }
+
+    /// The miniature's bar width over the toolbar's.
+    pub fn factor(&self) -> f32 {
+        self.factor
+    }
+
+    /// The grid step of the toolbar as the miniature has it.
+    pub fn grid(&self, grid: Option<f32>) -> Option<f32> {
+        grid.map(|step| step * self.factor)
+    }
+
+    /// The toolbar's positions after the miniature's `item` is let go with its left edge at
+    /// `x` pixels, snapped to the toolbar's grid of `grid` design units when given (the
+    /// neighbours part for it). `None` when the item is not on the miniature.
+    pub fn drop_positions(
+        &self,
+        item: Target,
+        x: f32,
+        grid: Option<f32>,
+    ) -> Option<ToolbarPositions> {
+        let mini = self.bar.drop_positions(item, x, self.grid(grid))?;
+        let mut out = ToolbarPositions::default();
+        for (item, pos) in mini.iter() {
+            out.set(
+                item,
+                Some(ItemPos {
+                    offset: (pos.offset / self.factor * 100.0).round() / 100.0,
+                    ..pos
+                }),
+            );
+        }
+        Some(out)
     }
 
     pub fn contains(&self, x: f32, y: f32) -> bool {
@@ -250,9 +317,37 @@ impl EditorView {
                 faded(fill, opacity),
             )
         });
+        // A miniature's item held by the pointer follows it; its slot shows where it lands
+        // and the grid its steps (ADR-0235).
+        let held = frame
+            .drag
+            .filter(|(_, _, pins)| !pins)
+            .filter(|_| pointer.is_some());
+        if let Some((item, _, _)) = held {
+            if let Some(slot) = bar.item(item) {
+                draw(
+                    shapes,
+                    white,
+                    &inset_item(slot, scale, 2.0),
+                    faded(theme.primary, 0.45 * opacity),
+                    Look::Round,
+                    theme,
+                    scale,
+                );
+            }
+            if let Some(step) = layout.grid(frame.grid) {
+                push_grid(shapes, white, bar, step, theme);
+            }
+        }
         for slot in order.items() {
             let Slot::Item(item) = *slot else { continue };
-            let Some(rect) = bar.item(item) else { continue };
+            let Some(mut rect) = bar.item(item) else {
+                continue;
+            };
+            let grabbed = held.filter(|(dragged, _, _)| *dragged == item);
+            if let Some((_, [left, _], _)) = grabbed {
+                rect.x = left;
+            }
             let icon = match item {
                 Target::Settings => icons::Icon::Gear,
                 Target::Home => icons::Icon::Home,
@@ -269,7 +364,7 @@ impl EditorView {
                 layout.bounds.x,
                 rect.contains(x, y),
                 pointer.map(|_| now),
-                duration,
+                if grabbed.is_some() { 0 } else { duration },
             );
             let plate = inset_item(at, scale, 2.0);
             draw(
@@ -349,8 +444,9 @@ impl EditorView {
         }
         if let Some((item, [x, y], pins)) = frame.drag
             && pointer.is_some()
+            && pins
         {
-            if pins {
+            {
                 if let Target::Pin(pin) = item
                     && let Some(&rect) = layout.pins.get(pin)
                 {
@@ -377,8 +473,6 @@ impl EditorView {
                         scale,
                     );
                 }
-            } else {
-                push_drag(shapes, white, bar, item, [x, y], theme);
             }
         }
 

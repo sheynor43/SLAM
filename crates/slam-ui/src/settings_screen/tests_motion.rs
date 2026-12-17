@@ -1073,3 +1073,116 @@ fn an_open_dropdown_list_is_drawn_over_the_list_layer_not_in_it() {
         "no popup body in the clipped layer"
     );
 }
+
+/// Shapes and texts of one frame of `snapshot` at `now_ns`.
+fn push_both(
+    view: &mut SettingsView,
+    snapshot: &SettingsSnapshot,
+    now_ns: u64,
+) -> (ShapeBatch, SpriteBatch) {
+    use slam_render::atlas::{AtlasRegion, UvRect};
+    use slam_render::hal::Origin;
+    use slam_render::textures::TextureId;
+    use slam_text::{GlyphAtlasConfig, glyph_atlas};
+    let limits = slam_render::Limits {
+        max_texture_size: 4096,
+        max_uniform_block_size: 16384,
+        max_uniform_buffer_slots: 12,
+        max_texture_slots: 16,
+    };
+    let registry = Arc::new(slam_text::FontRegistry::with_builtin());
+    let mut glyphs = glyph_atlas(registry, &GlyphAtlasConfig::new(limits)).unwrap();
+    let white = AtlasRegion {
+        texture: TextureId(0),
+        origin: Origin::new(0, 0),
+        size: slam_render::Extent::new(1, 1),
+        uv: UvRect::FULL,
+    };
+    let mut shapes = ShapeBatch::with_capacity(4096);
+    let mut text = SpriteBatch::with_capacity(4096);
+    view.push(
+        &mut shapes,
+        &mut text,
+        &mut glyphs,
+        1280.0,
+        720.0,
+        snapshot,
+        crate::screen::Pose::SHOWN,
+        white,
+        now_ns,
+    );
+    (shapes, text)
+}
+
+#[test]
+fn a_pinned_rows_give_moves_the_whole_row_as_one_about_its_centre() {
+    let rows = [toggle(), toggle(), toggle()];
+    let labels: [(&str, &[&str]); 3] = [("One", &[]), ("Two", &[]), ("Three", &[])];
+    let mut screen = SettingsScreen::new(&rows, 1);
+    let l = layout();
+    // The pinned row has the keyboard's focus: its band is part of what gives.
+    screen.input(SettingsInput::Down, &l);
+    assert_eq!(screen.focus(), 1);
+    screen.tick(0, &l);
+    let theme = theme();
+    let duration = Theme::ns(theme.control_slide_ms * 1.5);
+    // The deepest point of the give, a third of the way in.
+    let now = (duration as f32 * 0.34) as u64;
+    let frame = |feedback: Option<(usize, u64)>| {
+        let mut view = view_of(&rows, theme, &labels);
+        view.disable_wave();
+        let mut snapshot = screen.snapshot();
+        snapshot.pin_feedback = feedback;
+        push_both(&mut view, &snapshot, now)
+    };
+    let (rest_shapes, rest_text) = frame(None);
+    let (given_shapes, given_text) = frame(Some((1, 0)));
+    assert_eq!(rest_shapes.len(), given_shapes.len());
+    assert_eq!(rest_text.len(), given_text.len());
+    let size = 1.0 - 0.07;
+
+    // What moved: the shapes' and texts' corners of the pinned row, nothing else.
+    let moved_shapes: Vec<usize> = (0..rest_shapes.vertices().len())
+        .filter(|&i| rest_shapes.vertices()[i].position != given_shapes.vertices()[i].position)
+        .collect();
+    let moved_text: Vec<usize> = (0..rest_text.vertices().len())
+        .filter(|&i| rest_text.vertices()[i].position != given_text.vertices()[i].position)
+        .collect();
+    // (The texts are there once the glyphs are uploaded; here only the shapes are.)
+    assert!(moved_shapes.len() >= 8, "the row's band and control move");
+    // Contiguous: one row's drawing.
+    for moved in [&moved_shapes, &moved_text] {
+        assert!(
+            moved.windows(2).all(|w| w[1] == w[0] + 1),
+            "one run of corners"
+        );
+    }
+    // The first row's shapes stayed.
+    assert!(moved_shapes[0] > 0);
+    // One transform: p' = c + size * (p - c) for one c, shapes and texts alike.
+    let mut centres = Vec::new();
+    let pairs = moved_shapes
+        .iter()
+        .map(|&i| {
+            (
+                rest_shapes.vertices()[i].position,
+                given_shapes.vertices()[i].position,
+            )
+        })
+        .chain(moved_text.iter().map(|&i| {
+            (
+                rest_text.vertices()[i].position,
+                given_text.vertices()[i].position,
+            )
+        }));
+    for (before, after) in pairs {
+        centres.push([0, 1].map(|k| (after[k] - size * before[k]) / (1.0 - size)));
+    }
+    let first = centres[0];
+    for centre in &centres {
+        assert!(
+            (centre[0] - first[0]).abs() < 0.05 && (centre[1] - first[1]).abs() < 0.05,
+            "{centre:?} vs {first:?}"
+        );
+    }
+}

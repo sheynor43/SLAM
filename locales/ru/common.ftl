@@ -312,6 +312,10 @@ settings-audio-latency = ≈{ $ms } мс задержки вывода при { 
 settings-audio-latency-unknown = ≈{ $ms } мс задержки вывода
 number-decimal-separator = ,
 settings-offset-global = Общее смещение
+settings-offset-device-note = Устройство, чей офсет меняет ползунок
+settings-offset-device = Устройство: { $device }
+settings-offset-device-default = Системное по умолчанию
+settings-offset-per-device = Свой офсет для каждого устройства
 settings-keys-mouse-buttons = Кнопки мыши в игре
 settings-input-high-precision = Высокоточная мышь
 settings-input-mouse-side-buttons = Боковые кнопки мыши
@@ -458,6 +462,11 @@ settings-option-pinned-style-icons = Значки
 settings-option-pinned-style-chips = Плашки
 settings-option-pinned-style-menu = Меню
 settings-option-pinned-style-slider = Ползунки
+settings-general-toolbar-player = Вид музыкального плеера
+settings-option-toolbar-player-button = Кнопка
+settings-option-toolbar-player-pill = Пилюля
+settings-option-toolbar-player-off = Выключен
+settings-general-toolbar-player-scale = Размер плеера
 toolbar-value-on = Вкл.
 toolbar-value-off = Выкл.
 settings-general-toolbar-transparency = Прозрачность стеклянной панели
@@ -795,6 +804,7 @@ toolbar-player = Сейчас играет
 toolbar-pinned = Закреплённые
 toolbar-notifications = Уведомления
 player-nothing-playing = Ничего не играет
+player-source-menu-music = музыка меню
 settings-row-pin = Закреплено на панели
 settings-row-pin-hint = Правый клик по строке ещё раз открепит её
 settings-row-unpin = Откреплено от панели
@@ -875,6 +885,7 @@ settings-audio-hitsound-delay-hint = Когда звучат хитсаунды 
 settings-audio-positional-hitsounds-level-hint = Насколько хитсаунды смещаются по стереопанораме вслед за положением объекта. 0: всегда по центру.
 settings-audio-backend-hint = Системный слой звука, через который играет SLAM.
 settings-offset-global-hint = Сдвигает звук всех карт относительно объектов.
+settings-offset-per-device-hint = Наушники и колонки задерживают звук по-разному. Ползунок выше меняет офсет устройства, которое играет сейчас.
 settings-keys-mouse-buttons-hint = Левая и правая кнопки мыши нажимают объекты в игре.
 settings-input-high-precision-hint = Необработанное движение мыши, без системного ускорения указателя.
 settings-input-mouse-side-buttons-hint = В меню — назад; в игре их можно назначить как клавиши.
@@ -891,6 +902,7 @@ settings-general-design-hint = Внешний вид, визуальные эф�
 settings-general-design-description = Панели, эффекты и масштаб
 settings-general-toolbar-style-hint = Как отображается верхняя панель меню.
 settings-general-pinned-style-hint = Как отображаются закреплённые на панели настройки.
+settings-general-toolbar-player-hint = Пилюля посередине панели (её можно двигать вдоль панели), кнопка у часов или без плеера. Выброс за пределы панели выключает плеер.
 settings-general-toolbar-transparency-hint = Используется только для стеклянного вида панели.
 settings-general-toolbar-blur-hint = Используется только для стеклянного вида панели.
 settings-general-toolbar-shadow-strength-hint = Действует только на верхнюю панель. Общий переключатель может отключить её тень.
@@ -1018,12 +1030,48 @@ settings-group-tablet-configure = Планшет
 settings-tablet-checking = Проверяю…
 
 toolbar-edit-pins = Настроить
-settings-group-toolbar-layout = Порядок верхней панели
+settings-group-toolbar-layout = Расположение верхней панели
 settings-toolbar-editor = Миниатюра верхней панели
-settings-toolbar-editor-help = Перетащите элементы мышью. Нажмите на закрепление, чтобы сменить значок. На верхней панели удерживайте Ctrl.
+settings-toolbar-editor-help = Перетаскивайте элементы по превью, чтобы поставить их куда угодно: остальные подвинутся. Нажмите на закрепление, чтобы сменить значок. На самой верхней панели удерживайте Ctrl и перетаскивайте.
+settings-toolbar-grid-snap = Привязка к сетке
+settings-toolbar-grid-snap-hint = Элементы, брошенные на верхнюю панель, встают на сетку; пилюля плеера липнет к середине.
+settings-toolbar-grid-size = Шаг сетки
+settings-toolbar-reset-layout = Расположение панели
+settings-toolbar-reset-layout-button = Удерживайте, чтобы сбросить расположение
 
 settings-toolbar-icon-hint = Выберите значок для этой закреплённой настройки
 
 toolbar-pin-background = Фон
 toolbar-pin-offset = Смещение
 toolbar-pin-music = Музыка
+
+player-queue-tab-queue = Очередь
+player-queue-tab-playlists = Плейлисты
+player-queue-now-playing = Сейчас играет
+player-queue-up-next = Дальше
+player-queue-shuffle = Перемешать
+player-queue-clear = Очистить
+player-queue-add-library = + Добавить из библиотеки
+player-queue-save-playlist = Сохранить как плейлист
+player-queue-empty = Очередь пуста
+player-playlists-new = Новый плейлист
+player-playlists-new-hint = из очереди или библиотеки
+player-playlists-source = Музыка меню играет
+player-playlists-source-library = Библиотека
+player-playlist-default-name = Плейлист { $n }
+player-playlist-songs =
+    { $count ->
+        [one] { $count } песня
+        [few] { $count } песни
+        [many] { $count } песен
+       *[other] { $count } песни
+    }
+player-playlist-minutes = { $minutes } мин
+player-detail-back = К плейлистам
+player-detail-play = Играть плейлист
+player-detail-empty = В плейлисте пока нет песен
+player-playlist-rename = Переименовать
+player-playlist-delete = Удалить плейлист
+player-playlist-delete-hold = Удерживайте, чтобы удалить плейлист
+player-playlist-add = В плейлист
+player-playlist-add-selected = + Добавить выбранную карту

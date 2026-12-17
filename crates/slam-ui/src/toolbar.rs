@@ -15,9 +15,7 @@ use slam_render::shape::{Gradient, Shape, ShapeBatch};
 use slam_render::sprite::{Affine, SpriteBatch};
 use slam_text::{Clip, FontRegistry, Glyph, GlyphCache, GlyphKey};
 
-use crate::anim::{
-    Towards, ease_out_back, ease_out_cubic, ease_out_quad, ease_out_quint, progress,
-};
+use crate::anim::{Towards, ease_out_cubic, ease_out_quad, ease_out_quint, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::settings_screen::icons;
@@ -30,6 +28,7 @@ use crate::theme::{Animations, Theme, faded};
 use crate::widgets::{Look, SliderLayout, draw, push_left, push_right, push_shadow};
 
 mod editor;
+mod free;
 mod motion;
 pub use motion::ThrownPin;
 use motion::{Fill, StyleMotion};
@@ -38,11 +37,21 @@ mod player;
 pub(crate) mod surfaces;
 pub(crate) use editor::EditorView;
 pub use editor::{EDITOR_EXTRA_CELLS, EditorFrame, EditorLayout};
+pub use free::{
+    Anchor, ITEM_COUNT, ItemEase, ItemPos, MAGNET_STEPS, ToolbarPositions, item_at, item_index,
+};
 pub use order::{Slot, ToolbarOrder};
 
 pub(crate) use player::push_cover;
-pub use player::{NowPlayingFrame, NowPlayingText, PlayerAction, PlayerFrame, PlayerRects};
-use player::{PlayerOpen, PlayerView};
+pub use player::{
+    AddMenu, AddMenuGeom, COLLAGE, ChipParts, Drag, EDIT_MAX, EditBuf, ListKind, NowPlayingFrame,
+    NowPlayingText, OpenPlaylist, PLAYLIST_ROW_SLOTS, PanelFrame, PanelGeom, PanelHit, PanelLabels,
+    PanelShape, PanelTab, PillParts, PlayerAction, PlayerArt, PlayerFrame, PlayerRects,
+    PlayerSnapshot, PlaylistRow, QUEUE_ROW_SLOTS, QueueRow, Removal, RowSizes, THUMB_SLOTS,
+    TrackRef, WidthEase, first_row, lines_for, player_text_widths, playlist_slot, queue_slot,
+    row_text_widths,
+};
+use player::{PanelState, PlayerOpen, PlayerView};
 
 /// Most settings that can be pinned.
 pub const MAX_PINS: usize = 8;
@@ -213,6 +222,62 @@ impl ToolbarStyle {
     pub const ALL: [Self; 4] = [Self::Solid, Self::Glass, Self::Floating, Self::Fade];
 }
 
+/// How the toolbar's music player shows itself (ADR-0232, ADR-0233).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolbarPlayer {
+    /// A pill in the middle of the toolbar, which can be dragged along it.
+    #[default]
+    Pill,
+    /// A plate by the clock; a click opens a card.
+    Button,
+    /// No player in the bar.
+    Off,
+}
+
+impl ToolbarPlayer {
+    pub const ALL: [Self; 3] = [Self::Pill, Self::Button, Self::Off];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Button => "button",
+            Self::Pill => "pill",
+            Self::Off => "off",
+        }
+    }
+}
+
+/// What the music player does at the end of a track (ADR-0232).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Repeat {
+    #[default]
+    Off,
+    /// The playlist starts again after its last track.
+    All,
+    /// The current track plays again.
+    One,
+}
+
+impl Repeat {
+    pub const ALL: [Self; 3] = [Self::Off, Self::All, Self::One];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::All => "all",
+            Self::One => "one",
+        }
+    }
+
+    /// The next mode of the player's repeat button: off, all, one, off.
+    pub const fn cycled(self) -> Self {
+        match self {
+            Self::Off => Self::All,
+            Self::All => Self::One,
+            Self::One => Self::Off,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ToolbarVisibility {
     #[default]
@@ -280,6 +345,9 @@ pub struct ToolbarLayout {
     pub clock: Rect,
     pub notifications: Rect,
     pub pin_menu: Option<Rect>,
+    /// The order the items were placed in, and the gap between them.
+    order: ToolbarOrder,
+    gap: f32,
     inline: [bool; MAX_PINS],
     pins: [Rect; MAX_PINS],
     pin_count: usize,
@@ -287,6 +355,15 @@ pub struct ToolbarLayout {
     window: [f32; 2],
     theme: Theme,
     pub scale: f32,
+    /// The widths of the playing track's title and artist the player is sized for.
+    player_text: [f32; 2],
+    /// The player's size multiplier and the pill's position (0 to 1) as shown: they ease to
+    /// the settings' values (ADR-0233).
+    look: [f32; 2],
+    /// Where the items stand when they are not where the groups' order puts them
+    /// (ADR-0235), and how far each is from its place on its way there, in design units.
+    positions: ToolbarPositions,
+    shift: [f32; ITEM_COUNT],
 }
 
 impl ToolbarLayout {
@@ -461,6 +538,8 @@ impl ToolbarLayout {
             clock,
             notifications: button,
             pin_menu,
+            order: *order,
+            gap,
             inline,
             pins,
             pin_count,
@@ -468,17 +547,26 @@ impl ToolbarLayout {
             window: [width, height],
             theme: *theme,
             scale,
+            player_text: [0.0; 2],
+            look: [theme.toolbar_player_scale, 0.5],
+            positions: ToolbarPositions::default(),
+            shift: [0.0; ITEM_COUNT],
         };
         layout.place_items(order, gap);
+        layout.place_player();
         layout
     }
 
     fn place_items(&mut self, order: &ToolbarOrder, gap: f32) {
+        // The pill is placed by itself; off the bar the player takes no room.
+        let pill = self.is_pill() || self.player_off();
         let mut left = self.bar.x;
         let mut right = self.bar.x + self.bar.width;
         for slot in order.items() {
             match *slot {
                 Slot::Split => break,
+                // The pill is placed by itself, in the middle.
+                Slot::Item(Target::Player) if pill => {}
                 Slot::Item(item) => {
                     if let Some(rect) = self.item_mut(item) {
                         rect.x = left;
@@ -490,6 +578,7 @@ impl ToolbarLayout {
         for slot in order.items().iter().rev() {
             match *slot {
                 Slot::Split => break,
+                Slot::Item(Target::Player) if pill => {}
                 Slot::Item(item) => {
                     if let Some(rect) = self.item_mut(item) {
                         right -= rect.width;
@@ -520,7 +609,7 @@ impl ToolbarLayout {
         match item {
             Target::Settings => Some(self.settings),
             Target::Home => Some(self.home),
-            Target::Player => Some(self.player),
+            Target::Player => (!self.player_off()).then_some(self.player),
             Target::Clock => Some(self.clock),
             Target::Notifications => Some(self.notifications),
             Target::PinMenu => self.pin_menu,
@@ -867,6 +956,8 @@ pub struct ToolbarFrame {
     pub editor_choices: Option<[icons::Icon; 4]>,
     pub editor_variant: u8,
     pub editor_drag: Option<(Target, [f32; 2], bool)>,
+    /// The miniature's bar width over the toolbar's.
+    pub editor_factor: f32,
     pub pin_widgets: [Option<RowWidget>; MAX_PINS],
     pub pin_menu_since_ns: Option<u64>,
     pub pin_menu_first: usize,
@@ -887,6 +978,19 @@ pub struct ToolbarFrame {
     pub player: Option<PlayerFrame>,
     /// What plays.
     pub now_playing: NowPlayingFrame,
+    /// The pill's button under the pointer: previous, play/pause, next, queue.
+    pub pill_hover: Option<u8>,
+    /// The pill's button held down.
+    pub pill_pressed: Option<u8>,
+    /// The plate of the chip or the pill is held down, not yet dragged (ADR-0233).
+    pub player_pressed: bool,
+    /// The queue button is on.
+    pub queue_open: bool,
+    /// Where the items stand (ADR-0235), and how far each still is from its place.
+    pub positions: ToolbarPositions,
+    pub item_shift: [f32; ITEM_COUNT],
+    /// The grid's step in design units: its ticks show while an item is dragged.
+    pub grid: Option<f32>,
 }
 
 impl Default for ToolbarFrame {
@@ -909,6 +1013,7 @@ impl Default for ToolbarFrame {
             editor_choices: None,
             editor_variant: 0,
             editor_drag: None,
+            editor_factor: 1.0,
             pin_widgets: [None; MAX_PINS],
             pin_menu_since_ns: None,
             pin_menu_first: 0,
@@ -922,6 +1027,13 @@ impl Default for ToolbarFrame {
             follows: false,
             player: None,
             now_playing: NowPlayingFrame::default(),
+            pill_hover: None,
+            pill_pressed: None,
+            player_pressed: false,
+            queue_open: false,
+            positions: ToolbarPositions::default(),
+            item_shift: [0.0; ITEM_COUNT],
+            grid: None,
         }
     }
 }
@@ -1009,7 +1121,7 @@ struct PinMenu {
     since_ns: u64,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Toolbar {
     pins: [u16; MAX_PINS],
     pin_count: usize,
@@ -1020,6 +1132,29 @@ pub struct Toolbar {
     pin_menu_label_width: f32,
     slider_pins: [bool; MAX_PINS],
     player: Option<PlayerOpen>,
+    /// The queue button is on (ADR-0232).
+    queue_open: bool,
+    /// The queue panel's state (ADR-0232).
+    panel: PanelState,
+    /// The pill's button under the pointer: previous, play/pause, next, queue.
+    pill_hover: Option<u8>,
+    /// The pill's button held down.
+    pill_pressed: Option<u8>,
+    /// A press on the pill's plate: a click opens the popup, a drag moves the pill.
+    pill_grab: Option<PillGrab>,
+    /// The plate of the chip or the pill is held down.
+    plate_down: bool,
+}
+
+/// How far the pointer moves with the button down before a press on the pill is no click
+/// (the pill moves with Ctrl held only, ADR-0235).
+const PILL_DRAG_THRESHOLD: f32 = 5.0;
+
+/// A press on the pill outside its buttons (ADR-0233).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PillGrab {
+    start: [f32; 2],
+    moved: bool,
 }
 
 impl Default for Toolbar {
@@ -1040,6 +1175,12 @@ impl Toolbar {
             pin_menu_label_width: DEFAULT_PIN_MENU_LABEL_WIDTH,
             slider_pins: [false; MAX_PINS],
             player: None,
+            queue_open: false,
+            panel: PanelState::default(),
+            pill_hover: None,
+            pill_pressed: None,
+            pill_grab: None,
+            plate_down: false,
         }
     }
 
@@ -1079,6 +1220,7 @@ impl Toolbar {
     pub fn holds_auto_hide(&self, layout: &ToolbarLayout) -> bool {
         self.pin_menu.is_some()
             || self.player_open()
+            || self.pill_grab.is_some_and(|grab| grab.moved)
             || self.popup.is_some_and(|popup| {
                 !layout.has_inline(usize::from(popup.pin))
                     || matches!(popup.widget, RowWidget::Slider(slider)
@@ -1196,6 +1338,15 @@ impl Toolbar {
     pub fn pointer(&mut self, x: f32, y: f32, layout: &ToolbarLayout) -> Option<ToolbarEvent> {
         self.hover = layout.target_at(x, y);
         self.bar_hover = layout.bar.contains(x, y);
+        // A bar that went away (the pointer is parked off-window) or a player that is no
+        // longer the pill ends the grab.
+        if !layout.is_pill() || x < 0.0 || y < 0.0 {
+            self.pill_grab = None;
+        }
+        if let Some(grab) = &mut self.pill_grab {
+            grab.moved |=
+                (x - grab.start[0]).abs().max((y - grab.start[1]).abs()) >= PILL_DRAG_THRESHOLD;
+        }
         if let Some(event) = self.player_pointer(x, y, layout) {
             return Some(event);
         }
@@ -1275,7 +1426,8 @@ impl Toolbar {
 
     /// Whether the popup's slider is being typed into (ADR-0173).
     pub fn is_editing(&self) -> bool {
-        matches!(self.active_widget(), Some(RowWidget::Slider(s)) if s.is_editing())
+        self.is_renaming()
+            || matches!(self.active_widget(), Some(RowWidget::Slider(s)) if s.is_editing())
     }
 
     fn active_widget(&self) -> Option<&RowWidget> {
@@ -1291,6 +1443,17 @@ impl Toolbar {
     /// the toolbar does not take the key; a taken key that changed nothing is
     /// [`ToolbarEvent::Absorbed`].
     pub fn key(&mut self, input: SettingsInput, layout: &ToolbarLayout) -> Option<ToolbarEvent> {
+        if self.is_renaming() {
+            return match input {
+                SettingsInput::Type(c) => self.panel_type(c).then_some(ToolbarEvent::Absorbed),
+                SettingsInput::Erase => self.panel_erase(false).then_some(ToolbarEvent::Absorbed),
+                SettingsInput::EraseWord => {
+                    self.panel_erase(true).then_some(ToolbarEvent::Absorbed)
+                }
+                SettingsInput::Activate => self.panel_commit(),
+                _ => Some(ToolbarEvent::Absorbed),
+            };
+        }
         let slider = matches!(self.active_widget(), Some(RowWidget::Slider(_)));
         let dropdown = matches!(self.active_widget(), Some(RowWidget::Dropdown(d)) if d.is_open());
         let taken = match input {
@@ -1310,13 +1473,45 @@ impl Toolbar {
     /// press outside ends the typing of a value first; when that changed the value it is
     /// all the press does.
     pub fn press(&mut self, x: f32, y: f32, layout: &ToolbarLayout) -> Option<ToolbarEvent> {
+        let event = self.press_at(x, y, layout);
+        // The plate of the chip or the pill is held down until the button is released.
+        self.plate_down = layout.target_at(x, y) == Some(Target::Player)
+            && matches!(
+                event,
+                Some(
+                    ToolbarEvent::OpenPlayer
+                        | ToolbarEvent::ClosePlayer
+                        | ToolbarEvent::Absorbed
+                        | ToolbarEvent::ClosePopup
+                )
+            );
+        event
+    }
+
+    fn press_at(&mut self, x: f32, y: f32, layout: &ToolbarLayout) -> Option<ToolbarEvent> {
         if self.is_editing()
             && !self.on_popup(x, y, layout)
             && let Some(event) = self.route(SettingsInput::Activate, layout)
         {
             return Some(event);
         }
+        if let Some(event) = self.pill_press(x, y, layout) {
+            return Some(event);
+        }
         let target = layout.target_at(x, y);
+        // A press on the pill's plate waits for the release: a click opens the popup; a
+        // drag does nothing (the pill moves with Ctrl, ADR-0235).
+        if self.player.is_none() && layout.is_pill() && target == Some(Target::Player) {
+            self.pill_grab = Some(PillGrab {
+                start: [x, y],
+                moved: false,
+            });
+            if self.popup_open() {
+                self.close_popup();
+                return Some(ToolbarEvent::ClosePopup);
+            }
+            return Some(ToolbarEvent::Absorbed);
+        }
         if self.player.is_some() {
             return Some(
                 self.player_press(x, y, layout)
@@ -1366,13 +1561,23 @@ impl Toolbar {
     }
 
     /// The primary button released: ends a slider's drag.
-    pub fn release(&mut self, layout: &ToolbarLayout) {
-        self.player_release();
+    pub fn release(&mut self, layout: &ToolbarLayout) -> Option<ToolbarEvent> {
+        let grab = self.pill_grab.take();
+        self.plate_down = false;
+        let event = self.player_release(layout);
         self.route(SettingsInput::PointerRelease, layout);
+        match grab {
+            Some(grab) if grab.moved => None,
+            Some(_) => Some(ToolbarEvent::OpenPlayer),
+            None => event,
+        }
     }
 
     /// The wheel over an open dropdown list of the popup: whether it took it.
     pub fn scroll(&mut self, lines: f32, x: f32, y: f32, layout: &ToolbarLayout) -> bool {
+        if self.panel_scroll(lines, x, y, layout) {
+            return true;
+        }
         if !self.on_popup(x, y, layout) {
             return false;
         }
@@ -1398,6 +1603,9 @@ impl Toolbar {
 
     /// Escape: closes an open dropdown list, else the popup. `None` without a popup.
     pub fn back(&mut self, layout: &ToolbarLayout) -> Option<ToolbarEvent> {
+        if self.player.is_some() && self.panel_back() {
+            return Some(ToolbarEvent::Absorbed);
+        }
         if self.player.take().is_some() {
             return Some(ToolbarEvent::ClosePlayer);
         }
@@ -1455,6 +1663,10 @@ impl Toolbar {
             popup: self.popup,
             clock,
             player: self.player_frame(),
+            pill_hover: self.pill_hover,
+            pill_pressed: self.pill_pressed,
+            player_pressed: self.plate_down && !self.pill_grab.is_some_and(|grab| grab.moved),
+            queue_open: self.queue_open,
             ..ToolbarFrame::default()
         }
     }
@@ -1472,8 +1684,12 @@ pub struct ToolbarLabels {
     pub pinned: String,
     pub edit_pins: String,
     pub notifications: String,
+    /// The player's source label for the menu music.
+    pub source_menu: String,
     pub value_on: String,
     pub value_off: String,
+    /// The queue and playlists panel's texts (ADR-0232).
+    pub panel: PanelLabels,
 }
 
 /// The toolbar on the draw thread.
@@ -1543,32 +1759,31 @@ enum PinSurface {
 #[derive(Clone, Copy, Default)]
 struct PinMotion {
     frame: Option<(PinSurface, ToolbarLayout, ToolbarFrame)>,
-    openness: Towards,
+    /// The toolbar's one popup motion (ADR-0233).
+    motion: crate::popup_motion::PopupMotion,
 }
 
 impl PinMotion {
+    /// Steps the popup to `now_ns`; the eased 0 to 1 it is drawn at.
     fn update(
         &mut self,
-        next: Option<(PinSurface, u64)>,
+        next: Option<PinSurface>,
         layout: ToolbarLayout,
         frame: &ToolbarFrame,
         now_ns: u64,
-        duration: u64,
+        theme: &Theme,
     ) -> f32 {
-        if let Some((surface, since)) = next {
+        if let Some(surface) = next {
             if self.frame.is_none_or(|(old, _, _)| old != surface) {
-                self.openness = Towards::rest(0.0, since);
-                self.openness.aim(1.0, since, duration, ease_out_quad);
+                self.motion.restart();
             }
             self.frame = Some((surface, layout, *frame));
         }
-        self.openness
-            .aim(f32::from(next.is_some()), now_ns, duration, ease_out_quad);
-        let open = self.openness.at(now_ns, duration, ease_out_quad);
-        if next.is_none() && open <= 0.0 {
+        let shown = self.motion.update(next.is_some(), now_ns, theme);
+        if next.is_none() && self.motion.level() <= 0.0 {
             self.frame = None;
         }
-        open
+        shown
     }
 }
 
@@ -1599,7 +1814,11 @@ impl ToolbarView {
                 line
             },
             count_seen: u16::MAX,
-            player: PlayerView::new(&labels.nothing_playing),
+            player: {
+                let mut player = PlayerView::new(&labels.nothing_playing, &labels.panel, theme);
+                player.source_menu = labels.source_menu.clone();
+                player
+            },
             clock,
             clock_seen: NO_CLOCK,
             shadow_hover: Towards::default(),
@@ -1621,6 +1840,12 @@ impl ToolbarView {
         self.pin_motion = old.pin_motion;
         self.style_motion = old.style_motion;
         self.pin_list_row = old.pin_list_row;
+    }
+
+    /// Takes another interface scale (ADR-0230); the texts are laid out again at the next
+    /// `push`, which sees the scale changed. Nothing when it is the one in force.
+    pub fn set_ui_scale(&mut self, ui_scale: f32) {
+        self.theme.set_ui_scale(ui_scale);
     }
 
     /// Lays the texts out for a `width` × `height` window ahead of the first showing there.
@@ -1648,6 +1873,7 @@ impl ToolbarView {
         ]
         .into_iter()
         .chain(&self.toggle_values)
+        .chain(self.player.lines())
         .flat_map(|l| l.layout.glyphs())
         .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
         .count()
@@ -1812,8 +2038,11 @@ impl ToolbarView {
     /// over the rest. Does not allocate once laid out at the window's scale.
     ///
     /// The bar slides in from above as `frame.slide` goes from 0 to 1 (ADR-0178); `words`
-    /// and `cover` (the playing beatmap's background, when ready) are for the player's
+    /// and `art` (the playing beatmap's thumbnails and background, when ready) are for the player's
     /// popup.
+    ///
+    /// Returns where a layer of its own begins, when something has to cover the text below
+    /// it: a list of a pinned setting, or the player's menu and tooltips (ADR-0234).
     #[allow(clippy::too_many_arguments)]
     pub fn push(
         &mut self,
@@ -1823,7 +2052,29 @@ impl ToolbarView {
         rows: &mut SettingsView,
         frame: &ToolbarFrame,
         words: &NowPlayingText,
-        cover: Option<AtlasRegion>,
+        art: &PlayerArt,
+        width: f32,
+        height: f32,
+        now_ns: u64,
+        white: AtlasRegion,
+    ) -> Option<(u32, u32)> {
+        self.player.clear_layer();
+        let split = self.push_body(
+            shapes, text, glyphs, rows, frame, words, art, width, height, now_ns, white,
+        );
+        self.player.layer().or(split)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_body(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        rows: &mut SettingsView,
+        frame: &ToolbarFrame,
+        words: &NowPlayingText,
+        art: &PlayerArt,
         width: f32,
         height: f32,
         now_ns: u64,
@@ -1836,7 +2087,7 @@ impl ToolbarView {
         }
         let first = (shapes.len(), text.len());
         let tip = self.push_bar(
-            shapes, text, glyphs, rows, frame, words, cover, width, height, now_ns, white,
+            shapes, text, glyphs, rows, frame, words, art, width, height, now_ns, white,
         );
         let (away, fade) = frame.slide_pose();
         if away > 0.0 || fade < 1.0 {
@@ -1950,7 +2201,7 @@ impl ToolbarView {
         rows: &mut SettingsView,
         frame: &ToolbarFrame,
         words: &NowPlayingText,
-        cover: Option<AtlasRegion>,
+        art: &PlayerArt,
         width: f32,
         height: f32,
         now_ns: u64,
@@ -1968,7 +2219,11 @@ impl ToolbarView {
             frame.pin_chip_widths,
             &order,
         )
-        .with_menu_first(frame.pin_menu_first);
+        .with_menu_first(frame.pin_menu_first)
+        .with_player_look(words.look)
+        .with_player_text(words.widths)
+        .with_positions(frame.positions)
+        .with_item_shift(frame.item_shift);
         if layout.scale != self.scale || width != self.width {
             self.lay_out(layout.scale, width);
         }
@@ -1988,6 +2243,11 @@ impl ToolbarView {
         let theme = self.theme;
         let style = self.style_motion.advance(layout, *frame, &order, now_ns);
         self.draw_fill(shapes, layout.scale, style.fill, frame, now_ns, white);
+        if frame.drag.is_some()
+            && let Some(step) = frame.grid
+        {
+            push_grid(shapes, white, &layout, step, &theme);
+        }
         let popup_pin = frame.popup.map(|p| usize::from(p.pin));
         let pulse = frame.pin_pulse.and_then(|(row, since)| {
             let time = progress(since, now_ns, 1_000_000_000);
@@ -2036,6 +2296,22 @@ impl ToolbarView {
             }
             if let Some(rect) = style.item(item) {
                 let first = (shapes.len(), text.len());
+                if item == Target::Player {
+                    self.player.push_item(
+                        &mut self.type_setter,
+                        shapes,
+                        text,
+                        glyphs,
+                        &layout,
+                        rect,
+                        frame,
+                        words,
+                        art,
+                        now_ns,
+                        white,
+                    );
+                    continue;
+                }
                 self.push_bar_item(
                     shapes, text, glyphs, rows, frame, &layout, item, rect, pulse, now_ns, white,
                 );
@@ -2054,7 +2330,7 @@ impl ToolbarView {
         if let Some((item, start, pointer)) = frame.drag
             && let Some(rect) = layout.item(item)
         {
-            push_drag(shapes, white, &layout, item, pointer, &theme);
+            push_drag(shapes, white, &layout, item, &theme);
             let held_layer = (shapes.len() as u32, text.len() as u32);
             let held = Rect {
                 x: rect.x + pointer[0] - start[0],
@@ -2097,34 +2373,25 @@ impl ToolbarView {
             frame.player.as_ref(),
             &frame.now_playing,
             words,
-            cover,
+            art,
             now_ns,
             white,
         );
         let next = if layout.pin_menu.is_some() {
-            frame
-                .pin_menu_since_ns
-                .map(|since| (PinSurface::Menu, since))
+            frame.pin_menu_since_ns.map(|_| PinSurface::Menu)
         } else {
             frame
                 .popup
                 .filter(|popup| !layout.has_inline(usize::from(popup.pin)))
-                .map(|popup| (PinSurface::Card(popup.row), popup.since_ns))
+                .map(|popup| PinSurface::Card(popup.row))
         };
         let previous = self.pin_motion.frame.map(|(surface, _, _)| surface);
-        if next.is_some_and(|(surface, _)| Some(surface) != previous)
+        if next.is_some_and(|surface| Some(surface) != previous)
             && let Some(row) = self.pin_list_row.take()
         {
             rows.clear_pin_list(usize::from(row));
         }
-        let duration = if theme.animations == Animations::Off {
-            0
-        } else {
-            Theme::ns(theme.toolbar_popup_ms * 1.25)
-        };
-        let t = self
-            .pin_motion
-            .update(next, layout, frame, now_ns, duration);
+        let t = self.pin_motion.update(next, layout, frame, now_ns, &theme);
         if let Some((surface, old_layout, old_frame)) = self.pin_motion.frame
             && t > 0.0
         {
@@ -2159,6 +2426,21 @@ impl ToolbarView {
                     None
                 }
             };
+            // The one popup motion: size about the button the popup hangs from.
+            let anchor = match surface {
+                PinSurface::Menu => old_layout.pin_menu,
+                PinSurface::Card(_) => old_frame
+                    .popup
+                    .and_then(|popup| old_layout.pins().get(usize::from(popup.pin)).copied()),
+            };
+            let top = old_layout.popup(old_frame.popup.map_or(0, |popup| usize::from(popup.pin)));
+            let pivot = [
+                anchor.map_or(top.x + top.width / 2.0, |r| r.centre()[0]),
+                top.y,
+            ];
+            let pose = crate::popup_motion::Pose::at(&theme, t, old_layout.design_scale());
+            pose.size_only()
+                .apply(shapes, text, (split.0 as usize, split.1 as usize), pivot);
             self.tip = TipMotion::default();
             return Some(above.unwrap_or(split));
         }
@@ -2273,7 +2555,11 @@ impl ToolbarView {
             }
             Target::PinMenu => {
                 let active = frame.pin_menu_since_ns.is_some();
-                push_pin_plate(shapes, white, plate, &compact, design, active, hovered);
+                // Like the other icons of the Fade style: no plate, the ink lights up.
+                if !plateless_icons(&theme) {
+                    push_pin_plate(shapes, white, plate, &compact, design, active, hovered);
+                }
+                let ink = icon_ink(&theme, active || hovered);
                 if let Some((_, strength)) = pulse {
                     push_pin_pulse(shapes, white, &plate, strength, &compact, design);
                 }
@@ -2289,15 +2575,7 @@ impl ToolbarView {
                     width: glyph,
                     ..rect
                 };
-                icons::push_icon(
-                    text,
-                    glyphs,
-                    &icon,
-                    1.0,
-                    theme.text,
-                    icons::Icon::Pin,
-                    &theme,
-                );
+                icons::push_icon(text, glyphs, &icon, 1.0, ink, icons::Icon::Pin, &theme);
                 if label > 0.0 {
                     let x = icon.x + glyph + gap;
                     let clip = Clip {
@@ -2317,7 +2595,7 @@ impl ToolbarView {
                             x,
                             rect.y + (rect.height - self.pinned_tip.layout.height()) / 2.0,
                         ],
-                        theme.text,
+                        ink,
                         &clip,
                         glyphs,
                         &theme,
@@ -2365,7 +2643,9 @@ impl ToolbarView {
                         hovered, white,
                     );
                 } else {
-                    if active || hovered || shows_idle_surface(theme.toolbar_style) {
+                    if !plateless_icons(&theme)
+                        && (active || hovered || shows_idle_surface(theme.toolbar_style))
+                    {
                         push_pin_plate(shapes, white, plate, &compact, design, active, hovered);
                     }
                     icons::push_icon(
@@ -2373,7 +2653,7 @@ impl ToolbarView {
                         glyphs,
                         &rect,
                         theme.toolbar_icon_share,
-                        theme.text,
+                        icon_ink(&theme, active || hovered),
                         icon,
                         &theme,
                     );
@@ -2391,7 +2671,7 @@ impl ToolbarView {
             Target::Notifications => icons::Icon::Bell,
         };
         let active = hovered || (item == Target::Player && frame.player.is_some());
-        if active || shows_idle_surface(theme.toolbar_style) {
+        if !plateless_icons(&theme) && (active || shows_idle_surface(theme.toolbar_style)) {
             let colour = if active {
                 theme.button_hover_fill
             } else {
@@ -2404,7 +2684,7 @@ impl ToolbarView {
             glyphs,
             &rect,
             theme.toolbar_icon_share,
-            theme.text,
+            icon_ink(&theme, active),
             icon,
             &theme,
         );
@@ -2786,12 +3066,9 @@ fn tint_pins(
     text.transform_from(first.1, &map, tint);
 }
 
+/// How far the popup is still from its place (the one popup motion, ADR-0233).
 fn pin_popup_offset(theme: &Theme, scale: f32, openness: f32) -> f32 {
-    if theme.animations == Animations::Full {
-        (ease_out_back(openness) - 1.0) * theme.toolbar_popup_slide * scale
-    } else {
-        0.0
-    }
+    crate::popup_motion::Pose::at(theme, openness, scale).dy
 }
 
 fn push_popup_plate(
@@ -2865,6 +3142,53 @@ fn push_pin_plate(
     }
 }
 
+/// The most ticks the grid shows along the bar.
+const GRID_TICKS: usize = 240;
+
+/// The grid's ticks along the bar while an item is dragged with the snap on (ADR-0235): thin
+/// and faint, the middle of the bar a little stronger.
+fn push_grid(
+    shapes: &mut ShapeBatch,
+    white: AtlasRegion,
+    layout: &ToolbarLayout,
+    step: f32,
+    theme: &Theme,
+) {
+    let (first, pitch, count) = layout.grid_ticks(step, GRID_TICKS);
+    let design = layout.bar_scale();
+    let width = design.max(1.0);
+    let height = layout.bar.height * 0.3;
+    let y = layout.bar.y + layout.bar.height - height - 2.0 * design;
+    let mut tick = |x: f32, alpha: f32| {
+        shapes.push_shape(&Shape::new(
+            white.texture,
+            white.uv,
+            [x - width / 2.0, y],
+            [width, height],
+            faded(theme.text, alpha),
+        ));
+    };
+    for k in 0..count {
+        tick(first + pitch * k as f32, 0.16);
+    }
+    tick(layout.bar.x + layout.bar.width / 2.0, 0.42);
+}
+
+/// The Fade style draws the bar's icon buttons without a plate, at rest and under the
+/// pointer: the icon alone, which brightens (ADR-0233). The player's chip is no icon button.
+fn plateless_icons(theme: &Theme) -> bool {
+    theme.toolbar_style == ToolbarStyle::Fade
+}
+
+/// The colour of an icon button's glyph: in the Fade style dim until the pointer is on it.
+fn icon_ink(theme: &Theme, lit: bool) -> Color {
+    if plateless_icons(theme) && !lit {
+        faded(theme.text, 0.72)
+    } else {
+        theme.text
+    }
+}
+
 fn shows_idle_surface(style: ToolbarStyle) -> bool {
     matches!(style, ToolbarStyle::Fade | ToolbarStyle::Glass)
 }
@@ -2915,7 +3239,6 @@ fn push_drag(
     white: AtlasRegion,
     layout: &ToolbarLayout,
     item: Target,
-    [x, y]: [f32; 2],
     theme: &Theme,
 ) {
     if let Some(rect) = layout.item(item) {
@@ -2930,33 +3253,11 @@ fn push_drag(
             layout.scale,
         );
     }
-    if let Some((anchor, after)) = layout.drop_anchor(x, y)
-        && anchor != Slot::Item(item)
-    {
-        let x = match anchor {
-            Slot::Item(target) => {
-                let rect = layout.item(target).unwrap_or_default();
-                if after { rect.x + rect.width } else { rect.x }
-            }
-            Slot::Split => x,
-        };
-        let mark = Rect {
-            x: x - layout.scale,
-            y: layout.bar.y + 3.0 * layout.scale,
-            width: 2.0 * layout.scale,
-            height: (layout.bar.height - 6.0 * layout.scale).max(0.0),
-        };
-        draw(
-            shapes,
-            white,
-            &mark,
-            theme.primary,
-            Look::Round,
-            theme,
-            layout.scale,
-        );
-    }
 }
 
+#[cfg(test)]
+mod free_tests;
+#[cfg(test)]
+mod refine_tests;
 #[cfg(test)]
 mod tests;

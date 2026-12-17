@@ -36,7 +36,12 @@ pub enum Want<'a> {
     /// Whatever plays; a stopped track plays on.
     Keep,
     /// The song select's beatmap: its preview, looping.
-    Preview { path: &'a Path, preview_ms: i32 },
+    Preview {
+        path: &'a Path,
+        preview_ms: i32,
+        /// Set and difficulty in the library, to repeat it should it end on the menu.
+        at: (usize, usize),
+    },
     /// The main menu: what plays, else a random beatmap.
     Menu,
 }
@@ -188,6 +193,11 @@ pub struct MenuMusic {
     history: VecDeque<Picked>,
     /// The track the menu is playing, as it picked it; `None` for a song select preview.
     current: Option<Picked>,
+    /// The track that plays on the active deck, whoever started it (a preview the menu took
+    /// over included).
+    playing: Option<Picked>,
+    /// The track that just played to its end, for repeat-one; gone once another starts.
+    ended: Option<Picked>,
 }
 
 /// What the player's Previous button did.
@@ -213,6 +223,8 @@ impl Default for MenuMusic {
             user_paused: false,
             history: VecDeque::with_capacity(HISTORY),
             current: None,
+            playing: None,
+            ended: None,
         }
     }
 }
@@ -223,14 +235,17 @@ impl MenuMusic {
         self.active
     }
 
-    /// Follows `want` at `now_ns`; `pick` gives a random beatmap for the menu.
+    /// Follows `want` at `now_ns`; `pick` gives the beatmap the menu plays next, given the
+    /// track that just ended (for repeat-one). Whether a menu track started: only then has
+    /// the pick been taken, a refused load leaves it for the next tick.
     pub fn tick<D: Deck>(
         &mut self,
         now_ns: u64,
         want: Want<'_>,
         decks: &mut [D; 2],
-        pick: impl FnOnce() -> Option<Picked>,
-    ) {
+        pick: impl FnOnce(Option<&Picked>) -> Option<Picked>,
+    ) -> bool {
+        let mut started = false;
         self.finish_stops(now_ns, decks);
         self.loop_or_next(now_ns, want, decks);
         let active = self.active;
@@ -239,14 +254,18 @@ impl MenuMusic {
             Want::Keep => {
                 self.resume_or_hold(decks);
             }
-            Want::Preview { path, preview_ms } => {
+            Want::Preview {
+                path,
+                preview_ms,
+                at,
+            } => {
                 if self.slots[active].holds(path) {
                     // A menu track the song select selected loops from now on, as lazer's
                     // song select makes the track loop.
                     self.slots[active].looping = true;
                     self.resume_or_hold(decks);
                 } else if self.failed.as_deref() != Some(path) && now_ns >= self.load_at_ns {
-                    self.start(now_ns, path, preview_ms, true, decks);
+                    self.start(now_ns, path, preview_ms, at, true, decks);
                 }
             }
             Want::Menu => {
@@ -256,15 +275,16 @@ impl MenuMusic {
                     && self.slots[active].phase == Phase::Idle
                     && now_ns >= self.retry_at_ns.max(self.load_at_ns)
                 {
-                    match pick() {
+                    match pick(self.ended.as_ref()) {
                         Some(picked) => {
-                            self.start_menu(now_ns, picked, decks);
+                            started = self.start_menu(now_ns, picked, decks);
                         }
                         None => self.retry_at_ns = now_ns.saturating_add(RETRY_NS),
                     }
                 }
             }
         }
+        started
     }
 
     /// The track of `generation` on deck `deck` opened, `length` frames long.
@@ -321,6 +341,12 @@ impl MenuMusic {
             decks[deck].pause();
             slot.phase = Phase::Idle;
             self.failed = slot.track.take();
+            // A failed track is not "the current one": repeat-one must not retry it.
+            if deck == self.active {
+                self.current = None;
+                self.playing = None;
+                self.ended = None;
+            }
             self.retry_at_ns = now_ns.saturating_add(RETRY_NS);
         }
     }
@@ -331,6 +357,7 @@ impl MenuMusic {
         now_ns: u64,
         path: &Path,
         preview_ms: i32,
+        at: (usize, usize),
         looping: bool,
         decks: &mut [D; 2],
     ) -> bool {
@@ -359,6 +386,12 @@ impl MenuMusic {
         let slot = &mut self.slots[new];
         // Allocates: another track.
         slot.track = Some(path.to_path_buf());
+        self.playing = Some(Picked {
+            path: path.to_path_buf(),
+            preview_ms,
+            at,
+        });
+        self.ended = None;
         slot.generation = generation;
         slot.restart = 0;
         slot.preview_ms = preview_ms;
@@ -383,7 +416,14 @@ impl MenuMusic {
 
     /// Starts the menu's `picked` track; the one it replaces goes into the history.
     fn start_menu<D: Deck>(&mut self, now_ns: u64, picked: Picked, decks: &mut [D; 2]) -> bool {
-        if !self.start(now_ns, &picked.path, picked.preview_ms, false, decks) {
+        if !self.start(
+            now_ns,
+            &picked.path,
+            picked.preview_ms,
+            picked.at,
+            false,
+            decks,
+        ) {
             return false;
         }
         if let Some(old) = self.current.replace(picked) {
@@ -500,7 +540,7 @@ impl MenuMusic {
         };
         let at = picked.at;
         self.menu_next = true;
-        if self.start(now_ns, &picked.path, picked.preview_ms, false, decks) {
+        if self.start(now_ns, &picked.path, picked.preview_ms, at, false, decks) {
             self.current = Some(picked);
             Previous::Started(at)
         } else {
@@ -574,6 +614,7 @@ impl MenuMusic {
             decks[active].pause();
             slot.phase = Phase::Idle;
             slot.track = None;
+            self.ended = self.playing.take();
             self.retry_at_ns = now_ns;
             self.menu_next = true;
         }

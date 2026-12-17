@@ -68,6 +68,10 @@ screenshots:
 settings-shots:
     {{lp}} cargo test -p slam-app --test settings_shots -- --ignored
 
+# Плеер верхней панели (кнопка, карточка, пилюля), 1920x1080, en и ru: PNG в target/tmp/player-shots (без эталонов)
+player-shots:
+    {{lp}} cargo test -p slam-app --test player_shots -- --ignored
+
 # Перезаписать эталоны скриншотов; каждый изменённый эталон просмотреть перед коммитом
 screenshots-update:
     SLAM_UPDATE_SCREENSHOTS=1 {{lp}} cargo test -p slam-app --test screenshots -- --ignored

@@ -20,9 +20,14 @@ use super::keys;
 use super::model::{
     BindingEntry, BreakDisplay, Combo, DrawRate, FpsScreens, General, HitsoundDelay, InputSettings,
     KeyOverlayAnimation, KeySlot, MenuBackground, MenuSounds, PauseMenuStyle, RendererChoice,
-    Settings, ThumbnailStyle, Thumbnails, Timing, Window, corner_from_name, parse_size,
-    pinned_style_from_name, toolbar_style_from_name, window_mode_from_name,
+    Settings, ThumbnailStyle, Thumbnails, Timing, ToolbarSlot, Window, corner_from_name,
+    parse_size, pinned_style_from_name, toolbar_style_from_name, window_mode_from_name,
 };
+
+/// The share of the room the pill stood at when it was in the middle (before ADR-0235), and
+/// the span of design units a whole share maps to in the layout the old positions become.
+const LEGACY_PILL_POSITION: f64 = 0.5;
+const LEGACY_PILL_SPAN: f64 = 640.0;
 
 /// The schema version this build writes.
 pub const CURRENT_VERSION: i64 = 1;
@@ -556,6 +561,70 @@ fn from_table(mut table: Table) -> Loaded {
             ));
         }
     }
+    // Before ADR-0235 the pill's place was a share of the room between the groups; it
+    // becomes the pill's entry in the layout below.
+    let mut legacy_position = LEGACY_PILL_POSITION;
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_player_position",
+        &mut legacy_position,
+        0.0..=1.0,
+    );
+    let mut layout: Option<toml::Table> = None;
+    cx.opt(&mut general, "general", "toolbar_layout", &mut layout);
+    for (name, value) in layout.into_iter().flatten() {
+        let known = matches!(
+            name.as_str(),
+            "settings" | "home" | "player" | "clock" | "notifications" | "pins"
+        ) || name.strip_prefix("pin:").is_some_and(|pin| {
+            settings
+                .general
+                .pinned_settings
+                .iter()
+                .any(|name| name == pin)
+        });
+        match value.try_into::<ToolbarSlot>() {
+            Ok(slot)
+                if known
+                    && slam_ui::toolbar::Anchor::from_name(&slot.anchor).is_some()
+                    && slot.offset.is_finite()
+                    && slot.offset.abs() <= General::MAX_OFFSET =>
+            {
+                settings.general.toolbar_layout.insert(name, slot);
+            }
+            _ => cx.warn(format!(
+                "general.toolbar_layout: invalid or unknown item \"{name}\", ignoring it"
+            )),
+        }
+    }
+    if legacy_position != LEGACY_PILL_POSITION
+        && !settings.general.toolbar_layout.contains_key("player")
+    {
+        settings.general.toolbar_layout.insert(
+            "player".into(),
+            ToolbarSlot {
+                anchor: "centre".into(),
+                offset: ((legacy_position - LEGACY_PILL_POSITION) * LEGACY_PILL_SPAN * 100.0)
+                    .round()
+                    / 100.0,
+            },
+        );
+    }
+    cx.field(
+        &mut general,
+        "general",
+        "toolbar_grid_snap",
+        &mut settings.general.toolbar_grid_snap,
+        |_| Ok(()),
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_grid_size",
+        &mut settings.general.toolbar_grid_size,
+        General::GRID_SIZE,
+    );
     let mut toolbar_style: Option<String> = None;
     cx.opt(&mut general, "general", "toolbar_style", &mut toolbar_style);
     if let Some(name) = toolbar_style {
@@ -581,6 +650,60 @@ fn from_table(mut table: Table) -> Loaded {
             Some(mode) => settings.general.toolbar_visibility = mode,
             None => cx.warn(format!(
                 "general.toolbar_visibility: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
+    let mut toolbar_player: Option<String> = None;
+    cx.opt(
+        &mut general,
+        "general",
+        "toolbar_player",
+        &mut toolbar_player,
+    );
+    if let Some(name) = toolbar_player {
+        match slam_ui::toolbar::ToolbarPlayer::ALL
+            .into_iter()
+            .find(|mode| mode.name() == name)
+        {
+            Some(mode) => settings.general.toolbar_player = mode,
+            None => cx.warn(format!(
+                "general.toolbar_player: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_player_scale",
+        &mut settings.general.toolbar_player_scale,
+        0.75..=1.5,
+    );
+    let mut menu_music_source: Option<String> = None;
+    cx.opt(
+        &mut general,
+        "general",
+        "menu_music_source",
+        &mut menu_music_source,
+    );
+    // An empty name is the library.
+    settings.general.menu_music_source = menu_music_source.filter(|name| !name.is_empty());
+    cx.field(
+        &mut general,
+        "general",
+        "player_shuffle",
+        &mut settings.general.player_shuffle,
+        |_| Ok(()),
+    );
+    let mut player_repeat: Option<String> = None;
+    cx.opt(&mut general, "general", "player_repeat", &mut player_repeat);
+    if let Some(name) = player_repeat {
+        match slam_ui::toolbar::Repeat::ALL
+            .into_iter()
+            .find(|mode| mode.name() == name)
+        {
+            Some(mode) => settings.general.player_repeat = mode,
+            None => cx.warn(format!(
+                "general.player_repeat: unknown value \"{name}\", using the default"
             )),
         }
     }
@@ -805,6 +928,16 @@ fn from_table(mut table: Table) -> Loaded {
         &mut settings.timing.global_offset_ms,
         Timing::OFFSET_RANGE,
     );
+    cx.field(
+        &mut timing,
+        "timing",
+        "offset_per_device",
+        &mut settings.timing.offset_per_device,
+        |_| Ok(()),
+    );
+    if let Some(offsets) = timing.remove("device_offsets") {
+        read_device_offsets(&mut cx, offsets, &mut settings.timing.device_offsets);
+    }
     cx.unknown(&timing, "timing");
 
     let mut frame = cx.section(&mut table, "frame");
@@ -1623,4 +1756,38 @@ pub fn load_or_create(path: &Path) -> Loaded {
         tracing::warn!("settings: cannot write {}: {e}", path.display());
     }
     loaded
+}
+
+/// Reads `timing.device_offsets`: device key to milliseconds. An entry that is not a number
+/// or lies outside [`Timing::OFFSET_RANGE`] is skipped with a warning.
+fn read_device_offsets(cx: &mut Ctx, value: Value, out: &mut BTreeMap<String, f64>) {
+    let Value::Table(table) = value else {
+        cx.warn(format!(
+            "timing.device_offsets: expected a table, got {}",
+            value.type_str()
+        ));
+        return;
+    };
+    for (key, value) in table {
+        let ms = match value {
+            Value::Float(f) => f,
+            Value::Integer(i) => i as f64,
+            other => {
+                cx.warn(format!(
+                    "timing.device_offsets.\"{key}\": expected a number, got {}, skipped",
+                    other.type_str()
+                ));
+                continue;
+            }
+        };
+        if !Timing::OFFSET_RANGE.contains(&ms) {
+            cx.warn(format!(
+                "timing.device_offsets.\"{key}\": {ms} is outside [{}, {}], skipped",
+                Timing::OFFSET_RANGE.start(),
+                Timing::OFFSET_RANGE.end()
+            ));
+            continue;
+        }
+        out.insert(key, ms);
+    }
 }

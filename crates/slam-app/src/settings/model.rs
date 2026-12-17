@@ -18,7 +18,8 @@ use slam_ui::cursor::CursorStyle;
 use slam_ui::song_select::DifficultyInfo;
 use slam_ui::theme::{Animations, ColourScheme};
 use slam_ui::toolbar::{
-    DEFAULT_BLUR, DEFAULT_TRANSPARENCY, PinnedStyle, ToolbarStyle, ToolbarVisibility,
+    DEFAULT_BLUR, DEFAULT_TRANSPARENCY, PinnedStyle, Repeat, ToolbarPlayer, ToolbarStyle,
+    ToolbarVisibility,
 };
 use slam_ui::volume::{Edge, MeterStyle};
 
@@ -204,6 +205,28 @@ pub struct General {
     pub toolbar_style: ToolbarStyle,
     #[serde(serialize_with = "serialize_toolbar_visibility")]
     pub toolbar_visibility: ToolbarVisibility,
+    /// How the toolbar's music player looks (ADR-0232). Applies live.
+    #[serde(serialize_with = "serialize_toolbar_player")]
+    pub toolbar_player: ToolbarPlayer,
+    /// Where the toolbar's items stand, by item name (ADR-0235): an anchor and an offset in
+    /// design units. Items without an entry stand where the default arrangement puts them.
+    /// Applies live.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub toolbar_layout: BTreeMap<String, ToolbarSlot>,
+    /// Items dropped on the toolbar snap to the grid (ADR-0235). Applies live.
+    pub toolbar_grid_snap: bool,
+    /// The grid's step in design units, 4..=64 (ADR-0235). Applies live.
+    pub toolbar_grid_size: f64,
+    /// How big the pill or the button of the player is in the bar, 0.75 to 1.5 (ADR-0233).
+    pub toolbar_player_scale: f64,
+    /// The playlist the menu music plays from; none for the library (ADR-0232).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub menu_music_source: Option<String>,
+    /// The player plays a playlist in random order (ADR-0232).
+    pub player_shuffle: bool,
+    /// What the player does at the end of a track (ADR-0232).
+    #[serde(serialize_with = "serialize_player_repeat")]
+    pub player_repeat: Repeat,
     /// How settings pinned to the toolbar are shown (ADR-0218). Applies live.
     #[serde(serialize_with = "serialize_pinned_style")]
     pub pinned_style: PinnedStyle,
@@ -236,6 +259,18 @@ pub struct General {
 impl General {
     /// The most settings that can be pinned to the toolbar.
     pub const MAX_PINNED: usize = slam_ui::toolbar::MAX_PINS;
+    /// The grid's default step, and its limits (ADR-0235).
+    pub const DEFAULT_GRID_SIZE: f64 = 16.0;
+    pub const GRID_SIZE: std::ops::RangeInclusive<f64> = 4.0..=64.0;
+    /// The offsets the toolbar's layout accepts, in design units.
+    pub const MAX_OFFSET: f64 = 4000.0;
+}
+
+/// An item's place on the toolbar (ADR-0235): `anchor` is `left`, `centre` or `right`.
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
+pub struct ToolbarSlot {
+    pub anchor: String,
+    pub offset: f64,
 }
 
 impl Default for General {
@@ -277,6 +312,14 @@ impl Default for General {
             toolbar_order: Vec::new(),
             toolbar_style: ToolbarStyle::default(),
             toolbar_visibility: ToolbarVisibility::default(),
+            toolbar_player: ToolbarPlayer::default(),
+            toolbar_layout: BTreeMap::new(),
+            toolbar_grid_snap: true,
+            toolbar_grid_size: General::DEFAULT_GRID_SIZE,
+            toolbar_player_scale: 1.0,
+            menu_music_source: None,
+            player_shuffle: false,
+            player_repeat: Repeat::default(),
             pinned_style: PinnedStyle::default(),
             toolbar_transparency: DEFAULT_TRANSPARENCY,
             toolbar_blur: DEFAULT_BLUR,
@@ -325,6 +368,20 @@ fn serialize_toolbar_visibility<S: Serializer>(
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(visibility.name())
+}
+
+fn serialize_toolbar_player<S: Serializer>(
+    player: &ToolbarPlayer,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(player.name())
+}
+
+fn serialize_player_repeat<S: Serializer>(
+    repeat: &Repeat,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(repeat.name())
 }
 
 fn serialize_pinned_style<S: Serializer>(
@@ -798,15 +855,40 @@ impl Default for Audio {
 }
 
 /// Timing offsets.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Timing {
     /// Global audio offset in milliseconds, in [`Timing::OFFSET_RANGE`].
     pub global_offset_ms: f64,
+    /// Each output device has its own offset (ADR-0231).
+    pub offset_per_device: bool,
+    /// Offsets by device key (`<backend>:<id>`), milliseconds in [`Timing::OFFSET_RANGE`].
+    pub device_offsets: BTreeMap<String, f64>,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Timing {
+            global_offset_ms: 0.0,
+            offset_per_device: true,
+            device_offsets: BTreeMap::new(),
+        }
+    }
 }
 
 impl Timing {
     /// Allowed global offset, milliseconds.
     pub const OFFSET_RANGE: std::ops::RangeInclusive<f64> = -500.0..=500.0;
+
+    /// The offset that applies on the output device `key` (ADR-0231): its own entry when
+    /// each device has one and this one is set, else the global offset. Does not allocate.
+    pub fn effective_offset(&self, key: &str) -> f64 {
+        if self.offset_per_device
+            && let Some(own) = self.device_offsets.get(key)
+        {
+            return *own;
+        }
+        self.global_offset_ms
+    }
 }
 
 /// The window's mode, display, sizes (ADR-0070), windowed position and focus behaviour

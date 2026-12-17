@@ -628,6 +628,14 @@ impl SongSelectView {
         }
     }
 
+    /// Takes another interface scale (ADR-0230); the next `push` lays the texts out again,
+    /// as after a resize. Nothing when it is the one in force.
+    pub fn set_ui_scale(&mut self, ui_scale: f32) {
+        if self.theme.set_ui_scale(ui_scale) {
+            self.frame = Frame::STALE;
+        }
+    }
+
     fn lay_out(&mut self) {
         let Frame { width, height } = self.frame;
         self.layout =

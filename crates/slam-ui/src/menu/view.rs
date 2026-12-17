@@ -44,6 +44,15 @@ impl Line {
             layout: Layout::new(),
         }
     }
+
+    /// An empty line with room for a text of `bytes` bytes and its layout, so that laying
+    /// a text that fits does not allocate.
+    pub(crate) fn with_capacity(bytes: usize, lines: usize) -> Line {
+        Line {
+            text: String::with_capacity(bytes),
+            layout: Layout::with_capacity(bytes, lines),
+        }
+    }
 }
 
 /// Size, weight and width of a text (ADR-0146): the caption and note styles are small and
@@ -177,6 +186,14 @@ pub(crate) fn push_centred(
 pub(crate) struct Frame {
     pub(crate) width: f32,
     pub(crate) height: f32,
+}
+
+impl Frame {
+    /// Equal to no window size: the lines are laid out again at the next `push`.
+    pub(crate) const STALE: Frame = Frame {
+        width: f32::NAN,
+        height: f32::NAN,
+    };
 }
 
 /// One set of the logo's masks (ADR-0186): white images whose alpha is the layer's
@@ -495,6 +512,14 @@ impl MenuView {
         }
     }
 
+    /// Takes another interface scale (ADR-0230); the next `push` lays the texts out again,
+    /// as after a resize. Nothing when it is the one in force.
+    pub fn set_ui_scale(&mut self, ui_scale: f32) {
+        if self.theme.set_ui_scale(ui_scale) {
+            self.frame = Frame::STALE;
+        }
+    }
+
     fn lay_out(&mut self) {
         self.scale = self.theme.scale(self.frame.height);
         for button in &mut self.buttons {
@@ -744,5 +769,43 @@ mod tests {
         narrow.lay_out_face(&mut line, Face { width: 80, ..face });
         assert_eq!(line.layout.glyphs()[0].width, 80);
         assert!(line.layout.width() < normal);
+    }
+
+    #[test]
+    fn a_new_ui_scale_lays_out_once_and_the_same_one_not_at_all() {
+        let labels = MenuLabels {
+            title: "SLAM".into(),
+            buttons: ["Play".into(), "Settings".into(), "Exit".into()],
+        };
+        let mut view = MenuView::new(
+            Arc::new(FontRegistry::with_builtin()),
+            Theme::default(),
+            &labels,
+        );
+        view.lay_out_for(1280.0, 720.0);
+        let before = view.scale;
+        // The same scale: nothing is stale.
+        view.set_ui_scale(1.0);
+        assert!(
+            view.frame
+                == Frame {
+                    width: 1280.0,
+                    height: 720.0
+                }
+        );
+        view.set_ui_scale(1.5);
+        assert!(
+            view.frame
+                != Frame {
+                    width: 1280.0,
+                    height: 720.0
+                }
+        );
+        view.lay_out_for(1280.0, 720.0);
+        assert_eq!(view.scale, before * 1.5);
+        // Laid out: asking for the window again changes nothing.
+        let laid = view.scale;
+        view.lay_out_for(1280.0, 720.0);
+        assert_eq!(view.scale, laid);
     }
 }

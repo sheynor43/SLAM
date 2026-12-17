@@ -263,6 +263,10 @@ pub struct Slider {
     step: f64,
     value: f64,
     dragging: bool,
+    /// The track's left edge and width when the drag began: the drag maps the pointer with
+    /// them, so a track that moves or grows under the pointer (the panel following the
+    /// interface scale, ADR-0230) does not feed the value back into itself.
+    grab: Option<(f32, f32)>,
     /// The value being typed (ADR-0173).
     edit: Option<ValueEdit>,
     /// Typed and set values are kept exact (ADR-0176): not snapped to the step, and a typed
@@ -300,6 +304,7 @@ impl Slider {
             step,
             value: min,
             dragging: false,
+            grab: None,
             edit: None,
             free: false,
             focused: false,
@@ -479,10 +484,10 @@ impl Slider {
         Some(SliderAction::Changed(snapped))
     }
 
-    fn at_pointer(&mut self, x: f32, layout: &SliderLayout) -> Option<SliderAction> {
-        let width = f64::from(layout.track.width);
+    fn at_pointer(&mut self, x: f32, track: (f32, f32)) -> Option<SliderAction> {
+        let width = f64::from(track.1);
         let t = if width > 0.0 {
-            ((f64::from(x) - f64::from(layout.track.x)) / width).clamp(0.0, 1.0)
+            ((f64::from(x) - f64::from(track.0)) / width).clamp(0.0, 1.0)
         } else {
             0.0
         };
@@ -532,6 +537,7 @@ impl Slider {
     /// Starts typing the value, showing the current one (the first key replaces it).
     pub fn begin_edit(&mut self) {
         self.dragging = false;
+        self.grab = None;
         self.invalid = false;
         self.edit = Some(ValueEdit::of_value(self.value, self.decimals()));
     }
@@ -675,20 +681,24 @@ impl Slider {
                     None
                 } else if layout.hit.contains(x, y) {
                     self.dragging = true;
-                    self.at_pointer(x, layout)
+                    let track = (layout.track.x, layout.track.width);
+                    self.grab = Some(track);
+                    self.at_pointer(x, track)
                 } else {
                     None
                 }
             }
             SliderInput::PointerMove { x, .. } => {
                 if self.dragging {
-                    self.at_pointer(x, layout)
+                    let track = self.grab.unwrap_or((layout.track.x, layout.track.width));
+                    self.at_pointer(x, track)
                 } else {
                     None
                 }
             }
             SliderInput::PointerRelease => {
                 self.dragging = false;
+                self.grab = None;
                 None
             }
         }
