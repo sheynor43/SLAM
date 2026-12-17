@@ -48,6 +48,7 @@ static API: PluginApi = PluginApi {
     device_rate,
     open,
     close,
+    default_device,
 };
 
 /// The plugin entry point (`slam_audio_abi::PLUGIN_SYMBOL`).
@@ -79,6 +80,20 @@ unsafe extern "C" fn devices(sink: *const DeviceSink, error: *const ErrorSink) -
                 unsafe {
                     ((*sink).add)((*sink).ctx, Str::new(&device.id), Str::new(&device.name));
                 }
+            }
+            Status::OK
+        }
+        // SAFETY: the host passes a live error sink.
+        Err(err) => unsafe { fail(error, err) },
+    }
+}
+
+unsafe extern "C" fn default_device(sink: *const DeviceSink, error: *const ErrorSink) -> Status {
+    match backend::default_device() {
+        Ok(found) => {
+            if let Some(id) = &found {
+                // SAFETY: the host passes a live sink; the string outlives the call.
+                unsafe { ((*sink).add)((*sink).ctx, Str::new(id), Str::new(id)) };
             }
             Status::OK
         }

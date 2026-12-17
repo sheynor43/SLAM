@@ -12,7 +12,7 @@
 use core::ffi::c_void;
 
 /// Version of this ABI. The host refuses a plugin reporting another one.
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 
 /// Name of the exported [`PluginEntry`], NUL-terminated for `dlsym`.
 pub const PLUGIN_SYMBOL: &[u8] = b"slam_audio_pw_plugin\0";
@@ -167,6 +167,11 @@ pub struct PluginApi {
     ) -> Status,
     /// Closes a stream from `open`; after it returns no host function is called for it.
     pub close: unsafe extern "C" fn(stream: *mut c_void),
+    /// Adds the sink the server plays to by default to `sink` (id and name both its node
+    /// name), or nothing when the server names none. On failure writes the reason to
+    /// `error`. Added in ABI 2 (the host requires the exact version).
+    pub default_device:
+        unsafe extern "C" fn(sink: *const DeviceSink, error: *const ErrorSink) -> Status,
 }
 
 #[cfg(test)]

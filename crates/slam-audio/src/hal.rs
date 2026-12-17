@@ -261,6 +261,23 @@ pub fn devices(backend: Backend) -> Result<Vec<DeviceInfo>, AudioError> {
     }
 }
 
+/// Id of the device `backend` plays to when the stream names none (ADR-0231), as
+/// [`DeviceInfo::id`]; `None` when the backend does not say.
+///
+/// # Blocking
+/// Waits for the server (PipeWire: up to the connect timeout and two round trips;
+/// WASAPI: a COM thread). Call it where an output opens, never per tick or per frame.
+// Without a backend for the target the match below is empty and diverges.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(unreachable_code))]
+pub fn default_device(backend: Backend) -> Result<Option<String>, AudioError> {
+    match backend {
+        #[cfg(target_os = "linux")]
+        Backend::PipeWire => crate::pw_plugin::default_device(),
+        #[cfg(windows)]
+        Backend::Wasapi(_) => crate::wasapi::default_device(),
+    }
+}
+
 /// Rate the output `device` (`None`: the default) of `backend` runs at, without opening
 /// a stream (ADR-0102): the WASAPI mix format, the PipeWire graph rate. `None` when the
 /// backend does not say. Open the mixer, the music and the stream at it to spare the

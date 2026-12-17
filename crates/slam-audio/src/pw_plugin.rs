@@ -178,6 +178,25 @@ pub(crate) fn devices() -> Result<Vec<DeviceInfo>, AudioError> {
     }
 }
 
+/// Node name of the default sink (ADR-0231); `None` when the server names none.
+pub(crate) fn default_device() -> Result<Option<String>, AudioError> {
+    let api = api()?;
+    let mut found: Vec<DeviceInfo> = Vec::new();
+    let sink = DeviceSink {
+        ctx: (&raw mut found).cast(),
+        add: add_device,
+    };
+    let mut error = ErrorText::default();
+    // SAFETY: both sinks and their targets outlive the call.
+    let status = unsafe { (api.default_device)(&sink, &error.sink()) };
+    if status == Status::OK {
+        debug_assert!(found.len() <= 1, "the plugin names one default sink");
+        Ok(found.pop().map(|device| device.id))
+    } else {
+        Err(error.into_error(status))
+    }
+}
+
 /// Rate of the PipeWire graph (ADR-0102).
 pub(crate) fn device_rate() -> Result<Option<u32>, AudioError> {
     let api = api()?;
