@@ -215,6 +215,7 @@ pub(super) fn shell_with(link: crate::settings::saver::SaveLink) -> Shell {
         draw_rate: DrawRateControl::new(),
         rate_switch: DrawRateSwitch::new(LimiterMode::Hz(1000.0)),
         update_rate: AppliedUpdateRate::new(UpdateRateControl::new(), 1000.0),
+        ui_scale: ScaleMotion::new(1.0),
         saver: Some(link),
         text_input: slam_input::TextInput::default(),
         side_filtered: Vec::new(),
@@ -408,7 +409,7 @@ fn a_new_window_scale_remaps_the_pointer() {
 }
 
 #[test]
-fn a_committed_update_rate_reaches_the_engine() {
+fn an_update_rate_edit_reaches_the_engine_before_the_screen_closes() {
     let (link, _taken) = crate::settings::saver::detached(1);
     let mut shell = shell_with(link);
     let control = UpdateRateControl::new();
@@ -419,9 +420,9 @@ fn a_committed_update_rate_reaches_the_engine() {
     let tabs = [key(KEY_TAB); 5];
     shell.state.tick(LATER, &tabs, &mut snap);
     shell.state.tick(LATER, &[key(KEY_RIGHT)], &mut snap);
-    // Not before the screen closes.
+    // At once, with the screen open (ADR-0230), and still after it closes.
     shell.apply_settings(LATER);
-    assert_eq!(control.hz(), 1000.0);
+    assert_eq!(control.hz(), 1001.0);
     shell.state.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     shell.apply_settings(LATER);
     assert_eq!(control.hz(), 1001.0);
@@ -2379,4 +2380,93 @@ fn closing_from_a_subpage_restores_its_section_and_scroll() {
         assert_eq!(settings_screen(&s).page_section(), Some(page));
         assert_eq!(settings_screen(&s).scroll(), scroll);
     }
+}
+
+#[test]
+fn a_volume_edit_reaches_the_mixer_before_the_screen_closes() {
+    let (link, _taken) = crate::settings::saver::detached(1);
+    let mut shell = shell_with(link);
+    let fixture = super::tests::host("live-volume", false);
+    let super::tests::HostFixture {
+        host,
+        scenes: _scenes,
+        ..
+    } = fixture;
+    shell.host = Some(host);
+    let mut snap = ShellSnapshot::default();
+    opened(&mut shell.state, &mut snap);
+    // The first Audio row is the master volume.
+    shell.state.tick(LATER, &[key(KEY_LEFT)], &mut snap);
+    assert!(shell.state.settings_open());
+    let live = shell.state.live_settings().audio.clone();
+    assert_ne!(live, Settings::default().audio);
+    shell.apply_settings(LATER);
+    let applied = shell.host.as_ref().unwrap().audio.volumes;
+    assert_eq!(applied, AppliedVolumes::new(Volumes::of(&live)));
+    assert_ne!(
+        applied,
+        AppliedVolumes::new(Volumes::of(&Settings::default().audio))
+    );
+}
+
+#[test]
+fn the_shown_scale_eases_to_the_edited_setting() {
+    let (link, _taken) = crate::settings::saver::detached(1);
+    let mut shell = shell_with(link);
+    let mut snap = ShellSnapshot::default();
+    opened(&mut shell.state, &mut snap);
+    shell.apply_settings(LATER);
+    // A new scale in the open panel: the theme follows over `ui_scale_ms`.
+    // Without the language thread the input theme stays; the motion itself is checked.
+    shell.state.editing.as_mut().unwrap().general.menu_scale = 1.5;
+    shell.apply_settings(LATER);
+    assert!(shell.ui_scale.moving(LATER + 1, 250_000_000));
+    shell.apply_settings(LATER + 300_000_000);
+    assert!(!shell.ui_scale.moving(LATER + 300_000_000, 250_000_000));
+    assert_eq!(shell.ui_scale.value(LATER + 300_000_000, 250_000_000), 1.5);
+}
+
+fn out_dev(key: &str) -> rows::OutputDevice {
+    rows::OutputDevice {
+        key: key.into(),
+        name: Some(key.into()),
+    }
+}
+
+#[test]
+fn each_device_keeps_its_own_offset_across_switches_and_saves() {
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    let (a, b) = (out_dev("pipewire:a"), out_dev("pipewire:b"));
+    s.set_output_device(&a);
+    opened(&mut s, &mut snap);
+    focus_page_row(&mut s, &mut snap, Row::GlobalOffset);
+    for _ in 0..20 {
+        s.tick(LATER, &[key(KEY_RIGHT)], &mut snap);
+    }
+    let offset = Row::GlobalOffset as usize;
+    let shown = |s: &ShellState| match settings_screen(s).widget(offset) {
+        Some(RowWidget::Slider(slider)) => slider.value(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(edited(&s).timing.global_offset_ms, 0.0);
+    assert_eq!(
+        edited(&s).timing.device_offsets.get("pipewire:a"),
+        Some(&20.0)
+    );
+    assert_eq!(shown(&s), 20.0);
+    // Another output opens while the panel is open: its offset shows at once.
+    s.set_output_device(&b);
+    assert_eq!(edited(&s).timing.effective_offset(&b.key), 0.0);
+    assert_eq!(shown(&s), 0.0);
+    s.set_output_device(&a);
+    assert_eq!(shown(&s), 20.0);
+    s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
+    let saved = s.take_save_request().expect("a save is asked for");
+    let loaded = crate::settings::file::from_toml_str(
+        &crate::settings::file::to_toml_string(&saved).unwrap(),
+    );
+    assert_eq!(loaded.settings.timing.effective_offset(&a.key), 20.0);
+    assert_eq!(loaded.settings.timing.effective_offset(&b.key), 0.0);
+    assert_eq!(loaded.settings.timing.global_offset_ms, 0.0);
 }

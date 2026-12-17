@@ -1,19 +1,5 @@
 use super::*;
 
-const ITEM_COUNT: usize = MAX_PINS + 6;
-
-fn item_index(item: Target) -> usize {
-    match item {
-        Target::Settings => 0,
-        Target::Home => 1,
-        Target::Player => 2,
-        Target::Clock => 3,
-        Target::Notifications => 4,
-        Target::PinMenu => 5,
-        Target::Pin(pin) => 6 + pin,
-    }
-}
-
 fn mix_rect(from: Rect, to: Rect, t: f32) -> Rect {
     let mix = |a, b| a + (b - a) * t;
     Rect {

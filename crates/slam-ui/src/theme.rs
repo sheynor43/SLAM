@@ -671,6 +671,8 @@ pub struct Theme {
     /// `tooltip_mark_size` across and the popup sits `tooltip_gap` from it.
     pub tooltip_delay_ms: f32,
     pub tooltip_fade_ms: f32,
+    /// How long the menus' shown interface scale takes to reach a new one, ms (ADR-0230).
+    pub ui_scale_ms: f32,
     pub tooltip_max_width: f32,
     pub tooltip_mark_size: f32,
     pub tooltip_gap: f32,
@@ -763,9 +765,18 @@ pub struct Theme {
     pub toolbar_style: crate::toolbar::ToolbarStyle,
     pub toolbar_visibility: crate::toolbar::ToolbarVisibility,
     pub pinned_style: crate::toolbar::PinnedStyle,
+    /// The music player as a button by the clock or a pill in the middle (ADR-0232).
+    pub toolbar_player: crate::toolbar::ToolbarPlayer,
+    /// How big the player is in the bar, 0.75 to 1.5 (ADR-0233).
+    pub toolbar_player_scale: f32,
     pub toolbar_blur_radius: f32,
     pub toolbar_clock_size: f32,
-    pub toolbar_popup_ms: f32,
+    /// Every toolbar popup moves alike (ADR-0233): opening takes `toolbar_popup_open_ms`,
+    /// closing `toolbar_popup_close_ms`; it grows from `toolbar_popup_scale_from` of its
+    /// size about the bar's edge and slides `toolbar_popup_slide` from the bar.
+    pub toolbar_popup_open_ms: f32,
+    pub toolbar_popup_close_ms: f32,
+    pub toolbar_popup_scale_from: f32,
     pub toolbar_popup_slide: f32,
     /// How long the toolbar takes to slide in (with the main menu after the intro, or back
     /// after the results) or out, in milliseconds (ADR-0178).
@@ -776,23 +787,25 @@ pub struct Theme {
     pub player_width: f32,
     pub player_height: f32,
     pub player_pad: f32,
+    /// The card's cover header, the pill's popup (width and height) and how much wider the
+    /// card's play button is than the others, as a factor (ADR-0232).
+    pub player_header: f32,
+    pub player_pill_width: f32,
+    pub player_pill_height: f32,
+    pub player_main_button: f32,
+    /// The pill's disc turns once in `player_disc_turn_ms` while playing.
+    pub player_disc_turn_ms: f32,
     pub player_title_size: f32,
     pub player_artist_size: f32,
     pub player_bar_height: f32,
     pub player_button: f32,
     pub player_cover_dim: f32,
-    /// The player popup's motion: opening and closing take `player_open_ms` and
-    /// `player_close_ms`, growing from `player_scale_from` of its size and sliding up from
-    /// `player_slide` below its place; a button brightens in `player_hover_ms` and shrinks
+    /// The player popup's motion is the toolbar's (`toolbar_popup_*`); a button brightens in `player_hover_ms` and shrinks
     /// to `player_press_scale` in `player_press_ms` while pressed; the bar grows to
     /// `player_bar_hot` times its thickness under the pointer in `player_bar_ms`, its fill
     /// eases to the position in `player_fill_ms`; the texts and the play/pause icon
     /// cross-fade in `player_swap_ms`, the cover in `player_cover_ms`; the buttons' shadow is
     /// `player_button_shadow` of a panel's, 0 to 1.
-    pub player_open_ms: f32,
-    pub player_close_ms: f32,
-    pub player_scale_from: f32,
-    pub player_slide: f32,
     pub player_hover_ms: f32,
     pub player_press_ms: f32,
     pub player_press_scale: f32,
@@ -808,10 +821,17 @@ pub struct Theme {
     pub player_glow_width: f32,
     pub player_glow_rest: f32,
     pub player_glow_breath: f32,
-    /// The player popup's outline (ADR-0191): `player_outline_width` wide in the playing
-    /// difficulty's star colour, easing to a new one over `player_outline_ms`.
+    /// The player popup's outline (ADR-0233): `player_outline_width` wide in the theme's
+    /// accent colour. The chip and the pill ease to a new width over `player_resize_ms`.
     pub player_outline_width: f32,
-    pub player_outline_ms: f32,
+    pub player_resize_ms: f32,
+    /// The queue panel (ADR-0232): it slides out of the card in `player_queue_ms`, its rows
+    /// fade in top-down `player_queue_stagger_ms` apart, rows part for a dragged one in
+    /// `player_part_ms`, and a removed row leaves in `player_remove_ms`.
+    pub player_queue_ms: f32,
+    pub player_queue_stagger_ms: f32,
+    pub player_part_ms: f32,
+    pub player_remove_ms: f32,
     /// The screen before play (ADR-0190): play starts `loader_push_delay_ms` after it
     /// comes in at the earliest. Its card fades in over `loader_fade_ms` and grows from
     /// `loader_card_from` of its size over `loader_grow_ms`; the quick settings slide in
@@ -1236,15 +1256,29 @@ impl Theme {
         }
     }
 
+    /// `ui_scale` held to [`UI_SCALE_RANGE`]; not a number means 1.
+    pub fn clamp_ui_scale(ui_scale: f32) -> f32 {
+        if ui_scale.is_finite() {
+            ui_scale.clamp(UI_SCALE_RANGE.0, UI_SCALE_RANGE.1)
+        } else {
+            1.0
+        }
+    }
+
+    /// Takes another interface scale (ADR-0230), clamped as [`Theme::new`] does. Returns
+    /// whether it differs from the one in force.
+    pub fn set_ui_scale(&mut self, ui_scale: f32) -> bool {
+        let ui_scale = Theme::clamp_ui_scale(ui_scale);
+        let changed = ui_scale != self.ui_scale;
+        self.ui_scale = ui_scale;
+        changed
+    }
+
     /// The theme in `scheme`'s colours at interface scale `ui_scale` (clamped to
     /// [`UI_SCALE_RANGE`]).
     pub fn new(scheme: ColourScheme, ui_scale: f32) -> Theme {
         let p = scheme.palette();
-        let ui_scale = if ui_scale.is_finite() {
-            ui_scale.clamp(UI_SCALE_RANGE.0, UI_SCALE_RANGE.1)
-        } else {
-            1.0
-        };
+        let ui_scale = Theme::clamp_ui_scale(ui_scale);
         // The meaning colours are the same in every scheme.
         let (success, warning, error, info) =
             (hex(0x5ad68c), hex(0xffc94d), hex(0xff5c6c), hex(0x5cb8ff));
@@ -1495,6 +1529,7 @@ impl Theme {
             segmented_inset: 3.0,
             tooltip_delay_ms: 400.0,
             tooltip_fade_ms: 120.0,
+            ui_scale_ms: 250.0,
             tooltip_max_width: 280.0,
             tooltip_mark_size: 18.0,
             tooltip_gap: 6.0,
@@ -1559,37 +1594,48 @@ impl Theme {
             toolbar_style: crate::toolbar::ToolbarStyle::Solid,
             toolbar_visibility: crate::toolbar::ToolbarVisibility::Always,
             pinned_style: crate::toolbar::PinnedStyle::default(),
+            // The settings default to the pill; the base theme keeps the plain button.
+            toolbar_player: crate::toolbar::ToolbarPlayer::Button,
+            toolbar_player_scale: 1.0,
             toolbar_blur_radius: 24.0,
             toolbar_clock_size: typography::LG,
-            toolbar_popup_ms: 200.0,
-            toolbar_popup_slide: 10.0,
+            toolbar_popup_open_ms: 280.0,
+            toolbar_popup_close_ms: 180.0,
+            toolbar_popup_scale_from: 0.96,
+            toolbar_popup_slide: 8.0,
             toolbar_slide_ms: 500.0,
-            player_width: 400.0,
-            player_height: 140.0,
-            player_pad: 14.0,
-            player_title_size: typography::LG,
-            player_artist_size: typography::MD,
-            player_bar_height: 6.0,
-            player_button: 36.0,
-            player_cover_dim: 0.62,
-            player_open_ms: 240.0,
-            player_close_ms: 180.0,
-            player_scale_from: 0.92,
-            player_slide: 12.0,
-            player_hover_ms: 150.0,
+            // The mockups' card is 420 x 188 px at 1080p, a pill's popup 480 px wide.
+            player_width: 299.0,
+            player_height: 134.0,
+            player_pad: 11.4,
+            player_header: 65.0,
+            player_pill_width: 341.0,
+            player_pill_height: 112.0,
+            player_main_button: 1.25,
+            player_disc_turn_ms: 8000.0,
+            player_title_size: typography::XL,
+            player_artist_size: typography::BASE,
+            player_bar_height: 4.0,
+            player_button: 24.0,
+            player_cover_dim: 0.35,
+            player_hover_ms: 120.0,
             player_press_ms: 80.0,
-            player_press_scale: 0.88,
+            player_press_scale: 0.94,
             player_bar_hot: 1.8,
             player_bar_ms: 150.0,
             player_fill_ms: 220.0,
-            player_swap_ms: 220.0,
-            player_cover_ms: 400.0,
+            player_swap_ms: 250.0,
+            player_cover_ms: 250.0,
             player_button_shadow: 0.4,
             player_glow_width: 16.0,
             player_glow_rest: 0.35,
             player_glow_breath: 0.25,
             player_outline_width: 2.0,
-            player_outline_ms: 600.0,
+            player_resize_ms: 250.0,
+            player_queue_ms: 280.0,
+            player_queue_stagger_ms: 15.0,
+            player_part_ms: 150.0,
+            player_remove_ms: 180.0,
             loader_push_delay_ms: 1800.0,
             loader_fade_ms: 500.0,
             loader_grow_ms: 650.0,
@@ -1842,17 +1888,20 @@ impl Theme {
             footer_release_ms,
             footer_slot_ms,
             footer_flash_ms,
-            toolbar_popup_ms,
+            toolbar_popup_open_ms,
+            toolbar_popup_close_ms,
             toolbar_slide_ms,
-            player_open_ms,
-            player_close_ms,
+            player_resize_ms,
             player_hover_ms,
             player_press_ms,
             player_bar_ms,
             player_fill_ms,
             player_swap_ms,
             player_cover_ms,
-            player_outline_ms,
+            player_queue_ms,
+            player_queue_stagger_ms,
+            player_part_ms,
+            player_remove_ms,
             loader_fade_ms,
             loader_grow_ms,
             loader_column_ms,
@@ -1899,6 +1948,7 @@ impl Theme {
             settings_page_ms,
             hold_cancel_ms,
             tooltip_fade_ms,
+            ui_scale_ms,
         );
         if mode != Animations::Full {
             t.type_slide = 0.0;
@@ -1907,8 +1957,7 @@ impl Theme {
             t.mod_panel_distance = 0.0;
             t.footer_pop = 0.0;
             t.toolbar_popup_slide = 0.0;
-            t.player_slide = 0.0;
-            t.player_scale_from = 1.0;
+            t.toolbar_popup_scale_from = 1.0;
             t.player_press_scale = 1.0;
             t.control_press_scale = 1.0;
             t.toggle_stretch = 0.0;
@@ -1950,6 +1999,16 @@ impl Theme {
             ui_scale: Theme::new(self.scheme, ui_scale).ui_scale,
             ..self
         }
+    }
+
+    /// Whether `other` looks the same apart from the interface scale (ADR-0230): a scale
+    /// step alone asks for no new views.
+    pub fn same_style(&self, other: &Theme) -> bool {
+        *self
+            == Theme {
+                ui_scale: self.ui_scale,
+                ..*other
+            }
     }
 
     /// Factor from reference sizes to pixels on a window `height` pixels high.
@@ -2106,7 +2165,7 @@ mod tests {
         assert_eq!(fast.toast_show_ms, theme.toast_show_ms);
         assert_eq!(fast.caret_blink_ms, theme.caret_blink_ms);
         assert_eq!(fast.cursor_press_in_ms, theme.cursor_press_in_ms);
-        assert_eq!(fast.player_slide, theme.player_slide);
+        assert_eq!(fast.toolbar_popup_slide, theme.toolbar_popup_slide);
         let slow = theme.with_animations(Animations::Full, 9.0);
         assert_eq!(slow.animation_speed, ANIMATION_SPEED_RANGE.1);
         let odd = theme.with_animations(Animations::Full, f32::NAN);
@@ -2118,8 +2177,8 @@ mod tests {
         let theme = Theme::default();
         let reduced = theme.with_animations(Animations::Reduced, 1.0);
         assert_eq!(reduced.settings_panel_ms, theme.settings_panel_ms);
-        assert_eq!(reduced.player_slide, 0.0);
-        assert_eq!(reduced.player_scale_from, 1.0);
+        assert_eq!(reduced.toolbar_popup_slide, 0.0);
+        assert_eq!(reduced.toolbar_popup_scale_from, 1.0);
         assert_eq!(reduced.parallax_background, 0.0);
         assert_eq!(reduced.background_motion, 0.0);
         assert_eq!(reduced.transition_ns(400), 400);
@@ -2156,6 +2215,16 @@ mod tests {
             assert_eq!(ms, INSTANT_MS);
             assert_eq!(Theme::ns(ms), 1_000);
         }
+    }
+
+    #[test]
+    fn the_scale_alone_does_not_change_the_style() {
+        let theme = Theme::default();
+        assert!(theme.same_style(&theme.with_ui_scale(1.5)));
+        assert!(!theme.same_style(&Theme::new(ColourScheme::Pink, 1.0).with_effects(false)));
+        let off = theme.with_animations(Animations::Off, 1.0);
+        assert!(!theme.same_style(&off));
+        assert_eq!(off.ui_scale_ms, INSTANT_MS);
     }
 
     #[test]

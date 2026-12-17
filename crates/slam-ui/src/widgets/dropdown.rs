@@ -14,7 +14,7 @@ use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 use super::focus::push_focus_ring;
 use super::search_list::{PickerFrame, PickerLabels, PickerView};
 use super::{Look, draw, push_left};
-use crate::anim::{Towards, ease_out_back, ease_out_cubic, ease_out_quad, progress};
+use crate::anim::{Towards, ease_in_cubic, ease_out_cubic, ease_out_quint, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Face, Line, Typesetter};
 use crate::settings_screen::icons::{Icon, push_icon};
@@ -820,12 +820,17 @@ impl DropdownView {
         let duration = if theme.animations == Animations::Off {
             0
         } else if layout.compact {
-            Theme::ns(theme.toolbar_popup_ms)
+            // The toolbar's one popup motion (ADR-0233).
+            Theme::ns(crate::popup_motion::duration_ms(theme, state.open))
         } else {
             slide
         };
         let easing = if layout.compact {
-            ease_out_quad
+            if state.open {
+                ease_out_quint
+            } else {
+                ease_in_cubic
+            }
         } else {
             ease_out_cubic
         };
@@ -869,12 +874,11 @@ impl DropdownView {
         // The list starts a little nearer the box and settles away from it.
         let list = layout.list();
         let below = list.y >= layout.bounds.y;
+        let mark = (shapes.len(), text.len());
         let rise = if !layout.compact {
             (open - 1.0) * LIST_SLIDE * s
-        } else if theme.animations == Animations::Full {
-            (ease_out_back(open) - 1.0) * layout.field_gap()
         } else {
-            0.0
+            (open - 1.0) * theme.toolbar_popup_slide * s
         };
         let dy = rise * if below { 1.0 } else { -1.0 };
         let moved = |rect: Rect| Rect {
@@ -984,6 +988,22 @@ impl DropdownView {
             faded(theme.disabled_text, opacity * THUMB_OPACITY),
             s,
         );
+        if layout.compact {
+            // A toolbar list also grows from the box, as every toolbar popup does
+            // (ADR-0233).
+            let bounds = layout.bounds;
+            let pivot = [
+                bounds.x + bounds.width / 2.0,
+                if below {
+                    bounds.y + bounds.height
+                } else {
+                    bounds.y
+                },
+            ];
+            crate::popup_motion::Pose::at(theme, open, s)
+                .size_only()
+                .apply(shapes, text, mark, pivot);
+        }
     }
 }
 

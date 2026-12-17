@@ -27,6 +27,7 @@ pub mod multipliers;
 pub mod panel_layers;
 pub mod parallax;
 pub mod play;
+pub mod playlists;
 pub mod ranking_skin;
 pub mod replay_stats;
 pub mod replays;

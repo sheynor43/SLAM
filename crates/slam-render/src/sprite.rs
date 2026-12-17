@@ -196,6 +196,48 @@ impl SpriteBatch {
         }
     }
 
+    /// Cuts the upright sprites from the `first`-th on to the band `top..bottom` (window
+    /// pixels, in the batch's coordinates at the call: before a later
+    /// [`SpriteBatch::transform_from`]): the parts outside go and every vertex attribute
+    /// (texture coordinates, colour) follows along the sprite's vertical edges, as a
+    /// scissor would, for text of a list that scrolls under other parts of a panel. A
+    /// sprite wholly outside collapses to nothing; a turned sprite that is not wholly
+    /// inside goes. An empty or invalid band (`top > bottom`, NaN) collapses them all.
+    pub fn clip_y_from(&mut self, first: usize, top: f32, bottom: f32) {
+        let valid = top <= bottom;
+        for quad in self.vertices.as_chunks_mut::<4>().0.iter_mut().skip(first) {
+            let (y0, y1) = (quad[0].position[1], quad[3].position[1]);
+            let upright = quad[1].position[1] == y0
+                && quad[2].position[1] == y1
+                && quad[0].position[0] == quad[3].position[0]
+                && quad[1].position[0] == quad[2].position[0];
+            let (low, high) = quad.iter().fold((f32::MAX, f32::MIN), |(low, high), v| {
+                (low.min(v.position[1]), high.max(v.position[1]))
+            });
+            if valid && low >= top && high <= bottom {
+                continue;
+            }
+            // Wholly outside, a turned sprite crossing an edge (it cannot be cut square),
+            // a flat one or an invalid band: nothing left.
+            if !valid || !upright || y1 == y0 || high <= top || low >= bottom {
+                let at = quad[0].position;
+                for corner in quad.iter_mut() {
+                    corner.position = at;
+                }
+                continue;
+            }
+            // Upright and crossing an edge; a flipped sprite (y1 < y0) is cut the same way.
+            let (c0, c1) = (y0.clamp(top, bottom), y1.clamp(top, bottom));
+            let (t0, t1) = ((c0 - y0) / (y1 - y0), (c1 - y0) / (y1 - y0));
+            let (top_left, top_right, bottom_right, bottom_left) =
+                (quad[0], quad[1], quad[2], quad[3]);
+            quad[0] = lerp_vertex(&top_left, &bottom_left, t0);
+            quad[3] = lerp_vertex(&top_left, &bottom_left, t1);
+            quad[1] = lerp_vertex(&top_right, &bottom_right, t0);
+            quad[2] = lerp_vertex(&top_right, &bottom_right, t1);
+        }
+    }
+
     /// Records `sprite` on top of those recorded before.
     pub fn push(&mut self, sprite: &Sprite) {
         self.extend_batch(sprite, 1);
@@ -950,6 +992,26 @@ pub struct UploadedBatch {
     quads: u32,
 }
 
+/// The vertex a share `t` of the way from `a` to `b`, every attribute alike.
+fn lerp_vertex(a: &SpriteVertex, b: &SpriteVertex, t: f32) -> SpriteVertex {
+    // The ends exactly: an edge the band does not cut stays where it was, to the bit.
+    if t <= 0.0 {
+        return *a;
+    }
+    if t >= 1.0 {
+        return *b;
+    }
+    let mix = |x: f32, y: f32| x + (y - x) * t;
+    SpriteVertex {
+        position: [
+            mix(a.position[0], b.position[0]),
+            mix(a.position[1], b.position[1]),
+        ],
+        colour: std::array::from_fn(|i| mix(a.colour[i], b.colour[i])),
+        uv: [mix(a.uv[0], b.uv[0]), mix(a.uv[1], b.uv[1])],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -968,6 +1030,110 @@ mod tests {
 
     fn positions(batch: &SpriteBatch) -> Vec<[f32; 2]> {
         batch.vertices().iter().map(|v| v.position).collect()
+    }
+
+    #[test]
+    fn clipping_to_a_band_cuts_sprites_and_their_texture_coordinates() {
+        let mut batch = SpriteBatch::new();
+        let at = |y: f32| Sprite::new(TextureId(1), UvRect::FULL, [0.0, y], [10.0, 10.0]);
+        // Inside, straddling the bottom, straddling the top, wholly below.
+        for y in [0.0, 15.0, -5.0, 40.0] {
+            batch.push(&at(y));
+        }
+        batch.clip_y_from(1, 0.0, 20.0);
+        let v = batch.vertices();
+        assert_eq!(
+            (v[0].position[1], v[3].position[1]),
+            (0.0, 10.0),
+            "before `first`"
+        );
+        // Straddling the bottom: 15..25 cut to 15..20, the lower half of the texture gone.
+        assert_eq!((v[4].position[1], v[7].position[1]), (15.0, 20.0));
+        assert_eq!((v[4].uv[1], v[7].uv[1]), (0.0, 0.5));
+        // Straddling the top: -5..5 cut to 0..5, the upper half gone.
+        assert_eq!((v[8].position[1], v[11].position[1]), (0.0, 5.0));
+        assert_eq!((v[8].uv[1], v[11].uv[1]), (0.5, 1.0));
+        // Wholly outside: nothing left.
+        assert_eq!(v[12].position[1], v[15].position[1]);
+        assert_eq!(batch.len(), 4);
+        // A turned sprite is kept whole inside the band and goes when it crosses an edge.
+        let mut turned = SpriteBatch::new();
+        let diamond = |y: f32| [[5.0, y], [10.0, y + 5.0], [5.0, y + 10.0], [0.0, y + 5.0]];
+        for y in [2.0, 15.0] {
+            turned.push_quad(TextureId(1), Blend::Alpha, diamond(y), [[0.0; 2]; 4], RED);
+        }
+        turned.clip_y_from(0, 0.0, 20.0);
+        let v = turned.vertices();
+        assert_eq!((v[0].position, v[2].position), ([5.0, 2.0], [5.0, 12.0]));
+        assert_eq!(v[4].position, v[6].position);
+    }
+
+    #[test]
+    fn clipping_follows_every_attribute_and_survives_odd_bands() {
+        // A sub-rectangle of the texture and a vertical colour gradient: the cut keeps
+        // u and lerps v and colour along the edges.
+        let mut batch = SpriteBatch::new();
+        let uv = [[0.25, 0.5], [0.75, 0.5], [0.75, 1.0], [0.25, 1.0]];
+        let blue = Color {
+            r: 0.0,
+            g: 0.0,
+            b: 1.0,
+            a: 1.0,
+        };
+        let colours = [RED, RED, blue, blue];
+        let square = [[0.0, 10.0], [10.0, 10.0], [10.0, 20.0], [0.0, 20.0]];
+        batch.push_quad_colours(TextureId(1), Blend::Alpha, square, uv, colours);
+        batch.clip_y_from(0, 0.0, 15.0);
+        let v = batch.vertices();
+        assert_eq!((v[0].position[1], v[3].position[1]), (10.0, 15.0));
+        assert_eq!((v[0].uv, v[3].uv), ([0.25, 0.5], [0.25, 0.75]));
+        assert_eq!((v[1].uv, v[2].uv), ([0.75, 0.5], [0.75, 0.75]));
+        assert_eq!(v[3].colour, [0.5, 0.0, 0.5, 1.0]);
+        // Edges exactly on the band are inside; wholly above goes.
+        let mut edges = SpriteBatch::new();
+        edges.push(&Sprite::new(
+            TextureId(1),
+            UvRect::FULL,
+            [0.0, 0.0],
+            [10.0, 20.0],
+        ));
+        edges.push(&Sprite::new(
+            TextureId(1),
+            UvRect::FULL,
+            [0.0, -30.0],
+            [10.0, 10.0],
+        ));
+        edges.clip_y_from(0, 0.0, 20.0);
+        let v = edges.vertices();
+        assert_eq!((v[0].position[1], v[3].position[1]), (0.0, 20.0));
+        assert_eq!(v[4].position, v[6].position);
+        // A flipped sprite (negative height) is cut too.
+        let mut flipped = SpriteBatch::new();
+        let upside = [[0.0, 25.0], [10.0, 25.0], [10.0, 5.0], [0.0, 5.0]];
+        flipped.push_quad(
+            TextureId(1),
+            Blend::Alpha,
+            upside,
+            [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+            RED,
+        );
+        flipped.clip_y_from(0, 0.0, 20.0);
+        let v = flipped.vertices();
+        assert_eq!((v[0].position[1], v[3].position[1]), (20.0, 5.0));
+        assert_eq!((v[0].uv[1], v[3].uv[1]), (0.25, 1.0));
+        // An inverted or NaN band collapses everything instead of panicking.
+        for (top, bottom) in [(20.0, 0.0), (f32::NAN, 10.0)] {
+            let mut odd = SpriteBatch::new();
+            odd.push(&Sprite::new(
+                TextureId(1),
+                UvRect::FULL,
+                [0.0, 5.0],
+                [10.0, 10.0],
+            ));
+            odd.clip_y_from(0, top, bottom);
+            let v = odd.vertices();
+            assert_eq!(v[0].position, v[2].position);
+        }
     }
 
     #[test]

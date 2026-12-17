@@ -98,13 +98,18 @@ mod live;
 use language::{LanguageSwap, LanguageViews};
 use live::{AppliedUpdateRate, AppliedVolumes, Volumes};
 use output::{DeviceList, DeviceViews, OutputLink, Request};
+use scale_motion::ScaleMotion;
 mod keybinds;
 pub(crate) mod language;
 mod menu_music;
 mod mod_presets;
 mod mod_settings;
+pub mod next_track;
+pub mod queue;
+mod scale_motion;
 mod ui_sounds;
 use menu_music::{MenuMusic, Picked, Want};
+use next_track::{NextTrack, PlayerCommand};
 mod file_assoc;
 mod hud_layouts;
 mod otd;
@@ -391,6 +396,9 @@ pub struct ShellSnapshot {
     pub display_selection: usize,
     /// Generation of the layout and language the interface is showing (ADR-0223).
     pub language_switch: u64,
+    /// The interface scale the menus show now, 0 before the first tick (ADR-0230): the
+    /// draw side's views follow it each frame.
+    pub ui_scale: f32,
     /// The settings panel over the screens, while it shows.
     pub panel: Option<PanelView>,
     /// The startup intro over everything, while it shows (ADR-0114).
@@ -417,6 +425,31 @@ pub struct ShellSnapshot {
     pub now_playing: slam_ui::toolbar::NowPlayingText,
     /// The card of the screen before play (ADR-0190).
     pub loader_card: slam_ui::player_loader::LoaderCard,
+}
+
+/// The sets of the song list's rows from `first` for the thumbnail slots: only the row
+/// slots are filled, the player's slots after them are left to the player.
+fn song_rows_wanted(
+    first: usize,
+    set_at: impl Fn(usize) -> Option<usize>,
+) -> [Option<usize>; crate::thumbnails::WANTED] {
+    use crate::thumbnails::{MARGIN, ROWS_END, WANTED};
+    let mut wanted = [None; WANTED];
+    for (i, slot) in wanted[..ROWS_END].iter_mut().enumerate() {
+        *slot = (first + i).checked_sub(MARGIN).and_then(&set_at);
+    }
+    wanted
+}
+
+/// What the player's model shows besides the picker's revision (see
+/// [`ShellState::set_player_model`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PlayerView {
+    opened: Option<u16>,
+    selected: Option<(usize, usize)>,
+    playing: Option<(usize, usize)>,
+    /// The localizer's switch the texts were made in (0 without one).
+    language: u64,
 }
 
 /// The update logic without the window: input to navigation to snapshot.
@@ -531,6 +564,12 @@ pub struct ShellState {
     toolbar: slam_ui::toolbar::Toolbar,
     toolbar_chip_text: slam_ui::toolbar::ChipTextWidths,
     toolbar_drag: Option<toolbar::Drag>,
+    /// The positions the items make for the dragged one while it is held: the others ease
+    /// to them (live parting, ADR-0235). Replaces the saved positions until the drop.
+    toolbar_parting: Option<slam_ui::toolbar::ToolbarPositions>,
+    /// The bar's items on their way to their places, and how far they are (ADR-0235).
+    toolbar_ease: slam_ui::toolbar::ItemEase,
+    toolbar_shift: [f32; slam_ui::toolbar::ITEM_COUNT],
     toolbar_thrown: Option<slam_ui::toolbar::ThrownPin>,
     toolbar_selected_pin: Option<u16>,
     toolbar_pin_pulse: Option<(u16, u64)>,
@@ -555,8 +594,27 @@ pub struct ShellState {
     toolbar_pointer_seen: bool,
     now_playing: slam_ui::toolbar::NowPlayingFrame,
     now_text: slam_ui::toolbar::NowPlayingText,
+    /// The playing track's text widths (the target of `now_text.widths`, which eases).
+    now_widths: [f32; 2],
+    now_width_ease: slam_ui::toolbar::WidthEase,
+    /// The player's size and the pill's position, easing to the settings' (ADR-0233).
+    now_look_ease: slam_ui::toolbar::WidthEase,
     now_key: Option<u64>,
+    /// The player's texts must be measured again (the theme changed).
+    now_stale: bool,
+    /// The player model last published to the toolbar: the picker's revision.
+    player_revision: u64,
+    /// What else the model follows (ADR-0234): the playlist whose card is open, the map
+    /// selected on the song select and the track that plays.
+    player_view: PlayerView,
     music_commands: toolbar::MusicCommands,
+    /// What the player asked of the queue and the playlists since the shell last took it.
+    player_commands: Vec<PlayerCommand>,
+    /// The queue, the playlists and the rules for the next track (ADR-0232): here and not
+    /// in the audio host, so that they work without an audio output.
+    next_track: NextTrack,
+    /// Picks the menu's random tracks and shuffles (xorshift).
+    rng: u64,
     /// Files dropped on the window and the thread that imports them (ADR-0169).
     imports: Option<crate::import::Imports>,
     /// The file associations' thread and offer (ADR-0204).
@@ -753,6 +811,9 @@ impl ShellState {
             toolbar: slam_ui::toolbar::Toolbar::new(),
             toolbar_chip_text: slam_ui::toolbar::ChipTextWidths::default(),
             toolbar_drag: None,
+            toolbar_parting: None,
+            toolbar_ease: slam_ui::toolbar::ItemEase::default(),
+            toolbar_shift: [0.0; slam_ui::toolbar::ITEM_COUNT],
             toolbar_thrown: None,
             toolbar_selected_pin: None,
             toolbar_pin_pulse: None,
@@ -770,8 +831,18 @@ impl ShellState {
             toolbar_pointer_seen: false,
             now_playing: slam_ui::toolbar::NowPlayingFrame::default(),
             now_text: slam_ui::toolbar::NowPlayingText::default(),
+            now_widths: [0.0; 2],
+            now_width_ease: slam_ui::toolbar::WidthEase::default(),
+            now_look_ease: slam_ui::toolbar::WidthEase::default(),
             now_key: None,
+            now_stale: true,
+            player_revision: u64::MAX,
+            player_view: PlayerView::default(),
             music_commands: toolbar::MusicCommands::default(),
+            player_commands: Vec::new(),
+            next_track: NextTrack::default(),
+            // Any non-zero seed; the clock makes each run's first track differ.
+            rng: now_ns() | 1,
             imports: None,
             assoc: file_assoc::AssocSide::default(),
             updates: updates::UpdatesSection::new(None),
@@ -887,7 +958,7 @@ impl ShellState {
     /// Asks for the thumbnails of the song list's rows in view and fills `out` with the
     /// loaded ones (ADR-0127). Neither blocks nor allocates.
     fn tick_thumbnails(&mut self, out: &mut crate::thumbnails::ThumbSnapshot) {
-        use crate::thumbnails::{MARGIN, WANTED};
+        use crate::thumbnails::{MARGIN, ROWS_END};
         let Some(thumbnails) = &mut self.thumbnails else {
             *out = crate::thumbnails::ThumbSnapshot::default();
             return;
@@ -905,19 +976,51 @@ impl ShellState {
         });
         thumbnails.set_wide(full, self.thumb_seq);
         let first = self.song_select.first_row();
-        let mut wanted = [None; WANTED];
-        for (i, slot) in wanted.iter_mut().enumerate() {
-            let flat = (first + i).checked_sub(MARGIN);
-            *slot = match flat.and_then(|flat| self.song_select.row_at_index(flat)) {
-                Some(slam_ui::song_select::Row::Set(set)) => Some(set),
-                _ => None,
-            };
+        let song_select = &self.song_select;
+        let mut wanted = song_rows_wanted(first, |flat| match song_select.row_at_index(flat) {
+            Some(slam_ui::song_select::Row::Set(set)) => Some(set),
+            _ => None,
+        });
+        // The player's: the playing track's set, and the queue's rows while the queue shows.
+        wanted[ROWS_END] = self.menu_track.map(|(set, _)| set);
+        if let Some((index, first)) = self.toolbar.detail_window() {
+            let model = &self.now_text.model;
+            let slots = &mut wanted[ROWS_END..];
+            for (row, entry) in model.open_tracks(index).iter().enumerate().skip(first) {
+                if let Some(slot) = slam_ui::toolbar::queue_slot(row, first)
+                    && entry.set != u32::MAX
+                {
+                    slots[slot] = Some(entry.set as usize);
+                }
+            }
+        } else if let Some((tab, first)) = self.toolbar.panel_window() {
+            let model = &self.now_text.model;
+            let slots = &mut wanted[ROWS_END..];
+            match tab {
+                slam_ui::toolbar::PanelTab::Queue => {
+                    for (row, entry) in model.queue.iter().enumerate().skip(first) {
+                        if let Some(slot) = slam_ui::toolbar::queue_slot(row, first) {
+                            slots[slot] = Some(entry.set as usize);
+                        }
+                    }
+                }
+                slam_ui::toolbar::PanelTab::Playlists => {
+                    for (row, playlist) in model.playlists.iter().enumerate().skip(first) {
+                        for tile in 0..usize::from(playlist.sets_known) {
+                            if let Some(slot) = slam_ui::toolbar::playlist_slot(row, tile, first) {
+                                slots[slot] = Some(playlist.sets[tile] as usize);
+                            }
+                        }
+                    }
+                }
+            }
         }
         let handles = thumbnails.tick(self.thumb_seq, height, &self.files, &wanted);
         out.seq = self.thumb_seq;
         out.enabled = height.is_some();
         out.full = full;
-        out.handles.copy_from_slice(&handles[MARGIN..]);
+        out.handles.copy_from_slice(&handles[MARGIN..ROWS_END]);
+        out.player.copy_from_slice(&handles[ROWS_END..]);
     }
 
     /// The selected difficulty's details with the selected mods. Neither blocks nor
@@ -1198,6 +1301,7 @@ impl ShellState {
         *panel.screen = screen;
         self.refresh_updates();
         self.refresh_latency();
+        self.refresh_offset_device();
     }
 
     fn open_data_folder(&self) {
@@ -1205,6 +1309,12 @@ impl ShellState {
             Some(dir) => crate::reveal::open_folder(dir.clone()),
             None => tracing::warn!("the data folder is unknown: nothing to open"),
         }
+    }
+
+    /// A shell whose player starts from these playlists (loaded at startup).
+    pub fn with_playlists(mut self, playlists: crate::playlists::Playlists) -> ShellState {
+        self.next_track = NextTrack::new(playlists);
+        self
     }
 
     /// A shell for a window started with `settings`.
@@ -1739,6 +1849,8 @@ impl ShellState {
     /// Gives the settings panel the localizer for its search texts.
     pub fn set_localizer(&mut self, localizer: Arc<Localizer>) {
         self.localizer = Some(localizer);
+        // The playlists' detail texts are in the language in force.
+        self.player_revision = u64::MAX;
         self.measure_pin_menu();
     }
 
@@ -1818,6 +1930,7 @@ impl ShellState {
         self.refresh_updates();
         self.refresh_key_page();
         self.refresh_latency();
+        self.refresh_offset_device();
         self.device_list_request = true;
     }
 
@@ -1828,6 +1941,7 @@ impl ShellState {
         };
         panel.motion.close(now_ns);
         self.toolbar_drag = None;
+        self.toolbar_parting = None;
         let associations = self.settings.general.file_associations;
         if commit_settings(
             &mut self.settings,
@@ -2473,7 +2587,13 @@ impl ShellState {
         if theme != self.theme {
             let entered_chips = theme.pinned_style == slam_ui::toolbar::PinnedStyle::Chips
                 && self.theme.pinned_style != theme.pinned_style;
+            // The rows' text widths follow the fonts of the theme (not its interface scale,
+            // which the rows take at draw time).
+            if !theme.same_style(&self.theme) {
+                self.player_revision = u64::MAX;
+            }
             self.theme = theme;
+            self.now_stale = true;
             if entered_chips {
                 self.measure_pin_menu();
             }
@@ -2902,6 +3022,31 @@ impl ShellState {
         self.otd.refresh(&mut panel.screen);
     }
 
+    /// Tells the settings which device the output plays to (ADR-0231): the offset row edits
+    /// its entry. Does nothing while it is the same device; allocates only when it changes.
+    pub fn set_output_device(&mut self, device: &rows::OutputDevice) {
+        if self.rows.output_device() == device {
+            return;
+        }
+        self.rows.set_output_device(device.clone());
+        if let Some(panel) = &mut self.panel {
+            let settings = self.editing.as_ref().unwrap_or(&self.settings);
+            self.rows.refresh(&mut panel.screen, settings);
+        }
+        self.refresh_offset_device();
+    }
+
+    /// Shows the device the offset row edits on the open panel's line under it (ADR-0231).
+    /// Allocates: call it when the device or the panel changes.
+    fn refresh_offset_device(&mut self) {
+        let (Some(panel), Some(localizer)) = (&mut self.panel, &self.localizer) else {
+            return;
+        };
+        let text = self.rows.offset_device_text(localizer);
+        self.otd.set_extra_name(Row::OffsetDevice as usize, &text);
+        self.otd.refresh(&mut panel.screen);
+    }
+
     /// Tells the settings which rate the output runs at (0: not open), for the latency line.
     pub fn set_audio_rate(&mut self, rate: u32) {
         if self.audio_rate != rate {
@@ -3215,7 +3360,12 @@ impl ShellState {
                     self.otd.apply(row, value);
                     self.otd.refresh(screen);
                 } else if let Some(editing) = &mut self.editing {
-                    self.rows.apply(editing, row, value);
+                    let value = if reset {
+                        self.rows.apply_reset(editing, row, value)
+                    } else {
+                        self.rows.apply(editing, row, value);
+                        value
+                    };
                     if reset {
                         screen.set_value(row, value);
                     }
@@ -3227,6 +3377,9 @@ impl ShellState {
                     }
                     if Row::ALL.get(row) == Some(&Row::BufferFrames) {
                         self.refresh_latency();
+                    }
+                    if Row::ALL.get(row) == Some(&Row::OffsetPerDevice) {
+                        self.refresh_offset_device();
                     }
                 }
             }
@@ -3278,6 +3431,12 @@ impl ShellState {
             {
                 self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
                 self.open_log_file();
+            }
+            Some(SettingsAction::Pressed { row })
+                if Row::ALL.get(row) == Some(&Row::ToolbarResetLayout) =>
+            {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                self.reset_toolbar_layout();
             }
             Some(SettingsAction::Pressed { row }) if Row::ALL.get(row) == Some(&Row::ResetAll) => {
                 self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
@@ -4151,6 +4310,8 @@ struct Audio {
     /// The output's counters and buffer, for the FPS counter (ADR-0138).
     counters: Arc<StreamCounters>,
     buffer_frames: u32,
+    /// The device the output plays to: the key its offset is saved under (ADR-0231).
+    device: rows::OutputDevice,
 }
 
 impl Audio {
@@ -4294,10 +4455,11 @@ struct PlayHost {
     track: Option<PathBuf>,
     /// The music of the menus and the song select (ADR-0090).
     menu_music: MenuMusic,
+    /// A playlist was asked to play on the song select, which owns the music: its first
+    /// track starts when the main menu is next on top.
+    play_on_menu: bool,
     /// The song select's selection and since when, to wait for it to settle.
     selection: (Option<(usize, usize)>, u64),
-    /// Picks the menu's random tracks (xorshift).
-    rng: u64,
     /// The beatmap whose music plays in the menus, by set and difficulty (ADR-0119).
     music_at: Option<(usize, usize)>,
     /// Where the menu music was last heard, ms: the player keeps showing it for the few
@@ -4509,8 +4671,8 @@ impl PlayHost {
             && output::output_changed(&settings.audio, &self.requested)
             && let Some(link) = &mut self.output
         {
-            // Allocates, as the player closed the settings screen; a full ring asks again
-            // on the next tick.
+            // Allocates, as the player picked another device or buffer; a full ring asks
+            // again on the next tick.
             if link
                 .request(Request::Open(Box::new(settings.audio.clone())))
                 .is_ok()
@@ -4521,7 +4683,9 @@ impl PlayHost {
         }
         // A play copies these when it starts (ADR-0049 for the bindings).
         self.input.bindings = settings.input.bindings;
-        self.input.offsets.global_ms = settings.timing.global_offset_ms;
+        // The open device's own offset, or the global one (ADR-0231); follows an output switch
+        // on the next tick. No allocation: a map lookup by the device's key.
+        self.input.offsets.global_ms = settings.timing.effective_offset(&self.audio.device.key);
         self.input.mouse_buttons = settings.gameplay.mouse_buttons;
         self.input.disable_win_key = settings.gameplay.disable_win_key;
     }
@@ -4542,6 +4706,7 @@ impl PlayHost {
             state.set_no_audio(false);
         }
         self.intro_sound(state);
+        self.player_model(now_ns, state);
         let commands = state.take_music_commands();
         self.menu_music(now_ns, state, commands);
         state.set_menu_track(self.music_at);
@@ -5031,7 +5196,12 @@ impl PlayHost {
 
     /// Plays the menus' music the screens call for (ADR-0090). Allocates only when another
     /// track starts; frees failed tracks' messages on the loader thread.
-    fn menu_music(&mut self, now_ns: u64, state: &ShellState, commands: toolbar::MusicCommands) {
+    fn menu_music(
+        &mut self,
+        now_ns: u64,
+        state: &mut ShellState,
+        commands: toolbar::MusicCommands,
+    ) {
         // Without an output nothing takes the decks' commands: they would only fill up.
         if self.no_output {
             return;
@@ -5058,7 +5228,7 @@ impl PlayHost {
         let settled = now_ns.saturating_sub(self.selection.1) >= SELECTION_DEBOUNCE_NS;
         let gameplay =
             self.game.is_some() || !matches!(self.pending, Pending::Idle) || state.is_loading();
-        let want = if !state.settings().audio.menu_music
+        let want = if !state.live_settings().audio.menu_music
             || gameplay
             || state.intro_holds_music(now_ns)
         {
@@ -5068,11 +5238,12 @@ impl PlayHost {
                 AppScreen::Play(_) | AppScreen::Results(_) | AppScreen::Loader(_) => Want::Silence,
                 AppScreen::SongSelect => selected
                     .filter(|_| settled)
-                    .and_then(|(set, difficulty)| state.files().get(set)?.get(difficulty))
-                    .and_then(|file| {
+                    .and_then(|at| Some((at, state.files.get(at.0)?.get(at.1)?)))
+                    .and_then(|(at, file)| {
                         Some(Want::Preview {
                             path: file.audio.as_deref()?,
                             preview_ms: file.preview_ms,
+                            at,
                         })
                     })
                     .unwrap_or(Want::Keep),
@@ -5086,19 +5257,31 @@ impl PlayHost {
             self.music_at = selected;
         }
         if want != Want::Silence {
-            self.player_commands(now_ns, state, commands);
+            self.player_commands(
+                now_ns,
+                (&*state.files, &mut state.next_track, &mut state.rng),
+                commands,
+            );
         }
         self.preview_speed(state);
-        let rng = &mut self.rng;
         let music_at = &mut self.music_at;
-        self.menu_music
-            .tick(now_ns, want, &mut self.audio.previews, || {
-                let picked = random_track(rng, state.files());
-                if let Some(picked) = &picked {
-                    *music_at = Some(picked.at);
-                }
+        let files: &SongFiles = &state.files;
+        let next_track = &mut state.next_track;
+        let rng = &mut state.rng;
+        let mut picked_at = None;
+        let started = self
+            .menu_music
+            .tick(now_ns, want, &mut self.audio.previews, |ended| {
+                let picked = next_track.pick(files, rng, ended, |rng| random_track(rng, files));
+                picked_at = picked.as_ref().map(|picked| picked.at);
                 picked
             });
+        if started {
+            next_track.commit_pick();
+            *music_at = picked_at;
+        } else {
+            next_track.abort_pick();
+        }
     }
 
     /// Carries out what the toolbar's player asked of the menu music (ADR-0178): a seek, a
@@ -5107,7 +5290,7 @@ impl PlayHost {
     fn player_commands(
         &mut self,
         now_ns: u64,
-        state: &ShellState,
+        picker: Picker<'_>,
         commands: toolbar::MusicCommands,
     ) {
         if commands == toolbar::MusicCommands::default() {
@@ -5130,14 +5313,62 @@ impl PlayHost {
         {
             self.music_at = Some(at);
         }
-        if commands.next {
-            let rng = &mut self.rng;
-            if let Some(at) = self
-                .menu_music
-                .next(now_ns, decks, || random_track(rng, state.files()))
+        if commands.next
+            && let Some(at) = self.skip_to_next(now_ns, picker)
+        {
+            self.music_at = Some(at);
+        }
+    }
+
+    /// The player's Next on the main menu: the queue, else the source (ADR-0232).
+    fn skip_to_next(
+        &mut self,
+        now_ns: u64,
+        (files, next_track, rng): Picker<'_>,
+    ) -> Option<(usize, usize)> {
+        let started = self.menu_music.next(now_ns, &mut self.audio.previews, || {
+            next_track.pick(files, rng, None, |rng| random_track(rng, files))
+        });
+        if started.is_some() {
+            next_track.commit_pick();
+        } else {
+            next_track.abort_pick();
+        }
+        started
+    }
+
+    /// Carries out the picker's side of the tick (it lives in the state, without audio too)
+    /// and then what needs the music: a playlist asked to play starts its first track, unless
+    /// the song select is on top (it owns the music then: the selection's preview plays, and
+    /// the playlist's first track comes when the menu music is next asked for), and the
+    /// loader saves changed playlists.
+    fn player_model(&mut self, now_ns: u64, state: &mut ShellState) {
+        if state.update_player(now_ns) && !self.no_output {
+            if state.on_song_select() {
+                self.play_on_menu = true;
+            } else if let Some(at) = self.skip_to_next(
+                now_ns,
+                (&*state.files, &mut state.next_track, &mut state.rng),
+            ) {
+                self.music_at = Some(at);
+            }
+        }
+        if self.play_on_menu && matches!(state.stack().top(), AppScreen::Menu(_)) {
+            self.play_on_menu = false;
+            if !self.no_output
+                && let Some(at) = self.skip_to_next(
+                    now_ns,
+                    (&*state.files, &mut state.next_track, &mut state.rng),
+                )
             {
                 self.music_at = Some(at);
             }
+        }
+        if let Some((path, bytes)) = state.next_track.playlists.take_save()
+            && !self.loader.write_file(path, bytes)
+        {
+            // The loader is behind: asked again on the next tick.
+            state.next_track.playlists.mark_dirty();
         }
     }
 
@@ -5346,6 +5577,9 @@ impl PlayHost {
     }
 }
 
+/// What choosing the next track needs: the library, the picker and the generator.
+type Picker<'a> = (&'a SongFiles, &'a mut NextTrack, &'a mut u64);
+
 /// The update thread's side.
 struct Shell {
     state: ShellState,
@@ -5373,6 +5607,8 @@ struct Shell {
     rate_switch: DrawRateSwitch,
     /// Changes this thread's own rate (ADR-0048).
     update_rate: AppliedUpdateRate,
+    /// The menu scale shown, on its way to the setting's (ADR-0230).
+    ui_scale: ScaleMotion,
     /// Writes the settings file on its own thread; without a settings folder, `None`.
     saver: Option<SaveLink>,
     /// The interface language in force (ADR-0091).
@@ -5432,6 +5668,9 @@ impl Shell {
         self.state.set_title_bar(self.window.title_bar());
         let rate = self.host.as_ref().map_or(0, |host| host.audio.sample_rate);
         self.state.set_audio_rate(rate);
+        if let Some(host) = &self.host {
+            self.state.set_output_device(&host.audio.device);
+        }
         let live = *self.state.live_window();
         self.window
             .set_minimise_on_focus_loss(live.minimise_on_focus_loss);
@@ -5494,17 +5733,25 @@ impl Shell {
     /// disk; allocates only to ask for another output (ADR-0089) and when the rules profile
     /// changes ([`ShellState::sync_rules`]).
     fn apply_settings(&mut self, now_ns: u64) {
-        let settings = self.state.settings();
-        self.update_rate.sync(settings);
-        // The settings screen's edits count at once, not when it closes.
+        // The settings screen's edits count at once, not when it closes (ADR-0230).
+        self.update_rate.sync(self.state.live_settings());
         let input = self.state.live_input();
         self.mouse.set_relative(input.high_precision_mouse);
         self.mouse.set_sensitivity(input.sensitivity);
         if let Some(host) = &mut self.host {
-            host.apply_settings(settings, self.state.volume_muted());
+            host.apply_settings(self.state.live_settings(), self.state.volume_muted());
         }
         self.state.sync_rules();
-        let theme = interface_theme(self.state.live_settings(), self.state.settings());
+        // The menus follow the scale setting smoothly (ADR-0230); off with the animations.
+        let live = self.state.live_settings();
+        let mut theme = interface_theme(live, live.general.menu_scale);
+        let duration_ns = match theme.animations {
+            slam_ui::theme::Animations::Off => 0,
+            _ => Theme::ns(theme.ui_scale_ms),
+        };
+        self.ui_scale
+            .set_target(live.general.menu_scale, now_ns, duration_ns);
+        theme.set_ui_scale(self.ui_scale.value(now_ns, duration_ns));
         if self
             .language
             .apply(self.state.live_settings(), self.state.rows(), theme)
@@ -5516,7 +5763,6 @@ impl Shell {
         // Update the input layout while the view thread prepares the matching draw layout.
         // Without that thread the theme stays, so both sides keep the same layout.
         if self.language.lays_out_views() {
-            let theme = interface_theme(self.state.live_settings(), self.state.settings());
             self.state.set_theme(theme);
         }
         self.sync_window(now_ns);
@@ -5524,7 +5770,7 @@ impl Shell {
         if let Some(mode) = self.rate_switch.next(
             gameplay,
             self.state.settings_screen().is_some(),
-            &self.state.settings().frame,
+            &self.state.live_settings().frame,
         ) {
             // Validated when the settings were read.
             let _ = self.draw_rate.set_mode(mode);
@@ -5648,6 +5894,9 @@ impl Update for Shell {
             Some(host) => host.advance(now, &mut self.state),
             // Nothing plays without an audio output: the song select says so (#317).
             None => {
+                // The queue and the playlists need no output: they are managed, and a play
+                // asked for does nothing (they are saved when an output exists).
+                self.state.update_player(now);
                 if self.state.take_play_request().is_some() {
                     tracing::warn!("play: not started, the audio output failed to open");
                     self.state.set_no_audio(true);
@@ -5656,6 +5905,7 @@ impl Update for Shell {
             }
         }
         self.apply_settings(now);
+        snapshot.ui_scale = self.state.theme().ui_scale;
         self.follow_discord();
         let play = self
             .host
@@ -6107,6 +6357,22 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             std::mem::swap(&mut self.hud_layouts, &mut views.hud_layouts);
             self.theme = views.theme;
             languages.give_back(views);
+        }
+        // After a swap too: views made for an older scale catch up here.
+        // Each view lays its texts out again at its next push, as after a resize (ADR-0230);
+        // 0 is a slot no tick has filled yet.
+        if snapshot.ui_scale > 0.0 && self.theme.set_ui_scale(snapshot.ui_scale) {
+            let ui_scale = self.theme.ui_scale;
+            self.menu.set_ui_scale(ui_scale);
+            self.song_select.set_ui_scale(ui_scale);
+            self.results.set_ui_scale(ui_scale);
+            self.settings.set_ui_scale(ui_scale);
+            self.volume.set_ui_scale(ui_scale);
+            self.toast.set_ui_scale(ui_scale);
+            self.toolbar.set_ui_scale(ui_scale);
+            self.loader.set_ui_scale(ui_scale);
+            self.builder.set_ui_scale(ui_scale);
+            self.hud_layouts.set_ui_scale(ui_scale);
         }
         self.glyphs.process(&mut r.device, &mut r.textures);
         self.menu_cursor.process(&mut r.device, &mut r.textures);
@@ -6569,6 +6835,20 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         _ => None,
                     })
             });
+            // The thumbnails of the playing track and the queue, when loaded (ADR-0127).
+            let mut art = slam_ui::toolbar::PlayerArt {
+                background: cover,
+                ..slam_ui::toolbar::PlayerArt::default()
+            };
+            if let Some((uploads, _)) = &self.backgrounds {
+                for (slot, handle) in art.thumbs.iter_mut().zip(snapshot.thumbnails.player) {
+                    if let Some(handle) = handle
+                        && let TextureState::Ready(region) = uploads.get(handle)
+                    {
+                        *slot = Some(region);
+                    }
+                }
+            }
             let tip = self.toolbar.push(
                 &mut self.shapes,
                 &mut self.text,
@@ -6576,7 +6856,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 &mut self.settings,
                 &snapshot.toolbar,
                 &snapshot.now_playing,
-                cover,
+                &art,
                 width,
                 height,
                 info.wait.woke_ns,
@@ -7017,11 +7297,13 @@ fn open_audio(
 ) -> Result<(Audio, slam_audio::OutputStream), String> {
     let backend = pick_backend(settings.backend.as_deref(), Backend::available())
         .ok_or("no audio backend in this build")?;
-    let listed = settings
-        .device
-        .as_ref()
-        .and_then(|_| slam_audio::devices(backend).ok());
+    // Listed for the chosen device's check and for the name the offset row shows.
+    let listed = slam_audio::devices(backend).ok();
     let device = pick_device(settings.device.as_deref(), listed.as_deref());
+    // The device the output plays to: the named one, else the one the system names for us.
+    let device_id = device
+        .clone()
+        .or_else(|| slam_audio::default_device(backend).ok().flatten());
     // The device's own rate spares the system a resampler and lets WASAPI LowLatency
     // and Exclusive open (ADR-0102).
     let sample_rate = slam_audio::stream_rate(slam_audio::device_rate(backend, device.as_deref()));
@@ -7094,10 +7376,32 @@ fn open_audio(
         sample_rate,
         counters: Arc::clone(stream.counters()),
         buffer_frames: stream.config().buffer_frames,
+        device: output_device(backend, device_id.as_deref(), listed.as_deref()),
     };
     // Once the output is open: a failed open keeps the last backend that did.
     crate::feedback::set_audio(format!("{backend:?}"));
     Ok((audio, stream))
+}
+
+/// The key the offset of the device `id` is saved under: `<backend>:<id>`, or
+/// `<backend>:default` when the backend did not tell (ADR-0231). The name is the one `listed`
+/// has for it. Allocates: call it where outputs open.
+fn output_device(
+    backend: Backend,
+    id: Option<&str>,
+    listed: Option<&[slam_audio::DeviceInfo]>,
+) -> rows::OutputDevice {
+    let key = format!("{}:{}", backend.name(), id.unwrap_or("default"));
+    let name = id.and_then(|id| {
+        listed?
+            .iter()
+            .find(|d| d.id == id)
+            .map(|d| Arc::<str>::from(d.name.as_str()))
+    });
+    rows::OutputDevice {
+        key: key.into(),
+        name,
+    }
 }
 
 /// The Fluent key of a judgement row's label.
@@ -7244,12 +7548,12 @@ fn interface_localizer(settings: &Settings) -> Result<Localizer, String> {
     Ok(localizer)
 }
 
-/// The interface theme the settings ask for (ADR-0117, ADR-0118): the colour scheme of
-/// `live` (with the settings screen's edits), the menu scale of `committed`: the menus'
-/// scale changes when the settings are kept, not under the slider dragging it.
-pub fn interface_theme(live: &Settings, committed: &Settings) -> Theme {
+/// The interface theme the settings ask for (ADR-0117, ADR-0118): `live` (with the settings
+/// screen's edits) at `ui_scale`, the menu scale now shown, which follows the setting
+/// smoothly (ADR-0230, [`ScaleMotion`]).
+pub fn interface_theme(live: &Settings, ui_scale: f32) -> Theme {
     let general = &live.general;
-    let mut theme = Theme::new(general.colour_scheme, committed.general.menu_scale)
+    let mut theme = Theme::new(general.colour_scheme, ui_scale)
         .with_effects(general.effects)
         .with_animations(general.animations, general.animation_speed as f32)
         .with_hotkey_hints(general.show_hotkey_hints)
@@ -7274,6 +7578,8 @@ pub fn interface_theme(live: &Settings, committed: &Settings) -> Theme {
     theme.toolbar_style = general.toolbar_style;
     theme.toolbar_visibility = general.toolbar_visibility;
     theme.pinned_style = general.pinned_style;
+    theme.toolbar_player = general.toolbar_player;
+    theme.toolbar_player_scale = general.toolbar_player_scale as f32;
     theme.toolbar_height = general.toolbar_height as f32;
     theme.toolbar_icon_share = general.toolbar_icon_size as f32;
     theme.toolbar_chip_width = general.toolbar_chip_width as f32;
@@ -7308,7 +7614,7 @@ fn run_with<B: render::Backend>(
         priority,
     } = opened;
     crate::gpu::log_priority(&priority);
-    let theme = interface_theme(&settings, &settings);
+    let theme = interface_theme(&settings, settings.general.menu_scale);
     let scale = window.window_scale();
     let pixels_per_point = scale.pixels_per_point();
     let initial_size = pack_size(pixels_w, pixels_h);
@@ -7330,6 +7636,10 @@ fn run_with<B: render::Backend>(
                 .unwrap_or_default(),
         )
         .with_devices(output_devices(&settings.audio))
+        .with_playlists(match crate::settings::Dirs::detect() {
+            Some(dirs) => crate::playlists::Playlists::load(dirs.playlists()),
+            None => crate::playlists::Playlists::default(),
+        })
         .with_fonts(Arc::clone(&registry))
         .with_pointer(window.pointer())
         .with_clipboard(window.clipboard());
@@ -7748,9 +8058,8 @@ fn run_with<B: render::Backend>(
             retired: None,
             track: None,
             menu_music: MenuMusic::default(),
+            play_on_menu: false,
             selection: (None, 0),
-            // Any non-zero seed; the clock makes each run's first track differ.
-            rng: now_ns() | 1,
             music_at: None,
             player_ms: 0.0,
             preview_speed: None,
@@ -7846,6 +8155,7 @@ fn run_with<B: render::Backend>(
         draw_rate: draw_rate.clone(),
         rate_switch: DrawRateSwitch::new(menu_rate),
         update_rate: AppliedUpdateRate::new(update_rate.clone(), settings.frame.update_hz),
+        ui_scale: ScaleMotion::new(settings.general.menu_scale),
         saver,
         language: language::AppliedLanguage::new(
             Arc::clone(&localizer),

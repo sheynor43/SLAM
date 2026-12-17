@@ -115,29 +115,87 @@ pub(crate) fn devices() -> Result<Vec<DeviceInfo>, AudioError> {
 
 /// Rate of the PipeWire graph from the `settings` metadata (ADR-0102): `clock.force-rate`
 /// when set, else `clock.rate`. The graph rate is global, whatever sink plays.
-/// Connects, binds the metadata, waits for two round trips, disconnects.
 pub(crate) fn device_rate() -> Result<Option<u32>, AudioError> {
+    let settings = Rc::new(RefCell::new(ClockSettings::default()));
+    let target = Rc::clone(&settings);
+    core_metadata("settings", "reading the clock rate", move |key, value| {
+        target.borrow_mut().set(key, value);
+    })?;
+    Ok(settings.borrow().rate())
+}
+
+/// Node name of the sink the server plays to by default, from `default.audio.sink` of the
+/// `default` metadata (ADR-0231); `None` when the server names none.
+pub(crate) fn default_device() -> Result<Option<String>, AudioError> {
+    let sink = Rc::new(RefCell::new(None));
+    let target = Rc::clone(&sink);
+    core_metadata(
+        "default",
+        "reading the default sink",
+        move |key, value| match key {
+            None => *target.borrow_mut() = None,
+            Some(DEFAULT_SINK_KEY) => *target.borrow_mut() = value.and_then(default_sink_name),
+            Some(_) => {}
+        },
+    )?;
+    Ok(sink.take())
+}
+
+/// The `default` metadata key naming the default sink.
+const DEFAULT_SINK_KEY: &str = "default.audio.sink";
+
+/// The node name in a `default.audio.sink` value: `{"name":"<node name>"}`.
+fn default_sink_name(value: &str) -> Option<String> {
+    let rest = value
+        .split_once("\"name\"")?
+        .1
+        .trim_start()
+        .strip_prefix(':')?;
+    let rest = rest.trim_start().strip_prefix('"')?;
+    let mut name = String::new();
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return (!name.is_empty()).then_some(name),
+            // `\"` and `\\` as such; any other escape could not name a node as listed.
+            '\\' => match chars.next()? {
+                c @ ('"' | '\\') => name.push(c),
+                _ => return None,
+            },
+            c => name.push(c),
+        }
+    }
+    None
+}
+
+/// Hands the core-subject properties of the metadata called `name` to `apply` (`None`
+/// key: all removed). Connects, binds the metadata, waits for two round trips,
+/// disconnects; `what` names the read in a timeout error.
+fn core_metadata(
+    name: &'static str,
+    what: &'static str,
+    apply: impl FnMut(Option<&str>, Option<&str>) + 'static,
+) -> Result<(), AudioError> {
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(unavailable)?;
     let context = pw::context::ContextRc::new(&mainloop, None).map_err(unavailable)?;
     let core = context.connect_rc(None).map_err(unavailable)?;
     let registry = core.get_registry_rc().map_err(unavailable)?;
 
-    let settings = Rc::new(RefCell::new(ClockSettings::default()));
+    let apply = Rc::new(RefCell::new(apply));
     // The bound metadata and its listener: dropping them unbinds.
     let bound = Rc::new(RefCell::new(Vec::new()));
     let _registry_listener = registry
         .add_listener_local()
         .global({
             let registry = registry.downgrade();
-            let settings = Rc::clone(&settings);
             let bound = Rc::clone(&bound);
             move |global| {
                 if global.type_ != pw::types::ObjectType::Metadata {
                     return;
                 }
                 let Some(props) = global.props else { return };
-                if props.get("metadata.name") != Some("settings") {
+                if props.get("metadata.name") != Some(name) {
                     return;
                 }
                 let Some(registry) = registry.upgrade() else {
@@ -146,12 +204,12 @@ pub(crate) fn device_rate() -> Result<Option<u32>, AudioError> {
                 let Ok(metadata) = registry.bind::<pw::metadata::Metadata, _>(global) else {
                     return;
                 };
-                let settings = Rc::clone(&settings);
+                let apply = Rc::clone(&apply);
                 let listener = metadata
                     .add_listener_local()
                     .property(move |subject, key, _type, value| {
                         if subject == pw::core::PW_ID_CORE {
-                            settings.borrow_mut().set(key, value);
+                            (apply.borrow_mut())(key, value);
                         }
                         0
                     })
@@ -204,7 +262,7 @@ pub(crate) fn device_rate() -> Result<Option<u32>, AudioError> {
         let mainloop = mainloop.clone();
         let error = Rc::clone(&error);
         move |_| {
-            *error.borrow_mut() = Some("timed out reading the clock rate".to_owned());
+            *error.borrow_mut() = Some(format!("timed out {what}"));
             mainloop.quit();
         }
     });
@@ -215,7 +273,7 @@ pub(crate) fn device_rate() -> Result<Option<u32>, AudioError> {
     if let Some(message) = error.take() {
         return Err(AudioError::Unavailable(format!("PipeWire: {message}")));
     }
-    Ok(settings.borrow().rate())
+    Ok(())
 }
 
 /// The clock keys of the PipeWire `settings` metadata.
@@ -716,6 +774,22 @@ mod tests {
             ]
         );
         assert_eq!(channel_layout(6).len(), 6);
+    }
+
+    #[test]
+    fn the_default_sink_name_is_read_from_its_json_value() {
+        assert_eq!(
+            default_sink_name(r#"{ "name": "alsa_output.usb-headset.analog-stereo" }"#).as_deref(),
+            Some("alsa_output.usb-headset.analog-stereo")
+        );
+        assert_eq!(
+            default_sink_name(r#"{"name":"a\"b"}"#).as_deref(),
+            Some("a\"b")
+        );
+        assert_eq!(default_sink_name(r#"{"name":""}"#), None);
+        assert_eq!(default_sink_name(r#"{"name":"a\u00e9"}"#), None);
+        assert_eq!(default_sink_name("{}"), None);
+        assert_eq!(default_sink_name(r#"{"name":"cut"#), None);
     }
 
     #[test]

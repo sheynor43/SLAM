@@ -30,7 +30,7 @@ use slam_ui::hud_layout::Builtin;
 use slam_ui::settings_screen::icons::Icon;
 use slam_ui::song_select::DifficultyInfo;
 use slam_ui::theme::{Animations, ColourScheme, UI_SCALE_RANGE};
-use slam_ui::toolbar::{PinnedStyle, ToolbarStyle, ToolbarVisibility};
+use slam_ui::toolbar::{PinnedStyle, ToolbarPlayer, ToolbarStyle, ToolbarVisibility};
 use slam_ui::volume::{Edge, MeterStyle};
 use slam_ui::widgets::{ButtonIcon, MAX_SEGMENTS};
 
@@ -393,6 +393,11 @@ pub enum Row {
     /// the computed text (see [`latency_text`]).
     BufferLatency,
     GlobalOffset,
+    /// The line under the offset: the output device whose offset the slider edits
+    /// (ADR-0231); its name is the computed text.
+    OffsetDevice,
+    /// Each output device has its own offset (ADR-0231).
+    OffsetPerDevice,
     /// The button that opens the key bindings page (ADR-0210); its summary counts the
     /// actions and the conflicts.
     KeyBindings,
@@ -454,11 +459,21 @@ pub enum Row {
     VolumeMeter,
     ToolbarEditorHelp,
     ToolbarEditor,
+    /// Items dropped on the toolbar snap to a grid (ADR-0235).
+    ToolbarGridSnap,
+    /// The grid's step (ADR-0235).
+    ToolbarGridSize,
+    /// Puts the toolbar's items back to the default arrangement (ADR-0235).
+    ToolbarResetLayout,
     /// The menus' top toolbar appearance (ADR-0218).
     ToolbarStyle,
     ToolbarVisibility,
     /// How settings pinned to the toolbar are shown (ADR-0218).
     PinnedStyle,
+    /// How the toolbar's music player shows itself: a button or a pill (ADR-0232).
+    ToolbarPlayer,
+    /// How big the player is in the bar (ADR-0233).
+    ToolbarPlayerScale,
     /// Toolbar transparency in Glass mode (ADR-0218).
     ToolbarTransparency,
     /// Toolbar background blur in Glass mode (ADR-0218).
@@ -645,7 +660,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 165] = [
+    pub const ALL: [Row; 172] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -661,6 +676,8 @@ impl Row {
         Row::BufferFrames,
         Row::BufferLatency,
         Row::GlobalOffset,
+        Row::OffsetDevice,
+        Row::OffsetPerDevice,
         Row::KeyBindings,
         Row::ConfigureTablet,
         Row::MouseButtons,
@@ -704,9 +721,14 @@ impl Row {
         Row::VolumeMeter,
         Row::ToolbarEditorHelp,
         Row::ToolbarEditor,
+        Row::ToolbarGridSnap,
+        Row::ToolbarGridSize,
+        Row::ToolbarResetLayout,
         Row::ToolbarStyle,
         Row::ToolbarVisibility,
         Row::PinnedStyle,
+        Row::ToolbarPlayer,
+        Row::ToolbarPlayerScale,
         Row::ToolbarTransparency,
         Row::ToolbarBlur,
         Row::ToolbarHeight,
@@ -890,11 +912,13 @@ impl Row {
             Row::DisableWinKey => WIN_KEY_ROW,
             Row::MenuCursorSpin
             | Row::BufferLatency
+            | Row::OffsetDevice
             | Row::SkinPreview
             | Row::SkinActions
             | Row::NotFullscreenNote
             | Row::ToolbarEditor
             | Row::ToolbarEditorHelp
+            | Row::ToolbarResetLayout
             | Row::ResetAll
             | Row::ResetKeys
             | Row::OpenDataFolder
@@ -944,15 +968,18 @@ impl Row {
             Row::PositionalHitsoundsLevel => Some("settings-audio-positional-hitsounds-level-hint"),
             Row::Backend => Some("settings-audio-backend-hint"),
             Row::GlobalOffset => Some("settings-offset-global-hint"),
+            Row::OffsetPerDevice => Some("settings-offset-per-device-hint"),
             Row::MouseButtons => Some("settings-keys-mouse-buttons-hint"),
             Row::HighPrecisionMouse => Some("settings-input-high-precision-hint"),
             Row::MouseSideButtons => Some("settings-input-mouse-side-buttons-hint"),
             Row::VolumeOverlay => Some("settings-general-volume-overlay-hint"),
             Row::VolumeMeter => Some("settings-general-volume-meter-hint"),
             Row::Design => Some("settings-general-design-hint"),
+            Row::ToolbarGridSnap => Some("settings-toolbar-grid-snap-hint"),
             Row::ToolbarStyle => Some("settings-general-toolbar-style-hint"),
             Row::ToolbarVisibility => Some("settings-general-toolbar-visibility-hint"),
             Row::PinnedStyle => Some("settings-general-pinned-style-hint"),
+            Row::ToolbarPlayer => Some("settings-general-toolbar-player-hint"),
             Row::ToolbarTransparency => Some("settings-general-toolbar-transparency-hint"),
             Row::ToolbarBlur => Some("settings-general-toolbar-blur-hint"),
             Row::ToolbarShadowStrength => Some("settings-general-toolbar-shadow-strength-hint"),
@@ -1017,7 +1044,7 @@ impl Row {
             Row::UpdatesInstall => Icon::Plus,
             Row::UpdatesRestart => Icon::Power,
             Row::UpdatesPage => Icon::Feedback,
-            Row::ResetKeys | Row::ResetAll => Icon::Reset,
+            Row::ResetKeys | Row::ResetAll | Row::ToolbarResetLayout => Icon::Reset,
             Row::SkinBuilder => Icon::Skin,
             Row::HudLayouts => Icon::Layout,
             Row::FeedbackBug => Icon::Bug,
@@ -1080,7 +1107,7 @@ impl Row {
             Row::Backend | Row::Device | Row::BufferFrames | Row::BufferLatency => {
                 "settings-group-device"
             }
-            Row::GlobalOffset => "settings-group-offset",
+            Row::GlobalOffset | Row::OffsetDevice | Row::OffsetPerDevice => "settings-group-offset",
             Row::KeyBindings => "settings-group-bindings",
             Row::ConfigureTablet => "settings-group-tablet-configure",
             Row::Design => "settings-group-design",
@@ -1120,10 +1147,16 @@ impl Row {
             | Row::ColourScheme
             | Row::VolumeOverlay
             | Row::VolumeMeter => "settings-group-menu",
-            Row::ToolbarEditorHelp | Row::ToolbarEditor => "settings-group-toolbar-layout",
+            Row::ToolbarEditorHelp
+            | Row::ToolbarEditor
+            | Row::ToolbarGridSnap
+            | Row::ToolbarGridSize
+            | Row::ToolbarResetLayout => "settings-group-toolbar-layout",
             Row::ToolbarStyle
             | Row::ToolbarVisibility
             | Row::PinnedStyle
+            | Row::ToolbarPlayer
+            | Row::ToolbarPlayerScale
             | Row::ToolbarTransparency
             | Row::ToolbarBlur
             | Row::ToolbarHeight
@@ -1234,7 +1267,7 @@ impl Row {
             | Row::Device
             | Row::BufferFrames
             | Row::BufferLatency => section::AUDIO,
-            Row::GlobalOffset => section::OFFSET,
+            Row::GlobalOffset | Row::OffsetDevice | Row::OffsetPerDevice => section::OFFSET,
             Row::KeyBindings
             | Row::ConfigureTablet
             | Row::MouseButtons
@@ -1278,6 +1311,8 @@ impl Row {
             | Row::ToolbarStyle
             | Row::ToolbarVisibility
             | Row::PinnedStyle
+            | Row::ToolbarPlayer
+            | Row::ToolbarPlayerScale
             | Row::ToolbarTransparency
             | Row::ToolbarBlur
             | Row::ToolbarHeight
@@ -1292,6 +1327,9 @@ impl Row {
             | Row::ToolbarShadowStrength
             | Row::ToolbarEditorHelp
             | Row::ToolbarEditor
+            | Row::ToolbarGridSnap
+            | Row::ToolbarGridSize
+            | Row::ToolbarResetLayout
             | Row::ColourScheme
             | Row::VolumeOverlay
             | Row::VolumeMeter
@@ -1408,6 +1446,8 @@ impl Row {
             Row::BufferFrames => "settings-audio-buffer",
             Row::BufferLatency => "settings-audio-latency-note",
             Row::GlobalOffset => "settings-offset-global",
+            Row::OffsetDevice => "settings-offset-device-note",
+            Row::OffsetPerDevice => "settings-offset-per-device",
             Row::KeyBindings => "settings-keys-edit-bindings",
             Row::ConfigureTablet => "settings-tablet-configure",
             Row::Design => "settings-general-design",
@@ -1443,6 +1483,8 @@ impl Row {
             Row::ToolbarStyle => "settings-general-toolbar-style",
             Row::ToolbarVisibility => "settings-general-toolbar-visibility",
             Row::PinnedStyle => "settings-general-pinned-style",
+            Row::ToolbarPlayer => "settings-general-toolbar-player",
+            Row::ToolbarPlayerScale => "settings-general-toolbar-player-scale",
             Row::ToolbarTransparency => "settings-general-toolbar-transparency",
             Row::ToolbarBlur => "settings-general-toolbar-blur",
             Row::ToolbarHeight => "settings-general-toolbar-height",
@@ -1457,6 +1499,9 @@ impl Row {
             Row::ToolbarShadowStrength => "settings-general-toolbar-shadow-strength",
             Row::ToolbarEditorHelp => "settings-toolbar-editor-help",
             Row::ToolbarEditor => "settings-toolbar-editor",
+            Row::ToolbarGridSnap => "settings-toolbar-grid-snap",
+            Row::ToolbarGridSize => "settings-toolbar-grid-size",
+            Row::ToolbarResetLayout => "settings-toolbar-reset-layout",
             Row::Effects => "settings-general-effects",
             Row::Parallax => "settings-general-parallax",
             Row::ParallaxEnabled => "settings-general-parallax-enabled",
@@ -1605,6 +1650,17 @@ pub struct Rows {
     grows: Vec<Grow>,
     /// Per dropdown row: the cells its box grows by for each option shown.
     option_grows: Vec<Arc<[u8]>>,
+    /// The output device the offset row edits (ADR-0231); empty key until an output opened.
+    output_device: OutputDevice,
+}
+
+/// The output that is open: the key its offset is saved under and the name to show.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OutputDevice {
+    /// `<backend>:<id>`; empty before the first output opened.
+    pub key: Arc<str>,
+    /// The backend's name for the device, if it listed it.
+    pub name: Option<Arc<str>>,
 }
 
 /// An option of the output device row (#286).
@@ -1713,6 +1769,14 @@ fn pinned_style_key(style: PinnedStyle) -> &'static str {
         PinnedStyle::Chips => "settings-option-pinned-style-chips",
         PinnedStyle::Menu => "settings-option-pinned-style-menu",
         PinnedStyle::Slider => "settings-option-pinned-style-slider",
+    }
+}
+
+fn toolbar_player_key(player: ToolbarPlayer) -> &'static str {
+    match player {
+        ToolbarPlayer::Button => "settings-option-toolbar-player-button",
+        ToolbarPlayer::Pill => "settings-option-toolbar-player-pill",
+        ToolbarPlayer::Off => "settings-option-toolbar-player-off",
     }
 }
 
@@ -1959,7 +2023,50 @@ impl Rows {
             short_hints: Vec::new(),
             grows: Vec::new(),
             option_grows: Vec::new(),
+            output_device: OutputDevice::default(),
         }
+    }
+
+    /// The output device the offset row edits.
+    pub fn output_device(&self) -> &OutputDevice {
+        &self.output_device
+    }
+
+    /// Tells which output device is open (ADR-0231): the offset row edits its entry.
+    pub fn set_output_device(&mut self, device: OutputDevice) {
+        self.output_device = device;
+    }
+
+    /// The key the offset row edits an entry of, when each device has its own offset and an
+    /// output is open.
+    fn own_offset_key(&self, settings: &Settings) -> Option<&str> {
+        (settings.timing.offset_per_device && !self.output_device.key.is_empty())
+            .then(|| &*self.output_device.key)
+    }
+
+    /// The offset the slider shows: the open device's, else the global one.
+    fn shown_offset(&self, settings: &Settings) -> f64 {
+        match self.own_offset_key(settings) {
+            Some(key) => settings.timing.effective_offset(key),
+            None => settings.timing.global_offset_ms,
+        }
+    }
+
+    /// The text under the offset row: the device it edits.
+    pub fn offset_device_text(&self, localizer: &Localizer) -> String {
+        let device = &self.output_device;
+        let name: String = match (&device.name, device.key.split_once(':')) {
+            (Some(name), _) => name.to_string(),
+            (None, Some((_, "default"))) | (None, None) => localizer
+                .format("settings-offset-device-default", None)
+                .into_owned(),
+            (None, Some((_, id))) => id.to_owned(),
+        };
+        let mut args = FluentArgs::new();
+        args.set("device", name);
+        localizer
+            .format("settings-offset-device", Some(&args))
+            .into_owned()
     }
 
     /// The value of the row `row` (a screen row index) in the default settings, if it is one
@@ -2038,6 +2145,11 @@ impl Rows {
 
     /// Whether screen row `row` has a default and `settings` hold another value for it.
     pub fn is_changed(&self, row: usize, settings: &Settings) -> bool {
+        if Row::ALL.get(row) == Some(&Row::GlobalOffset)
+            && let Some(key) = self.own_offset_key(settings)
+        {
+            return settings.timing.device_offsets.contains_key(key);
+        }
         let Some(default) = self.default_value(row) else {
             return false;
         };
@@ -2056,8 +2168,20 @@ impl Rows {
     /// row has a default.
     pub fn reset(&self, settings: &mut Settings, row: usize) -> Option<RowValue> {
         let value = self.default_value(row)?;
+        Some(self.apply_reset(settings, row, value))
+    }
+
+    /// Puts the default `value` of screen row `row` in. The offset of a device goes back to
+    /// the global one by removing its entry (ADR-0231). The value the row now has.
+    pub fn apply_reset(&self, settings: &mut Settings, row: usize, value: RowValue) -> RowValue {
+        if Row::ALL.get(row) == Some(&Row::GlobalOffset)
+            && let Some(key) = self.own_offset_key(settings).map(str::to_owned)
+        {
+            settings.timing.device_offsets.remove(&key);
+            return RowValue::Slider(settings.timing.global_offset_ms);
+        }
         self.apply(settings, row, value);
-        Some(value)
+        value
     }
 
     /// The rows with the output devices the backend lists, `saved` being the chosen one
@@ -2322,7 +2446,7 @@ impl Rows {
         }
         match row {
             // Dangerous: a hold confirms them (ADR-0210).
-            Row::ResetKeys | Row::ResetAll => RowKind::Hold,
+            Row::ResetKeys | Row::ResetAll | Row::ToolbarResetLayout => RowKind::Hold,
             Row::KeyBindings => RowKind::Nav,
             Row::ConfigureTablet => RowKind::NavTo {
                 page: slam_ui::settings_screen::TABLET_SECTION,
@@ -2346,7 +2470,10 @@ impl Rows {
                 Channel::ALL.len(),
                 Channel::ALL.iter().position(|c| *c == s.updates.channel),
             ),
-            Row::NotFullscreenNote | Row::BufferLatency | Row::ToolbarEditorHelp => RowKind::Note,
+            Row::NotFullscreenNote
+            | Row::BufferLatency
+            | Row::OffsetDevice
+            | Row::ToolbarEditorHelp => RowKind::Note,
             Row::SkinPreview | Row::ToolbarEditor => RowKind::Strip,
             Row::SkinActions => RowKind::SkinActions,
             Row::UpdatesVersion => RowKind::Status {
@@ -2588,6 +2715,12 @@ impl Rows {
                     .iter()
                     .position(|style| *style == s.general.pinned_style),
             ),
+            Row::ToolbarPlayer => choice(
+                ToolbarPlayer::ALL.len(),
+                ToolbarPlayer::ALL
+                    .iter()
+                    .position(|player| *player == s.general.toolbar_player),
+            ),
             Row::ToolbarTransparency => normalized_percent_slider(s.general.toolbar_transparency),
             Row::ToolbarBlur => normalized_percent_slider(s.general.toolbar_blur),
             Row::ToolbarHeight => pixel_slider(28.0, 80.0, s.general.toolbar_height),
@@ -2597,6 +2730,13 @@ impl Rows {
                 step: 1.0,
                 value: (s.general.toolbar_icon_size * 100.0).round(),
             },
+            Row::ToolbarGridSnap => RowKind::Toggle {
+                value: s.general.toolbar_grid_snap,
+            },
+            Row::ToolbarGridSize => pixel_slider(4.0, 64.0, s.general.toolbar_grid_size),
+            Row::ToolbarPlayerScale => {
+                toolbar_size_slider(s.general.toolbar_player_scale, 75.0, 150.0)
+            }
             Row::ToolbarChipWidth => toolbar_size_slider(s.general.toolbar_chip_width, 60.0, 200.0),
             Row::ToolbarPopupWidth => {
                 toolbar_size_slider(s.general.toolbar_popup_width, 70.0, 160.0)
@@ -2657,7 +2797,10 @@ impl Rows {
                 min: *Timing::OFFSET_RANGE.start(),
                 max: *Timing::OFFSET_RANGE.end(),
                 step: 1.0,
-                value: s.timing.global_offset_ms,
+                value: self.shown_offset(s),
+            },
+            Row::OffsetPerDevice => RowKind::Toggle {
+                value: s.timing.offset_per_device,
             },
             Row::MouseButtons => RowKind::Toggle {
                 value: s.gameplay.mouse_buttons,
@@ -2899,8 +3042,16 @@ impl Rows {
                 );
             }
             (Row::GlobalOffset, RowValue::Slider(v)) => {
-                settings.timing.global_offset_ms = v.round();
+                let ms = v.round();
+                match self.own_offset_key(settings) {
+                    // The first edit makes the device's entry (ADR-0231).
+                    Some(key) => {
+                        settings.timing.device_offsets.insert(key.to_owned(), ms);
+                    }
+                    None => settings.timing.global_offset_ms = ms,
+                }
             }
+            (Row::OffsetPerDevice, RowValue::Toggle(v)) => settings.timing.offset_per_device = v,
             (Row::MouseButtons, RowValue::Toggle(v)) => settings.gameplay.mouse_buttons = v,
             (Row::HighPrecisionMouse, RowValue::Toggle(v)) => {
                 settings.input.high_precision_mouse = v;
@@ -2970,6 +3121,11 @@ impl Rows {
                     settings.general.pinned_style = *style;
                 }
             }
+            (Row::ToolbarPlayer, RowValue::Choice(i)) => {
+                if let Some(player) = ToolbarPlayer::ALL.get(i) {
+                    settings.general.toolbar_player = *player;
+                }
+            }
             (Row::ToolbarTransparency, RowValue::Slider(v)) => {
                 settings.general.toolbar_transparency = normalized_percent_from_slider(v);
             }
@@ -2981,6 +3137,13 @@ impl Rows {
             }
             (Row::ToolbarIconSize, RowValue::Slider(v)) => {
                 settings.general.toolbar_icon_size = (v.round() / 100.0).clamp(0.25, 0.85);
+            }
+            (Row::ToolbarGridSnap, RowValue::Toggle(v)) => settings.general.toolbar_grid_snap = v,
+            (Row::ToolbarGridSize, RowValue::Slider(v)) => {
+                settings.general.toolbar_grid_size = v.round().clamp(4.0, 64.0);
+            }
+            (Row::ToolbarPlayerScale, RowValue::Slider(v)) => {
+                settings.general.toolbar_player_scale = (v.round() / 100.0).clamp(0.75, 1.5);
             }
             (Row::ToolbarChipWidth, RowValue::Slider(v)) => {
                 settings.general.toolbar_chip_width = (v.round() / 100.0).clamp(0.60, 2.00);
@@ -3302,6 +3465,23 @@ impl Rows {
                 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Overlays/Settings/Sections/Graphics/LayoutSettings.cs (updateDisplaySettingsVisibility, updateScreenModeWarning)
                 Row::NotFullscreenNote => screen.set_hidden(i, mode == WindowMode::Fullscreen),
                 Row::MinimiseOnFocusLoss => screen.set_hidden(i, mode != WindowMode::Fullscreen),
+                // The slider follows the device that plays and the flag (ADR-0231); a drag's
+                // fractions are the same whole millisecond.
+                Row::GlobalOffset => {
+                    let shown = self.shown_offset(settings);
+                    if let Some(RowWidget::Slider(slider)) = screen.widget(i)
+                        && (slider.value() - shown).abs() >= 0.5
+                    {
+                        screen.set_value(i, RowValue::Slider(shown));
+                    }
+                }
+                Row::OffsetDevice => screen.set_hidden(i, self.own_offset_key(settings).is_none()),
+                // Without the snap there is no grid to size (ADR-0235).
+                Row::ToolbarGridSize => screen.set_hidden(i, !settings.general.toolbar_grid_snap),
+                // Nothing to size when the player is off the bar (ADR-0233).
+                Row::ToolbarPlayerScale => {
+                    screen.set_hidden(i, settings.general.toolbar_player == ToolbarPlayer::Off)
+                }
                 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Overlays/Settings/Sections/Gameplay/InputSettings.cs
                 Row::DisableWinKey => screen.set_hidden(i, !WIN_KEY_ROW),
                 Row::VideoDriver => screen.set_hidden(i, !VIDEO_DRIVER_ROW),
@@ -3437,6 +3617,10 @@ impl Rows {
                     Row::PinnedStyle => PinnedStyle::ALL
                         .iter()
                         .map(|style| text(pinned_style_key(*style)))
+                        .collect(),
+                    Row::ToolbarPlayer => ToolbarPlayer::ALL
+                        .iter()
+                        .map(|player| text(toolbar_player_key(*player)))
                         .collect(),
                     Row::UpdatesChannel => Channel::ALL
                         .iter()
@@ -3575,6 +3759,7 @@ impl Rows {
                     | Row::ToolbarBlur
                     | Row::ToolbarShadowStrength
                     | Row::ToolbarIconSize
+                    | Row::ToolbarPlayerScale
                     | Row::ToolbarChipWidth
                     | Row::ToolbarPopupWidth
                     | Row::ToolbarPopupHeight
@@ -3590,7 +3775,8 @@ impl Rows {
                     | Row::ToolbarMarginTop
                     | Row::ToolbarMarginRight
                     | Row::ToolbarMarginBottom
-                    | Row::ToolbarMarginLeft => text("settings-unit-px"),
+                    | Row::ToolbarMarginLeft
+                    | Row::ToolbarGridSize => text("settings-unit-px"),
                     Row::Sensitivity | Row::CursorSize | Row::MenuCursorSize => {
                         text("settings-unit-times")
                     }
@@ -3600,6 +3786,7 @@ impl Rows {
                 let button = match row {
                     Row::ResetKeys => text("settings-keys-reset-button"),
                     Row::ResetAll => text("settings-general-reset-all-button"),
+                    Row::ToolbarResetLayout => text("settings-toolbar-reset-layout-button"),
                     Row::OpenDataFolder => text("settings-general-data-folder-button"),
                     Row::OpenLogFile => text("settings-general-log-file-button"),
                     // The placeholder of an empty folder.
@@ -3703,7 +3890,10 @@ impl Rows {
                     rate,
                     hint,
                     // The status line takes the state's text (ADR-0185).
-                    dynamic_label: matches!(row, Row::UpdatesStatus | Row::BufferLatency),
+                    dynamic_label: matches!(
+                        row,
+                        Row::UpdatesStatus | Row::BufferLatency | Row::OffsetDevice
+                    ),
                     picker: (*row == Row::Skin).then(|| skin_picker_labels(localizer)),
                 }
             })
@@ -3863,10 +4053,12 @@ pub fn round_for_save(settings: &mut Settings) {
         &mut settings.general.toolbar_chip_width,
         &mut settings.general.toolbar_popup_width,
         &mut settings.general.toolbar_popup_height,
+        &mut settings.general.toolbar_player_scale,
         &mut settings.general.animation_speed,
     ] {
         *volume = round_to(*volume, 2);
     }
+    settings.general.toolbar_grid_size = settings.general.toolbar_grid_size.round();
     settings.general.toolbar_height = settings.general.toolbar_height.round();
     settings.general.toolbar_margin_top = settings.general.toolbar_margin_top.round();
     settings.general.toolbar_margin_right = settings.general.toolbar_margin_right.round();
@@ -3876,6 +4068,9 @@ pub fn round_for_save(settings: &mut Settings) {
         round_to(f64::from(settings.audio.positional_hitsounds_level), 2) as f32;
     settings.input.sensitivity = InputSettings::clean_sensitivity(settings.input.sensitivity);
     settings.timing.global_offset_ms = settings.timing.global_offset_ms.round();
+    for ms in settings.timing.device_offsets.values_mut() {
+        *ms = ms.round();
+    }
     settings.song_select.set_height = settings.song_select.set_height.round();
     settings.song_select.difficulty_height = settings.song_select.difficulty_height.round();
 }
@@ -4122,6 +4317,28 @@ mod tests {
     }
 
     #[test]
+    fn the_grid_rows_follow_the_snap_and_the_reset_is_a_hold() {
+        let (rows, mut s) = rows();
+        assert!(s.general.toolbar_grid_snap);
+        assert!(!opened(&rows, &s).is_hidden(index(Row::ToolbarGridSize)));
+        rows.apply(&mut s, index(Row::ToolbarGridSnap), RowValue::Toggle(false));
+        assert!(!s.general.toolbar_grid_snap);
+        assert!(opened(&rows, &s).is_hidden(index(Row::ToolbarGridSize)));
+        // The step is whole units within 4 to 64.
+        for (value, want) in [(24.4, 24.0), (1.0, 4.0), (500.0, 64.0)] {
+            rows.apply(&mut s, index(Row::ToolbarGridSize), RowValue::Slider(value));
+            assert_eq!(s.general.toolbar_grid_size, want);
+        }
+        let specs = rows.specs(&s);
+        assert_eq!(specs[index(Row::ToolbarResetLayout)].kind, RowKind::Hold);
+        assert!(!Row::ToolbarResetLayout.pinnable());
+        assert_eq!(
+            Row::ToolbarGridSnap.group(),
+            "settings-group-toolbar-layout"
+        );
+    }
+
+    #[test]
     fn display_and_resolution_rows_hide_until_the_first_list() {
         let (rows, s) = rows();
         let screen = opened(&rows, &s);
@@ -4151,6 +4368,55 @@ mod tests {
         assert_eq!(shown(&s), [true, false, false]);
         s.window.mode = WindowMode::Fullscreen;
         assert_eq!(shown(&s), [true, true, false]);
+    }
+
+    #[test]
+    fn the_player_size_row_follows_the_player_and_hides_when_it_is_off() {
+        let (rows, mut s) = rows();
+        // The size slider sits right after the player's view row, in steps of 5 %.
+        assert_eq!(
+            index(Row::ToolbarPlayerScale),
+            index(Row::ToolbarPlayer) + 1
+        );
+        assert_eq!(
+            rows.specs(&s)[index(Row::ToolbarPlayerScale)].kind,
+            RowKind::Slider {
+                min: 75.0,
+                max: 150.0,
+                step: 5.0,
+                value: 100.0
+            }
+        );
+        for player in [
+            ToolbarPlayer::Pill,
+            ToolbarPlayer::Button,
+            ToolbarPlayer::Off,
+        ] {
+            s.general.toolbar_player = player;
+            let screen = opened(&rows, &s);
+            assert_eq!(
+                screen.is_hidden(index(Row::ToolbarPlayerScale)),
+                player == ToolbarPlayer::Off,
+                "{player:?}"
+            );
+        }
+        // The slider writes the multiplier, within its range.
+        for (value, want) in [(120.0, 1.2), (60.0, 0.75), (500.0, 1.5)] {
+            rows.apply(
+                &mut s,
+                index(Row::ToolbarPlayerScale),
+                RowValue::Slider(value),
+            );
+            assert!(
+                (s.general.toolbar_player_scale - want).abs() < 1e-9,
+                "{value}"
+            );
+        }
+        // The choice row lists the pill first and "off" last.
+        rows.apply(&mut s, index(Row::ToolbarPlayer), RowValue::Choice(2));
+        assert_eq!(s.general.toolbar_player, ToolbarPlayer::Off);
+        rows.apply(&mut s, index(Row::ToolbarPlayer), RowValue::Choice(0));
+        assert_eq!(s.general.toolbar_player, ToolbarPlayer::Pill);
     }
 
     #[test]
@@ -5177,6 +5443,8 @@ mod tests {
             Row::Animations,
             Row::ToolbarStyle,
             Row::PinnedStyle,
+            Row::ToolbarPlayer,
+            Row::ToolbarPlayerScale,
             Row::ToolbarTransparency,
             Row::ToolbarBlur,
             Row::ToolbarHeight,
@@ -5790,6 +6058,7 @@ mod tests {
             Row::Design,
             Row::ToolbarStyle,
             Row::PinnedStyle,
+            Row::ToolbarPlayer,
             Row::ToolbarTransparency,
             Row::ToolbarBlur,
             Row::ToolbarShadowStrength,
@@ -6315,6 +6584,110 @@ mod tests {
             icon(Row::FeedbackHome),
             Some(ButtonIcon::Msdf(Icon::Branch))
         );
+    }
+
+    fn out_dev(key: &str, name: Option<&str>) -> OutputDevice {
+        OutputDevice {
+            key: key.into(),
+            name: name.map(Into::into),
+        }
+    }
+
+    fn offset_of(rows: &Rows, s: &Settings) -> f64 {
+        match rows.kind(Row::GlobalOffset, s) {
+            RowKind::Slider { value, .. } => value,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_offset_row_edits_the_open_devices_entry() {
+        let (mut rows, mut s) = rows();
+        let (a, b) = (
+            out_dev("pipewire:a", Some("Headphones")),
+            out_dev("pipewire:b", None),
+        );
+        let at = index(Row::GlobalOffset);
+        rows.set_output_device(a.clone());
+        // The first edit creates the entry; the global offset stays.
+        rows.apply(&mut s, at, RowValue::Slider(20.0));
+        assert_eq!(s.timing.device_offsets.get("pipewire:a"), Some(&20.0));
+        assert_eq!(s.timing.global_offset_ms, 0.0);
+        assert_eq!(s.timing.effective_offset(&a.key), 20.0);
+        assert_eq!(offset_of(&rows, &s), 20.0);
+        // The other device has no entry: the global offset.
+        rows.set_output_device(b.clone());
+        assert_eq!(s.timing.effective_offset(&b.key), 0.0);
+        assert_eq!(offset_of(&rows, &s), 0.0);
+        assert!(!rows.is_changed(at, &s));
+        // Back: the entry again, and it survives a save and a load.
+        rows.set_output_device(a.clone());
+        assert_eq!(s.timing.effective_offset(&a.key), 20.0);
+        assert!(rows.is_changed(at, &s));
+        let loaded = crate::settings::file::from_toml_str(
+            &crate::settings::file::to_toml_string(&s).unwrap(),
+        );
+        assert_eq!(loaded.settings.timing.effective_offset(&a.key), 20.0);
+        assert_eq!(loaded.settings.timing.effective_offset(&b.key), 0.0);
+    }
+
+    #[test]
+    fn with_the_flag_off_the_offset_row_edits_the_global_offset() {
+        let (mut rows, mut s) = rows();
+        rows.set_output_device(out_dev("pipewire:a", None));
+        rows.apply(&mut s, index(Row::OffsetPerDevice), RowValue::Toggle(false));
+        rows.apply(&mut s, index(Row::GlobalOffset), RowValue::Slider(7.0));
+        assert_eq!(s.timing.global_offset_ms, 7.0);
+        assert!(s.timing.device_offsets.is_empty());
+        assert_eq!(offset_of(&rows, &s), 7.0);
+        // Without an open output the global offset is edited too.
+        let (rows, mut s) = (Rows::new(&s), Settings::default());
+        rows.apply(&mut s, index(Row::GlobalOffset), RowValue::Slider(3.0));
+        assert_eq!(s.timing.global_offset_ms, 3.0);
+    }
+
+    #[test]
+    fn resetting_the_offset_row_removes_the_devices_entry() {
+        let (mut rows, mut s) = rows();
+        let at = index(Row::GlobalOffset);
+        s.timing.global_offset_ms = 4.0;
+        rows.set_output_device(out_dev("pipewire:a", None));
+        rows.apply(&mut s, at, RowValue::Slider(-9.0));
+        assert_eq!(rows.reset(&mut s, at), Some(RowValue::Slider(4.0)));
+        assert!(s.timing.device_offsets.is_empty());
+        assert_eq!(offset_of(&rows, &s), 4.0);
+        assert_eq!(s.timing.global_offset_ms, 4.0);
+        assert!(!rows.is_changed(at, &s));
+    }
+
+    #[test]
+    fn the_device_line_names_the_device_and_shows_only_with_the_flag() {
+        let (mut rows, mut s) = rows();
+        let localizer = Localizer::builtin().unwrap();
+        rows.set_output_device(out_dev("pipewire:a", Some("Headphones")));
+        assert!(rows.offset_device_text(&localizer).contains("Headphones"));
+        rows.set_output_device(out_dev("pipewire:x.y", None));
+        assert!(rows.offset_device_text(&localizer).contains("x.y"));
+        rows.set_output_device(out_dev("pipewire:default", None));
+        assert!(
+            rows.offset_device_text(&localizer)
+                .contains("System default")
+        );
+        let mut screen = SettingsScreen::new(&rows.specs(&s), SECTIONS);
+        let at = index(Row::OffsetDevice);
+        rows.refresh(&mut screen, &s);
+        assert!(!screen.is_hidden(at));
+        s.timing.offset_per_device = false;
+        rows.refresh(&mut screen, &s);
+        assert!(screen.is_hidden(at));
+    }
+
+    #[test]
+    fn device_offsets_are_rounded_on_save() {
+        let mut s = Settings::default();
+        s.timing.device_offsets.insert("pipewire:a".into(), 12.4);
+        round_for_save(&mut s);
+        assert_eq!(s.timing.device_offsets["pipewire:a"], 12.0);
     }
 }
 

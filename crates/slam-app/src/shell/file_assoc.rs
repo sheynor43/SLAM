@@ -62,6 +62,10 @@ impl ShellState {
     /// Makes the offer once it is due and takes what the thread answered. Allocates only
     /// when an answer or the offer comes.
     pub(super) fn tick_file_assoc(&mut self, now_ns: u64) {
+        // Accepted before it was shown (from the settings, say): nothing left to offer.
+        if self.assoc.offer_due && self.settings.general.file_associations {
+            self.assoc.offer_due = false;
+        }
         if self.assoc.offer_due && !matches!(self.stack.top(), AppScreen::Play(_)) {
             self.assoc.offer_due = false;
             self.toast

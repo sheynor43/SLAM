@@ -24,6 +24,15 @@ pub(crate) const PREV: Icon = Icon::Prev;
 /// Triangle pointing right and a bar.
 pub(crate) const NEXT: Icon = Icon::Next;
 
+/// Two crossing arrows (the player's shuffle).
+pub(crate) const SHUFFLE: Icon = Icon::Shuffle;
+/// Two arrows chasing each other (the player's repeat).
+pub(crate) const REPEAT: Icon = Icon::Repeat;
+/// The repeat arrows with a "1" (repeat the track).
+pub(crate) const REPEAT_ONE: Icon = Icon::RepeatOne;
+/// A bulleted list (the player's queue).
+pub(crate) const QUEUE: Icon = Icon::Queue;
+
 /// Number of section icons: one per section.
 pub const ICONS: usize = 10;
 

@@ -12,6 +12,12 @@ pub fn ease_out_cubic(t: f32) -> f32 {
     1.0 - inv * inv * inv
 }
 
+/// Cubic ease-in: gentle start, fast finish. `t` is clamped to `0 ..= 1`.
+pub fn ease_in_cubic(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * t
+}
+
 /// Quadratic ease-out. `t` is clamped to `0 ..= 1`.
 pub fn ease_out_quad(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);

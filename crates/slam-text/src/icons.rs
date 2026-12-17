@@ -660,11 +660,23 @@ pub enum Icon {
     Link,
     /// Monitor.
     Monitor,
+    /// Two crossing arrows.
+    Shuffle,
+    /// Two arrows chasing each other.
+    Repeat,
+    /// The same with a "1" inside.
+    RepeatOne,
+    /// Bulleted list.
+    Queue,
+    /// List lines with a note.
+    Playlist,
+    /// Six dots to drag by.
+    Handle,
 }
 
 impl Icon {
     /// Every icon, by glyph id.
-    pub const ALL: [Icon; 52] = [
+    pub const ALL: [Icon; 58] = [
         Icon::Audio,
         Icon::Offset,
         Icon::Keys,
@@ -717,6 +729,12 @@ impl Icon {
         Icon::Layers,
         Icon::Link,
         Icon::Monitor,
+        Icon::Shuffle,
+        Icon::Repeat,
+        Icon::RepeatOne,
+        Icon::Queue,
+        Icon::Playlist,
+        Icon::Handle,
     ];
 
     /// The glyph id of this icon.
@@ -806,6 +824,21 @@ impl Icon {
             Icon::Layers => c.path("m12 4 9 5-9 5-9-5 9-5Zm-8 9 8 4 8-4M4 17l8 4 8-4"),
             Icon::Link => c.path("m9 15 6-6m-9 7-1 1a3 3 0 0 0 4 4l4-4m-2-10 4-4a3 3 0 0 1 4 4l-1 1"),
             Icon::Monitor => monitor(&mut c),
+            Icon::Shuffle => {
+                c.path("M3 7h3.5c4 0 5 10 11 10H20M3 17h3.5c4 0 5-10 11-10H20");
+                c.path("M18.5 14.5L21 17l-2.5 2.5M18.5 4.5L21 7l-2.5 2.5");
+            }
+            Icon::Repeat => repeat(&mut c),
+            Icon::RepeatOne => {
+                repeat(&mut c);
+                c.path("M11 10.5l1.5-1V14.5");
+            }
+            Icon::Queue => c.path("M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"),
+            Icon::Playlist => {
+                c.path("M3 6h12M3 11h12M3 16h6M19 6v11");
+                c.ring(16.5, 17.0, 2.5);
+            }
+            Icon::Handle => c.path("M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"),
         }
         c
     }
@@ -955,6 +988,11 @@ fn skip(c: &mut Canvas, next: bool) {
     } else {
         c.path("M19 4.5L9 12l10 7.5zM5 5v14");
     }
+}
+
+fn repeat(c: &mut Canvas) {
+    c.path("M4 11V9a3 3 0 0 1 3-3h12.5M17 3l3 3-3 3");
+    c.path("M20 13v2a3 3 0 0 1-3 3H4.5M7 21l-3-3 3-3");
 }
 
 fn pin(c: &mut Canvas) {

@@ -11,7 +11,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_FAILED, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_NOT_FOUND, HANDLE, WAIT_FAILED, WAIT_OBJECT_0,
+};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED, AUDCLNT_E_DEVICE_INVALIDATED,
     AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
@@ -31,7 +33,7 @@ use windows::Win32::System::Threading::{
     AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW,
     WaitForSingleObject,
 };
-use windows::core::{HSTRING, Interface, PWSTR, w};
+use windows::core::{HRESULT, HSTRING, Interface, PWSTR, w};
 
 use super::{
     CALIBRATION_EVENTS, CALIBRATION_WARMUP, EnginePeriods, MAX_EXCLUSIVE_ATTEMPTS, SampleFormat,
@@ -447,6 +449,35 @@ fn endpoint(id: Option<&str>) -> windows::core::Result<IMMDevice> {
             None => enumerator.GetDefaultAudioEndpoint(eRender, eConsole),
         }
     }
+}
+
+/// Endpoint id of the default render device (ADR-0231). Runs COM on a short-lived thread
+/// like [`devices`].
+pub(crate) fn default_device() -> Result<Option<String>, AudioError> {
+    thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let _com = Com::init().map_err(unavailable)?;
+                // The console role, as `open_output` takes for no device: the key names the
+                // device that plays.
+                let device = match endpoint(None) {
+                    // No render endpoint at all: nothing to name.
+                    Err(e) if e.code() == HRESULT::from_win32(ERROR_NOT_FOUND.0) => {
+                        return Ok(None);
+                    }
+                    found => found.map_err(unavailable)?,
+                };
+                // SAFETY: COM call on a valid device; the id is freed by `take_pwstr`.
+                let id = take_pwstr(unsafe { device.GetId() }.map_err(unavailable)?);
+                Ok((!id.is_empty()).then_some(id))
+            })
+            .join()
+            .unwrap_or_else(|_| {
+                Err(AudioError::Unavailable(
+                    "WASAPI: reading the default device panicked".to_owned(),
+                ))
+            })
+    })
 }
 
 /// Rate of the engine's mix format on `device` (ADR-0102): what Shared and LowLatency

@@ -10,6 +10,7 @@ pub mod intro;
 pub mod layout_swap;
 pub mod menu;
 pub mod player_loader;
+pub mod popup_motion;
 pub mod results;
 pub mod screen;
 pub mod scrollbar;

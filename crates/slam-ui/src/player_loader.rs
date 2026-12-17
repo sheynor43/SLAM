@@ -503,6 +503,12 @@ impl PlayerLoaderView {
         }
     }
 
+    /// Takes another interface scale (ADR-0230); the texts are laid out again at the next
+    /// `push`, which sees the scale changed. Nothing when it is the one in force.
+    pub fn set_ui_scale(&mut self, ui_scale: f32) {
+        self.theme.set_ui_scale(ui_scale);
+    }
+
     /// Takes another theme; the texts are laid out again.
     pub fn set_theme(&mut self, theme: Theme) {
         self.theme = theme;

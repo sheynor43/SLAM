@@ -182,8 +182,10 @@ pub fn interface_views(
                 pinned: text("toolbar-pinned"),
                 edit_pins: text("toolbar-edit-pins"),
                 notifications: text("toolbar-notifications"),
+                source_menu: text("player-source-menu-music"),
                 value_on: text("toolbar-value-on"),
                 value_off: text("toolbar-value-off"),
+                panel: slam_ui::toolbar::PanelLabels::from_localizer(localizer),
             },
         ),
         loader: slam_ui::player_loader::PlayerLoaderView::new(
@@ -501,12 +503,13 @@ impl AppliedLanguage {
 
     /// Switches the localizer when `settings` (with the settings screen's edits) name another
     /// language and asks for views laid out in it, with the settings screen showing `rows`;
-    /// asks for views also when they name another colour scheme or menu scale (ADR-0117,
-    /// ADR-0118). Allocates only on a switch, which follows the player's pick.
+    /// asks for views also when they name another colour scheme (ADR-0117); a menu scale
+    /// alone asks for none, the views follow it per frame (ADR-0230).
+    /// Allocates only on a switch, which follows the player's pick.
     /// Returns whether the language switched.
     pub fn apply(&mut self, settings: &Settings, rows: &Rows, theme: Theme) -> bool {
         let mut switched = false;
-        let restyled = theme != self.theme || settings.gameplay.rules != self.rules;
+        let restyled = !theme.same_style(&self.theme) || settings.gameplay.rules != self.rules;
         self.theme = theme;
         self.rules = settings.gameplay.rules;
         if settings.general.language != self.applied {

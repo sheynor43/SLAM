@@ -829,6 +829,12 @@ impl VolumeView {
         self.theme = theme;
     }
 
+    /// Takes another interface scale (ADR-0230); the texts are laid out again at the next
+    /// `push`, which sees the scale changed. Nothing when it is the one in force.
+    pub fn set_ui_scale(&mut self, ui_scale: f32) {
+        self.theme.set_ui_scale(ui_scale);
+    }
+
     /// Lays the texts out for a window `height` pixels high ahead of its first frame there,
     /// with the longest value a meter can show, so that the frames do not allocate.
     /// Allocates: call it off the hot paths.

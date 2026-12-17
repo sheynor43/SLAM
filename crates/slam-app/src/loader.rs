@@ -122,6 +122,11 @@ pub enum Trash {
     Music(MusicEvent),
     /// A track that could not be asked for.
     TrackCommand(PlayError),
+    /// A file to write atomically, off the update thread (the playlists, ADR-0232).
+    WriteFile {
+        path: PathBuf,
+        bytes: Vec<u8>,
+    },
 }
 
 /// Logs and frees `trash`, saving a finished play's replay and score; returns the path of a
@@ -151,6 +156,11 @@ fn log(trash: Trash, replays: Option<&Path>, scores: Option<&Path>) -> Option<Pa
         }
         Trash::Music(MusicEvent::Failed { error, .. }) => tracing::warn!("track: {error}"),
         Trash::TrackCommand(error) => tracing::warn!("track: {error}"),
+        Trash::WriteFile { path, bytes } => {
+            if let Err(e) = crate::atomic_file::write(&path, &bytes) {
+                tracing::warn!("{}: not saved: {e}", path.display());
+            }
+        }
         _ => {}
     }
     None
@@ -222,6 +232,12 @@ impl LoaderLink {
     /// A finished preparation, if any.
     pub fn poll(&mut self) -> Option<LoadResult> {
         self.results.pop().ok()
+    }
+
+    /// Asks the loader to write `bytes` to `path` atomically; `false` if it is behind (the
+    /// caller asks again later).
+    pub fn write_file(&mut self, path: PathBuf, bytes: Vec<u8>) -> bool {
+        self.trash.push(Trash::WriteFile { path, bytes }).is_ok()
     }
 
     /// Hands `trash` to the loader to free; frees it here if the loader is behind.

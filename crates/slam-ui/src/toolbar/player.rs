@@ -1,34 +1,58 @@
-//! The toolbar's music player (ADR-0178): a button on the right of the bar opens a popup
-//! after lazer's now-playing overlay: the playing beatmap's background dimmed behind its
-//! title and artist, a progress bar to click or drag, and the previous, play/pause and next
-//! buttons.
+//! The toolbar's music player (ADR-0178, ADR-0232). Two views by `general.toolbar_player`:
+//! a chip by the clock, whose click opens a card (the playing beatmap's cover dimmed behind
+//! its title and artist, a progress bar to click or drag, and the shuffle, previous, play/
+//! pause, next, repeat and queue buttons), and a pill in the middle of the bar with a
+//! turning disc and the transport buttons, whose click on the text opens a popup under it.
 //!
 //! The update side ([`Toolbar`]'s player state) turns presses into [`PlayerAction`]s that
-//! the application carries out on its music; the draw side ([`PlayerView`]) draws the popup
-//! from a [`NowPlayingFrame`] and the texts of a [`NowPlayingText`]. Neither allocates once
-//! warm; the texts are laid out again (allocating) when the playing track changes.
+//! the application carries out; the draw side ([`PlayerView`]) draws the chip or pill and
+//! the popup from a [`NowPlayingFrame`] and the texts and model of a [`NowPlayingText`].
+//! Neither allocates once warm; the texts are laid out again (allocating) when the playing
+//! track or the model changes.
 
 mod anim;
+mod chip;
+mod layout;
+mod panel;
+mod panel_geom;
+mod panel_view;
+mod snapshot;
+mod view;
 
 use std::sync::Arc;
 
 use slam_render::Color;
 use slam_render::atlas::{AtlasRegion, UvRect};
-use slam_render::shape::Shape;
-use slam_render::shape::ShapeBatch;
-use slam_render::sprite::{Affine, SpriteBatch};
-use slam_text::GlyphCache;
+use slam_render::shape::{Shape, ShapeBatch};
 
-use self::anim::{PlayerAnim, Target as AnimTarget};
-use super::{Target, Toolbar, ToolbarEvent, ToolbarLayout, surfaces};
-use crate::anim::{ease_out_cubic, ease_out_quint};
+pub use self::anim::WidthEase;
+pub use self::layout::{ChipParts, PillParts, player_text_widths, row_text_widths};
+pub(super) use self::panel::PanelState;
+pub use self::panel::{AddMenu, Drag, EDIT_MAX, EditBuf, PanelFrame, PanelHit, Removal, TrackRef};
+pub use self::panel_geom::{
+    AddMenuGeom, ListKind, PanelGeom, PanelShape, PanelTab, RowSizes, first_row, lines_for,
+};
+pub use self::panel_view::PanelLabels;
+pub use self::snapshot::{
+    COLLAGE, OpenPlaylist, PLAYLIST_ROW_SLOTS, PlayerArt, PlayerSnapshot, PlaylistRow,
+    QUEUE_ROW_SLOTS, QueueRow, THUMB_SLOTS, playlist_slot, queue_slot,
+};
+pub(super) use self::view::PlayerView;
+use super::{Target, Toolbar, ToolbarEvent, ToolbarLayout};
 use crate::menu::Rect;
-use crate::menu::view::{Line, Typesetter};
-use crate::settings_screen::icons;
-use crate::theme::{Theme, faded};
-use crate::widgets::{Look, draw, push_left, push_shadow};
 
-/// What a press in the player's popup asks the application to do.
+/// The popup's buttons by number, as [`PlayerFrame::hover`] and `pressed` count them.
+pub(super) mod button {
+    pub const SHUFFLE: u8 = 0;
+    pub const PREVIOUS: u8 = 1;
+    pub const PLAY: u8 = 2;
+    pub const NEXT: u8 = 3;
+    pub const REPEAT: u8 = 4;
+    pub const QUEUE: u8 = 5;
+    pub const COUNT: usize = 6;
+}
+
+/// What a press in the player's popup, or on the pill's buttons, asks the application to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PlayerAction {
     /// Back one track, or to the start of this one.
@@ -37,6 +61,59 @@ pub enum PlayerAction {
     Next,
     /// Seek to this share of the track, 0 ..= 1: a press on the bar or a drag along it.
     Seek(f32),
+    /// The shuffle switch (ADR-0232).
+    ToggleShuffle,
+    /// The repeat button: off, all, one (ADR-0232).
+    CycleRepeat,
+    /// The queue button: [`Toolbar::queue_open`] changed.
+    ToggleQueue,
+    /// A press on the panel that changes nothing in the model (a tab, the source list):
+    /// for the click sound.
+    PanelClick,
+    /// "Add from library": on the song select the selected difficulty joins the queue,
+    /// elsewhere the song select opens.
+    AddFromLibrary,
+    /// "Save as playlist": the application names it and the panel starts its rename.
+    SaveAsPlaylist,
+    /// Plays the playlist (index in the list) now.
+    PlayPlaylist(u16),
+    /// "New playlist": an empty one, named by the application, then renamed in the panel.
+    PlaylistCreate,
+    /// The rename ended: [`Toolbar::take_rename`] has the name.
+    PlaylistRename(u16),
+    /// The delete was held to the end.
+    PlaylistDelete(u16),
+    /// The "+" of a playlist: the song select's selected difficulty joins it.
+    PlaylistAddSelected(u16),
+    /// The menu music's source: a playlist (index), or the library.
+    SetSource(Option<u16>),
+    /// Takes the row of the queue's "Up next" out.
+    QueueRemove(u16),
+    /// Drags a row of "Up next" to another place.
+    QueueMove {
+        from: u16,
+        to: u16,
+    },
+    QueueShuffle,
+    QueueClear,
+    /// The track joins the playlist (the "add to playlist" menu, ADR-0234).
+    PlaylistAddTrack {
+        playlist: u16,
+        track: TrackRef,
+    },
+    /// "New playlist" of the menu: one with the track in it; the panel starts its rename.
+    PlaylistCreateWith(TrackRef),
+    /// Takes track `index` out of the playlist.
+    PlaylistRemoveTrack {
+        playlist: u16,
+        index: u16,
+    },
+    /// Drags a track of the playlist to another place.
+    PlaylistMoveTrack {
+        playlist: u16,
+        from: u16,
+        to: u16,
+    },
 }
 
 /// What plays, as the draw side shows it; `Copy`.
@@ -69,20 +146,45 @@ impl NowPlayingFrame {
     }
 }
 
-/// The texts of the playing track; cloning it shares the strings.
-#[derive(Clone, Debug, Default)]
+/// The texts of the playing track and the player's model; cloning it shares both.
+#[derive(Clone, Debug)]
 pub struct NowPlayingText {
     /// Changes with the track: the draw side lays the texts out again when it does.
     pub key: u64,
     pub title: Arc<str>,
     pub artist: Arc<str>,
+    /// Widths of the title and the artist at the design size ([`player_text_widths`]),
+    /// for the chip's and the pill's layout; zeros when nothing plays.
+    pub widths: [f32; 2],
+    /// The player's size multiplier and the pill's position as shown, easing to the
+    /// settings' (ADR-0233); a zero multiplier is the theme's.
+    pub look: [f32; 2],
+    /// The queue, the playlists, shuffle, repeat and the source (ADR-0232).
+    pub model: Arc<PlayerSnapshot>,
+}
+
+impl Default for NowPlayingText {
+    /// Nothing playing. Every default shares one empty model, so replacing a default
+    /// (the snapshot's, on the first tick) frees nothing.
+    fn default() -> Self {
+        static EMPTY: std::sync::LazyLock<Arc<PlayerSnapshot>> =
+            std::sync::LazyLock::new(|| Arc::new(PlayerSnapshot::default()));
+        Self {
+            key: 0,
+            title: Arc::default(),
+            artist: Arc::default(),
+            widths: [0.0; 2],
+            look: [0.0, 0.5],
+            model: Arc::clone(&EMPTY),
+        }
+    }
 }
 
 /// The open popup as the draw side sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlayerFrame {
     pub since_ns: u64,
-    /// The button under the pointer: 0 previous, 1 play/pause, 2 next.
+    /// The button under the pointer, numbered as in [`button`].
     pub hover: Option<u8>,
     /// The button held down, same numbering.
     pub pressed: Option<u8>,
@@ -90,6 +192,10 @@ pub struct PlayerFrame {
     pub bar_hover: bool,
     /// The bar is being dragged.
     pub seeking: bool,
+    /// The queue button is on.
+    pub queue_open: bool,
+    /// The panel's state.
+    pub panel: PanelFrame,
 }
 
 /// The open popup on the update thread.
@@ -102,83 +208,26 @@ pub(super) struct PlayerOpen {
     seeking: bool,
 }
 
-/// Where the popup's parts are.
+/// Where the popup's parts are. The card has a header and six buttons; the pill's popup a
+/// disc and no buttons (the pill has them); rectangles a view has not are empty.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlayerRects {
     pub popup: Rect,
-    /// Title and artist texts.
+    /// The card's cover header.
+    pub header: Rect,
+    /// The pill popup's disc.
+    pub disc: Rect,
+    /// Where the title goes: room for two lines, the last on the artist's.
     pub title: Rect,
+    /// The artist and the source.
     pub artist: Rect,
     /// The progress bar's track.
     pub bar: Rect,
-    /// Previous, play/pause, next.
-    pub buttons: [Rect; 3],
-}
-
-impl ToolbarLayout {
-    /// The popup of the player button: under it, within the window, `dy` down.
-    pub fn player_rects(&self, dy: f32) -> PlayerRects {
-        let theme = &self.theme;
-        let scale = self.scale;
-        let width = theme.player_width * scale;
-        let height = theme.player_height * scale;
-        let pad = theme.player_pad * scale;
-        let gap = theme.toolbar_gap * scale * 2.0;
-        let popup = Rect {
-            x: (self.player.x + self.player.width - width)
-                .clamp(0.0, (self.window[0] - width).max(0.0)),
-            y: self.height() + gap + dy,
-            width,
-            height,
-        };
-        let inner = popup.width - 2.0 * pad;
-        let title_h = theme.player_title_size * scale * 1.3;
-        let artist_h = theme.player_artist_size * scale * 1.3;
-        let title = Rect {
-            x: popup.x + pad,
-            y: popup.y + pad,
-            width: inner,
-            height: title_h,
-        };
-        let artist = Rect {
-            y: title.y + title_h,
-            height: artist_h,
-            ..title
-        };
-        let side = theme.player_button * scale;
-        let buttons_y = popup.y + popup.height - pad - side;
-        let bar_h = theme.player_bar_height * scale;
-        let bar = Rect {
-            x: popup.x + pad,
-            y: (artist.y + artist_h + buttons_y) / 2.0 - bar_h / 2.0,
-            width: inner,
-            height: bar_h,
-        };
-        let centre = popup.x + popup.width / 2.0;
-        let step = side + pad;
-        let button = |i: f32| Rect {
-            x: centre - side / 2.0 + i * step,
-            y: buttons_y,
-            width: side,
-            height: side,
-        };
-        PlayerRects {
-            popup,
-            title,
-            artist,
-            bar,
-            buttons: [button(-1.0), button(0.0), button(1.0)],
-        }
-    }
-
-    /// The share of the track (0 ..= 1) under pointer position `x` on the progress bar.
-    pub fn seek_fraction(&self, x: f32) -> f32 {
-        let bar = self.player_rects(0.0).bar;
-        if bar.width <= 0.0 {
-            return 0.0;
-        }
-        ((x - bar.x) / bar.width).clamp(0.0, 1.0)
-    }
+    /// The times under the bar's ends.
+    pub elapsed: Rect,
+    pub total: Rect,
+    /// Shuffle, previous, play/pause, next, repeat, queue.
+    pub buttons: [Rect; button::COUNT],
 }
 
 impl PlayerRects {
@@ -198,10 +247,29 @@ impl PlayerRects {
     }
 }
 
+/// The action of the popup's button `index`.
+fn button_action(index: u8) -> Option<PlayerAction> {
+    Some(match index {
+        button::SHUFFLE => PlayerAction::ToggleShuffle,
+        button::PREVIOUS => PlayerAction::Previous,
+        button::PLAY => PlayerAction::PlayPause,
+        button::NEXT => PlayerAction::Next,
+        button::REPEAT => PlayerAction::CycleRepeat,
+        button::QUEUE => PlayerAction::ToggleQueue,
+        _ => return None,
+    })
+}
+
 impl Toolbar {
     /// Whether the player's popup is open.
     pub fn player_open(&self) -> bool {
         self.player.is_some()
+    }
+
+    /// Whether the queue button is on. The queue panel is the next part of ADR-0232: it
+    /// follows this.
+    pub fn queue_open(&self) -> bool {
+        self.queue_open
     }
 
     /// Opens the player's popup; the pin popup closes.
@@ -219,6 +287,7 @@ impl Toolbar {
     /// Closes the player's popup, if open.
     pub fn close_player(&mut self) {
         self.player = None;
+        self.clear_rename();
     }
 
     /// The popup as the draw side shows it.
@@ -229,16 +298,31 @@ impl Toolbar {
             pressed: p.pressed,
             bar_hover: p.bar_hover,
             seeking: p.seeking,
+            queue_open: self.queue_open,
+            panel: self.panel.frame,
         })
     }
 
-    /// The pointer moved: the buttons' hover, and a drag along the bar.
+    /// The pointer moved: the buttons' hover (the popup's, and the pill's in the bar), and
+    /// a drag along the bar.
     pub(super) fn player_pointer(
         &mut self,
         x: f32,
         y: f32,
         layout: &ToolbarLayout,
     ) -> Option<ToolbarEvent> {
+        self.pill_hover = layout
+            .is_pill()
+            .then(|| {
+                layout
+                    .pill_parts()
+                    .buttons
+                    .iter()
+                    .position(|b| b.contains(x, y))
+            })
+            .flatten()
+            .map(|i| i as u8);
+        self.panel_pointer(x, y, layout);
         let player = self.player.as_mut()?;
         let rects = layout.player_rects(0.0);
         player.hover = rects.button_at(x, y).map(|i| i as u8);
@@ -246,6 +330,37 @@ impl Toolbar {
         player
             .seeking
             .then(|| ToolbarEvent::Player(PlayerAction::Seek(layout.seek_fraction(x))))
+    }
+
+    /// A press on one of the pill's buttons (previous, play/pause, next, queue): the
+    /// action, whatever popup is open. `None` elsewhere.
+    pub(super) fn pill_press(
+        &mut self,
+        x: f32,
+        y: f32,
+        layout: &ToolbarLayout,
+    ) -> Option<ToolbarEvent> {
+        if !layout.is_pill() {
+            return None;
+        }
+        let hit = layout
+            .pill_parts()
+            .buttons
+            .iter()
+            .position(|b| b.contains(x, y))?;
+        self.pill_pressed = Some(hit as u8);
+        Some(ToolbarEvent::Player(match hit {
+            0 => PlayerAction::Previous,
+            1 => PlayerAction::PlayPause,
+            2 => PlayerAction::Next,
+            _ => {
+                self.queue_open = !self.queue_open;
+                if !self.queue_open {
+                    self.clear_rename();
+                }
+                PlayerAction::ToggleQueue
+            }
+        }))
     }
 
     /// A press while the popup is open: inside it is the popup's, outside closes it.
@@ -256,6 +371,17 @@ impl Toolbar {
         layout: &ToolbarLayout,
     ) -> Option<ToolbarEvent> {
         let rects = layout.player_rects(0.0);
+        if let Some(event) = self.menu_press(x, y, layout) {
+            return Some(event);
+        }
+        if self.panel.frame.rename.is_none() && self.header_hit(x, y, layout) {
+            self.panel.frame.pressed = Some(PanelHit::AddHeader);
+            self.open_menu(TrackRef::Selected, layout.header_add());
+            return Some(ToolbarEvent::Player(PlayerAction::PanelClick));
+        }
+        if let Some(event) = self.panel_press(x, y, layout) {
+            return Some(event);
+        }
         if !rects.popup.contains(x, y) {
             return None;
         }
@@ -269,25 +395,30 @@ impl Toolbar {
         }
         let hit = rects.button_at(x, y);
         player.pressed = hit.map(|i| i as u8);
-        Some(match hit {
-            Some(0) => ToolbarEvent::Player(PlayerAction::Previous),
-            Some(1) => ToolbarEvent::Player(PlayerAction::PlayPause),
-            Some(2) => ToolbarEvent::Player(PlayerAction::Next),
-            _ => ToolbarEvent::Absorbed,
-        })
+        let action = hit.and_then(|i| button_action(i as u8));
+        if action == Some(PlayerAction::ToggleQueue) {
+            self.queue_open = !self.queue_open;
+            if !self.queue_open {
+                self.clear_rename();
+            }
+        }
+        Some(action.map_or(ToolbarEvent::Absorbed, ToolbarEvent::Player))
     }
 
     /// The primary button released: ends a drag along the bar.
-    pub(super) fn player_release(&mut self) {
+    pub(super) fn player_release(&mut self, layout: &ToolbarLayout) -> Option<ToolbarEvent> {
+        self.pill_pressed = None;
         if let Some(player) = &mut self.player {
             player.seeking = false;
             player.pressed = None;
         }
+        self.panel_release(layout)
     }
 
     /// What a press does when the player's popup is open and the press is outside it.
     pub(super) fn player_outside(&mut self, target: Option<Target>) -> ToolbarEvent {
         self.player = None;
+        self.clear_rename();
         match target {
             // The button of the open popup closes it.
             Some(Target::Player | Target::Clock) | None => ToolbarEvent::ClosePlayer,
@@ -296,497 +427,6 @@ impl Toolbar {
             Some(Target::Home) => ToolbarEvent::Home,
             Some(Target::Notifications) => ToolbarEvent::OpenNotifications,
             Some(Target::PinMenu) => ToolbarEvent::OpenPinMenu,
-        }
-    }
-}
-
-/// The draw side of the popup: its texts, and the levels of its motion.
-pub(super) struct PlayerView {
-    title: Line,
-    artist: Line,
-    /// The texts of the previous track, fading out.
-    old_title: Line,
-    old_artist: Line,
-    has_old: bool,
-    nothing: Line,
-    seen: Option<(u64, Arc<str>, Arc<str>)>,
-    /// The widths (title, artist) the texts were cut to.
-    laid: [f32; 2],
-    cover: Option<AtlasRegion>,
-    old_cover: Option<AtlasRegion>,
-    anim: PlayerAnim,
-    /// The last open popup: what the closing animation goes on drawing.
-    last: Option<(PlayerFrame, NowPlayingFrame)>,
-    scale: f32,
-    /// The outline's colour as shown, easing to the playing difficulty's, and when it was
-    /// last stepped.
-    tint: Option<Color>,
-    tint_ns: Option<u64>,
-}
-
-impl PlayerView {
-    pub(super) fn new(nothing: &str) -> PlayerView {
-        PlayerView {
-            title: Line::new(""),
-            artist: Line::new(""),
-            old_title: Line::new(""),
-            old_artist: Line::new(""),
-            has_old: false,
-            nothing: Line::new(nothing),
-            seen: None,
-            laid: [0.0; 2],
-            cover: None,
-            old_cover: None,
-            anim: PlayerAnim::default(),
-            last: None,
-            scale: 0.0,
-            tint: None,
-            tint_ns: None,
-        }
-    }
-
-    pub(super) fn lay_out(&mut self, type_setter: &mut Typesetter, theme: &Theme, scale: f32) {
-        self.scale = scale;
-        self.seen = None;
-        self.has_old = false;
-        type_setter.lay_out_face(
-            &mut self.nothing,
-            theme.regular_face(theme.player_artist_size * scale),
-        );
-    }
-
-    fn follow(
-        &mut self,
-        type_setter: &mut Typesetter,
-        theme: &Theme,
-        text: &NowPlayingText,
-        widths: [f32; 2],
-        animate: bool,
-    ) {
-        let same = self.seen.as_ref().is_some_and(|(key, title, artist)| {
-            *key == text.key && Arc::ptr_eq(title, &text.title) && Arc::ptr_eq(artist, &text.artist)
-        });
-        if same && self.laid == widths {
-            return;
-        }
-        if same {
-            self.lay_out_texts(type_setter, theme, widths);
-            return;
-        }
-        // The texts shown go behind, to fade out; the first ones have nothing to replace,
-        // and a popup that opens shows what plays now, not the change it missed closed.
-        if self.seen.is_some() && animate {
-            std::mem::swap(&mut self.title, &mut self.old_title);
-            std::mem::swap(&mut self.artist, &mut self.old_artist);
-            self.has_old = true;
-            self.anim.text_changed();
-        } else {
-            self.has_old = false;
-        }
-        self.seen = Some((text.key, Arc::clone(&text.title), Arc::clone(&text.artist)));
-        self.title.text.clear();
-        self.title.text.push_str(&text.title);
-        self.artist.text.clear();
-        self.artist.text.push_str(&text.artist);
-        self.lay_out_texts(type_setter, theme, widths);
-    }
-
-    /// Lays the title and the artist out, each cut with an ellipsis at its width.
-    fn lay_out_texts(&mut self, type_setter: &mut Typesetter, theme: &Theme, widths: [f32; 2]) {
-        let scale = self.scale;
-        self.laid = widths;
-        type_setter.lay_out_ellipsis(
-            &mut self.title,
-            theme.heading_face(theme.player_title_size * scale),
-            widths[0],
-            1,
-        );
-        type_setter.lay_out_ellipsis(
-            &mut self.artist,
-            theme.regular_face(theme.player_artist_size * scale),
-            widths[1],
-            1,
-        );
-    }
-
-    /// Notes the cover shown: another picture fades in over the previous one, a first one
-    /// fades in and a cover that goes fades out. A popup that opens (`animate` false) shows
-    /// the cover of now at once.
-    fn follow_cover(&mut self, cover: Option<AtlasRegion>, animate: bool) {
-        if cover == self.cover {
-            return;
-        }
-        self.old_cover = self.cover.filter(|_| animate);
-        self.cover = cover;
-        if animate {
-            self.anim.cover_changed();
-        }
-    }
-
-    /// How much of a cover the plate shows, 0 to 1, at cross-fade `mix`: what the dim over
-    /// it follows, so that it comes and goes with the picture.
-    fn cover_presence(&self, mix: f32) -> f32 {
-        match (self.old_cover.is_some() && mix < 1.0, self.cover.is_some()) {
-            (true, true) => 1.0,
-            (false, true) => mix,
-            (true, false) => 1.0 - mix,
-            (false, false) => 0.0,
-        }
-    }
-
-    /// Draws the popup of `popup` under the player button, or goes on drawing the closing
-    /// one when it is `None`. `cover` is the playing beatmap's background, if one is
-    /// ready. Does not allocate once the texts are laid out.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn push(
-        &mut self,
-        type_setter: &mut Typesetter,
-        shapes: &mut ShapeBatch,
-        text: &mut SpriteBatch,
-        glyphs: &mut GlyphCache,
-        layout: &ToolbarLayout,
-        popup: Option<&PlayerFrame>,
-        now: &NowPlayingFrame,
-        words: &NowPlayingText,
-        cover: Option<AtlasRegion>,
-        now_ns: u64,
-        white: AtlasRegion,
-    ) {
-        let theme = layout.theme;
-        let scale = layout.scale;
-        // Fully closed until now: the popup opens on what plays, without the cross-fades
-        // of changes made while it was shut.
-        let animate = self.last.is_some();
-        if let Some(popup) = popup {
-            self.last = Some((*popup, *now));
-        }
-        let Some((shown, now)) = self.last else {
-            return;
-        };
-        let target = AnimTarget {
-            open: popup.is_some(),
-            hover: popup.and(shown.hover).filter(|_| now.available),
-            pressed: popup.and(shown.pressed).filter(|_| now.available),
-            bar_hot: popup.is_some() && now.available && (shown.bar_hover || shown.seeking),
-            paused: now.paused,
-            progress: now.progress(),
-        };
-        self.anim.step(now_ns, &target, &theme);
-        if !self.anim.visible(&target) {
-            self.last = None;
-            return;
-        }
-        let first = (shapes.len(), text.len());
-        let rects = layout.player_rects(0.0);
-        if now.available {
-            self.follow(
-                type_setter,
-                &theme,
-                words,
-                [rects.title.width, rects.artist.width],
-                animate,
-            );
-        }
-        self.follow_cover(cover, animate);
-        let plate = Shape {
-            radius: theme.panel_radius * scale,
-            ..Shape::new(
-                white.texture,
-                white.uv,
-                [rects.popup.x, rects.popup.y],
-                [rects.popup.width, rects.popup.height],
-                theme.widget_popup_fill,
-            )
-        };
-        push_shadow(shapes, &plate, &theme, scale, 1.0);
-        let tint = self.step_tint(&now, &theme, now_ns);
-        self.push_glow(shapes, &plate, &theme, scale, &now, tint, now_ns);
-        surfaces::fill(shapes, &plate, surfaces::Surface::Popup, &theme);
-        // The cover, cut by the plate's rounded edge, the previous one under
-        // the one fading in (or fading out alone); then the dim, as strong as the cover.
-        let mix = ease_out_cubic(self.anim.cover);
-        if let Some(old) = self.old_cover.filter(|_| mix < 1.0) {
-            let under = if self.cover.is_some() { 1.0 } else { 1.0 - mix };
-            push_cover(shapes, old, &plate, under);
-        }
-        if let Some(region) = self.cover {
-            push_cover(shapes, region, &plate, mix);
-        }
-        let presence = self.cover_presence(mix);
-        if presence > 0.0 {
-            shapes.push_shape(&Shape {
-                colour: Color {
-                    a: theme.player_cover_dim * presence,
-                    ..Color::rgb(0.0, 0.0, 0.0)
-                },
-                ..plate
-            });
-        }
-        surfaces::rim(shapes, &plate, &theme, scale);
-        let swap = ease_out_cubic(self.anim.text);
-        if now.available {
-            if self.has_old && swap < 1.0 {
-                push_left(
-                    text,
-                    &self.old_title,
-                    &rects.title,
-                    0.0,
-                    faded(theme.text, 1.0 - swap),
-                    glyphs,
-                    &theme,
-                );
-                push_left(
-                    text,
-                    &self.old_artist,
-                    &rects.artist,
-                    0.0,
-                    faded(theme.text, 0.75 * (1.0 - swap)),
-                    glyphs,
-                    &theme,
-                );
-            }
-            push_left(
-                text,
-                &self.title,
-                &rects.title,
-                0.0,
-                faded(theme.text, swap),
-                glyphs,
-                &theme,
-            );
-            push_left(
-                text,
-                &self.artist,
-                &rects.artist,
-                0.0,
-                faded(theme.text, 0.75 * swap),
-                glyphs,
-                &theme,
-            );
-        } else {
-            push_left(
-                text,
-                &self.nothing,
-                &rects.title,
-                0.0,
-                faded(theme.text, 0.75),
-                glyphs,
-                &theme,
-            );
-        }
-        // The outline in the difficulty's colour, over the cover's edge.
-        shapes.push_shape(&Shape {
-            outline: theme.player_outline_width * scale,
-            colour: faded(tint, 0.9),
-            ..plate
-        });
-        self.push_bar(shapes, &rects, &now, &theme, scale, white);
-        self.push_buttons(shapes, text, glyphs, &rects, &now, &theme, scale, white);
-        // Fade, slide and grow from the button the popup belongs to.
-        let t = ease_out_quint(self.anim.open);
-        if t < 1.0 {
-            let pivot = [layout.player.centre()[0], rects.popup.y];
-            let size = theme.player_scale_from + (1.0 - theme.player_scale_from) * t;
-            let dy = (1.0 - t) * theme.player_slide * scale;
-            let map = Affine::about(pivot, size, 0.0, [0.0, dy]);
-            let tint = [1.0, 1.0, 1.0, t];
-            shapes.transform_from(first.0, &map, tint);
-            text.transform_from(first.1, &map, tint);
-        }
-    }
-
-    /// The accent glow around the plate, with the effects on (ADR-0123): it flares on the
-    /// music's beat like the song select's selection (ADR-0167), or breathes with the clock
-    /// when the beat is not known.
-    #[allow(clippy::too_many_arguments)]
-    fn push_glow(
-        &self,
-        shapes: &mut ShapeBatch,
-        plate: &Shape,
-        theme: &Theme,
-        scale: f32,
-        now: &NowPlayingFrame,
-        tint: Color,
-        now_ns: u64,
-    ) {
-        if !theme.effects {
-            return;
-        }
-        let strength = match now.beat.filter(|_| now.available && !now.paused) {
-            Some(beat) => {
-                theme.player_glow_rest + (1.0 - theme.player_glow_rest) * beat.clamp(0.0, 1.0)
-            }
-            None => {
-                let seconds = (now_ns as f64 / 1e9) as f32;
-                let wave =
-                    0.5 + 0.5 * (seconds * theme.player_glow_breath * std::f32::consts::TAU).sin();
-                theme.player_glow_rest * (0.75 + 0.25 * wave)
-            }
-        };
-        shapes.push_shape(&Shape {
-            glow: theme.player_glow_width * scale,
-            sheen: 0.0,
-            colour: faded(tint, theme.glow_alpha * strength),
-            ..*plate
-        });
-    }
-
-    /// Eases the outline's colour towards the playing difficulty's star colour (the accent
-    /// without one) by `now_ns`; at once without effects or on the first frame.
-    fn step_tint(&mut self, now: &NowPlayingFrame, theme: &Theme, now_ns: u64) -> Color {
-        let target = match now.stars.filter(|_| now.available) {
-            Some(stars) => crate::star_colour::for_stars(stars),
-            None => theme.accent,
-        };
-        let dt = self
-            .tint_ns
-            .map_or(0, |last| now_ns.saturating_sub(last).min(100_000_000));
-        self.tint_ns = Some(now_ns);
-        let ms = f64::from(theme.player_outline_ms.max(1.0));
-        let tint = match self.tint {
-            Some(shown) if theme.effects => {
-                // A share of the way per step: 99 % of it in `player_outline_ms`.
-                let keep = (-4.6 * dt as f64 / (ms * 1e6)).exp() as f32;
-                let mix = |a: f32, b: f32| b + (a - b) * keep;
-                Color {
-                    r: mix(shown.r, target.r),
-                    g: mix(shown.g, target.g),
-                    b: mix(shown.b, target.b),
-                    a: mix(shown.a, target.a),
-                }
-            }
-            _ => target,
-        };
-        self.tint = Some(tint);
-        tint
-    }
-
-    /// The progress bar: a track and the part played; it grows under the pointer.
-    fn push_bar(
-        &self,
-        shapes: &mut ShapeBatch,
-        rects: &PlayerRects,
-        now: &NowPlayingFrame,
-        theme: &Theme,
-        scale: f32,
-        white: AtlasRegion,
-    ) {
-        let grow = 1.0 + (theme.player_bar_hot - 1.0) * self.anim.bar;
-        let height = rects.bar.height * grow;
-        let bar = Rect {
-            y: rects.bar.y + (rects.bar.height - height) / 2.0,
-            height,
-            ..rects.bar
-        };
-        draw(
-            shapes,
-            white,
-            &bar,
-            faded(theme.text, 0.2),
-            Look::Pill,
-            theme,
-            scale,
-        );
-        if now.available && self.anim.fill > 0.0 {
-            let fill = Rect {
-                width: (bar.width * self.anim.fill).max(bar.height),
-                ..bar
-            };
-            draw(
-                shapes,
-                white,
-                &fill,
-                theme.widget_accent_fill,
-                Look::Pill,
-                theme,
-                scale,
-            );
-        }
-    }
-
-    /// The three buttons: rounded leaning plates that brighten under the pointer and pop
-    /// when pressed, with a faint shadow; the play and pause icons cross-fade.
-    #[allow(clippy::too_many_arguments)]
-    fn push_buttons(
-        &self,
-        shapes: &mut ShapeBatch,
-        text: &mut SpriteBatch,
-        glyphs: &mut GlyphCache,
-        rects: &PlayerRects,
-        now: &NowPlayingFrame,
-        theme: &Theme,
-        scale: f32,
-        white: AtlasRegion,
-    ) {
-        let live = if now.available { 1.0 } else { 0.35 };
-        let swap = ease_out_cubic(self.anim.play);
-        for (i, rect) in rects.buttons.iter().enumerate() {
-            let hover = self.anim.hover[i];
-            let press = self.anim.press[i];
-            // Held buttons shrink about their centre.
-            let size = 1.0 - (1.0 - theme.player_press_scale) * press;
-            let [cx, cy] = rect.centre();
-            let rect = Rect {
-                x: cx - rect.width * size / 2.0,
-                y: cy - rect.height * size / 2.0,
-                width: rect.width * size,
-                height: rect.height * size,
-            };
-            let mix = |a: f32, b: f32| a + (b - a) * hover;
-            let (base, lit) = (theme.button_fill, theme.button_hover_fill);
-            let plate = Shape {
-                radius: theme.button_radius * scale,
-                ..Shape::new(
-                    white.texture,
-                    white.uv,
-                    [rect.x, rect.y],
-                    [rect.width, rect.height],
-                    Color {
-                        r: mix(base.r, lit.r),
-                        g: mix(base.g, lit.g),
-                        b: mix(base.b, lit.b),
-                        a: mix(base.a * 0.6, lit.a) * (0.5 + 0.5 * live),
-                    },
-                )
-            };
-            push_shadow(
-                shapes,
-                &plate,
-                theme,
-                scale,
-                theme.player_button_shadow * (1.0 - 0.6 * press),
-            );
-            surfaces::fill(shapes, &plate, surfaces::Surface::Button, theme);
-            surfaces::rim(shapes, &plate, theme, scale);
-            if theme.effects && hover > 0.0 {
-                shapes.push_shape(&Shape {
-                    outline: theme.outline_width * scale,
-                    colour: faded(theme.accent, 0.8 * hover),
-                    ..plate
-                });
-            }
-            let share = 0.7 + 0.04 * hover;
-            if i == 1 {
-                let pause = faded(theme.text, live * (1.0 - swap));
-                let play = faded(theme.text, live * swap);
-                if swap < 1.0 {
-                    icons::push_icon(text, glyphs, &rect, share, pause, icons::PAUSE, theme);
-                }
-                if swap > 0.0 {
-                    icons::push_icon(text, glyphs, &rect, share, play, icons::PLAY, theme);
-                }
-            } else {
-                let parts = if i == 0 { icons::PREV } else { icons::NEXT };
-                icons::push_icon(
-                    text,
-                    glyphs,
-                    &rect,
-                    share,
-                    faded(theme.text, live),
-                    parts,
-                    theme,
-                );
-            }
         }
     }
 }
@@ -835,5 +475,7 @@ pub(crate) fn push_cover(
     });
 }
 
+#[cfg(test)]
+mod panel_tests;
 #[cfg(test)]
 mod tests;

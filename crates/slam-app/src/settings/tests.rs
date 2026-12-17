@@ -1716,6 +1716,78 @@ fn assert_toolbar_float_setting(
 }
 
 #[test]
+fn player_settings_default_round_trip_and_recover_invalid_values() {
+    use slam_ui::toolbar::{Repeat, ToolbarPlayer};
+    let defaults = Settings::default().general;
+    assert_eq!(defaults.toolbar_player, ToolbarPlayer::Pill);
+    assert_eq!(ToolbarPlayer::ALL[0], ToolbarPlayer::Pill);
+    assert_eq!(ToolbarPlayer::ALL[2], ToolbarPlayer::Off);
+    // A file without the key (or any general table) gets the pill.
+    assert_eq!(
+        file::from_toml_str("[general]\n")
+            .settings
+            .general
+            .toolbar_player,
+        ToolbarPlayer::Pill
+    );
+    assert_eq!(
+        file::from_toml_str("[general]\ntoolbar_player = \"off\"\n")
+            .settings
+            .general
+            .toolbar_player,
+        ToolbarPlayer::Off
+    );
+    assert_eq!(defaults.menu_music_source, None);
+    assert!(!defaults.player_shuffle);
+    assert_eq!(defaults.player_repeat, Repeat::Off);
+    // The defaults write no source: the library.
+    let text = file::to_toml_string(&Settings::default()).unwrap();
+    assert!(!text.contains("menu_music_source"), "{text}");
+
+    for player in ToolbarPlayer::ALL {
+        for repeat in Repeat::ALL {
+            let config = format!(
+                "[general]\ntoolbar_player = \"{}\"\nmenu_music_source = \"Mix\"\n\
+                 player_shuffle = true\nplayer_repeat = \"{}\"\n",
+                player.name(),
+                repeat.name()
+            );
+            let loaded = file::from_toml_str(&config);
+            assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+            let general = &loaded.settings.general;
+            assert_eq!(general.toolbar_player, player);
+            assert_eq!(general.menu_music_source.as_deref(), Some("Mix"));
+            assert!(general.player_shuffle);
+            assert_eq!(general.player_repeat, repeat);
+            let text = file::to_toml_string(&loaded.settings).unwrap();
+            assert_eq!(file::from_toml_str(&text).settings, loaded.settings);
+        }
+    }
+
+    for (field, value) in [
+        ("toolbar_player", "\"dock\""),
+        ("player_repeat", "\"twice\""),
+        ("player_shuffle", "\"yes\""),
+    ] {
+        let invalid = file::from_toml_str(&format!("[general]\n{field} = {value}\n"));
+        assert_eq!(invalid.status, LoadStatus::Recovered, "{field}");
+        assert!(
+            invalid
+                .warnings
+                .iter()
+                .any(|warning| warning.starts_with(&format!("general.{field}"))),
+            "{field}: {:?}",
+            invalid.warnings
+        );
+        assert_eq!(invalid.settings.general.toolbar_player, ToolbarPlayer::Pill);
+        assert_eq!(invalid.settings.general.player_repeat, Repeat::Off);
+    }
+    // An empty source name is the library.
+    let empty = file::from_toml_str("[general]\nmenu_music_source = \"\"\n");
+    assert_eq!(empty.settings.general.menu_music_source, None);
+}
+
+#[test]
 fn toolbar_visibility_round_trips_and_defaults_to_always() {
     use slam_ui::toolbar::ToolbarVisibility;
     assert_eq!(
@@ -1755,6 +1827,13 @@ fn toolbar_height_setting_round_trips_and_validates() {
 fn toolbar_icon_size_setting_round_trips_and_validates() {
     assert_toolbar_float_setting("toolbar_icon_size", 0.50, 0.64, 0.25, 0.85, |s| {
         s.general.toolbar_icon_size
+    });
+}
+
+#[test]
+fn toolbar_player_scale_round_trips_and_validates() {
+    assert_toolbar_float_setting("toolbar_player_scale", 1.0, 1.25, 0.75, 1.5, |s| {
+        s.general.toolbar_player_scale
     });
 }
 
@@ -2726,5 +2805,180 @@ audio-menu-music = 3
             .general
             .pinned_style,
         PinnedStyle::Menu
+    );
+}
+
+#[test]
+fn offset_per_device_defaults_on_and_the_table_round_trips() {
+    let missing = file::from_toml_str("[timing]\nglobal_offset_ms = 3\n");
+    assert_eq!(missing.status, LoadStatus::Ok, "{:?}", missing.warnings);
+    assert!(missing.settings.timing.offset_per_device);
+    assert!(missing.settings.timing.device_offsets.is_empty());
+
+    let mut s = Settings::default();
+    s.timing.offset_per_device = false;
+    s.timing
+        .device_offsets
+        .insert("pipewire:alsa_output.usb-X.analog-stereo".into(), 20.0);
+    s.timing
+        .device_offsets
+        .insert("wasapi-shared:{0.0.0}.{a-b}".into(), -7.0);
+    let text = file::to_toml_string(&s).unwrap();
+    assert!(text.contains("[timing.device_offsets]"), "{text}");
+    assert!(
+        text.contains("\"pipewire:alsa_output.usb-X.analog-stereo\" = 20.0"),
+        "{text}"
+    );
+    let loaded = file::from_toml_str(&text);
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    assert_eq!(loaded.settings.timing, s.timing);
+}
+
+#[test]
+fn bad_device_offsets_are_skipped_with_a_warning() {
+    let loaded = file::from_toml_str(
+        r#"
+[timing]
+offset_per_device = true
+[timing.device_offsets]
+"pipewire:a" = 12
+"pipewire:b" = 900.0
+"pipewire:c" = "loud"
+"pipewire:d" = -5.5
+"#,
+    );
+    let offsets = &loaded.settings.timing.device_offsets;
+    assert_eq!(offsets.len(), 2, "{offsets:?}");
+    assert_eq!(offsets["pipewire:a"], 12.0);
+    assert_eq!(offsets["pipewire:d"], -5.5);
+    for key in ["pipewire:b", "pipewire:c"] {
+        assert!(
+            loaded.warnings.iter().any(|w| w.contains(key)),
+            "{key}: {:?}",
+            loaded.warnings
+        );
+    }
+    let not_a_table = file::from_toml_str("[timing]\ndevice_offsets = 3\n");
+    assert!(not_a_table.settings.timing.device_offsets.is_empty());
+    assert!(
+        not_a_table
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("timing.device_offsets"))
+    );
+}
+
+#[test]
+fn the_effective_offset_follows_the_flag_and_the_entry() {
+    let mut t = super::model::Timing {
+        global_offset_ms: 5.0,
+        ..Default::default()
+    };
+    t.device_offsets.insert("pipewire:a".into(), 20.0);
+    // On and set: the entry; on and absent: the global one.
+    assert_eq!(t.effective_offset("pipewire:a"), 20.0);
+    assert_eq!(t.effective_offset("pipewire:b"), 5.0);
+    assert_eq!(t.effective_offset(""), 5.0);
+    // Off: always the global one.
+    t.offset_per_device = false;
+    assert_eq!(t.effective_offset("pipewire:a"), 5.0);
+}
+
+#[test]
+fn toolbar_layout_and_grid_round_trip_and_validate() {
+    let source = r#"
+[general]
+pinned_settings = ["audio-menu-music"]
+toolbar_grid_snap = false
+toolbar_grid_size = 32
+
+[general.toolbar_layout]
+clock = { anchor = "right", offset = -48.0 }
+home = { anchor = "centre", offset = 12.5 }
+"pin:audio-menu-music" = { anchor = "left", offset = 200.0 }
+"#;
+    let loaded = file::from_toml_str(source);
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    let general = &loaded.settings.general;
+    assert!(!general.toolbar_grid_snap);
+    assert_eq!(general.toolbar_grid_size, 32.0);
+    assert_eq!(general.toolbar_layout.len(), 3);
+    assert_eq!(general.toolbar_layout["clock"].anchor, "right");
+    assert_eq!(general.toolbar_layout["clock"].offset, -48.0);
+    let saved = file::to_toml_string(&loaded.settings).unwrap();
+    let reloaded = file::from_toml_str(&saved);
+    assert_eq!(
+        reloaded.status,
+        LoadStatus::Ok,
+        "{saved}: {:?}",
+        reloaded.warnings
+    );
+    assert_eq!(reloaded.settings.general, loaded.settings.general);
+    // Defaults: snap on, 16 units, no entries (and none written).
+    let defaults = Settings::default().general;
+    assert!(defaults.toolbar_grid_snap);
+    assert_eq!(defaults.toolbar_grid_size, 16.0);
+    assert!(defaults.toolbar_layout.is_empty());
+    assert!(
+        !file::to_toml_string(&Settings::default())
+            .unwrap()
+            .contains("toolbar_layout")
+    );
+    assert_toolbar_float_setting("toolbar_grid_size", 16.0, 24.0, 4.0, 64.0, |s| {
+        s.general.toolbar_grid_size
+    });
+}
+
+#[test]
+fn unknown_or_invalid_toolbar_layout_entries_are_ignored_with_a_warning() {
+    let source = r#"
+[general.toolbar_layout]
+clock = { anchor = "right", offset = -10.0 }
+volume-knob = { anchor = "left", offset = 1.0 }
+home = { anchor = "middle", offset = 1.0 }
+settings = { anchor = "left", offset = 1.0e9 }
+"pin:not-pinned" = { anchor = "left", offset = 1.0 }
+notifications = "left"
+"#;
+    let loaded = file::from_toml_str(source);
+    assert_eq!(loaded.status, LoadStatus::Recovered);
+    let layout = &loaded.settings.general.toolbar_layout;
+    assert_eq!(layout.keys().collect::<Vec<_>>(), ["clock"]);
+    for name in [
+        "volume-knob",
+        "home",
+        "settings",
+        "pin:not-pinned",
+        "notifications",
+    ] {
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|w| w.starts_with("general.toolbar_layout") && w.contains(name)),
+            "{name}: {:?}",
+            loaded.warnings
+        );
+    }
+}
+
+#[test]
+fn the_old_pill_position_becomes_the_pills_entry_and_is_no_longer_written() {
+    let loaded = file::from_toml_str("[general]\ntoolbar_player_position = 0.75\n");
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    let slot = &loaded.settings.general.toolbar_layout["player"];
+    assert_eq!(slot.anchor, "centre");
+    assert!((slot.offset - 160.0).abs() < 0.01, "{slot:?}");
+    let saved = file::to_toml_string(&loaded.settings).unwrap();
+    assert!(!saved.contains("toolbar_player_position"), "{saved}");
+    // The middle is the default arrangement: no entry. An explicit entry wins.
+    let middle = file::from_toml_str("[general]\ntoolbar_player_position = 0.5\n");
+    assert!(middle.settings.general.toolbar_layout.is_empty());
+    let both = file::from_toml_str(
+        "[general]\ntoolbar_player_position = 0.1\n[general.toolbar_layout]\nplayer = { anchor = \"left\", offset = 5.0 }\n",
+    );
+    assert_eq!(
+        both.settings.general.toolbar_layout["player"].anchor,
+        "left"
     );
 }

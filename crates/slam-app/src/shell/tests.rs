@@ -665,18 +665,23 @@ fn the_results_buttons_are_clickable() {
 }
 
 /// A play host without a window or output: the mixer and decoder run unheard.
-struct HostFixture {
-    host: PlayHost,
-    scenes: rtrb::Consumer<(u64, PlayScene)>,
+pub(super) struct HostFixture {
+    pub(super) host: PlayHost,
+    pub(super) scenes: rtrb::Consumer<(u64, PlayScene)>,
     _scene_trash: crate::loader::SceneTrash,
     _mixer: slam_audio::Mixer,
     _loader: crate::loader::LoaderThread,
     dir: PathBuf,
+    /// Last: removes the folder once the loader thread is gone.
+    _cleanup: RemoveDir,
 }
 
-impl Drop for HostFixture {
+/// Removes a folder when dropped, so that a fixture's host can move out of it.
+struct RemoveDir(PathBuf);
+
+impl Drop for RemoveDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -716,12 +721,13 @@ fn detached_audio() -> (Audio, slam_audio::Mixer) {
         sample_rate: SAMPLE_RATE,
         counters: Arc::default(),
         buffer_frames: 256,
+        device: rows::OutputDevice::default(),
     };
     (audio, mixer)
 }
 
 /// A set whose map plays `count.wav` of the default skin when `with_track`.
-fn host(name: &str, with_track: bool) -> HostFixture {
+pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
     let dir = std::env::temp_dir().join(format!("slam-shell-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -769,8 +775,8 @@ fn host(name: &str, with_track: bool) -> HostFixture {
         retired: None,
         track: None,
         menu_music: MenuMusic::default(),
+        play_on_menu: false,
         selection: (None, 0),
-        rng: 1,
         music_at: None,
         player_ms: 0.0,
         preview_speed: None,
@@ -810,6 +816,7 @@ fn host(name: &str, with_track: bool) -> HostFixture {
         _scene_trash: scene_trash,
         _mixer: mixer,
         _loader: thread,
+        _cleanup: RemoveDir(dir.clone()),
         dir,
     }
 }
@@ -2707,9 +2714,9 @@ fn going_in_and_out_of_screens_and_moving_the_selection_make_sounds() {
 #[test]
 fn the_hotkey_hints_setting_reaches_the_theme() {
     let mut live = Settings::default();
-    assert!(interface_theme(&live, &live).hotkey_hints);
+    assert!(interface_theme(&live, live.general.menu_scale).hotkey_hints);
     live.general.show_hotkey_hints = false;
-    assert!(!interface_theme(&live, &Settings::default()).hotkey_hints);
+    assert!(!interface_theme(&live, Settings::default().general.menu_scale).hotkey_hints);
 }
 
 #[test]
@@ -2717,12 +2724,12 @@ fn the_song_row_heights_reach_the_theme() {
     let mut live = Settings::default();
     live.song_select.set_height = 90.0;
     live.song_select.difficulty_height = 40.0;
-    let theme = interface_theme(&live, &Settings::default());
+    let theme = interface_theme(&live, Settings::default().general.menu_scale);
     assert_eq!(theme.song_set_height, 90.0);
     assert_eq!(theme.song_difficulty_height, 40.0);
     // The defaults are the theme's own, lazer's 72 and 45 (ADR-0149).
     let defaults = Settings::default();
-    let theme = interface_theme(&defaults, &defaults);
+    let theme = interface_theme(&defaults, defaults.general.menu_scale);
     assert_eq!(theme.song_set_height, Theme::default().song_set_height);
     assert_eq!(
         theme.song_difficulty_height,
@@ -2731,15 +2738,13 @@ fn the_song_row_heights_reach_the_theme() {
 }
 
 #[test]
-fn the_menu_scale_waits_for_the_settings_to_be_kept_and_the_scheme_does_not() {
-    let committed = Settings::default();
-    let mut live = committed.clone();
-    live.general.menu_scale = 1.4;
+fn the_menu_scale_is_the_one_asked_for_and_the_scheme_comes_from_the_live_settings() {
+    let mut live = Settings::default();
     live.general.colour_scheme = slam_ui::theme::ColourScheme::Orange;
-    let theme = interface_theme(&live, &committed);
+    let theme = interface_theme(&live, 1.0);
     assert_eq!(theme.scheme, slam_ui::theme::ColourScheme::Orange);
     assert_eq!(theme.ui_scale, 1.0);
-    assert_eq!(interface_theme(&live, &live).ui_scale, 1.4);
+    assert_eq!(interface_theme(&live, 1.4).ui_scale, 1.4);
 }
 
 #[test]
@@ -2749,11 +2754,14 @@ fn the_animations_apply_live_like_the_scheme() {
     let mut live = committed.clone();
     live.general.animations = Animations::Reduced;
     live.general.animation_speed = 2.0;
-    let theme = interface_theme(&live, &committed);
+    let theme = interface_theme(&live, committed.general.menu_scale);
     assert_eq!(theme.animations, Animations::Reduced);
     assert_eq!(theme.transition_ns(400), 200);
     live.general.animations = Animations::Off;
-    assert_eq!(interface_theme(&live, &committed).transition_ns(400), 0);
+    assert_eq!(
+        interface_theme(&live, committed.general.menu_scale).transition_ns(400),
+        0
+    );
 }
 
 #[test]
@@ -2834,28 +2842,37 @@ fn a_remembered_settings_position_is_held_to_the_list() {
 #[test]
 fn the_blur_shadow_and_cursor_settings_reach_the_theme_whatever_the_effects() {
     let defaults = Settings::default();
-    let base = interface_theme(&defaults, &defaults);
+    let base = interface_theme(&defaults, defaults.general.menu_scale);
     assert!(base.background_blur > 0.0);
     assert_eq!(base.shadow, 1.0);
     let mut live = defaults.clone();
     live.general.effects = false;
-    let theme = interface_theme(&live, &defaults);
+    let theme = interface_theme(&live, defaults.general.menu_scale);
     assert!(!theme.effects);
     assert_eq!(theme.background_blur, base.background_blur);
     live.general.blur_strength = 2.0;
     assert_eq!(
-        interface_theme(&live, &defaults).background_blur,
+        interface_theme(&live, defaults.general.menu_scale).background_blur,
         base.background_blur * 2.0
     );
     live.general.blur = false;
-    assert_eq!(interface_theme(&live, &defaults).background_blur, 0.0);
+    assert_eq!(
+        interface_theme(&live, defaults.general.menu_scale).background_blur,
+        0.0
+    );
     live.general.shadow_strength = 1.5;
-    assert_eq!(interface_theme(&live, &defaults).shadow, 1.5);
+    assert_eq!(
+        interface_theme(&live, defaults.general.menu_scale).shadow,
+        1.5
+    );
     live.general.shadows = false;
-    assert_eq!(interface_theme(&live, &defaults).shadow, 0.0);
+    assert_eq!(
+        interface_theme(&live, defaults.general.menu_scale).shadow,
+        0.0
+    );
     live.general.cursor_spin = false;
     live.general.cursor_ripple = false;
-    let fx = interface_theme(&live, &defaults).cursor_fx;
+    let fx = interface_theme(&live, defaults.general.menu_scale).cursor_fx;
     assert_eq!(
         (fx.rotate, fx.spin, fx.trail, fx.ripple),
         (true, false, true, false)
@@ -3651,4 +3668,74 @@ fn an_imported_skin_becomes_the_skin_in_use() {
     assert!(s.toast.frame().dynamic);
     assert_eq!(&*s.toast_text.text, "Fresh");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_playlist_played_on_the_song_select_waits_for_the_main_menu() {
+    let mut fixture = host("playlist-waits", true);
+    let (mut s, mut snap) = listing(&fixture);
+    assert_eq!(*s.stack().top(), AppScreen::SongSelect);
+    s.play_playlist("P");
+    fixture.host.advance(TRANSITION_NS + 10, &mut s);
+    assert!(
+        fixture.host.play_on_menu,
+        "the song select owns the music: the first track waits"
+    );
+    assert_eq!(s.next_track.source(), Some("P"));
+    // Back on the main menu it is asked for once.
+    s.tick(TRANSITION_NS + 20, &[key(KEY_ESCAPE)], &mut snap);
+    s.tick(3 * TRANSITION_NS, &[], &mut snap);
+    assert!(matches!(s.stack().top(), AppScreen::Menu(_)));
+    fixture.host.advance(3 * TRANSITION_NS + 1, &mut s);
+    assert!(!fixture.host.play_on_menu);
+}
+
+#[test]
+fn the_player_commands_are_carried_out_without_a_host() {
+    let (mut s, _snap, _producer) = in_song_select();
+    s.player_command(next_track::PlayerCommand::PlaylistCreate {
+        name: "Mine".into(),
+    });
+    assert!(!s.update_player(1));
+    assert!(s.take_player_commands().is_empty());
+    assert_eq!(s.next_track.playlists.list().len(), 1);
+    assert_eq!(&*s.now_text.model.playlists[0].name, "Mine");
+    // A playlist asked to play is reported; the host (when there is one) starts it.
+    s.play_playlist("Mine");
+    assert!(s.update_player(2));
+    assert_eq!(s.next_track.source(), Some("Mine"));
+}
+
+#[test]
+fn the_menu_music_follows_the_settings_screens_edit_at_once() {
+    let mut fixture = host("live-menu-music", true);
+    let (mut producer, link) = crate::songs::link();
+    let mut s = state().with_songs(link);
+    let mut snap = ShellSnapshot::default();
+    let mut sets = songs(&[("set", &["Normal"])]);
+    sets[0].difficulties[0].path = fixture.dir.join("map.osu");
+    sets[0].difficulties[0].audio = "audio.wav".to_owned();
+    producer
+        .push(crate::songs::publish(
+            &sets,
+            SongSelectStatus::Ready,
+            Arc::from(""),
+        ))
+        .unwrap();
+    s.tick(0, &[key(KEY_ENTER)], &mut snap);
+    s.tick(TRANSITION_NS, &[], &mut snap);
+    // The committed settings say no music; the open settings screen's edit says yes.
+    let mut committed = s.settings().clone();
+    committed.audio.menu_music = false;
+    s = s.with_settings(committed.clone());
+    let mut live = committed;
+    live.audio.menu_music = true;
+    s.editing = Some(live);
+    let now = 10 * SELECTION_DEBOUNCE_NS;
+    fixture.host.advance(now, &mut s);
+    fixture.host.advance(now + SELECTION_DEBOUNCE_NS, &mut s);
+    assert!(
+        fixture.host.menu_music.has_track(),
+        "the edit counts before it is committed"
+    );
 }

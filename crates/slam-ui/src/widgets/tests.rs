@@ -58,6 +58,40 @@ mod slider_tests {
         SliderLayout::new(BOUNDS, &theme(), 1.0)
     }
 
+    #[test]
+    fn a_drag_maps_the_pointer_with_the_track_it_began_on() {
+        let l = layout();
+        let mut s = Slider::new(0.0, 100.0, 1.0, 0.0);
+        let (x, y) = at(0.5);
+        s.input(SliderInput::PointerPress { x, y }, &l);
+        assert_eq!(s.value(), 50.0);
+        // The row grows under a still pointer (the panel follows the interface scale): the
+        // track is wider and further right, the value stays where the pointer put it.
+        let bigger = SliderLayout::new(
+            Rect {
+                x: BOUNDS.x + 40.0,
+                width: BOUNDS.width * 1.5,
+                ..BOUNDS
+            },
+            &theme(),
+            1.5,
+        );
+        assert_ne!(bigger.track.width, l.track.width);
+        assert_eq!(s.input(SliderInput::PointerMove { x, y }, &bigger), None);
+        assert_eq!(s.value(), 50.0);
+        assert!(s.is_dragging());
+        // A new press takes the new track.
+        s.input(SliderInput::PointerRelease, &bigger);
+        s.input(
+            SliderInput::PointerPress {
+                x: bigger.track.x,
+                y,
+            },
+            &bigger,
+        );
+        assert_eq!(s.value(), 0.0);
+    }
+
     fn at(fraction: f32) -> (f32, f32) {
         let l = layout();
         (l.track.x + l.track.width * fraction, l.bounds.y + 5.0)
