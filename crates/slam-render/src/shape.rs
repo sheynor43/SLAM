@@ -234,6 +234,29 @@ impl Shape {
     }
 }
 
+/// The vertex a fraction `t` of the way from `a` to `b` along a quad's vertical edge: what
+/// varies along the quad does, what the shape owns does not.
+fn lerp_shape_vertex(a: &ShapeVertex, b: &ShapeVertex, t: f32) -> ShapeVertex {
+    // The ends exactly: an edge the band does not cut stays where it was, to the bit.
+    if t <= 0.0 {
+        return *a;
+    }
+    if t >= 1.0 {
+        return *b;
+    }
+    let mix = |x: f32, y: f32| x + (y - x) * t;
+    ShapeVertex {
+        position: [
+            mix(a.position[0], b.position[0]),
+            mix(a.position[1], b.position[1]),
+        ],
+        colour: std::array::from_fn(|i| mix(a.colour[i], b.colour[i])),
+        uv: [mix(a.uv[0], b.uv[0]), mix(a.uv[1], b.uv[1])],
+        local: [mix(a.local[0], b.local[0]), mix(a.local[1], b.local[1])],
+        ..*a
+    }
+}
+
 /// A frame's interface quads in draw order: shapes and plain sprites. Reuse it across
 /// frames with [`ShapeBatch::clear`].
 #[derive(Debug, Default)]
@@ -311,6 +334,43 @@ impl ShapeBatch {
             if v.params[1] < 0.0 && unpack_effects(v.params[2]).1 > 0.0 {
                 v.params[3] *= scale;
             }
+        }
+    }
+
+    /// Cuts the quads from the `first`-th on to the band `top..bottom` (pixels): the parts
+    /// outside go and every vertex attribute follows along the quads' vertical edges, so a
+    /// shape keeps its corners and its edge and is cut straight, as a scissor would. For
+    /// rows of a list that scrolls under other parts of a panel. A quad wholly outside
+    /// collapses to nothing; a quad that is not upright and not wholly inside goes too; an
+    /// empty or invalid band (`top > bottom`, NaN) collapses them all. Call before
+    /// [`scale_from`](Self::scale_from) and [`transform_from`](Self::transform_from) of the
+    /// same quads.
+    pub fn clip_y_from(&mut self, first: usize, top: f32, bottom: f32) {
+        let valid = top <= bottom;
+        for quad in self.vertices.as_chunks_mut::<4>().0.iter_mut().skip(first) {
+            let (y0, y1) = (quad[0].position[1], quad[3].position[1]);
+            let upright = quad[1].position[1] == y0 && quad[2].position[1] == y1;
+            let (low, high) = quad.iter().fold((f32::MAX, f32::MIN), |(low, high), v| {
+                (low.min(v.position[1]), high.max(v.position[1]))
+            });
+            if valid && low >= top && high <= bottom {
+                continue;
+            }
+            if !valid || !upright || y1 == y0 || high <= top || low >= bottom {
+                let at = quad[0].position;
+                for corner in quad.iter_mut() {
+                    corner.position = at;
+                }
+                continue;
+            }
+            let (c0, c1) = (y0.clamp(top, bottom), y1.clamp(top, bottom));
+            let (t0, t1) = ((c0 - y0) / (y1 - y0), (c1 - y0) / (y1 - y0));
+            let (top_left, top_right, bottom_right, bottom_left) =
+                (quad[0], quad[1], quad[2], quad[3]);
+            quad[0] = lerp_shape_vertex(&top_left, &bottom_left, t0);
+            quad[3] = lerp_shape_vertex(&top_left, &bottom_left, t1);
+            quad[1] = lerp_shape_vertex(&top_right, &bottom_right, t0);
+            quad[2] = lerp_shape_vertex(&top_right, &bottom_right, t1);
         }
     }
 
@@ -812,6 +872,100 @@ mod tests {
         assert!(
             v.iter()
                 .all(|v| v.half_size[0] > 0.0 && v.half_size[1] > 0.0)
+        );
+    }
+
+    #[test]
+    fn clipping_keeps_a_skewed_shape_exact_and_odd_bands_safe() {
+        // A skewed shape cut by the band: on the cut, position follows `local` through the
+        // skew, so the SDF sees the true point.
+        let mut batch = ShapeBatch::new();
+        let skewed = Shape {
+            skew: std::f32::consts::FRAC_PI_8,
+            radius: 4.0,
+            ..shape([0.0, 0.0], [40.0, 20.0])
+        };
+        batch.push_shape(&skewed);
+        let before = batch.vertices().to_vec();
+        // The quad has a pixel of room for the edge's smoothing: a band from -5 cuts only
+        // the bottom.
+        batch.clip_y_from(0, -5.0, 12.0);
+        let tan = skewed.skew.tan();
+        let (cx, cy) = (20.0, 10.0);
+        for v in batch.vertices() {
+            assert!((v.position[1] - (cy + v.local[1])).abs() < 1e-3);
+            assert!((v.position[0] - (cx + v.local[0] - v.local[1] * tan)).abs() < 1e-3);
+            assert_eq!(
+                (v.params, v.half_size),
+                (before[0].params, before[0].half_size)
+            );
+        }
+        // The edge the band does not cut is kept to the bit.
+        assert_eq!(batch.vertices()[0], before[0]);
+        // A plain sprite keeps `local` at 0.
+        let mut plain = ShapeBatch::new();
+        plain.push(&Sprite::new(
+            TextureId(1),
+            UvRect::FULL,
+            [0.0, -5.0],
+            [10.0, 10.0],
+        ));
+        plain.clip_y_from(0, 0.0, 20.0);
+        assert!(plain.vertices().iter().all(|v| v.local == [0.0, 0.0]));
+        // An inverted or NaN band collapses instead of panicking.
+        for (top, bottom) in [(20.0, 0.0), (f32::NAN, 10.0)] {
+            let mut odd = ShapeBatch::new();
+            odd.push_shape(&skewed);
+            odd.clip_y_from(0, top, bottom);
+            let v = odd.vertices();
+            assert!(v.iter().all(|c| c.position == v[0].position));
+        }
+    }
+
+    #[test]
+    fn clipping_cuts_a_shape_straight_and_keeps_its_corners() {
+        let mut batch = ShapeBatch::new();
+        let round = Shape {
+            radius: 6.0,
+            ..shape([0.0, 5.0], [20.0, 20.0])
+        };
+        batch.push_shape(&round); // 0: inside
+        batch.push_shape(&Shape {
+            position: [0.0, 40.0],
+            ..round
+        }); // 1: crosses the bottom
+        batch.push_shape(&Shape {
+            position: [0.0, 100.0],
+            ..round
+        }); // 2: outside
+        batch.push_shape(&Shape {
+            position: [0.0, -10.0],
+            ..round
+        }); // 3: crosses the top
+        let before = batch.vertices().to_vec();
+        batch.clip_y_from(0, 0.0, 50.0);
+        let v = batch.vertices();
+        assert_eq!(&v[..4], &before[..4], "inside: untouched");
+        // Crossing the bottom: cut at 50, the shape's own pixels and size kept, `local`
+        // follows so the corner stays where it was.
+        assert!(close(v[6].position, [21.0, 50.0]));
+        assert!(v[4..8].iter().all(|v| v.params == before[4].params));
+        assert!(v[4..8].iter().all(|v| v.half_size == before[4].half_size));
+        // The cut passes through the shape's centre line (y 50): local y is 0 there.
+        assert!(v[6].local[1].abs() < 1e-3);
+        // Wholly outside: nothing left.
+        let gone = v[8].position;
+        assert!(v[8..12].iter().all(|c| c.position == gone));
+        // Crossing the top.
+        assert!((v[12].position[1] - 0.0).abs() < 1e-4);
+        assert!(v[12..16].iter().all(|v| v.position[1] >= 0.0));
+        // An invalid band takes everything.
+        batch.clip_y_from(0, 5.0, 1.0);
+        assert!(
+            batch
+                .vertices()
+                .chunks(4)
+                .all(|q| q.iter().all(|v| v.position == q[0].position))
         );
     }
 
