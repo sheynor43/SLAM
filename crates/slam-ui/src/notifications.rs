@@ -32,7 +32,17 @@ const GROUP_GAP: f32 = units(24.0);
 const STRIP: f32 = units(4.0);
 const PROGRESS: f32 = units(5.0);
 const TRACK: f32 = units(5.0);
-const SCREEN_SHIFT_SHARE: f32 = 0.15;
+
+/// A straight colour mark along the flat edge of a rounded notification card.
+pub(crate) fn accent_strip(card: Rect, width: f32, radius: f32) -> Rect {
+    let inset = radius.clamp(0.0, card.height / 2.0);
+    Rect {
+        y: card.y + inset,
+        width: width.min(card.width),
+        height: card.height - 2.0 * inset,
+        ..card
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotificationGroup {
@@ -366,7 +376,7 @@ impl NotificationContent {
     }
     pub fn screen_offset(&self, frame: &NotificationPanelFrame, theme: &Theme, width: f32) -> f32 {
         if theme.animations == Animations::Full && theme.effects && width > 0.0 {
-            -frame.openness * self.panel.width * SCREEN_SHIFT_SHARE / width
+            -frame.openness * self.panel.width * theme.settings_screen_shift / width
         } else {
             0.0
         }
@@ -697,7 +707,7 @@ impl NotificationView {
             shapes,
             white,
             &backdrop,
-            faded(theme.bg[0], 0.55 * fade),
+            faded(theme.settings_dim_fill, fade),
             Look::Plain,
             theme,
             scale,
@@ -707,7 +717,7 @@ impl NotificationView {
             white,
             &panel,
             faded(
-                theme.bg[0],
+                theme.settings_panel_fill,
                 if theme.animations == Animations::Full {
                     1.0
                 } else {
@@ -822,13 +832,8 @@ impl NotificationView {
                 scale,
             );
             if !read {
-                let strip = Rect {
-                    width: STRIP * scale,
-                    y: rect.y + 2.0 * scale,
-                    height: (rect.height - 4.0 * scale).max(0.0),
-                    ..rect
-                };
-                draw(shapes, white, &strip, ink(tone), Look::Strip, theme, scale);
+                let strip = accent_strip(rect, STRIP * scale, theme.button_radius * scale);
+                draw(shapes, white, &strip, ink(tone), Look::Plain, theme, scale);
             }
             let icon = shifted(entry.icon, dx, dy);
             draw(
@@ -997,6 +1002,75 @@ mod tests {
             720.0,
             40.0,
         )
+    }
+
+    #[test]
+    fn background_and_accent_share_the_settings_geometry_and_colour() {
+        use slam_render::{Extent, Limits, Origin, atlas::UvRect, textures::TextureId};
+        use slam_text::{GlyphAtlasConfig, glyph_atlas};
+
+        let theme = Theme::default().with_shadow(0.0);
+        let content = content(0, &theme);
+        let frame = NotificationPanelFrame {
+            openness: 1.0,
+            ..Default::default()
+        };
+        let offset = content.screen_offset(&frame, &theme, 1280.0);
+        assert!((offset * 1280.0 + content.panel.width * theme.settings_screen_shift).abs() < 0.01);
+        let registry = Arc::new(FontRegistry::with_builtin());
+        let mut glyphs = glyph_atlas(
+            registry,
+            &GlyphAtlasConfig::new(Limits {
+                max_texture_size: 4096,
+                max_uniform_block_size: 16384,
+                max_uniform_buffer_slots: 12,
+                max_texture_slots: 16,
+            }),
+        )
+        .unwrap();
+        let white = AtlasRegion {
+            texture: TextureId(0),
+            origin: Origin::new(0, 0),
+            size: Extent::new(1, 1),
+            uv: UvRect {
+                u0: 0.0,
+                v0: 0.0,
+                u1: 1.0,
+                v1: 1.0,
+            },
+        };
+        let mut shapes = ShapeBatch::with_capacity(32);
+        let mut text = SpriteBatch::with_capacity(256);
+        NotificationView::new(theme).push(
+            &mut shapes,
+            &mut text,
+            &mut glyphs,
+            &frame,
+            &content,
+            0,
+            white,
+        );
+        let vertices = shapes.vertices();
+        let rgba = |colour: Color| [colour.r, colour.g, colour.b, colour.a];
+        assert_eq!(vertices[0].colour, rgba(theme.settings_dim_fill));
+        assert_eq!(vertices[4].colour, rgba(theme.settings_panel_fill));
+        assert_eq!(vertices[4].params[0], 0.0);
+        let card = Rect {
+            x: 25.0,
+            y: 50.0,
+            width: 120.0,
+            height: 80.0,
+        };
+        let strip = accent_strip(card, 4.0, 12.0);
+        assert_eq!(
+            strip,
+            Rect {
+                y: 62.0,
+                width: 4.0,
+                height: 56.0,
+                ..card
+            }
+        );
     }
 
     #[test]

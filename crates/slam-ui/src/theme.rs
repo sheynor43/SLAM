@@ -632,6 +632,9 @@ pub struct Theme {
     pub settings_badge_ms: f32,
     pub settings_badge_from: f32,
     pub settings_badge_bump: f32,
+    /// The unread notification badge's breathing brightness in the full animation mode.
+    pub notification_badge_pulse_ms: f32,
+    pub notification_badge_pulse_depth: f32,
     /// A slider's grab: the knob's ring fades in `slider_grab_ms`. On
     /// release, after `slider_chip_delay_ms`, the value chip pops by `slider_chip_pop` of its
     /// size (0 when reduced) and lights up in the accent for `slider_chip_ms`.
@@ -1515,6 +1518,8 @@ impl Theme {
             settings_badge_ms: 220.0,
             settings_badge_from: 0.6,
             settings_badge_bump: 0.25,
+            notification_badge_pulse_ms: 1600.0,
+            notification_badge_pulse_depth: 0.32,
             slider_grab_ms: 120.0,
             slider_chip_delay_ms: 80.0,
             slider_chip_ms: 250.0,
@@ -1947,6 +1952,7 @@ impl Theme {
             row_fade_ms,
             changed_dot_ms,
             settings_badge_ms,
+            notification_badge_pulse_ms,
             slider_grab_ms,
             slider_chip_delay_ms,
             slider_chip_ms,

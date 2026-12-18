@@ -32,6 +32,8 @@ mod free;
 mod motion;
 pub use motion::ThrownPin;
 use motion::{Fill, StyleMotion};
+mod notification_badge;
+pub use notification_badge::{NotificationBadge, NotificationBadgeFrame};
 mod order;
 mod player;
 pub(crate) mod surfaces;
@@ -965,6 +967,7 @@ pub struct ToolbarFrame {
     pub pin_menu_label_width: f32,
     pub pin_chip_widths: [f32; MAX_PINS],
     pub unread_notifications: u16,
+    pub notification_badge: Option<NotificationBadgeFrame>,
     pub notifications_open: bool,
     pub popup: Option<PopupFrame>,
     /// The local time as minutes into the day, or [`NO_CLOCK`].
@@ -1022,6 +1025,7 @@ impl Default for ToolbarFrame {
             pin_menu_label_width: DEFAULT_PIN_MENU_LABEL_WIDTH,
             pin_chip_widths: [-1.0; MAX_PINS],
             unread_notifications: 0,
+            notification_badge: None,
             notifications_open: false,
             popup: None,
             clock: NO_CLOCK,
@@ -1884,6 +1888,7 @@ impl ToolbarView {
     fn lay_out(&mut self, scale: f32, width: f32) {
         self.scale = scale;
         self.width = width;
+        self.count_seen = u16::MAX;
         let text = self.theme.widget_text_size * scale;
         // Toolbar buttons are Bold (ADR-0174).
         let bold = self.theme.heading_face(text);
@@ -2692,8 +2697,11 @@ impl ToolbarView {
             icon,
             &theme,
         );
-        if item == Target::Notifications && frame.unread_notifications > 0 {
-            let line = self.count_line(frame.unread_notifications);
+        let badge_frame = frame
+            .notification_badge
+            .unwrap_or_else(|| NotificationBadgeFrame::steady(frame.unread_notifications));
+        if item == Target::Notifications && badge_frame.count > 0 && badge_frame.opacity > 0.0 {
+            let line = self.count_line(badge_frame.count);
             let height = line.layout.height();
             let width = (line.layout.width() + theme.toolbar_gap * layout.scale * 2.0).max(height);
             let badge = Rect {
@@ -2702,12 +2710,13 @@ impl ToolbarView {
                 width,
                 height,
             };
+            let first = (shapes.len(), text.len());
             draw(
                 shapes,
                 white,
                 &badge,
-                theme.warning,
-                Look::Round,
+                faded(theme.warning, badge_frame.opacity * badge_frame.fill_alpha),
+                Look::Pill,
                 &theme,
                 layout.scale,
             );
@@ -2716,10 +2725,21 @@ impl ToolbarView {
                 line,
                 &badge,
                 (width - line.layout.width()) / 2.0,
-                theme.bg[0],
+                faded(theme.bg[0], badge_frame.opacity),
                 glyphs,
                 &theme,
             );
+            if (badge_frame.scale - 1.0).abs() > 0.0001 {
+                // Keep the outside corner in place as the badge pops or bumps.
+                let map = Affine::about(
+                    [badge.x + badge.width, badge.y],
+                    badge_frame.scale,
+                    0.0,
+                    [0.0; 2],
+                );
+                shapes.transform_from(first.0, &map, [1.0; 4]);
+                text.transform_from(first.1, &map, [1.0; 4]);
+            }
         }
     }
 

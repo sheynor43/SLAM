@@ -127,6 +127,7 @@ enum Scene {
     ToastLong,
     ToastOpening,
     ToastSwipe,
+    ToastBadgePulse,
     Notifications {
         empty: bool,
         opening_ms: Option<u64>,
@@ -194,6 +195,7 @@ const SCENES: &[(&str, Scene)] = &[
     ("toast-long", Scene::ToastLong),
     ("toast-opening", Scene::ToastOpening),
     ("toast-swipe", Scene::ToastSwipe),
+    ("toast-badge-pulse", Scene::ToastBadgePulse),
     (
         "notifications",
         Scene::Notifications {
@@ -626,7 +628,11 @@ impl State {
                         .panel;
                 }
             }
-            Scene::Toast | Scene::ToastLong | Scene::ToastOpening | Scene::ToastSwipe => {
+            Scene::Toast
+            | Scene::ToastLong
+            | Scene::ToastOpening
+            | Scene::ToastSwipe
+            | Scene::ToastBadgePulse => {
                 self.views.song_select.push(
                     &mut self.shapes,
                     &mut self.text,
@@ -641,6 +647,18 @@ impl State {
                         ..Thumbs::OFF
                     },
                 );
+                let badge_age = match scene {
+                    Scene::ToastOpening => Some(60_000_000),
+                    Scene::ToastBadgePulse => Some(800_000_000),
+                    _ => None,
+                };
+                let badge = badge_age.map(|age| {
+                    let theme = &self.views.theme;
+                    let mut badge = slam_ui::toolbar::NotificationBadge::default();
+                    badge.note_arrival();
+                    badge.update(1, NOW_NS - age, theme);
+                    badge.update(1, NOW_NS, theme)
+                });
                 self.views.toolbar.push(
                     &mut self.shapes,
                     &mut self.text,
@@ -649,6 +667,7 @@ impl State {
                     &slam_ui::toolbar::ToolbarFrame {
                         visible: true,
                         unread_notifications: 1,
+                        notification_badge: badge,
                         ..Default::default()
                     },
                     &Default::default(),

@@ -346,10 +346,13 @@ fn steady_state(player: ToolbarPlayer) {
         shown.pin_widgets = pins;
         shown.pin_menu_since_ns = (pinned_style == PinnedStyle::Menu).then_some(0);
         shown.slider_pins[1] = pinned_style == PinnedStyle::Slider;
+        let mut badge = slam_ui::toolbar::NotificationBadge::default();
         let mut push = |count, now, long_name| {
             shapes.clear();
             text.clear();
             shown.unread_notifications = count;
+            badge.note_arrival();
+            shown.notification_badge = Some(badge.update(count, now, &theme));
             shown.pin_widgets[2] = Some(if long_name { long_value } else { widgets[2] });
             view.push(
                 &mut shapes,

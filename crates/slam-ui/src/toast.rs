@@ -15,7 +15,7 @@ use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 use crate::anim::{ease_out_cubic, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
-use crate::notifications::NotificationKind;
+use crate::notifications::{NotificationKind, accent_strip};
 use crate::theme::{Animations, Theme, faded, typography};
 use crate::widgets::{Look, push_left};
 
@@ -744,18 +744,13 @@ impl ToastView {
             theme,
             scale,
         );
-        let strip = Rect {
-            width: theme.toast_strip * scale,
-            y: rect.y + 2.0 * scale,
-            height: (rect.height - 4.0 * scale).max(0.0),
-            ..rect
-        };
+        let strip = accent_strip(rect, theme.toast_strip * scale, theme.panel_radius * scale);
         crate::widgets::draw(
             shapes,
             white,
             &strip,
             faded(tint, shown),
-            Look::Strip,
+            Look::Plain,
             theme,
             scale,
         );

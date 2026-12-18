@@ -14,6 +14,7 @@ use crate::{import, local_time};
 pub(super) struct NotificationSide {
     pub history: History,
     pub panel: NotificationPanel,
+    pub badge: slam_ui::toolbar::NotificationBadge,
     pub toast_id: u64,
     toast_language: Option<u64>,
     update_offer_id: Option<u64>,
@@ -132,6 +133,7 @@ impl ShellState {
             self.notifications
                 .history
                 .push(variant, detail, path, now_seconds(), false);
+        self.notifications.badge.note_arrival();
         match variant {
             updates::TOAST_AVAILABLE | updates::TOAST_READY => {
                 self.notifications.update_offer_id = Some(self.notifications.toast_id)
@@ -615,6 +617,25 @@ mod tests {
         assert!(!snapshot.toolbar.notifications_open);
         assert_eq!(snapshot.toolbar.unread_notifications, 0);
         assert!(matches!(state.stack().top(), AppScreen::Menu(_)));
+    }
+
+    #[test]
+    fn the_toolbar_badge_appears_and_retains_its_count_while_read_notices_fade() {
+        let mut state = ShellState::new(Theme::default(), 1280.0, 720.0, 1.0);
+        let mut snapshot = ShellSnapshot::default();
+        state.show_notice(import::TOAST_PINNED, 1);
+        state.tick(1, &[], &mut snapshot);
+        assert_eq!(snapshot.toolbar.unread_notifications, 1);
+        assert_eq!(snapshot.toolbar.notification_badge.unwrap().opacity, 0.0);
+        state.tick(300_000_000, &[], &mut snapshot);
+        assert_eq!(snapshot.toolbar.notification_badge.unwrap().opacity, 1.0);
+        state.notifications.history.read_all();
+        state.tick(400_000_000, &[], &mut snapshot);
+        assert_eq!(snapshot.toolbar.unread_notifications, 0);
+        assert_eq!(snapshot.toolbar.notification_badge.unwrap().count, 1);
+        assert_eq!(snapshot.toolbar.notification_badge.unwrap().opacity, 1.0);
+        state.tick(700_000_000, &[], &mut snapshot);
+        assert_eq!(snapshot.toolbar.notification_badge.unwrap().opacity, 0.0);
     }
 
     #[test]

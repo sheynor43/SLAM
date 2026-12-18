@@ -1175,6 +1175,11 @@ impl ShellState {
         frame.follows = followed.is_some();
         frame.now_playing = self.now_playing;
         frame.unread_notifications = self.notifications.history.unread();
+        frame.notification_badge = Some(self.notifications.badge.update(
+            frame.unread_notifications,
+            now_ns,
+            &self.theme,
+        ));
         frame.notifications_open = self.notifications.panel.is_open();
         if self
             .toolbar_pin_pulse
