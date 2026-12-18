@@ -8,13 +8,12 @@ use slam_render::Color;
 use slam_text::{GlyphCache, GlyphKey};
 
 use super::filter_bar::{
-    CollectionSet, FilterLayout, FilterSnapshot, GroupMode, Menu, Part, STAR_MAX, STAR_STEP,
-    SortMode,
+    CollectionSet, FilterLayout, FilterSnapshot, GroupMode, Menu, Part, STAR_MAX, SortMode,
 };
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::settings_screen::icons::Icon;
-use crate::theme::Theme;
+use crate::theme::{Theme, faded};
 use crate::widgets::Look;
 use crate::widgets::dropdown::DropdownLayout;
 
@@ -109,6 +108,25 @@ impl FilterLabels {
     }
 }
 
+/// The widths the sort, group and collection boxes take round the texts of `snapshot` in
+/// `labels`' language at `layout`'s scale (ADR-0237): what the draw side fits its boxes to,
+/// measured the same way for the update thread's hit testing. Allocates: call it when the
+/// language, the choice, the collections or the scale change, not every frame.
+pub fn measure_filter_boxes(
+    registry: Arc<slam_text::FontRegistry>,
+    theme: &Theme,
+    labels: &FilterLabels,
+    layout: &super::SongSelectLayout,
+    snapshot: &FilterSnapshot,
+) -> [f32; 3] {
+    let theme = theme.song_select();
+    let mut type_setter = Typesetter::new(registry, theme.font_weight);
+    let mut view = FilterView::new(labels);
+    view.lay_out(&mut type_setter, &theme, &layout.filters);
+    view.refresh(&mut type_setter, &theme, &layout.filters, snapshot);
+    view.fitted(&theme, layout.scale, snapshot)
+}
+
 /// Texts of the filter row.
 pub(super) struct FilterView {
     sort: Line,
@@ -117,8 +135,15 @@ pub(super) struct FilterView {
     group_modes: Vec<Line>,
     all: Line,
     stars_top: Line,
-    /// "0", "0.5" ... "6.5": the whole range's values, by [`value_index`].
-    values: Vec<Line>,
+    /// The range's two numbers, and the text typed into one of them (ADR-0237).
+    min_line: Line,
+    max_line: Line,
+    edit_line: Line,
+    /// Where the boundaries of the typed text lie, for its selection and caret.
+    edit_stops: crate::widgets::edit_line::Stops,
+    edit_probe: Line,
+    min_for: Option<f32>,
+    max_for: Option<f32>,
     pub(super) count: Line,
     count_for: Option<usize>,
     forms: FilterLabels,
@@ -133,22 +158,36 @@ pub(super) struct FilterView {
     box_room: f32,
 }
 
-fn value_index(value: f32) -> usize {
-    (value / STAR_STEP).round().max(0.0) as usize
+/// The mockup's `--dim` text: white at the strength that reads as its lilac grey.
+pub(super) fn dim(theme: &Theme) -> Color {
+    Color {
+        a: 0.68,
+        ..theme.text
+    }
+}
+
+/// Writes `value` stars as the labels show them: hundredths, trailing zeros dropped.
+fn write_stars(text: &mut String, value: f32) {
+    use std::fmt::Write as _;
+    text.clear();
+    let _ = write!(text, "{value:.2}");
+    if text.contains('.') {
+        while text.ends_with('0') {
+            text.pop();
+        }
+        if text.ends_with('.') {
+            text.pop();
+        }
+    }
 }
 
 impl FilterView {
     pub(super) fn new(labels: &FilterLabels) -> FilterView {
-        let values = (0..=value_index(STAR_MAX))
-            .map(|i| {
-                let v = i as f32 * STAR_STEP;
-                Line::new(&if v.fract() == 0.0 {
-                    format!("{v:.0}")
-                } else {
-                    format!("{v:.1}")
-                })
-            })
-            .collect();
+        let number = || {
+            let mut line = Line::new("");
+            line.text.reserve(24);
+            line
+        };
         FilterView {
             sort: Line::new(&labels.sort),
             group: Line::new(&labels.group),
@@ -156,7 +195,13 @@ impl FilterView {
             group_modes: labels.group_modes.iter().map(|t| Line::new(t)).collect(),
             all: Line::new(&labels.all_beatmaps),
             stars_top: Line::new(&labels.stars_top),
-            values,
+            min_line: number(),
+            max_line: number(),
+            edit_line: number(),
+            edit_stops: crate::widgets::edit_line::Stops::default(),
+            edit_probe: number(),
+            min_for: None,
+            max_for: None,
             count: {
                 let mut line = Line::new("");
                 line.text.reserve(48);
@@ -180,7 +225,8 @@ impl FilterView {
         theme: &Theme,
         layout: &FilterLayout,
     ) {
-        let size = theme.song_filter_size * layout.scale;
+        let m = &theme.song_mock;
+        let size = m.filter_font * layout.scale;
         let face = theme.semibold_face(size);
         for line in [&mut self.sort, &mut self.group] {
             type_setter.lay_out_face(line, theme.regular_face(size));
@@ -189,22 +235,70 @@ impl FilterView {
             .sort_modes
             .iter_mut()
             .chain(&mut self.group_modes)
-            .chain(self.values.iter_mut())
-            .chain([&mut self.all, &mut self.stars_top])
+            .chain([&mut self.all])
         {
             type_setter.lay_out_face(line, face);
         }
+        // The star range's numbers are the dim, regular ones.
+        let range = theme.regular_face(m.range_font * layout.scale);
+        for line in [
+            &mut self.stars_top,
+            &mut self.min_line,
+            &mut self.max_line,
+            &mut self.edit_line,
+        ] {
+            type_setter.lay_out_face(line, range);
+        }
+        self.min_for = None;
+        self.max_for = None;
         let mut probe = Line::new(&super::view::ELLIPSIS.to_string());
         type_setter.lay_out_face(&mut probe, face);
         self.ellipsis = probe.layout.width();
-        let pad = theme.song_text_pad * layout.scale;
-        self.option_room = (layout.collection.width.max(layout.scale * 220.0) - 2.0 * pad).max(0.0);
-        let side = theme.song_filter_size * layout.scale;
-        self.box_room = (layout.collection.width - 2.0 * side - 3.0 * pad).max(0.0);
-        // The count's note size, the collections' names again for this scale.
-        type_setter.lay_out_face(&mut self.count, theme.note_face(layout.scale));
+        let pad = m.filter_pad * layout.scale;
+        // A collection's name has at most this much room in its box, or in a list.
+        self.option_room = (layout.scale * 220.0 - 2.0 * pad).max(0.0);
+        let others = (m.filter_widths[0] + m.filter_widths[1]) * layout.scale;
+        let chrome =
+            2.0 * pad + (m.filter_chevron + 2.0 * m.filter_gap + m.filter_chevron) * layout.scale;
+        self.box_room =
+            (layout.row.width - 3.0 * layout.gap - m.range_min * layout.scale - others - chrome)
+                .max(0.0);
+        // The count's size, the collections' names again for this scale.
+        type_setter.lay_out_face(
+            &mut self.count,
+            theme.regular_face(m.search_count_font * layout.scale),
+        );
         self.collections_seen = Arc::default();
         self.count_for = None;
+    }
+
+    /// The widths the sort, group and collection boxes take round their texts as chosen
+    /// (ADR-0237): the padding, the dim word, the value, the chevron.
+    pub(super) fn fitted(&self, theme: &Theme, scale: f32, snapshot: &FilterSnapshot) -> [f32; 3] {
+        let m = &theme.song_mock;
+        let (pad, gap, chevron) = (
+            m.filter_pad * scale,
+            m.filter_gap * scale,
+            m.filter_chevron * scale,
+        );
+        let mut widths = [0.0; 3];
+        for (width, menu) in widths
+            .iter_mut()
+            .zip([Menu::Sort, Menu::Group, Menu::Collection])
+        {
+            let mut inner = chevron;
+            if let Some(value) = self.chosen(menu, snapshot) {
+                inner += gap + value.layout.width();
+            }
+            match menu {
+                Menu::Sort => inner += gap + self.sort.layout.width(),
+                Menu::Group => inner += gap + self.group.layout.width(),
+                Menu::Collection => inner += gap + m.filter_chevron * scale,
+            }
+            // A pixel over, so that rounding does not cut the dim word.
+            *width = 2.0 * pad + inner + 1.0;
+        }
+        widths
     }
 
     /// Lays the count and the collections' names out again when they changed.
@@ -219,12 +313,15 @@ impl FilterView {
         if self.count_for != Some(snapshot.count) {
             self.count_for = Some(snapshot.count);
             self.forms.write_count(snapshot.count, &mut self.count.text);
-            type_setter.lay_out_face(&mut self.count, theme.note_face(layout.scale));
+            type_setter.lay_out_face(
+                &mut self.count,
+                theme.regular_face(theme.song_mock.search_count_font * layout.scale),
+            );
             count_changed = true;
         }
         if !Arc::ptr_eq(&self.collections_seen, &snapshot.collections) {
             self.collections_seen = Arc::clone(&snapshot.collections);
-            let face = theme.semibold_face(theme.song_filter_size * layout.scale);
+            let face = theme.semibold_face(theme.song_mock.filter_font * layout.scale);
             self.collections
                 .resize_with(snapshot.collections.len(), || Line::new(""));
             self.boxed
@@ -242,6 +339,31 @@ impl FilterView {
                 }
             }
         }
+        // The range's numbers and the text being typed, laid out when they change.
+        let range = theme.regular_face(theme.song_mock.range_font * layout.scale);
+        for (line, shown, value) in [
+            (&mut self.min_line, &mut self.min_for, snapshot.star_min),
+            (&mut self.max_line, &mut self.max_for, snapshot.star_max),
+        ] {
+            if *shown != Some(value) {
+                *shown = Some(value);
+                write_stars(&mut line.text, value);
+                type_setter.lay_out_face(line, range);
+            }
+        }
+        let typed = snapshot.star_edit.as_ref().map_or("", |(_, e)| e.as_str());
+        if self.edit_line.text != typed {
+            self.edit_line.text.clear();
+            self.edit_line.text.push_str(typed);
+            type_setter.lay_out_face(&mut self.edit_line, range);
+            crate::widgets::edit_line::measure(
+                type_setter,
+                &mut self.edit_probe,
+                range,
+                typed,
+                &mut self.edit_stops,
+            );
+        }
         count_changed
     }
 
@@ -252,11 +374,13 @@ impl FilterView {
             &self.all,
             &self.stars_top,
             &self.count,
+            &self.min_line,
+            &self.max_line,
+            &self.edit_line,
         ]
         .into_iter()
         .chain(&self.sort_modes)
         .chain(&self.group_modes)
-        .chain(&self.values)
         .chain(&self.collections)
         .chain(&self.boxed)
     }
@@ -292,26 +416,38 @@ impl FilterView {
         }
     }
 
-    /// Draws the three boxes and the star range.
+    /// Draws the three boxes and the star range. `panel` draws a box of a radius, a fill
+    /// and its shadows.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn push_row(
         &self,
         layout: &FilterLayout,
         theme: &Theme,
         snapshot: &FilterSnapshot,
+        panel: &mut impl FnMut(&Rect, f32, Color, &[crate::theme::Shadow]),
         rect: &mut impl FnMut(&Rect, Color, Look),
         left: &mut impl FnMut(&Line, f32, f32, Color),
         icon: &mut impl FnMut(&Rect, Color, Icon),
     ) {
+        let m = &theme.song_mock;
         let scale = layout.scale;
-        let pad = theme.song_text_pad * scale * 0.7;
-        let size = theme.song_filter_size * scale;
-        let radius = Look::Radius(9.0);
+        let (pad, gap) = (m.filter_pad * scale, m.filter_gap * scale);
+        let size = m.filter_chevron * scale;
+        let (dim, fill) = (
+            dim(theme),
+            Color {
+                a: 0.96,
+                ..theme.bg[2]
+            },
+        );
+        let radius = m.filter_radius * scale;
+        let shadows = m.shadow_filter;
         for menu in [Menu::Sort, Menu::Group, Menu::Collection] {
             let bounds = layout.menu_box(menu);
             let open = snapshot.open.is_some_and(|(m, ..)| m == menu);
-            rect(&bounds, theme.song_search_fill, radius);
+            panel(&bounds, radius, fill, &shadows);
             if open || snapshot.hover == Some(Part::Menu(menu)) {
-                rect(&bounds, theme.row_hover_fill, radius);
+                rect(&bounds, theme.row_hover_fill, Look::Radius(m.filter_radius));
             }
             let centre = bounds.y + bounds.height / 2.0;
             let chevron = Rect {
@@ -322,7 +458,7 @@ impl FilterView {
             };
             icon(
                 &chevron,
-                theme.disabled_text,
+                dim,
                 if open { Icon::ChevronUp } else { Icon::Chevron },
             );
             let mut x = bounds.x + pad;
@@ -333,10 +469,10 @@ impl FilterView {
                     width: size,
                     height: bounds.height,
                 };
-                icon(&mark, theme.disabled_text, Icon::Queue);
-                x += size + pad * 0.6;
+                icon(&mark, dim, Icon::Queue);
+                x += size + gap;
             }
-            let room = chevron.x - pad * 0.6 - x;
+            let room = chevron.x - gap - x;
             let prefix = match menu {
                 Menu::Sort => Some(&self.sort),
                 Menu::Group => Some(&self.group),
@@ -346,49 +482,103 @@ impl FilterView {
                 continue;
             };
             // The dim word before the value gives way when the box is too narrow for both.
-            if let Some(prefix) = prefix {
-                let gap = pad * 0.6;
-                if prefix.layout.width() + gap + value.layout.width() <= room {
-                    left(prefix, x, centre, theme.disabled_text);
-                    x += prefix.layout.width() + gap;
-                }
+            if let Some(prefix) = prefix
+                && prefix.layout.width() + gap + value.layout.width() <= room
+            {
+                left(prefix, x, centre, dim);
+                x += prefix.layout.width() + gap;
             }
             left(value, x, centre, theme.text);
         }
         // The star range: "★ 0", the track with two handles, "7+".
         let stars = layout.stars;
-        rect(&stars, theme.song_search_fill, radius);
+        panel(&stars, radius, fill, &shadows);
         let centre = stars.y + stars.height / 2.0;
-        let pad = theme.song_text_pad * scale * 0.7;
+        let pad = m.range_pad * scale;
+        let star = m.range_font * scale * 0.8;
         let mark = Rect {
             x: stars.x + pad,
-            y: centre - size * 0.35,
-            width: size * 0.7,
-            height: size * 0.7,
+            y: centre - star / 2.0,
+            width: star,
+            height: star,
         };
-        rect(&mark, theme.disabled_text, Look::Star);
-        if let Some(line) = self.values.get(value_index(snapshot.star_min)) {
-            left(line, mark.x + mark.width + pad * 0.5, centre, theme.text);
-        }
+        rect(&mark, dim, Look::Star);
+        let min_x = mark.x + mark.width + m.range_gap * scale;
         let top = if snapshot.star_max >= STAR_MAX {
-            Some(&self.stars_top)
+            &self.stars_top
         } else {
-            self.values.get(value_index(snapshot.star_max))
+            &self.max_line
         };
-        if let Some(line) = top {
-            left(
-                line,
-                stars.x + stars.width - pad - line.layout.width(),
-                centre,
-                theme.text,
+        let max_x = stars.x + stars.width - pad - top.layout.width();
+        let typing = snapshot
+            .star_edit
+            .as_ref()
+            .map(|(handle, edit)| (*handle, edit));
+        if !matches!(typing, Some((super::filter_bar::Handle::Min, _))) {
+            left(&self.min_line, min_x, centre, dim);
+        }
+        if !matches!(typing, Some((super::filter_bar::Handle::Max, _))) {
+            left(top, max_x, centre, dim);
+        }
+        // The number being typed: a field over its label, the text selected or with a caret.
+        if let Some((handle, edit)) = typing {
+            let line = &self.edit_line;
+            let pad_x = m.range_gap * scale;
+            let x = match handle {
+                super::filter_bar::Handle::Min => min_x,
+                super::filter_bar::Handle::Max => max_x,
+            };
+            let height = line.layout.height() + 2.0 * pad_x;
+            let width = line.layout.width().max(star * 2.0) + 2.0 * pad_x;
+            let (field_x, text_x) = match handle {
+                super::filter_bar::Handle::Min => (x - pad_x, x),
+                super::filter_bar::Handle::Max => (
+                    x + top.layout.width() - width + pad_x,
+                    x + top.layout.width() - line.layout.width(),
+                ),
+            };
+            rect(
+                &Rect {
+                    x: field_x,
+                    y: centre - height / 2.0,
+                    width,
+                    height,
+                },
+                theme.bg[4],
+                Look::Radius(m.tab_item_radius),
             );
+            let (from, to) = edit.selection().range();
+            if from != to {
+                rect(
+                    &Rect {
+                        x: text_x + self.edit_stops.x(from),
+                        y: centre - line.layout.height() / 2.0,
+                        width: self.edit_stops.x(to) - self.edit_stops.x(from),
+                        height: line.layout.height(),
+                    },
+                    faded(theme.primary, 0.5),
+                    Look::Radius(m.badge_radius),
+                );
+            } else {
+                rect(
+                    &Rect {
+                        x: text_x + self.edit_stops.x(edit.selection().head()),
+                        y: centre - line.layout.height() / 2.0,
+                        width: m.range_track * scale / 2.0,
+                        height: line.layout.height(),
+                    },
+                    theme.caret,
+                    Look::Pill,
+                );
+            }
+            left(line, text_x, centre, theme.text);
         }
         let track = Rect {
-            y: centre - theme.widget_track_height * scale / 2.0,
-            height: theme.widget_track_height * scale,
+            y: centre - m.range_track * scale / 2.0,
+            height: m.range_track * scale,
             ..layout.track
         };
-        rect(&track, theme.song_bar_track_fill, Look::Pill);
+        rect(&track, theme.bg[4], Look::Pill);
         let (lo, hi) = (
             layout.handle_x(snapshot.star_min),
             layout.handle_x(snapshot.star_max),
@@ -399,7 +589,7 @@ impl FilterView {
                 width: (hi - lo).max(0.0),
                 ..track
             },
-            theme.widget_accent_fill,
+            theme.primary,
             Look::Pill,
         );
         for (value, handle) in [
@@ -420,7 +610,7 @@ impl FilterView {
                     width: 2.0 * r,
                     height: 2.0 * r,
                 },
-                theme.text,
+                Color::WHITE,
                 Look::Pill,
             );
         }
@@ -433,12 +623,10 @@ impl FilterView {
         layout: &FilterLayout,
         theme: &Theme,
         snapshot: &FilterSnapshot,
+        (menu, scroll, highlight): (Menu, usize, f32),
         rect: &mut impl FnMut(&Rect, Color, Look),
         left: &mut impl FnMut(&Line, f32, f32, Color),
     ) {
-        let Some((menu, scroll, highlight)) = snapshot.open else {
-            return;
-        };
         let count = match menu {
             Menu::Sort => SortMode::ALL.len(),
             Menu::Group => GroupMode::ALL.len(),
@@ -451,17 +639,27 @@ impl FilterView {
             ..theme.widget_popup_fill
         };
         rect(&list, card, Look::Panel);
-        let pad = theme.song_text_pad * layout.scale * 0.7;
+        let pad = theme.song_mock.filter_pad * layout.scale;
         let chosen = match menu {
             Menu::Sort => SortMode::ALL.iter().position(|m| *m == snapshot.sort),
             Menu::Group => GroupMode::ALL.iter().position(|m| *m == snapshot.group),
             Menu::Collection => Some(snapshot.collection),
         };
+        // The highlight glides between the rows (`highlight` is a position among them).
+        let last = (dl.first() + dl.visible()).min(count).saturating_sub(1);
+        let at = highlight.clamp(dl.first() as f32, last as f32);
+        let (below, frac) = (at.floor() as usize, at.fract());
+        let (a, b) = (dl.option(below), dl.option((below + 1).min(last)));
+        rect(
+            &Rect {
+                y: a.y + (b.y - a.y) * frac,
+                ..a
+            },
+            theme.row_hover_fill,
+            Look::Radius(7.0),
+        );
         for index in dl.first()..(dl.first() + dl.visible()).min(count) {
             let row = dl.option(index);
-            if index == highlight {
-                rect(&row, theme.row_hover_fill, Look::Radius(7.0));
-            }
             if let Some(line) = self.option(menu, index) {
                 let colour = if Some(index) == chosen {
                     theme.accent

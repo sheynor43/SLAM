@@ -7,7 +7,7 @@ pub const CAPS: u16 = 700;
 pub const MIN_FIT: f32 = 0.85;
 pub const FIT_STEPS: [f32; 3] = [1.0, (1.0 + MIN_FIT) * 0.5, MIN_FIT];
 
-const fn units(px: f32) -> f32 {
+pub const fn units(px: f32) -> f32 {
     px * (768.0 / 1080.0)
 }
 

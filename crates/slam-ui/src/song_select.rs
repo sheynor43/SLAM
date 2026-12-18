@@ -15,10 +15,13 @@ use crate::menu::Rect;
 use crate::scrollbar::{Scrollbar, ScrollbarDrag};
 use crate::theme::Theme;
 use crate::widgets::dropdown::DropdownInput;
+use crate::widgets::{EditKey, Selection};
 use drag::{ListDrag, Release};
-pub use geometry::RowGeometry;
+pub use geometry::{RowGeometry, RowPitches};
 
 pub mod beat;
+mod card;
+mod corner_logo;
 pub mod drag;
 pub mod filter;
 pub mod filter_bar;
@@ -29,6 +32,7 @@ pub mod geometry;
 pub mod info_panel;
 pub mod mod_select;
 pub mod query;
+mod search_edit;
 pub mod view;
 
 pub use filter::{
@@ -41,17 +45,21 @@ pub use filter_bar::{
 pub use footer::{FooterButton, FooterButtons, FooterLayout, FooterState, MAX_PRESETS};
 pub use footer_anim::{FooterAnim, FooterPresence};
 
+/// The part of the window's width the left column keeps at least.
+const LIST_LEFT_LIMIT: f32 = 0.38;
+
 /// The corner logo's size in reference pixels: lazer's song select shows its logo at 0.4
 /// (ADR-0186).
-const CORNER_LOGO_SIZE: f32 = 400.0 * 0.4;
-
-pub use filter_view::{COUNT_MARK, FilterLabels};
+pub use filter_view::{COUNT_MARK, FilterLabels, measure_filter_boxes};
+pub use info_panel::measure_chip_rows;
 pub use mod_select::{
     CustomisationLayout, CustomisationSnapshot, CustomisationState, MAX_CHOICES, MAX_SETTING_ROWS,
     ModColumns, ModSelect, ModSelectAction, ModSelectLayout, ModSelectSnapshot, MultiplierTone,
     SettingRow, SettingRowKind, SettingValue, TileDetail, TileDetails, TileMultipliers,
     column_counts, push_multiplier,
 };
+pub use search_edit::SearchMeasure;
+pub use view::measure_open_lines;
 pub use view::{DetailLabels, SongSelectLabels, SongSelectView};
 
 /// A loaded thumbnail of a set row, as the draw side resolved it (ADR-0127).
@@ -218,6 +226,12 @@ pub enum SongSelectInput {
     Erase,
     /// Ctrl+Backspace (and its key repeat): erases the last word of the query.
     EraseWord,
+    /// An editing key of the search (Ctrl+A, Home and End with Shift, Delete, Ctrl with the
+    /// arrows), as the settings' text boxes have them.
+    Edit(EditKey),
+    /// Ctrl+C and Ctrl+X in the search.
+    Copy,
+    Cut,
     /// Wheel: positive `lines` scroll towards the end of the list. Selection stays.
     Scroll {
         lines: f32,
@@ -333,6 +347,8 @@ pub struct SongSelectLayout {
     pub info: Rect,
     /// The search line between the status line and the list.
     pub search: Rect,
+    /// The window the search text shows in: right of the magnifier, left of the count.
+    pub search_text: Rect,
     /// The sort, group, collection and star range boxes under the search line (#456).
     pub filters: FilterLayout,
     /// The rows' area; row 0 is at its top when not scrolled.
@@ -349,6 +365,11 @@ pub struct SongSelectLayout {
     pub choose_folder: Rect,
     /// The mod select panel.
     pub mods: ModSelectLayout,
+    /// How many lines the open set's title wraps to (1 or 2), as the plate is laid out for.
+    pub open_lines: usize,
+    /// How many rows the beatmap card's chips take (1 or 2) and where the cards' parts are
+    /// for it; the scores card follows the beatmap card's height.
+    pub chip_rows: usize,
     /// Where the info panel's parts are, before leaning; hit testing of the local scores.
     pub info_parts: info_panel::InfoLayout,
     /// How far the info panel's wedges reach past their content, in pixels.
@@ -372,107 +393,168 @@ pub struct SongSelectLayout {
     pub scrollbar: Rect,
     /// The shortest the scrollbar's thumb gets, pixels.
     pub scrollbar_min_thumb: f32,
+    /// Row pitches (ADR-0237).
+    pub pitches: RowPitches,
+    /// The arc's curvature per reference unit, its centre's y and the cards' skew (radians).
+    pub arc_coefficient: f32,
+    pub arc_centre: f32,
+    pub skew: f32,
+    /// How far the open set and a difficulty lie left of the arc, and a card's width, pixels.
+    pub open_lift: f32,
+    pub difficulty_lift: f32,
+    pub card_width: f32,
+    /// The list's fade at its top and bottom: y where it is transparent and where opaque.
+    pub fade_top: [f32; 2],
+    pub fade_bottom: [f32; 2],
+    /// How far a card's glow and shadow reach past it, pixels.
+    pub glow_reach: f32,
+    /// The band the list is cut to: under the filter row's shadow, above the footer.
+    pub clip: [f32; 2],
 }
 
 impl SongSelectLayout {
     /// The layout with the mod select panel showing only the columns of `columns` that have
     /// mods (ADR-0152).
+    /// The layout with the open set's plate tall enough for its title in `lines` lines
+    /// (measured with [`measure_open_lines`]); the rows below it move down by the difference.
+    pub fn with_open_lines(mut self, lines: usize, theme: &Theme) -> SongSelectLayout {
+        let theme = theme.song_select();
+        let m = &theme.song_mock;
+        self.open_lines = lines.clamp(1, 2);
+        self.pitches.open = m.open_height * theme.song_set_factor()
+            + m.open_extra * (self.open_lines - 1) as f32
+            + m.open_gap;
+        self
+    }
+
+    /// The layout with the beatmap card's chips in `rows` rows (measured with
+    /// [`measure_chip_rows`]), the scores card where that puts it.
+    pub fn with_chip_rows(mut self, rows: usize, theme: &Theme) -> SongSelectLayout {
+        self.chip_rows = rows.clamp(1, 2);
+        self.info_parts = info_panel::InfoLayout::new(
+            &self.info,
+            &theme.song_select(),
+            self.scale,
+            self.chip_rows,
+        );
+        self
+    }
+
     pub fn with_mod_columns(mut self, columns: &ModColumns) -> SongSelectLayout {
         self.mods.place(mod_select::column_counts(columns));
         self
     }
 
     pub fn new(width: f32, height: f32, theme: &Theme) -> SongSelectLayout {
+        // The screen's own scale (ADR-0237), whichever theme the caller has.
+        let theme = &theme.song_select();
         let scale = theme.scale(height);
+        let m = &theme.song_mock;
         let margin = theme.song_margin * scale;
-        let panel = width * theme.song_panel_ratio;
-        let x = width - margin - panel;
-        let hint_height = theme.song_detail_size * scale * 1.5;
-        // The toolbar (ADR-0168) takes the strip above the content; the search line sits
-        // right under it, as lazer's filter control (ADR-0177). The status line shares the
-        // search line's place.
-        let header = Rect {
-            x,
-            y: (theme.toolbar_extent() + theme.song_top_gap) * scale,
-            width: panel,
-            height: theme.song_search_height * scale,
-        };
+        // The mockup's y values include its 44 px toolbar, which the layout keeps clear of
+        // (the toolbar's own height only matters when it is taller than the mockup's).
+        let top_of = |mock_y: f32| mock_y.max(theme.toolbar_extent() + m.toolbar_gap) * scale;
         let footer = FooterLayout::new(width, height, theme);
+        // On a narrow or enlarged window the list keeps to the right of this much of the left
+        // (the mockup's own 1920 px leave it 41 %).
+        let least_x = width * LIST_LEFT_LIMIT;
+        let list_x = (width - m.arc_reach * scale).max(least_x + m.open_lift * scale);
+        // The leftmost the cards reach (the open set), where the panel on the left ends.
+        let list_left = list_x - m.open_lift * scale;
+        let search_x = (width - m.search_reach * scale).max(least_x);
+        let panel = width - m.search_right * scale - search_x;
+        let hint_height = theme.song_detail_size * scale * 1.5;
+        let header = Rect {
+            x: search_x,
+            y: top_of(m.search_top),
+            width: panel,
+            height: m.search_height * scale,
+        };
         // The content ends a half margin above the footer, which takes the bottom margin's
         // place.
         let content_bottom = footer.bar.y - margin / 2.0;
         let hint = Rect {
-            x,
+            x: search_x,
             y: content_bottom - hint_height,
             width: panel,
             height: hint_height,
         };
-        let gap = theme.song_row_gap;
-        let set_pitch = theme.song_set_height + gap;
-        // The two panels' backings are `margin / 2` larger on every side; keep them apart by
-        // as much.
-        // As wide as lazer's wedge at most (ADR-0136).
-        // Lazer's left column: half the window at most, 700 and a widescreen bonus at its
-        // scale (ADR-0168); the user's multiplier comes on top.
-        let aspect = width / height.max(1.0);
-        let wanted = (theme.song_info_width
-            * scale
-            * (1.0 + (aspect - 2.0).max(0.0) * theme.song_info_widescreen_bonus))
-            .min(width * 0.5)
-            * theme.song_info_width_mult;
-        // The wedge's backing reaches `margin / 2` above and left of its content: keep it
-        // below the toolbar (ADR-0168) and start the texts where lazer's do.
-        let info_x = theme.song_wedge_content_margin * scale;
-        let info_y = (theme.toolbar_extent() * scale + margin / 2.0).max(header.y);
-        let info_height = (content_bottom - info_y).max(0.0);
+        let gap = m.set_gap;
+        // The user's heights scale the mockup's plates, not the gaps.
+        let (set_factor, difficulty_factor) =
+            (theme.song_set_factor(), theme.song_difficulty_factor());
+        let pitches = RowPitches {
+            set: m.set_height * set_factor + m.set_gap,
+            open: m.open_height * set_factor + m.open_gap,
+            difficulty: m.difficulty_height * difficulty_factor + m.difficulty_gap,
+            set_gap: m.set_gap,
+            open_gap: m.open_gap,
+            difficulty_gap: m.difficulty_gap,
+            tail: m.tail,
+        };
+        // The user's heights (`song_select.set_height`, 72 by default) scale the plates.
+        let set_pitch = pitches.set;
+        // The left column: the mockup's width, held off the cards (ADR-0168: the user's
+        // multiplier comes on top).
+        let info_x = m.info_left * scale;
+        let info_y = top_of(m.info_top);
+        let wanted = m.info_width * scale;
         let info = Rect {
             x: info_x,
             y: info_y,
-            width: (x - info_x - 3.0 * margin / 2.0).min(wanted).max(0.0),
-            height: info_height,
+            width: (wanted * theme.song_info_width_mult)
+                .min(list_left.min(search_x) - info_x - m.search_pad * scale * 1.5)
+                .max(0.0),
+            height: (content_bottom - info_y).max(0.0),
         };
         let search = Rect {
-            x,
+            x: search_x,
             y: header.y,
             width: panel,
             height: header.height,
         };
+        let search_text =
+            search_edit::text_window(&search, theme, scale, m.search_count_room * scale);
         let row = Rect {
-            x,
-            y: search.y + search.height + theme.song_filter_gap * scale,
+            x: search_x,
+            y: search.y + search.height + m.filter_margin * scale,
             width: panel,
-            height: theme.song_filter_height * scale,
+            height: m.filter_height * scale,
         };
         let filters = FilterLayout::new(
             row,
-            theme.song_filter_gap * scale,
-            theme.song_filter_shares,
-            theme.song_filter_handle * scale,
-            theme.song_filter_label_width * scale,
+            m.filter_gap * scale,
+            m.filter_widths.map(|w| w * scale),
+            m.range_min * scale,
+            m.range_handle * scale / 2.0,
+            m.range_label * scale,
             scale,
             height,
         );
-        let top = row.y + row.height + margin / 2.0;
+        let top = top_of(m.list_top);
         let list = Rect {
-            x,
+            x: list_x,
             y: top,
-            width: panel,
-            height: (content_bottom - top).max(0.0),
+            width: width - list_x,
+            height: (footer.bar.y - top).max(0.0),
         };
         let choose_folder = Rect {
-            x,
+            x: list_x,
             y: list.y + set_pitch * scale,
-            width: panel,
-            height: theme.song_set_height * scale,
+            width: list.width,
+            height: m.set_height * set_factor * scale,
         };
-        // lazer's song select logo: 0.4 of the menu's, low in the corner, its right and
-        // bottom edges off the screen as in lazer and stable.
-        let logo_size = CORNER_LOGO_SIZE * scale;
-        let logo_centre = [width - 0.36 * logo_size, height - 0.16 * logo_size];
+        let logo_size = m.logo_size * scale;
+        let off = m.logo_off * scale;
+        let logo_centre = [
+            width + off - logo_size / 2.0,
+            height + off - logo_size / 2.0,
+        ];
         SongSelectLayout {
             header,
             info,
             search,
+            search_text,
             filters,
             list,
             hint,
@@ -481,22 +563,36 @@ impl SongSelectLayout {
             logo_size,
             choose_folder,
             mods: ModSelectLayout::new(width, height, theme),
-            info_parts: info_panel::InfoLayout::new(&info, theme, scale),
+            info_parts: info_panel::InfoLayout::new(&info, theme, scale, 1),
+            chip_rows: 1,
+            open_lines: 1,
             info_inset: margin / 2.0,
             set_pitch,
-            difficulty_pitch: theme.song_difficulty_height + gap,
+            difficulty_pitch: pitches.difficulty,
+            pitches,
             gap,
-            indent: theme.song_indent * scale,
+            indent: 0.0,
             scale,
             curve: theme.song_curve,
+            arc_coefficient: m.arc_curvature / crate::theme::typography::units(1.0),
+            arc_centre: top_of(m.arc_centre),
+            skew: m.skew_degrees.to_radians(),
+            open_lift: m.open_lift * scale,
+            difficulty_lift: m.difficulty_lift * scale,
+            card_width: m.card_width * scale,
+            fade_top: [top_of(m.fade_top[0]), top_of(m.fade_top[1])],
+            fade_bottom: [
+                footer.bar.y - (m.fade_bottom[1] - m.fade_bottom[0]) * scale,
+                footer.bar.y,
+            ],
+            glow_reach: m.glow_reach * scale,
+            clip: [top_of(m.fade_top[0]), footer.bar.y],
             window_right: width,
             scrollbar: Rect {
-                x: width - theme.song_scrollbar_width * scale,
-                y: list.y + theme.song_scrollbar_pad_top * scale,
-                width: theme.song_scrollbar_width * scale,
-                height: (height
-                    - theme.song_scrollbar_pad_bottom * scale
-                    - (list.y + theme.song_scrollbar_pad_top * scale))
+                x: width - (m.bar_right + m.bar_width) * scale,
+                y: top_of(m.list_top + m.scrollbar_inset),
+                width: m.bar_width * scale,
+                height: (footer.bar.y - top_of(m.list_top + m.scrollbar_inset) - 20.0 * scale)
                     .max(0.0),
             },
             scrollbar_min_thumb: theme.scrollbar_min_thumb * scale,
@@ -508,14 +604,45 @@ impl SongSelectLayout {
     /// ends, times the curve's strength.
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/Carousel/Carousel.cs (offsetX)
     pub fn arc_x(&self, y: f32) -> f32 {
-        const CIRCLE_RADIUS: f32 = 3.0;
-        let half = self.list.height / 2.0;
-        if half <= 0.0 || self.curve <= 0.0 {
+        if self.curve <= 0.0 || self.scale <= 0.0 {
             return 0.0;
         }
-        let dist = ((y - (self.list.y + half)) / half).abs();
-        let discriminant = (CIRCLE_RADIUS * CIRCLE_RADIUS - dist * dist).max(0.0);
-        (CIRCLE_RADIUS - discriminant.sqrt()) * half * self.curve
+        let d = (y - self.arc_centre) / self.scale;
+        self.arc_coefficient * d * d * self.scale * self.curve
+    }
+
+    /// The left of a card's centre line: where the card centred at `y` stands on the arc,
+    /// its lift off it for the open set (`open`) or a difficulty (ADR-0237).
+    pub fn card_left(&self, y: f32, row: Row) -> f32 {
+        let lift = match row {
+            Row::Set(_) => 0.0,
+            Row::Difficulty { .. } => self.difficulty_lift,
+        };
+        self.list.x + self.arc_x(y) - lift
+    }
+
+    /// How opaque a card at `top`, `height` tall, is on the list's mask (ADR-0237): the
+    /// mockup's mask is clear above its top band and opaque below it, so a card is as opaque
+    /// as its lower edge is far into that band; at the footer the cards fade out by their
+    /// middle. (The list is also cut to [`SongSelectLayout::clip`], which is what keeps it
+    /// off the search and filter rows.)
+    pub fn edge_alpha(&self, top: f32, height: f32) -> f32 {
+        let ramp =
+            |v: f32, from: f32, to: f32| ((v - from) / (to - from).max(1e-3)).clamp(0.0, 1.0);
+        let up = ramp(top + height, self.fade_top[0], self.fade_top[1]);
+        let down = 1.0
+            - ramp(
+                top + height / 2.0,
+                self.fade_bottom[0],
+                self.fade_bottom[1] + self.glow_reach,
+            );
+        up * down
+    }
+
+    /// How far left a card's edge at `y` lies from its centre line, for the card centred at
+    /// `centre_y`: the card leans to the right at the top.
+    pub fn skew_shift(&self, y: f32, centre_y: f32) -> f32 {
+        (centre_y - y) * self.skew.tan()
     }
 
     /// Whether the "choose folder" button contains the point.
@@ -530,13 +657,7 @@ impl SongSelectLayout {
 
     /// The rows of `filter` with the visible set at position `selected_set` expanded.
     pub fn geometry(&self, filter: &SongFilter, selected_set: usize) -> RowGeometry {
-        RowGeometry::new(
-            self.set_pitch,
-            self.difficulty_pitch,
-            self.gap,
-            filter,
-            selected_set,
-        )
+        RowGeometry::new(self.pitches, filter, selected_set)
     }
 
     /// The most rows the list area can show at once: as many as the shorter pitch fits.
@@ -571,15 +692,27 @@ impl SongSelectLayout {
         filter: &SongFilter,
         selected_set: usize,
     ) -> Option<Row> {
-        // The rows sit on the arc and run on to the window's edge.
-        let left = self.list.x + self.arc_x(y);
-        if !(left..=self.window_right).contains(&x) || !self.list.contains(self.list.x, y) {
+        if !self.list.contains(self.list.x, y) {
             return None;
         }
-        let index = self
-            .geometry(filter, selected_set)
-            .index_at((y - self.list.y) / self.scale + scroll)?;
-        filter.row(selected_set, index)
+        let geometry = self.geometry(filter, selected_set);
+        let index = geometry.index_at((y - self.list.y) / self.scale + scroll)?;
+        let row = filter.row(selected_set, index)?;
+        // The card is skewed and lies on the arc (ADR-0237): its edge at this height is
+        // where the lean and the arc put it, the open set left of the others.
+        let top = self.list.y + (geometry.top(index) - scroll) * self.scale;
+        let plate = geometry.plate(index) * self.scale;
+        let centre = top + plate / 2.0;
+        let at = y.clamp(top, top + plate);
+        let lift = match row {
+            Row::Set(set) if set == selected_set => self.open_lift,
+            _ => 0.0,
+        };
+        let left = self.card_left(centre, row) - lift + self.skew_shift(at, centre);
+        if !(left..=self.window_right).contains(&x) {
+            return None;
+        }
+        Some(row)
     }
 }
 
@@ -640,8 +773,10 @@ pub struct SongSelectSnapshot {
     /// The selected `(set, difficulty)` as indices into the list, as
     /// [`SongSelect::selected`].
     pub selected: Option<(usize, usize)>,
-    /// What the player typed.
+    /// What the player typed, with the caret and selection in it and how far it is scrolled.
     pub query: SearchQuery,
+    pub search_sel: Selection,
+    pub search_scroll: f32,
     /// Rows of the flat column, filter applied.
     pub row_count: usize,
     /// Flat index of the first of `rows`.
@@ -921,6 +1056,17 @@ pub struct SongSelect {
     list: Arc<SongList>,
     filter: SongFilter,
     query: SearchQuery,
+    /// The caret and selection of the search, how far its text is scrolled, whether it has
+    /// the keys (the arrows, Home and End), as measured, what a copy left for the clipboard,
+    /// whether Shift is held, the last press (for a double click) and a drag selecting.
+    search_sel: Selection,
+    search_scroll: f32,
+    search_focus: bool,
+    search_m: search_edit::Measured,
+    clip_out: Option<SearchQuery>,
+    shift_held: bool,
+    last_press: Option<(u64, [f32; 2])>,
+    edit_drag: bool,
     /// Positions among the visible sets, and among the visible difficulties of that set.
     set: usize,
     difficulty: usize,
@@ -951,7 +1097,7 @@ pub struct SongSelect {
     viewport: f32,
     /// Set and difficulty pitches and the gap at the last input or tick, in reference
     /// pixels.
-    pitches: (f32, f32, f32),
+    pitches: RowPitches,
     details: Option<BeatmapDetails>,
     beat: Option<f32>,
     /// The corner logo and the time of its last tick (ADR-0186).
@@ -997,6 +1143,14 @@ impl SongSelect {
             list: Arc::default(),
             filter: SongFilter::default(),
             query: SearchQuery::default(),
+            search_sel: Selection::default(),
+            search_scroll: 0.0,
+            search_focus: false,
+            search_m: search_edit::Measured::default(),
+            clip_out: None,
+            shift_held: false,
+            last_press: None,
+            edit_drag: false,
             set: 0,
             difficulty: 0,
             scroll: 0.0,
@@ -1014,7 +1168,7 @@ impl SongSelect {
             generation: 0,
             mods: ModSelect::default(),
             viewport: 600.0,
-            pitches: (75.0, 48.0, 3.0),
+            pitches: RowPitches::uniform(75.0, 48.0, 3.0),
             details: None,
             beat: None,
             logo: crate::menu::LogoMotion::new(),
@@ -1158,6 +1312,11 @@ impl SongSelect {
         self.details = details;
     }
 
+    /// The selected difficulty's statistics, if known.
+    pub fn detail_stats(&self) -> Option<DetailStats> {
+        self.details.as_ref().and_then(|d| d.stats)
+    }
+
     /// Whether the screen says that nothing plays without an audio output: set when a play
     /// is refused for that, cleared when an output opens.
     pub fn set_no_audio(&mut self, no_audio: bool) {
@@ -1205,14 +1364,13 @@ impl SongSelect {
 
     /// Where the rows are, with the pitches of the last input or tick.
     pub fn geometry(&self) -> RowGeometry {
-        let (set, difficulty, gap) = self.pitches;
-        RowGeometry::new(set, difficulty, gap, &self.filter, self.set)
+        RowGeometry::new(self.pitches, &self.filter, self.set)
     }
 
     /// Takes the list area's size and the row pitches from `layout`.
     fn measure(&mut self, layout: &SongSelectLayout) {
         self.viewport = layout.viewport();
-        self.pitches = (layout.set_pitch, layout.difficulty_pitch, layout.gap);
+        self.pitches = layout.pitches;
     }
 
     /// The row at flat index `index` of the filtered column (ADR-0127: the rows around the view).
@@ -1256,8 +1414,7 @@ impl SongSelect {
         let row = self.filter.row(self.set, self.first_row())?;
         let (Row::Set(set) | Row::Difficulty { set, .. }) = row;
         let key = self.list.sets.get(set)?.key;
-        let (set, difficulty, _) = self.pitches;
-        let rows = self.viewport / set.min(difficulty).max(1.0);
+        let rows = self.viewport / self.pitches.set.min(self.pitches.difficulty).max(1.0);
         Some((key, rows.ceil() as usize + 1))
     }
 
@@ -1398,8 +1555,8 @@ impl SongSelect {
         }
     }
 
-    /// Appends a typed character to the query without filtering again; returns whether it
-    /// changed.
+    /// Types a character in place of the selection of the query without filtering again;
+    /// returns whether it changed.
     fn push_typed(&mut self, c: char) -> bool {
         if c.is_control() {
             return false;
@@ -1408,7 +1565,11 @@ impl SongSelect {
         if c == ' ' && self.query.is_empty() {
             return false;
         }
-        self.query.push(c)
+        self.search_focus = true;
+        self.search_sel.clamp(self.query.as_str());
+        let mut utf8 = [0u8; 4];
+        self.search_sel
+            .insert(&mut self.query, c.encode_utf8(&mut utf8))
     }
 
     /// Types `text` as [`SongSelectInput::Type`] does each of its characters, filtering the
@@ -1416,6 +1577,10 @@ impl SongSelect {
     /// character). Does not allocate.
     pub fn type_text(&mut self, text: &str, layout: &SongSelectLayout) {
         if self.mods.is_open() || self.status == SongSelectStatus::Loading {
+            return;
+        }
+        if self.filters.is_editing() {
+            self.filters.edit_text(text);
             return;
         }
         let mut typed = false;
@@ -1432,7 +1597,8 @@ impl SongSelect {
 
     /// Erases the last character of the query; returns whether there was one.
     fn erase(&mut self) -> bool {
-        let erased = self.query.pop();
+        self.search_sel.clamp(self.query.as_str());
+        let erased = self.search_sel.erase(&mut self.query, true, false);
         if erased {
             self.refilter();
         }
@@ -1441,7 +1607,8 @@ impl SongSelect {
 
     /// Erases the last word of the query; returns whether there was one.
     fn erase_word(&mut self) -> bool {
-        let erased = self.query.pop_word();
+        self.search_sel.clamp(self.query.as_str());
+        let erased = self.search_sel.erase(&mut self.query, true, true);
         if erased {
             self.refilter();
         }
@@ -1468,6 +1635,8 @@ impl SongSelect {
             list: Arc::clone(&self.list),
             selected: self.selected(),
             query: self.query,
+            search_sel: self.search_sel,
+            search_scroll: self.search_scroll,
             row_count,
             first_row,
             window_start,
@@ -1497,6 +1666,21 @@ impl SongSelect {
                 count: self.filter.set_count(),
                 ..self.filters.snapshot()
             },
+        }
+    }
+
+    /// The selected set's key and title: what the open plate's height depends on.
+    pub fn selected_title(&self) -> Option<(u64, &str)> {
+        let (set, _) = self.selected()?;
+        let set = self.list.sets.get(set)?;
+        Some((set.key, set.title.as_str()))
+    }
+
+    /// The filter row's state as the draw side gets it.
+    pub fn filter_state(&self) -> FilterSnapshot {
+        FilterSnapshot {
+            count: self.filter.set_count(),
+            ..self.filters.snapshot()
         }
     }
 
@@ -1674,6 +1858,7 @@ impl SongSelect {
             }
             if !loading && !self.query.is_empty() {
                 self.query.clear();
+                self.search_sel = Selection::default();
                 self.refilter();
                 return None;
             }
@@ -1683,6 +1868,11 @@ impl SongSelect {
             return None;
         }
         self.measure(layout);
+        if let Some(done) = self.search_input(input, layout) {
+            self.update_hover(layout);
+            self.sync_search(layout);
+            return done;
+        }
         if let Some(done) = self.filter_input(input, layout) {
             self.update_hover(layout);
             return done;
@@ -1691,7 +1881,7 @@ impl SongSelect {
             self.update_hover(layout);
             return None;
         }
-        let page = ((self.viewport / self.pitches.0.max(1.0)) as usize).max(1);
+        let page = ((self.viewport / self.pitches.set.max(1.0)) as usize).max(1);
         let last = self.filter.set_count().saturating_sub(1);
         let mut action = None;
         let mut moved = true;
@@ -1721,6 +1911,9 @@ impl SongSelect {
             | I::ToggleCustomisation
             | I::ResetSetting
             | I::Space
+            | I::Edit(_)
+            | I::Copy
+            | I::Cut
             | I::SecondaryPress { .. } => moved = false,
             I::Type(c) => {
                 self.type_char(c);
@@ -1749,7 +1942,7 @@ impl SongSelect {
             I::Scroll { lines } => {
                 self.drag.stop();
                 // A notch scrolls by a set row.
-                self.scroll += lines * self.pitches.0;
+                self.scroll += lines * self.pitches.set;
                 self.clamp_scroll();
                 moved = false;
             }
@@ -1821,6 +2014,21 @@ impl SongSelect {
                 self.filters.pointer(BarPointer::Scroll { lines }, fl)?,
                 false,
             ),
+            // Typing a number into a star label takes the text keys and Enter.
+            I::Type(c) if self.filters.is_editing() => {
+                let mut buf = [0; 4];
+                self.filters.edit_text(c.encode_utf8(&mut buf));
+                (false, false)
+            }
+            I::Erase | I::DeselectMods if self.filters.is_editing() => {
+                self.filters.edit_erase(false);
+                (false, false)
+            }
+            I::EraseWord if self.filters.is_editing() => {
+                self.filters.edit_erase(true);
+                (false, false)
+            }
+            I::Activate if self.filters.is_editing() => (self.filters.commit_edit(), false),
             I::Up => (self.filters.key(DropdownInput::Up, fl)?, false),
             I::Down => (self.filters.key(DropdownInput::Down, fl)?, false),
             I::Activate => (self.filters.key(DropdownInput::Activate, fl)?, false),
@@ -1993,3 +2201,9 @@ mod scrollbar_tests;
 mod search_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod card_tests;
+
+#[cfg(test)]
+mod search_edit_tests;

@@ -195,16 +195,17 @@ impl RowSlot {
 /// Width of `count` difficulty dots at the right end of a set row, with the gap before them
 /// (ADR-0131); 0 for none.
 fn dots_width(count: usize, theme: &Theme, scale: f32) -> f32 {
+    let m = &theme.song_mock;
     let count = count.min(MAX_DOTS);
     if count == 0 {
         return 0.0;
     }
-    let (size, gap) = (
-        theme.difficulty_dot_size * scale,
-        theme.difficulty_dot_gap * scale,
-    );
-    count as f32 * (size + gap) + gap * 2.0
+    (count as f32 * m.dot_width + (count - 1) as f32 * m.dot_gap + CARD_ITEM_GAP) * scale
 }
+
+/// The gap between the items of a set card's meta line, and the dots' extra margin, in
+/// mockup pixels as tokens.
+const CARD_ITEM_GAP: f32 = crate::theme::typography::units(14.0);
 
 /// The most difficulty dots a set row shows.
 const MAX_DOTS: usize = 12;
@@ -221,12 +222,6 @@ const MOD_INKS: [[f32; 3]; 5] = [
     [1.0, 0.44, 0.72],
     [1.0, 0.60, 0.36],
 ];
-
-/// Width of the stripe of a difficulty's colour on its row, reference units.
-const DIFFICULTY_STRIPE: f32 = 5.0;
-
-/// The strength of the accent's wash over the selected card's art.
-const SELECTED_WASH: f32 = 0.5;
 
 /// The alpha of a rank badge's fill.
 const RANK_FILL_ALPHA: f32 = 0.18;
@@ -265,8 +260,15 @@ impl RankStyle {
 
 /// Width of a rank badge on a set card with the gap after it.
 fn rank_badge_width(theme: &Theme, scale: f32) -> f32 {
-    (theme.song_detail_size * 1.9 + 8.0) * scale
+    (theme.song_mock.badge_font * 0.8 + 2.0 * RANK_PAD + RANK_GAP) * scale
 }
+
+/// A rank badge's side padding and the gap after it (mockup pixels as tokens).
+/// The ink of the Mods count badge on the highlight (`#1c0f08`).
+const BADGE_INK: Color = Color::rgb(0.11, 0.06, 0.03);
+
+const RANK_PAD: f32 = crate::theme::typography::units(7.0);
+const RANK_GAP: f32 = crate::theme::typography::units(10.0);
 
 /// The index into [`RANKS`] of a score's rank, `None` for an unplayed set.
 fn rank_index(rank: [u8; 2]) -> Option<usize> {
@@ -365,6 +367,8 @@ pub struct SongSelectView {
     expansion: Expansion,
     /// Where each row shown is drawn, easing to its place (ADR-0172).
     row_motion: RowMotion,
+    /// The plates' heights ease to the heights the geometry gives them, as their places do.
+    height_motion: RowMotion,
     /// The rows' rating colours, easing to new ratings.
     star_motion: StarMotion,
     /// The performance each difficulty row shows, rolling as its rating does.
@@ -378,6 +382,16 @@ pub struct SongSelectView {
     thumbs_on: bool,
     /// The list scrollbar's fades (ADR-0174).
     bar_look: crate::scrollbar::ScrollbarLook,
+    /// The filter list last opened, how far open it is (0 to 1, linear in time), the clock it
+    /// moved by and where its highlight is (a position among the options).
+    list_open: Option<(super::filter_bar::Menu, usize, usize)>,
+    list_level: f32,
+    list_clock: u64,
+    list_hl: f32,
+    /// Where the selection markers (the open set's, the selected difficulty's) were.
+    markers: [super::card::MarkerMotion; 2],
+    /// The typed search with its selection and caret (the settings' edited line).
+    search_edit: crate::widgets::edit_line::EditLineView,
 }
 
 impl std::fmt::Debug for SongSelectView {
@@ -403,7 +417,7 @@ impl ThumbGeometry {
     pub(crate) fn new(theme: &Theme, layout: &SongSelectLayout) -> ThumbGeometry {
         let inset = theme.song_thumbnail_inset * layout.scale;
         // Only set rows carry a thumbnail.
-        let row = theme.song_set_height * layout.scale;
+        let row = theme.song_mock.set_height * theme.song_set_factor() * layout.scale;
         let height = (row - 2.0 * inset).max(0.0);
         let width = height * theme.song_thumbnail_aspect;
         ThumbGeometry {
@@ -416,6 +430,7 @@ impl ThumbGeometry {
 
     /// The thumbnail's top and bottom for a row at `area`, cut to the list's edges; `None`
     /// when nothing of it is inside.
+    #[cfg(test)]
     pub(crate) fn span(&self, area: &Rect, top_edge: f32, bottom_edge: f32) -> Option<(f32, f32)> {
         let top = area.y + self.inset;
         let (top, bottom) = (top.max(top_edge), (top + self.height).min(bottom_edge));
@@ -454,52 +469,6 @@ pub(crate) fn plate_uv(
     }
 }
 
-/// The shape of a full-plate thumbnail over the plate `plate` (cut to the list), whose
-/// whole height is `full_height` from `full_top` (ADR-0174): the plate's rounding and
-/// `song_plate_dim_right` at the right, at `alpha`.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn plate_shape(
-    image: AtlasRegion,
-    plate: &Rect,
-    full_top: f32,
-    full_height: f32,
-    shift: f32,
-    alpha: f32,
-    theme: &Theme,
-    scale: f32,
-) -> Shape {
-    let top = ((plate.y - full_top) / full_height.max(f32::EPSILON)).clamp(0.0, 1.0);
-    let bottom =
-        ((plate.y + plate.height - full_top) / full_height.max(f32::EPSILON)).clamp(top, 1.0);
-    let dim = |level: f32| Color {
-        r: level,
-        g: level,
-        b: level,
-        a: alpha,
-    };
-    Shape {
-        radius: theme.button_radius * scale,
-        gradient: Some(slam_render::shape::Gradient::Horizontal(dim(
-            theme.song_plate_dim_right
-        ))),
-        texture: image.texture,
-        uv: plate_uv(
-            image.uv,
-            [image.size.width as f32, image.size.height as f32],
-            plate.width,
-            full_height,
-            (top, bottom),
-        ),
-        ..Shape::new(
-            image.texture,
-            image.uv,
-            [plate.x + shift, plate.y],
-            [plate.width, plate.height],
-            dim(theme.song_plate_dim_left),
-        )
-    }
-}
-
 /// How opaque a thumbnail is `fade_ms` after it was first drawn; remembers the first draw
 /// of up to [`FADES`] thumbnails, replacing the oldest. Allocation-free.
 pub(crate) fn fade_alpha(
@@ -527,6 +496,7 @@ pub(crate) fn fade_alpha(
 
 /// Lays `line` out at `size`, cutting its text with an ellipsis if it is wider than
 /// `avail`. Reuses the line's buffers.
+#[cfg(test)]
 pub(crate) fn fit(
     type_setter: &mut Typesetter,
     line: &mut Line,
@@ -543,8 +513,9 @@ pub(crate) fn fit(
 }
 
 /// How far the search line's text starts from its left edge: the padding and the magnifier.
-fn search_lead(theme: &Theme, scale: f32, pad: f32) -> f32 {
-    pad + theme.song_title_size * scale * 0.9 + pad * 0.5
+fn search_lead(theme: &Theme, scale: f32, _pad: f32) -> f32 {
+    let m = &theme.song_mock;
+    (m.search_pad + m.search_icon + m.search_gap) * scale
 }
 
 /// [`fit`] in `face`; `ellipsis` is measured in the same face.
@@ -603,6 +574,37 @@ fn fit_tail(type_setter: &mut Typesetter, line: &mut Line, size: f32, avail: f32
     type_setter.lay_out(line, size);
 }
 
+/// The room a set title has on its card (ADR-0237): the card's width less the text's margins,
+/// held inside the window whichever way the arc leans the card, less `text_shift`.
+fn title_room(theme: &Theme, layout: &SongSelectLayout, text_shift: f32) -> f32 {
+    let mock = &theme.song_mock;
+    let room = layout.card_width - (mock.text_left + mock.text_right) * layout.scale;
+    let arc = layout
+        .arc_x(layout.list.y)
+        .max(layout.arc_x(layout.list.y + layout.list.height));
+    let in_window = layout.window_right
+        - (layout.list.x + arc + mock.text_left * layout.scale)
+        - mock.text_margin * layout.scale;
+    (room.min(in_window) - text_shift).max(0.0)
+}
+
+/// How many lines (1 or 2) `title` takes as the open set's, on `layout`'s card: what the update
+/// thread measures to give the plate its height (ADR-0237). Allocates: call it when the
+/// selection, the language or the scale change.
+pub fn measure_open_lines(
+    registry: Arc<FontRegistry>,
+    theme: &Theme,
+    layout: &SongSelectLayout,
+    title: &str,
+) -> usize {
+    let theme = theme.song_select();
+    let mut type_setter = Typesetter::new(registry, theme.font_weight);
+    let mut line = Line::new(title);
+    let face = theme.heading_face(theme.song_mock.open_title_font * layout.scale);
+    type_setter.lay_out_ellipsis(&mut line, face, title_room(&theme, layout, 0.0), 2);
+    line.layout.lines().len().clamp(1, 2)
+}
+
 impl SongSelectView {
     /// A view with the fonts of `registry`. Lays the static texts out once: call it off
     /// the hot paths.
@@ -611,6 +613,8 @@ impl SongSelectView {
         theme: Theme,
         labels: &SongSelectLabels,
     ) -> SongSelectView {
+        // The screen's own scale (ADR-0237).
+        let theme = theme.song_select();
         let (width, height) = (1280.0, theme.reference_height);
         let initial: Arc<str> = Arc::from("");
         let mut view = SongSelectView {
@@ -704,6 +708,7 @@ impl SongSelectView {
             fades: [None; FADES],
             expansion: Expansion::default(),
             row_motion: RowMotion::default(),
+            height_motion: RowMotion::default(),
             star_motion: StarMotion::default(),
             pp_motion: StarMotion::default(),
             mods_slide: PanelSlide::default(),
@@ -712,6 +717,12 @@ impl SongSelectView {
             thumbs_on: false,
             filters: super::filter_view::FilterView::new(&labels.filters),
             bar_look: crate::scrollbar::ScrollbarLook::new(),
+            markers: [super::card::MarkerMotion::default(); 2],
+            search_edit: crate::widgets::edit_line::EditLineView::new(),
+            list_open: None,
+            list_level: 0.0,
+            list_clock: 0,
+            list_hl: 0.0,
             theme,
         };
         view.scanning.text.reserve(TEXT_CAPACITY);
@@ -749,6 +760,10 @@ impl SongSelectView {
         let Frame { width, height } = self.frame;
         self.layout =
             SongSelectLayout::new(width, height, &self.theme).with_mod_columns(&self.mod_columns);
+        // The chips' rows, counted as the update thread counts them (the texts laid out so
+        // far; `push` follows a new selection).
+        let rows = self.info.chip_rows(&self.theme, &self.layout);
+        self.layout = self.layout.with_chip_rows(rows, &self.theme);
         let scale = self.layout.scale;
         let status = self.theme.song_status_size * scale;
         for line in [
@@ -783,21 +798,28 @@ impl SongSelectView {
             self.type_setter.lay_out_face(
                 line,
                 self.theme
-                    .semibold_face(self.theme.song_detail_size * scale),
+                    .semibold_face(self.theme.song_mock.button_font * scale),
             );
         }
         for line in &mut self.key_hints {
-            self.type_setter
-                .lay_out_face(line, self.theme.note_face(scale));
+            self.type_setter.lay_out_face(
+                line,
+                self.theme
+                    .semibold_face(self.theme.song_mock.key_font * scale),
+            );
         }
         self.mods_count_for = None;
         // A set card's meta line: the mapper's words and the rank badges' letters.
-        self.type_setter
-            .lay_out_face(&mut self.mapped_by, self.theme.note_face(scale));
+        self.type_setter.lay_out_face(
+            &mut self.mapped_by,
+            self.theme
+                .regular_face(self.theme.song_mock.meta_font * scale),
+        );
         for line in &mut self.rank_lines {
             self.type_setter.lay_out_face(
                 line,
-                self.theme.heading_face(self.theme.badge_text_size * scale),
+                self.theme
+                    .heading_face(self.theme.song_mock.badge_font * scale),
             );
         }
         for line in &mut self.presets {
@@ -807,7 +829,7 @@ impl SongSelectView {
         self.info.lay_out(&mut self.type_setter, &self.theme, scale);
         for line in [&mut self.search_placeholder, &mut self.search_no_matches] {
             self.type_setter
-                .lay_out(line, self.theme.song_title_size * scale);
+                .lay_out(line, self.theme.song_mock.search_font * scale);
         }
         self.search_for = None;
         self.filters
@@ -819,7 +841,7 @@ impl SongSelectView {
         self.type_setter.lay_out_face(
             &mut self.footer_mods,
             self.theme
-                .semibold_face(self.theme.song_detail_size * scale),
+                .semibold_face(self.theme.song_mock.button_font * scale),
         );
         for line in &mut self.mod_column_titles {
             self.type_setter.lay_out(line, detail);
@@ -882,6 +904,12 @@ impl SongSelectView {
         self.slots.resize_with(count, RowSlot::new);
     }
 
+    /// Where the sort, group and collection boxes are as drawn (ADR-0237).
+    pub fn filter_boxes(&self) -> [Rect; 3] {
+        let f = &self.layout.filters;
+        [f.sort, f.group, f.collection]
+    }
+
     /// How many rows have their texts laid out: the rows in view and a few past its ends
     /// (ADR-0172).
     pub fn laid_out_rows(&self) -> usize {
@@ -907,6 +935,7 @@ impl SongSelectView {
             &self.mods_count,
             &self.mapped_by,
             &self.search,
+            &self.search_edit.line,
             &self.search_placeholder,
             &self.search_no_matches,
             &self.mods_title,
@@ -974,7 +1003,7 @@ impl SongSelectView {
                 super::push_stars(&mut slot.secondary.text, shown);
                 type_setter.lay_out_face(
                     &mut slot.secondary,
-                    theme.heading_face(theme.song_detail_size * layout.scale),
+                    theme.heading_face(theme.song_mock.pill_font * layout.scale),
                 );
                 slot.requested = false;
             }
@@ -989,7 +1018,10 @@ impl SongSelectView {
                 slot.rolled_pp = q;
                 slot.pp.text.clear();
                 super::push_pp(&mut slot.pp.text, shown, pp_suffix);
-                type_setter.lay_out_face(&mut slot.pp, theme.caption_face(layout.scale));
+                type_setter.lay_out_face(
+                    &mut slot.pp,
+                    theme.semibold_face(theme.song_mock.pp_font * layout.scale),
+                );
                 slot.requested = false;
             }
         }
@@ -999,7 +1031,13 @@ impl SongSelectView {
     /// last one ending with an ellipsis if text is left out. A title that takes two lines
     /// uses a tighter line height so that both fit the row beside the mapper (ADR-0210).
     fn lay_out_title(slot: &mut RowSlot, type_setter: &mut Typesetter, theme: &Theme, scale: f32) {
-        let face = theme.heading_face(theme.song_info_title_size * scale);
+        // The open set's title is a little larger (ADR-0237).
+        let size = if slot.title_lines > 1 {
+            theme.song_mock.open_title_font
+        } else {
+            theme.song_mock.title_font
+        };
+        let face = theme.heading_face(size * scale);
         type_setter.lay_out_ellipsis(&mut slot.primary, face, slot.avail, slot.title_lines);
         if slot.primary.layout.lines().len() > 1 {
             type_setter.lay_out_ellipsis_spaced(
@@ -1029,26 +1067,28 @@ impl SongSelectView {
         if slot.holds == Some((generation, row)) {
             return true;
         }
-        let pad = theme.song_text_pad * layout.scale;
-        let (indent, set) = match row {
-            Row::Set(set) => (0.0, set),
-            Row::Difficulty { set, .. } => (layout.indent, set),
+        let mock = &theme.song_mock;
+        let set = match row {
+            Row::Set(set) | Row::Difficulty { set, .. } => set,
         };
         let Some(set_row) = list.sets.get(set) else {
             return false;
         };
-        // The text fits the row shifted as it is when not selected (ADR-0149), so it does
-        // not change as the row slides.
-        let most_shift = match row {
-            Row::Set(_) => theme.song_set_shift,
-            Row::Difficulty { .. } => theme.song_difficulty_shift,
-        } * layout.scale;
-        // Nor as it moves along the arc (ADR-0172): the texts shift right with it, the dots,
-        // pp and pill keep to the list's right end, so the room is the arc's narrowest, at
-        // the list's ends.
-        let arc = layout.arc_x(layout.list.y);
-        let mut avail =
-            (layout.list.width - indent - most_shift - arc - 2.0 * pad - text_shift).max(0.0);
+        // The text's room on a card of the mockup's width (ADR-0237).
+        let mut avail = match row {
+            Row::Set(_) => layout.card_width - (mock.text_left + mock.text_right) * layout.scale,
+            Row::Difficulty { .. } => {
+                layout.card_width - (mock.difficulty_left + mock.difficulty_reserve) * layout.scale
+            }
+        };
+        // The texts stay inside the window whichever way the arc leans the card.
+        let arc = layout
+            .arc_x(layout.list.y)
+            .max(layout.arc_x(layout.list.y + layout.list.height));
+        let in_window = layout.window_right
+            - (layout.list.x + arc + mock.text_left * layout.scale)
+            - mock.text_margin * layout.scale;
+        avail = (avail.min(in_window) - text_shift).max(0.0);
         let mut mapper_avail = 0.0;
         slot.holds = None;
         slot.primary.text.clear();
@@ -1090,11 +1130,8 @@ impl SongSelectView {
                     // The star pill is Bold in lazer (ADR-0174).
                     type_setter.lay_out_face(
                         &mut slot.secondary,
-                        theme.heading_face(theme.song_detail_size * layout.scale),
+                        theme.heading_face(mock.pill_font * layout.scale),
                     );
-                    avail = (avail
-                        - super::info_panel::pill_width(&slot.secondary, theme, layout.scale))
-                    .max(0.0);
                 }
                 // The SS performance, left of the pill (ADR-0151).
                 if info.pp()
@@ -1102,8 +1139,10 @@ impl SongSelectView {
                 {
                     super::push_pp(&mut slot.pp.text, pp, pp_suffix);
                     slot.rolled_pp = pp.max(0.0).round() as i32;
-                    type_setter.lay_out_face(&mut slot.pp, theme.caption_face(layout.scale));
-                    avail = (avail - slot.pp.layout.width() - pad).max(0.0);
+                    type_setter.lay_out_face(
+                        &mut slot.pp,
+                        theme.semibold_face(mock.pp_font * layout.scale),
+                    );
                 }
             }
         }
@@ -1115,10 +1154,15 @@ impl SongSelectView {
             slot.title_lines = 1;
             Self::lay_out_title(slot, type_setter, theme, scale);
             // The artist is a caption, the mapper a SemiBold note; too long, they are cut.
-            type_setter.lay_out_ellipsis(&mut slot.secondary, theme.caption_face(scale), avail, 1);
+            type_setter.lay_out_ellipsis(
+                &mut slot.secondary,
+                theme.regular_face(mock.artist_font * scale),
+                avail,
+                1,
+            );
             type_setter.lay_out_ellipsis(
                 &mut slot.mapper,
-                theme.semibold_face(theme.note_size * scale),
+                theme.semibold_face(mock.meta_font * scale),
                 mapper_avail,
                 1,
             );
@@ -1126,10 +1170,7 @@ impl SongSelectView {
             // The difficulty's name is SemiBold (ADR-0174).
             type_setter.lay_out_ellipsis(
                 &mut slot.primary,
-                Face {
-                    weight: theme.semibold_weight,
-                    ..theme.caption_face(scale)
-                },
+                theme.semibold_face(mock.difficulty_font * scale),
                 avail,
                 1,
             );
@@ -1197,6 +1238,11 @@ impl SongSelectView {
             // The count takes room from the typed text.
             self.search_for = None;
         }
+        // The boxes are as wide as their texts (ADR-0237).
+        let fitted = self
+            .filters
+            .fitted(&self.theme, self.layout.scale, &snapshot.filters);
+        self.layout.filters.fit(fitted);
         self.refresh_search(&snapshot.query, thumbs.now_ns);
         // The mod select panel's slide (ADR-0152): the backdrop without delay, the last
         // shown column with the most.
@@ -1215,6 +1261,12 @@ impl SongSelectView {
             [self.ellipsis[0], self.ellipsis[1]],
             snapshot,
         );
+        // The chips of the selection take one row or two, counted as the update thread
+        // counts them, so both sides place the scores card alike.
+        let rows = self.info.chip_rows(&self.theme, &self.layout);
+        if rows != self.layout.chip_rows {
+            self.layout = self.layout.with_chip_rows(rows, &self.theme);
+        }
         // The footer slides in with the screen: from the first frame it shows, or the first
         // after the screen was away (ADR-0175).
         let entered = pose.opacity > 0.0
@@ -1280,6 +1332,22 @@ impl SongSelectView {
                 text, glyphs, &area, 0.85, colour, glyph, theme,
             );
         };
+        // A card's shape, placed with the screen and faded with the row and the layer.
+        let mut skewed = |shape: &Shape| {
+            let k = opacity * row_alpha.get() * layer.get();
+            let mut shape = *shape;
+            shape.position[0] += shift;
+            shape.colour = faded(shape.colour, k);
+            shape.gradient = shape.gradient.map(|g| match g {
+                slam_render::shape::Gradient::Horizontal(c) => {
+                    slam_render::shape::Gradient::Horizontal(faded(c, k))
+                }
+                slam_render::shape::Gradient::Vertical(c) => {
+                    slam_render::shape::Gradient::Vertical(faded(c, k))
+                }
+            });
+            shape_target.borrow_mut().push_shape(&shape);
+        };
         // The storyboards to and from the screen (ADR-0236): each part moves on its own,
         // placed after it is pushed.
         let frame_parts = crate::choreography::song_select_frame(pose.stage);
@@ -1307,52 +1375,67 @@ impl SongSelectView {
             // way to the mod panel, whose multiplier stands over them (ADR-0152).
             layer.set(1.0 - panel_back);
             let panel_from = mark();
-            self.info.push(
+            self.info.push_shapes(
                 &mut self.type_setter,
                 layout,
                 theme,
                 snapshot,
-                // The wedges' outlines are the looks', not the closure's: they fade with the
-                // panel too, like the fills and texts.
-                opacity * (1.0 - panel_back),
                 now_ns,
                 &mut rect,
                 &mut left,
+                &mut |shape: &Shape, band: Option<(f32, f32)>| {
+                    let from = shape_target.borrow().len();
+                    skewed(shape);
+                    if let Some((top, bottom)) = band {
+                        shape_target.borrow_mut().clip_y_from(from, top, bottom);
+                    }
+                },
+                white,
             );
             place(panel_from, frame_parts[0]);
             layer.set(1.0);
             // The search line.
             let search_from = mark();
             let search = layout.search;
-            // The box runs on to the window's right edge, past its rounded corners, as the
-            // plates do; the text and caret keep to the list's width.
-            let search_box = Rect {
-                width: (layout.window_right - search.x + 2.0 * theme.button_radius * scale)
-                    .max(search.width),
-                ..search
-            };
-            rect(&search_box, theme.song_search_fill, Look::Round);
+            let mock = &theme.song_mock;
+            let mut panel =
+                |area: &Rect, radius: f32, fill: Color, shadows: &[crate::theme::Shadow]| {
+                    super::card::push_panel(&mut skewed, white, area, radius, fill, shadows, scale);
+                };
+            panel(
+                &search,
+                mock.search_radius * scale,
+                Color {
+                    a: 0.96,
+                    ..theme.bg[2]
+                },
+                &mock.shadow_search,
+            );
             // The magnifier, and the number of sets at the right end.
             let lead = search_lead(theme, scale, pad);
+            let dimmer = Color {
+                a: 0.42,
+                ..theme.text
+            };
             let glyph = Rect {
-                x: search.x + pad,
+                x: search.x + mock.search_pad * scale,
                 y: search.y,
-                width: theme.song_title_size * scale * 0.9,
+                width: mock.search_icon * scale,
                 height: search.height,
             };
-            icon(&glyph, theme.disabled_text, Icon::Search);
+            icon(&glyph, dimmer, Icon::Search);
             let count = &self.filters.count;
             left(
                 count,
-                search.x + search.width - pad - count.layout.width(),
+                search.x + search.width - mock.search_pad * scale - count.layout.width(),
                 search.y + search.height / 2.0,
-                theme.disabled_text,
+                super::filter_view::dim(theme),
             );
             if snapshot.query.is_empty() {
                 // The status line takes the placeholder's place (ADR-0177).
                 let (line, colour) = match status_line {
                     Some(line) => (line, theme.text),
-                    None => (&self.search_placeholder, theme.disabled_text),
+                    None => (&self.search_placeholder, dimmer),
                 };
                 left(
                     line,
@@ -1361,52 +1444,55 @@ impl SongSelectView {
                     colour,
                 );
             } else {
-                // The newest character slides in; an erase pops the text (ADR-0167).
-                let line = &self.search;
-                let pose = self.search_type.pose(now_ns, theme, scale);
-                let colour = faded(theme.text, opacity * row_alpha.get() * layer.get());
-                let position = [
-                    search.x + lead + shift,
-                    search.y + search.height / 2.0 - line.layout.height() / 2.0,
-                ];
-                let (text, glyphs) = &mut *target.borrow_mut();
-                crate::text::push_text_styled(
-                    text,
-                    &line.layout,
-                    position,
-                    colour,
-                    glyphs,
-                    theme,
-                    crate::typing::styler(&line.layout, colour, pose),
-                );
-            }
-            // The caret: at the end of the typed text, at the start of the placeholder.
-            let caret_alpha =
-                self.search_type
-                    .caret_alpha(now_ns, theme, !snapshot.query.is_empty());
-            if caret_alpha > 0.0 {
-                let reach = if snapshot.query.is_empty() {
-                    0.0
-                } else {
-                    self.search.layout.width()
+                // The typed text with its selection and caret, as the settings' search draws
+                // them (the caret blinks); it scrolls to keep the caret in view.
+                let caret = self.search_type.caret_alpha(now_ns, theme, true);
+                let window = Rect {
+                    x: layout.search_text.x + shift,
+                    ..layout.search_text
                 };
-                let caret = crate::typing::caret_rect(
-                    search.x + lead + reach,
-                    search.y + search.height / 2.0,
-                    self.search.layout.height(),
+                let y =
+                    search.y + search.height / 2.0 - self.search_edit.line.layout.height() / 2.0;
+                let (text, glyphs) = &mut *target.borrow_mut();
+                self.search_edit.push(
+                    &mut shape_target.borrow_mut(),
+                    text,
+                    glyphs,
+                    white,
                     theme,
+                    &window,
+                    y,
+                    snapshot.search_scroll,
+                    &snapshot.search_sel,
+                    theme.text,
+                    Some(caret),
+                    opacity * row_alpha.get() * layer.get(),
                     scale,
                 );
-                let colour = Color {
-                    a: theme.caret.a * caret_alpha,
-                    ..theme.caret
-                };
-                rect(&caret, colour, Look::Pill);
+            }
+            if snapshot.query.is_empty() {
+                // The caret at the start of the placeholder.
+                let caret_alpha = self.search_type.caret_alpha(now_ns, theme, false);
+                if caret_alpha > 0.0 {
+                    let caret = crate::typing::caret_rect(
+                        search.x + lead,
+                        search.y + search.height / 2.0,
+                        self.search.layout.height(),
+                        theme,
+                        scale,
+                    );
+                    let colour = Color {
+                        a: theme.caret.a * caret_alpha,
+                        ..theme.caret
+                    };
+                    rect(&caret, colour, Look::Pill);
+                }
             }
             self.filters.push_row(
                 &layout.filters,
                 theme,
                 &snapshot.filters,
+                &mut panel,
                 &mut rect,
                 &mut left,
                 &mut icon,
@@ -1450,10 +1536,6 @@ impl SongSelectView {
                         theme.disabled_text,
                     );
                 }
-                // A row's thumbnail shapes wait here until its plate is drawn.
-                let mut thumb_shapes: [Option<Shape>; 2 * MAX_VISIBLE_ROWS] =
-                    [None; 2 * MAX_VISIBLE_ROWS];
-                let mut thumb_count = 0;
                 let thumb = ThumbGeometry::new(theme, layout);
                 let expansion = self
                     .expansion
@@ -1474,6 +1556,9 @@ impl SongSelectView {
                 // Rows ease to their places, each on its own, as lazer's panels do: a quick
                 // change of selection moves them, never leaves holes (ADR-0172).
                 let ease = self.row_motion.begin(thumbs.now_ns, theme.song_row_ease_ms);
+                let ease_height = self
+                    .height_motion
+                    .begin(thumbs.now_ns, theme.song_row_ease_ms);
                 let roll_ns = (theme.star_colour_ease_ms.max(0.0) as f64 * 1e6) as u64;
                 self.star_motion.begin(thumbs.now_ns, roll_ns);
                 self.pp_motion.begin(thumbs.now_ns, roll_ns);
@@ -1483,8 +1568,19 @@ impl SongSelectView {
                 // The card in progress: where its quads start. Its thumbnails go in with
                 // the row, so they are in its range.
                 let mut card: Option<((usize, usize), crate::choreography::PartPose)> = None;
+                // The list is cut to the band under the filter row and above the footer, so
+                // nothing of it ever shows over them (ADR-0237); the cut is made before the
+                // storyboard moves the card.
+                let clip = |from: (usize, usize)| {
+                    let [top, bottom] = layout.clip;
+                    shape_target.borrow_mut().clip_y_from(from.0, top, bottom);
+                    target.borrow_mut().0.clip_y_from(from.1, top, bottom);
+                };
+                let mut markers: [Option<(Rect, bool, f32, crate::choreography::PartPose)>; 2] =
+                    [None; 2];
                 let place_card = |card: &mut Option<_>| {
                     if let Some((from, part)) = card.take() {
+                        clip(from);
                         place(from, part);
                     }
                 };
@@ -1556,10 +1652,6 @@ impl SongSelectView {
                     }
                     let (primary_line, secondary_line, pp_line) =
                         (&slot.primary, &slot.secondary, &slot.pp);
-                    let indent = match row {
-                        Row::Set(_) => 0.0,
-                        Row::Difficulty { .. } => layout.indent,
-                    };
                     // The opening set's difficulties fade in (ADR-0136); where rows are is
                     // the easing's.
                     let (_, alpha) = expansion.offset(row);
@@ -1584,30 +1676,39 @@ impl SongSelectView {
                         set_top = Some((set, top));
                     }
                     let y = layout.list.y + (top - snapshot.shown_scroll) * scale;
-                    let height = layout.plate_height(geometry, index);
-                    // The rows sit on an arc (ADR-0172).
-                    let lean = layout.arc_x(y + height / 2.0);
-                    // Rows that are not selected start further right (ADR-0149).
-                    let moved = slide.of(row) * scale;
-                    let area = Rect {
-                        x: layout.list.x + indent + moved + lean,
-                        y,
-                        width: (layout.list.width - indent - moved - lean).max(0.0),
-                        height,
-                    };
-                    // Rows scrolled part-way out are cut at the list's edges, and their texts
-                    // show only whole, so nothing spills over the search line or the hints.
-                    let (top_edge, bottom_edge) =
-                        (layout.list.y, layout.list.y + layout.list.height);
-                    let clipped_top = area.y.max(top_edge);
-                    let clipped_bottom = (area.y + area.height).min(bottom_edge);
-                    if clipped_bottom <= clipped_top {
+                    let height = self.height_motion.track(
+                        key,
+                        layout.plate_height(geometry, index),
+                        None,
+                        ease_height,
+                    );
+                    let centre_y = y + height / 2.0;
+                    // Nothing of the list shows over the search line and the filter row, nor
+                    // under the footer: cards fade out at the ends (the mockup's mask).
+                    let edge = layout.edge_alpha(y, height);
+                    if edge <= 0.0 {
                         continue;
                     }
-                    let inside = |line: &Line, centre_y: f32| {
-                        let half = line.layout.height() / 2.0;
-                        centre_y - half >= top_edge && centre_y + half <= bottom_edge
+                    row_alpha.set(alpha * edge);
+                    // The rows sit on the arc, the open set and the difficulties a little
+                    // left of it; the others ease to their places (ADR-0149, ADR-0237).
+                    let lift = match row {
+                        Row::Set(_) => layout.open_lift,
+                        Row::Difficulty { .. } => layout.difficulty_lift,
                     };
+                    let moved = slide.of(row) * scale;
+                    let area = Rect {
+                        x: layout.list.x + layout.arc_x(centre_y) - lift + moved,
+                        y,
+                        width: layout.card_width,
+                        height,
+                    };
+                    let plate = super::card::Plate {
+                        rect: area,
+                        skew: layout.skew,
+                    };
+                    // The texts stay upright on the skewed card, so they lean with it.
+                    let lean_at = |cy: f32| (centre_y - cy) * layout.skew.tan();
                     // The selected set's row is lit as the selected difficulty's (ADR-0149).
                     let selected = match row {
                         Row::Difficulty { set, difficulty } => {
@@ -1615,28 +1716,8 @@ impl SongSelectView {
                         }
                         Row::Set(set) => snapshot.selected.is_some_and(|(s, _)| s == set),
                     };
-                    // The selection is the row's wash, outline and glow, not a fill (ADR-0136).
-                    let fill = if !selected && snapshot.hovered == Some(row) {
-                        theme.button_hover_fill
-                    } else {
-                        theme.button_fill
-                    };
-                    let clipped = Rect {
-                        y: clipped_top,
-                        height: clipped_bottom - clipped_top,
-                        ..area
-                    };
                     let (set_index, raw_stars) = match row {
-                        Row::Set(set) => (
-                            set,
-                            // A set takes the colour of its hardest difficulty (ADR-0136).
-                            list.sets.get(set).and_then(|s| {
-                                s.difficulties
-                                    .iter()
-                                    .filter_map(|d| d.stars)
-                                    .reduce(f32::max)
-                            }),
-                        ),
+                        Row::Set(set) => (set, None),
                         Row::Difficulty { set, difficulty } => (
                             set,
                             list.sets
@@ -1652,190 +1733,74 @@ impl SongSelectView {
                         Row::Difficulty { .. } => eased,
                     };
                     let seed = index as f32 * 0.29;
-                    let look = match row {
-                        // The selected difficulty glows with the beat (ADR-0167).
-                        Row::Difficulty { .. } if selected && snapshot.beat.is_some() => {
-                            Look::BeatButton {
-                                seed,
-                                fade: opacity * alpha,
-                                tint: crate::star_colour::glow_for(stars, theme.accent),
-                                beat: snapshot.beat.unwrap_or(0.0),
-                            }
+                    let tint = stars.map_or(theme.accent, crate::star_colour::for_stars);
+                    let beat = snapshot.beat.unwrap_or(0.0);
+                    let strength = theme.pattern();
+                    let pattern = (snapshot.beat.is_some() && strength > 0.0)
+                        .then(|| (strength, crate::widgets::pattern_seed(seed)));
+                    // The set's art over the whole card, fading in (ADR-0174).
+                    let image = (thumbs.enabled && matches!(row, Row::Set(_)))
+                        .then(|| {
+                            index
+                                .checked_sub(snapshot.first_row)
+                                .and_then(|i| thumbs.rows.get(i))
+                                .copied()
+                                .flatten()
+                        })
+                        .flatten();
+                    let art = match image {
+                        Some(image) if thumbs.full => {
+                            let fade = fade_alpha(
+                                &mut self.fades,
+                                &mut self.fade_next,
+                                image.handle,
+                                thumbs.now_ns,
+                                theme.song_plate_fade_ms,
+                            );
+                            Some(super::card::Art {
+                                region: image.region,
+                                alpha: ease_out_quint(fade),
+                            })
                         }
-                        // A difficulty glows and is outlined in its star colour (ADR-0131).
-                        Row::Difficulty { .. } => Look::TintedButton {
-                            highlighted: selected,
-                            seed,
-                            fade: opacity * alpha,
-                            tint: crate::star_colour::glow_for(stars, theme.accent),
-                        },
-                        // The selected set is outlined in the accent and carries the pattern of
-                        // triangles (ADR-0210).
-                        Row::Set(_) if selected && snapshot.beat.is_some() => Look::BeatButton {
-                            seed,
-                            fade: opacity * alpha,
-                            tint: theme.accent,
-                            beat: snapshot.beat.unwrap_or(0.0),
-                        },
-                        Row::Set(_) => Look::TintedButton {
-                            highlighted: selected,
-                            seed,
-                            fade: opacity * alpha,
-                            tint: theme.accent,
+                        _ => None,
+                    };
+                    let kind = match row {
+                        Row::Set(_) => super::card::Kind::Set { open: selected },
+                        Row::Difficulty { .. } => super::card::Kind::Difficulty {
+                            open: selected,
+                            colour: tint,
                         },
                     };
-                    // The plate runs on past the window's right edge, as lazer's; the
-                    // texts keep to the list.
-                    let plate = Rect {
-                        width: (layout.window_right - clipped.x
-                            + 2.0 * theme.button_radius * scale)
-                            .max(clipped.width),
-                        ..clipped
-                    };
-                    rect(&plate, fill, look);
-                    // The difficulty's colour is a stripe down its row's left edge (ADR-0210).
-                    if let Row::Difficulty { .. } = row {
-                        let colour = stars.map_or(theme.accent, crate::star_colour::for_stars);
-                        let inset = 3.0 * scale;
-                        rect(
-                            &Rect {
-                                x: clipped.x,
-                                y: clipped.y + inset,
-                                width: DIFFICULTY_STRIPE * scale,
-                                height: (clipped.height - 2.0 * inset).max(0.0),
-                            },
-                            colour,
-                            Look::Strip,
-                        );
-                    }
-                    // The selection's marker left of the card: a white glowing bar, smaller at
-                    // the selected difficulty (ADR-0210).
-                    if selected {
-                        let (offset, width, from, to, alpha) = match row {
-                            Row::Set(_) => (18.0, 6.0, 0.18, 0.82, 1.0),
-                            Row::Difficulty { .. } => (12.0, 4.0, 0.26, 0.74, 0.85),
-                        };
-                        let bar = Rect {
-                            x: clipped.x - offset * scale,
-                            y: area.y + area.height * from,
-                            width: width * scale,
-                            height: area.height * (to - from),
-                        };
-                        if theme.effects {
-                            for (grow, glow) in [(6.0, 0.10), (3.0, 0.16)] {
-                                let grow = grow * scale;
-                                rect(
-                                    &Rect {
-                                        x: bar.x - grow,
-                                        y: bar.y - grow,
-                                        width: bar.width + 2.0 * grow,
-                                        height: bar.height + 2.0 * grow,
-                                    },
-                                    faded(Color::WHITE, glow * alpha),
-                                    Look::Pill,
-                                );
-                            }
-                        }
-                        rect(&bar, faded(Color::WHITE, alpha), Look::Pill);
-                    }
-                    let x = area.x + pad + text_shift;
-                    if thumbs.enabled
-                        && thumbs.full
-                        && matches!(row, Row::Set(_))
-                        && let Some(image) = index
-                            .checked_sub(snapshot.first_row)
-                            .and_then(|i| thumbs.rows.get(i))
-                            .copied()
-                            .flatten()
-                    {
-                        // The set's background over the whole plate, fading in (ADR-0174).
-                        let alpha = fade_alpha(
-                            &mut self.fades,
-                            &mut self.fade_next,
-                            image.handle,
-                            thumbs.now_ns,
-                            theme.song_plate_fade_ms,
-                        );
-                        thumb_shapes[thumb_count] = Some(plate_shape(
-                            image.region,
-                            &plate,
-                            area.y,
-                            area.height,
-                            shift,
-                            ease_out_quint(alpha) * opacity,
-                            theme,
-                            scale,
-                        ));
-                        thumb_count += 1;
-                        // The selected card, over its art (ADR-0210): the accent's wash from
-                        // the left, the pattern of triangles when it is on, the outline.
-                        if selected {
-                            let card = Shape {
-                                radius: theme.button_radius * scale,
-                                ..Shape::new(
-                                    white.texture,
-                                    white.uv,
-                                    [plate.x + shift, plate.y],
-                                    [plate.width, plate.height],
-                                    faded(theme.accent, SELECTED_WASH * opacity),
-                                )
-                            };
-                            let clear = faded(theme.accent, 0.0);
-                            thumb_shapes[thumb_count] = Some(Shape {
-                                gradient: Some(slam_render::shape::Gradient::Horizontal(clear)),
-                                ..card
-                            });
-                            thumb_count += 1;
-                            let strength = theme.pattern();
-                            if snapshot.beat.is_some() && strength > 0.0 {
-                                thumb_shapes[thumb_count] = Some(Shape {
-                                    kind: slam_render::shape::ShapeKind::PatternLayer,
-                                    pattern: strength,
-                                    pattern_seed: crate::widgets::pattern_seed(seed),
-                                    colour: faded(
-                                        Color::WHITE,
-                                        theme.pattern_alpha.min(1.0) * opacity,
-                                    ),
-                                    gradient: Some(slam_render::shape::Gradient::Vertical(faded(
-                                        Color::WHITE,
-                                        0.0,
-                                    ))),
-                                    ..card
-                                });
-                                thumb_count += 1;
-                            }
-                            thumb_shapes[thumb_count] = Some(Shape {
-                                outline: theme.outline_width * scale,
-                                colour: faded(theme.accent, opacity),
-                                ..card
-                            });
-                            thumb_count += 1;
-                        }
-                    } else if thumbs.enabled
-                        && !thumbs.full
-                        && matches!(row, Row::Set(_))
-                        && let Some((top, bottom)) = thumb.span(&area, top_edge, bottom_edge)
-                    {
-                        let (left_x, full_top) =
-                            (area.x + thumb.inset + shift, area.y + thumb.inset);
+                    super::card::push_card(
+                        &mut skewed,
+                        white,
+                        &plate,
+                        kind,
+                        art,
+                        beat,
+                        pattern,
+                        theme,
+                        scale,
+                    );
+                    // A small thumbnail left of the texts (ADR-0127).
+                    if thumbs.enabled && !thumbs.full && matches!(row, Row::Set(_)) {
+                        let size = [thumb.width, thumb.height];
                         let base = Shape {
-                            radius: theme.button_radius * scale,
+                            radius: theme.song_mock.card_radius * scale * 0.7,
+                            skew: layout.skew,
                             ..Shape::new(
                                 white.texture,
                                 white.uv,
-                                [left_x, top],
-                                [thumb.width, bottom - top],
-                                faded(theme.accent, PLACEHOLDER_ALPHA * opacity),
+                                [
+                                    area.x + thumb.inset + theme.song_mock.thumb_nudge * scale,
+                                    area.y + thumb.inset,
+                                ],
+                                size,
+                                faded(theme.accent, PLACEHOLDER_ALPHA),
                             )
                         };
-                        thumb_shapes[thumb_count] = Some(base);
-                        thumb_count += 1;
-                        if let Some(image) = index
-                            .checked_sub(snapshot.first_row)
-                            .and_then(|i| thumbs.rows.get(i))
-                            .copied()
-                            .flatten()
-                        {
+                        skewed(&base);
+                        if let Some(image) = image {
                             let alpha = fade_alpha(
                                 &mut self.fades,
                                 &mut self.fade_next,
@@ -1843,33 +1808,57 @@ impl SongSelectView {
                                 thumbs.now_ns,
                                 theme.song_thumbnail_fade_ms,
                             );
-                            let uv = image.region.uv;
-                            let dv = uv.v1 - uv.v0;
-                            let v0 = uv.v0;
-                            let cut = |at: f32| v0 + (at - full_top) / thumb.height * dv;
-                            thumb_shapes[thumb_count] = Some(Shape {
-                                colour: faded(Color::WHITE, alpha * opacity),
+                            skewed(&Shape {
+                                colour: faded(Color::WHITE, alpha),
                                 texture: image.region.texture,
-                                uv: UvRect {
-                                    v0: cut(top),
-                                    v1: cut(bottom),
-                                    ..uv
-                                },
+                                uv: plate_uv(
+                                    image.region.uv,
+                                    [
+                                        image.region.size.width as f32,
+                                        image.region.size.height as f32,
+                                    ],
+                                    size[0],
+                                    size[1],
+                                    (0.0, 1.0),
+                                ),
+                                upright: true,
                                 ..base
                             });
-                            thumb_count += 1;
                         }
                     }
-                    // The art goes in right after its plate, under the card's texts and the
-                    // badges and strips drawn over it.
-                    for shape in thumb_shapes[..thumb_count].iter().flatten() {
-                        let shape = Shape {
-                            colour: faded(shape.colour, layer.get()),
-                            ..*shape
-                        };
-                        shape_target.borrow_mut().push_shape(&shape);
+                    // The selection's marker beside the card: a white bar that follows its
+                    // card every frame and slides from the old card to the new one
+                    // (ADR-0237).
+                    if selected {
+                        let small = matches!(row, Row::Difficulty { .. });
+                        let duration = Theme::ns(theme.song_mock.marker_ms);
+                        let motion = &mut self.markers[usize::from(small)];
+                        let natural =
+                            super::card::marker_rect(&area, small, 0.0, 0.0, theme, scale);
+                        let (move_y, stretch) = motion.follow(
+                            key,
+                            centre_y,
+                            natural.height,
+                            thumbs.now_ns,
+                            duration,
+                            layout.clip,
+                        );
+                        let bar =
+                            super::card::marker_rect(&area, small, move_y, stretch, theme, scale);
+                        // Drawn after every card, so no plate covers its glow; it is cut by
+                        // the list's mask as the card is, also while it slides, and moves
+                        // with its card's storyboard part.
+                        markers[usize::from(small)] = Some((
+                            bar,
+                            small,
+                            alpha * edge.min(layout.edge_alpha(bar.y, bar.height)),
+                            crate::choreography::song_select_card(
+                                pose.stage,
+                                index.abs_diff(middle),
+                            ),
+                        ));
                     }
-                    thumb_count = 0;
+                    let x = area.x + theme.song_mock.text_left * scale + text_shift;
                     if matches!(row, Row::Set(_)) {
                         let set_row = list.sets.get(set_index);
                         let mapper_line = &slot.mapper;
@@ -1878,145 +1867,210 @@ impl SongSelectView {
                         let meta_h = mapper_line
                             .layout
                             .height()
-                            .max(self.mapped_by.layout.height());
-                        let (gap_artist, gap_meta) = (scale, 5.0 * scale);
+                            .max(self.mapped_by.layout.height())
+                            .max(theme.song_mock.dot_height * scale);
+                        let (gap_artist, gap_meta) = (
+                            theme.song_mock.card_gap_artist * scale,
+                            theme.song_mock.card_gap_meta * scale,
+                        );
                         let total = title_h + gap_artist + artist_h + gap_meta + meta_h;
-                        let start = area.y + (area.height - total) / 2.0;
+                        let start = centre_y - total / 2.0;
                         let title_y = start + title_h / 2.0;
                         let artist_y = start + title_h + gap_artist + artist_h / 2.0;
                         let meta_y = start + total - meta_h / 2.0;
-                        if inside(primary_line, title_y) {
-                            left(primary_line, x, title_y, theme.text);
-                        }
-                        if inside(secondary_line, artist_y) {
-                            left(secondary_line, x, artist_y, faded(theme.text, ARTIST_ALPHA));
-                        }
-                        if inside(mapper_line, meta_y) {
-                            let mut meta_x = x;
-                            // The best local rank, if the set was played.
-                            if let Some(rank) = set_row.and_then(|s| rank_index(s.best_rank)) {
-                                let [r, g, b] = RANKS[rank].ink;
-                                let letters = &self.rank_lines[rank];
-                                let width = rank_badge_width(theme, scale) - 8.0 * scale;
-                                let height = meta_h + 2.0 * scale;
-                                let badge = Rect {
-                                    x: meta_x,
-                                    y: meta_y - height / 2.0,
-                                    width,
-                                    height,
-                                };
-                                let ink = Color { r, g, b, a: 1.0 };
-                                rect(&badge, faded(ink, RANK_FILL_ALPHA), Look::Radius(3.0));
-                                left(
-                                    letters,
-                                    meta_x + (width - letters.layout.width()) / 2.0,
-                                    meta_y,
+                        left(primary_line, x + lean_at(title_y), title_y, theme.text);
+                        left(
+                            secondary_line,
+                            x + lean_at(artist_y),
+                            artist_y,
+                            faded(theme.text, ARTIST_ALPHA),
+                        );
+                        let mut meta_x = x + lean_at(meta_y);
+                        // The best local rank, if the set was played (`.status`).
+                        if let Some(rank) = set_row.and_then(|s| rank_index(s.best_rank)) {
+                            let [r, g, b] = RANKS[rank].ink;
+                            let letters = &self.rank_lines[rank];
+                            let pad = RANK_PAD * scale;
+                            let width = letters.layout.width() + 2.0 * pad;
+                            let badge_h =
+                                letters.layout.height() + 2.0 * theme.song_mock.badge_pad_y * scale;
+                            let badge = Rect {
+                                x: meta_x,
+                                y: meta_y - badge_h / 2.0,
+                                width,
+                                height: badge_h,
+                            };
+                            let ink = Color { r, g, b, a: 1.0 };
+                            rect(
+                                &badge,
+                                faded(ink, RANK_FILL_ALPHA),
+                                Look::Radius(theme.song_mock.badge_radius),
+                            );
+                            skewed(&Shape {
+                                radius: theme.song_mock.badge_radius * scale,
+                                outline: theme.song_mock.outline * scale / 2.0,
+                                ..Shape::new(
+                                    white.texture,
+                                    white.uv,
+                                    [badge.x, badge.y],
+                                    [badge.width, badge.height],
                                     ink,
-                                );
-                                meta_x += width + 8.0 * scale;
-                            }
-                            left(&self.mapped_by, meta_x, meta_y, theme.song_hint_text);
-                            meta_x += self.mapped_by.layout.width() + 4.0 * scale;
-                            left(mapper_line, meta_x, meta_y, theme.text);
-                            meta_x += mapper_line.layout.width() + 10.0 * scale;
-                            // One strip per difficulty, in its colour, by stars.
-                            let dots = set_row.map_or(&[][..], |s| s.difficulties.as_slice());
-                            let size = theme.difficulty_dot_size * scale;
-                            let dot_gap = theme.difficulty_dot_gap * scale;
-                            for (n, d) in dots.iter().take(MAX_DOTS).enumerate() {
-                                rect(
-                                    &Rect {
-                                        x: meta_x + n as f32 * (size + dot_gap),
-                                        y: meta_y - size,
-                                        width: size,
-                                        height: 2.0 * size,
-                                    },
-                                    crate::star_colour::glow_for(d.stars, theme.accent),
-                                    Look::Radius(2.0),
-                                );
-                            }
+                                )
+                            });
+                            left(letters, meta_x + pad, meta_y, ink);
+                            meta_x += width + RANK_GAP * scale;
+                        }
+                        left(&self.mapped_by, meta_x, meta_y, theme.song_hint_text);
+                        meta_x +=
+                            self.mapped_by.layout.width() + theme.song_mock.card_gap_by * scale;
+                        left(mapper_line, meta_x, meta_y, theme.text);
+                        meta_x += mapper_line.layout.width() + CARD_ITEM_GAP * scale;
+                        // One strip per difficulty, in its colour, by stars.
+                        let dots = set_row.map_or(&[][..], |s| s.difficulties.as_slice());
+                        let (dot_w, dot_h) = (
+                            theme.song_mock.dot_width * scale,
+                            theme.song_mock.dot_height * scale,
+                        );
+                        let dot_gap = theme.song_mock.dot_gap * scale;
+                        for (n, d) in dots.iter().take(MAX_DOTS).enumerate() {
+                            rect(
+                                &Rect {
+                                    x: meta_x + n as f32 * (dot_w + dot_gap),
+                                    y: meta_y - dot_h / 2.0,
+                                    width: dot_w,
+                                    height: dot_h,
+                                },
+                                crate::star_colour::glow_for(d.stars, theme.accent),
+                                Look::Radius(theme.song_mock.dot_radius),
+                            );
                         }
                     } else {
-                        let centre = area.y + area.height / 2.0;
-                        // With the stars shown, the name rises and the star counter goes under
-                        // it, as lazer's `PanelBeatmap` (ADR-0151).
-                        let counter = theme.song_difficulty_info.stars() && stars.is_some();
-                        let star = theme.difficulty_star_size * scale;
-                        let gap = theme.difficulty_star_gap * scale;
-                        let name_centre = if counter {
-                            let total = primary_line.layout.height() + gap + star;
-                            centre - total / 2.0 + primary_line.layout.height() / 2.0
-                        } else {
-                            centre
-                        };
-                        if inside(primary_line, name_centre) {
-                            left(primary_line, x, name_centre, theme.text);
-                        }
-                        if counter && let Some(stars) = stars {
-                            let star_centre =
-                                name_centre + primary_line.layout.height() / 2.0 + gap + star / 2.0;
-                            if star_centre - star / 2.0 >= top_edge
-                                && star_centre + star / 2.0 <= bottom_edge
-                            {
-                                push_star_counter(&mut rect, stars, x, star_centre, theme, scale);
+                        // The name at the top left, the ten small stars under it.
+                        let m = &theme.song_mock;
+                        let name_y =
+                            y + m.difficulty_name_top * scale + primary_line.layout.height() / 2.0;
+                        let name_x = area.x + m.difficulty_left * scale;
+                        left(primary_line, name_x + lean_at(name_y), name_y, theme.text);
+                        if let Some(stars) = stars {
+                            let star = m.difficulty_star * scale;
+                            let star_y = y + m.difficulty_stars_top * scale;
+                            let lit = stars.floor().clamp(0.0, STAR_COUNT as f32) as usize;
+                            let star_x = area.x
+                                + m.difficulty_stars_left * scale
+                                + lean_at(star_y + star / 2.0);
+                            for n in 0..STAR_COUNT {
+                                let colour = if n < lit {
+                                    tint
+                                } else {
+                                    faded(Color::WHITE, 0.18)
+                                };
+                                rect(
+                                    &Rect {
+                                        x: star_x
+                                            + n as f32 * (star + m.difficulty_star_gap * scale),
+                                        y: star_y,
+                                        width: star,
+                                        height: star,
+                                    },
+                                    colour,
+                                    Look::Star,
+                                );
                             }
                         }
-                    }
-                    let centre = area.y + area.height / 2.0;
-                    let right = area.x + area.width - pad;
-                    match row {
-                        Row::Difficulty { .. } => {
-                            // The pill's text is empty when the setting hides the stars.
-                            let pill = match stars {
-                                Some(stars) if !secondary_line.text.is_empty() => Some(stars),
-                                _ => None,
-                            };
-                            let mut end = right;
-                            if let Some(stars) = pill {
-                                // The star pill, in the colour of the rating.
-                                let line = secondary_line;
-                                let width = super::info_panel::star_pill_width(line, theme, scale);
-                                end -= width + pad;
-                                // The pill is taller than its text: it shows only whole, so
-                                // it does not spill over the search line (ADR-0186).
-                                let half = (line.layout.height()
-                                    + theme.star_pill_pad * scale * 0.8)
-                                    / 2.0;
-                                if centre - half >= top_edge && centre + half <= bottom_edge {
-                                    super::info_panel::push_star_pill(
-                                        &mut rect,
-                                        &mut left,
-                                        line,
-                                        stars,
-                                        theme,
-                                        scale,
-                                        right - width,
-                                        centre,
-                                    );
-                                }
-                            }
-                            // The SS performance, left of the pill (ADR-0151).
-                            if !pp_line.text.is_empty() && inside(pp_line, centre) {
-                                left(pp_line, end - pp_line.layout.width(), centre, theme.text);
-                            }
+                        // The performance, then the pill, at the card's right.
+                        let right = area.x + area.width;
+                        if !pp_line.text.is_empty() {
+                            let pp_y =
+                                y + m.difficulty_pp_top * scale + pp_line.layout.height() / 2.0;
+                            left(
+                                pp_line,
+                                right - m.difficulty_pp_right * scale - pp_line.layout.width()
+                                    + lean_at(pp_y),
+                                pp_y,
+                                theme.song_hint_text,
+                            );
                         }
-                        Row::Set(_) => {}
+                        if let Some(stars) = stars
+                            && !secondary_line.text.is_empty()
+                        {
+                            let line = secondary_line;
+                            let icon_size = line.layout.height() * 0.8;
+                            let width = line.layout.width()
+                                + 2.0 * m.pill_pad_x * scale
+                                + icon_size
+                                + m.pill_icon_gap * scale;
+                            let pill_h = line.layout.height() + 2.0 * m.pill_pad_y * scale;
+                            let pill_y = y + m.difficulty_pill_top * scale + pill_h / 2.0;
+                            let pill_x =
+                                right - m.difficulty_pill_right * scale - width + lean_at(pill_y);
+                            rect(
+                                &Rect {
+                                    x: pill_x,
+                                    y: pill_y - pill_h / 2.0,
+                                    width,
+                                    height: pill_h,
+                                },
+                                tint,
+                                Look::Radius(m.pill_radius),
+                            );
+                            let ink = crate::star_colour::text_for_stars(stars);
+                            rect(
+                                &Rect {
+                                    x: pill_x + m.pill_pad_x * scale,
+                                    y: pill_y - icon_size / 2.0,
+                                    width: icon_size,
+                                    height: icon_size,
+                                },
+                                ink,
+                                Look::Star,
+                            );
+                            left(
+                                line,
+                                pill_x + m.pill_pad_x * scale + icon_size + m.pill_icon_gap * scale,
+                                pill_y,
+                                ink,
+                            );
+                        }
                     }
                 }
                 place_card(&mut card);
-                row_alpha.set(1.0);
-                for shape in thumb_shapes[..thumb_count].iter().flatten() {
-                    let shape = Shape {
-                        colour: faded(shape.colour, layer.get()),
-                        ..*shape
-                    };
-                    shape_target.borrow_mut().push_shape(&shape);
+                for (bar, small, alpha, part) in markers.into_iter().flatten() {
+                    let from = mark();
+                    row_alpha.set(alpha);
+                    super::card::push_marker(
+                        &mut skewed,
+                        white,
+                        &bar,
+                        layout.skew,
+                        small,
+                        snapshot.beat.unwrap_or(0.0),
+                        theme.animations == crate::theme::Animations::Full
+                            && snapshot.beat.is_some(),
+                        theme,
+                        scale,
+                    );
+                    clip(from);
+                    place(from, part);
                 }
+                row_alpha.set(1.0);
                 // The scrollbar over the plates, which run past the window's edge
                 // (ADR-0174); it follows the rows in the mod panel's fade.
                 // The scrollbar comes and goes with the middle card.
                 let bar_from = mark();
                 let mut bar = super::scrollbar_of(geometry, layout);
+                if bar.is_scrollable() {
+                    // The faint track behind the thumb.
+                    skewed(&Shape {
+                        radius: bar.track.width / 2.0,
+                        ..Shape::new(
+                            white.texture,
+                            white.uv,
+                            [bar.track.x, bar.track.y],
+                            [bar.track.width, bar.track.height],
+                            faded(Color::WHITE, 0.06),
+                        )
+                    });
+                }
                 bar.track.x += shift;
                 self.bar_look.push_carousel(
                     &mut shape_target.borrow_mut(),
@@ -2030,6 +2084,7 @@ impl SongSelectView {
                     scale,
                     now_ns,
                 );
+                clip(bar_from);
                 place(
                     bar_from,
                     crate::choreography::song_select_card(pose.stage, 0),
@@ -2050,13 +2105,20 @@ impl SongSelectView {
             let footer_from = mark();
             let bar = layout.footer.bar;
             let up = (1.0 - footer_slide) * bar.height;
-            rect(
+            super::card::push_panel(
+                &mut skewed,
+                white,
                 &Rect {
                     y: bar.y + up,
                     ..bar
                 },
-                theme.footer_fill,
-                Look::Plain,
+                0.0,
+                Color {
+                    a: 1.0,
+                    ..theme.bg[0]
+                },
+                &[theme.song_mock.shadow_footer],
+                scale,
             );
             let anim = &self.footer_anim;
             let buttons = layout.footer.animated(anim.presence());
@@ -2079,7 +2141,7 @@ impl SongSelectView {
                                flat: Option<f32>| {
                 let hot = anim.hover(button);
                 let press = anim.press(button);
-                let mut fill = mix(theme.button_fill, theme.button_hover_fill, hot.max(press));
+                let mut fill = mix(theme.bg[3], theme.bg[4], hot.max(press));
                 if button == FooterButton::Mods {
                     fill = mix(fill, theme.accent, flash * theme.footer_flash_mix);
                 }
@@ -2099,7 +2161,7 @@ impl SongSelectView {
                     if on {
                         fill = mix(fill, theme.accent, 0.3);
                     }
-                    rect(&area, fill, Look::Round);
+                    rect(&area, fill, Look::Radius(theme.song_mock.button_radius));
                     return;
                 }
                 rect(
@@ -2189,31 +2251,40 @@ impl SongSelectView {
                             width: badge,
                             height,
                         },
-                        faded(theme.accent, 0.9),
-                        Look::Pill,
+                        theme.highlight,
+                        Look::Radius(theme.song_mock.count_radius),
                     );
                     left(
                         count,
                         x + (badge - count.layout.width()) / 2.0,
                         mid(&area),
-                        theme.text,
+                        BADGE_INK,
                     );
                     x += badge;
                 }
                 x += gaps[1];
                 if hints {
                     let height = chip.layout.height() + 4.0 * scale;
-                    rect(
-                        &Rect {
-                            x,
-                            y: mid(&area) - height / 2.0,
-                            width: hint,
-                            height,
+                    skewed(&Shape {
+                        radius: theme.song_mock.chip_radius * scale,
+                        outline: theme.song_mock.outline * scale / 2.0,
+                        ..Shape::new(
+                            white.texture,
+                            white.uv,
+                            [x, mid(&area) - height / 2.0],
+                            [hint, height],
+                            theme.bg[4],
+                        )
+                    });
+                    left(
+                        chip,
+                        x + 5.0 * scale,
+                        mid(&area),
+                        Color {
+                            a: 0.42,
+                            ..theme.text
                         },
-                        faded(Color::WHITE, 0.07),
-                        Look::Radius(4.0),
                     );
-                    left(chip, x + 5.0 * scale, mid(&area), theme.song_hint_text);
                 }
             }
             for (button, area, label, chip) in [
@@ -2239,17 +2310,26 @@ impl SongSelectView {
                 if hints {
                     let height = chip.layout.height() + 4.0 * scale;
                     let x = x + label.layout.width() + gap;
-                    rect(
-                        &Rect {
-                            x,
-                            y: mid(&area) - height / 2.0,
-                            width: hint,
-                            height,
+                    skewed(&Shape {
+                        radius: theme.song_mock.chip_radius * scale,
+                        outline: theme.song_mock.outline * scale / 2.0,
+                        ..Shape::new(
+                            white.texture,
+                            white.uv,
+                            [x, mid(&area) - height / 2.0],
+                            [hint, height],
+                            theme.bg[4],
+                        )
+                    });
+                    left(
+                        chip,
+                        x + 5.0 * scale,
+                        mid(&area),
+                        Color {
+                            a: 0.42,
+                            ..theme.text
                         },
-                        faded(Color::WHITE, 0.07),
-                        Look::Radius(4.0),
                     );
-                    left(chip, x + 5.0 * scale, mid(&area), theme.song_hint_text);
                 }
             }
             for i in 0..buttons.preset_count.min(self.presets.len()) {
@@ -2275,7 +2355,7 @@ impl SongSelectView {
                     0.7,
                     presence.pin,
                     false,
-                    None,
+                    Some(presence.pin.min(1.0)),
                 );
                 let (x, y) = centred_label(&self.footer_pin, &area);
                 left(&self.footer_pin, x, y, faded(theme.text, presence.pin));
@@ -2288,7 +2368,7 @@ impl SongSelectView {
                     0.8,
                     presence.reset,
                     false,
-                    None,
+                    Some(presence.reset.min(1.0)),
                 );
                 let (x, y) = centred_label(&self.footer_reset, &area);
                 left(&self.footer_reset, x, y, faded(theme.text, presence.reset));
@@ -2346,7 +2426,7 @@ impl SongSelectView {
         });
         if let Some(art) = thumbs.logo {
             let layout = &self.layout;
-            crate::menu::view::push_logo(
+            super::corner_logo::push(
                 &mut shape_target.borrow_mut(),
                 art,
                 white,
@@ -2358,12 +2438,34 @@ impl SongSelectView {
                 ],
                 layout.logo_size,
                 pose.opacity,
-                None,
+                layout.scale,
             );
         }
         let panel = panel_back > 0.0 || panel_columns;
         // An open filter list is drawn over the rows, in the layer of the mod select panel.
-        let list_open = snapshot.filters.open.is_some() && !panel;
+        // The open list opens and closes with the toolbar popups' motion (ADR-0233).
+        let list_wanted = snapshot.filters.open.is_some() && !panel;
+        if let Some(open) = snapshot.filters.open {
+            if self.list_open.is_none() {
+                self.list_hl = open.2 as f32;
+            }
+            self.list_open = Some(open);
+        }
+        let dt = now.saturating_sub(self.list_clock);
+        self.list_clock = now;
+        self.list_level = crate::popup_motion::step(self.list_level, list_wanted, dt, &self.theme);
+        if let Some((_, _, target)) = self.list_open {
+            // The highlight eases to the row under the pointer or the keys.
+            let tau = f64::from(self.theme.control_slide_ms.max(0.0)) * 1e6 / 3.0;
+            let keep = if tau <= 0.0 || self.theme.animations == crate::theme::Animations::Off {
+                0.0
+            } else {
+                (-(dt.min(100_000_000) as f64) / tau).exp() as f32
+            };
+            self.list_hl = target as f32 + (self.list_hl - target as f32) * keep;
+        }
+        let list_shown = crate::popup_motion::shown(self.list_level, list_wanted);
+        let list_open = list_shown > 0.0 && !panel;
         let mut popup_split = None;
         let split = (panel || list_open).then(|| {
             (
@@ -2707,14 +2809,27 @@ impl SongSelectView {
                 }
             }
         }
-        if list_open {
+        if list_open && let Some((menu, scroll, _)) = self.list_open {
             layer.set(1.0);
+            let from = mark();
             self.filters.push_list(
                 &layout.filters,
                 theme,
                 &snapshot.filters,
+                (menu, scroll, self.list_hl),
                 &mut rect,
                 &mut left,
+            );
+            // It grows from its box, fading, as the toolbar's popups do.
+            let anchor = layout.filters.menu_box(menu);
+            crate::popup_motion::Pose::at(theme, list_shown, layout.scale).apply(
+                &mut shape_target.borrow_mut(),
+                target.borrow_mut().0,
+                from,
+                [
+                    anchor.x + anchor.width / 2.0 + shift,
+                    anchor.y + anchor.height,
+                ],
             );
         }
         Splits {
@@ -2731,6 +2846,11 @@ impl SongSelectView {
         }
         self.search_for = Some(*query);
         self.search_type.observe(query.as_str(), now_ns);
+        let face = self
+            .theme
+            .regular_face(self.theme.song_mock.search_font * self.layout.scale);
+        self.search_edit
+            .sync(&mut self.type_setter, face, query.as_str());
         let scale = self.layout.scale;
         let pad = self.theme.song_text_pad * scale;
         self.search.text.clear();
@@ -2892,41 +3012,6 @@ fn darkened(colour: Color, amount: f32) -> Color {
         g: colour.g * scale,
         b: colour.b * scale,
         a: colour.a,
-    }
-}
-
-// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/UserInterface/StarCounter.cs
-/// Lazer's star counter: [`STAR_COUNT`] stars from `x`, centred on `centre_y`, each dim
-/// behind and filled in the rating's colour as far as the rating reaches it; a partly reached
-/// star is drawn smaller (ADR-0151).
-fn push_star_counter(
-    rect: &mut impl FnMut(&Rect, Color, Look),
-    stars: f32,
-    x: f32,
-    centre_y: f32,
-    theme: &Theme,
-    scale: f32,
-) {
-    let size = theme.difficulty_star_size * scale;
-    let pitch = size + theme.difficulty_star_spacing * scale;
-    let colour = crate::star_colour::for_stars(stars);
-    for i in 0..STAR_COUNT {
-        let cx = x + i as f32 * pitch + size / 2.0;
-        let at = |s: f32| Rect {
-            x: cx - s / 2.0,
-            y: centre_y - s / 2.0,
-            width: s,
-            height: s,
-        };
-        rect(
-            &at(size),
-            faded(theme.text, theme.difficulty_star_dim),
-            Look::Star,
-        );
-        let fill = (stars - i as f32).clamp(0.0, 1.0);
-        if fill > 0.0 {
-            rect(&at(size * fill), colour, Look::Star);
-        }
     }
 }
 
@@ -3407,10 +3492,10 @@ fn push_detail(text: &mut String, detail: TileDetail) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn thumb(width: u32, height: u32) -> AtlasRegion {
+    pub(in crate::song_select) fn thumb(width: u32, height: u32) -> AtlasRegion {
         use slam_render::{Extent, Origin};
         AtlasRegion {
             texture: slam_render::textures::TextureId(5),
@@ -3472,13 +3557,16 @@ mod tests {
         assert!(slot.primary.layout.height() < 2.0 * one_line);
         // The two lines and the mapper fit the row.
         let mapper = slot.secondary.layout.height();
-        assert!(slot.primary.layout.height() + mapper <= theme.song_set_height * layout.scale);
+        assert!(
+            slot.primary.layout.height() + mapper <= theme.song_mock.open_height * layout.scale
+        );
         // A short title stays on one line even when selected, at the normal line height.
         slot.primary.text.clear();
         slot.primary.text.push_str("Short");
         SongSelectView::lay_out_title(&mut slot, &mut type_setter, &theme, layout.scale);
         assert_eq!(slot.primary.layout.lines().len(), 1);
-        assert_eq!(slot.primary.layout.height(), one_line);
+        // At the open card's larger size.
+        assert!(slot.primary.layout.height() >= one_line);
     }
 
     #[test]
@@ -3615,12 +3703,12 @@ mod tests {
         let bold = width_in(
             &mut type_setter,
             &title,
-            theme.heading_face(theme.song_info_title_size * scale),
+            theme.heading_face(theme.song_mock.title_font * scale),
         );
         let regular = width_in(
             &mut type_setter,
             &title,
-            theme.regular_face(theme.song_info_title_size * scale),
+            theme.regular_face(theme.song_mock.title_font * scale),
         );
         assert!((set.primary.layout.width() - bold).abs() < 1e-3);
         assert!(bold > regular);
@@ -3636,13 +3724,21 @@ mod tests {
                 },
             )
         };
-        let artist = width_in(&mut type_setter, "Artist", theme.caption_face(scale));
+        let artist = width_in(
+            &mut type_setter,
+            "Artist",
+            theme.regular_face(theme.song_mock.artist_font * scale),
+        );
         assert!((set.secondary.layout.width() - artist).abs() < 1e-3);
-        let note = semibold("mapper", theme.note_face(scale), &mut type_setter);
+        let note = semibold(
+            "mapper",
+            theme.regular_face(theme.song_mock.meta_font * scale),
+            &mut type_setter,
+        );
         assert!((set.mapper.layout.width() - note).abs() < 1e-3);
         let name = semibold(
             "Insane difficulty",
-            theme.caption_face(scale),
+            theme.regular_face(theme.song_mock.difficulty_font * scale),
             &mut type_setter,
         );
         assert!((difficulty.primary.layout.width() - name).abs() < 1e-3);
@@ -3650,36 +3746,9 @@ mod tests {
             name > width_in(
                 &mut type_setter,
                 "Insane difficulty",
-                theme.caption_face(scale)
+                theme.regular_face(theme.song_mock.difficulty_font * scale)
             )
         );
-    }
-
-    #[test]
-    fn a_full_plate_thumbnail_is_the_plate_dimmed_from_left_to_right() {
-        let theme = Theme::default();
-        let plate = Rect {
-            x: 100.0,
-            y: 40.0,
-            width: 500.0,
-            height: 72.0,
-        };
-        let shape = plate_shape(thumb(700, 100), &plate, 40.0, 72.0, 3.0, 0.8, &theme, 1.0);
-        assert_eq!(shape.position, [103.0, 40.0]);
-        assert_eq!(shape.size, [500.0, 72.0]);
-        assert_eq!(shape.skew, 0.0);
-        assert_eq!(shape.radius, theme.button_radius);
-        assert_eq!(shape.texture, slam_render::textures::TextureId(5));
-        // Darker on the left than on the right, faded as a whole.
-        assert_eq!(shape.colour.r, theme.song_plate_dim_left);
-        assert_eq!(shape.colour.a, 0.8);
-        match shape.gradient {
-            Some(slam_render::shape::Gradient::Horizontal(end)) => {
-                assert_eq!(end.r, theme.song_plate_dim_right);
-                assert_eq!(end.a, 0.8);
-            }
-            other => panic!("{other:?}"),
-        }
     }
 
     #[test]

@@ -1294,3 +1294,96 @@ fn the_filter_row_and_its_open_list_do_not_allocate() {
     });
     rig.frame(&screen.snapshot());
 }
+
+/// The filter boxes the update thread hit-tests are the ones the view draws, in English and
+/// in Russian (ADR-0237): both measure the same texts the same way.
+#[test]
+fn the_hit_tested_filter_boxes_are_the_drawn_ones_in_every_language() {
+    let english = slam_ui::song_select::FilterLabels {
+        sort: "Sort".into(),
+        group: "Group".into(),
+        sort_modes: [
+            "Artist".into(),
+            "Title".into(),
+            "Mapper".into(),
+            "Stars".into(),
+        ],
+        group_modes: ["None".into(), "Artist".into(), "Stars".into()],
+        all_beatmaps: "All beatmaps".into(),
+        stars_top: "7+".into(),
+        ..Default::default()
+    }
+    .with_set_forms(|_| format!("{} sets", slam_ui::song_select::COUNT_MARK));
+    let mut widths = Vec::new();
+    for filters in [english, labels().filters] {
+        let mut rig = Rig::new();
+        let all = SongSelectLabels {
+            filters: filters.clone(),
+            ..labels()
+        };
+        let theme = Theme::default();
+        rig.view = SongSelectView::new(Arc::new(FontRegistry::with_builtin()), theme, &all);
+        let mut screen = SongSelect::new();
+        put(&mut screen, list_of(5));
+        let snapshot = screen.snapshot();
+        rig.frame(&snapshot);
+        rig.frame(&snapshot);
+        let layout = SongSelectLayout::new(1280.0, 720.0, &theme);
+        let measured = slam_ui::song_select::measure_filter_boxes(
+            Arc::new(FontRegistry::with_builtin()),
+            &theme,
+            &filters,
+            &layout,
+            &screen.filter_state(),
+        );
+        let mut hit = layout.filters;
+        hit.fit(measured);
+        let drawn = rig.view.filter_boxes();
+        for (drawn, hit) in drawn.iter().zip([hit.sort, hit.group, hit.collection]) {
+            assert!(
+                (drawn.x - hit.x).abs() < 1e-3 && (drawn.width - hit.width).abs() < 1e-3,
+                "{drawn:?} vs {hit:?}"
+            );
+        }
+        widths.push(measured);
+    }
+    // The two languages have boxes of their own widths.
+    assert!(widths[0] != widths[1], "{widths:?}");
+}
+
+/// The selection marker is drawn after every card, so no plate covers its glow, and its
+/// shapes are not between those of the cards (ADR-0237).
+#[test]
+fn the_marker_is_drawn_after_the_cards() {
+    let mut rig = Rig::new();
+    let mut screen = SongSelect::new();
+    put(&mut screen, list_of(12));
+    screen.set_status(SongSelectStatus::Ready);
+    let layout = SongSelectLayout::new(1280.0, 720.0, &Theme::default());
+    // Select a set in the middle, so cards stand above and below it.
+    for _ in 0..5 {
+        screen.input(SongSelectInput::Down, &layout);
+    }
+    screen.tick(1_000_000_000, &layout);
+    let snapshot = screen.snapshot();
+    rig.frame(&snapshot);
+    rig.frame(&snapshot);
+    let m = Theme::default().song_select().song_mock;
+    let (card, bar) = (layout.card_width, m.marker_width * layout.scale);
+    let widths: Vec<f32> = rig
+        .shapes
+        .vertices()
+        .chunks(4)
+        .map(|q| q[0].half_size[0] * 2.0)
+        .collect();
+    let near = |w: f32, to: f32| (w - to).abs() < 0.5;
+    let last_card = widths.iter().rposition(|&w| near(w, card));
+    let first_marker = widths.iter().position(|&w| near(w, bar));
+    let (Some(last_card), Some(first_marker)) = (last_card, first_marker) else {
+        panic!("no card or no marker drawn: {widths:?}");
+    };
+    assert!(
+        first_marker > last_card,
+        "marker at {first_marker}, last card shape at {last_card}"
+    );
+}

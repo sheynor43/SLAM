@@ -5,16 +5,60 @@ use std::ops::Range;
 
 use super::SongFilter;
 
+/// The pitches of the rows in theme reference pixels (a pitch is a plate and the gap below
+/// it): the mockup's cards (ADR-0237) have gaps of their own after a set, after the open set
+/// and after a difficulty, and the open set's plate is taller.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RowPitches {
+    /// A set row.
+    pub set: f32,
+    /// The open set's row.
+    pub open: f32,
+    /// A difficulty row.
+    pub difficulty: f32,
+    /// The gap in a set's pitch.
+    pub set_gap: f32,
+    /// The gap in the open set's pitch.
+    pub open_gap: f32,
+    /// The gap in a difficulty's pitch.
+    pub difficulty_gap: f32,
+    /// Extra room under the last difficulty.
+    pub tail: f32,
+}
+
+impl RowPitches {
+    /// Pitches of equal plates and one gap, as the lazer's carousel has them.
+    pub fn uniform(set: f32, difficulty: f32, gap: f32) -> RowPitches {
+        RowPitches {
+            set,
+            open: set,
+            difficulty,
+            set_gap: gap,
+            open_gap: gap,
+            difficulty_gap: gap,
+            tail: 0.0,
+        }
+    }
+}
+
 /// The column of rows with the visible set at `open` expanded, in theme reference pixels
 /// from the top of the list. `Copy`, and it does not allocate.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RowGeometry {
     /// Pitch of a set row: its plate and the gap below it.
     pub set_pitch: f32,
+    /// Pitch of the expanded set's row.
+    pub open_pitch: f32,
     /// Pitch of a difficulty row.
     pub difficulty_pitch: f32,
-    /// Gap between two rows, the part of a pitch that is not the plate.
+    /// Gap in a set row's pitch.
     pub gap: f32,
+    /// Gap in the expanded set's pitch.
+    pub open_gap: f32,
+    /// Gap in a difficulty row's pitch.
+    pub difficulty_gap: f32,
+    /// Extra room under the last difficulty, part of its pitch.
+    pub tail: f32,
     /// Flat index of the expanded set's row; its difficulties follow it.
     pub open: usize,
     /// How many difficulty rows follow the expanded set.
@@ -25,22 +69,20 @@ pub struct RowGeometry {
 
 impl RowGeometry {
     /// The rows of `filter` with the visible set at position `selected_set` expanded.
-    pub fn new(
-        set_pitch: f32,
-        difficulty_pitch: f32,
-        gap: f32,
-        filter: &SongFilter,
-        selected_set: usize,
-    ) -> RowGeometry {
+    pub fn new(pitches: RowPitches, filter: &SongFilter, selected_set: usize) -> RowGeometry {
         let count = if filter.set_count() == 0 {
             0
         } else {
             filter.difficulty_count(selected_set)
         };
         RowGeometry {
-            set_pitch,
-            difficulty_pitch,
-            gap,
+            set_pitch: pitches.set,
+            open_pitch: pitches.open,
+            difficulty_pitch: pitches.difficulty,
+            gap: pitches.set_gap,
+            open_gap: pitches.open_gap,
+            difficulty_gap: pitches.difficulty_gap,
+            tail: if count > 0 { pitches.tail } else { 0.0 },
             open: selected_set,
             count,
             total: filter.set_count() + count,
@@ -54,28 +96,43 @@ impl RowGeometry {
 
     /// Top of row `index`; `index == total` is the bottom of the last row.
     pub fn top(&self, index: usize) -> f32 {
-        let (s, d) = (self.set_pitch, self.difficulty_pitch);
+        let (s, o, d) = (self.set_pitch, self.open_pitch, self.difficulty_pitch);
         if index <= self.open {
             index as f32 * s
         } else if index <= self.open + self.count {
-            (self.open + 1) as f32 * s + (index - self.open - 1) as f32 * d
+            self.open as f32 * s + o + (index - self.open - 1) as f32 * d
         } else {
-            (index - self.count) as f32 * s + self.count as f32 * d
+            (index - self.count - 1) as f32 * s + o + self.count as f32 * d + self.tail
         }
     }
 
     /// Pitch of row `index`.
     pub fn pitch(&self, index: usize) -> f32 {
-        if self.is_difficulty(index) {
-            self.difficulty_pitch
+        if index == self.open {
+            self.open_pitch
+        } else if self.is_difficulty(index) {
+            let last = index == self.open + self.count;
+            self.difficulty_pitch + if last { self.tail } else { 0.0 }
         } else {
             self.set_pitch
         }
     }
 
+    /// The gap in row `index`'s pitch.
+    fn gap_of(&self, index: usize) -> f32 {
+        if index == self.open {
+            self.open_gap
+        } else if self.is_difficulty(index) {
+            let last = index == self.open + self.count;
+            self.difficulty_gap + if last { self.tail } else { 0.0 }
+        } else {
+            self.gap
+        }
+    }
+
     /// Height of the plate of row `index`, without the gap.
     pub fn plate(&self, index: usize) -> f32 {
-        (self.pitch(index) - self.gap).max(0.0)
+        (self.pitch(index) - self.gap_of(index)).max(0.0)
     }
 
     /// Height of all the rows.
@@ -93,12 +150,15 @@ impl RowGeometry {
             self.set_pitch.max(f32::EPSILON),
             self.difficulty_pitch.max(f32::EPSILON),
         );
+        let open_top = self.top(self.open);
         let first_difficulty = self.top(self.open + 1);
         let after = self.top(self.open + 1 + self.count);
-        Some(if y < first_difficulty {
+        Some(if y < open_top {
             (y / s) as usize
+        } else if y < first_difficulty {
+            self.open
         } else if y < after {
-            self.open + 1 + ((y - first_difficulty) / d) as usize
+            self.open + 1 + (((y - first_difficulty) / d) as usize).min(self.count - 1)
         } else {
             self.open + 1 + self.count + ((y - after) / s) as usize
         })
@@ -123,7 +183,7 @@ impl RowGeometry {
 
     /// The furthest scroll: the last row's plate at the bottom of the list.
     pub fn max_scroll(&self, viewport: f32) -> f32 {
-        (self.height() - self.gap - viewport).max(0.0)
+        (self.height() - self.gap_of(self.total.saturating_sub(1)) - viewport).max(0.0)
     }
 }
 
@@ -134,8 +194,12 @@ mod tests {
     fn geometry(open: usize, count: usize, sets: usize) -> RowGeometry {
         RowGeometry {
             set_pitch: 75.0,
+            open_pitch: 75.0,
             difficulty_pitch: 48.0,
             gap: 3.0,
+            open_gap: 3.0,
+            difficulty_gap: 3.0,
+            tail: 0.0,
             open,
             count,
             total: sets + count,

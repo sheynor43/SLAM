@@ -3045,8 +3045,13 @@ fn bad_filter_row_settings_are_recovered() {
     assert_eq!(bad.status, LoadStatus::Recovered);
     assert_eq!(bad.settings.song_select.star_min, 0.0);
     let snapped = file::from_toml_str("[song_select]\nstar_min = 4.2\nstar_max = 3.0\n");
-    assert_eq!(snapped.settings.song_select.star_min, 4.0);
-    assert_eq!(snapped.settings.song_select.star_max, 4.0);
+    // The range is kept in hundredths of a star (the half stars it held before stay as they
+    // were), and the top never goes under the bottom.
+    assert_eq!(snapped.settings.song_select.star_min, 4.2);
+    assert_eq!(snapped.settings.song_select.star_max, 4.2);
+    let halves = file::from_toml_str("[song_select]\nstar_min = 1.5\nstar_max = 4.456\n");
+    assert_eq!(halves.settings.song_select.star_min, 1.5);
+    assert_eq!(halves.settings.song_select.star_max, 4.46);
     // An integer is a number of stars too.
     let whole = file::from_toml_str("[song_select]\nstar_min = 2\nstar_max = 5\n");
     assert_eq!(whole.status, LoadStatus::Ok, "{:?}", whole.warnings);

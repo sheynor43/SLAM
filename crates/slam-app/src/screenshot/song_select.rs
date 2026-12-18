@@ -50,11 +50,17 @@ struct Variant {
     pattern: bool,
     /// Two mods on: the Mods button's count and the pills.
     mods: bool,
+    /// The menu scale; the mockups' pixels are at 1 (ADR-0237).
+    ui_scale: f32,
     /// Where the screen is in a storyboard (ADR-0236): its frames next to
     /// `docs/design/mockups/storyboard-menu.png` and `storyboard-play.png`.
     stage: Stage,
     /// The filter row's state.
     shot: Shot,
+    /// How many frames the clock runs for: fewer stops an animation half way.
+    frames: u32,
+    /// Typed into the search, then its middle selected.
+    search: &'static str,
 }
 
 /// What the filter row shows.
@@ -80,8 +86,11 @@ const fn staged(name: &'static str, stage: Stage) -> Variant {
         hints: false,
         pattern: true,
         mods: true,
+        ui_scale: 1.0,
         stage,
         shot: Shot::Plain,
+        frames: MOVING_FRAMES,
+        search: "",
     }
 }
 
@@ -96,7 +105,24 @@ const fn entering(name: &'static str, ms: f32) -> Variant {
     )
 }
 
-const VARIANTS: [Variant; 14] = [
+const VARIANTS: [Variant; 20] = [
+    // Next to `docs/design/mockups/songselect.png` pixel for pixel.
+    Variant {
+        name: "mockup-scale",
+        // One mockup pixel to one frame pixel (ADR-0237).
+        ui_scale: 1.0 / slam_ui::theme::SONG_SELECT_SCALE,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "ui-0.8",
+        ui_scale: 0.8,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "ui-1.2",
+        ui_scale: 1.2,
+        ..staged("", Stage::Rest)
+    },
     Variant {
         name: "default",
         language: "en",
@@ -107,7 +133,10 @@ const VARIANTS: [Variant; 14] = [
         pattern: true,
         mods: true,
         stage: Stage::Rest,
+        ui_scale: 1.0,
         shot: Shot::Plain,
+        frames: MOVING_FRAMES,
+        search: "",
     },
     Variant {
         name: "thumbnail-left",
@@ -119,7 +148,10 @@ const VARIANTS: [Variant; 14] = [
         pattern: true,
         mods: false,
         stage: Stage::Rest,
+        ui_scale: 1.0,
         shot: Shot::Plain,
+        frames: MOVING_FRAMES,
+        search: "",
     },
     Variant {
         name: "ru",
@@ -131,7 +163,10 @@ const VARIANTS: [Variant; 14] = [
         pattern: true,
         mods: false,
         stage: Stage::Rest,
+        ui_scale: 1.0,
         shot: Shot::Plain,
+        frames: MOVING_FRAMES,
+        search: "",
     },
     Variant {
         name: "long-titles",
@@ -143,7 +178,10 @@ const VARIANTS: [Variant; 14] = [
         pattern: true,
         mods: false,
         stage: Stage::Rest,
+        ui_scale: 1.0,
         shot: Shot::Plain,
+        frames: MOVING_FRAMES,
+        search: "",
     },
     Variant {
         name: "hotkey-hints",
@@ -155,7 +193,10 @@ const VARIANTS: [Variant; 14] = [
         pattern: true,
         mods: true,
         stage: Stage::Rest,
+        ui_scale: 1.0,
         shot: Shot::Plain,
+        frames: MOVING_FRAMES,
+        search: "",
     },
     Variant {
         name: "no-pattern-no-art",
@@ -167,7 +208,10 @@ const VARIANTS: [Variant; 14] = [
         pattern: false,
         mods: false,
         stage: Stage::Rest,
+        ui_scale: 1.0,
         shot: Shot::Plain,
+        frames: MOVING_FRAMES,
+        search: "",
     },
     Variant {
         name: "filters-collections-open",
@@ -183,6 +227,24 @@ const VARIANTS: [Variant; 14] = [
         name: "filters-ru-collections-open",
         language: "ru",
         shot: Shot::Collections,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "filters-sort-opening",
+        shot: Shot::Sort,
+        frames: 3,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "filters-ru-collections-opening",
+        language: "ru",
+        shot: Shot::Collections,
+        frames: 3,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "search-selection",
+        search: "cat loving",
         ..staged("", Stage::Rest)
     },
     entering("enter-300ms", 300.0),
@@ -204,14 +266,28 @@ pub fn render_song_select(
     size: (u32, u32),
     any_renderer: bool,
 ) -> Result<Vec<(String, Frame)>, String> {
+    render_song_select_variants(size, any_renderer, &[])
+}
+
+/// [`render_song_select`] for the variants called `names` only (all when empty): the other
+/// window sizes and aspects.
+pub fn render_song_select_variants(
+    size: (u32, u32),
+    any_renderer: bool,
+    names: &[&str],
+) -> Result<Vec<(String, Frame)>, String> {
     let extent = Extent::new(size.0, size.1);
-    with_headless_gl(size, move |device| draw_on(device, extent, any_renderer))
+    let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+    with_headless_gl(size, move |device| {
+        draw_on(device, extent, any_renderer, &names)
+    })
 }
 
 fn draw_on(
     device: &mut Gl,
     size: Extent,
     any_renderer: bool,
+    names: &[String],
 ) -> Result<Vec<(String, Frame)>, String> {
     let driver = device.driver_info();
     if !any_renderer && !driver.contains(REFERENCE_RENDERER) {
@@ -221,7 +297,10 @@ fn draw_on(
     }
     let mut gpu = Gpu::new(device)?;
     let mut frames = Vec::new();
-    for variant in &VARIANTS {
+    for variant in VARIANTS
+        .iter()
+        .filter(|v| names.is_empty() || names.iter().any(|n| n == v.name))
+    {
         match shoot(device, &mut gpu, size, variant) {
             Ok(frame) => frames.push((variant.name.to_owned(), frame)),
             Err(e) => {
@@ -253,6 +332,7 @@ struct State {
     /// The clock: runs for a while so that the eases end, then stops.
     now_ns: u64,
     moved: u32,
+    frames: u32,
     stage: Stage,
 }
 
@@ -263,7 +343,8 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
         song_difficulty_info: slam_ui::song_select::DifficultyInfo::StarsAndPp,
         ..Theme::default()
     }
-    .with_hotkey_hints(variant.hints);
+    .with_hotkey_hints(variant.hints)
+    .with_ui_scale(variant.ui_scale);
     let theme = Theme {
         pattern_card: if variant.pattern {
             theme.pattern_card
@@ -284,6 +365,49 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
         .with_mod_columns(&crate::shell::mod_columns(RulesProfile::Lazer));
     let mut screen = sample_screen(variant.long_titles, &layout);
     show_filters(&mut screen, variant.shot, &layout);
+    // The update thread's layout as the shell fits it: the boxes to their texts, the chips'
+    // rows and the open plate's height (ADR-0237).
+    let mut layout = layout;
+    layout
+        .filters
+        .fit(slam_ui::song_select::measure_filter_boxes(
+            Arc::clone(&registry),
+            &theme,
+            &crate::shell::language::filter_labels(&localizer),
+            &layout,
+            &screen.filter_state(),
+        ));
+    let rows = slam_ui::song_select::measure_chip_rows(
+        Arc::clone(&registry),
+        &theme,
+        &crate::shell::language::detail_labels(&localizer),
+        &layout,
+        screen.detail_stats().as_ref(),
+    );
+    let layout = layout.with_chip_rows(rows, &theme);
+    let lines = screen.selected_title().map_or(1, |(_, title)| {
+        slam_ui::song_select::measure_open_lines(Arc::clone(&registry), &theme, &layout, title)
+    });
+    let layout = layout.with_open_lines(lines, &theme);
+    if !variant.search.is_empty() {
+        use slam_ui::song_select::SongSelectInput as I;
+        use slam_ui::widgets::EditKey;
+        screen.type_text(variant.search, &layout);
+        screen.input(
+            I::Edit(EditKey::Place {
+                at: 1,
+                extend: false,
+            }),
+            &layout,
+        );
+        screen.input(
+            I::Edit(EditKey::Place {
+                at: 4,
+                extend: true,
+            }),
+            &layout,
+        );
+    }
     if variant.mods {
         // HD and HR.
         *screen.mods_mut() =
@@ -334,6 +458,7 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
         layout,
         now_ns: 0,
         moved: 0,
+        frames: variant.frames,
         stage: variant.stage,
     };
     let deadline = Instant::now() + LOAD_TIMEOUT;
@@ -374,7 +499,7 @@ impl State {
     fn draw(&mut self, device: &mut Gl, gpu: &mut Gpu, size: Extent) -> Result<(), String> {
         let (width, height) = (size.width as f32, size.height as f32);
         self.uploads.process(device, &mut gpu.textures);
-        if self.moved < MOVING_FRAMES {
+        if self.moved < self.frames {
             self.moved += 1;
             self.now_ns += FRAME_NS;
             self.screen.tick(self.now_ns, &self.layout);

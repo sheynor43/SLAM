@@ -457,6 +457,22 @@ pub(crate) struct PlayerView {
     language: u64,
 }
 
+/// What the song select's filter boxes were fitted for: the choices, the collections list
+/// (by identity), the scale and the language switch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FilterFit {
+    sort: slam_ui::song_select::SortMode,
+    group: slam_ui::song_select::GroupMode,
+    collection: usize,
+    collections: usize,
+    scale: u32,
+    language: u64,
+    /// The selected set, whose title's lines give the open plate its height.
+    title: u64,
+    /// The selected difficulty's statistics, whose chips take one row or two.
+    stats: Option<slam_ui::song_select::DetailStats>,
+}
+
 /// The update logic without the window: input to navigation to snapshot.
 pub struct ShellState {
     stack: ScreenStack<AppScreen>,
@@ -469,6 +485,8 @@ pub struct ShellState {
     /// Layouts in pixels, the unit the draw thread lays out in.
     layout: MenuLayout,
     song_layout: SongSelectLayout,
+    /// What the filter boxes of `song_layout` were fitted for (ADR-0237).
+    filter_fit: Option<FilterFit>,
     results_layout: ResultsLayout,
     /// The skin builder's layout (ADR-0193).
     builder_layout: slam_ui::skin_builder::BuilderLayout,
@@ -550,6 +568,8 @@ pub struct ShellState {
     fonts: Option<Arc<FontRegistry>>,
     /// Measures the settings panel's text fields for the pointer and the scrolling.
     edit_measure: Option<slam_ui::settings_screen::EditMeasure>,
+    /// Measures the song select's search text for its pointer (ADR-0237).
+    search_measure: Option<slam_ui::song_select::SearchMeasure>,
     /// Copies to and pastes from the system clipboard (through the window's thread).
     clipboard: slam_input::Clipboard,
     /// The "Tablet" section: OpenTabletDriver through its daemon (ADR-0166).
@@ -771,6 +791,7 @@ impl ShellState {
             layout: MenuLayout::new(width, height, &theme),
             song_layout: SongSelectLayout::new(width, height, &theme)
                 .with_mod_columns(&mod_columns(RulesProfile::default())),
+            filter_fit: None,
             results_layout: ResultsLayout::new(width, height, &theme),
             builder_layout: slam_ui::skin_builder::BuilderLayout::new(width, height, &theme),
             builder_link: crate::skin_builder::BuilderLink::none(),
@@ -810,6 +831,7 @@ impl ShellState {
             audio_rate: 0,
             fonts: None,
             edit_measure: None,
+            search_measure: None,
             clipboard: slam_input::Clipboard::default(),
             pointer: None,
             otd: otd::OtdSection::new(Dirs::detect().map(|dirs| otd::presets::file_in(&dirs.data))),
@@ -1365,6 +1387,7 @@ impl ShellState {
         let [width, height] = self.size;
         self.song_layout =
             SongSelectLayout::new(width, height, &self.theme).with_mod_columns(&mod_columns(rules));
+        self.filter_fit = None;
         let offered = rules.offered_mods(&self.selected_mods);
         if offered != self.selected_mods {
             self.selected_mods.apply_selection(offered.mods());
@@ -1379,6 +1402,10 @@ impl ShellState {
             Arc::clone(&fonts),
             &self.theme,
         ));
+        self.search_measure = Some(slam_ui::song_select::SearchMeasure::new(
+            Arc::clone(&fonts),
+            &self.theme,
+        ));
         self.fonts = Some(fonts);
         self.measure_pin_menu();
         self
@@ -1388,6 +1415,73 @@ impl ShellState {
     pub fn with_clipboard(mut self, clipboard: slam_input::Clipboard) -> ShellState {
         self.clipboard = clipboard;
         self
+    }
+
+    /// Measures the song select's search text for its pointer and scroll, and hands what a
+    /// copy or cut selected to the clipboard.
+    fn sync_song_search(&mut self) {
+        if let Some(measure) = &mut self.search_measure {
+            measure.sync(&mut self.song_select, &self.song_layout, &self.theme);
+        }
+        if let Some(clip) = self.song_select.take_clip() {
+            self.clipboard.copy(clip.as_str());
+        }
+    }
+
+    /// Fits the filter boxes the song select hit-tests to the texts the draw side shows
+    /// (ADR-0237): measured when the language, the choice, the collections or the scale
+    /// change, not every frame. Allocates then.
+    fn refit_song_filters(&mut self) {
+        let (Some(fonts), Some(localizer)) = (&self.fonts, &self.localizer) else {
+            return;
+        };
+        let state = self.song_select.filter_state();
+        let fit = FilterFit {
+            sort: state.sort,
+            group: state.group,
+            collection: state.collection,
+            collections: Arc::as_ptr(&state.collections).cast::<()>() as usize,
+            scale: self.song_layout.scale.to_bits(),
+            title: self.song_select.selected_title().map_or(0, |(key, _)| key),
+            stats: self.song_select.detail_stats(),
+            language: {
+                use std::hash::{Hash, Hasher};
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                localizer.language().hash(&mut hasher);
+                hasher.finish()
+            },
+        };
+        if self.filter_fit == Some(fit) {
+            return;
+        }
+        self.filter_fit = Some(fit);
+        let labels = language::filter_labels(localizer);
+        let widths = slam_ui::song_select::measure_filter_boxes(
+            Arc::clone(fonts),
+            &self.theme,
+            &labels,
+            &self.song_layout,
+            &state,
+        );
+        self.song_layout.filters.fit(widths);
+        let rows = slam_ui::song_select::measure_chip_rows(
+            Arc::clone(fonts),
+            &self.theme,
+            &language::detail_labels(localizer),
+            &self.song_layout,
+            fit.stats.as_ref(),
+        );
+        self.song_layout = self.song_layout.with_chip_rows(rows, &self.theme);
+        // The open set's plate is as tall as its title's lines need.
+        let lines = self.song_select.selected_title().map_or(1, |(_, title)| {
+            slam_ui::song_select::measure_open_lines(
+                Arc::clone(fonts),
+                &self.theme,
+                &self.song_layout,
+                title,
+            )
+        });
+        self.song_layout = self.song_layout.with_open_lines(lines, &self.theme);
     }
 
     /// Measures which toggles' hints fit one line in the panel as laid out now. Allocates:
@@ -2531,6 +2625,7 @@ impl ShellState {
         self.layout = MenuLayout::new(width, height, &self.theme);
         self.song_layout = SongSelectLayout::new(width, height, &self.theme)
             .with_mod_columns(&mod_columns(self.rules));
+        self.filter_fit = None;
         self.lay_out_results();
         self.settings_layout = panel_layout(width, height, &self.theme);
         self.builder_layout = slam_ui::skin_builder::BuilderLayout::new(width, height, &self.theme);
@@ -2751,30 +2846,40 @@ impl ShellState {
         };
         let mods = self.mods();
         let (ctrl, shift) = (mods.contains(Mods::CTRL), mods.contains(Mods::SHIFT));
-        let panel = self.panel.as_ref()?;
-        let caret = panel.screen.has_caret();
+        // In the settings panel, or in the song select's search.
+        let caret = match self.panel.as_ref().filter(|_| self.settings_open()) {
+            Some(panel) => panel.screen.has_caret(),
+            None => self.song_select.has_caret(),
+        };
         let word = ctrl;
         match scancode {
-            KEY_A if ctrl && !repeat => Some(ScreenInput::Edit(EditKey::SelectAll)),
-            KEY_C if ctrl && !repeat => Some(ScreenInput::Copy),
-            KEY_X if ctrl && !repeat => Some(ScreenInput::Cut),
+            // On the song select the letters are mod hotkeys: A, C and X are the search's
+            // only while it has a caret; paste always is.
+            KEY_A if ctrl && !repeat && (caret || self.settings_open()) => {
+                Some(ScreenInput::Edit(EditKey::SelectAll))
+            }
+            KEY_C if ctrl && !repeat && (caret || self.settings_open()) => Some(ScreenInput::Copy),
+            KEY_X if ctrl && !repeat && (caret || self.settings_open()) => Some(ScreenInput::Cut),
             KEY_V if ctrl && !repeat => Some(ScreenInput::Paste),
-            KEY_HOME => Some(ScreenInput::Edit(EditKey::Move {
+            // On the song select Home and End walk the list unless the search has the caret.
+            KEY_HOME if caret || self.settings_open() => Some(ScreenInput::Edit(EditKey::Move {
                 by: Move::Home,
                 extend: shift,
             })),
-            KEY_END => Some(ScreenInput::Edit(EditKey::Move {
+            KEY_END if caret || self.settings_open() => Some(ScreenInput::Edit(EditKey::Move {
                 by: Move::End,
                 extend: shift,
             })),
             KEY_DELETE if caret => Some(ScreenInput::Edit(EditKey::Delete { word })),
-            KEY_LEFT | KEY_RIGHT if ctrl => Some(ScreenInput::Edit(EditKey::Move {
-                by: match (scancode == KEY_LEFT, word) {
-                    (true, _) => Move::WordLeft,
-                    (false, _) => Move::WordRight,
-                },
-                extend: shift,
-            })),
+            KEY_LEFT | KEY_RIGHT if ctrl && (caret || self.settings_open()) => {
+                Some(ScreenInput::Edit(EditKey::Move {
+                    by: match (scancode == KEY_LEFT, word) {
+                        (true, _) => Move::WordLeft,
+                        (false, _) => Move::WordRight,
+                    },
+                    extend: shift,
+                }))
+            }
             _ => None,
         }
     }
@@ -2844,7 +2949,8 @@ impl ShellState {
             }
             _ => {}
         }
-        if self.settings_open()
+        // The keys of a text box: the settings panel's, or the song select's search.
+        if (self.settings_open() || matches!(self.stack.top(), AppScreen::SongSelect))
             && let Some(input) = self.text_key(kind)
         {
             return Some(input);
@@ -3705,6 +3811,15 @@ impl ShellState {
                 self.panel_input(input, now_ns);
                 continue;
             }
+            if input == ScreenInput::Paste {
+                // The window's thread reads the clipboard; the text comes back to `tick`.
+                if matches!(self.stack.top(), AppScreen::SongSelect) {
+                    self.clipboard.request_paste();
+                }
+                continue;
+            }
+            self.song_select
+                .set_shift(mods_of(self.modifiers).contains(Mods::SHIFT));
             let common = input.common();
             let mut open_panel = false;
             let nav = match self.stack.top_mut() {
@@ -3905,7 +4020,9 @@ impl ShellState {
             self.intro = None;
         }
         snapshot.intro = self.intro.and_then(|intro| intro.snapshot(now_ns));
+        self.refit_song_filters();
         self.song_select.tick(now_ns, &self.song_layout);
+        self.sync_song_search();
         // The star thread calculates what is in view first (ADR-0134).
         if let (Some(songs), Some((key, span))) = (&self.songs, self.song_select.view_focus()) {
             songs.set_focus(key, span);
@@ -4005,6 +4122,21 @@ impl ShellState {
         };
         if on_menu {
             snapshot.background_dim = self.theme.menu_background_dim;
+        }
+        // Between the menu and the song select the one background clears from the menu's
+        // dim to the song select's (ADR-0236).
+        if let Some(p) = menu_song_progress(self.stack.layers(now_ns).iter().flatten().map(
+            |(screen, pose)| {
+                (
+                    matches!(screen, AppScreen::Menu(_)),
+                    matches!(screen, AppScreen::SongSelect),
+                    pose.stage,
+                )
+            },
+        )) {
+            let menu = self.theme.menu_background_dim;
+            let song = self.live_settings().song_select.background_dim as f32;
+            snapshot.background_dim = menu + (song - menu) * slam_ui::anim::ease_out_cubic(p);
         }
         let skin = match menu_background {
             MenuBackground::Skin if on_menu => Some(self.menu_skin().cloned()),
@@ -4142,11 +4274,13 @@ impl ShellState {
             }
         }
         let layout = self.settings_layout;
-        if let Some(text) = self.clipboard.take_paste()
-            && let Some(panel) = &mut self.panel
-        {
-            panel.screen.paste(&text);
-            self.sync_text_fields();
+        if let Some(text) = self.clipboard.take_paste() {
+            if let Some(panel) = &mut self.panel {
+                panel.screen.paste(&text);
+                self.sync_text_fields();
+            } else if matches!(self.stack.top(), AppScreen::SongSelect) {
+                self.song_select.paste(&text, &self.song_layout);
+            }
         }
         if let Some(panel) = &mut self.panel {
             // The list scrolls smoothly (ADR-0133).
@@ -4219,6 +4353,10 @@ impl ScreenInput {
         match self {
             ScreenInput::Common(input) | ScreenInput::Repeat(input) => Some(input),
             ScreenInput::Release => Some(SongSelectInput::PointerRelease),
+            // The song select's search edits like the settings' (ADR-0237).
+            ScreenInput::Edit(key) => Some(SongSelectInput::Edit(key)),
+            ScreenInput::Copy => Some(SongSelectInput::Copy),
+            ScreenInput::Cut => Some(SongSelectInput::Cut),
             _ => None,
         }
     }
@@ -4394,6 +4532,25 @@ fn play_over(state: PlayState) -> bool {
 /// failed or quit play is popped back to the song select.
 /// How long the texts fade in again after a language switch, ms at speed 1 (ADR-0210).
 const TEXT_REFRESH_MS: f32 = 220.0;
+
+/// How far a storyboard between the main menu and the song select is towards the song
+/// select, 0 to 1, from the visible layers given as (is the menu, is the song select, its
+/// stage); `None` when no such storyboard runs.
+fn menu_song_progress(layers: impl Iterator<Item = (bool, bool, Stage)>) -> Option<f32> {
+    let mut menu = false;
+    let mut song = None;
+    for (is_menu, is_song, stage) in layers {
+        menu |= is_menu;
+        if is_song {
+            song = match stage {
+                Stage::Enter { t, back: false } => Some(t),
+                Stage::Leave { t, back: true } => Some(1.0 - t),
+                _ => None,
+            };
+        }
+    }
+    song.filter(|_| menu)
+}
 
 /// Whether `screen` moves its own parts in a storyboarded transition (ADR-0210); the others
 /// only fade.
@@ -6784,16 +6941,40 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         let mut ends = [(0_u32, 0_u32, false); DRAW_LAYERS];
         let mut clips: [Option<ScissorRect>; DRAW_LAYERS] = [None; DRAW_LAYERS];
         let mut layers = 0;
+        // Between the menu and the song select they show one background: the menu's layer
+        // draws it once while it settles from the menu's drift to the song select's rest, the
+        // song select's layer leaves its own out (ADR-0236).
+        let shared = snapshot
+            .menu_background
+            .then(|| {
+                menu_song_progress(snapshot.layers.iter().flatten().map(|layer| {
+                    (
+                        matches!(layer.view, ScreenView::Menu(_)),
+                        matches!(layer.view, ScreenView::SongSelect(_)),
+                        layer.pose.stage,
+                    )
+                }))
+            })
+            .flatten();
         for layer in snapshot.layers.iter().flatten() {
             // Where the screen's own quads start: its background is not scaled.
             let mut layer_from = (self.shapes.len(), self.text.len());
-            let background_zoom = match &layer.view {
-                ScreenView::Menu(_) if snapshot.menu_background => Some(zoom),
-                ScreenView::SongSelect(_) => Some(1.0),
+            let background_zoom = match (&layer.view, shared) {
+                (ScreenView::Menu(_), Some(p)) => {
+                    Some(zoom + (1.0 - zoom) * slam_ui::anim::ease_out_cubic(p))
+                }
+                (ScreenView::Menu(_), None) if snapshot.menu_background => Some(zoom),
+                (ScreenView::SongSelect(_), Some(_)) => None,
+                (ScreenView::SongSelect(_), None) => Some(1.0),
                 _ => None,
             };
-            // A storyboard keeps each screen's background out of the other's way (ADR-0236).
-            let stage_background = slam_ui::choreography::background_fade(layer.pose.stage);
+            // A storyboard keeps each screen's background out of the other's way (ADR-0236),
+            // unless the two share it.
+            let stage_background = if shared.is_some() {
+                1.0
+            } else {
+                slam_ui::choreography::background_fade(layer.pose.stage)
+            };
             if let (Some(zoom), Some((uploads, fade))) = (background_zoom, &self.backgrounds) {
                 let mut push_background = |glass, opacity| {
                     let from = self.shapes.len();

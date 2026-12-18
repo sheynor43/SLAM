@@ -3846,3 +3846,38 @@ fn the_filter_row_saves_its_choices_and_starts_from_the_settings() {
     again = again.with_settings(*saved);
     assert_eq!(again.song_select().filter_choice().sort, SortMode::Title);
 }
+
+#[test]
+fn the_menu_and_the_song_select_share_one_background_in_their_storyboard() {
+    let enter = Stage::Enter {
+        t: 0.25,
+        back: false,
+    };
+    let leave_menu = Stage::Leave {
+        t: 0.25,
+        back: false,
+    };
+    assert_eq!(
+        menu_song_progress([(true, false, leave_menu), (false, true, enter)].into_iter()),
+        Some(0.25)
+    );
+    // Back to the menu: from the song select's side.
+    let closing = Stage::Leave {
+        t: 0.25,
+        back: true,
+    };
+    let back = Stage::Enter {
+        t: 0.25,
+        back: true,
+    };
+    assert_eq!(
+        menu_song_progress([(true, false, back), (false, true, closing)].into_iter()),
+        Some(0.75)
+    );
+    // Without the menu, or at rest, there is nothing to share.
+    assert_eq!(menu_song_progress([(false, true, enter)].into_iter()), None);
+    assert_eq!(
+        menu_song_progress([(true, false, Stage::Rest), (false, true, Stage::Rest)].into_iter()),
+        None
+    );
+}

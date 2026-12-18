@@ -7,10 +7,6 @@ use super::footer_anim::FooterPresence;
 use crate::menu::Rect;
 use crate::theme::Theme;
 
-/// The widths of Back and of Random and Options as shares of the button width (ADR-0210).
-const BACK_SHARE: f32 = 0.62;
-const ACTION_SHARE: f32 = 1.0;
-
 /// Most presets the bar holds.
 pub const MAX_PRESETS: usize = 6;
 
@@ -75,8 +71,9 @@ pub struct FooterButtons {
 impl FooterLayout {
     pub fn new(width: f32, height: f32, theme: &Theme) -> FooterLayout {
         let scale = theme.scale(height);
-        let bar_height = theme.footer_height * scale;
-        let button_height = bar_height * theme.footer_button_share;
+        let m = &theme.song_mock;
+        let bar_height = m.footer_height * scale;
+        let button_height = m.button_height * scale;
         FooterLayout {
             bar: Rect {
                 x: 0.0,
@@ -84,15 +81,15 @@ impl FooterLayout {
                 width,
                 height: bar_height,
             },
-            margin: theme.song_margin * scale,
+            margin: m.footer_pad * scale,
             width,
             top: height - bar_height + (bar_height - button_height) / 2.0,
             height: button_height,
-            gap: theme.footer_gap * scale,
-            button_width: theme.footer_button_width * scale,
-            back_width: theme.footer_button_width * scale * BACK_SHARE,
-            action_width: theme.footer_button_width * scale * ACTION_SHARE,
-            mods_width: theme.footer_mods_width * scale,
+            gap: m.footer_gap * scale,
+            button_width: m.footer_action_width * scale,
+            back_width: m.footer_back_width * scale,
+            action_width: m.footer_action_width * scale,
+            mods_width: m.footer_mods_width * scale,
             preset_width: theme.footer_preset_width * scale,
             pin_width: theme.footer_pin_width * scale,
         }

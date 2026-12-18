@@ -242,14 +242,22 @@ fn filtering_with_rules_does_not_allocate_beyond_the_buffers() {
 }
 
 #[test]
-fn filter_choices_snap_to_half_stars_and_keep_the_order() {
+fn filter_choices_snap_to_hundredths_of_a_star_and_keep_the_order() {
     let choice = FilterChoice {
         star_min: 5.3,
         star_max: 2.0,
         ..FilterChoice::default()
     }
     .clamped();
-    assert_eq!((choice.star_min, choice.star_max), (5.5, 5.5));
+    assert_eq!((choice.star_min, choice.star_max), (5.3, 5.3));
+    // The half stars the settings held before stay as they were; others go to hundredths.
+    let choice = FilterChoice {
+        star_min: 1.5,
+        star_max: 4.456,
+        ..FilterChoice::default()
+    }
+    .clamped();
+    assert_eq!((choice.star_min, choice.star_max), (1.5, 4.46));
     let choice = FilterChoice {
         star_min: -3.0,
         star_max: 99.0,
@@ -519,4 +527,77 @@ fn the_count_takes_its_plural_form_and_groups_thousands() {
     // Without forms nothing is written.
     FilterLabels::default().write_count(5, &mut text);
     assert_eq!(text, "");
+}
+
+/// A screen with the layout the star range is typed in.
+fn range_screen() -> (SongSelect, SongSelectLayout) {
+    let mut s = SongSelect::new();
+    let list = Arc::new(library());
+    let filter = SongFilter::for_list(&list);
+    s.set_list(list, filter);
+    (s, SongSelectLayout::new(1920.0, 1080.0, &Theme::default()))
+}
+
+#[test]
+fn the_range_moves_in_hundredths_and_a_label_turns_into_a_field() {
+    let (mut s, l) = range_screen();
+    // A press on the track puts the handle on a hundredth, not a half.
+    let f = l.filters;
+    let x = f.handle_x(0.0) + (f.handle_x(STAR_MAX) - f.handle_x(0.0)) * 0.3123;
+    let y = f.stars.y + f.stars.height / 2.0;
+    s.input(
+        I::PointerPress {
+            x: f.handle_x(0.0),
+            y,
+        },
+        &l,
+    );
+    s.input(I::PointerMove { x, y }, &l);
+    s.input(I::PointerRelease, &l);
+    let min = s.filter_choice().star_min;
+    assert!(
+        min > 0.0 && (min * 100.0 - (min * 100.0).round()).abs() < 1e-3,
+        "{min}"
+    );
+    assert!(min.fract() != 0.0 && (min * 2.0).fract() != 0.0, "{min}");
+}
+
+#[test]
+fn a_number_is_typed_into_a_label_committed_with_enter_and_dropped_with_escape() {
+    let (mut s, l) = range_screen();
+    let f = l.filters;
+    let y = f.stars.y + f.stars.height / 2.0;
+    let (min_label, max_label) = (f.stars.x + 4.0, f.stars.x + f.stars.width - 4.0);
+    // A click on the minimum's label starts typing; typed digits replace the text, and
+    // what is not a number is ignored.
+    s.input(I::PointerPress { x: min_label, y }, &l);
+    s.input(I::PointerRelease, &l);
+    assert!(s.filter_bar().is_editing());
+    for c in ['3', '.', '2', '5', 'x'] {
+        s.input(I::Type(c), &l);
+    }
+    assert_eq!(
+        s.filter_bar().snapshot().star_edit.unwrap().1.as_str(),
+        "3.25"
+    );
+    // Enter puts it in force and asks the settings to keep it.
+    assert_eq!(
+        s.input(I::Activate, &l),
+        Some(SongSelectAction::FiltersChanged)
+    );
+    assert!(!s.filter_bar().is_editing());
+    assert_eq!(s.filter_choice().star_min, 3.25);
+    // Escape drops what was typed.
+    s.input(I::PointerPress { x: max_label, y }, &l);
+    s.input(I::PointerRelease, &l);
+    s.type_text("9.99", &l);
+    assert_eq!(s.input(I::Back, &l), None);
+    assert!(!s.filter_bar().is_editing());
+    assert_eq!(s.filter_choice().star_max, STAR_MAX);
+    // Backspace erases, and a number past the top is held to it; the handles never cross.
+    s.input(I::PointerPress { x: max_label, y }, &l);
+    s.input(I::PointerRelease, &l);
+    s.type_text("2", &l);
+    s.input(I::Activate, &l);
+    assert_eq!(s.filter_choice().star_max, 3.25);
 }

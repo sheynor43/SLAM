@@ -6,11 +6,12 @@ use std::sync::Arc;
 
 use crate::menu::Rect;
 use crate::widgets::dropdown::{Dropdown, DropdownAction, DropdownInput, DropdownLayout};
+use crate::widgets::value_edit::ValueEdit;
 
 /// The top of the star range: a handle resting here puts no limit on the stars.
 pub const STAR_MAX: f32 = 7.0;
-/// The star range moves in steps of this many stars.
-pub const STAR_STEP: f32 = 0.5;
+/// The star range moves in steps of this many stars (it is typed in hundredths, too).
+pub const STAR_STEP: f32 = 0.01;
 
 /// How the sets are ordered, within a group.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -77,6 +78,11 @@ impl GroupMode {
     }
 }
 
+/// `value` held to the range and to hundredths of a star.
+pub fn snap_stars(value: f32) -> f32 {
+    (value.clamp(0.0, STAR_MAX) * 100.0).round() / 100.0
+}
+
 /// A collection: its name and the keys ([`super::DifficultyRow::key`]) of the listed
 /// difficulties it holds, ascending. Made off the update thread.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -113,7 +119,7 @@ impl FilterChoice {
     pub fn clamped(mut self) -> FilterChoice {
         let snap = |v: f32| {
             let v = if v.is_nan() { 0.0 } else { v };
-            ((v / STAR_STEP).round() * STAR_STEP).clamp(0.0, STAR_MAX)
+            snap_stars(v)
         };
         self.star_min = snap(self.star_min);
         self.star_max = snap(self.star_max).max(self.star_min);
@@ -203,22 +209,58 @@ pub struct FilterLayout {
     pub scale: f32,
     /// The window's height: open lists stay above it.
     pub window_height: f32,
+    /// The row the boxes stand in, the gap between them and the star range's least width.
+    pub row: Rect,
+    pub gap: f32,
+    pub range_min: f32,
 }
 
 impl FilterLayout {
-    /// The row of height `height` at `row`, split by the shares of `row.width`; `gap` pixels
-    /// between the boxes.
+    /// The row of height `height` at `row`: the boxes as wide as `widths` (the text-fitted
+    /// widths of the sort, group and collection boxes, ADR-0237), `gap` pixels between them,
+    /// and the star range taking the rest, `range_min` at least.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         row: Rect,
         gap: f32,
-        shares: [f32; 3],
+        widths: [f32; 3],
+        range_min: f32,
         handle_radius: f32,
         label_width: f32,
         scale: f32,
         window_height: f32,
     ) -> FilterLayout {
-        let usable = (row.width - 3.0 * gap).max(0.0);
-        let mut x = row.x;
+        let mut layout = FilterLayout {
+            row,
+            gap,
+            range_min,
+            handle_radius,
+            label_width,
+            scale,
+            window_height,
+            ..FilterLayout::default()
+        };
+        layout.fit(widths);
+        layout
+    }
+
+    /// Places the boxes at the text-fitted `widths`; when they do not leave the star range
+    /// its least width, the collection box gives way first, then the group, then the sort.
+    pub fn fit(&mut self, widths: [f32; 3]) {
+        let room = (self.row.width - 3.0 * self.gap - self.range_min).max(0.0);
+        let mut widths = widths.map(|w| w.max(0.0));
+        let mut over = widths.iter().sum::<f32>() - room;
+        for w in widths.iter_mut().rev() {
+            if over <= 0.0 {
+                break;
+            }
+            let cut = over.min(*w);
+            *w -= cut;
+            over -= cut;
+        }
+        let mut x = self.row.x;
+        let row = self.row;
+        let gap = self.gap;
         let mut next = |width: f32| {
             let rect = Rect {
                 x,
@@ -229,28 +271,17 @@ impl FilterLayout {
             x += width + gap;
             rect
         };
-        let sort = next(usable * shares[0]);
-        let group = next(usable * shares[1]);
-        let collection = next(usable * shares[2]);
-        let used = 3.0 * gap + usable * (shares[0] + shares[1] + shares[2]);
-        let stars = next((row.width - used).max(0.0));
-        let track = Rect {
-            x: stars.x + label_width + gap,
-            y: stars.y + stars.height / 2.0 - handle_radius,
-            width: (stars.width - 2.0 * (label_width + gap)).max(0.0),
-            height: 2.0 * handle_radius,
+        self.sort = next(widths[0]);
+        self.group = next(widths[1]);
+        self.collection = next(widths[2]);
+        let used = widths.iter().sum::<f32>() + 3.0 * gap;
+        self.stars = next((row.width - used).max(0.0));
+        self.track = Rect {
+            x: self.stars.x + self.label_width + gap,
+            y: self.stars.y + self.stars.height / 2.0 - self.handle_radius,
+            width: (self.stars.width - 2.0 * (self.label_width + gap)).max(0.0),
+            height: 2.0 * self.handle_radius,
         };
-        FilterLayout {
-            sort,
-            group,
-            collection,
-            stars,
-            track,
-            handle_radius,
-            label_width,
-            scale,
-            window_height,
-        }
     }
 
     pub fn menu_box(&self, menu: Menu) -> Rect {
@@ -274,6 +305,20 @@ impl FilterLayout {
             .scrolled(scroll)
     }
 
+    /// The star label under the point: the minimum's left of the track, the maximum's right.
+    pub fn label_at(&self, x: f32, y: f32) -> Option<Handle> {
+        if !self.stars.contains(x, y) {
+            return None;
+        }
+        if x < self.track.x {
+            Some(Handle::Min)
+        } else if x > self.track.x + self.track.width {
+            Some(Handle::Max)
+        } else {
+            None
+        }
+    }
+
     /// The x of the handle at `value` stars.
     pub fn handle_x(&self, value: f32) -> f32 {
         let span = (self.track.width - 2.0 * self.handle_radius).max(0.0);
@@ -284,7 +329,7 @@ impl FilterLayout {
     pub fn value_at(&self, x: f32) -> f32 {
         let span = (self.track.width - 2.0 * self.handle_radius).max(1.0);
         let t = ((x - self.track.x - self.handle_radius) / span).clamp(0.0, 1.0);
-        ((t * STAR_MAX / STAR_STEP).round() * STAR_STEP).clamp(0.0, STAR_MAX)
+        snap_stars(t * STAR_MAX)
     }
 
     /// The handle under the point: the nearer when both are, the max one when they overlap
@@ -334,6 +379,8 @@ pub struct FilterBar {
     pub(super) open: Option<(Menu, Dropdown)>,
     pub(super) dragging: Option<Handle>,
     pub(super) hover: Option<Part>,
+    /// A star label being typed into (ADR-0237): the handle it is for and the number.
+    pub(super) star_edit: Option<(Handle, ValueEdit)>,
 }
 
 /// A part of the row under the pointer.
@@ -356,6 +403,7 @@ impl Default for FilterBar {
             open: None,
             dragging: None,
             hover: None,
+            star_edit: None,
         }
     }
 }
@@ -374,6 +422,8 @@ pub struct FilterSnapshot {
     pub open: Option<(Menu, usize, usize)>,
     pub hover: Option<Part>,
     pub dragging: Option<Handle>,
+    /// The star label being typed into and its text.
+    pub star_edit: Option<(Handle, ValueEdit)>,
     /// The number of sets listed, for the count beside the search line.
     pub count: usize,
 }
@@ -461,6 +511,7 @@ impl FilterBar {
                 .map(|(menu, state)| (menu, state.scroll(), state.highlight())),
             hover: self.hover,
             dragging: self.dragging,
+            star_edit: self.star_edit,
             count: 0,
         }
     }
@@ -546,6 +597,10 @@ impl FilterBar {
                 None
             }
             BarPointer::Press { x, y } => {
+                // A press while typing a number puts it in force, wherever it is.
+                if self.star_edit.is_some() {
+                    return Some(self.commit_edit());
+                }
                 if let Some((menu, mut state)) = self.open {
                     let dl = layout.dropdown(menu, state.count(), state.scroll());
                     let outcome = state.input(DropdownInput::PointerPress { x, y }, &dl);
@@ -571,6 +626,11 @@ impl FilterBar {
                         Some(false)
                     }
                     Part::Stars => {
+                        // A press on a number turns it into a field to type in.
+                        if let Some(handle) = layout.label_at(x, y) {
+                            self.start_edit(handle);
+                            return Some(false);
+                        }
                         let handle = layout.handle_at(x, y, self.star_min, self.star_max)?;
                         self.dragging = Some(handle);
                         Some(self.drag(handle, layout.value_at(x)))
@@ -606,10 +666,71 @@ impl FilterBar {
         before != (self.star_min, self.star_max)
     }
 
-    /// Escape: closes an open list; whether there was one.
+    /// Escape: ends typing a number without using it, else closes an open list; whether
+    /// there was one.
     pub fn back(&mut self) -> bool {
         self.dragging = None;
+        if self.star_edit.take().is_some() {
+            return true;
+        }
         self.open.take().is_some()
+    }
+
+    /// The selected part of the number being edited (what Ctrl+C copies).
+    pub fn edit_selected(&self) -> &str {
+        self.star_edit
+            .as_ref()
+            .map_or("", |(_, edit)| edit.selected_text())
+    }
+
+    /// Whether a star label is being typed into.
+    pub fn is_editing(&self) -> bool {
+        self.star_edit.is_some()
+    }
+
+    fn start_edit(&mut self, handle: Handle) {
+        self.open = None;
+        let value = match handle {
+            Handle::Min => self.star_min,
+            Handle::Max => self.star_max,
+        };
+        self.star_edit = Some((handle, ValueEdit::of_value(f64::from(value), 2)));
+    }
+
+    /// Types `text` into the number being edited; whether anything changed.
+    pub fn edit_text(&mut self, text: &str) -> bool {
+        let Some((_, edit)) = &mut self.star_edit else {
+            return false;
+        };
+        text.chars().fold(false, |any, c| edit.type_char(c) | any)
+    }
+
+    /// An editing key (arrows, Home, End, Delete, select all) for the number being edited.
+    pub fn edit_key(&mut self, key: crate::widgets::EditKey) -> bool {
+        self.star_edit
+            .as_mut()
+            .is_some_and(|(_, edit)| edit.edit(key))
+    }
+
+    /// Backspace in the number being edited; `all` (Ctrl+Backspace) clears it.
+    pub fn edit_erase(&mut self, all: bool) -> bool {
+        let Some((_, edit)) = &mut self.star_edit else {
+            return false;
+        };
+        if all { edit.erase_all() } else { edit.erase() }
+    }
+
+    /// Enter: puts the typed number in force, held to the range and the handles never
+    /// crossing; a text that is no number leaves the range as it was. Whether the range
+    /// changed.
+    pub fn commit_edit(&mut self) -> bool {
+        let Some((handle, edit)) = self.star_edit.take() else {
+            return false;
+        };
+        let Some(value) = edit.parse() else {
+            return false;
+        };
+        self.drag(handle, snap_stars(value as f32))
     }
 
     /// Keyboard input for an open list (Up, Down, Activate); `Some(changed)` when it took it.

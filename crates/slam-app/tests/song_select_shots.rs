@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use slam_app::screenshot::render_song_select;
+use slam_app::screenshot::{render_song_select, render_song_select_variants};
 
 #[test]
 #[ignore = "needs Mesa with llvmpipe"]
@@ -17,5 +17,19 @@ fn song_select_frames() {
     assert!(frames.len() >= 5);
     for (name, frame) in &frames {
         frame.write_png(&out.join(format!("{name}.png"))).unwrap();
+    }
+    // The default and the Russian frames at other windows: small, large and 4:3.
+    for (width, height) in [(1280, 720), (2560, 1440), (1440, 1080)] {
+        let frames = render_song_select_variants(
+            (width, height),
+            false,
+            &["default", "ru", "ui-0.8", "ui-1.2"],
+        )
+        .unwrap_or_else(|e| panic!("song select {width}x{height}: {e}"));
+        for (name, frame) in &frames {
+            frame
+                .write_png(&out.join(format!("{name}-{width}x{height}.png")))
+                .unwrap();
+        }
     }
 }
