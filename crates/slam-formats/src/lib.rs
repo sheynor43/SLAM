@@ -3,6 +3,7 @@
 #![warn(missing_docs)]
 
 pub mod archive;
+pub mod collection_db;
 pub mod lazer_hud;
 pub mod osr;
 pub mod osu;
