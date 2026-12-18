@@ -3568,8 +3568,11 @@ impl ShellState {
             if self.notification_input(event.kind, now_ns) {
                 continue;
             }
+            // A popup the player opened from the toolbar comes before the toast, which may
+            // stand over it in the same corner (ADR-0238).
+            let popup = self.toolbar.popup_open();
             // The toast is over every screen (ADR-0154); the volume overlay set the cursor.
-            if self.toast_input(event.kind, now_ns) {
+            if !popup && self.toast_input(event.kind, now_ns) {
                 continue;
             }
             // The toolbar over the menus, and the pin toggle of the settings rows
@@ -3578,6 +3581,9 @@ impl ShellState {
                 || self.toolbar_input(event.kind, now_ns)
                 || self.pin_input(event.kind, now_ns)
             {
+                continue;
+            }
+            if popup && self.toast_input(event.kind, now_ns) {
                 continue;
             }
             if self.intro_input(event.kind, now_ns) {
