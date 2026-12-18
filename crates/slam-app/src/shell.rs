@@ -2120,25 +2120,43 @@ impl ShellState {
         self.toast.layout(self.size[0], self.size[1], &self.theme)
     }
 
-    /// The replay toast's part of the input (ADR-0154): it follows the pointer and takes a
-    /// press on it, showing the file. Returns whether it took the event.
+    /// Captures a click or right swipe on the notification toast (ADR-0238).
     fn toast_input(&mut self, kind: InputKind, now_ns: u64) -> bool {
+        use slam_ui::toast::ToastRelease;
+
         let layout = self
             .toast
             .layout_at(self.size[0], self.size[1], &self.theme, now_ns);
         let [x, y] = self.cursor;
         match kind {
             InputKind::MouseMove { .. } => {
-                self.toast.pointer(x, y, &layout, now_ns);
-                false
+                if self.toast.move_gesture(x, y, &layout, now_ns, &self.theme) {
+                    true
+                } else {
+                    self.toast.pointer(x, y, &layout, now_ns);
+                    false
+                }
             }
             InputKind::MouseButton {
                 button: MouseButton::Left,
                 down: true,
-            } if self.toast.press_action(x, y, &layout, now_ns)
-                || self.toast.press(x, y, &layout, now_ns) =>
-            {
-                self.answer_notice(self.notifications.toast_id, true);
+            } => self.toast.begin_gesture(x, y, &layout, now_ns),
+            InputKind::MouseButton {
+                button: MouseButton::Left,
+                down: false,
+            } => {
+                match self
+                    .toast
+                    .release_gesture(x, y, &layout, now_ns, &self.theme)
+                {
+                    ToastRelease::Click => self.answer_notice(self.notifications.toast_id, true),
+                    ToastRelease::Dismiss => self
+                        .notifications
+                        .history
+                        .remove(self.notifications.toast_id),
+                    ToastRelease::Consumed => {}
+                    ToastRelease::None => return false,
+                }
                 true
             }
             _ => false,
@@ -8401,6 +8419,7 @@ fn run_with<B: render::Backend>(
     }
     // Keep an unsent history revision (including a change on the exit tick). Queued
     // revisions finish on the saver first, so an older write cannot replace this one.
+    shell.state.finish_notification_removals(0, true);
     let notification_save = shell.state.notifications.history.take_save();
     // Dropping the update state dropped the cursor link, which ends the loader thread.
     drop(shell);

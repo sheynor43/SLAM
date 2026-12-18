@@ -158,9 +158,17 @@ impl History {
         }
     }
 
-    pub fn clear(&mut self) {
-        if !self.records.is_empty() {
-            self.records.clear();
+    pub fn remove(&mut self, id: u64) {
+        if let Some(index) = self.records.iter().position(|record| record.id == id) {
+            self.records.remove(index);
+            self.changed();
+        }
+    }
+
+    pub fn clear_through(&mut self, last: u64) {
+        let before = self.records.len();
+        self.records.retain(|record| record.id > last);
+        if self.records.len() != before {
             self.changed();
         }
     }
@@ -210,7 +218,7 @@ mod tests {
         assert!(h.get(55).unwrap().answered);
         h.read_all();
         assert_eq!(h.unread(), 0);
-        h.clear();
+        h.clear_through(u64::MAX);
         assert!(h.records().is_empty());
     }
 
@@ -234,7 +242,22 @@ mod tests {
         );
         assert_eq!(restored.records()[1].detail.as_deref(), Some("first"));
         assert!(restored.records()[1].read);
-        restored.clear();
+        let remove = restored.records()[0].id;
+        restored.remove(remove);
+        let (target, bytes) = restored.take_save().unwrap();
+        crate::atomic_file::write(&target, &bytes).unwrap();
+        restored = History::load(path.clone());
+        assert_eq!(restored.records().len(), 1);
+        assert_eq!(
+            restored.records()[0].path.as_deref(),
+            Some(Path::new("first.osr"))
+        );
+        let last = restored.records()[0].id;
+        let new = restored.push(0, None, None, 19, false);
+        restored.clear_through(last);
+        assert_eq!(restored.records().len(), 1);
+        assert_eq!(restored.records()[0].id, new);
+        restored.clear_through(u64::MAX);
         let (target, bytes) = restored.take_save().unwrap();
         crate::atomic_file::write(&target, &bytes).unwrap();
         assert!(History::load(path).records().is_empty());

@@ -14,19 +14,23 @@ use crate::menu::{
 use crate::theme::{Animations, Theme, faded, typography};
 use crate::widgets::{Look, draw, push_left};
 
+mod motion;
+use motion::ListMotion;
+pub use motion::{CardVisual, MAX_MOTION_CARDS};
+
 // The approved 1080p mockup's dimensions, expressed in the theme's 768-high units.
 const fn units(px: f32) -> f32 {
     px * 768.0 / 1080.0
 }
-const WIDTH: f32 = units(440.0);
-const PAD: f32 = units(18.0);
-const CARD_PAD: f32 = units(12.0);
-const CARD_GAP: f32 = units(8.0);
-const ICON: f32 = units(36.0);
-const ICON_GAP: f32 = units(12.0);
-const GROUP_GAP: f32 = units(18.0);
+const WIDTH: f32 = units(600.0);
+const PAD: f32 = units(24.0);
+const CARD_PAD: f32 = units(16.0);
+const CARD_GAP: f32 = units(12.0);
+const ICON: f32 = units(48.0);
+const ICON_GAP: f32 = units(16.0);
+const GROUP_GAP: f32 = units(24.0);
 const STRIP: f32 = units(4.0);
-const PROGRESS: f32 = units(4.0);
+const PROGRESS: f32 = units(5.0);
 const TRACK: f32 = units(5.0);
 const SCREEN_SHIFT_SHARE: f32 = 0.15;
 
@@ -100,17 +104,39 @@ pub enum NotificationAction {
     None,
     Close,
     ClearAll,
+    ClearThrough(u64),
+    Remove(u64),
     Open(u64),
     Action(u64),
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct NotificationPanelFrame {
     pub open: bool,
     pub openness: f32,
     pub scroll: f32,
     pub cursor: [f32; 2],
     pub opened_at_ns: u64,
+    pub rows: [CardVisual; MAX_MOTION_CARDS],
+}
+
+impl Default for NotificationPanelFrame {
+    fn default() -> Self {
+        Self {
+            open: false,
+            openness: 0.0,
+            scroll: 0.0,
+            cursor: [0.0; 2],
+            opened_at_ns: 0,
+            rows: [CardVisual::default(); MAX_MOTION_CARDS],
+        }
+    }
+}
+
+impl NotificationPanelFrame {
+    fn row(&self, index: usize) -> CardVisual {
+        self.rows.get(index).copied().unwrap_or_default()
+    }
 }
 
 struct PreparedItem {
@@ -186,21 +212,22 @@ impl NotificationContent {
             Line::new(&labels.groups[1].to_uppercase()),
             Line::new(&labels.groups[2].to_uppercase()),
         ];
-        let title_face = theme.heading_face(typography::XL * scale);
-        let normal_face = theme.semibold_face(typography::MD * scale);
-        let caption_face = theme.note_face(scale);
-        typesetter.lay_out_wrapped(&mut lines[1], normal_face, card_width * 0.42);
+        let title_face = theme.heading_face(typography::settings::TITLE * scale);
+        let normal_face = theme.semibold_face(typography::settings::TILE_TITLE * scale);
+        let caption_face = theme.regular_face(typography::settings::SMALL * scale);
+        let action_face = theme.semibold_face(typography::settings::BODY * scale);
+        typesetter.lay_out_wrapped(&mut lines[1], action_face, card_width * 0.42);
         let clear_w = (lines[1].layout.width() + gap * 2.0).min(card_width * 0.45);
         typesetter.lay_out_wrapped(
             &mut lines[0],
             title_face,
             (card_width - clear_w - gap).max(0.0),
         );
-        typesetter.lay_out_wrapped(&mut lines[2], normal_face, card_width);
+        typesetter.lay_out_wrapped(&mut lines[2], action_face, card_width);
         for line in &mut lines[3..] {
             typesetter.lay_out_wrapped(
                 line,
-                theme.heading_face(typography::SM * scale),
+                theme.heading_face(typography::settings::SMALL * scale),
                 card_width,
             );
         }
@@ -265,7 +292,7 @@ impl NotificationContent {
             bottom += body_rect.height;
             let mut action = item.action.as_ref().map(|label| Line::new(label));
             let action_rect = action.as_mut().map(|line| {
-                typesetter.lay_out_wrapped(line, normal_face, (text_width - 2.0 * gap).max(0.0));
+                typesetter.lay_out_wrapped(line, action_face, (text_width - 2.0 * gap).max(0.0));
                 let rect = Rect {
                     x: text_x,
                     y: bottom + gap,
@@ -371,6 +398,7 @@ pub struct NotificationPanel {
     scroll_to: f32,
     scroll: Towards,
     cursor: [f32; 2],
+    motion: ListMotion,
 }
 
 fn ns(ms: f32) -> u64 {
@@ -381,22 +409,37 @@ impl NotificationPanel {
     pub fn new() -> Self {
         Self::default()
     }
-    pub fn open(&mut self, now_ns: u64, theme: &Theme) {
+    fn aim_openness(&mut self, open: bool, now_ns: u64, theme: &Theme) {
+        let duration = |opening| {
+            ns(if opening {
+                theme.toolbar_popup_open_ms
+            } else {
+                theme.toolbar_popup_close_ms
+            })
+        };
+        let current = self
+            .openness
+            .at(now_ns, duration(self.open), ease_out_cubic);
+        self.openness = Towards::rest(current, now_ns);
         self.openness.aim(
-            1.0,
+            if open { 1.0 } else { 0.0 },
             now_ns,
-            ns(theme.toolbar_popup_close_ms),
+            duration(open),
             ease_out_cubic,
         );
-        self.open = true;
+        self.open = open;
+    }
+
+    pub fn open(&mut self, now_ns: u64, theme: &Theme) {
+        self.aim_openness(true, now_ns, theme);
         self.opened_at_ns = now_ns;
         self.scroll_to = 0.0;
         self.scroll = Towards::rest(0.0, now_ns);
+        self.motion = ListMotion::default();
     }
     pub fn close(&mut self, now_ns: u64, theme: &Theme) {
-        self.openness
-            .aim(0.0, now_ns, ns(theme.toolbar_popup_open_ms), ease_out_cubic);
-        self.open = false;
+        self.aim_openness(false, now_ns, theme);
+        self.motion.cancel_drag();
     }
     pub fn frame(
         &self,
@@ -424,6 +467,7 @@ impl NotificationPanel {
             scroll,
             cursor: self.cursor,
             opened_at_ns: self.opened_at_ns,
+            rows: self.motion.visuals(content, now_ns, theme),
         }
     }
     pub fn settled(&self, now_ns: u64, theme: &Theme, content: &NotificationContent) -> bool {
@@ -447,7 +491,60 @@ impl NotificationPanel {
     pub fn pointer(&mut self, point: [f32; 2]) {
         self.cursor = point;
     }
+    pub fn replace_content(
+        &mut self,
+        old: Option<&NotificationContent>,
+        content: &NotificationContent,
+        now_ns: u64,
+        theme: &Theme,
+    ) {
+        self.motion.replace(old, content, now_ns, theme);
+    }
+
+    pub fn pointer_at(
+        &mut self,
+        point: [f32; 2],
+        content: &NotificationContent,
+        now_ns: u64,
+        theme: &Theme,
+    ) {
+        self.cursor = point;
+        self.motion.move_drag(point, content.scale);
+        let action = self.press(point[0], point[1], content, now_ns, theme);
+        self.motion.hover(action, now_ns, theme);
+    }
+
+    pub fn begin_press(
+        &mut self,
+        point: [f32; 2],
+        content: &NotificationContent,
+        now_ns: u64,
+        theme: &Theme,
+    ) -> NotificationAction {
+        let action = self.press(point[0], point[1], content, now_ns, theme);
+        self.motion.begin(action, point, content, now_ns)
+    }
+
+    pub fn release_press(
+        &mut self,
+        point: [f32; 2],
+        content: &NotificationContent,
+        now_ns: u64,
+        theme: &Theme,
+    ) -> NotificationAction {
+        self.pointer_at(point, content, now_ns, theme);
+        let action = self.press(point[0], point[1], content, now_ns, theme);
+        self.motion.release(action, content, now_ns, theme)
+    }
+
+    pub fn poll_removal(&mut self, now_ns: u64, theme: &Theme, force: bool) -> NotificationAction {
+        self.motion.poll(now_ns, theme, force)
+    }
+
     pub fn wheel(&mut self, delta: f32, content: &NotificationContent, now_ns: u64, theme: &Theme) {
+        if self.motion.dragging() {
+            return;
+        }
         self.scroll_to = (self.scroll_to.clamp(0.0, content.max_scroll()) - delta)
             .clamp(0.0, content.max_scroll());
         if theme.animations == Animations::Off {
@@ -489,14 +586,16 @@ impl NotificationPanel {
             .enumerate()
             .find_map(|(index, entry)| {
                 let progress = row_openness(&frame, index, now_ns, theme);
-                let x = x - row_slide(progress, content.scale, theme);
-                if progress <= 0.0 || !entry.rect.contains(x, y + frame.scroll) {
+                let visual = frame.row(index);
+                let x = x - row_slide(progress, content.scale, theme) - visual.dx;
+                let y = y + frame.scroll - visual.dy;
+                if progress * visual.alpha <= 0.01 || !entry.rect.contains(x, y) {
                     return None;
                 }
                 Some(
                     if entry
                         .action_rect
-                        .is_some_and(|action| action.contains(x, y + frame.scroll))
+                        .is_some_and(|action| action.contains(x, y))
                     {
                         NotificationAction::Action(entry.item.id)
                     } else {
@@ -519,7 +618,7 @@ fn row_duration(theme: &Theme) -> f32 {
     theme.toolbar_popup_open_ms * 0.8
 }
 fn row_openness(frame: &NotificationPanelFrame, index: usize, now_ns: u64, theme: &Theme) -> f32 {
-    if !frame.open || theme.animations == Animations::Off {
+    if theme.animations == Animations::Off {
         return 1.0;
     }
     let delay = ns(row_delay(theme, index));
@@ -549,6 +648,15 @@ fn shifted(rect: Rect, dx: f32, dy: f32) -> Rect {
         x: rect.x + dx,
         y: rect.y + dy,
         ..rect
+    }
+}
+
+fn blend(a: Color, b: Color, t: f32) -> Color {
+    Color {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
     }
 }
 
@@ -607,7 +715,10 @@ impl NotificationView {
                 },
             ),
             Look::Panel,
-            theme,
+            &Theme {
+                panel_radius: 0.0,
+                ..*theme
+            },
             scale,
         );
         let ink = |colour| faded(colour, fade);
@@ -671,23 +782,28 @@ impl NotificationView {
             if progress <= 0.0 {
                 continue;
             }
+            let visual = frame.row(index);
             let dx = dx + row_slide(progress, scale, theme);
             let fade = fade * progress;
             let ink = |colour| faded(colour, fade);
             if let Some(heading) = entry.heading {
-                let heading = shifted(heading, dx, dy);
+                let heading = shifted(heading, dx, dy + visual.heading_dy);
                 if heading.y + heading.height > content.list.y && heading.y < bottom {
                     push_left(
                         text,
                         &content.labels[3 + entry.item.group.index()],
                         &heading,
                         0.0,
-                        ink(faded(theme.text, 0.68)),
+                        ink(faded(theme.text, 0.68 * visual.heading_alpha)),
                         glyphs,
                         theme,
                     );
                 }
             }
+            let dy = dy + visual.dy;
+            let dx = dx + visual.dx;
+            let fade = fade * visual.alpha;
+            let ink = |colour| faded(colour, fade);
             let rect = shifted(entry.rect, dx, dy);
             if rect.y + rect.height <= content.list.y || rect.y >= bottom {
                 continue;
@@ -696,13 +812,11 @@ impl NotificationView {
             let read = entry.item.read && entry.item.group != NotificationGroup::InProgress;
             let alpha = if read { 0.78 } else { 1.0 };
             let card_ink = |colour| faded(colour, fade * alpha);
-            let hover = content.list.contains(frame.cursor[0] - dx, frame.cursor[1])
-                && rect.contains(frame.cursor[0], frame.cursor[1]);
             draw(
                 shapes,
                 white,
                 &rect,
-                card_ink(if hover { theme.bg[3] } else { theme.bg[2] }),
+                card_ink(blend(theme.bg[2], theme.bg[3], visual.hover)),
                 Look::Round,
                 theme,
                 scale,
@@ -778,12 +892,11 @@ impl NotificationView {
             );
             if let (Some(action), Some(plate)) = (&entry.action, entry.action_rect) {
                 let plate = shifted(plate, dx, dy);
-                let hovered = hover && plate.contains(frame.cursor[0], frame.cursor[1]);
                 draw(
                     shapes,
                     white,
                     &plate,
-                    card_ink(if hovered { theme.bg[4] } else { theme.bg[3] }),
+                    card_ink(blend(theme.bg[3], theme.bg[4], visual.action_hover)),
                     Look::Round,
                     theme,
                     scale,
@@ -905,6 +1018,113 @@ mod tests {
             panel.press(x, y, &content, 100, &theme),
             NotificationAction::ClearAll
         );
+    }
+
+    #[test]
+    fn swiping_distinguishes_click_short_drag_and_removal() {
+        let theme = Theme::default();
+        let content = content(3, &theme);
+        let mut panel = NotificationPanel::new();
+        panel.open(0, &theme);
+        panel.replace_content(None, &content, 0, &theme);
+        let entry = &content.items[0];
+        let point = entry.action_rect.unwrap().centre();
+        let start = 1_000_000_000;
+        assert_eq!(
+            panel.begin_press(point, &content, start, &theme),
+            NotificationAction::None
+        );
+        assert_eq!(
+            panel.release_press(point, &content, start + 1, &theme),
+            NotificationAction::Action(entry.item.id)
+        );
+
+        panel.begin_press(point, &content, start + 2, &theme);
+        let small = [point[0] + units(25.0) * content.scale, point[1]];
+        panel.pointer_at(small, &content, start + 3, &theme);
+        assert!(panel.frame(start + 3, &theme, &content).rows[0].dx > 0.0);
+        assert_eq!(
+            panel.release_press(small, &content, start + 4, &theme),
+            NotificationAction::None
+        );
+        assert_eq!(
+            panel.poll_removal(start + 4, &theme, true),
+            NotificationAction::None
+        );
+        let later = start + 500_000_000;
+        assert_eq!(panel.frame(later, &theme, &content).rows[0].dx, 0.0);
+
+        panel.begin_press(point, &content, later, &theme);
+        let end = [point[0] + entry.rect.width * 0.4, point[1]];
+        panel.release_press(end, &content, later + 1, &theme);
+        assert_eq!(
+            panel.poll_removal(later + 1, &theme, false),
+            NotificationAction::None
+        );
+        let mid = panel.frame(later + 70_000_000, &theme, &content).rows[0];
+        assert!(mid.dx > entry.rect.width * 0.4 && mid.alpha < 1.0);
+        assert_eq!(
+            panel.poll_removal(later + 500_000_000, &theme, false),
+            NotificationAction::Remove(entry.item.id)
+        );
+    }
+
+    #[test]
+    fn insert_and_remove_move_surviving_rows_from_their_old_positions() {
+        let theme = Theme::default();
+        let before = content(3, &theme);
+        let mut after = content(2, &theme);
+        // Keep cards 1 and 2, which now have the settled geometry of rows 0 and 1.
+        for item in &mut after.items {
+            item.item.id += 1;
+        }
+        let mut panel = NotificationPanel::new();
+        panel.open(0, &theme);
+        panel.replace_content(None, &before, 0, &theme);
+        let start = 1_000_000_000;
+        panel.replace_content(Some(&before), &after, start, &theme);
+        let frame = panel.frame(start, &theme, &after);
+        assert!((after.items[0].rect.y + frame.rows[0].dy - before.items[1].rect.y).abs() < 0.01);
+        assert_eq!(
+            panel.frame(start + 500_000_000, &theme, &after).rows[0].dy,
+            0.0
+        );
+        let next = start + 600_000_000;
+        panel.replace_content(Some(&after), &before, next, &theme);
+        let frame = panel.frame(next, &theme, &before);
+        assert_eq!(frame.rows[0].alpha, 0.0);
+        assert!(frame.rows[1].dy < 0.0);
+        let final_frame = panel.frame(next + 500_000_000, &theme, &before);
+        assert_eq!(final_frame.rows[0].alpha, 1.0);
+        assert_eq!(final_frame.rows[1].dy, 0.0);
+    }
+
+    #[test]
+    fn clear_and_live_tasks_respect_the_animation_mode() {
+        for animations in [Animations::Full, Animations::Reduced, Animations::Off] {
+            let theme = Theme::default().with_animations(animations, 1.0);
+            let mut content = content(3, &theme);
+            content.items[0].item.group = NotificationGroup::InProgress;
+            let mut panel = NotificationPanel::new();
+            panel.open(0, &theme);
+            panel.replace_content(None, &content, 0, &theme);
+            let time = 1_000_000_000;
+            let point = content.items[0].rect.centre();
+            panel.begin_press(point, &content, time, &theme);
+            panel.release_press([point[0] + 200.0, point[1]], &content, time + 1, &theme);
+            assert_eq!(
+                panel.poll_removal(time + 1, &theme, true),
+                NotificationAction::None
+            );
+            panel.begin_press(content.clear_rect.centre(), &content, time + 2, &theme);
+            let frame = panel.frame(time + 100_000_000, &theme, &content);
+            assert_eq!(frame.rows[0].alpha, 1.0);
+            assert!(frame.rows[1].alpha < 1.0);
+            assert_eq!(
+                panel.poll_removal(time + 1_000_000_000, &theme, false),
+                NotificationAction::ClearThrough(2)
+            );
+        }
     }
 
     #[test]

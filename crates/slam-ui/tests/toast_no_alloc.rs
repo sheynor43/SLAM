@@ -125,6 +125,7 @@ fn prepared_notification_cards_draw_and_scroll_without_allocating() {
         NotificationContent::prepare(items, labels, registry, &theme, 1280.0, 720.0, 40.0);
     let mut panel = NotificationPanel::new();
     panel.open(1, &theme);
+    panel.replace_content(None, &content, 1, &theme);
     let view = NotificationView::new(theme);
     let mut shapes = ShapeBatch::with_capacity(256);
     let mut text = SpriteBatch::with_capacity(4096);
@@ -132,6 +133,7 @@ fn prepared_notification_cards_draw_and_scroll_without_allocating() {
         shapes.clear();
         text.clear();
         panel.wheel(-80.0, &content, now_ns, &theme);
+        panel.pointer_at([1110.0, 330.0], &content, now_ns, &theme);
         view.push(
             &mut shapes,
             &mut text,

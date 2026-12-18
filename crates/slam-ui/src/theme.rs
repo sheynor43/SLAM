@@ -479,13 +479,17 @@ pub struct Theme {
     /// How much an active mod tile darkens its column's colour (lazer's `Darken(0.3)` on the
     /// panel, stronger here so the white text reads on every colour).
     pub mod_tile_active_darken: f32,
-    /// The replay toast (ADR-0154): its size, the accent strip on its left, how long it
-    /// slides in and out and how long it stays.
+    /// The replay toast (ADR-0154): its size, padding, accent strip, transition distance,
+    /// animation durations and time on screen.
     pub toast_width: f32,
     pub toast_height: f32,
+    pub toast_pad: f32,
+    /// Distance a toast drops in or moves up as it leaves.
+    pub toast_transition_distance: f32,
     pub toast_strip: f32,
     pub toast_in_ms: f32,
     pub toast_out_ms: f32,
+    pub toast_return_ms: f32,
     pub toast_show_ms: f32,
     /// The toast's action button (a plate on its right): its size, the gap to the text it
     /// widens the toast by, and the plate's fills.
@@ -1455,15 +1459,18 @@ impl Theme {
             results_scroll_ms: 200.0,
             song_footer_away_ms: 250.0,
             toast_width: 300.0,
-            toast_height: 56.0,
-            toast_strip: 5.0,
-            toast_in_ms: 400.0,
-            toast_out_ms: 250.0,
+            toast_height: 84.0,
+            toast_pad: 18.0,
+            toast_transition_distance: 34.0 * 768.0 / 1080.0,
+            toast_strip: 6.0,
+            toast_in_ms: 280.0,
+            toast_out_ms: 220.0,
+            toast_return_ms: 180.0,
             toast_show_ms: 5000.0,
-            toast_action_width: 112.0,
-            toast_action_height: 28.0,
-            toast_action_gap: 12.0,
-            toast_icon: 18.0,
+            toast_action_width: 144.0,
+            toast_action_height: 42.0,
+            toast_action_gap: 16.0,
+            toast_icon: 24.0,
             toast_action_fill: alpha(p.bg[3], 1.0),
             toast_action_hover_fill: alpha(lighter(p.bg[3], 0.12), 1.0),
             mod_tile_active_darken: 1.2,
@@ -1877,6 +1884,7 @@ impl Theme {
             song_board_ms,
             toast_in_ms,
             toast_out_ms,
+            toast_return_ms,
             song_info_transition_ms,
             song_info_text_fade_ms,
             mod_panel_in_ms,

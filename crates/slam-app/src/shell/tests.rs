@@ -3123,6 +3123,10 @@ fn a_saved_replay_shows_a_toast_that_takes_its_click() {
             button: MouseButton::Left,
             down: true,
         }),
+        mouse(InputKind::MouseButton {
+            button: MouseButton::Left,
+            down: false,
+        }),
     ];
     s.tick(500 * MS, &click, &mut snap);
     assert!(!snap.toast.visible);
@@ -3138,6 +3142,12 @@ fn a_saved_replay_shows_a_toast_that_takes_its_click() {
     );
     s.tick(600 * MS + show, &[], &mut snap);
     assert!(!snap.toast.visible);
+    assert!(
+        s.notifications
+            .history
+            .get(s.notifications.toast_id)
+            .is_some()
+    );
 }
 
 /// The export toast has a "Show in folder" button: a click on it hides the toast and does not
@@ -3159,6 +3169,15 @@ fn the_skin_export_toast_has_a_button_that_takes_its_click() {
         down: true,
     });
     s.tick(501 * MS, &[press], &mut snap);
+    assert!(snap.toast.visible);
+    s.tick(
+        502 * MS,
+        &[mouse(InputKind::MouseButton {
+            button: MouseButton::Left,
+            down: false,
+        })],
+        &mut snap,
+    );
     assert!(!snap.toast.visible);
     assert!(matches!(s.stack().top(), AppScreen::Menu(_)));
 }

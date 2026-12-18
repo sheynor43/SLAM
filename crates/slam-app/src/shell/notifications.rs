@@ -258,6 +258,7 @@ impl ShellState {
     }
 
     fn close_notifications(&mut self, now_ns: u64) {
+        self.finish_notification_removals(now_ns, true);
         self.notifications.panel.close(now_ns, &self.theme);
         self.notifications.history.read_all();
     }
@@ -393,7 +394,7 @@ impl ShellState {
             .fonts
             .clone()
             .unwrap_or_else(|| Arc::new(FontRegistry::with_builtin()));
-        self.notifications.content = Some(Arc::new(NotificationContent::prepare(
+        let content = Arc::new(NotificationContent::prepare(
             items,
             labels,
             fonts,
@@ -401,7 +402,14 @@ impl ShellState {
             self.size[0],
             self.size[1],
             top,
-        )));
+        ));
+        self.notifications.panel.replace_content(
+            self.notifications.content.as_deref(),
+            &content,
+            now_ns,
+            &self.theme,
+        );
+        self.notifications.content = Some(content);
         self.notifications.prepared = Some(key);
     }
 
@@ -427,20 +435,32 @@ impl ShellState {
                 if self.toolbar_input_layout().notifications.contains(x, y) {
                     self.close_notifications(now_ns);
                 } else if let Some(content) = &self.notifications.content {
-                    match self
-                        .notifications
+                    let action =
+                        self.notifications
+                            .panel
+                            .begin_press([x, y], content, now_ns, &self.theme);
+                    self.apply_notification_action(action, now_ns);
+                }
+            }
+            InputKind::MouseButton {
+                button: MouseButton::Left,
+                down: false,
+            } => {
+                if let Some(content) = &self.notifications.content {
+                    let action = self.notifications.panel.release_press(
+                        self.cursor,
+                        content,
+                        now_ns,
+                        &self.theme,
+                    );
+                    self.apply_notification_action(action, now_ns);
+                }
+            }
+            InputKind::MouseMove { .. } => {
+                if let Some(content) = &self.notifications.content {
+                    self.notifications
                         .panel
-                        .press(x, y, content, now_ns, &self.theme)
-                    {
-                        NotificationAction::Close => self.close_notifications(now_ns),
-                        NotificationAction::ClearAll => {
-                            self.notifications.history.clear();
-                            self.toast.dismiss(now_ns);
-                        }
-                        NotificationAction::Open(id) => self.answer_notice(id, false),
-                        NotificationAction::Action(id) => self.answer_notice(id, true),
-                        NotificationAction::None => {}
-                    }
+                        .pointer_at(self.cursor, content, now_ns, &self.theme);
                 }
             }
             InputKind::MouseWheel { y, .. } => {
@@ -458,10 +478,37 @@ impl ShellState {
         true
     }
 
+    fn apply_notification_action(&mut self, action: NotificationAction, now_ns: u64) {
+        match action {
+            NotificationAction::Close => self.close_notifications(now_ns),
+            NotificationAction::ClearThrough(last) => {
+                self.notifications.history.clear_through(last);
+                if self.notifications.toast_id <= last {
+                    self.toast.dismiss(now_ns);
+                }
+            }
+            NotificationAction::Remove(id) => {
+                self.notifications.history.remove(id);
+            }
+            NotificationAction::Open(id) => self.answer_notice(id, false),
+            NotificationAction::Action(id) => self.answer_notice(id, true),
+            NotificationAction::None | NotificationAction::ClearAll => {}
+        }
+    }
+
+    pub(super) fn finish_notification_removals(&mut self, now_ns: u64, force: bool) {
+        let action = self
+            .notifications
+            .panel
+            .poll_removal(now_ns, &self.theme, force);
+        self.apply_notification_action(action, now_ns);
+    }
+
     pub(super) fn tick_notifications(&mut self, now_ns: u64, snapshot: &mut ShellSnapshot) {
         if self.notifications.panel.is_open() && !self.toolbar_available(now_ns) {
             self.close_notifications(now_ns);
         }
+        self.finish_notification_removals(now_ns, false);
         self.refresh_notifications(now_ns);
         // Clear the bell once the open animation has made the new cards visible. Keep
         // their emphasis for this viewing; reopening prepares them with the read style.
@@ -479,7 +526,13 @@ impl ShellState {
                 prepared.revision = revision;
             }
         }
-        self.notifications.panel.pointer(self.cursor);
+        if self.notifications.panel.is_open()
+            && let Some(content) = &self.notifications.content
+        {
+            self.notifications
+                .panel
+                .pointer_at(self.cursor, content, now_ns, &self.theme);
+        }
         if self.notifications.panel.active(now_ns, &self.theme) {
             snapshot
                 .notifications
@@ -562,5 +615,98 @@ mod tests {
         assert!(!snapshot.toolbar.notifications_open);
         assert_eq!(snapshot.toolbar.unread_notifications, 0);
         assert!(matches!(state.stack().top(), AppScreen::Menu(_)));
+    }
+
+    #[test]
+    fn new_notices_in_the_open_centre_do_not_flash_a_leaving_toast() {
+        let mut state = ShellState::new(Theme::default(), 1280.0, 720.0, 1.0);
+        let mut snapshot = ShellSnapshot::default();
+        state.show_notice(import::TOAST_PINNED, 1);
+        state.toggle_notifications(100_000_000);
+        state.show_notice(import::TOAST_UNPINNED, 200_000_000);
+        state.tick(200_000_000, &[], &mut snapshot);
+        assert!(snapshot.notifications_frame.open);
+        assert!(!snapshot.toast.visible);
+        assert_eq!(snapshot.toast.since_ns, 0);
+        assert_eq!(snapshot.notifications.as_ref().unwrap().items().count(), 2);
+    }
+
+    #[test]
+    fn swiping_the_toast_and_panel_removes_only_the_selected_history_record() {
+        let theme = Theme::default().with_animations(slam_ui::theme::Animations::Off, 1.0);
+        let mut state = ShellState::new(theme, 1280.0, 720.0, 1.0);
+        let mut snapshot = ShellSnapshot::default();
+        state.show_notice(import::TOAST_PINNED, 1);
+        let first = state.notifications.toast_id;
+        state.show_dynamic_notice(import::TOAST_SKIN, "A new skin".into(), 2);
+        let second = state.notifications.toast_id;
+        let layout = state.toast_layout();
+        let [x, y] = layout.rect.centre();
+        let pointer = |x, y| InputEvent {
+            time_ns: 0,
+            kind: InputKind::MouseMove { x, y },
+        };
+        let button = |down| InputEvent {
+            time_ns: 0,
+            kind: InputKind::MouseButton {
+                button: MouseButton::Left,
+                down,
+            },
+        };
+        state.tick(500_000_000, &[pointer(x, y), button(true)], &mut snapshot);
+        assert!(snapshot.toast.visible);
+        state.tick(
+            600_000_000,
+            &[pointer(x + layout.rect.width * 0.4, y), button(false)],
+            &mut snapshot,
+        );
+        assert!(!snapshot.toast.visible);
+        assert!(state.notifications.history.get(first).is_some());
+        assert!(state.notifications.history.get(second).is_none());
+        assert_eq!(snapshot.toolbar.unread_notifications, 1);
+
+        state.show_notice(import::TOAST_UNPINNED, 700_000_000);
+        let third = state.notifications.toast_id;
+        state.toggle_notifications(800_000_000);
+        state.tick(1_500_000_000, &[], &mut snapshot);
+        let content = snapshot.notifications.as_ref().unwrap();
+        // Locate a point on the actual prepared card; its layout may wrap at any zoom.
+        let point = (50..650)
+            .step_by(5)
+            .find_map(|y| {
+                (880..1240).step_by(5).find_map(|x| {
+                    (state.notifications.panel.press(
+                        x as f32,
+                        y as f32,
+                        content,
+                        1_500_000_000,
+                        &state.theme,
+                    ) == NotificationAction::Open(third))
+                    .then_some([x as f32, y as f32])
+                })
+            })
+            .expect("visible history card");
+        state.tick(
+            1_600_000_000,
+            &[pointer(point[0], point[1]), button(true)],
+            &mut snapshot,
+        );
+        assert!(state.notifications.history.get(third).is_some());
+        state.tick(
+            1_700_000_000,
+            &[pointer(point[0] + 140.0, point[1]), button(false)],
+            &mut snapshot,
+        );
+        state.tick(2_000_000_000, &[], &mut snapshot);
+        assert!(state.notifications.history.get(third).is_none());
+        assert!(state.notifications.history.get(first).is_some());
+        assert!(
+            snapshot
+                .notifications
+                .as_ref()
+                .unwrap()
+                .items()
+                .all(|item| item.id != third)
+        );
     }
 }

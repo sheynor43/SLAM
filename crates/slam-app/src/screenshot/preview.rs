@@ -125,10 +125,13 @@ enum Scene {
     /// The replay toast over the song select, hovered (ADR-0154).
     Toast,
     ToastLong,
+    ToastOpening,
+    ToastSwipe,
     Notifications {
         empty: bool,
-        openness: f32,
+        opening_ms: Option<u64>,
         scroll: f32,
+        swipe: bool,
     },
     RedesignedVolume {
         pill: bool,
@@ -189,36 +192,51 @@ const SCENES: &[(&str, Scene)] = &[
     ("mods", Scene::Mods),
     ("toast", Scene::Toast),
     ("toast-long", Scene::ToastLong),
+    ("toast-opening", Scene::ToastOpening),
+    ("toast-swipe", Scene::ToastSwipe),
     (
         "notifications",
         Scene::Notifications {
             empty: false,
-            openness: 1.0,
+            opening_ms: None,
             scroll: 0.0,
+            swipe: false,
         },
     ),
     (
         "notifications-opening",
         Scene::Notifications {
             empty: false,
-            openness: 0.5,
+            opening_ms: Some(155),
             scroll: 0.0,
+            swipe: false,
         },
     ),
     (
         "notifications-empty",
         Scene::Notifications {
             empty: true,
-            openness: 1.0,
+            opening_ms: None,
             scroll: 0.0,
+            swipe: false,
         },
     ),
     (
         "notifications-scrolled",
         Scene::Notifications {
             empty: false,
-            openness: 1.0,
+            opening_ms: None,
             scroll: 200.0,
+            swipe: false,
+        },
+    ),
+    (
+        "notifications-swipe",
+        Scene::Notifications {
+            empty: false,
+            opening_ms: None,
+            scroll: 0.0,
+            swipe: true,
         },
     ),
     (
@@ -608,7 +626,7 @@ impl State {
                         .panel;
                 }
             }
-            Scene::Toast | Scene::ToastLong => {
+            Scene::Toast | Scene::ToastLong | Scene::ToastOpening | Scene::ToastSwipe => {
                 self.views.song_select.push(
                     &mut self.shapes,
                     &mut self.text,
@@ -623,12 +641,36 @@ impl State {
                         ..Thumbs::OFF
                     },
                 );
+                self.views.toolbar.push(
+                    &mut self.shapes,
+                    &mut self.text,
+                    &mut self.glyphs,
+                    &mut self.views.settings,
+                    &slam_ui::toolbar::ToolbarFrame {
+                        visible: true,
+                        unread_notifications: 1,
+                        ..Default::default()
+                    },
+                    &Default::default(),
+                    &Default::default(),
+                    width,
+                    height,
+                    NOW_NS,
+                    white,
+                );
                 split = Some((self.shapes.len() as u32, self.text.len() as u32));
                 let long = matches!(scene, Scene::ToastLong);
+                let opening = matches!(scene, Scene::ToastOpening);
+                let swiping = matches!(scene, Scene::ToastSwipe);
                 let frame = slam_ui::toast::ToastFrame {
                     visible: true,
-                    since_ns: 1,
-                    hover: true,
+                    since_ns: if opening {
+                        5_000_000_000 - 60_000_000
+                    } else {
+                        1
+                    },
+                    drag_x: if swiping { height * 0.12 } else { 0.0 },
+                    hover: !swiping,
                     variant: if long {
                         crate::import::TOAST_SCREENSHOT_SAVED
                     } else {
@@ -656,8 +698,9 @@ impl State {
             }
             Scene::Notifications {
                 empty,
-                openness,
+                opening_ms,
                 scroll,
+                swipe,
             } => {
                 self.views.song_select.push(
                     &mut self.shapes,
@@ -680,14 +723,18 @@ impl State {
                 } else {
                     &self.notifications
                 };
-                let offset = content.screen_offset(
-                    &slam_ui::notifications::NotificationPanelFrame {
-                        openness,
-                        ..Default::default()
-                    },
+                let mut panel = slam_ui::notifications::NotificationPanel::new();
+                let opened_at = opening_ms.map_or(0, |ms| NOW_NS - ms * 1_000_000);
+                panel.open(opened_at, &self.views.theme);
+                panel.replace_content(None, content, opened_at, &self.views.theme);
+                panel.wheel(
+                    -scroll * height / 1080.0,
+                    content,
+                    opened_at,
                     &self.views.theme,
-                    width,
-                ) * width;
+                );
+                let mut frame = panel.frame(NOW_NS, &self.views.theme, content);
+                let offset = content.screen_offset(&frame, &self.views.theme, width) * width;
                 let move_screen =
                     slam_render::sprite::Affine::about([0.0; 2], 1.0, 0.0, [offset, 0.0]);
                 self.shapes.transform_from(0, &move_screen, [1.0; 4]);
@@ -695,7 +742,7 @@ impl State {
                 let toolbar = slam_ui::toolbar::ToolbarFrame {
                     visible: true,
                     notifications_open: true,
-                    unread_notifications: if openness < 1.0 {
+                    unread_notifications: if opening_ms.is_some() {
                         content.unread_count()
                     } else {
                         0
@@ -716,17 +763,10 @@ impl State {
                     white,
                 );
                 split = Some((self.shapes.len() as u32, self.text.len() as u32));
-                let frame = slam_ui::notifications::NotificationPanelFrame {
-                    open: true,
-                    openness,
-                    scroll: scroll * height / 1080.0,
-                    cursor: [0.0, 0.0],
-                    opened_at_ns: if openness < 1.0 {
-                        NOW_NS - 90_000_000
-                    } else {
-                        0
-                    },
-                };
+                if swipe {
+                    frame.rows[1].dx = height * 0.18;
+                    frame.rows[1].alpha = 0.8;
+                }
                 slam_ui::notifications::NotificationView::new(self.views.theme).push(
                     &mut self.shapes,
                     &mut self.text,

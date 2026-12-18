@@ -12,7 +12,7 @@ use slam_render::shape::ShapeBatch;
 use slam_render::sprite::SpriteBatch;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
-use crate::anim::{ease_out_cubic, ease_out_quint, progress};
+use crate::anim::{ease_out_cubic, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::notifications::NotificationKind;
@@ -20,7 +20,7 @@ use crate::theme::{Animations, Theme, faded, typography};
 use crate::widgets::{Look, push_left};
 
 /// What the draw side needs; `Copy`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ToastFrame {
     /// Shown or on its way out.
     pub visible: bool,
@@ -43,6 +43,28 @@ pub struct ToastFrame {
     pub icon: Option<slam_text::Icon>,
     /// Wrapped card height in reference units (0 uses the minimum).
     pub content_height: u16,
+    /// Horizontal displacement while dragged or returning to its place.
+    pub drag_x: f32,
+    /// Displacement at the start of a swipe dismissal.
+    pub swipe_exit_x: f32,
+    /// Whether a hidden toast is leaving after an explicit swipe.
+    pub swipe_exit: bool,
+    /// Horizontal offset and start time for the short snap-back animation.
+    pub return_from_x: f32,
+    pub return_since_ns: u64,
+}
+
+/// How a pointer gesture on the toast ended.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToastRelease {
+    #[default]
+    None,
+    /// A click completed on release without a drag.
+    Click,
+    /// A completed swipe; the notification history entry should be removed.
+    Dismiss,
+    /// The gesture belonged to the toast but did not complete as a click or dismissal.
+    Consumed,
 }
 
 /// The text a toast shows in place of its entry's hint line; cloning it shares the string.
@@ -57,13 +79,15 @@ pub struct ToastText {
 /// The variant of the replay toast; the others are notices of the app (ADR-0169).
 pub const REPLAY_SAVED: u8 = 0;
 
-/// Where the toast is: the window's lower right corner.
+/// Where the toast is: the window's upper right corner, below the toolbar.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToastLayout {
     pub rect: Rect,
     /// The action button's plate, inside `rect`; `None` for a toast without one.
     pub action: Option<Rect>,
     pub scale: f32,
+    /// False while its entrance crosses the toolbar, so clicks still reach toolbar controls.
+    pub pointer_enabled: bool,
 }
 
 impl ToastLayout {
@@ -90,20 +114,22 @@ impl ToastLayout {
             0.0
         };
         let h = theme.toast_height.max(f32::from(content_height));
+        // Keep the whole card below the toolbar on short windows too.
+        let [toolbar_top, _, toolbar_bottom, _] = theme.toolbar_margins();
+        let toolbar = toolbar_top + theme.toolbar_height + toolbar_bottom;
+        let toolbar_px = toolbar * theme.scale(height);
         let scale = theme
             .scale(height)
             .min(width / (theme.toast_width + extra + 2.0 * theme.song_margin))
-            .min(height / (h + 3.0 * theme.song_margin + theme.song_detail_size * 1.5));
+            .min((height - toolbar_px).max(0.0) / (h + 2.0 * theme.song_margin));
         let margin = theme.song_margin * scale;
         let gap = theme.toast_action_gap * scale;
         let button_w = theme.toast_action_width * scale;
         let extra = if action { button_w + gap } else { 0.0 };
         let (w, h) = (theme.toast_width * scale + extra, h * scale);
-        // Above the screens' hint line at the bottom.
-        let hint_line = theme.song_detail_size * scale * 1.5;
         let rect = Rect {
             x: width - margin - w,
-            y: height - 2.0 * margin - hint_line - h,
+            y: toolbar_px + margin,
             width: w,
             height: h,
         };
@@ -118,7 +144,64 @@ impl ToastLayout {
             rect,
             action,
             scale,
+            pointer_enabled: true,
         }
+    }
+}
+
+/// Shared animation pose for the input layout and draw path.
+fn pose(
+    frame: &ToastFrame,
+    width: f32,
+    layout: &ToastLayout,
+    now_ns: u64,
+    theme: &Theme,
+) -> (f32, f32, f32) {
+    if theme.animations == Animations::Off {
+        return if frame.visible {
+            (frame.drag_x, 0.0, 1.0)
+        } else {
+            (0.0, 0.0, 0.0)
+        };
+    }
+    let transition = theme.toast_transition_distance.min(theme.song_margin) * layout.scale;
+    if frame.visible {
+        let t = progress(frame.since_ns, now_ns, Theme::ns(theme.toast_in_ms));
+        let shown = ease_out_cubic(t);
+        let (entry_y, alpha) = if theme.animations == Animations::Full {
+            (-(1.0 - shown) * transition, shown)
+        } else {
+            (0.0, shown)
+        };
+        let return_x = if frame.return_since_ns == 0 || theme.animations != Animations::Full {
+            0.0
+        } else {
+            frame.return_from_x
+                * (1.0
+                    - ease_out_cubic(progress(
+                        frame.return_since_ns,
+                        now_ns,
+                        Theme::ns(theme.toast_return_ms),
+                    )))
+        };
+        return (frame.drag_x + return_x, entry_y, alpha);
+    }
+    let t = progress(frame.since_ns, now_ns, Theme::ns(theme.toast_out_ms));
+    if frame.since_ns == 0 || t >= 1.0 {
+        return (0.0, 0.0, 0.0);
+    }
+    let eased = ease_out_cubic(t);
+    if frame.swipe_exit {
+        if theme.animations != Animations::Full {
+            return (frame.swipe_exit_x, 0.0, 1.0 - eased);
+        }
+        let destination = (width - layout.rect.x + layout.rect.width).max(frame.swipe_exit_x);
+        let extra = (destination - frame.swipe_exit_x).max(0.0);
+        (frame.swipe_exit_x + extra * eased, 0.0, 1.0 - eased)
+    } else if theme.animations == Animations::Full {
+        (0.0, -transition * eased, 1.0 - eased)
+    } else {
+        (0.0, 0.0, 1.0 - eased)
     }
 }
 
@@ -129,6 +212,17 @@ pub struct Toast {
     /// When it hides unless the pointer is over it.
     hide_at_ns: u64,
     show_ns: u64,
+    gesture: Option<ToastGesture>,
+    cancelled_gesture: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct ToastGesture {
+    start_x: f32,
+    start_y: f32,
+    dragged: bool,
+    rightward: bool,
+    start_ns: u64,
 }
 
 impl Toast {
@@ -192,10 +286,14 @@ impl Toast {
         self.frame.content_height = height;
     }
 
+    /// Suppresses the toast when the notification centre takes over its presentation.
     pub fn dismiss(&mut self, now_ns: u64) {
         if self.frame.visible {
             self.hide(now_ns);
         }
+        // An already leaving card must not cover the centre, either.
+        self.frame.since_ns = 0;
+        self.frame.swipe_exit = false;
     }
 
     /// The layout of the toast as it is shown now, with its button when it has one.
@@ -212,22 +310,27 @@ impl Toast {
     /// The animated rectangle used for pointer input, identical to the view's placement.
     pub fn layout_at(&self, width: f32, height: f32, theme: &Theme, now_ns: u64) -> ToastLayout {
         let mut layout = self.layout(width, height, theme);
-        if self.frame.visible && theme.animations == Animations::Full {
-            let shown = ease_out_quint(progress(
-                self.frame.since_ns,
-                now_ns,
-                Theme::ns(theme.toast_in_ms),
-            ));
-            let dx = (1.0 - shown) * (width - layout.rect.x);
-            layout.rect.x += dx;
-            if let Some(action) = &mut layout.action {
-                action.x += dx;
-            }
+        let (dx, dy, _) = pose(&self.frame, width, &layout, now_ns, theme);
+        layout.rect.x += dx;
+        layout.rect.y += dy;
+        layout.pointer_enabled = !self.frame.visible
+            || theme.animations == Animations::Off
+            || progress(self.frame.since_ns, now_ns, Theme::ns(theme.toast_in_ms)) > 0.0;
+        if let Some(action) = &mut layout.action {
+            action.x += dx;
+            action.y += dy;
         }
         layout
     }
 
     fn show_entry(&mut self, variant: u8, now_ns: u64) {
+        self.cancelled_gesture |= self.gesture.is_some();
+        self.gesture = None;
+        self.frame.drag_x = 0.0;
+        self.frame.swipe_exit_x = 0.0;
+        self.frame.swipe_exit = false;
+        self.frame.return_from_x = 0.0;
+        self.frame.return_since_ns = 0;
         self.frame.variant = variant;
         self.frame.hover = false;
         self.frame.action_hover = false;
@@ -242,20 +345,137 @@ impl Toast {
 
     /// Hides it once its time is up and the pointer is not over it.
     pub fn tick(&mut self, now_ns: u64) {
-        if self.frame.visible && !self.frame.hover && now_ns >= self.hide_at_ns {
+        if self.frame.visible
+            && self.gesture.is_none()
+            && !self.frame.hover
+            && now_ns >= self.hide_at_ns
+        {
             self.hide(now_ns);
         }
     }
 
     /// Follows the pointer at `x`, `y`.
     pub fn pointer(&mut self, x: f32, y: f32, layout: &ToastLayout, now_ns: u64) {
-        let over = self.frame.visible && layout.rect.contains(x, y);
+        let over = self.frame.visible && layout.pointer_enabled && layout.rect.contains(x, y);
         if self.frame.hover && !over {
             // Out again: a little more time to read it.
             self.hide_at_ns = self.hide_at_ns.max(now_ns.saturating_add(self.show_ns / 2));
         }
         self.frame.hover = over;
         self.frame.action_hover = over && layout.action.is_some_and(|a| a.contains(x, y));
+    }
+
+    /// Captures a press inside the toast. The click is deferred until release so a drag can
+    /// dismiss the notification without also triggering its action.
+    pub fn begin_gesture(&mut self, x: f32, y: f32, layout: &ToastLayout, now_ns: u64) -> bool {
+        self.cancelled_gesture = false;
+        if !self.frame.visible || !layout.pointer_enabled || !layout.rect.contains(x, y) {
+            return false;
+        }
+        self.gesture = Some(ToastGesture {
+            start_x: x,
+            start_y: y,
+            dragged: false,
+            rightward: false,
+            start_ns: now_ns,
+        });
+        self.frame.drag_x = 0.0;
+        self.frame.return_from_x = 0.0;
+        self.frame.return_since_ns = 0;
+        self.frame.hover = true;
+        self.frame.action_hover = layout.action.is_some_and(|a| a.contains(x, y));
+        self.hide_at_ns = self.hide_at_ns.max(now_ns.saturating_add(self.show_ns));
+        true
+    }
+
+    /// Moves an active pointer gesture and returns true while the toast owns the pointer.
+    pub fn move_gesture(
+        &mut self,
+        x: f32,
+        y: f32,
+        layout: &ToastLayout,
+        now_ns: u64,
+        _theme: &Theme,
+    ) -> bool {
+        let Some(mut gesture) = self.gesture else {
+            return false;
+        };
+        let dx = x - gesture.start_x;
+        let dy = y - gesture.start_y;
+        let slop = (8.0 * 768.0 / 1080.0) * layout.scale;
+        if !gesture.dragged && dx.abs().max(dy.abs()) > slop {
+            gesture.dragged = true;
+            gesture.rightward = dx > dy.abs();
+        }
+        self.gesture = Some(gesture);
+        if gesture.dragged && gesture.rightward {
+            let dx = dx.max(0.0);
+            self.frame.drag_x = dx;
+            self.frame.hover = false;
+            self.frame.action_hover = false;
+            self.hide_at_ns = self.hide_at_ns.max(now_ns.saturating_add(self.show_ns));
+        } else if gesture.dragged {
+            self.frame.drag_x = 0.0;
+            self.frame.hover = false;
+            self.frame.action_hover = false;
+        }
+        true
+    }
+
+    /// Ends a captured gesture. A short right swipe snaps back; a longer one dismisses.
+    pub fn release_gesture(
+        &mut self,
+        x: f32,
+        y: f32,
+        layout: &ToastLayout,
+        now_ns: u64,
+        _theme: &Theme,
+    ) -> ToastRelease {
+        let Some(mut gesture) = self.gesture.take() else {
+            return if std::mem::take(&mut self.cancelled_gesture) {
+                ToastRelease::Consumed
+            } else {
+                ToastRelease::None
+            };
+        };
+        let dx_signed = x - gesture.start_x;
+        let dx = dx_signed.max(0.0);
+        let dy = y - gesture.start_y;
+        let slop = (8.0 * 768.0 / 1080.0) * layout.scale;
+        if !gesture.dragged && dx_signed.abs().max(dy.abs()) > slop {
+            gesture.dragged = true;
+            gesture.rightward = dx_signed > dy.abs();
+        }
+        if !gesture.dragged && layout.rect.contains(x, y) {
+            self.hide(now_ns);
+            return ToastRelease::Click;
+        }
+        if gesture.dragged && gesture.rightward {
+            let visual_dx = dx;
+            self.frame.drag_x = visual_dx;
+            let elapsed = now_ns.saturating_sub(gesture.start_ns);
+            let flick_threshold = 48.0 * 768.0 / 1080.0 * layout.scale;
+            let dismiss_threshold = (layout.rect.width * 0.30).max(0.0);
+            if dx >= dismiss_threshold || (dx >= flick_threshold && elapsed <= 200_000_000) {
+                self.frame.swipe_exit = true;
+                self.frame.swipe_exit_x = visual_dx;
+                self.hide(now_ns);
+                self.frame.swipe_exit = true;
+                self.frame.swipe_exit_x = visual_dx;
+                return ToastRelease::Dismiss;
+            }
+            self.frame.return_from_x = self.frame.drag_x;
+            self.frame.return_since_ns = now_ns;
+            self.frame.drag_x = 0.0;
+            self.frame.hover = false;
+            self.frame.action_hover = false;
+            self.hide_at_ns = now_ns.saturating_add(self.show_ns);
+            return ToastRelease::Consumed;
+        }
+        self.frame.hover = layout.rect.contains(x, y);
+        self.frame.action_hover =
+            self.frame.hover && layout.action.is_some_and(|a| a.contains(x, y));
+        ToastRelease::Consumed
     }
 
     /// A press at `x`, `y` on the action button of the shown toast: true when it lands
@@ -281,9 +501,14 @@ impl Toast {
     }
 
     fn hide(&mut self, now_ns: u64) {
+        self.cancelled_gesture |= self.gesture.is_some();
+        self.gesture = None;
         self.frame.visible = false;
         self.frame.hover = false;
         self.frame.action_hover = false;
+        if !self.frame.swipe_exit {
+            self.frame.drag_x = 0.0;
+        }
         self.frame.since_ns = now_ns;
     }
 
@@ -313,11 +538,19 @@ pub fn content_height(registry: Arc<FontRegistry>, theme: &Theme, title: &str, b
     let mut title = Line::new(title);
     let mut body = Line::new(body);
     let width = text_width(theme);
-    typesetter.lay_out_wrapped(&mut title, theme.heading_face(typography::LG), width);
-    typesetter.lay_out_wrapped(&mut body, theme.note_face(1.0), width);
+    typesetter.lay_out_wrapped(
+        &mut title,
+        theme.semibold_face(typography::settings::TILE_TITLE),
+        width,
+    );
+    typesetter.lay_out_wrapped(
+        &mut body,
+        theme.regular_face(typography::settings::SMALL),
+        width,
+    );
     (title.layout.height()
         + body.layout.height()
-        + theme.widget_pad * 2.0
+        + theme.toast_pad * 2.0
         + theme.toast_action_gap * 0.3)
         .ceil()
         .clamp(0.0, f32::from(u16::MAX)) as u16
@@ -325,7 +558,7 @@ pub fn content_height(registry: Arc<FontRegistry>, theme: &Theme, title: &str, b
 
 fn text_width(theme: &Theme) -> f32 {
     (theme.toast_width
-        - theme.widget_pad * 3.0
+        - theme.toast_pad * 3.0
         - theme.toast_strip
         - theme.toast_icon
         - theme.toast_action_gap)
@@ -399,29 +632,31 @@ impl ToastView {
         for title in &mut self.title {
             self.type_setter.lay_out_wrapped(
                 title,
-                self.theme.heading_face(typography::LG * scale),
+                self.theme
+                    .semibold_face(typography::settings::TILE_TITLE * scale),
                 text_width(&self.theme) * scale,
             );
         }
         for hint in &mut self.hint {
             self.type_setter.lay_out_wrapped(
                 hint,
-                self.theme.note_face(scale),
+                self.theme.regular_face(typography::settings::SMALL * scale),
                 text_width(&self.theme) * scale,
             );
         }
         self.lay_out_body();
         self.type_setter.lay_out_wrapped(
             &mut self.action,
-            self.theme.semibold_face(typography::MD * scale),
-            (self.theme.toast_action_width - self.theme.widget_pad) * scale,
+            self.theme.semibold_face(typography::settings::BODY * scale),
+            (self.theme.toast_action_width - self.theme.toast_pad) * scale,
         );
     }
 
     fn lay_out_body(&mut self) {
         self.type_setter.lay_out_wrapped(
             &mut self.body,
-            self.theme.note_face(self.scale),
+            self.theme
+                .regular_face(typography::settings::SMALL * self.scale),
             text_width(&self.theme) * self.scale,
         );
     }
@@ -457,23 +692,6 @@ impl ToastView {
         now_ns: u64,
         white: AtlasRegion,
     ) {
-        let ms = |ms: f32| (ms.max(0.0) as f64 * 1e6) as u64;
-        // In it decelerates onto its place; out it eases away.
-        let shown = if self.theme.animations == Animations::Off {
-            if frame.visible {
-                1.0
-            } else {
-                return;
-            }
-        } else if frame.visible {
-            ease_out_quint(progress(frame.since_ns, now_ns, ms(self.theme.toast_in_ms)))
-        } else {
-            let t = progress(frame.since_ns, now_ns, ms(self.theme.toast_out_ms));
-            if frame.since_ns == 0 || t >= 1.0 {
-                return;
-            }
-            1.0 - ease_out_cubic(t)
-        };
         let layout = ToastLayout::with_height(
             width,
             height,
@@ -483,6 +701,10 @@ impl ToastView {
         );
         if layout.scale != self.scale {
             self.lay_out(layout.scale);
+        }
+        let (dx, dy, shown) = pose(frame, width, &layout, now_ns, &self.theme);
+        if shown <= 0.0 {
+            return;
         }
         if frame.dynamic {
             self.follow(words);
@@ -498,14 +720,9 @@ impl ToastView {
         };
         let theme = &self.theme;
         let scale = layout.scale;
-        // From the right edge onto its place.
-        let slide = if self.theme.animations == Animations::Full {
-            (1.0 - shown) * (width - layout.rect.x)
-        } else {
-            0.0
-        };
         let rect = Rect {
-            x: layout.rect.x + slide,
+            x: layout.rect.x + dx,
+            y: layout.rect.y + dy,
             ..layout.rect
         };
         let fill = if frame.hover {
@@ -542,9 +759,9 @@ impl ToastView {
             theme,
             scale,
         );
-        let side = (theme.toast_icon + theme.widget_pad * 0.5) * scale;
+        let side = (theme.toast_icon + theme.toast_pad * 0.5) * scale;
         let mark = Rect {
-            x: rect.x + strip.width + theme.widget_pad * scale,
+            x: rect.x + strip.width + theme.toast_pad * scale,
             y: rect.y + (rect.height - side) / 2.0,
             width: side,
             height: side,
@@ -612,10 +829,11 @@ impl ToastView {
         };
         if let Some(button) = layout.action {
             let plate = Rect {
-                x: button.x + slide,
+                x: button.x + dx,
+                y: button.y + dy,
                 ..button
             };
-            let fill = if frame.action_hover {
+            let fill = if frame.hover || frame.action_hover {
                 theme.toast_action_hover_fill
             } else {
                 theme.toast_action_fill
@@ -635,7 +853,7 @@ impl ToastView {
                 &self.action,
                 &plate,
                 label_pad,
-                faded(theme.text, shown),
+                faded(theme.primary_light, shown),
                 glyphs,
                 theme,
             );
@@ -715,12 +933,13 @@ mod tests {
     }
 
     #[test]
-    fn it_sits_in_the_lower_right_corner() {
+    fn it_sits_below_the_toolbar_in_the_upper_right_corner() {
         let theme = Theme::default();
         let layout = ToastLayout::new(1280.0, 720.0, &theme);
         assert!(layout.rect.x + layout.rect.width < 1280.0);
+        assert!(layout.rect.y >= theme.toolbar_height * layout.scale);
         assert!(layout.rect.y + layout.rect.height < 720.0);
-        assert!(layout.rect.x > 640.0 && layout.rect.y > 360.0);
+        assert!(layout.rect.x > 640.0 && layout.rect.y < 240.0);
     }
 
     #[test]
@@ -784,5 +1003,150 @@ mod tests {
         assert!(layout.action.is_none());
         let [x, y] = layout.rect.centre();
         assert!(!toast.press_action(x, y, &layout, 3 * MS));
+    }
+
+    #[test]
+    fn a_gesture_click_is_delivered_only_on_release() {
+        let theme = Theme::default();
+        let layout = ToastLayout::new(1280.0, 720.0, &theme);
+        let mut toast = Toast::new(&theme);
+        toast.show(MS);
+        let [x, y] = layout.rect.centre();
+        assert!(toast.begin_gesture(x, y, &layout, 2 * MS));
+        assert!(toast.is_shown());
+        assert_eq!(
+            toast.release_gesture(x, y, &layout, 3 * MS, &theme),
+            ToastRelease::Click
+        );
+        assert!(!toast.is_shown());
+    }
+
+    #[test]
+    fn a_short_swipe_is_consumed_and_animated_back_to_its_place() {
+        let theme = Theme::default();
+        let layout = ToastLayout::new(1280.0, 720.0, &theme);
+        let mut toast = Toast::new(&theme);
+        toast.show(MS);
+        let [x, y] = layout.rect.centre();
+        assert!(toast.begin_gesture(x, y, &layout, 2 * MS));
+        assert!(toast.move_gesture(x + 24.0, y, &layout, 3 * MS, &theme));
+        assert_eq!(
+            toast.release_gesture(x + 24.0, y, &layout, 4 * MS, &theme),
+            ToastRelease::Consumed
+        );
+        assert!(toast.is_shown());
+        let moved = toast.layout_at(1280.0, 720.0, &theme, 4 * MS);
+        assert!(moved.rect.x > layout.rect.x);
+        let returned = toast.layout_at(1280.0, 720.0, &theme, 300 * MS);
+        assert!((returned.rect.x - layout.rect.x).abs() < 0.1);
+    }
+
+    #[test]
+    fn a_complete_swipe_dismisses_without_delivering_a_click() {
+        let theme = Theme::default();
+        let layout = ToastLayout::new(1280.0, 720.0, &theme);
+        let mut toast = Toast::new(&theme);
+        toast.show(MS);
+        let [x, y] = layout.rect.centre();
+        assert!(toast.begin_gesture(x, y, &layout, 2 * MS));
+        let swipe = layout.rect.width * 0.4;
+        assert_eq!(
+            toast.release_gesture(x + swipe, y, &layout, 4 * MS, &theme),
+            ToastRelease::Dismiss
+        );
+        assert!(!toast.is_shown());
+        assert!(toast.frame().swipe_exit);
+        let leaving = pose(&toast.frame(), 1280.0, &layout, 4 * MS, &theme);
+        assert!(leaving.0 >= swipe && leaving.2 > 0.0);
+    }
+
+    #[test]
+    fn timeout_waits_until_a_captured_gesture_is_released() {
+        let theme = Theme::default();
+        let layout = ToastLayout::new(1280.0, 720.0, &theme);
+        let mut toast = Toast::new(&theme);
+        toast.show(MS);
+        let [x, y] = layout.rect.centre();
+        assert!(toast.begin_gesture(x, y, &layout, 2 * MS));
+        toast.tick(10_000 * MS);
+        assert!(toast.is_shown());
+        assert_eq!(
+            toast.release_gesture(x, y, &layout, 10_001 * MS, &theme),
+            ToastRelease::Click
+        );
+    }
+
+    #[test]
+    fn replacing_a_toast_invalidates_its_captured_gesture() {
+        let theme = Theme::default();
+        let layout = ToastLayout::new(1280.0, 720.0, &theme);
+        let mut toast = Toast::new(&theme);
+        toast.show(MS);
+        let [x, y] = layout.rect.centre();
+        assert!(toast.begin_gesture(x, y, &layout, 2 * MS));
+        toast.show_variant(1, 3 * MS);
+        assert_eq!(
+            toast.release_gesture(x, y, &layout, 4 * MS, &theme),
+            ToastRelease::Consumed
+        );
+        assert!(toast.is_shown());
+        assert!(toast.begin_gesture(x, y, &layout, 5 * MS));
+        assert_eq!(
+            toast.release_gesture(x, y, &layout, 6 * MS, &theme),
+            ToastRelease::Click
+        );
+    }
+
+    #[test]
+    fn a_quick_flick_dismisses_at_the_scaled_distance() {
+        let theme = Theme::default();
+        let layout = ToastLayout::new(1280.0, 720.0, &theme);
+        let mut toast = Toast::new(&theme);
+        toast.show(MS);
+        let [x, y] = layout.rect.centre();
+        assert!(toast.begin_gesture(x, y, &layout, 2 * MS));
+        assert_eq!(
+            toast.release_gesture(x + 40.0, y, &layout, 3 * MS, &theme),
+            ToastRelease::Dismiss
+        );
+        assert!(!toast.is_shown());
+    }
+
+    #[test]
+    fn reduced_motion_fades_without_moving_the_toast() {
+        let theme = Theme::default().with_animations(Animations::Reduced, 1.0);
+        let layout = ToastLayout::new(1280.0, 720.0, &theme);
+        let mut toast = Toast::new(&theme);
+        toast.show(MS);
+        let frame = toast.frame();
+        let pose = pose(&frame, 1280.0, &layout, frame.since_ns + 100 * MS, &theme);
+        assert_eq!(pose.1, 0.0);
+        assert!(pose.2 > 0.0 && pose.2 < 1.0);
+        assert!(
+            !toast
+                .layout_at(1280.0, 720.0, &theme, frame.since_ns)
+                .pointer_enabled
+        );
+        assert!(
+            toast
+                .layout_at(1280.0, 720.0, &theme, frame.since_ns + 1)
+                .pointer_enabled
+        );
+    }
+
+    #[test]
+    fn full_entrance_starts_at_the_toolbar_edge_and_does_not_capture_there() {
+        let theme = Theme::default();
+        let mut toast = Toast::new(&theme);
+        toast.show(MS);
+        let layout = toast.layout_at(1280.0, 720.0, &theme, MS);
+        let toolbar_bottom = theme.toolbar_extent() * theme.scale(720.0);
+        assert!((layout.rect.y - toolbar_bottom).abs() < 0.1);
+        assert!(!layout.pointer_enabled);
+        assert!(
+            toast
+                .layout_at(1280.0, 720.0, &theme, MS + Theme::ns(theme.toast_in_ms))
+                .pointer_enabled
+        );
     }
 }
