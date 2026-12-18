@@ -65,6 +65,7 @@ fn the_view_pushes_without_allocating_once_warm() {
     let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(limits)).unwrap();
     let labels = VolumeLabels {
         meters: ["ХИТСАУНДЫ", "ЭФФЕКТЫ", "ОБЩАЯ", "МУЗЫКА"].map(String::from),
+        pill_meters: ["Hit", "FX", "Master", "Music"].map(String::from),
         max: "МАКС".into(),
         muted: "БЕЗ ЗВУКА".into(),
     };
@@ -88,7 +89,10 @@ fn the_view_pushes_without_allocating_once_warm() {
     shapes.clear();
     text.clear();
     // Warm every style once: their values differ in size.
-    for style in MeterStyle::ALL {
+    for style in MeterStyle::ALL
+        .into_iter()
+        .chain([MeterStyle::Rings, MeterStyle::Pill])
+    {
         let frame = mixer.frame(Edge::Top, style, &levels);
         view.push(
             &mut shapes,
@@ -120,7 +124,8 @@ fn the_view_pushes_without_allocating_once_warm() {
             if k == 200 {
                 mixer.toggle_mute(now);
             }
-            let style = MeterStyle::ALL[(k / 100) as usize % MeterStyle::ALL.len()];
+            let style =
+                [MeterStyle::Rings, MeterStyle::Pill, MeterStyle::Arc][(k / 100) as usize % 3];
             let frame = mixer.frame(Edge::Top, style, &levels);
             shapes.clear();
             text.clear();

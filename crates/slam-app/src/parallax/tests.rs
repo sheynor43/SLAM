@@ -144,3 +144,11 @@ fn the_background_shifts_aside_and_still_covers_the_left_edge() {
     assert!(map.apply([SIZE[0], 0.0])[0] > SIZE[0]);
     assert!(map.apply([0.0, 0.0])[1] <= 1e-3 && map.apply([0.0, SIZE[1]])[1] >= SIZE[1] - 1e-3);
 }
+
+#[test]
+fn a_negative_aside_moves_left_and_keeps_background_covered() {
+    let left = aside_map(-40.0, SIZE);
+    let right = aside_map(40.0, SIZE);
+    assert!(left.tx < right.tx);
+    assert_eq!(left.a, right.a);
+}

@@ -965,6 +965,7 @@ pub struct ToolbarFrame {
     pub pin_menu_label_width: f32,
     pub pin_chip_widths: [f32; MAX_PINS],
     pub unread_notifications: u16,
+    pub notifications_open: bool,
     pub popup: Option<PopupFrame>,
     /// The local time as minutes into the day, or [`NO_CLOCK`].
     pub clock: u16,
@@ -1021,6 +1022,7 @@ impl Default for ToolbarFrame {
             pin_menu_label_width: DEFAULT_PIN_MENU_LABEL_WIDTH,
             pin_chip_widths: [-1.0; MAX_PINS],
             unread_notifications: 0,
+            notifications_open: false,
             popup: None,
             clock: NO_CLOCK,
             slide: 1.0,
@@ -2670,7 +2672,9 @@ impl ToolbarView {
             Target::Player => icons::NOTE,
             Target::Notifications => icons::Icon::Bell,
         };
-        let active = hovered || (item == Target::Player && frame.player.is_some());
+        let active = hovered
+            || (item == Target::Player && frame.player.is_some())
+            || (item == Target::Notifications && frame.notifications_open);
         if !plateless_icons(&theme) && (active || shows_idle_surface(theme.toolbar_style)) {
             let colour = if active {
                 theme.button_hover_fill

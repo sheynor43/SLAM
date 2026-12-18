@@ -606,6 +606,35 @@ pub(crate) fn push_left(
     crate::text::push_text(batch, &line.layout, position, colour, glyphs, theme);
 }
 
+/// A small cross drawn from two round-ended strokes.
+pub(crate) fn push_cross(
+    shapes: &mut ShapeBatch,
+    white: AtlasRegion,
+    centre: [f32; 2],
+    side: f32,
+    ink: Color,
+) {
+    let thickness = side * 0.20;
+    for rotation in [-std::f32::consts::FRAC_PI_4, std::f32::consts::FRAC_PI_4] {
+        let from = shapes.len();
+        shapes.push_shape(&Shape {
+            radius: thickness / 2.0,
+            ..Shape::new(
+                white.texture,
+                white.uv,
+                [centre[0] - side / 2.0, centre[1] - thickness / 2.0],
+                [side, thickness],
+                ink,
+            )
+        });
+        shapes.transform_from(
+            from,
+            &slam_render::sprite::Affine::about(centre, 1.0, rotation, [0.0; 2]),
+            [1.0; 4],
+        );
+    }
+}
+
 /// Draws `line` inside `rect`, vertically centred, `pad` from the right edge.
 pub(crate) fn push_right(
     batch: &mut SpriteBatch,

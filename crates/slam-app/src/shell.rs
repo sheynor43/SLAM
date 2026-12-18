@@ -112,6 +112,7 @@ use menu_music::{MenuMusic, Picked, Want};
 use next_track::{NextTrack, PlayerCommand};
 mod file_assoc;
 mod hud_layouts;
+mod notifications;
 mod otd;
 pub use otd::Demo as TabletDemo;
 mod output;
@@ -172,11 +173,12 @@ const MAX_SHAPES: usize = 1024
     + slam_ui::results::stable::MAX_STABLE_SPRITES
     + slam_ui::results::stable::MAX_HEALTH_SEGMENTS
     + 16
-    + MAX_VOLUME_SHAPES;
+    + MAX_VOLUME_SHAPES
+    + 256;
 /// Outlined glyphs of the startup intro's title (ADR-0114).
 const MAX_INTRO_OUTLINES: usize = 64;
 /// Glyph sprites of one frame: the texts of up to two layers and the FPS counter.
-const MAX_GLYPH_SPRITES: usize = 8192 + MAX_FPS_GLYPHS + MAX_VOLUME_GLYPHS;
+const MAX_GLYPH_SPRITES: usize = 8192 + MAX_FPS_GLYPHS + MAX_VOLUME_GLYPHS + 4096;
 /// How long the draw thread waits for the glyphs before the first frame.
 const GLYPH_WARM_TIMEOUT: Duration = Duration::from_secs(1);
 /// How long the window must stay still before a size, display or position it reported
@@ -419,6 +421,9 @@ pub struct ShellSnapshot {
     pub toast: slam_ui::toast::ToastFrame,
     /// The text of a toast that carries its own (ADR-0201).
     pub toast_text: slam_ui::toast::ToastText,
+    /// The notification centre (ADR-0210), with shared prepared card geometry.
+    pub notifications: Option<Arc<slam_ui::notifications::NotificationContent>>,
+    pub notifications_frame: slam_ui::notifications::NotificationPanelFrame,
     /// The menus' toolbar (ADR-0168).
     pub toolbar: slam_ui::toolbar::ToolbarFrame,
     /// The texts of the playing track, for the toolbar's player (ADR-0178).
@@ -555,6 +560,7 @@ pub struct ShellState {
     /// The toast of the last saved replay and its file (ADR-0154).
     toast: slam_ui::toast::Toast,
     toast_path: Option<PathBuf>,
+    notifications: notifications::NotificationSide,
     /// What the skin toast says, and the xorshift that picks the random skin (ADR-0201).
     toast_text: slam_ui::toast::ToastText,
     skin_rng: u64,
@@ -806,6 +812,7 @@ impl ShellState {
             volume: VolumeMixer::new(),
             toast: slam_ui::toast::Toast::new(&theme),
             toast_path: None,
+            notifications: notifications::NotificationSide::default(),
             toast_text: slam_ui::toast::ToastText::default(),
             skin_rng: now_ns() | 1,
             toolbar: slam_ui::toolbar::Toolbar::new(),
@@ -1213,19 +1220,30 @@ impl ShellState {
         while let Some(outcome) = self.screenshots.as_ref().and_then(|link| link.poll()) {
             match outcome {
                 Outcome::Saved(name) => {
-                    self.toast_text = slam_ui::toast::ToastText {
-                        key: self.toast_text.key.wrapping_add(1),
-                        text: Arc::from(name.as_str()),
-                    };
-                    self.toast
-                        .show_dynamic(crate::import::TOAST_SCREENSHOT_SAVED, now_ns);
+                    let path = self
+                        .data_dir
+                        .as_ref()
+                        .map(|dir| dir.join("screenshots").join(&name));
+                    if let Some(path) = path {
+                        self.show_file_notice(
+                            crate::import::TOAST_SCREENSHOT_SAVED,
+                            Some(name),
+                            path,
+                            true,
+                            now_ns,
+                        );
+                    } else {
+                        self.show_dynamic_notice(
+                            crate::import::TOAST_SCREENSHOT_SAVED,
+                            name,
+                            now_ns,
+                        );
+                    }
                 }
-                Outcome::Failed => self
-                    .toast
-                    .show_variant(crate::import::TOAST_SCREENSHOT_FAILED, now_ns),
-                Outcome::Unsupported => self
-                    .toast
-                    .show_variant(crate::import::TOAST_SCREENSHOT_UNSUPPORTED, now_ns),
+                Outcome::Failed => self.show_notice(crate::import::TOAST_SCREENSHOT_FAILED, now_ns),
+                Outcome::Unsupported => {
+                    self.show_notice(crate::import::TOAST_SCREENSHOT_UNSUPPORTED, now_ns)
+                }
             }
         }
     }
@@ -2053,25 +2071,47 @@ impl ShellState {
     /// Hides the volume overlay once it waited, saves what it changed then, and puts it
     /// into the snapshot (ADR-0145). The save allocates: once per use of the overlay.
     fn tick_volume(&mut self, now_ns: u64, snapshot: &mut ShellSnapshot) {
-        let layout = self.volume_layout();
+        self.volume.set_animation(&self.theme);
+        let layout = self.volume_layout(now_ns);
         let [x, y] = self.cursor;
         self.volume.hover(x, y, &layout, now_ns);
         self.volume.tick(now_ns);
         if self.volume.take_save() {
             self.save_settings();
         }
-        let edge = self.live_settings().general.volume_overlay;
-        let style = self.live_settings().general.volume_meter;
-        snapshot.volume = self.volume.frame(edge, style, &self.volume_levels());
+        let style = self.live_settings().general.volume_overlay;
+        let (edge, meter_style) = match style {
+            slam_ui::volume::OverlayStyle::Rings => (
+                slam_ui::volume::Edge::Left,
+                slam_ui::volume::MeterStyle::Rings,
+            ),
+            slam_ui::volume::OverlayStyle::Pill => (
+                slam_ui::volume::Edge::Top,
+                slam_ui::volume::MeterStyle::Pill,
+            ),
+        };
+        snapshot.volume = self.volume.frame(edge, meter_style, &self.volume_levels());
+        self.refresh_toast_geometry();
+        if self.toast.is_shown() {
+            let layout = self
+                .toast
+                .layout_at(self.size[0], self.size[1], &self.theme, now_ns);
+            self.toast.pointer(x, y, &layout, now_ns);
+        }
         self.toast.tick(now_ns);
         snapshot.toast = self.toast.frame();
         snapshot.toast_text.clone_from(&self.toast_text);
     }
 
-    /// Shows the toast for the replay saved at `path` (ADR-0154); returns the path it
-    /// showed before, for the loader to free. Does not allocate.
+    /// Shows and records each saved replay, retaining its own file for the history.
     pub fn replay_saved(&mut self, path: PathBuf, now_ns: u64) -> Option<PathBuf> {
-        self.toast.show(now_ns);
+        self.show_file_notice(
+            slam_ui::toast::REPLAY_SAVED,
+            None,
+            path.clone(),
+            false,
+            now_ns,
+        );
         self.toast_path.replace(path)
     }
 
@@ -2083,50 +2123,22 @@ impl ShellState {
     /// The replay toast's part of the input (ADR-0154): it follows the pointer and takes a
     /// press on it, showing the file. Returns whether it took the event.
     fn toast_input(&mut self, kind: InputKind, now_ns: u64) -> bool {
-        let layout = self.toast_layout();
+        let layout = self
+            .toast
+            .layout_at(self.size[0], self.size[1], &self.theme, now_ns);
         let [x, y] = self.cursor;
         match kind {
             InputKind::MouseMove { .. } => {
                 self.toast.pointer(x, y, &layout, now_ns);
                 false
             }
-            // The action button: shows the file and takes the toast away.
             InputKind::MouseButton {
                 button: MouseButton::Left,
                 down: true,
-            } if self.toast.press_action(x, y, &layout, now_ns) => {
-                if let Some(path) = &self.toast_path {
-                    crate::reveal::reveal(path.clone());
-                }
-                true
-            }
-            InputKind::MouseButton {
-                button: MouseButton::Left,
-                down: true,
-            } if self.toast.press(x, y, &layout, now_ns) => {
-                // One copy per click, as opening a link (ADR-0154).
-                let shows_file = matches!(
-                    self.toast.frame().variant,
-                    slam_ui::toast::REPLAY_SAVED
-                        | crate::import::TOAST_LAYOUT_EXPORTED
-                        | crate::import::TOAST_SKIN_EXPORTED
-                );
-                if shows_file && let Some(path) = &self.toast_path {
-                    crate::reveal::reveal(path.clone());
-                }
-                let variant = self.toast.frame().variant;
-                if variant == crate::import::TOAST_LAYOUT_OFFER {
-                    self.accept_lazer_offer();
-                }
-                if variant == crate::import::TOAST_ASSOC_OFFER {
-                    self.accept_file_assoc_offer();
-                }
-                if matches!(variant, updates::TOAST_AVAILABLE | updates::TOAST_READY)
-                    && self.updates.answer_toast(variant)
-                {
-                    // Only the release page can be offered here.
-                    self.feedback_request = Some(crate::feedback::Kind::Releases);
-                }
+            } if self.toast.press_action(x, y, &layout, now_ns)
+                || self.toast.press(x, y, &layout, now_ns) =>
+            {
+                self.answer_notice(self.notifications.toast_id, true);
                 true
             }
             _ => false,
@@ -2202,10 +2214,14 @@ impl ShellState {
     }
 
     /// Where the volume overlay's meters are in the window (ADR-0145).
-    fn volume_layout(&self) -> VolumeLayout {
-        let edge = self.live_settings().general.volume_overlay;
-        let style = self.live_settings().general.volume_meter;
-        VolumeLayout::new(edge, style, self.size[0], self.size[1], &self.theme)
+    fn volume_layout(&self, now_ns: u64) -> VolumeLayout {
+        self.volume.redesigned_layout(
+            self.live_settings().general.volume_overlay,
+            self.size[0],
+            self.size[1],
+            &self.theme,
+            now_ns,
+        )
     }
 
     /// The levels the volume overlay shows, in `Meter::ALL` order: the settings screen's
@@ -2259,6 +2275,7 @@ impl ShellState {
     /// anywhere, the wheel over a shown meter, the volume hotkeys; the pointer over it is
     /// only watched. Returns whether it took `kind`.
     fn volume_input(&mut self, kind: InputKind, now_ns: u64) -> bool {
+        self.volume.set_animation(&self.theme);
         self.track_modifiers(kind);
         // A key row that listens takes every key, the volume ones too.
         let listening = self
@@ -2273,7 +2290,7 @@ impl ShellState {
         match kind {
             InputKind::MouseMove { x, y } => {
                 self.cursor = [x * self.pixels_per_point, y * self.pixels_per_point];
-                let layout = self.volume_layout();
+                let layout = self.volume_layout(now_ns);
                 self.volume
                     .pointer(self.cursor[0], self.cursor[1], &layout, now_ns);
                 false
@@ -2289,11 +2306,34 @@ impl ShellState {
                 let taken = if self.mods().contains(Mods::ALT) {
                     self.volume.adjust(&mut levels, amount, precise, now_ns);
                     true
+                } else if self.notifications.panel.is_open() {
+                    false
                 } else {
-                    let layout = self.volume_layout();
+                    let layout = self.volume_layout(now_ns);
                     let [x, y] = self.cursor;
-                    self.volume
+                    if self
+                        .volume
                         .wheel_over(&mut levels, amount, precise, x, y, &layout, now_ns)
+                    {
+                        true
+                    } else if matches!(self.stack.top(), AppScreen::Menu(_))
+                        && !self.settings_open()
+                        && !self.toolbar.popup_open()
+                        && !self.toolbar.pin_menu_open()
+                        && !self.toolbar.player_open()
+                        && !(self.toolbar_wanted(now_ns)
+                            && self.theme.pinned_style == slam_ui::toolbar::PinnedStyle::Chips
+                            && matches!(
+                                self.toolbar_input_layout().target_at(x, y),
+                                Some(slam_ui::toolbar::Target::Pin(_))
+                            ))
+                    {
+                        self.volume.show(now_ns);
+                        self.volume.adjust(&mut levels, amount, precise, now_ns);
+                        true
+                    } else {
+                        false
+                    }
                 };
                 if levels != before {
                     self.set_volume_levels(before, levels);
@@ -2985,13 +3025,14 @@ impl ShellState {
         self.updates.start(settings.check, settings.channel);
         let polled = self.updates.poll();
         if let Some(variant) = polled.toast {
-            self.toast.show_variant(variant, now_ns);
+            self.show_notice(variant, now_ns);
         }
         if polled.installed {
             crate::update::request_restart();
             self.quit_request = true;
         }
         if polled.changed {
+            self.notifications.invalidate();
             self.refresh_updates();
         }
     }
@@ -3128,17 +3169,22 @@ impl ShellState {
                 replays: imports.replays.clone(),
                 hud_layouts: imports.hud_layouts.clone(),
             };
-            imports
+            if imports
                 .importer
-                .submit(crate::import::Job { path, targets });
+                .submit(crate::import::Job { path, targets })
+            {
+                self.notifications.import_started();
+            }
         }
-        let Some(imports) = &self.imports else {
-            return;
-        };
         let mut rescan = false;
         let mut layouts = false;
         let mut imported_skin = None;
-        while let Some(report) = imports.importer.poll() {
+        while let Some(report) = self
+            .imports
+            .as_ref()
+            .and_then(|imports| imports.importer.poll())
+        {
+            self.notifications.import_finished();
             rescan |= matches!(
                 report.result,
                 Ok(crate::import::Kind::Beatmap | crate::import::Kind::Skin)
@@ -3148,17 +3194,15 @@ impl ShellState {
                 && let Some(name) = report.skin
             {
                 // The name is the second line of the toast (ADR-0203).
-                self.toast_text = slam_ui::toast::ToastText {
-                    key: self.toast_text.key.wrapping_add(1),
-                    text: Arc::from(name.as_str()),
-                };
-                self.toast
-                    .show_dynamic(crate::import::variant(&report.result), now_ns);
+                self.show_dynamic_notice(
+                    crate::import::variant(&report.result),
+                    name.clone(),
+                    now_ns,
+                );
                 imported_skin = Some(name);
                 continue;
             }
-            self.toast
-                .show_variant(crate::import::variant(&report.result), now_ns);
+            self.show_notice(crate::import::variant(&report.result), now_ns);
         }
         if rescan && let Some(songs) = &mut self.songs {
             songs.rescan();
@@ -3503,6 +3547,9 @@ impl ShellState {
             if self.volume_input(event.kind, now_ns) {
                 continue;
             }
+            if self.notification_input(event.kind, now_ns) {
+                continue;
+            }
             // The toast is over every screen (ADR-0154); the volume overlay set the cursor.
             if self.toast_input(event.kind, now_ns) {
                 continue;
@@ -3732,6 +3779,7 @@ impl ShellState {
         self.tick_hud_layouts(now_ns);
         self.tick_file_assoc(now_ns);
         self.tick_volume(now_ns, snapshot);
+        self.tick_notifications(now_ns, snapshot);
         self.tick_toolbar(now_ns, snapshot);
         self.tick_loader(now_ns);
         if matches!(self.stack.top(), AppScreen::Loader(_)) {
@@ -3930,6 +3978,10 @@ impl ShellState {
                 &self.theme,
             )
         });
+        let aside = aside
+            + snapshot.notifications.as_ref().map_or(0.0, |content| {
+                content.screen_offset(&snapshot.notifications_frame, &self.theme, self.size[0])
+            });
         snapshot.aside = aside;
         let top: *const AppScreen = self.stack.top();
         for (slot, layer) in snapshot.layers.iter_mut().zip(self.stack.layers(now_ns)) {
@@ -4694,10 +4746,10 @@ impl PlayHost {
     /// when a play is asked for, starts or ends; logs and frees on the loader thread.
     fn advance(&mut self, now_ns: u64, state: &mut ShellState) {
         self.end_game(now_ns, state);
-        if let Some(path) = self.loader.saved_replay()
-            && let Some(older) = state.replay_saved(path, now_ns)
-        {
-            self.loader.free(Trash::Path(older));
+        while let Some(path) = self.loader.saved_replay() {
+            if let Some(older) = state.replay_saved(path, now_ns) {
+                self.loader.free(Trash::Path(older));
+            }
         }
         self.switch_output();
         let live = !(self.switching || self.no_output);
@@ -5781,6 +5833,12 @@ impl Shell {
         {
             self.state.requeue_save_request(request);
         }
+        if let Some(saver) = &mut self.saver
+            && let Some((path, bytes)) = self.state.notifications.history.take_save()
+            && !saver.request_file(path, bytes)
+        {
+            self.state.notifications.history.mark_dirty();
+        }
     }
 }
 
@@ -6411,7 +6469,13 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             glass_mix,
         );
         let scale = self.theme.scale(size.height as f32);
-        let blur_radius = self.theme.background_blur * scale;
+        let blur_radius = self.theme.background_blur
+            * scale
+            * if snapshot.notifications.is_some() {
+                1.5
+            } else {
+                1.0
+            };
         let glass_radius = self.theme.toolbar_blur_radius * snapshot.toolbar.blur * scale;
         let glass_separate = glass_height > 0 && glass_radius != blur_radius;
         if let Some((uploads, fade)) = &mut self.backgrounds {
@@ -6521,7 +6585,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             }
         }
         // The screens' layers and the settings panel's.
-        const DRAW_LAYERS: usize = 6 * MAX_LAYERS + 4;
+        const DRAW_LAYERS: usize = 6 * MAX_LAYERS + 5;
         let mut ends = [(0_u32, 0_u32, false); DRAW_LAYERS];
         let mut clips: [Option<ScissorRect>; DRAW_LAYERS] = [None; DRAW_LAYERS];
         let mut layers = 0;
@@ -6901,7 +6965,20 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 layers += 1;
             }
         }
-        // Last, over every screen and the play (ADR-0060).
+        // The notification centre covers the screens, keeping the toolbar above its backdrop.
+        if let Some(content) = &snapshot.notifications {
+            slam_ui::notifications::NotificationView::new(self.theme).push(
+                &mut self.shapes,
+                &mut self.text,
+                &mut self.glyphs,
+                &snapshot.notifications_frame,
+                content,
+                info.wait.woke_ns,
+                r.white,
+            );
+            ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);
+            layers += 1;
+        }
         let overlay_from = (self.shapes.len() as u32, self.text.len() as u32);
         // Over every screen and the panel, under the curtain and the FPS counter; its
         // outlines are drawn last, over them, while the letters are outlined.
@@ -7640,6 +7717,12 @@ fn run_with<B: render::Backend>(
             Some(dirs) => crate::playlists::Playlists::load(dirs.playlists()),
             None => crate::playlists::Playlists::default(),
         })
+        .with_notification_history(match Dirs::detect() {
+            Some(dirs) => {
+                crate::notifications::History::load(dirs.data.join(crate::notifications::FILE_NAME))
+            }
+            None => crate::notifications::History::default(),
+        })
         .with_fonts(Arc::clone(&registry))
         .with_pointer(window.pointer())
         .with_clipboard(window.clipboard());
@@ -8316,6 +8399,9 @@ fn run_with<B: render::Backend>(
             }
         }
     }
+    // Keep an unsent history revision (including a change on the exit tick). Queued
+    // revisions finish on the saver first, so an older write cannot replace this one.
+    let notification_save = shell.state.notifications.history.take_save();
     // Dropping the update state dropped the cursor link, which ends the loader thread.
     drop(shell);
     if let Some(thread) = cursor_thread {
@@ -8332,6 +8418,11 @@ fn run_with<B: render::Backend>(
     }
     if let Some(thread) = saver_thread {
         thread.finish();
+    }
+    if let Some((path, bytes)) = notification_save
+        && let Err(e) = crate::atomic_file::write(&path, &bytes)
+    {
+        tracing::warn!("{}: not saved: {e}", path.display());
     }
     drop(window);
     // An install asked for the new build to start.

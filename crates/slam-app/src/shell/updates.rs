@@ -119,6 +119,24 @@ impl UpdatesSection {
         self.send(Command::Install);
     }
 
+    pub(super) fn notification_action_key(&self, variant: u8) -> Option<&'static str> {
+        match (variant, &self.state) {
+            (TOAST_AVAILABLE, State::Available(a)) if a.installable => {
+                Some("settings-updates-install-button")
+            }
+            (TOAST_AVAILABLE, State::Available(_)) => Some("settings-updates-page-button"),
+            (TOAST_READY, State::Ready { .. }) => Some("settings-updates-restart-button"),
+            _ => None,
+        }
+    }
+
+    pub(super) fn notification_progress(&self) -> Option<f32> {
+        match self.state {
+            State::Downloading(percent) => Some(f32::from(percent) / 100.0),
+            _ => None,
+        }
+    }
+
     /// What a click on the update toast does: starts the download of an available version,
     /// installs a downloaded one. Returns whether only the release page can be offered.
     pub fn answer_toast(&self, variant: u8) -> bool {

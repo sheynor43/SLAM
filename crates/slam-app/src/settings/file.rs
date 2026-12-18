@@ -13,7 +13,7 @@ use slam_ui::cursor::CursorStyle;
 use slam_ui::i18n::BUILTIN_LANGUAGES;
 use slam_ui::song_select::DifficultyInfo;
 use slam_ui::theme::{Animations, ColourScheme, UI_SCALE_RANGE};
-use slam_ui::volume::{Edge, MeterStyle};
+use slam_ui::volume::OverlayStyle;
 use toml::{Table, Value};
 
 use super::keys;
@@ -735,8 +735,13 @@ fn from_table(mut table: Table) -> Loaded {
         &mut volume_overlay,
     );
     if let Some(name) = volume_overlay {
-        match Edge::from_name(&name) {
-            Some(edge) => settings.general.volume_overlay = edge,
+        match OverlayStyle::from_name(&name) {
+            Some(style) => settings.general.volume_overlay = style,
+            // The four edge names were the old position setting. They migrate to the
+            // default rings presentation.
+            None if matches!(name.as_str(), "left" | "right" | "top" | "bottom") => {
+                settings.general.volume_overlay = OverlayStyle::Rings;
+            }
             None => cx.warn(format!(
                 "general.volume_overlay: unknown value \"{name}\", using the default"
             )),
@@ -744,14 +749,6 @@ fn from_table(mut table: Table) -> Loaded {
     }
     let mut volume_meter: Option<String> = None;
     cx.opt(&mut general, "general", "volume_meter", &mut volume_meter);
-    if let Some(name) = volume_meter {
-        match MeterStyle::from_name(&name) {
-            Some(style) => settings.general.volume_meter = style,
-            None => cx.warn(format!(
-                "general.volume_meter: unknown value \"{name}\", using the default"
-            )),
-        }
-    }
     let mut menu_cursor: Option<String> = None;
     cx.opt(&mut general, "general", "menu_cursor", &mut menu_cursor);
     if let Some(name) = menu_cursor {

@@ -1072,6 +1072,7 @@ pub struct Theme {
     /// The meters' colours in [`crate::volume::Meter::ALL`] order: the master's is the
     /// scheme's accent.
     pub volume_tints: [Color; 4],
+    pub volume_muted_tint: Color,
     /// Sparks of a change: milliseconds one lives at most, its speed (reference pixels per
     /// second) and size (reference pixels) at most, and how many a full-strength burst sends.
     pub volume_spark_ms: f32,
@@ -1787,16 +1788,16 @@ impl Theme {
             volume_in_ms: 250.0,
             volume_out_ms: 200.0,
             volume_value_ms: 400.0,
-            volume_select_ms: 500.0,
+            volume_select_ms: 200.0,
             volume_select_scale: 1.04,
-            // Lazer's `BlueDarker` for the effects and the music, a lighter and a violet one
-            // so that the four differ.
+            // One distinct colour for each of the four meters (ADR-0210).
             volume_tints: [
-                Color::rgb(0.35, 0.78, 0.88),
-                Color::rgb(0.133, 0.6, 0.733),
+                hex(0xffc65c),
+                Color::rgb(0.35, 0.72, 0.95),
                 p.primary,
-                Color::rgb(0.55, 0.45, 0.95),
+                hex(0xff6fb8),
             ],
+            volume_muted_tint: lighter(p.bg[4], 0.30),
             volume_spark_ms: 650.0,
             volume_spark_speed: 150.0,
             volume_spark_size: 4.0,

@@ -1,0 +1,566 @@
+//! The notification centre (ADR-0210), including the history of every transient toast.
+
+use slam_ui::i18n::FluentArgs;
+use slam_ui::notifications::{
+    NotificationAction, NotificationContent, NotificationGroup, NotificationItem, NotificationKind,
+    NotificationLabels, NotificationPanel,
+};
+
+use super::*;
+use crate::notifications::{History, Record, now_seconds};
+use crate::{import, local_time};
+
+#[derive(Default)]
+pub(super) struct NotificationSide {
+    pub history: History,
+    pub panel: NotificationPanel,
+    pub toast_id: u64,
+    toast_language: Option<u64>,
+    update_offer_id: Option<u64>,
+    layout_offer_id: Option<u64>,
+    read_revision: Option<u64>,
+    content: Option<Arc<NotificationContent>>,
+    prepared: Option<PreparedFor>,
+    imports: (u32, u32), // finished, submitted
+    clock_at_ns: u64,
+    local_day: Option<i64>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct PreparedFor {
+    revision: u64,
+    language: u64,
+    size: [f32; 2],
+    top: f32,
+    theme: Theme,
+    layout_offer: bool,
+    assoc_offer: bool,
+}
+
+impl NotificationSide {
+    pub(super) fn invalidate(&mut self) {
+        self.prepared = None;
+    }
+
+    pub(super) fn import_started(&mut self) {
+        self.imports.1 = self.imports.1.saturating_add(1);
+        self.invalidate();
+    }
+
+    pub(super) fn import_finished(&mut self) {
+        self.imports.0 = self.imports.0.saturating_add(1);
+        if self.imports.0 >= self.imports.1 {
+            self.imports = (0, 0);
+        }
+        self.invalidate();
+    }
+}
+
+fn kind(variant: u8) -> NotificationKind {
+    match variant {
+        import::TOAST_IMPORT_FAILED
+        | import::TOAST_ASSOC_FAILED
+        | import::TOAST_SKIN_FAILED
+        | import::TOAST_SCREENSHOT_FAILED => NotificationKind::Error,
+        5
+        | import::TOAST_PIN_FULL
+        | import::TOAST_SCREENSHOT_UNSUPPORTED
+        | import::TOAST_ASSOC_OFFER
+        | updates::TOAST_READY => NotificationKind::Warning,
+        updates::TOAST_AVAILABLE
+        | import::TOAST_LAYOUT_OFFER
+        | import::TOAST_SKIN
+        | import::TOAST_PINNED
+        | import::TOAST_UNPINNED => NotificationKind::Info,
+        _ => NotificationKind::Success,
+    }
+}
+
+impl ShellState {
+    pub fn with_notification_history(mut self, history: History) -> Self {
+        self.notifications.history = history;
+        self
+    }
+
+    pub(super) fn show_notice(&mut self, variant: u8, now_ns: u64) {
+        self.show_notice_with(variant, None, None, false, now_ns);
+    }
+
+    pub(super) fn show_dynamic_notice(&mut self, variant: u8, detail: String, now_ns: u64) {
+        self.show_notice_with(variant, Some(detail), None, false, now_ns);
+    }
+
+    pub(super) fn show_file_notice(
+        &mut self,
+        variant: u8,
+        detail: Option<String>,
+        path: PathBuf,
+        button: bool,
+        now_ns: u64,
+    ) {
+        self.show_notice_with(variant, detail, Some(path), button, now_ns);
+    }
+
+    fn show_notice_with(
+        &mut self,
+        variant: u8,
+        detail: Option<String>,
+        path: Option<PathBuf>,
+        button: bool,
+        now_ns: u64,
+    ) {
+        if let Some(detail) = &detail {
+            self.toast_text = slam_ui::toast::ToastText {
+                key: self.toast_text.key.wrapping_add(1),
+                text: Arc::from(detail.as_str()),
+            };
+            if button {
+                self.toast.show_dynamic_action(variant, now_ns);
+            } else {
+                self.toast.show_dynamic(variant, now_ns);
+            }
+        } else {
+            self.toast.show_variant(variant, now_ns);
+        }
+        self.toast.set_kind(kind(variant));
+        if variant == import::TOAST_SCREENSHOT_SAVED {
+            self.toast.set_icon(slam_text::Icon::Monitor);
+        }
+        self.notifications.toast_language = None;
+        self.refresh_toast_geometry();
+        self.notifications.toast_id =
+            self.notifications
+                .history
+                .push(variant, detail, path, now_seconds(), false);
+        match variant {
+            updates::TOAST_AVAILABLE | updates::TOAST_READY => {
+                self.notifications.update_offer_id = Some(self.notifications.toast_id)
+            }
+            import::TOAST_LAYOUT_OFFER => {
+                self.notifications.layout_offer_id = Some(self.notifications.toast_id)
+            }
+            _ => {}
+        }
+        if self.notifications.panel.is_open() {
+            self.toast.dismiss(now_ns);
+        }
+    }
+
+    pub(super) fn refresh_toast_geometry(&mut self) {
+        if !self.toast.is_shown() {
+            return;
+        }
+        let frame = self.toast.frame();
+        let (Some(fonts), Some(localizer), Some(&(title, hint))) = (
+            &self.fonts,
+            &self.localizer,
+            import::toast_keys().get(frame.variant as usize),
+        ) else {
+            return;
+        };
+        let generation = localizer.generation();
+        if self.notifications.toast_language == Some(generation) {
+            return;
+        }
+        self.notifications.toast_language = Some(generation);
+        let title = localizer.format(title, None);
+        let hint = if frame.dynamic {
+            std::borrow::Cow::Borrowed(self.toast_text.text.as_ref())
+        } else {
+            hint.map(|key| localizer.format(key, None))
+                .unwrap_or_default()
+        };
+        self.toast
+            .set_content_height(slam_ui::toast::content_height(
+                Arc::clone(fonts),
+                &self.theme,
+                &title,
+                &hint,
+            ));
+    }
+
+    /// Only the latest offer of a given type can still be actionable. File actions retain
+    /// their target on each record, so clicking an older replay cannot reveal the latest.
+    fn notice_action_key(&self, record: &Record) -> Option<&'static str> {
+        if record.path.is_some() {
+            return Some("toast-show-in-folder");
+        }
+        if record.answered
+            || self
+                .notifications
+                .history
+                .records()
+                .iter()
+                .find(|r| r.variant == record.variant)
+                .map(|r| r.id)
+                != Some(record.id)
+        {
+            return None;
+        }
+        match record.variant {
+            import::TOAST_LAYOUT_OFFER
+                if self.notification_layout_offer()
+                    && self.notifications.layout_offer_id == Some(record.id) =>
+            {
+                Some("notification-import-layout")
+            }
+            import::TOAST_ASSOC_OFFER if self.notification_assoc_offer() => {
+                Some("notification-enable-associations")
+            }
+            updates::TOAST_AVAILABLE | updates::TOAST_READY
+                if self.notifications.update_offer_id == Some(record.id) =>
+            {
+                self.updates.notification_action_key(record.variant)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn answer_notice(&mut self, id: u64, run_action: bool) {
+        let Some(record) = self.notifications.history.get(id) else {
+            return;
+        };
+        let key = run_action.then(|| self.notice_action_key(record)).flatten();
+        let variant = record.variant;
+        let mut answered = false;
+        if key.is_some() {
+            if let Some(path) = &record.path {
+                crate::reveal::reveal(path.clone());
+            } else {
+                answered = match variant {
+                    import::TOAST_LAYOUT_OFFER => self.accept_lazer_offer(),
+                    import::TOAST_ASSOC_OFFER => self.accept_file_assoc_offer(),
+                    updates::TOAST_AVAILABLE | updates::TOAST_READY => {
+                        if self.updates.answer_toast(variant) {
+                            self.feedback_request = Some(crate::feedback::Kind::Releases);
+                        }
+                        true
+                    }
+                    _ => false,
+                };
+            }
+        }
+        self.notifications.history.read(id, answered);
+    }
+
+    pub(super) fn toggle_notifications(&mut self, now_ns: u64) {
+        if self.notifications.panel.is_open() {
+            self.close_notifications(now_ns);
+        } else {
+            let toolbar = self.toolbar_layout();
+            self.toolbar.pointer(-1.0, -1.0, &toolbar);
+            self.notifications.panel.open(now_ns, &self.theme);
+            self.notifications.read_revision = None;
+            self.notifications.invalidate();
+            self.refresh_notifications(now_ns);
+            self.toast.dismiss(now_ns);
+        }
+    }
+
+    fn close_notifications(&mut self, now_ns: u64) {
+        self.notifications.panel.close(now_ns, &self.theme);
+        self.notifications.history.read_all();
+    }
+
+    fn refresh_notifications(&mut self, now_ns: u64) {
+        if !self.notifications.panel.is_open() {
+            return;
+        }
+        // Tests and the screenshot harness can open the panel without the normal boot wiring.
+        if self.localizer.is_none() {
+            self.localizer = Localizer::builtin().ok().map(Arc::new);
+        }
+        let Some(localizer) = &self.localizer else {
+            return;
+        };
+        if now_ns >= self.notifications.clock_at_ns || self.notifications.local_day.is_none() {
+            let day = local_time::day_at(now_seconds());
+            if Some(day) != self.notifications.local_day {
+                self.notifications.local_day = Some(day);
+                self.notifications.invalidate();
+            }
+            self.notifications.clock_at_ns = now_ns.saturating_add(1_000_000_000);
+        }
+        let top = self.toolbar_layout().height();
+        let key = PreparedFor {
+            revision: self.notifications.history.revision(),
+            language: localizer.generation(),
+            size: self.size,
+            top,
+            theme: self.theme,
+            layout_offer: self.notification_layout_offer(),
+            assoc_offer: self.notification_assoc_offer(),
+        };
+        if self.notifications.prepared == Some(key) {
+            return;
+        }
+        let text = |key| localizer.format(key, None).into_owned();
+        let labels = NotificationLabels {
+            title: text("toolbar-notifications"),
+            clear: text("notification-clear-all"),
+            empty: text("notification-empty"),
+            groups: [
+                text("notification-in-progress"),
+                text("notification-today"),
+                text("notification-earlier"),
+            ],
+        };
+        let day = self.notifications.local_day;
+        let mut items = Vec::new();
+        let (finished, submitted) = self.notifications.imports;
+        if submitted > 0 {
+            let mut args = FluentArgs::new();
+            args.set("finished", finished);
+            args.set("total", submitted);
+            items.push(NotificationItem {
+                id: 0,
+                group: NotificationGroup::InProgress,
+                title: text("notification-importing"),
+                body: localizer
+                    .format("notification-importing-count", Some(&args))
+                    .into_owned(),
+                time: String::new(),
+                action: None,
+                kind: NotificationKind::Info,
+                icon: None,
+                read: true,
+                progress: Some(finished as f32 / submitted as f32),
+            });
+        }
+        if let Some(progress) = self.updates.notification_progress() {
+            items.push(NotificationItem {
+                id: u64::MAX,
+                group: NotificationGroup::InProgress,
+                title: text("notification-downloading"),
+                body: self.updates.status_text(localizer),
+                time: String::new(),
+                action: None,
+                kind: NotificationKind::Info,
+                icon: None,
+                read: true,
+                progress: Some(progress),
+            });
+        }
+        for record in self.notifications.history.records() {
+            let Some(&(title, hint)) = import::toast_keys().get(record.variant as usize) else {
+                continue;
+            };
+            let stamp = local_time::text_at(record.seconds);
+            let today = Some(local_time::day_at(record.seconds)) == day;
+            let group = if today {
+                NotificationGroup::Today
+            } else {
+                NotificationGroup::Earlier
+            };
+            let time = if today {
+                stamp.get(11..16).unwrap_or_default()
+            } else {
+                stamp.get(..10).unwrap_or_default()
+            }
+            .to_owned();
+            let body = record
+                .detail
+                .clone()
+                .or_else(|| {
+                    record
+                        .path
+                        .as_ref()
+                        .and_then(|path| path.file_name())
+                        .map(|name| name.to_string_lossy().into_owned())
+                })
+                .unwrap_or_else(|| hint.map(text).unwrap_or_default());
+            items.push(NotificationItem {
+                id: record.id,
+                group,
+                title: text(title),
+                body,
+                time,
+                action: self.notice_action_key(record).map(text),
+                kind: kind(record.variant),
+                icon: (record.variant == import::TOAST_SCREENSHOT_SAVED)
+                    .then_some(slam_text::Icon::Monitor),
+                read: record.read,
+                progress: None,
+            });
+        }
+        // Keep the relative newest-first order inside each group even if the wall clock moved.
+        items.sort_by_key(|r| match r.group {
+            NotificationGroup::InProgress => 0,
+            NotificationGroup::Today => 1,
+            NotificationGroup::Earlier => 2,
+        });
+        let fonts = self
+            .fonts
+            .clone()
+            .unwrap_or_else(|| Arc::new(FontRegistry::with_builtin()));
+        self.notifications.content = Some(Arc::new(NotificationContent::prepare(
+            items,
+            labels,
+            fonts,
+            &self.theme,
+            self.size[0],
+            self.size[1],
+            top,
+        )));
+        self.notifications.prepared = Some(key);
+    }
+
+    pub(super) fn notification_input(&mut self, input: InputKind, now_ns: u64) -> bool {
+        if !self.notifications.panel.is_open() {
+            return false;
+        }
+        self.refresh_notifications(now_ns);
+        if self.hotkey(input) == Some(KeySlot::Screenshot) {
+            self.request_screenshot();
+            return true;
+        }
+        match input {
+            InputKind::Key {
+                scancode: KEY_ESCAPE,
+                down: true,
+            } => self.close_notifications(now_ns),
+            InputKind::MouseButton {
+                button: MouseButton::Left,
+                down: true,
+            } => {
+                let [x, y] = self.cursor;
+                if self.toolbar_input_layout().notifications.contains(x, y) {
+                    self.close_notifications(now_ns);
+                } else if let Some(content) = &self.notifications.content {
+                    match self
+                        .notifications
+                        .panel
+                        .press(x, y, content, now_ns, &self.theme)
+                    {
+                        NotificationAction::Close => self.close_notifications(now_ns),
+                        NotificationAction::ClearAll => {
+                            self.notifications.history.clear();
+                            self.toast.dismiss(now_ns);
+                        }
+                        NotificationAction::Open(id) => self.answer_notice(id, false),
+                        NotificationAction::Action(id) => self.answer_notice(id, true),
+                        NotificationAction::None => {}
+                    }
+                }
+            }
+            InputKind::MouseWheel { y, .. } => {
+                if let Some(content) = &self.notifications.content {
+                    self.notifications.panel.wheel(
+                        y * 65.0 * self.theme.scale(self.size[1]),
+                        content,
+                        now_ns,
+                        &self.theme,
+                    );
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    pub(super) fn tick_notifications(&mut self, now_ns: u64, snapshot: &mut ShellSnapshot) {
+        if self.notifications.panel.is_open() && !self.toolbar_available(now_ns) {
+            self.close_notifications(now_ns);
+        }
+        self.refresh_notifications(now_ns);
+        // Clear the bell once the open animation has made the new cards visible. Keep
+        // their emphasis for this viewing; reopening prepares them with the read style.
+        if let Some(content) = &self.notifications.content
+            && self
+                .notifications
+                .panel
+                .settled(now_ns, &self.theme, content)
+            && self.notifications.read_revision != Some(self.notifications.history.revision())
+        {
+            self.notifications.history.read_all();
+            let revision = self.notifications.history.revision();
+            self.notifications.read_revision = Some(revision);
+            if let Some(prepared) = &mut self.notifications.prepared {
+                prepared.revision = revision;
+            }
+        }
+        self.notifications.panel.pointer(self.cursor);
+        if self.notifications.panel.active(now_ns, &self.theme) {
+            snapshot
+                .notifications
+                .clone_from(&self.notifications.content);
+            if let Some(content) = &snapshot.notifications {
+                snapshot.notifications_frame =
+                    self.notifications.panel.frame(now_ns, &self.theme, content);
+            }
+        } else {
+            snapshot.notifications = None;
+            snapshot.notifications_frame = Default::default();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_toast_reaches_history_and_bell_and_the_centre_takes_its_input() {
+        let mut state = ShellState::new(Theme::default(), 1280.0, 720.0, 1.0);
+        let mut snapshot = ShellSnapshot::default();
+        state.show_notice(import::TOAST_PINNED, 1);
+        state.show_dynamic_notice(import::TOAST_SKIN, "Long skin name".into(), 2);
+        state.replay_saved("first.osr".into(), 3);
+        state.replay_saved("second.osr".into(), 4);
+        state.tick(500_000_000, &[], &mut snapshot);
+        assert_eq!(snapshot.toolbar.unread_notifications, 4);
+        assert_eq!(
+            state.notifications.history.records()[1].path.as_deref(),
+            Some(Path::new("first.osr"))
+        );
+        let [x, y] = state.toolbar_input_layout().notifications.centre();
+        let events = [
+            InputEvent {
+                time_ns: 0,
+                kind: InputKind::MouseMove { x, y },
+            },
+            InputEvent {
+                time_ns: 0,
+                kind: InputKind::MouseButton {
+                    button: MouseButton::Left,
+                    down: true,
+                },
+            },
+        ];
+        state.tick(600_000_000, &events, &mut snapshot);
+        state.tick(900_000_000, &[], &mut snapshot);
+        assert!(snapshot.toolbar.notifications_open);
+        assert!(
+            snapshot
+                .notifications
+                .as_ref()
+                .is_some_and(|content| content.items().count() == 4)
+        );
+        let volume = state.settings().audio.master_volume;
+        state.tick(
+            1_000_000_000,
+            &[InputEvent {
+                time_ns: 0,
+                kind: InputKind::MouseWheel { x: 0.0, y: -1.0 },
+            }],
+            &mut snapshot,
+        );
+        assert_eq!(state.settings().audio.master_volume, volume);
+        assert_eq!(snapshot.toolbar.unread_notifications, 0);
+        assert!(snapshot.aside < 0.0);
+        state.tick(
+            1_100_000_000,
+            &[InputEvent {
+                time_ns: 0,
+                kind: InputKind::Key {
+                    scancode: KEY_ESCAPE,
+                    down: true,
+                },
+            }],
+            &mut snapshot,
+        );
+        assert!(!snapshot.toolbar.notifications_open);
+        assert_eq!(snapshot.toolbar.unread_notifications, 0);
+        assert!(matches!(state.stack().top(), AppScreen::Menu(_)));
+    }
+}

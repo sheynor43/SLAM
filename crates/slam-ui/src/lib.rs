@@ -9,6 +9,7 @@ pub mod i18n;
 pub mod intro;
 pub mod layout_swap;
 pub mod menu;
+pub mod notifications;
 pub mod player_loader;
 pub mod popup_motion;
 pub mod results;
