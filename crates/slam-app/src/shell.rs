@@ -467,8 +467,6 @@ struct FilterFit {
     collections: usize,
     scale: u32,
     language: u64,
-    /// The selected set, whose title's lines give the open plate its height.
-    title: u64,
     /// The selected difficulty's statistics, whose chips take one row or two.
     stats: Option<slam_ui::song_select::DetailStats>,
 }
@@ -1442,7 +1440,6 @@ impl ShellState {
             collection: state.collection,
             collections: Arc::as_ptr(&state.collections).cast::<()>() as usize,
             scale: self.song_layout.scale.to_bits(),
-            title: self.song_select.selected_title().map_or(0, |(key, _)| key),
             stats: self.song_select.detail_stats(),
             language: {
                 use std::hash::{Hash, Hasher};
@@ -1472,16 +1469,6 @@ impl ShellState {
             fit.stats.as_ref(),
         );
         self.song_layout = self.song_layout.with_chip_rows(rows, &self.theme);
-        // The open set's plate is as tall as its title's lines need.
-        let lines = self.song_select.selected_title().map_or(1, |(_, title)| {
-            slam_ui::song_select::measure_open_lines(
-                Arc::clone(fonts),
-                &self.theme,
-                &self.song_layout,
-                title,
-            )
-        });
-        self.song_layout = self.song_layout.with_open_lines(lines, &self.theme);
     }
 
     /// Measures which toggles' hints fit one line in the panel as laid out now. Allocates:

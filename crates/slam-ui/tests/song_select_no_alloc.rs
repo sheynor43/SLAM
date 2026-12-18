@@ -1387,3 +1387,66 @@ fn the_marker_is_drawn_after_the_cards() {
         "marker at {first_marker}, last card shape at {last_card}"
     );
 }
+
+/// The difficulty stripes drawn (a band of the card's own shape): y of the quad and alpha.
+fn stripes(rig: &Rig, layout: &SongSelectLayout) -> Vec<(f32, f32)> {
+    let m = Theme::default().song_select().song_mock;
+    let width = m.difficulty_stripe * layout.scale;
+    let mut found: Vec<(f32, f32)> = rig
+        .shapes
+        .vertices()
+        .chunks(4)
+        .filter(|q| (q[0].params[1] - width).abs() < 0.01 && q[0].params[1] > 0.0)
+        .map(|q| (q[0].position[1], q[0].colour[3]))
+        .collect();
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    found
+}
+
+/// A set that closes leaves its difficulty rows to fade out under it, and they are gone when
+/// the closing is over (ADR-0237); drawing them does not allocate.
+#[test]
+fn a_closing_sets_rows_fade_out_and_are_gone_after_the_duration() {
+    let mut rig = Rig::new();
+    let mut screen = SongSelect::new();
+    put(&mut screen, list_of(12));
+    screen.set_status(SongSelectStatus::Ready);
+    let layout = SongSelectLayout::new(1280.0, 720.0, &Theme::default());
+    let ms = 1_000_000;
+    screen.tick(ms, &layout);
+    rig.now_ns = 1_000 * ms;
+    let at_rest = screen.snapshot();
+    rig.frame(&at_rest);
+    rig.frame(&at_rest);
+    assert_eq!(stripes(&rig, &layout).len(), 3, "the open set's three rows");
+    // The next set opens: the old one's rows stay, fading, above the new one's.
+    screen.input(SongSelectInput::Right, &layout);
+    screen.tick(1_001 * ms, &layout);
+    let moved = screen.snapshot();
+    rig.now_ns = 1_020 * ms;
+    rig.frame(&moved);
+    let first = stripes(&rig, &layout);
+    assert_eq!(first.len(), 6, "{first:?}");
+    rig.now_ns = 1_100 * ms;
+    rig.frame(&moved);
+    let second = stripes(&rig, &layout);
+    assert_eq!(second.len(), 6);
+    // The three nearest the top are the closed set's: less opaque than a moment before.
+    let alpha = |s: &[(f32, f32)]| s[..3].iter().map(|r| r.1).sum::<f32>();
+    assert!(alpha(&second) < alpha(&first), "{first:?} {second:?}");
+    // Their rows stand closer under their set as it closes.
+    assert!(second[2].0 - second[0].0 <= first[2].0 - first[0].0 + 1e-3);
+    // After the duration only the open set's rows are there.
+    rig.now_ns = 3_000 * ms;
+    rig.frame(&moved);
+    rig.frame(&moved);
+    assert_eq!(stripes(&rig, &layout).len(), 3);
+    // And a warm frame with ghosts does not allocate.
+    screen.input(SongSelectInput::Right, &layout);
+    screen.tick(3_001 * ms, &layout);
+    let again = screen.snapshot();
+    rig.now_ns = 3_040 * ms;
+    rig.frame(&again);
+    rig.frame(&again);
+    assert_no_alloc(|| rig.frame(&again));
+}

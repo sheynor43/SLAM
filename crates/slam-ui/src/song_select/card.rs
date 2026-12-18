@@ -162,10 +162,18 @@ pub(super) fn push_card(
         (Kind::Difficulty { .. }, false) => (with_alpha(bg2, 0.92), with_alpha(bg1, 0.86)),
         (Kind::Difficulty { colour, .. }, true) => (with_alpha(colour, 0.38), with_alpha(bg2, 0.9)),
     };
-    out(&Shape {
-        gradient: Some(Gradient::Horizontal(to)),
-        ..base(white, plate, radius, from)
-    });
+    // Under full art the base would show as a light rim round the art's darker edge: it
+    // gives way as the art comes in, and is not drawn at all once it is there.
+    let under = match (kind, art) {
+        (Kind::Set { .. }, Some(art)) => 1.0 - art.alpha,
+        _ => 1.0,
+    };
+    if under > 0.004 {
+        out(&Shape {
+            gradient: Some(Gradient::Horizontal(with_alpha(to, to.a * under))),
+            ..base(white, plate, radius, with_alpha(from, from.a * under))
+        });
+    }
     match (kind, art) {
         (Kind::Set { .. }, Some(art)) => {
             let reach = plate.rect.height * plate.skew.tan().abs();
@@ -231,28 +239,13 @@ pub(super) fn push_card(
             ..base(white, plate, radius, glow_colour)
         });
     }
-    if let Kind::Difficulty { colour, open } = kind {
-        // The stripe down the left edge.
-        // A clean stripe inside the card's rounded, skewed shape: it stands in from the top
-        // and bottom so its corners clear the card's own, and from the outline of an open
-        // card; it leans with the card.
-        let inset = if open { m.outline * scale } else { 0.0 };
-        let rise = m.stripe_inset * scale;
-        let stripe = Plate {
-            rect: Rect {
-                x: plate.rect.x + inset,
-                y: plate.rect.y + rise,
-                width: m.difficulty_stripe * scale,
-                height: (plate.rect.height - 2.0 * rise).max(0.0),
-            },
-            skew: plate.skew,
-        };
-        out(&base(
-            white,
-            &stripe,
-            m.difficulty_stripe * scale / 2.0,
-            colour,
-        ));
+    if let Kind::Difficulty { colour, .. } = kind {
+        // The stripe is a band of the card's own shape along its left edge, inside its
+        // rounded corners and its skew.
+        out(&Shape {
+            band: m.difficulty_stripe * scale,
+            ..base(white, plate, radius, colour)
+        });
     }
 }
 
@@ -337,70 +330,78 @@ pub(super) fn push_marker(
     out(&bar(with_alpha(Color::WHITE, alpha)));
 }
 
-/// How far a marker lags its card `elapsed_ns` after the selection changed, as a part of
-/// the distance it had (a critically damped spring: quick at first, never swinging back);
-/// 0 once `duration_ns` is over.
-pub(super) fn spring(elapsed_ns: u64, duration_ns: u64) -> f32 {
-    if duration_ns == 0 || elapsed_ns >= duration_ns {
-        return 0.0;
-    }
-    // Critically damped, so it never swings back through its card: (1 + k t) e^(-k t),
-    // cut to end exactly at the duration.
-    let t = elapsed_ns as f32 / duration_ns as f32;
-    let k: f32 = 9.0;
-    let end = (1.0 + k) * (-k).exp();
-    (((1.0 + k * t) * (-k * t).exp()) - end).max(0.0) / (1.0 - end)
-}
-/// The marker's memory between frames: which card it was on and where it was drawn, so a
-/// new selection starts it from there.
+/// The marker's memory between frames: which card it was on and where it was drawn. A new
+/// selection, or a card that jumped (a scroll, a filter) rather than eased, makes the marker
+/// fade out at the old place and in at the new one; while the card eases it stays attached.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct MarkerMotion {
     /// The key of the card the marker is on.
     key: u64,
-    /// Where its centre was and how tall it was at the last frame, and when.
-    last: Option<([f32; 2], u64)>,
-    /// The lag it had when the card changed: centre y and height, pixels.
-    from: [f32; 2],
+    /// The marker's rect, the card's centre and the time at the last frame it was drawn.
+    last: Option<(Rect, f32, u64)>,
+    /// Where the marker faded out from, and when the fade began.
+    old: Option<Rect>,
     since: u64,
 }
 
-/// How long the marker may be out of sight (ns) and still start its slide where it was.
+/// How long the marker may be out of sight (ns) and still fade out where it was.
 const MARKER_STALE_NS: u64 = 120_000_000;
 
+/// How far a card's centre may move in one frame (as a part of its height) and the marker
+/// still count as attached to it.
+const MARKER_ATTACHED: f32 = 0.45;
+
+/// What the marker draws this frame: itself at `alpha` and, while changing cards, the old
+/// marker where it was at its own `alpha`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct MarkerFrame {
+    pub alpha: f32,
+    pub old: Option<(Rect, f32)>,
+}
+
 impl MarkerMotion {
-    /// The marker's centre shift and stretch for the card `key` now standing with its
-    /// centre at `card_centre`, the marker `height` tall, `now_ns`. The slide starts where
-    /// the marker was drawn last, held inside `band` (the list's visible part) so a card
-    /// that left the view starts it from the nearest edge. Call once per frame for the
-    /// card that carries it.
+    /// The marker `rect` on the card `key`, whose centre is at `card_centre` and which is
+    /// `card_height` tall, at `now_ns`; a fade takes `duration_ns` (0: none). Call once per
+    /// frame for the card that carries it.
     pub(super) fn follow(
         &mut self,
         key: u64,
+        rect: Rect,
         card_centre: f32,
-        height: f32,
+        card_height: f32,
         now_ns: u64,
         duration_ns: u64,
-        band: [f32; 2],
-    ) -> (f32, f32) {
-        if key != self.key {
-            // The marker starts where it was drawn last, if that was just now.
-            self.from = match self.last {
-                Some(([centre, old], at))
+    ) -> MarkerFrame {
+        let jumped = key != self.key
+            || self.last.is_some_and(|(_, centre, _)| {
+                (card_centre - centre).abs() > card_height * MARKER_ATTACHED
+            });
+        if jumped {
+            self.old = match self.last {
+                Some((old, _, at))
                     if duration_ns > 0 && now_ns.saturating_sub(at) <= MARKER_STALE_NS =>
                 {
-                    let half = old.max(height) / 2.0;
-                    let centre = centre.clamp(band[0] + half, (band[1] - half).max(band[0] + half));
-                    [centre - card_centre, old - height]
+                    Some(old)
                 }
-                _ => [0.0, 0.0],
+                _ => None,
             };
-            self.key = key;
             self.since = now_ns;
+            self.key = key;
         }
-        let lag = spring(now_ns.saturating_sub(self.since), duration_ns);
-        let (shift, stretch) = (self.from[0] * lag, self.from[1] * lag);
-        self.last = Some(([card_centre + shift, height + stretch], now_ns));
-        (shift, stretch)
+        self.last = Some((rect, card_centre, now_ns));
+        let t = if duration_ns == 0 {
+            1.0
+        } else {
+            (now_ns.saturating_sub(self.since) as f32 / duration_ns as f32).clamp(0.0, 1.0)
+        };
+        // Smooth in and out, so neither end jumps.
+        let eased = t * t * (3.0 - 2.0 * t);
+        let alpha = if self.old.is_some() { eased } else { 1.0 };
+        let old = self.old.filter(|_| t < 1.0).map(|r| (r, 1.0 - eased));
+        if t >= 1.0 {
+            self.old = None;
+        }
+        MarkerFrame { alpha, old }
     }
 }
 

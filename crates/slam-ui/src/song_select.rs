@@ -59,7 +59,6 @@ pub use mod_select::{
     column_counts, push_multiplier,
 };
 pub use search_edit::SearchMeasure;
-pub use view::measure_open_lines;
 pub use view::{DetailLabels, SongSelectLabels, SongSelectView};
 
 /// A loaded thumbnail of a set row, as the draw side resolved it (ADR-0127).
@@ -365,8 +364,6 @@ pub struct SongSelectLayout {
     pub choose_folder: Rect,
     /// The mod select panel.
     pub mods: ModSelectLayout,
-    /// How many lines the open set's title wraps to (1 or 2), as the plate is laid out for.
-    pub open_lines: usize,
     /// How many rows the beatmap card's chips take (1 or 2) and where the cards' parts are
     /// for it; the scores card follows the beatmap card's height.
     pub chip_rows: usize,
@@ -415,18 +412,6 @@ pub struct SongSelectLayout {
 impl SongSelectLayout {
     /// The layout with the mod select panel showing only the columns of `columns` that have
     /// mods (ADR-0152).
-    /// The layout with the open set's plate tall enough for its title in `lines` lines
-    /// (measured with [`measure_open_lines`]); the rows below it move down by the difference.
-    pub fn with_open_lines(mut self, lines: usize, theme: &Theme) -> SongSelectLayout {
-        let theme = theme.song_select();
-        let m = &theme.song_mock;
-        self.open_lines = lines.clamp(1, 2);
-        self.pitches.open = m.open_height * theme.song_set_factor()
-            + m.open_extra * (self.open_lines - 1) as f32
-            + m.open_gap;
-        self
-    }
-
     /// The layout with the beatmap card's chips in `rows` rows (measured with
     /// [`measure_chip_rows`]), the scores card where that puts it.
     pub fn with_chip_rows(mut self, rows: usize, theme: &Theme) -> SongSelectLayout {
@@ -466,7 +451,7 @@ impl SongSelectLayout {
         let hint_height = theme.song_detail_size * scale * 1.5;
         let header = Rect {
             x: search_x,
-            y: top_of(m.search_top),
+            y: top_of(m.content_top),
             width: panel,
             height: m.search_height * scale,
         };
@@ -497,7 +482,7 @@ impl SongSelectLayout {
         // The left column: the mockup's width, held off the cards (ADR-0168: the user's
         // multiplier comes on top).
         let info_x = m.info_left * scale;
-        let info_y = top_of(m.info_top);
+        let info_y = top_of(m.content_top);
         let wanted = m.info_width * scale;
         let info = Rect {
             x: info_x,
@@ -565,7 +550,6 @@ impl SongSelectLayout {
             mods: ModSelectLayout::new(width, height, theme),
             info_parts: info_panel::InfoLayout::new(&info, theme, scale, 1),
             chip_rows: 1,
-            open_lines: 1,
             info_inset: margin / 2.0,
             set_pitch,
             difficulty_pitch: pitches.difficulty,
@@ -1667,13 +1651,6 @@ impl SongSelect {
                 ..self.filters.snapshot()
             },
         }
-    }
-
-    /// The selected set's key and title: what the open plate's height depends on.
-    pub fn selected_title(&self) -> Option<(u64, &str)> {
-        let (set, _) = self.selected()?;
-        let set = self.list.sets.get(set)?;
-        Some((set.key, set.title.as_str()))
     }
 
     /// The filter row's state as the draw side gets it.

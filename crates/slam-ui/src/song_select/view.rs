@@ -40,12 +40,43 @@ pub(super) const ELLIPSIS: char = '\u{2026}';
 pub(super) const TEXT_CAPACITY: usize = 256;
 /// How much of its colour a dimmed element keeps: the mod tiles under the expanded settings
 /// panel, an inactive panel header.
-/// Line height of a two-line title: tighter than the font's own so that both lines and the
-/// mapper fit the fixed row height (ADR-0210).
-const TWO_LINE_HEIGHT: f32 = 0.9;
 const DIMMED: f32 = 0.35;
 /// Thumbnails whose fade-in start is remembered: the memory cache's size (ADR-0127).
 pub(crate) const FADES: usize = 64;
+
+/// The most rows of a closing set drawn while they fade out.
+const GHOST_SLOTS: usize = 16;
+
+/// A set that is closing, whose difficulty rows fade out under it.
+#[derive(Clone, Copy, Debug)]
+struct Ghost {
+    set: usize,
+    count: usize,
+    next: usize,
+    /// The set's flat index, y and plate height as drawn.
+    flat: usize,
+    y: f32,
+    height: f32,
+    /// How open the set still is: the rows' opacity.
+    alpha: f32,
+    /// How far they still stand out from the set (1: all the way).
+    slide: f32,
+}
+
+impl Ghost {
+    /// Where row `d` stands: under the set, the rows' pitch times how far they are out.
+    fn row_y(&self, d: usize, layout: &SongSelectLayout) -> f32 {
+        let p = &layout.pitches;
+        let scale = layout.scale;
+        self.y
+            + (self.height + p.open_gap * scale) * self.slide.clamp(0.0, 1.0)
+            + d as f32 * p.difficulty * scale * self.slide
+    }
+
+    fn row_height(&self, layout: &SongSelectLayout) -> f32 {
+        (layout.pitches.difficulty - layout.pitches.difficulty_gap) * layout.scale
+    }
+}
 /// How much of the accent a thumbnail's placeholder shows.
 const PLACEHOLDER_ALPHA: f32 = 0.25;
 /// What the settings values are made of; asked for up front.
@@ -369,6 +400,9 @@ pub struct SongSelectView {
     row_motion: RowMotion,
     /// The plates' heights ease to the heights the geometry gives them, as their places do.
     height_motion: RowMotion,
+    /// How present each row is, 0 to 1: a row new to the view (scrolled in, filtered in)
+    /// fades in instead of popping.
+    presence_motion: RowMotion,
     /// The rows' rating colours, easing to new ratings.
     star_motion: StarMotion,
     /// The performance each difficulty row shows, rolling as its rating does.
@@ -390,6 +424,8 @@ pub struct SongSelectView {
     list_hl: f32,
     /// Where the selection markers (the open set's, the selected difficulty's) were.
     markers: [super::card::MarkerMotion; 2],
+    /// The corner logo's bars as shown (smoothed in time).
+    logo_bars: super::corner_logo::Bars,
     /// The typed search with its selection and caret (the settings' edited line).
     search_edit: crate::widgets::edit_line::EditLineView,
 }
@@ -574,37 +610,6 @@ fn fit_tail(type_setter: &mut Typesetter, line: &mut Line, size: f32, avail: f32
     type_setter.lay_out(line, size);
 }
 
-/// The room a set title has on its card (ADR-0237): the card's width less the text's margins,
-/// held inside the window whichever way the arc leans the card, less `text_shift`.
-fn title_room(theme: &Theme, layout: &SongSelectLayout, text_shift: f32) -> f32 {
-    let mock = &theme.song_mock;
-    let room = layout.card_width - (mock.text_left + mock.text_right) * layout.scale;
-    let arc = layout
-        .arc_x(layout.list.y)
-        .max(layout.arc_x(layout.list.y + layout.list.height));
-    let in_window = layout.window_right
-        - (layout.list.x + arc + mock.text_left * layout.scale)
-        - mock.text_margin * layout.scale;
-    (room.min(in_window) - text_shift).max(0.0)
-}
-
-/// How many lines (1 or 2) `title` takes as the open set's, on `layout`'s card: what the update
-/// thread measures to give the plate its height (ADR-0237). Allocates: call it when the
-/// selection, the language or the scale change.
-pub fn measure_open_lines(
-    registry: Arc<FontRegistry>,
-    theme: &Theme,
-    layout: &SongSelectLayout,
-    title: &str,
-) -> usize {
-    let theme = theme.song_select();
-    let mut type_setter = Typesetter::new(registry, theme.font_weight);
-    let mut line = Line::new(title);
-    let face = theme.heading_face(theme.song_mock.open_title_font * layout.scale);
-    type_setter.lay_out_ellipsis(&mut line, face, title_room(&theme, layout, 0.0), 2);
-    line.layout.lines().len().clamp(1, 2)
-}
-
 impl SongSelectView {
     /// A view with the fonts of `registry`. Lays the static texts out once: call it off
     /// the hot paths.
@@ -709,6 +714,7 @@ impl SongSelectView {
             expansion: Expansion::default(),
             row_motion: RowMotion::default(),
             height_motion: RowMotion::default(),
+            presence_motion: RowMotion::default(),
             star_motion: StarMotion::default(),
             pp_motion: StarMotion::default(),
             mods_slide: PanelSlide::default(),
@@ -718,6 +724,7 @@ impl SongSelectView {
             filters: super::filter_view::FilterView::new(&labels.filters),
             bar_look: crate::scrollbar::ScrollbarLook::new(),
             markers: [super::card::MarkerMotion::default(); 2],
+            logo_bars: super::corner_logo::Bars::default(),
             search_edit: crate::widgets::edit_line::EditLineView::new(),
             list_open: None,
             list_level: 0.0,
@@ -901,7 +908,7 @@ impl SongSelectView {
         }
         let count = self.layout.viewport_rows().ceil() as usize + 2 + 2 * PREFILL_ROWS;
         self.slots.clear();
-        self.slots.resize_with(count, RowSlot::new);
+        self.slots.resize_with(count + GHOST_SLOTS, RowSlot::new);
     }
 
     /// Where the sort, group and collection boxes are as drawn (ADR-0237).
@@ -1031,23 +1038,9 @@ impl SongSelectView {
     /// last one ending with an ellipsis if text is left out. A title that takes two lines
     /// uses a tighter line height so that both fit the row beside the mapper (ADR-0210).
     fn lay_out_title(slot: &mut RowSlot, type_setter: &mut Typesetter, theme: &Theme, scale: f32) {
-        // The open set's title is a little larger (ADR-0237).
-        let size = if slot.title_lines > 1 {
-            theme.song_mock.open_title_font
-        } else {
-            theme.song_mock.title_font
-        };
-        let face = theme.heading_face(size * scale);
-        type_setter.lay_out_ellipsis(&mut slot.primary, face, slot.avail, slot.title_lines);
-        if slot.primary.layout.lines().len() > 1 {
-            type_setter.lay_out_ellipsis_spaced(
-                &mut slot.primary,
-                face,
-                slot.avail,
-                slot.title_lines,
-                TWO_LINE_HEIGHT,
-            );
-        }
+        // Every set's title is one line, the selected one's too (ADR-0237).
+        let face = theme.heading_face(theme.song_mock.title_font * scale);
+        type_setter.lay_out_ellipsis(&mut slot.primary, face, slot.avail, 1);
     }
 
     /// Writes `row`'s texts into `slot` unless it already holds them.
@@ -1402,8 +1395,14 @@ impl SongSelectView {
                 |area: &Rect, radius: f32, fill: Color, shadows: &[crate::theme::Shadow]| {
                     super::card::push_panel(&mut skewed, white, area, radius, fill, shadows, scale);
                 };
+            // The box runs on past the window's right edge, as the cards do; the count keeps
+            // its place inside.
             panel(
-                &search,
+                &Rect {
+                    width: (layout.window_right - search.x + 2.0 * mock.search_radius * scale)
+                        .max(search.width),
+                    ..search
+                },
                 mock.search_radius * scale,
                 Color {
                     a: 0.96,
@@ -1559,6 +1558,9 @@ impl SongSelectView {
                 let ease_height = self
                     .height_motion
                     .begin(thumbs.now_ns, theme.song_row_ease_ms);
+                let ease_presence = self
+                    .presence_motion
+                    .begin(thumbs.now_ns, theme.song_row_ease_ms * 2.0);
                 let roll_ns = (theme.star_colour_ease_ms.max(0.0) as f64 * 1e6) as u64;
                 self.star_motion.begin(thumbs.now_ns, roll_ns);
                 self.pp_motion.begin(thumbs.now_ns, roll_ns);
@@ -1576,25 +1578,52 @@ impl SongSelectView {
                     shape_target.borrow_mut().clip_y_from(from.0, top, bottom);
                     target.borrow_mut().0.clip_y_from(from.1, top, bottom);
                 };
-                let mut markers: [Option<(Rect, bool, f32, crate::choreography::PartPose)>; 2] =
-                    [None; 2];
+                let mut markers: [Option<(Rect, bool, f32, crate::choreography::PartPose)>; 4] =
+                    [None; 4];
                 let place_card = |card: &mut Option<_>| {
                     if let Some((from, part)) = card.take() {
                         clip(from);
                         place(from, part);
                     }
                 };
-                for index in rows_to_draw {
+                // Rows of a set that is closing stay for a moment: they fade out and ease back
+                // under their set, drawn after it from the ghost slots (ADR-0237).
+                let live_slots = self.slots.len().saturating_sub(GHOST_SLOTS).max(1);
+                let mut live = rows_to_draw;
+                let mut ghost: Option<Ghost> = None;
+                loop {
+                    let (index, ghost_row) = match ghost.as_mut() {
+                        Some(g) if g.next < g.count => {
+                            g.next += 1;
+                            (g.flat, Some((g.set, g.next - 1, *g)))
+                        }
+                        _ => {
+                            ghost = None;
+                            match live.next() {
+                                Some(index) => (index, None),
+                                None => break,
+                            }
+                        }
+                    };
                     place_card(&mut card);
                     card = Some((
                         mark(),
                         crate::choreography::song_select_card(pose.stage, index.abs_diff(middle)),
                     ));
-                    let Some(row) = snapshot.row_at(index) else {
-                        continue;
+                    let row = match ghost_row {
+                        Some((set, difficulty, _)) => Row::Difficulty { set, difficulty },
+                        None => {
+                            let Some(row) = snapshot.row_at(index) else {
+                                continue;
+                            };
+                            row
+                        }
                     };
-                    let slot_count = self.slots.len();
-                    let slot = &mut self.slots[index % slot_count];
+                    let slot_ix = match ghost_row {
+                        Some((_, d, _)) => live_slots + d,
+                        None => index % live_slots,
+                    };
+                    let slot = &mut self.slots[slot_ix];
                     let text_shift = if reserves && matches!(row, Row::Set(_)) {
                         thumb.text_shift
                     } else {
@@ -1614,16 +1643,6 @@ impl SongSelectView {
                         by_width,
                     ) {
                         continue;
-                    }
-                    // The selected set's title wraps to two lines (ADR-0210).
-                    let title_lines = match row {
-                        Row::Set(set) if snapshot.selected.is_some_and(|(s, _)| s == set) => 2,
-                        _ => 1,
-                    };
-                    if slot.title_lines != title_lines {
-                        slot.title_lines = title_lines;
-                        slot.requested = false;
-                        Self::lay_out_title(slot, &mut self.type_setter, theme, scale);
                     }
                     if let Row::Difficulty { set, difficulty } = row
                         && let Some(d) = list
@@ -1654,7 +1673,10 @@ impl SongSelectView {
                         (&slot.primary, &slot.secondary, &slot.pp);
                     // The opening set's difficulties fade in (ADR-0136); where rows are is
                     // the easing's.
-                    let (_, alpha) = expansion.offset(row);
+                    let (_, alpha) = match ghost_row {
+                        Some((_, _, g)) => (0.0, g.alpha),
+                        None => expansion.offset(row),
+                    };
                     row_alpha.set(alpha);
                     let target = geometry.top(index);
                     let (key, start) = match row {
@@ -1671,17 +1693,56 @@ impl SongSelectView {
                             set_top.filter(|&(s, _)| s == set).map(|(_, top)| top),
                         ),
                     };
-                    let top = self.row_motion.track(key, target, start, ease);
-                    if let Row::Set(set) = row {
-                        set_top = Some((set, top));
-                    }
-                    let y = layout.list.y + (top - snapshot.shown_scroll) * scale;
-                    let height = self.height_motion.track(
-                        key,
-                        layout.plate_height(geometry, index),
-                        None,
-                        ease_height,
-                    );
+                    let (y, height) = if let Some((_, d, g)) = ghost_row {
+                        // A ghost row stands where it would if its set were still open,
+                        // drawn in as far as the set has closed.
+                        (g.row_y(d, layout), g.row_height(layout))
+                    } else {
+                        let top = self.row_motion.track(key, target, start, ease);
+                        if let Row::Set(set) = row {
+                            set_top = Some((set, top));
+                        }
+                        let y = layout.list.y + (top - snapshot.shown_scroll) * scale;
+                        let height = self.height_motion.track(
+                            key,
+                            layout.plate_height(geometry, index),
+                            None,
+                            ease_height,
+                        );
+                        // A set that is closing leaves its difficulties behind to fade.
+                        if let Row::Set(set) = row
+                            && let Some(&(_, count, open)) = expansion
+                                .closed
+                                .iter()
+                                .flatten()
+                                .find(|(closed, ..)| *closed == set)
+                            && open > 0.0
+                        {
+                            ghost = Some(Ghost {
+                                set,
+                                count: count.min(GHOST_SLOTS),
+                                next: 0,
+                                flat: index,
+                                y,
+                                height,
+                                alpha: open,
+                                slide: if theme.animations == crate::theme::Animations::Full {
+                                    open
+                                } else {
+                                    1.0
+                                },
+                            });
+                        }
+                        (y, height)
+                    };
+                    let alpha = if ghost_row.is_some() {
+                        alpha
+                    } else {
+                        alpha
+                            * self
+                                .presence_motion
+                                .track(key, 1.0, Some(0.0), ease_presence)
+                    };
                     let centre_y = y + height / 2.0;
                     // Nothing of the list shows over the search line and the filter row, nor
                     // under the footer: cards fade out at the ends (the mockup's mask).
@@ -1826,37 +1887,34 @@ impl SongSelectView {
                             });
                         }
                     }
-                    // The selection's marker beside the card: a white bar that follows its
-                    // card every frame and slides from the old card to the new one
-                    // (ADR-0237).
+                    // The selection's marker beside the card: a white bar attached to its card
+                    // while the card eases, fading out at the old place and in at the new one
+                    // when the selection or the card jumps (ADR-0237).
                     if selected {
                         let small = matches!(row, Row::Difficulty { .. });
                         let duration = Theme::ns(theme.song_mock.marker_ms);
-                        let motion = &mut self.markers[usize::from(small)];
-                        let natural =
-                            super::card::marker_rect(&area, small, 0.0, 0.0, theme, scale);
-                        let (move_y, stretch) = motion.follow(
+                        let bar = super::card::marker_rect(&area, small, 0.0, 0.0, theme, scale);
+                        let frame = self.markers[usize::from(small)].follow(
                             key,
+                            bar,
                             centre_y,
-                            natural.height,
+                            height,
                             thumbs.now_ns,
                             duration,
-                            layout.clip,
                         );
-                        let bar =
-                            super::card::marker_rect(&area, small, move_y, stretch, theme, scale);
-                        // Drawn after every card, so no plate covers its glow; it is cut by
-                        // the list's mask as the card is, also while it slides, and moves
-                        // with its card's storyboard part.
-                        markers[usize::from(small)] = Some((
-                            bar,
-                            small,
-                            alpha * edge.min(layout.edge_alpha(bar.y, bar.height)),
-                            crate::choreography::song_select_card(
-                                pose.stage,
-                                index.abs_diff(middle),
-                            ),
-                        ));
+                        // Drawn after every card, so no plate covers its glow; cut by the
+                        // list's mask as the card is, and moved with its storyboard part.
+                        let part = crate::choreography::song_select_card(
+                            pose.stage,
+                            index.abs_diff(middle),
+                        );
+                        let mask = |r: &Rect| alpha * edge.min(layout.edge_alpha(r.y, r.height));
+                        markers[2 * usize::from(small)] =
+                            Some((bar, small, mask(&bar) * frame.alpha, part));
+                        if let Some((old, fade)) = frame.old {
+                            markers[2 * usize::from(small) + 1] =
+                                Some((old, small, mask(&old) * fade, part));
+                        }
                     }
                     let x = area.x + theme.song_mock.text_left * scale + text_shift;
                     if matches!(row, Row::Set(_)) {
@@ -2427,6 +2485,8 @@ impl SongSelectView {
         if let Some(art) = thumbs.logo {
             let layout = &self.layout;
             super::corner_logo::push(
+                &mut self.logo_bars,
+                thumbs.now_ns,
                 &mut shape_target.borrow_mut(),
                 art,
                 white,
@@ -3513,7 +3573,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_long_title_is_cut_to_one_line_and_two_when_selected() {
+    fn a_long_title_is_cut_to_one_line() {
         use crate::song_select::{DifficultyRow, SearchSource, SetRow};
         let theme = Theme::default();
         let layout = SongSelectLayout::new(1280.0, 720.0, &theme);
@@ -3548,25 +3608,6 @@ pub(super) mod tests {
         assert!(slot.primary.text.ends_with(long));
         assert_eq!(slot.primary.layout.lines().len(), 1);
         assert!(slot.primary.layout.width() <= slot.avail + 0.01);
-        let one_line = slot.primary.layout.height();
-        // Selected, it takes two lines at a tighter line height, both inside the room.
-        slot.title_lines = 2;
-        SongSelectView::lay_out_title(&mut slot, &mut type_setter, &theme, layout.scale);
-        assert_eq!(slot.primary.layout.lines().len(), 2);
-        assert!(slot.primary.layout.width() <= slot.avail + 0.01);
-        assert!(slot.primary.layout.height() < 2.0 * one_line);
-        // The two lines and the mapper fit the row.
-        let mapper = slot.secondary.layout.height();
-        assert!(
-            slot.primary.layout.height() + mapper <= theme.song_mock.open_height * layout.scale
-        );
-        // A short title stays on one line even when selected, at the normal line height.
-        slot.primary.text.clear();
-        slot.primary.text.push_str("Short");
-        SongSelectView::lay_out_title(&mut slot, &mut type_setter, &theme, layout.scale);
-        assert_eq!(slot.primary.layout.lines().len(), 1);
-        // At the open card's larger size.
-        assert!(slot.primary.layout.height() >= one_line);
     }
 
     #[test]

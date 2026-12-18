@@ -274,33 +274,52 @@ fn the_marker_follows_its_card_and_stays_in_the_list_clip() {
     assert!((moved.height - rest.height - 12.0).abs() < 1e-3);
 }
 
-const BAND: [f32; 2] = [160.0, 1016.0];
-
 #[test]
-fn the_marker_slides_from_the_old_card_to_the_new_one_and_settles() {
+fn the_marker_stays_on_an_easing_card_and_fades_between_places_when_it_jumps() {
     let ms = 1_000_000u64;
-    let duration = 450 * ms;
+    let duration = 200 * ms;
+    let rect = |y: f32| Rect {
+        x: 100.0,
+        y,
+        width: 7.0,
+        height: 60.0,
+    };
     let mut m = MarkerMotion::default();
-    // The first card: it starts where it is.
-    assert_eq!(m.follow(1, 500.0, 50.0, 0, duration, BAND), (0.0, 0.0));
-    assert_eq!(
-        m.follow(1, 500.0, 50.0, 16 * ms, duration, BAND),
-        (0.0, 0.0)
-    );
-    // Another card 100 px down and taller: the marker starts on the old one.
-    let (shift, stretch) = m.follow(2, 600.0, 70.0, 32 * ms, duration, BAND);
-    assert!((shift + 100.0).abs() < 1e-3 && (stretch + 20.0).abs() < 1e-3);
-    // It travels, a spring that may overshoot, and is on the card after the duration.
-    let (mid, _) = m.follow(2, 600.0, 70.0, 32 * ms + 100 * ms, duration, BAND);
-    assert!(mid.abs() < 100.0);
-    assert_eq!(
-        m.follow(2, 600.0, 70.0, 32 * ms + duration, duration, BAND),
-        (0.0, 0.0)
-    );
-    // With the animation off (no duration) it is on the card at once.
+    // The first card: drawn whole, nothing fading.
+    let f = m.follow(1, rect(500.0), 530.0, 104.0, 0, duration);
+    assert_eq!((f.alpha, f.old), (1.0, None));
+    // The card eases down a few pixels per frame: still attached, never fading.
+    for i in 1..10u64 {
+        let y = 500.0 + 6.0 * i as f32;
+        let f = m.follow(1, rect(y), y + 30.0, 104.0, i * 16 * ms, duration);
+        assert_eq!((f.alpha, f.old), (1.0, None), "frame {i}");
+    }
+    // A scroll that moves it far in one frame: the old marker fades out where it was, the
+    // new one in where the card now is.
+    let now = 10 * 16 * ms;
+    let f = m.follow(1, rect(100.0), 130.0, 104.0, now, duration);
+    assert_eq!(f.alpha, 0.0);
+    let (old, fade) = f.old.unwrap();
+    assert_eq!(old.y, 554.0);
+    assert_eq!(fade, 1.0);
+    let half = m.follow(1, rect(100.0), 130.0, 104.0, now + 100 * ms, duration);
+    assert!(half.alpha > 0.4 && half.alpha < 0.6);
+    assert!((half.old.unwrap().1 + half.alpha - 1.0).abs() < 1e-5);
+    let done = m.follow(1, rect(100.0), 130.0, 104.0, now + 200 * ms, duration);
+    assert_eq!((done.alpha, done.old), (1.0, None));
+    // Another card is a jump too, and with the animation off it is at once.
+    let f = m.follow(2, rect(300.0), 330.0, 104.0, now + 216 * ms, duration);
+    assert_eq!(f.alpha, 0.0);
+    assert!(f.old.is_some());
     let mut still = MarkerMotion::default();
-    still.follow(1, 500.0, 50.0, 0, 0, BAND);
-    assert_eq!(still.follow(2, 600.0, 70.0, 16 * ms, 0, BAND), (0.0, 0.0));
+    still.follow(1, rect(500.0), 530.0, 104.0, 0, 0);
+    let f = still.follow(2, rect(100.0), 130.0, 104.0, 16 * ms, 0);
+    assert_eq!((f.alpha, f.old), (1.0, None));
+    // Out of sight for a while, it has no old place to fade from.
+    let mut gone = MarkerMotion::default();
+    gone.follow(1, rect(500.0), 530.0, 104.0, 0, duration);
+    let f = gone.follow(2, rect(100.0), 130.0, 104.0, 500 * ms, duration);
+    assert_eq!(f.old, None);
 }
 
 #[test]
@@ -336,14 +355,15 @@ fn an_open_card_is_a_stack_of_skewed_shapes_with_a_glow_that_breathes() {
         out
     };
     let (quiet, loud) = (shapes(0.0), shapes(1.0));
-    // Shadow, glow, base, art, shade, pattern, outline.
-    assert_eq!(quiet.len(), 7);
+    // Shadow, glow, art, shade, pattern, outline: under full art there is no base, whose
+    // light edge would show as a rim round the darker art.
+    assert_eq!(quiet.len(), 6);
     assert!(quiet.iter().all(|s| s.skew == l.skew));
     assert!(quiet[0].shadow);
     // The pink glow is stronger on the beat than between.
     assert!(loud[1].colour.a > quiet[1].colour.a);
     // The art stays upright on the skew and its texture is the set's.
-    assert!(quiet[3].upright);
+    assert!(quiet[2].upright);
     // A closed card has no glow, pattern or outline.
     let mut closed = Vec::new();
     card::push_card(
@@ -466,42 +486,63 @@ fn the_users_set_and_difficulty_heights_scale_the_mockups_plates() {
 }
 
 #[test]
-fn a_title_that_wraps_grows_the_open_plate_and_the_rows_below_follow() {
-    let l = mockup_layout();
+fn the_base_gives_way_to_the_art_and_the_stripe_is_a_band_of_the_cards_own_shape() {
     let theme = mockup_theme();
-    let (_, filter) = list(&[1, 1, 1]);
-    let one = l.geometry(&filter, 1);
-    let two_layout = l.with_open_lines(2, &theme);
-    let two = two_layout.geometry(&filter, 1);
-    let px = |tokens: f32| tokens * l.scale;
-    // 104 and 128 for the open plate; the gaps are the same; what is below moves down.
-    assert!((px(one.plate(1)) - 104.0).abs() < 0.01);
-    assert!((px(two.plate(1)) - 128.0).abs() < 0.01);
-    assert!((px(two.top(2)) - px(one.top(2)) - 24.0).abs() < 0.01);
-    assert!((px(two.top(1)) - px(one.top(1))).abs() < 1e-4);
-    // Hit testing knows: a point in the new part of the open plate is the open set, and a
-    // point there on the one-line layout is the difficulty below.
-    let y = two_layout.row_y(&two, 1, 0.0) + px(two.plate(1)) - 4.0;
-    let centre = two_layout.row_y(&two, 1, 0.0) + px(two.plate(1)) / 2.0;
-    let x = two_layout.list.x + two_layout.arc_x(centre) + 200.0;
-    assert_eq!(two_layout.row_at(x, y, 0.0, &filter, 1), Some(Row::Set(1)));
-    // The user's heights and one line leave it as it was.
-    assert_eq!(l.with_open_lines(1, &theme).pitches, l.pitches);
+    let l = mockup_layout();
+    let white = super::view::tests::thumb(4, 4);
+    let plate = card::Plate {
+        rect: Rect {
+            x: 1100.0,
+            y: 500.0,
+            width: l.card_width,
+            height: 56.0,
+        },
+        skew: l.skew,
+    };
+    let stack = |kind, art: Option<card::Art>| {
+        let mut out = Vec::new();
+        card::push_card(
+            &mut |s: &slam_render::shape::Shape| out.push(*s),
+            white,
+            &plate,
+            kind,
+            art,
+            0.0,
+            None,
+            &theme,
+            l.scale,
+        );
+        out
+    };
+    let set = |alpha| {
+        stack(
+            card::Kind::Set { open: false },
+            Some(card::Art {
+                region: white,
+                alpha,
+            }),
+        )
+    };
+    // Half-shown art keeps half of the base under it; fully shown, none.
+    assert_eq!(set(1.0).len() + 1, set(0.5).len());
+    assert_eq!(set(0.0).len(), set(0.5).len());
+    // A difficulty's stripe is the card's shape with a band, the same place, radius and skew.
+    let colour = slam_render::Color::rgb(1.0, 0.4, 0.5);
+    let row = stack(card::Kind::Difficulty { open: true, colour }, None);
+    let band = row.last().unwrap();
+    assert_eq!(band.band, theme.song_mock.difficulty_stripe * l.scale);
+    assert_eq!(band.position, [plate.rect.x, plate.rect.y]);
+    assert_eq!(band.size, [plate.rect.width, plate.rect.height]);
+    assert_eq!(band.skew, l.skew);
+    assert_eq!(band.radius, theme.song_mock.card_radius * l.scale);
+    // Only that one shape has a band: no separate bars.
+    assert_eq!(row.iter().filter(|s| s.band > 0.0).count(), 1);
 }
 
 #[test]
-fn the_update_thread_counts_the_lines_the_open_title_takes() {
-    let theme = mockup_theme();
-    let l = mockup_layout();
-    let registry = Arc::new(FontRegistry::with_builtin());
-    let lines = |title: &str| super::measure_open_lines(Arc::clone(&registry), &theme, &l, title);
-    assert_eq!(lines("Cat Loving"), 1);
-    assert_eq!(
-        lines(
-            "A song title that is long enough to wrap onto a second line and then some more words"
-        ),
-        2
-    );
-    // The same room the view lays the title out in.
-    assert!(l.card_width > 0.0);
+fn the_search_and_the_beatmap_card_stand_at_the_same_height() {
+    for (w, h) in [(1920.0, 1080.0), (1280.0, 720.0), (1440.0, 1080.0)] {
+        let l = SongSelectLayout::new(w, h, &Theme::default());
+        assert_eq!(l.search.y, l.info.y, "{w}x{h}");
+    }
 }

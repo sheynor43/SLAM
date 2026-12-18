@@ -313,7 +313,8 @@ pub struct SongMock {
     /// padding, text size, magnifier size and the count's size.
     pub search_reach: f32,
     pub search_right: f32,
-    pub search_top: f32,
+    /// The top of the search box and of the beatmap card, the one offset from the toolbar.
+    pub content_top: f32,
     pub search_height: f32,
     pub search_radius: f32,
     pub search_pad: f32,
@@ -402,8 +403,8 @@ pub struct SongMock {
     pub scrollbar_inset: f32,
     /// How far a card's glow and shadow reach past it.
     pub glow_reach: f32,
-    /// How long the selection marker takes to slide to a new card, ms (scaled by the
-    /// animation setting: instant unless Full).
+    /// How long the selection marker takes to fade between places, ms (scaled by the
+    /// animation setting: instant when off).
     pub marker_ms: f32,
     /// Where the card text's right padding is: a set's title may reach this far from the
     /// card's right edge.
@@ -426,7 +427,6 @@ pub struct SongMock {
     /// The left column: its left edge, top (with the mockup's toolbar in it) and width, and
     /// the scores card's top.
     pub info_left: f32,
-    pub info_top: f32,
     pub info_width: f32,
     pub scores_top: f32,
     /// The beatmap card (ADR-0237): padding, radius, the gaps between its rows, the chips'
@@ -550,8 +550,6 @@ pub struct SongMock {
     pub bar_gain: f32,
     /// How much the live amplitudes of the music are scaled up to fill the bars' range.
     pub bars_gain: f32,
-    /// How far the difficulty stripe stands in from the card's top and bottom.
-    pub stripe_inset: f32,
     /// The footer: the bar's height, its side padding, the gap between its buttons, the
     /// buttons' height, radius, padding and text size.
     pub footer_height: f32,
@@ -573,28 +571,28 @@ impl SongMock {
     pub const DEFAULT: SongMock = SongMock {
         search_reach: units(800.0),
         search_right: units(24.0),
-        search_top: units(58.0),
+        content_top: units(58.0),
         search_height: units(46.0),
         search_radius: units(12.0),
         search_pad: units(16.0),
-        search_font: units(16.0),
+        search_font: typography::BASE,
         search_icon: units(18.0),
         search_gap: units(10.0),
         search_count_room: units(96.0),
-        search_count_font: units(13.5),
+        search_count_font: typography::SM,
         filter_margin: units(8.0),
         filter_gap: units(8.0),
         filter_height: units(34.0),
         filter_radius: units(9.0),
         filter_pad: units(12.0),
-        filter_font: units(14.0),
+        filter_font: typography::MD,
         filter_chevron: units(14.0),
         range_min: units(160.0),
         filter_widths: [units(119.0), units(130.0), units(153.0)],
         range_label: units(52.0),
         range_track: units(5.0),
         range_handle: units(14.0),
-        range_font: units(13.5),
+        range_font: typography::MD,
         range_pad: units(14.0),
         toolbar: units(44.0),
         toolbar_gap: units(2.0),
@@ -617,20 +615,20 @@ impl SongMock {
         skew_degrees: 8.0,
         art_overflow: units(40.0),
         text_left: units(34.0),
-        title_font: units(21.0),
-        open_title_font: units(23.0),
-        artist_font: units(15.5),
-        meta_font: units(12.5),
-        badge_font: units(12.0),
+        title_font: typography::XL,
+        open_title_font: typography::XL,
+        artist_font: typography::BASE,
+        meta_font: typography::SM,
+        badge_font: typography::XS,
         dot_width: units(9.0),
         dot_height: units(14.0),
         dot_gap: units(4.0),
         difficulty_stripe: units(6.0),
-        difficulty_font: units(16.5),
+        difficulty_font: typography::BASE,
         difficulty_star: units(9.0),
         difficulty_star_gap: units(3.0),
-        pp_font: units(15.0),
-        pill_font: units(13.5),
+        pp_font: typography::MD,
+        pill_font: typography::MD,
         pill_pad_x: units(9.0),
         pill_pad_y: units(3.0),
         pill_radius: units(7.0),
@@ -640,7 +638,7 @@ impl SongMock {
         bar_width: units(4.0),
         scrollbar_inset: units(16.0),
         glow_reach: units(30.0),
-        marker_ms: 450.0,
+        marker_ms: 220.0,
         text_right: units(140.0),
         text_margin: units(24.0),
         difficulty_left: units(30.0),
@@ -653,7 +651,6 @@ impl SongMock {
         bars_span: units(95.0),
         bars_width: units(3.2),
         info_left: units(28.0),
-        info_top: units(66.0),
         info_width: units(560.0),
         scores_top: units(404.0),
         info_pad_x: units(22.0),
@@ -673,11 +670,11 @@ impl SongMock {
         info_label_width: units(34.0),
         info_value_width: units(40.0),
         info_bar_gap: units(12.0),
-        info_title_font: units(30.0),
-        info_artist_font: units(17.0),
-        info_detail_font: units(13.5),
-        info_diff_font: units(17.0),
-        info_mapper_font: units(14.0),
+        info_title_font: typography::XXL,
+        info_artist_font: typography::LG,
+        info_detail_font: typography::MD,
+        info_diff_font: typography::BASE,
+        info_mapper_font: typography::SM,
         scores_gap: units(16.0),
         scores_pad_x: units(16.0),
         scores_pad_top: units(14.0),
@@ -686,11 +683,11 @@ impl SongMock {
         score_row: units(64.0),
         score_row_gap: units(8.0),
         score_rank: units(40.0),
-        score_name_font: units(15.0),
-        score_sub_font: units(12.5),
-        score_points_font: units(19.0),
-        score_pp_font: units(12.0),
-        mod_badge_font: units(10.5),
+        score_name_font: typography::BASE,
+        score_sub_font: typography::SM,
+        score_points_font: typography::LG,
+        score_pp_font: typography::SM,
+        mod_badge_font: typography::XS,
         shadow_card: Shadow::px(22.0, 8.0, 0.45),
         shadow_open: Shadow::px(26.0, 10.0, 0.5),
         shadow_search: [Shadow::px(24.0, 8.0, 0.55), Shadow::px(6.0, 2.0, 0.4)],
@@ -755,15 +752,14 @@ impl SongMock {
         bar_alpha: 0.25,
         bar_gain: 0.35,
         bars_gain: 4.0,
-        stripe_inset: units(4.0),
         footer_height: units(64.0),
         footer_pad: units(22.0),
         footer_gap: units(10.0),
         button_height: units(42.0),
         button_radius: units(10.0),
         button_pad: units(18.0),
-        button_font: units(15.5),
-        key_font: units(11.5),
+        button_font: typography::BASE,
+        key_font: typography::XS,
         footer_back_width: units(72.0),
         footer_action_width: units(130.0),
         footer_mods_width: units(138.0),
@@ -2387,7 +2383,8 @@ impl Theme {
             Animations::Off => INSTANT_MS,
             Animations::Full | Animations::Reduced => ms / speed,
         };
-        t.song_mock.marker_ms = if mode == Animations::Full {
+        // The marker only fades, so reduced animations keep it.
+        t.song_mock.marker_ms = if mode != Animations::Off {
             t.song_mock.marker_ms / speed
         } else {
             INSTANT_MS

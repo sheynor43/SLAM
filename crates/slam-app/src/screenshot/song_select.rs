@@ -61,6 +61,8 @@ struct Variant {
     frames: u32,
     /// Typed into the search, then its middle selected.
     search: &'static str,
+    /// The frame at which the selection moves to the next set (0: never).
+    flip_at: u32,
 }
 
 /// What the filter row shows.
@@ -91,6 +93,7 @@ const fn staged(name: &'static str, stage: Stage) -> Variant {
         shot: Shot::Plain,
         frames: MOVING_FRAMES,
         search: "",
+        flip_at: 0,
     }
 }
 
@@ -105,7 +108,7 @@ const fn entering(name: &'static str, ms: f32) -> Variant {
     )
 }
 
-const VARIANTS: [Variant; 20] = [
+const VARIANTS: [Variant; 21] = [
     // Next to `docs/design/mockups/songselect.png` pixel for pixel.
     Variant {
         name: "mockup-scale",
@@ -137,6 +140,7 @@ const VARIANTS: [Variant; 20] = [
         shot: Shot::Plain,
         frames: MOVING_FRAMES,
         search: "",
+        flip_at: 0,
     },
     Variant {
         name: "thumbnail-left",
@@ -152,6 +156,7 @@ const VARIANTS: [Variant; 20] = [
         shot: Shot::Plain,
         frames: MOVING_FRAMES,
         search: "",
+        flip_at: 0,
     },
     Variant {
         name: "ru",
@@ -167,6 +172,7 @@ const VARIANTS: [Variant; 20] = [
         shot: Shot::Plain,
         frames: MOVING_FRAMES,
         search: "",
+        flip_at: 0,
     },
     Variant {
         name: "long-titles",
@@ -182,6 +188,7 @@ const VARIANTS: [Variant; 20] = [
         shot: Shot::Plain,
         frames: MOVING_FRAMES,
         search: "",
+        flip_at: 0,
     },
     Variant {
         name: "hotkey-hints",
@@ -197,6 +204,7 @@ const VARIANTS: [Variant; 20] = [
         shot: Shot::Plain,
         frames: MOVING_FRAMES,
         search: "",
+        flip_at: 0,
     },
     Variant {
         name: "no-pattern-no-art",
@@ -212,6 +220,7 @@ const VARIANTS: [Variant; 20] = [
         shot: Shot::Plain,
         frames: MOVING_FRAMES,
         search: "",
+        flip_at: 0,
     },
     Variant {
         name: "filters-collections-open",
@@ -240,6 +249,12 @@ const VARIANTS: [Variant; 20] = [
         language: "ru",
         shot: Shot::Collections,
         frames: 3,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "collapsing",
+        frames: 24,
+        flip_at: 20,
         ..staged("", Stage::Rest)
     },
     Variant {
@@ -333,6 +348,7 @@ struct State {
     now_ns: u64,
     moved: u32,
     frames: u32,
+    flip_at: u32,
     stage: Stage,
 }
 
@@ -385,10 +401,6 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
         screen.detail_stats().as_ref(),
     );
     let layout = layout.with_chip_rows(rows, &theme);
-    let lines = screen.selected_title().map_or(1, |(_, title)| {
-        slam_ui::song_select::measure_open_lines(Arc::clone(&registry), &theme, &layout, title)
-    });
-    let layout = layout.with_open_lines(lines, &theme);
     if !variant.search.is_empty() {
         use slam_ui::song_select::SongSelectInput as I;
         use slam_ui::widgets::EditKey;
@@ -459,6 +471,7 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
         now_ns: 0,
         moved: 0,
         frames: variant.frames,
+        flip_at: variant.flip_at,
         stage: variant.stage,
     };
     let deadline = Instant::now() + LOAD_TIMEOUT;
@@ -502,6 +515,10 @@ impl State {
         if self.moved < self.frames {
             self.moved += 1;
             self.now_ns += FRAME_NS;
+            if self.flip_at != 0 && self.moved == self.flip_at {
+                self.screen
+                    .input(slam_ui::song_select::SongSelectInput::Right, &self.layout);
+            }
             self.screen.tick(self.now_ns, &self.layout);
             let audio = LogoAudio {
                 track_ms: None,

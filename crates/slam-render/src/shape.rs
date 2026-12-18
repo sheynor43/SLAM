@@ -78,7 +78,7 @@ pub enum ShapeKind {
     #[default]
     Rect = 0,
     /// A rounded rectangle that draws only its pattern, in its colour: a layer of floating
-    /// triangles over another shape.
+    /// triangles over another shape. Without a pattern it is how a [`Shape::band`] is drawn.
     PatternLayer = 1,
     /// A five-pointed star, point up, filling the smaller side.
     Star = 2,
@@ -177,6 +177,12 @@ pub struct Shape {
     pub kind: ShapeKind,
     /// The colour across the shape, if not even (ADR-0136).
     pub gradient: Option<Gradient>,
+    /// Width in pixels of a band along the shape's left edge, inside it: then the shape is
+    /// only that band, an accent strip that follows the rounded corners and the skew (a
+    /// difficulty's colour on its card, a notification's kind). 0: none. Takes the place of
+    /// the outline, the pattern and the kind (the band is a rounded rectangle's); a glow
+    /// ignores it. A gradient or texture still spans the whole shape.
+    pub band: f32,
     /// The texture stays upright on a skewed shape: `uv` spans the shape's bounding box
     /// and the skewed edges cut it, instead of the texture leaning with the shape
     /// (thumbnails, ADR-0167).
@@ -212,6 +218,7 @@ impl Shape {
             pattern_seed: 0,
             kind: ShapeKind::Rect,
             gradient: None,
+            band: 0.0,
         }
     }
 
@@ -396,14 +403,28 @@ impl ShapeBatch {
         if !(w > 0.0 && h > 0.0) {
             return;
         }
+        let glow = shape.glow.max(0.0);
+        // A band is a pattern layer without a pattern, its width in the outline's place
+        // (the shader draws the band there).
+        let band = glow <= 0.0 && shape.band > 0.0;
+        // A pattern layer whose pattern rounds to nothing draws nothing; left out, so only a
+        // band takes that encoding.
+        if !band
+            && glow <= 0.0
+            && shape.kind == ShapeKind::PatternLayer
+            && unpack_effects(pack_effects(0.0, shape.pattern, 0, ShapeKind::Rect)).1 == 0.0
+        {
+            return;
+        }
         self.extend(shape.texture, shape.blend, 1);
         let half = [w * 0.5, h * 0.5];
         let centre = [shape.position[0] + half[0], shape.position[1] + half[1]];
         let radius = shape.radius.clamp(0.0, half[0].min(half[1]));
-        let glow = shape.glow.max(0.0);
         let shadow = shape.shadow && glow > 0.0;
         let edge = if glow > 0.0 {
             -glow
+        } else if band {
+            shape.band
         } else {
             shape.outline.max(0.0)
         };
@@ -424,13 +445,17 @@ impl ShapeBatch {
                 shape.sheen,
                 if shadow {
                     1.0
-                } else if glow > 0.0 {
+                } else if glow > 0.0 || band {
                     0.0
                 } else {
                     shape.pattern
                 },
                 shape.pattern_seed,
-                shape.kind,
+                if band {
+                    ShapeKind::PatternLayer
+                } else {
+                    shape.kind
+                },
             ),
             // A shadow's drop does not drift.
             if shadow {
@@ -804,6 +829,55 @@ mod tests {
         assert_eq!(v[0].colour, v[1].colour);
         assert_eq!(v[2].colour, v[3].colour);
         assert!(v[0].colour[3] > v[3].colour[3]);
+    }
+
+    #[test]
+    fn a_band_is_a_pattern_layer_without_a_pattern_and_its_width_in_the_outlines_place() {
+        let mut batch = ShapeBatch::new();
+        batch.push_shape(&Shape {
+            band: 6.0,
+            outline: 2.0,
+            pattern: 0.8,
+            radius: 12.0,
+            skew: -0.14,
+            ..shape([0.0, 0.0], [300.0, 56.0])
+        });
+        let v = batch.vertices();
+        // The band's width takes the outline's place; the pattern is left out.
+        assert_eq!(v[0].params[1], 6.0);
+        let (_, pattern, _, kind) = unpack_effects(v[0].params[2]);
+        assert_eq!((pattern, kind), (0.0, ShapeKind::PatternLayer));
+        // A glow keeps its own meaning: the band does not apply to it.
+        batch.clear();
+        batch.push_shape(&Shape {
+            band: 6.0,
+            glow: 10.0,
+            ..shape([0.0, 0.0], [300.0, 56.0])
+        });
+        let v = batch.vertices();
+        assert!(v[0].params[1] < 0.0);
+        assert_eq!(unpack_effects(v[0].params[2]).3, ShapeKind::Rect);
+        // A pattern layer whose pattern rounds to nothing is left out, so that encoding
+        // stays the band's.
+        batch.clear();
+        batch.push_shape(&Shape {
+            kind: ShapeKind::PatternLayer,
+            pattern: 0.001,
+            outline: 3.0,
+            ..shape([0.0, 0.0], [300.0, 56.0])
+        });
+        assert!(batch.vertices().is_empty());
+        assert!(batch.batches().is_empty());
+        // A band on a star is a rounded rectangle's band.
+        batch.push_shape(&Shape {
+            kind: ShapeKind::Star,
+            band: 4.0,
+            ..shape([0.0, 0.0], [40.0, 40.0])
+        });
+        assert_eq!(
+            unpack_effects(batch.vertices()[0].params[2]).3,
+            ShapeKind::PatternLayer
+        );
     }
 
     #[test]
