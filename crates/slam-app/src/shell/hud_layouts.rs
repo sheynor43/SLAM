@@ -193,6 +193,7 @@ impl ShellState {
     /// layout to offer (ADR-0198). On the player's action only.
     pub(super) fn offer_lazer_layout(&mut self) {
         self.layouts.lazer_offer = None;
+        self.notifications.invalidate();
         let settings = self.editing.as_ref().unwrap_or(&self.settings);
         let Some(skin) = settings.skin.name.clone() else {
             return;
@@ -203,6 +204,12 @@ impl ShellState {
             return;
         };
         self.layouts_link.send(Request::OfferLazer { dir, skin });
+    }
+
+    pub(super) fn notification_layout_offer(&self) -> bool {
+        self.layouts.lazer_offer.as_ref().is_some_and(|(_, skin)| {
+            self.live_settings().skin.name.as_deref() == Some(skin.as_str())
+        })
     }
 
     /// A press on the offer toast: imports the offered layout (ADR-0198). Returns whether
@@ -237,9 +244,13 @@ impl ShellState {
                 }
                 // A press on the toast shows the file (ADR-0197).
                 Reply::Exported(path) => {
-                    self.toast
-                        .show_variant(crate::import::TOAST_LAYOUT_EXPORTED, now_ns);
-                    self.toast_path = Some(path);
+                    self.show_file_notice(
+                        crate::import::TOAST_LAYOUT_EXPORTED,
+                        None,
+                        path,
+                        false,
+                        now_ns,
+                    );
                 }
                 Reply::Listed { entries, select } => self.take_layout_list(entries, select),
                 // Offered only while the skin is still the one chosen (ADR-0198).
@@ -247,8 +258,7 @@ impl ShellState {
                     let settings = self.editing.as_ref().unwrap_or(&self.settings);
                     if settings.skin.name.as_deref() == Some(skin.as_str()) {
                         self.layouts.lazer_offer = Some((dir, skin));
-                        self.toast
-                            .show_variant(crate::import::TOAST_LAYOUT_OFFER, now_ns);
+                        self.show_notice(crate::import::TOAST_LAYOUT_OFFER, now_ns);
                     }
                 }
                 Reply::NoLazerLayout => {}
@@ -259,12 +269,10 @@ impl ShellState {
                     }
                     self.set_active_layout(id.as_str().to_owned());
                     self.take_layout_list(entries, Some(id));
-                    self.toast
-                        .show_variant(crate::import::TOAST_LAYOUT_IMPORTED, now_ns);
+                    self.show_notice(crate::import::TOAST_LAYOUT_IMPORTED, now_ns);
                 }
                 Reply::LazerFailed => {
-                    self.toast
-                        .show_variant(crate::import::TOAST_IMPORT_FAILED, now_ns);
+                    self.show_notice(crate::import::TOAST_IMPORT_FAILED, now_ns);
                 }
                 Reply::NameTaken => {
                     if let AppScreen::HudLayouts(screen) = self.stack.top_mut() {

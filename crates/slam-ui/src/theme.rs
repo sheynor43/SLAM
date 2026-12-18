@@ -479,13 +479,17 @@ pub struct Theme {
     /// How much an active mod tile darkens its column's colour (lazer's `Darken(0.3)` on the
     /// panel, stronger here so the white text reads on every colour).
     pub mod_tile_active_darken: f32,
-    /// The replay toast (ADR-0154): its size, the accent strip on its left, how long it
-    /// slides in and out and how long it stays.
+    /// The replay toast (ADR-0154): its size, padding, accent strip, transition distance,
+    /// animation durations and time on screen.
     pub toast_width: f32,
     pub toast_height: f32,
+    pub toast_pad: f32,
+    /// Distance a toast drops in or moves up as it leaves.
+    pub toast_transition_distance: f32,
     pub toast_strip: f32,
     pub toast_in_ms: f32,
     pub toast_out_ms: f32,
+    pub toast_return_ms: f32,
     pub toast_show_ms: f32,
     /// The toast's action button (a plate on its right): its size, the gap to the text it
     /// widens the toast by, and the plate's fills.
@@ -628,6 +632,9 @@ pub struct Theme {
     pub settings_badge_ms: f32,
     pub settings_badge_from: f32,
     pub settings_badge_bump: f32,
+    /// The unread notification badge's breathing brightness in the full animation mode.
+    pub notification_badge_pulse_ms: f32,
+    pub notification_badge_pulse_depth: f32,
     /// A slider's grab: the knob's ring fades in `slider_grab_ms`. On
     /// release, after `slider_chip_delay_ms`, the value chip pops by `slider_chip_pop` of its
     /// size (0 when reduced) and lights up in the accent for `slider_chip_ms`.
@@ -1072,6 +1079,7 @@ pub struct Theme {
     /// The meters' colours in [`crate::volume::Meter::ALL`] order: the master's is the
     /// scheme's accent.
     pub volume_tints: [Color; 4],
+    pub volume_muted_tint: Color,
     /// Sparks of a change: milliseconds one lives at most, its speed (reference pixels per
     /// second) and size (reference pixels) at most, and how many a full-strength burst sends.
     pub volume_spark_ms: f32,
@@ -1454,15 +1462,18 @@ impl Theme {
             results_scroll_ms: 200.0,
             song_footer_away_ms: 250.0,
             toast_width: 300.0,
-            toast_height: 56.0,
-            toast_strip: 5.0,
-            toast_in_ms: 400.0,
-            toast_out_ms: 250.0,
+            toast_height: 84.0,
+            toast_pad: 18.0,
+            toast_transition_distance: 34.0 * 768.0 / 1080.0,
+            toast_strip: 4.0 * 768.0 / 1080.0,
+            toast_in_ms: 280.0,
+            toast_out_ms: 220.0,
+            toast_return_ms: 180.0,
             toast_show_ms: 5000.0,
-            toast_action_width: 112.0,
-            toast_action_height: 28.0,
-            toast_action_gap: 12.0,
-            toast_icon: 18.0,
+            toast_action_width: 144.0,
+            toast_action_height: 42.0,
+            toast_action_gap: 16.0,
+            toast_icon: 24.0,
             toast_action_fill: alpha(p.bg[3], 1.0),
             toast_action_hover_fill: alpha(lighter(p.bg[3], 0.12), 1.0),
             mod_tile_active_darken: 1.2,
@@ -1507,6 +1518,8 @@ impl Theme {
             settings_badge_ms: 220.0,
             settings_badge_from: 0.6,
             settings_badge_bump: 0.25,
+            notification_badge_pulse_ms: 1600.0,
+            notification_badge_pulse_depth: 0.32,
             slider_grab_ms: 120.0,
             slider_chip_delay_ms: 80.0,
             slider_chip_ms: 250.0,
@@ -1787,16 +1800,16 @@ impl Theme {
             volume_in_ms: 250.0,
             volume_out_ms: 200.0,
             volume_value_ms: 400.0,
-            volume_select_ms: 500.0,
+            volume_select_ms: 200.0,
             volume_select_scale: 1.04,
-            // Lazer's `BlueDarker` for the effects and the music, a lighter and a violet one
-            // so that the four differ.
+            // One distinct colour for each of the four meters (ADR-0210).
             volume_tints: [
-                Color::rgb(0.35, 0.78, 0.88),
-                Color::rgb(0.133, 0.6, 0.733),
+                hex(0xffc65c),
+                Color::rgb(0.35, 0.72, 0.95),
                 p.primary,
-                Color::rgb(0.55, 0.45, 0.95),
+                hex(0xff6fb8),
             ],
+            volume_muted_tint: lighter(p.bg[4], 0.30),
             volume_spark_ms: 650.0,
             volume_spark_speed: 150.0,
             volume_spark_size: 4.0,
@@ -1876,6 +1889,7 @@ impl Theme {
             song_board_ms,
             toast_in_ms,
             toast_out_ms,
+            toast_return_ms,
             song_info_transition_ms,
             song_info_text_fade_ms,
             mod_panel_in_ms,
@@ -1938,6 +1952,7 @@ impl Theme {
             row_fade_ms,
             changed_dot_ms,
             settings_badge_ms,
+            notification_badge_pulse_ms,
             slider_grab_ms,
             slider_chip_delay_ms,
             slider_chip_ms,

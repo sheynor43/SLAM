@@ -672,11 +672,13 @@ pub enum Icon {
     Playlist,
     /// Six dots to drag by.
     Handle,
+    /// Speaker with a cross, for muted audio output.
+    AudioMuted,
 }
 
 impl Icon {
     /// Every icon, by glyph id.
-    pub const ALL: [Icon; 58] = [
+    pub const ALL: [Icon; 59] = [
         Icon::Audio,
         Icon::Offset,
         Icon::Keys,
@@ -735,6 +737,7 @@ impl Icon {
         Icon::Queue,
         Icon::Playlist,
         Icon::Handle,
+        Icon::AudioMuted,
     ];
 
     /// The glyph id of this icon.
@@ -839,6 +842,10 @@ impl Icon {
                 c.ring(16.5, 17.0, 2.5);
             }
             Icon::Handle => c.path("M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"),
+            Icon::AudioMuted => {
+                c.path("M4 9v6h4l5 4V5L8 9z");
+                c.path("M16.5 9.5l5 5M21.5 9.5l-5 5");
+            }
         }
         c
     }

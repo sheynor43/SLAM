@@ -198,16 +198,9 @@ pub struct LoaderLink {
 }
 
 impl LoaderLink {
-    /// The path of a replay the loader saved since the last call, if any; the newest when
-    /// several were, the older ones freed back on the loader. Does not allocate.
+    /// Takes the next saved replay so each save can have its own notification.
     pub fn saved_replay(&mut self) -> Option<PathBuf> {
-        let mut newest = None;
-        while let Ok(path) = self.saved.pop() {
-            if let Some(older) = newest.replace(path) {
-                self.free(Trash::Path(older));
-            }
-        }
-        newest
+        self.saved.pop().ok()
     }
 
     /// Asks for a play of `map` with samples at `sample_rate`; `false` if too many
@@ -651,10 +644,10 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_saved_replay_is_taken_and_older_ones_go_back() {
+    fn every_saved_replay_is_taken_in_order() {
         let (requests, _request_rx) = rtrb::RingBuffer::new(RING);
         let (_result_tx, results) = rtrb::RingBuffer::new(RING);
-        let (trash, mut trash_rx) = rtrb::RingBuffer::<Trash>::new(TRASH);
+        let (trash, _trash_rx) = rtrb::RingBuffer::<Trash>::new(TRASH);
         let (mut saved_tx, saved) = rtrb::RingBuffer::<PathBuf>::new(RING);
         let mut link = LoaderLink {
             requests,
@@ -666,15 +659,9 @@ mod tests {
         for name in ["a.osr", "b.osr", "c.osr"] {
             saved_tx.push(PathBuf::from(name)).unwrap();
         }
-        assert_eq!(link.saved_replay(), Some(PathBuf::from("c.osr")));
-        let mut freed = Vec::new();
-        while let Ok(trash) = trash_rx.pop() {
-            match trash {
-                Trash::Path(path) => freed.push(path),
-                _ => panic!("not a path"),
-            }
+        for name in ["a.osr", "b.osr", "c.osr"] {
+            assert_eq!(link.saved_replay(), Some(PathBuf::from(name)));
         }
-        assert_eq!(freed, [PathBuf::from("a.osr"), PathBuf::from("b.osr")]);
         assert_eq!(link.saved_replay(), None);
     }
 }

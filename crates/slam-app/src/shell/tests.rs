@@ -2927,12 +2927,12 @@ fn alt_wheel_shows_the_volume_overlay_then_changes_the_master_volume() {
 }
 
 #[test]
-fn the_wheel_without_alt_is_left_to_the_screens() {
+fn the_wheel_without_alt_changes_volume_on_the_main_menu() {
     let mut s = state();
     let mut snap = ShellSnapshot::default();
-    s.tick(MS, &[wheel(1.0)], &mut snap);
-    assert!(!snap.volume.visible);
-    assert_eq!(s.settings().audio.master_volume, 1.0);
+    s.tick(MS, &[wheel(-1.0)], &mut snap);
+    assert!(snap.volume.visible);
+    assert_eq!(s.settings().audio.master_volume, 0.99);
 }
 
 #[test]
@@ -2986,7 +2986,7 @@ fn the_wheel_over_a_shown_meter_changes_it() {
         &[key(KEY_LEFT_ALT), wheel(1.0), key_up(KEY_LEFT_ALT)],
         &mut snap,
     );
-    let layout = s.volume_layout();
+    let layout = s.volume_layout(300 * MS);
     let [x, y] = layout.meters[slam_ui::volume::Meter::Effects.index()]
         .card
         .centre();
@@ -3003,14 +3003,12 @@ fn the_wheel_over_a_shown_meter_changes_it() {
 }
 
 #[test]
-fn the_volume_overlay_stands_at_the_edge_the_settings_say() {
+fn the_volume_overlay_uses_the_rings_layout_by_default() {
     let mut s = state();
-    let mut settings = s.settings().clone();
-    settings.general.volume_overlay = slam_ui::volume::Edge::Bottom;
-    s = s.with_settings(settings);
     let mut snap = ShellSnapshot::default();
     s.tick(MS, &[], &mut snap);
-    assert_eq!(snap.volume.edge, slam_ui::volume::Edge::Bottom);
+    assert_eq!(snap.volume.edge, slam_ui::volume::Edge::Left);
+    assert_eq!(snap.volume.style, slam_ui::volume::MeterStyle::Rings);
 }
 
 fn wheel_xy(x: f32, y: f32) -> InputEvent {
@@ -3125,16 +3123,31 @@ fn a_saved_replay_shows_a_toast_that_takes_its_click() {
             button: MouseButton::Left,
             down: true,
         }),
+        mouse(InputKind::MouseButton {
+            button: MouseButton::Left,
+            down: false,
+        }),
     ];
-    s.tick(4, &click, &mut snap);
+    s.tick(500 * MS, &click, &mut snap);
     assert!(!snap.toast.visible);
     // The main menu under it did not take the click.
     assert!(matches!(s.stack().top(), AppScreen::Menu(_)));
     // It goes by itself after its time.
-    s.replay_saved(PathBuf::from("/r/c.osr"), 10);
+    s.replay_saved(PathBuf::from("/r/c.osr"), 600 * MS);
     let show = (Theme::default().toast_show_ms as u64 + 1) * 1_000_000;
-    s.tick(10 + show, &[], &mut snap);
+    s.tick(
+        600 * MS + 1,
+        &[mouse(InputKind::MouseMove { x: 0.0, y: 0.0 })],
+        &mut snap,
+    );
+    s.tick(600 * MS + show, &[], &mut snap);
     assert!(!snap.toast.visible);
+    assert!(
+        s.notifications
+            .history
+            .get(s.notifications.toast_id)
+            .is_some()
+    );
 }
 
 /// The export toast has a "Show in folder" button: a click on it hides the toast and does not
@@ -3149,13 +3162,22 @@ fn the_skin_export_toast_has_a_button_that_takes_its_click() {
     assert!(snap.toast.visible && snap.toast.action);
     let layout = s.toast_layout();
     let [x, y] = layout.action.expect("the button").centre();
-    s.tick(3, &[mouse(InputKind::MouseMove { x, y })], &mut snap);
+    s.tick(500 * MS, &[mouse(InputKind::MouseMove { x, y })], &mut snap);
     assert!(snap.toast.action_hover);
     let press = mouse(InputKind::MouseButton {
         button: MouseButton::Left,
         down: true,
     });
-    s.tick(4, &[press], &mut snap);
+    s.tick(501 * MS, &[press], &mut snap);
+    assert!(snap.toast.visible);
+    s.tick(
+        502 * MS,
+        &[mouse(InputKind::MouseButton {
+            button: MouseButton::Left,
+            down: false,
+        })],
+        &mut snap,
+    );
     assert!(!snap.toast.visible);
     assert!(matches!(s.stack().top(), AppScreen::Menu(_)));
 }

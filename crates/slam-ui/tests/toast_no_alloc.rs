@@ -91,3 +91,64 @@ fn a_toast_with_a_button_pushes_and_follows_the_pointer_without_allocating() {
         }
     });
 }
+
+#[test]
+fn prepared_notification_cards_draw_and_scroll_without_allocating() {
+    use slam_ui::notifications::{
+        NotificationContent, NotificationGroup, NotificationItem, NotificationKind,
+        NotificationLabels, NotificationPanel, NotificationView,
+    };
+    let theme = Theme::default();
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
+    let labels = NotificationLabels {
+        title: "Notifications".into(),
+        clear: "Clear all".into(),
+        empty: "Nothing here".into(),
+        groups: ["In progress".into(), "Today".into(), "Earlier".into()],
+    };
+    let items = (0..20)
+        .map(|id| NotificationItem {
+            id,
+            group: NotificationGroup::Today,
+            title: "Screenshot saved".into(),
+            body: "An exceptionally long file name that wraps over several lines".into(),
+            time: "12:45".into(),
+            action: Some("Show in folder".into()),
+            read: false,
+            kind: NotificationKind::Success,
+            icon: None,
+            progress: None,
+        })
+        .collect();
+    let content =
+        NotificationContent::prepare(items, labels, registry, &theme, 1280.0, 720.0, 40.0);
+    let mut panel = NotificationPanel::new();
+    panel.open(1, &theme);
+    panel.replace_content(None, &content, 1, &theme);
+    let view = NotificationView::new(theme);
+    let mut shapes = ShapeBatch::with_capacity(256);
+    let mut text = SpriteBatch::with_capacity(4096);
+    let mut frame = |now_ns| {
+        shapes.clear();
+        text.clear();
+        panel.wheel(-80.0, &content, now_ns, &theme);
+        panel.pointer_at([1110.0, 330.0], &content, now_ns, &theme);
+        view.push(
+            &mut shapes,
+            &mut text,
+            &mut glyphs,
+            &panel.frame(now_ns, &theme, &content),
+            &content,
+            now_ns,
+            white(),
+        );
+    };
+    frame(1_000_000_000);
+    frame(2_000_000_000);
+    assert_no_alloc(|| {
+        for i in 0..10 {
+            frame(3_000_000_000 + i * 100_000_000);
+        }
+    });
+}

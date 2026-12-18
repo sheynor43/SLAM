@@ -72,18 +72,7 @@ impl ShellState {
 
     /// Shows the toast `variant` whose hint line is `text`.
     fn skin_toast(&mut self, variant: u8, text: &str, now_ns: u64) {
-        self.toast_text = slam_ui::toast::ToastText {
-            key: self.toast_text.key.wrapping_add(1),
-            text: Arc::from(text),
-        };
-        self.toast.show_dynamic(variant, now_ns);
-    }
-
-    /// [`Self::skin_toast`] with the "Show in folder" button.
-    fn skin_toast_action(&mut self, variant: u8, text: &str, now_ns: u64) {
-        self.skin_toast(variant, text, now_ns);
-        self.toast.show_dynamic_action(variant, now_ns);
-        self.toast.mark_success();
+        self.show_dynamic_notice(variant, text.to_owned(), now_ns);
     }
 
     fn skin_failed(&mut self, reason: &str, now_ns: u64) {
@@ -219,8 +208,13 @@ impl ShellState {
         let text = self.localizer.as_ref().map_or_else(String::new, |l| {
             l.format("skin-exported-where", Some(&args)).into_owned()
         });
-        self.skin_toast_action(crate::import::TOAST_SKIN_EXPORTED, &text, now_ns);
-        self.toast_path = Some(file);
+        self.show_file_notice(
+            crate::import::TOAST_SKIN_EXPORTED,
+            Some(text),
+            file,
+            true,
+            now_ns,
+        );
     }
 
     /// Takes what the skins thread finished.

@@ -22,6 +22,7 @@ static FILE_LOCK: Mutex<()> = Mutex::new(());
 /// The update thread's end: sends settings to be saved. Never blocks or allocates.
 pub struct SaveLink {
     requests: rtrb::Producer<Box<Settings>>,
+    files: rtrb::Producer<(PathBuf, Vec<u8>)>,
     saver: Thread,
 }
 
@@ -36,14 +37,25 @@ impl SaveLink {
             Err(rtrb::PushError::Full(settings)) => Err(settings),
         }
     }
+    /// A profile data file such as the notification history, written independently of audio.
+    pub fn request_file(&mut self, path: PathBuf, bytes: Vec<u8>) -> bool {
+        if self.files.push((path, bytes)).is_ok() {
+            self.saver.unpark();
+            true
+        } else {
+            false
+        }
+    }
 }
 
 /// A link whose requests the caller reads, for tests of the sending side.
 #[cfg(test)]
 pub fn detached(capacity: usize) -> (SaveLink, rtrb::Consumer<Box<Settings>>) {
     let (requests, consumer) = rtrb::RingBuffer::new(capacity);
+    let (files, _) = rtrb::RingBuffer::new(capacity);
     let link = SaveLink {
         requests,
+        files,
         saver: std::thread::current(),
     };
     (link, consumer)
@@ -67,6 +79,7 @@ impl Saver {
 /// Starts a saver writing to `path`.
 pub fn spawn(path: PathBuf) -> std::io::Result<(SaveLink, Saver)> {
     let (producer, mut consumer) = rtrb::RingBuffer::<Box<Settings>>::new(RING);
+    let (files, mut file_requests) = rtrb::RingBuffer::<(PathBuf, Vec<u8>)>::new(RING);
     let stop = Arc::new(AtomicBool::new(false));
     let thread = {
         let stop = Arc::clone(&stop);
@@ -81,6 +94,11 @@ pub fn spawn(path: PathBuf) -> std::io::Result<(SaveLink, Saver)> {
                             tracing::warn!("settings: {e}");
                         }
                     }
+                    while let Ok((path, bytes)) = file_requests.pop() {
+                        if let Err(e) = crate::atomic_file::write(&path, &bytes) {
+                            tracing::warn!("{}: not saved: {e}", path.display());
+                        }
+                    }
                     // The link going away (an early return of the window) also ends it.
                     if stopping {
                         return;
@@ -91,6 +109,7 @@ pub fn spawn(path: PathBuf) -> std::io::Result<(SaveLink, Saver)> {
     };
     let link = SaveLink {
         requests: producer,
+        files,
         saver: thread.thread().clone(),
     };
     Ok((link, Saver { thread, stop }))
@@ -124,4 +143,22 @@ pub fn write_songs(path: &Path, songs: &Path) -> Result<(), String> {
     }
     on_disk.settings.paths.songs = Some(songs.to_path_buf());
     file::save(path, &on_disk.settings).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    #[test]
+    fn profile_file_requests_finish_in_order() {
+        let root = std::env::temp_dir().join(format!("slam-profile-saver-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("notifications.json");
+        let (mut link, saver) = spawn(root.join("slam.toml")).unwrap();
+        assert!(link.request_file(path.clone(), b"first".to_vec()));
+        assert!(link.request_file(path.clone(), b"second".to_vec()));
+        saver.finish();
+        assert_eq!(std::fs::read(path).unwrap(), b"second");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

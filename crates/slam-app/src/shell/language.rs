@@ -222,6 +222,13 @@ pub fn volume_labels(localizer: &Localizer) -> VolumeLabels {
     let text = |key: &str| localizer.format(key, None).into_owned();
     VolumeLabels {
         meters: Meter::ALL.map(|m| text(m.label_key())),
+        pill_meters: [
+            "volume-pill-hitsounds",
+            "volume-pill-effects",
+            "volume-pill-master",
+            "volume-pill-music",
+        ]
+        .map(text),
         max: text("volume-meter-max"),
         muted: text("volume-meter-muted"),
     }

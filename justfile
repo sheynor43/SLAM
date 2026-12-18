@@ -95,3 +95,8 @@ i18n *ARGS:
 # Рисует экраны интерфейса с тестовыми данными в PNG без окна: target/tmp/ui-preview
 ui-preview:
     {{lp}} cargo run -p slam-app -- ui-preview --out target/tmp/ui-preview --any-renderer
+
+# Центр уведомлений и громкость, кадры en/ru в 1920x1080
+notification-volume-shots:
+    {{lp}} cargo run -p slam-app -- ui-preview --size 1920x1080 --language en --out target/tmp/notification-volume-shots/en --any-renderer --prefix notifications --prefix toast --prefix volume-rings --prefix volume-pill
+    {{lp}} cargo run -p slam-app -- ui-preview --size 1920x1080 --language ru --out target/tmp/notification-volume-shots/ru --any-renderer --prefix notifications --prefix toast --prefix volume-rings --prefix volume-pill
