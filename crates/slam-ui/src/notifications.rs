@@ -3,7 +3,12 @@
 
 use std::sync::Arc;
 
-use slam_render::{Color, atlas::AtlasRegion, shape::ShapeBatch, sprite::SpriteBatch};
+use slam_render::{
+    Color,
+    atlas::AtlasRegion,
+    shape::{Shape, ShapeBatch},
+    sprite::SpriteBatch,
+};
 use slam_text::{FontRegistry, GlyphCache, Icon};
 
 use crate::anim::{Towards, ease_out_cubic};
@@ -12,7 +17,7 @@ use crate::menu::{
     view::{Line, Typesetter},
 };
 use crate::theme::{Animations, Theme, faded, typography};
-use crate::widgets::{Look, draw, push_left};
+use crate::widgets::{Look, draw, push_left, push_shadow};
 
 mod motion;
 use motion::ListMotion;
@@ -33,14 +38,40 @@ const STRIP: f32 = units(4.0);
 const PROGRESS: f32 = units(5.0);
 const TRACK: f32 = units(5.0);
 
-/// A straight colour mark along the flat edge of a rounded notification card.
-pub(crate) fn accent_strip(card: Rect, width: f32, radius: f32) -> Rect {
-    let inset = radius.clamp(0.0, card.height / 2.0);
-    Rect {
-        y: card.y + inset,
-        width: width.min(card.width),
-        height: card.height - 2.0 * inset,
-        ..card
+/// A notification's single rounded fill, with its accent clipped to the same contour.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn push_card(
+    shapes: &mut ShapeBatch,
+    white: AtlasRegion,
+    rect: Rect,
+    fill: Color,
+    accent: Option<(f32, Color)>,
+    theme: &Theme,
+    scale: f32,
+    shadow: bool,
+) {
+    let radius = if shadow {
+        theme.panel_radius
+    } else {
+        theme.button_radius
+    };
+    let shape = Shape {
+        radius: radius * scale,
+        ..Shape::new(
+            white.texture,
+            white.uv,
+            [rect.x, rect.y],
+            [rect.width, rect.height],
+            fill,
+        )
+    };
+    if shadow {
+        push_shadow(shapes, &shape, theme, scale, fill.a.min(1.0));
+    }
+    if let Some((width, colour)) = accent {
+        shapes.push_shape_with_left_fill(&shape, width, colour);
+    } else {
+        shapes.push_shape(&shape);
     }
 }
 
@@ -822,19 +853,16 @@ impl NotificationView {
             let read = entry.item.read && entry.item.group != NotificationGroup::InProgress;
             let alpha = if read { 0.78 } else { 1.0 };
             let card_ink = |colour| faded(colour, fade * alpha);
-            draw(
+            push_card(
                 shapes,
                 white,
-                &rect,
+                rect,
                 card_ink(blend(theme.bg[2], theme.bg[3], visual.hover)),
-                Look::Round,
+                (!read).then_some((STRIP * scale, ink(tone))),
                 theme,
                 scale,
+                false,
             );
-            if !read {
-                let strip = accent_strip(rect, STRIP * scale, theme.button_radius * scale);
-                draw(shapes, white, &strip, ink(tone), Look::Plain, theme, scale);
-            }
             let icon = shifted(entry.icon, dx, dy);
             draw(
                 shapes,
@@ -1005,7 +1033,7 @@ mod tests {
     }
 
     #[test]
-    fn background_and_accent_share_the_settings_geometry_and_colour() {
+    fn background_shares_the_settings_geometry_and_colour() {
         use slam_render::{Extent, Limits, Origin, atlas::UvRect, textures::TextureId};
         use slam_text::{GlyphAtlasConfig, glyph_atlas};
 
@@ -1055,22 +1083,28 @@ mod tests {
         assert_eq!(vertices[0].colour, rgba(theme.settings_dim_fill));
         assert_eq!(vertices[4].colour, rgba(theme.settings_panel_fill));
         assert_eq!(vertices[4].params[0], 0.0);
+        shapes.clear();
         let card = Rect {
             x: 25.0,
             y: 50.0,
             width: 120.0,
             height: 80.0,
         };
-        let strip = accent_strip(card, 4.0, 12.0);
-        assert_eq!(
-            strip,
-            Rect {
-                y: 62.0,
-                width: 4.0,
-                height: 56.0,
-                ..card
-            }
+        push_card(
+            &mut shapes,
+            white,
+            card,
+            theme.bg[2],
+            Some((4.0, theme.accent)),
+            &theme,
+            1.0,
+            false,
         );
+        let vertices = shapes.vertices();
+        assert_eq!(vertices.len(), 8);
+        assert_eq!(vertices[0].position, vertices[5].position);
+        assert_eq!(vertices[3].position, vertices[6].position);
+        assert!(vertices.iter().all(|v| v.params[0] == theme.button_radius));
     }
 
     #[test]

@@ -234,7 +234,7 @@ impl Shape {
     }
 }
 
-/// The vertex a fraction `t` of the way from `a` to `b` along a quad's vertical edge: what
+/// The vertex a fraction `t` of the way from `a` to `b` along a quad's edge: what
 /// varies along the quad does, what the shape owns does not.
 fn lerp_shape_vertex(a: &ShapeVertex, b: &ShapeVertex, t: f32) -> ShapeVertex {
     // The ends exactly: an edge the band does not cut stays where it was, to the bit.
@@ -471,6 +471,46 @@ impl ShapeBatch {
                 params,
             });
         }
+    }
+
+    /// Records a filled shape with a solid accent at its left edge, measured in the
+    /// shape's local pixels. Both fills use the same signed-distance contour. The two
+    /// quads meet at the split, including their antialiasing and opacity (ADR-0240).
+    pub fn push_shape_with_left_fill(&mut self, shape: &Shape, width: f32, accent: Color) {
+        if width <= 0.0 || width.is_nan() {
+            self.push_shape(shape);
+            return;
+        }
+        if width >= shape.size[0] {
+            self.push_shape(&Shape {
+                colour: accent,
+                gradient: None,
+                ..*shape
+            });
+            return;
+        }
+
+        let first = self.vertices.len();
+        self.push_shape(shape);
+        if self.vertices.len() == first {
+            return;
+        }
+        let [top_left, top_right, bottom_right, bottom_left]: [ShapeVertex; 4] = self.vertices
+            [first..first + 4]
+            .try_into()
+            .expect("a shape is one quad");
+        let cut = width - shape.size[0] * 0.5;
+        let t = (cut - top_left.local[0]) / (top_right.local[0] - top_left.local[0]);
+        let top = lerp_shape_vertex(&top_left, &top_right, t);
+        let bottom = lerp_shape_vertex(&bottom_left, &bottom_right, t);
+        self.vertices[first] = top;
+        self.vertices[first + 3] = bottom;
+
+        self.extend(shape.texture, shape.blend, 1);
+        let colour = [accent.r, accent.g, accent.b, accent.a];
+        self.vertices.extend(
+            [top_left, top, bottom, bottom_left].map(|vertex| ShapeVertex { colour, ..vertex }),
+        );
     }
 
     /// Records `sprite` as a plain quad: square corners, no effects, its own rotation and
@@ -873,6 +913,53 @@ mod tests {
             v.iter()
                 .all(|v| v.half_size[0] > 0.0 && v.half_size[1] > 0.0)
         );
+    }
+
+    #[test]
+    fn left_fill_shares_the_whole_rounded_contour_without_overlapping() {
+        let mut batch = ShapeBatch::with_capacity(2);
+        let body = Shape {
+            radius: 12.0,
+            colour: Color {
+                a: 0.4,
+                ..Color::BLACK
+            },
+            ..shape([25.0, 50.0], [120.0, 80.0])
+        };
+        let accent = Color {
+            a: 0.4,
+            ..Color::WHITE
+        };
+        batch.push_shape_with_left_fill(&body, 4.0, accent);
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch.batches().len(), 1);
+        let v = batch.vertices();
+        assert_eq!(v[0].position, v[5].position);
+        assert_eq!(v[3].position, v[6].position);
+        assert!(close(v[0].position, [29.0, 49.0]));
+        assert!(close(v[3].position, [29.0, 131.0]));
+        assert!(
+            v.iter()
+                .all(|v| v.half_size == [60.0, 40.0] && v.params[0] == 12.0)
+        );
+        assert!(v[..4].iter().all(|v| v.colour == [0.0, 0.0, 0.0, 0.4]));
+        assert!(v[4..].iter().all(|v| v.colour == [1.0, 1.0, 1.0, 0.4]));
+        assert!((v[5].local[0] + 56.0).abs() < 0.0001);
+        // The list can still clip the two pieces with one vertical viewport.
+        batch.clip_y_from(0, 65.0, 110.0);
+        let v = batch.vertices();
+        assert_eq!(v[0].position, v[5].position);
+        assert_eq!(v[3].position, v[6].position);
+        assert!(v.iter().all(|v| v.params[0] == 12.0));
+
+        batch.clear();
+        batch.push_shape_with_left_fill(&body, 0.0, accent);
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch.vertices()[0].colour, [0.0, 0.0, 0.0, 0.4]);
+        batch.clear();
+        batch.push_shape_with_left_fill(&body, 120.0, accent);
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch.vertices()[0].colour, [1.0, 1.0, 1.0, 0.4]);
     }
 
     #[test]

@@ -1465,7 +1465,7 @@ impl Theme {
             toast_height: 84.0,
             toast_pad: 18.0,
             toast_transition_distance: 34.0 * 768.0 / 1080.0,
-            toast_strip: 6.0,
+            toast_strip: 4.0 * 768.0 / 1080.0,
             toast_in_ms: 280.0,
             toast_out_ms: 220.0,
             toast_return_ms: 180.0,
