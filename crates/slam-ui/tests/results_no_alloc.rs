@@ -126,6 +126,7 @@ fn view_pushes_without_allocating_once_warm() {
         opacity: 0.5,
         offset: 0.05,
         scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
     };
     let mut frame = |snapshot: &_| {
         shapes.clear();

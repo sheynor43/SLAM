@@ -1186,7 +1186,7 @@ fn held_arrows_walk_and_step_the_settings_but_not_the_language() {
     assert_eq!(settings_screen(&s).section(), 3);
     s.tick(LATER, &[key(KEY_TAB)], &mut snap);
     assert_eq!(settings_screen(&s).focus(), Row::Language as usize);
-    // A held arrow would switch the language behind the curtain again and again.
+    // A held arrow would switch the language again and again.
     s.tick(LATER, &[repeat(KEY_RIGHT), repeat(KEY_LEFT)], &mut snap);
     assert!(s.editing.as_ref().expect("open").general.language.is_none());
     s.tick(LATER, &[key(KEY_RIGHT)], &mut snap);
@@ -1496,7 +1496,7 @@ fn the_snapshot_carries_the_song_select_dim() {
     let (mut s, mut snap, _producer) = super::tests::in_song_select();
     let t = super::tests::at(1);
     s.tick(t, &[], &mut snap);
-    assert!((snap.background_dim - 0.7).abs() < 1e-6);
+    assert!((snap.background_dim - 0.58).abs() < 1e-6);
     s.editing = Some(s.settings.clone());
     s.editing.as_mut().unwrap().song_select.background_dim = 0.25;
     s.tick(t, &[], &mut snap);

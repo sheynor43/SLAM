@@ -41,11 +41,13 @@ fn hundredths(value: f32) -> i32 {
 pub struct InfoLayout {
     pub name: Rect,
     pub artist: Rect,
+    /// The star pill, the difficulty's name and the mapper (ADR-0210).
+    pub meta: Rect,
     /// CS, AR, OD, HP.
     pub bars: [BarLayout; 4],
-    /// Length and BPM.
+    /// The first row of chips (length, BPM, counts).
     pub stats: Rect,
-    /// Circle, slider and spinner counts.
+    /// The second row, used when the chips do not fit the first.
     pub counts: Rect,
     pub scores_title: Rect,
     /// The rows of the score list, from the first.
@@ -100,8 +102,13 @@ impl InfoLayout {
             y.set(y.get() + height);
             rect
         };
-        let name = next(theme.song_info_title_size * scale * 1.4);
-        let artist = next(theme.song_info_artist_size * scale * 1.7);
+        let name = next(theme.song_info_title_size * scale * 1.4 * TITLE_GROW);
+        let artist = next(theme.song_info_artist_size * scale * 1.5 * ARTIST_GROW);
+        let meta = next(detail * 2.5);
+        y.set(y.get() + gap);
+        // The chips come before the bars, as the mockup has them (ADR-0210).
+        let stats = next(detail * 1.8);
+        let counts = next(detail * 1.8);
         y.set(y.get() + gap);
         let bar_height = detail * 1.8;
         let label_width = (detail * 2.8).min(info.width / 4.0);
@@ -127,9 +134,6 @@ impl InfoLayout {
                 },
             }
         });
-        y.set(y.get() + gap);
-        let stats = next(detail * 1.8);
-        let counts = next(detail * 1.8);
         // The scores sit on their own wedge (ADR-0136): both wedges reach `margin / 2` past
         // their content, so a margin more keeps them `gap` apart.
         y.set(y.get() + theme.song_margin * scale + gap);
@@ -148,6 +152,7 @@ impl InfoLayout {
         InfoLayout {
             name,
             artist,
+            meta,
             bars,
             stats,
             counts,
@@ -187,6 +192,8 @@ impl ScoreSizes {
 /// The texts of one score row.
 struct ScoreLines {
     rank: Line,
+    /// The player's name, at the top left of the row (ADR-0210).
+    name: Line,
     /// The total score, big, at the row's right.
     score: Line,
     /// The date, a dim caption above the values.
@@ -207,6 +214,7 @@ impl ScoreLines {
         };
         ScoreLines {
             rank: line(),
+            name: line(),
             score: line(),
             date: line(),
             accuracy: line(),
@@ -215,9 +223,10 @@ impl ScoreLines {
         }
     }
 
-    fn lines(&self) -> [&Line; 6] {
+    fn lines(&self) -> [&Line; 7] {
         [
             &self.rank,
+            &self.name,
             &self.score,
             &self.date,
             &self.accuracy,
@@ -226,6 +235,13 @@ impl ScoreLines {
         ]
     }
 }
+
+/// How much bigger than the token the set's title and artist are on the panel (ADR-0210).
+const TITLE_GROW: f32 = 1.3;
+const ARTIST_GROW: f32 = 1.12;
+
+/// The chips of the beatmap's length, BPM and object counts.
+const CHIPS: usize = 5;
 
 /// With `song_select.info_auto_width` the panel narrows to its texts down to this part of
 /// the room it has (the bars need it).
@@ -310,6 +326,16 @@ pub(super) struct InfoPanel {
     /// The difficulty's star rating, drawn in a pill of its colour after the name.
     stars: Line,
     artist: Line,
+    /// The difficulty's name and its mapper, after the star pill (ADR-0210).
+    diff: Line,
+    mapper: Line,
+    mapped_by: Line,
+    /// The chips' words and values: length, BPM, circles, sliders, spinners.
+    chip_labels: [Line; CHIPS],
+    chip_values: [Line; CHIPS],
+    /// The scores card's tabs.
+    tab_local: Line,
+    tab_replays: Line,
     /// The selection and list generation the name and artist are written for.
     name_for: Option<(u64, Option<(usize, usize)>)>,
     values: [Line; 4],
@@ -367,6 +393,24 @@ struct InfoMotion {
 }
 
 impl InfoPanel {
+    /// Whether the chips need their second row: they do not fit the first.
+    fn chips_overflow(&self, parts: &InfoLayout, scale: f32) -> bool {
+        let pad = 7.0 * scale;
+        let gap = 6.0 * scale;
+        let mut x = 0.0;
+        for (label, value) in self.chip_labels.iter().zip(&self.chip_values) {
+            if value.text.is_empty() {
+                continue;
+            }
+            let width = label.layout.width() + 5.0 * scale + value.layout.width() + 2.0 * pad;
+            if x + width > parts.stats.width && x > 0.0 {
+                return true;
+            }
+            x += width + gap;
+        }
+        false
+    }
+
     pub(super) fn new(labels: &DetailLabels) -> InfoPanel {
         let line = || {
             let mut line = Line::new("");
@@ -389,6 +433,19 @@ impl InfoPanel {
             name: line(),
             stars: line(),
             artist: line(),
+            diff: line(),
+            mapper: line(),
+            mapped_by: Line::new(&labels.mapped_by),
+            chip_labels: [
+                Line::new(&labels.length),
+                Line::new(&labels.bpm),
+                Line::new(&labels.circles),
+                Line::new(&labels.sliders),
+                Line::new(&labels.spinners),
+            ],
+            chip_values: std::array::from_fn(|_| line()),
+            tab_local: Line::new(&labels.tab_local),
+            tab_replays: Line::new(&labels.tab_replays),
             name_for: None,
             values: std::array::from_fn(|_| line()),
             rolled_stars: NOT_SHOWN,
@@ -418,6 +475,12 @@ impl InfoPanel {
         ] {
             type_setter.lay_out(line, detail);
         }
+        for line in self.chip_labels.iter_mut().chain([&mut self.mapped_by]) {
+            type_setter.lay_out(line, detail);
+        }
+        for line in [&mut self.tab_local, &mut self.tab_replays] {
+            type_setter.lay_out_face(line, theme.semibold_face(detail));
+        }
         for line in [&mut self.accuracy_label, &mut self.combo_label] {
             type_setter.lay_out_face(
                 line,
@@ -443,9 +506,16 @@ impl InfoPanel {
                 &self.name,
                 &self.stars,
                 &self.artist,
+                &self.diff,
+                &self.mapper,
+                &self.mapped_by,
+                &self.tab_local,
+                &self.tab_replays,
                 &self.stats,
                 &self.counts,
             ])
+            .chain(&self.chip_labels)
+            .chain(&self.chip_values)
             .chain(self.scores.iter().flat_map(ScoreLines::lines))
     }
 
@@ -474,25 +544,34 @@ impl InfoPanel {
             self.name.text.clear();
             self.stars.text.clear();
             self.artist.text.clear();
+            self.diff.text.clear();
+            self.mapper.text.clear();
             let set = snapshot
                 .selected
                 .and_then(|(s, d)| Some((snapshot.list.sets.get(s)?, d)));
             if let Some((set, difficulty)) = set {
                 if let Some(d) = set.difficulties.get(difficulty) {
-                    self.name.text.push_str(&d.version);
+                    self.diff.text.push_str(&d.version);
                     self.rolled_stars = NOT_SHOWN;
                     if let Some(stars) = d.stars {
                         super::push_stars(&mut self.stars.text, stars);
                         self.rolled_stars = hundredths(stars);
                     }
                 }
-                let _ = write!(self.artist.text, "{} - {}", set.artist, set.title);
+                self.name.text.push_str(&set.title);
+                self.artist.text.push_str(&set.artist);
+                self.mapper.text.push_str(&set.creator);
             }
             // Lazer's wedge: the pill Bold, the title Regular, the artist SemiBold
             // (ADR-0174).
             type_setter.lay_out_face(&mut self.stars, theme.heading_face(detail));
-            type_setter.lay_out_face(&mut self.name, theme.regular_face(title));
-            type_setter.lay_out_face(&mut self.artist, theme.semibold_face(artist_size));
+            type_setter.lay_out_face(&mut self.name, theme.semibold_face(title * TITLE_GROW));
+            type_setter.lay_out_face(
+                &mut self.artist,
+                theme.regular_face(artist_size * ARTIST_GROW),
+            );
+            type_setter.lay_out_face(&mut self.diff, theme.semibold_face(artist_size));
+            type_setter.lay_out_face(&mut self.mapper, theme.semibold_face(detail));
             self.natural[0] = self.name.layout.width();
             self.natural[1] = self.artist.layout.width();
             self.cut[..2].fill(f32::NAN);
@@ -505,6 +584,9 @@ impl InfoPanel {
             }
             for line in &mut self.values {
                 type_setter.lay_out(line, detail);
+            }
+            for line in &mut self.chip_values {
+                type_setter.lay_out_face(line, theme.heading_face(detail));
             }
             self.natural[2] = self.stats.layout.width();
             self.natural[3] = self.counts.layout.width();
@@ -519,7 +601,8 @@ impl InfoPanel {
             let gap = sizes.gap;
             for (lines, row) in self.scores.iter_mut().zip(rows) {
                 write_score(lines, row.as_ref());
-                type_setter.lay_out(&mut lines.rank, artist_size);
+                type_setter.lay_out_face(&mut lines.rank, theme.heading_face(artist_size));
+                type_setter.lay_out_face(&mut lines.name, theme.semibold_face(sizes.value));
                 type_setter.lay_out(&mut lines.score, sizes.score);
                 type_setter.lay_out(&mut lines.date, sizes.caption);
                 type_setter.lay_out(&mut lines.accuracy, sizes.value);
@@ -528,7 +611,7 @@ impl InfoPanel {
                     (parts.rows[0].width - sizes.rank - lines.score.layout.width() - 2.0 * gap)
                         .max(0.0);
                 // The mods follow the date on the top line.
-                let used = lines.date.layout.width() + 2.0 * gap;
+                let used = lines.name.layout.width() + 2.0 * gap;
                 fit(
                     type_setter,
                     &mut lines.extra,
@@ -546,10 +629,23 @@ impl InfoPanel {
         for line in &mut self.values {
             line.text.clear();
         }
+        for line in &mut self.chip_values {
+            line.text.clear();
+        }
         let Some(d) = details else { return };
         if let Some(s) = d.stats {
             write_length_bpm(&mut self.stats.text, &self.labels, &s);
             write_counts(&mut self.counts.text, &self.labels, &s);
+            let [length, bpm, circles, sliders, spinners] = &mut self.chip_values;
+            push_duration(&mut length.text, s.length_ms);
+            let _ = if s.bpm_minimum == s.bpm_maximum {
+                write!(bpm.text, "{}", s.bpm_minimum)
+            } else {
+                write!(bpm.text, "{}-{}", s.bpm_minimum, s.bpm_maximum)
+            };
+            let _ = write!(circles.text, "{}", s.circles);
+            let _ = write!(sliders.text, "{}", s.sliders);
+            let _ = write!(spinners.text, "{}", s.spinners);
         }
         let values = [
             d.circle_size,
@@ -627,8 +723,8 @@ impl InfoPanel {
             theme.song_info_detail_size * scale,
         );
         let faces = [
-            theme.regular_face(title),
-            theme.semibold_face(artist_size),
+            theme.semibold_face(title * TITLE_GROW),
+            theme.regular_face(artist_size * ARTIST_GROW),
             theme.regular_face(detail),
             theme.regular_face(detail),
         ];
@@ -668,7 +764,7 @@ impl InfoPanel {
         layout: &SongSelectLayout,
         theme: &Theme,
         snapshot: &SongSelectSnapshot,
-        opacity: f32,
+        _opacity: f32,
         now_ns: u64,
         rect: &mut impl FnMut(&Rect, Color, Look),
         left: &mut impl FnMut(&Line, f32, f32, Color),
@@ -797,16 +893,21 @@ impl InfoPanel {
         let ink = |colour: Color| faded(colour, texts);
         // `rect` fades the fill with the layer; the outline is the look's, faded here, so it
         // leaves with the screen.
-        let wedge_outline = faded(outline, opacity);
-        // The difficulty's wedge, down to the counts.
+        // The bars follow the chips: a second row of chips that is not needed gives its room
+        // up.
+        let chips_shift = if self.chips_overflow(&parts, scale) {
+            0.0
+        } else {
+            -parts.counts.height
+        };
+        // The difficulty's wedge, down to the last bar.
         let wedge = Rect {
             x: info.x - inset,
             y: info.y - inset,
             width: info.width + 2.0 * inset,
-            height: parts.counts.y + parts.counts.height - info.y + 2.0 * inset,
-        };
-        let wedge_look = Look::Wedge {
-            outline: wedge_outline,
+            height: parts.bars[3].label.y + parts.bars[3].label.height - info.y
+                + 2.0 * inset
+                + chips_shift,
         };
         // The scores' wedge, down to the last row shown.
         let shown = snapshot
@@ -837,40 +938,37 @@ impl InfoPanel {
             width: wedge.width,
             height: self.motion.board.at(now_ns, board_ns, ease_out_quint) + 2.0 * inset,
         };
-        let board_look = Look::Wedge {
-            outline: Color {
-                a: 0.0,
-                ..theme.accent
-            },
-        };
         // The wedges' left edges run off the window (ADR-0167).
         if !self.motion.sized {
             self.motion.width = Towards::rest(wanted, now_ns);
             self.motion.sized = true;
         }
-        // The wedges run off the window's left edge, as lazer's: the top left corner lies a
-        // corner radius past the edge (ADR-0136).
-        let bleed = |r: &Rect| {
-            let x = -theme.wedge_radius * scale;
-            Rect {
-                x,
-                width: r.x + r.width - x,
-                ..*r
-            }
-        };
-        rect(&bleed(&wedge), theme.song_panel_fill, wedge_look);
+        // Two flat cards (ADR-0210): the beatmap's, with a thin line of the difficulty's colour
+        // along its top, and the scores'.
+        rect(&wedge, theme.song_panel_fill, Look::Panel);
         if snapshot.details.is_some() {
-            rect(&bleed(&board), theme.song_panel_fill, board_look);
+            rect(&board, theme.song_panel_fill, Look::Panel);
+        }
+        {
+            let radius = theme.panel_radius * scale;
+            rect(
+                &Rect {
+                    x: wedge.x + radius,
+                    y: wedge.y,
+                    width: (wedge.width - 2.0 * radius).max(0.0),
+                    height: 2.5 * scale,
+                },
+                outline,
+                Look::Plain,
+            );
         }
         let centre = |r: &Rect| r.y + r.height / 2.0;
-        // The name is cut in the room the star pill leaves.
-        let name_room = (parts.name.width - pill_width(&self.stars, theme, scale)).max(0.0);
         self.cut_to(
             type_setter,
             theme,
             scale,
             [
-                name_room,
+                parts.name.width,
                 parts.artist.width,
                 parts.stats.width,
                 parts.counts.width,
@@ -882,35 +980,48 @@ impl InfoPanel {
             centre(&parts.name),
             ink(theme.text),
         );
-        if let Some(stars) = shown_stars {
-            push_star_pill(
-                rect,
-                left,
-                &self.stars,
-                stars,
-                theme,
-                scale,
-                parts.name.x
-                    + self.name.layout.width().min(name_room)
-                    + theme.star_pill_pad * scale,
-                centre(&parts.name),
-            );
-        }
         left(
             &self.artist,
             parts.artist.x,
             centre(&parts.artist),
+            ink(faded(theme.text, 0.75)),
+        );
+        // The star pill, the difficulty's name and, at the right end, "mapped by" and the
+        // mapper (ADR-0210).
+        let meta_y = centre(&parts.meta);
+        let mut x = parts.meta.x;
+        if let Some(stars) = shown_stars {
+            push_star_pill(rect, left, &self.stars, stars, theme, scale, x, meta_y);
+            x += star_pill_width(&self.stars, theme, scale) + theme.star_pill_pad * scale;
+        }
+        let right = parts.meta.x + parts.meta.width;
+        let by = self.mapped_by.layout.width() + 4.0 * scale;
+        let mapper_x = right - self.mapper.layout.width();
+        let room = (mapper_x - by - x - 8.0 * scale).max(0.0);
+        left(&self.diff, x, meta_y, ink(theme.text));
+        let _ = room;
+        left(&self.mapper, mapper_x, meta_y, ink(theme.text));
+        left(
+            &self.mapped_by,
+            mapper_x - by,
+            meta_y,
             ink(theme.song_hint_text),
         );
         let Some(details) = snapshot.details else {
             return;
         };
-        let bar_fill = if outline.a > 0.0 {
-            outline
-        } else {
-            theme.widget_accent_fill
-        };
+        // The bars are drawn as the settings' sliders are, in the accent (ADR-0210).
+        let bar_fill = theme.widget_accent_fill;
         for (i, bar) in parts.bars.iter().enumerate() {
+            let lift = |r: &Rect| Rect {
+                y: r.y + chips_shift,
+                ..*r
+            };
+            let bar = &BarLayout {
+                label: lift(&bar.label),
+                track: lift(&bar.track),
+                value: lift(&bar.value),
+            };
             left(
                 &self.bar_labels[i],
                 bar.label.x,
@@ -936,24 +1047,89 @@ impl InfoPanel {
                 ink(theme.text),
             );
         }
-        left(
-            &self.stats,
-            parts.stats.x,
-            centre(&parts.stats),
-            ink(theme.text),
-        );
-        left(
-            &self.counts,
-            parts.counts.x,
-            centre(&parts.counts),
-            ink(theme.text),
-        );
-        left(
-            &self.scores_title,
-            parts.scores_title.x,
-            centre(&parts.scores_title),
-            theme.song_hint_text,
-        );
+        // The chips of the length, BPM and counts flow over the two rows (ADR-0210).
+        {
+            let pad = 7.0 * scale;
+            let gap = 6.0 * scale;
+            let rows = [&parts.stats, &parts.counts];
+            let mut row = 0;
+            let mut x = rows[0].x;
+            for (label, value) in self.chip_labels.iter().zip(&self.chip_values) {
+                if value.text.is_empty() {
+                    continue;
+                }
+                let width = label.layout.width() + 5.0 * scale + value.layout.width() + 2.0 * pad;
+                if x + width > rows[row].x + rows[row].width && x > rows[row].x && row == 0 {
+                    row = 1;
+                    x = rows[1].x;
+                }
+                let area = rows[row];
+                let height = area.height * 0.86;
+                let y = centre(area);
+                rect(
+                    &Rect {
+                        x,
+                        y: y - height / 2.0,
+                        width,
+                        height,
+                    },
+                    faded(theme.button_fill, texts),
+                    Look::Radius(7.0),
+                );
+                left(label, x + pad, y, ink(theme.song_hint_text));
+                left(
+                    value,
+                    x + pad + label.layout.width() + 5.0 * scale,
+                    y,
+                    ink(theme.text),
+                );
+                x += width + gap;
+            }
+        }
+        // The tabs of the scores card (ADR-0210): the local scores are the list below; the
+        // replays have no list yet and show dimmed.
+        {
+            let area = parts.scores_title;
+            let (pad, inset) = (14.0 * scale, 3.0 * scale);
+            let widths = [
+                self.tab_local.layout.width() + 2.0 * pad,
+                self.tab_replays.layout.width() + 2.0 * pad,
+            ];
+            let height = area.height.min(34.0 * scale);
+            let top = centre(&area) - height / 2.0;
+            rect(
+                &Rect {
+                    x: area.x,
+                    y: top,
+                    width: widths[0] + widths[1] + 2.0 * inset,
+                    height,
+                },
+                theme.song_search_fill,
+                Look::Radius(10.0),
+            );
+            rect(
+                &Rect {
+                    x: area.x + inset,
+                    y: top + inset,
+                    width: widths[0],
+                    height: height - 2.0 * inset,
+                },
+                theme.button_hover_fill,
+                Look::Radius(8.0),
+            );
+            left(
+                &self.tab_local,
+                area.x + inset + pad,
+                centre(&area),
+                theme.text,
+            );
+            left(
+                &self.tab_replays,
+                area.x + inset + widths[0] + pad,
+                centre(&area),
+                theme.disabled_text,
+            );
+        }
         let Some(scores) = details.scores else { return };
         if scores.rows[0].is_none() {
             left(
@@ -1008,12 +1184,25 @@ impl InfoPanel {
             };
             rect(&area, fade(fill), Look::Round);
             let (top, bottom) = (area.y + area.height * 0.3, area.y + area.height * 0.72);
-            // The rank centred in its column, as lazer's rank label.
+            // The rank on a tile in its colour (ADR-0210).
+            let side = area.height.min(sizes.rank) * 0.9;
+            let [r, g, b] = rank_ink(row.map_or([0; 2], |r| r.rank));
+            let ink_rank = Color { r, g, b, a: 1.0 };
+            rect(
+                &Rect {
+                    x: area.x + pad / 2.0 + (sizes.rank - side) / 2.0,
+                    y: centre(&area) - side / 2.0,
+                    width: side,
+                    height: side,
+                },
+                fade(faded(ink_rank, 0.16)),
+                Look::Radius(8.0),
+            );
             left(
                 &lines.rank,
                 area.x + pad / 2.0 + (sizes.rank - lines.rank.layout.width()) / 2.0,
                 centre(&area),
-                fade(theme.text),
+                fade(ink_rank),
             );
             left(
                 &lines.score,
@@ -1022,10 +1211,10 @@ impl InfoPanel {
                 fade(theme.text),
             );
             let x = area.x + pad / 2.0 + sizes.rank;
-            left(&lines.date, x, top, fade(theme.song_hint_text));
+            left(&lines.name, x, top, fade(theme.text));
             left(
                 &lines.extra,
-                x + lines.date.layout.width() + gap * 2.0,
+                x + lines.name.layout.width() + gap * 2.0,
                 top,
                 fade(theme.song_hint_text),
             );
@@ -1049,7 +1238,22 @@ impl InfoPanel {
                 );
                 x += width + gap * 2.0;
             }
+            if x + lines.date.layout.width() <= end {
+                left(&lines.date, x, bottom, fade(theme.song_hint_text));
+            }
         }
+    }
+}
+
+/// The colour of a rank's tile, as `[r, g, b]`: by the first letter of the rank's name.
+pub(super) fn rank_ink(rank: [u8; 2]) -> [f32; 3] {
+    match rank[0] {
+        b'X' => [0.90, 0.93, 1.0],
+        b'S' => [1.0, 0.83, 0.42],
+        b'A' => [0.55, 0.88, 0.48],
+        b'B' => [0.49, 0.78, 1.0],
+        b'C' => [1.0, 0.60, 0.36],
+        _ => [1.0, 0.42, 0.51],
     }
 }
 
@@ -1057,6 +1261,7 @@ impl InfoPanel {
 fn write_score(lines: &mut ScoreLines, row: Option<&ScoreRow>) {
     for line in [
         &mut lines.rank,
+        &mut lines.name,
         &mut lines.score,
         &mut lines.date,
         &mut lines.accuracy,
@@ -1069,6 +1274,7 @@ fn write_score(lines: &mut ScoreLines, row: Option<&ScoreRow>) {
     for &b in row.rank.iter().take_while(|&&b| b != 0) {
         lines.rank.text.push(char::from(b));
     }
+    lines.name.text.push_str(row.player.as_str());
     push_grouped(&mut lines.score.text, row.total_score);
     push_accuracy(&mut lines.accuracy.text, row.accuracy);
     let _ = write!(lines.combo.text, "{}x", row.max_combo);

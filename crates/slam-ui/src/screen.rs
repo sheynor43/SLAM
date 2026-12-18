@@ -51,13 +51,51 @@ fn poses(p: f32, side: f32, slide: bool) -> (Pose, Pose) {
         opacity: p,
         offset: side * slide * (1.0 - p),
         scale: 1.0,
+        stage: Stage::Rest,
     };
     let outgoing = Pose {
         opacity: 1.0 - p,
         offset: -side * slide * p,
         scale: 1.0,
+        stage: Stage::Rest,
     };
     (incoming, outgoing)
+}
+
+/// Where a screen is in a choreographed transition (ADR-0210, ADR-0236): the pair of screens has its
+/// own storyboard and each screen moves its own parts, so its [`Pose`] stays at rest and
+/// only the stage says how far along it is. Plain transitions leave it at [`Stage::Rest`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stage {
+    /// No choreography runs for the screen.
+    Rest,
+    /// Coming in: `t` runs linearly from 0 to 1 over the transition. `back` when it comes
+    /// back to the top because the screen over it closed.
+    Enter { t: f32, back: bool },
+    /// Going out: `t` runs linearly from 0 to 1. `back` when the screen itself closed.
+    Leave { t: f32, back: bool },
+}
+
+impl Stage {
+    /// How visible a screen without a storyboard of its own is at this stage: it fades in
+    /// over the whole enter, out over the whole leave.
+    pub fn fade(self) -> f32 {
+        match self {
+            Stage::Rest => 1.0,
+            Stage::Enter { t, .. } => t,
+            Stage::Leave { t, .. } => 1.0 - t,
+        }
+    }
+
+    /// Time into the stage in milliseconds of a storyboard `length_ms` long, or `None` at
+    /// rest. Storyboards are written in milliseconds at speed 1; the stage's `t` already
+    /// carries the animation speed, so the result is in storyboard time.
+    pub fn storyboard_ms(self, length_ms: f32) -> Option<f32> {
+        match self {
+            Stage::Rest => None,
+            Stage::Enter { t, .. } | Stage::Leave { t, .. } => Some(t * length_ms),
+        }
+    }
 }
 
 /// Where a visible layer is in its transition.
@@ -69,6 +107,8 @@ pub struct Pose {
     pub offset: f32,
     /// Scale about the window's centre; 1 is none.
     pub scale: f32,
+    /// Where the screen is in a choreographed transition; [`Stage::Rest`] otherwise.
+    pub stage: Stage,
 }
 
 impl Pose {
@@ -77,6 +117,7 @@ impl Pose {
         opacity: 1.0,
         offset: 0.0,
         scale: 1.0,
+        stage: Stage::Rest,
     };
 }
 
@@ -96,6 +137,9 @@ struct Transition {
     direction: Direction,
     /// Whether the screens slide besides fading; fixed at the start.
     slide: bool,
+    /// Whether the screens move their own parts (ADR-0210): their poses stay at rest and
+    /// carry the [`Stage`].
+    choreographed: bool,
 }
 
 /// The screens of the application, bottom first.
@@ -149,6 +193,11 @@ impl<S> ScreenStack<S> {
         self.screens.last_mut().expect("the stack is never empty")
     }
 
+    /// The screen under the top one, if any.
+    pub fn below_top(&self) -> Option<&S> {
+        self.screens.len().checked_sub(2).map(|i| &self.screens[i])
+    }
+
     /// Number of screens, not counting one that is leaving.
     pub fn depth(&self) -> usize {
         self.screens.len()
@@ -164,6 +213,30 @@ impl<S> ScreenStack<S> {
     /// screen is dropped and the new transition starts from rest. Allocates only what
     /// dropping or building screens does.
     pub fn navigate(&mut self, nav: Nav<S>, now_ns: u64) -> Navigated {
+        self.go(nav, now_ns, None)
+    }
+
+    /// Like [`ScreenStack::navigate`], for a pair of screens with a storyboard of their own
+    /// (ADR-0210, ADR-0236) `length_ns` long, already scaled by the animation speed. With full
+    /// animations the screens get a [`Stage`] and move their own parts; with reduced ones
+    /// they only fade, as any transition; with animations off it happens at once.
+    pub fn navigate_choreographed(
+        &mut self,
+        nav: Nav<S>,
+        now_ns: u64,
+        length_ns: u64,
+    ) -> Navigated {
+        let length = (self.animations == Animations::Full).then_some(length_ns);
+        self.go(nav, now_ns, length)
+    }
+
+    /// The navigation; `choreography` is the storyboard's length when there is one.
+    fn go(&mut self, nav: Nav<S>, now_ns: u64, choreography: Option<u64>) -> Navigated {
+        // How far a storyboard still running had got, to reverse it from there.
+        let running = self
+            .transition
+            .filter(|t| t.choreographed && self.in_transition(now_ns))
+            .map(|t| (t.direction, progress(t.start_ns, now_ns, t.duration_ns)));
         let direction = match nav {
             Nav::Exit => return Navigated::Exit,
             Nav::Pop if self.screens.len() == 1 => return Navigated::Exit,
@@ -183,16 +256,30 @@ impl<S> ScreenStack<S> {
                 Direction::Back
             }
         };
-        if self.length_ns == 0 {
+        let duration_ns = match choreography {
+            Some(length) if self.length_ns > 0 => length,
+            _ => self.length_ns,
+        };
+        // A storyboard turned back halfway goes back from where it was rather than from its
+        // start (ADR-0236): it starts as far in the past as it had left to go.
+        let start_ns = match running {
+            Some((was, t)) if choreography.is_some() && was != direction => {
+                let left = ((1.0 - f64::from(t)) * duration_ns as f64) as u64;
+                now_ns.saturating_sub(left)
+            }
+            _ => now_ns,
+        };
+        if duration_ns == 0 {
             // At once: nothing leaves, nothing animates.
             self.leaving = None;
             self.transition = None;
         } else {
             self.transition = Some(Transition {
-                start_ns: now_ns,
-                duration_ns: self.length_ns,
+                start_ns,
+                duration_ns,
                 direction,
                 slide: self.animations == Animations::Full,
+                choreographed: choreography.is_some(),
             });
         }
         Navigated::Stay
@@ -214,6 +301,31 @@ impl<S> ScreenStack<S> {
             return [Some((top, Pose::SHOWN)), None];
         };
         let linear = progress(transition.start_ns, now_ns, transition.duration_ns);
+        if transition.choreographed {
+            let back = transition.direction == Direction::Back;
+            let entering = Pose {
+                stage: Stage::Enter { t: linear, back },
+                ..Pose::SHOWN
+            };
+            let leaving = Pose {
+                stage: Stage::Leave { t: linear, back },
+                ..Pose::SHOWN
+            };
+            return match transition.direction {
+                Direction::Forward => {
+                    let below = self
+                        .leaving
+                        .as_ref()
+                        .or_else(|| self.screens.len().checked_sub(2).map(|i| &self.screens[i]));
+                    [below.map(|s| (s, leaving)), Some((top, entering))]
+                }
+                // The closing screen stays over the one it uncovers until it is gone.
+                Direction::Back => [
+                    Some((top, entering)),
+                    self.leaving.as_ref().map(|s| (s, leaving)),
+                ],
+            };
+        }
         let p = ease_out_cubic(linear);
         match transition.direction {
             Direction::Forward => {

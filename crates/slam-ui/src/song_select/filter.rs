@@ -9,6 +9,7 @@
 //! fields when the list is built. The query is lowercased the same way (per character, so
 //! that both sides agree) into stack buffers when it changes.
 
+use super::filter_bar::{FilterRules, GroupMode, SortMode};
 use super::query::Criteria;
 use super::{Row, SongList};
 
@@ -282,29 +283,86 @@ impl SearchFields {
     }
 }
 
-/// The sets and difficulties of a [`SongList`] that pass the query, as indices into it.
-/// The buffers are sized for the list when the filter is made ([`SongFilter::for_list`]),
-/// off the update thread, so that filtering never allocates.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// No position: the set is not listed.
+const HIDDEN: u32 = u32::MAX;
+
+/// What a set is ordered by, worked out when the list is filtered.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct SortKey {
+    group: u32,
+    /// The lowest rating among the listed difficulties; infinite when none is rated.
+    stars: f32,
+}
+
+/// The sets and difficulties of a [`SongList`] that pass the query and the filter row's rules,
+/// as indices into it, in the order the rules give. The buffers are sized for the list when
+/// the filter is made ([`SongFilter::for_list`]), off the update thread, so that filtering
+/// never allocates.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SongFilter {
-    /// Indices of the visible sets, ascending.
+    /// Indices of the visible sets, in display order.
     sets: Vec<usize>,
-    /// Per visible set, where its difficulties end in `difficulties`.
-    ends: Vec<usize>,
+    /// Per set of the list, the range of `difficulties` it lists (empty for hidden sets).
+    bounds: Vec<(u32, u32)>,
+    /// Per set of the list, its position among the visible sets or [`HIDDEN`].
+    slots: Vec<u32>,
+    /// Per set of the list, what it is ordered by.
+    keys: Vec<SortKey>,
     /// Indices of the visible difficulties, ascending within a set.
     difficulties: Vec<usize>,
+}
+
+/// Compares two texts ignoring case, per character, without allocating.
+fn cmp_text(a: &str, b: &str) -> std::cmp::Ordering {
+    a.chars()
+        .flat_map(char::to_lowercase)
+        .cmp(b.chars().flat_map(char::to_lowercase))
+}
+
+/// The group of a set under `mode`.
+fn group_of(mode: GroupMode, artist: &str, stars: f32) -> u32 {
+    match mode {
+        GroupMode::None => 0,
+        GroupMode::Artist => match artist.chars().next().map(|c| c.to_ascii_lowercase()) {
+            Some(c @ '0'..='9') => c as u32 - '0' as u32,
+            Some(c @ 'a'..='z') => 10 + (c as u32 - 'a' as u32),
+            _ => 40,
+        },
+        GroupMode::Stars => {
+            if stars.is_finite() {
+                stars.max(0.0).floor() as u32
+            } else {
+                u32::MAX
+            }
+        }
+    }
 }
 
 impl SongFilter {
     /// A filter with room for every set and difficulty of `list`, showing all of them.
     pub fn for_list(list: &SongList) -> SongFilter {
+        let sets = list.sets.len();
         let mut filter = SongFilter {
-            sets: Vec::with_capacity(list.sets.len()),
-            ends: Vec::with_capacity(list.sets.len()),
+            sets: Vec::with_capacity(sets),
+            bounds: Vec::with_capacity(sets),
+            slots: Vec::with_capacity(sets),
+            keys: Vec::with_capacity(sets),
             difficulties: Vec::with_capacity(list.sets.iter().map(|s| s.difficulties.len()).sum()),
         };
         filter.apply(list, &SearchQuery::default());
         filter
+    }
+
+    /// The buffers' capacities, to check that filtering stays within them.
+    #[cfg(test)]
+    pub(super) fn capacities(&self) -> [usize; 5] {
+        [
+            self.sets.capacity(),
+            self.bounds.capacity(),
+            self.slots.capacity(),
+            self.keys.capacity(),
+            self.difficulties.capacity(),
+        ]
     }
 
     /// Number of visible sets.
@@ -319,13 +377,18 @@ impl SongFilter {
 
     /// Position among the visible sets of the set at `index` in the list.
     pub fn set_position(&self, index: usize) -> Option<usize> {
-        self.sets.binary_search(&index).ok()
+        self.slots
+            .get(index)
+            .copied()
+            .filter(|&slot| slot != HIDDEN)
+            .map(|slot| slot as usize)
     }
 
     fn range(&self, set: usize) -> std::ops::Range<usize> {
-        let end = self.ends.get(set).copied().unwrap_or(0);
-        let start = set.checked_sub(1).map_or(0, |prev| self.ends[prev]);
-        start..end
+        self.sets
+            .get(set)
+            .and_then(|&index| self.bounds.get(index))
+            .map_or(0..0, |&(start, end)| start as usize..end as usize)
     }
 
     /// Number of visible difficulties of the visible set at `set`.
@@ -373,28 +436,79 @@ impl SongFilter {
         }
     }
 
-    /// Recomputes the visible sets of `list` for `query`. Does not allocate while the
-    /// buffers have the capacity [`SongFilter::for_list`] gave them.
+    /// Recomputes the visible sets of `list` for `query`, with no star range, collection or
+    /// grouping, in the library's order. Does not allocate while the buffers have the
+    /// capacity [`SongFilter::for_list`] gave them.
     pub fn apply(&mut self, list: &SongList, query: &SearchQuery) {
-        self.sets.clear();
-        self.ends.clear();
-        self.difficulties.clear();
+        self.apply_with(list, query, &FilterRules::default());
+    }
 
-        // A blank query shows everything, sets without difficulties too.
+    /// Recomputes the visible sets of `list`: the difficulties that pass `query` (ADR-0099)
+    /// and `rules` (the star range and the collection), ordered by `rules`. A set is listed
+    /// when one of its difficulties passes. Does not allocate while the buffers have the
+    /// capacity [`SongFilter::for_list`] gave them.
+    pub fn apply_with(&mut self, list: &SongList, query: &SearchQuery, rules: &FilterRules<'_>) {
+        let count = list.sets.len();
+        self.sets.clear();
+        self.difficulties.clear();
+        self.bounds.clear();
+        self.bounds.resize(count, (0, 0));
+        self.slots.clear();
+        self.slots.resize(count, HIDDEN);
+        self.keys.clear();
+        self.keys.resize(count, SortKey::default());
+
+        // A blank query with nothing narrowed shows everything, sets without difficulties
+        // too.
         let blank = query.as_str().trim().is_empty();
+        let filtering = !blank || rules.narrows();
         let criteria = Criteria::parse(query.as_str());
         for (index, set) in list.sets.iter().enumerate() {
             let first = self.difficulties.len();
+            let mut lowest = f32::INFINITY;
             for (d, difficulty) in set.difficulties.iter().enumerate() {
-                if blank || criteria.matches(difficulty) {
+                if (blank || criteria.matches(difficulty))
+                    && rules.passes(difficulty.stars, difficulty.key)
+                {
                     self.difficulties.push(d);
+                    if let Some(stars) = difficulty.stars {
+                        lowest = lowest.min(stars);
+                    }
                 }
             }
-            if !blank && self.difficulties.len() == first {
+            if filtering && self.difficulties.len() == first {
                 continue;
             }
+            self.bounds[index] = (first as u32, self.difficulties.len() as u32);
+            self.keys[index] = SortKey {
+                group: group_of(rules.group, &set.artist, lowest),
+                stars: lowest,
+            };
             self.sets.push(index);
-            self.ends.push(self.difficulties.len());
+        }
+
+        let keys = &self.keys;
+        let sort = rules.sort;
+        self.sets.sort_unstable_by(|&a, &b| {
+            let (ka, kb) = (&keys[a], &keys[b]);
+            let (sa, sb) = (&list.sets[a], &list.sets[b]);
+            let by_name =
+                || cmp_text(&sa.artist, &sb.artist).then_with(|| cmp_text(&sa.title, &sb.title));
+            ka.group
+                .cmp(&kb.group)
+                .then_with(|| match sort {
+                    // The library lists the sets by artist and title already: that order
+                    // is kept (ties fall to the list index).
+                    SortMode::Artist => std::cmp::Ordering::Equal,
+                    SortMode::Title => cmp_text(&sa.title, &sb.title)
+                        .then_with(|| cmp_text(&sa.artist, &sb.artist)),
+                    SortMode::Mapper => cmp_text(&sa.creator, &sb.creator).then_with(by_name),
+                    SortMode::Stars => ka.stars.total_cmp(&kb.stars).then_with(by_name),
+                })
+                .then(a.cmp(&b))
+        });
+        for (position, &index) in self.sets.iter().enumerate() {
+            self.slots[index] = position as u32;
         }
     }
 }

@@ -7,6 +7,10 @@ use super::footer_anim::FooterPresence;
 use crate::menu::Rect;
 use crate::theme::Theme;
 
+/// The widths of Back and of Random and Options as shares of the button width (ADR-0210).
+const BACK_SHARE: f32 = 0.62;
+const ACTION_SHARE: f32 = 1.0;
+
 /// Most presets the bar holds.
 pub const MAX_PRESETS: usize = 6;
 
@@ -15,6 +19,10 @@ pub const MAX_PRESETS: usize = 6;
 pub enum FooterButton {
     Back,
     Mods,
+    /// A random set.
+    Random,
+    /// The beatmap options.
+    Options,
     /// The pinned preset at this position.
     Preset(usize),
     /// Pins the current mods as a preset.
@@ -42,6 +50,8 @@ pub struct FooterLayout {
     height: f32,
     gap: f32,
     button_width: f32,
+    back_width: f32,
+    action_width: f32,
     mods_width: f32,
     preset_width: f32,
     pin_width: f32,
@@ -52,6 +62,9 @@ pub struct FooterLayout {
 pub struct FooterButtons {
     pub back: Rect,
     pub mods: Rect,
+    /// Random and Options, after Mods (ADR-0210).
+    pub random: Rect,
+    pub options: Rect,
     pub presets: [Rect; MAX_PRESETS],
     pub preset_count: usize,
     pub pin: Option<Rect>,
@@ -77,6 +90,8 @@ impl FooterLayout {
             height: button_height,
             gap: theme.footer_gap * scale,
             button_width: theme.footer_button_width * scale,
+            back_width: theme.footer_button_width * scale * BACK_SHARE,
+            action_width: theme.footer_button_width * scale * ACTION_SHARE,
             mods_width: theme.footer_mods_width * scale,
             preset_width: theme.footer_preset_width * scale,
             pin_width: theme.footer_pin_width * scale,
@@ -97,14 +112,16 @@ impl FooterLayout {
             x += width + self.gap;
             rect
         };
-        let back = place(self.button_width);
+        let back = place(self.back_width);
         let mods = place(self.mods_width);
+        let random = place(self.action_width);
+        let options = place(self.action_width);
         // Presets that would run past the window (or over the pin and reset buttons) are
         // not shown; a narrow window shows fewer.
         let step = self.gap;
         let tail = state.pin as u32 as f32 * (self.pin_width + step)
             + state.reset as u32 as f32 * (self.button_width + step);
-        let room = self.width - self.margin - tail - (mods.x + mods.width + step);
+        let room = self.width - self.margin - tail - (options.x + options.width + step);
         let fit = if room > 0.0 {
             (room / (self.preset_width + step)).floor() as usize
         } else {
@@ -120,6 +137,8 @@ impl FooterLayout {
         FooterButtons {
             back,
             mods,
+            random,
+            options,
             presets,
             preset_count,
             pin,
@@ -146,8 +165,10 @@ impl FooterLayout {
             x += (width + step) * open;
             rect
         };
-        let back = place(self.button_width, 1.0);
+        let back = place(self.back_width, 1.0);
         let mods = place(self.mods_width, 1.0);
+        let random = place(self.action_width, 1.0);
+        let options = place(self.action_width, 1.0);
         let mut presets = [Rect::default(); MAX_PRESETS];
         let mut preset_count = 0;
         for (i, slot) in presets.iter_mut().enumerate() {
@@ -163,6 +184,8 @@ impl FooterLayout {
         FooterButtons {
             back,
             mods,
+            random,
+            options,
             presets,
             preset_count,
             pin,
@@ -181,6 +204,12 @@ impl FooterButtons {
         }
         if hit(&self.mods) {
             return Some(FooterButton::Mods);
+        }
+        if hit(&self.random) {
+            return Some(FooterButton::Random);
+        }
+        if hit(&self.options) {
+            return Some(FooterButton::Options);
         }
         if let Some(i) = (0..self.preset_count).find(|&i| hit(&self.presets[i])) {
             return Some(FooterButton::Preset(i));
@@ -204,6 +233,8 @@ impl FooterButtons {
         match button {
             FooterButton::Back => Some(self.back),
             FooterButton::Mods => Some(self.mods),
+            FooterButton::Random => Some(self.random),
+            FooterButton::Options => Some(self.options),
             FooterButton::Preset(i) => (i < self.preset_count).then(|| self.presets[i]),
             FooterButton::Pin => self.pin,
             FooterButton::Reset => self.reset,

@@ -248,6 +248,7 @@ fn the_view_pushes_without_allocating_once_warm() {
         opacity: 0.5,
         offset: 0.05,
         scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
     };
     let layout = SettingsLayout::new(1280.0, 720.0, &theme);
     let mut frame = |screen: &SettingsScreen, width: f32, height: f32, glyphs: &mut _| {
@@ -395,6 +396,7 @@ fn a_swapped_in_dropdown_view_draws_without_allocating() {
         opacity: 1.0,
         offset: 0.0,
         scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
     };
     let layout = SettingsLayout::new(1920.0, 1080.0, &theme);
     let mut frame = |view: &mut SettingsView, screen: &SettingsScreen, glyphs: &mut _| {
@@ -505,6 +507,7 @@ fn hints_and_disabled_rows_draw_without_allocating() {
         opacity: 1.0,
         offset: 0.0,
         scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
     };
     let layout = SettingsLayout::new(1280.0, 720.0, &theme);
     let mut frame = |screen: &SettingsScreen, glyphs: &mut _| {
@@ -683,6 +686,7 @@ fn the_continuous_list_scrolls_and_draws_without_allocating() {
         opacity: 1.0,
         offset: 0.0,
         scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
     };
     let layout = SettingsLayout::new(1280.0, 720.0, &theme);
     let mut now = 0_u64;
@@ -811,6 +815,7 @@ fn new_dynamic_names_lay_out_without_allocating() {
         opacity: 1.0,
         offset: 0.0,
         scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
     };
     let names: [Arc<[Box<str>]>; 2] = [
         Arc::from(vec![
@@ -953,6 +958,7 @@ fn cards_segments_badges_help_and_hints_draw_without_allocating() {
         opacity: 1.0,
         offset: 0.0,
         scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
     };
     let layout = SettingsLayout::new(1280.0, 720.0, &theme);
     let mut now = 0_u64;
@@ -1130,6 +1136,7 @@ fn buttons_tiles_holds_and_the_search_ui_run_without_allocating() {
         opacity: 1.0,
         offset: 0.0,
         scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
     };
     let layout = SettingsLayout::new(1280.0, 720.0, &theme);
     let mut now = 0_u64;
@@ -1481,6 +1488,7 @@ fn the_changed_dots_and_the_reset_button_run_without_allocating() {
         opacity: 1.0,
         offset: 0.0,
         scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
     };
     let layout = SettingsLayout::new(1280.0, 720.0, &theme);
     let mut now = 0_u64;

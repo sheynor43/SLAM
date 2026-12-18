@@ -58,9 +58,27 @@ song-select-loading = Loading beatmap...
 song-select-footer-back = Back
 song-select-footer-pin = +
 song-select-footer-reset = Reset mods
+song-select-footer-random = Random
+song-select-footer-options = Options
 song-select-no-audio = No audio output: maps cannot start without sound.
 song-select-pp-suffix = pp
-song-select-search-placeholder = search...
+song-select-search-placeholder = Search beatmaps
+song-select-sets-count =
+    { $count ->
+        [one] { $shown } set
+       *[other] { $shown } sets
+    }
+song-select-filter-sort = Sort
+song-select-filter-group = Group
+song-select-filter-stars-top = 7+
+song-select-sort-artist = Artist
+song-select-sort-title = Title
+song-select-sort-mapper = Mapper
+song-select-sort-stars = Difficulty
+song-select-group-none = None
+song-select-group-artist = Artist
+song-select-group-stars = Difficulty
+song-select-collection-all = All beatmaps
 song-select-search-no-matches = No beatmaps match the search
 song-select-details-length = Length
 song-select-details-bpm = BPM
@@ -73,6 +91,9 @@ song-select-details-overall-difficulty = OD
 song-select-details-drain-rate = HP
 song-select-scores = Local scores
 song-select-no-scores = No local scores
+song-select-details-mapped-by = mapped by
+song-select-tab-local = Local
+song-select-tab-replays = Replays
 song-select-score-accuracy = ACCURACY
 song-select-score-combo = MAX COMBO
 song-select-mods-title = Mods
@@ -402,6 +423,7 @@ settings-option-thumbnails-256 = 256 px
 settings-song-select-thumbnail-style = Song list thumbnail style
 settings-option-thumbnail-style-left = Small, left
 settings-option-thumbnail-style-full = Full plate
+settings-song-select-selected-pattern = Pattern on the selected card
 settings-gameplay-beatmap-skins = Beatmap skins
 settings-gameplay-beatmap-skin-over-profile = Beatmap skin over skin profile
 settings-gameplay-beatmap-colours = Beatmap colours

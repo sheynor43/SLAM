@@ -19,9 +19,9 @@ use slam_testkit::assert_no_alloc;
 use slam_text::{FontRegistry, GlyphAtlasConfig, glyph_atlas};
 use slam_ui::screen::Pose;
 use slam_ui::song_select::{
-    DifficultyRow, MAX_VISIBLE_ROWS, ModColumns, QUERY_CAPACITY, RowThumb, SearchSource, SetRow,
-    SettingRow, SettingRowKind, SongFilter, SongList, SongSelect, SongSelectInput,
-    SongSelectLabels, SongSelectLayout, SongSelectStatus, SongSelectView, Thumbs,
+    CollectionSet, DifficultyRow, MAX_VISIBLE_ROWS, ModColumns, QUERY_CAPACITY, RowThumb,
+    SearchSource, SetRow, SettingRow, SettingRowKind, SongFilter, SongList, SongSelect,
+    SongSelectInput, SongSelectLabels, SongSelectLayout, SongSelectStatus, SongSelectView, Thumbs,
 };
 use slam_ui::theme::Theme;
 
@@ -49,6 +49,8 @@ fn list_rated(count: u64, factor: f32) -> Arc<SongList> {
                 artist: format!("artist {k}"),
                 title: format!("title {k}"),
                 creator: "mapper".into(),
+                // Half the sets were played: their cards carry a rank badge.
+                best_rank: if k % 2 == 0 { *b"S\0" } else { [0; 2] },
                 difficulties: (0..3)
                     .map(|d| {
                         let mut row = DifficultyRow::new(SearchSource {
@@ -135,6 +137,8 @@ fn labels() -> SongSelectLabels {
         footer_back: "Back".into(),
         footer_pin: "+".into(),
         footer_reset: "Reset mods".into(),
+        footer_random: "Random".into(),
+        footer_options: "Options".into(),
         pp_suffix: "pp".into(),
         search_placeholder: "search...".into(),
         search_no_matches: "no matches".into(),
@@ -163,8 +167,32 @@ fn labels() -> SongSelectLabels {
                 .collect()
         }),
         mod_columns: MOD_COLUMNS,
+        filters: slam_ui::song_select::FilterLabels {
+            sort: "Сортировка".into(),
+            group: "Группа".into(),
+            sort_modes: [
+                "Исполнитель".into(),
+                "Название".into(),
+                "Маппер".into(),
+                "Сложность".into(),
+            ],
+            group_modes: ["Нет".into(), "Исполнитель".into(), "Сложность".into()],
+            all_beatmaps: "Все карты".into(),
+            stars_top: "7+".into(),
+            ..Default::default()
+        }
+        .with_set_forms(|count| {
+            if count == 1 {
+                format!("{} набор", slam_ui::song_select::COUNT_MARK)
+            } else {
+                format!("{} наборов", slam_ui::song_select::COUNT_MARK)
+            }
+        }),
         // The longest labels: Russian.
         details: slam_ui::song_select::DetailLabels {
+            mapped_by: "маппер".into(),
+            tab_local: "Локальные".into(),
+            tab_replays: "Реплеи".into(),
             length: "Длина".into(),
             bpm: "BPM".into(),
             circles: "Круги".into(),
@@ -224,6 +252,7 @@ impl Rig {
             opacity: 0.5,
             offset: 0.05,
             scale: 1.0,
+            ..Pose::SHOWN
         };
         self.view.push(
             &mut self.shapes,
@@ -1135,4 +1164,133 @@ fn rows_just_outside_the_view_are_laid_out() {
         rig.view.laid_out_rows(),
         visible.len()
     );
+}
+
+/// How many vertices the shapes of one frame of `screen` take.
+fn shape_vertices(rig: &mut Rig, screen: &SongSelect) -> usize {
+    let snapshot = screen.snapshot();
+    rig.frame(&snapshot);
+    rig.frame(&snapshot);
+    rig.shapes.vertices().len()
+}
+
+#[test]
+fn a_played_set_shows_its_best_rank_on_the_card() {
+    let layout = SongSelectLayout::new(1280.0, 720.0, &Theme::default());
+    let make = |rank: [u8; 2]| {
+        let mut list = (*list_of(12)).clone();
+        for set in &mut list.sets {
+            set.best_rank = rank;
+        }
+        let mut screen = SongSelect::new();
+        put(&mut screen, Arc::new(list));
+        screen.set_status(SongSelectStatus::Ready);
+        screen.input(SongSelectInput::Right, &layout);
+        screen
+    };
+    let mut rig = Rig::new();
+    let unplayed = shape_vertices(&mut rig, &make([0; 2]));
+    let mut rig = Rig::new();
+    let played = shape_vertices(&mut rig, &make(*b"S\0"));
+    assert!(played > unplayed, "{played} vs {unplayed}");
+    // An unknown rank draws no badge.
+    let mut rig = Rig::new();
+    assert_eq!(shape_vertices(&mut rig, &make(*b"?\0")), unplayed);
+}
+
+#[test]
+fn the_selected_mods_show_as_pills_and_the_hints_follow_the_setting() {
+    let layout = SongSelectLayout::new(1280.0, 720.0, &Theme::default());
+    let make = |mods: bool| {
+        let mut screen = SongSelect::new();
+        put(&mut screen, list_of(5));
+        screen.set_status(SongSelectStatus::Ready);
+        *screen.mods_mut() = slam_ui::song_select::ModSelect::new(MOD_COLUMNS);
+        if mods {
+            screen.mods_mut().set_active(1, 0, true);
+            screen.mods_mut().set_active(1, 1, true);
+        }
+        screen.tick(0, &layout);
+        screen
+    };
+    let rig = |hints: bool| {
+        Rig::with_theme(Theme {
+            song_difficulty_info: slam_ui::song_select::DifficultyInfo::StarsAndPp,
+            ..Theme::default().with_hotkey_hints(hints)
+        })
+    };
+    let plain = shape_vertices(&mut rig(true), &make(false));
+    let with_mods = shape_vertices(&mut rig(true), &make(true));
+    // The pills, the badge on Mods, and the Pin and Reset buttons that come with mods.
+    assert!(with_mods > plain, "{with_mods} vs {plain}");
+    // Key hints are a chip on Mods, Random and Options.
+    let hidden = shape_vertices(&mut rig(false), &make(false));
+    assert!(plain > hidden, "{plain} vs {hidden}");
+}
+
+#[test]
+fn the_filter_row_and_its_open_list_do_not_allocate() {
+    let mut rig = Rig::new();
+    let theme = Theme::default();
+    let layout = SongSelectLayout::new(1280.0, 720.0, &theme);
+    let mut screen = SongSelect::new();
+    put(&mut screen, list_rated(40, 2.0));
+    screen.set_status(SongSelectStatus::Ready);
+    screen.set_collections(Arc::from(vec![
+        CollectionSet {
+            name: "Mine".into(),
+            keys: (1..400).collect(),
+        },
+        CollectionSet {
+            name: "Another one".into(),
+            keys: vec![],
+        },
+    ]));
+    let centre = |r: slam_ui::menu::Rect| (r.x + r.width / 2.0, r.y + r.height / 2.0);
+    let fl = &layout.filters;
+    let (x, y) = centre(fl.collection);
+    screen.input(SongSelectInput::PointerPress { x, y }, &layout);
+    screen.input(SongSelectInput::PointerRelease, &layout);
+    let snapshot = screen.snapshot();
+    rig.frame(&snapshot);
+    rig.frame(&snapshot);
+    assert_no_alloc(|| {
+        for _ in 0..10 {
+            rig.frame(&snapshot);
+        }
+    });
+    // Choosing options, sorting, grouping and dragging the star handles filter the list
+    // again without allocating.
+    let list = fl.dropdown(slam_ui::song_select::Menu::Collection, 3, 0);
+    let (ox, oy) = centre(list.option(1));
+    let (sx, sy) = centre(fl.sort);
+    let (gx, gy) = centre(fl.group);
+    let track_y = fl.track.y + fl.track.height / 2.0;
+    assert_no_alloc(|| {
+        for input in [
+            SongSelectInput::PointerMove { x: ox, y: oy },
+            SongSelectInput::PointerPress { x: ox, y: oy },
+            SongSelectInput::PointerRelease,
+            SongSelectInput::PointerPress { x: sx, y: sy },
+            SongSelectInput::Down,
+            SongSelectInput::Down,
+            SongSelectInput::Activate,
+            SongSelectInput::PointerPress { x: gx, y: gy },
+            SongSelectInput::Down,
+            SongSelectInput::Activate,
+            SongSelectInput::PointerPress {
+                x: fl.handle_x(0.0),
+                y: track_y,
+            },
+            SongSelectInput::PointerMove {
+                x: fl.handle_x(3.0),
+                y: track_y,
+            },
+            SongSelectInput::PointerRelease,
+            SongSelectInput::Back,
+        ] {
+            std::hint::black_box(screen.input(input, &layout));
+        }
+    });
+    rig.frame(&screen.snapshot());
 }

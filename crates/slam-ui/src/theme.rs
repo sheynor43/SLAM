@@ -227,7 +227,7 @@ impl Palette {
         self.bg[1]
     }
 
-    /// Base of popups and the curtain: a step lighter than the panels.
+    /// Base of popups: a step lighter than the panels.
     fn raised(&self) -> Color {
         self.bg[2]
     }
@@ -434,6 +434,16 @@ pub struct Theme {
     pub song_info_detail_size: f32,
     /// Height of the search line.
     pub song_search_height: f32,
+    /// The filter row under the search line (#456): its height, the gap to the search line
+    /// and between its boxes, the sort, group and collection boxes' shares of the usable
+    /// width (the star range takes the rest), the star handle's radius, the room its texts
+    /// take beside the track, and the text size.
+    pub song_filter_height: f32,
+    pub song_filter_gap: f32,
+    pub song_filter_shares: [f32; 3],
+    pub song_filter_handle: f32,
+    pub song_filter_label_width: f32,
+    pub song_filter_size: f32,
     /// Height of the status line above the list, and its text size.
     pub song_header_height: f32,
     pub song_status_size: f32,
@@ -530,10 +540,6 @@ pub struct Theme {
     pub logo_side_fade_in_ms: f32,
     /// How long a triangle thrown out by the logo flies, ms.
     pub logo_particle_ms: f32,
-    /// The language-switch curtain: how long one slat takes to slide, ms.
-    pub curtain_slat_ms: f32,
-    /// The curtain: how much later the outermost slats start than the centre ones, ms (a phase takes slat + stagger, 250 ms, ARCHITECTURE section 12).
-    pub curtain_stagger_ms: f32,
     /// The stable results' pull past the top: how long it takes to reach its furthest, ms.
     pub results_overscroll_out_ms: f32,
     /// The stable results' pull past the top: how long the content then takes to spring back, ms.
@@ -859,10 +865,6 @@ pub struct Theme {
     pub loader_cover_height: f32,
     pub loader_reveal_zone: f32,
     pub loader_row_scale: f32,
-    /// Fill of the curtain's slats while the language switches (ADR-0091).
-    pub curtain_fill: Color,
-    /// Height of the accent edge leading each slat.
-    pub curtain_edge: f32,
     /// The black behind the startup intro (ADR-0114).
     pub intro_backdrop: Color,
     /// The colour scheme the colours above come from (ADR-0117).
@@ -1393,6 +1395,12 @@ impl Theme {
             song_info_artist_size: typography::BASE,
             song_info_detail_size: typography::SM,
             song_search_height: 44.0,
+            song_filter_height: 32.0,
+            song_filter_gap: 6.0,
+            song_filter_shares: [0.21, 0.21, 0.22],
+            song_filter_handle: 6.0,
+            song_filter_label_width: 27.0,
+            song_filter_size: typography::MD,
             song_header_height: 36.0,
             song_status_size: typography::LG,
             song_bar_height: 6.0,
@@ -1446,8 +1454,6 @@ impl Theme {
             logo_click_flash_ms: 1500.0,
             logo_side_fade_in_ms: 65.0,
             logo_particle_ms: 1400.0,
-            curtain_slat_ms: 180.0,
-            curtain_stagger_ms: 70.0,
             results_overscroll_out_ms: 100.0,
             results_overscroll_back_ms: 500.0,
             results_hover_ms: 100.0,
@@ -1571,7 +1577,7 @@ impl Theme {
             },
             footer_button_share: 0.76,
             footer_button_width: 120.0,
-            footer_mods_width: 250.0,
+            footer_mods_width: 118.0,
             footer_preset_width: 96.0,
             footer_pin_width: 44.0,
             footer_gap: 10.0,
@@ -1652,8 +1658,6 @@ impl Theme {
             loader_cover_height: 64.0,
             loader_reveal_zone: 48.0,
             loader_row_scale: 0.8,
-            curtain_fill: p.raised(),
-            curtain_edge: 4.0,
             intro_backdrop: Color::rgb(0.0, 0.0, 0.0),
             scheme,
             accent: p.primary,
@@ -1926,8 +1930,6 @@ impl Theme {
             logo_click_flash_ms,
             logo_side_fade_in_ms,
             logo_particle_ms,
-            curtain_slat_ms,
-            curtain_stagger_ms,
             results_overscroll_out_ms,
             results_overscroll_back_ms,
             results_hover_ms,
@@ -2195,12 +2197,11 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_logo_curtain_and_results_motion_follows_the_speed_and_the_mode() {
+    fn the_menu_logo_and_results_motion_follows_the_speed_and_the_mode() {
         let theme = Theme::default();
         let fast = theme.with_animations(Animations::Full, 2.0);
         assert_eq!(fast.menu_hover_ms, theme.menu_hover_ms / 2.0);
         assert_eq!(fast.logo_press_ms, theme.logo_press_ms / 2.0);
-        assert_eq!(fast.curtain_slat_ms, theme.curtain_slat_ms / 2.0);
         assert_eq!(fast.results_scroll_ms, theme.results_scroll_ms / 2.0);
         assert_eq!(fast.song_footer_away_ms, theme.song_footer_away_ms / 2.0);
         let off = theme.with_animations(Animations::Off, 1.0);
@@ -2208,7 +2209,6 @@ mod tests {
             off.menu_logo_open_ms,
             off.menu_stable_close_ms,
             off.logo_particle_ms,
-            off.curtain_stagger_ms,
             off.results_overscroll_back_ms,
             off.results_hover_ms,
         ] {

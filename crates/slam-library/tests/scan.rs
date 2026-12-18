@@ -300,3 +300,18 @@ fn a_set_with_some_stars_unknown_puts_those_last_by_od_then_name() {
     sort_difficulties(&mut e.difficulties, stars);
     assert_eq!(versions(&e), ["Insane", "Easy", "Hard", "Alpha"]);
 }
+
+#[test]
+fn a_difficulty_carries_the_md5_of_its_file_bytes() {
+    use md5::{Digest, Md5};
+    let t = Tmp::new("md5");
+    let d = t.0.join("set");
+    // CRLF line endings: the hash is of the bytes as stored, which is what stable's
+    // collection.db names.
+    let content = osu(0, "A", "T", "Easy").replace('\n', "\r\n");
+    write(&d, "a.osu", &content);
+    let e = scan_set(&d).unwrap().unwrap();
+    let expected: [u8; 16] = Md5::digest(content.as_bytes()).into();
+    assert_eq!(e.difficulties[0].md5, expected);
+    assert_ne!(e.difficulties[0].md5, [0; 16]);
+}

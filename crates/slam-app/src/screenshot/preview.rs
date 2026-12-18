@@ -877,6 +877,7 @@ fn sample_song_select(theme: &Theme, size: Extent) -> SongSelect {
             artist: artist.into(),
             title: title.into(),
             creator: creator.into(),
+            best_rank: [0; 2],
             difficulties: difficulties
                 .iter()
                 .enumerate()

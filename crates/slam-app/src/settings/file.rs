@@ -11,7 +11,7 @@ use slam_input::VideoDriver;
 use slam_play::input::{Bindings, MAX_BINDINGS};
 use slam_ui::cursor::CursorStyle;
 use slam_ui::i18n::BUILTIN_LANGUAGES;
-use slam_ui::song_select::DifficultyInfo;
+use slam_ui::song_select::{DifficultyInfo, GroupMode, SortMode};
 use slam_ui::theme::{Animations, ColourScheme, UI_SCALE_RANGE};
 use slam_ui::volume::{Edge, MeterStyle};
 use toml::{Table, Value};
@@ -1392,6 +1392,13 @@ fn from_table(mut table: Table) -> Loaded {
             )),
         }
     }
+    cx.field(
+        &mut song_select,
+        "song_select",
+        "selected_pattern",
+        &mut settings.song_select.selected_pattern,
+        |_| Ok(()),
+    );
     let mut presets: Option<Vec<String>> = None;
     cx.opt(&mut song_select, "song_select", "mod_presets", &mut presets);
     if let Some(presets) = presets {
@@ -1403,6 +1410,51 @@ fn from_table(mut table: Table) -> Loaded {
             );
         }
     }
+    let mut sort: Option<String> = None;
+    cx.opt(&mut song_select, "song_select", "sort", &mut sort);
+    if let Some(name) = sort {
+        match SortMode::from_name(&name) {
+            Some(mode) => settings.song_select.sort = mode,
+            None => cx.warn(format!(
+                "song_select.sort: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
+    let mut group: Option<String> = None;
+    cx.opt(&mut song_select, "song_select", "group", &mut group);
+    if let Some(name) = group {
+        match GroupMode::from_name(&name) {
+            Some(mode) => settings.song_select.group = mode,
+            None => cx.warn(format!(
+                "song_select.group: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
+    cx.field(
+        &mut song_select,
+        "song_select",
+        "collection",
+        &mut settings.song_select.collection,
+        |_| Ok(()),
+    );
+    for (key, slot) in [
+        ("star_min", &mut settings.song_select.star_min),
+        ("star_max", &mut settings.song_select.star_max),
+    ] {
+        let mut stars = f64::from(*slot);
+        cx.float(
+            &mut song_select,
+            "song_select",
+            key,
+            &mut stars,
+            0.0..=f64::from(slam_ui::song_select::STAR_MAX),
+        );
+        *slot = stars as f32;
+    }
+    // Half stars, the low handle never above the high one.
+    let choice = settings.song_select.filter_choice().clamped();
+    settings.song_select.star_min = choice.star_min;
+    settings.song_select.star_max = choice.star_max;
     cx.unknown(&song_select, "song_select");
 
     read_window(&mut cx, &mut table, &mut settings.window);

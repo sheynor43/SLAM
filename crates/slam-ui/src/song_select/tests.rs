@@ -7,6 +7,7 @@ fn set(key: u64, diffs: usize) -> SetRow {
         artist: format!("artist {key}"),
         title: format!("title {key}"),
         creator: "mapper".to_owned(),
+        best_rank: [0; 2],
         difficulties: (0..diffs)
             .map(|d| {
                 DifficultyRow::new(SearchSource {
@@ -675,7 +676,7 @@ fn a_release_off_the_pressed_row_does_not_click() {
 #[test]
 fn a_fast_release_flings_and_slows_down() {
     let (mut s, l) = long_list();
-    let now = drag_up(&mut s, &l, 8, 4, 0);
+    let now = drag_up(&mut s, &l, 7, 4, 0);
     let dragged = s.snapshot().scroll;
     press(&mut s, I::PointerRelease);
     let mut last = dragged;
@@ -704,7 +705,7 @@ fn a_fast_release_flings_and_slows_down() {
 #[test]
 fn a_held_still_release_does_not_fling() {
     let (mut s, l) = long_list();
-    let now = drag_up(&mut s, &l, 8, 4, 0);
+    let now = drag_up(&mut s, &l, 7, 4, 0);
     // Held for half a second: 0.95^500 of the speed is left, under the cutoff.
     s.tick(now + 500 * MS, &l);
     let held = s.snapshot().scroll;
@@ -724,7 +725,7 @@ fn the_fling_stops_at_the_end_of_the_list() {
             lines: max / l.set_pitch - 1.0,
         },
     );
-    let mut now = drag_up(&mut s, &l, 8, 4, 0);
+    let mut now = drag_up(&mut s, &l, 7, 4, 0);
     press(&mut s, I::PointerRelease);
     for _ in 0..600 {
         now += 16 * MS;
@@ -743,7 +744,7 @@ fn the_fling_stops_at_the_end_of_the_list() {
 #[test]
 fn a_press_or_the_keyboard_stops_the_fling() {
     let (mut s, l) = long_list();
-    let mut now = drag_up(&mut s, &l, 8, 4, 0);
+    let mut now = drag_up(&mut s, &l, 7, 4, 0);
     press(&mut s, I::PointerRelease);
     now += 16 * MS;
     s.tick(now, &l);
@@ -758,7 +759,7 @@ fn a_press_or_the_keyboard_stops_the_fling() {
     assert!(s.selected().is_some_and(|(set, _)| set > 0));
 
     let (mut s, l) = long_list();
-    let mut now = drag_up(&mut s, &l, 8, 4, 0);
+    let mut now = drag_up(&mut s, &l, 7, 4, 0);
     press(&mut s, I::PointerRelease);
     now += 16 * MS;
     s.tick(now, &l);
@@ -772,7 +773,7 @@ fn a_press_or_the_keyboard_stops_the_fling() {
 #[test]
 fn hover_follows_the_fling() {
     let (mut s, l) = long_list();
-    let mut now = drag_up(&mut s, &l, 8, 4, 0);
+    let mut now = drag_up(&mut s, &l, 7, 4, 0);
     press(&mut s, I::PointerRelease);
     let before = s.snapshot().hovered;
     // The fling starts on the tick after the release.

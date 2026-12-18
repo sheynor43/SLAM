@@ -1493,12 +1493,12 @@ fn parallax_defaults_full_and_round_trips() {
 
 #[test]
 fn song_select_dim_defaults_and_round_trips() {
-    assert_eq!(Settings::default().song_select.background_dim, 0.7);
+    assert_eq!(Settings::default().song_select.background_dim, 0.58);
     let loaded = file::from_toml_str("[song_select]\nbackground_dim = 0.25\n");
     assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
     assert_eq!(loaded.settings.song_select.background_dim, 0.25);
     let missing = file::from_toml_str("[gameplay]\ndim = 0.2\n");
-    assert_eq!(missing.settings.song_select.background_dim, 0.7);
+    assert_eq!(missing.settings.song_select.background_dim, 0.58);
 }
 
 #[test]
@@ -1506,7 +1506,7 @@ fn song_select_dim_out_of_range_or_nan_falls_back() {
     for text in ["1.5", "-0.1", "nan"] {
         let loaded = file::from_toml_str(&format!("[song_select]\nbackground_dim = {text}\n"));
         assert_eq!(loaded.status, LoadStatus::Recovered, "{text}");
-        assert_eq!(loaded.settings.song_select.background_dim, 0.7, "{text}");
+        assert_eq!(loaded.settings.song_select.background_dim, 0.58, "{text}");
         assert!(
             loaded
                 .warnings
@@ -2104,11 +2104,11 @@ fn the_thumbnails_setting_defaults_to_128_and_round_trips() {
 }
 
 #[test]
-fn the_thumbnail_style_defaults_to_left_and_round_trips() {
+fn the_thumbnail_style_defaults_to_full_and_round_trips() {
     use super::ThumbnailStyle;
     assert_eq!(
         Settings::default().song_select.thumbnail_style,
-        ThumbnailStyle::Left
+        ThumbnailStyle::Full
     );
     for (name, value) in [
         ("left", ThumbnailStyle::Left),
@@ -2132,6 +2132,29 @@ fn the_thumbnail_style_defaults_to_left_and_round_trips() {
         bad.warnings
             .iter()
             .any(|w| w.starts_with("song_select.thumbnail_style"))
+    );
+}
+
+#[test]
+fn the_selected_pattern_defaults_on_and_round_trips() {
+    assert!(Settings::default().song_select.selected_pattern);
+    let loaded = file::from_toml_str("[song_select]\nselected_pattern = false\n");
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    assert!(!loaded.settings.song_select.selected_pattern);
+    let mut settings = Settings::default();
+    settings.song_select.selected_pattern = false;
+    let text = file::to_toml_string(&settings).unwrap();
+    assert!(text.contains("selected_pattern = false"), "{text}");
+    assert_eq!(file::from_toml_str(&text).settings, settings);
+    let bad = file::from_toml_str("[song_select]\nselected_pattern = \"yes\"\n");
+    assert_eq!(bad.status, LoadStatus::Recovered);
+    assert!(bad.settings.song_select.selected_pattern);
+    assert!(
+        bad.warnings
+            .iter()
+            .any(|w| w.starts_with("song_select.selected_pattern")),
+        "{:?}",
+        bad.warnings
     );
 }
 
@@ -2981,4 +3004,51 @@ fn the_old_pill_position_becomes_the_pills_entry_and_is_no_longer_written() {
         both.settings.general.toolbar_layout["player"].anchor,
         "left"
     );
+}
+
+#[test]
+fn the_filter_row_settings_default_to_everything_and_round_trip() {
+    use slam_ui::song_select::{GroupMode, STAR_MAX, SortMode};
+    let defaults = Settings::default().song_select;
+    assert_eq!(defaults.sort, SortMode::Artist);
+    assert_eq!(defaults.group, GroupMode::None);
+    assert_eq!(defaults.collection, "");
+    assert_eq!((defaults.star_min, defaults.star_max), (0.0, STAR_MAX));
+    let mut settings = Settings::default();
+    settings.song_select.sort = SortMode::Stars;
+    settings.song_select.group = GroupMode::Artist;
+    settings.song_select.collection = "Мои \"любимые\"".to_owned();
+    settings.song_select.star_min = 2.5;
+    settings.song_select.star_max = 6.0;
+    let text = file::to_toml_string(&settings).unwrap();
+    assert!(text.contains("sort = \"stars\""), "{text}");
+    assert!(text.contains("group = \"artist\""), "{text}");
+    let loaded = file::from_toml_str(&text);
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    assert_eq!(loaded.settings, settings);
+}
+
+#[test]
+fn bad_filter_row_settings_are_recovered() {
+    use slam_ui::song_select::{GroupMode, SortMode};
+    let bad = file::from_toml_str("[song_select]\nsort = \"size\"\ngroup = \"x\"\n");
+    assert_eq!(bad.status, LoadStatus::Recovered);
+    assert_eq!(bad.settings.song_select.sort, SortMode::Artist);
+    assert_eq!(bad.settings.song_select.group, GroupMode::None);
+    assert!(
+        bad.warnings
+            .iter()
+            .any(|w| w.starts_with("song_select.sort"))
+    );
+    // Stars out of range are recovered; between steps they snap; low never above high.
+    let bad = file::from_toml_str("[song_select]\nstar_min = 9.0\n");
+    assert_eq!(bad.status, LoadStatus::Recovered);
+    assert_eq!(bad.settings.song_select.star_min, 0.0);
+    let snapped = file::from_toml_str("[song_select]\nstar_min = 4.2\nstar_max = 3.0\n");
+    assert_eq!(snapped.settings.song_select.star_min, 4.0);
+    assert_eq!(snapped.settings.song_select.star_max, 4.0);
+    // An integer is a number of stars too.
+    let whole = file::from_toml_str("[song_select]\nstar_min = 2\nstar_max = 5\n");
+    assert_eq!(whole.status, LoadStatus::Ok, "{:?}", whole.warnings);
+    assert_eq!(whole.settings.song_select.star_max, 5.0);
 }

@@ -604,6 +604,7 @@ pub enum Row {
     SongSelectThumbnails,
     /// Where a set's thumbnail goes (ADR-0174).
     SongSelectThumbnailStyle,
+    SongSelectSelectedPattern,
     AlwaysPlayFirstComboBreak,
     /// Shows the skin's warning arrows before a break ends (ADR-0142).
     WarningArrows,
@@ -660,7 +661,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 172] = [
+    pub const ALL: [Row; 173] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -805,6 +806,7 @@ impl Row {
         Row::SongSelectModHotkeys,
         Row::SongSelectThumbnails,
         Row::SongSelectThumbnailStyle,
+        Row::SongSelectSelectedPattern,
         Row::AlwaysPlayFirstComboBreak,
         Row::WarningArrows,
         Row::Countdown,
@@ -1225,7 +1227,8 @@ impl Row {
             | Row::SongSelectDifficultyInfo
             | Row::SongSelectModHotkeys
             | Row::SongSelectThumbnails
-            | Row::SongSelectThumbnailStyle => "settings-group-song-select",
+            | Row::SongSelectThumbnailStyle
+            | Row::SongSelectSelectedPattern => "settings-group-song-select",
             Row::AlwaysPlayFirstComboBreak
             | Row::WarningArrows
             | Row::Countdown
@@ -1363,7 +1366,8 @@ impl Row {
             | Row::SongSelectInfoAutoWidth
             | Row::SongSelectDifficultyInfo
             | Row::SongSelectThumbnails
-            | Row::SongSelectThumbnailStyle => section::DESIGN,
+            | Row::SongSelectThumbnailStyle
+            | Row::SongSelectSelectedPattern => section::DESIGN,
             // Everything that takes its look or sound from the skin, or is about the
             // cursor (ADR-0133). The rows show in the order of `Row::ALL`.
             Row::SkinPreview
@@ -1550,6 +1554,7 @@ impl Row {
             Row::SongSelectModHotkeys => "settings-song-select-mod-hotkeys",
             Row::SongSelectThumbnails => "settings-song-select-thumbnails",
             Row::SongSelectThumbnailStyle => "settings-song-select-thumbnail-style",
+            Row::SongSelectSelectedPattern => "settings-song-select-selected-pattern",
             Row::BeatmapSkins => "settings-gameplay-beatmap-skins",
             Row::BeatmapSkinOverProfile => "settings-gameplay-beatmap-skin-over-profile",
             Row::BeatmapColours => "settings-gameplay-beatmap-colours",
@@ -2072,7 +2077,7 @@ impl Rows {
     /// The value of the row `row` (a screen row index) in the default settings, if it is one
     /// the player can put back with the row's reset button: a toggle, slider or choice whose
     /// options are not the machine's (the backend, device, display and sizes) or the
-    /// language's, which switches behind a curtain.
+    /// language's, which lays the whole interface out again.
     pub fn default_value(&self, row: usize) -> Option<RowValue> {
         let row = *Row::ALL.get(row)?;
         if matches!(
@@ -2528,6 +2533,9 @@ impl Rows {
             },
             Row::SongSelectInfoAutoWidth => RowKind::Toggle {
                 value: s.song_select.info_auto_width,
+            },
+            Row::SongSelectSelectedPattern => RowKind::Toggle {
+                value: s.song_select.selected_pattern,
             },
             Row::PositionalHitsoundsLevel => percent(f64::from(s.audio.positional_hitsounds_level)),
             Row::MenuCursorSize => RowKind::Slider {
@@ -3023,6 +3031,9 @@ impl Rows {
             }
             (Row::SongSelectInfoAutoWidth, RowValue::Toggle(v)) => {
                 settings.song_select.info_auto_width = v;
+            }
+            (Row::SongSelectSelectedPattern, RowValue::Toggle(v)) => {
+                settings.song_select.selected_pattern = v;
             }
             (Row::PositionalHitsoundsLevel, RowValue::Slider(v)) => {
                 settings.audio.positional_hitsounds_level = percent(v).clamp(0.0, 1.0) as f32;
@@ -5270,18 +5281,19 @@ mod tests {
         let (rows, mut s) = rows();
         let at = index(Row::SongSelectThumbnailStyle);
         assert_eq!(at, index(Row::SongSelectThumbnails) + 1);
-        assert_eq!(s.song_select.thumbnail_style, ThumbnailStyle::Left);
+        // The whole card's art is the default (ADR-0210); the cover on the left is the option.
+        assert_eq!(s.song_select.thumbnail_style, ThumbnailStyle::Full);
         assert_eq!(
             choice_kind(rows.specs(&s)[at].kind),
             RowKind::Dropdown {
                 options: 2,
-                selected: 0
+                selected: 1
             }
         );
-        rows.apply(&mut s, at, RowValue::Choice(1));
-        assert_eq!(s.song_select.thumbnail_style, ThumbnailStyle::Full);
+        rows.apply(&mut s, at, RowValue::Choice(0));
+        assert_eq!(s.song_select.thumbnail_style, ThumbnailStyle::Left);
         rows.apply(&mut s, at, RowValue::Choice(7));
-        assert_eq!(s.song_select.thumbnail_style, ThumbnailStyle::Full);
+        assert_eq!(s.song_select.thumbnail_style, ThumbnailStyle::Left);
         let localizer = Localizer::builtin().unwrap();
         localizer.set_language("en").unwrap();
         assert_eq!(
@@ -5320,6 +5332,19 @@ mod tests {
         assert_eq!(
             rows.labels(&localizer).rows[at].options[1],
             "Классические (stable)"
+        );
+    }
+
+    #[test]
+    fn the_selected_pattern_row_toggles_the_cards_pattern() {
+        let (rows, mut s) = rows();
+        let pattern = index(Row::SongSelectSelectedPattern);
+        assert!(s.song_select.selected_pattern);
+        rows.apply(&mut s, pattern, RowValue::Toggle(false));
+        assert!(!s.song_select.selected_pattern);
+        assert_eq!(
+            choice_kind(rows.specs(&s)[pattern].kind),
+            RowKind::Toggle { value: false }
         );
     }
 

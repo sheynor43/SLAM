@@ -5,7 +5,7 @@
 //! [`logo_pose`] and [`backdrop`] for the picture, [`cues`] for the sound, so that both
 //! agree. [`Intro`] is the update thread's state; [`IntroView`] draws a snapshot.
 //!
-//! The lengths are constants of this module rather than theme tokens, as the curtain's:
+//! The lengths are constants of this module rather than theme tokens:
 //! the intro is a branded animation, not a transition (ADR-0114).
 
 mod view;

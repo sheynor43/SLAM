@@ -103,7 +103,7 @@ impl ShellState {
     }
 
     /// The layout of the screen before play on top, if it is.
-    fn loader_layout(&self) -> Option<LoaderLayout> {
+    pub(super) fn loader_layout(&self) -> Option<LoaderLayout> {
         let AppScreen::Loader(loader) = self.stack.top() else {
             return None;
         };

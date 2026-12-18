@@ -11,6 +11,7 @@ mod intro;
 mod offline;
 pub mod preview;
 mod settings;
+mod song_select;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -28,6 +29,7 @@ use crate::play::scene::{self, PlaySettings, Prepared};
 pub use intro::render_intro;
 use offline::OfflinePlay;
 pub use settings::{render_player, render_settings};
+pub use song_select::render_song_select;
 
 pub const USAGE: &str = "usage: slam-app screenshot MAP.osu --time MS [--time MS ...] \
                          [--skin DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--out DIR] [--any-renderer]";

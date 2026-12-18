@@ -14,12 +14,15 @@ use std::sync::Arc;
 use crate::menu::Rect;
 use crate::scrollbar::{Scrollbar, ScrollbarDrag};
 use crate::theme::Theme;
+use crate::widgets::dropdown::DropdownInput;
 use drag::{ListDrag, Release};
 pub use geometry::RowGeometry;
 
 pub mod beat;
 pub mod drag;
 pub mod filter;
+pub mod filter_bar;
+mod filter_view;
 pub mod footer;
 pub mod footer_anim;
 pub mod geometry;
@@ -31,6 +34,10 @@ pub mod view;
 pub use filter::{
     Field, QUERY_CAPACITY, SearchFields, SearchQuery, SearchSource, SongFilter, search_text,
 };
+pub use filter_bar::{
+    BarPointer, CollectionSet, FilterBar, FilterChoice, FilterLayout, FilterRules, FilterSnapshot,
+    GroupMode, Handle, Menu, Part, STAR_MAX, STAR_STEP, SortMode,
+};
 pub use footer::{FooterButton, FooterButtons, FooterLayout, FooterState, MAX_PRESETS};
 pub use footer_anim::{FooterAnim, FooterPresence};
 
@@ -38,6 +45,7 @@ pub use footer_anim::{FooterAnim, FooterPresence};
 /// (ADR-0186).
 const CORNER_LOGO_SIZE: f32 = 400.0 * 0.4;
 
+pub use filter_view::{COUNT_MARK, FilterLabels};
 pub use mod_select::{
     CustomisationLayout, CustomisationSnapshot, CustomisationState, MAX_CHOICES, MAX_SETTING_ROWS,
     ModColumns, ModSelect, ModSelectAction, ModSelectLayout, ModSelectSnapshot, MultiplierTone,
@@ -97,6 +105,9 @@ pub struct SetRow {
     pub artist: String,
     pub title: String,
     pub creator: String,
+    /// The best local rank over the set's difficulties, as [`ScoreRow::rank`] names it
+    /// (`S`, `SH`, `A`...), padded with zeros; all zero when the set was not played.
+    pub best_rank: [u8; 2],
     pub difficulties: Vec<DifficultyRow>,
 }
 
@@ -179,6 +190,10 @@ pub enum SongSelectInput {
     Back,
     /// F1: opens the mod select panel (and closes it).
     ToggleMods,
+    /// F2: selects a random set.
+    Random,
+    /// F3: the footer's options.
+    Options,
     /// Backspace: erases the last character of the query, or, with none, deselects every
     /// mod.
     DeselectMods,
@@ -235,6 +250,8 @@ pub enum SongSelectAction {
         difficulty: usize,
     },
     Back,
+    /// The footer's options (F3): the application opens its settings for the screen.
+    Options,
     /// The mod select panel toggled a tile; the application resolves the new selection and
     /// writes the flags back through [`SongSelect::mods_mut`].
     ToggleMod {
@@ -273,6 +290,9 @@ pub enum SongSelectAction {
     OpenScore {
         row: ScoreRow,
     },
+    /// The filter row's sort, group, collection or star range changed: the application saves
+    /// [`SongSelect::filter_choice`].
+    FiltersChanged,
 }
 
 /// One row of the flat column.
@@ -313,6 +333,8 @@ pub struct SongSelectLayout {
     pub info: Rect,
     /// The search line between the status line and the list.
     pub search: Rect,
+    /// The sort, group, collection and star range boxes under the search line (#456).
+    pub filters: FilterLayout,
     /// The rows' area; row 0 is at its top when not scrolled.
     pub list: Rect,
     /// Where the refused play's message shows, above the footer; the key hints gave way
@@ -415,7 +437,22 @@ impl SongSelectLayout {
             width: panel,
             height: header.height,
         };
-        let top = search.y + search.height + margin / 2.0;
+        let row = Rect {
+            x,
+            y: search.y + search.height + theme.song_filter_gap * scale,
+            width: panel,
+            height: theme.song_filter_height * scale,
+        };
+        let filters = FilterLayout::new(
+            row,
+            theme.song_filter_gap * scale,
+            theme.song_filter_shares,
+            theme.song_filter_handle * scale,
+            theme.song_filter_label_width * scale,
+            scale,
+            height,
+        );
+        let top = row.y + row.height + margin / 2.0;
         let list = Rect {
             x,
             y: top,
@@ -436,6 +473,7 @@ impl SongSelectLayout {
             header,
             info,
             search,
+            filters,
             list,
             hint,
             footer,
@@ -655,6 +693,8 @@ pub struct SongSelectSnapshot {
     pub footer_pressed: Option<FooterButton>,
     /// The preset the selected mods are, as [`SongSelect::set_current_preset`] gave it.
     pub current_preset: Option<usize>,
+    /// The filter row: sort, group, collection, star range.
+    pub filters: FilterSnapshot,
 }
 
 /// What a difficulty row shows beside its name (ADR-0151).
@@ -927,6 +967,12 @@ pub struct SongSelect {
     current_preset: Option<usize>,
     footer_hover: Option<FooterButton>,
     footer_pressed: Option<FooterButton>,
+    /// The state of the random choice of a set.
+    random: u64,
+    /// The filter row under the search line (#456).
+    filters: FilterBar,
+    /// A star handle was moved and the application not told yet: it is on release.
+    filters_dirty: bool,
 }
 
 impl Default for SongSelect {
@@ -979,6 +1025,9 @@ impl SongSelect {
             current_preset: None,
             footer_hover: None,
             footer_pressed: None,
+            random: 0x9E37_79B9_7F4A_7C15,
+            filters: FilterBar::default(),
+            filters_dirty: false,
         }
     }
 
@@ -1057,6 +1106,16 @@ impl SongSelect {
                         }
                         None
                     }
+                    FooterButton::Random => {
+                        self.measure(layout);
+                        self.random_set();
+                        self.drag.stop();
+                        self.centre_selection();
+                        self.clamp_scroll();
+                        self.update_hover(layout);
+                        None
+                    }
+                    FooterButton::Options => Some(SongSelectAction::Options),
                     FooterButton::Preset(i) => Some(SongSelectAction::ApplyPreset(i)),
                     FooterButton::Pin => Some(SongSelectAction::PinPreset),
                     FooterButton::Reset => Some(SongSelectAction::DeselectMods),
@@ -1233,7 +1292,8 @@ impl SongSelect {
         let pressed_keys = self.pressed_keys();
         let old = std::mem::replace(&mut self.filter, filter);
         self.list = list;
-        self.filter.apply(&self.list, &self.query);
+        self.filter
+            .apply_with(&self.list, &self.query, &self.filters.rules());
         let found = key
             .and_then(|key| self.list.sets.iter().position(|s| s.key == key))
             .and_then(|index| self.filter.set_position(index));
@@ -1315,7 +1375,8 @@ impl SongSelect {
     /// its set, else to the first visible set.
     fn refilter(&mut self) {
         let before = self.selected();
-        self.filter.apply(&self.list, &self.query);
+        self.filter
+            .apply_with(&self.list, &self.query, &self.filters.rules());
         let (set, difficulty) = before
             .and_then(|(set, difficulty)| {
                 let set = self.filter.set_position(set)?;
@@ -1432,6 +1493,10 @@ impl SongSelect {
             footer_hover: self.footer_hover,
             footer_pressed: self.footer_pressed,
             current_preset: self.current_preset,
+            filters: FilterSnapshot {
+                count: self.filter.set_count(),
+                ..self.filters.snapshot()
+            },
         }
     }
 
@@ -1494,6 +1559,26 @@ impl SongSelect {
         };
         self.scroll = self.geometry().centred(row, self.viewport);
         self.clamp_scroll();
+    }
+
+    /// Selects another set at random, its first difficulty (ADR-0210). The choice follows a
+    /// fixed sequence from the start of the screen: it is no game state.
+    fn random_set(&mut self) {
+        let count = self.filter.set_count();
+        if count == 0 {
+            return;
+        }
+        // xorshift64.
+        let mut x = self.random;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.random = x;
+        let mut set = (x % count as u64) as usize;
+        if count > 1 && set == self.set {
+            set = (set + 1) % count;
+        }
+        self.select_set(set);
     }
 
     fn select_set(&mut self, set: usize) {
@@ -1584,6 +1669,9 @@ impl SongSelect {
         }
         let loading = self.status == SongSelectStatus::Loading;
         if input == I::Back {
+            if self.filters.back() {
+                return None;
+            }
             if !loading && !self.query.is_empty() {
                 self.query.clear();
                 self.refilter();
@@ -1595,6 +1683,10 @@ impl SongSelect {
             return None;
         }
         self.measure(layout);
+        if let Some(done) = self.filter_input(input, layout) {
+            self.update_hover(layout);
+            return done;
+        }
         if self.scrollbar_input(input, layout) {
             self.update_hover(layout);
             return None;
@@ -1608,6 +1700,11 @@ impl SongSelect {
             I::Down => self.next(),
             I::Left => self.select_set(self.set.saturating_sub(1)),
             I::Right => self.select_set(self.set + 1),
+            I::Random => self.random_set(),
+            I::Options => {
+                action = Some(SongSelectAction::Options);
+                moved = false;
+            }
             I::PageUp => self.select_set(self.set.saturating_sub(page)),
             I::PageDown => self.select_set(self.set.saturating_add(page)),
             I::Home => self.select_set(0),
@@ -1694,6 +1791,80 @@ impl SongSelect {
         action
     }
 
+    /// The filter row's part of the input: its dropdowns, the star range and, while a list is
+    /// open, the keys and the wheel. `Some(action)` when the row took the input.
+    fn filter_input(
+        &mut self,
+        input: SongSelectInput,
+        layout: &SongSelectLayout,
+    ) -> Option<Option<SongSelectAction>> {
+        use SongSelectInput as I;
+        let fl = &layout.filters;
+        let was_dragging = self.filters.is_dragging();
+        let (changed, drags) = match input {
+            I::PointerMove { x, y } => {
+                self.pointer = Some((x, y));
+                let changed = self.filters.pointer(BarPointer::Move { x, y }, fl);
+                (changed?, was_dragging)
+            }
+            I::PointerPress { x, y } => {
+                self.pointer = Some((x, y));
+                self.drag.stop();
+                let changed = self.filters.pointer(BarPointer::Press { x, y }, fl)?;
+                (changed, self.filters.is_dragging())
+            }
+            I::PointerRelease => {
+                let changed = self.filters.pointer(BarPointer::Release, fl)?;
+                (changed, true)
+            }
+            I::Scroll { lines } => (
+                self.filters.pointer(BarPointer::Scroll { lines }, fl)?,
+                false,
+            ),
+            I::Up => (self.filters.key(DropdownInput::Up, fl)?, false),
+            I::Down => (self.filters.key(DropdownInput::Down, fl)?, false),
+            I::Activate => (self.filters.key(DropdownInput::Activate, fl)?, false),
+            _ => return None,
+        };
+        if changed {
+            self.refilter();
+        }
+        let action = if drags {
+            self.filters_dirty |= changed;
+            (input == I::PointerRelease && std::mem::take(&mut self.filters_dirty))
+                .then_some(SongSelectAction::FiltersChanged)
+        } else {
+            changed.then_some(SongSelectAction::FiltersChanged)
+        };
+        Some(action)
+    }
+
+    /// The sort, group, collection and star range as the settings keep them.
+    pub fn filter_choice(&self) -> FilterChoice {
+        self.filters.choice()
+    }
+
+    /// Takes the choices the settings hold and filters the list by them.
+    pub fn set_filter_choice(&mut self, choice: &FilterChoice) {
+        self.filters.choose(choice);
+        self.refilter();
+    }
+
+    /// Gives the filter row the library's collections; the chosen one is found again by name
+    /// and the list filtered again when that changes what shows.
+    pub fn set_collections(&mut self, collections: Arc<[CollectionSet]>) {
+        if self.filters.collections() == &collections {
+            return;
+        }
+        self.filters.set_collections(collections);
+        self.refilter();
+    }
+
+    /// The filter row's state.
+    pub fn filter_bar(&self) -> &FilterBar {
+        &self.filters
+    }
+
     /// The list's scrollbar at its right edge, as the screen is laid out now (ADR-0174):
     /// a track the length of the list in view, a thumb the share of it in view. Hidden
     /// (not scrollable) for a list that fits.
@@ -1735,8 +1906,12 @@ impl SongSelect {
     }
 
     fn update_hover(&mut self, layout: &SongSelectLayout) {
+        let covered = self
+            .pointer
+            .is_some_and(|(x, y)| self.filters.covers(&layout.filters, x, y));
         self.hovered = self
             .pointer
+            .filter(|_| !covered)
             .and_then(|(x, y)| layout.row_at(x, y, self.shown, &self.filter, self.set));
         self.folder_hovered = self.shows_choose_folder()
             && self
@@ -1802,6 +1977,8 @@ impl SongSelect {
     }
 }
 
+#[cfg(test)]
+mod filter_bar_tests;
 #[cfg(test)]
 mod footer_tests;
 #[cfg(test)]

@@ -164,6 +164,7 @@ fn the_tablet_page_runs_without_allocating_once_warm() {
         opacity: 1.0,
         offset: 0.0,
         scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
     };
     let layout = SettingsLayout::new(1280.0, 720.0, &theme);
     let mut frame = |screen: &mut SettingsScreen, glyphs: &mut _| {

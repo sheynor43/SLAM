@@ -5,12 +5,16 @@ use slam_osu::replay::Actions;
 use slam_osu::{Mod, ModSet, RulesProfile};
 use slam_ui::screen::TRANSITION_NS;
 
+/// Longer than any screen transition, the storyboards' included (ADR-0210): the screens
+/// are at rest after it.
+const SETTLE_NS: u64 = 1_000_000_000;
+
 use super::*;
 
 /// The rate of the test mixers and outputs.
 const SAMPLE_RATE: u32 = slam_audio::DEFAULT_SAMPLE_RATE;
 
-/// A shell whose transitions last `TRANSITION_NS`. Plays
+/// A shell whose transitions last `SETTLE_NS`. Plays
 /// start at once, without the screen before play (its tests turn it on).
 fn state() -> ShellState {
     let mut settings = crate::settings::Settings::default();
@@ -56,11 +60,11 @@ fn enter_on_play_pushes_song_select_and_escape_returns() {
         ScreenView::SongSelect(_)
     ));
     // At rest: only the song select.
-    s.tick(10 + TRANSITION_NS, &[], &mut snap);
+    s.tick(10 + SETTLE_NS, &[], &mut snap);
     assert_eq!(layers(&snap), 1);
     assert_eq!(snap.layers[0].as_ref().unwrap().pose, Pose::SHOWN);
 
-    let now = 2 * TRANSITION_NS;
+    let now = 2 * SETTLE_NS;
     assert_eq!(s.tick(now, &[key(KEY_ESCAPE)], &mut snap), Navigated::Stay);
     assert!(matches!(s.stack().top(), AppScreen::Menu(_)));
     assert_eq!(layers(&snap), 2);
@@ -234,7 +238,7 @@ fn mouse_clicks_buttons_and_x1_goes_back() {
         button: MouseButton::X1,
         down: true,
     });
-    s.tick(later + TRANSITION_NS, &[x1], &mut snap);
+    s.tick(later + SETTLE_NS, &[x1], &mut snap);
     assert!(matches!(s.stack().top(), AppScreen::Menu(_)));
 }
 
@@ -281,6 +285,7 @@ fn songs(sets: &[(&str, &[&str])]) -> Vec<slam_library::scan::BeatmapSetEntry> {
                     background: None,
                     audio: String::new(),
                     preview_time: -1,
+                    md5: [0; 16],
                     metadata: Default::default(),
                 })
                 .collect(),
@@ -300,7 +305,7 @@ fn without_a_folder_the_song_select_says_so() {
     let mut s = state();
     let mut snap = ShellSnapshot::default();
     s.tick(0, &[key(KEY_ENTER)], &mut snap);
-    s.tick(TRANSITION_NS, &[], &mut snap);
+    s.tick(SETTLE_NS, &[], &mut snap);
     assert_eq!(song_view(&snap).status, SongSelectStatus::NoFolder);
     assert!(song_view(&snap).list.sets.is_empty());
 }
@@ -331,28 +336,28 @@ fn published_lists_reach_the_song_select_and_keys_move_through_them() {
         ))
         .unwrap();
     s.tick(0, &[key(KEY_ENTER)], &mut snap);
-    s.tick(TRANSITION_NS, &[], &mut snap);
+    s.tick(SETTLE_NS, &[], &mut snap);
     let view = song_view(&snap);
     assert_eq!(view.status, SongSelectStatus::Ready);
     assert_eq!(view.list.sets.len(), 2);
 
     let keys = [key(KEY_DOWN), key(KEY_DOWN)];
-    s.tick(TRANSITION_NS + 1, &keys, &mut snap);
+    s.tick(SETTLE_NS + 1, &keys, &mut snap);
     assert_eq!(s.song_select().selected(), Some((1, 0)));
     assert_eq!(s.file(1, 0), Some(&PathBuf::from("b").join("Insane.osu")));
-    s.tick(TRANSITION_NS + 2, &[key(KEY_LEFT)], &mut snap);
+    s.tick(SETTLE_NS + 2, &[key(KEY_LEFT)], &mut snap);
     assert_eq!(s.song_select().selected(), Some((0, 0)));
-    s.tick(TRANSITION_NS + 3, &[key(KEY_END)], &mut snap);
+    s.tick(SETTLE_NS + 3, &[key(KEY_END)], &mut snap);
     assert_eq!(s.song_select().selected(), Some((1, 0)));
     // The wheel scrolls without moving the selection.
     let wheel = mouse(InputKind::MouseWheel { x: 0.0, y: -3.0 });
-    s.tick(TRANSITION_NS + 4, &[wheel], &mut snap);
+    s.tick(SETTLE_NS + 4, &[wheel], &mut snap);
     assert_eq!(s.song_select().selected(), Some((1, 0)));
 
     // Back to the menu and in again: the list and selection stay.
-    s.tick(TRANSITION_NS + 5, &[key(KEY_ESCAPE)], &mut snap);
+    s.tick(SETTLE_NS + 5, &[key(KEY_ESCAPE)], &mut snap);
     assert!(matches!(s.stack().top(), AppScreen::Menu(_)));
-    s.tick(3 * TRANSITION_NS, &[key(KEY_ENTER)], &mut snap);
+    s.tick(3 * SETTLE_NS, &[key(KEY_ENTER)], &mut snap);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
     assert_eq!(s.song_select().selected(), Some((1, 0)));
 }
@@ -415,16 +420,16 @@ pub(super) fn in_song_select() -> (
         ))
         .unwrap();
     s.tick(0, &[key(KEY_ENTER)], &mut snap);
-    s.tick(TRANSITION_NS, &[], &mut snap);
+    s.tick(SETTLE_NS, &[], &mut snap);
     (s, snap, producer)
 }
 
 #[test]
 fn enter_asks_for_the_selected_difficulty_once() {
     let (mut s, mut snap, _producer) = in_song_select();
-    s.tick(TRANSITION_NS + 1, &[key(KEY_DOWN)], &mut snap);
+    s.tick(SETTLE_NS + 1, &[key(KEY_DOWN)], &mut snap);
     assert_eq!(s.take_play_request(), None);
-    s.tick(TRANSITION_NS + 2, &[key(KEY_ENTER)], &mut snap);
+    s.tick(SETTLE_NS + 2, &[key(KEY_ENTER)], &mut snap);
     assert!(s.is_loading());
     assert_eq!(s.song_select().status(), SongSelectStatus::Loading);
     assert_eq!(s.take_play_request(), Some((0, 1)));
@@ -435,7 +440,7 @@ fn enter_asks_for_the_selected_difficulty_once() {
 #[test]
 fn a_load_shows_over_new_lists_and_back_cancels_it_in_place() {
     let (mut s, mut snap, mut producer) = in_song_select();
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
     assert!(s.is_loading());
     let sets = songs(&[("a", &["Easy", "Hard"]), ("b", &["Insane"])]);
     producer
@@ -445,10 +450,10 @@ fn a_load_shows_over_new_lists_and_back_cancels_it_in_place() {
             Arc::from(""),
         ))
         .unwrap();
-    s.tick(TRANSITION_NS + 2, &[], &mut snap);
+    s.tick(SETTLE_NS + 2, &[], &mut snap);
     assert_eq!(s.song_select().status(), SongSelectStatus::Loading);
 
-    s.tick(TRANSITION_NS + 3, &[key(KEY_ESCAPE)], &mut snap);
+    s.tick(SETTLE_NS + 3, &[key(KEY_ESCAPE)], &mut snap);
     assert!(!s.is_loading());
     assert_eq!(s.take_play_request(), None);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
@@ -459,8 +464,8 @@ fn a_load_shows_over_new_lists_and_back_cancels_it_in_place() {
 #[test]
 fn a_failed_load_returns_to_the_list() {
     let (mut s, mut snap, _producer) = in_song_select();
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
-    s.finish_loading(TRANSITION_NS + 2, None);
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    s.finish_loading(SETTLE_NS + 2, None);
     assert!(!s.is_loading());
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
     assert_eq!(
@@ -472,28 +477,28 @@ fn a_failed_load_returns_to_the_list() {
 #[test]
 fn the_play_screen_comes_in_ignores_screen_input_and_leaves() {
     let (mut s, mut snap, _producer) = in_song_select();
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
-    let start = 2 * TRANSITION_NS;
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    let start = 2 * SETTLE_NS;
     s.finish_loading(start, Some(1));
     assert_eq!(*s.stack().top(), AppScreen::Play(1));
-    s.tick(start + TRANSITION_NS, &[], &mut snap);
+    s.tick(start + SETTLE_NS, &[], &mut snap);
     assert!(matches!(
         snap.layers[0].as_ref().unwrap().view,
         ScreenView::Play(1)
     ));
     // Escape belongs to the play (it pauses there), not to the stack.
-    s.tick(start + TRANSITION_NS + 1, &[key(KEY_ESCAPE)], &mut snap);
+    s.tick(start + SETTLE_NS + 1, &[key(KEY_ESCAPE)], &mut snap);
     assert_eq!(*s.stack().top(), AppScreen::Play(1));
 
-    s.leave_play(start + 2 * TRANSITION_NS, None);
+    s.leave_play(start + 2 * SETTLE_NS, None);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
     // The play going out leaves the layers at once: its snapshot is stale.
-    s.tick(start + 2 * TRANSITION_NS + 1, &[], &mut snap);
+    s.tick(start + 2 * SETTLE_NS + 1, &[], &mut snap);
     let views: Vec<_> = snap.layers.iter().flatten().map(|l| &l.view).collect();
     assert_eq!(views.len(), 1);
     assert!(matches!(views[0], ScreenView::SongSelect(_)));
     // Leaving twice does not leave the song select.
-    s.leave_play(start + 2 * TRANSITION_NS, None);
+    s.leave_play(start + 2 * SETTLE_NS, None);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
     assert!(!s.is_loading());
 }
@@ -501,14 +506,14 @@ fn the_play_screen_comes_in_ignores_screen_input_and_leaves() {
 #[test]
 fn each_play_comes_in_with_its_own_id() {
     let (mut s, mut snap, _producer) = in_song_select();
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
-    s.finish_loading(TRANSITION_NS + 2, Some(1));
-    s.leave_play(TRANSITION_NS + 3, None);
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    s.finish_loading(SETTLE_NS + 2, Some(1));
+    s.leave_play(SETTLE_NS + 3, None);
     // The next play comes in while the first would still be sliding out.
-    s.tick(TRANSITION_NS + 4, &[key(KEY_ENTER)], &mut snap);
+    s.tick(SETTLE_NS + 4, &[key(KEY_ENTER)], &mut snap);
     assert_eq!(s.take_play_request(), Some((0, 0)));
-    s.finish_loading(TRANSITION_NS + 5, Some(2));
-    s.tick(TRANSITION_NS + 6, &[], &mut snap);
+    s.finish_loading(SETTLE_NS + 5, Some(2));
+    s.tick(SETTLE_NS + 6, &[], &mut snap);
     let plays: Vec<u64> = snap
         .layers
         .iter()
@@ -524,8 +529,8 @@ fn each_play_comes_in_with_its_own_id() {
 #[test]
 fn the_pointer_is_followed_under_the_play() {
     let (mut s, mut snap, _producer) = in_song_select();
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
-    s.finish_loading(TRANSITION_NS + 2, Some(1));
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    s.finish_loading(SETTLE_NS + 2, Some(1));
     s.follow_pointer(&[mouse(InputKind::MouseMove { x: 12.0, y: 34.0 })]);
     assert_eq!(s.cursor, [12.0, 34.0]);
 }
@@ -557,15 +562,15 @@ fn in_results() -> (
     u64,
 ) {
     let (mut s, mut snap, producer) = in_song_select();
-    s.tick(TRANSITION_NS + 1, &[key(KEY_DOWN)], &mut snap);
-    s.tick(TRANSITION_NS + 2, &[key(KEY_ENTER)], &mut snap);
+    s.tick(SETTLE_NS + 1, &[key(KEY_DOWN)], &mut snap);
+    s.tick(SETTLE_NS + 2, &[key(KEY_ENTER)], &mut snap);
     assert_eq!(s.take_play_request(), Some((0, 1)));
-    let start = 2 * TRANSITION_NS;
+    let start = 2 * SETTLE_NS;
     s.finish_loading(start, Some(1));
-    let end = start + 2 * TRANSITION_NS;
+    let end = start + 2 * SETTLE_NS;
     s.leave_play(end, Some(results_data(1)));
-    s.tick(end + TRANSITION_NS, &[], &mut snap);
-    (s, snap, producer, end + TRANSITION_NS)
+    s.tick(end + SETTLE_NS, &[], &mut snap);
+    (s, snap, producer, end + SETTLE_NS)
 }
 
 #[test]
@@ -836,7 +841,7 @@ fn listing(fixture: &HostFixture) -> (ShellState, ShellSnapshot) {
         ))
         .unwrap();
     s.tick(0, &[key(KEY_ENTER)], &mut snap);
-    s.tick(TRANSITION_NS, &[], &mut snap);
+    s.tick(SETTLE_NS, &[], &mut snap);
     (s, snap)
 }
 
@@ -864,9 +869,9 @@ fn advance_until(
 fn a_play_starts_with_its_scene_and_ends_back_in_the_list() {
     let mut fixture = host("start", true);
     let (mut s, mut snap) = listing(&fixture);
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
     assert!(s.is_loading());
-    let now = advance_until(&mut fixture, &mut s, TRANSITION_NS + 1, |_, s| s.playing());
+    let now = advance_until(&mut fixture, &mut s, SETTLE_NS + 1, |_, s| s.playing());
     assert_eq!(*s.stack().top(), AppScreen::Play(1));
     assert!(!s.is_loading());
     let (id, _scene) = fixture.scenes.pop().unwrap();
@@ -891,8 +896,8 @@ fn a_play_starts_with_its_scene_and_ends_back_in_the_list() {
 fn a_play_that_ends_resets_the_track_once_its_queue_takes_it() {
     let mut fixture = host("track-reset", true);
     let (mut s, mut snap) = listing(&fixture);
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
-    let now = advance_until(&mut fixture, &mut s, TRANSITION_NS + 1, |_, s| s.playing());
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    let now = advance_until(&mut fixture, &mut s, SETTLE_NS + 1, |_, s| s.playing());
     // While a play owns the track, its session gives it its sound.
     fixture.host.track_reset = true;
     fixture.host.advance(now + 1, &mut s);
@@ -930,8 +935,8 @@ fn a_play_takes_its_beatmap_offset_and_keeps_it_when_it_ends() {
     let map = fixture.dir.join("map.osu");
     fixture.host.beatmap_offsets.insert(map.clone(), -7.0);
     let (mut s, mut snap) = listing(&fixture);
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
-    let now = advance_until(&mut fixture, &mut s, TRANSITION_NS + 1, |_, s| s.playing());
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    let now = advance_until(&mut fixture, &mut s, SETTLE_NS + 1, |_, s| s.playing());
     let game = fixture.host.game.as_mut().unwrap();
     assert_eq!(game.session.beatmap_offset(), -7.0);
 
@@ -947,10 +952,8 @@ fn a_play_takes_its_beatmap_offset_and_keeps_it_when_it_ends() {
 fn a_track_that_does_not_open_returns_to_the_list() {
     let mut fixture = host("no-track", false);
     let (mut s, mut snap) = listing(&fixture);
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
-    advance_until(&mut fixture, &mut s, TRANSITION_NS + 1, |_, s| {
-        !s.is_loading()
-    });
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    advance_until(&mut fixture, &mut s, SETTLE_NS + 1, |_, s| !s.is_loading());
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
     assert!(fixture.host.game.is_none());
     assert!(matches!(fixture.host.pending, Pending::Idle));
@@ -961,19 +964,17 @@ fn a_track_that_does_not_open_returns_to_the_list() {
 fn back_while_preparing_drops_the_play() {
     let mut fixture = host("cancel", true);
     let (mut s, mut snap) = listing(&fixture);
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
-    fixture.host.advance(TRANSITION_NS + 2, &mut s);
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    fixture.host.advance(SETTLE_NS + 2, &mut s);
     assert!(matches!(fixture.host.pending, Pending::Preparing(1)));
-    s.tick(TRANSITION_NS + 3, &[key(KEY_ESCAPE)], &mut snap);
+    s.tick(SETTLE_NS + 3, &[key(KEY_ESCAPE)], &mut snap);
     assert!(!s.is_loading());
     // The preparation comes back and is freed; nothing starts.
-    advance_until(&mut fixture, &mut s, TRANSITION_NS + 3, |h, _| {
+    advance_until(&mut fixture, &mut s, SETTLE_NS + 3, |h, _| {
         matches!(h.pending, Pending::Idle)
     });
     for t in 0..50 {
-        fixture
-            .host
-            .advance(TRANSITION_NS + 100_000_000 + t, &mut s);
+        fixture.host.advance(SETTLE_NS + 100_000_000 + t, &mut s);
     }
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
     assert!(fixture.host.game.is_none());
@@ -1092,8 +1093,8 @@ fn the_windows_key_setting_applies_at_once() {
 fn changed_settings_reskin_the_running_play_in_its_menu() {
     let mut fixture = host("reskin", true);
     let (mut s, mut snap) = listing(&fixture);
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
-    let now = advance_until(&mut fixture, &mut s, TRANSITION_NS + 1, |_, s| s.playing());
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    let now = advance_until(&mut fixture, &mut s, SETTLE_NS + 1, |_, s| s.playing());
     let (id, _) = fixture.scenes.pop().expect("the play's scene");
     let loaded_with = fixture.host.game.as_ref().unwrap().options.clone().unwrap();
     // Closed with no change: nothing is asked.
@@ -1131,8 +1132,8 @@ fn a_skin_changed_on_disk_reskins_the_running_play_in_its_menu() {
     let mut fixture = host("reskin-disk", true);
     let (s, mut snap) = listing(&fixture);
     let mut s = s.with_skin_watch(SkinWatch::detached());
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
-    let now = advance_until(&mut fixture, &mut s, TRANSITION_NS + 1, |_, s| s.playing());
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    let now = advance_until(&mut fixture, &mut s, SETTLE_NS + 1, |_, s| s.playing());
     let (id, _) = fixture.scenes.pop().expect("the play's scene");
     let loaded_with = fixture.host.game.as_ref().unwrap().options.clone().unwrap();
     // Nothing changed on disk: nothing is asked.
@@ -1175,9 +1176,9 @@ fn a_skin_changed_while_the_play_loads_reskins_it_once_on() {
     let mut fixture = host("reskin-loading", true);
     let (s, mut snap) = listing(&fixture);
     let mut s = s.with_skin_watch(SkinWatch::detached());
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
     // The play is asked for with the skin as it was...
-    fixture.host.advance(TRANSITION_NS + 1, &mut s);
+    fixture.host.advance(SETTLE_NS + 1, &mut s);
     let asked = fixture.host.play_requested.clone();
     assert_eq!(asked.map(|(_, o, _)| o.skin_generation), Some(0));
     // ...and the skin changes before it is on.
@@ -1186,7 +1187,7 @@ fn a_skin_changed_while_the_play_loads_reskins_it_once_on() {
         skin: true,
     });
     s.follow_skins();
-    let now = advance_until(&mut fixture, &mut s, TRANSITION_NS + 2, |_, s| s.playing());
+    let now = advance_until(&mut fixture, &mut s, SETTLE_NS + 2, |_, s| s.playing());
     let _ = fixture.scenes.pop();
     advance_until(
         &mut fixture,
@@ -1250,8 +1251,8 @@ fn a_new_look_goes_into_the_running_play_at_once_when_asked() {
     let mut fixture = host("reskin-now", true);
     fixture.host.reskin_now = true;
     let (mut s, mut snap) = listing(&fixture);
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
-    let now = advance_until(&mut fixture, &mut s, TRANSITION_NS + 1, |_, s| s.playing());
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    let now = advance_until(&mut fixture, &mut s, SETTLE_NS + 1, |_, s| s.playing());
     let (id, _) = fixture.scenes.pop().expect("the play's scene");
     s.settings.gameplay.hit_lighting = !s.settings.gameplay.hit_lighting;
     s.settings_changed = true;
@@ -1287,8 +1288,8 @@ fn a_new_look_goes_into_the_running_play_at_once_when_asked() {
 
 /// A play on its way to a reskin that is ready: returns the time and the play's id.
 fn ready_reskin(fixture: &mut HostFixture, s: &mut ShellState, snap: &mut ShellSnapshot) -> u64 {
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], snap);
-    let now = advance_until(fixture, s, TRANSITION_NS + 1, |_, s| s.playing());
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], snap);
+    let now = advance_until(fixture, s, SETTLE_NS + 1, |_, s| s.playing());
     let _ = fixture.scenes.pop();
     s.settings.gameplay.hit_lighting = !s.settings.gameplay.hit_lighting;
     s.settings_changed = true;
@@ -1301,8 +1302,8 @@ fn ready_reskin(fixture: &mut HostFixture, s: &mut ShellState, snap: &mut ShellS
 fn a_reskin_waits_for_room_for_its_scene() {
     let mut fixture = host("reskin-full", true);
     let (mut s, mut snap) = listing(&fixture);
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
-    let now = advance_until(&mut fixture, &mut s, TRANSITION_NS + 1, |_, s| s.playing());
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    let now = advance_until(&mut fixture, &mut s, SETTLE_NS + 1, |_, s| s.playing());
     // The draw thread takes no scene in this test: the play's own and a first reskin's
     // fill the ring of two.
     fixture.host.menu_shown = true;
@@ -1349,8 +1350,8 @@ fn settings_back_to_the_plays_own_cancel_the_reskin() {
 fn a_reskin_of_another_beatmap_file_is_dropped() {
     let mut fixture = host("reskin-hash", true);
     let (mut s, mut snap) = listing(&fixture);
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
-    let now = advance_until(&mut fixture, &mut s, TRANSITION_NS + 1, |_, s| s.playing());
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    let now = advance_until(&mut fixture, &mut s, SETTLE_NS + 1, |_, s| s.playing());
     let _ = fixture.scenes.pop();
     // As if the file changed on disk after the play started.
     let game = fixture.host.game.as_mut().unwrap();
@@ -1376,8 +1377,8 @@ fn a_reskin_of_another_beatmap_file_is_dropped() {
 fn a_reskin_for_an_ended_play_is_dropped() {
     let mut fixture = host("reskin-ended", true);
     let (mut s, mut snap) = listing(&fixture);
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
-    let now = advance_until(&mut fixture, &mut s, TRANSITION_NS + 1, |_, s| s.playing());
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    let now = advance_until(&mut fixture, &mut s, SETTLE_NS + 1, |_, s| s.playing());
     let _ = fixture.scenes.pop();
     s.settings.gameplay.hit_lighting = !s.settings.gameplay.hit_lighting;
     s.settings_changed = true;
@@ -1398,8 +1399,8 @@ fn a_play_takes_its_input_from_the_settings() {
     settings.gameplay.mouse_buttons = false;
     fixture.host.input = PlayInput::new(&settings);
     let (mut s, mut snap) = listing(&fixture);
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
-    advance_until(&mut fixture, &mut s, TRANSITION_NS + 1, |_, s| s.playing());
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    advance_until(&mut fixture, &mut s, SETTLE_NS + 1, |_, s| s.playing());
     let game = fixture.host.game.as_ref().unwrap();
     assert!(game.session.input().mouse_buttons_disabled());
 }
@@ -1634,8 +1635,8 @@ fn no_play_starts_while_the_output_switches() {
     fixture.host.output = Some(link);
     fixture.host.switching = true;
     let (mut s, mut snap) = listing(&fixture);
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
-    fixture.host.advance(TRANSITION_NS + 2, &mut s);
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    fixture.host.advance(SETTLE_NS + 2, &mut s);
     assert!(!s.is_loading());
     assert!(matches!(fixture.host.pending, Pending::Idle));
 }
@@ -1648,14 +1649,14 @@ fn no_play_starts_without_an_output_until_one_opens() {
     fixture.host.switching = true;
     assert!(ends.opened.push(output::Opened::Lost).is_ok());
     let (mut s, mut snap) = listing(&fixture);
-    fixture.host.advance(TRANSITION_NS + 1, &mut s);
+    fixture.host.advance(SETTLE_NS + 1, &mut s);
     assert!(fixture.host.no_output && !fixture.host.switching);
     assert!(!song_view(&snap).no_audio);
-    s.tick(TRANSITION_NS + 2, &[key(KEY_ENTER)], &mut snap);
-    fixture.host.advance(TRANSITION_NS + 3, &mut s);
+    s.tick(SETTLE_NS + 2, &[key(KEY_ENTER)], &mut snap);
+    fixture.host.advance(SETTLE_NS + 3, &mut s);
     assert!(!s.is_loading());
     // The song select says why nothing started (#317).
-    s.tick(TRANSITION_NS + 3, &[], &mut snap);
+    s.tick(SETTLE_NS + 3, &[], &mut snap);
     assert!(song_view(&snap).no_audio);
     // The previous output, opened again, brings the plays back.
     fixture.host.switching = true;
@@ -1665,10 +1666,10 @@ fn no_play_starts_without_an_output_until_one_opens() {
             .push(output::Opened::Previous(Box::new(audio)))
             .is_ok()
     );
-    fixture.host.advance(TRANSITION_NS + 4, &mut s);
+    fixture.host.advance(SETTLE_NS + 4, &mut s);
     assert!(!fixture.host.no_output && !fixture.host.switching);
     assert!(matches!(ends.requests.pop(), Ok(Request::Retire(_))));
-    s.tick(TRANSITION_NS + 4, &[], &mut snap);
+    s.tick(SETTLE_NS + 4, &[], &mut snap);
     assert!(!song_view(&snap).no_audio);
 }
 
@@ -1688,9 +1689,9 @@ fn without_an_audio_output_the_song_select_says_why_nothing_plays() {
         };
         shell.tick(&info, events, snap);
     };
-    tick(&mut shell, TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    tick(&mut shell, SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
     assert!(!shell.state.is_loading());
-    tick(&mut shell, TRANSITION_NS + 2, &[], &mut snap);
+    tick(&mut shell, SETTLE_NS + 2, &[], &mut snap);
     // Still the song select, now with the reason in place of the hints.
     assert!(song_view(&snap).no_audio);
     assert!(!shell.state.playing());
@@ -1800,11 +1801,11 @@ fn the_song_select_previews_the_settled_selection_unless_turned_off() {
         ))
         .unwrap();
     s.tick(0, &[key(KEY_ENTER)], &mut snap);
-    s.tick(TRANSITION_NS, &[], &mut snap);
+    s.tick(SETTLE_NS, &[], &mut snap);
     assert!(s.selected().is_some());
     // Not before the selection settles.
-    fixture.host.advance(TRANSITION_NS, &mut s);
-    fixture.host.advance(TRANSITION_NS + 1, &mut s);
+    fixture.host.advance(SETTLE_NS, &mut s);
+    fixture.host.advance(SETTLE_NS + 1, &mut s);
     let loads = |h: &PlayHost| {
         h.audio
             .previews
@@ -1815,7 +1816,7 @@ fn the_song_select_previews_the_settled_selection_unless_turned_off() {
     assert_eq!(loads(&fixture.host), 0);
     fixture
         .host
-        .advance(TRANSITION_NS + SELECTION_DEBOUNCE_NS + 1, &mut s);
+        .advance(SETTLE_NS + SELECTION_DEBOUNCE_NS + 1, &mut s);
     assert_eq!(loads(&fixture.host), 1, "the preview loads");
     // Turned off in the settings, nothing new loads.
     let mut off = s.settings().clone();
@@ -1828,7 +1829,7 @@ fn the_song_select_previews_the_settled_selection_unless_turned_off() {
     let before = loads(&fixture.host);
     fixture
         .host
-        .advance(TRANSITION_NS + 2 * SELECTION_DEBOUNCE_NS, &mut quiet);
+        .advance(SETTLE_NS + 2 * SELECTION_DEBOUNCE_NS, &mut quiet);
     assert_eq!(loads(&fixture.host), before);
 }
 
@@ -1918,7 +1919,7 @@ fn acronyms(s: &ShellState) -> Vec<&str> {
 
 /// A tick `n` after the song select came in.
 pub(super) fn at(n: u64) -> u64 {
-    TRANSITION_NS + n
+    SETTLE_NS + n
 }
 
 #[test]
@@ -2707,7 +2708,7 @@ fn going_in_and_out_of_screens_and_moving_the_selection_make_sounds() {
     s.tick(t, &[key(KEY_ESCAPE)], &mut snap);
     let noted = s.take_ui_sounds();
     assert!(noted[at(MenuSound::Back)], "{noted:?}");
-    s.tick(t + TRANSITION_NS, &[], &mut snap);
+    s.tick(t + SETTLE_NS, &[], &mut snap);
     assert_eq!(s.take_ui_sounds(), [false; MenuSound::ALL.len()]);
 }
 
@@ -2786,7 +2787,7 @@ fn a_reordering_republish_under_the_selection_makes_no_hover_sound() {
         .position(|s| *s == MenuSound::Hover)
         .expect("listed");
     let (mut s, mut snap, mut producer) = in_song_select();
-    let t = TRANSITION_NS;
+    let t = SETTLE_NS;
     // The player moves to the second difficulty of the first set.
     s.tick(t + 1, &[key(KEY_DOWN)], &mut snap);
     assert_eq!(s.song_select().selected(), Some((0, 1)));
@@ -2805,7 +2806,7 @@ fn a_reordering_republish_under_the_selection_makes_no_hover_sound() {
 /// Closes the settings panel and ticks until it is gone.
 fn close_settings_fully(s: &mut ShellState, snap: &mut ShellSnapshot, now: u64) {
     s.close_settings(now);
-    s.tick(now + 60 * TRANSITION_NS, &[], snap);
+    s.tick(now + 60 * SETTLE_NS, &[], snap);
     assert!(!s.settings_open());
 }
 
@@ -3037,7 +3038,7 @@ fn scrolling_song_select() -> (ShellState, ShellSnapshot) {
         ))
         .unwrap();
     s.tick(0, &[key(KEY_ENTER)], &mut snap);
-    s.tick(TRANSITION_NS, &[], &mut snap);
+    s.tick(SETTLE_NS, &[], &mut snap);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
     (s, snap)
 }
@@ -3046,7 +3047,7 @@ fn scrolling_song_select() -> (ShellState, ShellSnapshot) {
 fn alt_wheel_is_still_the_volume_with_a_sideways_wheel_about() {
     let (mut s, mut snap) = scrolling_song_select();
     s.tick(
-        2 * TRANSITION_NS,
+        2 * SETTLE_NS,
         &[key(KEY_LEFT_ALT), wheel_xy(0.0, 1.0)],
         &mut snap,
     );
@@ -3054,11 +3055,7 @@ fn alt_wheel_is_still_the_volume_with_a_sideways_wheel_about() {
     assert_eq!(s.song_select().snapshot().scroll, 0.0);
     // A purely horizontal event does not touch the volume.
     let before = s.settings().audio.master_volume;
-    s.tick(
-        2 * TRANSITION_NS + 400 * MS,
-        &[wheel_xy(1.0, 0.0)],
-        &mut snap,
-    );
+    s.tick(2 * SETTLE_NS + 400 * MS, &[wheel_xy(1.0, 0.0)], &mut snap);
     assert_eq!(s.settings().audio.master_volume, before);
 }
 
@@ -3220,7 +3217,7 @@ fn a_listed_score_opens_its_results_and_back_returns_to_the_song_select() {
         maximum_combo: 41,
         player: ScorePlayer::new("Guest"),
     };
-    s.tick(TRANSITION_NS + 1, &[key(KEY_DOWN)], &mut snap);
+    s.tick(SETTLE_NS + 1, &[key(KEY_DOWN)], &mut snap);
     let nav = s.open_score(&row);
     assert!(matches!(nav, Some(Nav::Push(AppScreen::Results(_)))));
     let Some(Nav::Push(AppScreen::Results(results))) = nav else {
@@ -3250,11 +3247,11 @@ fn an_opened_score_goes_back_and_retries_like_the_results_of_a_play() {
     s.set_localizer(Arc::new(
         interface_localizer(&crate::settings::Settings::default()).unwrap(),
     ));
-    s.tick(TRANSITION_NS + 1, &[key(KEY_DOWN)], &mut snap);
+    s.tick(SETTLE_NS + 1, &[key(KEY_DOWN)], &mut snap);
     let row = slam_ui::song_select::ScoreRow::default();
     let nav = s.open_score(&row).unwrap();
-    s.stack.navigate(nav, TRANSITION_NS + 2);
-    let now = 3 * TRANSITION_NS;
+    s.stack.navigate(nav, SETTLE_NS + 2);
+    let now = 3 * SETTLE_NS;
     s.tick(now, &[], &mut snap);
     assert!(matches!(s.stack().top(), AppScreen::Results(_)));
     assert_eq!(s.stack().depth(), 3);
@@ -3266,7 +3263,7 @@ fn an_opened_score_goes_back_and_retries_like_the_results_of_a_play() {
     // Back (cancelling the load first) returns to the song select.
     s.tick(now + 2, &[key(KEY_ESCAPE)], &mut snap);
     s.tick(now + 3, &[key(KEY_ESCAPE)], &mut snap);
-    s.tick(now + 3 + TRANSITION_NS, &[], &mut snap);
+    s.tick(now + 3 + SETTLE_NS, &[], &mut snap);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
 }
 
@@ -3336,7 +3333,7 @@ fn the_mod_select_overlay_pops_in_and_out_with_sounds() {
     };
     let (mut s, mut snap, _producer) = in_song_select();
     let _ = s.take_ui_sounds();
-    let t = TRANSITION_NS;
+    let t = SETTLE_NS;
     s.song_select.mods_mut().open();
     s.tick(t + 1, &[], &mut snap);
     let noted = s.take_ui_sounds();
@@ -3558,7 +3555,7 @@ fn the_toolbar_is_hidden_on_the_results_and_slides_back_on_the_song_select() {
     s.tick(later + TRANSITION_NS / 2, &[], &mut snap);
     assert!(snap.toolbar.slide > 0.0 && snap.toolbar.slide < 1.0);
     assert!(snap.toolbar.follows);
-    s.tick(later + ms.max(TRANSITION_NS), &[], &mut snap);
+    s.tick(later + ms.max(SETTLE_NS), &[], &mut snap);
     assert_eq!(snap.toolbar.slide, 1.0);
 }
 
@@ -3676,17 +3673,17 @@ fn a_playlist_played_on_the_song_select_waits_for_the_main_menu() {
     let (mut s, mut snap) = listing(&fixture);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
     s.play_playlist("P");
-    fixture.host.advance(TRANSITION_NS + 10, &mut s);
+    fixture.host.advance(SETTLE_NS + 10, &mut s);
     assert!(
         fixture.host.play_on_menu,
         "the song select owns the music: the first track waits"
     );
     assert_eq!(s.next_track.source(), Some("P"));
     // Back on the main menu it is asked for once.
-    s.tick(TRANSITION_NS + 20, &[key(KEY_ESCAPE)], &mut snap);
-    s.tick(3 * TRANSITION_NS, &[], &mut snap);
+    s.tick(SETTLE_NS + 20, &[key(KEY_ESCAPE)], &mut snap);
+    s.tick(3 * SETTLE_NS, &[], &mut snap);
     assert!(matches!(s.stack().top(), AppScreen::Menu(_)));
-    fixture.host.advance(3 * TRANSITION_NS + 1, &mut s);
+    fixture.host.advance(3 * SETTLE_NS + 1, &mut s);
     assert!(!fixture.host.play_on_menu);
 }
 
@@ -3723,7 +3720,7 @@ fn the_menu_music_follows_the_settings_screens_edit_at_once() {
         ))
         .unwrap();
     s.tick(0, &[key(KEY_ENTER)], &mut snap);
-    s.tick(TRANSITION_NS, &[], &mut snap);
+    s.tick(SETTLE_NS, &[], &mut snap);
     // The committed settings say no music; the open settings screen's edit says yes.
     let mut committed = s.settings().clone();
     committed.audio.menu_music = false;
@@ -3738,4 +3735,114 @@ fn the_menu_music_follows_the_settings_screens_edit_at_once() {
         fixture.host.menu_music.has_track(),
         "the edit counts before it is committed"
     );
+}
+
+#[test]
+fn the_menu_to_song_select_storyboard_flies_the_logo_and_stages_both_screens() {
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    s.tick(0, &[], &mut snap);
+    s.tick(10, &[key(KEY_ENTER)], &mut snap);
+    assert_eq!(*s.stack().top(), AppScreen::SongSelect);
+    let ms = 1_000_000;
+    s.tick(10 + 300 * ms, &[], &mut snap);
+    let poses: Vec<Pose> = snap.layers.iter().flatten().map(|l| l.pose).collect();
+    assert_eq!(poses.len(), 2);
+    assert!(matches!(poses[0].stage, Stage::Leave { back: false, .. }));
+    assert!(matches!(poses[1].stage, Stage::Enter { back: false, .. }));
+    // Both draw themselves: no plain fade or slide on top of the storyboard.
+    assert!(poses.iter().all(|p| p.opacity == 1.0 && p.offset == 0.0));
+    let flying = snap.logo_flight.expect("the logo flies to the corner");
+    assert!(flying.size > s.song_layout.logo_size, "still shrinking");
+    // The storyboard is longer than a plain transition; then all rests.
+    s.tick(10 + 760 * ms, &[], &mut snap);
+    assert_eq!(layers(&snap), 1);
+    assert_eq!(snap.layers[0].as_ref().unwrap().pose, Pose::SHOWN);
+    assert!(snap.logo_flight.is_none());
+}
+
+#[test]
+fn reduced_animations_keep_the_plain_fade_and_no_logo_flight() {
+    let mut settings = crate::settings::Settings::default();
+    settings.gameplay.player_loader = false;
+    settings.general.animations = slam_ui::theme::Animations::Reduced;
+    let theme = Theme::default().with_animations(slam_ui::theme::Animations::Reduced, 1.0);
+    let mut s = ShellState::new(theme, 1280.0, 720.0, 1.0).with_settings(settings);
+    let mut snap = ShellSnapshot::default();
+    s.tick(0, &[], &mut snap);
+    s.tick(10, &[key(KEY_ENTER)], &mut snap);
+    s.tick(10 + TRANSITION_NS / 2, &[], &mut snap);
+    assert!(snap.logo_flight.is_none());
+    assert!(
+        snap.layers
+            .iter()
+            .flatten()
+            .all(|l| l.pose.stage == Stage::Rest)
+    );
+}
+
+#[test]
+fn screens_without_a_storyboard_part_fade_at_its_ends() {
+    let board = 1000.0;
+    let leave = |ms: f32| Stage::Leave {
+        t: ms / board,
+        back: false,
+    };
+    let enter = |ms: f32| Stage::Enter {
+        t: ms / board,
+        back: false,
+    };
+    assert_eq!(unchoreographed_fade(Stage::Rest, board), 1.0);
+    assert_eq!(unchoreographed_fade(leave(0.0), board), 1.0);
+    assert_eq!(unchoreographed_fade(leave(300.0), board), 0.0);
+    assert_eq!(unchoreographed_fade(enter(600.0), board), 0.0);
+    assert!((unchoreographed_fade(enter(850.0), board) - 0.5).abs() < 1e-4);
+    assert_eq!(unchoreographed_fade(enter(1000.0), board), 1.0);
+    assert_eq!(
+        storyboard(ScreenKind::Menu, ScreenKind::SongSelect),
+        Some(slam_ui::choreography::MENU_TO_SONG_SELECT_MS)
+    );
+    assert_eq!(storyboard(ScreenKind::Menu, ScreenKind::Other), None);
+}
+
+#[test]
+fn the_filter_row_saves_its_choices_and_starts_from_the_settings() {
+    use slam_ui::song_select::{CollectionSet, Menu, SortMode};
+    let (mut s, mut snap, mut producer) = in_song_select();
+    let sets = songs(&[("a", &["Easy", "Hard"]), ("b", &["Insane"])]);
+    let mut published = crate::songs::publish(&sets, SongSelectStatus::Ready, Arc::from(""));
+    published.collections = Arc::from(vec![CollectionSet {
+        name: "Mine".into(),
+        keys: vec![],
+    }]);
+    producer.push(published).unwrap();
+    s.tick(at(1), &[], &mut snap);
+    assert_eq!(song_view(&snap).filters.collections.len(), 1);
+    // The sets are counted beside the search line.
+    assert_eq!(song_view(&snap).filters.count, 2);
+    // Open the sort list and pick the title.
+    let fl = s.song_layout.filters;
+    let centre = |r: slam_ui::menu::Rect| (r.x + r.width / 2.0, r.y + r.height / 2.0);
+    let click = |s: &mut ShellState, snap: &mut ShellSnapshot, n: u64, (x, y): (f32, f32)| {
+        s.tick(
+            at(n),
+            &[
+                mouse(InputKind::MouseMove { x, y }),
+                button_press(MouseButton::Left, true),
+                button_press(MouseButton::Left, false),
+            ],
+            snap,
+        );
+    };
+    click(&mut s, &mut snap, 2, centre(fl.sort));
+    assert!(s.take_save_request().is_none());
+    let list = fl.dropdown(Menu::Sort, SortMode::ALL.len(), 0);
+    click(&mut s, &mut snap, 3, centre(list.option(1)));
+    let saved = s.take_save_request().expect("saved on a choice");
+    assert_eq!(saved.song_select.sort, SortMode::Title);
+    assert_eq!(s.settings.song_select.sort, SortMode::Title);
+    // A shell started with these settings shows them.
+    let mut again = state();
+    again = again.with_settings(*saved);
+    assert_eq!(again.song_select().filter_choice().sort, SortMode::Title);
 }
