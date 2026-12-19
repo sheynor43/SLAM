@@ -434,9 +434,9 @@ impl ShellState {
                 down: true,
             } => {
                 let [x, y] = self.cursor;
-                if self.toolbar_input_layout().notifications.contains(x, y) {
-                    self.close_notifications(now_ns);
-                } else if let Some(content) = &self.notifications.content {
+                // The bell is under the panel: the panel takes the press, and a press outside
+                // it (or Escape) closes it.
+                if let Some(content) = &self.notifications.content {
                     let action =
                         self.notifications
                             .panel

@@ -167,9 +167,18 @@ fn settings_input_does_not_allocate() {
 }
 
 /// A clock that steps 137 ms per call: texts that ride move on every frame.
+/// The next frame's time: 137 ms after the last of this test's thread. Each test has its own
+/// clock; a clock shared by the tests running in parallel made a test's times depend on how
+/// many frames the others drew, so a fade could end inside the checked frames or not.
 fn next_now() -> u64 {
-    static NOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    NOW.fetch_add(137_000_000, std::sync::atomic::Ordering::Relaxed)
+    thread_local! {
+        static NOW: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+    NOW.with(|now| {
+        let at = now.get();
+        now.set(at + 137_000_000);
+        at
+    })
 }
 
 /// Listening, capture, the conflict question and the button, on the keys section (row 3 is

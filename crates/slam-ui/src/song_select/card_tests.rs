@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use slam_text::FontRegistry;
 
-use super::card::{self, MarkerMotion};
+use super::card;
 use super::filter_view::FilterView;
 use super::*;
 use crate::menu::view::Typesetter;
@@ -275,51 +275,46 @@ fn the_marker_follows_its_card_and_stays_in_the_list_clip() {
 }
 
 #[test]
-fn the_marker_stays_on_an_easing_card_and_fades_between_places_when_it_jumps() {
-    let ms = 1_000_000u64;
-    let duration = 200 * ms;
-    let rect = |y: f32| Rect {
-        x: 100.0,
-        y,
-        width: 7.0,
-        height: 60.0,
+fn the_marker_slides_out_from_behind_its_card_and_back_in() {
+    let theme = mockup_theme();
+    let l = mockup_layout();
+    let area = Rect {
+        x: 1100.0,
+        y: 500.0,
+        width: l.card_width,
+        height: 104.0,
     };
-    let mut m = MarkerMotion::default();
-    // The first card: drawn whole, nothing fading.
-    let f = m.follow(1, rect(500.0), 530.0, 104.0, 0, duration);
-    assert_eq!((f.alpha, f.old), (1.0, None));
-    // The card eases down a few pixels per frame: still attached, never fading.
-    for i in 1..10u64 {
-        let y = 500.0 + 6.0 * i as f32;
-        let f = m.follow(1, rect(y), y + 30.0, 104.0, i * 16 * ms, duration);
-        assert_eq!((f.alpha, f.old), (1.0, None), "frame {i}");
+    let rest = card::marker_rect(&area, false, 0.0, 0.0, &theme, l.scale);
+    // At rest: where the mockup puts it, opaque.
+    let (at, alpha) = card::marker_slide(&area, false, 1.0, true, &theme, l.scale);
+    assert_eq!((at, alpha), (rest, 1.0));
+    // Wholly behind the card's left edge, and not drawn.
+    let (hidden, alpha) = card::marker_slide(&area, false, 0.0, true, &theme, l.scale);
+    assert!(hidden.x >= area.x && hidden.x + hidden.width > area.x);
+    assert_eq!(alpha, 0.0);
+    assert_eq!((hidden.y, hidden.height), (rest.y, rest.height));
+    // Coming out it moves left, right to left, and is opaque before it is half out.
+    let mut last = hidden.x;
+    for step in 1..=10 {
+        let out = step as f32 / 10.0;
+        let (at, alpha) = card::marker_slide(&area, false, out, true, &theme, l.scale);
+        assert!(at.x < last, "{out}");
+        assert!(alpha > 0.0 && alpha <= 1.0);
+        last = at.x;
     }
-    // A scroll that moves it far in one frame: the old marker fades out where it was, the
-    // new one in where the card now is.
-    let now = 10 * 16 * ms;
-    let f = m.follow(1, rect(100.0), 130.0, 104.0, now, duration);
-    assert_eq!(f.alpha, 0.0);
-    let (old, fade) = f.old.unwrap();
-    assert_eq!(old.y, 554.0);
-    assert_eq!(fade, 1.0);
-    let half = m.follow(1, rect(100.0), 130.0, 104.0, now + 100 * ms, duration);
-    assert!(half.alpha > 0.4 && half.alpha < 0.6);
-    assert!((half.old.unwrap().1 + half.alpha - 1.0).abs() < 1e-5);
-    let done = m.follow(1, rect(100.0), 130.0, 104.0, now + 200 * ms, duration);
-    assert_eq!((done.alpha, done.old), (1.0, None));
-    // Another card is a jump too, and with the animation off it is at once.
-    let f = m.follow(2, rect(300.0), 330.0, 104.0, now + 216 * ms, duration);
-    assert_eq!(f.alpha, 0.0);
-    assert!(f.old.is_some());
-    let mut still = MarkerMotion::default();
-    still.follow(1, rect(500.0), 530.0, 104.0, 0, 0);
-    let f = still.follow(2, rect(100.0), 130.0, 104.0, 16 * ms, 0);
-    assert_eq!((f.alpha, f.old), (1.0, None));
-    // Out of sight for a while, it has no old place to fade from.
-    let mut gone = MarkerMotion::default();
-    gone.follow(1, rect(500.0), 530.0, 104.0, 0, duration);
-    let f = gone.follow(2, rect(100.0), 130.0, 104.0, 500 * ms, duration);
-    assert_eq!(f.old, None);
+    let (half, alpha) = card::marker_slide(&area, false, 0.5, true, &theme, l.scale);
+    assert_eq!(alpha, 1.0);
+    assert!(half.x > rest.x && half.x < hidden.x);
+    // Reduced animations: it stays at rest and only fades.
+    for out in [0.25, 0.5, 1.0] {
+        let (at, alpha) = card::marker_slide(&area, false, out, false, &theme, l.scale);
+        assert_eq!(at, rest);
+        assert_eq!(alpha, out);
+    }
+    // The small one for a difficulty, the same way.
+    let small_rest = card::marker_rect(&area, true, 0.0, 0.0, &theme, l.scale);
+    let (small, _) = card::marker_slide(&area, true, 1.0, true, &theme, l.scale);
+    assert_eq!(small, small_rest);
 }
 
 #[test]

@@ -788,7 +788,7 @@ fn sample_screen(long_titles: bool, high_stars: bool, layout: &SongSelectLayout)
                         });
                         row.key = (i * 10 + d) as u64 + 1;
                         let stars = if high_stars && i == 4 {
-                            [8.4, 9.6, 7.9][d]
+                            [8.4, 12.4, 7.9][d]
                         } else {
                             stars
                         };

@@ -1353,10 +1353,10 @@ fn the_hit_tested_filter_boxes_are_the_drawn_ones_in_every_language() {
     assert!(widths[0] != widths[1], "{widths:?}");
 }
 
-/// The selection marker is drawn after every card, so no plate covers its glow, and its
-/// shapes are not between those of the cards (ADR-0237).
+/// The selection marker is drawn under its own card, whose edge hides the part of it that is
+/// not out yet: a card's shapes come after the marker's (ADR-0237).
 #[test]
-fn the_marker_is_drawn_after_the_cards() {
+fn the_marker_is_drawn_under_its_card() {
     let mut rig = Rig::new();
     let mut screen = SongSelect::new();
     put(&mut screen, list_of(12));
@@ -1385,9 +1385,13 @@ fn the_marker_is_drawn_after_the_cards() {
         panic!("no card or no marker drawn: {widths:?}");
     };
     assert!(
-        first_marker > last_card,
+        first_marker < last_card,
         "marker at {first_marker}, last card shape at {last_card}"
     );
+    // The marker's own card follows it at once: the next card-wide shape after the marker's
+    // bar and glow is the selected card's.
+    let next_card = widths[first_marker..].iter().position(|&w| near(w, card));
+    assert!(next_card.is_some_and(|n| n <= 3), "{next_card:?}");
 }
 
 /// The difficulty stripes drawn (a band of the card's own shape): y of the quad and alpha.

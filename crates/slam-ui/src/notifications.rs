@@ -248,8 +248,8 @@ impl NotificationContent {
         let scale = theme.scale(height).min(width / WIDTH).max(0.01);
         let panel_width = (WIDTH * scale).min(width).max(0.0);
         // The panel is as tall as the window and covers the toolbar, like the settings panel;
-        // its header starts below the bar, whose bell stays the place that closes it.
-        let top = top.clamp(0.0, height);
+        // its header starts at the panel's own top padding.
+        let _ = top;
         let panel = Rect {
             x: width - panel_width,
             y: 0.0,
@@ -293,7 +293,7 @@ impl NotificationContent {
         let header_h = lines[0].layout.height().max(lines[1].layout.height()) + gap;
         let title_rect = Rect {
             x: panel.x + pad,
-            y: top + pad,
+            y: panel.y + pad,
             width: card_width - clear_w - gap,
             height: header_h,
         };
@@ -1074,15 +1074,16 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_is_as_tall_as_the_window_and_its_header_starts_below_the_bar() {
+    fn the_panel_is_as_tall_as_the_window_and_its_header_starts_at_its_own_top() {
         let theme = Theme::default();
         let content = content(0, &theme);
         // Like the settings panel: from the window's top edge to its bottom, over the bar.
         assert_eq!(content.panel.y, 0.0);
         assert_eq!(content.panel.height, 720.0);
-        // The bar's 40 px stay free of the header, so the bell's area closes the panel.
-        assert!(content.title_rect.y >= 40.0);
-        assert!(content.clear_rect.y >= 40.0);
+        // The header starts at the panel's own padding, under no bar; the list follows it.
+        assert!(content.title_rect.y < 40.0);
+        assert_eq!(content.clear_rect.y, content.title_rect.y);
+        assert!(content.list.y > content.title_rect.y + content.title_rect.height);
     }
 
     #[test]

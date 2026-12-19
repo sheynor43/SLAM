@@ -366,79 +366,32 @@ pub(super) fn push_marker(
     out(&bar(with_alpha(Color::WHITE, alpha)));
 }
 
-/// The marker's memory between frames: which card it was on and where it was drawn. A new
-/// selection, or a card that jumped (a scroll, a filter) rather than eased, makes the marker
-/// fade out at the old place and in at the new one; while the card eases it stays attached.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct MarkerMotion {
-    /// The key of the card the marker is on.
-    key: u64,
-    /// The marker's rect, the card's centre and the time at the last frame it was drawn.
-    last: Option<(Rect, f32, u64)>,
-    /// Where the marker faded out from, and when the fade began.
-    old: Option<Rect>,
-    since: u64,
-}
-
-/// How long the marker may be out of sight (ns) and still fade out where it was.
-const MARKER_STALE_NS: u64 = 120_000_000;
-
-/// How far a card's centre may move in one frame (as a part of its height) and the marker
-/// still count as attached to it.
-const MARKER_ATTACHED: f32 = 0.45;
-
-/// What the marker draws this frame: itself at `alpha` and, while changing cards, the old
-/// marker where it was at its own `alpha`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct MarkerFrame {
-    pub alpha: f32,
-    pub old: Option<(Rect, f32)>,
-}
-
-impl MarkerMotion {
-    /// The marker `rect` on the card `key`, whose centre is at `card_centre` and which is
-    /// `card_height` tall, at `now_ns`; a fade takes `duration_ns` (0: none). Call once per
-    /// frame for the card that carries it.
-    pub(super) fn follow(
-        &mut self,
-        key: u64,
-        rect: Rect,
-        card_centre: f32,
-        card_height: f32,
-        now_ns: u64,
-        duration_ns: u64,
-    ) -> MarkerFrame {
-        let jumped = key != self.key
-            || self.last.is_some_and(|(_, centre, _)| {
-                (card_centre - centre).abs() > card_height * MARKER_ATTACHED
-            });
-        if jumped {
-            self.old = match self.last {
-                Some((old, _, at))
-                    if duration_ns > 0 && now_ns.saturating_sub(at) <= MARKER_STALE_NS =>
-                {
-                    Some(old)
-                }
-                _ => None,
-            };
-            self.since = now_ns;
-            self.key = key;
-        }
-        self.last = Some((rect, card_centre, now_ns));
-        let t = if duration_ns == 0 {
-            1.0
-        } else {
-            (now_ns.saturating_sub(self.since) as f32 / duration_ns as f32).clamp(0.0, 1.0)
-        };
-        // Smooth in and out, so neither end jumps.
-        let eased = t * t * (3.0 - 2.0 * t);
-        let alpha = if self.old.is_some() { eased } else { 1.0 };
-        let old = self.old.filter(|_| t < 1.0).map(|r| (r, 1.0 - eased));
-        if t >= 1.0 {
-            self.old = None;
-        }
-        MarkerFrame { alpha, old }
+/// Where the marker is when it has come `out` of its card (0: wholly behind the card's left
+/// edge, 1: at rest beside it) and how opaque: the marker of the card `plate`, as
+/// [`marker_rect`] places it at rest. With `slide` it moves out from under the card (drawn
+/// under the card, whose edge hides the rest) and is opaque once a little is out; without it
+/// (reduced animations) it stays where it rests and only fades.
+pub(super) fn marker_slide(
+    plate: &Rect,
+    small: bool,
+    out: f32,
+    slide: bool,
+    theme: &Theme,
+    scale: f32,
+) -> (Rect, f32) {
+    let rest = marker_rect(plate, small, 0.0, 0.0, theme, scale);
+    let out = out.clamp(0.0, 1.0);
+    if !slide {
+        return (rest, out);
     }
+    // Behind the card: the bar and the card lean alike, so one offset keeps it hidden at
+    // every height.
+    let hidden = plate.x + 2.0 * scale;
+    let at = Rect {
+        x: hidden + (rest.x - hidden) * out,
+        ..rest
+    };
+    (at, (out * 4.0).min(1.0))
 }
 
 /// Pushes a rounded panel of `fill` at `rect` with its drop shadows (the mockup's
@@ -477,4 +430,23 @@ pub(super) fn push_panel(
         });
     }
     out(&shape(fill));
+}
+
+/// The small stars on a difficulty card.
+pub(super) const STAR_ROW: usize = 10;
+
+/// Most "+N" chips there are texts for; a rating beyond that shows the last.
+pub(super) const MAX_PLUS: usize = 30;
+
+/// How many of the card's [`STAR_ROW`] stars are filled for `stars`: whole stars, all of them
+/// from ten up.
+pub(super) fn filled_stars(stars: f32) -> usize {
+    stars.floor().clamp(0.0, STAR_ROW as f32) as usize
+}
+
+/// The "+N" after a full row of stars: how many whole stars a rating has beyond ten
+/// (12.4 gives 2). `None` below 11, where the row says it all.
+pub(super) fn stars_beyond_the_row(stars: f32) -> Option<usize> {
+    let beyond = stars.floor() - STAR_ROW as f32;
+    (beyond >= 1.0).then(|| (beyond as usize).min(MAX_PLUS))
 }

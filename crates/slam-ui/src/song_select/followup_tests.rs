@@ -477,3 +477,71 @@ fn the_left_column_is_wider_and_clear_of_the_list_at_every_scale() {
         assert!(l.info.x + l.info.width <= l.list.x + l.open_lift, "{w}x{h}");
     }
 }
+
+#[test]
+fn a_rating_beyond_ten_fills_the_row_and_adds_a_plus_chip() {
+    use super::card::{filled_stars, stars_beyond_the_row};
+    // 9.99: nine stars, no chip. 10.0 and 10.5: the full row, still no chip. 12.4: "+2".
+    assert_eq!((filled_stars(9.99), stars_beyond_the_row(9.99)), (9, None));
+    assert_eq!((filled_stars(10.0), stars_beyond_the_row(10.0)), (10, None));
+    assert_eq!((filled_stars(10.5), stars_beyond_the_row(10.5)), (10, None));
+    assert_eq!(
+        (filled_stars(11.0), stars_beyond_the_row(11.0)),
+        (10, Some(1))
+    );
+    assert_eq!(
+        (filled_stars(12.4), stars_beyond_the_row(12.4)),
+        (10, Some(2))
+    );
+    assert_eq!(stars_beyond_the_row(1000.0), Some(card::MAX_PLUS));
+    assert_eq!(stars_beyond_the_row(0.0), None);
+}
+
+#[test]
+fn the_plus_chip_stays_clear_of_the_pp_and_the_pill_at_ui_1_2() {
+    let theme = Theme::default().with_ui_scale(1.2);
+    let song = theme.song_select();
+    let m = &song.song_mock;
+    for (w, h) in [(1440.0, 1080.0), (1280.0, 720.0), (1920.0, 1080.0)] {
+        let l = SongSelectLayout::new(w, h, &song);
+        let scale = l.scale;
+        // The widest chip, "+30" in the badge font, at a generous 0.7 em per glyph.
+        let chip_width = (3.0 * 0.7 * m.badge_font + 2.0 * 6.0) * scale;
+        let star = m.difficulty_star * scale;
+        let row_end = m.difficulty_stars_left * scale
+            + 10.0 * (star + m.difficulty_star_gap * scale)
+            + star * 0.25
+            + chip_width;
+        // The card's left edge to the pp's left edge: the pp text is 5 digits and "pp" wide.
+        let pp_left = (l
+            .card_width
+            .min(w + (m.card_width - m.arc_reach) * scale - l.list.x))
+            - m.difficulty_pp_right * scale
+            - 7.0 * 0.6 * m.pill_font * scale;
+        assert!(row_end < pp_left, "{w}x{h}: {row_end} vs {pp_left}");
+    }
+}
+
+#[test]
+fn the_difficulty_name_sits_lower_and_closer_to_its_stars_with_the_pair_centred() {
+    use super::view::{DIFFICULTY_NAME_DROP, DIFFICULTY_STARS_DROP};
+    let m = Theme::default().song_mock;
+    // The name drops more than the stars: the gap closes, and neither leaves the 56 px card.
+    const { assert!(DIFFICULTY_NAME_DROP > DIFFICULTY_STARS_DROP && DIFFICULTY_STARS_DROP > 0.0) };
+    let unit = crate::theme::typography::units(1.0);
+    let gap =
+        |name: f32, stars: f32| (m.difficulty_stars_top + stars) - (m.difficulty_name_top + name);
+    assert!(gap(DIFFICULTY_NAME_DROP, DIFFICULTY_STARS_DROP) < gap(0.0, 0.0));
+    // The pair (name line of about 19 mockup px down to the stars' bottom) is centred within
+    // 1.5 mockup px of the card's middle, after the drop.
+    let (top, bottom) = (
+        m.difficulty_name_top + DIFFICULTY_NAME_DROP,
+        m.difficulty_stars_top + DIFFICULTY_STARS_DROP + m.difficulty_star,
+    );
+    let middle = m.difficulty_height / 2.0;
+    assert!(
+        ((top + bottom) / 2.0 - middle).abs() < 1.5 * unit,
+        "{} vs {middle}",
+        (top + bottom) / 2.0
+    );
+}

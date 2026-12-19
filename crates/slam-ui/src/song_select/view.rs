@@ -344,6 +344,8 @@ pub struct SongSelectView {
     mapped_by: Line,
     /// The letters of the rank badges, by [`RANKS`].
     rank_lines: [Line; RANKS.len()],
+    /// The "+N" chips after a full row of stars, by N - 1.
+    plus_lines: [Line; super::card::MAX_PLUS],
     presets: Vec<Line>,
     /// How many of `presets` hold a label.
     preset_count: usize,
@@ -424,8 +426,6 @@ pub struct SongSelectView {
     list_level: f32,
     list_clock: u64,
     list_hl: f32,
-    /// Where the selection markers (the open set's, the selected difficulty's) were.
-    markers: [super::card::MarkerMotion; 2],
     /// The corner logo's bars as shown (smoothed in time).
     logo_bars: super::corner_logo::Bars,
     /// The typed search with its selection and caret (the settings' edited line).
@@ -648,6 +648,7 @@ impl SongSelectView {
             mods_count_for: None,
             mapped_by: Line::new(&labels.details.mapped_by),
             rank_lines: RANKS.each_ref().map(|style| Line::new(style.letters)),
+            plus_lines: std::array::from_fn(|n| Line::new(&format!("+{}", n + 1))),
             presets: (0..super::MAX_PRESETS)
                 .map(|_| {
                     let mut line = Line::new("");
@@ -726,7 +727,6 @@ impl SongSelectView {
             thumbs_on: false,
             filters: super::filter_view::FilterView::new(&labels.filters),
             bar_look: crate::scrollbar::ScrollbarLook::new(),
-            markers: [super::card::MarkerMotion::default(); 2],
             logo_bars: super::corner_logo::Bars::default(),
             search_edit: crate::widgets::edit_line::EditLineView::new(),
             list_open: None,
@@ -825,7 +825,7 @@ impl SongSelectView {
             self.theme
                 .regular_face(self.theme.song_mock.meta_font * scale),
         );
-        for line in &mut self.rank_lines {
+        for line in self.plus_lines.iter_mut().chain(&mut self.rank_lines) {
             self.type_setter.lay_out_face(
                 line,
                 self.theme
@@ -961,6 +961,7 @@ impl SongSelectView {
             .chain([&self.mods_multiplier])
             .chain(&self.key_hints)
             .chain(&self.rank_lines)
+            .chain(&self.plus_lines)
             .chain(&self.presets)
             .chain(
                 self.mod_names
@@ -1583,8 +1584,6 @@ impl SongSelectView {
                     shape_target.borrow_mut().clip_y_from(from.0, top, bottom);
                     target.borrow_mut().0.clip_y_from(from.1, top, bottom);
                 };
-                let mut markers: [Option<(Rect, bool, f32, crate::choreography::PartPose)>; 4] =
-                    [None; 4];
                 let place_card = |card: &mut Option<_>| {
                     if let Some((from, part)) = card.take() {
                         clip(from);
@@ -1830,13 +1829,44 @@ impl SongSelectView {
                         }
                         _ => None,
                     };
+                    // How far the row is the selected one: the marker slides out from under its
+                    // card as it becomes selected, back in as it leaves (ADR-0237).
+                    let lit = self.lit_motion.track(key, f32::from(u8::from(selected)));
                     let kind = match row {
                         Row::Set(_) => super::card::Kind::Set { open: selected },
-                        Row::Difficulty { .. } => super::card::Kind::Difficulty {
-                            lit: self.lit_motion.track(key, f32::from(u8::from(selected))),
-                            colour: tint,
-                        },
+                        Row::Difficulty { .. } => {
+                            super::card::Kind::Difficulty { lit, colour: tint }
+                        }
                     };
+                    // The marker is drawn under its card: the card's edge hides the part not out
+                    // yet. It follows the card as it eases and is cut by the list's mask and
+                    // band as the card is.
+                    if lit > 0.003 {
+                        let small = matches!(row, Row::Difficulty { .. });
+                        let (bar, shown) = super::card::marker_slide(
+                            &area,
+                            small,
+                            lit,
+                            theme.animations != crate::theme::Animations::Reduced,
+                            theme,
+                            scale,
+                        );
+                        let mask = alpha * edge.min(layout.edge_alpha(bar.y, bar.height));
+                        row_alpha.set(mask * shown);
+                        super::card::push_marker(
+                            &mut skewed,
+                            white,
+                            &bar,
+                            layout.skew,
+                            small,
+                            snapshot.beat.unwrap_or(0.0),
+                            theme.animations == crate::theme::Animations::Full
+                                && snapshot.beat.is_some(),
+                            theme,
+                            scale,
+                        );
+                        row_alpha.set(alpha * edge);
+                    }
                     super::card::push_card(
                         &mut skewed,
                         white,
@@ -1890,35 +1920,6 @@ impl SongSelectView {
                                 upright: true,
                                 ..base
                             });
-                        }
-                    }
-                    // The selection's marker beside the card: a white bar attached to its card
-                    // while the card eases, fading out at the old place and in at the new one
-                    // when the selection or the card jumps (ADR-0237).
-                    if selected {
-                        let small = matches!(row, Row::Difficulty { .. });
-                        let duration = Theme::ns(theme.song_mock.marker_ms);
-                        let bar = super::card::marker_rect(&area, small, 0.0, 0.0, theme, scale);
-                        let frame = self.markers[usize::from(small)].follow(
-                            key,
-                            bar,
-                            centre_y,
-                            height,
-                            thumbs.now_ns,
-                            duration,
-                        );
-                        // Drawn after every card, so no plate covers its glow; cut by the
-                        // list's mask as the card is, and moved with its storyboard part.
-                        let part = crate::choreography::song_select_card(
-                            pose.stage,
-                            index.abs_diff(middle),
-                        );
-                        let mask = |r: &Rect| alpha * edge.min(layout.edge_alpha(r.y, r.height));
-                        markers[2 * usize::from(small)] =
-                            Some((bar, small, mask(&bar) * frame.alpha, part));
-                        if let Some((old, fade)) = frame.old {
-                            markers[2 * usize::from(small) + 1] =
-                                Some((old, small, mask(&old) * fade, part));
                         }
                     }
                     let x = area.x + theme.song_mock.text_left * scale + text_shift;
@@ -2012,16 +2013,18 @@ impl SongSelectView {
                     } else {
                         // The name at the top left, the ten small stars under it.
                         let m = &theme.song_mock;
-                        let name_y =
-                            y + m.difficulty_name_top * scale + primary_line.layout.height() / 2.0;
+                        let name_y = y
+                            + (m.difficulty_name_top + DIFFICULTY_NAME_DROP) * scale
+                            + primary_line.layout.height() / 2.0;
                         let name_x = area.x + m.difficulty_left * scale;
                         left(primary_line, name_x + lean_at(name_y), name_y, theme.text);
                         if let Some(stars) = stars
                             && theme.song_difficulty_info.stars()
                         {
                             let star = m.difficulty_star * scale;
-                            let star_y = y + m.difficulty_stars_top * scale;
-                            let lit = stars.floor().clamp(0.0, STAR_COUNT as f32) as usize;
+                            let star_y =
+                                y + (m.difficulty_stars_top + DIFFICULTY_STARS_DROP) * scale;
+                            let lit = super::card::filled_stars(stars);
                             let accent = crate::star_colour::accent_for(tint);
                             let star_x = area.x
                                 + m.difficulty_stars_left * scale
@@ -2043,6 +2046,22 @@ impl SongSelectView {
                                     colour,
                                     Look::Star,
                                 );
+                            }
+                            // Past a full row, the whole stars beyond ten in a small chip.
+                            if let Some(beyond) = super::card::stars_beyond_the_row(stars) {
+                                let line = &self.plus_lines[beyond - 1];
+                                let (pad_x, pad_y) = (RANK_PAD * scale, m.badge_pad_y * scale);
+                                let chip = Rect {
+                                    x: star_x
+                                        + STAR_COUNT as f32
+                                            * (star + m.difficulty_star_gap * scale)
+                                        + star * 0.25,
+                                    y: star_y + star / 2.0 - line.layout.height() / 2.0 - pad_y,
+                                    width: line.layout.width() + 2.0 * pad_x,
+                                    height: line.layout.height() + 2.0 * pad_y,
+                                };
+                                rect(&chip, faded(accent, 0.22), Look::Radius(m.badge_radius));
+                                left(line, chip.x + pad_x, star_y + star / 2.0, accent);
                             }
                         }
                         // The performance, then the pill, at the card's right.
@@ -2121,24 +2140,6 @@ impl SongSelectView {
                     }
                 }
                 place_card(&mut card);
-                for (bar, small, alpha, part) in markers.into_iter().flatten() {
-                    let from = mark();
-                    row_alpha.set(alpha);
-                    super::card::push_marker(
-                        &mut skewed,
-                        white,
-                        &bar,
-                        layout.skew,
-                        small,
-                        snapshot.beat.unwrap_or(0.0),
-                        theme.animations == crate::theme::Animations::Full
-                            && snapshot.beat.is_some(),
-                        theme,
-                        scale,
-                    );
-                    clip(from);
-                    place(from, part);
-                }
                 row_alpha.set(1.0);
                 // The scrollbar over the plates, which run past the window's edge
                 // (ADR-0174); it follows the rows in the mod panel's fade.
@@ -3159,6 +3160,11 @@ impl PanelSlide {
         }
     }
 }
+
+/// How far a difficulty card's name and star row sit lower than the mockup's, in its
+/// pixels: the name comes closer to the stars and the pair stays centred in the 56 px card.
+pub(super) const DIFFICULTY_NAME_DROP: f32 = 4.0 * (768.0 / 1080.0);
+pub(super) const DIFFICULTY_STARS_DROP: f32 = 2.0 * (768.0 / 1080.0);
 
 /// Rows past the view's ends that are laid out ahead (ADR-0172).
 const PREFILL_ROWS: usize = 3;
