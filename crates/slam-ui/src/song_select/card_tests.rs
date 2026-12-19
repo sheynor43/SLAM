@@ -355,9 +355,9 @@ fn an_open_card_is_a_stack_of_skewed_shapes_with_a_glow_that_breathes() {
         out
     };
     let (quiet, loud) = (shapes(0.0), shapes(1.0));
-    // Shadow, glow, art, shade, pattern, outline: under full art there is no base, whose
-    // light edge would show as a rim round the darker art.
-    assert_eq!(quiet.len(), 6);
+    // Shadow, glow, art (its shade baked in), pattern, outline: under full art there is no
+    // base and no second layer on the art's edge, whose light rim would show round it.
+    assert_eq!(quiet.len(), 5);
     assert!(quiet.iter().all(|s| s.skew == l.skew));
     assert!(quiet[0].shadow);
     // The pink glow is stronger on the beat than between.
@@ -421,7 +421,7 @@ fn the_filter_view_measures_its_boxes_from_the_texts_it_shows() {
         sort_modes: [sort.into(), "Title".into(), "Mapper".into(), "Stars".into()],
         group_modes: ["None".into(), "Artist".into(), "Stars".into()],
         all_beatmaps: "All beatmaps".into(),
-        stars_top: "7+".into(),
+        stars_top: "10+".into(),
         ..FilterLabels::default()
     };
     let snapshot = SongSelect::new().snapshot().filters;
@@ -447,10 +447,10 @@ fn the_score_rows_are_the_mockups_tile_text_and_points() {
     let m = mockup_theme().song_mock;
     let p = l.info_parts;
     let px = |tokens: f32| tokens * l.scale;
-    // 560 wide, 16 padding, rows of 64 with 8 between, the tile 40.
-    assert!((l.info.width - 560.0).abs() < 0.5);
+    // 560 wide (and the column's wider factor), 16 padding, rows of 64 with 8 between, the tile 40.
+    assert!((l.info.width - 560.0 * 1.2).abs() < 0.5);
     assert!((p.rows[0].x - (l.info.x + 16.0)).abs() < 0.01);
-    assert!((p.rows[0].width - 528.0).abs() < 0.01);
+    assert!((p.rows[0].width - (560.0 * 1.2 - 32.0)).abs() < 0.01);
     assert!((p.rows[0].height - 64.0).abs() < 0.01);
     assert!((p.rows[1].y - p.rows[0].y - 72.0).abs() < 0.01);
     assert!((px(m.score_rank) - 40.0).abs() < 0.01);

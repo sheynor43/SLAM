@@ -299,12 +299,30 @@ impl ShellState {
             look: self.now_text.look,
             model,
         };
+        self.measure_now_widths();
+    }
+
+    /// Measures the playing track's title and subtitle (artist, dot and source, as the card
+    /// shows it) at the design size, for the card's layout.
+    fn measure_now_widths(&mut self) {
+        if self.now_text.key == 0 {
+            return;
+        }
+        let source = match self.now_text.model.source.as_deref() {
+            Some(source) => source.to_owned(),
+            None => self
+                .localizer
+                .as_ref()
+                .map(|l| l.format("player-source-menu-music", None).into_owned())
+                .unwrap_or_default(),
+        };
+        let subtitle = format!("{} \u{b7} {source}", self.now_text.artist);
         self.now_widths = self.fonts.as_ref().map_or([0.0; 2], |fonts| {
             slam_ui::toolbar::player_text_widths(
                 Arc::clone(fonts),
                 &self.theme,
-                &set.title,
-                &set.artist,
+                &self.now_text.title,
+                &subtitle,
             )
         });
     }
@@ -316,6 +334,7 @@ impl ShellState {
             self.player_revision = revision;
             self.player_view = view;
             self.now_text.model = model;
+            self.measure_now_widths();
         }
     }
 
@@ -1181,6 +1200,16 @@ impl ShellState {
             &self.theme,
         ));
         frame.notifications_open = self.notifications.panel.is_open();
+        frame.cover = self
+            .notifications
+            .content
+            .as_deref()
+            .map_or(0.0, |content| {
+                self.notifications
+                    .panel
+                    .frame(now_ns, &self.theme, content)
+                    .openness
+            });
         if self
             .toolbar_pin_pulse
             .is_some_and(|(_, since)| now_ns.saturating_sub(since) >= 1_000_000_000)

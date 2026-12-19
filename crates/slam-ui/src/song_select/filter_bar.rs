@@ -9,7 +9,7 @@ use crate::widgets::dropdown::{Dropdown, DropdownAction, DropdownInput, Dropdown
 use crate::widgets::value_edit::ValueEdit;
 
 /// The top of the star range: a handle resting here puts no limit on the stars.
-pub const STAR_MAX: f32 = 7.0;
+pub const STAR_MAX: f32 = 10.0;
 /// The star range moves in steps of this many stars (it is typed in hundredths, too).
 pub const STAR_STEP: f32 = 0.01;
 

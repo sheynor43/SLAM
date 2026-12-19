@@ -725,7 +725,14 @@ impl ToastView {
             y: layout.rect.y + dy,
             ..layout.rect
         };
-        let fill = if frame.hover {
+        let fill = if theme.toolbar_style == crate::toolbar::ToolbarStyle::Fade {
+            // The Fade popups' fill; the hover only lifts it a little.
+            if frame.hover {
+                crate::notifications::blend(theme.widget_popup_fill, theme.bg[3], 0.5)
+            } else {
+                theme.widget_popup_fill
+            }
+        } else if frame.hover {
             theme.bg[3]
         } else {
             theme.bg[2]
@@ -819,20 +826,24 @@ impl ToastView {
                 y: button.y + dy,
                 ..button
             };
+            let fading = theme.toolbar_style == crate::toolbar::ToolbarStyle::Fade;
             let fill = if frame.hover || frame.action_hover {
                 theme.toast_action_hover_fill
             } else {
                 theme.toast_action_fill
             };
-            crate::widgets::draw(
-                shapes,
-                white,
-                &plate,
-                faded(fill, shown),
-                Look::Round,
-                theme,
-                scale,
-            );
+            // The Fade style's controls have a plate under the pointer only.
+            if !fading || frame.action_hover {
+                crate::widgets::draw(
+                    shapes,
+                    white,
+                    &plate,
+                    faded(fill, shown),
+                    Look::Round,
+                    theme,
+                    scale,
+                );
+            }
             let label_pad = (plate.width - self.action.layout.width()) / 2.0;
             push_left(
                 text,

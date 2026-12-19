@@ -920,7 +920,9 @@ fn full_plate_thumbnails_do_not_allocate_do_not_shift_texts_and_cover_the_plate(
     warm(&mut rig);
     let full: Vec<[f32; 2]> = rig.text.vertices().iter().map(|v| v.position).collect();
     assert_eq!(full, plain_text);
-    assert!(rig.shapes.len() > plain_shapes);
+    // The art, its shade baked in, takes the place of the plain plate's base and wash: the
+    // shapes are not those of the plain plates.
+    assert_ne!(rig.shapes.len(), plain_shapes);
     slam_testkit::assert_no_alloc(|| warm(&mut rig));
 }
 

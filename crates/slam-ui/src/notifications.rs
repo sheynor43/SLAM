@@ -69,8 +69,23 @@ pub(crate) fn push_card(
     if shadow {
         push_shadow(shapes, &shape, theme, scale, fill.a.min(1.0));
     }
+    // A toast in the Fade style is on the surface of the toolbar's lists: its gradient,
+    // with the accent strip drawn over it.
+    let fade_surface = shadow && theme.toolbar_style == ToolbarStyle::Fade;
+    if fade_surface {
+        surfaces::fill(shapes, &shape, surfaces::Surface::Popup, theme);
+    }
     if let Some((width, colour)) = accent {
+        let shape = if fade_surface {
+            Shape {
+                colour: Color { a: 0.0, ..fill },
+                ..shape
+            }
+        } else {
+            shape
+        };
         shapes.push_shape_with_left_fill(&shape, width, colour);
+    } else if fade_surface {
     } else {
         shapes.push_shape(&shape);
     }
@@ -232,12 +247,14 @@ impl NotificationContent {
         // Fit the panel even in a very narrow window at the largest menu zoom.
         let scale = theme.scale(height).min(width / WIDTH).max(0.01);
         let panel_width = (WIDTH * scale).min(width).max(0.0);
+        // The panel is as tall as the window and covers the toolbar, like the settings panel;
+        // its header starts below the bar, whose bell stays the place that closes it.
         let top = top.clamp(0.0, height);
         let panel = Rect {
             x: width - panel_width,
-            y: top,
+            y: 0.0,
             width: panel_width,
-            height: height - top,
+            height,
         };
         let pad = PAD * scale;
         let card_pad = CARD_PAD * scale;
@@ -276,7 +293,7 @@ impl NotificationContent {
         let header_h = lines[0].layout.height().max(lines[1].layout.height()) + gap;
         let title_rect = Rect {
             x: panel.x + pad,
-            y: panel.y + pad,
+            y: top + pad,
             width: card_width - clear_w - gap,
             height: header_h,
         };
@@ -693,7 +710,7 @@ fn shifted(rect: Rect, dx: f32, dy: f32) -> Rect {
     }
 }
 
-fn blend(a: Color, b: Color, t: f32) -> Color {
+pub(crate) fn blend(a: Color, b: Color, t: f32) -> Color {
     Color {
         r: a.r + (b.r - a.r) * t,
         g: a.g + (b.g - a.g) * t,
@@ -1054,6 +1071,18 @@ mod tests {
             720.0,
             40.0,
         )
+    }
+
+    #[test]
+    fn the_panel_is_as_tall_as_the_window_and_its_header_starts_below_the_bar() {
+        let theme = Theme::default();
+        let content = content(0, &theme);
+        // Like the settings panel: from the window's top edge to its bottom, over the bar.
+        assert_eq!(content.panel.y, 0.0);
+        assert_eq!(content.panel.height, 720.0);
+        // The bar's 40 px stay free of the header, so the bell's area closes the panel.
+        assert!(content.title_rect.y >= 40.0);
+        assert!(content.clear_rect.y >= 40.0);
     }
 
     #[test]

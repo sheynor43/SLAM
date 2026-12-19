@@ -411,7 +411,11 @@ pub struct SongSelectLayout {
 
 /// How much of the mockup's left margin the left column keeps: the cards stand closer to the
 /// window's edge (kept here, the theme token is the mockup's own).
-const INFO_LEFT_PART: f32 = 2.0 / 3.0;
+const INFO_LEFT_PART: f32 = 0.5;
+
+/// How much wider than the mockup's the left column is, where the list leaves room: the
+/// mockup's 560 px looks narrow next to the list at our scale.
+const INFO_WIDTH_FACTOR: f32 = 1.2;
 
 /// How far the filter row's boxes may give way, as a part of the mockup's widths.
 const FILTER_LEAST_PART: f32 = 0.75;
@@ -494,7 +498,7 @@ impl SongSelectLayout {
         let info = Rect {
             x: info_x,
             y: info_y,
-            width: (wanted * theme.song_info_width_mult)
+            width: (wanted * theme.song_info_width_mult * INFO_WIDTH_FACTOR)
                 .min(list_left.min(search_x) - info_x - m.search_pad * scale * 1.5)
                 .max(0.0),
             height: (content_bottom - info_y).max(0.0),

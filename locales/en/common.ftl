@@ -70,7 +70,7 @@ song-select-sets-count =
     }
 song-select-filter-sort = Sort
 song-select-filter-group = Group
-song-select-filter-stars-top = 7+
+song-select-filter-stars-top = 10+
 song-select-sort-artist = Artist
 song-select-sort-title = Title
 song-select-sort-mapper = Mapper

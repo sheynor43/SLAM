@@ -896,3 +896,40 @@ fn popup_width_and_height_controls_resize_their_own_axes() {
     assert!((tall.popup(0).height - default.popup(0).height * 1.25).abs() < 0.01);
     assert_eq!(tall.pins(), default.pins());
 }
+
+#[test]
+fn a_panel_over_the_bar_takes_its_shadow_and_the_fade_tail_away() {
+    use slam_render::{Extent, Origin, atlas::UvRect, textures::TextureId};
+
+    let white = AtlasRegion {
+        texture: TextureId(0),
+        uv: UvRect::FULL,
+        size: Extent::new(1, 1),
+        origin: Origin::new(0, 0),
+    };
+    let registry = Arc::new(FontRegistry::with_builtin());
+    for style in [ToolbarStyle::Fade, ToolbarStyle::Solid] {
+        let theme = Theme {
+            toolbar_style: style,
+            toolbar_fade_length: 1.5,
+            ..theme()
+        };
+        let mut view = ToolbarView::new(Arc::clone(&registry), theme, &ToolbarLabels::default());
+        let layout = ToolbarLayout::new(W, H, &theme, 0);
+        let mut count = |cover: f32| {
+            let mut batch = ShapeBatch::with_capacity(4);
+            let frame = ToolbarFrame {
+                cover,
+                ..ToolbarFrame::default()
+            };
+            view.push_fill(&mut batch, &layout, &frame, 0, white);
+            batch.len()
+        };
+        let open = count(0.0);
+        let covered = count(1.0);
+        assert!(covered <= open, "{style:?}");
+        if style == ToolbarStyle::Fade {
+            assert_eq!((open, covered), (2, 1), "the tail goes with the cover");
+        }
+    }
+}

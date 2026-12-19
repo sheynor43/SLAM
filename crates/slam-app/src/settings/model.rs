@@ -1218,7 +1218,7 @@ pub struct SongSelect {
     pub mod_presets: Vec<String>,
     /// The filter row under the search line (ADR-0210): how the sets are ordered and grouped,
     /// the collection by name (empty: all beatmaps), and the star range in half stars
-    /// (`star_max` at 7 puts no limit on the stars).
+    /// (`star_max` at 10 puts no limit on the stars).
     #[serde(serialize_with = "serialize_sort")]
     pub sort: SortMode,
     #[serde(serialize_with = "serialize_group")]

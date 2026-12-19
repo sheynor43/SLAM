@@ -98,7 +98,7 @@ fn the_star_range_filters_difficulties_and_hides_empty_sets() {
 fn the_top_handle_at_the_end_puts_no_limit_on_the_stars() {
     let list = library();
     let found = filter(&list, "", &stars(6.0, STAR_MAX));
-    // Even 7.5 stars show: 7+ is open at the top.
+    // Even 7.5 stars show: 10+ is open at the top.
     assert_eq!(sets_of(&found), [1]);
     assert_eq!(found[0].1, [0, 1]);
 }

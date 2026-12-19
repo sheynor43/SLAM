@@ -140,7 +140,7 @@ fn defaults_round_trip() {
     let path = dir.join("slam.toml");
     file::save(&path, &Settings::default()).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.starts_with("version = 1"), "{text}");
+    assert!(text.starts_with("version = 2"), "{text}");
     let loaded = file::load(&path);
     assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
     assert_eq!(loaded.settings, Settings::default());
@@ -3037,7 +3037,7 @@ fn bad_filter_row_settings_are_recovered() {
             .any(|w| w.starts_with("song_select.sort"))
     );
     // Stars out of range are recovered; between steps they snap; low never above high.
-    let bad = file::from_toml_str("[song_select]\nstar_min = 9.0\n");
+    let bad = file::from_toml_str("[song_select]\nstar_min = 11.0\n");
     assert_eq!(bad.status, LoadStatus::Recovered);
     assert_eq!(bad.settings.song_select.star_min, 0.0);
     let snapped = file::from_toml_str("[song_select]\nstar_min = 4.2\nstar_max = 3.0\n");
@@ -3052,4 +3052,29 @@ fn bad_filter_row_settings_are_recovered() {
     let whole = file::from_toml_str("[song_select]\nstar_min = 2\nstar_max = 5\n");
     assert_eq!(whole.status, LoadStatus::Ok, "{:?}", whole.warnings);
     assert_eq!(whole.settings.song_select.star_max, 5.0);
+}
+
+#[test]
+fn the_star_range_runs_to_ten_and_an_old_seven_means_no_limit() {
+    use slam_ui::song_select::STAR_MAX;
+    assert_eq!(STAR_MAX, 10.0);
+    // Written before version 2: 7 was the top of the slider, "no limit".
+    let old = file::from_toml_str("version = 1\n[song_select]\nstar_min = 1.5\nstar_max = 7.0\n");
+    assert_eq!(old.status, LoadStatus::Ok, "{:?}", old.warnings);
+    assert_eq!(old.settings.song_select.star_min, 1.5);
+    assert_eq!(old.settings.song_select.star_max, STAR_MAX);
+    // A narrower old limit is kept, and so is a 7 chosen now.
+    let kept = file::from_toml_str("version = 1\n[song_select]\nstar_max = 5.5\n");
+    assert_eq!(kept.settings.song_select.star_max, 5.5);
+    let new = file::from_toml_str("version = 2\n[song_select]\nstar_max = 7.0\n");
+    assert_eq!(new.settings.song_select.star_max, 7.0);
+    // Anywhere up to 10 is valid; past it is recovered to the default.
+    let nine = file::from_toml_str("version = 2\n[song_select]\nstar_min = 9.0\nstar_max = 9.5\n");
+    assert_eq!(nine.status, LoadStatus::Ok, "{:?}", nine.warnings);
+    assert_eq!(nine.settings.song_select.star_max, 9.5);
+    let over = file::from_toml_str("version = 2\n[song_select]\nstar_max = 12.0\n");
+    assert_eq!(over.status, LoadStatus::Recovered);
+    // A file with no version is version 1, and its default top reads as no limit.
+    let none = file::from_toml_str("[song_select]\nstar_max = 7\n");
+    assert_eq!(none.settings.song_select.star_max, STAR_MAX);
 }

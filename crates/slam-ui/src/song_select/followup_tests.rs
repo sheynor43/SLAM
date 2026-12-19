@@ -144,7 +144,7 @@ fn the_left_column_is_closer_to_the_edge_and_the_cards_have_the_toolbars_gap() {
     let l = SongSelectLayout::new(1920.0, 1080.0, &theme);
     let scale = l.scale;
     let m = &song.song_mock;
-    assert!((l.info.x - m.info_left * (2.0 / 3.0) * scale).abs() < 1e-3);
+    assert!((l.info.x - m.info_left * 0.5 * scale).abs() < 1e-3);
     assert!(l.info.x < m.info_left * scale);
     // The gap under the toolbar, and the gap between the beatmap card and the scores card.
     let toolbar_gap = l.info.y - song.toolbar_extent() * scale;
@@ -329,4 +329,151 @@ fn a_dark_star_pill_gets_a_light_ring_and_a_light_one_does_not() {
     assert!(crate::star_colour::lightness(dark[0].1) > crate::star_colour::lightness(dark[1].1));
     assert!(dark[1].0.width < dark[0].0.width);
     assert_eq!(pills(3.3).len(), 1);
+}
+
+/// The grey the card's fill layers leave at a pixel of coverage `c` over `backdrop`, for art
+/// of brightness `art`: layers blended in drawing order as the shader does (straight alpha),
+/// `at_end` choosing the gradient's end instead of its start.
+fn composite(
+    shapes: &[Shape],
+    art_texture: u32,
+    art: f32,
+    c: f32,
+    backdrop: f32,
+    at_end: bool,
+) -> f32 {
+    let mut dst = backdrop;
+    for s in shapes {
+        let fill = !s.shadow
+            && s.glow == 0.0
+            && s.band == 0.0
+            && s.outline == 0.0
+            && s.kind == slam_render::shape::ShapeKind::Rect;
+        if !fill {
+            continue;
+        }
+        let colour = match (s.gradient, at_end) {
+            (Some(slam_render::shape::Gradient::Horizontal(end)), true) => end,
+            _ => s.colour,
+        };
+        let grey = (colour.r + colour.g + colour.b) / 3.0;
+        let texel = if s.texture.0 == art_texture { art } else { 1.0 };
+        let a = colour.a * c;
+        dst = dst * (1.0 - a) + grey * texel * a;
+    }
+    dst
+}
+
+#[test]
+fn a_set_card_with_art_is_one_layer_so_its_edge_is_never_lighter_than_its_inside() {
+    let theme = Theme::default();
+    let l = SongSelectLayout::new(1920.0, 1080.0, &theme);
+    let region = AtlasRegion {
+        texture: slam_render::textures::TextureId(7),
+        ..white()
+    };
+    for open in [false, true] {
+        for alpha in [1.0, 0.6, 0.2] {
+            let mut shapes = Vec::new();
+            card::push_card(
+                &mut |s: &Shape| shapes.push(*s),
+                white(),
+                &plate(&l),
+                card::Kind::Set { open },
+                Some(card::Art { region, alpha }),
+                0.5,
+                None,
+                &theme,
+                l.scale,
+            );
+            for art in [0.3, 1.0] {
+                for at_end in [false, true] {
+                    let inside = composite(&shapes, 7, art, 1.0, 0.02, at_end);
+                    for c in [0.25, 0.5, 0.75] {
+                        let edge = composite(&shapes, 7, art, c, 0.02, at_end);
+                        assert!(
+                            edge <= inside + 1e-4,
+                            "open {open} alpha {alpha} art {art} end {at_end} c {c}: {edge} > {inside}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // Fully shown, the art is the only fill, and it is opaque only through its shade.
+    let mut shapes = Vec::new();
+    card::push_card(
+        &mut |s: &Shape| shapes.push(*s),
+        white(),
+        &plate(&l),
+        card::Kind::Set { open: false },
+        Some(card::Art { region, alpha: 1.0 }),
+        0.5,
+        None,
+        &theme,
+        l.scale,
+    );
+    let fills: Vec<_> = shapes
+        .iter()
+        .filter(|s| !s.shadow && s.glow == 0.0 && s.band == 0.0 && s.outline == 0.0)
+        .collect();
+    assert_eq!(fills.len(), 1);
+    // Even white art is darkened at both ends of the shade.
+    let end = match fills[0].gradient {
+        Some(slam_render::shape::Gradient::Horizontal(end)) => end,
+        other => panic!("{other:?}"),
+    };
+    for c in [fills[0].colour, end] {
+        assert!(c.r < 0.9 && c.g < 0.9 && c.b < 0.9);
+    }
+}
+
+#[test]
+fn the_star_range_slider_spans_zero_to_ten() {
+    let l = SongSelectLayout::new(1920.0, 1080.0, &Theme::default());
+    let f = &l.filters;
+    assert_eq!(STAR_MAX, 10.0);
+    let (low, high) = (f.handle_x(0.0), f.handle_x(STAR_MAX));
+    assert!((low - (f.track.x + f.handle_radius)).abs() < 1e-3);
+    assert!((high - (f.track.x + f.track.width - f.handle_radius)).abs() < 1e-3);
+    // The middle of the track is 5 stars, and 10 is "no upper limit".
+    assert!((f.value_at((low + high) / 2.0) - 5.0).abs() < 0.02);
+    assert_eq!(f.value_at(high + 50.0), STAR_MAX);
+    let choice = FilterChoice {
+        star_min: 3.0,
+        star_max: 10.0,
+        ..FilterChoice::default()
+    };
+    assert_eq!(choice.clone().clamped().star_max, 10.0);
+    assert!(
+        FilterChoice {
+            star_max: 12.0,
+            ..choice
+        }
+        .clamped()
+        .star_max
+            <= STAR_MAX
+    );
+}
+
+#[test]
+fn the_left_column_is_wider_and_clear_of_the_list_at_every_scale() {
+    let theme = Theme::default();
+    let song = theme.song_select();
+    let base = SongSelectLayout::new(1920.0, 1080.0, &theme);
+    let mockup_width = song.song_mock.info_width * base.scale;
+    assert!(base.info.width > mockup_width);
+    for (w, h, ui) in [
+        (1920.0, 1080.0, 1.0),
+        (1280.0, 720.0, 1.0),
+        (1280.0, 720.0, 1.5),
+        (1440.0, 1080.0, 1.2),
+        (2560.0, 1440.0, 0.8),
+        (800.0, 600.0, 1.0),
+    ] {
+        let l = SongSelectLayout::new(w, h, &theme.with_ui_scale(ui));
+        assert!(l.info.x >= 0.0 && l.info.x + l.info.width <= w, "{w}x{h}");
+        assert!(l.info.x + l.info.width <= l.search.x, "{w}x{h} ui {ui}");
+        assert!(l.info.x + l.info.width <= l.list.x + l.open_lift, "{w}x{h}");
+    }
 }

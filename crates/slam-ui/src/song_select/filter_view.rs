@@ -28,7 +28,7 @@ pub struct FilterLabels {
     pub group_modes: [String; 3],
     /// The collection option that lists everything.
     pub all_beatmaps: String,
-    /// The star range's top end when it has no limit: "7+".
+    /// The star range's top end when it has no limit: "10+".
     pub stars_top: String,
     /// The count beside the search line ("1 284 sets"), as the plural forms of the language:
     /// see [`FilterLabels::with_set_forms`].
@@ -490,7 +490,7 @@ impl FilterView {
             }
             left(value, x, centre, theme.text);
         }
-        // The star range: "★ 0", the track with two handles, "7+".
+        // The star range: "★ 0", the track with two handles, "10+".
         let stars = layout.stars;
         panel(&stars, radius, fill, &shadows);
         let centre = stars.y + stars.height / 2.0;

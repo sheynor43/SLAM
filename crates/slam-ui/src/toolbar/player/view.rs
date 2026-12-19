@@ -86,6 +86,10 @@ pub(in crate::toolbar) struct PlayerView {
     seen: Option<Seen>,
     /// The widths (title, artist) the texts were cut to, and the room the title has.
     laid: [f32; 3],
+    /// The subtitle (artist, dot and source) on one line at the design size: the card's
+    /// layout counts its lines with it, not with the artist alone.
+    sub_probe: Line,
+    sub_width: f32,
     pub(super) cover: Option<AtlasRegion>,
     pub(super) old_cover: Option<AtlasRegion>,
     pub(super) anim: PlayerAnim,
@@ -143,6 +147,8 @@ impl PlayerView {
             times_seen: (u32::MAX, u32::MAX),
             seen: None,
             laid: [0.0; 3],
+            sub_probe: Line::new(""),
+            sub_width: 0.0,
             cover: None,
             old_cover: None,
             anim: PlayerAnim::default(),
@@ -191,6 +197,11 @@ impl PlayerView {
         for line in [&mut self.times_warm, &mut self.elapsed, &mut self.total] {
             type_setter.lay_out_face(line, times);
         }
+    }
+
+    /// The subtitle's one-line width at the design size, for the layout.
+    pub(in crate::toolbar) fn sub_width(&self) -> f32 {
+        self.sub_width
     }
 
     /// The lines whose glyphs the toolbar asks for up front.
@@ -271,6 +282,9 @@ impl PlayerView {
         self.sub.text.push_str(&text.artist);
         self.sub.text.push_str(" \u{b7} ");
         self.sub.text.push_str(source);
+        self.sub_probe.text.clone_from(&self.sub.text);
+        type_setter.lay_out_face(&mut self.sub_probe, theme.regular_face(design::ARTIST));
+        self.sub_width = self.sub_probe.layout.width();
         self.lay_out_texts(type_setter, theme, widths);
     }
 

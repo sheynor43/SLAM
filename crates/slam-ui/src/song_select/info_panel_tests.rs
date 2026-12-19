@@ -707,11 +707,11 @@ fn the_panel_does_not_follow_its_texts_unless_asked() {
 
 #[test]
 fn the_default_width_is_the_mockups_and_the_multiplier_scales_it() {
-    // The mockup's 560 px at the scale where its pixels are the frame's.
+    // The mockup's 560 px (the column is a little wider, 1.2 times) at the scale where its pixels are the frame's.
     let mockup = Theme::default().with_ui_scale(1.0 / crate::theme::SONG_SELECT_SCALE);
     let theme = mockup;
     let at = |theme: &Theme| SongSelectLayout::new(1920.0, 1080.0, theme).info.width;
-    assert!((at(&mockup) - 560.0).abs() < 0.5, "{}", at(&mockup));
+    assert!((at(&mockup) - 560.0 * 1.2).abs() < 0.5, "{}", at(&mockup));
     let narrow = Theme {
         song_info_width_mult: 0.5,
         ..mockup

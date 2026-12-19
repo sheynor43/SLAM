@@ -49,6 +49,22 @@ fn scaled(colour: Color, by: f32, a: f32) -> Color {
     }
 }
 
+/// The brightness of the art a shade is judged against when it is baked into a multiplier.
+const SHADE_REFERENCE: f32 = 0.7;
+
+/// The multiplier of a texture equal to laying `shade` (scaled by `by`) over it at `alpha`:
+/// `texture * (1 - alpha) + shade * alpha`, taken for a texture of [`SHADE_REFERENCE`]
+/// brightness. Opaque; never above 1.
+fn shaded(shade: Color, by: f32, alpha: f32) -> Color {
+    let channel = |c: f32| ((1.0 - alpha) + alpha * c * by / SHADE_REFERENCE).clamp(0.0, 1.0);
+    Color {
+        r: channel(shade.r),
+        g: channel(shade.g),
+        b: channel(shade.b),
+        a: 1.0,
+    }
+}
+
 /// The base shape of `plate`.
 fn base(white: AtlasRegion, plate: &Plate, radius: f32, colour: Color) -> Shape {
     Shape {
@@ -202,6 +218,16 @@ pub(super) fn push_card(
     match (kind, art) {
         (Kind::Set { .. }, Some(art)) => {
             let reach = plate.rect.height * plate.skew.tan().abs();
+            // The art and its shade are one layer: the shade is baked into the shape's own
+            // colour, which multiplies the texture (a 2-stop gradient across the card). Two
+            // translucent layers with one anti-aliased edge would leak the bright art at the
+            // edge pixels as a light rim; one layer's edge pixel is never brighter than its
+            // interior.
+            let (from, to) = if open {
+                (shaded(theme.primary, 0.4, 0.82), shaded(bg0, 1.0, 0.25))
+            } else {
+                (shaded(bg0, 1.0, 0.92), shaded(bg0, 1.0, 0.4))
+            };
             out(&Shape {
                 texture: art.region.texture,
                 uv: art_uv(
@@ -212,23 +238,8 @@ pub(super) fn push_card(
                     reach,
                 ),
                 upright: true,
-                ..base(white, plate, radius, with_alpha(Color::WHITE, art.alpha))
-            });
-            // The shade that keeps the text readable.
-            let (from, to) = if open {
-                (
-                    scaled(theme.primary, 0.4, 0.82 * art.alpha),
-                    with_alpha(bg0, 0.25 * art.alpha),
-                )
-            } else {
-                (
-                    with_alpha(bg0, 0.92 * art.alpha),
-                    with_alpha(bg0, 0.4 * art.alpha),
-                )
-            };
-            out(&Shape {
-                gradient: Some(Gradient::Horizontal(to)),
-                ..base(white, plate, radius, from)
+                gradient: Some(Gradient::Horizontal(with_alpha(to, art.alpha))),
+                ..base(white, plate, radius, with_alpha(from, art.alpha))
             });
         }
         (Kind::Set { open: false }, None) => {

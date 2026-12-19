@@ -30,7 +30,7 @@ const LEGACY_PILL_POSITION: f64 = 0.5;
 const LEGACY_PILL_SPAN: f64 = 640.0;
 
 /// The schema version this build writes.
-pub const CURRENT_VERSION: i64 = 1;
+pub const CURRENT_VERSION: i64 = 2;
 
 /// How loading went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,9 +57,28 @@ pub struct Loaded {
     pub legacy_hit_error_scale: Option<f64>,
 }
 
-/// Upgrades a table from schema version `from_version` to [`CURRENT_VERSION`]. Version 1 is
-/// the first, so there is nothing to do yet.
-pub fn migrate(_table: &mut Table, _from_version: i64) {}
+/// Upgrades a table from schema version `from_version` to [`CURRENT_VERSION`].
+///
+/// Version 2: the song select's star range runs to 10 instead of 7, so a saved upper end of 7
+/// (the old "no limit") becomes 10 (the new one).
+pub fn migrate(table: &mut Table, from_version: i64) {
+    if from_version < 2
+        && let Some(Value::Table(song_select)) = table.get_mut("song_select")
+        && let Some(max) = song_select.get_mut("star_max")
+    {
+        let old = match max {
+            Value::Float(v) => Some(*v),
+            Value::Integer(v) => Some(*v as f64),
+            _ => None,
+        };
+        if old.is_some_and(|v| (v - OLD_STAR_MAX).abs() < 1e-6) {
+            *max = Value::Float(f64::from(slam_ui::song_select::STAR_MAX));
+        }
+    }
+}
+
+/// The top of the star range before schema version 2.
+const OLD_STAR_MAX: f64 = 7.0;
 
 /// Reads settings from `path`; never fails.
 pub fn load(path: &Path) -> Loaded {

@@ -825,6 +825,12 @@ impl PanelView {
                 text.transform_from(from.1, &map, [1.0, 1.0, 1.0, mix]);
             }
         }
+        // Whatever slid sideways stays inside the card's plate.
+        if mix > 0.0 && mix < 1.0 {
+            let plate = layout.panel_geom(&tabs_shape).plate;
+            shapes.clip_x_from(first.0, plate.x, plate.x + plate.width);
+            text.clip_x_from(first.1, plate.x, plate.x + plate.width);
+        }
         // The window grows with the panel; what is in it fades in with it.
         let map = Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, 0.0]);
         shapes.transform_from(first.0, &map, [1.0, 1.0, 1.0, open]);

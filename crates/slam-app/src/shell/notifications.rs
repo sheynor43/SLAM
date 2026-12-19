@@ -20,7 +20,7 @@ pub(super) struct NotificationSide {
     update_offer_id: Option<u64>,
     layout_offer_id: Option<u64>,
     read_revision: Option<u64>,
-    content: Option<Arc<NotificationContent>>,
+    pub(super) content: Option<Arc<NotificationContent>>,
     prepared: Option<PreparedFor>,
     imports: (u32, u32), // finished, submitted
     clock_at_ns: u64,

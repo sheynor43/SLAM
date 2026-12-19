@@ -76,7 +76,7 @@ song-select-sets-count =
     }
 song-select-filter-sort = Сорт.
 song-select-filter-group = Группа
-song-select-filter-stars-top = 7+
+song-select-filter-stars-top = 10+
 song-select-sort-artist = Исполнитель
 song-select-sort-title = Название
 song-select-sort-mapper = Маппер

@@ -949,6 +949,9 @@ pub struct ToolbarFrame {
     pub transparency: f32,
     pub blur: f32,
     pub shadow_strength: f32,
+    /// How far a full-height panel (the notification centre) has come over the bar, 0 to 1:
+    /// the bar's shadow and the Fade gradient's tail go with it.
+    pub cover: f32,
     pub hover: Option<Target>,
     /// The pinned rows' indices on the settings screen, `pin_count` of them.
     pub pins: [u16; MAX_PINS],
@@ -1010,6 +1013,7 @@ impl Default for ToolbarFrame {
             transparency: DEFAULT_TRANSPARENCY as f32,
             blur: DEFAULT_BLUR as f32,
             shadow_strength: 1.0,
+            cover: 0.0,
             hover: None,
             pins: [0; MAX_PINS],
             pin_count: 0,
@@ -2003,7 +2007,7 @@ impl ToolbarView {
         };
         let hover = self.shadow_progress(frame.bar_hover, now_ns);
         let shadow_theme = Theme {
-            shadow: (theme.shadow * frame.shadow_strength).clamp(0.0, 2.0),
+            shadow: (theme.shadow * frame.shadow_strength * (1.0 - frame.cover)).clamp(0.0, 2.0),
             shadow_radius: theme.shadow_radius * (1.0 + 0.90 * hover),
             shadow_alpha: theme.shadow_alpha * (1.0 + 0.55 * hover),
             ..theme
@@ -2019,7 +2023,8 @@ impl ToolbarView {
             gradient: (look.top != look.bottom).then_some(Gradient::Vertical(look.bottom)),
             ..shape
         });
-        if look.tail >= 0.5 {
+        let tail = look.tail * (1.0 - frame.cover.clamp(0.0, 1.0));
+        if tail >= 0.5 {
             // The Fade style's gradient goes on below the bar until nothing is left.
             shapes.push_shape(&Shape {
                 gradient: Some(Gradient::Vertical(Color {
@@ -2030,7 +2035,7 @@ impl ToolbarView {
                     white.texture,
                     white.uv,
                     [bar.x, bar.y + bar.height],
-                    [bar.width, look.tail],
+                    [bar.width, tail],
                     look.bottom,
                 )
             });
@@ -2254,7 +2259,10 @@ impl ToolbarView {
         )
         .with_menu_first(frame.pin_menu_first)
         .with_player_look(words.look)
-        .with_player_text(words.widths)
+        .with_player_text([
+            words.widths[0],
+            words.widths[1].max(self.player.sub_width()),
+        ])
         .with_positions(frame.positions)
         .with_item_shift(frame.item_shift);
         if layout.scale != self.scale || width != self.width {

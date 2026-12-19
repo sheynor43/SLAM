@@ -108,7 +108,7 @@ const fn entering(name: &'static str, ms: f32) -> Variant {
     )
 }
 
-const VARIANTS: [Variant; 22] = [
+const VARIANTS: [Variant; 23] = [
     // Next to `docs/design/mockups/songselect.png` pixel for pixel.
     Variant {
         name: "mockup-scale",
@@ -249,6 +249,10 @@ const VARIANTS: [Variant; 22] = [
         language: "ru",
         shot: Shot::Collections,
         frames: 3,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "bright-art",
         ..staged("", Stage::Rest)
     },
     Variant {
@@ -449,12 +453,15 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
     let mut art = Vec::new();
     for (i, _) in list.sets.iter().enumerate() {
         let handle = requests
-            .load_pixels(art_image(i as u32, 320, 180), TextureKind::Standalone)
+            .load_pixels(
+                art_image(i as u32, 320, 180, variant.name == "bright-art"),
+                TextureKind::Standalone,
+            )
             .map_err(|e| format!("{:?}", e.reason))?;
         art.push(handle);
     }
     let backdrop = requests
-        .load_pixels(art_image(4, 480, 270), TextureKind::Standalone)
+        .load_pixels(art_image(4, 480, 270, false), TextureKind::Standalone)
         .map_err(|e| format!("{:?}", e.reason))?;
     let mut state = State {
         glyphs: glyph_atlas(registry, &GlyphAtlasConfig::new(device.limits()))
@@ -596,7 +603,8 @@ impl State {
 
 /// A picture of soft coloured blobs on a dark ground, different for each `seed`: stands in
 /// for a beatmap's background.
-fn art_image(seed: u32, width: u32, height: u32) -> Image {
+/// `bright`: near white instead, to show any rim a card's edge would leak.
+fn art_image(seed: u32, width: u32, height: u32, bright: bool) -> Image {
     const HUES: [[f32; 3]; 8] = [
         [0.85, 0.2, 0.35],
         [0.25, 0.45, 0.9],
@@ -622,6 +630,10 @@ fn art_image(seed: u32, width: u32, height: u32) -> Image {
             let w2 = blob(0.25, 0.7 + 0.1 * phase.cos(), 0.35);
             let stripe = (((u * 9.0 + v * 4.0 + phase).sin() + 1.0) * 0.5) * 0.12;
             for c in 0..3 {
+                if bright {
+                    pixels.push((250.0 - stripe * 80.0) as u8);
+                    continue;
+                }
                 let value = 0.1 + a[c] * w1 * 0.9 + b[c] * w2 * 0.7 + stripe;
                 pixels.push((value.clamp(0.0, 1.0) * 255.0) as u8);
             }
