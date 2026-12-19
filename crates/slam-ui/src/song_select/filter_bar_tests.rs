@@ -475,11 +475,16 @@ fn the_row_never_overlaps_the_search_line_or_the_list() {
         let l = SongSelectLayout::new(w, h, &theme);
         let f = &l.filters;
         assert!(f.sort.y >= l.search.y + l.search.height);
-        assert!(f.sort.y + f.sort.height <= l.list.y);
+        assert!(f.bottom() <= l.list.y);
         assert!(f.sort.x + f.sort.width <= f.group.x);
         assert!(f.group.x + f.group.width <= f.collection.x);
-        assert!(f.collection.x + f.collection.width <= f.stars.x);
-        assert!(f.stars.x + f.stars.width <= l.search.x + l.search.width + 0.01);
+        if f.is_wrapped() {
+            // The range stands on a second line under the boxes.
+            assert!(f.collection.y + f.collection.height <= f.stars.y);
+        } else {
+            assert!(f.collection.x + f.collection.width <= f.stars.x);
+        }
+        assert!(f.stars_content_right() <= l.search.x + l.search.width + 0.01);
     }
 }
 
@@ -567,7 +572,7 @@ fn a_number_is_typed_into_a_label_committed_with_enter_and_dropped_with_escape()
     let (mut s, l) = range_screen();
     let f = l.filters;
     let y = f.stars.y + f.stars.height / 2.0;
-    let (min_label, max_label) = (f.stars.x + 4.0, f.stars.x + f.stars.width - 4.0);
+    let (min_label, max_label) = (f.stars.x + 4.0, f.stars_content_right() - 4.0);
     // A click on the minimum's label starts typing; typed digits replace the text, and
     // what is not a number is ignored.
     s.input(I::PointerPress { x: min_label, y }, &l);

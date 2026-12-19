@@ -213,6 +213,13 @@ pub struct FilterLayout {
     pub row: Rect,
     pub gap: f32,
     pub range_min: f32,
+    /// How far the star range's plate runs on past the row's right end, as the search line's
+    /// does: the texts and the track keep to the row.
+    pub bleed: f32,
+    /// The star range is on a second line (the row is too narrow for one), and the boxes'
+    /// least widths.
+    wrapped: bool,
+    least_widths: [f32; 3],
 }
 
 impl FilterLayout {
@@ -244,23 +251,37 @@ impl FilterLayout {
         layout
     }
 
-    /// Places the boxes at the text-fitted `widths`; when they do not leave the star range
-    /// its least width, the collection box gives way first, then the group, then the sort.
+    /// Places the boxes at the text-fitted `widths`. A box never gets narrower than its
+    /// least width ([`FilterLayout::with_wrap`]): when they do not leave the star range its
+    /// least width, the collection box gives way first, then the group, then the sort. A
+    /// wrapped row has the star range on a line of its own, under the boxes.
     pub fn fit(&mut self, widths: [f32; 3]) {
-        let room = (self.row.width - 3.0 * self.gap - self.range_min).max(0.0);
+        let row = self.row;
+        let gap = self.gap;
+        let line = if self.wrapped {
+            // The boxes share the first line, the range has the second.
+            row.width - 2.0 * gap
+        } else {
+            row.width - 3.0 * gap - self.range_min
+        };
         let mut widths = widths.map(|w| w.max(0.0));
-        let mut over = widths.iter().sum::<f32>() - room;
-        for w in widths.iter_mut().rev() {
+        // A box may give way down to its least width, or its text's when that is less.
+        let floors: [f32; 3] = std::array::from_fn(|i| self.least_widths[i].min(widths[i]));
+        let mut over = widths.iter().sum::<f32>() - line.max(0.0);
+        for (w, floor) in widths.iter_mut().zip(floors).rev() {
             if over <= 0.0 {
                 break;
             }
-            let cut = over.min(*w);
+            let cut = over.min((*w - floor).max(0.0));
             *w -= cut;
             over -= cut;
         }
-        let mut x = self.row.x;
-        let row = self.row;
-        let gap = self.gap;
+        // Still too wide (a window narrower than the least widths): all shrink alike.
+        let total = widths.iter().sum::<f32>();
+        if self.wrapped && total > line && total > 0.0 {
+            widths = widths.map(|w| w * line.max(0.0) / total);
+        }
+        let mut x = row.x;
         let mut next = |width: f32| {
             let rect = Rect {
                 x,
@@ -274,14 +295,58 @@ impl FilterLayout {
         self.sort = next(widths[0]);
         self.group = next(widths[1]);
         self.collection = next(widths[2]);
-        let used = widths.iter().sum::<f32>() + 3.0 * gap;
-        self.stars = next((row.width - used).max(0.0));
+        self.stars = if self.wrapped {
+            Rect {
+                x: row.x,
+                y: row.y + row.height + gap,
+                width: row.width + self.bleed,
+                height: row.height,
+            }
+        } else {
+            let used = widths.iter().sum::<f32>() + 3.0 * gap;
+            next((row.width - used).max(0.0) + self.bleed)
+        };
         self.track = Rect {
             x: self.stars.x + self.label_width + gap,
             y: self.stars.y + self.stars.height / 2.0 - self.handle_radius,
-            width: (self.stars.width - 2.0 * (self.label_width + gap)).max(0.0),
+            width: (self.stars.width - self.bleed - 2.0 * (self.label_width + gap)).max(0.0),
             height: 2.0 * self.handle_radius,
         };
+    }
+
+    /// The layout with the boxes never narrower than `least`, and the star range on a second
+    /// line when `wrapped` (the row is too narrow for both at those widths).
+    pub fn with_wrap(mut self, wrapped: bool, least: [f32; 3], widths: [f32; 3]) -> FilterLayout {
+        self.wrapped = wrapped;
+        self.least_widths = least;
+        self.fit(widths);
+        self
+    }
+
+    /// The bottom of the row, with its second line when wrapped.
+    pub fn bottom(&self) -> f32 {
+        if self.wrapped {
+            self.stars.y + self.stars.height
+        } else {
+            self.row.y + self.row.height
+        }
+    }
+
+    /// Whether the row wraps: the star range stands on a second line.
+    pub fn is_wrapped(&self) -> bool {
+        self.wrapped
+    }
+
+    /// The layout with the star range's plate running `bleed` pixels past the row's end.
+    pub fn with_bleed(mut self, bleed: f32, widths: [f32; 3]) -> FilterLayout {
+        self.bleed = bleed.max(0.0);
+        self.fit(widths);
+        self
+    }
+
+    /// The right end of the star range's content: the row's end, not the plate's.
+    pub fn stars_content_right(&self) -> f32 {
+        self.stars.x + self.stars.width - self.bleed
     }
 
     pub fn menu_box(&self, menu: Menu) -> Rect {

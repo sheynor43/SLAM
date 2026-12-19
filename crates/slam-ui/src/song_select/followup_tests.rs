@@ -1,0 +1,332 @@
+//! The song select's follow-ups after the live check: the difficulty rows' selected look
+//! easing, the left column's place and the gap between its cards, the filter row filling
+//! to the window's right and wrapping when narrow, the list under a tall toolbar, and the
+//! search and Backspace fixes.
+
+use slam_render::Color;
+use slam_render::atlas::{AtlasRegion, UvRect};
+use slam_render::shape::Shape;
+
+use super::SongSelectInput as I;
+use super::card;
+use super::info_panel::InfoLayout;
+use super::*;
+
+fn white() -> AtlasRegion {
+    AtlasRegion {
+        texture: slam_render::textures::TextureId(0),
+        origin: slam_render::Origin::new(0, 0),
+        size: slam_render::Extent::new(1, 1),
+        uv: UvRect::FULL,
+    }
+}
+
+fn plate(l: &SongSelectLayout) -> card::Plate {
+    card::Plate {
+        rect: Rect {
+            x: 600.0,
+            y: 300.0,
+            width: l.card_width,
+            height: 60.0,
+        },
+        skew: l.skew,
+    }
+}
+
+fn stack(theme: &Theme, l: &SongSelectLayout, kind: card::Kind) -> Vec<Shape> {
+    let mut out = Vec::new();
+    card::push_card(
+        &mut |s: &Shape| out.push(*s),
+        white(),
+        &plate(l),
+        kind,
+        None,
+        0.5,
+        Some((1.0, 3)),
+        theme,
+        l.scale,
+    );
+    out
+}
+
+fn navy() -> Color {
+    crate::star_colour::for_stars(8.5)
+}
+
+#[test]
+fn the_selected_look_of_a_difficulty_fades_in_with_its_amount() {
+    let theme = Theme::default();
+    let l = SongSelectLayout::new(1920.0, 1080.0, &theme);
+    let colour = Color::rgb(0.2, 0.7, 0.4);
+    let at = |lit: f32| stack(&theme, &l, card::Kind::Difficulty { lit, colour });
+    let outline_alpha = |shapes: &[Shape]| {
+        shapes
+            .iter()
+            .find(|s| s.outline > 0.0)
+            .map_or(0.0, |s| s.colour.a)
+    };
+    let glow_alpha = |shapes: &[Shape]| {
+        shapes
+            .iter()
+            .find(|s| s.glow > 0.0 && !s.shadow)
+            .map_or(0.0, |s| s.colour.a)
+    };
+    let (off, half, full) = (at(0.0), at(0.5), at(1.0));
+    assert_eq!(outline_alpha(&off), 0.0);
+    assert_eq!(glow_alpha(&off), 0.0);
+    assert!((outline_alpha(&half) - 0.5).abs() < 1e-4);
+    assert!((outline_alpha(&full) - 1.0).abs() < 1e-4);
+    assert!((glow_alpha(&half) * 2.0 - glow_alpha(&full)).abs() < 1e-4);
+    // The base gradient moves from the plain card's fill to the tinted one's.
+    let base_from = |shapes: &[Shape]| {
+        shapes
+            .iter()
+            .find(|s| {
+                s.gradient.is_some()
+                    && s.band == 0.0
+                    && s.kind != slam_render::shape::ShapeKind::PatternLayer
+            })
+            .map(|s| s.colour)
+            .unwrap()
+    };
+    let (a, b, c) = (base_from(&off), base_from(&half), base_from(&full));
+    let between = |x: f32, lo: f32, hi: f32| x >= lo.min(hi) - 1e-5 && x <= lo.max(hi) + 1e-5;
+    assert!(between(b.g, a.g, c.g) && between(b.r, a.r, c.r) && between(b.b, a.b, c.b));
+    assert!(a.g != c.g || a.r != c.r);
+}
+
+#[test]
+fn a_dark_difficulty_colour_is_lifted_for_the_stripe_the_outline_and_the_glow() {
+    let theme = Theme::default();
+    let l = SongSelectLayout::new(1920.0, 1080.0, &theme);
+    let shapes = stack(
+        &theme,
+        &l,
+        card::Kind::Difficulty {
+            lit: 1.0,
+            colour: navy(),
+        },
+    );
+    let min = crate::star_colour::lightness(crate::star_colour::accent_for(navy())) - 0.01;
+    let stripe = shapes.iter().find(|s| s.band > 0.0).unwrap();
+    assert!(crate::star_colour::lightness(stripe.colour) >= min);
+    let outline = shapes.iter().find(|s| s.outline > 0.0).unwrap();
+    assert!(crate::star_colour::lightness(outline.colour) >= min);
+    let glow = shapes.iter().find(|s| s.glow > 0.0 && !s.shadow).unwrap();
+    assert!(crate::star_colour::lightness(glow.colour) >= min);
+    // The stripe of a dark colour is no longer the colour itself.
+    assert!(crate::star_colour::lightness(stripe.colour) > crate::star_colour::lightness(navy()));
+}
+
+#[test]
+fn the_selected_glow_is_off_with_the_effects() {
+    let theme = Theme {
+        effects: false,
+        ..Theme::default()
+    };
+    let l = SongSelectLayout::new(1920.0, 1080.0, &theme);
+    for kind in [
+        card::Kind::Set { open: true },
+        card::Kind::Difficulty {
+            lit: 1.0,
+            colour: Color::rgb(1.0, 0.4, 0.5),
+        },
+    ] {
+        let shapes = stack(&theme, &l, kind);
+        assert!(shapes.iter().all(|s| s.shadow || s.glow == 0.0), "{kind:?}");
+    }
+}
+
+#[test]
+fn the_left_column_is_closer_to_the_edge_and_the_cards_have_the_toolbars_gap() {
+    let theme = Theme::default();
+    let song = theme.song_select();
+    let l = SongSelectLayout::new(1920.0, 1080.0, &theme);
+    let scale = l.scale;
+    let m = &song.song_mock;
+    assert!((l.info.x - m.info_left * (2.0 / 3.0) * scale).abs() < 1e-3);
+    assert!(l.info.x < m.info_left * scale);
+    // The gap under the toolbar, and the gap between the beatmap card and the scores card.
+    let toolbar_gap = l.info.y - song.toolbar_extent() * scale;
+    let parts = l.info_parts;
+    let beatmap_bottom =
+        parts.bars[3].label.y + parts.bars[3].label.height + m.info_pad_bottom * scale;
+    let scores_top = parts.scores_title.y - m.scores_pad_top * scale;
+    assert!((scores_top - beatmap_bottom - toolbar_gap).abs() < 1e-3);
+}
+
+#[test]
+fn the_cards_below_ease_with_the_chip_rows() {
+    let theme = Theme::default().song_select();
+    let l = SongSelectLayout::new(1920.0, 1080.0, &theme);
+    let at = |rows: f32| InfoLayout::with_rows(&l.info, &theme, l.scale, rows);
+    let (one, mid, two) = (at(1.0), at(1.5), at(2.0));
+    assert_eq!(one, InfoLayout::new(&l.info, &theme, l.scale, 1));
+    assert_eq!(two, InfoLayout::new(&l.info, &theme, l.scale, 2));
+    let y = |p: &InfoLayout| p.scores_title.y;
+    assert!(y(&one) < y(&mid) && y(&mid) < y(&two));
+    assert!((y(&mid) - (y(&one) + y(&two)) / 2.0).abs() < 1e-3);
+    assert!(one.bars[0].track.y < mid.bars[0].track.y);
+}
+
+#[test]
+fn the_star_range_reaches_the_plate_edge_and_its_texts_stay_in_the_row() {
+    let theme = Theme::default();
+    let l = SongSelectLayout::new(1920.0, 1080.0, &theme);
+    let f = &l.filters;
+    assert!(!f.is_wrapped());
+    // The plate runs on to the window's edge and past, as the search line's.
+    assert!(f.stars.x + f.stars.width >= l.window_right);
+    assert!((f.stars_content_right() - (f.row.x + f.row.width)).abs() < 1e-3);
+    // The track and the labels keep inside the row.
+    assert!(f.track.x + f.track.width <= f.stars_content_right());
+    // Hit testing sees the plate: a point past the row's end but in the plate is the range's.
+    let x = f.row.x + f.row.width + 2.0;
+    let y = f.stars.y + f.stars.height / 2.0;
+    assert!(f.stars.contains(x, y));
+    // The boxes keep their text-fitted widths, left-aligned under the search's left edge.
+    assert_eq!(f.sort.x, l.search.x);
+}
+
+#[test]
+fn a_narrow_row_wraps_the_range_to_a_second_line_and_the_boxes_never_vanish() {
+    let theme = Theme::default();
+    // A tall, narrow window: the row cannot hold the boxes and the range side by side.
+    let l = SongSelectLayout::new(400.0, 1080.0, &theme);
+    let f = l.filters;
+    assert!(f.is_wrapped(), "{:?}", f.row);
+    assert!(f.stars.y >= f.row.y + f.row.height);
+    assert!(f.bottom() > f.row.y + f.row.height);
+    for b in [f.sort, f.group, f.collection] {
+        assert!(b.width > 20.0 * l.scale, "{b:?}");
+    }
+    // The three boxes share the first line inside the row.
+    assert!(f.collection.x + f.collection.width <= f.row.x + f.row.width + 1e-3);
+    // Wide texts cannot push them to nothing or off the line.
+    let mut g = f;
+    g.fit([10_000.0, 10_000.0, 10_000.0]);
+    assert!(g.collection.x + g.collection.width <= g.row.x + g.row.width + 1e-3);
+    assert!(g.sort.width > 0.0 && g.group.width > 0.0 && g.collection.width > 0.0);
+    // The list stands under the second line.
+    assert!(l.list.y >= f.bottom());
+    // A wide window does not wrap, and the boxes keep a usable width however long the texts.
+    let wide = SongSelectLayout::new(1920.0, 1080.0, &theme);
+    assert!(!wide.filters.is_wrapped());
+    let mut w = wide.filters;
+    w.fit([10_000.0, 10_000.0, 10_000.0]);
+    assert!(w.stars.width - w.bleed >= w.range_min - 1e-3);
+    assert!(w.sort.width > 0.0 && w.group.width > 0.0 && w.collection.width > 0.0);
+}
+
+#[test]
+fn a_tall_toolbar_pushes_the_list_below_the_filter_row() {
+    let normal = SongSelectLayout::new(1920.0, 1080.0, &Theme::default());
+    let theme = Theme {
+        toolbar_height: 80.0,
+        ..Theme::default()
+    };
+    let tall = SongSelectLayout::new(1920.0, 1080.0, &theme);
+    assert!(theme.song_select().toolbar_extent() > 44.0);
+    assert!(tall.list.y >= tall.filters.bottom());
+    assert!(tall.clip[0] >= tall.filters.bottom());
+    assert!(tall.fade_top[0] >= tall.filters.bottom());
+    assert!(tall.scrollbar.y > normal.scrollbar.y);
+    assert!(tall.list.y > normal.list.y);
+}
+
+fn sets(n: u64) -> Arc<SongList> {
+    Arc::new(SongList {
+        sets: (0..n)
+            .map(|i| SetRow {
+                key: 10 + i,
+                artist: format!("artist {i}"),
+                title: format!("title {i}"),
+                creator: "m".into(),
+                best_rank: [0; 2],
+                difficulties: vec![DifficultyRow::new(SearchSource {
+                    title: &format!("title {i}"),
+                    artist: &format!("artist {i}"),
+                    ..SearchSource::default()
+                })],
+            })
+            .collect(),
+    })
+}
+
+#[test]
+fn the_open_cards_left_edge_is_found_by_its_position_in_a_filtered_list() {
+    let theme = Theme::default();
+    let l = SongSelectLayout::new(1920.0, 1080.0, &theme);
+    let list = sets(3);
+    // Only "title 2" is listed: library set 2 is at position 0.
+    let mut filter = SongFilter::for_list(&list);
+    let mut q = SearchQuery::default();
+    for c in "title 2".chars() {
+        assert!(q.push(c));
+    }
+    filter.apply(&list, &q);
+    assert_eq!(filter.set_count(), 1);
+    assert_eq!(filter.set_position(2), Some(0));
+    let geometry = l.geometry(&filter, 0);
+    let y = l.list.y + (geometry.top(0) + geometry.plate(0) / 2.0) * l.scale;
+    // Between the open card's lifted edge and where an ordinary card would start.
+    let x = l.card_left(y, Row::Set(2)) - l.open_lift / 2.0;
+    assert_eq!(l.row_at(x, y, 0.0, &filter, 0), Some(Row::Set(2)));
+}
+
+#[test]
+fn backspace_at_the_start_of_a_query_does_not_deselect_the_mods() {
+    let theme = Theme::default();
+    let l = SongSelectLayout::new(1920.0, 1080.0, &theme);
+    let mut s = SongSelect::new();
+    s.set_list(sets(3), SongFilter::for_list(&sets(3)));
+    for c in "ti".chars() {
+        s.input(I::Type(c), &l);
+    }
+    s.input(I::Home, &l);
+    // Nothing before the caret: the key does nothing, the mods stay.
+    assert_eq!(s.input(I::DeselectMods, &l), None);
+    assert_eq!(s.query().as_str(), "ti");
+    // With the query emptied, it deselects the mods.
+    s.input(I::End, &l);
+    s.input(I::DeselectMods, &l);
+    s.input(I::DeselectMods, &l);
+    assert_eq!(s.query().as_str(), "");
+    assert_eq!(
+        s.input(I::DeselectMods, &l),
+        Some(SongSelectAction::DeselectMods)
+    );
+}
+
+#[test]
+fn a_dark_star_pill_gets_a_light_ring_and_a_light_one_does_not() {
+    let theme = Theme::default();
+    let line = {
+        let mut l = crate::menu::view::Line::new("8.40");
+        let mut ts = crate::menu::view::Typesetter::new(
+            std::sync::Arc::new(slam_text::FontRegistry::with_builtin()),
+            700,
+        );
+        ts.lay_out(&mut l, 14.0);
+        l
+    };
+    let pills = |stars: f32| {
+        let mut fills = Vec::new();
+        super::info_panel::push_star_pill(
+            &mut |r, c, look| fills.push((*r, c, matches!(look, crate::widgets::Look::Pill))),
+            &mut |_, _, _, _| {},
+            &line,
+            stars,
+            &theme,
+            1.0,
+            0.0,
+            0.0,
+        );
+        fills.into_iter().filter(|f| f.2).collect::<Vec<_>>()
+    };
+    let dark = pills(8.4);
+    assert_eq!(dark.len(), 2);
+    assert!(crate::star_colour::lightness(dark[0].1) > crate::star_colour::lightness(dark[1].1));
+    assert!(dark[1].0.width < dark[0].0.width);
+    assert_eq!(pills(3.3).len(), 1);
+}

@@ -397,7 +397,7 @@ fn the_filter_boxes_are_as_wide_as_their_texts_and_the_range_takes_the_rest() {
         [100.0, 120.0, 150.0]
     );
     assert!((f.stars.x - (f.collection.x + f.collection.width + gap)).abs() < 1e-3);
-    assert!((f.stars.x + f.stars.width - (row.x + row.width)).abs() < 1e-3);
+    assert!((f.stars_content_right() - (row.x + row.width)).abs() < 1e-3);
     // Wider texts, wider boxes, a shorter range.
     let before = f.stars.width;
     f.fit([160.0, 120.0, 150.0]);
@@ -405,7 +405,7 @@ fn the_filter_boxes_are_as_wide_as_their_texts_and_the_range_takes_the_rest() {
     assert!(f.stars.width < before);
     // The range keeps its least width: the collection box gives way first, then the group.
     f.fit([100.0, 120.0, 10_000.0]);
-    assert!((f.stars.width - f.range_min).abs() < 1e-3);
+    assert!((f.stars.width - f.bleed - f.range_min).abs() < 1e-3);
     assert_eq!(f.sort.width, 100.0);
     assert_eq!(f.group.width, 120.0);
     assert!(f.collection.width < 10_000.0);
@@ -528,7 +528,7 @@ fn the_base_gives_way_to_the_art_and_the_stripe_is_a_band_of_the_cards_own_shape
     assert_eq!(set(0.0).len(), set(0.5).len());
     // A difficulty's stripe is the card's shape with a band, the same place, radius and skew.
     let colour = slam_render::Color::rgb(1.0, 0.4, 0.5);
-    let row = stack(card::Kind::Difficulty { open: true, colour }, None);
+    let row = stack(card::Kind::Difficulty { lit: 1.0, colour }, None);
     let band = row.last().unwrap();
     assert_eq!(band.band, theme.song_mock.difficulty_stripe * l.scale);
     assert_eq!(band.position, [plate.rect.x, plate.rect.y]);

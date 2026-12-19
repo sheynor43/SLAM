@@ -405,6 +405,8 @@ pub struct SongSelectView {
     presence_motion: RowMotion,
     /// The rows' rating colours, easing to new ratings.
     star_motion: StarMotion,
+    /// How far each difficulty row is the selected one, easing as the selection moves.
+    lit_motion: StarMotion,
     /// The performance each difficulty row shows, rolling as its rating does.
     pp_motion: StarMotion,
     /// The mod select panel's slide in and out (ADR-0152).
@@ -716,6 +718,7 @@ impl SongSelectView {
             height_motion: RowMotion::default(),
             presence_motion: RowMotion::default(),
             star_motion: StarMotion::default(),
+            lit_motion: StarMotion::default(),
             pp_motion: StarMotion::default(),
             mods_slide: PanelSlide::default(),
             shift: Shift::default(),
@@ -1564,6 +1567,8 @@ impl SongSelectView {
                 let roll_ns = (theme.star_colour_ease_ms.max(0.0) as f64 * 1e6) as u64;
                 self.star_motion.begin(thumbs.now_ns, roll_ns);
                 self.pp_motion.begin(thumbs.now_ns, roll_ns);
+                self.lit_motion
+                    .begin(thumbs.now_ns, Theme::ns(theme.song_mock.marker_ms));
                 let mut set_top: Option<(usize, f32)> = None;
                 // Each card's storyboard part, by its distance from the middle of the view.
                 let middle = (visible.start + visible.end) / 2;
@@ -1828,7 +1833,7 @@ impl SongSelectView {
                     let kind = match row {
                         Row::Set(_) => super::card::Kind::Set { open: selected },
                         Row::Difficulty { .. } => super::card::Kind::Difficulty {
-                            open: selected,
+                            lit: self.lit_motion.track(key, f32::from(u8::from(selected))),
                             colour: tint,
                         },
                     };
@@ -1998,7 +2003,9 @@ impl SongSelectView {
                                     width: dot_w,
                                     height: dot_h,
                                 },
-                                crate::star_colour::glow_for(d.stars, theme.accent),
+                                d.stars.map_or(theme.accent, |s| {
+                                    crate::star_colour::accent_for(crate::star_colour::for_stars(s))
+                                }),
                                 Look::Radius(theme.song_mock.dot_radius),
                             );
                         }
@@ -2009,16 +2016,19 @@ impl SongSelectView {
                             y + m.difficulty_name_top * scale + primary_line.layout.height() / 2.0;
                         let name_x = area.x + m.difficulty_left * scale;
                         left(primary_line, name_x + lean_at(name_y), name_y, theme.text);
-                        if let Some(stars) = stars {
+                        if let Some(stars) = stars
+                            && theme.song_difficulty_info.stars()
+                        {
                             let star = m.difficulty_star * scale;
                             let star_y = y + m.difficulty_stars_top * scale;
                             let lit = stars.floor().clamp(0.0, STAR_COUNT as f32) as usize;
+                            let accent = crate::star_colour::accent_for(tint);
                             let star_x = area.x
                                 + m.difficulty_stars_left * scale
                                 + lean_at(star_y + star / 2.0);
                             for n in 0..STAR_COUNT {
                                 let colour = if n < lit {
-                                    tint
+                                    accent
                                 } else {
                                     faded(Color::WHITE, 0.18)
                                 };
@@ -2036,7 +2046,11 @@ impl SongSelectView {
                             }
                         }
                         // The performance, then the pill, at the card's right.
-                        let right = area.x + area.width;
+                        // The card runs on past the window's edge; its texts keep to the
+                        // overhang of the mockup's own layout, so they stay on screen when
+                        // the list is held off the left (a big interface scale).
+                        let overhang = (m.card_width - m.arc_reach).max(0.0) * scale;
+                        let right = (area.x + area.width).min(layout.window_right + overhang);
                         if !pp_line.text.is_empty() {
                             let pp_y =
                                 y + m.difficulty_pp_top * scale + pp_line.layout.height() / 2.0;
@@ -2071,6 +2085,21 @@ impl SongSelectView {
                                 tint,
                                 Look::Radius(m.pill_radius),
                             );
+                            // A pill in a colour as dark as the card keeps its colour and
+                            // gets a light 1 px outline inside its edge.
+                            if crate::star_colour::is_dark(tint) {
+                                skewed(&Shape {
+                                    radius: m.pill_radius * scale,
+                                    outline: scale.max(1.0),
+                                    ..Shape::new(
+                                        white.texture,
+                                        white.uv,
+                                        [pill_x, pill_y - pill_h / 2.0],
+                                        [width, pill_h],
+                                        faded(crate::star_colour::accent_for(tint), 0.9),
+                                    )
+                                });
+                            }
                             let ink = crate::star_colour::text_for_stars(stars);
                             rect(
                                 &Rect {

@@ -509,7 +509,7 @@ impl FilterView {
         } else {
             &self.max_line
         };
-        let max_x = stars.x + stars.width - pad - top.layout.width();
+        let max_x = layout.stars_content_right() - pad - top.layout.width();
         let typing = snapshot
             .star_edit
             .as_ref()

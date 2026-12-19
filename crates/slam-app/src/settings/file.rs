@@ -429,6 +429,13 @@ fn from_table(mut table: Table) -> Loaded {
     cx.float(
         &mut general,
         "general",
+        "toolbar_fade_length",
+        &mut settings.general.toolbar_fade_length,
+        0.0..=4.0,
+    );
+    cx.float(
+        &mut general,
+        "general",
         "shadow_strength",
         &mut settings.general.shadow_strength,
         0.0..=2.0,

@@ -493,6 +493,7 @@ pub enum Row {
     ToolbarMarginLeft,
     /// Strength of the top toolbar's shadow, independent of global shadows (ADR-0221).
     ToolbarShadowStrength,
+    ToolbarFadeLength,
     /// Whether the interface effects are on; applies live (ADR-0123).
     Effects,
     /// Whether the menus' parallax is on; applies live (ADR-0136).
@@ -659,7 +660,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 172] = [
+    pub const ALL: [Row; 173] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -739,6 +740,7 @@ impl Row {
         Row::ToolbarMarginBottom,
         Row::ToolbarMarginLeft,
         Row::ToolbarShadowStrength,
+        Row::ToolbarFadeLength,
         Row::Effects,
         Row::ParallaxEnabled,
         Row::Parallax,
@@ -981,6 +983,7 @@ impl Row {
             Row::ToolbarTransparency => Some("settings-general-toolbar-transparency-hint"),
             Row::ToolbarBlur => Some("settings-general-toolbar-blur-hint"),
             Row::ToolbarShadowStrength => Some("settings-general-toolbar-shadow-strength-hint"),
+            Row::ToolbarFadeLength => Some("settings-general-toolbar-fade-length-hint"),
             Row::Effects => Some("settings-general-effects-hint"),
             Row::Animations => Some("settings-general-animations-hint"),
             Row::ShowHotkeyHints => Some("settings-general-show-hotkey-hints-hint"),
@@ -1164,7 +1167,8 @@ impl Row {
             | Row::ToolbarMarginRight
             | Row::ToolbarMarginBottom
             | Row::ToolbarMarginLeft
-            | Row::ToolbarShadowStrength => "settings-group-toolbar",
+            | Row::ToolbarShadowStrength
+            | Row::ToolbarFadeLength => "settings-group-toolbar",
             Row::Effects
             | Row::ParallaxEnabled
             | Row::Parallax
@@ -1322,6 +1326,7 @@ impl Row {
             | Row::ToolbarMarginBottom
             | Row::ToolbarMarginLeft
             | Row::ToolbarShadowStrength
+            | Row::ToolbarFadeLength
             | Row::ToolbarEditorHelp
             | Row::ToolbarEditor
             | Row::ToolbarGridSnap
@@ -1493,6 +1498,7 @@ impl Row {
             Row::ToolbarMarginBottom => "settings-general-toolbar-margin-bottom",
             Row::ToolbarMarginLeft => "settings-general-toolbar-margin-left",
             Row::ToolbarShadowStrength => "settings-general-toolbar-shadow-strength",
+            Row::ToolbarFadeLength => "settings-general-toolbar-fade-length",
             Row::ToolbarEditorHelp => "settings-toolbar-editor-help",
             Row::ToolbarEditor => "settings-toolbar-editor",
             Row::ToolbarGridSnap => "settings-toolbar-grid-snap",
@@ -2743,6 +2749,12 @@ impl Rows {
             Row::ToolbarMarginBottom => pixel_slider(0.0, 96.0, s.general.toolbar_margin_bottom),
             Row::ToolbarMarginLeft => pixel_slider(0.0, 96.0, s.general.toolbar_margin_left),
             Row::ToolbarShadowStrength => percent_slider(s.general.toolbar_shadow_strength),
+            Row::ToolbarFadeLength => RowKind::Slider {
+                min: 0.0,
+                max: 400.0,
+                step: 5.0,
+                value: (s.general.toolbar_fade_length * 100.0).round(),
+            },
             Row::ResultsStyle => choice(
                 ResultsStyle::ALL.len(),
                 ResultsStyle::ALL
@@ -3165,6 +3177,10 @@ impl Rows {
             }
             (Row::ToolbarShadowStrength, RowValue::Slider(v)) => {
                 settings.general.toolbar_shadow_strength = percent_from_slider(v);
+            }
+            (Row::ToolbarFadeLength, RowValue::Slider(v)) => {
+                settings.general.toolbar_fade_length =
+                    round_to((v / 5.0).round() * 5.0 / 100.0, 2).clamp(0.0, 4.0);
             }
             (Row::ResultsStyle, RowValue::Choice(i)) => {
                 if let Some(style) = ResultsStyle::ALL.get(i) {
@@ -3746,6 +3762,7 @@ impl Rows {
                     | Row::ToolbarTransparency
                     | Row::ToolbarBlur
                     | Row::ToolbarShadowStrength
+                    | Row::ToolbarFadeLength
                     | Row::ToolbarIconSize
                     | Row::ToolbarPlayerScale
                     | Row::ToolbarChipWidth
@@ -4037,6 +4054,7 @@ pub fn round_for_save(settings: &mut Settings) {
         &mut settings.general.toolbar_transparency,
         &mut settings.general.toolbar_blur,
         &mut settings.general.toolbar_shadow_strength,
+        &mut settings.general.toolbar_fade_length,
         &mut settings.general.toolbar_icon_size,
         &mut settings.general.toolbar_chip_width,
         &mut settings.general.toolbar_popup_width,
@@ -5444,6 +5462,7 @@ mod tests {
             Row::ToolbarMarginBottom,
             Row::ToolbarMarginLeft,
             Row::ToolbarShadowStrength,
+            Row::ToolbarFadeLength,
             Row::SongSelectDim,
             Row::SongSelectSetHeight,
             Row::SongSelectInfoWidth,
@@ -5644,6 +5663,7 @@ mod tests {
             (Row::ToolbarMarginBottom, 0.0, 96.0, 1.0, 0.0),
             (Row::ToolbarMarginLeft, 0.0, 96.0, 1.0, 12.0),
             (Row::ToolbarShadowStrength, 0.0, 200.0, 5.0, 100.0),
+            (Row::ToolbarFadeLength, 0.0, 400.0, 5.0, 150.0),
         ] {
             assert_eq!(
                 choice_kind(rows.specs(&settings)[index(row)].kind),
@@ -5657,7 +5677,7 @@ mod tests {
             );
         }
 
-        rows.apply(&mut settings, index(Row::ToolbarStyle), RowValue::Choice(1));
+        rows.apply(&mut settings, index(Row::ToolbarStyle), RowValue::Choice(2));
         rows.apply(&mut settings, index(Row::PinnedStyle), RowValue::Choice(3));
         rows.apply(
             &mut settings,
@@ -6051,6 +6071,7 @@ mod tests {
             Row::ToolbarTransparency,
             Row::ToolbarBlur,
             Row::ToolbarShadowStrength,
+            Row::ToolbarFadeLength,
             Row::Effects,
             Row::Animations,
             Row::ShowHotkeyHints,

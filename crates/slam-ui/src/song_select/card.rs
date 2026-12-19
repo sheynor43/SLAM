@@ -23,8 +23,10 @@ pub(super) struct Plate {
 pub(super) enum Kind {
     /// A set; `open` for the selected one.
     Set { open: bool },
-    /// A difficulty in its colour; `open` for the selected one.
-    Difficulty { open: bool, colour: Color },
+    /// A difficulty in its colour; `lit` is how far it is the selected one (0 to 1): the
+    /// selected look eases in and out as the selection moves. The shapes that show the
+    /// colour use [`crate::star_colour::accent_for`] of it, which reads on the dark card.
+    Difficulty { lit: f32, colour: Color },
 }
 
 /// The set's art over its plate: the image's place and size.
@@ -108,17 +110,30 @@ pub(super) fn push_card(
     let m = &theme.song_mock;
     let radius = m.card_radius * scale;
     let (bg0, bg1, bg2, bg3) = (theme.bg[0], theme.bg[1], theme.bg[2], theme.bg[3]);
-    let open = matches!(
-        kind,
-        Kind::Set { open: true } | Kind::Difficulty { open: true, .. }
-    );
+    // How far the card is selected: a difficulty's amount eases, a set's is on or off.
+    let lit = match kind {
+        Kind::Set { open } => f32::from(u8::from(open)),
+        Kind::Difficulty { lit, .. } => lit.clamp(0.0, 1.0),
+    };
+    let open = lit > 0.004;
+    let mix = |from: Color, to: Color| Color {
+        r: from.r + (to.r - from.r) * lit,
+        g: from.g + (to.g - from.g) * lit,
+        b: from.b + (to.b - from.b) * lit,
+        a: from.a + (to.a - from.a) * lit,
+    };
     let glow_colour = match kind {
         Kind::Set { .. } => theme.control_accent,
-        Kind::Difficulty { colour, .. } => colour,
+        Kind::Difficulty { colour, .. } => crate::star_colour::accent_for(colour),
     };
     // The drop shadow under the card, and a glow round an open one that breathes with the
     // beat: pink for a set, the difficulty's colour for a row.
-    let shadow = if open { m.shadow_open } else { m.shadow_card };
+    let (card_shadow, open_shadow) = (m.shadow_card, m.shadow_open);
+    let shadow = crate::theme::Shadow {
+        blur: card_shadow.blur + (open_shadow.blur - card_shadow.blur) * lit,
+        drop: card_shadow.drop + (open_shadow.drop - card_shadow.drop) * lit,
+        alpha: card_shadow.alpha + (open_shadow.alpha - card_shadow.alpha) * lit,
+    };
     // The shape of a shadow is the dropped outline; `phase` is how far it dropped.
     let dropped = Plate {
         rect: Rect {
@@ -141,26 +156,36 @@ pub(super) fn push_card(
             },
         )
     });
-    if open {
+    if open && theme.effects {
         let reach = match kind {
             Kind::Set { .. } => m.glow_open,
             Kind::Difficulty { .. } => m.glow_difficulty,
         };
-        let breath = m.glow_open_alpha * (0.7 + 0.3 * beat);
+        let breath = m.glow_open_alpha * (0.7 + 0.3 * beat) * lit;
         out(&Shape {
             glow: reach * scale,
             ..base(white, plate, radius, with_alpha(glow_colour, breath))
         });
     }
     // The base: the card's own gradient, lit when open.
-    let (from, to) = match (kind, open) {
-        (Kind::Set { .. }, false) => (with_alpha(bg3, 0.94), with_alpha(bg2, 0.88)),
-        (Kind::Set { .. }, true) => (
-            with_alpha(theme.primary, 0.55),
-            with_alpha(scaled(bg3, 1.0, 0.9), 0.9),
-        ),
-        (Kind::Difficulty { .. }, false) => (with_alpha(bg2, 0.92), with_alpha(bg1, 0.86)),
-        (Kind::Difficulty { colour, .. }, true) => (with_alpha(colour, 0.38), with_alpha(bg2, 0.9)),
+    let (from, to) = match kind {
+        Kind::Set { .. } => {
+            if open {
+                (
+                    with_alpha(theme.primary, 0.55),
+                    with_alpha(scaled(bg3, 1.0, 0.9), 0.9),
+                )
+            } else {
+                (with_alpha(bg3, 0.94), with_alpha(bg2, 0.88))
+            }
+        }
+        Kind::Difficulty { colour, .. } => {
+            let accent = crate::star_colour::accent_for(colour);
+            (
+                mix(with_alpha(bg2, 0.92), with_alpha(accent, 0.38)),
+                mix(with_alpha(bg1, 0.86), with_alpha(bg2, 0.9)),
+            )
+        }
     };
     // Under full art the base would show as a light rim round the art's darker edge: it
     // gives way as the art comes in, and is not drawn at all once it is there.
@@ -219,7 +244,7 @@ pub(super) fn push_card(
         if let Some((strength, seed)) = pattern {
             let ink = match kind {
                 Kind::Set { .. } => Color::WHITE,
-                Kind::Difficulty { colour, .. } => colour,
+                Kind::Difficulty { colour, .. } => crate::star_colour::accent_for(colour),
             };
             out(&Shape {
                 kind: ShapeKind::PatternLayer,
@@ -230,13 +255,13 @@ pub(super) fn push_card(
                     white,
                     plate,
                     radius,
-                    with_alpha(ink, theme.pattern_alpha.min(1.0)),
+                    with_alpha(ink, theme.pattern_alpha.min(1.0) * lit),
                 )
             });
         }
         out(&Shape {
             outline: m.outline * scale,
-            ..base(white, plate, radius, glow_colour)
+            ..base(white, plate, radius, with_alpha(glow_colour, lit))
         });
     }
     if let Kind::Difficulty { colour, .. } = kind {
@@ -244,7 +269,7 @@ pub(super) fn push_card(
         // rounded corners and its skew.
         out(&Shape {
             band: m.difficulty_stripe * scale,
-            ..base(white, plate, radius, colour)
+            ..base(white, plate, radius, crate::star_colour::accent_for(colour))
         });
     }
 }

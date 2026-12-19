@@ -642,11 +642,12 @@ fn a_click_outside_commits_the_typed_value_instead_of_closing() {
 }
 
 #[test]
-fn the_fade_fill_keeps_its_gradient_and_only_the_shadow_changes() {
+fn the_fade_fill_runs_on_below_the_bar_to_nothing_and_casts_no_shadow() {
     use slam_render::{Extent, Origin, atlas::UvRect, textures::TextureId};
 
     let theme = Theme {
         toolbar_style: ToolbarStyle::Fade,
+        toolbar_fade_length: 1.5,
         ..theme()
     };
     let registry = Arc::new(FontRegistry::with_builtin());
@@ -658,7 +659,7 @@ fn the_fade_fill_keeps_its_gradient_and_only_the_shadow_changes() {
         size: Extent::new(1, 1),
         origin: Origin::new(0, 0),
     };
-    let mut batch = ShapeBatch::with_capacity(2);
+    let mut batch = ShapeBatch::with_capacity(4);
     let idle = ToolbarFrame::default();
     let hovered = ToolbarFrame {
         bar_hover: true,
@@ -666,26 +667,69 @@ fn the_fade_fill_keeps_its_gradient_and_only_the_shadow_changes() {
     };
     let duration = Theme::ns(theme.control_slide_ms);
     view.push_fill(&mut batch, &layout, &idle, 0, white);
-    assert_eq!(batch.len(), 1);
-    let alphas: Vec<_> = batch
-        .vertices()
-        .iter()
-        .map(|vertex| vertex.colour[3])
-        .collect();
-    assert!(alphas.iter().copied().any(|a| a < alphas[0]));
+    // The bar and its tail: no shadow at rest, and none once the pointer is on the bar.
+    assert_eq!(batch.len(), 2);
+    let tail = &batch.vertices()[batch.vertices().len() - 4..];
+    assert!(tail.iter().any(|v| v.colour[3] <= 0.0), "ends transparent");
+    assert!(
+        tail.iter().any(|v| v.colour[3] > 0.0),
+        "starts on the bar's end"
+    );
     batch.clear();
     view.push_fill(&mut batch, &layout, &hovered, 0, white);
-    assert_eq!(batch.len(), 1);
-    batch.clear();
     view.push_fill(&mut batch, &layout, &hovered, duration, white);
-    assert_eq!(batch.len(), 2);
-    let hover_fill = &batch.vertices()[batch.vertices().len() - alphas.len()..];
+    assert_eq!(batch.len(), 4, "two fills, no shadow in either");
+    // The tail reaches 1.5 bar heights below the bar's end.
+    let bottom = batch
+        .vertices()
+        .iter()
+        .map(|v| v.position[1])
+        .fold(f32::MIN, f32::max);
     assert!(
-        hover_fill
-            .iter()
-            .zip(alphas)
-            .all(|(vertex, alpha)| vertex.colour[3] == alpha)
+        (bottom - (layout.bar.y + layout.bar.height * 2.5)).abs() < 2.0,
+        "{bottom}"
     );
+}
+
+#[test]
+fn the_fade_tail_is_only_for_fade_and_follows_the_setting() {
+    use slam_render::{Extent, Origin, atlas::UvRect, textures::TextureId};
+
+    let test_white = || AtlasRegion {
+        texture: TextureId(0),
+        uv: UvRect::FULL,
+        size: Extent::new(1, 1),
+        origin: Origin::new(0, 0),
+    };
+    let registry = Arc::new(FontRegistry::with_builtin());
+    for (style, length, shapes) in [
+        (ToolbarStyle::Fade, 0.0, 1),
+        (ToolbarStyle::Fade, 2.0, 2),
+        (ToolbarStyle::Solid, 2.0, 2),
+    ] {
+        let theme = Theme {
+            toolbar_style: style,
+            toolbar_fade_length: length,
+            ..theme()
+        };
+        let mut view = ToolbarView::new(Arc::clone(&registry), theme, &ToolbarLabels::default());
+        let layout = ToolbarLayout::new(W, H, &theme, 0);
+        let mut batch = ShapeBatch::with_capacity(4);
+        view.push_fill(
+            &mut batch,
+            &layout,
+            &ToolbarFrame::default(),
+            0,
+            test_white(),
+        );
+        let expected = if style == ToolbarStyle::Fade {
+            shapes
+        } else {
+            // The solid bar draws its shadow and its fill, and no tail.
+            2
+        };
+        assert_eq!(batch.len(), expected, "{style:?} {length}");
+    }
 }
 
 #[test]

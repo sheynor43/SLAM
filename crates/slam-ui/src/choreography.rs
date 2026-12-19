@@ -18,7 +18,7 @@ pub const SONG_SELECT_TO_MENU_MS: f32 = 500.0;
 pub const SONG_SELECT_TO_PLAY_MS: f32 = 450.0;
 /// Play → results (`storyboard-results.png`): the pause after the last object, the panels
 /// coming in and the numbers counting up.
-pub const PLAY_TO_RESULTS_MS: f32 = 1000.0;
+pub const PLAY_TO_RESULTS_MS: f32 = 600.0;
 
 /// Progress of a part of a storyboard that starts at `start_ms` and lasts `length_ms`, at
 /// `now_ms` into it: 0 before, 1 after, linear in between.
@@ -70,8 +70,10 @@ pub fn menu_away(stage: crate::screen::Stage, index: usize, count: usize) -> (f3
     }
 }
 
-/// How the results come in from the play (`storyboard-results.png`): nothing during the
-/// pause after the last object, then they rise from below with a light spring and fade in.
+/// How the results come in from the play (`storyboard-results.png`): they rise from below
+/// with a light spring and fade in. The play's last frame is not kept under them (its scene
+/// goes with its screen), so the storyboard's pause after the last object is left out: the
+/// results start rising at once rather than after a blank moment (ADR-0236).
 /// Returns the opacity and the lift as a part of the window's height (positive is down).
 pub fn results_rise(stage: crate::screen::Stage) -> (f32, f32) {
     use crate::screen::Stage;
@@ -80,8 +82,8 @@ pub fn results_rise(stage: crate::screen::Stage) -> (f32, f32) {
     match stage {
         Stage::Enter { t, back: false } => {
             let ms = t * PLAY_TO_RESULTS_MS;
-            let rise = spring(part(ms, 400.0, 500.0));
-            (part(ms, 400.0, 200.0), (1.0 - rise) * RISE)
+            let rise = spring(part(ms, 0.0, 500.0));
+            (part(ms, 0.0, 200.0), (1.0 - rise) * RISE)
         }
         Stage::Rest | Stage::Enter { back: true, .. } => (1.0, 0.0),
         Stage::Leave { t, .. } => (1.0 - t, 0.0),
@@ -369,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn the_results_wait_then_rise_with_a_spring() {
+    fn the_results_rise_at_once_with_a_spring() {
         use crate::screen::Stage;
         let at = |ms: f32| {
             results_rise(Stage::Enter {
@@ -377,8 +379,9 @@ mod tests {
                 back: false,
             })
         };
-        assert_eq!(at(300.0).0, 0.0, "the pause after the last object");
-        let (alpha, lift) = at(500.0);
+        assert_eq!(at(0.0).0, 0.0);
+        // No blank pause: they are on their way from the first frames.
+        let (alpha, lift) = at(100.0);
         assert!(alpha > 0.0 && lift > 0.0);
         let (alpha, lift) = at(PLAY_TO_RESULTS_MS);
         assert_eq!(alpha, 1.0);

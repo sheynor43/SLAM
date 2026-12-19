@@ -3142,6 +3142,20 @@ fn player_frames(
                 PanelShot::None,
             ),
             (
+                "fade-pill-hover",
+                ToolbarPlayer::Pill,
+                false,
+                None,
+                PanelShot::None,
+            ),
+            (
+                "fade-pill-card",
+                ToolbarPlayer::Pill,
+                true,
+                None,
+                PanelShot::None,
+            ),
+            (
                 "fade-pill-queue",
                 ToolbarPlayer::Pill,
                 true,
@@ -3247,7 +3261,8 @@ fn player_frames(
                 beat: Some(0.7),
                 stars: Some(5.2),
             };
-            frame.hover = (view_name == "pill").then_some(slam_ui::toolbar::Target::Player);
+            frame.hover = matches!(view_name, "pill" | "fade-pill-hover")
+                .then_some(slam_ui::toolbar::Target::Player);
             let _ = layout;
             scene.toolbar = Some((view, frame));
             scene.player = Some(PlayerShot {

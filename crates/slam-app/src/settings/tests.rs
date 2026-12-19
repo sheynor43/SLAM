@@ -1613,7 +1613,8 @@ fn volume_overlay_setting_migrates_legacy_values_and_round_trips() {
 #[test]
 fn toolbar_settings_default_round_trip_and_recover_invalid_values() {
     let defaults = Settings::default();
-    assert_eq!(defaults.general.toolbar_style, ToolbarStyle::Solid);
+    assert_eq!(defaults.general.toolbar_style, ToolbarStyle::Fade);
+    assert_eq!(defaults.general.toolbar_fade_length, 1.5);
     assert_eq!(defaults.general.pinned_style, PinnedStyle::Menu);
     assert_eq!(defaults.general.toolbar_transparency, 0.35);
     assert_eq!(defaults.general.toolbar_blur, 0.50);
@@ -1863,6 +1864,21 @@ fn toolbar_shadow_strength_setting_round_trips_and_validates() {
     assert_toolbar_float_setting("toolbar_shadow_strength", 1.0, 1.45, 0.0, 2.0, |s| {
         s.general.toolbar_shadow_strength
     });
+}
+
+#[test]
+fn toolbar_fade_length_setting_round_trips_and_validates() {
+    assert_toolbar_float_setting("toolbar_fade_length", 1.5, 2.5, 0.0, 4.0, |s| {
+        s.general.toolbar_fade_length
+    });
+}
+
+#[test]
+fn a_saved_toolbar_style_survives_the_new_default() {
+    let loaded = file::from_toml_str("[general]\ntoolbar_style = \"solid\"\n");
+    assert_eq!(loaded.settings.general.toolbar_style, ToolbarStyle::Solid);
+    let text = file::to_toml_string(&Settings::default()).unwrap();
+    assert!(text.contains("toolbar_style = \"fade\""), "{text}");
 }
 
 #[test]

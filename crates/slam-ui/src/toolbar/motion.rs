@@ -27,6 +27,10 @@ pub(super) struct Fill {
     pub top: Color,
     pub bottom: Color,
     pub idle_shadow: f32,
+    /// The shadow's strength with the pointer on the bar: the Fade style has none.
+    pub hover_shadow: f32,
+    /// The height of the Fade gradient's tail under the bar, in pixels.
+    pub tail: f32,
     pub glass: f32,
 }
 
@@ -59,6 +63,12 @@ impl Fill {
             top,
             bottom,
             idle_shadow,
+            hover_shadow: f32::from(theme.toolbar_style != ToolbarStyle::Fade),
+            tail: if theme.toolbar_style == ToolbarStyle::Fade {
+                theme.toolbar_fade_length.clamp(0.0, MAX_FADE_LENGTH) * layout.bar.height
+            } else {
+                0.0
+            },
             glass: f32::from(theme.toolbar_style == ToolbarStyle::Glass),
         }
     }
@@ -79,6 +89,8 @@ impl Fill {
             top: mix_colour(self.top, to.top, t),
             bottom: mix_colour(self.bottom, to.bottom, t),
             idle_shadow: mix(self.idle_shadow, to.idle_shadow),
+            hover_shadow: mix(self.hover_shadow, to.hover_shadow),
+            tail: mix(self.tail, to.tail),
             glass: mix(self.glass, to.glass),
         }
     }

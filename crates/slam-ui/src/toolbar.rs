@@ -62,6 +62,10 @@ pub const MAX_PINS: usize = 8;
 pub const NO_CLOCK: u16 = u16::MAX;
 pub const DEFAULT_TRANSPARENCY: f64 = 0.35;
 pub const DEFAULT_BLUR: f64 = 0.50;
+/// How far the Fade gradient reaches below the bar, in bar heights (ADR-0241).
+pub const DEFAULT_FADE_LENGTH: f32 = 1.5;
+/// The most the Fade gradient may reach below the bar, in bar heights.
+pub const MAX_FADE_LENGTH: f32 = 4.0;
 
 /// Scale for the pinned cards and controls relative to the reference UI grid.
 pub(crate) const PIN_DESIGN_UNIT: f32 = 0.9;
@@ -213,15 +217,16 @@ impl ChipTextWidths {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ToolbarStyle {
+    /// Fades from the bar into the screen; the default for new profiles.
     #[default]
+    Fade,
     Solid,
     Glass,
     Floating,
-    Fade,
 }
 
 impl ToolbarStyle {
-    pub const ALL: [Self; 4] = [Self::Solid, Self::Glass, Self::Floating, Self::Fade];
+    pub const ALL: [Self; 4] = [Self::Fade, Self::Solid, Self::Glass, Self::Floating];
 }
 
 /// How the toolbar's music player shows itself (ADR-0232, ADR-0233).
@@ -1717,6 +1722,8 @@ pub struct ToolbarView {
     clock: Line,
     clock_seen: u16,
     shadow_hover: Towards,
+    /// How much of each pin's plate the Fade style shows: the plate comes with the pointer.
+    pin_lit: [Towards; MAX_PINS],
     tip: TipMotion,
     pin_motion: PinMotion,
     style_motion: StyleMotion,
@@ -1828,6 +1835,7 @@ impl ToolbarView {
             clock,
             clock_seen: NO_CLOCK,
             shadow_hover: Towards::default(),
+            pin_lit: [Towards::default(); MAX_PINS],
             tip: TipMotion::default(),
             pin_motion: PinMotion::default(),
             style_motion: StyleMotion::default(),
@@ -1842,6 +1850,7 @@ impl ToolbarView {
 
     pub fn carry_motion(&mut self, old: &Self) {
         self.shadow_hover = old.shadow_hover;
+        self.pin_lit = old.pin_lit;
         self.tip = old.tip;
         self.pin_motion = old.pin_motion;
         self.style_motion = old.style_motion;
@@ -2004,12 +2013,28 @@ impl ToolbarView {
             &shape,
             &shadow_theme,
             scale,
-            look.idle_shadow + (1.0 - look.idle_shadow) * hover,
+            look.idle_shadow + (look.hover_shadow - look.idle_shadow) * hover,
         );
         shapes.push_shape(&Shape {
             gradient: (look.top != look.bottom).then_some(Gradient::Vertical(look.bottom)),
             ..shape
         });
+        if look.tail >= 0.5 {
+            // The Fade style's gradient goes on below the bar until nothing is left.
+            shapes.push_shape(&Shape {
+                gradient: Some(Gradient::Vertical(Color {
+                    a: 0.0,
+                    ..look.bottom
+                })),
+                ..Shape::new(
+                    white.texture,
+                    white.uv,
+                    [bar.x, bar.y + bar.height],
+                    [bar.width, look.tail],
+                    look.bottom,
+                )
+            });
+        }
         if look.glass > 0.0 {
             let height = scale.min(bar.height);
             shapes.push_shape(&Shape::new(
@@ -2145,11 +2170,12 @@ impl ToolbarView {
                 pin.icon,
                 false,
                 false,
+                1.0,
                 white,
             );
         } else {
             let plate = pin_plate(rect, design);
-            push_pin_plate(shapes, white, plate, &compact, design, false, false);
+            push_pin_plate(shapes, white, plate, &compact, design, false, false, 1.0);
             let slider = match pin.widget {
                 Some(RowWidget::Slider(slider))
                     if theme.pinned_style == PinnedStyle::Slider
@@ -2564,7 +2590,7 @@ impl ToolbarView {
                 let active = frame.pin_menu_since_ns.is_some();
                 // Like the other icons of the Fade style: no plate, the ink lights up.
                 if !plateless_icons(&theme) {
-                    push_pin_plate(shapes, white, plate, &compact, design, active, hovered);
+                    push_pin_plate(shapes, white, plate, &compact, design, active, hovered, 1.0);
                 }
                 let ink = icon_ink(&theme, active || hovered);
                 if let Some((_, strength)) = pulse {
@@ -2621,11 +2647,37 @@ impl ToolbarView {
                     .map(|p| p.widget)
                     .or(frame.pin_widgets[pin]);
                 let icon_side = layout.settings.width.min(layout.settings.height);
+                let plate_alpha = if theme.toolbar_style == ToolbarStyle::Fade {
+                    let duration = if theme.animations == Animations::Off {
+                        0
+                    } else {
+                        Theme::ns(theme.control_slide_ms)
+                    };
+                    let lit = &mut self.pin_lit[pin];
+                    lit.aim(
+                        f32::from(active || hovered),
+                        now_ns,
+                        duration,
+                        ease_out_cubic,
+                    );
+                    lit.at(now_ns, duration, ease_out_cubic)
+                } else {
+                    1.0
+                };
                 if layout.has_inline(pin)
                     && let Some(RowWidget::Slider(slider)) = widget
                 {
                     let bounds = layout.inline_slider_at(rect);
-                    push_pin_plate(shapes, white, plate, &compact, design, active, hovered);
+                    push_pin_plate(
+                        shapes,
+                        white,
+                        plate,
+                        &compact,
+                        design,
+                        active,
+                        hovered,
+                        plate_alpha,
+                    );
                     let icon_rect = Rect {
                         width: icon_side,
                         ..rect
@@ -2646,14 +2698,27 @@ impl ToolbarView {
                     widget.filter(|_| theme.pinned_style == PinnedStyle::Chips)
                 {
                     self.push_chip(
-                        shapes, text, glyphs, rows, row, &rect, icon_side, &widget, icon, active,
-                        hovered, white,
+                        shapes,
+                        text,
+                        glyphs,
+                        rows,
+                        row,
+                        &rect,
+                        icon_side,
+                        &widget,
+                        icon,
+                        active,
+                        hovered,
+                        plate_alpha,
+                        white,
                     );
                 } else {
                     if !plateless_icons(&theme)
                         && (active || hovered || shows_idle_surface(theme.toolbar_style))
                     {
-                        push_pin_plate(shapes, white, plate, &compact, design, active, hovered);
+                        push_pin_plate(
+                            shapes, white, plate, &compact, design, active, hovered, 1.0,
+                        );
                     }
                     icons::push_icon(
                         text,
@@ -2757,13 +2822,23 @@ impl ToolbarView {
         icon: icons::Icon,
         active: bool,
         hovered: bool,
+        plate_alpha: f32,
         white: AtlasRegion,
     ) {
         let compact = pin_theme(&self.theme);
         let theme = &compact;
         let scale = self.scale * PIN_DESIGN_UNIT * bar_height_ratio(theme);
         let plate = pin_plate(*rect, scale);
-        push_pin_plate(shapes, white, plate, theme, scale, active, hovered);
+        push_pin_plate(
+            shapes,
+            white,
+            plate,
+            theme,
+            scale,
+            active,
+            hovered,
+            plate_alpha,
+        );
         let glyph = icon_side * self.theme.toolbar_icon_share;
         let gap = 6.0 * scale;
         let room = (plate.width - glyph - gap - 12.0 * scale).max(0.0);
@@ -3129,6 +3204,7 @@ fn pin_plate(rect: Rect, scale: f32) -> Rect {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_pin_plate(
     shapes: &mut ShapeBatch,
     white: AtlasRegion,
@@ -3137,12 +3213,14 @@ fn push_pin_plate(
     scale: f32,
     active: bool,
     hovered: bool,
+    alpha: f32,
 ) {
     let fill = if active || hovered {
         theme.button_hover_fill
     } else {
         theme.bg[2]
     };
+    let fill = faded(fill, alpha);
     let plate = Shape {
         radius: 8.0 * scale,
         ..Shape::new(
@@ -3153,14 +3231,19 @@ fn push_pin_plate(
             fill,
         )
     };
-    surfaces::fill(shapes, &plate, surfaces::Surface::Button, theme);
-    if !active {
-        surfaces::rim(shapes, &plate, theme, scale);
+    if theme.toolbar_style == ToolbarStyle::Fade {
+        // The Fade style's plates are flat: no gradient texture, only the hover wash.
+        shapes.push_shape(&plate);
+    } else {
+        surfaces::fill(shapes, &plate, surfaces::Surface::Button, theme);
+        if !active {
+            surfaces::rim(shapes, &plate, theme, scale);
+        }
     }
     if active {
         shapes.push_shape(&Shape {
             outline: scale,
-            colour: theme.primary_light,
+            colour: faded(theme.primary_light, alpha),
             ..plate
         });
     }

@@ -18,7 +18,7 @@ use crate::menu::Rect;
 use crate::menu::view::Typesetter;
 use crate::settings_screen::icons;
 use crate::theme::{Animations, Theme, faded};
-use crate::toolbar::{Target, ToolbarFrame, pin_theme, push_pin_plate, surfaces};
+use crate::toolbar::{Target, ToolbarFrame, ToolbarStyle, pin_theme, push_pin_plate, surfaces};
 
 /// How high each of the beat bars goes on the beat, 0 to 1.
 const BAR_WEIGHTS: [f32; 4] = [0.7, 1.0, 0.85, 0.55];
@@ -64,6 +64,14 @@ impl PlayerView {
             dt,
             theme.player_press_ms,
         );
+        let lit_target = f32::from(
+            (frame.drag.is_none() && frame.hover == Some(Target::Player)) || frame.player.is_some(),
+        );
+        self.plate_lit = if theme.animations == Animations::Off {
+            lit_target
+        } else {
+            approach(self.plate_lit, lit_target, dt, theme.player_hover_ms)
+        };
         if layout.is_pill() {
             self.push_pill(shapes, text, glyphs, layout, rect, frame, now_ns, white);
         } else {
@@ -73,7 +81,31 @@ impl PlayerView {
             let bar = layout.player_bar_scale();
             let compact = pin_theme(&theme);
             let mark = shapes.len();
-            push_pin_plate(shapes, white, parts.plate, &compact, bar, active, hovered);
+            if theme.toolbar_style == ToolbarStyle::Fade {
+                if self.plate_lit > 0.0 {
+                    push_pin_plate(
+                        shapes,
+                        white,
+                        parts.plate,
+                        &compact,
+                        bar,
+                        false,
+                        hovered || active,
+                        self.plate_lit,
+                    );
+                }
+            } else {
+                push_pin_plate(
+                    shapes,
+                    white,
+                    parts.plate,
+                    &compact,
+                    bar,
+                    active,
+                    hovered,
+                    1.0,
+                );
+            }
             self.press_plate(shapes, mark, &parts.plate, &theme);
             self.push_thumb(
                 shapes,
@@ -307,14 +339,26 @@ impl PlayerView {
             )
         };
         let mark = shapes.len();
-        surfaces::fill(shapes, &plate, surfaces::Surface::Button, &theme);
-        surfaces::rim(shapes, &plate, &theme, bar);
-        if active {
-            shapes.push_shape(&Shape {
-                outline: bar,
-                colour: theme.primary_light,
-                ..plate
-            });
+        if theme.toolbar_style == ToolbarStyle::Fade {
+            // Plain text on the fade: the plate comes with the pointer only.
+            let lit = self.plate_lit;
+            if lit > 0.0 {
+                let plate = Shape {
+                    colour: faded(theme.button_hover_fill, lit),
+                    ..plate
+                };
+                shapes.push_shape(&plate);
+            }
+        } else {
+            surfaces::fill(shapes, &plate, surfaces::Surface::Button, &theme);
+            surfaces::rim(shapes, &plate, &theme, bar);
+            if active {
+                shapes.push_shape(&Shape {
+                    outline: bar,
+                    colour: theme.primary_light,
+                    ..plate
+                });
+            }
         }
         self.press_plate(shapes, mark, &parts.plate, &theme);
         self.disc.step(

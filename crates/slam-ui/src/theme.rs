@@ -1274,6 +1274,9 @@ pub struct Theme {
     pub toolbar_gap: f32,
     pub toolbar_fill: Color,
     pub toolbar_style: crate::toolbar::ToolbarStyle,
+    /// How far the Fade style's gradient reaches below the bar, as a multiple of the bar's
+    /// height. The visual tail only: it takes no input.
+    pub toolbar_fade_length: f32,
     pub toolbar_visibility: crate::toolbar::ToolbarVisibility,
     pub pinned_style: crate::toolbar::PinnedStyle,
     /// The music player as a button by the clock or a pill in the middle (ADR-0232).
@@ -2136,6 +2139,7 @@ impl Theme {
             toolbar_gap: 2.0,
             toolbar_fill: p.panel(),
             toolbar_style: crate::toolbar::ToolbarStyle::Solid,
+            toolbar_fade_length: crate::toolbar::DEFAULT_FADE_LENGTH,
             toolbar_visibility: crate::toolbar::ToolbarVisibility::Always,
             pinned_style: crate::toolbar::PinnedStyle::default(),
             // The settings default to the pill; the base theme keeps the plain button.

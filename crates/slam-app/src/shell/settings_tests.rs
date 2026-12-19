@@ -2470,3 +2470,45 @@ fn each_device_keeps_its_own_offset_across_switches_and_saves() {
     assert_eq!(loaded.settings.timing.effective_offset(&b.key), 0.0);
     assert_eq!(loaded.settings.timing.global_offset_ms, 0.0);
 }
+
+#[test]
+fn the_reset_all_hold_also_resets_the_live_filter_row() {
+    let mut s = state();
+    let custom = slam_ui::song_select::FilterChoice {
+        sort: slam_ui::song_select::SortMode::Title,
+        star_min: 1.0,
+        ..Default::default()
+    };
+    s.song_select.set_filter_choice(&custom);
+    assert_eq!(s.song_select.filter_choice(), custom.clone().clamped());
+    let mut snap = ShellSnapshot::default();
+    opened(&mut s, &mut snap);
+    s.tick(LATER, &[key(KEY_PAGE_UP)], &mut snap);
+    focus_row(&mut s, &mut snap, Row::ResetAll);
+    s.tick(LATER + 4 * HOLD_NS, &[key(KEY_ENTER)], &mut snap);
+    s.tick(LATER + 6 * HOLD_NS, &[], &mut snap);
+    assert_eq!(
+        s.song_select.filter_choice(),
+        Settings::default().song_select.filter_choice().clamped()
+    );
+}
+
+#[test]
+fn a_paste_goes_to_the_editor_that_asked_for_it() {
+    let clipboard = slam_input::Clipboard::default();
+    let mut s = state().with_clipboard(clipboard.clone());
+    let mut snap = ShellSnapshot::default();
+    opened(&mut s, &mut snap);
+    // Something to paste.
+    s.tick(LATER, &[text("volume")], &mut snap);
+    chord(&mut s, &mut snap, KEY_LEFT_CTRL_CODE, KEY_A_CODE);
+    chord(&mut s, &mut snap, KEY_LEFT_CTRL_CODE, KEY_C_CODE);
+    s.tick(LATER, &[key(KEY_BACKSPACE_CODE)], &mut snap);
+    assert_eq!(settings_screen(&s).search().as_str(), "");
+    // The song search asked for the text; the panel opened before it came back.
+    s.paste_target = PasteTarget::SongSearch;
+    clipboard.request_paste();
+    s.tick(LATER, &[], &mut snap);
+    assert_eq!(settings_screen(&s).search().as_str(), "");
+    assert_eq!(s.paste_target, PasteTarget::None);
+}

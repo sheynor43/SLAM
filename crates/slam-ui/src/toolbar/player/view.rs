@@ -109,6 +109,8 @@ pub(in crate::toolbar) struct PlayerView {
     /// last stepped.
     pub(super) plate_down: f32,
     pub(super) plate_ns: Option<u64>,
+    /// How much of the plate the Fade style shows: 0 at rest, 1 under the pointer or open.
+    pub(super) plate_lit: f32,
 }
 
 impl PlayerView {
@@ -155,6 +157,7 @@ impl PlayerView {
             pill_ns: None,
             plate_down: 0.0,
             plate_ns: None,
+            plate_lit: 0.0,
         }
     }
 
@@ -507,7 +510,12 @@ impl PlayerView {
         // The outline in the theme's accent, over the cover's edge (ADR-0233).
         shapes.push_shape(&Shape {
             outline: theme.player_outline_width * scale,
-            colour: faded(theme.accent, 0.9),
+            colour: if theme.toolbar_style == crate::toolbar::ToolbarStyle::Fade {
+                // A quiet rim, like the Fade style's other popups.
+                faded(theme.text, 0.16)
+            } else {
+                faded(theme.accent, 0.9)
+            },
             ..plate
         });
         self.push_bar(shapes, &rects, &now, &theme, scale, white);
@@ -640,7 +648,8 @@ impl PlayerView {
         now: &NowPlayingFrame,
         now_ns: u64,
     ) {
-        if !theme.effects {
+        // The Fade style's popups are plain surfaces: no beat glow ring around them.
+        if !theme.effects || theme.toolbar_style == crate::toolbar::ToolbarStyle::Fade {
             return;
         }
         let strength = match now.beat.filter(|_| now.available && !now.paused) {

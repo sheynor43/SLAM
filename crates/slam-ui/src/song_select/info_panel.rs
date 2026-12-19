@@ -89,6 +89,12 @@ impl InfoLayout {
     /// rows are the mockup's, with a second row of chips when `chip_rows` is 2; the scores
     /// card stands a gap under the beatmap card's real height.
     pub fn new(info: &Rect, theme: &Theme, scale: f32, chip_rows: usize) -> InfoLayout {
+        InfoLayout::with_rows(info, theme, scale, chip_rows.clamp(1, 2) as f32)
+    }
+
+    /// [`InfoLayout::new`] with the chips' rows as a fraction in `1.0 ..= 2.0`: while the
+    /// card eases between one row and two, the parts below the chips are part way down.
+    pub fn with_rows(info: &Rect, theme: &Theme, scale: f32, chip_rows: f32) -> InfoLayout {
         let m = &theme.song_mock;
         let k = theme.song_info_height_mult.clamp(0.25, 3.0);
         let (x, width) = (
@@ -111,10 +117,10 @@ impl InfoLayout {
         let meta = next(m.info_artist_font * 1.4, m.info_gap_meta);
         let stats = next(m.info_chip_height, m.info_gap_chips);
         let counts = next(m.info_chip_height, m.info_chip_gap);
-        // The second row is in the flow only when the chips need it.
-        if chip_rows < 2 {
-            y.set(stats.y + stats.height);
-        }
+        // The second row is in the flow only when the chips need it, by its part.
+        let second = (chip_rows - 1.0).clamp(0.0, 1.0);
+        let stats_bottom = stats.y + stats.height;
+        y.set(stats_bottom + (y.get() - stats_bottom) * second);
         let label_width = m.info_label_width * scale;
         let value_width = m.info_value_width * scale;
         let bar_gap = m.info_bar_gap * scale;
@@ -147,7 +153,7 @@ impl InfoLayout {
         });
         // The scores card stands under the beatmap card, a gap below its last bar and padding.
         let bars_bottom = bars[3].label.y + bars[3].label.height;
-        let card_top = bars_bottom + (m.info_pad_bottom + m.scores_gap) * scale;
+        let card_top = bars_bottom + m.info_pad_bottom * scale + cards_gap(info, theme, scale);
         let scores_x = info.x + m.scores_pad_x * scale;
         let scores_width = (info.width - 2.0 * m.scores_pad_x * scale).max(0.0);
         let scores_title = Rect {
@@ -184,6 +190,18 @@ impl InfoLayout {
                 ..rows[0]
             },
         }
+    }
+}
+
+/// The gap between the beatmap card and the scores card: the one between the toolbar and the
+/// top of the beatmap card (the mockup's `content_top` less the toolbar), in pixels. Falls
+/// back to the mockup's own gap when `info` does not stand under a toolbar.
+pub(super) fn cards_gap(info: &Rect, theme: &Theme, scale: f32) -> f32 {
+    let under_toolbar = info.y - theme.toolbar_extent() * scale;
+    if under_toolbar > 0.0 {
+        under_toolbar
+    } else {
+        theme.song_mock.scores_gap * scale
     }
 }
 
@@ -309,7 +327,24 @@ pub(super) fn push_star_pill(
     centre_y: f32,
 ) {
     let pill = pill_rect(line, theme, scale, x, centre_y);
-    rect(&pill, crate::star_colour::for_stars(stars), Look::Pill);
+    let colour = crate::star_colour::for_stars(stars);
+    if crate::star_colour::is_dark(colour) {
+        // As dark as the card: a light 1 px ring, the pill's own colour inside it.
+        rect(&pill, crate::star_colour::accent_for(colour), Look::Pill);
+        let ring = scale.max(1.0);
+        rect(
+            &Rect {
+                x: pill.x + ring,
+                y: pill.y + ring,
+                width: (pill.width - 2.0 * ring).max(0.0),
+                height: (pill.height - 2.0 * ring).max(0.0),
+            },
+            colour,
+            Look::Pill,
+        );
+    } else {
+        rect(&pill, colour, Look::Pill);
+    }
     let pad = theme.star_pill_pad * scale;
     let icon = theme.star_icon_size * scale;
     let ink = crate::star_colour::text_for_stars(stars);
@@ -379,6 +414,10 @@ pub(super) struct InfoPanel {
     /// The widths those texts are cut to with an ellipsis (ADR-0210); NaN while laid
     /// out whole.
     cut: [f32; 4],
+    /// The difficulty's name laid out whole, and the width it is cut to (NaN: whole): it
+    /// gives way to the mapper at the right end of its row.
+    diff_natural: f32,
+    diff_cut: f32,
     /// The bars and colour moving to the selection's, and its texts fading in (ADR-0156).
     motion: InfoMotion,
 }
@@ -405,6 +444,11 @@ struct InfoMotion {
     width: Towards,
     /// Whether the width had a value to start from.
     sized: bool,
+    /// How many rows of chips the card makes room for, easing between one and two so the
+    /// card (and the scores card under it) grows and shrinks smoothly; whether it had a
+    /// value to start from.
+    chip_rows: Towards,
+    rows_sized: bool,
     /// The local scores board's height, easing between the heights its rows give it
     /// (ADR-0177), and whether it had one to start from.
     board: Towards,
@@ -479,6 +523,8 @@ impl InfoPanel {
             scores_for: None,
             natural: [0.0; 4],
             cut: [f32::NAN; 4],
+            diff_natural: 0.0,
+            diff_cut: f32::NAN,
             motion: InfoMotion::default(),
         }
     }
@@ -600,6 +646,8 @@ impl InfoPanel {
                 &mut self.mapper,
                 theme.semibold_face(theme.song_mock.info_mapper_font * scale),
             );
+            self.diff_natural = self.diff.layout.width();
+            self.diff_cut = f32::NAN;
             self.natural[0] = self.name.layout.width();
             self.natural[1] = self.artist.layout.width();
             self.cut[..2].fill(f32::NAN);
@@ -733,6 +781,26 @@ impl InfoPanel {
                     type_setter.lay_out_face(&mut self.values[i], theme.semibold_face(detail));
                 }
             }
+        }
+    }
+
+    /// Lays the difficulty's name out cut to `room` when it does not fit there (its row
+    /// also holds the mapper), whole otherwise. Does not allocate once the line has room.
+    fn fit_diff(&mut self, type_setter: &mut Typesetter, theme: &Theme, scale: f32, room: f32) {
+        let wanted = if self.diff_natural <= room {
+            f32::INFINITY
+        } else {
+            room
+        };
+        if self.diff_cut == wanted {
+            return;
+        }
+        self.diff_cut = wanted;
+        let face = theme.semibold_face(theme.song_mock.info_diff_font * scale);
+        if wanted.is_infinite() {
+            type_setter.lay_out_face(&mut self.diff, face);
+        } else {
+            type_setter.lay_out_ellipsis(&mut self.diff, face, wanted, 1);
         }
     }
 
@@ -886,7 +954,22 @@ impl InfoPanel {
             },
             ..layout.info
         };
-        let parts = InfoLayout::new(&info, theme, scale, layout.chip_rows);
+        // The card's height follows its chips' rows by easing, not by a jump.
+        let rows_to = layout.chip_rows.clamp(1, 2) as f32;
+        let rows_ns = ms(theme.song_board_ms);
+        if !self.motion.rows_sized {
+            self.motion.chip_rows = Towards::rest(rows_to, now_ns);
+            self.motion.rows_sized = true;
+        }
+        self.motion
+            .chip_rows
+            .aim(rows_to, now_ns, rows_ns, ease_out_quint);
+        let rows_now = self
+            .motion
+            .chip_rows
+            .at(now_ns, rows_ns, ease_out_quint)
+            .clamp(1.0, 2.0);
+        let parts = InfoLayout::with_rows(&info, theme, scale, rows_now);
         // The rating's colour eases to a new rating (lazer: 750 ms OutQuint); its number
         // shows at once.
         let stars = snapshot.selected_stars();
@@ -906,7 +989,9 @@ impl InfoPanel {
                 a: 0.0,
                 ..theme.accent
             },
-            (Some(_), stars) => crate::star_colour::glow_for(stars, theme.accent),
+            (Some(_), stars) => stars.map_or(theme.accent, |s| {
+                crate::star_colour::accent_for(crate::star_colour::for_stars(s))
+            }),
         };
         // Another difficulty: its texts fade in, the bars and colour move to it (ADR-0156).
         let key = snapshot.selected.and_then(|(set, difficulty)| {
@@ -1103,8 +1188,8 @@ impl InfoPanel {
         let by = self.mapped_by.layout.width() + 4.0 * scale;
         let mapper_x = right - self.mapper.layout.width();
         let room = (mapper_x - by - x - 8.0 * scale).max(0.0);
+        self.fit_diff(type_setter, theme, scale, room);
         left(&self.diff, x, meta_y, ink(theme.text));
-        let _ = room;
         left(&self.mapper, mapper_x, meta_y, ink(theme.text));
         left(
             &self.mapped_by,
@@ -1170,6 +1255,12 @@ impl InfoPanel {
                     x = rows[1].x;
                 }
                 let area = rows[row];
+                // The second row fades in as the card makes room for it.
+                let row_alpha = if row == 1 {
+                    (rows_now - 1.0).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
                 let height =
                     label.layout.height().max(value.layout.height()) + m.chip_pad_y * scale;
                 let y = centre(area);
@@ -1180,15 +1271,16 @@ impl InfoPanel {
                         width,
                         height,
                     },
-                    faded(theme.bg[3], texts),
+                    faded(theme.bg[3], texts * row_alpha),
                     Look::Radius(m.info_chip_radius),
                 );
-                left(label, x + pad, y, ink(dim));
+                let chip_ink = |colour: Color| faded(ink(colour), row_alpha);
+                left(label, x + pad, y, chip_ink(dim));
                 left(
                     value,
                     x + pad + label.layout.width() + m.chip_label_gap * scale,
                     y,
-                    ink(theme.text),
+                    chip_ink(theme.text),
                 );
                 x += width + gap;
             }
@@ -1325,6 +1417,7 @@ impl InfoPanel {
                 fade(theme.text),
             );
             let x = tile_x + side + m.score_gap * scale;
+            let name_x = x;
             let (top, bottom) = (area.y + area.height * 0.34, area.y + area.height * 0.68);
             left(&lines.name, x, top, fade(theme.text));
             if !lines.extra.text.is_empty() {
@@ -1357,9 +1450,36 @@ impl InfoPanel {
             x += lines.combo.layout.width() + m.score_words_gap * scale;
             left(&self.combo_label, x, bottom, fade(dim));
             x += self.combo_label.layout.width() + gap;
-            left(&lines.date, x, bottom, fade(dim));
+            // The points keep their column: the date goes where it fits left of them, on the
+            // figures' line, else after the name and mods on the top line; the sub-line is
+            // never laid over the points.
+            let limit = right - lines.score.layout.width() - m.score_gap * scale;
+            let date = lines.date.layout.width();
+            if x + date <= limit {
+                left(&lines.date, x, bottom, fade(dim));
+            } else {
+                let top_x = x_name_end(&lines.name, &lines.extra, m, scale, name_x) + gap;
+                if top_x + date <= limit {
+                    left(&lines.date, top_x, top, fade(dim));
+                }
+            }
         }
     }
+}
+
+/// Where the name and the mods badge of a score row end, from `name_x`.
+fn x_name_end(
+    name: &Line,
+    extra: &Line,
+    m: &crate::theme::SongMock,
+    scale: f32,
+    name_x: f32,
+) -> f32 {
+    let mut end = name_x + name.layout.width();
+    if !extra.text.is_empty() {
+        end += m.score_badge_gap * scale + extra.layout.width() + 2.0 * m.score_badge_pad * scale;
+    }
+    end
 }
 
 /// The colour of a rank's tile, as `[r, g, b]`: by the first letter of the rank's name.

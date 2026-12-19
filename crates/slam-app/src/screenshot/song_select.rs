@@ -108,7 +108,7 @@ const fn entering(name: &'static str, ms: f32) -> Variant {
     )
 }
 
-const VARIANTS: [Variant; 21] = [
+const VARIANTS: [Variant; 22] = [
     // Next to `docs/design/mockups/songselect.png` pixel for pixel.
     Variant {
         name: "mockup-scale",
@@ -252,6 +252,10 @@ const VARIANTS: [Variant; 21] = [
         ..staged("", Stage::Rest)
     },
     Variant {
+        name: "high-stars",
+        ..staged("", Stage::Rest)
+    },
+    Variant {
         name: "collapsing",
         frames: 24,
         flip_at: 20,
@@ -379,7 +383,7 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
     let (width, height) = (size.width as f32, size.height as f32);
     let layout = SongSelectLayout::new(width, height, &theme)
         .with_mod_columns(&crate::shell::mod_columns(RulesProfile::Lazer));
-    let mut screen = sample_screen(variant.long_titles, &layout);
+    let mut screen = sample_screen(variant.long_titles, variant.name == "high-stars", &layout);
     show_filters(&mut screen, variant.shot, &layout);
     // The update thread's layout as the shell fits it: the boxes to their texts, the chips'
     // rows and the open plate's height (ADR-0237).
@@ -632,7 +636,9 @@ fn art_image(seed: u32, width: u32, height: u32) -> Image {
 
 /// A list of synthetic sets with the fourth selected and the details of its first
 /// difficulty.
-fn sample_screen(long_titles: bool, layout: &SongSelectLayout) -> SongSelect {
+/// `high_stars`: the selected set's difficulties are all rated 7.9 and up, in the dark end of
+/// the star colours.
+fn sample_screen(long_titles: bool, high_stars: bool, layout: &SongSelectLayout) -> SongSelect {
     type Sample = (
         &'static str,
         &'static str,
@@ -769,6 +775,11 @@ fn sample_screen(long_titles: bool, layout: &SongSelectLayout) -> SongSelect {
                             ..SearchSource::default()
                         });
                         row.key = (i * 10 + d) as u64 + 1;
+                        let stars = if high_stars && i == 4 {
+                            [8.4, 9.6, 7.9][d]
+                        } else {
+                            stars
+                        };
                         row.stars = Some(stars);
                         row.pp = Some((stars * stars * 5.0).round());
                         row.circle_size = 3.4;

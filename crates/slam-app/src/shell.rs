@@ -472,8 +472,25 @@ struct FilterFit {
     collections: usize,
     scale: u32,
     language: u64,
-    /// The selected difficulty's statistics, whose chips take one row or two.
+}
+
+/// What the beatmap card's chips were measured for: the selected difficulty's statistics,
+/// whose chips take one row or two, the scale and the language. Apart from [`FilterFit`], so
+/// that a new difficulty does not lay the filter row's labels out again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ChipFit {
     stats: Option<slam_ui::song_select::DetailStats>,
+    scale: u32,
+    language: u64,
+}
+
+/// The editor a requested paste belongs to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PasteTarget {
+    #[default]
+    None,
+    Settings,
+    SongSearch,
 }
 
 /// The update logic without the window: input to navigation to snapshot.
@@ -490,6 +507,7 @@ pub struct ShellState {
     song_layout: SongSelectLayout,
     /// What the filter boxes of `song_layout` were fitted for (ADR-0237).
     filter_fit: Option<FilterFit>,
+    chip_fit: Option<ChipFit>,
     results_layout: ResultsLayout,
     /// The skin builder's layout (ADR-0193).
     builder_layout: slam_ui::skin_builder::BuilderLayout,
@@ -575,6 +593,9 @@ pub struct ShellState {
     search_measure: Option<slam_ui::song_select::SearchMeasure>,
     /// Copies to and pastes from the system clipboard (through the window's thread).
     clipboard: slam_input::Clipboard,
+    /// Whose paste the clipboard is reading for: the text goes back to it, not to whatever
+    /// is on top by the time it arrives (the panel may have closed meanwhile).
+    paste_target: PasteTarget,
     /// The "Tablet" section: OpenTabletDriver through its daemon (ADR-0166).
     otd: otd::OtdSection,
     /// The window's pointer and place on the desktop, for the tablet page's pen dot.
@@ -796,6 +817,7 @@ impl ShellState {
             song_layout: SongSelectLayout::new(width, height, &theme)
                 .with_mod_columns(&mod_columns(RulesProfile::default())),
             filter_fit: None,
+            chip_fit: None,
             results_layout: ResultsLayout::new(width, height, &theme),
             builder_layout: slam_ui::skin_builder::BuilderLayout::new(width, height, &theme),
             builder_link: crate::skin_builder::BuilderLink::none(),
@@ -837,6 +859,7 @@ impl ShellState {
             edit_measure: None,
             search_measure: None,
             clipboard: slam_input::Clipboard::default(),
+            paste_target: PasteTarget::None,
             pointer: None,
             otd: otd::OtdSection::new(Dirs::detect().map(|dirs| otd::presets::file_in(&dirs.data))),
             editing: None,
@@ -1329,6 +1352,10 @@ impl ShellState {
             return;
         };
         reset_all(editing);
+        // The filter row on the screen behind the panel takes the default choices too.
+        let choice = editing.song_select.filter_choice();
+        self.song_select.set_filter_choice(&choice);
+        self.filter_fit = None;
         let Some(panel) = &mut self.panel else {
             return;
         };
@@ -1404,6 +1431,7 @@ impl ShellState {
         self.song_layout =
             SongSelectLayout::new(width, height, &self.theme).with_mod_columns(&mod_columns(rules));
         self.filter_fit = None;
+        self.chip_fit = None;
         let offered = rules.offered_mods(&self.selected_mods);
         if offered != self.selected_mods {
             self.selected_mods.apply_selection(offered.mods());
@@ -1452,39 +1480,51 @@ impl ShellState {
             return;
         };
         let state = self.song_select.filter_state();
+        let language = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            localizer.language().hash(&mut hasher);
+            hasher.finish()
+        };
+        let scale = self.song_layout.scale.to_bits();
         let fit = FilterFit {
             sort: state.sort,
             group: state.group,
             collection: state.collection,
             collections: Arc::as_ptr(&state.collections).cast::<()>() as usize,
-            scale: self.song_layout.scale.to_bits(),
-            stats: self.song_select.detail_stats(),
-            language: {
-                use std::hash::{Hash, Hasher};
-                let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                localizer.language().hash(&mut hasher);
-                hasher.finish()
-            },
+            scale,
+            language,
         };
-        if self.filter_fit == Some(fit) {
+        let filters_stale = self.filter_fit != Some(fit);
+        if filters_stale {
+            self.filter_fit = Some(fit);
+            let labels = language::filter_labels(localizer);
+            let widths = slam_ui::song_select::measure_filter_boxes(
+                Arc::clone(fonts),
+                &self.theme,
+                &labels,
+                &self.song_layout,
+                &state,
+            );
+            self.song_layout.filters.fit(widths);
+        }
+        // The chips are measured only when the statistics, the scale or the language
+        // changed: a difficulty with the same numbers costs nothing here.
+        let chips = ChipFit {
+            stats: self.song_select.detail_stats(),
+            scale,
+            language,
+        };
+        if self.chip_fit == Some(chips) && !filters_stale {
             return;
         }
-        self.filter_fit = Some(fit);
-        let labels = language::filter_labels(localizer);
-        let widths = slam_ui::song_select::measure_filter_boxes(
-            Arc::clone(fonts),
-            &self.theme,
-            &labels,
-            &self.song_layout,
-            &state,
-        );
-        self.song_layout.filters.fit(widths);
+        self.chip_fit = Some(chips);
         let rows = slam_ui::song_select::measure_chip_rows(
             Arc::clone(fonts),
             &self.theme,
             &language::detail_labels(localizer),
             &self.song_layout,
-            fit.stats.as_ref(),
+            chips.stats.as_ref(),
         );
         self.song_layout = self.song_layout.with_chip_rows(rows, &self.theme);
     }
@@ -2671,6 +2711,7 @@ impl ShellState {
         self.song_layout = SongSelectLayout::new(width, height, &self.theme)
             .with_mod_columns(&mod_columns(self.rules));
         self.filter_fit = None;
+        self.chip_fit = None;
         self.lay_out_results();
         self.settings_layout = panel_layout(width, height, &self.theme);
         self.builder_layout = slam_ui::skin_builder::BuilderLayout::new(width, height, &self.theme);
@@ -3574,6 +3615,7 @@ impl ShellState {
     fn panel_input(&mut self, input: ScreenInput, now_ns: u64) {
         if input == ScreenInput::Paste {
             // The window's thread reads the clipboard; the text comes back to `tick`.
+            self.paste_target = PasteTarget::Settings;
             self.clipboard.request_paste();
             return;
         }
@@ -3872,6 +3914,7 @@ impl ShellState {
             if input == ScreenInput::Paste {
                 // The window's thread reads the clipboard; the text comes back to `tick`.
                 if matches!(self.stack.top(), AppScreen::SongSelect) {
+                    self.paste_target = PasteTarget::SongSearch;
                     self.clipboard.request_paste();
                 }
                 continue;
@@ -4338,11 +4381,19 @@ impl ShellState {
         }
         let layout = self.settings_layout;
         if let Some(text) = self.clipboard.take_paste() {
-            if let Some(panel) = &mut self.panel {
-                panel.screen.paste(&text);
-                self.sync_text_fields();
-            } else if matches!(self.stack.top(), AppScreen::SongSelect) {
-                self.song_select.paste(&text, &self.song_layout);
+            match std::mem::take(&mut self.paste_target) {
+                PasteTarget::Settings => {
+                    if let Some(panel) = &mut self.panel {
+                        panel.screen.paste(&text);
+                        self.sync_text_fields();
+                    }
+                }
+                PasteTarget::SongSearch => {
+                    if matches!(self.stack.top(), AppScreen::SongSelect) {
+                        self.song_select.paste(&text, &self.song_layout);
+                    }
+                }
+                PasteTarget::None => {}
             }
         }
         if let Some(panel) = &mut self.panel {
@@ -8159,6 +8210,8 @@ pub fn interface_theme(live: &Settings, ui_scale: f32) -> Theme {
         0.0
     };
     theme.toolbar_style = general.toolbar_style;
+    theme.toolbar_fade_length =
+        (general.toolbar_fade_length as f32).clamp(0.0, slam_ui::toolbar::MAX_FADE_LENGTH);
     theme.toolbar_visibility = general.toolbar_visibility;
     theme.pinned_style = general.pinned_style;
     theme.toolbar_player = general.toolbar_player;

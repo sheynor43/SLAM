@@ -46,6 +46,8 @@ impl Measured {
             self.stops = Stops::fixed(text.as_str(), FALLBACK_ADVANCE * scale);
             self.text = *text;
             self.scale = scale;
+            // The text changed: the stops are the fallback's until measured again.
+            self.real = false;
         }
     }
 }
@@ -301,5 +303,36 @@ impl SearchMeasure {
             screen.search_m.real = true;
         }
         screen.sync_search(layout);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn query(text: &str) -> SearchQuery {
+        let mut q = SearchQuery::default();
+        for c in text.chars() {
+            assert!(q.push(c));
+        }
+        q
+    }
+
+    #[test]
+    fn a_changed_text_drops_the_real_measure_so_it_is_measured_again() {
+        let mut m = Measured::default();
+        m.set_fallback(&query("ab"), 1.0);
+        // Measured for this text.
+        m.real = true;
+        m.set_fallback(&query("ab"), 1.0);
+        assert!(m.real, "an unchanged text keeps its measure");
+        // Another text: the stops are the fallback's until the view measures again.
+        m.set_fallback(&query("abc"), 1.0);
+        assert!(!m.real);
+        assert!(m.current(&query("abc"), 1.0));
+        // So does another scale.
+        m.real = true;
+        m.set_fallback(&query("abc"), 2.0);
+        assert!(!m.real);
     }
 }

@@ -251,6 +251,9 @@ pub struct General {
     pub toolbar_margin_left: f64,
     /// Toolbar drop shadow strength, 0.0..=2.0 (ADR-0221). Independent of global shadows.
     pub toolbar_shadow_strength: f64,
+    /// How far the Fade toolbar's gradient reaches below the bar, in bar heights,
+    /// 0.0..=4.0. A visual tail only.
+    pub toolbar_fade_length: f64,
 }
 
 impl General {
@@ -329,6 +332,7 @@ impl Default for General {
             toolbar_margin_bottom: 0.0,
             toolbar_margin_left: 12.0,
             toolbar_shadow_strength: 1.0,
+            toolbar_fade_length: f64::from(slam_ui::toolbar::DEFAULT_FADE_LENGTH),
         }
     }
 }

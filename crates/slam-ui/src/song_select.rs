@@ -409,6 +409,13 @@ pub struct SongSelectLayout {
     pub clip: [f32; 2],
 }
 
+/// How much of the mockup's left margin the left column keeps: the cards stand closer to the
+/// window's edge (kept here, the theme token is the mockup's own).
+const INFO_LEFT_PART: f32 = 2.0 / 3.0;
+
+/// How far the filter row's boxes may give way, as a part of the mockup's widths.
+const FILTER_LEAST_PART: f32 = 0.75;
+
 impl SongSelectLayout {
     /// The layout with the mod select panel showing only the columns of `columns` that have
     /// mods (ADR-0152).
@@ -481,7 +488,7 @@ impl SongSelectLayout {
         let set_pitch = pitches.set;
         // The left column: the mockup's width, held off the cards (ADR-0168: the user's
         // multiplier comes on top).
-        let info_x = m.info_left * scale;
+        let info_x = m.info_left * INFO_LEFT_PART * scale;
         let info_y = top_of(m.content_top);
         let wanted = m.info_width * scale;
         let info = Rect {
@@ -506,6 +513,12 @@ impl SongSelectLayout {
             width: panel,
             height: m.filter_height * scale,
         };
+        // The boxes may shrink to this part of the mockup's widths; when they and the star
+        // range's least width do not fit the row, the range wraps to a second line (the
+        // row's height and gap come under it).
+        let least = m.filter_widths.map(|w| w * FILTER_LEAST_PART * scale);
+        let wrapped = least.iter().sum::<f32>() + 3.0 * m.filter_gap * scale + m.range_min * scale
+            > row.width;
         let filters = FilterLayout::new(
             row,
             m.filter_gap * scale,
@@ -515,8 +528,19 @@ impl SongSelectLayout {
             m.range_label * scale,
             scale,
             height,
+        )
+        .with_wrap(wrapped, least, m.filter_widths.map(|w| w * scale))
+        // The star range's plate runs on past the window's edge as the search line's does.
+        .with_bleed(
+            width - (row.x + row.width) + 2.0 * m.search_radius * scale,
+            m.filter_widths.map(|w| w * scale),
         );
-        let top = top_of(m.list_top);
+        // A taller toolbar pushes the search and filter rows down (and a wrapped row has a
+        // second line): the list, its fades and its scrollbar go down with them, so the
+        // cards never overlap the rows.
+        let push = (filters.bottom() + m.filter_margin * scale - top_of(m.list_top)).max(0.0);
+        let below = |mock_y: f32| top_of(mock_y) + push;
+        let top = below(m.list_top);
         let list = Rect {
             x: list_x,
             y: top,
@@ -564,19 +588,19 @@ impl SongSelectLayout {
             open_lift: m.open_lift * scale,
             difficulty_lift: m.difficulty_lift * scale,
             card_width: m.card_width * scale,
-            fade_top: [top_of(m.fade_top[0]), top_of(m.fade_top[1])],
+            fade_top: [below(m.fade_top[0]), below(m.fade_top[1])],
             fade_bottom: [
                 footer.bar.y - (m.fade_bottom[1] - m.fade_bottom[0]) * scale,
                 footer.bar.y,
             ],
             glow_reach: m.glow_reach * scale,
-            clip: [top_of(m.fade_top[0]), footer.bar.y],
+            clip: [below(m.fade_top[0]), footer.bar.y],
             window_right: width,
             scrollbar: Rect {
                 x: width - (m.bar_right + m.bar_width) * scale,
-                y: top_of(m.list_top + m.scrollbar_inset),
+                y: below(m.list_top + m.scrollbar_inset),
                 width: m.bar_width * scale,
-                height: (footer.bar.y - top_of(m.list_top + m.scrollbar_inset) - 20.0 * scale)
+                height: (footer.bar.y - below(m.list_top + m.scrollbar_inset) - 20.0 * scale)
                     .max(0.0),
             },
             scrollbar_min_thumb: theme.scrollbar_min_thumb * scale,
@@ -689,7 +713,7 @@ impl SongSelectLayout {
         let centre = top + plate / 2.0;
         let at = y.clamp(top, top + plate);
         let lift = match row {
-            Row::Set(set) if set == selected_set => self.open_lift,
+            Row::Set(set) if filter.set_position(set) == Some(selected_set) => self.open_lift,
             _ => 0.0,
         };
         let left = self.card_left(centre, row) - lift + self.skew_shift(at, centre);
@@ -1911,7 +1935,8 @@ impl SongSelect {
                 moved = false;
             }
             I::DeselectMods => {
-                if !self.erase() {
+                // Only an empty query leaves Backspace to the mods.
+                if !self.erase() && self.query.is_empty() {
                     action = Some(SongSelectAction::DeselectMods);
                 }
                 moved = false;
@@ -2181,6 +2206,9 @@ mod tests;
 
 #[cfg(test)]
 mod card_tests;
+
+#[cfg(test)]
+mod followup_tests;
 
 #[cfg(test)]
 mod search_edit_tests;

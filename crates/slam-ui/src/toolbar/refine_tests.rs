@@ -171,7 +171,7 @@ fn the_icon_brightens_under_the_pointer_in_fade_only() {
 }
 
 #[test]
-fn the_pill_keeps_its_plate_in_fade() {
+fn the_pill_is_plain_in_fade_and_its_plate_comes_with_the_pointer() {
     let registry = Arc::new(FontRegistry::with_builtin());
     let mut atlas = glyphs(&registry);
     let theme = theme(ToolbarStyle::Fade, ToolbarPlayer::Pill);
@@ -182,25 +182,42 @@ fn the_pill_keeps_its_plate_in_fade() {
         ShapeBatch::with_capacity(64),
         SpriteBatch::with_capacity(64),
     );
-    let frame = ToolbarFrame::default();
-    view.player.push_item(
-        &mut view.type_setter,
-        &mut shapes,
-        &mut text,
-        &mut atlas,
-        &layout,
-        layout.player,
-        &frame,
-        &NowPlayingText::default(),
-        &PlayerArt::default(),
-        0,
-        white(),
-    );
     let plate = layout.pill_parts().plate;
-    let at = (0..shapes.len())
-        .find(|&i| (width_of(&shapes, i) - plate.width).abs() < 4.0)
-        .expect("the pill's plate is drawn");
-    assert!(is_gradient(&shapes, at), "on the Fade surface");
+    let mut draw = |view: &mut ToolbarView, hover: bool, now: u64| {
+        shapes.clear();
+        text.clear();
+        let frame = ToolbarFrame {
+            hover: hover.then_some(Target::Player),
+            ..ToolbarFrame::default()
+        };
+        view.player.push_item(
+            &mut view.type_setter,
+            &mut shapes,
+            &mut text,
+            &mut atlas,
+            &layout,
+            layout.player,
+            &frame,
+            &NowPlayingText::default(),
+            &PlayerArt::default(),
+            now,
+            white(),
+        );
+        (0..shapes.len())
+            .find(|&i| (width_of(&shapes, i) - plate.width).abs() < 4.0)
+            .map(|i| (is_gradient(&shapes, i), shapes.vertices()[i * 4].colour[3]))
+    };
+    assert_eq!(draw(&mut view, false, 0), None, "no plate at rest");
+    let ms = 1_000_000;
+    let early = draw(&mut view, true, 10 * ms).expect("the plate starts to come");
+    assert!(!early.0, "flat, not a textured gradient");
+    let settled = draw(&mut view, true, 2_000 * ms).expect("the plate is there");
+    assert!(settled.1 > early.1, "{settled:?} {early:?}");
+    for t in 0..40 {
+        draw(&mut view, false, (2_000 + 100 * t) * ms);
+    }
+    let gone = draw(&mut view, false, 6_100 * ms);
+    assert_eq!(gone, None, "and goes again");
 }
 
 #[test]

@@ -161,6 +161,85 @@ pub fn glow_for(stars: Option<f32>, fallback: Color) -> Color {
     )
 }
 
+/// The least OKLab lightness of [`accent_for`]: bright enough to read on the dark cards.
+const ACCENT_MIN_LIGHTNESS: f32 = 0.62;
+
+/// Below this OKLab lightness a badge in the star colour is too dark to tell from the card
+/// behind it, so it gets a light outline ([`is_dark`]).
+const DARK_LIGHTNESS: f32 = 0.45;
+
+/// sRGB-encoded `c` in OKLab, as `[L, a, b]`.
+// Ottosson, "A perceptual color space for image processing" (public domain, 2020).
+fn to_oklab(c: Color) -> [f32; 3] {
+    let (r, g, b) = (to_linear(c.r), to_linear(c.g), to_linear(c.b));
+    let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    [
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+    ]
+}
+
+/// The linear RGB of OKLab `[L, a, b]`, not clamped.
+fn from_oklab([lightness, a, b]: [f32; 3]) -> [f32; 3] {
+    let l = (lightness + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+    let m = (lightness - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+    let s = (lightness - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+    [
+        4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s,
+        -1.268_438 * l + 2.609_757_4 * m - 0.341_319_38 * s,
+        -0.004_196_086_3 * l - 0.703_418_6 * m + 1.707_614_7 * s,
+    ]
+}
+
+/// The perceived lightness of `c` (OKLab L, 0 black to 1 white).
+pub fn lightness(c: Color) -> f32 {
+    to_oklab(c)[0]
+}
+
+/// `c` with its OKLab lightness raised to at least `min`, keeping its hue; the chroma gives
+/// way where the lifted colour would leave the sRGB gamut. Colours already that light are
+/// returned as they are.
+pub fn lifted(c: Color, min: f32) -> Color {
+    let [l, a, b] = to_oklab(c);
+    if l >= min {
+        return c;
+    }
+    let mut keep = 1.0_f32;
+    for _ in 0..12 {
+        let [r, g, bl] = from_oklab([min, a * keep, b * keep]);
+        if [r, g, bl].iter().all(|v| (-0.0005..=1.0005).contains(v)) {
+            return Color {
+                r: to_srgb(r.clamp(0.0, 1.0)),
+                g: to_srgb(g.clamp(0.0, 1.0)),
+                b: to_srgb(bl.clamp(0.0, 1.0)),
+                a: c.a,
+            };
+        }
+        keep *= 0.7;
+    }
+    let grey = to_srgb(from_oklab([min, 0.0, 0.0])[0].clamp(0.0, 1.0));
+    Color {
+        r: grey,
+        g: grey,
+        b: grey,
+        a: c.a,
+    }
+}
+
+/// The colour of a difficulty's stripe, small stars, outline, glow and tint on a dark card:
+/// `colour` lifted to a lightness that reads there (the spectrum ends in near-black navy).
+pub fn accent_for(colour: Color) -> Color {
+    lifted(colour, ACCENT_MIN_LIGHTNESS)
+}
+
+/// Whether a badge filled with `colour` is too dark to stand out on the dark cards.
+pub fn is_dark(colour: Color) -> bool {
+    lightness(colour) < DARK_LIGHTNESS
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,5 +326,58 @@ mod tests {
         let black = glow_for(Some(9.5), accent);
         let luma = 0.2126 * black.r + 0.7152 * black.g + 0.0722 * black.b;
         assert!((luma - 0.35).abs() < 1e-4);
+    }
+
+    #[test]
+    fn oklab_round_trips_and_orders_lightness() {
+        for rgb in [0x4290fb, 0xff4e6f, 0x18158e, 0x808080] {
+            let c = hex(rgb);
+            let back = from_oklab(to_oklab(c));
+            for (got, want) in back.into_iter().zip([c.r, c.g, c.b]) {
+                assert!(
+                    (to_srgb(got.clamp(0.0, 1.0)) - want).abs() < 2e-3,
+                    "{rgb:x}"
+                );
+            }
+        }
+        assert!(lightness(Color::BLACK) < 0.01);
+        assert!((lightness(Color::WHITE) - 1.0).abs() < 0.01);
+        assert!(lightness(hex(0x18158e)) < lightness(hex(0x6563de)));
+    }
+
+    #[test]
+    fn dark_difficulty_colours_are_lifted_to_read_on_the_cards() {
+        // Every star rating's accent is light enough, in the gamut, and the hue stays on the
+        // side of the original's.
+        for tenth in 0..=140 {
+            let stars = tenth as f32 / 10.0;
+            let accent = accent_for(for_stars(stars));
+            assert!(lightness(accent) >= ACCENT_MIN_LIGHTNESS - 0.015, "{stars}");
+            for v in [accent.r, accent.g, accent.b] {
+                assert!((0.0..=1.0).contains(&v), "{stars}");
+            }
+            assert_eq!(accent.a, 1.0);
+        }
+        // Black becomes a grey; navy stays blue.
+        let grey = accent_for(Color::BLACK);
+        assert!((grey.r - grey.b).abs() < 1e-3);
+        let navy = accent_for(hex(0x18158e));
+        assert!(navy.b > navy.r && navy.b > navy.g);
+    }
+
+    #[test]
+    fn light_colours_are_left_alone() {
+        for stars in [2.0, 2.5, 3.3] {
+            let c = for_stars(stars);
+            assert_eq!(accent_for(c), c, "{stars}");
+        }
+    }
+
+    #[test]
+    fn only_the_dark_end_of_the_spectrum_is_dark() {
+        assert!(is_dark(for_stars(8.5)));
+        assert!(is_dark(for_stars(10.0)));
+        assert!(!is_dark(for_stars(2.0)));
+        assert!(!is_dark(for_stars(6.0)));
     }
 }

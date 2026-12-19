@@ -17,6 +17,7 @@ use crate::menu::{
     view::{Line, Typesetter},
 };
 use crate::theme::{Animations, Theme, faded, typography};
+use crate::toolbar::{ToolbarStyle, surfaces};
 use crate::widgets::{Look, draw, push_left, push_shadow};
 
 mod motion;
@@ -723,6 +724,7 @@ impl NotificationView {
             return;
         }
         let theme = &self.theme;
+        let fading = theme.toolbar_style == ToolbarStyle::Fade;
         let scale = content.scale;
         let dx = slide(frame, content, theme);
         let dy = -frame.scroll;
@@ -743,25 +745,37 @@ impl NotificationView {
             theme,
             scale,
         );
-        draw(
-            shapes,
-            white,
-            &panel,
-            faded(
-                theme.settings_panel_fill,
-                if theme.animations == Animations::Full {
-                    1.0
-                } else {
-                    fade
+        let panel_alpha = if theme.animations == Animations::Full {
+            1.0
+        } else {
+            fade
+        };
+        if fading {
+            // The Fade style's popup surface: the same denser gradient and shadow as the
+            // toolbar's lists, square at the window's edge.
+            let plate = Shape::new(
+                white.texture,
+                white.uv,
+                [panel.x, panel.y],
+                [panel.width, panel.height],
+                faded(theme.widget_popup_fill, panel_alpha),
+            );
+            push_shadow(shapes, &plate, theme, scale, panel_alpha);
+            surfaces::fill(shapes, &plate, surfaces::Surface::Popup, theme);
+        } else {
+            draw(
+                shapes,
+                white,
+                &panel,
+                faded(theme.settings_panel_fill, panel_alpha),
+                Look::Panel,
+                &Theme {
+                    panel_radius: 0.0,
+                    ..*theme
                 },
-            ),
-            Look::Panel,
-            &Theme {
-                panel_radius: 0.0,
-                ..*theme
-            },
-            scale,
-        );
+                scale,
+            );
+        }
         let ink = |colour| faded(colour, fade);
         let header = shifted(content.title_rect, dx, 0.0);
         push_left(
@@ -853,11 +867,17 @@ impl NotificationView {
             let read = entry.item.read && entry.item.group != NotificationGroup::InProgress;
             let alpha = if read { 0.78 } else { 1.0 };
             let card_ink = |colour| faded(colour, fade * alpha);
+            let card_fill = if fading {
+                // No plate at rest: it comes with the pointer.
+                faded(theme.bg[3], visual.hover.clamp(0.0, 1.0))
+            } else {
+                blend(theme.bg[2], theme.bg[3], visual.hover)
+            };
             push_card(
                 shapes,
                 white,
                 rect,
-                card_ink(blend(theme.bg[2], theme.bg[3], visual.hover)),
+                card_ink(card_fill),
                 (!read).then_some((STRIP * scale, ink(tone))),
                 theme,
                 scale,
@@ -929,7 +949,11 @@ impl NotificationView {
                     shapes,
                     white,
                     &plate,
-                    card_ink(blend(theme.bg[3], theme.bg[4], visual.action_hover)),
+                    card_ink(if fading {
+                        faded(theme.bg[4], visual.action_hover.clamp(0.0, 1.0))
+                    } else {
+                        blend(theme.bg[3], theme.bg[4], visual.action_hover)
+                    }),
                     Look::Round,
                     theme,
                     scale,

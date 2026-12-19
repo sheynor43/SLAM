@@ -1324,3 +1324,141 @@ fn the_card_and_the_update_thread_count_the_chip_rows_alike() {
         1
     );
 }
+
+#[test]
+fn a_long_difficulty_name_gives_way_to_the_mapper_on_its_row() {
+    let mut rig = Rig::new();
+    let long = "A very long difficulty name that cannot possibly fit beside the mapper".to_owned();
+    let list = Arc::new(SongList {
+        sets: vec![SetRow {
+            key: 1,
+            artist: "Artist".into(),
+            title: "Title".into(),
+            creator: "Some Mapper".into(),
+            best_rank: [0; 2],
+            difficulties: vec![DifficultyRow::new(SearchSource {
+                difficulty: &long,
+                ..SearchSource::default()
+            })],
+        }],
+    });
+    let filter = SongFilter::for_list(&list);
+    rig.screen = SongSelect::new();
+    rig.screen.set_list(list, filter);
+    rig.show(details(Some(LocalScores::default())));
+    let snapshot = rig.screen.snapshot();
+    let layout = SongSelectLayout::new(1280.0, 768.0, &rig.theme);
+    let lines = std::cell::RefCell::new(Vec::new());
+    rig.panel.push(
+        &mut rig.type_setter,
+        &layout,
+        &rig.theme,
+        &snapshot,
+        1.0,
+        0,
+        &mut |_, _, _| {},
+        &mut |line, x, y, _| {
+            lines
+                .borrow_mut()
+                .push((line.text.clone(), x, x + line.layout.width(), y));
+        },
+    );
+    let lines = lines.into_inner();
+    let find = |text: &str| {
+        lines
+            .iter()
+            .find(|l| l.0.starts_with(text))
+            .unwrap_or_else(|| panic!("{text:?} in {lines:?}"))
+            .clone()
+    };
+    let diff = find("A ");
+    let by = lines
+        .iter()
+        .find(|l| l.0 == rig.panel.mapped_by.text)
+        .unwrap()
+        .clone();
+    // On one row, the name ends before "mapped by" starts.
+    assert!((diff.3 - by.3).abs() < 1.0);
+    assert!(diff.2 <= by.1, "{} vs {}", diff.2, by.1);
+    // The text was laid out cut: narrower than the whole name.
+    assert!(
+        diff.2 - diff.1 < rig.panel.diff_natural,
+        "the name was cut to its room"
+    );
+}
+
+#[test]
+fn a_score_rows_sub_line_never_runs_over_its_points() {
+    for (ui, ru) in [
+        (0.8, false),
+        (1.0, false),
+        (1.2, false),
+        (0.8, true),
+        (1.0, true),
+        (1.2, true),
+    ] {
+        let theme = Theme::default().with_ui_scale(ui);
+        let mut labels = labels();
+        if ru {
+            labels.accuracy = "ТОЧНОСТЬ".into();
+            labels.combo = "МАКС. КОМБО".into();
+        }
+        let layout = SongSelectLayout::new(1280.0, 720.0, &theme);
+        let mut type_setter = Typesetter::new(Arc::new(FontRegistry::with_builtin()), 700);
+        let mut panel = InfoPanel::new(&labels);
+        panel.lay_out(&mut type_setter, &theme, layout.scale);
+        let mut screen = SongSelect::new();
+        let list = Arc::new(SongList {
+            sets: vec![SetRow {
+                key: 1,
+                artist: "Artist".into(),
+                title: "Title".into(),
+                creator: "mapper".into(),
+                best_rank: [0; 2],
+                difficulties: vec![DifficultyRow::new(SearchSource::default())],
+            }],
+        });
+        let filter = SongFilter::for_list(&list);
+        screen.set_list(list, filter);
+        let mut scores = LocalScores::default();
+        for (i, slot) in scores.rows.iter_mut().enumerate().take(3) {
+            *slot = Some(row(1_234_567 * (i as u64 + 1)));
+        }
+        screen.set_details(Some(details(Some(scores))));
+        let snapshot = screen.snapshot();
+        panel.refresh(&mut type_setter, &theme, &layout, [10.0; 2], &snapshot);
+        let lines = std::cell::RefCell::new(Vec::new());
+        panel.push(
+            &mut type_setter,
+            &layout,
+            &theme,
+            &snapshot,
+            1.0,
+            0,
+            &mut |_, _, _| {},
+            &mut |line, x, y, _| {
+                lines
+                    .borrow_mut()
+                    .push((line.text.clone(), x, x + line.layout.width(), y));
+            },
+        );
+        let lines = lines.into_inner();
+        let dates: Vec<_> = lines.iter().filter(|l| l.0 == "2026-11-14").collect();
+        let points: Vec<_> = lines
+            .iter()
+            .filter(|l| l.0.contains(',') && l.0.chars().all(|c| c.is_ascii_digit() || c == ','))
+            .collect();
+        assert!(!points.is_empty(), "ui {ui} ru {ru}");
+        let pitch = layout.info_parts.rows[1].y - layout.info_parts.rows[0].y;
+        for d in &dates {
+            for p in &points {
+                if (d.3 - p.3).abs() < pitch / 2.0 {
+                    assert!(
+                        d.2 <= p.1 || p.2 <= d.1,
+                        "ui {ui} ru {ru}: {d:?} over {p:?}"
+                    );
+                }
+            }
+        }
+    }
+}
