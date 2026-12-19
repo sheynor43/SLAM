@@ -22,7 +22,7 @@ pub const XXXL: f32 = units(40.0);
 pub const GROUP_TRACKING: f32 = units(1.4);
 
 /// Settings use the panel's own optical sizes (ADR-0215).
-pub(super) mod settings {
+pub(crate) mod settings {
     use super::units;
 
     pub const TITLE: f32 = units(42.0);

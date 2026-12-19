@@ -131,6 +131,42 @@ fn the_pointer_selects_a_meter_and_the_wheel_over_it_changes_it() {
 }
 
 #[test]
+fn pill_layout_places_four_controls_in_one_horizontal_group() {
+    let theme = Theme::default();
+    let layout = VolumeLayout::new(Edge::Bottom, MeterStyle::Pill, 1920.0, 1080.0, &theme);
+    let order = [
+        Meter::Master,
+        Meter::Hitsounds,
+        Meter::Effects,
+        Meter::Music,
+    ];
+    assert!(order.windows(2).all(|pair| {
+        let a = layout.meters[pair[0].index()].card;
+        let b = layout.meters[pair[1].index()].card;
+        (a.y - b.y).abs() < 0.1 && b.x >= a.x + a.width
+    }));
+    assert!(
+        layout.meters[Meter::Master.index()].card.width
+            > layout.meters[Meter::Music.index()].card.width
+    );
+    for (index, meter) in Meter::ALL.into_iter().enumerate() {
+        let centre = layout.meters[index].card.centre();
+        let mut mixer = VolumeMixer::new();
+        mixer.show(MS);
+        assert!(mixer.wheel_over(
+            &mut levels(),
+            1.0,
+            false,
+            centre[0],
+            centre[1],
+            &layout,
+            2 * MS,
+        ));
+        assert_eq!(mixer.selected(), meter);
+    }
+}
+
+#[test]
 fn it_hides_after_a_second_but_not_under_the_pointer() {
     let theme = Theme::default();
     let layout = VolumeLayout::new(Edge::Left, MeterStyle::Arc, 1366.0, 768.0, &theme);
@@ -274,6 +310,7 @@ fn the_view_draws_nothing_once_hidden_and_stays_in_its_budget() {
     let registry = Arc::new(FontRegistry::with_builtin());
     let labels = VolumeLabels {
         meters: ["HITSOUNDS", "EFFECTS", "MASTER", "MUSIC"].map(String::from),
+        pill_meters: ["Hit", "FX", "Master", "Music"].map(String::from),
         max: "MAX".into(),
         muted: "MUTED".into(),
     };
@@ -411,4 +448,31 @@ fn a_resting_pointer_keeps_the_overlay_up_without_selecting() {
     assert!(m.visible());
     m.tick(8000 * MS);
     assert!(!m.visible());
+}
+
+#[test]
+fn redesigned_rings_change_size_and_hit_regions_with_selection() {
+    let theme = Theme::default();
+    let mut mixer = VolumeMixer::new();
+    mixer.set_animation(&theme);
+    mixer.show(MS);
+    let before = mixer.redesigned_layout(OverlayStyle::Rings, 1920.0, 1080.0, &theme, 300 * MS);
+    assert!(
+        before.meters[Meter::Master.index()].gauge.width
+            > before.meters[Meter::Music.index()].gauge.width
+    );
+    let [x, y] = before.meters[Meter::Music.index()].gauge.centre();
+    mixer.pointer(x, y, &before, 300 * MS);
+    let after = mixer.redesigned_layout(OverlayStyle::Rings, 1920.0, 1080.0, &theme, 600 * MS);
+    assert!(
+        after.meters[Meter::Music.index()].gauge.width
+            > after.meters[Meter::Master.index()].gauge.width
+    );
+    let [x, y] = after.meters[Meter::Music.index()].gauge.centre();
+    assert_eq!(after.meter_at(x, y), Some(Meter::Music));
+    let pill = mixer.redesigned_layout(OverlayStyle::Pill, 1920.0, 1080.0, &theme, 600 * MS);
+    assert!(
+        pill.meters[Meter::Music.index()].gauge.width
+            > pill.meters[Meter::Effects.index()].gauge.width + 100.0
+    );
 }

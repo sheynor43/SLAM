@@ -38,7 +38,7 @@ use crate::shell::language::{InterfaceViews, interface_views};
 use crate::shell::{Rows, SECTIONS};
 use slam_osu::RulesProfile;
 
-pub const USAGE: &str = "usage: slam-app ui-preview --out DIR [--size WxH] [--any-renderer] [--skin DIR] [--language LANG]";
+pub const USAGE: &str = "usage: slam-app ui-preview --out DIR [--size WxH] [--any-renderer] [--skin DIR] [--language LANG] [--prefix NAME]";
 
 /// Size of the previews unless given.
 pub const DEFAULT_SIZE: (u32, u32) = (1280, 720);
@@ -57,6 +57,7 @@ pub struct Options {
     /// A skin folder: the `results-stable` scenes are drawn with its ranking images.
     pub skin: Option<PathBuf>,
     pub language: String,
+    pub prefixes: Vec<String>,
 }
 
 impl Options {
@@ -64,6 +65,7 @@ impl Options {
     pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Options, String> {
         let mut args = args.into_iter();
         let mut language = slam_ui::i18n::FALLBACK_LANGUAGE.to_owned();
+        let mut prefixes = Vec::new();
         let (mut out, mut size, mut any_renderer, mut skin) = (None, DEFAULT_SIZE, false, None);
         while let Some(arg) = args.next() {
             let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -73,6 +75,7 @@ impl Options {
                 "--any-renderer" => any_renderer = true,
                 "--language" => language = value()?,
                 "--skin" => skin = Some(PathBuf::from(value()?)),
+                "--prefix" => prefixes.push(value()?),
                 other => return Err(format!("unknown argument {other}")),
             }
         }
@@ -82,6 +85,7 @@ impl Options {
             any_renderer,
             skin,
             language,
+            prefixes,
         })
     }
 }
@@ -94,7 +98,11 @@ pub fn run(options: &Options) -> Result<(), String> {
         options.any_renderer,
         options.skin.as_deref(),
         &options.language,
+        &options.prefixes,
     )?;
+    if frames.is_empty() {
+        return Err("no matching preview scenes".into());
+    }
     for (name, frame) in frames {
         let path = options.out.join(format!("{name}.png"));
         frame.write_png(&path)?;
@@ -116,6 +124,21 @@ enum Scene {
     Mods,
     /// The replay toast over the song select, hovered (ADR-0154).
     Toast,
+    ToastLong,
+    ToastOpening,
+    ToastSwipe,
+    ToastBadgePulse,
+    Notifications {
+        empty: bool,
+        opening_ms: Option<u64>,
+        scroll: f32,
+        swipe: bool,
+    },
+    RedesignedVolume {
+        pill: bool,
+        music: bool,
+        muted: bool,
+    },
     SongSelect {
         effects: bool,
     },
@@ -144,7 +167,7 @@ impl Scene {
 }
 
 /// The names of the PNGs and what they show, in the order they are drawn.
-const SCENES: [(&str, Scene); 20] = [
+const SCENES: &[(&str, Scene)] = &[
     (
         "menu-logo",
         Scene::Menu {
@@ -169,6 +192,95 @@ const SCENES: [(&str, Scene); 20] = [
     ("song-select", Scene::SongSelect { effects: true }),
     ("mods", Scene::Mods),
     ("toast", Scene::Toast),
+    ("toast-long", Scene::ToastLong),
+    ("toast-opening", Scene::ToastOpening),
+    ("toast-swipe", Scene::ToastSwipe),
+    ("toast-badge-pulse", Scene::ToastBadgePulse),
+    (
+        "notifications",
+        Scene::Notifications {
+            empty: false,
+            opening_ms: None,
+            scroll: 0.0,
+            swipe: false,
+        },
+    ),
+    (
+        "notifications-opening",
+        Scene::Notifications {
+            empty: false,
+            opening_ms: Some(155),
+            scroll: 0.0,
+            swipe: false,
+        },
+    ),
+    (
+        "notifications-empty",
+        Scene::Notifications {
+            empty: true,
+            opening_ms: None,
+            scroll: 0.0,
+            swipe: false,
+        },
+    ),
+    (
+        "notifications-scrolled",
+        Scene::Notifications {
+            empty: false,
+            opening_ms: None,
+            scroll: 200.0,
+            swipe: false,
+        },
+    ),
+    (
+        "notifications-swipe",
+        Scene::Notifications {
+            empty: false,
+            opening_ms: None,
+            scroll: 0.0,
+            swipe: true,
+        },
+    ),
+    (
+        "volume-rings",
+        Scene::RedesignedVolume {
+            pill: false,
+            music: false,
+            muted: false,
+        },
+    ),
+    (
+        "volume-rings-music",
+        Scene::RedesignedVolume {
+            pill: false,
+            music: true,
+            muted: false,
+        },
+    ),
+    (
+        "volume-rings-muted",
+        Scene::RedesignedVolume {
+            pill: false,
+            music: false,
+            muted: true,
+        },
+    ),
+    (
+        "volume-pill-idle",
+        Scene::RedesignedVolume {
+            pill: true,
+            music: false,
+            muted: false,
+        },
+    ),
+    (
+        "volume-pill",
+        Scene::RedesignedVolume {
+            pill: true,
+            music: true,
+            muted: false,
+        },
+    ),
     (
         "song-select-noeffects",
         Scene::SongSelect { effects: false },
@@ -255,7 +367,13 @@ pub fn render_with(
     any_renderer: bool,
     skin: Option<&Path>,
 ) -> Result<Vec<(&'static str, Frame)>, String> {
-    render_language(size, any_renderer, skin, slam_ui::i18n::FALLBACK_LANGUAGE)
+    render_language(
+        size,
+        any_renderer,
+        skin,
+        slam_ui::i18n::FALLBACK_LANGUAGE,
+        &[],
+    )
 }
 
 fn render_language(
@@ -263,12 +381,14 @@ fn render_language(
     any_renderer: bool,
     skin: Option<&Path>,
     language: &str,
+    prefixes: &[String],
 ) -> Result<Vec<(&'static str, Frame)>, String> {
     let localizer = Localizer::builtin().map_err(|e| e.to_string())?;
     localizer
         .set_language(language)
         .map_err(|e| e.to_string())?;
     let skin = skin.map(Path::to_path_buf);
+    let prefixes = prefixes.to_vec();
     let extent = Extent::new(size.0, size.1);
     with_headless_gl(size, move |device| {
         let driver = device.driver_info();
@@ -278,7 +398,14 @@ fn render_language(
             ));
         }
         let mut gpu = Gpu::new(device)?;
-        let frames = draw_scenes(device, &mut gpu, extent, skin.as_deref(), &localizer);
+        let frames = draw_scenes(
+            device,
+            &mut gpu,
+            extent,
+            skin.as_deref(),
+            &localizer,
+            &prefixes,
+        );
         gpu.destroy(device);
         frames
     })
@@ -290,6 +417,7 @@ fn draw_scenes(
     size: Extent,
     skin: Option<&Path>,
     localizer: &Localizer,
+    prefixes: &[String],
 ) -> Result<Vec<(&'static str, Frame)>, String> {
     let mut state = State::new(device, size, localizer)?;
     if let Some(dir) = skin {
@@ -299,6 +427,9 @@ fn draw_scenes(
     let has_skin = state.stable.is_some();
     SCENES
         .iter()
+        .filter(|(name, _)| {
+            prefixes.is_empty() || prefixes.iter().any(|prefix| name.starts_with(prefix))
+        })
         .filter(|(name, scene)| {
             let skipped = scene.needs_skin() && !has_skin;
             if skipped {
@@ -339,6 +470,11 @@ struct State {
     stable: Option<(RankingView, RankingSkin, TextureRequests)>,
     results_en: Option<String>,
     results_extra: slam_ui::results::ResultsExtra,
+    notifications: slam_ui::notifications::NotificationContent,
+    notifications_empty: slam_ui::notifications::NotificationContent,
+    notifications_long: slam_ui::notifications::NotificationContent,
+    toast_long: slam_ui::toast::ToastText,
+    toast_long_height: u16,
 }
 
 impl State {
@@ -368,6 +504,24 @@ impl State {
             (mode, corner, view)
         })
         .into();
+        let notifications =
+            sample_notifications(Arc::clone(&registry), localizer, &theme, size, false, false);
+        let notifications_empty =
+            sample_notifications(Arc::clone(&registry), localizer, &theme, size, true, false);
+        let notifications_long =
+            sample_notifications(Arc::clone(&registry), localizer, &theme, size, false, true);
+        let toast_long = slam_ui::toast::ToastText {
+            key: 1,
+            text: Arc::from(
+                "slam-screenshot-with-a-very-long-beatmap-name-and-difficulty-2026-12-18_09-45-20.jpg",
+            ),
+        };
+        let toast_long_height = slam_ui::toast::content_height(
+            Arc::clone(&registry),
+            &theme,
+            &localizer.format("toast-screenshot-saved", None),
+            &toast_long.text,
+        );
         let glyphs = glyph_atlas(registry, &GlyphAtlasConfig::new(device.limits()))
             .map_err(|e| e.to_string())?;
         Ok(State {
@@ -384,6 +538,11 @@ impl State {
             stable: None,
             results_en: Some(early_text(localizer)),
             results_extra: sample_extra(localizer),
+            notifications,
+            notifications_empty,
+            notifications_long,
+            toast_long,
+            toast_long_height,
         })
     }
 
@@ -469,7 +628,11 @@ impl State {
                         .panel;
                 }
             }
-            Scene::Toast => {
+            Scene::Toast
+            | Scene::ToastLong
+            | Scene::ToastOpening
+            | Scene::ToastSwipe
+            | Scene::ToastBadgePulse => {
                 self.views.song_select.push(
                     &mut self.shapes,
                     &mut self.text,
@@ -484,23 +647,197 @@ impl State {
                         ..Thumbs::OFF
                     },
                 );
+                let badge_age = match scene {
+                    Scene::ToastOpening => Some(60_000_000),
+                    Scene::ToastBadgePulse => Some(800_000_000),
+                    _ => None,
+                };
+                let badge = badge_age.map(|age| {
+                    let theme = &self.views.theme;
+                    let mut badge = slam_ui::toolbar::NotificationBadge::default();
+                    badge.note_arrival();
+                    badge.update(1, NOW_NS - age, theme);
+                    badge.update(1, NOW_NS, theme)
+                });
+                self.views.toolbar.push(
+                    &mut self.shapes,
+                    &mut self.text,
+                    &mut self.glyphs,
+                    &mut self.views.settings,
+                    &slam_ui::toolbar::ToolbarFrame {
+                        visible: true,
+                        unread_notifications: 1,
+                        notification_badge: badge,
+                        ..Default::default()
+                    },
+                    &Default::default(),
+                    &Default::default(),
+                    width,
+                    height,
+                    NOW_NS,
+                    white,
+                );
+                split = Some((self.shapes.len() as u32, self.text.len() as u32));
+                let long = matches!(scene, Scene::ToastLong);
+                let opening = matches!(scene, Scene::ToastOpening);
+                let swiping = matches!(scene, Scene::ToastSwipe);
                 let frame = slam_ui::toast::ToastFrame {
                     visible: true,
-                    since_ns: 1,
-                    hover: true,
-                    variant: slam_ui::toast::REPLAY_SAVED,
-                    dynamic: false,
+                    since_ns: if opening {
+                        5_000_000_000 - 60_000_000
+                    } else {
+                        1
+                    },
+                    drag_x: if swiping { height * 0.12 } else { 0.0 },
+                    hover: !swiping,
+                    variant: if long {
+                        crate::import::TOAST_SCREENSHOT_SAVED
+                    } else {
+                        slam_ui::toast::REPLAY_SAVED
+                    },
+                    dynamic: long,
+                    action: long,
+                    success: true,
+                    content_height: if long { self.toast_long_height } else { 0 },
+                    icon: long.then_some(slam_text::Icon::Monitor),
                     ..Default::default()
                 };
+                let empty = slam_ui::toast::ToastText::default();
                 self.views.toast.push(
                     &mut self.shapes,
                     &mut self.text,
                     &mut self.glyphs,
                     &frame,
-                    &slam_ui::toast::ToastText::default(),
+                    if long { &self.toast_long } else { &empty },
                     width,
                     height,
                     5_000_000_000,
+                    white,
+                );
+            }
+            Scene::Notifications {
+                empty,
+                opening_ms,
+                scroll,
+                swipe,
+            } => {
+                self.views.song_select.push(
+                    &mut self.shapes,
+                    &mut self.text,
+                    &mut self.glyphs,
+                    width,
+                    height,
+                    &self.song_select.snapshot(),
+                    Pose::SHOWN,
+                    white,
+                    Thumbs {
+                        logo: gpu.logo.as_ref(),
+                        ..Thumbs::OFF
+                    },
+                );
+                let content = if empty {
+                    &self.notifications_empty
+                } else if scroll > 0.0 {
+                    &self.notifications_long
+                } else {
+                    &self.notifications
+                };
+                let mut panel = slam_ui::notifications::NotificationPanel::new();
+                let opened_at = opening_ms.map_or(0, |ms| NOW_NS - ms * 1_000_000);
+                panel.open(opened_at, &self.views.theme);
+                panel.replace_content(None, content, opened_at, &self.views.theme);
+                panel.wheel(
+                    -scroll * height / 1080.0,
+                    content,
+                    opened_at,
+                    &self.views.theme,
+                );
+                let mut frame = panel.frame(NOW_NS, &self.views.theme, content);
+                let offset = content.screen_offset(&frame, &self.views.theme, width) * width;
+                let move_screen =
+                    slam_render::sprite::Affine::about([0.0; 2], 1.0, 0.0, [offset, 0.0]);
+                self.shapes.transform_from(0, &move_screen, [1.0; 4]);
+                self.text.transform_from(0, &move_screen, [1.0; 4]);
+                let toolbar = slam_ui::toolbar::ToolbarFrame {
+                    visible: true,
+                    notifications_open: true,
+                    unread_notifications: if opening_ms.is_some() {
+                        content.unread_count()
+                    } else {
+                        0
+                    },
+                    ..Default::default()
+                };
+                self.views.toolbar.push(
+                    &mut self.shapes,
+                    &mut self.text,
+                    &mut self.glyphs,
+                    &mut self.views.settings,
+                    &toolbar,
+                    &Default::default(),
+                    &Default::default(),
+                    width,
+                    height,
+                    NOW_NS,
+                    white,
+                );
+                split = Some((self.shapes.len() as u32, self.text.len() as u32));
+                if swipe {
+                    frame.rows[1].dx = height * 0.18;
+                    frame.rows[1].alpha = 0.8;
+                }
+                slam_ui::notifications::NotificationView::new(self.views.theme).push(
+                    &mut self.shapes,
+                    &mut self.text,
+                    &mut self.glyphs,
+                    &frame,
+                    content,
+                    NOW_NS,
+                    white,
+                );
+            }
+            Scene::RedesignedVolume { pill, music, muted } => {
+                use slam_ui::volume::{Edge, MeterStyle, VolumeMixer};
+                self.views.song_select.push(
+                    &mut self.shapes,
+                    &mut self.text,
+                    &mut self.glyphs,
+                    width,
+                    height,
+                    &self.song_select.snapshot(),
+                    Pose::SHOWN,
+                    white,
+                    Thumbs {
+                        logo: gpu.logo.as_ref(),
+                        ..Thumbs::OFF
+                    },
+                );
+                split = Some((self.shapes.len() as u32, self.text.len() as u32));
+                let mut mixer = VolumeMixer::new();
+                mixer.show(1);
+                if music {
+                    mixer.step_meter(true, 1_000_000);
+                }
+                if muted {
+                    mixer.toggle_mute(1_000_000);
+                }
+                let frame = mixer.frame(
+                    if pill { Edge::Top } else { Edge::Left },
+                    if pill {
+                        MeterStyle::Pill
+                    } else {
+                        MeterStyle::Rings
+                    },
+                    &[0.3, 0.3, 0.64, 0.3],
+                );
+                self.views.volume.push(
+                    &mut self.shapes,
+                    &mut self.text,
+                    &mut self.glyphs,
+                    &frame,
+                    width,
+                    height,
+                    NOW_NS,
                     white,
                 );
             }
@@ -625,6 +962,78 @@ impl State {
         }
         draw_layers(device, gpu, &self.shapes, &self.text, size, split)
     }
+}
+
+fn sample_notifications(
+    registry: Arc<FontRegistry>,
+    localizer: &Localizer,
+    theme: &Theme,
+    size: Extent,
+    empty: bool,
+    long: bool,
+) -> slam_ui::notifications::NotificationContent {
+    use slam_ui::notifications::{
+        NotificationContent, NotificationGroup as Group, NotificationItem,
+        NotificationKind as Kind, NotificationLabels,
+    };
+    let t = |key| localizer.format(key, None).into_owned();
+    let labels = NotificationLabels {
+        title: t("toolbar-notifications"),
+        clear: t("notification-clear-all"),
+        empty: t("notification-empty"),
+        groups: [
+            t("notification-in-progress"),
+            t("notification-today"),
+            t("notification-earlier"),
+        ],
+    };
+    let examples = [
+        (Group::InProgress, Kind::Info, "notification-importing", "812 / 1284".to_owned(), "", None, true, Some(0.64)),
+        (Group::Today, Kind::Success, "toast-screenshot-saved", "slam-2026-12-06_12-51-11.jpg".into(), "12:51", Some("toast-show-in-folder"), false, None),
+        (Group::Today, Kind::Warning, "update-toast-ready", t("update-toast-ready-hint"), "12:40", Some("settings-updates-restart-button"), false, None),
+        (Group::Today, Kind::Error, "skin-action-failed", "An extremely long file name — my favourite skin with an extended edition and all the variations.osk".into(), "12:12", None, false, None),
+        (Group::Earlier, Kind::Success, "import-skin-imported", "Rafis 2024".into(), "2026-12-05", None, true, None),
+        (Group::Earlier, Kind::Success, "toast-replay-saved", "Akina — Cat Loving [Normal] · S 95.14%".into(), "2026-12-04", Some("toast-show-in-folder"), true, None),
+    ];
+    let mut items: Vec<_> = if empty {
+        Vec::new()
+    } else {
+        examples
+            .into_iter()
+            .enumerate()
+            .map(
+                |(i, (group, kind, title, body, time, action, read, progress))| NotificationItem {
+                    id: i as u64 + 1,
+                    group,
+                    title: t(title),
+                    body,
+                    time: time.to_owned(),
+                    action: action.map(t),
+                    read,
+                    kind,
+                    icon: (title == "toast-screenshot-saved").then_some(slam_text::Icon::Monitor),
+                    progress,
+                },
+            )
+            .collect()
+    };
+    if long {
+        let example = items.last().expect("sample notice").clone();
+        items.extend((0..20).map(|i| NotificationItem {
+            id: 100 + i,
+            ..example.clone()
+        }));
+    }
+    let height = size.height as f32;
+    NotificationContent::prepare(
+        items,
+        labels,
+        registry,
+        theme,
+        size.width as f32,
+        height,
+        theme.toolbar_height * theme.scale(height),
+    )
 }
 
 /// The skin's ranking images of the folder `dir` over the default skin, uploaded: blocks
@@ -1026,6 +1435,19 @@ mod tests {
         assert_eq!(options.skin, None);
         assert_eq!(options.language, "en");
         assert_eq!(
+            parse(&[
+                "--out",
+                "d",
+                "--prefix",
+                "toast",
+                "--prefix",
+                "volume-rings"
+            ])
+            .unwrap()
+            .prefixes,
+            ["toast", "volume-rings"]
+        );
+        assert_eq!(
             parse(&["--out", "d", "--language", "ru"]).unwrap().language,
             "ru"
         );
@@ -1043,7 +1465,13 @@ mod tests {
     fn draws_every_preview() {
         let frames = render((640, 360), true).unwrap();
         // The stable scenes need a skin.
-        assert_eq!(frames.len(), SCENES.len() - 2);
+        assert_eq!(
+            frames.len(),
+            SCENES
+                .iter()
+                .filter(|(_, scene)| !scene.needs_skin())
+                .count()
+        );
         for (name, frame) in &frames {
             let first = &frame.pixels[..4];
             assert!(

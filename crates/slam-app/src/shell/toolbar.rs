@@ -31,7 +31,7 @@ pub struct MusicCommands {
 
 impl ShellState {
     /// Where the toolbar's parts are in the window.
-    fn toolbar_layout(&self) -> ToolbarLayout {
+    pub(super) fn toolbar_layout(&self) -> ToolbarLayout {
         self.toolbar_target_layout()
             .with_item_shift(self.toolbar_shift)
     }
@@ -114,7 +114,7 @@ impl ShellState {
     /// Whether this screen can show the toolbar: on the song select and the main menu, not in
     /// the play and not on the results (ADR-0178). Over the intro it comes in when the
     /// black starts to fade, with the menu, so it is there as the menu is.
-    fn toolbar_available(&self, now_ns: u64) -> bool {
+    pub(super) fn toolbar_available(&self, now_ns: u64) -> bool {
         let screen = !matches!(
             self.stack.top(),
             AppScreen::Play(_) | AppScreen::Results(_) | AppScreen::Loader(_)
@@ -134,7 +134,7 @@ impl ShellState {
                 || now_ns < self.toolbar_auto_until)
     }
 
-    fn toolbar_input_layout(&self) -> ToolbarLayout {
+    pub(super) fn toolbar_input_layout(&self) -> ToolbarLayout {
         let layout = self.toolbar_layout();
         if self.live_settings().general.toolbar_visibility == ToolbarVisibility::AutoHide {
             layout.shifted_y(-self.toolbar_slide.hidden_share() * layout.height())
@@ -153,7 +153,8 @@ impl ShellState {
         }
         let layout = self.toolbar_input_layout();
         let engaged = self.toolbar.holds_auto_hide(&layout)
-            || (self.toolbar_drag.is_some() && !self.settings_open());
+            || (self.toolbar_drag.is_some() && !self.settings_open())
+            || self.notifications.panel.is_open();
         let pointer = match &self.pointer {
             Some(pointer) => pointer
                 .position()
@@ -872,7 +873,7 @@ impl ShellState {
             }
             ToolbarEvent::OpenNotifications => {
                 self.close_popup();
-                // The notification centre supplies the unread count and handles this action.
+                self.toggle_notifications(now_ns);
             }
             ToolbarEvent::OpenPinMenu => {
                 self.close_popup();
@@ -1101,7 +1102,7 @@ impl ShellState {
             self.toolbar_pin_feedback = Some((row_index(row), now_ns));
         }
         self.refresh_pins();
-        self.toast.show_variant(variant, now_ns);
+        self.show_notice(variant, now_ns);
     }
 
     /// One tick of the toolbar: closes a popup the screen went from under, keeps the clock,
@@ -1173,6 +1174,13 @@ impl ShellState {
         frame.slide = slide;
         frame.follows = followed.is_some();
         frame.now_playing = self.now_playing;
+        frame.unread_notifications = self.notifications.history.unread();
+        frame.notification_badge = Some(self.notifications.badge.update(
+            frame.unread_notifications,
+            now_ns,
+            &self.theme,
+        ));
+        frame.notifications_open = self.notifications.panel.is_open();
         if self
             .toolbar_pin_pulse
             .is_some_and(|(_, since)| now_ns.saturating_sub(since) >= 1_000_000_000)

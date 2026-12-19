@@ -21,7 +21,7 @@ use slam_ui::toolbar::{
     DEFAULT_BLUR, DEFAULT_TRANSPARENCY, PinnedStyle, Repeat, ToolbarPlayer, ToolbarStyle,
     ToolbarVisibility,
 };
-use slam_ui::volume::{Edge, MeterStyle};
+use slam_ui::volume::OverlayStyle;
 
 use super::keys;
 use crate::backend::Renderer;
@@ -157,12 +157,9 @@ pub struct General {
     /// The interface colour scheme (ADR-0117).
     #[serde(serialize_with = "serialize_colour_scheme")]
     pub colour_scheme: ColourScheme,
-    /// The window edge the volume overlay stands at (ADR-0145).
+    /// The volume overlay's layout (ADR-0210).
     #[serde(serialize_with = "serialize_volume_overlay")]
-    pub volume_overlay: Edge,
-    /// How the volume overlay's meters show their level (ADR-0145).
-    #[serde(serialize_with = "serialize_volume_meter")]
-    pub volume_meter: MeterStyle,
+    pub volume_overlay: OverlayStyle,
     /// Scale of the menus, in `slam_ui::theme::UI_SCALE_RANGE` in steps of 0.05 (ADR-0118).
     #[serde(serialize_with = "serialize_scale")]
     pub menu_scale: f32,
@@ -294,8 +291,7 @@ impl Default for General {
             animation_speed: 1.0,
             show_hotkey_hints: true,
             colour_scheme: ColourScheme::default(),
-            volume_overlay: Edge::Left,
-            volume_meter: MeterStyle::Arc,
+            volume_overlay: OverlayStyle::Rings,
             menu_scale: 1.0,
             game_scale: 1.0,
             menu_background: MenuBackground::default(),
@@ -477,12 +473,8 @@ fn serialize_colour_scheme<S: Serializer>(
     serializer.serialize_str(scheme.name())
 }
 
-fn serialize_volume_overlay<S: Serializer>(edge: &Edge, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(edge.name())
-}
-
-fn serialize_volume_meter<S: Serializer>(
-    style: &MeterStyle,
+fn serialize_volume_overlay<S: Serializer>(
+    style: &OverlayStyle,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(style.name())

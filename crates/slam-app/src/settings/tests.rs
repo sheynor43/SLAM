@@ -12,7 +12,7 @@ use slam_play::{BackgroundSettings, FpsCorner};
 use slam_ui::cursor::CursorStyle;
 use slam_ui::theme::{Animations, ColourScheme};
 use slam_ui::toolbar::{PinnedStyle, ToolbarStyle};
-use slam_ui::volume::{Edge, MeterStyle};
+use slam_ui::volume::OverlayStyle;
 
 use super::dirs::{Os, resolve};
 use super::file::{self, LoadStatus};
@@ -1585,49 +1585,29 @@ fn the_interface_settings_default_and_read_by_name() {
 }
 
 #[test]
-fn the_volume_overlay_setting_round_trips_and_falls_back() {
-    assert_eq!(Settings::default().general.volume_overlay, Edge::Left);
-    let loaded = file::from_toml_str("[general]\nvolume_overlay = \"right\"\n");
+fn volume_overlay_setting_migrates_legacy_values_and_round_trips() {
+    assert_eq!(
+        Settings::default().general.volume_overlay,
+        OverlayStyle::Rings
+    );
+    let loaded = file::from_toml_str("[general]\nvolume_overlay = \"pill\"\n");
     assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
-    assert_eq!(loaded.settings.general.volume_overlay, Edge::Right);
+    assert_eq!(loaded.settings.general.volume_overlay, OverlayStyle::Pill);
     let text = file::to_toml_string(&loaded.settings).unwrap();
-    assert!(text.contains("volume_overlay = \"right\""), "{text}");
+    assert!(text.contains("volume_overlay = \"pill\""), "{text}");
+    assert!(!text.contains("volume_meter"), "{text}");
     assert_eq!(file::from_toml_str(&text).settings, loaded.settings);
+
+    for edge in ["left", "right", "top", "bottom"] {
+        let config = format!("[general]\nvolume_overlay = \"{edge}\"\nvolume_meter = \"column\"\n");
+        let loaded = file::from_toml_str(&config);
+        assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+        assert_eq!(loaded.settings.general.volume_overlay, OverlayStyle::Rings);
+    }
 
     let loaded = file::from_toml_str("[general]\nvolume_overlay = \"middle\"\n");
     assert_eq!(loaded.status, LoadStatus::Recovered);
-    assert_eq!(loaded.settings.general.volume_overlay, Edge::Left);
-    assert!(
-        loaded
-            .warnings
-            .iter()
-            .any(|w| w.starts_with("general.volume_overlay")),
-        "{:?}",
-        loaded.warnings
-    );
-}
-
-#[test]
-fn the_volume_meter_setting_round_trips_and_falls_back() {
-    assert_eq!(Settings::default().general.volume_meter, MeterStyle::Arc);
-    let loaded = file::from_toml_str("[general]\nvolume_meter = \"column\"\n");
-    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
-    assert_eq!(loaded.settings.general.volume_meter, MeterStyle::Column);
-    let text = file::to_toml_string(&loaded.settings).unwrap();
-    assert!(text.contains("volume_meter = \"column\""), "{text}");
-    assert_eq!(file::from_toml_str(&text).settings, loaded.settings);
-
-    let loaded = file::from_toml_str("[general]\nvolume_meter = \"dots\"\n");
-    assert_eq!(loaded.status, LoadStatus::Recovered);
-    assert_eq!(loaded.settings.general.volume_meter, MeterStyle::Arc);
-    assert!(
-        loaded
-            .warnings
-            .iter()
-            .any(|w| w.starts_with("general.volume_meter")),
-        "{:?}",
-        loaded.warnings
-    );
+    assert_eq!(loaded.settings.general.volume_overlay, OverlayStyle::Rings);
 }
 
 #[test]

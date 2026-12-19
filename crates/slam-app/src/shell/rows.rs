@@ -31,7 +31,7 @@ use slam_ui::settings_screen::icons::Icon;
 use slam_ui::song_select::DifficultyInfo;
 use slam_ui::theme::{Animations, ColourScheme, UI_SCALE_RANGE};
 use slam_ui::toolbar::{PinnedStyle, ToolbarPlayer, ToolbarStyle, ToolbarVisibility};
-use slam_ui::volume::{Edge, MeterStyle};
+use slam_ui::volume::OverlayStyle;
 use slam_ui::widgets::{ButtonIcon, MAX_SEGMENTS};
 
 /// Sections, in order; the keys of their names are in [`SECTION_KEYS`].
@@ -453,10 +453,8 @@ pub enum Row {
     MenuStyle,
     /// The interface colour scheme (ADR-0117).
     ColourScheme,
-    /// The window edge the volume overlay stands at (ADR-0145).
+    /// The volume overlay layout (ADR-0210).
     VolumeOverlay,
-    /// How the volume overlay's meters show their level (ADR-0145).
-    VolumeMeter,
     ToolbarEditorHelp,
     ToolbarEditor,
     /// Items dropped on the toolbar snap to a grid (ADR-0235).
@@ -661,7 +659,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 173] = [
+    pub const ALL: [Row; 172] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -719,7 +717,6 @@ impl Row {
         Row::MenuStyle,
         Row::ColourScheme,
         Row::VolumeOverlay,
-        Row::VolumeMeter,
         Row::ToolbarEditorHelp,
         Row::ToolbarEditor,
         Row::ToolbarGridSnap,
@@ -975,7 +972,6 @@ impl Row {
             Row::HighPrecisionMouse => Some("settings-input-high-precision-hint"),
             Row::MouseSideButtons => Some("settings-input-mouse-side-buttons-hint"),
             Row::VolumeOverlay => Some("settings-general-volume-overlay-hint"),
-            Row::VolumeMeter => Some("settings-general-volume-meter-hint"),
             Row::Design => Some("settings-general-design-hint"),
             Row::ToolbarGridSnap => Some("settings-toolbar-grid-snap-hint"),
             Row::ToolbarStyle => Some("settings-general-toolbar-style-hint"),
@@ -1144,11 +1140,9 @@ impl Row {
             | Row::WindowedSize
             | Row::MinimiseOnFocusLoss => "settings-group-window",
             Row::VideoDriver | Row::Renderer => "settings-group-renderer",
-            Row::Intro
-            | Row::MenuStyle
-            | Row::ColourScheme
-            | Row::VolumeOverlay
-            | Row::VolumeMeter => "settings-group-menu",
+            Row::Intro | Row::MenuStyle | Row::ColourScheme | Row::VolumeOverlay => {
+                "settings-group-menu"
+            }
             Row::ToolbarEditorHelp
             | Row::ToolbarEditor
             | Row::ToolbarGridSnap
@@ -1335,7 +1329,6 @@ impl Row {
             | Row::ToolbarResetLayout
             | Row::ColourScheme
             | Row::VolumeOverlay
-            | Row::VolumeMeter
             | Row::Effects
             | Row::ParallaxEnabled
             | Row::Parallax
@@ -1483,7 +1476,6 @@ impl Row {
             Row::Intro => "settings-general-intro",
             Row::ColourScheme => "settings-general-colour-scheme",
             Row::VolumeOverlay => "settings-general-volume-overlay",
-            Row::VolumeMeter => "settings-general-volume-meter",
             Row::ToolbarStyle => "settings-general-toolbar-style",
             Row::ToolbarVisibility => "settings-general-toolbar-visibility",
             Row::PinnedStyle => "settings-general-pinned-style",
@@ -2582,16 +2574,10 @@ impl Rows {
                     .position(|c| *c == s.general.colour_scheme),
             ),
             Row::VolumeOverlay => choice(
-                Edge::ALL.len(),
-                Edge::ALL
+                OverlayStyle::ALL.len(),
+                OverlayStyle::ALL
                     .iter()
-                    .position(|e| *e == s.general.volume_overlay),
-            ),
-            Row::VolumeMeter => choice(
-                MeterStyle::ALL.len(),
-                MeterStyle::ALL
-                    .iter()
-                    .position(|m| *m == s.general.volume_meter),
+                    .position(|style| *style == s.general.volume_overlay),
             ),
             Row::Animations => choice(
                 Animations::ALL.len(),
@@ -3288,13 +3274,8 @@ impl Rows {
                 }
             }
             (Row::VolumeOverlay, RowValue::Choice(i)) => {
-                if let Some(edge) = Edge::ALL.get(i) {
-                    settings.general.volume_overlay = *edge;
-                }
-            }
-            (Row::VolumeMeter, RowValue::Choice(i)) => {
-                if let Some(style) = MeterStyle::ALL.get(i) {
-                    settings.general.volume_meter = *style;
+                if let Some(style) = OverlayStyle::ALL.get(i) {
+                    settings.general.volume_overlay = *style;
                 }
             }
             (Row::Animations, RowValue::Choice(i)) => {
@@ -3657,11 +3638,7 @@ impl Rows {
                         .iter()
                         .map(|scheme| text(scheme.label_key()))
                         .collect(),
-                    Row::VolumeOverlay => Edge::ALL
-                        .iter()
-                        .map(|edge| text(edge.label_key()))
-                        .collect(),
-                    Row::VolumeMeter => MeterStyle::ALL
+                    Row::VolumeOverlay => OverlayStyle::ALL
                         .iter()
                         .map(|style| text(style.label_key()))
                         .collect(),
@@ -4849,25 +4826,14 @@ mod tests {
         assert_eq!(
             choice_kind(rows.specs(&s)[index(Row::VolumeOverlay)].kind),
             RowKind::Dropdown {
-                options: 4,
+                options: 2,
                 selected: 0
             }
         );
         rows.apply(&mut s, index(Row::VolumeOverlay), RowValue::Choice(1));
-        assert_eq!(s.general.volume_overlay, Edge::Right);
+        assert_eq!(s.general.volume_overlay, OverlayStyle::Pill);
         rows.apply(&mut s, index(Row::VolumeOverlay), RowValue::Choice(9));
-        assert_eq!(s.general.volume_overlay, Edge::Right);
-        assert_eq!(
-            choice_kind(rows.specs(&s)[index(Row::VolumeMeter)].kind),
-            RowKind::Dropdown {
-                options: 3,
-                selected: 0
-            }
-        );
-        rows.apply(&mut s, index(Row::VolumeMeter), RowValue::Choice(2));
-        assert_eq!(s.general.volume_meter, MeterStyle::Bar);
-        rows.apply(&mut s, index(Row::VolumeMeter), RowValue::Choice(9));
-        assert_eq!(s.general.volume_meter, MeterStyle::Bar);
+        assert_eq!(s.general.volume_overlay, OverlayStyle::Pill);
         rows.apply(&mut s, index(Row::MenuScale), RowValue::Slider(125.0));
         rows.apply(&mut s, index(Row::GameScale), RowValue::Slider(10.0));
         assert_eq!(s.general.menu_scale, 1.25);
@@ -5458,7 +5424,6 @@ mod tests {
         for row in [
             Row::ColourScheme,
             Row::VolumeOverlay,
-            Row::VolumeMeter,
             Row::MenuStyle,
             Row::MenuBackground,
             Row::MenuScale,
@@ -6079,7 +6044,6 @@ mod tests {
             Row::HighPrecisionMouse,
             Row::MouseSideButtons,
             Row::VolumeOverlay,
-            Row::VolumeMeter,
             Row::Design,
             Row::ToolbarStyle,
             Row::PinnedStyle,

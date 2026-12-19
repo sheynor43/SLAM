@@ -20,11 +20,43 @@ use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 use crate::anim::{Towards, ease_out_cubic, ease_out_expo, ease_out_quint, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter, push_centred};
-use crate::theme::{Theme, faded};
+use crate::theme::{Animations, Theme, faded};
+
+mod redesign;
 use crate::widgets::{push_left, push_right, push_shadow};
 
 /// Meters of the overlay.
 pub const METERS: usize = 4;
+
+/// Layout of the volume overlay (`general.volume_overlay`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum OverlayStyle {
+    #[default]
+    Rings,
+    Pill,
+}
+
+impl OverlayStyle {
+    pub const ALL: [OverlayStyle; 2] = [OverlayStyle::Rings, OverlayStyle::Pill];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            OverlayStyle::Rings => "rings",
+            OverlayStyle::Pill => "pill",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|style| style.name() == name)
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            OverlayStyle::Rings => "settings-general-volume-overlay-rings",
+            OverlayStyle::Pill => "settings-general-volume-overlay-pill",
+        }
+    }
+}
 /// Sparks' bursts kept: the oldest is replaced.
 pub const MAX_BURSTS: usize = 16;
 /// Sparks of one burst at most, whatever the theme asks.
@@ -159,6 +191,8 @@ pub struct VolumeFrame {
     /// When `visible` last changed.
     pub since_ns: u64,
     pub selected: Meter,
+    selection_from: [f32; METERS],
+    selection_since_ns: u64,
     pub levels: [f32; METERS],
     pub muted: bool,
     pub bursts: [Burst; MAX_BURSTS],
@@ -172,6 +206,9 @@ pub struct VolumeMixer {
     /// The last change, pointer movement over the overlay or the pointer leaving it.
     active_ns: u64,
     selected: Meter,
+    selection_from: [f32; METERS],
+    selection_since_ns: u64,
+    selection_duration_ns: u64,
     hovered: bool,
     /// The pointer moved at least once: before, its place is unknown and nothing hovers.
     pointer_known: bool,
@@ -195,6 +232,8 @@ impl VolumeMixer {
     pub fn new() -> VolumeMixer {
         VolumeMixer {
             acceleration: [1.0; METERS],
+            selection_from: [0.0, 0.0, 1.0, 0.0],
+            selection_duration_ns: 200_000_000,
             ..VolumeMixer::default()
         }
     }
@@ -218,6 +257,8 @@ impl VolumeMixer {
             self.visible = true;
             self.since_ns = now_ns;
             self.selected = Meter::Master;
+            self.selection_from = [0.0, 0.0, 1.0, 0.0];
+            self.selection_since_ns = now_ns;
         }
         self.active_ns = now_ns;
     }
@@ -254,7 +295,7 @@ impl VolumeMixer {
         let Some(meter) = layout.meter_at(x, y) else {
             return false;
         };
-        self.select(meter);
+        self.select(meter, now_ns);
         self.active_ns = now_ns;
         self.change(levels, meter, amount, precise, now_ns);
         true
@@ -272,7 +313,7 @@ impl VolumeMixer {
         } else {
             (i + METERS - 1) % METERS
         };
-        self.select(Meter::ALL[next]);
+        self.select(Meter::ALL[next], now_ns);
         self.active_ns = now_ns;
         true
     }
@@ -298,7 +339,7 @@ impl VolumeMixer {
         }
         self.hovered = over;
         if let Some(meter) = layout.meter_at(x, y) {
-            self.select(meter);
+            self.select(meter, now_ns);
         }
     }
 
@@ -348,14 +389,69 @@ impl VolumeMixer {
             visible: self.visible,
             since_ns: self.since_ns,
             selected: self.selected,
+            selection_from: self.selection_from,
+            selection_since_ns: self.selection_since_ns,
             levels: levels.map(|l| l as f32),
             muted: self.muted,
             bursts: self.bursts,
         }
     }
 
-    fn select(&mut self, meter: Meter) {
-        self.selected = meter;
+    fn select(&mut self, meter: Meter, now_ns: u64) {
+        if self.selected != meter {
+            self.selection_from = redesign::selection(
+                self.selected,
+                self.selection_from,
+                self.selection_since_ns,
+                now_ns,
+                self.selection_duration_ns,
+            );
+            self.selection_since_ns = now_ns;
+            self.selected = meter;
+        }
+    }
+
+    pub fn set_animation(&mut self, theme: &Theme) {
+        self.selection_duration_ns = redesign::selection_duration(theme);
+    }
+
+    pub fn redesigned_layout(
+        &self,
+        style: OverlayStyle,
+        width: f32,
+        height: f32,
+        theme: &Theme,
+        now_ns: u64,
+    ) -> VolumeLayout {
+        let selection = redesign::selection(
+            self.selected,
+            self.selection_from,
+            self.selection_since_ns,
+            now_ns,
+            redesign::selection_duration(theme),
+        );
+        let mut layout = redesign::layout(style, width, height, theme, selection);
+        if self.visible && theme.animations == Animations::Full {
+            let shown = ease_out_quint(progress(
+                self.since_ns,
+                now_ns,
+                Theme::ns(theme.volume_in_ms),
+            ));
+            let [dx, dy] = layout.shift(1.0 - shown);
+            let moved = |rect: Rect| Rect {
+                x: rect.x + dx,
+                y: rect.y + dy,
+                ..rect
+            };
+            for parts in &mut layout.meters {
+                parts.card = moved(parts.card);
+                parts.gauge = moved(parts.gauge);
+                parts.value = moved(parts.value);
+                parts.label = moved(parts.label);
+            }
+            layout.bounds = moved(layout.bounds);
+        }
+        layout
     }
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Overlays/Volume/VolumeMeter.cs
@@ -445,6 +541,10 @@ pub enum MeterStyle {
     Column,
     /// A bar filling rightwards under the label and the value.
     Bar,
+    /// Four rings on the left, with the selected ring enlarged (ADR-0210).
+    Rings,
+    /// A compact pill below the toolbar (ADR-0210).
+    Pill,
 }
 
 impl MeterStyle {
@@ -456,6 +556,8 @@ impl MeterStyle {
             MeterStyle::Arc => "arc",
             MeterStyle::Column => "column",
             MeterStyle::Bar => "bar",
+            MeterStyle::Rings => "rings",
+            MeterStyle::Pill => "pill",
         }
     }
 
@@ -469,6 +571,8 @@ impl MeterStyle {
             MeterStyle::Arc => "settings-general-volume-meter-arc",
             MeterStyle::Column => "settings-general-volume-meter-column",
             MeterStyle::Bar => "settings-general-volume-meter-bar",
+            MeterStyle::Rings => "settings-general-volume-overlay-rings",
+            MeterStyle::Pill => "settings-general-volume-overlay-pill",
         }
     }
 }
@@ -518,6 +622,19 @@ impl VolumeLayout {
         height: f32,
         theme: &Theme,
     ) -> VolumeLayout {
+        if matches!(style, MeterStyle::Rings | MeterStyle::Pill) {
+            return redesign::layout(
+                if style == MeterStyle::Rings {
+                    OverlayStyle::Rings
+                } else {
+                    OverlayStyle::Pill
+                },
+                width,
+                height,
+                theme,
+                [0.0, 0.0, 1.0, 0.0],
+            );
+        }
         let scale = theme.scale(height);
         let pad = theme.volume_card_pad * scale;
         let gap = theme.volume_gap * scale;
@@ -621,6 +738,7 @@ impl VolumeLayout {
                         value_size: small_value,
                     }
                 }
+                MeterStyle::Rings | MeterStyle::Pill => unreachable!("handled above"),
             }
         });
         let vertical = edge.vertical();
@@ -727,6 +845,8 @@ impl VolumeLayout {
 pub struct VolumeLabels {
     /// In [`Meter::ALL`] order.
     pub meters: [String; METERS],
+    /// Short labels for the pill.
+    pub pill_meters: [String; METERS],
     /// Shown for a full level.
     pub max: String,
     /// Shown on the master meter while muted.
@@ -737,6 +857,7 @@ pub struct VolumeLabels {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Shown {
     Percent(u8),
+    WithPercent(u8),
     Max,
     Muted,
 }
@@ -775,6 +896,7 @@ pub struct VolumeView {
     type_setter: Typesetter,
     scale: f32,
     labels: [Line; METERS],
+    pill_labels: [Line; METERS],
     values: [Line; METERS],
     /// What each value line shows, at which size.
     shown: [Option<(Shown, f32)>; METERS],
@@ -803,13 +925,14 @@ impl VolumeView {
                 .reserve(8 + labels.max.len().max(labels.muted.len()));
             line
         });
-        let mut charset = Line::new("0123456789");
+        let mut charset = Line::new("0123456789%");
         charset.text.push_str(&labels.max);
         charset.text.push_str(&labels.muted);
         let mut view = VolumeView {
             type_setter: Typesetter::new(registry, theme.font_weight),
             scale: 0.0,
             labels: std::array::from_fn(|i| Line::new(&labels.meters[i])),
+            pill_labels: std::array::from_fn(|i| Line::new(&labels.pill_meters[i])),
             values,
             shown: [None; METERS],
             max: labels.max.clone(),
@@ -841,10 +964,10 @@ impl VolumeView {
     pub fn lay_out_for(&mut self, _width: f32, height: f32) {
         self.lay_out(self.theme.scale(height));
         let scale = self.scale;
-        let longest = [self.max.len(), self.muted.len(), 3]
+        let longest = [self.max.len(), self.muted.len(), 4]
             .into_iter()
             .max()
-            .unwrap_or(3);
+            .unwrap_or(4);
         let size = self.theme.volume_value_size * scale;
         for line in &mut self.values {
             line.text.clear();
@@ -860,12 +983,20 @@ impl VolumeView {
     /// Asks `glyphs` for every glyph the overlay can show. Returns how many are not ready
     /// yet.
     pub fn request_glyphs(&self, glyphs: &mut GlyphCache) -> usize {
-        self.labels
+        let pending_text = self
+            .labels
             .iter()
+            .chain(&self.pill_labels)
             .chain(std::iter::once(&self.charset))
             .flat_map(|l| l.layout.glyphs())
             .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
-            .count()
+            .count();
+        let pending_icons = [slam_text::Icon::Audio, slam_text::Icon::AudioMuted]
+            .into_iter()
+            .flat_map(|icon| [GlyphKey::icon(icon, false), GlyphKey::icon(icon, true)])
+            .filter(|key| matches!(glyphs.glyph(*key), Glyph::Pending))
+            .count();
+        pending_text + pending_icons
     }
 
     fn lay_out(&mut self, scale: f32) {
@@ -873,6 +1004,10 @@ impl VolumeView {
         let label = self.theme.volume_label_size * scale;
         for line in &mut self.labels {
             self.type_setter.lay_out(line, label);
+        }
+        for line in &mut self.pill_labels {
+            self.type_setter
+                .lay_out(line, crate::theme::typography::MD * scale);
         }
         let value = self.theme.volume_value_size * scale;
         self.type_setter.lay_out(&mut self.charset, value);
@@ -890,6 +1025,9 @@ impl VolumeView {
         match shown {
             Shown::Percent(p) => {
                 let _ = write!(line.text, "{p}");
+            }
+            Shown::WithPercent(p) => {
+                let _ = write!(line.text, "{p}%");
             }
             Shown::Max => line.text.push_str(&self.max),
             Shown::Muted => line.text.push_str(&self.muted),
@@ -929,7 +1067,13 @@ impl VolumeView {
         self.started = true;
         // In it decelerates onto its place, out it eases away; it never passes its place,
         // so the shade stays on the edge.
-        let shown = if frame.visible {
+        let shown = if self.theme.animations == Animations::Off {
+            if frame.visible {
+                1.0
+            } else {
+                return;
+            }
+        } else if frame.visible {
             ease_out_quint(progress(
                 frame.since_ns,
                 now_ns,
@@ -944,12 +1088,22 @@ impl VolumeView {
         };
         let fade = shown;
         let theme = self.theme;
+        if matches!(frame.style, MeterStyle::Rings | MeterStyle::Pill) {
+            self.push_redesigned(
+                shapes, text, glyphs, frame, width, height, now_ns, white, shown,
+            );
+            return;
+        }
         let layout = VolumeLayout::new(frame.edge, frame.style, width, height, &theme);
         if layout.scale != self.scale {
             self.lay_out(layout.scale);
         }
         let s = layout.scale;
-        let shift = layout.shift(1.0 - shown);
+        let shift = if self.theme.animations == Animations::Full {
+            layout.shift(1.0 - shown)
+        } else {
+            [0.0, 0.0]
+        };
         self.push_backdrop(shapes, white, &layout, shift, fade);
         let pulse = 0.65
             + 0.35
@@ -1184,7 +1338,7 @@ impl VolumeView {
 /// (radians, counter-clockwise from the right, y up).
 fn gauge_tip(style: MeterStyle, gauge: &Rect, level: f32) -> ([f32; 2], f32) {
     match style {
-        MeterStyle::Arc => {
+        MeterStyle::Arc | MeterStyle::Rings => {
             let [cx, cy] = gauge.centre();
             let radius = gauge.width / 2.0;
             let angle = ARC_START - ARC_SWEEP * level;
@@ -1200,7 +1354,7 @@ fn gauge_tip(style: MeterStyle, gauge: &Rect, level: f32) -> ([f32; 2], f32) {
             ],
             std::f32::consts::FRAC_PI_2,
         ),
-        MeterStyle::Bar => (
+        MeterStyle::Bar | MeterStyle::Pill => (
             [gauge.x + gauge.width * level, gauge.y + gauge.height / 2.0],
             0.0,
         ),
@@ -1222,13 +1376,17 @@ fn push_gauge(
     full: bool,
     fade: f32,
 ) {
-    let track = faded(
-        Color {
-            a: theme.volume_track_alpha,
-            ..lit
-        },
-        fade,
-    );
+    let track = if style == MeterStyle::Rings {
+        faded(theme.bg[4], fade)
+    } else {
+        faded(
+            Color {
+                a: theme.volume_track_alpha,
+                ..lit
+            },
+            fade,
+        )
+    };
     let shape = |r: Rect, radius: f32, colour: Color| Shape {
         radius,
         ..Shape::new(
@@ -1240,18 +1398,26 @@ fn push_gauge(
         )
     };
     match style {
-        MeterStyle::Arc => {
+        MeterStyle::Arc | MeterStyle::Rings => {
             let d = gauge.width;
-            let stroke = d * theme.volume_stroke;
+            let stroke = d * if style == MeterStyle::Rings {
+                0.055
+            } else {
+                theme.volume_stroke
+            };
             // The track: a whole ring, outlined.
             let ring = Shape {
                 outline: stroke,
                 ..shape(*gauge, d / 2.0, track)
             };
             shapes.push_shape(&ring);
-            if full && glow > 0.0 {
+            if (full || style == MeterStyle::Rings) && glow > 0.0 {
                 shapes.push_shape(&Shape {
-                    outline: 0.0,
+                    outline: if style == MeterStyle::Rings {
+                        stroke
+                    } else {
+                        0.0
+                    },
                     glow: stroke * 1.6,
                     blend: Blend::Additive,
                     colour: faded(lit, fade * glow * 0.7),
@@ -1286,7 +1452,7 @@ fn push_gauge(
                 });
             }
         }
-        MeterStyle::Column | MeterStyle::Bar => {
+        MeterStyle::Column | MeterStyle::Bar | MeterStyle::Pill => {
             let vertical = style == MeterStyle::Column;
             let round = gauge.width.min(gauge.height) / 2.0;
             shapes.push_shape(&shape(*gauge, round, track));

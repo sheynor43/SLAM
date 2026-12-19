@@ -2,8 +2,6 @@
 //! sent to the `slam-file-assoc` thread (`crate::file_assoc`) and the toasts of its answers.
 //! The registry and the XDG tools are never touched on this thread.
 
-use std::sync::Arc;
-
 use super::{AppScreen, ShellState};
 use crate::file_assoc::{FileAssocLink, Job, Outcome};
 
@@ -41,6 +39,10 @@ impl ShellState {
         }
     }
 
+    pub(super) fn notification_assoc_offer(&self) -> bool {
+        self.assoc.link.is_some() && !self.settings.general.file_associations
+    }
+
     /// A press on the offer toast: turns the setting on, in an open panel's draft too, saves
     /// it and registers. Returns whether it did.
     pub(super) fn accept_file_assoc_offer(&mut self) -> bool {
@@ -68,33 +70,20 @@ impl ShellState {
         }
         if self.assoc.offer_due && !matches!(self.stack.top(), AppScreen::Play(_)) {
             self.assoc.offer_due = false;
-            self.toast
-                .show_variant(crate::import::TOAST_ASSOC_OFFER, now_ns);
+            self.show_notice(crate::import::TOAST_ASSOC_OFFER, now_ns);
             // Shown once, whatever the player does with it.
             for settings in std::iter::once(&mut self.settings).chain(self.editing.as_mut()) {
                 settings.general.file_associations_offered = true;
             }
             self.save_request = Some(Box::new(self.settings.clone()));
         }
-        let Some(link) = &self.assoc.link else {
-            return;
-        };
-        while let Some(outcome) = link.poll() {
+        while let Some(outcome) = self.assoc.link.as_ref().and_then(|link| link.poll()) {
             match outcome {
-                Outcome::Registered => self
-                    .toast
-                    .show_variant(crate::import::TOAST_ASSOC_ON, now_ns),
-                Outcome::Unregistered => self
-                    .toast
-                    .show_variant(crate::import::TOAST_ASSOC_OFF, now_ns),
+                Outcome::Registered => self.show_notice(crate::import::TOAST_ASSOC_ON, now_ns),
+                Outcome::Unregistered => self.show_notice(crate::import::TOAST_ASSOC_OFF, now_ns),
                 Outcome::Failed(reason) => {
                     tracing::warn!("file associations: {reason}");
-                    self.toast_text = slam_ui::toast::ToastText {
-                        key: self.toast_text.key.wrapping_add(1),
-                        text: Arc::from(reason.as_str()),
-                    };
-                    self.toast
-                        .show_dynamic(crate::import::TOAST_ASSOC_FAILED, now_ns);
+                    self.show_dynamic_notice(crate::import::TOAST_ASSOC_FAILED, reason, now_ns);
                 }
                 Outcome::Healed | Outcome::Current => {}
             }
@@ -104,7 +93,7 @@ impl ShellState {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     use slam_ui::theme::Theme;
 

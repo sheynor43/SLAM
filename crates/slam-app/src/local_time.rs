@@ -42,6 +42,11 @@ pub fn minute_at(seconds: i64) -> u16 {
     (local.rem_euclid(86_400) / 60) as u16
 }
 
+/// The local calendar day containing the Unix time, in days from 1970-01-01.
+pub fn day_at(seconds: i64) -> i64 {
+    (seconds + utc_offset(seconds).unwrap_or(0)).div_euclid(86_400)
+}
+
 /// [`now_text`]'s format for the Unix time `seconds`.
 pub fn text_at(seconds: i64) -> String {
     match utc_offset(seconds) {

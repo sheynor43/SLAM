@@ -1,8 +1,6 @@
 //! The skin keys (ADR-0201): previous, next and random skin of the settings' skin list,
 //! on any screen the scope allows.
 
-use std::sync::Arc;
-
 use crate::settings::model::SkinHotkeyScope;
 
 use super::{ShellState, rows};
@@ -84,11 +82,7 @@ impl ShellState {
                     .map(|l| l.format("settings-option-default-skin", None).into_owned())
                     .unwrap_or_default()
             });
-            self.toast_text = slam_ui::toast::ToastText {
-                key: self.toast_text.key.wrapping_add(1),
-                text: Arc::from(shown),
-            };
-            self.toast.show_dynamic(crate::import::TOAST_SKIN, now_ns);
+            self.show_dynamic_notice(crate::import::TOAST_SKIN, shown, now_ns);
         }
     }
 
