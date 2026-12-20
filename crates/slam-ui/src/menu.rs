@@ -157,6 +157,7 @@ struct MenuMotion {
     stable_close: f64,
     stable_hover: f64,
     press: f64,
+    exit_fade_ns: u64,
     animations: Animations,
 }
 
@@ -181,6 +182,12 @@ impl MenuMotion {
             stable_close: f64::from(theme.menu_stable_close_ms),
             stable_hover: f64::from(theme.menu_stable_hover_ms),
             press: f64::from(theme.row_fade_ms),
+            // Fade the exit modal over the same interval as a large interface panel.
+            exit_fade_ns: if theme.animations == Animations::Off {
+                0
+            } else {
+                Theme::ns(theme.settings_panel_ms)
+            },
             animations: theme.animations,
         }
     }
@@ -244,6 +251,8 @@ pub struct MenuButton {
 pub struct ExitHoldSnapshot {
     pub(super) hold: HoldConfirm,
     pub(super) now_ns: u64,
+    /// Appearance of the modal, independent of the confirmation clock.
+    pub(super) opacity: f32,
 }
 
 /// What the draw side needs of the menu.
@@ -709,9 +718,15 @@ impl MainMenu {
             buttons,
             bar_alpha,
             play_press: self.press_progress(now_ns),
-            exit_hold: self
-                .exit_hold
-                .map(|(hold, _)| ExitHoldSnapshot { hold, now_ns }),
+            exit_hold: self.exit_hold.map(|(hold, started)| ExitHoldSnapshot {
+                hold,
+                now_ns,
+                opacity: ease_in_out_quad(crate::anim::progress(
+                    started,
+                    now_ns,
+                    self.motion.exit_fade_ns,
+                )),
+            }),
         }
     }
 

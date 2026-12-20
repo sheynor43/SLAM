@@ -466,17 +466,9 @@ pub(crate) fn push_slam(
         shape.radius = radius;
         shape
     };
-    let fill = with_alpha(mix(theme.bg[1], theme.bg[4], pose.hover), 0.92);
+    // A single, solid pill, without a separate backdrop or drop shadow.
+    let fill = mix(theme.bg[1], theme.bg[4], pose.hover);
     let pill = rounded(layout.pill, fill, layout.pill.height * 0.5);
-    if theme.effects && theme.shadow > 0.0 {
-        shapes.push_shape(&Shape {
-            colour: with_alpha(Color::BLACK, 0.48 * alpha * theme.shadow),
-            shadow: true,
-            glow: typography::units(22.0) * scale,
-            phase: typography::units(7.0) * scale,
-            ..pill
-        });
-    }
     shapes.push_shape(&pill);
     shapes.push_shape(&Shape {
         colour: with_alpha(theme.primary, alpha * (0.25 + 0.75 * pose.hover)),

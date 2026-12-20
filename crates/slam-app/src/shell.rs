@@ -7241,19 +7241,17 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             }
             match &layer.view {
                 ScreenView::Menu(menu) => {
-                    if menu.exit_hold.is_none() {
-                        self.menu.push(
-                            &mut self.shapes,
-                            &mut self.text,
-                            &mut self.glyphs,
-                            width,
-                            height,
-                            menu,
-                            layer.pose,
-                            r.white,
-                            r.logo.as_ref(),
-                        );
-                    }
+                    self.menu.push(
+                        &mut self.shapes,
+                        &mut self.text,
+                        &mut self.glyphs,
+                        width,
+                        height,
+                        menu,
+                        layer.pose,
+                        r.white,
+                        r.logo.as_ref(),
+                    );
                     // The buttons shift less than the background; hit-testing stays on
                     // the layout without it.
                     self.shapes

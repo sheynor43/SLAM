@@ -1144,8 +1144,7 @@ impl HudView {
                 snapshot.skip_progress,
             ),
             crate::skip::SkipStyle::Slam => {
-                let theme = slam_ui::theme::Theme::new(snapshot.menu.scheme, 1.0)
-                    .with_effects(snapshot.menu.effects);
+                let theme = slam_ui::theme::Theme::new(snapshot.menu.scheme, 1.0);
                 let layout = self.slam_skip_layout(snapshot, &pose);
                 crate::skip::push_slam(
                     shapes,

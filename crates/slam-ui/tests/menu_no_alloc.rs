@@ -145,6 +145,16 @@ fn views_push_without_allocating_once_warm() {
                 white,
                 Some(&art),
             );
+            menu.push_exit_hold(
+                &mut shapes,
+                &mut text,
+                glyphs,
+                width,
+                height,
+                snapshot,
+                pose.opacity,
+                white,
+            );
         };
     // Warm: the first frames at each size lay out and request glyphs (not allocation-free).
     frame(1280.0, 720.0, &snapshot, &mut glyphs);
@@ -157,10 +167,13 @@ fn views_push_without_allocating_once_warm() {
     });
     // Repeat with the exit confirmation, warmed including its glyphs.
     state.input(MenuInput::Escape { down: true }, &layout, 2400 * 1_000_000);
+    let opening = state.snapshot(&layout, 2525 * 1_000_000);
     let held = state.snapshot(&layout, 2800 * 1_000_000);
+    frame(1280.0, 720.0, &opening, &mut glyphs);
     frame(1280.0, 720.0, &held, &mut glyphs);
     assert_no_alloc(|| {
         for _ in 0..10 {
+            frame(1280.0, 720.0, &opening, &mut glyphs);
             frame(1280.0, 720.0, &held, &mut glyphs);
         }
     });

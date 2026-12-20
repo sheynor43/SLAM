@@ -116,7 +116,7 @@ enum MenuPreview {
     Idle,
     Open,
     Pressed,
-    HeldExit,
+    HeldExit { elapsed_ms: u64 },
 }
 
 /// What one preview shows.
@@ -201,10 +201,24 @@ const SCENES: &[(&str, Scene)] = &[
         },
     ),
     (
+        "menu-exit-opening-50",
+        Scene::Menu {
+            style: MenuStyle::Slam,
+            state: MenuPreview::HeldExit { elapsed_ms: 50 },
+        },
+    ),
+    (
+        "menu-exit-opening-125",
+        Scene::Menu {
+            style: MenuStyle::Slam,
+            state: MenuPreview::HeldExit { elapsed_ms: 125 },
+        },
+    ),
+    (
         "menu-exit-held",
         Scene::Menu {
             style: MenuStyle::Slam,
-            state: MenuPreview::HeldExit,
+            state: MenuPreview::HeldExit { elapsed_ms: 460 },
         },
     ),
     (
@@ -614,6 +628,19 @@ impl State {
                     white,
                     gpu.logo.as_ref(),
                 );
+                if snapshot.exit_hold.is_some() {
+                    split = Some((self.shapes.len() as u32, self.text.len() as u32));
+                    self.views.menu.push_exit_hold(
+                        &mut self.shapes,
+                        &mut self.text,
+                        &mut self.glyphs,
+                        width,
+                        height,
+                        &snapshot,
+                        1.0,
+                        white,
+                    );
+                }
             }
             Scene::SongSelect { effects } => {
                 let views = if effects {
@@ -1475,7 +1502,7 @@ fn sample_menu(
             spectrum: Some(&spectrum),
         };
         menu.tick(ms * MS, &audio, theme.effects);
-        if matches!(state, MenuPreview::HeldExit) && ms == 1500 {
+        if matches!(state, MenuPreview::HeldExit { elapsed_ms } if ms == end - elapsed_ms) {
             menu.input(MenuInput::Escape { down: true }, &layout, ms * MS);
         } else if matches!(state, MenuPreview::Pressed) && ms == 1890 {
             let [x, y] = menu.snapshot(&layout, ms * MS).buttons[0].rect.centre();

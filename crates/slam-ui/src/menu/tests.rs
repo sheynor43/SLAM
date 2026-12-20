@@ -268,7 +268,11 @@ fn escape_hold_confirms_only_after_its_duration_and_cancel_stays_in_menu() {
         press(&mut menu, MenuInput::Escape { down: true }, 2000),
         None
     );
-    assert!(menu.snapshot(&layout(), 2300 * MS).exit_hold.is_some());
+    let opacity_at = |ms| menu.snapshot(&layout(), ms * MS).exit_hold.unwrap().opacity;
+    assert_eq!(opacity_at(2000), 0.0);
+    assert!(opacity_at(2050) > 0.0 && opacity_at(2050) < opacity_at(2125));
+    assert!(opacity_at(2125) < 1.0);
+    assert_eq!(opacity_at(2300), 1.0);
     assert_eq!(menu.take_action(2900 * MS), None);
     // Repeated key-down must not restart the timer.
     press(&mut menu, MenuInput::Escape { down: true }, 2900);
@@ -297,6 +301,7 @@ fn escape_hold_runs_even_with_the_animations_off() {
     menu.set_motion(&Theme::default().with_animations(crate::theme::Animations::Off, 1.0));
     menu.set_hold_ns(500 * MS);
     press(&mut menu, MenuInput::Escape { down: true }, 0);
+    assert_eq!(menu.snapshot(&layout(), 0).exit_hold.unwrap().opacity, 1.0);
     assert_eq!(menu.take_action(499 * MS), None);
     assert_eq!(
         press(&mut menu, MenuInput::Escape { down: false }, 500),

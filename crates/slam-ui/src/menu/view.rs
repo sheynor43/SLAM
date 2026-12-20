@@ -609,7 +609,7 @@ impl MenuView {
     }
 
     /// Draws the held Esc confirmation as a modal layer, including the full-window dim.
-    /// Returns true while it replaces the menu's normal content.
+    /// Returns true while the modal exists. Draw after the menu and the toolbar.
     #[allow(clippy::too_many_arguments)]
     pub fn push_exit_hold(
         &mut self,
@@ -625,6 +625,10 @@ impl MenuView {
         let Some(exit) = snapshot.exit_hold else {
             return false;
         };
+        let opacity = opacity * exit.opacity;
+        if opacity <= 0.0 {
+            return true;
+        }
         self.lay_out_for(width, height);
         let theme = &self.theme;
         let scale = self.bar_scale;
@@ -718,18 +722,6 @@ impl MenuView {
         white: AtlasRegion,
         art: Option<&LogoArt>,
     ) {
-        if self.push_exit_hold(
-            shapes,
-            text,
-            glyphs,
-            width,
-            height,
-            snapshot,
-            pose.opacity,
-            white,
-        ) {
-            return;
-        }
         let frame = Frame { width, height };
         if frame != self.frame {
             self.frame = frame;
@@ -739,7 +731,11 @@ impl MenuView {
         let theme = &self.theme;
         let scale = self.scale;
         let bar_scale = self.bar_scale;
-        let opacity = pose.opacity;
+        // Keep the underlying menu visible while the confirmation fades in.
+        let opacity = pose.opacity * (1.0 - snapshot.exit_hold.map_or(0.0, |exit| exit.opacity));
+        if opacity <= 0.0 {
+            return;
+        }
         // The storyboard to and from the song select (ADR-0210): the buttons fly off to
         // the right one after another and the bar folds in height.
         let count = snapshot.buttons.len();
