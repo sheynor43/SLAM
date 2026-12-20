@@ -580,6 +580,33 @@ fn text_widths_measure_the_title_and_the_artist() {
 }
 
 #[test]
+fn a_long_title_and_subtitle_grow_the_card_without_overlapping() {
+    use crate::toolbar::ToolbarPlayer;
+    let theme = view_theme(ToolbarPlayer::Button);
+    let short = ToolbarLayout::new(1280.0, 720.0, &theme, 2).with_player_text([110.0, 60.0]);
+    // Far wider than the card's column: both wrap onto several lines.
+    let long = ToolbarLayout::new(1280.0, 720.0, &theme, 2).with_player_text([2400.0, 1800.0]);
+    let (s, l) = (short.player_rects(0.0), long.player_rects(0.0));
+    assert!(l.popup.height > s.popup.height, "the card grows");
+    assert!(
+        l.title.y + l.title.height <= l.artist.y + 0.01,
+        "title above artist"
+    );
+    assert!(
+        l.artist.y + l.artist.height <= l.bar.y + 0.01,
+        "artist above the bar"
+    );
+    assert!(l.title.y >= l.popup.y, "inside the card");
+    assert!(
+        l.artist.height > s.artist.height,
+        "the subtitle has its lines"
+    );
+    for b in l.buttons.iter().filter(|b| b.width > 0.0) {
+        assert!(b.y >= l.bar.y + l.bar.height, "buttons under the bar");
+    }
+}
+
+#[test]
 fn a_cramped_pill_sheds_parts_and_never_steals_neighbours_clicks() {
     use crate::toolbar::ToolbarPlayer;
     let theme = view_theme(ToolbarPlayer::Pill);

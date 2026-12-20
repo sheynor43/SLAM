@@ -17,6 +17,7 @@ use crate::menu::{
     view::{Line, Typesetter},
 };
 use crate::theme::{Animations, Theme, faded, typography};
+use crate::toolbar::{ToolbarStyle, surfaces};
 use crate::widgets::{Look, draw, push_left, push_shadow};
 
 mod motion;
@@ -68,8 +69,23 @@ pub(crate) fn push_card(
     if shadow {
         push_shadow(shapes, &shape, theme, scale, fill.a.min(1.0));
     }
+    // A toast in the Fade style is on the surface of the toolbar's lists: its gradient,
+    // with the accent strip drawn over it.
+    let fade_surface = shadow && theme.toolbar_style == ToolbarStyle::Fade;
+    if fade_surface {
+        surfaces::fill(shapes, &shape, surfaces::Surface::Popup, theme);
+    }
     if let Some((width, colour)) = accent {
+        let shape = if fade_surface {
+            Shape {
+                colour: Color { a: 0.0, ..fill },
+                ..shape
+            }
+        } else {
+            shape
+        };
         shapes.push_shape_with_left_fill(&shape, width, colour);
+    } else if fade_surface {
     } else {
         shapes.push_shape(&shape);
     }
@@ -231,12 +247,14 @@ impl NotificationContent {
         // Fit the panel even in a very narrow window at the largest menu zoom.
         let scale = theme.scale(height).min(width / WIDTH).max(0.01);
         let panel_width = (WIDTH * scale).min(width).max(0.0);
-        let top = top.clamp(0.0, height);
+        // The panel is as tall as the window and covers the toolbar, like the settings panel;
+        // its header starts at the panel's own top padding.
+        let _ = top;
         let panel = Rect {
             x: width - panel_width,
-            y: top,
+            y: 0.0,
             width: panel_width,
-            height: height - top,
+            height,
         };
         let pad = PAD * scale;
         let card_pad = CARD_PAD * scale;
@@ -692,7 +710,7 @@ fn shifted(rect: Rect, dx: f32, dy: f32) -> Rect {
     }
 }
 
-fn blend(a: Color, b: Color, t: f32) -> Color {
+pub(crate) fn blend(a: Color, b: Color, t: f32) -> Color {
     Color {
         r: a.r + (b.r - a.r) * t,
         g: a.g + (b.g - a.g) * t,
@@ -723,6 +741,7 @@ impl NotificationView {
             return;
         }
         let theme = &self.theme;
+        let fading = theme.toolbar_style == ToolbarStyle::Fade;
         let scale = content.scale;
         let dx = slide(frame, content, theme);
         let dy = -frame.scroll;
@@ -743,25 +762,37 @@ impl NotificationView {
             theme,
             scale,
         );
-        draw(
-            shapes,
-            white,
-            &panel,
-            faded(
-                theme.settings_panel_fill,
-                if theme.animations == Animations::Full {
-                    1.0
-                } else {
-                    fade
+        let panel_alpha = if theme.animations == Animations::Full {
+            1.0
+        } else {
+            fade
+        };
+        if fading {
+            // The Fade style's popup surface: the same denser gradient and shadow as the
+            // toolbar's lists, square at the window's edge.
+            let plate = Shape::new(
+                white.texture,
+                white.uv,
+                [panel.x, panel.y],
+                [panel.width, panel.height],
+                faded(theme.widget_popup_fill, panel_alpha),
+            );
+            push_shadow(shapes, &plate, theme, scale, panel_alpha);
+            surfaces::fill(shapes, &plate, surfaces::Surface::Popup, theme);
+        } else {
+            draw(
+                shapes,
+                white,
+                &panel,
+                faded(theme.settings_panel_fill, panel_alpha),
+                Look::Panel,
+                &Theme {
+                    panel_radius: 0.0,
+                    ..*theme
                 },
-            ),
-            Look::Panel,
-            &Theme {
-                panel_radius: 0.0,
-                ..*theme
-            },
-            scale,
-        );
+                scale,
+            );
+        }
         let ink = |colour| faded(colour, fade);
         let header = shifted(content.title_rect, dx, 0.0);
         push_left(
@@ -853,11 +884,17 @@ impl NotificationView {
             let read = entry.item.read && entry.item.group != NotificationGroup::InProgress;
             let alpha = if read { 0.78 } else { 1.0 };
             let card_ink = |colour| faded(colour, fade * alpha);
+            let card_fill = if fading {
+                // No plate at rest: it comes with the pointer.
+                faded(theme.bg[3], visual.hover.clamp(0.0, 1.0))
+            } else {
+                blend(theme.bg[2], theme.bg[3], visual.hover)
+            };
             push_card(
                 shapes,
                 white,
                 rect,
-                card_ink(blend(theme.bg[2], theme.bg[3], visual.hover)),
+                card_ink(card_fill),
                 (!read).then_some((STRIP * scale, ink(tone))),
                 theme,
                 scale,
@@ -929,7 +966,11 @@ impl NotificationView {
                     shapes,
                     white,
                     &plate,
-                    card_ink(blend(theme.bg[3], theme.bg[4], visual.action_hover)),
+                    card_ink(if fading {
+                        faded(theme.bg[4], visual.action_hover.clamp(0.0, 1.0))
+                    } else {
+                        blend(theme.bg[3], theme.bg[4], visual.action_hover)
+                    }),
                     Look::Round,
                     theme,
                     scale,
@@ -1030,6 +1071,19 @@ mod tests {
             720.0,
             40.0,
         )
+    }
+
+    #[test]
+    fn the_panel_is_as_tall_as_the_window_and_its_header_starts_at_its_own_top() {
+        let theme = Theme::default();
+        let content = content(0, &theme);
+        // Like the settings panel: from the window's top edge to its bottom, over the bar.
+        assert_eq!(content.panel.y, 0.0);
+        assert_eq!(content.panel.height, 720.0);
+        // The header starts at the panel's own padding, under no bar; the list follows it.
+        assert!(content.title_rect.y < 40.0);
+        assert_eq!(content.clear_rect.y, content.title_rect.y);
+        assert!(content.list.y > content.title_rect.y + content.title_rect.height);
     }
 
     #[test]

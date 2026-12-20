@@ -8,7 +8,7 @@ use std::sync::Arc;
 use slam_render::Color;
 use slam_render::atlas::AtlasRegion;
 use slam_render::shape::ShapeBatch;
-use slam_render::sprite::{Sprite, SpriteBatch};
+use slam_render::sprite::{Affine, Sprite, SpriteBatch};
 
 use crate::widgets::Look;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
@@ -869,8 +869,42 @@ impl ResultsView {
         );
     }
 
+    /// [`push_inner`](Self::push_inner) with the storyboard from the play (ADR-0210): after
+    /// a pause the screen rises from below with a light spring and fades in.
     #[allow(clippy::too_many_arguments)]
     fn push_with(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        width: f32,
+        height: f32,
+        snapshot: &ResultsSnapshot,
+        pose: Pose,
+        white: AtlasRegion,
+        stable: Option<&StableSkin>,
+    ) {
+        let (shown, lift) = crate::choreography::results_rise(pose.stage);
+        if shown <= 0.0 {
+            return;
+        }
+        let pose = Pose {
+            opacity: pose.opacity * shown,
+            ..pose
+        };
+        let from = (shapes.len(), text.len());
+        self.push_inner(
+            shapes, text, glyphs, width, height, snapshot, pose, white, stable,
+        );
+        if lift != 0.0 {
+            let map = Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, lift * height]);
+            shapes.transform_from(from.0, &map, [1.0; 4]);
+            text.transform_from(from.1, &map, [1.0; 4]);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_inner(
         &mut self,
         shapes: &mut ShapeBatch,
         text: &mut SpriteBatch,

@@ -10,6 +10,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use md5::{Digest, Md5};
 use slam_formats::osu::{DecodeOptions, decode_with};
 
 /// Maximum number of sets in one [`ScanEvent::Batch`].
@@ -66,6 +67,8 @@ pub struct DifficultyEntry {
     /// This difficulty's own metadata: guest difficulties may differ from the set's
     /// (ADR-0099).
     pub metadata: DifficultyMetadata,
+    /// MD5 of the `.osu` file's bytes: how osu!stable's `collection.db` names a beatmap.
+    pub md5: [u8; 16],
 }
 
 /// The `[Metadata]` of one difficulty file that the search looks at.
@@ -139,6 +142,8 @@ fn scan_set_counted(dir: &Path) -> Result<SetScan, ScanError> {
         if b.general.mode != MODE_STANDARD {
             continue;
         }
+        // The bytes are in memory already: hashing them costs no further read.
+        let md5: [u8; 16] = Md5::digest(&bytes).into();
         difficulties.push(DifficultyEntry {
             path,
             version: b.metadata.version,
@@ -160,6 +165,7 @@ fn scan_set_counted(dir: &Path) -> Result<SetScan, ScanError> {
                 beatmap_id: b.metadata.beatmap_id,
                 beatmap_set_id: b.metadata.beatmap_set_id.unwrap_or(-1),
             },
+            md5,
         });
     }
 

@@ -287,8 +287,6 @@ pub(in crate::toolbar) struct PanelState {
     pub model: Arc<PlayerSnapshot>,
     pub rename_done: Option<(u16, EditBuf)>,
     pending_rename: Option<u16>,
-    /// A press on a playlist's name that opens its card unless it turns into a double click.
-    pending_open: Option<(u16, u64)>,
     clock_ns: u64,
     tick_ns: Option<u64>,
     last_click: Option<(u16, u64)>,
@@ -342,7 +340,6 @@ impl Toolbar {
             state.frame.detail = None;
             state.frame.hold = None;
             state.frame.drag = None;
-            state.pending_open = None;
         }
         if !popup_open {
             state.frame.menu = None;
@@ -675,7 +672,6 @@ impl Toolbar {
         let geom = self.panel_geom(layout)?;
         let renaming = self.panel.frame.rename;
         let hit = self.hit_at(&geom, x, y);
-        self.panel.pending_open = None;
         // A press anywhere but on the field being typed in ends the typing, and is all it
         // does.
         if let Some((index, _)) = renaming
@@ -764,20 +760,10 @@ impl Toolbar {
             }
             PanelHit::AddMap(index) => player(PlayerAction::PlaylistAddSelected(index)),
             PanelHit::Name(index) => {
-                let double = self
-                    .panel
-                    .last_click
-                    .is_some_and(|(i, at)| i == index && now.saturating_sub(at) < DOUBLE_CLICK_NS);
-                self.panel.last_click = Some((index, now));
-                if double {
-                    self.panel.pending_rename = Some(index);
-                    self.panel.last_click = None;
-                } else {
-                    // The card opens once the second click of a double click is no longer
-                    // to come.
-                    self.panel.pending_open = Some((index, now));
-                }
-                Some(ToolbarEvent::Absorbed)
+                // The card opens at once; a playlist is renamed with its pencil or in the
+                // card.
+                self.open_detail(index);
+                player(PlayerAction::PanelClick)
             }
             PanelHit::New => {
                 self.panel.pending_rename = Some(model_playlists);
@@ -900,7 +886,6 @@ impl Toolbar {
         frame.hold = None;
         frame.drag = None;
         frame.hover = None;
-        self.panel.pending_open = None;
     }
 
     /// The name of the open card goes into the field, all selected.
@@ -1120,17 +1105,6 @@ impl Toolbar {
             && now_ns.saturating_sub(removal.since_ns) > ms * 1_000_000
         {
             self.panel.frame.removed = None;
-        }
-        // The card of a playlist the name of which was pressed once opens when no second
-        // click is to come.
-        if let Some((index, at)) = self.panel.pending_open
-            && now_ns.saturating_sub(at) > DOUBLE_CLICK_NS
-        {
-            self.panel.pending_open = None;
-            if self.panel.frame.rename.is_none() && self.panel.frame.tab == PanelTab::Playlists {
-                self.open_detail(index);
-                return Some(ToolbarEvent::Player(PlayerAction::PanelClick));
-            }
         }
         let geom = self.geom_of(layout);
         let off = layout.theme.animations == crate::theme::Animations::Off;

@@ -3,6 +3,7 @@
 //! comes later (ARCHITECTURE §12).
 
 use slam_render::Color;
+use typography::units;
 
 pub mod typography;
 
@@ -227,7 +228,7 @@ impl Palette {
         self.bg[1]
     }
 
-    /// Base of popups and the curtain: a step lighter than the panels.
+    /// Base of popups: a step lighter than the panels.
     fn raised(&self) -> Color {
         self.bg[2]
     }
@@ -260,7 +261,19 @@ const fn alpha(colour: Color, a: f32) -> Color {
 
 /// The settings panel's size against the one its reference sizes give: lazer's panel is 460
 /// units wide (400 and a 60 sidebar), the reference sizes make it 560.
-pub(crate) const SETTINGS_SCALE: f32 = 460.0 / 560.0;
+pub const SETTINGS_SCALE: f32 = 460.0 / 560.0;
+
+/// The default `song_select.set_height` and `difficulty_height`: the heights the mockup's
+/// cards have; the user's values scale them.
+pub const SONG_SET_HEIGHT_DEFAULT: f32 = 72.0;
+pub const SONG_DIFFICULTY_HEIGHT_DEFAULT: f32 = 45.0;
+
+/// How much larger than the mockups' pixels the song select is at menu scale 1 (ADR-0237):
+/// between the mockup and the settings panel's [`SETTINGS_SCALE`], as the user chose.
+pub const SONG_SELECT_SCALE: f32 = 1.1;
+
+/// The height of the window the tokens are given for: lazer's 1024x768 space.
+pub const REFERENCE_HEIGHT: f32 = 768.0;
 
 /// Corner radii in the settings panel, in its reference units (the mockups': cards 12 px,
 /// controls 9, plates and chips 7, tiles and the search field 10, on a panel a tenth narrower).
@@ -270,10 +283,495 @@ pub(crate) const SETTINGS_PLATE_RADIUS: f32 = 6.5;
 pub(crate) const SETTINGS_TILE_RADIUS: f32 = 9.5;
 pub(crate) const SETTINGS_ICON_RADIUS: f32 = 8.0;
 
+/// A drop shadow, as the mockup's `box-shadow: 0 drop blur rgba(0,0,0,alpha)`: sizes in
+/// reference units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadow {
+    pub blur: f32,
+    pub drop: f32,
+    pub alpha: f32,
+}
+
+impl Shadow {
+    const fn px(blur: f32, drop: f32, alpha: f32) -> Shadow {
+        Shadow {
+            blur: units(blur),
+            drop: units(drop),
+            alpha,
+        }
+    }
+}
+
+/// The song select's sizes (ADR-0237), the mockup's pixels at 1080p converted by
+/// [`typography::units`]: with the song select's theme, a window of 1080p at menu scale 1
+/// draws them as the mockup has them (1 token unit = 1 / `units(1)` pixels
+/// there). Colours are the theme's scheme tokens, not here.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SongMock {
+    /// The search box: its left edge's distance from the window's right edge, the right
+    /// margin, the top (the mockup's y with the 44 px toolbar in it), height, radius, side
+    /// padding, text size, magnifier size and the count's size.
+    pub search_reach: f32,
+    pub search_right: f32,
+    /// The top of the search box and of the beatmap card, the one offset from the toolbar.
+    pub content_top: f32,
+    pub search_height: f32,
+    pub search_radius: f32,
+    pub search_pad: f32,
+    pub search_font: f32,
+    pub search_icon: f32,
+    /// The gap between the magnifier and the text, and the room the count takes.
+    pub search_gap: f32,
+    pub search_count_room: f32,
+    pub search_count_font: f32,
+    /// The filter row: the gap under the search box and between its boxes, the height,
+    /// radius, padding, text size, chevron, the star range's least width, track height,
+    /// handle size and text size.
+    pub filter_margin: f32,
+    pub filter_gap: f32,
+    pub filter_height: f32,
+    pub filter_radius: f32,
+    pub filter_pad: f32,
+    pub filter_font: f32,
+    pub filter_chevron: f32,
+    pub range_min: f32,
+    /// The boxes' widths when their texts are the mockup's (what the update thread lays out
+    /// by; the view fits them to the texts it has).
+    pub filter_widths: [f32; 3],
+    /// The room the star range's texts take left and right of its track.
+    pub range_label: f32,
+    pub range_track: f32,
+    pub range_handle: f32,
+    pub range_font: f32,
+    pub range_pad: f32,
+    /// The mockup's toolbar height: its y values include it.
+    pub toolbar: f32,
+    /// The least room between the toolbar and the first content.
+    pub toolbar_gap: f32,
+    /// The list: its top, the width of a card, the arc's base distance from the window's
+    /// right edge, its curvature (per mockup pixel) and its centre's y.
+    pub list_top: f32,
+    pub card_width: f32,
+    pub arc_reach: f32,
+    pub arc_curvature: f32,
+    pub arc_centre: f32,
+    /// A set's plate, the open set's, a difficulty's; the gaps under them and the room under
+    /// the last difficulty.
+    pub set_height: f32,
+    pub open_height: f32,
+    /// How much taller the open set's plate is for each line its title wraps to past the
+    /// first.
+    pub open_extra: f32,
+    pub difficulty_height: f32,
+    pub set_gap: f32,
+    pub open_gap: f32,
+    pub difficulty_gap: f32,
+    pub tail: f32,
+    /// How far the open set lies left of the arc, and a difficulty.
+    pub open_lift: f32,
+    pub difficulty_lift: f32,
+    /// A card's radius and its skew in degrees.
+    pub card_radius: f32,
+    pub skew_degrees: f32,
+    /// How far a card's art reaches past the card on each side.
+    pub art_overflow: f32,
+    /// The text's distance from the card's left edge.
+    pub text_left: f32,
+    pub title_font: f32,
+    pub open_title_font: f32,
+    pub artist_font: f32,
+    pub meta_font: f32,
+    pub badge_font: f32,
+    pub dot_width: f32,
+    pub dot_height: f32,
+    pub dot_gap: f32,
+    pub difficulty_stripe: f32,
+    pub difficulty_font: f32,
+    pub difficulty_star: f32,
+    pub difficulty_star_gap: f32,
+    pub pp_font: f32,
+    pub pill_font: f32,
+    pub pill_pad_x: f32,
+    pub pill_pad_y: f32,
+    pub pill_radius: f32,
+    /// Where the list's fade ends are: transparent up to `fade_top.0`, opaque from
+    /// `fade_top.1`; opaque up to `fade_bottom.0`, transparent from `fade_bottom.1`.
+    pub fade_top: [f32; 2],
+    pub fade_bottom: [f32; 2],
+    pub bar_right: f32,
+    pub bar_width: f32,
+    pub scrollbar_inset: f32,
+    /// How far a card's glow and shadow reach past it.
+    pub glow_reach: f32,
+    /// How long the selection marker takes to fade between places, ms (scaled by the
+    /// animation setting: instant when off).
+    pub marker_ms: f32,
+    /// Where the card text's right padding is: a set's title may reach this far from the
+    /// card's right edge.
+    pub text_right: f32,
+    /// The room a card's text leaves to the window's right edge.
+    pub text_margin: f32,
+    /// Where a difficulty's name and stars start from the card's left edge, and the room its
+    /// name leaves for the performance and the pill.
+    pub difficulty_left: f32,
+    pub difficulty_reserve: f32,
+    /// The corner logo: its size, how far it reaches off the window, its ring's distance
+    /// from the logo, the bars' radius, the least and longest length and their width.
+    pub logo_size: f32,
+    pub logo_off: f32,
+    pub logo_ring: f32,
+    pub bars_radius: f32,
+    pub bars_min: f32,
+    pub bars_span: f32,
+    pub bars_width: f32,
+    /// The left column: its left edge, top (with the mockup's toolbar in it) and width, and
+    /// the scores card's top.
+    pub info_left: f32,
+    pub info_width: f32,
+    pub scores_top: f32,
+    /// The beatmap card (ADR-0237): padding, radius, the gaps between its rows, the chips'
+    /// height, gap, padding and radius, the bars' pitch and height and the columns around
+    /// them, and the text sizes.
+    pub info_pad_x: f32,
+    pub info_pad_top: f32,
+    pub info_pad_bottom: f32,
+    pub info_radius: f32,
+    pub info_gap_artist: f32,
+    pub info_gap_meta: f32,
+    pub info_gap_chips: f32,
+    pub info_gap_bars: f32,
+    pub info_chip_height: f32,
+    pub info_chip_gap: f32,
+    pub info_chip_pad: f32,
+    pub info_chip_radius: f32,
+    pub info_bar_pitch: f32,
+    pub info_bar_row: f32,
+    pub info_label_width: f32,
+    pub info_value_width: f32,
+    pub info_bar_gap: f32,
+    pub info_title_font: f32,
+    pub info_artist_font: f32,
+    pub info_detail_font: f32,
+    pub info_diff_font: f32,
+    pub info_mapper_font: f32,
+    /// The scores card: the gap under the beatmap card, padding, the tabs' height and
+    /// radius, a row's height, gap and tile, and the text sizes.
+    pub scores_gap: f32,
+    pub scores_pad_x: f32,
+    pub scores_pad_top: f32,
+    pub scores_pad_bottom: f32,
+    pub scores_tab_height: f32,
+    pub score_row: f32,
+    pub score_row_gap: f32,
+    pub score_rank: f32,
+    pub score_name_font: f32,
+    pub score_sub_font: f32,
+    pub score_points_font: f32,
+    pub score_pp_font: f32,
+    pub mod_badge_font: f32,
+    /// Shadows of the closed and the open card, the search box, the filter boxes, the two
+    /// left cards and the footer; the glows and the outline of the open cards.
+    pub shadow_card: Shadow,
+    pub shadow_open: Shadow,
+    pub shadow_search: [Shadow; 2],
+    pub shadow_filter: [Shadow; 2],
+    pub shadow_info: Shadow,
+    pub shadow_scores: Shadow,
+    pub shadow_footer: Shadow,
+    pub glow_open: f32,
+    pub glow_open_alpha: f32,
+    pub glow_difficulty: f32,
+    pub outline: f32,
+    /// The selection marker: its distance from the card, width, the part of the card's height
+    /// it leaves free at each end, and its glows; the small one is the difficulty's.
+    pub marker_offset: f32,
+    pub marker_width: f32,
+    pub marker_inset: f32,
+    pub marker_small_offset: f32,
+    pub marker_small_width: f32,
+    pub marker_small_inset: f32,
+    pub marker_glow: f32,
+    pub marker_glow_small: f32,
+    pub marker_glow_pink: f32,
+    /// A set card's text: the gaps under the title and the artist, after "mapped by", the
+    /// rank badge's radius and padding and the dots' radius.
+    pub card_gap_artist: f32,
+    pub card_gap_meta: f32,
+    pub card_gap_by: f32,
+    pub badge_radius: f32,
+    pub badge_pad_y: f32,
+    pub dot_radius: f32,
+    /// A difficulty row: where its name, stars, pp and pill stand.
+    pub difficulty_name_top: f32,
+    pub difficulty_stars_left: f32,
+    pub difficulty_stars_top: f32,
+    pub difficulty_pp_top: f32,
+    pub difficulty_pp_right: f32,
+    pub difficulty_pill_top: f32,
+    pub difficulty_pill_right: f32,
+    pub pill_icon_gap: f32,
+    /// How far a small thumbnail stands in from a skewed card's edge.
+    pub thumb_nudge: f32,
+    /// The beatmap card's top band, the chips' label gap and height padding, the tabs' gap,
+    /// padding, inset and radii.
+    pub info_band: f32,
+    pub chip_label_gap: f32,
+    pub chip_pad_y: f32,
+    pub tab_gap: f32,
+    pub tab_pad: f32,
+    pub tab_inset: f32,
+    pub tab_radius: f32,
+    pub tab_item_radius: f32,
+    /// A score row: its padding, radius, the gap after the tile, the mods badge's gap,
+    /// padding and radius, the gap between the figures and the gap before the words.
+    pub score_pad: f32,
+    pub score_radius: f32,
+    pub score_gap: f32,
+    pub score_badge_gap: f32,
+    pub score_badge_pad: f32,
+    pub score_badge_pad_y: f32,
+    pub score_badge_radius: f32,
+    pub score_figures_gap: f32,
+    pub score_words_gap: f32,
+    /// The footer's key chips' radius and the Mods count badge's.
+    pub chip_radius: f32,
+    pub count_radius: f32,
+    /// The range's gap between its star and number.
+    pub range_gap: f32,
+    /// The corner logo: its glow under it, the ring's glow and width, and the bars' base
+    /// opacity and what the level adds.
+    pub logo_glow: f32,
+    pub logo_glow_alpha: f32,
+    pub ring_width: f32,
+    pub ring_alpha: f32,
+    pub ring_glow: f32,
+    pub ring_glow_alpha: f32,
+    pub bar_alpha: f32,
+    pub bar_gain: f32,
+    /// How much the live amplitudes of the music are scaled up to fill the bars' range.
+    pub bars_gain: f32,
+    /// The footer: the bar's height, its side padding, the gap between its buttons, the
+    /// buttons' height, radius, padding and text size.
+    pub footer_height: f32,
+    pub footer_pad: f32,
+    pub footer_gap: f32,
+    pub button_height: f32,
+    pub button_radius: f32,
+    pub button_pad: f32,
+    pub button_font: f32,
+    /// The key chips' text.
+    pub key_font: f32,
+    /// The widths of the footer's Back, Random/Options and Mods buttons.
+    pub footer_back_width: f32,
+    pub footer_action_width: f32,
+    pub footer_mods_width: f32,
+}
+
+impl SongMock {
+    pub const DEFAULT: SongMock = SongMock {
+        search_reach: units(800.0),
+        search_right: units(24.0),
+        content_top: units(58.0),
+        search_height: units(46.0),
+        search_radius: units(12.0),
+        search_pad: units(16.0),
+        search_font: typography::BASE,
+        search_icon: units(18.0),
+        search_gap: units(10.0),
+        search_count_room: units(96.0),
+        search_count_font: typography::SM,
+        filter_margin: units(8.0),
+        filter_gap: units(8.0),
+        filter_height: units(34.0),
+        filter_radius: units(9.0),
+        filter_pad: units(12.0),
+        filter_font: typography::MD,
+        filter_chevron: units(14.0),
+        range_min: units(160.0),
+        filter_widths: [units(119.0), units(130.0), units(153.0)],
+        range_label: units(52.0),
+        range_track: units(5.0),
+        range_handle: units(14.0),
+        range_font: typography::MD,
+        range_pad: units(14.0),
+        toolbar: units(44.0),
+        toolbar_gap: units(2.0),
+        list_top: units(160.0),
+        card_width: units(900.0),
+        arc_reach: units(770.0),
+        arc_curvature: 0.00032,
+        arc_centre: units(520.0),
+        set_height: units(82.0),
+        open_height: units(104.0),
+        open_extra: units(24.0),
+        difficulty_height: units(56.0),
+        set_gap: units(10.0),
+        open_gap: units(8.0),
+        difficulty_gap: units(6.0),
+        tail: units(4.0),
+        open_lift: units(40.0),
+        difficulty_lift: units(10.0),
+        card_radius: units(12.0),
+        skew_degrees: 8.0,
+        art_overflow: units(40.0),
+        text_left: units(34.0),
+        title_font: typography::XL,
+        open_title_font: typography::XL,
+        artist_font: typography::BASE,
+        meta_font: typography::SM,
+        badge_font: typography::XS,
+        dot_width: units(9.0),
+        dot_height: units(14.0),
+        dot_gap: units(4.0),
+        difficulty_stripe: units(6.0),
+        difficulty_font: typography::BASE,
+        difficulty_star: units(9.0),
+        difficulty_star_gap: units(3.0),
+        pp_font: typography::MD,
+        pill_font: typography::MD,
+        pill_pad_x: units(9.0),
+        pill_pad_y: units(3.0),
+        pill_radius: units(7.0),
+        fade_top: [units(160.0), units(196.0)],
+        fade_bottom: [units(984.0), units(1016.0)],
+        bar_right: units(8.0),
+        bar_width: units(4.0),
+        scrollbar_inset: units(16.0),
+        glow_reach: units(30.0),
+        marker_ms: 220.0,
+        text_right: units(140.0),
+        text_margin: units(24.0),
+        difficulty_left: units(30.0),
+        difficulty_reserve: units(300.0),
+        logo_size: units(250.0),
+        logo_off: units(60.0),
+        logo_ring: units(16.0),
+        bars_radius: units(129.0),
+        bars_min: units(14.0),
+        bars_span: units(95.0),
+        bars_width: units(3.2),
+        info_left: units(28.0),
+        info_width: units(560.0),
+        scores_top: units(404.0),
+        info_pad_x: units(22.0),
+        info_pad_top: units(22.0),
+        info_pad_bottom: units(18.0),
+        info_radius: units(16.0),
+        info_gap_artist: units(4.0),
+        info_gap_meta: units(14.0),
+        info_gap_chips: units(14.0),
+        info_gap_bars: units(16.0),
+        info_chip_height: units(28.0),
+        info_chip_gap: units(8.0),
+        info_chip_pad: units(10.0),
+        info_chip_radius: units(8.0),
+        info_bar_pitch: units(26.0),
+        info_bar_row: units(17.0),
+        info_label_width: units(34.0),
+        info_value_width: units(40.0),
+        info_bar_gap: units(12.0),
+        info_title_font: typography::XXL,
+        info_artist_font: typography::LG,
+        info_detail_font: typography::MD,
+        info_diff_font: typography::BASE,
+        info_mapper_font: typography::SM,
+        scores_gap: units(16.0),
+        scores_pad_x: units(16.0),
+        scores_pad_top: units(14.0),
+        scores_pad_bottom: units(10.0),
+        scores_tab_height: units(34.0),
+        score_row: units(64.0),
+        score_row_gap: units(8.0),
+        score_rank: units(40.0),
+        score_name_font: typography::BASE,
+        score_sub_font: typography::SM,
+        score_points_font: typography::LG,
+        score_pp_font: typography::SM,
+        mod_badge_font: typography::XS,
+        shadow_card: Shadow::px(22.0, 8.0, 0.45),
+        shadow_open: Shadow::px(26.0, 10.0, 0.5),
+        shadow_search: [Shadow::px(24.0, 8.0, 0.55), Shadow::px(6.0, 2.0, 0.4)],
+        shadow_filter: [Shadow::px(18.0, 6.0, 0.5), Shadow::px(4.0, 1.0, 0.4)],
+        shadow_info: Shadow::px(40.0, 14.0, 0.5),
+        shadow_scores: Shadow::px(40.0, 14.0, 0.45),
+        shadow_footer: Shadow::px(30.0, -10.0, 0.5),
+        glow_open: units(26.0),
+        glow_open_alpha: 0.45,
+        glow_difficulty: units(18.0),
+        outline: units(2.0),
+        marker_offset: units(22.0),
+        marker_width: units(7.0),
+        marker_inset: 0.18,
+        marker_small_offset: units(16.0),
+        marker_small_width: units(5.0),
+        marker_small_inset: 0.26,
+        marker_glow: units(12.0),
+        marker_glow_small: units(10.0),
+        marker_glow_pink: units(26.0),
+        card_gap_artist: units(2.0),
+        card_gap_meta: units(6.0),
+        card_gap_by: units(4.0),
+        badge_radius: units(4.0),
+        badge_pad_y: units(1.0),
+        dot_radius: units(3.0),
+        difficulty_name_top: units(7.0),
+        difficulty_stars_left: units(32.0),
+        difficulty_stars_top: units(33.0),
+        difficulty_pp_top: units(17.0),
+        difficulty_pp_right: units(230.0),
+        difficulty_pill_top: units(15.0),
+        difficulty_pill_right: units(150.0),
+        pill_icon_gap: units(4.0),
+        thumb_nudge: units(4.0),
+        info_band: units(4.0),
+        chip_label_gap: units(6.0),
+        chip_pad_y: units(10.0),
+        tab_gap: units(4.0),
+        tab_pad: units(14.0),
+        tab_inset: units(3.0),
+        tab_radius: units(9.0),
+        tab_item_radius: units(7.0),
+        score_pad: units(8.0),
+        score_radius: units(10.0),
+        score_gap: units(12.0),
+        score_badge_gap: units(6.0),
+        score_badge_pad: units(5.0),
+        score_badge_pad_y: units(1.0),
+        score_badge_radius: units(4.0),
+        score_figures_gap: units(10.0),
+        score_words_gap: units(4.0),
+        chip_radius: units(4.0),
+        count_radius: units(6.0),
+        range_gap: units(4.0),
+        logo_glow: units(22.0),
+        logo_glow_alpha: 0.45,
+        ring_width: units(2.0),
+        ring_alpha: 0.35,
+        ring_glow: units(30.0),
+        ring_glow_alpha: 0.35,
+        bar_alpha: 0.25,
+        bar_gain: 0.35,
+        bars_gain: 4.0,
+        footer_height: units(64.0),
+        footer_pad: units(22.0),
+        footer_gap: units(10.0),
+        button_height: units(42.0),
+        button_radius: units(10.0),
+        button_pad: units(18.0),
+        button_font: typography::BASE,
+        key_font: typography::XS,
+        footer_back_width: units(72.0),
+        footer_action_width: units(130.0),
+        footer_mods_width: units(138.0),
+    };
+}
+
 /// The tokens menus read. Sizes are given at [`Theme::reference_height`] and scale with the
 /// window height.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
+    /// The song select's sizes, in the mockup's pixels (ADR-0237).
+    pub song_mock: SongMock,
     /// Window clear colour.
     pub background: Color,
     pub button_fill: Color,
@@ -434,6 +932,16 @@ pub struct Theme {
     pub song_info_detail_size: f32,
     /// Height of the search line.
     pub song_search_height: f32,
+    /// The filter row under the search line (#456): its height, the gap to the search line
+    /// and between its boxes, the sort, group and collection boxes' shares of the usable
+    /// width (the star range takes the rest), the star handle's radius, the room its texts
+    /// take beside the track, and the text size.
+    pub song_filter_height: f32,
+    pub song_filter_gap: f32,
+    pub song_filter_shares: [f32; 3],
+    pub song_filter_handle: f32,
+    pub song_filter_label_width: f32,
+    pub song_filter_size: f32,
     /// Height of the status line above the list, and its text size.
     pub song_header_height: f32,
     pub song_status_size: f32,
@@ -534,10 +1042,6 @@ pub struct Theme {
     pub logo_side_fade_in_ms: f32,
     /// How long a triangle thrown out by the logo flies, ms.
     pub logo_particle_ms: f32,
-    /// The language-switch curtain: how long one slat takes to slide, ms.
-    pub curtain_slat_ms: f32,
-    /// The curtain: how much later the outermost slats start than the centre ones, ms (a phase takes slat + stagger, 250 ms, ARCHITECTURE section 12).
-    pub curtain_stagger_ms: f32,
     /// The stable results' pull past the top: how long it takes to reach its furthest, ms.
     pub results_overscroll_out_ms: f32,
     /// The stable results' pull past the top: how long the content then takes to spring back, ms.
@@ -770,6 +1274,9 @@ pub struct Theme {
     pub toolbar_gap: f32,
     pub toolbar_fill: Color,
     pub toolbar_style: crate::toolbar::ToolbarStyle,
+    /// How far the Fade style's gradient reaches below the bar, as a multiple of the bar's
+    /// height. The visual tail only: it takes no input.
+    pub toolbar_fade_length: f32,
     pub toolbar_visibility: crate::toolbar::ToolbarVisibility,
     pub pinned_style: crate::toolbar::PinnedStyle,
     /// The music player as a button by the clock or a pill in the middle (ADR-0232).
@@ -866,10 +1373,6 @@ pub struct Theme {
     pub loader_cover_height: f32,
     pub loader_reveal_zone: f32,
     pub loader_row_scale: f32,
-    /// Fill of the curtain's slats while the language switches (ADR-0091).
-    pub curtain_fill: Color,
-    /// Height of the accent edge leading each slat.
-    pub curtain_edge: f32,
     /// The black behind the startup intro (ADR-0114).
     pub intro_backdrop: Color,
     /// The colour scheme the colours above come from (ADR-0117).
@@ -1216,6 +1719,32 @@ impl Theme {
         }
     }
 
+    /// How much taller or shorter than the mockup's the song list's set cards are: the user's
+    /// `song_select.set_height` against its default of 72 (ADR-0237).
+    pub fn song_set_factor(&self) -> f32 {
+        (self.song_set_height / SONG_SET_HEIGHT_DEFAULT).max(0.1)
+    }
+
+    /// The same for the difficulty rows (`song_select.difficulty_height`, 45 by default).
+    pub fn song_difficulty_factor(&self) -> f32 {
+        (self.song_difficulty_height / SONG_DIFFICULTY_HEIGHT_DEFAULT).max(0.1)
+    }
+
+    /// The theme the song select lays out and draws with (ADR-0237): its reference sizes are
+    /// the mockups' pixels at 1080p, taken [`SONG_SELECT_SCALE`] larger, so that at menu
+    /// scale 1 on a 1080p window every size is a tenth over the mockup's. Idempotent.
+    pub fn song_select(&self) -> Theme {
+        Theme {
+            reference_height: REFERENCE_HEIGHT / SONG_SELECT_SCALE,
+            // The list's scrollbar is the mockup's: 4 px, a dim thumb on a faint track.
+            song_scrollbar_width: self.song_mock.bar_width,
+            song_scrollbar_rest_width: 1.0,
+            song_scrollbar_rest: 0.42,
+            song_scrollbar_hover: 0.7,
+            ..*self
+        }
+    }
+
     /// The theme the settings panel draws with (ADR-0210): its panel is the lowest step of
     /// the background, its cards the next one (`bg[1]`), and everything a card holds (buttons,
     /// dropdowns, key plates, the slider's value, tiles) a step clearly above the cards, so
@@ -1291,6 +1820,7 @@ impl Theme {
         let (success, warning, error, info) =
             (hex(0x5ad68c), hex(0xffc94d), hex(0xff5c6c), hex(0x5cb8ff));
         Theme {
+            song_mock: SongMock::DEFAULT,
             background: p.background(),
             // Dense enough to read over a beatmap background (ADR-0119).
             button_fill: alpha(p.raised(), 0.78),
@@ -1304,7 +1834,7 @@ impl Theme {
                 b: 1.0,
                 a: 0.35,
             },
-            reference_height: 768.0,
+            reference_height: REFERENCE_HEIGHT,
             font_weight: typography::BODY,
             heading_weight: typography::STRONG,
             semibold_weight: typography::STRONG,
@@ -1381,8 +1911,8 @@ impl Theme {
             star_colour_ease_ms: 750.0,
             song_curve: 1.0,
             song_row_ease_ms: 50.0,
-            song_set_shift: 100.0,
-            song_difficulty_shift: 50.0,
+            song_set_shift: units(40.0),
+            song_difficulty_shift: 0.0,
             song_shift_ms: 400.0,
             song_row_gap: 3.0,
             song_indent: 24.0,
@@ -1401,6 +1931,12 @@ impl Theme {
             song_info_artist_size: typography::BASE,
             song_info_detail_size: typography::SM,
             song_search_height: 44.0,
+            song_filter_height: 32.0,
+            song_filter_gap: 6.0,
+            song_filter_shares: [0.21, 0.21, 0.22],
+            song_filter_handle: 6.0,
+            song_filter_label_width: 27.0,
+            song_filter_size: typography::MD,
             song_header_height: 36.0,
             song_status_size: typography::LG,
             song_bar_height: 6.0,
@@ -1454,8 +1990,6 @@ impl Theme {
             logo_click_flash_ms: 1500.0,
             logo_side_fade_in_ms: 65.0,
             logo_particle_ms: 1400.0,
-            curtain_slat_ms: 180.0,
-            curtain_stagger_ms: 70.0,
             results_overscroll_out_ms: 100.0,
             results_overscroll_back_ms: 500.0,
             results_hover_ms: 100.0,
@@ -1584,7 +2118,7 @@ impl Theme {
             },
             footer_button_share: 0.76,
             footer_button_width: 120.0,
-            footer_mods_width: 250.0,
+            footer_mods_width: 118.0,
             footer_preset_width: 96.0,
             footer_pin_width: 44.0,
             footer_gap: 10.0,
@@ -1605,6 +2139,7 @@ impl Theme {
             toolbar_gap: 2.0,
             toolbar_fill: p.panel(),
             toolbar_style: crate::toolbar::ToolbarStyle::Solid,
+            toolbar_fade_length: crate::toolbar::DEFAULT_FADE_LENGTH,
             toolbar_visibility: crate::toolbar::ToolbarVisibility::Always,
             pinned_style: crate::toolbar::PinnedStyle::default(),
             // The settings default to the pill; the base theme keeps the plain button.
@@ -1665,8 +2200,6 @@ impl Theme {
             loader_cover_height: 64.0,
             loader_reveal_zone: 48.0,
             loader_row_scale: 0.8,
-            curtain_fill: p.raised(),
-            curtain_edge: 4.0,
             intro_backdrop: Color::rgb(0.0, 0.0, 0.0),
             scheme,
             accent: p.primary,
@@ -1867,6 +2400,12 @@ impl Theme {
             Animations::Off => INSTANT_MS,
             Animations::Full | Animations::Reduced => ms / speed,
         };
+        // The marker only fades, so reduced animations keep it.
+        t.song_mock.marker_ms = if mode != Animations::Off {
+            t.song_mock.marker_ms / speed
+        } else {
+            INSTANT_MS
+        };
         macro_rules! scale {
             ($($field:ident),* $(,)?) => { $( t.$field = length(t.$field); )* };
         }
@@ -1940,8 +2479,6 @@ impl Theme {
             logo_click_flash_ms,
             logo_side_fade_in_ms,
             logo_particle_ms,
-            curtain_slat_ms,
-            curtain_stagger_ms,
             results_overscroll_out_ms,
             results_overscroll_back_ms,
             results_hover_ms,
@@ -2210,12 +2747,11 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_logo_curtain_and_results_motion_follows_the_speed_and_the_mode() {
+    fn the_menu_logo_and_results_motion_follows_the_speed_and_the_mode() {
         let theme = Theme::default();
         let fast = theme.with_animations(Animations::Full, 2.0);
         assert_eq!(fast.menu_hover_ms, theme.menu_hover_ms / 2.0);
         assert_eq!(fast.logo_press_ms, theme.logo_press_ms / 2.0);
-        assert_eq!(fast.curtain_slat_ms, theme.curtain_slat_ms / 2.0);
         assert_eq!(fast.results_scroll_ms, theme.results_scroll_ms / 2.0);
         assert_eq!(fast.song_footer_away_ms, theme.song_footer_away_ms / 2.0);
         let off = theme.with_animations(Animations::Off, 1.0);
@@ -2223,7 +2759,6 @@ mod tests {
             off.menu_logo_open_ms,
             off.menu_stable_close_ms,
             off.logo_particle_ms,
-            off.curtain_stagger_ms,
             off.results_overscroll_back_ms,
             off.results_hover_ms,
         ] {

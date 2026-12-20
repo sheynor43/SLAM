@@ -33,6 +33,7 @@ fn example_set(key: u64) -> SetRow {
         artist: "The Artist".to_owned(),
         title: "Title goes here".to_owned(),
         creator: "The Author".to_owned(),
+        best_rank: [0; 2],
         difficulties: vec![
             example_difficulty("version as well"),
             example_difficulty("Extra"),
@@ -46,6 +47,7 @@ fn plain_set(key: u64, artist: &str, title: &str, versions: &[&str]) -> SetRow {
         artist: artist.to_owned(),
         title: title.to_owned(),
         creator: String::new(),
+        best_rank: [0; 2],
         difficulties: versions
             .iter()
             .map(|v| {

@@ -88,7 +88,7 @@ const VOLUME: &str = "audio-master-volume";
 fn the_design_settings_keep_glass_and_pins_independent() {
     let mut settings = settings(&[]);
     let default = interface_theme(&settings, settings.general.menu_scale);
-    assert_eq!(default.toolbar_style, ToolbarStyle::Solid);
+    assert_eq!(default.toolbar_style, ToolbarStyle::Fade);
     assert_eq!(default.toolbar_fill.a, 1.0);
     settings.general.toolbar_style = ToolbarStyle::Glass;
     settings.general.toolbar_transparency = 0.65;

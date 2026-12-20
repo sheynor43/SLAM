@@ -10,6 +10,9 @@ use super::*;
 
 fn labels() -> DetailLabels {
     DetailLabels {
+        mapped_by: "mapped by".into(),
+        tab_local: "Local".into(),
+        tab_replays: "Replays".into(),
         length: "Length".into(),
         bpm: "BPM".into(),
         circles: "Circles".into(),
@@ -79,6 +82,7 @@ impl Rig {
                 artist: "Artist".into(),
                 title: "Title".into(),
                 creator: "mapper".into(),
+                best_rank: [0; 2],
                 difficulties: vec![DifficultyRow::new(SearchSource {
                     difficulty: "Insane",
                     ..SearchSource::default()
@@ -131,7 +135,7 @@ impl Rig {
         (rects, texts.get())
     }
 
-    /// The outlines of the wedges drawn at `opacity`.
+    /// The colours of the plain strips drawn at `opacity`: the beatmap card's top line.
     fn outlines(&mut self, details: BeatmapDetails, opacity: f32) -> Vec<Color> {
         let mut screen = self.screen.clone();
         screen.set_details(Some(details));
@@ -145,9 +149,9 @@ impl Rig {
             &snapshot,
             opacity,
             0,
-            &mut |_, _, look| {
-                if let Look::Wedge { outline, .. } = look {
-                    found.push(outline);
+            &mut |_, colour, look| {
+                if matches!(look, Look::Plain) {
+                    found.push(colour);
                 }
             },
             &mut |_, _, _, _| {},
@@ -160,8 +164,17 @@ impl Rig {
 fn the_panel_writes_the_name_statistics_and_values() {
     let mut rig = Rig::new();
     rig.show(details(None));
-    assert_eq!(rig.panel.name.text, "Insane");
-    assert_eq!(rig.panel.artist.text, "Artist - Title");
+    // The set's title and artist, then the difficulty's name (ADR-0210).
+    assert_eq!(rig.panel.name.text, "Title");
+    assert_eq!(rig.panel.artist.text, "Artist");
+    assert_eq!(rig.panel.diff.text, "Insane");
+    let chips: Vec<_> = rig
+        .panel
+        .chip_values
+        .iter()
+        .map(|l| l.text.as_str())
+        .collect();
+    assert_eq!(chips, ["03:25", "180", "512", "300", "2"]);
     assert_eq!(rig.panel.stats.text, "Length 03:25  \u{b7}  BPM 180");
     assert_eq!(
         rig.panel.counts.text,
@@ -188,10 +201,10 @@ fn no_scores_leave_the_rows_empty_and_scores_fill_them() {
     assert_eq!(first.score.text, "1,234,567");
     assert_eq!(first.accuracy.text, "98.45%");
     assert_eq!(first.combo.text, "1234x");
-    assert_eq!(first.date.text, "2026-11-14 18:30");
-    assert_eq!(first.extra.text, "HD DT  \u{b7}  1.19x");
+    assert_eq!(first.date.text, "2026-11-14");
+    assert_eq!(first.extra.text, "HD DT");
     assert_eq!(rig.panel.scores[1].extra.text, "");
-    assert_eq!(rig.panel.scores[1].date.text, "2026-11-14 18:30");
+    assert_eq!(rig.panel.scores[1].date.text, "2026-11-14");
     assert!(rig.panel.scores[2].score.text.is_empty());
 }
 
@@ -201,17 +214,20 @@ fn the_empty_state_draws_its_line_and_rows_draw_boxes() {
     let empty = details(Some(LocalScores::default()));
     rig.show(empty);
     let (rects, texts) = rig.drawn(empty);
-    // The two wedges (ADR-0136), the bars: a track and a fill each.
-    assert_eq!(rects, 2 + 8);
-    // Name, artist, 4 labels, 4 values, length/BPM, counts, title and the empty line.
-    assert_eq!(texts, 2 + 4 + 4 + 2 + 1 + 1);
+    // The two cards and the line along the first's top, the bars (a track and a fill each),
+    // the five chips and the two tabs (ADR-0210).
+    assert_eq!(rects, 2 + 1 + 8 + 5 + 2);
+    // Title, artist, difficulty, "mapped by" and the mapper, 4 labels, 4 values, the chips'
+    // five words and five values, the two tabs and the empty line.
+    assert_eq!(texts, 5 + 4 + 4 + 10 + 2 + 1);
     let mut scores = LocalScores::default();
     scores.rows[0] = Some(row(5));
     scores.rows[1] = Some(row(4));
     let listed = details(Some(scores));
     rig.show(listed);
     let (rects, _) = rig.drawn(listed);
-    assert_eq!(rects, 2 + 8 + 2);
+    // The best row is filled; each row has its rank's tile and, with mods, their badge.
+    assert_eq!(rects, 2 + 1 + 8 + 5 + 2 + 1 + 2 + 2);
 }
 
 #[test]
@@ -237,14 +253,10 @@ fn the_panel_fits_and_keeps_clear_of_the_list_at_common_sizes() {
             let theme = Theme::default().with_ui_scale(menu_scale);
             let layout = SongSelectLayout::new(w, h, &theme);
             let info = layout.info;
-            let inset = theme.song_margin * layout.scale / 2.0;
             let tag = format!("{w}x{h} x{menu_scale}");
-            assert!(info.x >= inset, "{tag}");
-            // The info backing ends before the list backing starts.
-            assert!(
-                info.x + info.width + inset <= layout.header.x - inset,
-                "{tag}"
-            );
+            assert!(info.x > 0.0, "{tag}");
+            // The info card ends before the list's search box starts.
+            assert!(info.x + info.width <= layout.header.x, "{tag}");
             // The info content stays above the footer bar (ADR-0175).
             assert!(info.y + info.height <= layout.footer.bar.y, "{tag}");
             // The status line shares the search line's place (ADR-0177).
@@ -254,19 +266,14 @@ fn the_panel_fits_and_keeps_clear_of_the_list_at_common_sizes() {
                 "{tag}"
             );
             assert!(
-                layout.list.y + layout.list.height <= layout.footer.bar.y,
+                layout.list.y + layout.list.height <= layout.footer.bar.y + 1e-3,
                 "{tag}"
             );
-            let parts = InfoLayout::new(&info, &theme, layout.scale);
+            let parts = InfoLayout::new(&info, &theme, layout.scale, layout.chip_rows);
             let bottom = info.y + info.height;
-            // The two wedges keep apart (ADR-0136).
+            // The scores card follows the beatmap card's last bar.
             assert!(
-                parts.counts.y + parts.counts.height + inset < parts.scores_title.y - inset,
-                "{tag}"
-            );
-            // The wedges' right edge stays clear of the list.
-            assert!(
-                info.x + info.width + inset <= layout.header.x - inset + 0.5,
+                parts.bars[3].label.y + parts.bars[3].label.height < parts.scores_title.y,
                 "{tag}"
             );
             // At the largest scale the panel is shorter than its parts; every part shown
@@ -276,7 +283,7 @@ fn the_panel_fits_and_keeps_clear_of_the_list_at_common_sizes() {
                     parts.scores_title.y + parts.scores_title.height <= bottom + 0.5,
                     "{tag}"
                 );
-                assert!(parts.row_count >= 3, "{tag}: {}", parts.row_count);
+                assert!(parts.row_count >= 2, "{tag}: {}", parts.row_count);
             }
             for bar in &parts.bars {
                 assert!(bar.track.width > 0.0, "{tag}");
@@ -315,12 +322,12 @@ fn numbers_dates_and_accuracy_are_formatted() {
         push_date(&mut s, ms);
         s
     };
-    assert_eq!(date(0), "1970-01-01 00:00");
+    assert_eq!(date(0), "1970-01-01");
     assert_eq!(
         date(951_782_400_000 + 3_600_000 * 23 + 60_000 * 59),
-        "2000-02-29 23:59"
+        "2000-02-29"
     );
-    assert_eq!(date(-1000), "1969-12-31 23:59");
+    assert_eq!(date(-1000), "1969-12-31");
 }
 
 #[test]
@@ -386,23 +393,16 @@ fn difficulty_values_keep_two_decimals_at_most() {
 }
 
 #[test]
-fn the_wedge_outline_fades_with_the_screen() {
+fn the_beatmap_card_has_a_line_of_the_difficultys_colour_along_its_top() {
     let mut rig = Rig::new();
     let shown = details(Some(LocalScores::default()));
-    let full = rig.outlines(shown, 1.0);
-    let leaving = rig.outlines(shown, 0.25);
-    assert_eq!(full.len(), leaving.len());
-    assert!(
-        full[0].a > 0.0,
-        "the selected difficulty's wedge is outlined"
-    );
-    for (a, b) in full.iter().zip(&leaving) {
-        assert!((b.a - a.a * 0.25).abs() < 1e-6, "{a:?} {b:?}");
-    }
+    let lines = rig.outlines(shown, 1.0);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].a > 0.0, "the selected difficulty's line is drawn");
 }
 
 #[test]
-fn the_wedges_run_off_the_left_edge() {
+fn the_cards_stand_inside_the_window() {
     let mut rig = Rig::new();
     let mut screen = rig.screen.clone();
     screen.set_details(Some(details(Some(LocalScores::default()))));
@@ -417,7 +417,7 @@ fn the_wedges_run_off_the_left_edge() {
         1.0,
         0,
         &mut |r, _, look| {
-            if matches!(look, Look::Wedge { .. }) {
+            if matches!(look, Look::Panel) {
                 lefts.push(r.x);
             }
         },
@@ -425,7 +425,7 @@ fn the_wedges_run_off_the_left_edge() {
     );
     assert_eq!(lefts.len(), 2);
     for left in lefts {
-        assert!(left <= 0.0, "{left}");
+        assert!(left >= 0.0, "{left}");
     }
 }
 
@@ -448,7 +448,7 @@ fn the_difficulty_lines_stay_inside_the_wedge() {
         1.0,
         0,
         &mut |r, _, look| {
-            if matches!(look, Look::Wedge { .. }) {
+            if matches!(look, Look::Panel) {
                 wedges.push(*r);
             }
         },
@@ -525,21 +525,27 @@ fn drawn_score_centres(
     layout: &SongSelectLayout,
 ) -> Vec<[f32; 2]> {
     let snapshot = screen.snapshot();
+    let tile = rig.theme.song_mock.score_rank * layout.scale;
     let mut centres = Vec::new();
-    rig.panel.push(
-        &mut rig.type_setter,
-        layout,
-        &rig.theme,
-        &snapshot,
-        1.0,
-        0,
-        &mut |r, _, look| {
-            if matches!(look, Look::Round) {
-                centres.push(r.centre());
-            }
-        },
-        &mut |_, _, _, _| {},
-    );
+    // The rows start coming in at the first frame; the second is long after.
+    for now_ns in [0, 10_000_000_000] {
+        centres.clear();
+        rig.panel.push(
+            &mut rig.type_setter,
+            layout,
+            &rig.theme,
+            &snapshot,
+            1.0,
+            now_ns,
+            &mut |r, _, look| {
+                // A row's rank tile is the square of the tile's size.
+                if matches!(look, Look::Radius(_)) && (r.width - tile).abs() < 0.01 {
+                    centres.push(r.centre());
+                }
+            },
+            &mut |_, _, _, _| {},
+        );
+    }
     centres
 }
 
@@ -570,7 +576,7 @@ fn a_click_on_a_listed_score_opens_it_and_hover_follows_the_pointer() {
     }
     // Past the last listed row there is nothing to open, and nothing is hovered.
     let [x, y] = centres[1];
-    let pitch = rig.theme.song_score_row_height * layout.scale;
+    let pitch = (rig.theme.song_mock.score_row + rig.theme.song_mock.score_row_gap) * layout.scale;
     screen.input(I::PointerMove { x, y: y + pitch }, &layout);
     assert_eq!(screen.snapshot().score_hovered, None);
     screen.input(I::PointerPress { x, y: y + pitch }, &layout);
@@ -599,18 +605,16 @@ fn the_hovered_score_row_takes_the_hover_fill() {
         &rig.theme,
         &snapshot,
         1.0,
-        5_000_000_000,
-        &mut |_, colour, look| {
-            if matches!(look, Look::Round) {
+        20_000_000_000,
+        &mut |r, colour, look| {
+            // The rows' fills: the best row's and the hovered one's.
+            if matches!(look, Look::Radius(_)) && r.height > layout.scale * 30.0 {
                 fills.push(colour);
             }
         },
         &mut |_, _, _, _| {},
     );
-    assert_eq!(
-        fills,
-        [rig.theme.song_search_fill, rig.theme.button_hover_fill]
-    );
+    assert_eq!(fills, [rig.theme.bg[2], rig.theme.button_hover_fill]);
 }
 
 #[test]
@@ -635,7 +639,7 @@ fn short_texts_narrow_the_panel_and_a_new_width_moves_there() {
             1.0,
             now_ns,
             &mut |r, _, look| {
-                if matches!(look, Look::Wedge { .. }) {
+                if matches!(look, Look::Panel) {
                     edge = edge.max(r.x + r.width);
                 }
             },
@@ -647,7 +651,10 @@ fn short_texts_narrow_the_panel_and_a_new_width_moves_there() {
     let full = layout.info.x + layout.info.width + rig.theme.song_margin;
     assert!(first < full, "short texts: {first} < {full}");
     // A longer name widens the panel over the transition, not at once.
-    rig.panel.name.text.push_str(" with a much longer name");
+    rig.panel
+        .name
+        .text
+        .push_str(" with a much longer name that goes on and on and on and on");
     rig.type_setter
         .lay_out(&mut rig.panel.name, rig.theme.song_info_title_size);
     rig.panel.natural[0] = rig.panel.name.layout.width();
@@ -674,7 +681,7 @@ fn wedge_edge(rig: &mut Rig) -> f32 {
         1.0,
         0,
         &mut |r, _, look| {
-            if matches!(look, Look::Wedge { .. }) {
+            if matches!(look, Look::Panel) {
                 edge = edge.max(r.x + r.width);
             }
         },
@@ -699,19 +706,17 @@ fn the_panel_does_not_follow_its_texts_unless_asked() {
 }
 
 #[test]
-fn the_default_width_is_lazers_at_its_ui_scale_and_the_multipliers_scale_it() {
-    let theme = Theme::default();
-    // Lazer at 0.85: 700 * 0.85 on a 1080p window.
+fn the_default_width_is_the_mockups_and_the_multiplier_scales_it() {
+    // The mockup's 560 px (the column is a little wider, 1.2 times) at the scale where its pixels are the frame's.
+    let mockup = Theme::default().with_ui_scale(1.0 / crate::theme::SONG_SELECT_SCALE);
+    let theme = mockup;
     let at = |theme: &Theme| SongSelectLayout::new(1920.0, 1080.0, theme).info.width;
-    assert!((at(&theme) - 595.0).abs() < 8.0, "{}", at(&theme));
+    assert!((at(&mockup) - 560.0 * 1.2).abs() < 0.5, "{}", at(&mockup));
     let narrow = Theme {
         song_info_width_mult: 0.5,
-        ..Theme::default()
+        ..mockup
     };
     assert!((at(&narrow) - at(&theme) / 2.0).abs() < 1.0);
-    // Wider windows get lazer's bonus, up to half the window.
-    let wide = SongSelectLayout::new(2560.0, 1080.0, &theme).info.width;
-    assert!(wide > at(&theme) * 1.05, "{wide}");
 }
 
 #[test]
@@ -733,9 +738,11 @@ fn texts_that_do_not_fit_end_with_an_ellipsis() {
     rig.show(details(None));
     let long = "A very long difficulty name that cannot fit the panel at all";
     rig.panel.name.text = long.into();
+    let scale = SongSelectLayout::new(1280.0, 768.0, &rig.theme).scale;
     rig.type_setter.lay_out_face(
         &mut rig.panel.name,
-        rig.theme.regular_face(rig.theme.song_info_title_size),
+        rig.theme
+            .semibold_face(rig.theme.song_mock.info_title_font * scale * TITLE_GROW),
     );
     // The panel keeps the text whole and measures it so (the auto width follows that).
     rig.panel.natural[0] = rig.panel.name.layout.width();
@@ -768,9 +775,11 @@ fn texts_that_do_not_fit_end_with_an_ellipsis() {
     );
     // A text that fits is laid out whole, at the width it was measured at.
     rig.panel.name.text = "Easy".into();
+    let scale = SongSelectLayout::new(1280.0, 768.0, &rig.theme).scale;
     rig.type_setter.lay_out_face(
         &mut rig.panel.name,
-        rig.theme.regular_face(rig.theme.song_info_title_size),
+        rig.theme
+            .semibold_face(rig.theme.song_mock.info_title_font * scale * TITLE_GROW),
     );
     rig.panel.natural[0] = rig.panel.name.layout.width();
     rig.panel.cut[0] = f32::NAN;
@@ -844,6 +853,7 @@ fn score_rows_come_in_staggered_and_only_new_rows_animate_again() {
             artist: "Artist".into(),
             title: "Title".into(),
             creator: "mapper".into(),
+            best_rank: [0; 2],
             difficulties: vec![DifficultyRow {
                 key: 77,
                 ..DifficultyRow::new(SearchSource::default())
@@ -875,7 +885,7 @@ fn the_panel_does_not_move_sideways_when_scores_come_or_go() {
             1.0,
             0,
             &mut |r, _, look| {
-                if first.is_none() && matches!(look, Look::Wedge { .. }) {
+                if first.is_none() && matches!(look, Look::Panel) {
                     first = Some(r.x + r.width);
                 }
             },
@@ -910,6 +920,7 @@ fn a_new_star_rating_eases_the_pills_colour() {
                 artist: "Artist".into(),
                 title: "Title".into(),
                 creator: "mapper".into(),
+                best_rank: [0; 2],
                 difficulties: vec![difficulty],
             }],
         })
@@ -965,6 +976,7 @@ fn the_stars_and_values_roll_to_new_numbers_with_their_colour_and_bars() {
                 artist: "Artist".into(),
                 title: "Title".into(),
                 creator: "mapper".into(),
+                best_rank: [0; 2],
                 difficulties: vec![difficulty],
             }],
         })
@@ -1032,7 +1044,7 @@ fn board_height(rig: &mut Rig, screen: &SongSelect, now: u64) -> f32 {
         1.0,
         now,
         &mut |r, _, look| {
-            if matches!(look, Look::Wedge { .. }) {
+            if matches!(look, Look::Panel) {
                 heights.push(r.height);
             }
         },
@@ -1078,11 +1090,10 @@ fn the_board_eases_its_height_instead_of_jumping() {
 }
 
 #[test]
-fn the_rank_column_is_lazers_forty_wide() {
+fn the_rank_tile_is_the_mockups_forty_square() {
     let theme = Theme::default();
-    assert_eq!(theme.song_score_rank_width, 40.0);
     let sizes = ScoreSizes::new(&theme, 1.0);
-    assert_eq!(sizes.rank, 40.0);
+    assert!((sizes.rank - 40.0 * crate::theme::typography::units(1.0)).abs() < 1e-4);
 }
 
 /// The texts start where lazer's wedge content does, whatever their height (the wedge's
@@ -1096,7 +1107,7 @@ fn the_texts_start_at_the_content_margin_and_the_wedge_clears_the_toolbar() {
         screen.set_details(Some(details(Some(LocalScores::default()))));
         let snapshot = screen.snapshot();
         let layout = SongSelectLayout::new(w, h, &rig.theme);
-        let wanted = rig.theme.song_wedge_content_margin * layout.scale;
+        let wanted = layout.info_parts.name.x;
         let starts = std::cell::RefCell::new(Vec::new());
         let tops = std::cell::RefCell::new(Vec::new());
         rig.panel.push(
@@ -1107,7 +1118,7 @@ fn the_texts_start_at_the_content_margin_and_the_wedge_clears_the_toolbar() {
             1.0,
             0,
             &mut |r, _, look| {
-                if matches!(look, Look::Wedge { .. }) {
+                if matches!(look, Look::Panel) {
                     tops.borrow_mut().push(r.y);
                 }
             },
@@ -1118,7 +1129,9 @@ fn the_texts_start_at_the_content_margin_and_the_wedge_clears_the_toolbar() {
             },
         );
         let toolbar = rig.theme.toolbar_height * layout.scale;
-        for top in tops.into_inner() {
+        let tops = tops.into_inner();
+        assert!(!tops.is_empty());
+        for top in tops {
             assert!(
                 top >= toolbar - 0.01,
                 "{w}x{h}: wedge top {top} < {toolbar}"
@@ -1130,7 +1143,7 @@ fn the_texts_start_at_the_content_margin_and_the_wedge_clears_the_toolbar() {
             .iter()
             .filter(|&&x| (x - wanted).abs() < 0.01)
             .count();
-        assert!(at_margin >= 8, "{w}x{h}: {starts:?} vs {wanted}");
+        assert!(at_margin >= 6, "{w}x{h}: {starts:?} vs {wanted}");
         assert!(starts.iter().all(|&x| x >= wanted - 0.01));
     }
 }
@@ -1139,6 +1152,7 @@ fn the_texts_start_at_the_content_margin_and_the_wedge_clears_the_toolbar() {
 fn the_score_rows_stand_in_one_column() {
     let mut rig = Rig::new();
     let layout = SongSelectLayout::new(1280.0, 768.0, &rig.theme);
+    let tile = rig.theme.song_mock.score_rank * layout.scale;
     let rows_of = |rig: &mut Rig, count: usize| {
         let mut scores = LocalScores::default();
         for i in 0..count {
@@ -1159,7 +1173,8 @@ fn the_score_rows_stand_in_one_column() {
             // Long after the rows came in.
             10_000_000_000,
             &mut |r: &Rect, _, look| {
-                if matches!(look, Look::Round) {
+                // The rank tiles of the rows.
+                if matches!(look, Look::Radius(_)) && (r.width - tile).abs() < 0.01 {
                     found.push((r.x, r.x + r.width));
                 }
             },
@@ -1184,4 +1199,266 @@ fn the_score_rows_stand_in_one_column() {
     // The first row is where it is with one score as with many.
     let one = rows_of(&mut rig, 1);
     assert!((one[0].1 - many[0].1).abs() < 0.5, "{one:?} {many:?}");
+}
+
+#[test]
+fn the_panel_stacks_title_artist_the_pill_row_bars_and_chips_in_order() {
+    for (w, h) in [(1280.0_f32, 720.0_f32), (1920.0, 1080.0), (800.0, 600.0)] {
+        let layout = SongSelectLayout::new(w, h, &Theme::default());
+        let p = layout.info_parts;
+        let tag = format!("{w}x{h}");
+        let below = |upper: &Rect, lower: &Rect| lower.y >= upper.y + upper.height - 0.01;
+        assert!(below(&p.name, &p.artist), "{tag}");
+        assert!(below(&p.artist, &p.meta), "{tag}");
+        // The chips flow over two rows below the pill row, as the mockup has them; the bars
+        // follow, then the scores' tabs.
+        assert!(below(&p.meta, &p.stats), "{tag}");
+        assert!(below(&p.stats, &p.counts), "{tag}");
+        // With one row of chips the bars come right after them; with two, after the second.
+        assert!(below(&p.stats, &p.bars[0].label), "{tag}");
+        let two = layout.with_chip_rows(2, &Theme::default()).info_parts;
+        assert!(below(&two.counts, &two.bars[0].label), "{tag}");
+        assert!(two.scores_title.y > p.scores_title.y, "{tag}");
+        for pair in p.bars.windows(2) {
+            assert!(below(&pair[0].label, &pair[1].label), "{tag}");
+        }
+        assert!(below(&p.bars[3].label, &p.scores_title), "{tag}");
+        assert!(below(&p.scores_title, &p.rows[0]), "{tag}");
+        for part in [p.name, p.artist, p.meta] {
+            let pad = Theme::default().song_mock.info_pad_x * layout.scale;
+            assert!((part.x - (layout.info.x + pad)).abs() < 1e-3, "{tag}");
+            assert!(
+                (part.width - (layout.info.width - 2.0 * pad)).abs() < 1e-3,
+                "{tag}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_chips_stay_in_the_cards_rows_and_wrap_to_the_second_in_a_narrow_panel() {
+    let mut rig = Rig::new();
+    rig.show(details(None));
+    let mut screen = rig.screen.clone();
+    screen.set_details(Some(details(None)));
+    let snapshot = screen.snapshot();
+    for width in [1.0_f32, 0.5] {
+        rig.theme.song_info_width_mult = width;
+        let layout = SongSelectLayout::new(1280.0, 768.0, &rig.theme);
+        let stats = screen.detail_stats();
+        let rows = chip_rows(
+            &mut rig.type_setter,
+            &rig.theme.song_select(),
+            &labels(),
+            &layout,
+            stats.as_ref(),
+        );
+        let layout = layout.with_chip_rows(rows, &rig.theme);
+        let parts = layout.info_parts;
+        let chip_radius = rig.theme.song_mock.info_chip_radius;
+        let chips = std::cell::RefCell::new(Vec::new());
+        rig.panel.push(
+            &mut rig.type_setter,
+            &layout,
+            &rig.theme,
+            &snapshot,
+            1.0,
+            0,
+            &mut |r, _, look| {
+                if matches!(look, Look::Radius(v) if v == chip_radius) {
+                    chips.borrow_mut().push(*r);
+                }
+            },
+            &mut |_, _, _, _| {},
+        );
+        let chips = chips.into_inner();
+        assert_eq!(chips.len(), 5, "{width}");
+        for chip in &chips {
+            let in_row = |row: &Rect| chip.y >= row.y && chip.y + chip.height <= row.y + row.height;
+            assert!(
+                in_row(&parts.stats) || in_row(&parts.counts),
+                "{width}: {chip:?}"
+            );
+        }
+        let second = chips.iter().filter(|c| c.y >= parts.counts.y).count();
+        if width < 1.0 {
+            assert!(second > 0, "a narrow panel wraps the chips");
+        }
+    }
+}
+
+#[test]
+fn the_card_and_the_update_thread_count_the_chip_rows_alike() {
+    let mut rig = Rig::new();
+    let mut screen = rig.screen.clone();
+    screen.set_details(Some(details(None)));
+    let snapshot = screen.snapshot();
+    for width in [1.0_f32, 0.7, 0.5] {
+        rig.theme.song_info_width_mult = width;
+        let layout = SongSelectLayout::new(1920.0, 1080.0, &rig.theme);
+        let measured = chip_rows(
+            &mut rig.type_setter,
+            &rig.theme.song_select(),
+            &labels(),
+            &layout,
+            screen.detail_stats().as_ref(),
+        );
+        // The card lays its chips out for the snapshot, then counts them.
+        rig.panel.refresh(
+            &mut rig.type_setter,
+            &rig.theme,
+            &layout,
+            [0.0, 0.0],
+            &snapshot,
+        );
+        assert_eq!(
+            rig.panel.chip_rows(&rig.theme, &layout),
+            measured,
+            "{width}"
+        );
+    }
+    // Without statistics there are no chips: one row, nothing reserved.
+    let layout = SongSelectLayout::new(1920.0, 1080.0, &rig.theme);
+    assert_eq!(
+        chip_rows(&mut rig.type_setter, &rig.theme, &labels(), &layout, None),
+        1
+    );
+}
+
+#[test]
+fn a_long_difficulty_name_gives_way_to_the_mapper_on_its_row() {
+    let mut rig = Rig::new();
+    let long = "A very long difficulty name that cannot possibly fit beside the mapper".to_owned();
+    let list = Arc::new(SongList {
+        sets: vec![SetRow {
+            key: 1,
+            artist: "Artist".into(),
+            title: "Title".into(),
+            creator: "Some Mapper".into(),
+            best_rank: [0; 2],
+            difficulties: vec![DifficultyRow::new(SearchSource {
+                difficulty: &long,
+                ..SearchSource::default()
+            })],
+        }],
+    });
+    let filter = SongFilter::for_list(&list);
+    rig.screen = SongSelect::new();
+    rig.screen.set_list(list, filter);
+    rig.show(details(Some(LocalScores::default())));
+    let snapshot = rig.screen.snapshot();
+    let layout = SongSelectLayout::new(1280.0, 768.0, &rig.theme);
+    let lines = std::cell::RefCell::new(Vec::new());
+    rig.panel.push(
+        &mut rig.type_setter,
+        &layout,
+        &rig.theme,
+        &snapshot,
+        1.0,
+        0,
+        &mut |_, _, _| {},
+        &mut |line, x, y, _| {
+            lines
+                .borrow_mut()
+                .push((line.text.clone(), x, x + line.layout.width(), y));
+        },
+    );
+    let lines = lines.into_inner();
+    let find = |text: &str| {
+        lines
+            .iter()
+            .find(|l| l.0.starts_with(text))
+            .unwrap_or_else(|| panic!("{text:?} in {lines:?}"))
+            .clone()
+    };
+    let diff = find("A ");
+    let by = lines
+        .iter()
+        .find(|l| l.0 == rig.panel.mapped_by.text)
+        .unwrap()
+        .clone();
+    // On one row, the name ends before "mapped by" starts.
+    assert!((diff.3 - by.3).abs() < 1.0);
+    assert!(diff.2 <= by.1, "{} vs {}", diff.2, by.1);
+    // The text was laid out cut: narrower than the whole name.
+    assert!(
+        diff.2 - diff.1 < rig.panel.diff_natural,
+        "the name was cut to its room"
+    );
+}
+
+#[test]
+fn a_score_rows_sub_line_never_runs_over_its_points() {
+    for (ui, ru) in [
+        (0.8, false),
+        (1.0, false),
+        (1.2, false),
+        (0.8, true),
+        (1.0, true),
+        (1.2, true),
+    ] {
+        let theme = Theme::default().with_ui_scale(ui);
+        let mut labels = labels();
+        if ru {
+            labels.accuracy = "ТОЧНОСТЬ".into();
+            labels.combo = "МАКС. КОМБО".into();
+        }
+        let layout = SongSelectLayout::new(1280.0, 720.0, &theme);
+        let mut type_setter = Typesetter::new(Arc::new(FontRegistry::with_builtin()), 700);
+        let mut panel = InfoPanel::new(&labels);
+        panel.lay_out(&mut type_setter, &theme, layout.scale);
+        let mut screen = SongSelect::new();
+        let list = Arc::new(SongList {
+            sets: vec![SetRow {
+                key: 1,
+                artist: "Artist".into(),
+                title: "Title".into(),
+                creator: "mapper".into(),
+                best_rank: [0; 2],
+                difficulties: vec![DifficultyRow::new(SearchSource::default())],
+            }],
+        });
+        let filter = SongFilter::for_list(&list);
+        screen.set_list(list, filter);
+        let mut scores = LocalScores::default();
+        for (i, slot) in scores.rows.iter_mut().enumerate().take(3) {
+            *slot = Some(row(1_234_567 * (i as u64 + 1)));
+        }
+        screen.set_details(Some(details(Some(scores))));
+        let snapshot = screen.snapshot();
+        panel.refresh(&mut type_setter, &theme, &layout, [10.0; 2], &snapshot);
+        let lines = std::cell::RefCell::new(Vec::new());
+        panel.push(
+            &mut type_setter,
+            &layout,
+            &theme,
+            &snapshot,
+            1.0,
+            0,
+            &mut |_, _, _| {},
+            &mut |line, x, y, _| {
+                lines
+                    .borrow_mut()
+                    .push((line.text.clone(), x, x + line.layout.width(), y));
+            },
+        );
+        let lines = lines.into_inner();
+        let dates: Vec<_> = lines.iter().filter(|l| l.0 == "2026-11-14").collect();
+        let points: Vec<_> = lines
+            .iter()
+            .filter(|l| l.0.contains(',') && l.0.chars().all(|c| c.is_ascii_digit() || c == ','))
+            .collect();
+        assert!(!points.is_empty(), "ui {ui} ru {ru}");
+        let pitch = layout.info_parts.rows[1].y - layout.info_parts.rows[0].y;
+        for d in &dates {
+            for p in &points {
+                if (d.3 - p.3).abs() < pitch / 2.0 {
+                    assert!(
+                        d.2 <= p.1 || p.2 <= d.1,
+                        "ui {ui} ru {ru}: {d:?} over {p:?}"
+                    );
+                }
+            }
+        }
+    }
 }

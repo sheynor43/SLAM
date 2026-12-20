@@ -1,7 +1,7 @@
 // Interface shape (ADR-0116, ADR-0123): a rounded rectangle, filled or outlined, optionally
 // skewed, tinting a texture region, with a band of light sweeping across it and sparse
-// outlined triangles floating up it (ADR-0131, ADR-0136); or the soft, pulsing glow around such a
-// rectangle. A star and the menu pointer take the same edge, outline and glow (ADR-0136). The skew is in the
+// outlined triangles floating up it (ADR-0131, ADR-0136), or only a band along its left
+// edge; or the soft, pulsing glow around such a rectangle. A star and the menu pointer take the same edge, outline and glow (ADR-0136). The skew is in the
 // geometry (`src/shape.rs` shears the corners); `local` stays unsheared, so the distance
 // below is that of a plain rounded rectangle. Colour is straight alpha (ADR-0020).
 
@@ -22,7 +22,8 @@ struct VertexInput {
     @location(3) local: vec2<f32>,
     // Half the width and height in pixels.
     @location(4) half_size: vec2<f32>,
-    // Corner radius, outline width (0: filled), the packed effect word (8 bits each of sheen,
+    // Corner radius, outline width (0: filled; a band's width on a pattern layer without a
+    // pattern), the packed effect word (8 bits each of sheen,
     // pattern strength and pattern seed; `pack_effects` in `src/shape.rs`), phase in cycles.
     @location(5) params: vec4<f32>,
 }
@@ -212,6 +213,9 @@ fn fs_main(
     let phase = params.w;
     let d = shape_distance(kind, local, half_size, radius);
     let aa = max(fwidth(d), 1e-4);
+    // The band's inner edge (see below), taken before any branch: derivatives in uniform
+    // control flow.
+    let band_aa = max(fwidth(local.x), 1e-4);
     // Gradients write corner colours a margin past the shape, which may step out of range.
     let tint = clamp(colour, vec4<f32>(0.0), vec4<f32>(1.0));
     let texel = tint * textureSample(shape_texture, shape_sampler, uv);
@@ -234,15 +238,23 @@ fn fs_main(
         // the atlas holds other images or nothing.
         return vec4<f32>(tint.rgb, tint.a * outside * fall * fall * pulse);
     }
-    var coverage = clamp(0.5 - d / aa, 0.0, 1.0);
+    let fill = clamp(0.5 - d / aa, 0.0, 1.0);
+    var coverage = fill;
     if (edge > 0.0) {
         coverage = coverage * clamp(0.5 + (d + edge) / aa, 0.0, 1.0);
     }
     if (kind == 1u) {
-        // The pattern alone, in the shape's colour.
         if (strength <= 0.0) {
-            return vec4<f32>(0.0);
+            // No pattern: a band `edge` wide along the left edge, inside the shape, so it
+            // follows the rounded corners; `local` is before the skew, so it leans with it.
+            if (edge <= 0.0) {
+                return vec4<f32>(0.0);
+            }
+            let across = local.x + half_size.x - edge;
+            let inside = clamp(0.5 - across / band_aa, 0.0, 1.0);
+            return vec4<f32>(texel.rgb, texel.a * fill * inside);
         }
+        // The pattern alone, in the shape's colour.
         let lines = pattern(local, half_size, strength, seed, phase);
         return vec4<f32>(texel.rgb, texel.a * lines * coverage);
     }

@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 
 use slam_input::{FolderCallback, FolderPick};
 
+mod collections;
+
 use crate::backgrounds::BackgroundLoader;
 use crate::details::DetailsReader;
 use crate::stars::{StarFocus, StarSet, StarsLink};
@@ -25,7 +27,8 @@ use slam_library::scan::{
 };
 use slam_osu::stars::{Rating, RatingMods};
 use slam_ui::song_select::{
-    DifficultyRow, SearchFields, SearchSource, SetRow, SongFilter, SongList, SongSelectStatus,
+    CollectionSet, DifficultyRow, SearchFields, SearchSource, SetRow, SongFilter, SongList,
+    SongSelectStatus,
 };
 use slam_ui::widgets::DropdownView;
 
@@ -88,6 +91,9 @@ pub struct Published {
     /// The same library published again with new details (star ratings, ADR-0135), not a
     /// new scan: the view stays where it is.
     pub refresh: bool,
+    /// The collections of osu!stable's `collection.db` that match the listed difficulties
+    /// (ADR-0210). The same `Arc` until the library is listed again.
+    pub collections: Arc<[CollectionSet]>,
 }
 
 /// A new songs folder for the update thread's settings.
@@ -505,6 +511,9 @@ pub fn publish_with_stars(
                 artist: set.artist.clone(),
                 title: set.title.clone(),
                 creator: set.creator.clone(),
+                // The best local rank of the set: the scores are read per difficulty on the
+                // library thread, so the set's best is not known here yet (ADR-0210).
+                best_rank: [0; 2],
                 difficulties: set
                     .difficulties
                     .iter()
@@ -548,6 +557,7 @@ pub fn publish_with_stars(
         folder: Arc::from(""),
         change: None,
         refresh: false,
+        collections: Arc::default(),
     }
 }
 
@@ -590,6 +600,8 @@ struct Library {
     /// The sets of a rescan so far: the list in `sets` stays shown until the scan is done,
     /// so the selection survives (ADR-0169).
     rescan: Option<Vec<BeatmapSetEntry>>,
+    /// The collections matched to `sets` when the last scan finished.
+    collections: Arc<[CollectionSet]>,
 }
 
 impl Library {
@@ -616,6 +628,7 @@ impl Library {
             mod_stars_pending: false,
             cancel_stars: false,
             rescan: None,
+            collections: Arc::default(),
         };
         if let Some(root) = root {
             library.scan(root);
@@ -638,6 +651,7 @@ impl Library {
             None => SongSelectStatus::Failed,
         };
         self.sets.clear();
+        self.collections = Arc::default();
         self.star_map.clear();
         self.mod_map.clear();
         self.stars_pending = false;
@@ -666,6 +680,18 @@ impl Library {
             }
             Err(e) => tracing::warn!("songs rescan: {e}"),
         }
+    }
+
+    /// Reads the folder's `collection.db` and matches it to the sets: once per finished scan,
+    /// on this thread.
+    fn load_collections(&mut self) {
+        let found = self
+            .root
+            .as_deref()
+            .and_then(collections::read)
+            .map(|db| collections::match_sets(&db, &self.sets))
+            .unwrap_or_default();
+        self.collections = found.into();
     }
 
     /// Lists the skins next to the folder again, for the update thread's settings and the
@@ -824,6 +850,7 @@ impl Library {
     fn receive_scan(&mut self) -> bool {
         let mut finished = false;
         let mut skins_due = false;
+        let mut collections_due = false;
         let Some(scanner) = &self.scanner else {
             return false;
         };
@@ -854,6 +881,7 @@ impl Library {
                         skins_due = true;
                     }
                     self.status = SongSelectStatus::Ready;
+                    collections_due = true;
                     finished = true;
                 }
                 ScanEvent::Failed(e) => {
@@ -865,6 +893,9 @@ impl Library {
                 }
             }
             self.dirty = true;
+        }
+        if collections_due {
+            self.load_collections();
         }
         if skins_due {
             self.refresh_skins();
@@ -979,6 +1010,7 @@ fn run(
             );
             published.folder = Arc::clone(&library.folder_text);
             published.change = library.change.take();
+            published.collections = Arc::clone(&library.collections);
             // Only ratings are new: the view of the list stays (ADR-0135).
             published.refresh = !library.dirty;
             library.stars_pending = false;
@@ -1032,6 +1064,7 @@ mod tests {
                     background: None,
                     audio: String::new(),
                     preview_time: -1,
+                    md5: [0; 16],
                     metadata: DifficultyMetadata {
                         artist: format!("{dir} artist"),
                         title: format!("{dir} title"),

@@ -211,6 +211,7 @@ fn an_open_list_is_a_layer_over_the_rows_whose_texts_stay_under_it() {
             opacity: 1.0,
             offset: 0.0,
             scale: 1.0,
+            stage: slam_ui::screen::Stage::Rest,
         };
         // Pushed until the glyphs it asks for are ready.
         let deadline = Instant::now() + Duration::from_secs(30);

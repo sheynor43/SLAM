@@ -11,7 +11,7 @@ use slam_input::VideoDriver;
 use slam_play::input::{Bindings, MAX_BINDINGS};
 use slam_ui::cursor::CursorStyle;
 use slam_ui::i18n::BUILTIN_LANGUAGES;
-use slam_ui::song_select::DifficultyInfo;
+use slam_ui::song_select::{DifficultyInfo, GroupMode, SortMode};
 use slam_ui::theme::{Animations, ColourScheme, UI_SCALE_RANGE};
 use slam_ui::volume::OverlayStyle;
 use toml::{Table, Value};
@@ -30,7 +30,7 @@ const LEGACY_PILL_POSITION: f64 = 0.5;
 const LEGACY_PILL_SPAN: f64 = 640.0;
 
 /// The schema version this build writes.
-pub const CURRENT_VERSION: i64 = 1;
+pub const CURRENT_VERSION: i64 = 2;
 
 /// How loading went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,9 +57,28 @@ pub struct Loaded {
     pub legacy_hit_error_scale: Option<f64>,
 }
 
-/// Upgrades a table from schema version `from_version` to [`CURRENT_VERSION`]. Version 1 is
-/// the first, so there is nothing to do yet.
-pub fn migrate(_table: &mut Table, _from_version: i64) {}
+/// Upgrades a table from schema version `from_version` to [`CURRENT_VERSION`].
+///
+/// Version 2: the song select's star range runs to 10 instead of 7, so a saved upper end of 7
+/// (the old "no limit") becomes 10 (the new one).
+pub fn migrate(table: &mut Table, from_version: i64) {
+    if from_version < 2
+        && let Some(Value::Table(song_select)) = table.get_mut("song_select")
+        && let Some(max) = song_select.get_mut("star_max")
+    {
+        let old = match max {
+            Value::Float(v) => Some(*v),
+            Value::Integer(v) => Some(*v as f64),
+            _ => None,
+        };
+        if old.is_some_and(|v| (v - OLD_STAR_MAX).abs() < 1e-6) {
+            *max = Value::Float(f64::from(slam_ui::song_select::STAR_MAX));
+        }
+    }
+}
+
+/// The top of the star range before schema version 2.
+const OLD_STAR_MAX: f64 = 7.0;
 
 /// Reads settings from `path`; never fails.
 pub fn load(path: &Path) -> Loaded {
@@ -425,6 +444,13 @@ fn from_table(mut table: Table) -> Loaded {
         "toolbar_shadow_strength",
         &mut settings.general.toolbar_shadow_strength,
         0.0..=2.0,
+    );
+    cx.float(
+        &mut general,
+        "general",
+        "toolbar_fade_length",
+        &mut settings.general.toolbar_fade_length,
+        0.0..=4.0,
     );
     cx.float(
         &mut general,
@@ -1389,6 +1415,13 @@ fn from_table(mut table: Table) -> Loaded {
             )),
         }
     }
+    cx.field(
+        &mut song_select,
+        "song_select",
+        "selected_pattern",
+        &mut settings.song_select.selected_pattern,
+        |_| Ok(()),
+    );
     let mut presets: Option<Vec<String>> = None;
     cx.opt(&mut song_select, "song_select", "mod_presets", &mut presets);
     if let Some(presets) = presets {
@@ -1400,6 +1433,51 @@ fn from_table(mut table: Table) -> Loaded {
             );
         }
     }
+    let mut sort: Option<String> = None;
+    cx.opt(&mut song_select, "song_select", "sort", &mut sort);
+    if let Some(name) = sort {
+        match SortMode::from_name(&name) {
+            Some(mode) => settings.song_select.sort = mode,
+            None => cx.warn(format!(
+                "song_select.sort: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
+    let mut group: Option<String> = None;
+    cx.opt(&mut song_select, "song_select", "group", &mut group);
+    if let Some(name) = group {
+        match GroupMode::from_name(&name) {
+            Some(mode) => settings.song_select.group = mode,
+            None => cx.warn(format!(
+                "song_select.group: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
+    cx.field(
+        &mut song_select,
+        "song_select",
+        "collection",
+        &mut settings.song_select.collection,
+        |_| Ok(()),
+    );
+    for (key, slot) in [
+        ("star_min", &mut settings.song_select.star_min),
+        ("star_max", &mut settings.song_select.star_max),
+    ] {
+        let mut stars = f64::from(*slot);
+        cx.float(
+            &mut song_select,
+            "song_select",
+            key,
+            &mut stars,
+            0.0..=f64::from(slam_ui::song_select::STAR_MAX),
+        );
+        *slot = stars as f32;
+    }
+    // Half stars, the low handle never above the high one.
+    let choice = settings.song_select.filter_choice().clamped();
+    settings.song_select.star_min = choice.star_min;
+    settings.song_select.star_max = choice.star_max;
     cx.unknown(&song_select, "song_select");
 
     read_window(&mut cx, &mut table, &mut settings.window);

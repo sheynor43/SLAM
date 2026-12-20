@@ -479,20 +479,6 @@ fn renaming_commits_with_enter_or_a_press_elsewhere_and_escape_cancels() {
 }
 
 #[test]
-fn a_double_click_on_a_name_renames_it() {
-    let (mut bar, layout, m) = open_panel(ToolbarPlayer::Button, (1280.0, 720.0), 0, 2);
-    to_tab(&mut bar, &layout, PanelTab::Playlists);
-    let g = geom(&bar, &layout);
-    let name = g.playlist_row(g.row(0, 0.0), false).text;
-    bar.tick(1_000_000_000, &layout);
-    click(&mut bar, &layout, &name);
-    bar.tick(1_100_000_000, &layout);
-    click(&mut bar, &layout, &name);
-    sync(&mut bar, &m, false);
-    assert_eq!(state(&bar).rename.map(|r| r.0), Some(0));
-}
-
-#[test]
 fn a_playlist_is_deleted_only_when_the_hold_fills() {
     let (mut bar, layout, _) = open_panel(ToolbarPlayer::Button, (1280.0, 720.0), 0, 2);
     to_tab(&mut bar, &layout, PanelTab::Playlists);
@@ -1032,37 +1018,17 @@ fn a_click_on_a_playlist_opens_its_card_and_back_or_escape_closes_it() {
 }
 
 #[test]
-fn a_press_on_a_name_opens_the_card_late_and_a_double_click_renames_instead() {
+fn a_press_on_a_name_opens_the_card_at_once() {
     let shared = with_open(model(0, 3), 0, 2);
-    let (mut bar, layout, shared) =
+    let (mut bar, layout, _shared) =
         open_panel_over(ToolbarPlayer::Button, (1280.0, 720.0), &shared);
     to_tab(&mut bar, &layout, PanelTab::Playlists);
     let g = geom(&bar, &layout);
     let name = g.playlist_row(g.row(0, 0.0), false).text;
-    let mut now = 1_000_000_000;
-    bar.tick(now, &layout);
+    bar.tick(1_000_000_000, &layout);
     click(&mut bar, &layout, &name);
-    assert_eq!(state(&bar).detail, None, "waits for a second click");
-    now += 100_000_000;
-    assert_eq!(bar.tick(now, &layout), None);
-    // The second click makes it a rename and no card.
-    bar.set_clock(now);
-    click(&mut bar, &layout, &name);
-    bar.sync_player(&shared, false);
-    assert!(state(&bar).rename.is_some());
-    now += 600_000_000;
-    bar.tick(now, &layout);
-    assert_eq!(state(&bar).detail, None);
-    bar.back(&layout);
-    // A single click opens the card once the double click can no longer come.
-    click(&mut bar, &layout, &name);
-    now += 500_000_000;
-    assert_eq!(
-        bar.tick(now, &layout),
-        player(PlayerAction::PanelClick),
-        "opens"
-    );
-    assert_eq!(state(&bar).detail, Some(0));
+    assert_eq!(state(&bar).detail, Some(0), "no waiting for a second click");
+    assert_eq!(state(&bar).rename, None);
 }
 
 #[test]
@@ -1445,6 +1411,68 @@ fn draw(
         white(),
     );
     (canvas.shapes.len(), canvas.text.len())
+}
+
+#[test]
+fn nothing_slides_out_of_the_plate_while_the_card_opens_and_closes() {
+    let (mut bar, layout, model) = open_card(4, false);
+    let theme = layout.theme;
+    let mut canvas = Canvas::new(&theme);
+    let mut view = super::panel_view::PanelView::new(&PanelLabels::default(), theme);
+    let ms = |n: u64| n * 1_000_000;
+    let mut now = ms(1000);
+    for _ in 0..30 {
+        now += ms(16);
+        draw(&mut view, &mut canvas, &bar, &layout, &model, now);
+    }
+    let g = geom(&bar, &layout);
+    let (left, right) = (g.plate.x - 2.0, g.plate.x + g.plate.width + 2.0);
+    // Every visible quad of the shapes and of the texts stays over the plate; a quad cut
+    // away collapses to a point.
+    let inside = |canvas: &Canvas, mix: f32| {
+        let shapes = canvas
+            .shapes
+            .vertices()
+            .chunks(4)
+            .map(|q| q.iter().map(|v| v.position).collect::<Vec<_>>());
+        let texts = canvas
+            .text
+            .vertices()
+            .chunks(4)
+            .map(|q| q.iter().map(|v| v.position).collect::<Vec<_>>());
+        for quad in shapes.chain(texts) {
+            if quad.iter().all(|p| *p == quad[0]) {
+                continue;
+            }
+            for p in &quad {
+                assert!(
+                    p[0] >= left && p[0] <= right,
+                    "quad at {} outside {left}..{right} (mix {mix})",
+                    p[0]
+                );
+            }
+        }
+    };
+    let mut run = |bar: &Toolbar, now: &mut u64| {
+        let mut seen_mid = false;
+        for _ in 0..30 {
+            *now += ms(16);
+            draw(&mut view, &mut canvas, bar, &layout, &model, *now);
+            let mix = view.detail_mix();
+            seen_mid |= mix > 0.1 && mix < 0.9;
+            inside(&canvas, mix);
+        }
+        seen_mid
+    };
+    // Closing.
+    click(&mut bar, &layout, &g.back);
+    assert!(run(&bar, &mut now), "the closing was caught half way");
+    // Opening again.
+    let g = geom(&bar, &layout);
+    let parts = g.playlist_row(g.row(1, 0.0), false);
+    click(&mut bar, &layout, &parts.collage);
+    bar.sync_player(&model, false);
+    assert!(run(&bar, &mut now), "the opening was caught half way");
 }
 
 #[test]

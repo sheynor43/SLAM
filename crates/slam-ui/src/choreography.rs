@@ -1,0 +1,486 @@
+//! Storyboarded screen transitions (ADR-0210, ADR-0236): timing helpers the screens share and the logo
+//! that flies between screens.
+//!
+//! Storyboards are written in milliseconds at animation speed 1 (`docs/design/mockups/
+//! storyboard-*.png`). A screen gets its time into the storyboard from
+//! [`crate::screen::Stage::storyboard_ms`] and turns it into the progress of each of its
+//! parts with [`part`] and [`wave`]. The logo belongs to none of the screens: the
+//! application flies it over the stack with a [`LogoFlight`] and the screens leave theirs
+//! out meanwhile. Pure and allocation-free.
+
+use crate::anim::{ease_out_cubic, progress};
+
+/// Menu → song select (`storyboard-menu.png`).
+pub const MENU_TO_SONG_SELECT_MS: f32 = 750.0;
+/// Song select → main menu: the menu storyboard backwards, quicker (*по логике*).
+pub const SONG_SELECT_TO_MENU_MS: f32 = 500.0;
+/// Song select → player loader or play: the song select's part (`storyboard-play.png`).
+pub const SONG_SELECT_TO_PLAY_MS: f32 = 450.0;
+/// Play → results (`storyboard-results.png`): the pause after the last object, the panels
+/// coming in and the numbers counting up.
+pub const PLAY_TO_RESULTS_MS: f32 = 600.0;
+
+/// Progress of a part of a storyboard that starts at `start_ms` and lasts `length_ms`, at
+/// `now_ms` into it: 0 before, 1 after, linear in between.
+pub fn part(now_ms: f32, start_ms: f32, length_ms: f32) -> f32 {
+    if length_ms <= 0.0 {
+        return if now_ms >= start_ms { 1.0 } else { 0.0 };
+    }
+    ((now_ms - start_ms) / length_ms).clamp(0.0, 1.0)
+}
+
+/// Like [`part`] for the `index`-th of several elements that come one after another,
+/// `step_ms` apart: a wave (ADR-0210, «элементы появляются не разом, а волной»).
+pub fn wave(now_ms: f32, start_ms: f32, step_ms: f32, index: usize, length_ms: f32) -> f32 {
+    part(now_ms, start_ms + step_ms * index as f32, length_ms)
+}
+
+/// The storyboards' light spring: past the target by about 3 %, then back. The curve of
+/// [`crate::anim::ease_out_back`] with a smaller overshoot constant.
+pub fn spring(t: f32) -> f32 {
+    const BACK: f32 = 0.9;
+    let t = t.clamp(0.0, 1.0) - 1.0;
+    t * t * ((BACK + 1.0) * t + BACK) + 1.0
+}
+
+/// How far the main menu's buttons have gone off to the right, for button `index` of
+/// `count`, and how far the bar has folded, both 0 at rest and 1 gone, at `stage`
+/// (`storyboard-menu.png`: from 90 ms the buttons leave one after another, the bar folds
+/// in height). Coming back from the song select it runs backwards with a spring.
+pub fn menu_away(stage: crate::screen::Stage, index: usize, count: usize) -> (f32, f32) {
+    use crate::anim::ease_in_cubic;
+    use crate::screen::Stage;
+    let from_right = count.saturating_sub(index + 1);
+    match stage {
+        Stage::Rest => (0.0, 0.0),
+        Stage::Leave { t, .. } => {
+            let ms = t * MENU_TO_SONG_SELECT_MS;
+            (
+                ease_in_cubic(wave(ms, 90.0, 35.0, from_right, 220.0)),
+                ease_in_cubic(part(ms, 90.0, 200.0)),
+            )
+        }
+        Stage::Enter { t, .. } => {
+            let ms = t * SONG_SELECT_TO_MENU_MS;
+            (
+                1.0 - spring(wave(ms, 150.0, 35.0, index, 260.0)),
+                1.0 - ease_out_cubic(part(ms, 100.0, 220.0)),
+            )
+        }
+    }
+}
+
+/// How the results come in from the play (`storyboard-results.png`): they rise from below
+/// with a light spring and fade in. The play's last frame is not kept under them (its scene
+/// goes with its screen), so the storyboard's pause after the last object is left out: the
+/// results start rising at once rather than after a blank moment (ADR-0236).
+/// Returns the opacity and the lift as a part of the window's height (positive is down).
+pub fn results_rise(stage: crate::screen::Stage) -> (f32, f32) {
+    use crate::screen::Stage;
+    /// How far below their place the results start, of the window's height.
+    const RISE: f32 = 0.08;
+    match stage {
+        Stage::Enter { t, back: false } => {
+            let ms = t * PLAY_TO_RESULTS_MS;
+            let rise = spring(part(ms, 0.0, 500.0));
+            (part(ms, 0.0, 200.0), (1.0 - rise) * RISE)
+        }
+        Stage::Rest | Stage::Enter { back: true, .. } => (1.0, 0.0),
+        Stage::Leave { t, .. } => (1.0 - t, 0.0),
+    }
+}
+
+/// Where a part of the song select is in its storyboards, as offsets in parts of the window
+/// and an opacity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PartPose {
+    /// Horizontal shift, of the window's width; positive is to the right.
+    pub dx: f32,
+    /// Vertical shift, of the window's height; positive is down.
+    pub dy: f32,
+    pub opacity: f32,
+}
+
+impl PartPose {
+    /// A part at rest.
+    pub const REST: PartPose = PartPose {
+        dx: 0.0,
+        dy: 0.0,
+        opacity: 1.0,
+    };
+
+    /// Whether it changes nothing.
+    pub fn is_rest(self) -> bool {
+        self == PartPose::REST
+    }
+}
+
+/// How far the song select's parts travel in its storyboards, of the window.
+const PANEL_TRAVEL: f32 = 0.4;
+const SEARCH_TRAVEL: f32 = 0.12;
+const CARD_TRAVEL: f32 = 0.5;
+const FOOTER_TRAVEL: f32 = 0.1;
+
+/// The song select's parts: its left panel, its search line and its footer
+/// (`storyboard-menu.png`: from 250 ms the search drops from above and the panel comes in
+/// from the left with a spring; `storyboard-play.png`: leaving, the panels go left).
+/// Returns the panel's, the search line's and the footer's poses.
+pub fn song_select_frame(stage: crate::screen::Stage) -> [PartPose; 3] {
+    use crate::anim::ease_in_cubic;
+    use crate::screen::Stage;
+    match stage {
+        Stage::Enter { t, back: false } => {
+            let ms = t * MENU_TO_SONG_SELECT_MS;
+            let panel = spring(part(ms, 250.0, 380.0));
+            let search = ease_out_cubic(part(ms, 250.0, 260.0));
+            [
+                PartPose {
+                    dx: -(1.0 - panel) * PANEL_TRAVEL,
+                    dy: 0.0,
+                    opacity: part(ms, 250.0, 150.0),
+                },
+                PartPose {
+                    dx: 0.0,
+                    dy: -(1.0 - search) * SEARCH_TRAVEL,
+                    opacity: part(ms, 250.0, 150.0),
+                },
+                // The footer comes up on its own with the screen (ADR-0175).
+                PartPose::REST,
+            ]
+        }
+        Stage::Leave { t, back } => {
+            let length = if back {
+                SONG_SELECT_TO_MENU_MS
+            } else {
+                SONG_SELECT_TO_PLAY_MS
+            };
+            let gone = ease_in_cubic(part(t * length, 0.0, 280.0));
+            let opacity = 1.0 - gone;
+            [
+                PartPose {
+                    dx: -gone * PANEL_TRAVEL,
+                    dy: 0.0,
+                    opacity,
+                },
+                PartPose {
+                    dx: 0.0,
+                    dy: -gone * SEARCH_TRAVEL,
+                    opacity,
+                },
+                PartPose {
+                    dx: 0.0,
+                    dy: gone * FOOTER_TRAVEL,
+                    opacity,
+                },
+            ]
+        }
+        Stage::Rest | Stage::Enter { back: true, .. } => [PartPose::REST; 3],
+    }
+}
+
+/// A card of the song select's list `distance` rows from the middle of the view: coming in
+/// from the right in a wave from the middle out with a spring (`storyboard-menu.png`), or
+/// going off to the right in a wave (`storyboard-play.png`).
+pub fn song_select_card(stage: crate::screen::Stage, distance: usize) -> PartPose {
+    use crate::anim::ease_in_cubic;
+    use crate::screen::Stage;
+    match stage {
+        Stage::Enter { t, back: false } => {
+            let ms = t * MENU_TO_SONG_SELECT_MS;
+            let start = 250.0 + 28.0 * distance as f32;
+            let p = spring(part(ms, start, 380.0));
+            PartPose {
+                dx: (1.0 - p) * CARD_TRAVEL,
+                dy: 0.0,
+                opacity: part(ms, start, 120.0),
+            }
+        }
+        Stage::Leave { t, back } => {
+            let length = if back {
+                SONG_SELECT_TO_MENU_MS
+            } else {
+                SONG_SELECT_TO_PLAY_MS
+            };
+            let gone = ease_in_cubic(wave(t * length, 0.0, 22.0, distance, 260.0));
+            PartPose {
+                dx: gone * CARD_TRAVEL,
+                dy: 0.0,
+                opacity: 1.0 - gone,
+            }
+        }
+        Stage::Rest | Stage::Enter { back: true, .. } => PartPose::REST,
+    }
+}
+
+/// How opaque a screen's own background is at `stage`: a screen coming in over another
+/// shows its background only once the other's parts have moved (from 45 % of the way to
+/// 85 %), a screen closing over the one it uncovers takes its background away first (in
+/// the first 40 %), so neither hides the other's storyboard part.
+pub fn background_fade(stage: crate::screen::Stage) -> f32 {
+    use crate::screen::Stage;
+    match stage {
+        Stage::Enter { t, back: false } => part(t, 0.45, 0.4),
+        Stage::Leave { t, back: true } => 1.0 - part(t, 0.0, 0.4),
+        Stage::Rest | Stage::Enter { back: true, .. } | Stage::Leave { back: false, .. } => 1.0,
+    }
+}
+
+/// Where and how large the logo is drawn, in window pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LogoPlace {
+    pub centre: [f32; 2],
+    /// Across the logo's disc.
+    pub size: f32,
+    /// 0 invisible, 1 opaque.
+    pub opacity: f32,
+}
+
+impl LogoPlace {
+    /// The place `t` of the way from `self` to `to`.
+    pub fn lerp(self, to: LogoPlace, t: f32) -> LogoPlace {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        LogoPlace {
+            centre: [
+                mix(self.centre[0], to.centre[0]),
+                mix(self.centre[1], to.centre[1]),
+            ],
+            size: mix(self.size, to.size),
+            opacity: mix(self.opacity, to.opacity),
+        }
+    }
+}
+
+/// How far the logo grows when pressed before it flies (the storyboards' «пульсирует»).
+const PULSE: f32 = 0.08;
+
+/// The logo flying between two screens: from `from` to `to`, after an optional pulse.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LogoFlight {
+    pub from: LogoPlace,
+    pub to: LogoPlace,
+    start_ns: u64,
+    /// The pulse before the flight; 0 for none.
+    pulse_ns: u64,
+    /// The flight itself.
+    flight_ns: u64,
+}
+
+impl LogoFlight {
+    /// A flight starting at `start_ns`: a pulse `pulse_ns` long, then `flight_ns` of flight.
+    /// Both already scaled by the animation speed.
+    pub fn new(
+        from: LogoPlace,
+        to: LogoPlace,
+        start_ns: u64,
+        pulse_ns: u64,
+        flight_ns: u64,
+    ) -> LogoFlight {
+        LogoFlight {
+            from,
+            to,
+            start_ns,
+            pulse_ns,
+            flight_ns,
+        }
+    }
+
+    /// When it lands.
+    pub fn end_ns(&self) -> u64 {
+        self.start_ns
+            .saturating_add(self.pulse_ns)
+            .saturating_add(self.flight_ns)
+    }
+
+    /// Whether it has landed at `now_ns`.
+    pub fn is_done(&self, now_ns: u64) -> bool {
+        now_ns >= self.end_ns()
+    }
+
+    /// Where the logo is at `now_ns`.
+    pub fn place(&self, now_ns: u64) -> LogoPlace {
+        let pulse = progress(self.start_ns, now_ns, self.pulse_ns);
+        if self.pulse_ns > 0 && pulse < 1.0 {
+            let grow = 1.0 + PULSE * (pulse * std::f32::consts::PI).sin();
+            return LogoPlace {
+                size: self.from.size * grow,
+                ..self.from
+            };
+        }
+        let flown = progress(
+            self.start_ns.saturating_add(self.pulse_ns),
+            now_ns,
+            self.flight_ns,
+        );
+        self.from.lerp(self.to, ease_out_cubic(flown))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MS: u64 = 1_000_000;
+
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-4
+    }
+
+    #[test]
+    fn parts_and_waves_follow_the_storyboard_clock() {
+        assert_eq!(part(100.0, 200.0, 300.0), 0.0);
+        assert!(close(part(350.0, 200.0, 300.0), 0.5));
+        assert_eq!(part(900.0, 200.0, 300.0), 1.0);
+        assert_eq!(part(200.0, 200.0, 0.0), 1.0);
+        assert_eq!(part(199.0, 200.0, 0.0), 0.0);
+        // The third element of a wave 40 ms apart starts 80 ms late.
+        assert_eq!(wave(280.0, 200.0, 40.0, 2, 100.0), 0.0);
+        assert!(close(wave(330.0, 200.0, 40.0, 2, 100.0), 0.5));
+    }
+
+    #[test]
+    fn the_spring_overshoots_a_little_and_lands() {
+        assert_eq!(spring(0.0), 0.0);
+        assert!(close(spring(1.0), 1.0));
+        let peak = (0..=100)
+            .map(|i| spring(i as f32 / 100.0))
+            .fold(0.0, f32::max);
+        assert!(peak > 1.01 && peak < 1.06, "peak {peak}");
+    }
+
+    #[test]
+    fn the_menu_buttons_leave_from_the_right_and_come_back() {
+        use crate::screen::Stage;
+        let leave = |ms: f32| Stage::Leave {
+            t: ms / MENU_TO_SONG_SELECT_MS,
+            back: false,
+        };
+        assert_eq!(menu_away(Stage::Rest, 0, 3), (0.0, 0.0));
+        assert_eq!(menu_away(leave(90.0), 2, 3), (0.0, 0.0));
+        // The rightmost button goes first.
+        let (right, _) = menu_away(leave(200.0), 2, 3);
+        let (left, _) = menu_away(leave(200.0), 0, 3);
+        assert!(right > left && left >= 0.0);
+        assert_eq!(menu_away(leave(MENU_TO_SONG_SELECT_MS), 0, 3), (1.0, 1.0));
+        let enter = |ms: f32| Stage::Enter {
+            t: ms / SONG_SELECT_TO_MENU_MS,
+            back: true,
+        };
+        assert_eq!(menu_away(enter(0.0), 1, 3), (1.0, 1.0));
+        let (away, fold) = menu_away(enter(SONG_SELECT_TO_MENU_MS), 1, 3);
+        assert!(away.abs() < 1e-4 && fold.abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_results_rise_at_once_with_a_spring() {
+        use crate::screen::Stage;
+        let at = |ms: f32| {
+            results_rise(Stage::Enter {
+                t: ms / PLAY_TO_RESULTS_MS,
+                back: false,
+            })
+        };
+        assert_eq!(at(0.0).0, 0.0);
+        // No blank pause: they are on their way from the first frames.
+        let (alpha, lift) = at(100.0);
+        assert!(alpha > 0.0 && lift > 0.0);
+        let (alpha, lift) = at(PLAY_TO_RESULTS_MS);
+        assert_eq!(alpha, 1.0);
+        assert!(lift.abs() < 1e-4);
+        assert_eq!(results_rise(Stage::Rest), (1.0, 0.0));
+    }
+
+    #[test]
+    fn the_song_select_comes_in_in_a_wave_and_leaves_to_the_sides() {
+        use crate::screen::Stage;
+        let enter = |ms: f32| Stage::Enter {
+            t: ms / MENU_TO_SONG_SELECT_MS,
+            back: false,
+        };
+        // Nothing of the list before 250 ms; the middle card first, the far ones later.
+        assert_eq!(song_select_card(enter(200.0), 0).opacity, 0.0);
+        let middle = song_select_card(enter(400.0), 0);
+        let far = song_select_card(enter(400.0), 4);
+        assert!(middle.dx < far.dx, "{middle:?} {far:?}");
+        assert!(song_select_card(enter(MENU_TO_SONG_SELECT_MS), 0).dx.abs() < 1e-4);
+        let [panel, search, footer] = song_select_frame(enter(300.0));
+        assert!(panel.dx < 0.0 && search.dy < 0.0);
+        assert!(footer.is_rest());
+        let [panel, ..] = song_select_frame(enter(MENU_TO_SONG_SELECT_MS));
+        assert!(panel.dx.abs() < 1e-4 && panel.opacity == 1.0);
+        // Leaving for the play the cards go right, the panel left, the footer down.
+        let leave = Stage::Leave {
+            t: 200.0 / SONG_SELECT_TO_PLAY_MS,
+            back: false,
+        };
+        assert!(song_select_card(leave, 0).dx > 0.0);
+        let [panel, search, footer] = song_select_frame(leave);
+        assert!(panel.dx < 0.0 && search.dy < 0.0 && footer.dy > 0.0);
+        let done = Stage::Leave { t: 1.0, back: true };
+        assert_eq!(song_select_frame(done)[0].opacity, 0.0);
+        assert_eq!(song_select_card(Stage::Rest, 3), PartPose::REST);
+    }
+
+    #[test]
+    fn backgrounds_keep_out_of_the_other_screens_way() {
+        use crate::screen::Stage;
+        let enter = |t| Stage::Enter { t, back: false };
+        assert_eq!(background_fade(enter(0.4)), 0.0);
+        assert!((background_fade(enter(0.65)) - 0.5).abs() < 1e-4);
+        assert_eq!(background_fade(enter(0.9)), 1.0);
+        let closing = |t| Stage::Leave { t, back: true };
+        assert_eq!(background_fade(closing(0.0)), 1.0);
+        assert_eq!(background_fade(closing(0.4)), 0.0);
+        // The screen going under another, or coming back from under it, keeps its own.
+        assert_eq!(
+            background_fade(Stage::Leave {
+                t: 0.5,
+                back: false
+            }),
+            1.0
+        );
+        assert_eq!(background_fade(Stage::Enter { t: 0.1, back: true }), 1.0);
+        assert_eq!(background_fade(Stage::Rest), 1.0);
+    }
+
+    #[test]
+    fn the_logo_pulses_then_flies() {
+        let from = LogoPlace {
+            centre: [100.0, 100.0],
+            size: 400.0,
+            opacity: 1.0,
+        };
+        let to = LogoPlace {
+            centre: [900.0, 500.0],
+            size: 160.0,
+            opacity: 1.0,
+        };
+        let flight = LogoFlight::new(from, to, 1000 * MS, 100 * MS, 300 * MS);
+        assert_eq!(flight.place(1000 * MS), from);
+        let pulse = flight.place(1050 * MS);
+        assert_eq!(pulse.centre, from.centre);
+        assert!(close(pulse.size, 400.0 * 1.08));
+        let mid = flight.place(1250 * MS);
+        assert!(mid.centre[0] > 100.0 && mid.centre[0] < 900.0);
+        assert!(mid.size < 400.0 && mid.size > 160.0);
+        assert!(!flight.is_done(1399 * MS));
+        assert!(flight.is_done(1400 * MS));
+        assert_eq!(flight.place(1400 * MS), to);
+    }
+
+    #[test]
+    fn a_flight_without_a_pulse_starts_moving_at_once() {
+        let from = LogoPlace {
+            centre: [0.0, 0.0],
+            size: 100.0,
+            opacity: 1.0,
+        };
+        let to = LogoPlace {
+            centre: [100.0, 0.0],
+            size: 50.0,
+            opacity: 0.0,
+        };
+        let flight = LogoFlight::new(from, to, 0, 0, 100 * MS);
+        assert!(flight.place(10 * MS).centre[0] > 0.0);
+        assert_eq!(flight.place(100 * MS), to);
+    }
+}

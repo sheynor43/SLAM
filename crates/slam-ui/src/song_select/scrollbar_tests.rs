@@ -12,6 +12,7 @@ fn list(sets: &[(u64, usize)]) -> Arc<SongList> {
                 artist: format!("artist {key}"),
                 title: format!("title {key}"),
                 creator: "mapper".to_owned(),
+                best_rank: [0; 2],
                 difficulties: (0..diffs)
                     .map(|d| {
                         DifficultyRow::new(SearchSource {
@@ -42,17 +43,18 @@ fn press(s: &mut SongSelect, input: SongSelectInput) -> Option<SongSelectAction>
 }
 
 #[test]
-fn the_scrollbar_sits_at_the_windows_right_edge_between_lazers_paddings() {
-    let theme = Theme::default();
+fn the_scrollbar_sits_at_the_mockups_place_by_the_windows_right_edge() {
+    let theme = Theme::default().song_select();
+    let m = theme.song_mock;
     let l = layout();
-    assert_eq!(l.scrollbar.x + l.scrollbar.width, l.window_right);
-    assert_eq!(l.scrollbar.width, theme.song_scrollbar_width * l.scale);
-    assert_eq!(
-        l.scrollbar.y,
-        l.list.y + theme.song_scrollbar_pad_top * l.scale
+    // 4 px wide, 8 px from the edge, in the mockup's pixels.
+    assert!(
+        (l.window_right - (l.scrollbar.x + l.scrollbar.width) - m.bar_right * l.scale).abs() < 1e-3
     );
-    let bottom = l.scrollbar.y + l.scrollbar.height;
-    assert!((720.0 - bottom - theme.song_scrollbar_pad_bottom * l.scale).abs() < 1e-3);
+    assert!((l.scrollbar.width - m.bar_width * l.scale).abs() < 1e-3);
+    // Under the filter row, above the footer.
+    assert!(l.scrollbar.y > l.filters.stars.y + l.filters.stars.height);
+    assert!(l.scrollbar.y + l.scrollbar.height <= l.footer.bar.y);
 }
 
 #[test]

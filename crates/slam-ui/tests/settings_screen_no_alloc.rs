@@ -167,9 +167,18 @@ fn settings_input_does_not_allocate() {
 }
 
 /// A clock that steps 137 ms per call: texts that ride move on every frame.
+/// The next frame's time: 137 ms after the last of this test's thread. Each test has its own
+/// clock; a clock shared by the tests running in parallel made a test's times depend on how
+/// many frames the others drew, so a fade could end inside the checked frames or not.
 fn next_now() -> u64 {
-    static NOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    NOW.fetch_add(137_000_000, std::sync::atomic::Ordering::Relaxed)
+    thread_local! {
+        static NOW: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+    NOW.with(|now| {
+        let at = now.get();
+        now.set(at + 137_000_000);
+        at
+    })
 }
 
 /// Listening, capture, the conflict question and the button, on the keys section (row 3 is
@@ -248,6 +257,7 @@ fn the_view_pushes_without_allocating_once_warm() {
         opacity: 0.5,
         offset: 0.05,
         scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
     };
     let layout = SettingsLayout::new(1280.0, 720.0, &theme);
     let mut frame = |screen: &SettingsScreen, width: f32, height: f32, glyphs: &mut _| {
@@ -395,6 +405,7 @@ fn a_swapped_in_dropdown_view_draws_without_allocating() {
         opacity: 1.0,
         offset: 0.0,
         scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
     };
     let layout = SettingsLayout::new(1920.0, 1080.0, &theme);
     let mut frame = |view: &mut SettingsView, screen: &SettingsScreen, glyphs: &mut _| {
@@ -505,6 +516,7 @@ fn hints_and_disabled_rows_draw_without_allocating() {
         opacity: 1.0,
         offset: 0.0,
         scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
     };
     let layout = SettingsLayout::new(1280.0, 720.0, &theme);
     let mut frame = |screen: &SettingsScreen, glyphs: &mut _| {
@@ -683,6 +695,7 @@ fn the_continuous_list_scrolls_and_draws_without_allocating() {
         opacity: 1.0,
         offset: 0.0,
         scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
     };
     let layout = SettingsLayout::new(1280.0, 720.0, &theme);
     let mut now = 0_u64;
@@ -811,6 +824,7 @@ fn new_dynamic_names_lay_out_without_allocating() {
         opacity: 1.0,
         offset: 0.0,
         scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
     };
     let names: [Arc<[Box<str>]>; 2] = [
         Arc::from(vec![
@@ -953,6 +967,7 @@ fn cards_segments_badges_help_and_hints_draw_without_allocating() {
         opacity: 1.0,
         offset: 0.0,
         scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
     };
     let layout = SettingsLayout::new(1280.0, 720.0, &theme);
     let mut now = 0_u64;
@@ -1130,6 +1145,7 @@ fn buttons_tiles_holds_and_the_search_ui_run_without_allocating() {
         opacity: 1.0,
         offset: 0.0,
         scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
     };
     let layout = SettingsLayout::new(1280.0, 720.0, &theme);
     let mut now = 0_u64;
@@ -1481,6 +1497,7 @@ fn the_changed_dots_and_the_reset_button_run_without_allocating() {
         opacity: 1.0,
         offset: 0.0,
         scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
     };
     let layout = SettingsLayout::new(1280.0, 720.0, &theme);
     let mut now = 0_u64;

@@ -86,6 +86,10 @@ pub(in crate::toolbar) struct PlayerView {
     seen: Option<Seen>,
     /// The widths (title, artist) the texts were cut to, and the room the title has.
     laid: [f32; 3],
+    /// The subtitle (artist, dot and source) on one line at the design size: the card's
+    /// layout counts its lines with it, not with the artist alone.
+    sub_probe: Line,
+    sub_width: f32,
     pub(super) cover: Option<AtlasRegion>,
     pub(super) old_cover: Option<AtlasRegion>,
     pub(super) anim: PlayerAnim,
@@ -109,6 +113,8 @@ pub(in crate::toolbar) struct PlayerView {
     /// last stepped.
     pub(super) plate_down: f32,
     pub(super) plate_ns: Option<u64>,
+    /// How much of the plate the Fade style shows: 0 at rest, 1 under the pointer or open.
+    pub(super) plate_lit: f32,
 }
 
 impl PlayerView {
@@ -141,6 +147,8 @@ impl PlayerView {
             times_seen: (u32::MAX, u32::MAX),
             seen: None,
             laid: [0.0; 3],
+            sub_probe: Line::new(""),
+            sub_width: 0.0,
             cover: None,
             old_cover: None,
             anim: PlayerAnim::default(),
@@ -155,6 +163,7 @@ impl PlayerView {
             pill_ns: None,
             plate_down: 0.0,
             plate_ns: None,
+            plate_lit: 0.0,
         }
     }
 
@@ -188,6 +197,11 @@ impl PlayerView {
         for line in [&mut self.times_warm, &mut self.elapsed, &mut self.total] {
             type_setter.lay_out_face(line, times);
         }
+    }
+
+    /// The subtitle's one-line width at the design size, for the layout.
+    pub(in crate::toolbar) fn sub_width(&self) -> f32 {
+        self.sub_width
     }
 
     /// The lines whose glyphs the toolbar asks for up front.
@@ -268,6 +282,9 @@ impl PlayerView {
         self.sub.text.push_str(&text.artist);
         self.sub.text.push_str(" \u{b7} ");
         self.sub.text.push_str(source);
+        self.sub_probe.text.clone_from(&self.sub.text);
+        type_setter.lay_out_face(&mut self.sub_probe, theme.regular_face(design::ARTIST));
+        self.sub_width = self.sub_probe.layout.width();
         self.lay_out_texts(type_setter, theme, widths);
     }
 
@@ -507,7 +524,12 @@ impl PlayerView {
         // The outline in the theme's accent, over the cover's edge (ADR-0233).
         shapes.push_shape(&Shape {
             outline: theme.player_outline_width * scale,
-            colour: faded(theme.accent, 0.9),
+            colour: if theme.toolbar_style == crate::toolbar::ToolbarStyle::Fade {
+                // A quiet rim, like the Fade style's other popups.
+                faded(theme.text, 0.16)
+            } else {
+                faded(theme.accent, 0.9)
+            },
             ..plate
         });
         self.push_bar(shapes, &rects, &now, &theme, scale, white);
@@ -640,7 +662,8 @@ impl PlayerView {
         now: &NowPlayingFrame,
         now_ns: u64,
     ) {
-        if !theme.effects {
+        // The Fade style's popups are plain surfaces: no beat glow ring around them.
+        if !theme.effects || theme.toolbar_style == crate::toolbar::ToolbarStyle::Fade {
             return;
         }
         let strength = match now.beat.filter(|_| now.available && !now.paused) {

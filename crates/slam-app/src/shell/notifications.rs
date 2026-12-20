@@ -20,7 +20,7 @@ pub(super) struct NotificationSide {
     update_offer_id: Option<u64>,
     layout_offer_id: Option<u64>,
     read_revision: Option<u64>,
-    content: Option<Arc<NotificationContent>>,
+    pub(super) content: Option<Arc<NotificationContent>>,
     prepared: Option<PreparedFor>,
     imports: (u32, u32), // finished, submitted
     clock_at_ns: u64,
@@ -434,9 +434,9 @@ impl ShellState {
                 down: true,
             } => {
                 let [x, y] = self.cursor;
-                if self.toolbar_input_layout().notifications.contains(x, y) {
-                    self.close_notifications(now_ns);
-                } else if let Some(content) = &self.notifications.content {
+                // The bell is under the panel: the panel takes the press, and a press outside
+                // it (or Escape) closes it.
+                if let Some(content) = &self.notifications.content {
                     let action =
                         self.notifications
                             .panel

@@ -286,3 +286,145 @@ fn a_transition_keeps_the_length_it_started_with() {
     stack.navigate(Nav::Pop, 10 * TRANSITION_NS);
     assert!(!stack.in_transition(10 * TRANSITION_NS + TRANSITION_NS / 2));
 }
+
+#[test]
+fn a_choreographed_push_gives_stages_and_keeps_poses_at_rest() {
+    let mut stack = ScreenStack::new("menu");
+    stack.set_animations(Animations::Full, 200 * MS);
+    stack.navigate_choreographed(Nav::Push("select"), 1000 * MS, 750 * MS);
+    let mid = names(&stack, 1375 * MS);
+    assert_eq!(mid[0].0, "menu");
+    assert_eq!(mid[1].0, "select");
+    for (_, pose) in &mid {
+        assert_eq!((pose.opacity, pose.offset, pose.scale), (1.0, 0.0, 1.0));
+    }
+    assert_eq!(
+        mid[0].1.stage,
+        Stage::Leave {
+            t: 0.5,
+            back: false
+        }
+    );
+    assert_eq!(
+        mid[1].1.stage,
+        Stage::Enter {
+            t: 0.5,
+            back: false
+        }
+    );
+    // The storyboard's length, not the plain transition's, decides when it ends.
+    assert!(stack.in_transition(1700 * MS));
+    stack.tick(1750 * MS);
+    assert_eq!(names(&stack, 1750 * MS), [("select", Pose::SHOWN)]);
+}
+
+#[test]
+fn a_choreographed_pop_keeps_the_closing_screen_on_top() {
+    let mut stack = ScreenStack::new("menu");
+    stack.set_animations(Animations::Off, 0);
+    stack.navigate(Nav::Push("select"), 0);
+    stack.set_animations(Animations::Full, 200 * MS);
+    stack.navigate_choreographed(Nav::Pop, 1000 * MS, 400 * MS);
+    let mid = names(&stack, 1100 * MS);
+    assert_eq!(mid[0].0, "menu");
+    assert_eq!(
+        mid[0].1.stage,
+        Stage::Enter {
+            t: 0.25,
+            back: true
+        }
+    );
+    assert_eq!(mid[1].0, "select");
+    assert_eq!(
+        mid[1].1.stage,
+        Stage::Leave {
+            t: 0.25,
+            back: true
+        }
+    );
+}
+
+#[test]
+fn reduced_animations_turn_a_storyboard_into_the_plain_fade() {
+    let mut stack = ScreenStack::new("menu");
+    stack.set_animations(Animations::Reduced, 200 * MS);
+    stack.navigate_choreographed(Nav::Push("select"), 0, 750 * MS);
+    let mid = names(&stack, 100 * MS);
+    assert!(mid.iter().all(|(_, pose)| pose.stage == Stage::Rest));
+    assert!(mid[1].1.opacity > 0.0 && mid[1].1.opacity < 1.0);
+    assert_eq!(mid[1].1.offset, 0.0, "reduced only fades");
+    assert!(!stack.in_transition(200 * MS), "the plain length");
+}
+
+#[test]
+fn animations_off_make_a_storyboard_instant() {
+    let mut stack = ScreenStack::new("menu");
+    stack.set_animations(Animations::Off, 200 * MS);
+    stack.navigate_choreographed(Nav::Push("select"), 0, 750 * MS);
+    assert!(!stack.in_transition(0));
+    assert_eq!(names(&stack, 0), [("select", Pose::SHOWN)]);
+}
+
+#[test]
+fn stage_fade_and_storyboard_time() {
+    assert_eq!(Stage::Rest.fade(), 1.0);
+    assert_eq!(
+        Stage::Enter {
+            t: 0.25,
+            back: false
+        }
+        .fade(),
+        0.25
+    );
+    assert_eq!(
+        Stage::Leave {
+            t: 0.25,
+            back: true
+        }
+        .fade(),
+        0.75
+    );
+    assert_eq!(Stage::Rest.storyboard_ms(750.0), None);
+    assert_eq!(
+        Stage::Enter {
+            t: 0.5,
+            back: false
+        }
+        .storyboard_ms(750.0),
+        Some(375.0)
+    );
+}
+
+#[test]
+fn a_storyboard_turned_back_halfway_goes_back_from_where_it_was() {
+    let mut stack = ScreenStack::new("menu");
+    stack.set_animations(Animations::Full, 200 * MS);
+    stack.navigate_choreographed(Nav::Push("select"), 1000 * MS, 800 * MS);
+    // A quarter in, back out: the way back starts three quarters done.
+    stack.navigate_choreographed(Nav::Pop, 1200 * MS, 400 * MS);
+    let now = names(&stack, 1200 * MS);
+    assert_eq!(now[0].0, "menu");
+    let Stage::Enter { t, back: true } = now[0].1.stage else {
+        panic!("{:?}", now[0].1.stage);
+    };
+    assert!((t - 0.75).abs() < 1e-3, "{t}");
+    // So it ends a quarter of its length later.
+    assert!(stack.in_transition(1299 * MS));
+    assert!(!stack.in_transition(1301 * MS));
+}
+
+#[test]
+fn a_new_storyboard_the_same_way_starts_from_its_beginning() {
+    let mut stack = ScreenStack::new("menu");
+    stack.set_animations(Animations::Full, 200 * MS);
+    stack.navigate_choreographed(Nav::Push("select"), 0, 800 * MS);
+    stack.navigate_choreographed(Nav::Push("loader"), 200 * MS, 400 * MS);
+    let now = names(&stack, 200 * MS);
+    assert_eq!(
+        now[1].1.stage,
+        Stage::Enter {
+            t: 0.0,
+            back: false
+        }
+    );
+}

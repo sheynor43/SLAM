@@ -68,6 +68,10 @@ screenshots:
 settings-shots:
     {{lp}} cargo test -p slam-app --test settings_shots -- --ignored
 
+# Выбор песни в вариантах (по умолчанию, обложка слева, ru, длинные названия, подсказки клавиш, кадры раскадровок входа и ухода), 1920x1080: PNG в target/tmp/song-select-shots (без эталонов)
+song-select-shots:
+    {{lp}} cargo test -p slam-app --test song_select_shots -- --ignored
+
 # Плеер верхней панели (кнопка, карточка, пилюля), 1920x1080, en и ru: PNG в target/tmp/player-shots (без эталонов)
 player-shots:
     {{lp}} cargo test -p slam-app --test player_shots -- --ignored

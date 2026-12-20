@@ -50,6 +50,65 @@ pub struct InterfaceViews {
     pub theme: Theme,
     /// The switch ([`AppliedLanguage::switches`]) they were laid out for.
     pub switch: u64,
+    /// The language they were laid out in: a swap in another one fades the texts in again
+    /// (ADR-0210).
+    pub language: String,
+}
+
+/// The beatmap card's texts in `localizer`'s language: the draw side lays them out and the
+/// update thread measures the chips' rows from them (ADR-0237).
+pub fn detail_labels(localizer: &Localizer) -> DetailLabels {
+    let text = |key: &str| localizer.format(key, None).into_owned();
+    DetailLabels {
+        mapped_by: text("song-select-details-mapped-by"),
+        tab_local: text("song-select-tab-local"),
+        tab_replays: text("song-select-tab-replays"),
+        length: text("song-select-details-length"),
+        bpm: text("song-select-details-bpm"),
+        circles: text("song-select-details-circles"),
+        sliders: text("song-select-details-sliders"),
+        spinners: text("song-select-details-spinners"),
+        circle_size: text("song-select-details-circle-size"),
+        approach_rate: text("song-select-details-approach-rate"),
+        overall_difficulty: text("song-select-details-overall-difficulty"),
+        drain_rate: text("song-select-details-drain-rate"),
+        scores: text("song-select-scores"),
+        no_scores: text("song-select-no-scores"),
+        accuracy: text("song-select-score-accuracy"),
+        combo: text("song-select-score-combo"),
+    }
+}
+
+/// The filter row's texts in `localizer`'s language: the draw side lays them out and the
+/// update thread measures the boxes from them (ADR-0237).
+pub fn filter_labels(localizer: &Localizer) -> slam_ui::song_select::FilterLabels {
+    let text = |key: &str| localizer.format(key, None).into_owned();
+    slam_ui::song_select::FilterLabels {
+        sort: text("song-select-filter-sort"),
+        group: text("song-select-filter-group"),
+        sort_modes: [
+            text("song-select-sort-artist"),
+            text("song-select-sort-title"),
+            text("song-select-sort-mapper"),
+            text("song-select-sort-stars"),
+        ],
+        group_modes: [
+            text("song-select-group-none"),
+            text("song-select-group-artist"),
+            text("song-select-group-stars"),
+        ],
+        all_beatmaps: text("song-select-collection-all"),
+        stars_top: text("song-select-filter-stars-top"),
+        ..Default::default()
+    }
+    .with_set_forms(|count| {
+        let mut args = slam_ui::i18n::FluentArgs::new();
+        args.set("count", count);
+        args.set("shown", slam_ui::song_select::COUNT_MARK.to_string());
+        localizer
+            .format("song-select-sets-count", Some(&args))
+            .into_owned()
+    })
 }
 
 /// Lays out every screen's texts in the localizer's language: the settings screen shows
@@ -80,6 +139,8 @@ pub fn interface_views(
         footer_back: text("song-select-footer-back"),
         footer_pin: text("song-select-footer-pin"),
         footer_reset: text("song-select-footer-reset"),
+        footer_random: text("song-select-footer-random"),
+        footer_options: text("song-select-footer-options"),
         pp_suffix: text("song-select-pp-suffix"),
         search_placeholder: text("song-select-search-placeholder"),
         search_no_matches: text("song-select-search-no-matches"),
@@ -98,21 +159,7 @@ pub fn interface_views(
             text("song-select-mods-conversion"),
             text("song-select-mods-fun"),
         ],
-        details: DetailLabels {
-            length: text("song-select-details-length"),
-            bpm: text("song-select-details-bpm"),
-            circles: text("song-select-details-circles"),
-            sliders: text("song-select-details-sliders"),
-            spinners: text("song-select-details-spinners"),
-            circle_size: text("song-select-details-circle-size"),
-            approach_rate: text("song-select-details-approach-rate"),
-            overall_difficulty: text("song-select-details-overall-difficulty"),
-            drain_rate: text("song-select-details-drain-rate"),
-            scores: text("song-select-scores"),
-            no_scores: text("song-select-no-scores"),
-            accuracy: text("song-select-score-accuracy"),
-            combo: text("song-select-score-combo"),
-        },
+        details: detail_labels(localizer),
         mod_texts: mod_columns(settings.gameplay.rules).map(|column| {
             column
                 .iter()
@@ -126,6 +173,7 @@ pub fn interface_views(
                 .collect()
         }),
         mod_columns: mod_columns(settings.gameplay.rules),
+        filters: filter_labels(localizer),
     };
     let results = ResultsLabels {
         score: text("results-score-title"),
@@ -214,6 +262,7 @@ pub fn interface_views(
         ),
         theme,
         switch: 0,
+        language: localizer.language().to_string(),
     }
 }
 

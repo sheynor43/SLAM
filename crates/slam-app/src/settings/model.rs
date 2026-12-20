@@ -15,7 +15,7 @@ use slam_osu::replay::Actions;
 use slam_play::input::{Binding, Bindings, Input, MAX_BINDINGS};
 use slam_play::{BackgroundSettings, FpsCorner, FpsMode};
 use slam_ui::cursor::CursorStyle;
-use slam_ui::song_select::DifficultyInfo;
+use slam_ui::song_select::{DifficultyInfo, GroupMode, SortMode};
 use slam_ui::theme::{Animations, ColourScheme};
 use slam_ui::toolbar::{
     DEFAULT_BLUR, DEFAULT_TRANSPARENCY, PinnedStyle, Repeat, ToolbarPlayer, ToolbarStyle,
@@ -251,6 +251,9 @@ pub struct General {
     pub toolbar_margin_left: f64,
     /// Toolbar drop shadow strength, 0.0..=2.0 (ADR-0221). Independent of global shadows.
     pub toolbar_shadow_strength: f64,
+    /// How far the Fade toolbar's gradient reaches below the bar, in bar heights,
+    /// 0.0..=4.0. A visual tail only.
+    pub toolbar_fade_length: f64,
 }
 
 impl General {
@@ -329,6 +332,7 @@ impl Default for General {
             toolbar_margin_bottom: 0.0,
             toolbar_margin_left: 12.0,
             toolbar_shadow_strength: 1.0,
+            toolbar_fade_length: f64::from(slam_ui::toolbar::DEFAULT_FADE_LENGTH),
         }
     }
 }
@@ -520,6 +524,14 @@ fn serialize_difficulty_info<S: Serializer>(
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(info.name())
+}
+
+fn serialize_sort<S: Serializer>(mode: &SortMode, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(mode.name())
+}
+
+fn serialize_group<S: Serializer>(mode: &GroupMode, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(mode.name())
 }
 
 /// Writes a scale as a two-decimal number, so that the file holds `1.05` and not the
@@ -1199,15 +1211,42 @@ pub struct SongSelect {
     pub thumbnails: Thumbnails,
     /// Where a set's thumbnail goes: left of the text or over the whole plate (ADR-0174).
     pub thumbnail_style: ThumbnailStyle,
+    /// Whether the selected set's card shows the pattern of triangles (ADR-0210).
+    pub selected_pattern: bool,
     /// The footer's pinned mod presets (ADR-0175): each a set of mods with their settings
     /// as text (`HD DT(speed_change=1.3)`), at most [`crate::mod_presets::MAX`].
     pub mod_presets: Vec<String>,
+    /// The filter row under the search line (ADR-0210): how the sets are ordered and grouped,
+    /// the collection by name (empty: all beatmaps), and the star range in half stars
+    /// (`star_max` at 10 puts no limit on the stars).
+    #[serde(serialize_with = "serialize_sort")]
+    pub sort: SortMode,
+    #[serde(serialize_with = "serialize_group")]
+    pub group: GroupMode,
+    pub collection: String,
+    #[serde(serialize_with = "serialize_scale")]
+    pub star_min: f32,
+    #[serde(serialize_with = "serialize_scale")]
+    pub star_max: f32,
+}
+
+impl SongSelect {
+    /// The filter row's choices as the song select takes them.
+    pub fn filter_choice(&self) -> slam_ui::song_select::FilterChoice {
+        slam_ui::song_select::FilterChoice {
+            sort: self.sort,
+            group: self.group,
+            collection: self.collection.clone(),
+            star_min: self.star_min,
+            star_max: self.star_max,
+        }
+    }
 }
 
 impl Default for SongSelect {
     fn default() -> SongSelect {
         SongSelect {
-            background_dim: 0.7,
+            background_dim: 0.58,
             set_height: 72.0,
             difficulty_height: 45.0,
             info_width: 1.0,
@@ -1218,7 +1257,13 @@ impl Default for SongSelect {
             mod_hotkeys: ModHotkeyStyle::Sequential,
             thumbnails: Thumbnails::default(),
             thumbnail_style: ThumbnailStyle::default(),
+            selected_pattern: true,
             mod_presets: Vec::new(),
+            sort: SortMode::default(),
+            group: GroupMode::default(),
+            collection: String::new(),
+            star_min: 0.0,
+            star_max: slam_ui::song_select::STAR_MAX,
         }
     }
 }
@@ -1227,9 +1272,9 @@ impl Default for SongSelect {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThumbnailStyle {
     /// A small picture left of the texts (ADR-0127).
-    #[default]
     Left,
-    /// The set's background over the whole plate, as lazer's.
+    /// The set's background over the whole plate, as lazer's (ADR-0210).
+    #[default]
     Full,
 }
 

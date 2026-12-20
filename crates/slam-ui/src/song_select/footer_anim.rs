@@ -6,8 +6,9 @@
 use super::footer::{FooterButton, FooterButtons, MAX_PRESETS};
 use crate::theme::Theme;
 
-/// Buttons that have a hover and a press amount: Back, Mods, the presets, the pin, reset.
-const SLOTS: usize = 4 + MAX_PRESETS;
+/// Buttons that have a hover and a press amount: Back, Mods, Random, Options, the presets,
+/// the pin, reset.
+const SLOTS: usize = 6 + MAX_PRESETS;
 
 fn slot(button: FooterButton) -> usize {
     match button {
@@ -15,7 +16,9 @@ fn slot(button: FooterButton) -> usize {
         FooterButton::Mods => 1,
         FooterButton::Pin => 2,
         FooterButton::Reset => 3,
-        FooterButton::Preset(i) => 4 + i.min(MAX_PRESETS - 1),
+        FooterButton::Random => 4,
+        FooterButton::Options => 5,
+        FooterButton::Preset(i) => 6 + i.min(MAX_PRESETS - 1),
     }
 }
 

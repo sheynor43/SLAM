@@ -41,6 +41,7 @@ use slam_render::textures::{TextureId, Textures};
 use slam_render::upload::{TextureLoaderConfig, TextureState, TextureUploads, texture_loader};
 use slam_render::{Color, Device, Extent, ScissorRect, TextureFormat, shaders};
 use slam_text::{FontRegistry, GlyphAtlasConfig, GlyphCache, glyph_atlas};
+use slam_ui::choreography::{LogoFlight, LogoPlace};
 use slam_ui::cursor::CursorStyle;
 use slam_ui::i18n::Localizer;
 use slam_ui::intro::{Intro, IntroSnapshot, IntroView};
@@ -50,7 +51,7 @@ use slam_ui::results::{
     Results, ResultsAction, ResultsData, ResultsInput, ResultsLayout, ResultsMods, ResultsSnapshot,
     ResultsView, StatKind,
 };
-use slam_ui::screen::{MAX_LAYERS, Nav, Navigated, Pose, ScreenStack};
+use slam_ui::screen::{MAX_LAYERS, Nav, Navigated, Pose, ScreenStack, Stage};
 use slam_ui::settings_screen::panel::{
     PanelMotion, panel_layout, panel_pose, panel_width, push_backdrop, screen_shift,
 };
@@ -195,6 +196,7 @@ const KEY_V: u16 = 25;
 const KEY_X: u16 = 27;
 const KEY_BACKSPACE: u16 = 42;
 const KEY_F1: u16 = 58;
+const KEY_F2: u16 = 59;
 const KEY_F3: u16 = 60;
 const KEY_F4: u16 = 61;
 const KEY_F5: u16 = 62;
@@ -393,6 +395,9 @@ pub struct ShellSnapshot {
     /// How far the open settings panel moves the screens and the background aside, as a
     /// part of the window's width (ADR-0179, ADR-0180).
     pub aside: f32,
+    /// The logo flying over the screens between two of them (ADR-0210); the screens leave
+    /// out their own meanwhile.
+    pub logo_flight: Option<LogoPlace>,
     /// The display lists the settings screen shows (ADR-0072).
     pub display_generation: u64,
     pub display_selection: usize,
@@ -457,13 +462,52 @@ pub(crate) struct PlayerView {
     language: u64,
 }
 
+/// What the song select's filter boxes were fitted for: the choices, the collections list
+/// (by identity), the scale and the language switch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FilterFit {
+    sort: slam_ui::song_select::SortMode,
+    group: slam_ui::song_select::GroupMode,
+    collection: usize,
+    collections: usize,
+    scale: u32,
+    language: u64,
+}
+
+/// What the beatmap card's chips were measured for: the selected difficulty's statistics,
+/// whose chips take one row or two, the scale and the language. Apart from [`FilterFit`], so
+/// that a new difficulty does not lay the filter row's labels out again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ChipFit {
+    stats: Option<slam_ui::song_select::DetailStats>,
+    scale: u32,
+    language: u64,
+}
+
+/// The editor a requested paste belongs to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PasteTarget {
+    #[default]
+    None,
+    Settings,
+    SongSearch,
+}
+
 /// The update logic without the window: input to navigation to snapshot.
 pub struct ShellState {
     stack: ScreenStack<AppScreen>,
+    /// The logo flying between screens (ADR-0210), until it lands.
+    logo_flight: Option<LogoFlight>,
+    /// Length of the running storyboard in its own ms (speed 1), for the screens without
+    /// one of their own (ADR-0210).
+    storyboard_ms: f32,
     theme: Theme,
     /// Layouts in pixels, the unit the draw thread lays out in.
     layout: MenuLayout,
     song_layout: SongSelectLayout,
+    /// What the filter boxes of `song_layout` were fitted for (ADR-0237).
+    filter_fit: Option<FilterFit>,
+    chip_fit: Option<ChipFit>,
     results_layout: ResultsLayout,
     /// The skin builder's layout (ADR-0193).
     builder_layout: slam_ui::skin_builder::BuilderLayout,
@@ -545,8 +589,13 @@ pub struct ShellState {
     fonts: Option<Arc<FontRegistry>>,
     /// Measures the settings panel's text fields for the pointer and the scrolling.
     edit_measure: Option<slam_ui::settings_screen::EditMeasure>,
+    /// Measures the song select's search text for its pointer (ADR-0237).
+    search_measure: Option<slam_ui::song_select::SearchMeasure>,
     /// Copies to and pastes from the system clipboard (through the window's thread).
     clipboard: slam_input::Clipboard,
+    /// Whose paste the clipboard is reading for: the text goes back to it, not to whatever
+    /// is on top by the time it arrives (the panel may have closed meanwhile).
+    paste_target: PasteTarget,
     /// The "Tablet" section: OpenTabletDriver through its daemon (ADR-0166).
     otd: otd::OtdSection,
     /// The window's pointer and place on the desktop, for the tablet page's pen dot.
@@ -762,9 +811,13 @@ impl ShellState {
         *song_select.mods_mut() = ModSelect::new(mod_columns(RulesProfile::default()));
         let mut state = ShellState {
             stack: ScreenStack::new(AppScreen::Menu(MainMenu::new())),
+            logo_flight: None,
+            storyboard_ms: 0.0,
             layout: MenuLayout::new(width, height, &theme),
             song_layout: SongSelectLayout::new(width, height, &theme)
                 .with_mod_columns(&mod_columns(RulesProfile::default())),
+            filter_fit: None,
+            chip_fit: None,
             results_layout: ResultsLayout::new(width, height, &theme),
             builder_layout: slam_ui::skin_builder::BuilderLayout::new(width, height, &theme),
             builder_link: crate::skin_builder::BuilderLink::none(),
@@ -804,7 +857,9 @@ impl ShellState {
             audio_rate: 0,
             fonts: None,
             edit_measure: None,
+            search_measure: None,
             clipboard: slam_input::Clipboard::default(),
+            paste_target: PasteTarget::None,
             pointer: None,
             otd: otd::OtdSection::new(Dirs::detect().map(|dirs| otd::presets::file_in(&dirs.data))),
             editing: None,
@@ -1297,6 +1352,10 @@ impl ShellState {
             return;
         };
         reset_all(editing);
+        // The filter row on the screen behind the panel takes the default choices too.
+        let choice = editing.song_select.filter_choice();
+        self.song_select.set_filter_choice(&choice);
+        self.filter_fit = None;
         let Some(panel) = &mut self.panel else {
             return;
         };
@@ -1342,6 +1401,8 @@ impl ShellState {
         self.sync_rules();
         self.refresh_pins();
         self.sync_presets();
+        self.song_select
+            .set_filter_choice(&self.settings.song_select.filter_choice());
         self
     }
 
@@ -1369,6 +1430,8 @@ impl ShellState {
         let [width, height] = self.size;
         self.song_layout =
             SongSelectLayout::new(width, height, &self.theme).with_mod_columns(&mod_columns(rules));
+        self.filter_fit = None;
+        self.chip_fit = None;
         let offered = rules.offered_mods(&self.selected_mods);
         if offered != self.selected_mods {
             self.selected_mods.apply_selection(offered.mods());
@@ -1383,6 +1446,10 @@ impl ShellState {
             Arc::clone(&fonts),
             &self.theme,
         ));
+        self.search_measure = Some(slam_ui::song_select::SearchMeasure::new(
+            Arc::clone(&fonts),
+            &self.theme,
+        ));
         self.fonts = Some(fonts);
         self.measure_pin_menu();
         self
@@ -1392,6 +1459,74 @@ impl ShellState {
     pub fn with_clipboard(mut self, clipboard: slam_input::Clipboard) -> ShellState {
         self.clipboard = clipboard;
         self
+    }
+
+    /// Measures the song select's search text for its pointer and scroll, and hands what a
+    /// copy or cut selected to the clipboard.
+    fn sync_song_search(&mut self) {
+        if let Some(measure) = &mut self.search_measure {
+            measure.sync(&mut self.song_select, &self.song_layout, &self.theme);
+        }
+        if let Some(clip) = self.song_select.take_clip() {
+            self.clipboard.copy(clip.as_str());
+        }
+    }
+
+    /// Fits the filter boxes the song select hit-tests to the texts the draw side shows
+    /// (ADR-0237): measured when the language, the choice, the collections or the scale
+    /// change, not every frame. Allocates then.
+    fn refit_song_filters(&mut self) {
+        let (Some(fonts), Some(localizer)) = (&self.fonts, &self.localizer) else {
+            return;
+        };
+        let state = self.song_select.filter_state();
+        let language = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            localizer.language().hash(&mut hasher);
+            hasher.finish()
+        };
+        let scale = self.song_layout.scale.to_bits();
+        let fit = FilterFit {
+            sort: state.sort,
+            group: state.group,
+            collection: state.collection,
+            collections: Arc::as_ptr(&state.collections).cast::<()>() as usize,
+            scale,
+            language,
+        };
+        let filters_stale = self.filter_fit != Some(fit);
+        if filters_stale {
+            self.filter_fit = Some(fit);
+            let labels = language::filter_labels(localizer);
+            let widths = slam_ui::song_select::measure_filter_boxes(
+                Arc::clone(fonts),
+                &self.theme,
+                &labels,
+                &self.song_layout,
+                &state,
+            );
+            self.song_layout.filters.fit(widths);
+        }
+        // The chips are measured only when the statistics, the scale or the language
+        // changed: a difficulty with the same numbers costs nothing here.
+        let chips = ChipFit {
+            stats: self.song_select.detail_stats(),
+            scale,
+            language,
+        };
+        if self.chip_fit == Some(chips) && !filters_stale {
+            return;
+        }
+        self.chip_fit = Some(chips);
+        let rows = slam_ui::song_select::measure_chip_rows(
+            Arc::clone(fonts),
+            &self.theme,
+            &language::detail_labels(localizer),
+            &self.song_layout,
+            chips.stats.as_ref(),
+        );
+        self.song_layout = self.song_layout.with_chip_rows(rows, &self.theme);
     }
 
     /// Measures which toggles' hints fit one line in the panel as laid out now. Allocates:
@@ -1797,11 +1932,11 @@ impl ShellState {
             };
             // A full stack cannot happen from the song select or the results: the play
             // would be unreachable then, so the shell's depth leaves room for it.
-            self.stack.navigate(nav, now_ns);
+            self.navigate_screens(nav, now_ns);
         } else if matches!(self.stack.top(), AppScreen::Loader(_)) {
             // Not started: back to the song select.
             self.commit_loader_now();
-            self.stack.navigate(Nav::Pop, now_ns);
+            self.navigate_screens(Nav::Pop, now_ns);
         }
     }
 
@@ -1810,13 +1945,133 @@ impl ShellState {
         matches!(self.stack.top(), AppScreen::Play(_))
     }
 
+    /// Applies `nav` at `now_ns` with the storyboard of the pair of screens, if it has one,
+    /// and flies the logo between them (ADR-0210). Navigation: allocates what the screens do.
+    fn navigate_screens(&mut self, nav: Nav<AppScreen>, now_ns: u64) -> Navigated {
+        let from = ScreenKind::of(self.stack.top());
+        let to = match &nav {
+            Nav::Push(screen) | Nav::Replace(screen) => ScreenKind::of(screen),
+            Nav::Pop => match self.stack.depth().checked_sub(2) {
+                Some(_) => self.below_top_kind(),
+                None => ScreenKind::Other,
+            },
+            Nav::Exit => ScreenKind::Other,
+        };
+        let board = storyboard(from, to);
+        // Where the logo starts, read before the screens change.
+        let corner = LogoPlace {
+            centre: self.song_layout.logo_centre,
+            size: self.song_layout.logo_size,
+            opacity: 1.0,
+        };
+        let menu_logo = |state: &ShellState| match state.stack.top() {
+            AppScreen::Menu(menu) => {
+                let shown = menu.snapshot(&state.layout, now_ns);
+                Some(LogoPlace {
+                    centre: shown.logo_centre,
+                    size: shown.logo_size,
+                    opacity: 1.0,
+                })
+            }
+            _ => None,
+        };
+        let start = if from == ScreenKind::Menu {
+            menu_logo(self)
+        } else {
+            Some(corner)
+        };
+        let navigated = match board {
+            Some(ms) => {
+                let length = self.theme.transition_ns(Theme::ns(ms));
+                let navigated = self.stack.navigate_choreographed(nav, now_ns, length);
+                if navigated == Navigated::Stay {
+                    self.storyboard_ms = ms;
+                }
+                navigated
+            }
+            None => self.stack.navigate(nav, now_ns),
+        };
+        // A logo still flying turns back from where it is (ADR-0236).
+        let in_flight = self
+            .logo_flight
+            .filter(|f| !f.is_done(now_ns))
+            .map(|f| f.place(now_ns));
+        let start = in_flight.or(start);
+        // Where a flight out of the corner starts: the corner, or where the logo is.
+        let from_corner = in_flight.unwrap_or(corner);
+        // A flight turned back sets off at once, without the storyboard's wait.
+        let wait = |ms: f32| if in_flight.is_some() { 0.0 } else { ms };
+        if navigated != Navigated::Stay {
+            return navigated;
+        }
+        self.logo_flight = None;
+        if board.is_none() || self.theme.animations != slam_ui::theme::Animations::Full {
+            return navigated;
+        }
+        let at = |ms: f32| self.theme.transition_ns(Theme::ns(ms));
+        let [width, height] = self.size;
+        let flight = match (from, to, start) {
+            // The logo shrinks into the corner while the buttons fly off
+            // (`storyboard-menu.png`, 90 to 450 ms).
+            (ScreenKind::Menu, ScreenKind::SongSelect, Some(from)) => Some(LogoFlight::new(
+                from,
+                corner,
+                now_ns + at(wait(90.0)),
+                0,
+                at(360.0),
+            )),
+            (ScreenKind::SongSelect, ScreenKind::Menu, _) => menu_logo(self).map(|to| {
+                LogoFlight::new(
+                    from_corner,
+                    to,
+                    now_ns,
+                    0,
+                    at(slam_ui::choreography::SONG_SELECT_TO_MENU_MS * 0.8),
+                )
+            }),
+            // Pressed, the logo pulses, then rises out of the corner and shrinks
+            // (`storyboard-play.png`, `storyboard-direct.png`). The screen before play has no
+            // logo of its own yet (#458): the logo fades as it reaches the card.
+            (ScreenKind::SongSelect, ScreenKind::Loader | ScreenKind::Play, _) => {
+                let target = match self.loader_layout() {
+                    Some(layout) => {
+                        let [x, y] = layout.card_centre();
+                        [x, y - corner.size * 0.9]
+                    }
+                    None => [width / 2.0, height / 2.0],
+                };
+                Some(LogoFlight::new(
+                    from_corner,
+                    LogoPlace {
+                        centre: target,
+                        size: corner.size * 0.5,
+                        opacity: 0.0,
+                    },
+                    now_ns,
+                    at(wait(100.0)),
+                    at(350.0),
+                ))
+            }
+            _ => None,
+        };
+        self.logo_flight = flight;
+        navigated
+    }
+
+    /// The kind of the screen under the top one.
+    fn below_top_kind(&self) -> ScreenKind {
+        self.stack
+            .below_top()
+            .map_or(ScreenKind::Other, ScreenKind::of)
+    }
+
     /// The play screen goes: the results of a passed play take its place, else the song
     /// select is back. Navigation.
     pub fn leave_play(&mut self, now_ns: u64, results: Option<ResultsData>) {
         if self.playing() {
             // Navigation: the data nobody else holds goes now.
             self.held_results.retain(|data| Arc::strong_count(data) > 1);
-            self.stack.navigate(after_play(results), now_ns);
+            self.navigate_screens(after_play(results), now_ns);
             if let AppScreen::Results(results) = self.stack.top() {
                 self.held_results.push(results.share());
             }
@@ -2455,6 +2710,8 @@ impl ShellState {
         self.layout = MenuLayout::new(width, height, &self.theme);
         self.song_layout = SongSelectLayout::new(width, height, &self.theme)
             .with_mod_columns(&mod_columns(self.rules));
+        self.filter_fit = None;
+        self.chip_fit = None;
         self.lay_out_results();
         self.settings_layout = panel_layout(width, height, &self.theme);
         self.builder_layout = slam_ui::skin_builder::BuilderLayout::new(width, height, &self.theme);
@@ -2675,30 +2932,40 @@ impl ShellState {
         };
         let mods = self.mods();
         let (ctrl, shift) = (mods.contains(Mods::CTRL), mods.contains(Mods::SHIFT));
-        let panel = self.panel.as_ref()?;
-        let caret = panel.screen.has_caret();
+        // In the settings panel, or in the song select's search.
+        let caret = match self.panel.as_ref().filter(|_| self.settings_open()) {
+            Some(panel) => panel.screen.has_caret(),
+            None => self.song_select.has_caret(),
+        };
         let word = ctrl;
         match scancode {
-            KEY_A if ctrl && !repeat => Some(ScreenInput::Edit(EditKey::SelectAll)),
-            KEY_C if ctrl && !repeat => Some(ScreenInput::Copy),
-            KEY_X if ctrl && !repeat => Some(ScreenInput::Cut),
+            // On the song select the letters are mod hotkeys: A, C and X are the search's
+            // only while it has a caret; paste always is.
+            KEY_A if ctrl && !repeat && (caret || self.settings_open()) => {
+                Some(ScreenInput::Edit(EditKey::SelectAll))
+            }
+            KEY_C if ctrl && !repeat && (caret || self.settings_open()) => Some(ScreenInput::Copy),
+            KEY_X if ctrl && !repeat && (caret || self.settings_open()) => Some(ScreenInput::Cut),
             KEY_V if ctrl && !repeat => Some(ScreenInput::Paste),
-            KEY_HOME => Some(ScreenInput::Edit(EditKey::Move {
+            // On the song select Home and End walk the list unless the search has the caret.
+            KEY_HOME if caret || self.settings_open() => Some(ScreenInput::Edit(EditKey::Move {
                 by: Move::Home,
                 extend: shift,
             })),
-            KEY_END => Some(ScreenInput::Edit(EditKey::Move {
+            KEY_END if caret || self.settings_open() => Some(ScreenInput::Edit(EditKey::Move {
                 by: Move::End,
                 extend: shift,
             })),
             KEY_DELETE if caret => Some(ScreenInput::Edit(EditKey::Delete { word })),
-            KEY_LEFT | KEY_RIGHT if ctrl => Some(ScreenInput::Edit(EditKey::Move {
-                by: match (scancode == KEY_LEFT, word) {
-                    (true, _) => Move::WordLeft,
-                    (false, _) => Move::WordRight,
-                },
-                extend: shift,
-            })),
+            KEY_LEFT | KEY_RIGHT if ctrl && (caret || self.settings_open()) => {
+                Some(ScreenInput::Edit(EditKey::Move {
+                    by: match (scancode == KEY_LEFT, word) {
+                        (true, _) => Move::WordLeft,
+                        (false, _) => Move::WordRight,
+                    },
+                    extend: shift,
+                }))
+            }
             _ => None,
         }
     }
@@ -2768,7 +3035,8 @@ impl ShellState {
             }
             _ => {}
         }
-        if self.settings_open()
+        // The keys of a text box: the settings panel's, or the song select's search.
+        if (self.settings_open() || matches!(self.stack.top(), AppScreen::SongSelect))
             && let Some(input) = self.text_key(kind)
         {
             return Some(input);
@@ -2863,6 +3131,8 @@ impl ShellState {
             } => match scancode {
                 KEY_R if !song_select => return Some(ScreenInput::Retry),
                 KEY_F1 => SongSelectInput::ToggleMods,
+                KEY_F2 if song_select => SongSelectInput::Random,
+                KEY_F3 if song_select => SongSelectInput::Options,
                 // With a query typed, Ctrl+Backspace erases a word; without, it deselects
                 // the mods like Backspace.
                 KEY_BACKSPACE
@@ -3239,6 +3509,23 @@ impl ShellState {
         }
     }
 
+    /// Writes the filter row's choices into the settings and saves them.
+    fn save_filters(&mut self) {
+        let choice = self.song_select.filter_choice();
+        let apply = |s: &mut crate::settings::Settings| {
+            s.song_select.sort = choice.sort;
+            s.song_select.group = choice.group;
+            s.song_select.collection.clone_from(&choice.collection);
+            s.song_select.star_min = choice.star_min;
+            s.song_select.star_max = choice.star_max;
+        };
+        apply(&mut self.settings);
+        if let Some(editing) = &mut self.editing {
+            apply(editing);
+        }
+        self.save_settings();
+    }
+
     /// Takes the newest list the library thread published, if any.
     fn receive_songs(&mut self) {
         let Some(published) = self.songs.as_mut().and_then(SongsLink::latest) else {
@@ -3258,6 +3545,7 @@ impl ShellState {
             self.song_select.set_status(published.status);
         }
         self.song_select.set_scanning_text(published.scanning_text);
+        self.song_select.set_collections(published.collections);
         self.files = published.files;
         if let Some(mut change) = published.change {
             self.change_folder(&mut change);
@@ -3327,6 +3615,7 @@ impl ShellState {
     fn panel_input(&mut self, input: ScreenInput, now_ns: u64) {
         if input == ScreenInput::Paste {
             // The window's thread reads the clipboard; the text comes back to `tick`.
+            self.paste_target = PasteTarget::Settings;
             self.clipboard.request_paste();
             return;
         }
@@ -3622,6 +3911,16 @@ impl ShellState {
                 self.panel_input(input, now_ns);
                 continue;
             }
+            if input == ScreenInput::Paste {
+                // The window's thread reads the clipboard; the text comes back to `tick`.
+                if matches!(self.stack.top(), AppScreen::SongSelect) {
+                    self.paste_target = PasteTarget::SongSearch;
+                    self.clipboard.request_paste();
+                }
+                continue;
+            }
+            self.song_select
+                .set_shift(mods_of(self.modifiers).contains(Mods::SHIFT));
             let common = input.common();
             let mut open_panel = false;
             let nav = match self.stack.top_mut() {
@@ -3668,6 +3967,11 @@ impl ShellState {
                             None
                         }
                         Some(SongSelectAction::Back) => Some(Nav::Pop),
+                        // The footer's options open the settings (ADR-0210).
+                        Some(SongSelectAction::Options) => {
+                            open_panel = true;
+                            None
+                        }
                         Some(SongSelectAction::ToggleMod { column, index }) => {
                             self.toggle_mod(column, index);
                             None
@@ -3707,6 +4011,10 @@ impl ShellState {
                         }
                         Some(SongSelectAction::ChooseFolder) => {
                             self.pick_folder();
+                            None
+                        }
+                        Some(SongSelectAction::FiltersChanged) => {
+                            self.save_filters();
                             None
                         }
                         Some(SongSelectAction::OpenScore { row }) => self.open_score(&row),
@@ -3760,7 +4068,7 @@ impl ShellState {
                 self.open_settings(now_ns);
             }
             if let Some(nav) = nav
-                && self.stack.navigate(nav, now_ns) == Navigated::Exit
+                && self.navigate_screens(nav, now_ns) == Navigated::Exit
             {
                 return Navigated::Exit;
             }
@@ -3814,7 +4122,9 @@ impl ShellState {
             self.intro = None;
         }
         snapshot.intro = self.intro.and_then(|intro| intro.snapshot(now_ns));
+        self.refit_song_filters();
         self.song_select.tick(now_ns, &self.song_layout);
+        self.sync_song_search();
         // The star thread calculates what is in view first (ADR-0134).
         if let (Some(songs), Some((key, span))) = (&self.songs, self.song_select.view_focus()) {
             songs.set_focus(key, span);
@@ -3915,6 +4225,21 @@ impl ShellState {
         if on_menu {
             snapshot.background_dim = self.theme.menu_background_dim;
         }
+        // Between the menu and the song select the one background clears from the menu's
+        // dim to the song select's (ADR-0236).
+        if let Some(p) = menu_song_progress(self.stack.layers(now_ns).iter().flatten().map(
+            |(screen, pose)| {
+                (
+                    matches!(screen, AppScreen::Menu(_)),
+                    matches!(screen, AppScreen::SongSelect),
+                    pose.stage,
+                )
+            },
+        )) {
+            let menu = self.theme.menu_background_dim;
+            let song = self.live_settings().song_select.background_dim as f32;
+            snapshot.background_dim = menu + (song - menu) * slam_ui::anim::ease_out_cubic(p);
+        }
         let skin = match menu_background {
             MenuBackground::Skin if on_menu => Some(self.menu_skin().cloned()),
             _ => None,
@@ -4007,10 +4332,25 @@ impl ShellState {
                 content.screen_offset(&snapshot.notifications_frame, &self.theme, self.size[0])
             });
         snapshot.aside = aside;
+        if self.logo_flight.is_some_and(|f| f.is_done(now_ns)) {
+            self.logo_flight = None;
+        }
+        // It moves aside with the screens under the settings panel (ADR-0179).
+        snapshot.logo_flight = self.logo_flight.map(|f| {
+            let mut place = f.place(now_ns);
+            place.centre[0] += aside * self.size[0];
+            place
+        });
         let top: *const AppScreen = self.stack.top();
+        let storyboard_ms = self.storyboard_ms;
         for (slot, layer) in snapshot.layers.iter_mut().zip(self.stack.layers(now_ns)) {
             *slot = layer.and_then(|(screen, mut pose)| {
                 pose.offset += aside;
+                if !choreographs(screen) {
+                    // A screen without a storyboard part of its own fades (ADR-0210).
+                    pose.opacity *= unchoreographed_fade(pose.stage, storyboard_ms);
+                    pose.stage = Stage::Rest;
+                }
                 let view = match screen {
                     AppScreen::Menu(menu) => ScreenView::Menu(menu.snapshot(&self.layout, now_ns)),
                     AppScreen::SongSelect => ScreenView::SongSelect(self.song_select.snapshot()),
@@ -4040,11 +4380,21 @@ impl ShellState {
             }
         }
         let layout = self.settings_layout;
-        if let Some(text) = self.clipboard.take_paste()
-            && let Some(panel) = &mut self.panel
-        {
-            panel.screen.paste(&text);
-            self.sync_text_fields();
+        if let Some(text) = self.clipboard.take_paste() {
+            match std::mem::take(&mut self.paste_target) {
+                PasteTarget::Settings => {
+                    if let Some(panel) = &mut self.panel {
+                        panel.screen.paste(&text);
+                        self.sync_text_fields();
+                    }
+                }
+                PasteTarget::SongSearch => {
+                    if matches!(self.stack.top(), AppScreen::SongSelect) {
+                        self.song_select.paste(&text, &self.song_layout);
+                    }
+                }
+                PasteTarget::None => {}
+            }
         }
         if let Some(panel) = &mut self.panel {
             // The list scrolls smoothly (ADR-0133).
@@ -4117,6 +4467,10 @@ impl ScreenInput {
         match self {
             ScreenInput::Common(input) | ScreenInput::Repeat(input) => Some(input),
             ScreenInput::Release => Some(SongSelectInput::PointerRelease),
+            // The song select's search edits like the settings' (ADR-0237).
+            ScreenInput::Edit(key) => Some(SongSelectInput::Edit(key)),
+            ScreenInput::Copy => Some(SongSelectInput::Copy),
+            ScreenInput::Cut => Some(SongSelectInput::Cut),
             _ => None,
         }
     }
@@ -4290,6 +4644,93 @@ fn play_over(state: PlayState) -> bool {
 
 /// Where the player goes when a play ends: the results of a passed play replace it, a
 /// failed or quit play is popped back to the song select.
+/// How long the texts fade in again after a language switch, ms at speed 1 (ADR-0210).
+const TEXT_REFRESH_MS: f32 = 220.0;
+
+/// How far a storyboard between the main menu and the song select is towards the song
+/// select, 0 to 1, from the visible layers given as (is the menu, is the song select, its
+/// stage); `None` when no such storyboard runs.
+fn menu_song_progress(layers: impl Iterator<Item = (bool, bool, Stage)>) -> Option<f32> {
+    let mut menu = false;
+    let mut song = None;
+    for (is_menu, is_song, stage) in layers {
+        menu |= is_menu;
+        if is_song {
+            song = match stage {
+                Stage::Enter { t, back: false } => Some(t),
+                Stage::Leave { t, back: true } => Some(1.0 - t),
+                _ => None,
+            };
+        }
+    }
+    song.filter(|_| menu)
+}
+
+/// Whether `screen` moves its own parts in a storyboarded transition (ADR-0210); the others
+/// only fade.
+fn choreographs(screen: &AppScreen) -> bool {
+    matches!(
+        screen,
+        AppScreen::Menu(_) | AppScreen::SongSelect | AppScreen::Results(_)
+    )
+}
+
+/// How visible a screen without a storyboard part is at `stage` of a storyboard
+/// `storyboard_ms` long: it goes in the first [`UNCHOREOGRAPHED_FADE_MS`] and comes in the
+/// last ones, so the storyboarded screen has the middle to itself.
+fn unchoreographed_fade(stage: Stage, storyboard_ms: f32) -> f32 {
+    use slam_ui::choreography::part;
+    let fade = UNCHOREOGRAPHED_FADE_MS.min(storyboard_ms);
+    match stage.storyboard_ms(storyboard_ms) {
+        None => 1.0,
+        Some(ms) if matches!(stage, Stage::Leave { .. }) => 1.0 - part(ms, 0.0, fade),
+        Some(ms) => part(ms, storyboard_ms - fade, fade),
+    }
+}
+
+/// How long a screen without a storyboard part fades (ADR-0210).
+const UNCHOREOGRAPHED_FADE_MS: f32 = 300.0;
+
+/// Which screen a navigation goes to, for choosing its storyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScreenKind {
+    Menu,
+    SongSelect,
+    Loader,
+    Play,
+    Results,
+    Other,
+}
+
+impl ScreenKind {
+    fn of(screen: &AppScreen) -> ScreenKind {
+        match screen {
+            AppScreen::Menu(_) => ScreenKind::Menu,
+            AppScreen::SongSelect => ScreenKind::SongSelect,
+            AppScreen::Loader(_) => ScreenKind::Loader,
+            AppScreen::Play(_) => ScreenKind::Play,
+            AppScreen::Results(_) => ScreenKind::Results,
+            AppScreen::SkinBuilder(_) | AppScreen::HudLayouts(_) => ScreenKind::Other,
+        }
+    }
+}
+
+/// The storyboard of going from `from` to `to`, in its own ms at speed 1; `None` for the
+/// plain transition (ADR-0210, `docs/design/mockups/storyboard-*.png`).
+fn storyboard(from: ScreenKind, to: ScreenKind) -> Option<f32> {
+    use ScreenKind::*;
+    use slam_ui::choreography::{
+        MENU_TO_SONG_SELECT_MS, PLAY_TO_RESULTS_MS, SONG_SELECT_TO_MENU_MS, SONG_SELECT_TO_PLAY_MS,
+    };
+    match (from, to) {
+        (Menu, SongSelect) => Some(MENU_TO_SONG_SELECT_MS),
+        (SongSelect, Menu) => Some(SONG_SELECT_TO_MENU_MS),
+        (SongSelect, Loader | Play) => Some(SONG_SELECT_TO_PLAY_MS),
+        (Play, Results) => Some(PLAY_TO_RESULTS_MS),
+        _ => None,
+    }
+}
+
 fn after_play(results: Option<ResultsData>) -> Nav<AppScreen> {
     match results {
         Some(data) => Nav::Replace(AppScreen::Results(Results::new(data))),
@@ -6206,6 +6647,10 @@ struct View<B: render::Backend> {
     languages: Option<LanguageViews>,
     /// Prepared interface views waiting for their matching layout generation.
     swap: LanguageSwap<Box<language::InterfaceViews>>,
+    /// The language the views on show were laid out in (ADR-0210).
+    shown_language: String,
+    /// When the texts of a new language started fading in and for how long (ADR-0210).
+    text_refresh: Option<(u64, u64)>,
     /// The menu's texture loader and the song select's background (ADR-0066).
     backgrounds: Option<(TextureUploads, BackgroundFade)>,
     /// Tells the update thread which snapshot was drawn (ADR-0127).
@@ -6438,6 +6883,13 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             std::mem::swap(&mut self.builder, &mut views.builder);
             std::mem::swap(&mut self.hud_layouts, &mut views.hud_layouts);
             self.theme = views.theme;
+            if views.language != self.shown_language {
+                // Instead of the curtain, the texts fade in again in the new language
+                // (ADR-0210). Swapped rather than copied: no allocation here.
+                std::mem::swap(&mut self.shown_language, &mut views.language);
+                let length = self.theme.transition_ns(Theme::ns(TEXT_REFRESH_MS));
+                self.text_refresh = (length > 0).then_some((info.wait.woke_ns, length));
+            }
             languages.give_back(views);
         }
         // After a swap too: views made for an older scale catch up here.
@@ -6593,8 +7045,9 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         let cycles = (info.wait.woke_ns as f64 / 1e9 * f64::from(self.theme.effect_speed))
             .rem_euclid(1024.0);
         self.shapes.set_drift(cycles as f32);
-        self.menu
-            .set_logo_hidden(snapshot.intro.is_some_and(|i| i.hides_menu_logo()));
+        self.menu.set_logo_hidden(
+            snapshot.intro.is_some_and(|i| i.hides_menu_logo()) || snapshot.logo_flight.is_some(),
+        );
         // Where each layer's sprites end: layers are drawn one after another, shapes then
         // text, so a screen coming in covers the text of the one leaving.
         // The song list's thumbnails that are uploaded (ADR-0127).
@@ -6609,17 +7062,46 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             }
         }
         // The screens' layers and the settings panel's.
-        const DRAW_LAYERS: usize = 6 * MAX_LAYERS + 5;
+        // Six a screen, the flying logo, the toolbar's two, the notification centre and the
+        // settings panel's.
+        const DRAW_LAYERS: usize =
+            6 * MAX_LAYERS + 1 + 2 + 1 + crate::panel_layers::PANEL_LAYER_COUNT;
         let mut ends = [(0_u32, 0_u32, false); DRAW_LAYERS];
         let mut clips: [Option<ScissorRect>; DRAW_LAYERS] = [None; DRAW_LAYERS];
         let mut layers = 0;
+        // Between the menu and the song select they show one background: the menu's layer
+        // draws it once while it settles from the menu's drift to the song select's rest, the
+        // song select's layer leaves its own out (ADR-0236).
+        let shared = snapshot
+            .menu_background
+            .then(|| {
+                menu_song_progress(snapshot.layers.iter().flatten().map(|layer| {
+                    (
+                        matches!(layer.view, ScreenView::Menu(_)),
+                        matches!(layer.view, ScreenView::SongSelect(_)),
+                        layer.pose.stage,
+                    )
+                }))
+            })
+            .flatten();
         for layer in snapshot.layers.iter().flatten() {
             // Where the screen's own quads start: its background is not scaled.
             let mut layer_from = (self.shapes.len(), self.text.len());
-            let background_zoom = match &layer.view {
-                ScreenView::Menu(_) if snapshot.menu_background => Some(zoom),
-                ScreenView::SongSelect(_) => Some(1.0),
+            let background_zoom = match (&layer.view, shared) {
+                (ScreenView::Menu(_), Some(p)) => {
+                    Some(zoom + (1.0 - zoom) * slam_ui::anim::ease_out_cubic(p))
+                }
+                (ScreenView::Menu(_), None) if snapshot.menu_background => Some(zoom),
+                (ScreenView::SongSelect(_), Some(_)) => None,
+                (ScreenView::SongSelect(_), None) => Some(1.0),
                 _ => None,
+            };
+            // A storyboard keeps each screen's background out of the other's way (ADR-0236),
+            // unless the two share it.
+            let stage_background = if shared.is_some() {
+                1.0
+            } else {
+                slam_ui::choreography::background_fade(layer.pose.stage)
             };
             if let (Some(zoom), Some((uploads, fade))) = (background_zoom, &self.backgrounds) {
                 let mut push_background = |glass, opacity| {
@@ -6629,7 +7111,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         width,
                         height,
                         info.wait.woke_ns,
-                        layer.pose.opacity * opacity,
+                        layer.pose.opacity * opacity * stage_background,
                         zoom,
                         |h| {
                             let TextureState::Ready(region) = uploads.get(h) else {
@@ -6723,7 +7205,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                             full: snapshot.thumbnails.full,
                             rows: &thumb_rows,
                             now_ns: info.wait.woke_ns,
-                            logo: r.logo.as_ref(),
+                            // The flying logo stands in for the corner one (ADR-0210).
+                            logo: r.logo.as_ref().filter(|_| snapshot.logo_flight.is_none()),
                         },
                     );
                     // The mod panel over the list's texts (ADR-0152).
@@ -6747,7 +7230,10 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                     width,
                                     height,
                                     info.wait.woke_ns,
-                                    layer.pose.opacity,
+                                    // It rises with the results after the play's pause
+                                    // (ADR-0236).
+                                    layer.pose.opacity
+                                        * slam_ui::choreography::results_rise(layer.pose.stage).0,
                                     1.0,
                                     |h| match uploads.get(h) {
                                         TextureState::Ready(region) => Some(region),
@@ -6902,6 +7388,43 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, play);
             layers += 1;
         }
+        // The logo flying between screens, over both (ADR-0210): it beats with the music
+        // of whichever of them has a logo, the song select's first.
+        if let (Some(place), Some(art)) = (snapshot.logo_flight, r.logo.as_ref()) {
+            let beat = snapshot
+                .layers
+                .iter()
+                .flatten()
+                .find_map(|layer| match &layer.view {
+                    ScreenView::SongSelect(select) => Some(&select.logo),
+                    _ => None,
+                })
+                .or_else(|| {
+                    snapshot
+                        .layers
+                        .iter()
+                        .flatten()
+                        .find_map(|layer| match &layer.view {
+                            ScreenView::Menu(menu) => Some(&menu.logo),
+                            _ => None,
+                        })
+                });
+            if let Some(beat) = beat {
+                slam_ui::menu::view::push_logo(
+                    &mut self.shapes,
+                    art,
+                    r.white,
+                    &self.theme,
+                    beat,
+                    place.centre,
+                    place.size,
+                    place.opacity,
+                    None,
+                );
+                ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);
+                layers += 1;
+            }
+        }
         // The toolbar over the menus, under the settings panel (ADR-0168); its tooltip is a
         // layer of its own, over the popup's texts.
         if let Some(views) = &mut self.display_views {
@@ -6957,7 +7480,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);
             layers += 1;
         }
-        // The settings panel over the screens and the play, under the curtain (ADR-0095).
+        // The settings panel over the screens and the play (ADR-0095).
         if let Some(panel) = &snapshot.panel {
             let settings = &panel.settings;
             push_backdrop(
@@ -7004,7 +7527,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             layers += 1;
         }
         let overlay_from = (self.shapes.len() as u32, self.text.len() as u32);
-        // Over every screen and the panel, under the curtain and the FPS counter; its
+        // Over every screen and the panel, under the FPS counter; its
         // outlines are drawn last, over them, while the letters are outlined.
         if let (Some(view), Some(intro)) = (&self.intro, &snapshot.intro) {
             // Settling on the menu's logo, whichever its style (ADR-0186).
@@ -7067,7 +7590,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             &mut self.glyphs,
             r.white,
         );
-        // The menu cursor is the last of all, over the curtain and the FPS counter, unless
+        // The menu cursor is the last of all, over the FPS counter, unless
         // gameplay draws its own (ADR-0124).
         let mut cursor = snapshot.menu_cursor;
         cursor.gameplay_cursor = gameplay && snapshot.play.state.hides_os_cursor();
@@ -7079,6 +7602,16 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             info.wait.woke_ns,
             &cursor,
         );
+        if let Some((start, length)) = self.text_refresh {
+            let shown = slam_ui::anim::progress(start, info.wait.woke_ns, length);
+            if shown >= 1.0 {
+                self.text_refresh = None;
+            } else {
+                let alpha = slam_ui::anim::ease_out_cubic(shown);
+                self.text
+                    .transform_from(0, &Affine::IDENTITY, [1.0, 1.0, 1.0, alpha]);
+            }
+        }
         r.renderer.begin_frame();
         r.text_renderer.begin_frame();
         r.outline_renderer.begin_frame();
@@ -7677,6 +8210,8 @@ pub fn interface_theme(live: &Settings, ui_scale: f32) -> Theme {
         0.0
     };
     theme.toolbar_style = general.toolbar_style;
+    theme.toolbar_fade_length =
+        (general.toolbar_fade_length as f32).clamp(0.0, slam_ui::toolbar::MAX_FADE_LENGTH);
     theme.toolbar_visibility = general.toolbar_visibility;
     theme.pinned_style = general.pinned_style;
     theme.toolbar_player = general.toolbar_player;
@@ -7699,6 +8234,10 @@ pub fn interface_theme(live: &Settings, ui_scale: f32) -> Theme {
     theme.song_info_height_mult = live.song_select.info_height.clamp(0.5, 1.5);
     theme.song_info_auto_width = live.song_select.info_auto_width;
     theme.song_curve = live.song_select.curve.clamp(0.0, 2.0);
+    // The selected card's pattern turns off with its setting (ADR-0210).
+    if !live.song_select.selected_pattern {
+        theme.pattern_card = 0.0;
+    }
     theme
 }
 
@@ -8318,6 +8857,8 @@ fn run_with<B: render::Backend>(
         profile_views,
         languages: language_views,
         swap: LanguageSwap::default(),
+        shown_language: localizer.language().to_string(),
+        text_refresh: None,
         backgrounds,
         thumb_shown,
         menu_cursor: crate::menu_cursor::MenuCursorView::new(

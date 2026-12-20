@@ -19,9 +19,9 @@ use slam_testkit::assert_no_alloc;
 use slam_text::{FontRegistry, GlyphAtlasConfig, glyph_atlas};
 use slam_ui::screen::Pose;
 use slam_ui::song_select::{
-    DifficultyRow, MAX_VISIBLE_ROWS, ModColumns, QUERY_CAPACITY, RowThumb, SearchSource, SetRow,
-    SettingRow, SettingRowKind, SongFilter, SongList, SongSelect, SongSelectInput,
-    SongSelectLabels, SongSelectLayout, SongSelectStatus, SongSelectView, Thumbs,
+    CollectionSet, DifficultyRow, MAX_VISIBLE_ROWS, ModColumns, QUERY_CAPACITY, RowThumb,
+    SearchSource, SetRow, SettingRow, SettingRowKind, SongFilter, SongList, SongSelect,
+    SongSelectInput, SongSelectLabels, SongSelectLayout, SongSelectStatus, SongSelectView, Thumbs,
 };
 use slam_ui::theme::Theme;
 
@@ -49,6 +49,8 @@ fn list_rated(count: u64, factor: f32) -> Arc<SongList> {
                 artist: format!("artist {k}"),
                 title: format!("title {k}"),
                 creator: "mapper".into(),
+                // Half the sets were played: their cards carry a rank badge.
+                best_rank: if k % 2 == 0 { *b"S\0" } else { [0; 2] },
                 difficulties: (0..3)
                     .map(|d| {
                         let mut row = DifficultyRow::new(SearchSource {
@@ -135,6 +137,8 @@ fn labels() -> SongSelectLabels {
         footer_back: "Back".into(),
         footer_pin: "+".into(),
         footer_reset: "Reset mods".into(),
+        footer_random: "Random".into(),
+        footer_options: "Options".into(),
         pp_suffix: "pp".into(),
         search_placeholder: "search...".into(),
         search_no_matches: "no matches".into(),
@@ -163,8 +167,32 @@ fn labels() -> SongSelectLabels {
                 .collect()
         }),
         mod_columns: MOD_COLUMNS,
+        filters: slam_ui::song_select::FilterLabels {
+            sort: "Сортировка".into(),
+            group: "Группа".into(),
+            sort_modes: [
+                "Исполнитель".into(),
+                "Название".into(),
+                "Маппер".into(),
+                "Сложность".into(),
+            ],
+            group_modes: ["Нет".into(), "Исполнитель".into(), "Сложность".into()],
+            all_beatmaps: "Все карты".into(),
+            stars_top: "7+".into(),
+            ..Default::default()
+        }
+        .with_set_forms(|count| {
+            if count == 1 {
+                format!("{} набор", slam_ui::song_select::COUNT_MARK)
+            } else {
+                format!("{} наборов", slam_ui::song_select::COUNT_MARK)
+            }
+        }),
         // The longest labels: Russian.
         details: slam_ui::song_select::DetailLabels {
+            mapped_by: "маппер".into(),
+            tab_local: "Локальные".into(),
+            tab_replays: "Реплеи".into(),
             length: "Длина".into(),
             bpm: "BPM".into(),
             circles: "Круги".into(),
@@ -224,6 +252,7 @@ impl Rig {
             opacity: 0.5,
             offset: 0.05,
             scale: 1.0,
+            ..Pose::SHOWN
         };
         self.view.push(
             &mut self.shapes,
@@ -891,7 +920,9 @@ fn full_plate_thumbnails_do_not_allocate_do_not_shift_texts_and_cover_the_plate(
     warm(&mut rig);
     let full: Vec<[f32; 2]> = rig.text.vertices().iter().map(|v| v.position).collect();
     assert_eq!(full, plain_text);
-    assert!(rig.shapes.len() > plain_shapes);
+    // The art, its shade baked in, takes the place of the plain plate's base and wash: the
+    // shapes are not those of the plain plates.
+    assert_ne!(rig.shapes.len(), plain_shapes);
     slam_testkit::assert_no_alloc(|| warm(&mut rig));
 }
 
@@ -1135,4 +1166,293 @@ fn rows_just_outside_the_view_are_laid_out() {
         rig.view.laid_out_rows(),
         visible.len()
     );
+}
+
+/// How many vertices the shapes of one frame of `screen` take.
+fn shape_vertices(rig: &mut Rig, screen: &SongSelect) -> usize {
+    let snapshot = screen.snapshot();
+    rig.frame(&snapshot);
+    rig.frame(&snapshot);
+    rig.shapes.vertices().len()
+}
+
+#[test]
+fn a_played_set_shows_its_best_rank_on_the_card() {
+    let layout = SongSelectLayout::new(1280.0, 720.0, &Theme::default());
+    let make = |rank: [u8; 2]| {
+        let mut list = (*list_of(12)).clone();
+        for set in &mut list.sets {
+            set.best_rank = rank;
+        }
+        let mut screen = SongSelect::new();
+        put(&mut screen, Arc::new(list));
+        screen.set_status(SongSelectStatus::Ready);
+        screen.input(SongSelectInput::Right, &layout);
+        screen
+    };
+    let mut rig = Rig::new();
+    let unplayed = shape_vertices(&mut rig, &make([0; 2]));
+    let mut rig = Rig::new();
+    let played = shape_vertices(&mut rig, &make(*b"S\0"));
+    assert!(played > unplayed, "{played} vs {unplayed}");
+    // An unknown rank draws no badge.
+    let mut rig = Rig::new();
+    assert_eq!(shape_vertices(&mut rig, &make(*b"?\0")), unplayed);
+}
+
+#[test]
+fn the_selected_mods_show_as_pills_and_the_hints_follow_the_setting() {
+    let layout = SongSelectLayout::new(1280.0, 720.0, &Theme::default());
+    let make = |mods: bool| {
+        let mut screen = SongSelect::new();
+        put(&mut screen, list_of(5));
+        screen.set_status(SongSelectStatus::Ready);
+        *screen.mods_mut() = slam_ui::song_select::ModSelect::new(MOD_COLUMNS);
+        if mods {
+            screen.mods_mut().set_active(1, 0, true);
+            screen.mods_mut().set_active(1, 1, true);
+        }
+        screen.tick(0, &layout);
+        screen
+    };
+    let rig = |hints: bool| {
+        Rig::with_theme(Theme {
+            song_difficulty_info: slam_ui::song_select::DifficultyInfo::StarsAndPp,
+            ..Theme::default().with_hotkey_hints(hints)
+        })
+    };
+    let plain = shape_vertices(&mut rig(true), &make(false));
+    let with_mods = shape_vertices(&mut rig(true), &make(true));
+    // The pills, the badge on Mods, and the Pin and Reset buttons that come with mods.
+    assert!(with_mods > plain, "{with_mods} vs {plain}");
+    // Key hints are a chip on Mods, Random and Options.
+    let hidden = shape_vertices(&mut rig(false), &make(false));
+    assert!(plain > hidden, "{plain} vs {hidden}");
+}
+
+#[test]
+fn the_filter_row_and_its_open_list_do_not_allocate() {
+    let mut rig = Rig::new();
+    let theme = Theme::default();
+    let layout = SongSelectLayout::new(1280.0, 720.0, &theme);
+    let mut screen = SongSelect::new();
+    put(&mut screen, list_rated(40, 2.0));
+    screen.set_status(SongSelectStatus::Ready);
+    screen.set_collections(Arc::from(vec![
+        CollectionSet {
+            name: "Mine".into(),
+            keys: (1..400).collect(),
+        },
+        CollectionSet {
+            name: "Another one".into(),
+            keys: vec![],
+        },
+    ]));
+    let centre = |r: slam_ui::menu::Rect| (r.x + r.width / 2.0, r.y + r.height / 2.0);
+    let fl = &layout.filters;
+    let (x, y) = centre(fl.collection);
+    screen.input(SongSelectInput::PointerPress { x, y }, &layout);
+    screen.input(SongSelectInput::PointerRelease, &layout);
+    let snapshot = screen.snapshot();
+    rig.frame(&snapshot);
+    rig.frame(&snapshot);
+    assert_no_alloc(|| {
+        for _ in 0..10 {
+            rig.frame(&snapshot);
+        }
+    });
+    // Choosing options, sorting, grouping and dragging the star handles filter the list
+    // again without allocating.
+    let list = fl.dropdown(slam_ui::song_select::Menu::Collection, 3, 0);
+    let (ox, oy) = centre(list.option(1));
+    let (sx, sy) = centre(fl.sort);
+    let (gx, gy) = centre(fl.group);
+    let track_y = fl.track.y + fl.track.height / 2.0;
+    assert_no_alloc(|| {
+        for input in [
+            SongSelectInput::PointerMove { x: ox, y: oy },
+            SongSelectInput::PointerPress { x: ox, y: oy },
+            SongSelectInput::PointerRelease,
+            SongSelectInput::PointerPress { x: sx, y: sy },
+            SongSelectInput::Down,
+            SongSelectInput::Down,
+            SongSelectInput::Activate,
+            SongSelectInput::PointerPress { x: gx, y: gy },
+            SongSelectInput::Down,
+            SongSelectInput::Activate,
+            SongSelectInput::PointerPress {
+                x: fl.handle_x(0.0),
+                y: track_y,
+            },
+            SongSelectInput::PointerMove {
+                x: fl.handle_x(3.0),
+                y: track_y,
+            },
+            SongSelectInput::PointerRelease,
+            SongSelectInput::Back,
+        ] {
+            std::hint::black_box(screen.input(input, &layout));
+        }
+    });
+    rig.frame(&screen.snapshot());
+}
+
+/// The filter boxes the update thread hit-tests are the ones the view draws, in English and
+/// in Russian (ADR-0237): both measure the same texts the same way.
+#[test]
+fn the_hit_tested_filter_boxes_are_the_drawn_ones_in_every_language() {
+    let english = slam_ui::song_select::FilterLabels {
+        sort: "Sort".into(),
+        group: "Group".into(),
+        sort_modes: [
+            "Artist".into(),
+            "Title".into(),
+            "Mapper".into(),
+            "Stars".into(),
+        ],
+        group_modes: ["None".into(), "Artist".into(), "Stars".into()],
+        all_beatmaps: "All beatmaps".into(),
+        stars_top: "7+".into(),
+        ..Default::default()
+    }
+    .with_set_forms(|_| format!("{} sets", slam_ui::song_select::COUNT_MARK));
+    let mut widths = Vec::new();
+    for filters in [english, labels().filters] {
+        let mut rig = Rig::new();
+        let all = SongSelectLabels {
+            filters: filters.clone(),
+            ..labels()
+        };
+        let theme = Theme::default();
+        rig.view = SongSelectView::new(Arc::new(FontRegistry::with_builtin()), theme, &all);
+        let mut screen = SongSelect::new();
+        put(&mut screen, list_of(5));
+        let snapshot = screen.snapshot();
+        rig.frame(&snapshot);
+        rig.frame(&snapshot);
+        let layout = SongSelectLayout::new(1280.0, 720.0, &theme);
+        let measured = slam_ui::song_select::measure_filter_boxes(
+            Arc::new(FontRegistry::with_builtin()),
+            &theme,
+            &filters,
+            &layout,
+            &screen.filter_state(),
+        );
+        let mut hit = layout.filters;
+        hit.fit(measured);
+        let drawn = rig.view.filter_boxes();
+        for (drawn, hit) in drawn.iter().zip([hit.sort, hit.group, hit.collection]) {
+            assert!(
+                (drawn.x - hit.x).abs() < 1e-3 && (drawn.width - hit.width).abs() < 1e-3,
+                "{drawn:?} vs {hit:?}"
+            );
+        }
+        widths.push(measured);
+    }
+    // The two languages have boxes of their own widths.
+    assert!(widths[0] != widths[1], "{widths:?}");
+}
+
+/// The selection marker is drawn under its own card, whose edge hides the part of it that is
+/// not out yet: a card's shapes come after the marker's (ADR-0237).
+#[test]
+fn the_marker_is_drawn_under_its_card() {
+    let mut rig = Rig::new();
+    let mut screen = SongSelect::new();
+    put(&mut screen, list_of(12));
+    screen.set_status(SongSelectStatus::Ready);
+    let layout = SongSelectLayout::new(1280.0, 720.0, &Theme::default());
+    // Select a set in the middle, so cards stand above and below it.
+    for _ in 0..5 {
+        screen.input(SongSelectInput::Down, &layout);
+    }
+    screen.tick(1_000_000_000, &layout);
+    let snapshot = screen.snapshot();
+    rig.frame(&snapshot);
+    rig.frame(&snapshot);
+    let m = Theme::default().song_select().song_mock;
+    let (card, bar) = (layout.card_width, m.marker_width * layout.scale);
+    let widths: Vec<f32> = rig
+        .shapes
+        .vertices()
+        .chunks(4)
+        .map(|q| q[0].half_size[0] * 2.0)
+        .collect();
+    let near = |w: f32, to: f32| (w - to).abs() < 0.5;
+    let last_card = widths.iter().rposition(|&w| near(w, card));
+    let first_marker = widths.iter().position(|&w| near(w, bar));
+    let (Some(last_card), Some(first_marker)) = (last_card, first_marker) else {
+        panic!("no card or no marker drawn: {widths:?}");
+    };
+    assert!(
+        first_marker < last_card,
+        "marker at {first_marker}, last card shape at {last_card}"
+    );
+    // The marker's own card follows it at once: the next card-wide shape after the marker's
+    // bar and glow is the selected card's.
+    let next_card = widths[first_marker..].iter().position(|&w| near(w, card));
+    assert!(next_card.is_some_and(|n| n <= 3), "{next_card:?}");
+}
+
+/// The difficulty stripes drawn (a band of the card's own shape): y of the quad and alpha.
+fn stripes(rig: &Rig, layout: &SongSelectLayout) -> Vec<(f32, f32)> {
+    let m = Theme::default().song_select().song_mock;
+    let width = m.difficulty_stripe * layout.scale;
+    let mut found: Vec<(f32, f32)> = rig
+        .shapes
+        .vertices()
+        .chunks(4)
+        .filter(|q| (q[0].params[1] - width).abs() < 0.01 && q[0].params[1] > 0.0)
+        .map(|q| (q[0].position[1], q[0].colour[3]))
+        .collect();
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    found
+}
+
+/// A set that closes leaves its difficulty rows to fade out under it, and they are gone when
+/// the closing is over (ADR-0237); drawing them does not allocate.
+#[test]
+fn a_closing_sets_rows_fade_out_and_are_gone_after_the_duration() {
+    let mut rig = Rig::new();
+    let mut screen = SongSelect::new();
+    put(&mut screen, list_of(12));
+    screen.set_status(SongSelectStatus::Ready);
+    let layout = SongSelectLayout::new(1280.0, 720.0, &Theme::default());
+    let ms = 1_000_000;
+    screen.tick(ms, &layout);
+    rig.now_ns = 1_000 * ms;
+    let at_rest = screen.snapshot();
+    rig.frame(&at_rest);
+    rig.frame(&at_rest);
+    assert_eq!(stripes(&rig, &layout).len(), 3, "the open set's three rows");
+    // The next set opens: the old one's rows stay, fading, above the new one's.
+    screen.input(SongSelectInput::Right, &layout);
+    screen.tick(1_001 * ms, &layout);
+    let moved = screen.snapshot();
+    rig.now_ns = 1_020 * ms;
+    rig.frame(&moved);
+    let first = stripes(&rig, &layout);
+    assert_eq!(first.len(), 6, "{first:?}");
+    rig.now_ns = 1_100 * ms;
+    rig.frame(&moved);
+    let second = stripes(&rig, &layout);
+    assert_eq!(second.len(), 6);
+    // The three nearest the top are the closed set's: less opaque than a moment before.
+    let alpha = |s: &[(f32, f32)]| s[..3].iter().map(|r| r.1).sum::<f32>();
+    assert!(alpha(&second) < alpha(&first), "{first:?} {second:?}");
+    // Their rows stand closer under their set as it closes.
+    assert!(second[2].0 - second[0].0 <= first[2].0 - first[0].0 + 1e-3);
+    // After the duration only the open set's rows are there.
+    rig.now_ns = 3_000 * ms;
+    rig.frame(&moved);
+    rig.frame(&moved);
+    assert_eq!(stripes(&rig, &layout).len(), 3);
+    // And a warm frame with ghosts does not allocate.
+    screen.input(SongSelectInput::Right, &layout);
+    screen.tick(3_001 * ms, &layout);
+    let again = screen.snapshot();
+    rig.now_ns = 3_040 * ms;
+    rig.frame(&again);
+    rig.frame(&again);
+    assert_no_alloc(|| rig.frame(&again));
 }

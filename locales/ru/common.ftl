@@ -62,9 +62,29 @@ song-select-loading = Загрузка карты...
 song-select-footer-back = Назад
 song-select-footer-pin = +
 song-select-footer-reset = Сбросить моды
+song-select-footer-random = Случайная
+song-select-footer-options = Параметры
 song-select-no-audio = Нет аудиовыхода: без звука карты не запускаются.
 song-select-pp-suffix = pp
-song-select-search-placeholder = поиск...
+song-select-search-placeholder = Поиск карт
+song-select-sets-count =
+    { $count ->
+        [one] { $shown } набор
+        [few] { $shown } набора
+        [many] { $shown } наборов
+       *[other] { $shown } набора
+    }
+song-select-filter-sort = Сорт.
+song-select-filter-group = Группа
+song-select-filter-stars-top = 10+
+song-select-sort-artist = Исполнитель
+song-select-sort-title = Название
+song-select-sort-mapper = Маппер
+song-select-sort-stars = Сложность
+song-select-group-none = Нет
+song-select-group-artist = Исполнитель
+song-select-group-stars = Сложность
+song-select-collection-all = Все карты
 song-select-search-no-matches = Нет карт по запросу
 song-select-details-length = Длина
 song-select-details-bpm = BPM
@@ -77,6 +97,9 @@ song-select-details-overall-difficulty = OD
 song-select-details-drain-rate = HP
 song-select-scores = Локальные рекорды
 song-select-no-scores = Рекордов нет
+song-select-details-mapped-by = маппер
+song-select-tab-local = Локальные
+song-select-tab-replays = Реплеи
 song-select-score-accuracy = ТОЧНОСТЬ
 song-select-score-combo = МАКС. КОМБО
 song-select-mods-title = Моды
@@ -401,6 +424,7 @@ settings-option-thumbnails-256 = 256 пикс.
 settings-song-select-thumbnail-style = Вид миниатюр в списке
 settings-option-thumbnail-style-left = Маленькая, слева
 settings-option-thumbnail-style-full = На всю плашку
+settings-song-select-selected-pattern = Узор на выбранной карточке
 settings-gameplay-beatmap-skins = Скины карт
 settings-gameplay-beatmap-skin-over-profile = Скин карты поверх профиля скина
 settings-gameplay-beatmap-colours = Цвета карты
@@ -475,6 +499,7 @@ settings-general-toolbar-margin-right = Отступ справа
 settings-general-toolbar-margin-bottom = Отступ снизу
 settings-general-toolbar-margin-left = Отступ слева
 settings-general-toolbar-shadow-strength = Сила тени панели
+settings-general-toolbar-fade-length = Длина затухания панели
 settings-general-design = Дизайн
 settings-gameplay-key-overlay-animation = Вид оверлея клавиш
 settings-gameplay-hud-animations = Анимации HUD
@@ -899,6 +924,7 @@ settings-general-toolbar-player-hint = Пилюля посередине пан�
 settings-general-toolbar-transparency-hint = Используется только для стеклянного вида панели.
 settings-general-toolbar-blur-hint = Используется только для стеклянного вида панели.
 settings-general-toolbar-shadow-strength-hint = Действует только на верхнюю панель. Общий переключатель может отключить её тень.
+settings-general-toolbar-fade-length-hint = Как далеко градиент затухающей панели продолжается ниже неё, в долях высоты панели. Используется только затухающим видом.
 settings-design-title = Дизайн
 settings-design-subtitle = Настройки › Дизайн
 settings-design-search-placeholder = Поиск настроек дизайна

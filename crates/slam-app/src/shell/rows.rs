@@ -493,6 +493,7 @@ pub enum Row {
     ToolbarMarginLeft,
     /// Strength of the top toolbar's shadow, independent of global shadows (ADR-0221).
     ToolbarShadowStrength,
+    ToolbarFadeLength,
     /// Whether the interface effects are on; applies live (ADR-0123).
     Effects,
     /// Whether the menus' parallax is on; applies live (ADR-0136).
@@ -602,6 +603,7 @@ pub enum Row {
     SongSelectThumbnails,
     /// Where a set's thumbnail goes (ADR-0174).
     SongSelectThumbnailStyle,
+    SongSelectSelectedPattern,
     AlwaysPlayFirstComboBreak,
     /// Shows the skin's warning arrows before a break ends (ADR-0142).
     WarningArrows,
@@ -658,7 +660,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 171] = [
+    pub const ALL: [Row; 173] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -738,6 +740,7 @@ impl Row {
         Row::ToolbarMarginBottom,
         Row::ToolbarMarginLeft,
         Row::ToolbarShadowStrength,
+        Row::ToolbarFadeLength,
         Row::Effects,
         Row::ParallaxEnabled,
         Row::Parallax,
@@ -802,6 +805,7 @@ impl Row {
         Row::SongSelectModHotkeys,
         Row::SongSelectThumbnails,
         Row::SongSelectThumbnailStyle,
+        Row::SongSelectSelectedPattern,
         Row::AlwaysPlayFirstComboBreak,
         Row::WarningArrows,
         Row::Countdown,
@@ -979,6 +983,7 @@ impl Row {
             Row::ToolbarTransparency => Some("settings-general-toolbar-transparency-hint"),
             Row::ToolbarBlur => Some("settings-general-toolbar-blur-hint"),
             Row::ToolbarShadowStrength => Some("settings-general-toolbar-shadow-strength-hint"),
+            Row::ToolbarFadeLength => Some("settings-general-toolbar-fade-length-hint"),
             Row::Effects => Some("settings-general-effects-hint"),
             Row::Animations => Some("settings-general-animations-hint"),
             Row::ShowHotkeyHints => Some("settings-general-show-hotkey-hints-hint"),
@@ -1162,7 +1167,8 @@ impl Row {
             | Row::ToolbarMarginRight
             | Row::ToolbarMarginBottom
             | Row::ToolbarMarginLeft
-            | Row::ToolbarShadowStrength => "settings-group-toolbar",
+            | Row::ToolbarShadowStrength
+            | Row::ToolbarFadeLength => "settings-group-toolbar",
             Row::Effects
             | Row::ParallaxEnabled
             | Row::Parallax
@@ -1219,7 +1225,8 @@ impl Row {
             | Row::SongSelectDifficultyInfo
             | Row::SongSelectModHotkeys
             | Row::SongSelectThumbnails
-            | Row::SongSelectThumbnailStyle => "settings-group-song-select",
+            | Row::SongSelectThumbnailStyle
+            | Row::SongSelectSelectedPattern => "settings-group-song-select",
             Row::AlwaysPlayFirstComboBreak
             | Row::WarningArrows
             | Row::Countdown
@@ -1319,6 +1326,7 @@ impl Row {
             | Row::ToolbarMarginBottom
             | Row::ToolbarMarginLeft
             | Row::ToolbarShadowStrength
+            | Row::ToolbarFadeLength
             | Row::ToolbarEditorHelp
             | Row::ToolbarEditor
             | Row::ToolbarGridSnap
@@ -1356,7 +1364,8 @@ impl Row {
             | Row::SongSelectInfoAutoWidth
             | Row::SongSelectDifficultyInfo
             | Row::SongSelectThumbnails
-            | Row::SongSelectThumbnailStyle => section::DESIGN,
+            | Row::SongSelectThumbnailStyle
+            | Row::SongSelectSelectedPattern => section::DESIGN,
             // Everything that takes its look or sound from the skin, or is about the
             // cursor (ADR-0133). The rows show in the order of `Row::ALL`.
             Row::SkinPreview
@@ -1489,6 +1498,7 @@ impl Row {
             Row::ToolbarMarginBottom => "settings-general-toolbar-margin-bottom",
             Row::ToolbarMarginLeft => "settings-general-toolbar-margin-left",
             Row::ToolbarShadowStrength => "settings-general-toolbar-shadow-strength",
+            Row::ToolbarFadeLength => "settings-general-toolbar-fade-length",
             Row::ToolbarEditorHelp => "settings-toolbar-editor-help",
             Row::ToolbarEditor => "settings-toolbar-editor",
             Row::ToolbarGridSnap => "settings-toolbar-grid-snap",
@@ -1542,6 +1552,7 @@ impl Row {
             Row::SongSelectModHotkeys => "settings-song-select-mod-hotkeys",
             Row::SongSelectThumbnails => "settings-song-select-thumbnails",
             Row::SongSelectThumbnailStyle => "settings-song-select-thumbnail-style",
+            Row::SongSelectSelectedPattern => "settings-song-select-selected-pattern",
             Row::BeatmapSkins => "settings-gameplay-beatmap-skins",
             Row::BeatmapSkinOverProfile => "settings-gameplay-beatmap-skin-over-profile",
             Row::BeatmapColours => "settings-gameplay-beatmap-colours",
@@ -2064,7 +2075,7 @@ impl Rows {
     /// The value of the row `row` (a screen row index) in the default settings, if it is one
     /// the player can put back with the row's reset button: a toggle, slider or choice whose
     /// options are not the machine's (the backend, device, display and sizes) or the
-    /// language's, which switches behind a curtain.
+    /// language's, which lays the whole interface out again.
     pub fn default_value(&self, row: usize) -> Option<RowValue> {
         let row = *Row::ALL.get(row)?;
         if matches!(
@@ -2521,6 +2532,9 @@ impl Rows {
             Row::SongSelectInfoAutoWidth => RowKind::Toggle {
                 value: s.song_select.info_auto_width,
             },
+            Row::SongSelectSelectedPattern => RowKind::Toggle {
+                value: s.song_select.selected_pattern,
+            },
             Row::PositionalHitsoundsLevel => percent(f64::from(s.audio.positional_hitsounds_level)),
             Row::MenuCursorSize => RowKind::Slider {
                 min: MENU_CURSOR_SIZE_RANGE.0,
@@ -2735,6 +2749,12 @@ impl Rows {
             Row::ToolbarMarginBottom => pixel_slider(0.0, 96.0, s.general.toolbar_margin_bottom),
             Row::ToolbarMarginLeft => pixel_slider(0.0, 96.0, s.general.toolbar_margin_left),
             Row::ToolbarShadowStrength => percent_slider(s.general.toolbar_shadow_strength),
+            Row::ToolbarFadeLength => RowKind::Slider {
+                min: 0.0,
+                max: 400.0,
+                step: 5.0,
+                value: (s.general.toolbar_fade_length * 100.0).round(),
+            },
             Row::ResultsStyle => choice(
                 ResultsStyle::ALL.len(),
                 ResultsStyle::ALL
@@ -3010,6 +3030,9 @@ impl Rows {
             (Row::SongSelectInfoAutoWidth, RowValue::Toggle(v)) => {
                 settings.song_select.info_auto_width = v;
             }
+            (Row::SongSelectSelectedPattern, RowValue::Toggle(v)) => {
+                settings.song_select.selected_pattern = v;
+            }
             (Row::PositionalHitsoundsLevel, RowValue::Slider(v)) => {
                 settings.audio.positional_hitsounds_level = percent(v).clamp(0.0, 1.0) as f32;
             }
@@ -3154,6 +3177,10 @@ impl Rows {
             }
             (Row::ToolbarShadowStrength, RowValue::Slider(v)) => {
                 settings.general.toolbar_shadow_strength = percent_from_slider(v);
+            }
+            (Row::ToolbarFadeLength, RowValue::Slider(v)) => {
+                settings.general.toolbar_fade_length =
+                    round_to((v / 5.0).round() * 5.0 / 100.0, 2).clamp(0.0, 4.0);
             }
             (Row::ResultsStyle, RowValue::Choice(i)) => {
                 if let Some(style) = ResultsStyle::ALL.get(i) {
@@ -3735,6 +3762,7 @@ impl Rows {
                     | Row::ToolbarTransparency
                     | Row::ToolbarBlur
                     | Row::ToolbarShadowStrength
+                    | Row::ToolbarFadeLength
                     | Row::ToolbarIconSize
                     | Row::ToolbarPlayerScale
                     | Row::ToolbarChipWidth
@@ -4026,6 +4054,7 @@ pub fn round_for_save(settings: &mut Settings) {
         &mut settings.general.toolbar_transparency,
         &mut settings.general.toolbar_blur,
         &mut settings.general.toolbar_shadow_strength,
+        &mut settings.general.toolbar_fade_length,
         &mut settings.general.toolbar_icon_size,
         &mut settings.general.toolbar_chip_width,
         &mut settings.general.toolbar_popup_width,
@@ -5236,18 +5265,19 @@ mod tests {
         let (rows, mut s) = rows();
         let at = index(Row::SongSelectThumbnailStyle);
         assert_eq!(at, index(Row::SongSelectThumbnails) + 1);
-        assert_eq!(s.song_select.thumbnail_style, ThumbnailStyle::Left);
+        // The whole card's art is the default (ADR-0210); the cover on the left is the option.
+        assert_eq!(s.song_select.thumbnail_style, ThumbnailStyle::Full);
         assert_eq!(
             choice_kind(rows.specs(&s)[at].kind),
             RowKind::Dropdown {
                 options: 2,
-                selected: 0
+                selected: 1
             }
         );
-        rows.apply(&mut s, at, RowValue::Choice(1));
-        assert_eq!(s.song_select.thumbnail_style, ThumbnailStyle::Full);
+        rows.apply(&mut s, at, RowValue::Choice(0));
+        assert_eq!(s.song_select.thumbnail_style, ThumbnailStyle::Left);
         rows.apply(&mut s, at, RowValue::Choice(7));
-        assert_eq!(s.song_select.thumbnail_style, ThumbnailStyle::Full);
+        assert_eq!(s.song_select.thumbnail_style, ThumbnailStyle::Left);
         let localizer = Localizer::builtin().unwrap();
         localizer.set_language("en").unwrap();
         assert_eq!(
@@ -5286,6 +5316,19 @@ mod tests {
         assert_eq!(
             rows.labels(&localizer).rows[at].options[1],
             "Классические (stable)"
+        );
+    }
+
+    #[test]
+    fn the_selected_pattern_row_toggles_the_cards_pattern() {
+        let (rows, mut s) = rows();
+        let pattern = index(Row::SongSelectSelectedPattern);
+        assert!(s.song_select.selected_pattern);
+        rows.apply(&mut s, pattern, RowValue::Toggle(false));
+        assert!(!s.song_select.selected_pattern);
+        assert_eq!(
+            choice_kind(rows.specs(&s)[pattern].kind),
+            RowKind::Toggle { value: false }
         );
     }
 
@@ -5419,6 +5462,7 @@ mod tests {
             Row::ToolbarMarginBottom,
             Row::ToolbarMarginLeft,
             Row::ToolbarShadowStrength,
+            Row::ToolbarFadeLength,
             Row::SongSelectDim,
             Row::SongSelectSetHeight,
             Row::SongSelectInfoWidth,
@@ -5619,6 +5663,7 @@ mod tests {
             (Row::ToolbarMarginBottom, 0.0, 96.0, 1.0, 0.0),
             (Row::ToolbarMarginLeft, 0.0, 96.0, 1.0, 12.0),
             (Row::ToolbarShadowStrength, 0.0, 200.0, 5.0, 100.0),
+            (Row::ToolbarFadeLength, 0.0, 400.0, 5.0, 150.0),
         ] {
             assert_eq!(
                 choice_kind(rows.specs(&settings)[index(row)].kind),
@@ -5632,7 +5677,7 @@ mod tests {
             );
         }
 
-        rows.apply(&mut settings, index(Row::ToolbarStyle), RowValue::Choice(1));
+        rows.apply(&mut settings, index(Row::ToolbarStyle), RowValue::Choice(2));
         rows.apply(&mut settings, index(Row::PinnedStyle), RowValue::Choice(3));
         rows.apply(
             &mut settings,
@@ -6026,6 +6071,7 @@ mod tests {
             Row::ToolbarTransparency,
             Row::ToolbarBlur,
             Row::ToolbarShadowStrength,
+            Row::ToolbarFadeLength,
             Row::Effects,
             Row::Animations,
             Row::ShowHotkeyHints,

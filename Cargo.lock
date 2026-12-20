@@ -2125,6 +2125,7 @@ dependencies = [
 name = "slam-library"
 version = "0.1.5-alpha"
 dependencies = [
+ "md-5",
  "slam-formats",
  "slam-osu",
  "thiserror",

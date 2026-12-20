@@ -7,6 +7,7 @@ fn set(key: u64, diffs: usize) -> SetRow {
         artist: format!("artist {key}"),
         title: format!("title {key}"),
         creator: "mapper".to_owned(),
+        best_rank: [0; 2],
         difficulties: (0..diffs)
             .map(|d| {
                 DifficultyRow::new(SearchSource {
@@ -675,7 +676,7 @@ fn a_release_off_the_pressed_row_does_not_click() {
 #[test]
 fn a_fast_release_flings_and_slows_down() {
     let (mut s, l) = long_list();
-    let now = drag_up(&mut s, &l, 8, 4, 0);
+    let now = drag_up(&mut s, &l, 5, 3, 0);
     let dragged = s.snapshot().scroll;
     press(&mut s, I::PointerRelease);
     let mut last = dragged;
@@ -704,7 +705,7 @@ fn a_fast_release_flings_and_slows_down() {
 #[test]
 fn a_held_still_release_does_not_fling() {
     let (mut s, l) = long_list();
-    let now = drag_up(&mut s, &l, 8, 4, 0);
+    let now = drag_up(&mut s, &l, 5, 3, 0);
     // Held for half a second: 0.95^500 of the speed is left, under the cutoff.
     s.tick(now + 500 * MS, &l);
     let held = s.snapshot().scroll;
@@ -724,7 +725,7 @@ fn the_fling_stops_at_the_end_of_the_list() {
             lines: max / l.set_pitch - 1.0,
         },
     );
-    let mut now = drag_up(&mut s, &l, 8, 4, 0);
+    let mut now = drag_up(&mut s, &l, 5, 3, 0);
     press(&mut s, I::PointerRelease);
     for _ in 0..600 {
         now += 16 * MS;
@@ -743,7 +744,7 @@ fn the_fling_stops_at_the_end_of_the_list() {
 #[test]
 fn a_press_or_the_keyboard_stops_the_fling() {
     let (mut s, l) = long_list();
-    let mut now = drag_up(&mut s, &l, 8, 4, 0);
+    let mut now = drag_up(&mut s, &l, 5, 3, 0);
     press(&mut s, I::PointerRelease);
     now += 16 * MS;
     s.tick(now, &l);
@@ -758,7 +759,7 @@ fn a_press_or_the_keyboard_stops_the_fling() {
     assert!(s.selected().is_some_and(|(set, _)| set > 0));
 
     let (mut s, l) = long_list();
-    let mut now = drag_up(&mut s, &l, 8, 4, 0);
+    let mut now = drag_up(&mut s, &l, 5, 3, 0);
     press(&mut s, I::PointerRelease);
     now += 16 * MS;
     s.tick(now, &l);
@@ -772,7 +773,7 @@ fn a_press_or_the_keyboard_stops_the_fling() {
 #[test]
 fn hover_follows_the_fling() {
     let (mut s, l) = long_list();
-    let mut now = drag_up(&mut s, &l, 8, 4, 0);
+    let mut now = drag_up(&mut s, &l, 5, 3, 0);
     press(&mut s, I::PointerRelease);
     let before = s.snapshot().hovered;
     // The fling starts on the tick after the release.
@@ -801,17 +802,20 @@ fn the_scroll_eases_towards_its_target_and_lands() {
 }
 
 #[test]
-fn the_rows_follow_an_arc_and_hit_test_on_it() {
+fn the_rows_follow_the_mockups_parabola_and_hit_test_on_it() {
     let layout = layout();
-    let middle = layout.list.y + layout.list.height / 2.0;
-    // The rows sit on lazer's arc (ADR-0172).
-    assert_eq!(layout.arc_x(middle), 0.0);
-    let top = layout.arc_x(layout.list.y);
-    let bottom = layout.arc_x(layout.list.y + layout.list.height);
-    assert!(top > 0.0 && (top - bottom).abs() < 1e-3, "{top} {bottom}");
-    // Lazer's: (3 - sqrt(8)) of the half height at the ends.
-    let half = layout.list.height / 2.0;
-    assert!((top - (3.0 - 8f32.sqrt()) * half).abs() < 1e-3);
+    // The rows sit on a parabola about the arc's centre (ADR-0237): none there, the same
+    // above and below it.
+    assert_eq!(layout.arc_x(layout.arc_centre), 0.0);
+    let (up, down) = (
+        layout.arc_x(layout.arc_centre - 300.0),
+        layout.arc_x(layout.arc_centre + 300.0),
+    );
+    assert!(up > 0.0 && (up - down).abs() < 1e-3, "{up} {down}");
+    // 0.00032 of the distance squared, in the mockup's pixels.
+    let mock = |d: f32| 0.00032 * d * d * layout.scale * crate::theme::typography::units(1.0);
+    let d = 300.0 / (layout.scale * crate::theme::typography::units(1.0));
+    assert!((up - mock(d)).abs() < 0.01, "{up} {}", mock(d));
     // Flat without a curve.
     let flat = SongSelectLayout {
         curve: 0.0,
@@ -837,26 +841,6 @@ fn a_dragged_list_follows_the_hand_without_easing() {
 }
 
 #[test]
-fn the_list_keeps_lazer_geometry_and_uses_the_type_scale_at_full_hd() {
-    let theme = Theme::default();
-    let l = SongSelectLayout::new(1920.0, 1080.0, &theme);
-    let near = |a: f32, b: f32| (a - b).abs() <= b * 0.06;
-    assert!(near(l.list.width, 720.0), "{}", l.list.width);
-    // Lazer's 72 and 45 at 768.
-    assert!(
-        near(l.set_pitch * l.scale, 105.0),
-        "{}",
-        l.set_pitch * l.scale
-    );
-    assert!(near(l.difficulty_pitch * l.scale, 67.5));
-    assert!((theme.song_title_size * l.scale - 18.0).abs() < 0.01);
-    assert!((theme.song_detail_size * l.scale - 14.0).abs() < 0.01);
-    assert!((theme.song_info_title_size * l.scale - 22.0).abs() < 0.01);
-    assert!((theme.song_info_artist_size * l.scale - 15.5).abs() < 0.01);
-    assert!((theme.song_info_detail_size * l.scale - 12.5).abs() < 0.01);
-}
-
-#[test]
 fn the_panels_do_not_overlap_at_any_size_or_scale() {
     for (w, h) in [(1280.0, 720.0), (1920.0, 1080.0), (2560.0, 1440.0)] {
         for ui_scale in [0.75, 1.0, 1.25, 1.5] {
@@ -865,7 +849,7 @@ fn the_panels_do_not_overlap_at_any_size_or_scale() {
             let at = format!("{w}x{h} scale {ui_scale}");
             assert_eq!(l.header, l.search, "{at}");
             assert!(l.search.y + l.search.height <= l.list.y, "{at}");
-            assert!(l.list.y + l.list.height <= l.footer.bar.y, "{at}");
+            assert!(l.list.y + l.list.height <= l.footer.bar.y + 1e-3, "{at}");
             assert!(l.list.height > set_row(&l) * 2.0, "{at}: {}", l.list.height);
             assert!(l.info.x + l.info.width <= l.list.x, "{at}");
             assert!(l.list.x + l.list.width <= w, "{at}");
@@ -899,7 +883,7 @@ fn rows_hit_test_sanely() {
         // Left of the list at the row's height: no row.
         let (_, cy) = centre_of(&l, &s, 0, 0.0);
         assert_eq!(
-            l.row_at(l.list.x - 10.0 + l.arc_x(cy), cy, 0.0, &filter, 0),
+            l.row_at(l.list.x - 70.0 + l.arc_x(cy), cy, 0.0, &filter, 0),
             None
         );
     }
@@ -986,7 +970,7 @@ mod thumbnails {
         let theme = Theme::default();
         let layout = SongSelectLayout::new(1280.0, 720.0, &theme);
         let g = ThumbGeometry::new(&theme, &layout);
-        let row = theme.song_set_height * layout.scale;
+        let row = theme.song_mock.set_height * layout.scale;
         assert!(g.height > 0.0 && g.height < row);
         assert!((g.height + 2.0 * g.inset - row).abs() < 1e-3);
         assert!((g.width / g.height - theme.song_thumbnail_aspect).abs() < 1e-3);

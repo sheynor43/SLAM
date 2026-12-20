@@ -3142,6 +3142,20 @@ fn player_frames(
                 PanelShot::None,
             ),
             (
+                "fade-pill-hover",
+                ToolbarPlayer::Pill,
+                false,
+                None,
+                PanelShot::None,
+            ),
+            (
+                "fade-pill-card",
+                ToolbarPlayer::Pill,
+                true,
+                None,
+                PanelShot::None,
+            ),
+            (
                 "fade-pill-queue",
                 ToolbarPlayer::Pill,
                 true,
@@ -3190,6 +3204,14 @@ fn player_frames(
                 true,
                 None,
                 PanelShot::Removing,
+            ),
+            // The card of a playlist half way in, Fade style (ADR-0241).
+            (
+                "fade-detail-mid",
+                ToolbarPlayer::Button,
+                true,
+                None,
+                PanelShot::DetailMid,
             ),
         ] {
             if source.is_some() && language == "en" {
@@ -3247,7 +3269,8 @@ fn player_frames(
                 beat: Some(0.7),
                 stars: Some(5.2),
             };
-            frame.hover = (view_name == "pill").then_some(slam_ui::toolbar::Target::Player);
+            frame.hover = matches!(view_name, "pill" | "fade-pill-hover")
+                .then_some(slam_ui::toolbar::Target::Player);
             let _ = layout;
             scene.toolbar = Some((view, frame));
             scene.player = Some(PlayerShot {
@@ -3266,6 +3289,17 @@ fn player_frames(
                 },
                 backdrop,
             });
+            if panel == PanelShot::DetailMid {
+                shoot_frame(device, gpu, &mut scene, size)?;
+                scene.frozen = true;
+                scene.clock += 80_000_000;
+                if let Some((_, frame)) = &mut scene.toolbar
+                    && let Some(popup) = &mut frame.player
+                {
+                    popup.panel.detail = Some(1);
+                    popup.panel.detail_len = 8;
+                }
+            }
             if panel == PanelShot::Removing {
                 // The queue settles with its seven rows; then the model has six, the
                 // third row having left 70 ms ago.
@@ -3317,6 +3351,8 @@ enum PanelShot {
     HoverRow,
     /// A queue row on its way out, part of the way.
     Removing,
+    /// A playlist's card sliding in over the tabs, 80 ms after the click.
+    DetailMid,
 }
 
 /// The player's model of the frames: the queue and playlists of the design mockups.
@@ -3434,6 +3470,7 @@ fn drive_panel(
             | PanelShot::Source
             | PanelShot::Detail
             | PanelShot::DetailSelect
+            | PanelShot::DetailMid
             | PanelShot::HoverRow
     ) {
         let geom = layout.panel_geom_for(&panel(bar).shape(), model);

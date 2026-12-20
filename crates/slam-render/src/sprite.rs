@@ -238,6 +238,42 @@ impl SpriteBatch {
         }
     }
 
+    /// [`clip_y_from`](Self::clip_y_from) for the band `left..right`: the upright sprites
+    /// from the `first`-th on are cut to it along their horizontal edges. A turned sprite
+    /// that is not wholly inside the band collapses, as does everything for an empty or NaN
+    /// band.
+    pub fn clip_x_from(&mut self, first: usize, left: f32, right: f32) {
+        let valid = left <= right;
+        for quad in self.vertices.as_chunks_mut::<4>().0.iter_mut().skip(first) {
+            let (x0, x1) = (quad[0].position[0], quad[1].position[0]);
+            let upright = quad[3].position[0] == x0
+                && quad[2].position[0] == x1
+                && quad[0].position[1] == quad[1].position[1]
+                && quad[3].position[1] == quad[2].position[1];
+            let (low, high) = quad.iter().fold((f32::MAX, f32::MIN), |(low, high), v| {
+                (low.min(v.position[0]), high.max(v.position[0]))
+            });
+            if valid && low >= left && high <= right {
+                continue;
+            }
+            if !valid || !upright || x1 == x0 || high <= left || low >= right {
+                let at = quad[0].position;
+                for corner in quad.iter_mut() {
+                    corner.position = at;
+                }
+                continue;
+            }
+            let (c0, c1) = (x0.clamp(left, right), x1.clamp(left, right));
+            let (t0, t1) = ((c0 - x0) / (x1 - x0), (c1 - x0) / (x1 - x0));
+            let (top_left, top_right, bottom_right, bottom_left) =
+                (quad[0], quad[1], quad[2], quad[3]);
+            quad[0] = lerp_vertex(&top_left, &top_right, t0);
+            quad[1] = lerp_vertex(&top_left, &top_right, t1);
+            quad[3] = lerp_vertex(&bottom_left, &bottom_right, t0);
+            quad[2] = lerp_vertex(&bottom_left, &bottom_right, t1);
+        }
+    }
+
     /// Records `sprite` on top of those recorded before.
     pub fn push(&mut self, sprite: &Sprite) {
         self.extend_batch(sprite, 1);
@@ -1026,6 +1062,29 @@ mod tests {
             blend,
             ..Sprite::new(TextureId(texture), UvRect::FULL, [0.0, 0.0], [1.0, 1.0])
         }
+    }
+
+    #[test]
+    fn clip_x_cuts_sprites_to_a_band_with_their_texture_coordinates() {
+        let mut batch = SpriteBatch::with_capacity(2);
+        batch.push(&Sprite::new(
+            TextureId(0),
+            UvRect::FULL,
+            [90.0, 0.0],
+            [20.0, 10.0],
+        ));
+        batch.push(&Sprite::new(
+            TextureId(0),
+            UvRect::FULL,
+            [200.0, 0.0],
+            [20.0, 10.0],
+        ));
+        batch.clip_x_from(0, 0.0, 100.0);
+        let v = &batch.vertices;
+        assert_eq!(v[0].position[0], 90.0);
+        assert_eq!(v[1].position[0], 100.0);
+        assert!((v[1].uv[0] - 0.5).abs() < 1e-6, "{:?}", v[1].uv);
+        assert_eq!(v[4].position, v[6].position, "the other one is gone");
     }
 
     fn positions(batch: &SpriteBatch) -> Vec<[f32; 2]> {

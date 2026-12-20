@@ -17,6 +17,7 @@ fn screen() -> SongSelect {
             artist: "artist".to_owned(),
             title: "title".to_owned(),
             creator: "mapper".to_owned(),
+            best_rank: [0; 2],
             difficulties: vec![DifficultyRow::new(SearchSource::default())],
         }],
     });
@@ -265,4 +266,105 @@ fn the_buttons_stay_inside_the_window_with_the_most_presets() {
             assert!(b.preset_count < MAX_PRESETS);
         }
     }
+}
+
+/// A screen with `count` one-difficulty sets.
+fn screen_of(count: u64) -> SongSelect {
+    let mut s = SongSelect::new();
+    let list = Arc::new(SongList {
+        sets: (0..count)
+            .map(|key| SetRow {
+                key,
+                artist: format!("artist {key}"),
+                title: format!("title {key}"),
+                creator: "mapper".to_owned(),
+                best_rank: [0; 2],
+                difficulties: vec![DifficultyRow::new(SearchSource::default())],
+            })
+            .collect(),
+    });
+    let filter = SongFilter::for_list(&list);
+    s.set_list(list, filter);
+    s
+}
+
+#[test]
+fn random_and_options_follow_mods_in_order_inside_the_bar() {
+    let s = screen();
+    let b = s.footer_buttons(&layout());
+    let gap = b.mods.x - (b.back.x + b.back.width);
+    // Back, Mods, Random, Options (ADR-0210), a gap apart and in the bar.
+    assert!(gap > 0.0);
+    assert!((b.random.x - (b.mods.x + b.mods.width) - gap).abs() < 1e-3);
+    assert!((b.options.x - (b.random.x + b.random.width) - gap).abs() < 1e-3);
+    let bar = layout().footer.bar;
+    for area in [b.back, b.mods, b.random, b.options] {
+        assert!(area.y >= bar.y && area.y + area.height <= bar.y + bar.height);
+    }
+    // Back is narrower than the other buttons, which are alike.
+    assert!(b.back.width < b.random.width);
+    assert_eq!(b.random.width, b.options.width);
+    for (button, area) in [
+        (FooterButton::Back, b.back),
+        (FooterButton::Mods, b.mods),
+        (FooterButton::Random, b.random),
+        (FooterButton::Options, b.options),
+    ] {
+        let [x, y] = area.centre();
+        assert_eq!(b.at(x, y), Some(button));
+        assert_eq!(b.rect(button), Some(area));
+    }
+    // Presets, the pin and reset come after them.
+    let mut s = screen();
+    s.set_mod_presets(presets(&["HD"]));
+    select_a_mod(&mut s);
+    let b = s.footer_buttons(&layout());
+    assert!(b.presets[0].x > b.options.x + b.options.width);
+}
+
+#[test]
+fn the_random_button_selects_another_set_and_asks_for_nothing() {
+    let mut s = screen_of(12);
+    let l = layout();
+    assert_eq!(s.selected(), Some((0, 0)));
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..20 {
+        let before = s.selected().map(|(set, _)| set);
+        assert_eq!(click(&mut s, FooterButton::Random), None);
+        let after = s.selected().map(|(set, _)| set);
+        assert_ne!(before, after, "another set each time");
+        assert_eq!(s.selected().map(|(_, d)| d), Some(0));
+        seen.insert(after);
+    }
+    assert!(seen.len() > 3, "{seen:?}");
+    // The key does the same.
+    let before = s.selected();
+    assert_eq!(s.input(I::Random, &l), None);
+    assert_ne!(s.selected(), before);
+}
+
+#[test]
+fn random_keeps_the_only_set_and_an_empty_list() {
+    let l = layout();
+    let mut one = screen_of(1);
+    assert_eq!(one.input(I::Random, &l), None);
+    assert_eq!(one.selected(), Some((0, 0)));
+    let mut none = screen_of(0);
+    assert_eq!(none.input(I::Random, &l), None);
+    assert_eq!(none.selected(), None);
+}
+
+#[test]
+fn the_options_button_and_f3_ask_for_the_options() {
+    let mut s = screen();
+    assert_eq!(
+        click(&mut s, FooterButton::Options),
+        Some(SongSelectAction::Options)
+    );
+    assert!(!s.mods().is_open());
+    let l = layout();
+    assert_eq!(
+        s.input(SongSelectInput::Options, &l),
+        Some(SongSelectAction::Options)
+    );
 }

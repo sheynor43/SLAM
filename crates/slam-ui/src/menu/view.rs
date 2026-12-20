@@ -586,14 +586,19 @@ impl MenuView {
         let theme = &self.theme;
         let scale = self.scale;
         let opacity = pose.opacity;
-        if snapshot.bar_alpha > 0.0 {
+        // The storyboard to and from the song select (ADR-0210): the buttons fly off to
+        // the right one after another and the bar folds in height.
+        let count = snapshot.buttons.len();
+        let (_, fold) = crate::choreography::menu_away(pose.stage, 0, count);
+        if snapshot.bar_alpha > 0.0 && fold < 1.0 {
             let bar = &snapshot.buttons[0].rect;
             let fill = faded(theme.menu_bar_fill, snapshot.bar_alpha * opacity);
+            let folded = bar.height * (1.0 - fold);
             shapes.push_shape(&Shape::new(
                 white.texture,
                 white.uv,
-                [0.0, bar.y],
-                [width, bar.height],
+                [0.0, bar.y + (bar.height - folded) / 2.0],
+                [width, folded],
                 fill,
             ));
         }
@@ -602,7 +607,8 @@ impl MenuView {
                 continue;
             }
             let mut rect = button.rect;
-            rect.x += shift;
+            let (away, _) = crate::choreography::menu_away(pose.stage, i, count);
+            rect.x += shift + away * (width - rect.x).max(0.0);
             match snapshot.style {
                 MenuStyle::Lazer => {
                     // lazer's MainMenuButton: a flat wedge in its colour over a soft shadow,

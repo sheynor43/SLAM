@@ -103,7 +103,7 @@ fn push_split(
         crate::screen::Pose {
             opacity: 1.0,
             offset,
-            scale: 1.0,
+            ..crate::screen::Pose::SHOWN
         },
         white,
         now_ns,

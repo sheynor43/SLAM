@@ -78,7 +78,7 @@ pub enum ShapeKind {
     #[default]
     Rect = 0,
     /// A rounded rectangle that draws only its pattern, in its colour: a layer of floating
-    /// triangles over another shape.
+    /// triangles over another shape. Without a pattern it is how a [`Shape::band`] is drawn.
     PatternLayer = 1,
     /// A five-pointed star, point up, filling the smaller side.
     Star = 2,
@@ -177,6 +177,12 @@ pub struct Shape {
     pub kind: ShapeKind,
     /// The colour across the shape, if not even (ADR-0136).
     pub gradient: Option<Gradient>,
+    /// Width in pixels of a band along the shape's left edge, inside it: then the shape is
+    /// only that band, an accent strip that follows the rounded corners and the skew (a
+    /// difficulty's colour on its card, a notification's kind). 0: none. Takes the place of
+    /// the outline, the pattern and the kind (the band is a rounded rectangle's); a glow
+    /// ignores it. A gradient or texture still spans the whole shape.
+    pub band: f32,
     /// The texture stays upright on a skewed shape: `uv` spans the shape's bounding box
     /// and the skewed edges cut it, instead of the texture leaning with the shape
     /// (thumbnails, ADR-0167).
@@ -212,6 +218,7 @@ impl Shape {
             pattern_seed: 0,
             kind: ShapeKind::Rect,
             gradient: None,
+            band: 0.0,
         }
     }
 
@@ -374,6 +381,41 @@ impl ShapeBatch {
         }
     }
 
+    /// [`clip_y_from`](Self::clip_y_from) for the band `left..right`: the upright quads from
+    /// the `first`-th on are cut to it along their horizontal edges, for the parts of a
+    /// panel that slide sideways under its plate. Translations and uniform scales made
+    /// before the call are fine (they keep a quad upright); turns are not. A skewed or turned
+    /// quad that is not wholly inside the band collapses, as does everything for an empty or
+    /// NaN band.
+    pub fn clip_x_from(&mut self, first: usize, left: f32, right: f32) {
+        let valid = left <= right;
+        for quad in self.vertices.as_chunks_mut::<4>().0.iter_mut().skip(first) {
+            let (x0, x1) = (quad[0].position[0], quad[1].position[0]);
+            let upright = quad[3].position[0] == x0 && quad[2].position[0] == x1;
+            let (low, high) = quad.iter().fold((f32::MAX, f32::MIN), |(low, high), v| {
+                (low.min(v.position[0]), high.max(v.position[0]))
+            });
+            if valid && low >= left && high <= right {
+                continue;
+            }
+            if !valid || !upright || x1 == x0 || high <= left || low >= right {
+                let at = quad[0].position;
+                for corner in quad.iter_mut() {
+                    corner.position = at;
+                }
+                continue;
+            }
+            let (c0, c1) = (x0.clamp(left, right), x1.clamp(left, right));
+            let (t0, t1) = ((c0 - x0) / (x1 - x0), (c1 - x0) / (x1 - x0));
+            let (top_left, top_right, bottom_right, bottom_left) =
+                (quad[0], quad[1], quad[2], quad[3]);
+            quad[0] = lerp_shape_vertex(&top_left, &top_right, t0);
+            quad[1] = lerp_shape_vertex(&top_left, &top_right, t1);
+            quad[3] = lerp_shape_vertex(&bottom_left, &bottom_right, t0);
+            quad[2] = lerp_shape_vertex(&bottom_left, &bottom_right, t1);
+        }
+    }
+
     /// Moves the quads from the `first`-th on by `map` and multiplies their colours by
     /// `tint`, as [`SpriteBatch::transform_from`](crate::sprite::SpriteBatch::transform_from)
     /// does for sprites: a layer turned, moved or faded after it was recorded. Only the
@@ -396,14 +438,28 @@ impl ShapeBatch {
         if !(w > 0.0 && h > 0.0) {
             return;
         }
+        let glow = shape.glow.max(0.0);
+        // A band is a pattern layer without a pattern, its width in the outline's place
+        // (the shader draws the band there).
+        let band = glow <= 0.0 && shape.band > 0.0;
+        // A pattern layer whose pattern rounds to nothing draws nothing; left out, so only a
+        // band takes that encoding.
+        if !band
+            && glow <= 0.0
+            && shape.kind == ShapeKind::PatternLayer
+            && unpack_effects(pack_effects(0.0, shape.pattern, 0, ShapeKind::Rect)).1 == 0.0
+        {
+            return;
+        }
         self.extend(shape.texture, shape.blend, 1);
         let half = [w * 0.5, h * 0.5];
         let centre = [shape.position[0] + half[0], shape.position[1] + half[1]];
         let radius = shape.radius.clamp(0.0, half[0].min(half[1]));
-        let glow = shape.glow.max(0.0);
         let shadow = shape.shadow && glow > 0.0;
         let edge = if glow > 0.0 {
             -glow
+        } else if band {
+            shape.band
         } else {
             shape.outline.max(0.0)
         };
@@ -424,13 +480,17 @@ impl ShapeBatch {
                 shape.sheen,
                 if shadow {
                     1.0
-                } else if glow > 0.0 {
+                } else if glow > 0.0 || band {
                     0.0
                 } else {
                     shape.pattern
                 },
                 shape.pattern_seed,
-                shape.kind,
+                if band {
+                    ShapeKind::PatternLayer
+                } else {
+                    shape.kind
+                },
             ),
             // A shadow's drop does not drift.
             if shadow {
@@ -847,6 +907,55 @@ mod tests {
     }
 
     #[test]
+    fn a_band_is_a_pattern_layer_without_a_pattern_and_its_width_in_the_outlines_place() {
+        let mut batch = ShapeBatch::new();
+        batch.push_shape(&Shape {
+            band: 6.0,
+            outline: 2.0,
+            pattern: 0.8,
+            radius: 12.0,
+            skew: -0.14,
+            ..shape([0.0, 0.0], [300.0, 56.0])
+        });
+        let v = batch.vertices();
+        // The band's width takes the outline's place; the pattern is left out.
+        assert_eq!(v[0].params[1], 6.0);
+        let (_, pattern, _, kind) = unpack_effects(v[0].params[2]);
+        assert_eq!((pattern, kind), (0.0, ShapeKind::PatternLayer));
+        // A glow keeps its own meaning: the band does not apply to it.
+        batch.clear();
+        batch.push_shape(&Shape {
+            band: 6.0,
+            glow: 10.0,
+            ..shape([0.0, 0.0], [300.0, 56.0])
+        });
+        let v = batch.vertices();
+        assert!(v[0].params[1] < 0.0);
+        assert_eq!(unpack_effects(v[0].params[2]).3, ShapeKind::Rect);
+        // A pattern layer whose pattern rounds to nothing is left out, so that encoding
+        // stays the band's.
+        batch.clear();
+        batch.push_shape(&Shape {
+            kind: ShapeKind::PatternLayer,
+            pattern: 0.001,
+            outline: 3.0,
+            ..shape([0.0, 0.0], [300.0, 56.0])
+        });
+        assert!(batch.vertices().is_empty());
+        assert!(batch.batches().is_empty());
+        // A band on a star is a rounded rectangle's band.
+        batch.push_shape(&Shape {
+            kind: ShapeKind::Star,
+            band: 4.0,
+            ..shape([0.0, 0.0], [40.0, 40.0])
+        });
+        assert_eq!(
+            unpack_effects(batch.vertices()[0].params[2]).3,
+            ShapeKind::PatternLayer
+        );
+    }
+
+    #[test]
     fn the_pattern_rides_in_the_effect_word_and_the_vertex_stays_64_bytes() {
         assert_eq!(size_of::<ShapeVertex>(), 64);
         let word = pack_effects(0.35, 0.3, 200, ShapeKind::Arrow);
@@ -960,6 +1069,109 @@ mod tests {
         batch.push_shape_with_left_fill(&body, 120.0, accent);
         assert_eq!(batch.len(), 1);
         assert_eq!(batch.vertices()[0].colour, [1.0, 1.0, 1.0, 0.4]);
+    }
+
+    #[test]
+    fn clip_x_cuts_to_a_band_and_drops_what_is_outside() {
+        let shape = |x: f32| {
+            Shape::new(
+                TextureId(0),
+                UvRect::FULL,
+                [x, 0.0],
+                [20.0, 10.0],
+                Color::WHITE,
+            )
+        };
+        let mut batch = ShapeBatch::with_capacity(3);
+        batch.push_shape(&shape(-30.0));
+        batch.push_shape(&shape(5.0));
+        batch.push_shape(&shape(90.0));
+        batch.clip_x_from(0, 0.0, 100.0);
+        let v = batch.vertices();
+        // Wholly out on the left: collapsed; inside: kept; crossing the right edge: cut.
+        assert_eq!(v[0].position, v[1].position);
+        assert!(
+            v[4..8]
+                .iter()
+                .all(|v| v.position[0] >= 0.0 && v.position[0] <= 30.0)
+        );
+        assert!(v[8..].iter().all(|v| v.position[0] <= 100.0));
+        assert!(v[8..].iter().any(|v| v.position[0] > 99.0));
+        batch.clip_x_from(0, 10.0, 0.0);
+        assert!(
+            batch
+                .vertices()
+                .chunks(4)
+                .all(|q| q[0].position == q[2].position)
+        );
+    }
+
+    #[test]
+    fn clip_x_keeps_the_shapes_own_pixels_exact_and_composes_with_clip_y() {
+        let mut batch = ShapeBatch::with_capacity(4);
+        let square = Shape::new(
+            TextureId(0),
+            UvRect::FULL,
+            [0.0, 0.0],
+            [100.0, 40.0],
+            Color::WHITE,
+        );
+        batch.push_shape(&square);
+        let before: Vec<ShapeVertex> = batch.vertices().to_vec();
+        batch.clip_x_from(0, 30.0, 1000.0);
+        let v = batch.vertices();
+        // The cut corners sit on the band's edge, with the shape's own coordinates there:
+        // `local` 30 - 50 from the centre, `uv` as far along as the cut.
+        for i in [0, 3] {
+            assert!((v[i].position[0] - 30.0).abs() < 1e-4);
+            assert!(
+                (v[i].local[0] - (30.0 - 50.0)).abs() < 1e-4,
+                "{:?}",
+                v[i].local
+            );
+            let span = before[1].position[0] - before[0].position[0];
+            let t = (30.0 - before[0].position[0]) / span;
+            let uv = before[0].uv[0] + (before[1].uv[0] - before[0].uv[0]) * t;
+            assert!((v[i].uv[0] - uv).abs() < 1e-5);
+        }
+        // The corners inside are untouched, bit for bit.
+        assert_eq!(v[1], before[1]);
+        assert_eq!(v[2], before[2]);
+        // Both cuts, in either order, leave the same corner quad.
+        let corner = |x_first: bool| {
+            let mut batch = ShapeBatch::with_capacity(1);
+            batch.push_shape(&square);
+            if x_first {
+                batch.clip_x_from(0, 30.0, 1000.0);
+                batch.clip_y_from(0, 10.0, 1000.0);
+            } else {
+                batch.clip_y_from(0, 10.0, 1000.0);
+                batch.clip_x_from(0, 30.0, 1000.0);
+            }
+            batch.vertices().to_vec()
+        };
+        let (a, b) = (corner(true), corner(false));
+        for (a, b) in a.iter().zip(&b) {
+            assert!((a.position[0] - b.position[0]).abs() < 1e-4);
+            assert!((a.position[1] - b.position[1]).abs() < 1e-4);
+        }
+        assert!((a[0].position[0] - 30.0).abs() < 1e-4 && (a[0].position[1] - 10.0).abs() < 1e-4);
+        // A skewed shape crossing the band's edge collapses; a NaN band drops everything.
+        let mut batch = ShapeBatch::with_capacity(2);
+        batch.push_shape(&Shape {
+            skew: 0.2,
+            ..square
+        });
+        batch.clip_x_from(0, 30.0, 1000.0);
+        let q = batch.vertices();
+        assert!(q.iter().all(|v| v.position == q[0].position));
+        batch.push_shape(&square);
+        batch.clip_x_from(0, f32::NAN, 1000.0);
+        assert!(
+            batch.vertices()[4..]
+                .iter()
+                .all(|v| v.position == batch.vertices()[4].position)
+        );
     }
 
     #[test]

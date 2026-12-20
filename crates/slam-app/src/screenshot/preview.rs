@@ -133,6 +133,8 @@ enum Scene {
         opening_ms: Option<u64>,
         scroll: f32,
         swipe: bool,
+        /// The Fade toolbar style's surfaces (ADR-0229).
+        fade: bool,
     },
     RedesignedVolume {
         pill: bool,
@@ -203,6 +205,7 @@ const SCENES: &[(&str, Scene)] = &[
             opening_ms: None,
             scroll: 0.0,
             swipe: false,
+            fade: false,
         },
     ),
     (
@@ -212,6 +215,7 @@ const SCENES: &[(&str, Scene)] = &[
             opening_ms: Some(155),
             scroll: 0.0,
             swipe: false,
+            fade: false,
         },
     ),
     (
@@ -221,6 +225,7 @@ const SCENES: &[(&str, Scene)] = &[
             opening_ms: None,
             scroll: 0.0,
             swipe: false,
+            fade: false,
         },
     ),
     (
@@ -230,6 +235,7 @@ const SCENES: &[(&str, Scene)] = &[
             opening_ms: None,
             scroll: 200.0,
             swipe: false,
+            fade: false,
         },
     ),
     (
@@ -239,6 +245,17 @@ const SCENES: &[(&str, Scene)] = &[
             opening_ms: None,
             scroll: 0.0,
             swipe: true,
+            fade: false,
+        },
+    ),
+    (
+        "notifications-fade",
+        Scene::Notifications {
+            empty: false,
+            opening_ms: None,
+            scroll: 0.0,
+            swipe: false,
+            fade: true,
         },
     ),
     (
@@ -720,6 +737,7 @@ impl State {
                 opening_ms,
                 scroll,
                 swipe,
+                fade,
             } => {
                 self.views.song_select.push(
                     &mut self.shapes,
@@ -786,7 +804,15 @@ impl State {
                     frame.rows[1].dx = height * 0.18;
                     frame.rows[1].alpha = 0.8;
                 }
-                slam_ui::notifications::NotificationView::new(self.views.theme).push(
+                slam_ui::notifications::NotificationView::new(Theme {
+                    toolbar_style: if fade {
+                        slam_ui::toolbar::ToolbarStyle::Fade
+                    } else {
+                        self.views.theme.toolbar_style
+                    },
+                    ..self.views.theme
+                })
+                .push(
                     &mut self.shapes,
                     &mut self.text,
                     &mut self.glyphs,
@@ -1286,6 +1312,7 @@ fn sample_song_select(theme: &Theme, size: Extent) -> SongSelect {
             artist: artist.into(),
             title: title.into(),
             creator: creator.into(),
+            best_rank: [0; 2],
             difficulties: difficulties
                 .iter()
                 .enumerate()
