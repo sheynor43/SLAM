@@ -10,7 +10,7 @@
 
 use crate::anim::{ease_out_cubic, progress};
 
-/// Real duration of a storyboard relative to its reference clock (ADR-0244).
+/// Real duration of a storyboard relative to its reference clock (ADR-0245).
 pub const STORYBOARD_TIME_SCALE: f32 = 0.8;
 
 /// Menu → song select (`storyboard-menu.png`).

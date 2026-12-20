@@ -1,5 +1,6 @@
 //! The song select in its variants at 1920x1080, written to `target/tmp/song-select-shots` to
-//! be looked at next to `docs/design/mockups/songselect.png` (`just song-select-shots`).
+//! be looked at next to `docs/design/mockups/songselect.png` and `mods.png`
+//! (`just song-select-shots`).
 //! Nothing is compared. Its own test binary: SDL allows one window per process. Needs Mesa
 //! with llvmpipe.
 
@@ -23,7 +24,14 @@ fn song_select_frames() {
         let frames = render_song_select_variants(
             (width, height),
             false,
-            &["default", "ru", "ui-0.8", "ui-1.2"],
+            &[
+                "default",
+                "ru",
+                "ui-0.8",
+                "ui-1.2",
+                "mods-panel",
+                "mods-panel-ru",
+            ],
         )
         .unwrap_or_else(|e| panic!("song select {width}x{height}: {e}"));
         for (name, frame) in &frames {

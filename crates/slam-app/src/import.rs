@@ -412,6 +412,10 @@ pub fn toast_keys() -> &'static [(&'static str, Option<&'static str>)] {
         ("skin-exported", None),
         ("skin-trashed", None),
         ("skin-action-failed", None),
+        // `TOAST_PRESET_SKIN` (ADR-0242): the hint line is the missing skin's name.
+        ("toast-preset-skin-missing", None),
+        // `TOAST_PRESET_EXISTS` (ADR-0242): the hint line is that preset's name.
+        ("toast-preset-exists", None),
     ]
 }
 
@@ -442,6 +446,12 @@ pub const TOAST_SKIN_EXPORTED: u8 = 22;
 /// The toast of a skin moved to the trash, and of a skin action that failed.
 pub const TOAST_SKIN_TRASHED: u8 = 23;
 pub const TOAST_SKIN_FAILED: u8 = 24;
+/// The toast of a mod preset whose skin is not there: its mods went on (ADR-0242); the
+/// hint line is the skin's name.
+pub const TOAST_PRESET_SKIN: u8 = 25;
+/// The toast of a preset not kept: the same mods and skin are a preset already, named in
+/// its hint line (ADR-0242).
+pub const TOAST_PRESET_EXISTS: u8 = 26;
 /// The toast of a failed import.
 pub const TOAST_IMPORT_FAILED: u8 = 4;
 
@@ -921,10 +931,12 @@ pub(crate) mod tests {
 
     #[test]
     fn every_variant_has_toast_keys() {
-        assert_eq!(toast_keys().len(), 25);
+        assert_eq!(toast_keys().len(), 27);
         assert_eq!(usize::from(TOAST_SKIN), 14);
         assert_eq!(usize::from(TOAST_ASSOC_FAILED), 18);
-        assert_eq!(usize::from(TOAST_SKIN_FAILED), toast_keys().len() - 1);
+        assert_eq!(usize::from(TOAST_SKIN_FAILED), 24);
+        assert_eq!(usize::from(TOAST_PRESET_SKIN), 25);
+        assert_eq!(usize::from(TOAST_PRESET_EXISTS), toast_keys().len() - 1);
         assert_eq!(usize::from(TOAST_SCREENSHOT_UNSUPPORTED), 21);
         assert_eq!(
             toast_keys()[usize::from(TOAST_SKIN_EXPORTED)].0,

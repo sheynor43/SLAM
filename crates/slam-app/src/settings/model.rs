@@ -1589,7 +1589,7 @@ pub enum SkipButtonStyle {
     Skin,
     /// Lazer's bar across the lower middle of the screen.
     Lazer,
-    /// SLAM's centred pill with the remaining skip time at its sides (ADR-0244).
+    /// SLAM's centred pill with the remaining skip time at its sides (ADR-0245).
     #[default]
     Slam,
 }

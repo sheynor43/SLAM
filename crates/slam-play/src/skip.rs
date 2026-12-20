@@ -32,7 +32,7 @@ pub enum SkipStyle {
     Skin,
     /// Lazer's `SkipOverlay`: a bar across the lower middle of the screen.
     Lazer,
-    /// SLAM's centred pill and timer wings (ADR-0244).
+    /// SLAM's centred pill and timer wings (ADR-0245).
     Slam,
 }
 
@@ -359,7 +359,7 @@ fn slam_scale(width: f32, height: f32) -> f32 {
     slam_ui::hud_layout::unit_scale(width, height) / crate::hit_error::LAZER_PIXELS_PER_UNIT
 }
 
-/// The whole pill and both timer wings are clickable (ADR-0244), independent of the HUD
+/// The whole pill and both timer wings are clickable (ADR-0245), independent of the HUD
 /// layout and text widths. Draw and input use this same box.
 pub fn slam_area(width: f32, height: f32) -> [f32; 4] {
     let scale = slam_scale(width, height);
@@ -440,7 +440,7 @@ impl SlamSkipLayout {
     }
 }
 
-/// The approved pill, three chevrons and the two countdown tracks (ADR-0244).
+/// The approved pill, three chevrons and the two countdown tracks (ADR-0245).
 /// Its label and key are drawn over the shapes by the HUD. Allocation-free once warm.
 pub(crate) fn push_slam(
     shapes: &mut ShapeBatch,

@@ -214,8 +214,12 @@ fn song_select_ticks_and_new_lists_do_not_allocate() {
     // room reserved, so toggling allocates nothing.
     let [tile_x, tile_y] =
         slam_ui::song_select::SongSelectLayout::new(1280.0, 720.0, &Theme::default())
+            .with_mod_columns(&slam_app::shell::mod_columns(
+                slam_osu::RulesProfile::default(),
+            ))
             .mods
-            .tile_rect(1, 3)
+            .tile_rect(1, 3, &slam_ui::song_select::Flow::default())
+            .expect("the tile is shown")
             .centre();
     let click = [
         event(InputKind::MouseMove {

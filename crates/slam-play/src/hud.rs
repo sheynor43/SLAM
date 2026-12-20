@@ -1071,7 +1071,7 @@ impl HudView {
                 let element = &placed.element;
                 let mut alpha = element.alpha.min(1.0);
                 if placed.part == Part::SkipButton {
-                    // Lazer's band and SLAM's pill have fixed screen geometry (ADR-0244).
+                    // Lazer's band and SLAM's pill have fixed screen geometry (ADR-0245).
                     if self.skip_style != crate::skip::SkipStyle::Skin {
                         return None;
                     }
@@ -1116,7 +1116,7 @@ impl HudView {
         )
     }
 
-    /// Writes the skip button in lazer's or SLAM's style (ADR-0160, ADR-0244), under the
+    /// Writes the skip button in lazer's or SLAM's style (ADR-0160, ADR-0245), under the
     /// HUD's text. Allocation-free once `shapes` has room for [`crate::skip::MAX_SKIP_SHAPES`].
     pub fn push_skip_shapes(
         &self,

@@ -27,10 +27,6 @@ fn screen() -> SongSelect {
     s
 }
 
-fn presets(labels: &[&str]) -> Arc<[Arc<str>]> {
-    labels.iter().map(|l| Arc::from(*l)).collect()
-}
-
 fn centre_of(s: &SongSelect, button: FooterButton) -> (f32, f32) {
     let [x, y] = s
         .footer_buttons(&layout())
@@ -49,11 +45,6 @@ fn click(s: &mut SongSelect, button: FooterButton) -> Option<SongSelectAction> {
     s.input(I::PointerRelease, &l)
 }
 
-fn right_click(s: &mut SongSelect, button: FooterButton) -> Option<SongSelectAction> {
-    let (x, y) = centre_of(s, button);
-    s.input(I::SecondaryPress { x, y }, &layout())
-}
-
 fn select_a_mod(s: &mut SongSelect) {
     s.mods_mut().set_active(0, 0, true);
 }
@@ -65,75 +56,9 @@ fn back_and_mods_are_always_there_and_the_rest_waits_for_mods() {
     let buttons = s.footer_buttons(&layout());
     assert!(buttons.pin.is_none() && buttons.reset.is_none());
     assert_eq!(buttons.preset_count, 0);
+    // The presets, the pin and the reset are in the mod select panel now (ADR-0242).
     select_a_mod(&mut s);
-    let state = s.footer_state();
-    assert!(state.pin && state.reset);
-}
-
-#[test]
-fn reset_shows_only_with_mods_selected_and_takes_its_place_away() {
-    let mut s = screen();
-    s.set_mod_presets(presets(&["HD"]));
-    let l = layout();
-    let without = s.footer_buttons(&l);
-    assert!(without.reset.is_none());
-    select_a_mod(&mut s);
-    let with = s.footer_buttons(&l);
-    let reset = with.reset.expect("reset shown");
-    assert_eq!(
-        click(&mut s, FooterButton::Reset),
-        Some(SongSelectAction::DeselectMods)
-    );
-    // The application deselected the mods: the button is gone and nothing answers there.
-    s.mods_mut().set_active(0, 0, false);
-    assert!(s.footer_buttons(&l).reset.is_none());
-    let [x, y] = reset.centre();
-    assert!(!s.snapshot().footer.reset);
-    assert_eq!(s.footer_buttons(&l).at(x, y), None);
-}
-
-#[test]
-fn the_pin_shows_for_unpinned_mods_while_there_is_room() {
-    let mut s = screen();
-    select_a_mod(&mut s);
-    assert!(s.footer_state().pin);
-    s.set_current_preset(Some(0));
-    assert!(!s.footer_state().pin, "already a preset");
-    s.set_current_preset(None);
-    let full: Vec<&str> = vec!["HD"; MAX_PRESETS];
-    s.set_mod_presets(presets(&full));
-    assert!(!s.footer_state().pin, "no room for another");
-    assert_eq!(s.footer_state().presets, MAX_PRESETS);
-    s.set_mod_presets(presets(&full[..MAX_PRESETS - 1]));
-    assert!(s.footer_state().pin);
-}
-
-#[test]
-fn the_pin_asks_to_pin_the_current_mods() {
-    let mut s = screen();
-    select_a_mod(&mut s);
-    assert_eq!(
-        click(&mut s, FooterButton::Pin),
-        Some(SongSelectAction::PinPreset)
-    );
-}
-
-#[test]
-fn a_click_applies_a_preset_and_a_right_click_removes_it() {
-    let mut s = screen();
-    s.set_mod_presets(presets(&["HD DT", "EZ", "HR"]));
-    for i in 0..3 {
-        assert_eq!(
-            click(&mut s, FooterButton::Preset(i)),
-            Some(SongSelectAction::ApplyPreset(i))
-        );
-        assert_eq!(
-            right_click(&mut s, FooterButton::Preset(i)),
-            Some(SongSelectAction::RemovePreset(i))
-        );
-    }
-    // The primary click does not remove and the secondary does not apply.
-    assert_eq!(s.snapshot().presets.len(), 3);
+    assert_eq!(s.footer_state(), FooterState::default());
 }
 
 #[test]
@@ -145,23 +70,20 @@ fn back_leaves_and_mods_toggles_the_panel() {
     );
     assert_eq!(click(&mut s, FooterButton::Mods), None);
     assert!(s.snapshot().mods.open);
-    // With the panel open Back closes it first, as Esc does.
-    assert_eq!(click(&mut s, FooterButton::Back), None);
-    assert!(!s.snapshot().mods.open);
-    click(&mut s, FooterButton::Mods);
-    click(&mut s, FooterButton::Mods);
+    // With the panel open its own bottom row stands over the footer (ADR-0242): Esc
+    // closes it.
+    assert_eq!(s.input(I::Back, &layout()), None);
     assert!(!s.snapshot().mods.open);
 }
 
 #[test]
-fn the_footer_works_while_the_panel_is_open() {
+fn the_panel_covers_the_footer_while_open() {
     let mut s = screen();
-    s.set_mod_presets(presets(&["HD"]));
     click(&mut s, FooterButton::Mods);
-    assert_eq!(
-        click(&mut s, FooterButton::Preset(0)),
-        Some(SongSelectAction::ApplyPreset(0))
-    );
+    assert!(s.snapshot().mods.open);
+    // The panel's own bottom row stands where the footer is (ADR-0242): a click there is the
+    // panel's, not the footer's.
+    assert_eq!(click(&mut s, FooterButton::Options), None);
     assert!(s.snapshot().mods.open);
 }
 
@@ -190,11 +112,8 @@ fn hover_follows_the_pointer() {
 #[test]
 fn only_back_works_while_a_difficulty_loads() {
     let mut s = screen();
-    s.set_mod_presets(presets(&["HD"]));
     select_a_mod(&mut s);
     s.set_status(SongSelectStatus::Loading);
-    assert_eq!(click(&mut s, FooterButton::Preset(0)), None);
-    assert_eq!(click(&mut s, FooterButton::Reset), None);
     assert_eq!(click(&mut s, FooterButton::Mods), None);
     assert!(!s.snapshot().mods.open);
     assert_eq!(
@@ -230,40 +149,13 @@ fn the_content_stands_above_the_footer_at_common_sizes() {
             let toolbar = theme.toolbar_height * l.scale;
             assert!(l.search.y >= toolbar, "{at}");
             assert!(l.search.y - toolbar <= 8.0 * l.scale, "{at}");
-            // The mod select: below the toolbar, the columns and the hint above the footer
-            // without overlapping the hint line.
+            // The mod select: below the toolbar, its columns above its bottom row, which
+            // stays in the window.
             let m = &l.mods;
             assert!(m.title.y >= toolbar, "{at}");
-            assert!(m.hint.y + m.hint.height <= bar.y, "{at}");
-            assert!(m.content_bottom() <= m.hint.y, "{at}");
-            assert!(m.content_bottom() <= bar.y, "{at}");
-            // The floating settings panel keeps above the footer however it is placed.
-            let floating = m.customise.at((w, h), 8);
-            let panel = floating.panel(8);
-            assert!(panel.y + panel.height <= bar.y, "{at}");
-            assert!(panel.y >= 0.0 && panel.x + panel.width <= w, "{at}");
-        }
-    }
-}
-
-#[test]
-fn the_buttons_stay_inside_the_window_with_the_most_presets() {
-    for (w, h) in [(1280.0, 720.0), (800.0, 600.0)] {
-        let l = SongSelectLayout::new(w, h, &Theme::default());
-        let b = l.footer.buttons(FooterState {
-            presets: MAX_PRESETS,
-            pin: true,
-            reset: true,
-        });
-        let last = b.reset.unwrap();
-        assert!(last.x + last.width <= w, "{w}x{h}");
-        // A narrow window shows fewer presets, none over the pin.
-        let pin = b.pin.unwrap();
-        for preset in &b.presets[..b.preset_count] {
-            assert!(preset.x + preset.width <= pin.x, "{w}x{h}");
-        }
-        if w < 1000.0 {
-            assert!(b.preset_count < MAX_PRESETS);
+            assert!(m.deselect.y + m.deselect.height <= h, "{at}");
+            let room = m.column_room(0);
+            assert!(room.y + room.height <= m.deselect.y, "{at}");
         }
     }
 }
@@ -314,12 +206,6 @@ fn random_and_options_follow_mods_in_order_inside_the_bar() {
         assert_eq!(b.at(x, y), Some(button));
         assert_eq!(b.rect(button), Some(area));
     }
-    // Presets, the pin and reset come after them.
-    let mut s = screen();
-    s.set_mod_presets(presets(&["HD"]));
-    select_a_mod(&mut s);
-    let b = s.footer_buttons(&layout());
-    assert!(b.presets[0].x > b.options.x + b.options.width);
 }
 
 #[test]

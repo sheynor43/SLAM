@@ -1,30 +1,25 @@
-//! The mod settings ("customise") panel of the mod select (ADR-0057, ADR-0177): a floating
-//! panel the player opens with a right click on a mod tile (or Tab) and drags by its header.
-//! The panel knows nothing of mods: the application gives it rows (a section header per mod,
-//! then its settings) and writes back what the player changes, resolving a row index to a
-//! mod and a setting itself.
+//! The settings of one mod, opened under its tile like an accordion (ADR-0242; the rows and
+//! the keys are ADR-0057's). The application gives the rows of that mod and writes back what
+//! the player changes, resolving a row index to a setting itself; the panel knows nothing of
+//! mods.
 //!
-//! The panel opens where the pointer is and always opens there again: its position is not
-//! kept. Esc, a press outside it and another right click close it. While open it takes
-//! every key.
+//! The gear on the tile, a right click on it and Tab open and close it; so do Esc (closes)
+//! and the mod going off (closes). Arrows pick a row and change its value, Delete resets it.
 
 use super::{ModSelectAction, SongSelectInput};
 use crate::menu::Rect;
-use crate::theme::Theme;
+use crate::theme::ModMock;
 use crate::widgets::{
     Slider, SliderAction, SliderInput, SliderLayout, Toggle, ToggleAction, ToggleInput,
     ToggleLayout,
 };
 
-/// Most rows the panel holds (section headers included); the rest are dropped.
+/// Most rows the settings hold; the rest are dropped.
 pub const MAX_SETTING_ROWS: usize = 32;
 /// Most named values of a choice row.
 pub const MAX_CHOICES: usize = 3;
 
-/// The share of a row's height the label takes; the control gets the rest.
-const LABEL_SHARE: f32 = 0.45;
-
-/// Whether the panel shows.
+/// Whether the settings show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CustomisationState {
     #[default]
@@ -36,7 +31,7 @@ pub enum CustomisationState {
 /// texts).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum SettingRowKind {
-    /// A mod's name, above its settings.
+    /// A mod's name, above its settings: takes no room under a tile.
     #[default]
     Header,
     Number {
@@ -80,6 +75,15 @@ impl SettingRow {
     pub fn is_header(&self) -> bool {
         matches!(self.kind, SettingRowKind::Header)
     }
+
+    /// The room the row takes under a tile, in [`ModMock`] units.
+    fn height(&self, m: &ModMock) -> f32 {
+        match self.kind {
+            SettingRowKind::Header => 0.0,
+            SettingRowKind::Number { .. } => m.setting_number_height,
+            SettingRowKind::Toggle { .. } | SettingRowKind::Choice { .. } => m.setting_line_height,
+        }
+    }
 }
 
 /// A value the player gave a row.
@@ -90,177 +94,141 @@ pub enum SettingValue {
     Choice(usize),
 }
 
-/// Where the panel is: the header (its drag handle), the rows below it. A function of the
-/// window size, theme and the panel's origin ([`CustomisationLayout::at`]), shared by hit
-/// testing and drawing. [`CustomisationLayout::new`] places it at the top right.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CustomisationLayout {
-    pub header: Rect,
-    content_top: f32,
-    pub row_height: f32,
-    /// Rows that fit in the window below a header at its top.
-    max_rows: usize,
-    pub pad: f32,
-    pub scale: f32,
-    /// The window's size and the margin the panel keeps from its edges.
-    window: [f32; 2],
-    margin: f32,
-    value_width: f32,
-    value_gap: f32,
-    track_height: f32,
+/// The room the settings `rows` take under a tile, padding included, in [`ModMock`] units;
+/// 0 for no settings.
+pub fn settings_height(rows: &[SettingRow], m: &ModMock) -> f32 {
+    let rows: f32 = rows.iter().map(|r| r.height(m)).sum();
+    if rows <= 0.0 {
+        return 0.0;
+    }
+    m.setting_pad_top + rows + m.setting_pad_bottom
 }
 
-/// The panel's width in tile widths: the tiles' former width, so enlarging the tiles does not
-/// widen the settings panel (ADR-0167).
-const SETTINGS_TILE_BASIS: f32 = 210.0;
+/// Where the rows are, under the tile (the settings' own area, right under the tile, as
+/// wide as it): shared by hit testing and drawing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CustomisationLayout {
+    pub area: Rect,
+    pub scale: f32,
+    pad_x: f32,
+    pad_top: f32,
+    number_height: f32,
+    line_height: f32,
+    toggle: [f32; 2],
+    track_height: f32,
+    knob: f32,
+}
 
 impl CustomisationLayout {
-    pub fn new(width: f32, height: f32, theme: &Theme) -> CustomisationLayout {
-        let scale = theme.scale(height);
-        let margin = theme.song_margin * scale;
-        let panel_width = (2.0 * SETTINGS_TILE_BASIS + theme.mod_column_gap) * scale;
-        let header = Rect {
-            x: width - margin - panel_width,
-            y: (theme.toolbar_extent() + theme.song_top_gap) * scale,
-            width: panel_width,
-            height: theme.widget_height * scale,
-        };
-        let row_height = theme.widget_height * scale * 1.5;
-        let content_top = header.y + header.height;
-        // The panel stays above the footer bar (ADR-0175).
-        let floor = height - theme.footer_height * scale;
-        let room = (floor - 2.0 * margin - header.height).max(0.0);
+    /// The settings at `area`, with `scale` pixels per [`ModMock`] unit.
+    pub fn new(area: Rect, m: &ModMock, scale: f32) -> CustomisationLayout {
         CustomisationLayout {
-            header,
-            content_top,
-            row_height,
-            max_rows: ((room / row_height).floor() as usize).max(1),
-            pad: theme.widget_pad * scale,
+            area,
             scale,
-            window: [width, floor],
-            margin,
-            value_width: theme.widget_value_width * scale,
-            value_gap: theme.widget_value_gap * scale,
-            track_height: theme.widget_track_height * scale,
+            pad_x: m.setting_pad_x * scale,
+            pad_top: m.setting_pad_top * scale,
+            number_height: m.setting_number_height * scale,
+            line_height: m.setting_line_height * scale,
+            toggle: m.setting_toggle.map(|v| v * scale),
+            track_height: crate::theme::typography::units(4.0) * scale,
+            knob: crate::theme::typography::units(14.0) * scale,
         }
     }
 
-    /// The layout with the header's top left corner at `origin`, moved as little as keeps
-    /// the whole panel of `len` rows inside the window (less its margin).
-    pub fn at(&self, origin: (f32, f32), len: usize) -> CustomisationLayout {
-        let panel = self.panel(len);
-        let [width, height] = self.window;
-        let x = origin
-            .0
-            .min(width - self.margin - panel.width)
-            .max(self.margin.min(width - panel.width).max(0.0));
-        let y = origin
-            .1
-            .min(height - self.margin - panel.height)
-            .max(self.margin.min(height - panel.height).max(0.0));
-        let mut placed = *self;
-        placed.header.x = x;
-        placed.header.y = y;
-        placed.content_top = y + self.header.height;
-        placed
-    }
-
-    /// Where the top left corner of the header is.
-    pub fn origin(&self) -> (f32, f32) {
-        (self.header.x, self.header.y)
-    }
-
-    /// How many of `len` rows show at once.
-    pub fn visible_rows(&self, len: usize) -> usize {
-        len.min(self.max_rows)
-    }
-
-    /// The rows' area when the panel holds `len` rows.
-    pub fn content(&self, len: usize) -> Rect {
+    /// The area of row `row` of `rows`; a header has none (zero height).
+    pub fn row_rect(&self, rows: &[SettingRow], row: usize) -> Rect {
+        let mut y = self.area.y + self.pad_top;
+        let x = self.area.x + self.pad_x;
+        let width = (self.area.width - 2.0 * self.pad_x).max(0.0);
+        for (i, r) in rows.iter().enumerate() {
+            let height = match r.kind {
+                SettingRowKind::Header => 0.0,
+                SettingRowKind::Number { .. } => self.number_height,
+                _ => self.line_height,
+            };
+            if i == row {
+                return Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                };
+            }
+            y += height;
+        }
         Rect {
-            x: self.header.x,
-            y: self.content_top,
-            width: self.header.width,
-            height: self.visible_rows(len) as f32 * self.row_height,
+            x,
+            y,
+            width: 0.0,
+            height: 0.0,
         }
     }
 
-    /// The header and the rows.
-    pub fn panel(&self, len: usize) -> Rect {
-        let content = self.content(len);
+    /// Where a row's label goes: the top line of a number row, the whole of a one-line row.
+    pub fn label_rect(&self, row: &Rect, number: bool) -> Rect {
         Rect {
-            height: self.header.height + content.height,
-            ..self.header
+            height: if number { row.height / 2.0 } else { row.height },
+            ..*row
         }
     }
 
-    /// The area of the row at `slot` (0 is the first row shown).
-    pub fn row_rect(&self, slot: usize) -> Rect {
-        Rect {
-            x: self.header.x,
-            y: self.content_top + slot as f32 * self.row_height,
-            width: self.header.width,
-            height: self.row_height,
-        }
-    }
-
-    /// Where a row's label goes.
-    pub fn label_rect(&self, row: &Rect) -> Rect {
-        Rect {
-            x: row.x + self.pad,
-            y: row.y,
-            width: row.width - 2.0 * self.pad,
-            height: row.height * LABEL_SHARE,
-        }
-    }
-
-    /// Where a row's control (slider, switch, value) goes.
-    pub fn control_rect(&self, row: &Rect) -> Rect {
-        let top = row.height * LABEL_SHARE;
-        Rect {
-            x: row.x + self.pad,
-            y: row.y + top,
-            width: row.width - 2.0 * self.pad,
-            height: (row.height - top) * 0.9,
-        }
-    }
-
-    /// The slider of a number row at `row`.
+    /// The slider of a number row at `row`: the value on the label's line at the right, the
+    /// track on the line below it, as wide as the row.
     pub fn slider(&self, row: &Rect) -> SliderLayout {
-        let bounds = self.control_rect(row);
-        let track_width = (bounds.width - self.value_width - self.value_gap).max(0.0);
+        let top = Rect {
+            height: row.height / 2.0,
+            ..*row
+        };
+        let below = Rect {
+            y: row.y + row.height / 2.0,
+            height: row.height / 2.0,
+            ..*row
+        };
+        // The knob's half on either side stays on the row.
+        let inset = self.knob / 2.0;
         SliderLayout {
-            bounds,
+            bounds: *row,
             track: Rect {
-                x: bounds.x,
-                y: bounds.y + (bounds.height - self.track_height) / 2.0,
-                width: track_width,
+                x: below.x + inset,
+                y: below.y + (below.height - self.track_height) / 2.0,
+                width: (below.width - 2.0 * inset).max(0.0),
                 height: self.track_height,
             },
-            hit: Rect {
-                x: bounds.x,
-                y: bounds.y,
-                width: track_width,
-                height: bounds.height,
-            },
-            value: Rect {
-                x: bounds.x + bounds.width - self.value_width,
-                y: bounds.y,
-                width: self.value_width,
-                height: bounds.height,
-            },
-            // `control_rect` is already inset by the row's padding.
+            hit: below,
+            value: top,
             value_pad: 0.0,
             scale: self.scale,
         }
     }
 
-    /// A toggle over the whole row: a press anywhere on it flips it.
-    fn toggle(&self, row: &Rect) -> ToggleLayout {
+    /// The knob's size.
+    pub fn knob(&self) -> f32 {
+        self.knob
+    }
+
+    /// A toggle over the whole row, its switch at the right: a press anywhere on it flips it.
+    pub fn toggle(&self, row: &Rect) -> ToggleLayout {
+        let [width, height] = self.toggle;
         ToggleLayout {
             bounds: *row,
-            track: self.control_rect(row),
+            track: Rect {
+                x: row.x + row.width - width,
+                y: row.y + (row.height - height) / 2.0,
+                width,
+                height,
+            },
             scale: self.scale,
+        }
+    }
+
+    /// The value box of a choice row, at the right.
+    pub fn choice(&self, row: &Rect) -> Rect {
+        let width = row.width * 0.45;
+        Rect {
+            x: row.x + row.width - width,
+            y: row.y + row.height * 0.15,
+            width,
+            height: row.height * 0.7,
         }
     }
 }
@@ -269,31 +237,24 @@ impl CustomisationLayout {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CustomisationSnapshot {
     pub state: CustomisationState,
+    /// The tile the settings hang under: column and index.
+    pub tile: (usize, usize),
     pub len: usize,
     pub rows: [SettingRow; MAX_SETTING_ROWS],
     /// The row the keyboard acts on.
     pub selected: usize,
     pub hover: Option<usize>,
-    /// The top left corner of the panel as the player placed it; the layout moves it into
-    /// the window ([`CustomisationLayout::at`]).
-    pub origin: (f32, f32),
-    /// The header is being dragged.
-    pub moving: bool,
-    /// The first row shown.
-    pub first: usize,
 }
 
 impl Default for CustomisationSnapshot {
     fn default() -> CustomisationSnapshot {
         CustomisationSnapshot {
             state: CustomisationState::Collapsed,
+            tile: (0, 0),
             len: 0,
             rows: [SettingRow::EMPTY; MAX_SETTING_ROWS],
             selected: 0,
             hover: None,
-            origin: (0.0, 0.0),
-            moving: false,
-            first: 0,
         }
     }
 }
@@ -303,23 +264,26 @@ impl CustomisationSnapshot {
     pub fn is_enabled(&self) -> bool {
         self.rows[..self.len].iter().any(|r| !r.is_header())
     }
+
+    /// The tile the open settings hang under.
+    pub fn open_tile(&self) -> Option<(usize, usize)> {
+        (self.state == CustomisationState::Expanded).then_some(self.tile)
+    }
+
+    pub fn rows(&self) -> &[SettingRow] {
+        &self.rows[..self.len]
+    }
 }
 
-/// The panel's state on the update thread.
+/// The settings' state on the update thread.
 #[derive(Clone, Debug)]
 pub struct Customisation {
     state: CustomisationState,
+    tile: (usize, usize),
     rows: [SettingRow; MAX_SETTING_ROWS],
     len: usize,
     selected: usize,
     hover: Option<usize>,
-    /// Where the panel was put (the header's top left corner) and, while its header is
-    /// dragged, where the pointer holds it.
-    origin: (f32, f32),
-    moving: Option<(f32, f32)>,
-    scroll: f32,
-    /// How many rows showed at the last input; keeps the selection in view.
-    visible: usize,
     /// The slider being dragged, with its row.
     drag: Option<(usize, Slider)>,
 }
@@ -328,14 +292,11 @@ impl Default for Customisation {
     fn default() -> Customisation {
         Customisation {
             state: CustomisationState::Collapsed,
+            tile: (0, 0),
             rows: [SettingRow::EMPTY; MAX_SETTING_ROWS],
             len: 0,
             selected: 0,
             hover: None,
-            origin: (0.0, 0.0),
-            moving: None,
-            scroll: 0.0,
-            visible: MAX_SETTING_ROWS,
             drag: None,
         }
     }
@@ -350,7 +311,12 @@ impl Customisation {
         self.state != CustomisationState::Collapsed
     }
 
-    /// Whether some row has a setting; the panel cannot expand otherwise.
+    /// The tile the open settings hang under.
+    pub fn open_tile(&self) -> Option<(usize, usize)> {
+        self.is_expanded().then_some(self.tile)
+    }
+
+    /// Whether some row has a setting; the settings cannot open otherwise.
     pub fn is_enabled(&self) -> bool {
         self.rows[..self.len].iter().any(|r| !r.is_header())
     }
@@ -363,35 +329,41 @@ impl Customisation {
         self.selected
     }
 
-    fn first(&self) -> usize {
-        (self.scroll.max(0.0).floor() as usize).min(self.len.saturating_sub(1))
+    /// Whether a slider is being dragged.
+    pub fn is_dragging(&self) -> bool {
+        self.drag.is_some()
     }
 
     pub fn snapshot(&self) -> CustomisationSnapshot {
         CustomisationSnapshot {
             state: self.state,
+            tile: self.tile,
             len: self.len,
             rows: self.rows,
             selected: self.selected,
             hover: self.hover,
-            origin: self.origin,
-            moving: self.moving.is_some(),
-            first: self.first(),
+        }
+    }
+
+    /// The room the open settings take under their tile, in [`ModMock`] units; 0 when
+    /// collapsed.
+    pub fn height(&self, m: &ModMock) -> f32 {
+        if self.is_expanded() {
+            settings_height(self.rows(), m)
+        } else {
+            0.0
         }
     }
 
     /// Replaces the rows (keeping the selection by position and a drag in progress when the
     /// row is still a number). Rows past [`MAX_SETTING_ROWS`] are dropped. Without a
-    /// setting the panel collapses.
+    /// setting the settings close.
     pub fn set_rows(&mut self, rows: &[SettingRow]) {
         self.len = rows.len().min(MAX_SETTING_ROWS);
         self.rows[..self.len].copy_from_slice(&rows[..self.len]);
         self.rows[self.len..].fill(SettingRow::EMPTY);
         if self.selected >= self.len || self.rows[self.selected].is_header() {
-            self.selected = self.rows[..self.len]
-                .iter()
-                .position(|r| !r.is_header())
-                .unwrap_or(0);
+            self.selected = self.first_setting().unwrap_or(0);
         }
         if let Some((row, _)) = self.drag
             && !matches!(
@@ -402,47 +374,40 @@ impl Customisation {
             self.drag = None;
         }
         self.hover = self.hover.filter(|&r| r < self.len);
-        self.scroll = self
-            .scroll
-            .clamp(0.0, self.len.saturating_sub(self.visible) as f32);
         if !self.is_enabled() {
             self.collapse();
         }
     }
 
+    fn first_setting(&self) -> Option<usize> {
+        self.rows[..self.len].iter().position(|r| !r.is_header())
+    }
+
     pub fn collapse(&mut self) {
         self.state = CustomisationState::Collapsed;
         self.drag = None;
-        self.moving = None;
         self.hover = None;
     }
 
-    /// Opens the panel with its header's top left corner at `origin` (kept inside the window
-    /// when drawn); where it was before is forgotten. Does nothing without settings.
-    pub fn open_at(&mut self, origin: (f32, f32)) {
+    /// Opens the settings under the tile `index` of `column`, the first setting selected.
+    /// Does nothing without settings.
+    pub fn open_under(&mut self, column: usize, index: usize) {
         if !self.is_enabled() {
             return;
         }
         self.state = CustomisationState::Expanded;
-        self.origin = origin;
-        self.moving = None;
+        self.tile = (column, index);
         self.drag = None;
-        self.scroll = 0.0;
-    }
-
-    /// The layout of the panel where it is now.
-    fn placed(&self, layout: &CustomisationLayout) -> CustomisationLayout {
-        layout.at(self.origin, self.len)
+        self.selected = self.first_setting().unwrap_or(0);
     }
 
     fn row_at(&self, x: f32, y: f32, layout: &CustomisationLayout) -> Option<usize> {
-        let content = layout.content(self.len);
-        if !content.contains(x, y) {
+        if !layout.area.contains(x, y) {
             return None;
         }
-        let slot = ((y - content.y) / layout.row_height).floor() as usize;
-        let row = self.first() + slot;
-        (row < self.len).then_some(row)
+        (0..self.len).find(|&row| {
+            !self.rows[row].is_header() && layout.row_rect(self.rows(), row).contains(x, y)
+        })
     }
 
     fn changed(&mut self, row: usize, value: SettingValue) -> Option<ModSelectAction> {
@@ -463,8 +428,8 @@ impl Customisation {
         Some(ModSelectAction::SetSetting { row, value })
     }
 
-    /// Steps the number at `row` by `input`, or flips a toggle, or cycles a choice by
-    /// `direction`.
+    /// Steps the number at `row` by a step in `direction`, or flips a toggle, or cycles a
+    /// choice.
     fn step(
         &mut self,
         row: usize,
@@ -485,7 +450,7 @@ impl Customisation {
                 } else {
                     SliderInput::Increase
                 };
-                let rect = layout.row_rect(0);
+                let rect = layout.row_rect(self.rows(), row);
                 match slider.input(input, &layout.slider(&rect))? {
                     SliderAction::Changed(v) => self.changed(row, SettingValue::Number(v)),
                 }
@@ -518,27 +483,8 @@ impl Customisation {
         }
     }
 
-    /// Scrolls the least that shows `row` (and the header above it, when it is the first of
-    /// its section).
-    fn ensure_visible(&mut self, row: usize) {
-        let top = if row > 0 && self.rows[row - 1].is_header() {
-            row - 1
-        } else {
-            row
-        };
-        let visible = self.visible.max(1);
-        let first = self.first();
-        if top < first {
-            self.scroll = top as f32;
-        } else if row >= first + visible {
-            self.scroll = (row + 1 - visible) as f32;
-        }
-        self.scroll = self
-            .scroll
-            .clamp(0.0, self.len.saturating_sub(visible) as f32);
-    }
-
-    fn select(&mut self, from: usize, forward: bool) {
+    fn select(&mut self, forward: bool) {
+        let from = self.selected;
         let found = if forward {
             (from + 1..self.len).find(|&r| !self.rows[r].is_header())
         } else {
@@ -546,122 +492,110 @@ impl Customisation {
         };
         if let Some(row) = found {
             self.selected = row;
-            self.ensure_visible(row);
         }
     }
 
-    /// Applies `input` to the expanded panel: it takes every input. Does not allocate.
-    pub fn input_expanded(
+    /// Applies a key to the open settings: arrows pick a row and change it, Space flips it,
+    /// Delete resets it. `None` for keys the settings do not take (the panel handles them),
+    /// `Some(action)` for keys they took.
+    pub fn key(
         &mut self,
         input: SongSelectInput,
         layout: &CustomisationLayout,
-    ) -> Option<ModSelectAction> {
+    ) -> Option<Option<ModSelectAction>> {
         use SongSelectInput as I;
-        let layout = &self.placed(layout);
-        self.visible = layout.visible_rows(self.len);
+        if !self.is_expanded() {
+            return None;
+        }
         let selected = (self.selected < self.len && !self.rows[self.selected].is_header())
             .then_some(self.selected);
-        match input {
-            I::Back | I::ToggleCustomisation | I::SecondaryPress { .. } => {
-                self.collapse();
-                None
-            }
+        Some(match input {
             I::Up => {
-                self.select(self.selected, false);
+                self.select(false);
                 None
             }
             I::Down => {
-                self.select(self.selected, true);
+                self.select(true);
                 None
             }
-            I::Left => self.step(selected?, -1, layout),
-            I::Right => self.step(selected?, 1, layout),
-            I::Activate | I::Space => self.activate(selected?),
+            I::Left => selected.and_then(|row| self.step(row, -1, layout)),
+            I::Right => selected.and_then(|row| self.step(row, 1, layout)),
+            I::Space => selected.and_then(|row| self.activate(row)),
             I::ResetSetting => selected.map(|row| ModSelectAction::ResetSetting { row }),
-            I::Scroll { lines } => {
-                let max = self.len.saturating_sub(self.visible) as f32;
-                self.scroll = (self.scroll + lines).clamp(0.0, max);
-                None
-            }
-            I::PointerMove { x, y } => {
-                if let Some((dx, dy)) = self.moving {
-                    // The header follows the pointer, kept in the window.
-                    self.origin = layout.at((x - dx, y - dy), self.len).origin();
-                    return None;
-                }
-                if let Some((row, mut slider)) = self.drag {
-                    let rect = layout.row_rect(row.saturating_sub(self.first()));
-                    let action =
-                        slider.input(SliderInput::PointerMove { x, y }, &layout.slider(&rect));
-                    self.drag = Some((row, slider));
-                    return match action {
-                        Some(SliderAction::Changed(v)) => {
-                            self.changed(row, SettingValue::Number(v))
-                        }
-                        None => None,
-                    };
-                }
-                self.hover = self.row_at(x, y, layout);
-                None
-            }
-            I::PointerPress { x, y } => {
-                if !layout.panel(self.len).contains(x, y) {
-                    self.collapse();
-                    return None;
-                }
-                if layout.header.contains(x, y) {
-                    self.moving = Some((x - layout.header.x, y - layout.header.y));
-                    return None;
-                }
-                let row = self.row_at(x, y, layout)?;
-                if self.rows[row].is_header() {
-                    return None;
-                }
-                self.selected = row;
-                let rect = layout.row_rect(row - self.first());
-                match self.rows[row].kind {
-                    SettingRowKind::Number {
-                        value,
-                        min,
-                        max,
-                        step,
-                        ..
-                    } => {
-                        let mut slider = Slider::new(min, max, step, value);
-                        let action =
-                            slider.input(SliderInput::PointerPress { x, y }, &layout.slider(&rect));
-                        if slider.is_dragging() {
-                            self.drag = Some((row, slider));
-                        }
-                        match action {
-                            Some(SliderAction::Changed(v)) => {
-                                self.changed(row, SettingValue::Number(v))
-                            }
-                            None => None,
-                        }
-                    }
-                    SettingRowKind::Toggle { value } => {
-                        let mut toggle = Toggle::new(value);
-                        match toggle
-                            .input(ToggleInput::PointerPress { x, y }, &layout.toggle(&rect))
-                        {
-                            Some(ToggleAction::Changed(v)) => {
-                                self.changed(row, SettingValue::Toggle(v))
-                            }
-                            None => None,
-                        }
-                    }
-                    SettingRowKind::Choice { .. } => self.activate(row),
-                    SettingRowKind::Header => None,
-                }
-            }
-            I::PointerRelease => {
-                self.drag = None;
-                self.moving = None;
-                None
-            }
-            _ => None,
+            _ => return None,
+        })
+    }
+
+    /// Moves the pointer: drags a slider being dragged, hovers a row. Returns the change of a
+    /// drag.
+    pub fn pointer_move(
+        &mut self,
+        x: f32,
+        y: f32,
+        layout: Option<&CustomisationLayout>,
+    ) -> Option<ModSelectAction> {
+        let Some(layout) = layout else {
+            self.hover = None;
+            return None;
+        };
+        if let Some((row, mut slider)) = self.drag {
+            let rect = layout.row_rect(self.rows(), row);
+            let action = slider.input(SliderInput::PointerMove { x, y }, &layout.slider(&rect));
+            self.drag = Some((row, slider));
+            return match action {
+                Some(SliderAction::Changed(v)) => self.changed(row, SettingValue::Number(v)),
+                None => None,
+            };
         }
+        self.hover = self.row_at(x, y, layout);
+        None
+    }
+
+    /// A press in the settings' area: starts a slider drag, flips a toggle, advances a
+    /// choice. `None` when the press is not on a row.
+    pub fn press(
+        &mut self,
+        x: f32,
+        y: f32,
+        layout: &CustomisationLayout,
+    ) -> Option<ModSelectAction> {
+        let row = self.row_at(x, y, layout)?;
+        self.selected = row;
+        let rect = layout.row_rect(self.rows(), row);
+        match self.rows[row].kind {
+            SettingRowKind::Number {
+                value,
+                min,
+                max,
+                step,
+                ..
+            } => {
+                let mut slider = Slider::new(min, max, step, value);
+                let action =
+                    slider.input(SliderInput::PointerPress { x, y }, &layout.slider(&rect));
+                if slider.is_dragging() {
+                    self.drag = Some((row, slider));
+                }
+                match action {
+                    Some(SliderAction::Changed(v)) => self.changed(row, SettingValue::Number(v)),
+                    None => None,
+                }
+            }
+            SettingRowKind::Toggle { value } => {
+                let mut toggle = Toggle::new(value);
+                match toggle.input(ToggleInput::PointerPress { x, y }, &layout.toggle(&rect)) {
+                    Some(ToggleAction::Changed(v)) => self.changed(row, SettingValue::Toggle(v)),
+                    None => None,
+                }
+            }
+            SettingRowKind::Choice { .. } => self.activate(row),
+            SettingRowKind::Header => None,
+        }
+    }
+
+    /// The button went up: ends a drag.
+    pub fn release(&mut self) {
+        self.drag = None;
     }
 }
 

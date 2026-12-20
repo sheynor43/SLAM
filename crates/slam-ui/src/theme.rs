@@ -766,12 +766,206 @@ impl SongMock {
     };
 }
 
+/// The mod select panel's sizes in the slam style (ADR-0242), the mockup's pixels at 1080p
+/// (`docs/design/mockups/mods.png`) converted by [`typography::units`], read with the song
+/// select's theme like [`SongMock`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModMock {
+    /// The panel's top (the song's header stays seen above it), its side margin and the
+    /// room under the bottom row.
+    pub top: f32,
+    pub margin: f32,
+    pub bottom: f32,
+    /// The title row: its top below the panel's top, its height, the title's size, the gap
+    /// after the title and the search box's width, height and radius.
+    pub title_top: f32,
+    pub title_height: f32,
+    pub title_font: f32,
+    pub title_gap: f32,
+    pub search_width: f32,
+    pub search_height: f32,
+    pub search_radius: f32,
+    /// The effect chips right of the title row: height, radius, padding, gap, the caption's
+    /// and the value's sizes.
+    pub effect_height: f32,
+    pub effect_radius: f32,
+    pub effect_pad: f32,
+    pub effect_gap: f32,
+    pub effect_caption_font: f32,
+    pub effect_value_font: f32,
+    /// The columns' top below the panel's top, the presets column's width, the widest a
+    /// mod column gets, the narrowest, and the gap between columns.
+    pub columns_top: f32,
+    pub preset_width: f32,
+    pub column_max: f32,
+    pub column_min: f32,
+    pub column_gap: f32,
+    /// A column: radius, the colour bar on top, its header's height (bar included), the
+    /// header's font and the padding around its tiles (sides, top, bottom).
+    pub column_radius: f32,
+    pub column_bar: f32,
+    pub column_header: f32,
+    pub column_font: f32,
+    pub column_pad: f32,
+    pub column_pad_top: f32,
+    pub column_pad_bottom: f32,
+    /// A mod tile: radius, padding (sides, top and bottom), the acronym square, the gap
+    /// right of it, the gap between the text rows, the gap between tiles, and the text
+    /// sizes of the acronym, name, description, multiplier and reason.
+    pub tile_radius: f32,
+    pub tile_pad_x: f32,
+    pub tile_pad_y: f32,
+    pub tile_square: f32,
+    pub tile_square_radius: f32,
+    pub tile_text_gap: f32,
+    pub tile_row_gap: f32,
+    pub tile_gap: f32,
+    pub tile_acronym_font: f32,
+    pub tile_name_font: f32,
+    pub tile_desc_font: f32,
+    pub tile_multiplier_font: f32,
+    pub tile_reason_font: f32,
+    /// The room the multiplier takes right of the name, and most lines a description
+    /// wraps to.
+    pub tile_multiplier_room: f32,
+    pub tile_desc_lines: usize,
+    /// The hotkey badge in the tile's corner: font, its inset from the corner, and the room
+    /// it takes from the description's last line.
+    pub hotkey_font: f32,
+    pub hotkey_inset: f32,
+    pub hotkey_room: f32,
+    /// The gear of a mod with settings, in the tile's top right corner.
+    pub gear_size: f32,
+    pub gear_inset: f32,
+    /// A preset row: height, the gap between rows, the name's and the chips' sizes; the
+    /// "save" row's height.
+    pub preset_height: f32,
+    pub preset_gap: f32,
+    pub preset_font: f32,
+    pub preset_chip_font: f32,
+    pub preset_save_height: f32,
+    /// The second line of a preset with a skin (its name under the mods), and its font.
+    pub preset_skin_line: f32,
+    pub preset_skin_font: f32,
+    /// The form that keeps the current mods as a preset, in place of the "save" row: its
+    /// padding, the gap between its parts, a caption's or a line's row, the name field, the
+    /// skin's two choices and the buttons.
+    pub form_pad: f32,
+    pub form_gap: f32,
+    pub form_row: f32,
+    pub form_field: f32,
+    pub form_segment: f32,
+    pub form_button: f32,
+    /// The right-click menu of a preset: its width, padding and a row's height.
+    pub menu_width: f32,
+    pub menu_pad: f32,
+    pub menu_row: f32,
+    /// The settings under a tile: padding (sides, top, bottom), a number row's and a
+    /// one-line row's height, the label's size, the toggle's size.
+    pub setting_pad_x: f32,
+    pub setting_pad_top: f32,
+    pub setting_pad_bottom: f32,
+    pub setting_number_height: f32,
+    pub setting_line_height: f32,
+    pub setting_font: f32,
+    pub setting_toggle: [f32; 2],
+    /// The bottom row: height, the buttons' padding, gap and font, the key badges' font.
+    pub bar_height: f32,
+    pub bar_pad: f32,
+    pub bar_gap: f32,
+    pub bar_font: f32,
+    pub bar_key_font: f32,
+}
+
+impl ModMock {
+    pub const DEFAULT: ModMock = ModMock {
+        top: units(150.0),
+        margin: units(40.0),
+        bottom: units(20.0),
+        title_top: units(22.0),
+        title_height: units(60.0),
+        title_font: units(30.0),
+        title_gap: units(18.0),
+        search_width: units(360.0),
+        search_height: units(44.0),
+        search_radius: units(11.0),
+        effect_height: units(54.0),
+        effect_radius: units(11.0),
+        effect_pad: units(12.0),
+        effect_gap: units(10.0),
+        effect_caption_font: units(13.0),
+        effect_value_font: units(17.0),
+        columns_top: units(104.0),
+        preset_width: units(230.0),
+        column_max: units(420.0),
+        column_min: units(240.0),
+        column_gap: units(16.0),
+        column_radius: units(16.0),
+        column_bar: units(4.0),
+        column_header: units(48.0),
+        column_font: units(15.0),
+        column_pad: units(8.0),
+        column_pad_top: units(4.0),
+        column_pad_bottom: units(10.0),
+        tile_radius: units(12.0),
+        tile_pad_x: units(12.0),
+        tile_pad_y: units(10.0),
+        tile_square: units(46.0),
+        tile_square_radius: units(11.0),
+        tile_text_gap: units(12.0),
+        tile_row_gap: units(4.0),
+        tile_gap: units(6.0),
+        tile_acronym_font: units(16.0),
+        tile_name_font: units(15.5),
+        tile_desc_font: units(12.5),
+        tile_multiplier_font: units(12.5),
+        tile_reason_font: units(11.5),
+        tile_multiplier_room: units(48.0),
+        tile_desc_lines: 3,
+        hotkey_font: units(11.0),
+        hotkey_inset: units(9.0),
+        hotkey_room: units(22.0),
+        gear_size: units(28.0),
+        gear_inset: units(8.0),
+        preset_height: units(44.0),
+        preset_gap: units(6.0),
+        preset_font: units(14.5),
+        preset_chip_font: units(10.5),
+        preset_save_height: units(38.0),
+        preset_skin_line: units(18.0),
+        preset_skin_font: units(12.5),
+        form_pad: units(10.0),
+        form_gap: units(8.0),
+        form_row: units(20.0),
+        form_field: units(36.0),
+        form_segment: units(30.0),
+        form_button: units(38.0),
+        menu_width: units(240.0),
+        menu_pad: units(6.0),
+        menu_row: units(34.0),
+        setting_pad_x: units(14.0),
+        setting_pad_top: units(6.0),
+        setting_pad_bottom: units(12.0),
+        setting_number_height: units(50.0),
+        setting_line_height: units(36.0),
+        setting_font: units(13.5),
+        setting_toggle: [units(40.0), units(22.0)],
+        bar_height: units(48.0),
+        bar_pad: units(16.0),
+        bar_gap: units(10.0),
+        bar_font: units(15.5),
+        bar_key_font: units(11.0),
+    };
+}
+
 /// The tokens menus read. Sizes are given at [`Theme::reference_height`] and scale with the
 /// window height.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     /// The song select's sizes, in the mockup's pixels (ADR-0237).
     pub song_mock: SongMock,
+    /// The mod select panel's sizes, in the mockup's pixels (ADR-0242).
+    pub mod_mock: ModMock,
     /// Window clear colour.
     pub background: Color,
     pub button_fill: Color,
@@ -1061,6 +1255,10 @@ pub struct Theme {
     pub mod_panel_out_ms: f32,
     pub mod_column_stagger_ms: f32,
     pub mod_panel_distance: f32,
+    /// The mod panel's blocks rising in as it opens, as the settings' groups do but quicker
+    /// (ADR-0242): each takes `mod_wave_ms`, the next one `mod_wave_stagger_ms` later.
+    pub mod_wave_ms: f32,
+    pub mod_wave_stagger_ms: f32,
     /// Margin around the results screen.
     pub results_margin: f32,
     /// Size of the beatmap line on top of the results.
@@ -1821,6 +2019,7 @@ impl Theme {
             (hex(0x5ad68c), hex(0xffc94d), hex(0xff5c6c), hex(0x5cb8ff));
         Theme {
             song_mock: SongMock::DEFAULT,
+            mod_mock: ModMock::DEFAULT,
             background: p.background(),
             // Dense enough to read over a beatmap background (ADR-0119).
             button_fill: alpha(p.raised(), 0.78),
@@ -2014,6 +2213,8 @@ impl Theme {
             mod_panel_in_ms: 400.0,
             mod_panel_out_ms: 200.0,
             mod_column_stagger_ms: 30.0,
+            mod_wave_ms: 180.0,
+            mod_wave_stagger_ms: 18.0,
             mod_panel_distance: 700.0,
             results_margin: 24.0,
             results_title_size: typography::XXXL,
@@ -2496,6 +2697,8 @@ impl Theme {
             restart_flash_ms,
             settings_wave_ms,
             settings_wave_stagger_ms,
+            mod_wave_ms,
+            mod_wave_stagger_ms,
             settings_results_ms,
             settings_page_ms,
             hold_cancel_ms,

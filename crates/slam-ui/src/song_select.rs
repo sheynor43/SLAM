@@ -30,7 +30,9 @@ pub mod footer;
 pub mod footer_anim;
 pub mod geometry;
 pub mod info_panel;
+mod mod_anim;
 pub mod mod_select;
+mod mod_view;
 pub mod query;
 mod search_edit;
 pub mod view;
@@ -42,7 +44,7 @@ pub use filter_bar::{
     BarPointer, CollectionSet, FilterBar, FilterChoice, FilterLayout, FilterRules, FilterSnapshot,
     GroupMode, Handle, Menu, Part, STAR_MAX, STAR_STEP, SortMode,
 };
-pub use footer::{FooterButton, FooterButtons, FooterLayout, FooterState, MAX_PRESETS};
+pub use footer::{FooterButton, FooterButtons, FooterLayout, FooterState};
 pub use footer_anim::{FooterAnim, FooterPresence};
 
 /// The part of the window's width the left column keeps at least.
@@ -53,11 +55,14 @@ const LIST_LEFT_LIMIT: f32 = 0.38;
 pub use filter_view::{COUNT_MARK, FilterLabels, measure_filter_boxes};
 pub use info_panel::measure_chip_rows;
 pub use mod_select::{
-    CustomisationLayout, CustomisationSnapshot, CustomisationState, MAX_CHOICES, MAX_SETTING_ROWS,
-    ModColumns, ModSelect, ModSelectAction, ModSelectLayout, ModSelectSnapshot, MultiplierTone,
-    SettingRow, SettingRowKind, SettingValue, TileDetail, TileDetails, TileMultipliers,
-    column_counts, push_multiplier,
+    CustomisationLayout, CustomisationSnapshot, CustomisationState, Flow, MAX_CHOICES,
+    MAX_PRESET_NAME, MAX_PRESETS, MAX_SETTING_ROWS, MenuItem, ModColumns, ModEffect, ModHover,
+    ModSelect, ModSelectAction, ModSelectLayout, ModSelectSnapshot, MultiplierTone, PresetEntry,
+    PresetMenu, SaveForm, SaveFormParts, SaveSkin, SettingRow, SettingRowKind, SettingValue,
+    TileBlockers, TileDetail, TileDetails, TileFlags, TileMeasure, TileMultipliers, column_counts,
+    push_multiplier,
 };
+pub use mod_view::{ModPanelLabels, measure_mod_select};
 pub use search_edit::SearchMeasure;
 pub use view::{DetailLabels, SongSelectLabels, SongSelectView};
 
@@ -142,6 +147,9 @@ pub struct DifficultyRow {
     pub stars: Option<f32>,
     /// The pp of an SS, from the same calculation as [`DifficultyRow::stars`] (ADR-0151).
     pub pp: Option<f32>,
+    /// The star rating without mods, for the mod panel's before and after (ADR-0242);
+    /// `None` until calculated.
+    pub nomod_stars: Option<f32>,
 }
 
 impl DifficultyRow {
@@ -161,6 +169,7 @@ impl DifficultyRow {
             key: 0,
             stars: None,
             pp: None,
+            nomod_stars: None,
         }
     }
 }
@@ -210,8 +219,10 @@ pub enum SongSelectInput {
         column: usize,
         index: usize,
     },
-    /// Tab: expands or collapses the mod settings panel while the mod select is open.
+    /// Tab: opens or closes the settings of a mod while the mod select is open (ADR-0242).
     ToggleCustomisation,
+    /// Ctrl+F: puts the mod search in focus while the mod select is open (ADR-0242).
+    Find,
     /// Delete: resets the selected row of the expanded settings panel to its default.
     ResetSetting,
     /// Space: like Activate in the expanded settings panel, nothing elsewhere. Typed text
@@ -283,20 +294,26 @@ pub enum SongSelectAction {
     ResetModSetting {
         row: usize,
     },
-    /// The footer's preset at this position was clicked: select its mods.
+    /// The preset at this position was clicked: select its mods.
     ApplyPreset(usize),
-    /// The footer's preset at this position was right-clicked: remove it.
+    /// The preset at this position is to go (its menu's Delete was held).
     RemovePreset(usize),
-    /// The footer's "+" was clicked: pin the selected mods as a preset.
+    /// The save form's Save: keep the selected mods as a preset, or change the preset the
+    /// form edits ([`ModSelect::save_form`]).
     PinPreset,
-    /// A mod tile was right-clicked at `x`, `y`: show that mod's settings there (selecting
-    /// the mod first when it is not selected).
+    /// The preset's menu: drop its skin (ADR-0242).
+    RemovePresetSkin(usize),
+    /// The preset's menu: give it the selected mods.
+    UpdatePreset(usize),
+    /// The settings of a mod tile were asked for (its gear, a right click, Tab): select the
+    /// mod if it is not, give its rows and open them under the tile (ADR-0242).
     ModSettings {
         column: usize,
         index: usize,
-        x: f32,
-        y: f32,
     },
+    /// The mod select's "random mods" (ADR-0242): select a random set among the tiles the
+    /// search shows.
+    RandomMods,
     /// The "choose folder" button was used: the application shows its folder picker.
     ChooseFolder,
     /// A listed local score was clicked: the application shows its results.
@@ -830,9 +847,11 @@ pub struct SongSelectSnapshot {
     pub pointer: [f32; 2],
     /// The scrollbar's thumb is held (ADR-0174).
     pub scrollbar_held: bool,
-    /// The footer's pinned presets, as [`SongSelect::set_mod_presets`] gave them: their
-    /// labels. The view lays them out again when the `Arc` changes (by identity).
-    pub presets: Arc<[Arc<str>]>,
+    /// The mod presets, as [`SongSelect::set_mod_presets`] gave them. The view lays them
+    /// out again when the `Arc` changes (by identity).
+    pub presets: Arc<[PresetEntry]>,
+    /// The skin in use, as [`SongSelect::set_skin_in_use`] gave it: the save form shows it.
+    pub skin_in_use: Option<Arc<str>>,
     /// Which of the footer's buttons are shown beyond Back and Mods.
     pub footer: FooterState,
     /// The footer button under the pointer, and the one held down.
@@ -1119,8 +1138,9 @@ pub struct SongSelect {
     no_audio: bool,
     /// The list's scrollbar being dragged (ADR-0174).
     bar: ScrollbarDrag,
-    /// The footer's pinned mod presets: their labels (ADR-0175).
-    presets: Arc<[Arc<str>]>,
+    /// The mod presets the presets column shows (ADR-0242).
+    presets: Arc<[PresetEntry]>,
+    skin_in_use: Option<Arc<str>>,
     /// The selected mods are this preset already.
     current_preset: Option<usize>,
     footer_hover: Option<FooterButton>,
@@ -1188,6 +1208,7 @@ impl SongSelect {
             no_audio: false,
             bar: ScrollbarDrag::new(),
             presets: Arc::from([]),
+            skin_in_use: None,
             current_preset: None,
             footer_hover: None,
             footer_pressed: None,
@@ -1197,29 +1218,40 @@ impl SongSelect {
         }
     }
 
-    /// Gives the footer the labels of the pinned mod presets (the first [`MAX_PRESETS`]
-    /// show). Replace the `Arc` only when they change: the view lays the labels out again
-    /// then.
-    pub fn set_mod_presets(&mut self, presets: Arc<[Arc<str>]>) {
+    /// Gives the presets column its presets (the first [`MAX_PRESETS`] show). Replace the
+    /// `Arc` only when they change: the view lays the rows out again then.
+    pub fn set_mod_presets(&mut self, presets: Arc<[PresetEntry]>) {
+        let skins = presets
+            .iter()
+            .take(mod_select::MAX_PRESETS)
+            .enumerate()
+            .filter(|(_, p)| p.skin.is_some())
+            .fold(0u16, |bits, (i, _)| bits | 1 << i);
+        self.mods
+            .set_presets(presets.len(), skins, self.current_preset);
         self.presets = presets;
     }
 
-    /// Tells the footer which preset the selected mods are, if any (that one stays
-    /// highlighted, and there is no "+" then).
+    /// Gives the save form the skin in use (`None`: the default skin, which a preset does
+    /// not keep).
+    pub fn set_skin_in_use(&mut self, skin: Option<Arc<str>>) {
+        self.mods.set_skin_in_use(skin.is_some());
+        self.skin_in_use = skin;
+    }
+
+    /// Tells the presets column which preset the selected mods are, if any.
     pub fn set_current_preset(&mut self, preset: Option<usize>) {
         self.current_preset = preset;
+        let flow = *self.mods.flow();
+        self.mods
+            .set_presets(flow.presets, flow.preset_skins, preset);
     }
 
     /// Which footer buttons show: the "+" with mods selected that are not a preset yet and
     /// room for one more, the reset button with mods selected (ADR-0175).
     pub fn footer_state(&self) -> FooterState {
-        let selected = self.mods.active_flags() != [0; mod_select::MAX_COLUMNS];
-        let presets = self.presets.len().min(MAX_PRESETS);
-        FooterState {
-            presets,
-            pin: selected && self.current_preset.is_none() && presets < MAX_PRESETS,
-            reset: selected,
-        }
+        // The presets and the reset moved into the mod select panel (ADR-0242).
+        FooterState::default()
     }
 
     /// The footer's buttons as the screen is laid out now.
@@ -1588,7 +1620,13 @@ impl SongSelect {
     /// list once at the end (a long IME commit is one pass over the library, not one per
     /// character). Does not allocate.
     pub fn type_text(&mut self, text: &str, layout: &SongSelectLayout) {
-        if self.mods.is_open() || self.status == SongSelectStatus::Loading {
+        if self.mods.is_open() {
+            for c in text.chars() {
+                self.mods.input(SongSelectInput::Type(c), &layout.mods);
+            }
+            return;
+        }
+        if self.status == SongSelectStatus::Loading {
             return;
         }
         if self.filters.is_editing() {
@@ -1670,6 +1708,7 @@ impl SongSelect {
             pointer: self.pointer.map_or([0.0; 2], |(x, y)| [x, y]),
             scrollbar_held: self.bar.is_dragging(),
             presets: Arc::clone(&self.presets),
+            skin_in_use: self.skin_in_use.clone(),
             footer: self.footer_state(),
             footer_hover: self.footer_hover,
             footer_pressed: self.footer_pressed,
@@ -1699,7 +1738,6 @@ impl SongSelect {
     /// `now_ns`, a monotonic clock in nanoseconds. Does not allocate.
     pub fn tick(&mut self, now_ns: u64, layout: &SongSelectLayout) {
         self.measure(layout);
-        self.mods.set_anchor(&layout.mods);
         let elapsed = now_ns.saturating_sub(self.shown_ns);
         self.shown_ns = now_ns;
         if std::mem::take(&mut self.rehover) {
@@ -1806,7 +1844,6 @@ impl SongSelect {
         layout: &SongSelectLayout,
     ) -> Option<SongSelectAction> {
         use SongSelectInput as I;
-        self.mods.set_anchor(&layout.mods);
         // The corner logo plays the selection, as lazer's (ADR-0186).
         if !self.mods.is_open() {
             match input {
@@ -1821,32 +1858,34 @@ impl SongSelect {
                 _ => {}
             }
         }
-        if let Some(done) = self.footer_input(input, layout) {
+        // The open panel takes every input, the footer's place too (its own bottom row
+        // stands there, ADR-0242); Back closes it instead of leaving.
+        if !self.mods.is_open()
+            && let Some(done) = self.footer_input(input, layout)
+        {
             return done;
         }
-        // The open panel takes every input; Back closes it instead of leaving.
         if self.mods.is_open() {
             if let I::PointerMove { x, y } | I::PointerPress { x, y } = input {
                 self.pointer = Some((x, y));
             }
-            return self
-                .mods
-                .input(input, &layout.mods)
-                .map(|action| match action {
+            let action = self.mods.input(input, &layout.mods);
+            // The form on a preset opens here, with the name the preset has.
+            if let Some(ModSelectAction::EditPreset(row)) = action {
+                let name = self.presets.get(row).map_or("", |p| p.name.as_str());
+                if row < self.presets.len() {
+                    self.mods.edit_preset(row, name);
+                }
+                return None;
+            }
+            return action.and_then(|action| {
+                Some(match action {
                     ModSelectAction::Toggle { column, index } => {
                         SongSelectAction::ToggleMod { column, index }
                     }
-                    ModSelectAction::Settings {
-                        column,
-                        index,
-                        x,
-                        y,
-                    } => SongSelectAction::ModSettings {
-                        column,
-                        index,
-                        x,
-                        y,
-                    },
+                    ModSelectAction::Settings { column, index } => {
+                        SongSelectAction::ModSettings { column, index }
+                    }
                     ModSelectAction::DeselectAll => SongSelectAction::DeselectMods,
                     ModSelectAction::SetSetting { row, value } => {
                         SongSelectAction::SetModSetting { row, value }
@@ -1854,7 +1893,18 @@ impl SongSelect {
                     ModSelectAction::ResetSetting { row } => {
                         SongSelectAction::ResetModSetting { row }
                     }
-                });
+                    ModSelectAction::ApplyPreset(row) => SongSelectAction::ApplyPreset(row),
+                    ModSelectAction::RemovePreset(row) => SongSelectAction::RemovePreset(row),
+                    ModSelectAction::SavePreset => SongSelectAction::PinPreset,
+                    ModSelectAction::RandomMods => SongSelectAction::RandomMods,
+                    ModSelectAction::RemovePresetSkin(row) => {
+                        SongSelectAction::RemovePresetSkin(row)
+                    }
+                    ModSelectAction::UpdatePreset(row) => SongSelectAction::UpdatePreset(row),
+                    // Handled above.
+                    ModSelectAction::EditPreset(_) => return None,
+                })
+            });
         }
         let loading = self.status == SongSelectStatus::Loading;
         if input == I::Back {
@@ -1914,6 +1964,7 @@ impl SongSelect {
             I::Back
             | I::ModHotkey { .. }
             | I::ToggleCustomisation
+            | I::Find
             | I::ResetSetting
             | I::Space
             | I::Edit(_)

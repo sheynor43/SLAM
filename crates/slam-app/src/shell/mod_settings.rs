@@ -159,10 +159,20 @@ impl SettingRows {
     }
 
     /// Rebuilds the rows for `mods`: a section per mod with settings, in the selection's
-    /// order. An unset Difficulty Adjust number shows `file`'s value. Does not allocate.
-    pub fn build(&mut self, mods: &ModSet, bounds: &SliderBounds, file: Option<&SongFile>) {
+    /// order, or only `only`'s (the mod whose settings show under its tile, ADR-0242). An
+    /// unset Difficulty Adjust number shows `file`'s value. Does not allocate.
+    pub fn build(
+        &mut self,
+        mods: &ModSet,
+        only: Option<&str>,
+        bounds: &SliderBounds,
+        file: Option<&SongFile>,
+    ) {
         self.len = 0;
         for m in mods.mods() {
+            if only.is_some_and(|only| !m.acronym().eq_ignore_ascii_case(only)) {
+                continue;
+            }
             let infos = m.setting_infos();
             let Some(acronym) = static_acronym(m.acronym()) else {
                 continue;

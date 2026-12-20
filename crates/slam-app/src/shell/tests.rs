@@ -2045,7 +2045,7 @@ fn a_click_on_a_tile_toggles_it() {
     let (mut s, mut snap, _producer) = in_song_select();
     s.tick(at(1), &[key(KEY_F1)], &mut snap);
     // The conversion column has no hotkeys but takes the mouse.
-    let [x, y] = s.song_layout.mods.tile_rect(3, 0).centre();
+    let [x, y] = tile_centre(&s, 3, 0);
     let click = [
         mouse(InputKind::MouseMove { x, y }),
         mouse(InputKind::MouseButton {
@@ -2055,7 +2055,10 @@ fn a_click_on_a_tile_toggles_it() {
     ];
     s.tick(at(2), &click, &mut snap);
     assert_eq!(acronyms(&s), ["DA"]);
-    assert_eq!(song_view(&snap).mods.hover, Some((3, 0)));
+    assert_eq!(
+        song_view(&snap).mods.hover,
+        slam_ui::song_select::ModHover::Tile(3, 0)
+    );
 }
 
 #[test]
@@ -2381,29 +2384,31 @@ fn the_settings_panel_lists_the_selected_mods_and_edits_them() {
     s.tick(at(1), &[key(KEY_F1), key(KEY_TAB)], &mut snap);
     assert!(!customise(&snap).is_enabled());
     assert_eq!(customise(&snap).state, CustomisationState::Collapsed);
-    // Double Time: a section header, the speed and the pitch.
+    // Double Time needs no configuring: its settings stay closed as it comes on.
     s.tick(at(2), &[key(KEY_F)], &mut snap);
+    assert_eq!(customise(&snap).state, CustomisationState::Collapsed);
+    // Tab opens them under its tile: a section header, the speed and the pitch; the
+    // arrows now act on the settings, the carousel stays.
+    s.tick(at(3), &[key(KEY_TAB)], &mut snap);
     let c = customise(&snap);
+    assert_eq!(c.state, CustomisationState::Expanded);
+    assert_eq!(c.tile, tile_of(&s, "DT"));
     assert_eq!(c.len, 3);
     assert_eq!(c.rows[0].kind, SettingRowKind::Header);
     assert_eq!(c.rows[1].label, "song-select-mods-setting-speed-increase");
     assert_eq!(c.rows[1].suffix, "x");
-    assert_eq!(c.state, CustomisationState::Collapsed);
-    // Tab expands; the arrows now act on the panel, the carousel stays.
-    s.tick(
-        at(3),
-        &[key(KEY_TAB), key(KEY_RIGHT), key(KEY_RIGHT)],
-        &mut snap,
-    );
-    assert_eq!(customise(&snap).state, CustomisationState::Expanded);
+    s.tick(at(3), &[key(KEY_RIGHT), key(KEY_RIGHT)], &mut snap);
     assert_eq!(
         state_of(&s, "DT", "speed_change"),
         Some(SettingState::Number(Some(1.52)))
     );
     assert_eq!(detail(&snap, 1, 3), TileDetail::Speed(152));
     assert_eq!(s.song_select().selected(), Some((0, 0)));
-    // The panel took the keys: a hotkey and Backspace do nothing.
-    s.tick(at(4), &[key(KEY_A), key(KEY_BACKSPACE)], &mut snap);
+    // The letters still toggle mods, and the open settings stay under their tile.
+    s.tick(at(4), &[key(KEY_A)], &mut snap);
+    assert_eq!(acronyms(&s), ["DT", "HR"]);
+    assert_eq!(customise(&snap).state, CustomisationState::Expanded);
+    s.tick(at(4), &[key(KEY_A)], &mut snap);
     assert_eq!(acronyms(&s), ["DT"]);
     // Space flips the pitch toggle, Delete resets it.
     s.tick(at(5), &[key(KEY_DOWN), key(KEY_SPACE)], &mut snap);
@@ -3410,30 +3415,6 @@ fn button_press(button: MouseButton, down: bool) -> InputEvent {
     mouse(InputKind::MouseButton { button, down })
 }
 
-/// Moves the pointer to the footer's `button` and clicks it.
-fn footer_click(
-    s: &mut ShellState,
-    snap: &mut ShellSnapshot,
-    n: u64,
-    button: slam_ui::song_select::FooterButton,
-) {
-    let [x, y] = s
-        .song_select
-        .footer_buttons(&s.song_layout)
-        .rect(button)
-        .expect("the button is shown")
-        .centre();
-    s.tick(
-        at(n),
-        &[
-            mouse(InputKind::MouseMove { x, y }),
-            button_press(MouseButton::Left, true),
-            button_press(MouseButton::Left, false),
-        ],
-        snap,
-    );
-}
-
 fn presets_of(s: &ShellState) -> Vec<&str> {
     s.settings
         .song_select
@@ -3443,79 +3424,275 @@ fn presets_of(s: &ShellState) -> Vec<&str> {
         .collect()
 }
 
-#[test]
-fn the_footer_pins_applies_and_removes_mod_presets() {
-    use slam_ui::song_select::FooterButton;
-    let (mut s, mut snap, _producer) = in_song_select();
-    // Double Time selected through the panel, which is closed again.
-    s.tick(
-        at(1),
-        &[key(KEY_F1), key(KEY_F), key(KEY_ESCAPE)],
-        &mut snap,
-    );
-    assert_eq!(acronyms(&s), ["DT"]);
-    assert!(song_view(&snap).footer.pin && song_view(&snap).footer.reset);
-    assert!(presets_of(&s).is_empty());
-    // Pin: saved, shown, and the "+" gives way.
-    footer_click(&mut s, &mut snap, 2, FooterButton::Pin);
-    assert_eq!(presets_of(&s), ["DT"]);
-    assert!(s.take_save_request().is_some());
-    assert_eq!(&*song_view(&snap).presets[0], "DT");
-    assert!(!song_view(&snap).footer.pin, "already pinned");
-    // Reset deselects every mod and the reset button goes.
-    footer_click(&mut s, &mut snap, 3, FooterButton::Reset);
-    assert!(acronyms(&s).is_empty());
-    assert!(!song_view(&snap).footer.reset);
-    assert_eq!(presets_of(&s), ["DT"], "presets stay");
-    // Applying the preset selects its mods again.
-    footer_click(&mut s, &mut snap, 4, FooterButton::Preset(0));
-    assert_eq!(acronyms(&s), ["DT"]);
-    // A changed setting is a different set: the "+" comes back.
-    s.tick(at(5), &[key(KEY_LEFT_CTRL), key(KEY_UP)], &mut snap);
-    assert!(song_view(&snap).footer.pin);
-    footer_click(&mut s, &mut snap, 6, FooterButton::Pin);
-    assert_eq!(presets_of(&s).len(), 2);
-    assert!(presets_of(&s)[1].starts_with("DT(speed_change="));
-    // Right click removes.
-    let [x, y] = s
+/// The centre of the tile `index` of `column`, as the panel lays it out now.
+fn tile_centre(s: &ShellState, column: usize, index: usize) -> [f32; 2] {
+    s.song_layout
+        .mods
+        .tile_rect(column, index, s.song_select.mods().flow())
+        .expect("the tile is shown")
+        .centre()
+}
+
+/// The tile of the mod `acronym`.
+fn tile_of(s: &ShellState, acronym: &str) -> (usize, usize) {
+    let (column, index, _, _) = s
         .song_select
-        .footer_buttons(&s.song_layout)
-        .rect(FooterButton::Preset(0))
-        .unwrap()
+        .mods()
+        .iter()
+        .find(|(_, _, a, _)| *a == acronym)
+        .expect("the mod has a tile");
+    (column, index)
+}
+
+/// Moves the pointer to the presets column's row `row` (the save row past the presets)
+/// and clicks it with `button`.
+fn preset_click(
+    s: &mut ShellState,
+    snap: &mut ShellSnapshot,
+    n: u64,
+    row: usize,
+    button: MouseButton,
+) {
+    let [x, y] = s
+        .song_layout
+        .mods
+        .preset_rect(row, s.song_select.mods().flow())
+        .expect("the row is shown")
         .centre();
     s.tick(
-        at(7),
+        at(n),
         &[
             mouse(InputKind::MouseMove { x, y }),
-            button_press(MouseButton::Right, true),
+            button_press(button, true),
+            button_press(button, false),
         ],
-        &mut snap,
+        snap,
     );
-    assert_eq!(presets_of(&s).len(), 1);
-    assert!(presets_of(&s)[0].starts_with("DT(speed_change="));
-    assert_eq!(song_view(&snap).presets.len(), 1);
 }
 
 #[test]
-fn at_most_six_presets_can_be_pinned() {
-    use slam_ui::song_select::FooterButton;
+fn the_panel_saves_applies_and_removes_mod_presets() {
     let (mut s, mut snap, _producer) = in_song_select();
-    s.settings.song_select.mod_presets = ["HD", "HR", "EZ", "HT", "SD", "PF"]
-        .map(str::to_owned)
-        .to_vec();
-    s.sync_presets();
+    // Double Time selected through the panel, which stays open.
+    s.tick(at(1), &[key(KEY_F1), key(KEY_F)], &mut snap);
+    assert_eq!(acronyms(&s), ["DT"]);
+    assert!(presets_of(&s).is_empty());
+    // The save row opens the form; Enter keeps the selection: saved and shown, and it is
+    // the current preset.
+    preset_click(&mut s, &mut snap, 2, 0, MouseButton::Left);
+    assert!(song_view(&snap).mods.save.is_some());
+    // Without a name Enter keeps nothing; with one it keeps the preset.
+    s.tick(at(2), &[key(KEY_ENTER)], &mut snap);
+    assert!(presets_of(&s).is_empty());
+    s.tick(at(2), &[text("Fast"), key(KEY_ENTER)], &mut snap);
+    assert!(song_view(&snap).mods.save.is_none());
+    assert_eq!(presets_of(&s), ["Fast | DT"]);
+    assert!(s.take_save_request().is_some());
+    assert_eq!(song_view(&snap).presets[0].mods, "DT");
+    assert_eq!(song_view(&snap).presets[0].name, "Fast");
+    assert_eq!(song_view(&snap).mods.current_preset, Some(0));
+    // The same mods again are not kept twice.
+    preset_click(&mut s, &mut snap, 3, 1, MouseButton::Left);
+    s.tick(at(3), &[text("Again"), key(KEY_ENTER)], &mut snap);
+    assert_eq!(presets_of(&s), ["Fast | DT"]);
+    // Backspace deselects; applying the preset selects its mods again.
+    s.tick(at(4), &[key(KEY_BACKSPACE)], &mut snap);
+    assert!(acronyms(&s).is_empty());
+    preset_click(&mut s, &mut snap, 5, 0, MouseButton::Left);
+    assert_eq!(acronyms(&s), ["DT"]);
+    // A changed setting is a different set.
+    s.tick(at(6), &[key(KEY_LEFT_CTRL), key(KEY_UP)], &mut snap);
+    s.tick(at(7), &[key_up(KEY_LEFT_CTRL)], &mut snap);
+    preset_click(&mut s, &mut snap, 8, 1, MouseButton::Left);
+    s.tick(at(8), &[text("Faster"), key(KEY_ENTER)], &mut snap);
+    assert_eq!(presets_of(&s).len(), 2);
+    assert!(presets_of(&s)[1].starts_with("Faster | DT(speed_change="));
+    // A right click opens the preset's menu; Delete held to the end removes it.
+    preset_click(&mut s, &mut snap, 9, 0, MouseButton::Right);
+    assert_eq!(presets_of(&s).len(), 2);
+    let menu = song_view(&snap).mods.menu.expect("the menu is open");
+    let [x, y] = s
+        .song_layout
+        .mods
+        .menu_row(menu.at, slam_ui::song_select::MenuItem::Delete)
+        .centre();
     s.tick(
-        at(1),
-        &[key(KEY_F1), key(KEY_F), key(KEY_ESCAPE)],
+        at(10),
+        &[
+            mouse(InputKind::MouseMove { x, y }),
+            button_press(MouseButton::Left, true),
+        ],
         &mut snap,
     );
-    assert_eq!(song_view(&snap).presets.len(), 6);
-    assert!(!song_view(&snap).footer.pin, "no room for a seventh");
-    s.pin_preset();
-    assert_eq!(presets_of(&s).len(), 6);
-    // Presets stay as they are on the bar: each applies its own mods.
-    footer_click(&mut s, &mut snap, 2, FooterButton::Preset(1));
+    s.tick(at(11), &[], &mut snap);
+    assert_eq!(presets_of(&s).len(), 2, "not held long enough yet");
+    s.tick(at(11) + 400_000_000, &[], &mut snap);
+    assert_eq!(presets_of(&s).len(), 1);
+    assert!(presets_of(&s)[0].starts_with("Faster | DT(speed_change="));
+    assert_eq!(song_view(&snap).presets.len(), 1);
+    assert!(song_view(&snap).mods.menu.is_none());
+}
+
+#[test]
+fn the_preset_menu_edits_drops_the_skin_and_updates_the_mods() {
+    use slam_ui::song_select::MenuItem;
+    let (mut s, mut snap, _producer) = in_song_select();
+    s.rows.swap_skins(&mut vec!["Rafis".to_owned()]);
+    s.settings.song_select.mod_presets = vec!["Farm | HD DT | skin=Rafis".to_owned()];
+    s.sync_presets();
+    s.tick(at(1), &[key(KEY_F1), key(KEY_A)], &mut snap);
+    let pick = |s: &mut ShellState, snap: &mut ShellSnapshot, n: u64, item: MenuItem| {
+        preset_click(s, snap, n, 0, MouseButton::Right);
+        let menu = song_view(snap).mods.menu.expect("the menu is open");
+        let [x, y] = s.song_layout.mods.menu_row(menu.at, item).centre();
+        s.tick(
+            at(n),
+            &[
+                mouse(InputKind::MouseMove { x, y }),
+                button_press(MouseButton::Left, true),
+                button_press(MouseButton::Left, false),
+            ],
+            snap,
+        );
+    };
+    // Edit: the form opens with the name; a new name keeps the mods and the skin.
+    pick(&mut s, &mut snap, 2, MenuItem::Edit);
+    let form = song_view(&snap).mods.save.expect("the form is open");
+    assert_eq!(form.name.as_str(), "Farm");
+    assert_eq!(form.editing, Some(0));
+    s.tick(
+        at(3),
+        &[key(KEY_BACKSPACE), text("ming"), key(KEY_ENTER)],
+        &mut snap,
+    );
+    assert_eq!(presets_of(&s), ["Farming | HD DT | skin=Rafis"]);
+    // Update with the selected mods (Hard Rock): the name and the skin stay.
+    pick(&mut s, &mut snap, 4, MenuItem::Update);
+    assert_eq!(presets_of(&s), ["Farming | HR | skin=Rafis"]);
+    // Remove the skin.
+    pick(&mut s, &mut snap, 5, MenuItem::RemoveSkin);
+    assert_eq!(presets_of(&s), ["Farming | HR"]);
+    assert!(song_view(&snap).mods.menu.is_none());
+    // Esc closes an open menu without leaving the panel.
+    preset_click(&mut s, &mut snap, 6, 0, MouseButton::Right);
+    s.tick(at(7), &[key(KEY_ESCAPE)], &mut snap);
+    assert!(song_view(&snap).mods.menu.is_none());
+    assert!(song_view(&snap).mods.open);
+}
+
+#[test]
+fn the_save_form_keeps_a_name_and_the_skin_in_use() {
+    let (mut s, mut snap, _producer) = in_song_select();
+    s.rows.swap_skins(&mut vec!["Rafis".to_owned()]);
+    s.select_skin(Some("Rafis".to_owned()));
+    s.tick(at(1), &[key(KEY_F1), key(KEY_F)], &mut snap);
+    assert_eq!(song_view(&snap).skin_in_use.as_deref(), Some("Rafis"));
+    preset_click(&mut s, &mut snap, 2, 0, MouseButton::Left);
+    // The letters type the name instead of toggling mods; Right picks the skin in use.
+    s.tick(
+        at(3),
+        &[key(KEY_A), text("Farm"), key(KEY_RIGHT)],
+        &mut snap,
+    );
+    assert_eq!(acronyms(&s), ["DT"]);
+    let form = song_view(&snap).mods.save.expect("the form is open");
+    assert_eq!(form.name.as_str(), "Farm");
+    assert_eq!(form.skin, slam_ui::song_select::SaveSkin::Current);
+    s.tick(at(4), &[key(KEY_ENTER)], &mut snap);
+    assert_eq!(presets_of(&s), ["Farm | DT | skin=Rafis"]);
+    assert_eq!(song_view(&snap).presets[0].name, "Farm");
+    // Esc drops a form without keeping anything; a second Esc closes the panel.
+    preset_click(&mut s, &mut snap, 5, 1, MouseButton::Left);
+    s.tick(at(6), &[text("x"), key(KEY_ESCAPE)], &mut snap);
+    assert!(song_view(&snap).mods.save.is_none());
+    assert!(song_view(&snap).mods.open);
+    assert_eq!(presets_of(&s).len(), 1);
+}
+
+#[test]
+fn the_current_preset_follows_the_mods_and_the_skin() {
+    let (mut s, mut snap, _producer) = in_song_select();
+    s.rows
+        .swap_skins(&mut vec!["Rafis".to_owned(), "Other".to_owned()]);
+    s.settings.song_select.mod_presets = vec![
+        "Farm | HD DT | skin=Rafis".to_owned(),
+        "Hard | HD HR".to_owned(),
+    ];
+    s.sync_presets();
+    s.tick(at(1), &[key(KEY_F1)], &mut snap);
+    // A preset with another skin switches to it and says so.
+    preset_click(&mut s, &mut snap, 2, 0, MouseButton::Left);
+    assert_eq!(s.settings.skin.name.as_deref(), Some("Rafis"));
+    assert_eq!(snap.toast.variant, crate::import::TOAST_SKIN);
+    assert_eq!(song_view(&snap).mods.current_preset, Some(0));
+    // Another mod: no preset is current.
+    s.tick(at(3), &[key(KEY_A)], &mut snap);
+    assert_eq!(song_view(&snap).mods.current_preset, None);
+    s.tick(at(4), &[key(KEY_A)], &mut snap);
+    assert_eq!(song_view(&snap).mods.current_preset, Some(0));
+    // Another skin: the preset that keeps a skin is not current; one without a skin is.
+    s.select_skin(Some("Other".to_owned()));
+    s.tick(at(5), &[], &mut snap);
+    assert_eq!(song_view(&snap).mods.current_preset, None);
+    preset_click(&mut s, &mut snap, 6, 1, MouseButton::Left);
+    assert_eq!(song_view(&snap).mods.current_preset, Some(1));
+    assert_eq!(s.settings.skin.name.as_deref(), Some("Other"));
+}
+
+#[test]
+fn a_preset_that_is_there_already_is_named_in_a_toast() {
+    let (mut s, mut snap, _producer) = in_song_select();
+    s.settings.song_select.mod_presets = vec!["Fast | DT".to_owned()];
+    s.sync_presets();
+    s.tick(at(1), &[key(KEY_F1), key(KEY_F)], &mut snap);
+    preset_click(&mut s, &mut snap, 2, 1, MouseButton::Left);
+    s.tick(at(3), &[text("Again"), key(KEY_ENTER)], &mut snap);
+    assert_eq!(presets_of(&s), ["Fast | DT"]);
+    assert_eq!(snap.toast.variant, crate::import::TOAST_PRESET_EXISTS);
+}
+
+#[test]
+fn at_most_twelve_presets_are_kept() {
+    let (mut s, mut snap, _producer) = in_song_select();
+    s.settings.song_select.mod_presets = [
+        "HD", "HR", "EZ", "HT", "SD", "PF", "NF", "DT", "NC", "DC", "HD HR", "EZ HD",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    s.sync_presets();
+    s.tick(at(1), &[key(KEY_F1), key(KEY_F)], &mut snap);
+    assert_eq!(song_view(&snap).presets.len(), 12);
+    s.pin_preset(0);
+    assert_eq!(presets_of(&s).len(), 12, "no room for a thirteenth");
+    // Each applies its own mods.
+    preset_click(&mut s, &mut snap, 2, 1, MouseButton::Left);
     assert_eq!(acronyms(&s), ["HR"]);
+}
+
+#[test]
+fn a_preset_with_a_name_and_a_skin_shows_them_and_switches_the_skin() {
+    let (mut s, mut snap, _producer) = in_song_select();
+    s.rows.swap_skins(&mut vec!["Rafis".to_owned()]);
+    s.settings.song_select.mod_presets = vec![
+        "Farm | HD DT | skin=Rafis".to_owned(),
+        "Old | HR | skin=Gone".to_owned(),
+    ];
+    s.sync_presets();
+    s.tick(at(1), &[key(KEY_F1)], &mut snap);
+    let presets = &song_view(&snap).presets;
+    assert_eq!(presets[0].name, "Farm");
+    assert_eq!(presets[0].mods, "HD DT");
+    assert_eq!(presets[0].skin.as_deref(), Some("Rafis"));
+    assert!(!presets[0].skin_missing);
+    assert!(presets[1].skin_missing);
+    preset_click(&mut s, &mut snap, 2, 0, MouseButton::Left);
+    assert_eq!(acronyms(&s), ["DT", "HD"]);
+    assert_eq!(s.settings.skin.name.as_deref(), Some("Rafis"));
+    // A skin that is gone: the mods go on, the skin stays and a toast says why.
+    preset_click(&mut s, &mut snap, 3, 1, MouseButton::Left);
+    assert_eq!(acronyms(&s), ["HR"]);
+    assert_eq!(s.settings.skin.name.as_deref(), Some("Rafis"));
+    assert_eq!(snap.toast.variant, crate::import::TOAST_PRESET_SKIN);
 }
 
 #[test]
@@ -3523,7 +3700,7 @@ fn a_preset_with_nothing_known_applies_nothing() {
     let (mut s, mut snap, _producer) = in_song_select();
     s.settings.song_select.mod_presets = vec!["ZZ".to_owned()];
     s.sync_presets();
-    s.apply_preset(0);
+    s.apply_preset(0, 0);
     assert!(acronyms(&s).is_empty());
     s.tick(at(1), &[], &mut snap);
 }
@@ -3535,24 +3712,20 @@ fn a_preset_with_classic_applies_without_it_in_the_stable_profile() {
     s.sync_presets();
     s.settings.gameplay.rules = RulesProfile::Stable;
     s.sync_rules();
-    s.apply_preset(0);
+    s.apply_preset(0, 0);
     assert_eq!(acronyms(&s), ["HD"]);
     s.tick(at(1), &[], &mut snap);
 }
 
 #[test]
-fn right_clicking_a_mod_with_settings_opens_its_panel_at_the_pointer() {
+fn right_clicking_a_mod_with_settings_opens_them_under_its_tile() {
     use slam_ui::song_select::CustomisationState;
     let (mut s, mut snap, _producer) = in_song_select();
     s.tick(at(1), &[key(KEY_F1)], &mut snap);
-    let (column, index, _, _) = s
-        .song_select
-        .mods()
-        .iter()
-        .find(|(_, _, acronym, _)| *acronym == "DT")
-        .unwrap();
-    let [x, y] = s.song_layout.mods.tile_rect(column, index).centre();
-    // Not selected yet: the right click selects it and opens its settings there.
+    let dt = tile_of(&s, "DT");
+    let [x, y] = tile_centre(&s, dt.0, dt.1);
+    // Not selected yet: the right click selects it and opens its settings under it,
+    // with its rows only.
     s.tick(
         at(2),
         &[
@@ -3564,19 +3737,17 @@ fn right_clicking_a_mod_with_settings_opens_its_panel_at_the_pointer() {
     assert_eq!(acronyms(&s), ["DT"]);
     let c = customise(&snap);
     assert_eq!(c.state, CustomisationState::Expanded);
-    assert_eq!(c.origin, (x, y));
-    // Another right click closes it.
+    assert_eq!(c.tile, dt);
+    // Its own rows only: one header, then its settings.
+    assert_eq!(c.rows().iter().filter(|r| r.is_header()).count(), 1);
+    assert!(c.rows()[0].is_header() && c.rows().len() > 1);
+    // Another right click closes them.
     s.tick(at(3), &[button_press(MouseButton::Right, true)], &mut snap);
     assert_eq!(customise(&snap).state, CustomisationState::Collapsed);
     assert!(song_view(&snap).mods.open);
     // A mod without settings does nothing on a right click.
-    let (column, index, _, _) = s
-        .song_select
-        .mods()
-        .iter()
-        .find(|(_, _, acronym, _)| *acronym == "HR")
-        .unwrap();
-    let [x, y] = s.song_layout.mods.tile_rect(column, index).centre();
+    let hr = tile_of(&s, "HR");
+    let [x, y] = tile_centre(&s, hr.0, hr.1);
     s.tick(
         at(4),
         &[
@@ -3587,6 +3758,90 @@ fn right_clicking_a_mod_with_settings_opens_its_panel_at_the_pointer() {
     );
     assert_eq!(acronyms(&s), ["DT"]);
     assert_eq!(customise(&snap).state, CustomisationState::Collapsed);
+}
+
+#[test]
+fn the_tiles_know_their_keys_settings_and_what_rules_them_out() {
+    let (mut s, mut snap, _producer) = in_song_select();
+    s.tick(at(1), &[key(KEY_F1), key(KEY_A)], &mut snap);
+    assert_eq!(acronyms(&s), ["HR"]);
+    let view = &song_view(&snap).mods;
+    let (ez, hr, dt, hd) = (
+        tile_of(&s, "EZ"),
+        tile_of(&s, "HR"),
+        tile_of(&s, "DT"),
+        tile_of(&s, "HD"),
+    );
+    // Easy goes with no Hard Rock; Hidden does.
+    assert_eq!(view.blockers[ez.0][ez.1][hr.0], 1 << hr.1);
+    assert!(view.blockers[hd.0][hd.1].iter().all(|&b| b == 0));
+    // The sequential keys: Q for the first of the first column, A for the second's.
+    assert_eq!(view.hotkeys[ez.0][ez.1], b'Q');
+    assert_eq!(view.hotkeys[hr.0][hr.1], b'A');
+    assert_eq!(view.hotkeys[4].iter().filter(|&&k| k != 0).count(), 0);
+    // Double Time has settings, Hard Rock none.
+    assert!(view.configurable[dt.0] >> dt.1 & 1 != 0);
+    assert!(view.configurable[hr.0] >> hr.1 & 1 == 0);
+}
+
+#[test]
+fn ctrl_f_types_into_the_mod_search_instead_of_toggling() {
+    let (mut s, mut snap, _producer) = in_song_select();
+    s.tick(
+        at(1),
+        &[
+            key(KEY_F1),
+            key(KEY_LEFT_CTRL),
+            key(KEY_F),
+            key_up(KEY_LEFT_CTRL),
+        ],
+        &mut snap,
+    );
+    assert!(s.song_select.mods().is_searching());
+    // The letter is typed as text: no mod toggles.
+    s.tick(at(2), &[key(KEY_F), text("hd")], &mut snap);
+    assert!(acronyms(&s).is_empty());
+    assert_eq!(s.song_select.mods().search().as_str(), "hd");
+    let hd = tile_of(&s, "HD");
+    assert!(s.song_select.mods().visible()[hd.0] >> hd.1 & 1 != 0);
+    let hr = tile_of(&s, "HR");
+    assert!(s.song_select.mods().visible()[hr.0] >> hr.1 & 1 == 0);
+    // Esc clears, then leaves the box; the letters toggle again.
+    s.tick(at(3), &[key(KEY_ESCAPE), key(KEY_ESCAPE)], &mut snap);
+    assert!(!s.song_select.mods().is_searching());
+    s.tick(at(4), &[key(KEY_A)], &mut snap);
+    assert_eq!(acronyms(&s), ["HR"]);
+}
+
+#[test]
+fn random_mods_pick_one_to_three_that_go_together() {
+    let (mut s, mut snap, _producer) = in_song_select();
+    s.tick(at(1), &[key(KEY_F1)], &mut snap);
+    let allowed: Vec<&str> = [0, 1, 3]
+        .iter()
+        .flat_map(|&c| s.song_select.mods().columns()[c].iter().copied())
+        .collect();
+    for n in 0..40 {
+        s.random_mods();
+        let picked = acronyms(&s);
+        assert!((1..=3).contains(&picked.len()), "{picked:?}");
+        assert!(picked.iter().all(|a| allowed.contains(a)), "{picked:?}");
+        assert!(s.selected_mods().check_compatible().is_ok(), "{picked:?}");
+        s.tick(at(2 + n), &[], &mut snap);
+    }
+    // Only among the tiles the search shows.
+    s.tick(
+        at(50),
+        &[
+            key(KEY_LEFT_CTRL),
+            key(KEY_F),
+            key_up(KEY_LEFT_CTRL),
+            text("hd"),
+        ],
+        &mut snap,
+    );
+    s.random_mods();
+    assert_eq!(acronyms(&s), ["HD"]);
 }
 
 #[test]

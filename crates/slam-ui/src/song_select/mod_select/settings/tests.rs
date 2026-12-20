@@ -1,10 +1,6 @@
 use super::*;
-use crate::song_select::{ModSelect, ModSelectLayout};
+use crate::theme::ModMock;
 use SongSelectInput as I;
-
-fn layout() -> ModSelectLayout {
-    ModSelectLayout::new(1280.0, 720.0, &Theme::default())
-}
 
 fn number(value: f64) -> SettingRow {
     SettingRow {
@@ -48,306 +44,109 @@ fn header() -> SettingRow {
     }
 }
 
-/// Rows: 0 header, 1 number, 2 toggle, 3 choice, 4 header, 5 toggle.
-fn rows() -> [SettingRow; 6] {
-    [
-        header(),
-        number(5.0),
-        toggle(false),
-        choice(Some(0)),
-        header(),
-        toggle(true),
-    ]
+/// Rows: 0 header, 1 number, 2 toggle, 3 choice.
+fn rows() -> [SettingRow; 4] {
+    [header(), number(5.0), toggle(false), choice(Some(0))]
 }
 
-fn panel() -> ModSelect {
-    let mut panel = ModSelect::new([&["EZ", "HT"], &["HR"], &[], &["DA"], &[]]);
-    panel.open();
-    panel.set_setting_rows(&rows());
-    panel
+fn layout() -> CustomisationLayout {
+    let m = ModMock::DEFAULT;
+    let area = Rect {
+        x: 100.0,
+        y: 200.0,
+        width: 300.0,
+        height: settings_height(&rows(), &m) * 1.4,
+    };
+    CustomisationLayout::new(area, &m, 1.4)
 }
 
-/// Opens the panel with its header at `(400, 200)`.
-fn open(panel: &mut ModSelect) {
-    panel.open_customisation_at(400.0, 100.0);
-    assert_eq!(panel.customisation().state(), CustomisationState::Expanded);
+fn open() -> Customisation {
+    let mut c = Customisation::default();
+    c.set_rows(&rows());
+    c.open_under(1, 3);
+    c
 }
 
-/// The panel's layout where it stands now.
-fn placed(panel: &ModSelect, l: &ModSelectLayout) -> CustomisationLayout {
-    l.customise.at(
-        panel.snapshot().customise.origin,
-        panel.customisation().rows().len(),
-    )
+#[test]
+fn the_rows_take_their_room_and_a_header_none() {
+    let m = ModMock::DEFAULT;
+    assert_eq!(settings_height(&[header()], &m), 0.0);
+    let height = settings_height(&rows(), &m);
+    let expected = m.setting_pad_top
+        + m.setting_number_height
+        + 2.0 * m.setting_line_height
+        + m.setting_pad_bottom;
+    assert!((height - expected).abs() < 1e-4);
+    let l = layout();
+    let rows = rows();
+    assert_eq!(l.row_rect(&rows, 0).height, 0.0);
+    let number = l.row_rect(&rows, 1);
+    let toggle = l.row_rect(&rows, 2);
+    assert!((toggle.y - (number.y + number.height)).abs() < 1e-4);
+    assert!(number.height > toggle.height);
+    // All inside the area.
+    let choice = l.row_rect(&rows, 3);
+    assert!(choice.y + choice.height <= l.area.y + l.area.height + 1e-3);
+    assert!(number.x > l.area.x && number.x + number.width < l.area.x + l.area.width);
 }
 
-fn far() -> I {
-    I::PointerMove { x: 5.0, y: 700.0 }
+#[test]
+fn it_opens_under_a_tile_with_the_first_setting_selected() {
+    let c = open();
+    assert!(c.is_expanded());
+    assert_eq!(c.open_tile(), Some((1, 3)));
+    assert_eq!(c.selected(), 1);
+    assert_eq!(c.snapshot().open_tile(), Some((1, 3)));
+    // Without settings it does not open, and losing them closes it.
+    let mut empty = Customisation::default();
+    empty.set_rows(&[header()]);
+    empty.open_under(0, 0);
+    assert!(!empty.is_expanded());
+    let mut c = open();
+    c.set_rows(&[header()]);
+    assert!(!c.is_expanded());
 }
 
-/// Numbers carry float noise from the slider's grid; the application rounds them.
-fn r(action: Option<ModSelectAction>) -> Option<ModSelectAction> {
-    match action {
-        Some(ModSelectAction::SetSetting {
-            row,
-            value: SettingValue::Number(n),
-        }) => set(row, SettingValue::Number((n * 10.0).round() / 10.0)),
-        other => other,
+#[test]
+fn arrows_pick_rows_and_change_them() {
+    let l = layout();
+    let mut c = open();
+    match c.key(I::Right, &l) {
+        Some(Some(ModSelectAction::SetSetting {
+            row: 1,
+            value: SettingValue::Number(v),
+        })) => assert!((v - 5.1).abs() < 1e-9, "{v}"),
+        other => panic!("{other:?}"),
     }
-}
-
-fn set(row: usize, value: SettingValue) -> Option<ModSelectAction> {
-    Some(ModSelectAction::SetSetting { row, value })
-}
-
-#[test]
-fn nothing_opens_without_a_setting() {
-    let l = layout();
-    let mut empty = ModSelect::new([&["EZ"], &[], &[], &[], &[]]);
-    empty.open();
-    empty.set_setting_rows(&[header()]);
-    empty.open_customisation_at(400.0, 200.0);
-    assert!(!empty.customisation().is_expanded());
-    empty.input(I::ToggleCustomisation, &l);
-    assert!(!empty.customisation().is_expanded());
-    assert!(!empty.snapshot().customise.is_enabled());
-    // Nor while the mod select is closed.
-    let mut closed = panel();
-    closed.close();
-    closed.open_customisation_at(400.0, 200.0);
-    assert!(!closed.customisation().is_expanded());
-}
-
-#[test]
-fn rows_without_settings_collapse_the_panel() {
-    let mut p = panel();
-    open(&mut p);
-    p.set_setting_rows(&[header()]);
-    assert!(!p.customisation().is_expanded());
-}
-
-#[test]
-fn the_pointer_wandering_off_does_not_collapse_it() {
-    let l = layout();
-    let mut p = panel();
-    open(&mut p);
-    p.input(far(), &l);
-    assert!(p.customisation().is_expanded());
-}
-
-#[test]
-fn right_click_on_a_tile_asks_for_that_mods_settings() {
-    let l = layout();
-    let mut p = panel();
-    let [x, y] = l.tile_rect(0, 1).centre();
+    c.key(I::Down, &l);
+    assert_eq!(c.selected(), 2);
     assert_eq!(
-        p.input(I::SecondaryPress { x, y }, &l),
-        Some(ModSelectAction::Settings {
-            column: 0,
-            index: 1,
-            x,
-            y
-        })
+        c.key(I::Space, &l),
+        Some(Some(ModSelectAction::SetSetting {
+            row: 2,
+            value: SettingValue::Toggle(true)
+        }))
     );
-    // Nowhere near a tile: nothing.
-    assert_eq!(p.input(I::SecondaryPress { x: 2.0, y: 2.0 }, &l), None);
-    assert!(!p.customisation().is_expanded());
-}
-
-#[test]
-fn right_click_again_closes_the_open_panel() {
-    let l = layout();
-    let mut p = panel();
-    open(&mut p);
-    let [x, y] = placed(&p, &l).row_rect(1).centre();
-    assert_eq!(p.input(I::SecondaryPress { x, y }, &l), None);
-    assert!(!p.customisation().is_expanded());
-    // Also over a tile, and the mod select itself stays.
-    open(&mut p);
-    let [x, y] = l.tile_rect(0, 0).centre();
-    assert_eq!(p.input(I::SecondaryPress { x, y }, &l), None);
-    assert!(!p.customisation().is_expanded());
-    assert!(p.is_open());
-}
-
-#[test]
-fn the_panel_opens_at_the_pointer_and_stays_in_the_window() {
-    let l = layout();
-    let mut p = panel();
-    p.open_customisation_at(300.0, 90.0);
-    let at = placed(&p, &l);
-    assert_eq!((at.header.x, at.header.y), (300.0, 90.0));
-    // Opened in a corner, it is moved to lie inside the window.
-    p.open_customisation_at(1270.0, 715.0);
-    let inside = placed(&p, &l);
-    let panel_rect = inside.panel(6);
-    assert!(panel_rect.x + panel_rect.width <= 1280.0);
-    assert!(panel_rect.y + panel_rect.height <= 720.0);
-    assert!(panel_rect.x >= 0.0 && panel_rect.y >= 0.0);
-}
-
-#[test]
-fn dragging_the_header_moves_the_panel() {
-    let l = layout();
-    let mut p = panel();
-    open(&mut p);
-    let start = placed(&p, &l);
-    let (hx, hy) = (start.header.x + 30.0, start.header.y + 5.0);
-    assert_eq!(p.input(I::PointerPress { x: hx, y: hy }, &l), None);
-    assert!(p.snapshot().customise.moving);
-    p.input(
-        I::PointerMove {
-            x: hx - 100.0,
-            y: hy + 40.0,
-        },
-        &l,
-    );
-    let moved = placed(&p, &l);
-    assert_eq!(moved.header.x, start.header.x - 100.0);
-    assert_eq!(moved.header.y, start.header.y + 40.0);
-    // The panel stays open and a release lets go.
-    p.input(I::PointerRelease, &l);
-    assert!(!p.snapshot().customise.moving);
-    assert!(p.customisation().is_expanded());
-    p.input(
-        I::PointerMove {
-            x: hx - 500.0,
-            y: hy,
-        },
-        &l,
-    );
-    assert_eq!(placed(&p, &l), moved);
-}
-
-#[test]
-fn the_panel_cannot_be_dragged_out_of_the_window() {
-    let l = layout();
-    let mut p = panel();
-    open(&mut p);
-    let start = placed(&p, &l);
-    p.input(
-        I::PointerPress {
-            x: start.header.x + 5.0,
-            y: start.header.y + 5.0,
-        },
-        &l,
-    );
-    p.input(
-        I::PointerMove {
-            x: -5000.0,
-            y: -5000.0,
-        },
-        &l,
-    );
-    let at = placed(&p, &l);
-    assert!(at.header.x >= 0.0 && at.header.y >= 0.0);
-}
-
-#[test]
-fn reopening_forgets_where_the_panel_was_dragged() {
-    let l = layout();
-    let mut p = panel();
-    open(&mut p);
-    let start = placed(&p, &l);
-    p.input(
-        I::PointerPress {
-            x: start.header.x + 5.0,
-            y: start.header.y + 5.0,
-        },
-        &l,
-    );
-    p.input(
-        I::PointerMove {
-            x: start.header.x + 205.0,
-            y: start.header.y + 105.0,
-        },
-        &l,
-    );
-    p.input(I::PointerRelease, &l);
-    assert_ne!(placed(&p, &l), start);
-    p.input(I::Back, &l);
-    assert!(!p.customisation().is_expanded());
-    open(&mut p);
-    assert_eq!(placed(&p, &l), start);
-}
-
-#[test]
-fn tab_opens_at_the_pointer_or_the_top_right() {
-    let l = layout();
-    let mut p = panel();
-    p.input(I::ToggleCustomisation, &l);
-    assert_eq!(placed(&p, &l), l.customise);
-    p.input(I::ToggleCustomisation, &l);
-    assert!(!p.customisation().is_expanded());
-    p.input(I::PointerMove { x: 100.0, y: 90.0 }, &l);
-    p.input(I::ToggleCustomisation, &l);
-    assert_eq!(placed(&p, &l).origin(), (100.0, 90.0));
-}
-
-#[test]
-fn dragging_a_slider_works_in_the_floating_panel() {
-    let l = layout();
-    let mut p = panel();
-    open(&mut p);
-    let at = placed(&p, &l);
-    let hit = at.slider(&at.row_rect(1)).hit;
-    let action = p.input(
-        I::PointerPress {
-            x: hit.x + hit.width * 0.25,
-            y: hit.y + 2.0,
-        },
-        &l,
-    );
-    assert_eq!(action, set(1, SettingValue::Number(2.5)));
-    let action = p.input(
-        I::PointerMove {
-            x: hit.x + hit.width * 0.75,
-            y: 700.0,
-        },
-        &l,
-    );
-    assert_eq!(action, set(1, SettingValue::Number(7.5)));
-    p.input(I::PointerRelease, &l);
-    assert!(p.customisation().is_expanded());
-}
-
-#[test]
-fn clicking_outside_collapses_without_toggling_a_tile() {
-    let l = layout();
-    let mut p = panel();
-    open(&mut p);
-    let [x, y] = l.tile_rect(0, 0).centre();
-    assert_eq!(p.input(I::PointerPress { x, y }, &l), None);
-    assert!(!p.customisation().is_expanded());
-    // Now the tiles answer again.
+    c.key(I::Down, &l);
     assert_eq!(
-        p.input(I::PointerPress { x, y }, &l),
-        Some(ModSelectAction::Toggle {
-            column: 0,
-            index: 0
-        })
+        c.key(I::Left, &l),
+        Some(Some(ModSelectAction::SetSetting {
+            row: 3,
+            value: SettingValue::Choice(2)
+        }))
     );
-}
-
-#[test]
-fn back_collapses_first_and_closes_second() {
-    let l = layout();
-    let mut p = panel();
-    open(&mut p);
-    assert_eq!(p.input(I::Back, &l), None);
-    assert!(p.is_open());
-    assert!(!p.customisation().is_expanded());
-    p.input(I::Back, &l);
-    assert!(!p.is_open());
-}
-
-#[test]
-fn the_expanded_panel_takes_the_mod_keys() {
-    let l = layout();
-    let mut p = panel();
-    p.input(I::ToggleCustomisation, &l);
+    // Up skips the header and stops at the first setting.
+    c.key(I::Up, &l);
+    c.key(I::Up, &l);
+    c.key(I::Up, &l);
+    assert_eq!(c.selected(), 1);
     assert_eq!(
-        p.input(
+        c.key(I::ResetSetting, &l),
+        Some(Some(ModSelectAction::ResetSetting { row: 1 }))
+    );
+    // Keys the settings do not take go to the panel.
+    assert_eq!(
+        c.key(
             I::ModHotkey {
                 column: 0,
                 index: 0
@@ -356,130 +155,62 @@ fn the_expanded_panel_takes_the_mod_keys() {
         ),
         None
     );
-    assert_eq!(p.input(I::DeselectMods, &l), None);
-    let [x, y] = l.tile_rect(0, 0).centre();
-    p.input(I::PointerMove { x, y }, &l);
-    assert_eq!(p.snapshot().hover, None);
+    assert_eq!(c.key(I::Back, &l), None);
 }
 
 #[test]
-fn up_and_down_select_rows_and_skip_headers() {
+fn closed_settings_take_no_keys() {
     let l = layout();
-    let mut p = panel();
-    p.input(I::ToggleCustomisation, &l);
-    assert_eq!(p.customisation().selected(), 1);
-    p.input(I::Down, &l);
-    p.input(I::Down, &l);
-    assert_eq!(p.customisation().selected(), 3);
-    p.input(I::Down, &l);
-    assert_eq!(p.customisation().selected(), 5);
-    p.input(I::Down, &l);
-    assert_eq!(p.customisation().selected(), 5);
-    for _ in 0..5 {
-        p.input(I::Up, &l);
+    let mut c = Customisation::default();
+    c.set_rows(&rows());
+    assert_eq!(c.key(I::Right, &l), None);
+}
+
+#[test]
+fn the_pointer_drags_a_slider_and_flips_a_toggle() {
+    let l = layout();
+    let mut c = open();
+    let rows = rows();
+    let slider = l.slider(&l.row_rect(&rows, 1));
+    let start = (slider.track.x, slider.track.y + slider.track.height / 2.0);
+    match c.press(start.0, start.1, &l) {
+        Some(ModSelectAction::SetSetting {
+            row: 1,
+            value: SettingValue::Number(v),
+        }) => assert!(v.abs() < 1e-9, "{v}"),
+        other => panic!("{other:?}"),
     }
-    assert_eq!(p.customisation().selected(), 1);
-}
-
-#[test]
-fn left_and_right_step_numbers_flip_toggles_and_cycle_choices() {
-    let l = layout();
-    let mut p = panel();
-    p.input(I::ToggleCustomisation, &l);
-    assert_eq!(r(p.input(I::Right, &l)), set(1, SettingValue::Number(5.1)));
-    assert_eq!(r(p.input(I::Left, &l)), set(1, SettingValue::Number(5.0)));
-    assert_eq!(r(p.input(I::Left, &l)), set(1, SettingValue::Number(4.9)));
-    p.input(I::Down, &l);
-    assert_eq!(p.input(I::Right, &l), set(2, SettingValue::Toggle(true)));
-    assert_eq!(p.input(I::Left, &l), set(2, SettingValue::Toggle(false)));
-    assert_eq!(p.input(I::Activate, &l), set(2, SettingValue::Toggle(true)));
-    assert_eq!(p.input(I::Space, &l), set(2, SettingValue::Toggle(false)));
-    p.input(I::Down, &l);
-    assert_eq!(p.input(I::Right, &l), set(3, SettingValue::Choice(1)));
-    assert_eq!(p.input(I::Space, &l), set(3, SettingValue::Choice(2)));
-    assert_eq!(p.input(I::Right, &l), set(3, SettingValue::Choice(0)));
-    assert_eq!(p.input(I::Left, &l), set(3, SettingValue::Choice(2)));
-}
-
-#[test]
-fn a_number_stops_at_its_bounds() {
-    let l = layout();
-    let mut p = panel();
-    p.set_setting_rows(&[header(), number(10.0)]);
-    p.input(I::ToggleCustomisation, &l);
-    assert_eq!(p.input(I::Right, &l), None);
-    assert_eq!(r(p.input(I::Left, &l)), set(1, SettingValue::Number(9.9)));
-}
-
-#[test]
-fn delete_resets_the_selected_row() {
-    let l = layout();
-    let mut p = panel();
-    p.input(I::ToggleCustomisation, &l);
-    assert_eq!(
-        p.input(I::ResetSetting, &l),
-        Some(ModSelectAction::ResetSetting { row: 1 })
-    );
-}
-
-#[test]
-fn clicks_change_rows_and_select_them() {
-    let l = layout();
-    let mut p = panel();
-    open(&mut p);
-    let at = placed(&p, &l);
-    let [x, y] = at.row_rect(2).centre();
-    assert_eq!(
-        p.input(I::PointerPress { x, y }, &l),
-        set(2, SettingValue::Toggle(true))
-    );
-    assert_eq!(p.customisation().selected(), 2);
-    let [x, y] = at.row_rect(3).centre();
-    assert_eq!(
-        p.input(I::PointerPress { x, y }, &l),
-        set(3, SettingValue::Choice(1))
-    );
-    // A header does nothing.
-    let [x, y] = at.row_rect(0).centre();
-    assert_eq!(p.input(I::PointerPress { x, y }, &l), None);
-    assert!(p.customisation().is_expanded());
-}
-
-#[test]
-fn the_wheel_scrolls_and_the_selection_stays_in_view() {
-    let l = layout();
-    let mut p = ModSelect::new([&["EZ"], &[], &[], &[], &[]]);
-    p.open();
-    let many: Vec<SettingRow> = (0..MAX_SETTING_ROWS).map(|_| toggle(false)).collect();
-    p.set_setting_rows(&many);
-    p.input(I::ToggleCustomisation, &l);
-    let visible = l.customise.visible_rows(MAX_SETTING_ROWS);
-    assert!(visible < MAX_SETTING_ROWS);
-    p.input(I::Scroll { lines: 3.0 }, &l);
-    assert_eq!(p.snapshot().customise.first, 3);
-    p.input(I::Scroll { lines: -10.0 }, &l);
-    assert_eq!(p.snapshot().customise.first, 0);
-    for _ in 0..visible + 2 {
-        p.input(I::Down, &l);
+    assert!(c.is_dragging());
+    let end = slider.track.x + slider.track.width;
+    match c.pointer_move(end, start.1, Some(&l)) {
+        Some(ModSelectAction::SetSetting {
+            row: 1,
+            value: SettingValue::Number(v),
+        }) => assert!((v - 10.0).abs() < 1e-9, "{v}"),
+        other => panic!("{other:?}"),
     }
-    let c = p.snapshot().customise;
-    assert!(c.selected >= c.first && c.selected < c.first + visible);
+    c.release();
+    assert!(!c.is_dragging());
+    let [x, y] = l.row_rect(&rows, 2).centre();
+    assert_eq!(
+        c.press(x, y, &l),
+        Some(ModSelectAction::SetSetting {
+            row: 2,
+            value: SettingValue::Toggle(true)
+        })
+    );
+    assert_eq!(c.selected(), 2);
+    // Outside the rows: nothing.
+    assert_eq!(c.press(0.0, 0.0, &l), None);
 }
 
 #[test]
-fn rows_past_the_capacity_are_dropped() {
-    let mut p = panel();
-    let many = vec![toggle(false); MAX_SETTING_ROWS + 8];
-    p.set_setting_rows(&many);
-    assert_eq!(p.customisation().rows().len(), MAX_SETTING_ROWS);
-}
-
-#[test]
-fn closing_the_mod_select_collapses_the_panel() {
+fn hovering_follows_the_rows() {
     let l = layout();
-    let mut p = panel();
-    open(&mut p);
-    p.input(I::ToggleMods, &l);
-    assert!(!p.is_open());
-    assert!(!p.customisation().is_expanded());
+    let mut c = open();
+    let [x, y] = l.row_rect(&rows(), 3).centre();
+    c.pointer_move(x, y, Some(&l));
+    assert_eq!(c.snapshot().hover, Some(3));
+    c.pointer_move(x, y, None);
+    assert_eq!(c.snapshot().hover, None);
 }
