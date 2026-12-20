@@ -103,8 +103,9 @@ use scale_motion::ScaleMotion;
 mod keybinds;
 pub(crate) mod language;
 mod menu_music;
+pub(crate) mod mod_panel;
 mod mod_presets;
-mod mod_settings;
+pub(crate) mod mod_settings;
 pub mod next_track;
 pub mod queue;
 mod scale_motion;
@@ -191,6 +192,7 @@ const KEY_ENTER: u16 = 40;
 const KEY_ESCAPE: u16 = 41;
 const KEY_A: u16 = 4;
 const KEY_C: u16 = 6;
+const KEY_F: u16 = 9;
 const KEY_R: u16 = 21;
 const KEY_V: u16 = 25;
 const KEY_X: u16 = 27;
@@ -302,7 +304,7 @@ pub fn mod_columns(profile: RulesProfile) -> ModColumns {
 }
 
 /// The panel's mods with default settings, by column and tile, for `profile`.
-fn mod_templates(profile: RulesProfile) -> Vec<Vec<Mod>> {
+pub(crate) fn mod_templates(profile: RulesProfile) -> Vec<Vec<Mod>> {
     mod_columns(profile)
         .iter()
         .map(|c| c.iter().map(|a| Mod::from_acronym(a)).collect())
@@ -508,6 +510,10 @@ pub struct ShellState {
     /// What the filter boxes of `song_layout` were fitted for (ADR-0237).
     filter_fit: Option<FilterFit>,
     chip_fit: Option<ChipFit>,
+    /// The scale and language the mod panel's tiles were measured in (ADR-0242).
+    mod_fit: Option<(u32, u64)>,
+    /// The skin the mod panel's save form was last told is in use (ADR-0242).
+    skin_in_use: Option<Option<String>>,
     results_layout: ResultsLayout,
     /// The skin builder's layout (ADR-0193).
     builder_layout: slam_ui::skin_builder::BuilderLayout,
@@ -689,6 +695,8 @@ pub struct ShellState {
     /// The mods of each pinned preset, parsed once so that comparing them with the
     /// selection allocates nothing (ADR-0175).
     preset_mods: Vec<Vec<Mod>>,
+    /// The skin each preset keeps, by position (ADR-0242).
+    preset_skins: Vec<Option<String>>,
     /// The mod select's selection being built on a toggle; kept for its capacity.
     mod_buffer: Vec<Mod>,
     /// What the mod speed hotkeys remember of the selection.
@@ -818,6 +826,8 @@ impl ShellState {
                 .with_mod_columns(&mod_columns(RulesProfile::default())),
             filter_fit: None,
             chip_fit: None,
+            mod_fit: None,
+            skin_in_use: None,
             results_layout: ResultsLayout::new(width, height, &theme),
             builder_layout: slam_ui::skin_builder::BuilderLayout::new(width, height, &theme),
             builder_link: crate::skin_builder::BuilderLink::none(),
@@ -913,6 +923,7 @@ impl ShellState {
             selected_mods: ModSet::new(Vec::with_capacity(SELECTED_MODS_CAPACITY))
                 .unwrap_or_default(),
             preset_mods: Vec::new(),
+            preset_skins: Vec::new(),
             rules: RulesProfile::default(),
             mod_templates: mod_templates(RulesProfile::default()),
             mod_buffer: Vec::with_capacity(SELECTED_MODS_CAPACITY),
@@ -964,6 +975,8 @@ impl ShellState {
         };
         // The default layout's results section, so that the first ticks do not read it.
         state.follow_results_section();
+        state.song_select.mods_mut().set_theme(&state.theme);
+        state.sync_mod_tiles();
         state
     }
 
@@ -1103,6 +1116,9 @@ impl ShellState {
             .unwrap_or_default();
         let (statistics, scores) = (read.statistics, read.scores);
         self.beat_timing = read.timing;
+        self.song_select
+            .mods_mut()
+            .set_effect(slam_ui::song_select::ModEffect::default());
         let (set, difficulty) = selected?;
         let file = self.files.get(set)?.get(difficulty)?;
         let base = Difficulty {
@@ -1116,6 +1132,7 @@ impl ShellState {
         };
         let shown = adjusted_display_difficulty(base, &self.selected_mods);
         let rate = self.selected_mods.rate().rate;
+        self.sync_mod_effect((set, difficulty), base, shown, statistics.as_ref());
         Some(BeatmapDetails {
             circle_size: shown.circle_size,
             approach_rate: shown.approach_rate,
@@ -1314,6 +1331,7 @@ impl ShellState {
     pub fn with_skins(mut self, mut skins: Vec<String>) -> ShellState {
         self.rows.swap_skins(&mut skins);
         self.measure_pin_menu();
+        self.sync_presets();
         self
     }
 
@@ -1432,6 +1450,10 @@ impl ShellState {
             SongSelectLayout::new(width, height, &self.theme).with_mod_columns(&mod_columns(rules));
         self.filter_fit = None;
         self.chip_fit = None;
+        self.mod_fit = None;
+        self.skin_in_use = None;
+        self.song_select.mods_mut().set_theme(&self.theme);
+        self.sync_presets();
         let offered = rules.offered_mods(&self.selected_mods);
         if offered != self.selected_mods {
             self.selected_mods.apply_selection(offered.mods());
@@ -1838,38 +1860,53 @@ impl ShellState {
         let total = multipliers::set_multiplier(&self.selected_mods, &difficulty);
         self.song_select.mods_mut().set_total_multiplier(total);
         let after = self.song_select.mods().active_flags();
-        if before != after {
-            self.song_select.mods_mut().collapse_customisation();
-        }
+        self.sync_mod_tiles();
         self.rebuild_setting_rows();
         self.sync_pinned();
         if before == after {
             return;
         }
-        let configure = columns.iter().enumerate().any(|(c, acronyms)| {
-            acronyms.iter().enumerate().any(|(i, acronym)| {
+        // A mod that needs configuring opens its settings as it comes on (ADR-0242).
+        let configure = columns.iter().enumerate().find_map(|(c, acronyms)| {
+            acronyms.iter().enumerate().find_map(|(i, acronym)| {
                 let new = (after[c] & !before[c]) >> i & 1 != 0;
-                new && self
+                (new && self
                     .selected_mods
                     .get(acronym)
-                    .is_some_and(Mod::requires_configuration)
+                    .is_some_and(Mod::requires_configuration))
+                .then_some((c, i))
             })
         });
-        if configure {
-            self.song_select.mods_mut().expand_customisation_by_mod();
+        if let Some((c, i)) = configure {
+            self.open_mod_settings(c, i);
         }
     }
 
-    /// Gives the settings panel the rows of the selected mods, with the beatmap values of
-    /// the selected difficulty.
+    /// Gives the open settings the rows of their mod, with the beatmap values of the
+    /// selected difficulty.
     fn rebuild_setting_rows(&mut self) {
+        let mods = self.song_select.mods();
+        let open = mods
+            .customisation()
+            .open_tile()
+            .filter(|_| mods.customisation().is_expanded())
+            .and_then(|(c, i)| mods.columns()[c].get(i).copied());
+        self.build_setting_rows(open);
+    }
+
+    /// Gives the settings the rows of the selected mod `acronym` (none: no rows).
+    fn build_setting_rows(&mut self, acronym: Option<&str>) {
         self.setting_rows_for = Some(self.rows_key());
         let file = self
             .song_select
             .selected()
             .and_then(|(set, difficulty)| self.files.get(set)?.get(difficulty));
-        self.setting_rows
-            .build(&self.selected_mods, &self.slider_bounds, file);
+        self.setting_rows.build(
+            &self.selected_mods,
+            Some(acronym.unwrap_or("")),
+            &self.slider_bounds,
+            file,
+        );
         self.song_select
             .mods_mut()
             .set_setting_rows(self.setting_rows.rows());
@@ -2712,6 +2749,8 @@ impl ShellState {
             .with_mod_columns(&mod_columns(self.rules));
         self.filter_fit = None;
         self.chip_fit = None;
+        self.mod_fit = None;
+        self.song_select.mods_mut().set_theme(&self.theme);
         self.lay_out_results();
         self.settings_layout = panel_layout(width, height, &self.theme);
         self.builder_layout = slam_ui::skin_builder::BuilderLayout::new(width, height, &self.theme);
@@ -3094,6 +3133,10 @@ impl ShellState {
                 KEY_F4 => return Some(ScreenInput::ApproachRate(APPROACH_RATE_STEP)),
                 // Ctrl+F5 rescans the library; F5 alone is the frame counter's hotkey.
                 KEY_F5 => return Some(ScreenInput::Rescan),
+                // Ctrl+F gives the open mod panel's search the keys (ADR-0242).
+                KEY_F if self.song_select.mods().is_open() => {
+                    return Some(ScreenInput::Common(SongSelectInput::Find));
+                }
                 _ => {}
             }
         }
@@ -3138,7 +3181,9 @@ impl ShellState {
                 KEY_BACKSPACE
                     if ctrl
                         && (self.settings_open()
-                            || (song_select && !self.song_select.query().is_empty())) =>
+                            || (song_select
+                                && (!self.song_select.query().is_empty()
+                                    || self.song_select.mods().is_typing()))) =>
                 {
                     SongSelectInput::EraseWord
                 }
@@ -3981,7 +4026,7 @@ impl ShellState {
                             None
                         }
                         Some(SongSelectAction::ApplyPreset(index)) => {
-                            self.apply_preset(index);
+                            self.apply_preset(index, now_ns);
                             None
                         }
                         Some(SongSelectAction::RemovePreset(index)) => {
@@ -3989,16 +4034,23 @@ impl ShellState {
                             None
                         }
                         Some(SongSelectAction::PinPreset) => {
-                            self.pin_preset();
+                            self.pin_preset(now_ns);
                             None
                         }
-                        Some(SongSelectAction::ModSettings {
-                            column,
-                            index,
-                            x,
-                            y,
-                        }) => {
-                            self.show_mod_settings(column, index, (x, y));
+                        Some(SongSelectAction::RemovePresetSkin(index)) => {
+                            self.remove_preset_skin(index);
+                            None
+                        }
+                        Some(SongSelectAction::UpdatePreset(index)) => {
+                            self.update_preset(index);
+                            None
+                        }
+                        Some(SongSelectAction::ModSettings { column, index }) => {
+                            self.show_mod_settings(column, index);
+                            None
+                        }
+                        Some(SongSelectAction::RandomMods) => {
+                            self.random_mods();
                             None
                         }
                         Some(SongSelectAction::SetModSetting { row, value }) => {
@@ -4123,6 +4175,16 @@ impl ShellState {
         }
         snapshot.intro = self.intro.and_then(|intro| intro.snapshot(now_ns));
         self.refit_song_filters();
+        self.refit_mod_panel();
+        self.sync_skin_in_use();
+        // Delete in a preset's menu, held to the end, removes it (ADR-0242).
+        let hold_ms = self.live_settings().gameplay.hold_to_confirm_ms;
+        let mods = self.song_select.mods_mut();
+        mods.set_hold_ms(hold_ms);
+        if let Some(slam_ui::song_select::ModSelectAction::RemovePreset(index)) = mods.tick(now_ns)
+        {
+            self.remove_preset(index);
+        }
         self.song_select.tick(now_ns, &self.song_layout);
         self.sync_song_search();
         // The star thread calculates what is in view first (ADR-0134).
@@ -7210,7 +7272,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         },
                     );
                     // The mod panel over the list's texts (ADR-0152).
-                    // The floating mod settings over the panel (ADR-0177).
+                    // A preset's menu over the panel (ADR-0242).
                     // The corner logo over the list's texts (ADR-0186).
                     let splits = [split.logo, split.panel, split.popup];
                     for (shapes_at, text_at) in splits.into_iter().flatten() {

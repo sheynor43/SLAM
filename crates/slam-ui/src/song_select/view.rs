@@ -19,10 +19,7 @@ use slam_render::upload::TextureHandle;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
 use super::info_panel::InfoPanel;
-use super::mod_select::{
-    CustomisationState, MAX_COLUMNS, MAX_SETTING_ROWS, MultiplierTone, SettingRowKind, TileDetail,
-    TileDetails, TileMultipliers, push_multiplier,
-};
+use super::mod_select::{MAX_COLUMNS, TileDetail, TileDetails, push_multiplier};
 use super::{
     FooterButton, FooterState, MAX_VISIBLE_ROWS, ModColumns, ModSelectSnapshot, Row, SearchQuery,
     SongList, SongSelectLayout, SongSelectSnapshot, SongSelectStatus, Thumbs, can_choose_folder,
@@ -33,14 +30,10 @@ use crate::screen::Pose;
 use crate::settings_screen::icons::Icon;
 use crate::theme::{Theme, faded};
 use crate::widgets::Look;
-use crate::widgets::ToggleLayout;
 
 pub(super) const ELLIPSIS: char = '\u{2026}';
 /// Bytes reserved up front in every text buffer.
 pub(super) const TEXT_CAPACITY: usize = 256;
-/// How much of its colour a dimmed element keeps: the mod tiles under the expanded settings
-/// panel, an inactive panel header.
-const DIMMED: f32 = 0.35;
 /// Thumbnails whose fade-in start is remembered: the memory cache's size (ADR-0127).
 pub(crate) const FADES: usize = 64;
 
@@ -79,11 +72,6 @@ impl Ghost {
 }
 /// How much of the accent a thumbnail's placeholder shows.
 const PLACEHOLDER_ALPHA: f32 = 0.25;
-/// What the settings values are made of; asked for up front.
-/// Room for a tile's "1.12x".
-const MULTIPLIER_CAPACITY: usize = 16;
-
-const VALUE_CHARS: &str = "0123456789.-x";
 
 /// Where a frame's quads divide into layers drawn one over the other: each is the count of
 /// shapes and of glyph quads so far (ADR-0152, ADR-0177).
@@ -93,7 +81,7 @@ pub struct Splits {
     pub logo: Option<(u32, u32)>,
     /// Under it the list and the footer; over it the mod select panel.
     pub panel: Option<(u32, u32)>,
-    /// Under it the panel; over it the floating settings panel.
+    /// Under it the mod select panel; over it a preset's menu (ADR-0242).
     pub popup: Option<(u32, u32)>,
 }
 
@@ -137,6 +125,8 @@ pub struct SongSelectLabels {
     pub mod_texts: [Vec<(String, String)>; MAX_COLUMNS],
     /// The acronyms of the panel's columns: the same as [`super::ModSelect::new`] gets.
     pub mod_columns: ModColumns,
+    /// The mod select panel's own texts (ADR-0242).
+    pub mod_panel: super::ModPanelLabels,
     /// The names before the selected difficulty's details.
     pub details: DetailLabels,
     /// The filter row under the search line.
@@ -306,12 +296,6 @@ fn rank_index(rank: [u8; 2]) -> Option<usize> {
     RANKS.iter().position(|style| style.names.contains(&&rank))
 }
 
-/// The text of one visible settings row's number, laid out again only when it changes.
-struct ValueSlot {
-    shown: Option<(u64, u8)>,
-    line: Line,
-}
-
 /// The draw side of [`super::SongSelect`].
 pub struct SongSelectView {
     theme: Theme,
@@ -363,26 +347,10 @@ pub struct SongSelectView {
     search_type: crate::typing::TypeFeedback,
     search_placeholder: Line,
     search_no_matches: Line,
-    mods_title: Line,
     /// The footer's Mods label: the size of the other buttons' (ADR-0210).
     footer_mods: Line,
-    mods_hint: Line,
-    /// "Score multiplier 1.12x" of the selection, and the multipliers shown on the tiles.
-    mods_multiplier: Line,
-    mods_multiplier_label: String,
-    tile_multipliers: Vec<Vec<Line>>,
-    /// What the multiplier lines were written for.
-    multipliers_for: Option<(TileMultipliers, f64)>,
-    mod_column_titles: [Line; MAX_COLUMNS],
-    customise_title: Line,
-    setting_lines: Vec<(&'static str, Line)>,
-    value_slots: Vec<ValueSlot>,
-    value_charset: Line,
-    /// The acronym of every tile, by column.
-    mod_tiles: Vec<Vec<Line>>,
-    /// Each tile's name and description, fitted to the tile; `mod_texts` keeps them whole.
-    mod_names: Vec<Vec<(Line, Line)>>,
-    mod_texts: [Vec<(String, String)>; MAX_COLUMNS],
+    /// The mod select panel's texts (ADR-0242).
+    mod_panel: super::mod_view::ModPanelView,
     /// "Mods: HD DT" under the list, for the flags it was written for.
     mods_selected: Line,
     mods_selected_for: Option<([u16; MAX_COLUMNS], TileDetails, u64)>,
@@ -649,7 +617,7 @@ impl SongSelectView {
             mapped_by: Line::new(&labels.details.mapped_by),
             rank_lines: RANKS.each_ref().map(|style| Line::new(style.letters)),
             plus_lines: std::array::from_fn(|n| Line::new(&format!("+{}", n + 1))),
-            presets: (0..super::MAX_PRESETS)
+            presets: (0..super::footer::MAX_PRESETS)
                 .map(|_| {
                     let mut line = Line::new("");
                     line.text.reserve(TEXT_CAPACITY);
@@ -666,47 +634,8 @@ impl SongSelectView {
             search_type: crate::typing::TypeFeedback::new(),
             search_placeholder: Line::new(&labels.search_placeholder),
             search_no_matches: Line::new(&labels.search_no_matches),
-            mods_title: Line::new(&labels.mods_title),
             footer_mods: Line::new(&labels.mods_title),
-            mods_hint: Line::new(&labels.mods_hint),
-            mods_multiplier: Line::new(""),
-            mods_multiplier_label: labels.mods_multiplier.clone(),
-            tile_multipliers: labels
-                .mod_columns
-                .iter()
-                .map(|c| c.iter().map(|_| Line::new("")).collect())
-                .collect(),
-            multipliers_for: None,
-            mod_column_titles: std::array::from_fn(|i| Line::new(&labels.mod_column_titles[i])),
-            customise_title: Line::new(&labels.mods_customise),
-            setting_lines: labels
-                .setting_texts
-                .iter()
-                .map(|(key, text)| (*key, Line::new(text)))
-                .collect(),
-            value_slots: (0..MAX_SETTING_ROWS)
-                .map(|_| {
-                    let mut line = Line::new("");
-                    line.text.reserve(TEXT_CAPACITY);
-                    ValueSlot { shown: None, line }
-                })
-                .collect(),
-            value_charset: Line::new(VALUE_CHARS),
-            mod_tiles: labels
-                .mod_columns
-                .iter()
-                .map(|c| c.iter().map(|a| Line::new(a)).collect())
-                .collect(),
-            mod_names: labels
-                .mod_texts
-                .iter()
-                .map(|c| {
-                    c.iter()
-                        .map(|(name, desc)| (Line::new(name), Line::new(desc)))
-                        .collect()
-                })
-                .collect(),
-            mod_texts: labels.mod_texts.clone(),
+            mod_panel: super::mod_view::ModPanelView::new(labels),
             mods_selected: Line::new(""),
             mods_selected_for: None,
             mod_columns: labels.mod_columns,
@@ -739,10 +668,6 @@ impl SongSelectView {
         view.search.text.reserve(TEXT_CAPACITY);
         view.mods_selected.text.reserve(TEXT_CAPACITY);
         view.mods_count.text.reserve(8);
-        view.mods_multiplier.text.reserve(TEXT_CAPACITY);
-        for line in view.tile_multipliers.iter_mut().flatten() {
-            line.text.reserve(MULTIPLIER_CAPACITY);
-        }
         view.lay_out();
         view
     }
@@ -844,34 +769,15 @@ impl SongSelectView {
         self.search_for = None;
         self.filters
             .lay_out(&mut self.type_setter, &self.theme, &self.layout.filters);
-        let detail = self.theme.song_detail_size * scale;
-        self.type_setter.lay_out(&mut self.mods_hint, detail);
-        self.type_setter
-            .lay_out(&mut self.mods_title, self.theme.song_status_size * scale);
         self.type_setter.lay_out_face(
             &mut self.footer_mods,
             self.theme
                 .semibold_face(self.theme.song_mock.button_font * scale),
         );
-        for line in &mut self.mod_column_titles {
-            self.type_setter.lay_out(line, detail);
-        }
-        for line in self
-            .setting_lines
-            .iter_mut()
-            .map(|(_, line)| line)
-            .chain([&mut self.customise_title, &mut self.value_charset])
-        {
-            self.type_setter.lay_out(line, detail);
-        }
-        for slot in &mut self.value_slots {
-            slot.shown = None;
-        }
-        for line in self.mod_tiles.iter_mut().flatten() {
-            self.type_setter
-                .lay_out_face(line, self.theme.caption_face(scale));
-        }
-        self.multipliers_for = None;
+        let measure = self
+            .mod_panel
+            .lay_out(&mut self.type_setter, &self.theme, &self.layout.mods);
+        self.layout.mods.fit(&measure);
         self.mods_selected_for = None;
         // The ellipsis widths and the row slots depend on the scale and the window.
         let mut probe = Line::new(&ELLIPSIS.to_string());
@@ -889,26 +795,6 @@ impl SongSelectView {
         self.type_setter
             .lay_out_face(&mut probe, self.theme.note_face(scale));
         self.ellipsis[3] = probe.layout.width();
-        // A tile's name and description, cut to the room right of its switch (ADR-0152).
-        let tile = self.layout.mods.tile_rect(0, 0);
-        // The multiplier at the tile's right end takes room from the texts.
-        let multiplier_room = self.theme.note_size * scale * MULTIPLIER_ROOM_EMS;
-        let room = (tile.width - tile.height - mod_text_gap(&self.theme, scale) - multiplier_room)
-            .max(0.0);
-        for (lines, texts) in self.mod_names.iter_mut().zip(&self.mod_texts) {
-            for ((name, desc), (name_text, desc_text)) in lines.iter_mut().zip(texts) {
-                name.text.clone_from(name_text);
-                desc.text.clone_from(desc_text);
-                // Mod tile names are SemiBold (ADR-0174).
-                let caption = Face {
-                    weight: self.theme.semibold_weight,
-                    ..self.theme.caption_face(scale)
-                };
-                fit_face(&mut self.type_setter, name, caption, room, self.ellipsis[2]);
-                let note = self.theme.note_face(scale);
-                fit_face(&mut self.type_setter, desc, note, room, self.ellipsis[3]);
-            }
-        }
         let count = self.layout.viewport_rows().ceil() as usize + 2 + 2 * PREFILL_ROWS;
         self.slots.clear();
         self.slots.resize_with(count + GHOST_SLOTS, RowSlot::new);
@@ -948,31 +834,17 @@ impl SongSelectView {
             &self.search_edit.line,
             &self.search_placeholder,
             &self.search_no_matches,
-            &self.mods_title,
             &self.footer_mods,
-            &self.mods_hint,
             &self.mods_selected,
         ];
         let mods = self
-            .mod_column_titles
-            .iter()
-            .chain(self.mod_tiles.iter().flatten())
-            .chain(self.tile_multipliers.iter().flatten())
-            .chain([&self.mods_multiplier])
+            .mod_panel
+            .lines()
             .chain(&self.key_hints)
             .chain(&self.rank_lines)
             .chain(&self.plus_lines)
             .chain(&self.presets)
-            .chain(
-                self.mod_names
-                    .iter()
-                    .flatten()
-                    .flat_map(|(name, desc)| [name, desc]),
-            )
-            .chain([&self.customise_title, &self.value_charset])
-            .chain(self.info.lines())
-            .chain(self.setting_lines.iter().map(|(_, line)| line))
-            .chain(self.value_slots.iter().map(|slot| &slot.line));
+            .chain(self.info.lines());
         let rows = self
             .slots
             .iter()
@@ -1225,7 +1097,13 @@ impl SongSelectView {
 
         self.refresh_selected(&snapshot.mods, thumbs.now_ns);
         self.refresh_presets(&snapshot.presets, &snapshot.footer);
-        self.refresh_multipliers(&snapshot.mods);
+        self.mod_panel.refresh(
+            &mut self.type_setter,
+            &snapshot.mods,
+            &snapshot.presets,
+            snapshot.skin_in_use.as_ref(),
+            &self.layout.mods,
+        );
         if self.filters.refresh(
             &mut self.type_setter,
             &self.theme,
@@ -1245,12 +1123,9 @@ impl SongSelectView {
         // shown column with the most.
         let now = thumbs.now_ns;
         self.mods_slide.follow(snapshot.mods.open, now, &self.theme);
-        let shown_columns = (0..MAX_COLUMNS)
-            .filter(|&c| self.layout.mods.is_shown(c))
-            .count();
-        let last_delay = shown_columns.saturating_sub(1) as f32 * self.theme.mod_column_stagger_ms;
+        // The panel comes up whole, as the settings panel comes in (ADR-0242).
         let panel_back = self.mods_slide.visibility(now, 0.0, &self.theme);
-        let panel_columns = self.mods_slide.visibility(now, last_delay, &self.theme) > 0.0;
+        let panel_columns = panel_back > 0.0;
         self.info.refresh(
             &mut self.type_setter,
             &self.theme,
@@ -2189,7 +2064,9 @@ impl SongSelectView {
                 left(line, hint.x + pad, hint.y + hint.height / 2.0, theme.text);
                 place(hint_from, frame_parts[2]);
             }
-            // The footer bar slides up from below with the screen (ADR-0175).
+            // The footer bar slides up from below with the screen (ADR-0175); the open mod
+            // panel covers it, so it fades as the panel comes (ADR-0242).
+            layer.set(1.0 - panel_back);
             let footer_from = mark();
             let bar = layout.footer.bar;
             let up = (1.0 - footer_slide) * bar.height;
@@ -2476,7 +2353,7 @@ impl SongSelectView {
                 let limit = layout.logo_centre[0] - layout.logo_size * 0.5;
                 let height = buttons.back.height * 0.62;
                 let centre = buttons.back.y + buttons.back.height / 2.0 + up;
-                'pills: for (column, tiles) in self.mod_tiles.iter().enumerate() {
+                'pills: for (column, tiles) in self.mod_panel.acronyms().iter().enumerate() {
                     for (index, line) in tiles.iter().enumerate() {
                         if snapshot.mods.active[column] >> index & 1 == 0 {
                             continue;
@@ -2503,6 +2380,7 @@ impl SongSelectView {
                 }
             }
             place(footer_from, frame_parts[2]);
+            layer.set(1.0);
         }
         // The beating logo in the corner, over the list's texts and under the mod select
         // panel (ADR-0186).
@@ -2564,340 +2442,50 @@ impl SongSelectView {
             )
         });
         if panel {
-            // The backdrop, title, hint and settings fade; the columns slide (ADR-0152).
-            layer.set(panel_back);
-            // Down to the footer, which stays in reach (ADR-0175).
-            let full = Rect {
-                x: 0.0,
-                y: 0.0,
-                width,
-                height: layout.footer.bar.y,
+            // The panel over the screen (ADR-0242): the backdrop dims the screen as the
+            // panel rises from below, as the settings panel comes in from the left.
+            let mut painter = super::mod_view::Painter {
+                rect: &mut rect,
+                text: &mut left,
+                icon: &mut icon,
+                mark: &|| (shape_target.borrow().len(), target.borrow().0.len()),
+                clip: &mut |from: (usize, usize), top: f32, bottom: f32| {
+                    shape_target.borrow_mut().clip_y_from(from.0, top, bottom);
+                    target.borrow_mut().0.clip_y_from(from.1, top, bottom);
+                },
+                layer: &layer,
+                transform: &mut |from: (usize, usize),
+                                 map: &slam_render::sprite::Affine,
+                                 alpha: f32| {
+                    let tint = [1.0, 1.0, 1.0, alpha];
+                    shape_target.borrow_mut().transform_from(from.0, map, tint);
+                    target.borrow_mut().0.transform_from(from.1, map, tint);
+                },
             };
-            rect(&full, theme.mod_backdrop_fill, Look::Plain);
-            let panel = &layout.mods;
-            let centred = |line: &Line, area: &Rect| {
-                (
-                    area.x + (area.width - line.layout.width()) / 2.0,
-                    area.y + area.height / 2.0,
-                )
-            };
-            let (x, y) = centred(&self.mods_title, &panel.title);
-            left(&self.mods_title, x, y, theme.text);
-            if theme.hotkey_hints {
-                let (x, y) = centred(&self.mods_hint, &panel.hint);
-                left(&self.mods_hint, x, y, theme.disabled_text);
-            }
-            // The selection's score multiplier at the left of the title's row.
-            left(
-                &self.mods_multiplier,
-                panel.title.x,
-                panel.title.y + panel.title.height / 2.0,
-                tone_colour(theme, snapshot.mods.total_multiplier),
+            self.mod_panel.draw(
+                &mut painter,
+                &snapshot.mods,
+                &snapshot.presets,
+                &layout.mods,
+                theme,
+                panel_back,
+                now_ns,
             );
-            let custom = &snapshot.mods.customise;
-            let expanded = custom.state != CustomisationState::Collapsed;
-            let dim = if expanded { DIMMED } else { 1.0 };
-            let mut slot = 0;
-            for (column, titles) in self.mod_column_titles.iter().enumerate() {
-                if !panel.is_shown(column) {
-                    continue;
-                }
-                // Each column after the first a little later, from below and above in turn
-                // (ADR-0152, ADR-0167).
-                let direction = slide_direction(slot);
-                let delay = slot as f32 * theme.mod_column_stagger_ms;
-                slot += 1;
-                let shown = self.mods_slide.visibility(now_ns, delay, theme);
-                if shown <= 0.0 {
-                    continue;
-                }
-                layer.set(shown);
-                let dy = direction * (1.0 - shown) * theme.mod_panel_distance * scale;
-                let down = |r: Rect| Rect { y: r.y + dy, ..r };
-                // Each column in the colour of its mod type (ADR-0136): a plate with a
-                // header in that colour, as lazer's `ModColumn`.
-                let tint = theme.mod_column_tints[column % theme.mod_column_tints.len()];
-                let count = self.mod_tiles[column].len();
-                rect(
-                    &down(panel.column_rect(column, count)),
-                    faded(theme.mod_column_fill, dim),
-                    Look::Panel,
+            // A preset's menu over the panel, in a layer of its own (ADR-0242).
+            if snapshot.mods.menu.is_some() {
+                let (shapes, texts) = (painter.mark)();
+                popup_split = Some((shapes as u32, texts as u32));
+                self.mod_panel.draw_menu_layer(
+                    &mut painter,
+                    &snapshot.mods,
+                    &layout.mods,
+                    theme,
+                    panel_back,
                 );
-                let header = down(panel.column_titles[column]);
-                rect(&header, faded(tint, dim), Look::Panel);
-                // The title from the left, as lazer's column headers.
-                let (x, y) = (
-                    header.x + 2.0 * theme.widget_pad * scale,
-                    header.y + header.height / 2.0,
-                );
-                let on_tint = Color {
-                    a: 1.0,
-                    ..theme.mod_column_fill
-                };
-                left(titles, x, y, faded(on_tint, dim));
-                for (index, line) in self.mod_tiles[column].iter().enumerate() {
-                    let area = down(panel.tile_rect(column, index));
-                    let on = snapshot.mods.active[column] >> index & 1 != 0;
-                    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Overlays/Mods/ModSelectPanel.cs (BackgroundColour, ForegroundColour)
-                    // On: the column's colour darkened, its switch in the colour itself.
-                    let fill = if on {
-                        darkened(tint, theme.mod_tile_active_darken)
-                    } else if snapshot.mods.hover == Some((column, index)) {
-                        theme.button_hover_fill
-                    } else {
-                        theme.button_fill
-                    };
-                    let look = Look::TintedButton {
-                        highlighted: on,
-                        seed: (column * 7 + index) as f32 * 0.31,
-                        fade: opacity * shown,
-                        tint,
-                    };
-                    rect(&area, faded(fill, dim), look);
-                    // The acronym in the switch on the left, in the column's colour; the
-                    // name and description beside it, as lazer's `ModPanel` (ADR-0152).
-                    let switch = Rect {
-                        width: area.height,
-                        ..area
-                    };
-                    let (x, y) = centred(line, &switch);
-                    if on {
-                        // Leaning with the tile, as lazer's sheared switch.
-                        rect(&switch, faded(tint, dim), Look::Strip);
-                        let ink = Color {
-                            a: 1.0,
-                            ..theme.background
-                        };
-                        left(line, x, y, faded(ink, dim));
-                    } else {
-                        left(line, x, y, faded(tint, dim));
-                    }
-                    if let Some(line) = self.tile_multipliers.get(column).and_then(|c| c.get(index))
-                    {
-                        let value = snapshot.mods.multipliers[column][index];
-                        let ink = if on {
-                            Color {
-                                a: 1.0,
-                                ..theme.background
-                            }
-                        } else {
-                            tone_colour(theme, value)
-                        };
-                        left(
-                            line,
-                            area.x + area.width
-                                - theme.widget_pad * scale
-                                - line.layout.width()
-                                - mod_text_gap(theme, scale) * 0.5,
-                            area.y + area.height / 2.0,
-                            faded(ink, dim),
-                        );
-                    }
-                    if let Some((name, desc)) = self
-                        .mod_names
-                        .get(column)
-                        .and_then(|names| names.get(index))
-                    {
-                        let text_x = area.x + area.height + mod_text_gap(theme, scale);
-                        // Dark on an active tile's bright wash, as lazer's active panels.
-                        let ink = Color {
-                            a: 1.0,
-                            ..theme.background
-                        };
-                        let (name_ink, desc_ink) = if on {
-                            (ink, faded(ink, 0.75))
-                        } else {
-                            (theme.text, theme.disabled_text)
-                        };
-                        left(
-                            name,
-                            text_x,
-                            area.y + area.height * 0.34,
-                            faded(name_ink, dim),
-                        );
-                        left(
-                            desc,
-                            text_x,
-                            area.y + area.height * 0.72,
-                            faded(desc_ink, dim),
-                        );
-                    }
-                }
             }
-            layer.set(panel_back);
-            // The floating settings panel (ADR-0177) is a layer of its own, so that the
-            // columns' texts do not show through its plate.
-            let cl = &panel.customise.at(custom.origin, custom.len);
-            if expanded {
-                popup_split = Some((
-                    shape_target.borrow().len() as u32,
-                    target.borrow().0.len() as u32,
-                ));
-                rect(
-                    &cl.header,
-                    Color {
-                        a: 1.0,
-                        ..if custom.moving {
-                            theme.button_fill
-                        } else {
-                            theme.button_hover_fill
-                        }
-                    },
-                    Look::Round,
-                );
-                left(
-                    &self.customise_title,
-                    cl.header.x + cl.pad,
-                    cl.header.y + cl.header.height / 2.0,
-                    theme.text,
-                );
-                rect(
-                    &cl.content(custom.len),
-                    // Opaque: the columns' plates and tiles must not show through.
-                    Color {
-                        a: 1.0,
-                        ..theme.widget_popup_fill
-                    },
-                    Look::Panel,
-                );
-                let text_of = |key: &str| {
-                    self.setting_lines
-                        .iter()
-                        .find_map(|(k, line)| (*k == key).then_some(line))
-                };
-                for slot in 0..cl.visible_rows(custom.len) {
-                    let index = custom.first + slot;
-                    let Some(row) = custom.rows.get(index).filter(|_| index < custom.len) else {
-                        break;
-                    };
-                    let area = cl.row_rect(slot);
-                    let label = text_of(row.label);
-                    if matches!(row.kind, SettingRowKind::Header) {
-                        rect(&area, theme.button_fill, Look::Round);
-                        if let Some(line) = label {
-                            left(
-                                line,
-                                area.x + cl.pad,
-                                area.y + area.height / 2.0,
-                                theme.text,
-                            );
-                        }
-                        continue;
-                    }
-                    if index == custom.selected {
-                        rect(&area, theme.button_hover_fill, Look::Round);
-                    } else if custom.hover == Some(index) {
-                        rect(&area, theme.row_hover_fill, Look::Round);
-                    }
-                    let name = cl.label_rect(&area);
-                    if let Some(line) = label {
-                        left(line, name.x, name.y + name.height / 2.0, theme.text);
-                    }
-                    let control = cl.control_rect(&area);
-                    match row.kind {
-                        SettingRowKind::Header => {}
-                        SettingRowKind::Number {
-                            value,
-                            min,
-                            max,
-                            decimals,
-                            unset,
-                            ..
-                        } => {
-                            let sl = cl.slider(&area);
-                            let fraction = if max > min {
-                                ((value - min) / (max - min)).clamp(0.0, 1.0) as f32
-                            } else {
-                                0.0
-                            };
-                            let tint = if unset { DIMMED } else { 1.0 };
-                            rect(&sl.track, theme.button_fill, Look::Pill);
-                            let filled = Rect {
-                                width: sl.track.width * fraction,
-                                ..sl.track
-                            };
-                            rect(&filled, faded(theme.widget_accent_fill, tint), Look::Pill);
-                            let knob = (
-                                theme.widget_knob_width * cl.scale,
-                                theme.widget_knob_height * cl.scale,
-                            );
-                            rect(
-                                &Rect {
-                                    x: filled.x + filled.width - knob.0 / 2.0,
-                                    y: sl.bounds.y + (sl.bounds.height - knob.1) / 2.0,
-                                    width: knob.0,
-                                    height: knob.1,
-                                },
-                                faded(theme.text, tint),
-                                Look::Pill,
-                            );
-                            let shown = &mut self.value_slots[slot];
-                            let key = (value.to_bits(), decimals);
-                            if shown.shown != Some(key) {
-                                shown.shown = Some(key);
-                                shown.line.text.clear();
-                                let _ = write!(
-                                    shown.line.text,
-                                    "{value:.decimals$}{suffix}",
-                                    decimals = usize::from(decimals),
-                                    suffix = row.suffix
-                                );
-                                self.type_setter.lay_out(
-                                    &mut shown.line,
-                                    theme.song_detail_size * layout.scale,
-                                );
-                            }
-                            let colour = if unset {
-                                theme.disabled_text
-                            } else {
-                                theme.text
-                            };
-                            left(
-                                &shown.line,
-                                sl.value.x + sl.value.width - shown.line.layout.width(),
-                                sl.value.y + sl.value.height / 2.0,
-                                colour,
-                            );
-                        }
-                        SettingRowKind::Toggle { value } => {
-                            let sw = ToggleLayout::new(control, theme, cl.scale);
-                            let fill = if value {
-                                theme.widget_accent_fill
-                            } else {
-                                theme.button_fill
-                            };
-                            rect(&sw.track, fill, Look::Pill);
-                            let pad = theme.widget_knob_pad * cl.scale;
-                            let size = sw.track.height - 2.0 * pad;
-                            let travel = sw.track.width - 2.0 * pad - size;
-                            rect(
-                                &Rect {
-                                    x: sw.track.x + pad + if value { travel } else { 0.0 },
-                                    y: sw.track.y + pad,
-                                    width: size,
-                                    height: size,
-                                },
-                                theme.text,
-                                Look::Pill,
-                            );
-                        }
-                        SettingRowKind::Choice {
-                            index: chosen,
-                            count,
-                            values,
-                        } => {
-                            rect(&control, theme.button_fill, Look::Round);
-                            let name = chosen
-                                .filter(|&i| i < count.min(values.len()))
-                                .and_then(|i| text_of(values[i]));
-                            if let Some(line) = name {
-                                let (x, y) = centred(line, &control);
-                                left(line, x, y, theme.text);
-                            }
-                        }
-                    }
-                }
-            }
+        }
+        if !panel {
+            self.mod_panel.rest();
         }
         if list_open && let Some((menu, scroll, _)) = self.list_open {
             layer.set(1.0);
@@ -2959,31 +2547,6 @@ impl SongSelectView {
         );
     }
 
-    /// Writes the tiles' multipliers and the selection's unless they already show them.
-    fn refresh_multipliers(&mut self, mods: &ModSelectSnapshot) {
-        let key = (mods.multipliers, mods.total_multiplier);
-        if self.multipliers_for == Some(key) {
-            return;
-        }
-        self.multipliers_for = Some(key);
-        let scale = self.layout.scale;
-        let face = self.theme.note_face(scale);
-        for (lines, values) in self.tile_multipliers.iter_mut().zip(&mods.multipliers) {
-            for (line, &value) in lines.iter_mut().zip(values) {
-                line.text.clear();
-                push_multiplier(&mut line.text, value);
-                self.type_setter.lay_out_face(line, face);
-            }
-        }
-        let line = &mut self.mods_multiplier;
-        line.text.clear();
-        line.text.push_str(&self.mods_multiplier_label);
-        line.text.push(' ');
-        push_multiplier(&mut line.text, mods.total_multiplier);
-        self.type_setter
-            .lay_out(line, self.theme.song_status_size * scale);
-    }
-
     /// Writes "HD DT1.05x  1.12x" for the active tiles, their details and the multiplier of
     /// the selection (the footer's Mods button) unless it already shows them.
     fn refresh_selected(&mut self, mods: &ModSelectSnapshot, now_ns: u64) {
@@ -3041,13 +2604,13 @@ impl SongSelectView {
     }
 
     /// Lays the pinned presets' labels out for the footer's buttons unless they show them.
-    fn refresh_presets(&mut self, presets: &[Arc<str>], footer: &FooterState) {
+    fn refresh_presets(&mut self, presets: &[super::PresetEntry], footer: &FooterState) {
         let count = footer.presets.min(presets.len()).min(self.presets.len());
         let same = count == self.preset_count
             && self.presets[..count]
                 .iter()
                 .zip(presets)
-                .all(|(line, label)| line.text == **label);
+                .all(|(line, label)| line.text == label.mods);
         if same {
             return;
         }
@@ -3057,7 +2620,7 @@ impl SongSelectView {
             - 2.0 * self.theme.widget_pad * self.layout.scale;
         for (line, label) in self.presets.iter_mut().zip(presets).take(count) {
             line.text.clear();
-            line.text.push_str(label);
+            line.text.push_str(&label.mods);
             fit_tail(
                 &mut self.type_setter,
                 line,
@@ -3066,42 +2629,6 @@ impl SongSelectView {
                 self.ellipsis[1],
             );
         }
-    }
-}
-
-/// How many ems of the note face a tile's multiplier ("1.00x" and its padding) is given.
-const MULTIPLIER_ROOM_EMS: f32 = 3.6;
-
-/// Which way the column in `slot` (among the shown ones) slides in from: below for the first,
-/// above for the second, and so on (ADR-0167).
-fn slide_direction(slot: usize) -> f32 {
-    if slot.is_multiple_of(2) { 1.0 } else { -1.0 }
-}
-
-/// The colour of a multiplier's text.
-fn tone_colour(theme: &Theme, multiplier: f64) -> Color {
-    match MultiplierTone::of(multiplier) {
-        MultiplierTone::Up => theme.mod_multiplier_up,
-        MultiplierTone::Down => theme.mod_multiplier_down,
-        MultiplierTone::Neutral => theme.text,
-    }
-}
-
-/// The room between a mod tile's switch and its texts.
-fn mod_text_gap(theme: &Theme, scale: f32) -> f32 {
-    theme.widget_pad * scale * 0.5
-}
-
-/// `colour` darkened as osu-framework's `Color4.Darken`: each channel divided by
-/// `1 + amount`, alpha kept.
-// Ported from osu-framework 2026.921.1: osu.Framework/Extensions/Color4Extensions/Color4Extensions.cs (Darken)
-fn darkened(colour: Color, amount: f32) -> Color {
-    let scale = 1.0 / (1.0 + amount);
-    Color {
-        r: colour.r * scale,
-        g: colour.g * scale,
-        b: colour.b * scale,
-        a: colour.a,
     }
 }
 
@@ -3153,10 +2680,14 @@ impl PanelSlide {
                 (elapsed / duration).clamp(0.0, 1.0)
             }
         };
+        // The settings panel's motion (`PanelMotion`): eased out over its time, the rest of
+        // the way taking its share of it.
+        let ms = theme.settings_panel_ms;
         if self.open {
-            self.from + (1.0 - self.from) * ease_out_quint(part(theme.mod_panel_in_ms))
+            let t = crate::anim::ease_out_cubic(part(ms * (1.0 - self.from)));
+            self.from + (1.0 - self.from) * t
         } else {
-            self.from * (1.0 - ease_out_quint(part(theme.mod_panel_out_ms)))
+            self.from * (1.0 - crate::anim::ease_out_cubic(part(ms * self.from)))
         }
     }
 }
@@ -4160,24 +3691,11 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn columns_slide_in_from_below_and_above_in_turn() {
-        assert_eq!(slide_direction(0), 1.0);
-        assert_eq!(slide_direction(1), -1.0);
-        assert_eq!(slide_direction(2), 1.0);
-        assert_eq!(slide_direction(3), -1.0);
+    fn columns_rise_one_after_another() {
         let theme = Theme::default();
         assert_eq!(theme.mod_column_stagger_ms, 30.0);
         assert_eq!(theme.mod_panel_in_ms, 400.0);
-        assert_eq!(theme.mod_panel_distance, 700.0);
         assert!(theme.mod_panel_out_ms <= 250.0);
-    }
-
-    #[test]
-    fn the_multiplier_is_coloured_by_its_side_of_one() {
-        let theme = Theme::default();
-        assert_eq!(tone_colour(&theme, 1.2), theme.mod_multiplier_up);
-        assert_eq!(tone_colour(&theme, 0.8), theme.mod_multiplier_down);
-        assert_eq!(tone_colour(&theme, 1.0), theme.text);
     }
 
     #[test]

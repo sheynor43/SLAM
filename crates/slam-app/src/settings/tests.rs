@@ -2343,11 +2343,14 @@ fn mod_presets_round_trip_and_unknown_ones_are_dropped() {
     let again = file::from_toml_str(&written);
     assert_eq!(again.status, LoadStatus::Ok, "{:?}", again.warnings);
     assert_eq!(again.settings, loaded.settings);
-    // No more than the footer holds.
-    let many: Vec<String> = ["HD", "HR", "EZ", "HT", "SD", "PF", "DT", "NC"]
-        .into_iter()
-        .map(|m| format!("\"{m}\""))
-        .collect();
+    // No more than the presets column holds.
+    let many: Vec<String> = [
+        "HD", "HR", "EZ", "HT", "SD", "PF", "DT", "NC", "NF", "DC", "HD HR", "HD DT", "EZ HD",
+        "HD NC",
+    ]
+    .into_iter()
+    .map(|m| format!("\"{m}\""))
+    .collect();
     let loaded = file::from_toml_str(&format!(
         "[song_select]\nmod_presets = [{}]\n",
         many.join(", ")

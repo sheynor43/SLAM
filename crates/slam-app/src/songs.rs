@@ -447,7 +447,11 @@ fn set_key(dir: &Path) -> u64 {
 }
 
 /// The published form of a scanned difficulty: its search fields lowercased (ADR-0099).
-fn difficulty_row(d: &DifficultyEntry, rating: Option<Rating>) -> DifficultyRow {
+fn difficulty_row(
+    d: &DifficultyEntry,
+    rating: Option<Rating>,
+    nomod: Option<Rating>,
+) -> DifficultyRow {
     let m = &d.metadata;
     DifficultyRow {
         version: d.version.clone(),
@@ -471,6 +475,7 @@ fn difficulty_row(d: &DifficultyEntry, rating: Option<Rating>) -> DifficultyRow 
         key: difficulty_key(&d.path),
         stars: rating.map(|r| r.stars),
         pp: rating.map(|r| r.pp),
+        nomod_stars: nomod.map(|r| r.stars),
     }
 }
 
@@ -522,7 +527,7 @@ pub fn publish_with_stars(
                             Some(modded) => modded.get(&d.path).or_else(|| stars.get(&d.path)),
                             None => stars.get(&d.path),
                         };
-                        difficulty_row(d, rating.copied())
+                        difficulty_row(d, rating.copied(), stars.get(&d.path).copied())
                     })
                     .collect(),
             })

@@ -5,8 +5,7 @@ use super::customise::DA_DECIMALS;
 use super::setting::DifficultyRange;
 use super::setting::set_bindable_double;
 use super::{
-    DA_AR_RANGE, DA_RANGE, DifficultyAdjustSettings, GameplayMod, Mod, ModSet, RateAdjust,
-    SPEED_DECIMALS,
+    DA_AR_RANGE, DA_RANGE, DifficultyAdjustSettings, Mod, ModSet, RateAdjust, SPEED_DECIMALS,
 };
 use super::{SPEED_DOWN, SPEED_UP, is_default_speed};
 
@@ -115,7 +114,7 @@ impl SpeedHotkeys {
 
         // The other mods, then the new one (`Where(m => m is not ModRateAdjust).Append`).
         let removed = position.map(|p| mods.mods.remove(p));
-        if mods.mods.iter().any(|m| conflicts(m, &target)) {
+        if mods.mods.iter().any(|m| m.conflicts_with(&target)) {
             if let (Some(p), Some(m)) = (position, removed) {
                 mods.mods.insert(p, m);
             }
@@ -125,13 +124,6 @@ impl SpeedHotkeys {
         self.observe(mods);
         true
     }
-}
-
-/// Whether two mods cannot be selected together (`ModUtils.CheckCompatibleSet` for a pair).
-fn conflicts(a: &Mod, b: &Mod) -> bool {
-    a.acronym().eq_ignore_ascii_case(b.acronym())
-        || a.lists_incompatible(b)
-        || b.lists_incompatible(a)
 }
 
 /// Changes the approach rate by `delta` through Difficulty Adjust (ADR-0056): from the
@@ -195,7 +187,7 @@ pub fn change_approach_rate(mods: &mut ModSet, beatmap: f32, delta: f64) -> bool
         None if empty => {}
         None => {
             let added = Mod::DifficultyAdjust(settings);
-            if mods.mods.iter().any(|m| conflicts(m, &added)) {
+            if mods.mods.iter().any(|m| m.conflicts_with(&added)) {
                 return false;
             }
             mods.mods.push(added);

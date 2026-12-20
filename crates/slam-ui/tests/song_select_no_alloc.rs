@@ -167,6 +167,47 @@ fn labels() -> SongSelectLabels {
                 .collect()
         }),
         mod_columns: MOD_COLUMNS,
+        mod_panel: slam_ui::song_select::ModPanelLabels {
+            search_placeholder: "Search mods".into(),
+            presets: "Presets".into(),
+            save_preset: "Save current".into(),
+            deselect_all: "Deselect all".into(),
+            deselect_key: "Backspace".into(),
+            random: "Random mods".into(),
+            incompatible: "Incompatible with".into(),
+            skin_missing: "not found".into(),
+            form_title: "New preset".into(),
+            form_name: "Name".into(),
+            form_mods: "Mods".into(),
+            form_skin: "Skin".into(),
+            form_keep: "Don't change".into(),
+            form_current: "Current".into(),
+            form_default_skin: "Default skin".into(),
+            form_cancel: "Cancel".into(),
+            form_save: "Save".into(),
+            form_edit_title: "Edit preset".into(),
+            menu: [
+                "Edit\u{2026}".into(),
+                "Remove skin".into(),
+                "Update with current mods".into(),
+                "Delete (hold)".into(),
+            ],
+            effect: [
+                "Stars".into(),
+                "AR / OD".into(),
+                "CS / HP".into(),
+                "BPM \u{b7} length".into(),
+                "Score".into(),
+            ],
+            hint_keys: [
+                "Q\u{2026}P".into(),
+                "A\u{2026}L".into(),
+                "Z\u{2026}M".into(),
+            ],
+            hint_toggle: "toggle \u{b7}".into(),
+            hint_close_key: "Esc".into(),
+            hint_close: "close".into(),
+        },
         filters: slam_ui::song_select::FilterLabels {
             sort: "Сортировка".into(),
             group: "Группа".into(),
@@ -236,7 +277,8 @@ impl Rig {
             // Stars and pp: every text a difficulty row can show (ADR-0151).
             view: SongSelectView::new(registry, theme, &labels()),
             glyphs,
-            shapes: ShapeBatch::with_capacity(256),
+            // The mod select panel draws a few shapes per tile (ADR-0242).
+            shapes: ShapeBatch::with_capacity(2048),
             text: SpriteBatch::with_capacity(8192),
             thumbs: false,
             full: false,
@@ -371,14 +413,29 @@ fn scrolling_a_long_list_does_not_allocate_once_warm() {
 
 #[test]
 fn mod_panel_input_does_not_allocate() {
-    let layout = SongSelectLayout::new(1280.0, 720.0, &Theme::default());
+    let layout =
+        SongSelectLayout::new(1280.0, 720.0, &Theme::default()).with_mod_columns(&MOD_COLUMNS);
     let mut screen = SongSelect::new();
     put(&mut screen, list_of(10));
     *screen.mods_mut() = slam_ui::song_select::ModSelect::new(MOD_COLUMNS);
-    let [x, y] = layout.mods.tile_rect(1, 1).centre();
+    let flow = slam_ui::song_select::Flow::default();
+    let [x, y] = layout.mods.tile_rect(1, 1, &flow).unwrap().centre();
+    let [sx, sy] = layout.mods.search.centre();
     assert_no_alloc(|| {
         for input in [
             SongSelectInput::ToggleMods,
+            // The search: focus, type, erase, clear, leave (ADR-0242).
+            SongSelectInput::Find,
+            SongSelectInput::Type('h'),
+            SongSelectInput::Type('r'),
+            SongSelectInput::Erase,
+            SongSelectInput::Back,
+            SongSelectInput::Activate,
+            SongSelectInput::PointerPress { x: sx, y: sy },
+            SongSelectInput::Type('d'),
+            SongSelectInput::Back,
+            SongSelectInput::Back,
+            SongSelectInput::Scroll { lines: 1.0 },
             SongSelectInput::ModHotkey {
                 column: 0,
                 index: 1,
@@ -411,7 +468,11 @@ fn mod_panel_and_selected_line_push_without_allocating_once_warm() {
     screen.set_status(SongSelectStatus::Ready);
     let layout = SongSelectLayout::new(1280.0, 720.0, &Theme::default());
     *screen.mods_mut() = slam_ui::song_select::ModSelect::new(MOD_COLUMNS);
-    let [x, y] = layout.mods.tile_rect(0, 0).centre();
+    let [x, y] = layout
+        .mods
+        .tile_rect(0, 0, &slam_ui::song_select::Flow::default())
+        .unwrap()
+        .centre();
     // Every shape of the view once, so the buffers have grown.
     let states: Vec<_> = (0..4)
         .map(|i| {
@@ -482,45 +543,46 @@ fn setting_rows() -> [SettingRow; 5] {
 
 #[test]
 fn settings_panel_input_does_not_allocate() {
-    let layout = SongSelectLayout::new(1280.0, 720.0, &Theme::default());
+    let layout =
+        SongSelectLayout::new(1280.0, 720.0, &Theme::default()).with_mod_columns(&MOD_COLUMNS);
     let mut screen = SongSelect::new();
     put(&mut screen, list_of(10));
     *screen.mods_mut() = slam_ui::song_select::ModSelect::new(MOD_COLUMNS);
     let rows = setting_rows();
-    // The panel opens where the pointer is (ADR-0177).
-    let [hx, hy] = layout.mods.customise.header.centre();
-    let at = layout.mods.customise.at((hx, hy), rows.len());
-    let track = at.slider(&at.row_rect(1)).hit;
+    // The settings open under their tile (ADR-0242).
+    screen.input(SongSelectInput::ToggleMods, &layout);
+    screen.mods_mut().set_configurable(1, 1, true);
+    screen.mods_mut().set_active(1, 1, true);
+    screen.mods_mut().set_setting_rows(&rows);
+    screen.mods_mut().open_settings(1, 1);
+    let settings = layout.mods.settings_layout(screen.mods().flow()).unwrap();
+    let track = settings.slider(&settings.row_rect(&rows, 1)).hit;
+    let [tx, ty] = layout
+        .mods
+        .tile_rect(1, 1, screen.mods().flow())
+        .unwrap()
+        .centre();
     assert_no_alloc(|| {
         screen.mods_mut().set_setting_rows(&rows);
         for (now, input) in [
-            SongSelectInput::ToggleMods,
-            SongSelectInput::PointerMove { x: hx, y: hy },
-            SongSelectInput::ToggleCustomisation,
             SongSelectInput::Down,
             SongSelectInput::Right,
             SongSelectInput::Left,
             SongSelectInput::Down,
             SongSelectInput::Space,
-            SongSelectInput::Activate,
             SongSelectInput::ResetSetting,
-            SongSelectInput::Scroll { lines: 1.0 },
             SongSelectInput::PointerPress {
                 x: track.x + 10.0,
                 y: track.y + 2.0,
             },
             SongSelectInput::PointerMove { x: 5.0, y: 600.0 },
             SongSelectInput::PointerRelease,
-            // Drag the panel by its header, then close it with a right click.
-            SongSelectInput::PointerPress {
-                x: at.header.x + 8.0,
-                y: at.header.y + 4.0,
-            },
-            SongSelectInput::PointerMove { x: 300.0, y: 300.0 },
-            SongSelectInput::PointerRelease,
-            SongSelectInput::SecondaryPress { x: 300.0, y: 300.0 },
+            // Close them with a right click on the tile, open them with Tab.
+            SongSelectInput::SecondaryPress { x: tx, y: ty },
+            SongSelectInput::PointerMove { x: tx, y: ty },
             SongSelectInput::ToggleCustomisation,
             SongSelectInput::ToggleCustomisation,
+            SongSelectInput::Back,
         ]
         .into_iter()
         .enumerate()
@@ -542,9 +604,10 @@ fn settings_panel_pushes_without_allocating_once_warm() {
     let layout = SongSelectLayout::new(1280.0, 720.0, &Theme::default());
     *screen.mods_mut() = slam_ui::song_select::ModSelect::new(MOD_COLUMNS);
     let mut rows = setting_rows();
-    screen.mods_mut().set_setting_rows(&rows);
     screen.input(SongSelectInput::ToggleMods, &layout);
-    screen.input(SongSelectInput::ToggleCustomisation, &layout);
+    screen.mods_mut().set_active(1, 1, true);
+    screen.mods_mut().set_setting_rows(&rows);
+    screen.mods_mut().open_settings(1, 1);
     // The values the number rows go through, so that every text has been laid out.
     let states: Vec<_> = (0..4)
         .map(|i| {
@@ -1007,11 +1070,15 @@ impl Device for UploadDevice {
 
 /// One frame at `now_ns` with the pose shown; returns the alphas of the panel layer's shape
 /// and text vertices.
-fn panel_alphas(
+/// Vertices as `(y, alpha)`.
+type Points = Vec<(f32, f32)>;
+
+/// The panel's vertices (shapes, then texts) as `(y, alpha)`, drawn at `now_ns`.
+fn panel_vertices(
     rig: &mut Rig,
     snapshot: &slam_ui::song_select::SongSelectSnapshot,
     now_ns: u64,
-) -> (Vec<f32>, Vec<f32>) {
+) -> (Points, Points) {
     rig.shapes.clear();
     rig.text.clear();
     let split = rig.view.push(
@@ -1036,23 +1103,24 @@ fn panel_alphas(
         .unwrap_or((rig.shapes.len() as u32, rig.text.len() as u32));
     let shapes = rig.shapes.vertices()[shapes_at as usize * 4..]
         .iter()
-        .map(|v| v.colour[3])
+        .map(|v| (v.position[1], v.colour[3]))
         .collect();
     let text = rig.text.vertices()[text_at as usize * 4..]
         .iter()
-        .map(|v| v.colour[3])
+        .map(|v| (v.position[1], v.colour[3]))
         .collect();
     (shapes, text)
 }
 
 #[test]
-fn the_mod_panel_fades_its_plates_and_texts_as_one_layer() {
-    // Without the stagger every part of the panel slides together, so one factor scales all.
+fn the_mod_panel_rises_whole_as_the_settings_panel_comes_in() {
+    // Without the blocks' own rise, so that only the panel's motion shows.
     let theme = Theme {
-        mod_column_stagger_ms: 0.0,
+        mod_wave_ms: 0.0,
+        mod_wave_stagger_ms: 0.0,
         ..Theme::default()
     };
-    let in_ms = theme.mod_panel_in_ms as u64;
+    let in_ms = theme.settings_panel_ms as u64;
     let mut rig = Rig::with_theme(theme);
     let mut screen = SongSelect::new();
     put(&mut screen, list_of(10));
@@ -1062,41 +1130,76 @@ fn the_mod_panel_fades_its_plates_and_texts_as_one_layer() {
     screen.mods_mut().open();
     let open = screen.snapshot();
     let ms = 1_000_000u64;
-    panel_alphas(&mut rig, &closed, 1000 * ms);
+    panel_vertices(&mut rig, &closed, 1000 * ms);
     // The slide starts when the view first sees the panel open.
-    panel_alphas(&mut rig, &open, 1000 * ms);
+    panel_vertices(&mut rig, &open, 1000 * ms);
     // Warm the glyph cache at the end of the slide, then look part way through it.
     let (mut device, mut textures) = (UploadDevice::default(), Textures::with_capacity(16));
     for _ in 0..2000 {
-        panel_alphas(&mut rig, &open, 1000 * ms + (in_ms + 100) * ms);
+        panel_vertices(&mut rig, &open, 1000 * ms + (in_ms + 100) * ms);
         if rig.glyphs.all_ready() && !rig.text.vertices().is_empty() {
             break;
         }
         rig.glyphs.process(&mut device, &mut textures);
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    let (mid_shapes, mid_text) = panel_alphas(&mut rig, &open, 1000 * ms + 60 * ms);
-    let (full_shapes, full_text) = panel_alphas(&mut rig, &open, 1000 * ms + (in_ms + 100) * ms);
+    let (mid_shapes, mid_text) = panel_vertices(&mut rig, &open, 1000 * ms + in_ms / 3 * ms);
+    let (full_shapes, full_text) = panel_vertices(&mut rig, &open, 1000 * ms + (in_ms + 100) * ms);
     assert_eq!(mid_shapes.len(), full_shapes.len());
     assert_eq!(mid_text.len(), full_text.len());
-    assert!(
-        mid_text.len() > 40,
-        "{} of {} sprites",
-        mid_text.len(),
-        rig.text.len()
-    );
-    let ratios: Vec<f32> = mid_shapes
+    assert!(mid_text.len() > 40, "{} sprites", mid_text.len());
+    // The first shape is the dim over the screen: it fades and stays in place.
+    assert!(mid_shapes[0].1 < full_shapes[0].1);
+    assert_eq!(mid_shapes[0].0, full_shapes[0].0);
+    // The rest is the panel: all of it lower by one distance, none of it faded.
+    let pairs: Vec<_> = mid_shapes[4..]
         .iter()
-        .zip(&full_shapes)
+        .zip(&full_shapes[4..])
         .chain(mid_text.iter().zip(&full_text))
-        .filter(|(_, full)| **full > 0.0)
-        .map(|(mid, full)| mid / full)
         .collect();
-    let first = ratios[0];
-    assert!(first > 0.0 && first < 1.0, "{first}");
-    for r in &ratios {
-        assert!((r - first).abs() < 1e-3, "{r} vs {first}");
+    let drop = pairs[0].0.0 - pairs[0].1.0;
+    assert!(drop > 10.0, "{drop}");
+    for (mid, full) in pairs {
+        assert!(
+            (mid.0 - full.0 - drop).abs() < 0.01,
+            "{} vs {drop}",
+            mid.0 - full.0
+        );
+        assert!((mid.1 - full.1).abs() < 1e-4);
     }
+}
+
+#[test]
+fn the_mod_panels_blocks_rise_in_one_after_another_as_it_opens() {
+    let theme = Theme {
+        // The panel itself in place at once: only the blocks move.
+        settings_panel_ms: 0.0,
+        ..Theme::default()
+    };
+    let mut rig = Rig::with_theme(theme);
+    let mut screen = SongSelect::new();
+    put(&mut screen, list_of(10));
+    screen.set_status(SongSelectStatus::Ready);
+    *screen.mods_mut() = slam_ui::song_select::ModSelect::new(MOD_COLUMNS);
+    let closed = screen.snapshot();
+    screen.mods_mut().open();
+    let open = screen.snapshot();
+    let ms = 1_000_000u64;
+    panel_vertices(&mut rig, &closed, 1000 * ms);
+    panel_vertices(&mut rig, &open, 1000 * ms);
+    let (early, _) = panel_vertices(&mut rig, &open, 1030 * ms);
+    let (late, _) = panel_vertices(&mut rig, &open, 3000 * ms);
+    assert_eq!(early.len(), late.len());
+    // Some blocks are still below their place and fading in; later ones more so.
+    let moved = early
+        .iter()
+        .zip(&late)
+        .filter(|(e, l)| e.0 > l.0 + 0.5 && e.1 < l.1)
+        .count();
+    assert!(moved > 8, "{moved}");
+    // At rest nothing moves any more.
+    let (again, _) = panel_vertices(&mut rig, &open, 4000 * ms);
+    assert_eq!(again, late);
 }
 
 #[test]
@@ -1107,27 +1210,24 @@ fn the_footer_works_and_draws_without_allocating() {
     screen.set_status(SongSelectStatus::Ready);
     *screen.mods_mut() = slam_ui::song_select::ModSelect::new(MOD_COLUMNS);
     screen.mods_mut().set_active(0, 0, true);
-    let presets: Arc<[Arc<str>]> = Arc::from([Arc::from("HD DT"), Arc::from("EZ")]);
-    screen.set_mod_presets(Arc::clone(&presets));
     let layout = SongSelectLayout::new(1280.0, 720.0, &Theme::default());
     let buttons = screen.footer_buttons(&layout);
-    assert!(buttons.pin.is_some() && buttons.reset.is_some());
     let hovered = screen.snapshot();
-    // Warm: laid out presets, mods label and the slide.
+    // Warm: the mods label, the slide, and the panel the Mods button opens.
     rig.now_ns = 1_000_000;
     rig.frame(&hovered);
     rig.frame(&hovered);
+    screen.mods_mut().open();
+    rig.now_ns += 2_000_000_000;
+    rig.frame(&screen.snapshot());
+    screen.mods_mut().close();
+    rig.now_ns += 2_000_000_000;
+    rig.frame(&screen.snapshot());
     let at = |r: slam_ui::menu::Rect| {
         let [x, y] = r.centre();
         (x, y)
     };
-    let points = [
-        at(buttons.back),
-        at(buttons.mods),
-        at(buttons.presets[0]),
-        at(buttons.pin.unwrap()),
-        at(buttons.reset.unwrap()),
-    ];
+    let points = [at(buttons.back), at(buttons.options), at(buttons.mods)];
     assert_no_alloc(|| {
         for (x, y) in points {
             for input in [

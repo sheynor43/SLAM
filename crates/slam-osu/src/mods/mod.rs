@@ -631,6 +631,14 @@ impl Mod {
         !matches!(self, Mod::Other { .. })
     }
 
+    /// Whether this mod and `other` cannot be selected together: the same mod, or one lists
+    /// the other as incompatible (`ModUtils.CheckCompatibleSet` for a pair).
+    pub fn conflicts_with(&self, other: &Mod) -> bool {
+        self.acronym().eq_ignore_ascii_case(other.acronym())
+            || self.lists_incompatible(other)
+            || other.lists_incompatible(self)
+    }
+
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/*.cs, osu.Game/Rulesets/Mods/*.cs (IncompatibleMods)
     /// Whether `other` is of a type in this mod's `IncompatibleMods`. Types lazer lists that
     /// have no variant here (Cinema, Target Practice, Accuracy Challenge, Depth, ...) are left
