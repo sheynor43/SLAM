@@ -57,7 +57,6 @@ menu-settings-button = Настройки
 menu-exit-button = Выход
 menu-skins-button = Скины
 menu-idle-hint = Нажмите на логотип или Enter
-menu-continue-caption = Продолжить
 menu-exit-hold = Удерживайте Esc для выхода
 menu-exit-release = Отпустите, чтобы остаться
 song-select-no-folder = Папка с песнями не выбрана.

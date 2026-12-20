@@ -606,26 +606,3 @@ fn a_number_is_typed_into_a_label_committed_with_enter_and_dropped_with_escape()
     s.input(I::Activate, &l);
     assert_eq!(s.filter_choice().star_max, 3.25);
 }
-
-#[test]
-fn continuing_to_a_hidden_difficulty_clears_only_the_excluding_filters() {
-    let (mut screen, layout) = screen();
-    let choice = FilterChoice {
-        collection: "Mine".into(),
-        star_min: 4.0,
-        star_max: 6.0,
-        ..FilterChoice::default()
-    };
-    screen.set_filter_choice(&choice);
-    screen.type_text("Zeta", &layout);
-    assert!(screen.select_difficulty_by_key(2, 22));
-    assert_eq!(screen.selected_keys(), Some((2, 22)));
-    assert!(screen.query().is_empty());
-    let active = screen.filter_choice();
-    assert_eq!(active.collection, "");
-    assert_eq!((active.star_min, active.star_max), (0.0, STAR_MAX));
-    assert_eq!(active.sort, choice.sort);
-    assert_eq!(active.group, choice.group);
-    assert!(!screen.select_difficulty_by_key(99, 99));
-    assert_eq!(screen.selected_keys(), Some((2, 22)));
-}

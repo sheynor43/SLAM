@@ -208,7 +208,7 @@ const SCENES: &[(&str, Scene)] = &[
         },
     ),
     (
-        "menu-play-fill",
+        "menu-play-pressed",
         Scene::Menu {
             style: MenuStyle::Slam,
             state: MenuPreview::Pressed,
@@ -528,15 +528,7 @@ impl State {
         let registry = Arc::new(FontRegistry::with_builtin());
         let settings = Settings::default();
         let rows = Rows::new(&settings);
-        let mut views = interface_views(&registry, theme, localizer, &rows, &settings);
-        views
-            .menu
-            .set_resume(Some(&slam_ui::menu::MenuResumeLabels {
-                caption: localizer.format("menu-continue-caption", None).into_owned(),
-                title: "ALiCE'S EMOTiON — Dark Flight Dreamer (Extended Version)".into(),
-                detail: "Insane".into(),
-                star: Some("4.35".into()),
-            }));
+        let views = interface_views(&registry, theme, localizer, &rows, &settings);
         let plain = theme.with_effects(false).with_shadow(0.0);
         let plain_views = interface_views(&registry, plain, localizer, &rows, &settings);
         let labels = crate::play::scene::hud_labels(localizer).fps;
@@ -610,14 +602,7 @@ impl State {
         let white = gpu.white;
         match scene {
             Scene::Menu { style, state } => {
-                let snapshot = sample_menu(
-                    style,
-                    state,
-                    width,
-                    height,
-                    &self.views.theme,
-                    self.views.menu.resume_size(),
-                );
+                let snapshot = sample_menu(style, state, width, height, &self.views.theme);
                 self.views.menu.push(
                     &mut self.shapes,
                     &mut self.text,
@@ -1461,13 +1446,11 @@ fn sample_menu(
     width: f32,
     height: f32,
     theme: &Theme,
-    resume: Option<slam_ui::menu::MenuResumeSize>,
 ) -> MenuSnapshot {
     let layout = MenuLayout::new(width, height, theme);
     let mut menu = MainMenu::new();
     menu.set_style(style);
     menu.set_motion(theme);
-    menu.set_resume_size(resume);
     let mut timing = BeatTiming::default();
     timing.push_point(BeatPoint {
         time: 0.0,
@@ -1494,7 +1477,7 @@ fn sample_menu(
         menu.tick(ms * MS, &audio, theme.effects);
         if matches!(state, MenuPreview::HeldExit) && ms == 1500 {
             menu.input(MenuInput::Escape { down: true }, &layout, ms * MS);
-        } else if matches!(state, MenuPreview::Pressed) && ms == 1850 {
+        } else if matches!(state, MenuPreview::Pressed) && ms == 1890 {
             let [x, y] = menu.snapshot(&layout, ms * MS).buttons[0].rect.centre();
             menu.input(MenuInput::PointerPress { x, y }, &layout, ms * MS);
         } else if open && ms == 1500 {

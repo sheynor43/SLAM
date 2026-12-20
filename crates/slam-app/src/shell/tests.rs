@@ -269,9 +269,8 @@ fn mouse_clicks_buttons_and_x1_goes_back() {
     assert!(menu.is_open());
     let play = menu.snapshot(&s.layout, later).buttons[0].rect.centre();
     s.tick(later, &click(play), &mut snap);
-    assert!(matches!(s.stack().top(), AppScreen::Menu(_)));
-    s.tick(later + 1_000_000_000, &[], &mut snap);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
+    assert!(snap.logo_flight.is_some());
     let x1 = mouse(InputKind::MouseButton {
         button: MouseButton::X1,
         down: true,
@@ -609,42 +608,6 @@ fn in_results() -> (
     s.leave_play(end, Some(results_data(1)));
     s.tick(end + SETTLE_NS, &[], &mut snap);
     (s, snap, producer, end + SETTLE_NS)
-}
-
-#[test]
-fn continue_card_returns_to_the_last_started_difficulty() {
-    let (mut s, mut snap, _producer, now) = in_results();
-    s.fonts = Some(Arc::new(FontRegistry::with_builtin()));
-    s.set_localizer(Arc::new(Localizer::builtin().unwrap()));
-    s.tick(now + 1, &[key(KEY_ESCAPE)], &mut snap);
-    s.tick(now + SETTLE_NS + 1, &[key(KEY_DOWN)], &mut snap);
-    assert_eq!(s.selected(), Some((1, 0)));
-    s.tick(now + 2 * SETTLE_NS, &[key(KEY_ESCAPE)], &mut snap);
-    let open = now + 3 * SETTLE_NS;
-    s.tick(open, &[key(KEY_DOWN)], &mut snap);
-    let click = open + 2_000_000_000;
-    let AppScreen::Menu(menu) = s.stack().top() else {
-        panic!("menu")
-    };
-    let [x, y] = menu
-        .snapshot(&s.layout, click)
-        .resume
-        .expect("last play card")
-        .centre();
-    s.tick(
-        click,
-        &[
-            mouse(InputKind::MouseMove { x, y }),
-            mouse(InputKind::MouseButton {
-                button: MouseButton::Left,
-                down: true,
-            }),
-        ],
-        &mut snap,
-    );
-    assert_eq!(*s.stack().top(), AppScreen::SongSelect);
-    assert_eq!(s.selected(), Some((0, 1)));
-    assert_eq!(s.take_play_request(), None);
 }
 
 #[test]
@@ -3841,7 +3804,7 @@ fn the_menu_to_song_select_storyboard_flies_the_logo_and_stages_both_screens() {
     s.tick(10, &[key(KEY_ENTER)], &mut snap);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
     let ms = 1_000_000;
-    s.tick(10 + 300 * ms, &[], &mut snap);
+    s.tick(10 + 160 * ms, &[], &mut snap);
     let poses: Vec<Pose> = snap.layers.iter().flatten().map(|l| l.pose).collect();
     assert_eq!(poses.len(), 2);
     assert!(matches!(poses[0].stage, Stage::Leave { back: false, .. }));
@@ -3850,10 +3813,27 @@ fn the_menu_to_song_select_storyboard_flies_the_logo_and_stages_both_screens() {
     assert!(poses.iter().all(|p| p.opacity == 1.0 && p.offset == 0.0));
     let flying = snap.logo_flight.expect("the logo flies to the corner");
     assert!(flying.size > s.song_layout.logo_size, "still shrinking");
-    // The storyboard is longer than a plain transition; then all rests.
-    s.tick(10 + 760 * ms, &[], &mut snap);
+    // After landing at 270 ms, the logo remains above the stack through 450 ms.
+    s.tick(10 + 300 * ms, &[], &mut snap);
+    let landed = snap.logo_flight.expect("the source menu still has a layer");
+    assert_eq!(landed.centre, s.song_layout.logo_centre);
+    assert_eq!(landed.size, s.song_layout.logo_size);
+    assert_eq!(layers(&snap), 2);
+    s.tick(10 + 451 * ms, &[], &mut snap);
     assert_eq!(layers(&snap), 1);
     assert_eq!(snap.layers[0].as_ref().unwrap().pose, Pose::SHOWN);
+    assert!(snap.logo_flight.is_none());
+
+    let back = 10 + 500 * ms;
+    s.tick(back, &[key(KEY_ESCAPE)], &mut snap);
+    s.tick(back + 250 * ms, &[], &mut snap);
+    assert_eq!(layers(&snap), 2);
+    assert!(
+        snap.logo_flight.is_some(),
+        "the landed logo still owns the drawing"
+    );
+    s.tick(back + 301 * ms, &[], &mut snap);
+    assert_eq!(layers(&snap), 1);
     assert!(snap.logo_flight.is_none());
 }
 

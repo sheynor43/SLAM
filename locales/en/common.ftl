@@ -55,7 +55,6 @@ menu-settings-button = Settings
 menu-exit-button = Exit
 menu-skins-button = Skins
 menu-idle-hint = Click the logo or press Enter
-menu-continue-caption = Continue
 menu-exit-hold = Hold Esc to exit
 menu-exit-release = Release to stay
 song-select-no-folder = No songs folder selected.

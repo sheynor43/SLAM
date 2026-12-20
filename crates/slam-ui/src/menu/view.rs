@@ -19,7 +19,7 @@ use slam_render::sprite::{Affine, Sprite};
 use slam_text::Icon;
 
 use super::logo::{BAR_ALPHA, BAR_LENGTH, BARS, DEAD_ZONE, LogoSnapshot, ROUNDS};
-use super::{MenuItem, MenuLayout, MenuResumeSize, MenuSnapshot, MenuStyle, RESUME_WIDTH, Rect};
+use super::{MenuItem, MenuLayout, MenuSnapshot, MenuStyle, Rect};
 use crate::screen::Pose;
 use crate::theme::{LogoColours, Theme, faded, typography};
 use crate::widgets::{HoldShape, HoldView};
@@ -31,18 +31,8 @@ pub struct MenuLabels {
     pub idle_hint: String,
     pub exit_hold: String,
     pub exit_release: String,
-    pub resume: Option<MenuResumeLabels>,
     /// Button labels in [`MenuItem::ALL`] order.
     pub buttons: [String; MenuItem::ALL.len()],
-}
-
-/// Localised card caption and the last played difficulty's formatted metadata.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MenuResumeLabels {
-    pub caption: String,
-    pub title: String,
-    pub star: Option<String>,
-    pub detail: String,
 }
 
 /// One text and its layout at the current window height.
@@ -487,181 +477,6 @@ fn bar_tint(theme: &Theme, i: usize) -> Color {
     }
 }
 
-/// The card geometry is derived from the exact wrapped text, so input and drawing
-/// agree even when a song title takes several lines.
-struct ResumeCard {
-    lines: [Line; 3],
-    star: Option<Line>,
-    size: MenuResumeSize,
-}
-
-impl ResumeCard {
-    fn new(labels: &MenuResumeLabels) -> Self {
-        Self {
-            lines: [&labels.caption, &labels.title, &labels.detail].map(|s| Line::new(s)),
-            star: labels.star.as_deref().map(Line::new),
-            size: MenuResumeSize(0.0),
-        }
-    }
-
-    const PAD: f32 = 11.0;
-    const GAP: f32 = 3.0;
-    const CHIP_X: f32 = 5.0;
-    const CHIP_Y: f32 = 1.5;
-    const CHIP_GAP: f32 = 6.0;
-
-    fn chip_size(&self, theme: &Theme) -> [f32; 2] {
-        self.star.as_ref().map_or([0.0; 2], |star| {
-            [
-                star.layout.width()
-                    + Self::CHIP_X * 2.0
-                    + theme.star_icon_size
-                    + theme.star_icon_gap,
-                star.layout.height().max(theme.star_icon_size) + Self::CHIP_Y * 2.0,
-            ]
-        })
-    }
-
-    fn detail_offset(&self, theme: &Theme) -> f32 {
-        if self.star.is_some() {
-            self.chip_size(theme)[0] + Self::CHIP_GAP
-        } else {
-            0.0
-        }
-    }
-
-    fn detail_height(&self, theme: &Theme) -> f32 {
-        self.lines[2].layout.height().max(self.chip_size(theme)[1])
-    }
-
-    fn lay_out(&mut self, typesetter: &mut Typesetter, theme: &Theme) {
-        if let Some(star) = &mut self.star {
-            typesetter.lay_out_face(star, theme.heading_face(typography::MD));
-        }
-        let detail_offset = self.detail_offset(theme);
-        for (i, line) in self.lines.iter_mut().enumerate() {
-            let size = [typography::MD, typography::LG, typography::MD][i];
-            let (face, offset) = if i == 2 {
-                (theme.regular_face(size), detail_offset)
-            } else {
-                (theme.heading_face(size), 0.0)
-            };
-            typesetter.lay_out_wrapped(line, face, RESUME_WIDTH - 2.0 * Self::PAD - offset);
-        }
-        self.size = MenuResumeSize(
-            self.lines[0].layout.height()
-                + self.lines[1].layout.height()
-                + self.detail_height(theme)
-                + Self::PAD * 2.0
-                + Self::GAP * 2.0,
-        );
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn push(
-        &self,
-        shapes: &mut ShapeBatch,
-        text: &mut SpriteBatch,
-        glyphs: &mut GlyphCache,
-        theme: &Theme,
-        white: AtlasRegion,
-        rect: Rect,
-        shift: f32,
-        alpha: f32,
-        hovered: bool,
-    ) {
-        if alpha <= 0.0 {
-            return;
-        }
-        let scale = rect.width / RESUME_WIDTH;
-        let mut shape = Shape::new(
-            white.texture,
-            white.uv,
-            [rect.x + shift, rect.y],
-            [rect.width, rect.height],
-            faded(theme.bg[if hovered { 2 } else { 1 }], 0.92 * alpha),
-        );
-        shape.radius = theme.panel_radius * scale;
-        if theme.effects {
-            shapes.push_shape(&Shape {
-                colour: faded(Color::BLACK, theme.shadow_alpha * alpha),
-                glow: theme.shadow_radius * scale,
-                shadow: true,
-                phase: 5.0 * scale,
-                ..shape
-            });
-        }
-        shapes.push_shape(&shape);
-        let first = text.len();
-        let mut y = Self::PAD;
-        for (i, line) in self.lines[..2].iter().enumerate() {
-            crate::text::push_text(
-                text,
-                &line.layout,
-                [Self::PAD, y],
-                faded(theme.text, alpha * if i == 1 { 1.0 } else { 0.72 }),
-                glyphs,
-                theme,
-            );
-            y += line.layout.height() + Self::GAP;
-        }
-        let detail = &self.lines[2];
-        if let Some(star) = &self.star {
-            let [w, h] = self.chip_size(theme);
-            let mut chip = Shape::new(
-                white.texture,
-                white.uv,
-                [rect.x + shift + Self::PAD * scale, rect.y + y * scale],
-                [w * scale, h * scale],
-                faded(theme.warning, alpha),
-            );
-            chip.radius = theme.button_radius * 0.5 * scale;
-            shapes.push_shape(&chip);
-            let icon = theme.star_icon_size;
-            crate::widgets::draw(
-                shapes,
-                white,
-                &Rect {
-                    x: chip.position[0] + Self::CHIP_X * scale,
-                    y: chip.position[1] + (h - icon) * scale / 2.0,
-                    width: icon * scale,
-                    height: icon * scale,
-                },
-                faded(Color::BLACK, alpha),
-                crate::widgets::Look::Star,
-                theme,
-                scale,
-            );
-            slam_text::push_layout(
-                text,
-                &star.layout,
-                [
-                    Self::PAD + Self::CHIP_X + icon + theme.star_icon_gap,
-                    y + (h - star.layout.height()) / 2.0,
-                ],
-                faded(Color::BLACK, alpha),
-                glyphs,
-            );
-        }
-        crate::text::push_text(
-            text,
-            &detail.layout,
-            [
-                Self::PAD + self.detail_offset(theme),
-                y + (self.chip_size(theme)[1] - detail.layout.height()).max(0.0) * 0.5,
-            ],
-            faded(theme.text, alpha * 0.72),
-            glyphs,
-            theme,
-        );
-        text.transform_from(
-            first,
-            &Affine::about([0.0, 0.0], scale, 0.0, [rect.x + shift, rect.y]),
-            [1.0; 4],
-        );
-    }
-}
-
 /// The draw side of [`super::MainMenu`].
 pub struct MenuView {
     theme: Theme,
@@ -673,7 +488,6 @@ pub struct MenuView {
     small: [Line; MenuItem::ALL.len()],
     hint: Line,
     exit: [Line; 2],
-    resume: Option<ResumeCard>,
     bar_scale: f32,
     /// The startup intro draws the logo meanwhile (ADR-0186).
     logo_hidden: bool,
@@ -701,15 +515,11 @@ impl MenuView {
                 Line::new(&labels.exit_hold),
                 Line::new(&labels.exit_release),
             ],
-            resume: labels.resume.as_ref().map(ResumeCard::new),
             bar_scale: 1.0,
             logo_hidden: false,
             theme,
         };
         view.lay_out();
-        if let Some(card) = &mut view.resume {
-            card.lay_out(&mut view.type_setter, &view.theme);
-        }
         view
     }
 
@@ -730,31 +540,6 @@ impl MenuView {
         if self.theme.set_ui_scale(ui_scale) {
             self.frame = Frame::STALE;
         }
-    }
-
-    /// Replaces the last-played card when its data changes, off the draw hot path.
-    pub fn set_resume(&mut self, resume: Option<&MenuResumeLabels>) {
-        self.resume = resume.map(ResumeCard::new);
-        if let Some(card) = &mut self.resume {
-            card.lay_out(&mut self.type_setter, &self.theme);
-        }
-    }
-
-    /// Measures the card using the same wrapped layouts as the view. Call when its
-    /// metadata or fonts change, and supply the result to `MainMenu` for input.
-    pub fn measure_resume(
-        registry: Arc<FontRegistry>,
-        theme: &Theme,
-        labels: &MenuResumeLabels,
-    ) -> MenuResumeSize {
-        let mut card = ResumeCard::new(labels);
-        let mut typesetter = Typesetter::new(registry, theme.font_weight);
-        card.lay_out(&mut typesetter, theme);
-        card.size
-    }
-
-    pub fn resume_size(&self) -> Option<MenuResumeSize> {
-        self.resume.as_ref().map(|card| card.size)
     }
 
     fn lay_out(&mut self) {
@@ -818,11 +603,6 @@ impl MenuView {
                 .chain(&self.small)
                 .chain(std::iter::once(&self.hint))
                 .chain(&self.exit)
-                .chain(
-                    self.resume
-                        .iter()
-                        .flat_map(|card| card.lines.iter().chain(card.star.iter())),
-                )
                 .flat_map(|line| line.layout.glyphs())
                 .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
                 .count()
@@ -981,6 +761,16 @@ impl MenuView {
                 continue;
             }
             let mut rect = button.rect;
+            let pressed = if i == 0 {
+                snapshot
+                    .play_press
+                    .map_or(0.0, |t| (std::f32::consts::PI * t).sin())
+            } else {
+                0.0
+            };
+            let shrink = rect.height * 0.06 * pressed;
+            rect.y += shrink / 2.0;
+            rect.height -= shrink;
             let ordinal = if snapshot.style == MenuStyle::Slam {
                 [1, 0, 3, 2][i]
             } else {
@@ -997,11 +787,9 @@ impl MenuView {
                     // content centred in the exposed part of each button.
                     let mut fill = super::bar_plate(button.rect, i, snapshot.logo_centre[0]);
                     fill.x += slide;
-                    let lit = button.lit.max(if i == 0 && snapshot.play_press.is_some() {
-                        1.0
-                    } else {
-                        0.0
-                    });
+                    fill.y = rect.y;
+                    fill.height = rect.height;
+                    let lit = button.lit.max(pressed);
                     let mut plate = Shape::new(
                         white.texture,
                         white.uv,
@@ -1018,18 +806,7 @@ impl MenuView {
                     }
                     shapes.push_shape(&plate);
                     plate.colour = faded(tint, 0.45 * lit * alpha);
-                    if theme.effects && i == 0 {
-                        plate.pattern = theme.pattern_card * lit;
-                    }
-                    if let Some(progress) = snapshot.play_press.filter(|_| i == 0) {
-                        shapes.push_shape_with_left_fill(
-                            &plate,
-                            fill.width * progress,
-                            faded(tint, alpha),
-                        );
-                    } else {
-                        shapes.push_shape(&plate);
-                    }
+                    shapes.push_shape(&plate);
                     let edge = (3.0 + 1.5 * lit) * bar_scale;
                     shapes.push_shape(&Shape::new(
                         white.texture,
@@ -1038,27 +815,6 @@ impl MenuView {
                         [fill.width, edge],
                         faded(tint, (0.52 + 0.48 * lit) * alpha),
                     ));
-                    if theme.effects
-                        && let Some(progress) = snapshot.play_press.filter(|_| i == 0)
-                    {
-                        let [x, y] = snapshot.play_point;
-                        let x = x + shift;
-                        let r = ((rect.height * 0.45) * progress.sqrt())
-                            .min((y - rect.y).min(rect.y + rect.height - y))
-                            .max(0.0);
-                        if r > 0.0 {
-                            let mut ring = Shape::new(
-                                white.texture,
-                                white.uv,
-                                [x - r, y - r],
-                                [2.0 * r, 2.0 * r],
-                                faded(theme.text, (1.0 - progress) * alpha),
-                            );
-                            ring.radius = r;
-                            ring.outline = bar_scale * 1.5;
-                            shapes.push_shape(&ring);
-                        }
-                    }
                 }
                 MenuStyle::Stable => {
                     // Stable's column: purple, the hovered button pink.
@@ -1100,8 +856,7 @@ impl MenuView {
                     let gap = 7.0 * bar_scale;
                     let content = side + gap + label.layout.height();
                     let top = cy - content / 2.0;
-                    let icon_colour = if button.lit > 0.5 || snapshot.play_press.is_some() && i == 0
-                    {
+                    let icon_colour = if button.lit.max(pressed) > 0.5 {
                         colour
                     } else {
                         faded(bar_tint(theme, i), alpha)
@@ -1156,30 +911,19 @@ impl MenuView {
                 }
             }
         }
-        if snapshot.style == MenuStyle::Slam {
-            if !self.logo_hidden && theme.hotkey_hints && snapshot.bar_alpha < 1.0 {
-                push_centred(
-                    text,
-                    &self.hint,
-                    [width / 2.0 + shift, height * 0.85],
-                    faded(theme.text, 0.62 * opacity * (1.0 - snapshot.bar_alpha)),
-                    glyphs,
-                    theme,
-                );
-            }
-            if let (Some(card), Some(rect)) = (&self.resume, snapshot.resume) {
-                card.push(
-                    shapes,
-                    text,
-                    glyphs,
-                    theme,
-                    white,
-                    rect,
-                    shift,
-                    opacity * snapshot.bar_alpha,
-                    snapshot.resume_hovered,
-                );
-            }
+        if snapshot.style == MenuStyle::Slam
+            && !self.logo_hidden
+            && theme.hotkey_hints
+            && snapshot.bar_alpha < 1.0
+        {
+            push_centred(
+                text,
+                &self.hint,
+                [width / 2.0 + shift, height * 0.85],
+                faded(theme.text, 0.62 * opacity * (1.0 - snapshot.bar_alpha)),
+                glyphs,
+                theme,
+            );
         }
         if !self.logo_hidden
             && let Some(art) = art
@@ -1234,44 +978,12 @@ mod tests {
     }
 
     #[test]
-    fn resume_card_wraps_long_russian_metadata_and_measurement_matches_view() {
-        let registry = Arc::new(FontRegistry::with_builtin());
-        let theme = Theme::default();
-        let labels = MenuResumeLabels {
-            caption: "Продолжить".into(),
-            star: Some("4,25".into()),
-            title: "Очень длинное название карты для проверки корректного переноса текста на несколько строк без выхода за границы карточки".into(),
-            detail: "Достаточно длинное название сложности — последнее прохождение вчера, точность 91,8%".into(),
-        };
-        let mut card = ResumeCard::new(&labels);
-        card.lay_out(
-            &mut Typesetter::new(Arc::clone(&registry), theme.font_weight),
-            &theme,
-        );
-        assert_eq!(
-            card.size,
-            MenuView::measure_resume(registry, &theme, &labels)
-        );
-        assert!(card.lines[1].layout.lines().len() > 1);
-        assert!(
-            card.lines[2].layout.width() + card.detail_offset(&theme)
-                <= RESUME_WIDTH - ResumeCard::PAD * 2.0 + 1.0
-        );
-        assert!(
-            card.lines
-                .iter()
-                .all(|line| line.layout.width() <= RESUME_WIDTH - ResumeCard::PAD * 2.0 + 1.0)
-        );
-    }
-
-    #[test]
     fn a_new_ui_scale_lays_out_once_and_the_same_one_not_at_all() {
         let labels = MenuLabels {
             title: "SLAM".into(),
             idle_hint: "Click the logo or press Enter".into(),
             exit_hold: "Hold Esc to exit".into(),
             exit_release: "Release to stay".into(),
-            resume: None,
             buttons: [
                 "Play".into(),
                 "Settings".into(),

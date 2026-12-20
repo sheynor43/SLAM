@@ -84,12 +84,6 @@ fn views_push_without_allocating_once_warm() {
         idle_hint: "Click the logo or press Enter".into(),
         exit_hold: "Hold Esc to exit".into(),
         exit_release: "Release to stay".into(),
-        resume: Some(slam_ui::menu::MenuResumeLabels {
-            caption: "Continue".into(),
-            title: "A song — Artist".into(),
-            star: Some("2.50".into()),
-            detail: "Normal".into(),
-        }),
         buttons: [
             "Play".into(),
             "Settings".into(),
@@ -129,7 +123,6 @@ fn views_push_without_allocating_once_warm() {
         state.tick(ms * 1_000_000, &audio, true);
     }
     menu.lay_out_for(1280.0, 720.0);
-    state.set_resume_size(menu.resume_size());
     let snapshot = state.snapshot(&layout, 2400 * 1_000_000);
     let pose = Pose {
         opacity: 0.5,

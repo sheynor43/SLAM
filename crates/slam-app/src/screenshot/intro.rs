@@ -158,7 +158,6 @@ fn draw_on(
         idle_hint: text("menu-idle-hint"),
         exit_hold: text("menu-exit-hold"),
         exit_release: text("menu-exit-release"),
-        resume: None,
         buttons: [
             text("menu-play-button"),
             text("menu-settings-button"),

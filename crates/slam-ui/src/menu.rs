@@ -11,7 +11,7 @@ pub mod logo;
 pub mod view;
 
 pub use logo::{LogoAudio, LogoMotion, LogoSnapshot};
-pub use view::{LogoArt, MenuLabels, MenuResumeLabels, MenuView};
+pub use view::{LogoArt, MenuLabels, MenuView};
 
 /// What the menu understands; the application turns keys and mouse events into these.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,7 +46,6 @@ pub enum MenuAction {
     Settings,
     Exit,
     Skins,
-    Continue,
 }
 
 /// A sound the menu asks for: the buttons opened or closed, or the logo was clicked.
@@ -124,13 +123,6 @@ const BAR_HEIGHT: f32 = 100.0;
 const PLAY_WIDTH: f32 = 210.0;
 const BAR_GAP: f32 = 3.0;
 const MAX_BAR_WIDTH: f32 = 1220.0;
-pub(super) const RESUME_WIDTH: f32 = 313.0;
-const RESUME_MARGIN: f32 = 21.0;
-
-/// The measured height of the last-played card in reference coordinates.
-/// Its width is fixed and its geometry scales with the window and the menu.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MenuResumeSize(pub(super) f32);
 const HOVER_WIDTH: f32 = 1.2;
 /// The logo sizes from the A3 idle and open mockups (ADR-0210), in reference pixels.
 const LOGO_SIZE: f32 = 310.0;
@@ -188,7 +180,7 @@ impl MenuMotion {
             stable_open: f64::from(theme.menu_stable_open_ms),
             stable_close: f64::from(theme.menu_stable_close_ms),
             stable_hover: f64::from(theme.menu_stable_hover_ms),
-            press: f64::from(theme.player_fill_ms),
+            press: f64::from(theme.row_fade_ms),
             animations: theme.animations,
         }
     }
@@ -219,24 +211,6 @@ impl MenuLayout {
     /// The A3 bar fits within the window even at a narrow aspect ratio or high menu scale.
     pub(crate) fn bar_scale(&self) -> f32 {
         self.scale.min(self.width / MAX_BAR_WIDTH)
-    }
-
-    fn resume_rect(&self, size: MenuResumeSize) -> Rect {
-        let below_bar = self.height * 0.5 - BAR_HEIGHT * self.bar_scale() * 0.5;
-        let scale = self
-            .scale
-            .min(self.width / (RESUME_WIDTH + 2.0 * RESUME_MARGIN))
-            .min(self.height * 0.42 / (size.0 + RESUME_MARGIN))
-            .min(below_bar / (size.0 + 2.0 * RESUME_MARGIN));
-        let width = RESUME_WIDTH * scale;
-        let height = size.0 * scale;
-        let margin = RESUME_MARGIN * scale;
-        Rect {
-            x: self.width - margin - width,
-            y: self.height - margin - height,
-            width,
-            height,
-        }
     }
 
     /// The logo alone in the slam style (as the intro leaves it): its centre and size.
@@ -288,9 +262,6 @@ pub struct MenuSnapshot {
     pub bar_alpha: f32,
     /// Press animation progress, when Play has been clicked.
     pub play_press: Option<f32>,
-    pub play_point: [f32; 2],
-    pub resume: Option<Rect>,
-    pub resume_hovered: bool,
     pub exit_hold: Option<ExitHoldSnapshot>,
 }
 
@@ -305,9 +276,6 @@ impl Default for MenuSnapshot {
             buttons: [MenuButton::default(); MenuItem::ALL.len()],
             bar_alpha: 0.0,
             play_press: None,
-            play_point: [0.0; 2],
-            resume: None,
-            resume_hovered: false,
             exit_hold: None,
         }
     }
@@ -386,9 +354,7 @@ pub struct MainMenu {
     touched_ns: u64,
     cue: Option<MenuCue>,
     motion: MenuMotion,
-    play_press: Option<(u64, [f32; 2])>,
-    resume: Option<MenuResumeSize>,
-    resume_hovered: bool,
+    play_press: Option<u64>,
     exit_hold: Option<(HoldConfirm, u64)>,
     hold_ns: u64,
 }
@@ -409,8 +375,6 @@ impl Default for MainMenu {
             cue: None,
             motion: MenuMotion::from_theme(&Theme::default()),
             play_press: None,
-            resume: None,
-            resume_hovered: false,
             exit_hold: None,
             hold_ns: Theme::ns(Theme::default().hold_confirm_ms),
         }
@@ -456,30 +420,13 @@ impl MainMenu {
         }
     }
 
-    /// Sets the geometry measured from the continue card's wrapped texts.
-    pub fn set_resume_size(&mut self, resume: Option<MenuResumeSize>) {
-        if self.resume != resume {
-            self.resume = resume;
-            self.resume_hovered = false;
-        }
-    }
-
-    fn visible_resume(&self, layout: &MenuLayout, now_ns: u64) -> Option<Rect> {
-        if self.style == MenuStyle::Slam && (self.open || self.bar.value(now_ns, linear) > 0.0) {
-            self.resume.map(|size| layout.resume_rect(size))
-        } else {
-            None
-        }
-    }
-
     fn press_progress(&self, now_ns: u64) -> Option<f32> {
-        self.play_press.map(|(at, _)| {
-            if self.motion.press <= 0.0 {
-                1.0
-            } else {
-                (now_ns.saturating_sub(at) as f64 / 1e6 / self.motion.press).clamp(0.0, 1.0) as f32
-            }
-        })
+        let at = self.play_press?;
+        if self.motion.press <= 0.0 {
+            return None;
+        }
+        let t = (now_ns.saturating_sub(at) as f64 / 1e6 / self.motion.press) as f32;
+        (t < 1.0).then_some(t)
     }
 
     /// Sets the exit hold duration. Animation settings never shorten it.
@@ -495,18 +442,13 @@ impl MainMenu {
         self.exit_hold = None;
     }
 
-    /// Whether the Play press animation is still taking input.
-    pub fn play_pending(&self) -> bool {
-        self.play_press.is_some()
-    }
-
     /// Cancels pending actions when focus or an overlay takes the menu's input.
     pub fn cancel_pending_actions(&mut self) {
         self.cancel_exit_hold();
         self.play_press = None;
     }
 
-    /// Takes a completed exit hold or Play press animation exactly once.
+    /// Takes a completed exit hold exactly once.
     pub fn take_action(&mut self, now_ns: u64) -> Option<MenuAction> {
         if self
             .exit_hold
@@ -514,10 +456,6 @@ impl MainMenu {
         {
             self.cancel_exit_hold();
             return Some(MenuAction::Exit);
-        }
-        if self.press_progress(now_ns) == Some(1.0) {
-            self.play_press = None;
-            return Some(MenuAction::Play);
         }
         None
     }
@@ -538,6 +476,9 @@ impl MainMenu {
     /// has been left alone a while.
     pub fn tick(&mut self, now_ns: u64, audio: &LogoAudio<'_>, effects: bool) {
         self.logo.tick(now_ns, audio, effects);
+        if self.press_progress(now_ns).is_none() {
+            self.play_press = None;
+        }
         if self.open
             && self.style == MenuStyle::Stable
             && self.hovered.is_none()
@@ -583,7 +524,6 @@ impl MainMenu {
         self.open = false;
         self.cue = Some(MenuCue::Close);
         self.set_hovered(None, now_ns);
-        self.resume_hovered = false;
         match self.style {
             MenuStyle::Slam => {
                 self.logo_move
@@ -769,9 +709,6 @@ impl MainMenu {
             buttons,
             bar_alpha,
             play_press: self.press_progress(now_ns),
-            play_point: self.play_press.map_or([0.0; 2], |(_, p)| p),
-            resume: self.visible_resume(layout, now_ns),
-            resume_hovered: self.resume_hovered,
             exit_hold: self
                 .exit_hold
                 .map(|(hold, _)| ExitHoldSnapshot { hold, now_ns }),
@@ -840,9 +777,6 @@ impl MainMenu {
         now_ns: u64,
     ) -> Option<MenuAction> {
         self.touched_ns = now_ns;
-        if self.play_press.is_some() {
-            return None;
-        }
         if let MenuInput::Escape { down } = input {
             return self.escape(down, now_ns);
         }
@@ -886,30 +820,12 @@ impl MainMenu {
                 }
             }
             MenuInput::PointerMove { x, y } => {
-                self.resume_hovered = self.open
-                    && self.bar.value(now_ns, linear) > 0.5
-                    && self
-                        .visible_resume(layout, now_ns)
-                        .is_some_and(|rect| rect.contains(x, y));
                 let (centre, size) = self.logo_at(layout, now_ns);
                 self.logo
                     .set_hovered(logo_contains(centre, size, x, y), now_ns);
-                let item = if self.resume_hovered {
-                    None
-                } else {
-                    self.item_at(layout, now_ns, x, y)
-                };
-                self.set_hovered(item, now_ns);
+                self.set_hovered(self.item_at(layout, now_ns, x, y), now_ns);
             }
             MenuInput::PointerPress { x, y } => {
-                if self.open
-                    && self.bar.value(now_ns, linear) > 0.5
-                    && self
-                        .visible_resume(layout, now_ns)
-                        .is_some_and(|rect| rect.contains(x, y))
-                {
-                    return Some(MenuAction::Continue);
-                }
                 let (centre, size) = self.logo_at(layout, now_ns);
                 if logo_contains(centre, size, x, y) {
                     self.logo.click(now_ns);
@@ -925,9 +841,8 @@ impl MainMenu {
                         && index == 0
                         && self.motion.animations != Animations::Off
                     {
-                        self.play_press = Some((now_ns, [x, y]));
+                        self.play_press = Some(now_ns);
                         self.logo.click(now_ns);
-                        return None;
                     }
                     return Some(MenuItem::ALL[index].action());
                 }

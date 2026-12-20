@@ -641,7 +641,6 @@ pub struct ShellState {
     loader_key: u64,
     /// The difficulty last played from the song select.
     last_play: Option<(usize, usize)>,
-    menu_resume: main_menu::ResumeCard,
     clock: u16,
     clock_at_ns: u64,
     /// How far the toolbar is in (ADR-0178), and the music player's state: what plays, the
@@ -890,7 +889,6 @@ impl ShellState {
             loader_card: slam_ui::player_loader::LoaderCard::default(),
             loader_key: 0,
             last_play: None,
-            menu_resume: main_menu::ResumeCard::default(),
             clock: slam_ui::toolbar::NO_CLOCK,
             clock_at_ns: 0,
             toolbar_slide: slam_ui::toolbar::Slide::default(),
@@ -1457,7 +1455,6 @@ impl ShellState {
         ));
         self.fonts = Some(fonts);
         self.measure_pin_menu();
-        self.measure_resume_card();
         self
     }
 
@@ -1926,7 +1923,6 @@ impl ShellState {
     pub fn finish_loading(&mut self, now_ns: u64, started: Option<u64>) {
         self.set_loading(false);
         if let Some(id) = started {
-            self.record_last_play();
             let play = AppScreen::Play(id);
             if matches!(self.stack.top(), AppScreen::Loader(_)) {
                 self.replace_loader(play, now_ns);
@@ -1989,7 +1985,9 @@ impl ShellState {
         };
         let navigated = match board {
             Some(ms) => {
-                let length = self.theme.transition_ns(Theme::ns(ms));
+                let length = self
+                    .theme
+                    .transition_ns(Theme::ns(ms * slam_ui::choreography::STORYBOARD_TIME_SCALE));
                 let navigated = self.stack.navigate_choreographed(nav, now_ns, length);
                 if navigated == Navigated::Stay {
                     self.storyboard_ms = ms;
@@ -2015,7 +2013,10 @@ impl ShellState {
         if board.is_none() || self.theme.animations != slam_ui::theme::Animations::Full {
             return navigated;
         }
-        let at = |ms: f32| self.theme.transition_ns(Theme::ns(ms));
+        let at = |ms: f32| {
+            self.theme
+                .transition_ns(Theme::ns(ms * slam_ui::choreography::STORYBOARD_TIME_SCALE))
+        };
         let [width, height] = self.size;
         let flight = match (from, to, start) {
             // The logo shrinks into the corner while the buttons fly off
@@ -2129,7 +2130,6 @@ impl ShellState {
     /// Gives the settings panel the localizer for its search texts.
     pub fn set_localizer(&mut self, localizer: Arc<Localizer>) {
         self.localizer = Some(localizer);
-        self.measure_resume_card();
         // The playlists' detail texts are in the language in force.
         self.player_revision = u64::MAX;
         self.measure_pin_menu();
@@ -2917,9 +2917,6 @@ impl ShellState {
                 self.player_revision = u64::MAX;
             }
             self.theme = theme;
-            if restyled {
-                self.measure_resume_card();
-            }
             self.now_stale = true;
             if entered_chips {
                 self.measure_pin_menu();
@@ -3561,9 +3558,6 @@ impl ShellState {
         self.song_select.set_scanning_text(published.scanning_text);
         self.song_select.set_collections(published.collections);
         self.files = published.files;
-        if !matches!(published.status, SongSelectStatus::Scanning { .. }) {
-            self.update_resume_availability();
-        }
         if let Some(mut change) = published.change {
             self.change_folder(&mut change);
             if let Some(songs) = &mut self.songs {
@@ -3887,24 +3881,6 @@ impl ShellState {
             if self.volume_input(event.kind, now_ns) {
                 continue;
             }
-            // The clicked Play button finishes its brief press animation before navigation.
-            // Escape can cancel it. Other screen controls must not leave the menu with a
-            // pending action that could unexpectedly fire on returning.
-            if let AppScreen::Menu(menu) = self.stack.top_mut()
-                && menu.play_pending()
-            {
-                if matches!(
-                    event.kind,
-                    InputKind::Key {
-                        scancode: KEY_ESCAPE,
-                        down: true
-                    }
-                ) {
-                    menu.cancel_pending_actions();
-                } else {
-                    continue;
-                }
-            }
             if self.notification_input(event.kind, now_ns) {
                 continue;
             }
@@ -4183,7 +4159,6 @@ impl ShellState {
         self.receive_displays();
         self.receive_otd(now_ns);
         self.receive_updates(now_ns);
-        self.sync_menu_resume();
         let navigated = self.handle(events, now_ns);
         if std::mem::take(&mut self.builder_request) {
             self.open_skin_builder(now_ns);
@@ -4417,7 +4392,9 @@ impl ShellState {
                 content.screen_offset(&snapshot.notifications_frame, &self.theme, self.size[0])
             });
         snapshot.aside = aside;
-        if self.logo_flight.is_some_and(|f| f.is_done(now_ns)) {
+        // Keep the landed logo above both screens until the source layer is gone.
+        if self.logo_flight.is_some_and(|f| f.is_done(now_ns)) && !self.stack.in_transition(now_ns)
+        {
             self.logo_flight = None;
         }
         // It moves aside with the screens under the settings panel (ADR-0179).
@@ -4565,12 +4542,10 @@ impl ScreenInput {
 /// only the songs folder is kept.
 pub(crate) fn reset_all(settings: &mut Settings) {
     let paths = settings.paths.clone();
-    let last_played = settings.song_select.last_played.take();
     *settings = Settings {
         paths,
         ..Settings::default()
     };
-    settings.song_select.last_played = last_played;
 }
 
 /// Makes the edited settings the ones in force, and asks for them to be saved, if they
@@ -6359,8 +6334,6 @@ impl Shell {
         self.ui_scale
             .set_target(live.general.menu_scale, now_ns, duration_ns);
         theme.set_ui_scale(self.ui_scale.value(now_ns, duration_ns));
-        self.language
-            .set_resume(self.state.menu_resume.track.as_ref());
         if self
             .language
             .apply(self.state.live_settings(), self.state.rows(), theme)
@@ -6368,7 +6341,6 @@ impl Shell {
             // The open screen's device list in the new language too.
             self.state.relist_devices();
             self.state.measure_pin_menu();
-            self.state.measure_resume_card();
         }
         // Update the input layout while the view thread prepares the matching draw layout.
         // Without that thread the theme stays, so both sides keep the same layout.

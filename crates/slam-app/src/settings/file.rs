@@ -1478,12 +1478,8 @@ fn from_table(mut table: Table) -> Loaded {
     let choice = settings.song_select.filter_choice().clamped();
     settings.song_select.star_min = choice.star_min;
     settings.song_select.star_max = choice.star_max;
-    cx.opt(
-        &mut song_select,
-        "song_select",
-        "last_played",
-        &mut settings.song_select.last_played,
-    );
+    // Removed main-menu Continue card (ADR-0243).
+    song_select.remove("last_played");
     cx.unknown(&song_select, "song_select");
 
     read_window(&mut cx, &mut table, &mut settings.window);

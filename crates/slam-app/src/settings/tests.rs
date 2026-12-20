@@ -2428,16 +2428,12 @@ fn the_menu_style_setting_defaults_reads_and_writes_by_name() {
 }
 
 #[test]
-fn last_played_map_survives_a_settings_round_trip() {
-    let mut settings = Settings::default();
-    settings.song_select.last_played = Some("Songs/Artist - Title [Hard].osu".into());
-    let text = file::to_toml_string(&settings).unwrap();
-    let loaded = file::from_toml_str(&text);
-    assert_eq!(
-        loaded.settings.song_select.last_played,
-        settings.song_select.last_played
-    );
+fn obsolete_last_played_key_is_ignored() {
+    let loaded =
+        file::from_toml_str("[song_select]\nlast_played = \"Songs/Artist - Title [Hard].osu\"\n");
     assert!(loaded.warnings.is_empty());
+    let text = file::to_toml_string(&loaded.settings).unwrap();
+    assert!(!text.contains("last_played"));
 }
 
 #[test]

@@ -664,9 +664,8 @@ fn the_toolbar_takes_clicks_on_it_and_the_menu_below_still_works() {
         other => panic!("{other:?}"),
     };
     click(&mut s, &mut snap, later, play);
-    assert!(matches!(s.stack().top(), AppScreen::Menu(_)));
-    s.tick(later + 1_000_000_000, &[], &mut snap);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
+    assert!(snap.logo_flight.is_some());
 }
 
 /// Opens the player's popup by clicking its button, the bar being in.

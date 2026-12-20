@@ -241,13 +241,13 @@ fn a3_buttons_fit_at_narrow_sizes_and_skins_is_clickable() {
 }
 
 #[test]
-fn play_click_fills_before_it_asks_to_leave() {
+fn play_click_starts_navigation_with_a_short_press_animation() {
     let mut menu = menu(MenuStyle::Slam);
     open(&mut menu);
     let (x, y) = centre_of(&menu, MenuItem::Play, 2000);
     assert_eq!(
         press(&mut menu, MenuInput::PointerPress { x, y }, 2000),
-        None
+        Some(MenuAction::Play)
     );
     assert_eq!(menu.take_action(2100 * MS), None);
     let progress = menu
@@ -255,33 +255,8 @@ fn play_click_fills_before_it_asks_to_leave() {
         .play_press
         .expect("press animation");
     assert!(progress > 0.0 && progress < 1.0);
-    assert_eq!(menu.take_action(2300 * MS), Some(MenuAction::Play));
+    assert!(menu.snapshot(&layout(), 2300 * MS).play_press.is_none());
     assert_eq!(menu.take_action(2400 * MS), None);
-}
-
-#[test]
-fn continue_hit_area_matches_the_scaled_card_and_is_hidden_when_closed() {
-    let mut menu = menu(MenuStyle::Slam);
-    menu.set_resume_size(Some(MenuResumeSize(100.0)));
-    assert!(menu.snapshot(&layout(), 0).resume.is_none());
-    open(&mut menu);
-    for (width, height, factor) in [
-        (1920.0, 1080.0, 1.0),
-        (960.0, 540.0, 1.5),
-        (600.0, 800.0, 1.5),
-    ] {
-        let layout = MenuLayout::new(width, height, &Theme::default().with_ui_scale(factor));
-        let rect = menu.snapshot(&layout, 2000 * MS).resume.unwrap();
-        assert!(rect.x >= 0.0 && rect.x + rect.width <= width);
-        assert!(rect.y >= height * 0.58 && rect.y + rect.height <= height);
-        let [x, y] = rect.centre();
-        assert_eq!(
-            menu.input(MenuInput::PointerPress { x, y }, &layout, 2000 * MS),
-            Some(MenuAction::Continue)
-        );
-    }
-    menu.set_style(MenuStyle::Stable);
-    assert!(menu.snapshot(&layout(), 2000 * MS).resume.is_none());
 }
 
 #[test]

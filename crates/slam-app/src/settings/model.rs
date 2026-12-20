@@ -1216,9 +1216,6 @@ pub struct SongSelect {
     /// The footer's pinned mod presets (ADR-0175): each a set of mods with their settings
     /// as text (`HD DT(speed_change=1.3)`), at most [`crate::mod_presets::MAX`].
     pub mod_presets: Vec<String>,
-    /// Last difficulty that actually started, for the main menu Continue card (ADR-0210).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_played: Option<PathBuf>,
     /// The filter row under the search line (ADR-0210): how the sets are ordered and grouped,
     /// the collection by name (empty: all beatmaps), and the star range in half stars
     /// (`star_max` at 10 puts no limit on the stars).
@@ -1262,7 +1259,6 @@ impl Default for SongSelect {
             thumbnail_style: ThumbnailStyle::default(),
             selected_pattern: true,
             mod_presets: Vec::new(),
-            last_played: None,
             sort: SortMode::default(),
             group: GroupMode::default(),
             collection: String::new(),
