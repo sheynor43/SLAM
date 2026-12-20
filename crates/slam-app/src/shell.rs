@@ -512,6 +512,8 @@ pub struct ShellState {
     chip_fit: Option<ChipFit>,
     /// The scale and language the mod panel's tiles were measured in (ADR-0242).
     mod_fit: Option<(u32, u64)>,
+    /// The skin the mod panel's save form was last told is in use (ADR-0242).
+    skin_in_use: Option<Option<String>>,
     results_layout: ResultsLayout,
     /// The skin builder's layout (ADR-0193).
     builder_layout: slam_ui::skin_builder::BuilderLayout,
@@ -823,6 +825,7 @@ impl ShellState {
             filter_fit: None,
             chip_fit: None,
             mod_fit: None,
+            skin_in_use: None,
             results_layout: ResultsLayout::new(width, height, &theme),
             builder_layout: slam_ui::skin_builder::BuilderLayout::new(width, height, &theme),
             builder_link: crate::skin_builder::BuilderLink::none(),
@@ -1444,6 +1447,7 @@ impl ShellState {
         self.filter_fit = None;
         self.chip_fit = None;
         self.mod_fit = None;
+        self.skin_in_use = None;
         self.song_select.mods_mut().set_theme(&self.theme);
         self.sync_presets();
         let offered = rules.offered_mods(&self.selected_mods);
@@ -3175,7 +3179,7 @@ impl ShellState {
                         && (self.settings_open()
                             || (song_select
                                 && (!self.song_select.query().is_empty()
-                                    || self.song_select.mods().is_searching()))) =>
+                                    || self.song_select.mods().is_typing()))) =>
                 {
                     SongSelectInput::EraseWord
                 }
@@ -4160,6 +4164,7 @@ impl ShellState {
         snapshot.intro = self.intro.and_then(|intro| intro.snapshot(now_ns));
         self.refit_song_filters();
         self.refit_mod_panel();
+        self.sync_skin_in_use();
         self.song_select.tick(now_ns, &self.song_layout);
         self.sync_song_search();
         // The star thread calculates what is in view first (ADR-0134).

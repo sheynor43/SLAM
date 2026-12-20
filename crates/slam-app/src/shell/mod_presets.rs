@@ -4,10 +4,10 @@
 
 use std::sync::Arc;
 
-use slam_ui::song_select::PresetEntry;
+use slam_ui::song_select::{PresetEntry, SaveSkin};
 
 use super::ShellState;
-use crate::mod_presets::{MAX, encode, label, parse, same, split};
+use crate::mod_presets::{MAX, compose, encode, label, parse, same, split};
 
 impl ShellState {
     /// Gives the panel the presets in the settings; call after they or the skins changed.
@@ -65,18 +65,43 @@ impl ShellState {
         self.sync_presets();
     }
 
-    /// The presets column's save row: keeps the selected mods as a preset.
+    /// The save form's Save (or Enter): keeps the selected mods as a preset, with the name
+    /// typed and, if the form says so, the skin in use. A preset that is there already (the
+    /// same mods and skin) is not kept twice; neither is a thirteenth.
     pub(super) fn pin_preset(&mut self) {
+        let form = self
+            .song_select
+            .mods()
+            .save_form()
+            .copied()
+            .unwrap_or_default();
+        self.song_select.mods_mut().close_save_form();
         let mods = self.selected_mods.mods();
         if mods.is_empty() {
             return;
         }
-        let text = encode(mods);
+        let skin = match form.skin {
+            SaveSkin::Current => self.live_settings().skin.name.clone(),
+            SaveSkin::Keep => None,
+        };
+        let text = compose(form.name.as_str().trim(), &encode(mods), skin.as_deref());
         let presets = &self.settings.song_select.mod_presets;
         if presets.len() >= MAX || presets.iter().any(|p| same(p, &text)) {
             return;
         }
         self.edit_presets(|presets| presets.push(text.clone()));
+    }
+
+    /// Gives the save form the skin in use when it changed. Allocates then only.
+    pub(super) fn sync_skin_in_use(&mut self) {
+        let skin = &self.live_settings().skin.name;
+        if self.skin_in_use.as_ref() == Some(skin) {
+            return;
+        }
+        let skin = skin.clone();
+        self.song_select
+            .set_skin_in_use(skin.as_deref().map(Arc::from));
+        self.skin_in_use = Some(skin);
     }
 
     /// Right click on a preset: removes it.

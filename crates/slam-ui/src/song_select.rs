@@ -54,11 +54,11 @@ const LIST_LEFT_LIMIT: f32 = 0.38;
 pub use filter_view::{COUNT_MARK, FilterLabels, measure_filter_boxes};
 pub use info_panel::measure_chip_rows;
 pub use mod_select::{
-    CustomisationLayout, CustomisationSnapshot, CustomisationState, Flow, MAX_CHOICES, MAX_PRESETS,
-    MAX_SETTING_ROWS, ModColumns, ModEffect, ModHover, ModSelect, ModSelectAction, ModSelectLayout,
-    ModSelectSnapshot, MultiplierTone, PresetEntry, SettingRow, SettingRowKind, SettingValue,
-    TileBlockers, TileDetail, TileDetails, TileFlags, TileMeasure, TileMultipliers, column_counts,
-    push_multiplier,
+    CustomisationLayout, CustomisationSnapshot, CustomisationState, Flow, MAX_CHOICES,
+    MAX_PRESET_NAME, MAX_PRESETS, MAX_SETTING_ROWS, ModColumns, ModEffect, ModHover, ModSelect,
+    ModSelectAction, ModSelectLayout, ModSelectSnapshot, MultiplierTone, PresetEntry, SaveForm,
+    SaveFormParts, SaveSkin, SettingRow, SettingRowKind, SettingValue, TileBlockers, TileDetail,
+    TileDetails, TileFlags, TileMeasure, TileMultipliers, column_counts, push_multiplier,
 };
 pub use mod_view::{ModPanelLabels, measure_mod_select};
 pub use search_edit::SearchMeasure;
@@ -840,9 +840,11 @@ pub struct SongSelectSnapshot {
     pub pointer: [f32; 2],
     /// The scrollbar's thumb is held (ADR-0174).
     pub scrollbar_held: bool,
-    /// The footer's pinned presets, as [`SongSelect::set_mod_presets`] gave them: their
-    /// labels. The view lays them out again when the `Arc` changes (by identity).
+    /// The mod presets, as [`SongSelect::set_mod_presets`] gave them. The view lays them
+    /// out again when the `Arc` changes (by identity).
     pub presets: Arc<[PresetEntry]>,
+    /// The skin in use, as [`SongSelect::set_skin_in_use`] gave it: the save form shows it.
+    pub skin_in_use: Option<Arc<str>>,
     /// Which of the footer's buttons are shown beyond Back and Mods.
     pub footer: FooterState,
     /// The footer button under the pointer, and the one held down.
@@ -1131,6 +1133,7 @@ pub struct SongSelect {
     bar: ScrollbarDrag,
     /// The mod presets the presets column shows (ADR-0242).
     presets: Arc<[PresetEntry]>,
+    skin_in_use: Option<Arc<str>>,
     /// The selected mods are this preset already.
     current_preset: Option<usize>,
     footer_hover: Option<FooterButton>,
@@ -1198,6 +1201,7 @@ impl SongSelect {
             no_audio: false,
             bar: ScrollbarDrag::new(),
             presets: Arc::from([]),
+            skin_in_use: None,
             current_preset: None,
             footer_hover: None,
             footer_pressed: None,
@@ -1219,6 +1223,13 @@ impl SongSelect {
         self.mods
             .set_presets(presets.len(), skins, self.current_preset);
         self.presets = presets;
+    }
+
+    /// Gives the save form the skin in use (`None`: the default skin, which a preset does
+    /// not keep).
+    pub fn set_skin_in_use(&mut self, skin: Option<Arc<str>>) {
+        self.mods.set_skin_in_use(skin.is_some());
+        self.skin_in_use = skin;
     }
 
     /// Tells the presets column which preset the selected mods are, if any.
@@ -1690,6 +1701,7 @@ impl SongSelect {
             pointer: self.pointer.map_or([0.0; 2], |(x, y)| [x, y]),
             scrollbar_held: self.bar.is_dragging(),
             presets: Arc::clone(&self.presets),
+            skin_in_use: self.skin_in_use.clone(),
             footer: self.footer_state(),
             footer_hover: self.footer_hover,
             footer_pressed: self.footer_pressed,

@@ -16,7 +16,7 @@ use slam_text::FontRegistry;
 use super::mod_select::{
     HOTKEY_COLUMNS, MAX_COLUMN_MODS, MAX_COLUMNS, MAX_PRESETS, MAX_SETTING_ROWS, ModEffect,
     ModHover, ModSelectLayout, ModSelectSnapshot, PRESETS_COLUMN, PresetEntry, SettingRowKind,
-    TileBlockers, TileMeasure, TileMultipliers, push_multiplier,
+    TileBlockers, TileFlags, TileMeasure, TileMultipliers, push_multiplier,
 };
 use super::{ModColumns, SearchQuery};
 use crate::menu::Rect;
@@ -41,6 +41,18 @@ pub struct ModPanelLabels {
     pub incompatible: String,
     /// After the name of a preset's skin that is not in the skins folder.
     pub skin_missing: String,
+    /// The save form: its caption, the name field's placeholder, the mods' and the skin's
+    /// captions, the two skin choices, what the form shows for the default skin, and its
+    /// buttons.
+    pub form_title: String,
+    pub form_name: String,
+    pub form_mods: String,
+    pub form_skin: String,
+    pub form_keep: String,
+    pub form_current: String,
+    pub form_default_skin: String,
+    pub form_cancel: String,
+    pub form_save: String,
     /// The effect chips' captions: stars, AR / OD, CS / HP, BPM · length, score.
     pub effect: [String; 5],
     /// The key hints: the key groups ("Q…P", "A…L", "Z…M"), what they do, Esc and what it
@@ -159,6 +171,15 @@ pub(super) struct ModPanelView {
     preset_skins: Vec<Line>,
     presets_for: Option<usize>,
     save: Line,
+    /// The save form's static texts, the name typed so far, the skin in use and the chips
+    /// of the mods it keeps.
+    form: [Line; 9],
+    form_name: Line,
+    form_name_for: Option<SearchQuery>,
+    form_skin_name: Line,
+    form_skin_for: Option<usize>,
+    form_chips: Vec<Line>,
+    form_chips_for: Option<TileFlags>,
     deselect: Line,
     deselect_key: Line,
     random: Line,
@@ -170,6 +191,17 @@ pub(super) struct ModPanelView {
     value_slots: Vec<ValueSlot>,
     faces: Option<Faces>,
 }
+
+/// The save form's static texts, by position in `ModPanelView::form`.
+const FORM_TITLE: usize = 0;
+const FORM_NAME: usize = 1;
+const FORM_MODS: usize = 2;
+const FORM_SKIN: usize = 3;
+const FORM_KEEP: usize = 4;
+const FORM_CURRENT: usize = 5;
+const FORM_DEFAULT_SKIN: usize = 6;
+const FORM_CANCEL: usize = 7;
+const FORM_SAVE: usize = 8;
 
 /// Room reserved in every text buffer.
 const TEXT_CAPACITY: usize = 64;
@@ -236,6 +268,24 @@ impl ModPanelView {
             preset_skins: (0..MAX_PRESETS).map(|_| line("")).collect(),
             presets_for: None,
             save: line(&format!("+ {}", panel.save_preset)),
+            form: [
+                &panel.form_title,
+                &panel.form_name,
+                &panel.form_mods,
+                &panel.form_skin,
+                &panel.form_keep,
+                &panel.form_current,
+                &panel.form_default_skin,
+                &panel.form_cancel,
+                &panel.form_save,
+            ]
+            .map(|text| line(text)),
+            form_name: line(""),
+            form_name_for: None,
+            form_skin_name: line(""),
+            form_skin_for: None,
+            form_chips: (0..PRESET_CHIPS).map(|_| line("")).collect(),
+            form_chips_for: None,
             deselect: line(&panel.deselect_all),
             deselect_key: line(&panel.deselect_key),
             random: line(&panel.random),
@@ -290,6 +340,9 @@ impl ModPanelView {
         .chain(&self.preset_names)
         .chain(self.preset_chips.iter().flatten())
         .chain(&self.preset_skins)
+        .chain(&self.form)
+        .chain([&self.form_name, &self.form_skin_name])
+        .chain(&self.form_chips)
         .chain(self.setting_lines.iter().map(|(_, line)| line))
         .chain(self.value_slots.iter().map(|slot| &slot.line))
     }
@@ -319,6 +372,16 @@ impl ModPanelView {
             .chain([&mut self.presets_title])
         {
             ts.lay_out_face(line, faces.column);
+        }
+        for (i, line) in self.form.iter_mut().enumerate() {
+            // The captions are small; the buttons and the choices as the bar's.
+            let face = match i {
+                FORM_TITLE | FORM_MODS | FORM_SKIN | FORM_DEFAULT_SKIN | FORM_KEEP
+                | FORM_CURRENT => faces.skin,
+                FORM_NAME => faces.preset,
+                _ => faces.bar,
+            };
+            ts.lay_out_face(line, face);
         }
         for line in self.acronyms.iter_mut().flatten() {
             ts.lay_out_face(line, faces.acronym);
@@ -388,6 +451,9 @@ impl ModPanelView {
         self.hotkeys_for = None;
         self.reasons_for = None;
         self.presets_for = None;
+        self.form_name_for = None;
+        self.form_skin_for = None;
+        self.form_chips_for = None;
         self.faces = Some(faces);
         measure
     }
@@ -398,11 +464,50 @@ impl ModPanelView {
         ts: &mut Typesetter,
         snapshot: &ModSelectSnapshot,
         presets: &Arc<[PresetEntry]>,
+        skin_in_use: Option<&Arc<str>>,
         layout: &ModSelectLayout,
     ) {
         let Some(faces) = &self.faces else {
             return;
         };
+        // The save form's name, the skin in use and the chips of the selected mods.
+        if let Some(form) = snapshot.save
+            && self.form_name_for != Some(form.name)
+        {
+            self.form_name_for = Some(form.name);
+            self.form_name.text.clear();
+            self.form_name.text.push_str(form.name.as_str());
+            ts.lay_out_face(&mut self.form_name, faces.preset);
+        }
+        let skin_key = skin_in_use.map_or(0, |s| Arc::as_ptr(s).cast::<u8>() as usize);
+        if self.form_skin_for != Some(skin_key) {
+            self.form_skin_for = Some(skin_key);
+            self.form_skin_name.text.clear();
+            if let Some(skin) = skin_in_use {
+                self.form_skin_name.text.push_str(skin);
+            }
+            let room = layout.presets.width * 0.6;
+            ts.lay_out_ellipsis(&mut self.form_skin_name, faces.skin, room, 1);
+        }
+        if self.form_chips_for != Some(snapshot.active) {
+            self.form_chips_for = Some(snapshot.active);
+            let mut chips = self.form_chips.iter_mut();
+            for (column, acronyms) in self.mod_columns.iter().enumerate() {
+                for (index, acronym) in acronyms.iter().enumerate() {
+                    if snapshot.active[column] >> index & 1 != 0
+                        && let Some(chip) = chips.next()
+                    {
+                        chip.text.clear();
+                        chip.text.push_str(acronym);
+                        ts.lay_out_face(chip, faces.chip);
+                    }
+                }
+            }
+            for chip in chips {
+                chip.text.clear();
+                ts.lay_out_face(chip, faces.chip);
+            }
+        }
         if self.search_for != Some(snapshot.search) {
             self.search_for = Some(snapshot.search);
             self.search.text.clear();
@@ -770,7 +875,13 @@ impl ModPanelView {
                 (p.rect)(&row, fill, Look::Radius(m.tile_radius));
             }
             let pad = m.tile_pad_x * s;
-            let line_y = row.y + m.preset_height * s / 2.0;
+            // A row with a skin has two lines, placed as on the mockup: the name and its
+            // chips a third of the way down, the skin under them.
+            let line_y = if preset.skin.is_some() {
+                row.y + row.height * 0.34
+            } else {
+                row.y + m.preset_height * s / 2.0
+            };
             (p.text)(&self.preset_names[i], row.x + pad, line_y, theme.text);
             // The chips at the right of the first line.
             let chips = &self.preset_chips[i];
@@ -796,9 +907,7 @@ impl ModPanelView {
                 x += area.width + gap;
             }
             if preset.skin.is_some() {
-                let skin_y = row.y
-                    + (m.preset_height + m.preset_skin_line * 0.6) * s / 2.0
-                    + m.preset_skin_line * s * 0.35;
+                let skin_y = row.y + row.height * 0.73;
                 let ink = if preset.skin_missing {
                     theme.warning
                 } else {
@@ -823,8 +932,12 @@ impl ModPanelView {
                 );
             }
         }
-        if let Some(save) = layout.preset_rect(flow.presets, flow).map(down) {
+        if let (Some(form), Some(parts)) = (snapshot.save, layout.save_form(flow)) {
+            self.draw_save_form(p, snapshot, &form, &parts, dy, theme, layout, dim);
+        } else if let Some(save) = layout.preset_rect(flow.presets, flow).map(down) {
             let hovered = snapshot.hover == ModHover::SavePreset;
+            // Nothing selected: nothing to keep, the row is dimmed.
+            let any = snapshot.active.iter().any(|&a| a != 0);
             // An outline of the column's plate colour: the row is a place, not a preset.
             (p.rect)(&save, theme.bg[4], Look::Radius(m.tile_radius));
             let inset = 1.5 * s * (768.0 / 1080.0);
@@ -835,20 +948,234 @@ impl ModPanelView {
                     width: save.width - 2.0 * inset,
                     height: save.height - 2.0 * inset,
                 },
-                if hovered { theme.bg[2] } else { theme.bg[1] },
+                if hovered && any {
+                    theme.bg[2]
+                } else {
+                    theme.bg[1]
+                },
                 Look::Radius(m.tile_radius - 1.0),
             );
             (p.text)(
                 &self.save,
                 save.x + (save.width - self.save.layout.width()) / 2.0,
                 save.y + save.height / 2.0,
-                if hovered { theme.text } else { dim },
+                if hovered && any {
+                    theme.text
+                } else if any {
+                    dim
+                } else {
+                    faded(dim, 0.5)
+                },
             );
         }
         (p.clip)(from, clip.y, clip.y + clip.height);
     }
 
     /// A column's plate: the plate, the colour bar on top and the title.
+    /// Draws the open save form in place of the "save" row: the name field, the mods it
+    /// keeps, the skin choice and the buttons, as on the mockup (ADR-0242).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_save_form(
+        &self,
+        p: &mut Painter<'_>,
+        snapshot: &ModSelectSnapshot,
+        form: &super::mod_select::SaveForm,
+        parts: &super::mod_select::SaveFormParts,
+        dy: f32,
+        theme: &Theme,
+        layout: &ModSelectLayout,
+        dim: Color,
+    ) {
+        use super::mod_select::SaveSkin;
+        let m = &theme.mod_mock;
+        let s = layout.scale;
+        let down = |r: &Rect| Rect { y: r.y + dy, ..*r };
+        let centre = |r: &Rect| r.y + dy + r.height / 2.0;
+        let accent = theme.primary;
+        let radius = Look::Radius(m.tile_radius);
+        // The form's plate, outlined in the accent.
+        let plate = down(&parts.form);
+        (p.rect)(&plate, faded(accent, 0.55), radius);
+        let inset = 1.5 * s * (768.0 / 1080.0);
+        (p.rect)(
+            &Rect {
+                x: plate.x + inset,
+                y: plate.y + inset,
+                width: plate.width - 2.0 * inset,
+                height: plate.height - 2.0 * inset,
+            },
+            theme.bg[1],
+            Look::Radius(m.tile_radius - 1.0),
+        );
+        (p.text)(
+            &self.form[FORM_TITLE],
+            parts.caption.x,
+            centre(&parts.caption),
+            dim,
+        );
+        // The name field: the accent outline shows it takes the keys.
+        let field = down(&parts.name);
+        (p.rect)(&field, accent, Look::Radius(m.search_radius));
+        (p.rect)(
+            &Rect {
+                x: field.x + inset,
+                y: field.y + inset,
+                width: field.width - 2.0 * inset,
+                height: field.height - 2.0 * inset,
+            },
+            theme.bg[2],
+            Look::Radius(m.search_radius - 1.0),
+        );
+        let pad = m.tile_pad_x * s * 0.8;
+        let name_y = field.y + field.height / 2.0;
+        let caret_x = if form.name.is_empty() {
+            (p.text)(
+                &self.form[FORM_NAME],
+                field.x + pad,
+                name_y,
+                faded(dim, 0.7),
+            );
+            field.x + pad
+        } else {
+            (p.text)(&self.form_name, field.x + pad, name_y, theme.text);
+            field.x + pad + self.form_name.layout.width()
+        };
+        let caret_h = field.height * 0.5;
+        (p.rect)(
+            &Rect {
+                x: caret_x + 1.0,
+                y: name_y - caret_h / 2.0,
+                width: (1.5 * s * (768.0 / 1080.0)).max(1.0),
+                height: caret_h,
+            },
+            theme.text,
+            Look::Plain,
+        );
+        // The mods it keeps, as chips after their caption.
+        let mods_y = centre(&parts.mods);
+        (p.text)(&self.form[FORM_MODS], parts.mods.x, mods_y, dim);
+        let chip_pad = 4.5 * s * (768.0 / 1080.0);
+        let chip_height = 17.0 * s * (768.0 / 1080.0);
+        let gap = 3.0 * s * (768.0 / 1080.0);
+        let mut x = parts.mods.x + self.form[FORM_MODS].layout.width() + 3.0 * gap;
+        for chip in self.form_chips.iter().filter(|c| !c.text.is_empty()) {
+            let width = chip.layout.width() + 2.0 * chip_pad;
+            if x + width > parts.mods.x + parts.mods.width {
+                break;
+            }
+            (p.rect)(
+                &Rect {
+                    x,
+                    y: mods_y - chip_height / 2.0,
+                    width,
+                    height: chip_height,
+                },
+                theme.bg[4],
+                Look::Radius(4.0 * (768.0 / 1080.0)),
+            );
+            (p.text)(chip, x + chip_pad, mods_y, theme.text);
+            x += width + gap;
+        }
+        // The skin: its caption, the two choices, the skin a preset would keep.
+        (p.text)(
+            &self.form[FORM_SKIN],
+            parts.skin_caption.x,
+            centre(&parts.skin_caption),
+            dim,
+        );
+        let current_ok = snapshot.skin_in_use;
+        for (rect, label, on, hover, enabled) in [
+            (
+                &parts.keep,
+                &self.form[FORM_KEEP],
+                form.skin == SaveSkin::Keep,
+                ModHover::SaveKeep,
+                true,
+            ),
+            (
+                &parts.current,
+                &self.form[FORM_CURRENT],
+                form.skin == SaveSkin::Current,
+                ModHover::SaveCurrent,
+                current_ok,
+            ),
+        ] {
+            let area = down(rect);
+            let fill = if on {
+                accent
+            } else if snapshot.hover == hover && enabled {
+                theme.bg[3]
+            } else {
+                theme.bg[2]
+            };
+            (p.rect)(&area, fill, Look::Radius(m.tile_radius * 0.8));
+            let ink = if on {
+                theme.text
+            } else if enabled {
+                dim
+            } else {
+                faded(dim, 0.45)
+            };
+            (p.text)(
+                label,
+                area.x + (area.width - label.layout.width()) / 2.0,
+                area.y + area.height / 2.0,
+                ink,
+            );
+        }
+        let skin_y = centre(&parts.skin);
+        let icon = m.preset_skin_font * s * 1.1;
+        let shown = form.skin == SaveSkin::Current && current_ok;
+        let ink = if shown { theme.text } else { dim };
+        (p.icon)(
+            &Rect {
+                x: parts.skin.x,
+                y: skin_y - icon / 2.0,
+                width: icon,
+                height: icon,
+            },
+            ink,
+            Icon::Skin,
+        );
+        let skin_line = if current_ok {
+            &self.form_skin_name
+        } else {
+            &self.form[FORM_DEFAULT_SKIN]
+        };
+        (p.text)(skin_line, parts.skin.x + icon * 1.45, skin_y, ink);
+        // The buttons: Cancel, and Save in the accent.
+        for (rect, label, primary, hover) in [
+            (
+                &parts.cancel,
+                &self.form[FORM_CANCEL],
+                false,
+                ModHover::SaveCancel,
+            ),
+            (
+                &parts.save,
+                &self.form[FORM_SAVE],
+                true,
+                ModHover::SaveConfirm,
+            ),
+        ] {
+            let area = down(rect);
+            let hovered = snapshot.hover == hover;
+            let fill = match (primary, hovered) {
+                (true, false) => accent,
+                (true, true) => theme.primary_light,
+                (false, false) => theme.bg[3],
+                (false, true) => theme.bg[4],
+            };
+            (p.rect)(&area, fill, Look::Radius(m.tile_radius));
+            (p.text)(
+                label,
+                area.x + (area.width - label.layout.width()) / 2.0,
+                area.y + area.height / 2.0,
+                theme.text,
+            );
+        }
+    }
+
     fn draw_plate(
         &self,
         p: &mut Painter<'_>,

@@ -114,6 +114,9 @@ pub struct Flow {
     pub presets: usize,
     /// The presets that keep a skin: they have a second line (ADR-0242).
     pub preset_skins: u16,
+    /// The form that keeps the current mods as a preset is open in place of the "save"
+    /// row.
+    pub save_form: bool,
 }
 
 impl Default for Flow {
@@ -125,6 +128,7 @@ impl Default for Flow {
             scroll: [0.0; MAX_COLUMNS + 1],
             presets: 0,
             preset_skins: 0,
+            save_form: false,
         }
     }
 }
@@ -361,7 +365,8 @@ impl ModSelectLayout {
         if column == PRESETS_COLUMN {
             let rows = flow.presets.min(MAX_PRESETS);
             return self.preset_top(rows, flow)
-                + self.px(m.preset_save_height + m.column_pad_bottom);
+                + self.save_row_height(flow)
+                + self.px(m.column_pad_bottom);
         }
         let mut height = self.px(m.column_pad_top + m.column_pad_bottom);
         let mut any = false;
@@ -519,10 +524,77 @@ impl ModSelectLayout {
             y: clip.y + self.preset_top(index, flow) - flow.scroll[PRESETS_COLUMN],
             width: (clip.width - 2.0 * pad).max(0.0),
             height: if index == rows {
-                self.px(m.preset_save_height)
+                self.save_row_height(flow)
             } else {
                 self.preset_height(index, flow)
             },
+        })
+    }
+
+    /// The height of the "save" row, or of the form in its place.
+    fn save_row_height(&self, flow: &Flow) -> f32 {
+        let m = &self.mock;
+        if flow.save_form {
+            self.px(2.0 * m.form_pad
+                + 4.0 * m.form_row
+                + m.form_field
+                + m.form_segment
+                + m.form_button
+                + 6.0 * m.form_gap)
+        } else {
+            self.px(m.preset_save_height)
+        }
+    }
+
+    /// The parts of the open form that keeps the current mods as a preset; `None` when it
+    /// is closed.
+    pub fn save_form(&self, flow: &Flow) -> Option<SaveFormParts> {
+        if !flow.save_form {
+            return None;
+        }
+        let form = self.preset_rect(flow.presets.min(MAX_PRESETS), flow)?;
+        let m = &self.mock;
+        let pad = self.px(m.form_pad);
+        let gap = self.px(m.form_gap);
+        let x = form.x + pad;
+        let width = (form.width - 2.0 * pad).max(0.0);
+        let mut y = form.y + pad;
+        let mut next = |height: f32| {
+            let rect = Rect {
+                x,
+                y,
+                width,
+                height,
+            };
+            y += height + gap;
+            rect
+        };
+        let caption = next(self.px(m.form_row));
+        let name = next(self.px(m.form_field));
+        let mods = next(self.px(m.form_row));
+        let skin_caption = next(self.px(m.form_row));
+        let segment = next(self.px(m.form_segment));
+        let skin = next(self.px(m.form_row));
+        let buttons = next(self.px(m.form_button));
+        let half = |r: Rect, right: bool| {
+            let w = (r.width - gap) / 2.0;
+            Rect {
+                x: if right { r.x + w + gap } else { r.x },
+                width: w,
+                ..r
+            }
+        };
+        Some(SaveFormParts {
+            form,
+            caption,
+            name,
+            mods,
+            skin_caption,
+            keep: half(segment, false),
+            current: half(segment, true),
+            skin,
+            cancel: half(buttons, false),
+            save: half(buttons, true),
         })
     }
 
@@ -556,6 +628,45 @@ impl ModSelectLayout {
         (0..=flow.presets.min(MAX_PRESETS))
             .find(|&i| self.preset_rect(i, flow).is_some_and(|r| r.contains(x, y)))
     }
+}
+
+/// Where the parts of the form that keeps the current mods as a preset are (ADR-0242).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SaveFormParts {
+    pub form: Rect,
+    /// "New preset".
+    pub caption: Rect,
+    pub name: Rect,
+    /// The mods it keeps.
+    pub mods: Rect,
+    /// "Skin", its two choices and the skin it would keep.
+    pub skin_caption: Rect,
+    pub keep: Rect,
+    pub current: Rect,
+    pub skin: Rect,
+    pub cancel: Rect,
+    pub save: Rect,
+}
+
+/// The longest name a preset takes, in characters.
+pub const MAX_PRESET_NAME: usize = 32;
+
+/// What a new preset does with the skin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SaveSkin {
+    /// Keeps no skin: applying it leaves the skin as it is.
+    #[default]
+    Keep,
+    /// Keeps the skin in use now.
+    Current,
+}
+
+/// The open form that keeps the current mods as a preset: the name typed so far and the
+/// skin choice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SaveForm {
+    pub name: SearchQuery,
+    pub skin: SaveSkin,
 }
 
 /// The tiles of each column.
@@ -677,6 +788,12 @@ pub enum ModHover {
     Search,
     Deselect,
     Random,
+    /// The parts of the open save form.
+    SaveName,
+    SaveKeep,
+    SaveCurrent,
+    SaveCancel,
+    SaveConfirm,
 }
 
 /// What the draw side needs; `Copy`, so a snapshot allocates nothing.
@@ -702,6 +819,10 @@ pub struct ModSelectSnapshot {
     pub current_preset: Option<usize>,
     pub effect: ModEffect,
     pub customise: CustomisationSnapshot,
+    /// The open save form, if any.
+    pub save: Option<SaveForm>,
+    /// A skin is in use that a preset can keep (not the default skin).
+    pub skin_in_use: bool,
 }
 
 impl Default for ModSelectSnapshot {
@@ -732,6 +853,8 @@ pub struct ModSelect {
     current_preset: Option<usize>,
     effect: ModEffect,
     customise: Customisation,
+    save: Option<SaveForm>,
+    skin_in_use: bool,
     mock: ModMock,
 }
 
@@ -763,6 +886,8 @@ impl ModSelect {
             current_preset: None,
             effect: ModEffect::default(),
             customise: Customisation::default(),
+            save: None,
+            skin_in_use: false,
             mock: ModMock::DEFAULT,
         }
     }
@@ -794,6 +919,13 @@ impl ModSelect {
         self.search.clear();
         self.refilter();
         self.refresh_settings_height();
+        self.close_save_form();
+    }
+
+    /// Whether a text box of the panel takes the typed keys: the search or the save form's
+    /// name.
+    pub fn is_typing(&self) -> bool {
+        self.open && (self.search_focus || self.save.is_some())
     }
 
     /// Whether the search box takes the typed keys (the application sends letters as
@@ -984,7 +1116,73 @@ impl ModSelect {
             current_preset: self.current_preset,
             effect: self.effect,
             customise: self.customise.snapshot(),
+            save: self.save,
+            skin_in_use: self.skin_in_use,
         }
+    }
+
+    /// The open save form, if any: what [`ModSelectAction::SavePreset`] keeps.
+    pub fn save_form(&self) -> Option<&SaveForm> {
+        self.save.as_ref()
+    }
+
+    /// Closes the save form (after the preset was kept, or to drop it).
+    pub fn close_save_form(&mut self) {
+        self.save = None;
+        self.flow.save_form = false;
+        if matches!(
+            self.hover,
+            ModHover::SaveName
+                | ModHover::SaveKeep
+                | ModHover::SaveCurrent
+                | ModHover::SaveCancel
+                | ModHover::SaveConfirm
+        ) {
+            self.hover = ModHover::None;
+        }
+    }
+
+    /// Tells the save form whether a skin is in use that a preset can keep; without one
+    /// the form keeps none.
+    pub fn set_skin_in_use(&mut self, on: bool) {
+        self.skin_in_use = on;
+        if !on && let Some(form) = &mut self.save {
+            form.skin = SaveSkin::Keep;
+        }
+    }
+
+    /// The keys of the open save form: the name takes the typing, Left and Right pick the
+    /// skin choice, Enter keeps the preset, Esc drops the form. `None`: not the form's.
+    fn save_key(&mut self, input: SongSelectInput) -> Option<Option<ModSelectAction>> {
+        use SongSelectInput as I;
+        let form = self.save.as_mut()?;
+        match input {
+            I::Type(c) => {
+                if !c.is_control()
+                    && !(c == ' ' && form.name.is_empty())
+                    && form.name.as_str().chars().count() < MAX_PRESET_NAME
+                {
+                    form.name.push(c);
+                }
+            }
+            I::Erase | I::DeselectMods => {
+                form.name.pop();
+            }
+            I::EraseWord => {
+                while form.name.as_str().ends_with(' ') && form.name.pop() {}
+                while !form.name.as_str().is_empty() && !form.name.as_str().ends_with(' ') {
+                    form.name.pop();
+                }
+            }
+            I::Left => form.skin = SaveSkin::Keep,
+            I::Right if self.skin_in_use => form.skin = SaveSkin::Current,
+            I::Activate => return Some(Some(ModSelectAction::SavePreset)),
+            I::Back => self.close_save_form(),
+            // The letters and the space type (as text) while the form is open.
+            I::ModHotkey { .. } | I::Space | I::Right | I::Up | I::Down => {}
+            _ => return None,
+        }
+        Some(None)
     }
 
     /// Shows the tiles whose acronym or name holds the query, ignoring case. Does not
@@ -1034,6 +1232,22 @@ impl ModSelect {
         }
         if layout.random.contains(x, y) {
             return ModHover::Random;
+        }
+        if let Some(form) = layout.save_form(&self.flow)
+            && form.form.contains(x, y)
+            && layout.column_clip(PRESETS_COLUMN).contains(x, y)
+        {
+            let parts = [
+                (form.name, ModHover::SaveName),
+                (form.keep, ModHover::SaveKeep),
+                (form.current, ModHover::SaveCurrent),
+                (form.cancel, ModHover::SaveCancel),
+                (form.save, ModHover::SaveConfirm),
+            ];
+            return parts
+                .iter()
+                .find(|(r, _)| r.contains(x, y))
+                .map_or(ModHover::None, |(_, hover)| *hover);
         }
         if let Some(row) = layout.preset_at(x, y, &self.flow) {
             return if row == self.flow.presets {
@@ -1135,6 +1349,9 @@ impl ModSelect {
         if let Some(taken) = self.search_key(input) {
             return taken;
         }
+        if let Some(taken) = self.save_key(input) {
+            return taken;
+        }
         if let Some(settings) = layout.settings_layout(&self.flow)
             && let Some(taken) = self.customise.key(input, &settings)
         {
@@ -1210,7 +1427,34 @@ impl ModSelect {
                     }
                     ModHover::Gear(column, index) => self.settings_of(column, index),
                     ModHover::Preset(row) => Some(ModSelectAction::ApplyPreset(row)),
-                    ModHover::SavePreset => Some(ModSelectAction::SavePreset),
+                    // The "save" row opens the form; the form's button keeps the preset.
+                    ModHover::SavePreset => {
+                        if self.active.iter().any(|&a| a != 0) && self.save.is_none() {
+                            self.save = Some(SaveForm::default());
+                            self.flow.save_form = true;
+                        }
+                        None
+                    }
+                    ModHover::SaveKeep => {
+                        if let Some(form) = &mut self.save {
+                            form.skin = SaveSkin::Keep;
+                        }
+                        None
+                    }
+                    ModHover::SaveCurrent => {
+                        if let Some(form) = &mut self.save
+                            && self.skin_in_use
+                        {
+                            form.skin = SaveSkin::Current;
+                        }
+                        None
+                    }
+                    ModHover::SaveCancel => {
+                        self.close_save_form();
+                        None
+                    }
+                    ModHover::SaveConfirm => Some(ModSelectAction::SavePreset),
+                    ModHover::SaveName => None,
                     ModHover::Deselect => Some(ModSelectAction::DeselectAll),
                     ModHover::Random => Some(ModSelectAction::RandomMods),
                     ModHover::Search | ModHover::None => None,

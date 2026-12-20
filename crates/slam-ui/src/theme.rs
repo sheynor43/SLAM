@@ -847,6 +847,15 @@ pub struct ModMock {
     /// The second line of a preset with a skin (its name under the mods), and its font.
     pub preset_skin_line: f32,
     pub preset_skin_font: f32,
+    /// The form that keeps the current mods as a preset, in place of the "save" row: its
+    /// padding, the gap between its parts, a caption's or a line's row, the name field, the
+    /// skin's two choices and the buttons.
+    pub form_pad: f32,
+    pub form_gap: f32,
+    pub form_row: f32,
+    pub form_field: f32,
+    pub form_segment: f32,
+    pub form_button: f32,
     /// The settings under a tile: padding (sides, top, bottom), a number row's and a
     /// one-line row's height, the label's size, the toggle's size.
     pub setting_pad_x: f32,
@@ -921,6 +930,12 @@ impl ModMock {
         preset_save_height: units(38.0),
         preset_skin_line: units(18.0),
         preset_skin_font: units(12.5),
+        form_pad: units(10.0),
+        form_gap: units(8.0),
+        form_row: units(20.0),
+        form_field: units(36.0),
+        form_segment: units(30.0),
+        form_button: units(38.0),
         setting_pad_x: units(14.0),
         setting_pad_top: units(6.0),
         setting_pad_bottom: units(12.0),

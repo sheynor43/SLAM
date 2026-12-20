@@ -3440,14 +3440,19 @@ fn the_panel_saves_applies_and_removes_mod_presets() {
     s.tick(at(1), &[key(KEY_F1), key(KEY_F)], &mut snap);
     assert_eq!(acronyms(&s), ["DT"]);
     assert!(presets_of(&s).is_empty());
-    // The save row keeps the selection: saved and shown, and it is the current preset.
+    // The save row opens the form; Enter keeps the selection: saved and shown, and it is
+    // the current preset.
     preset_click(&mut s, &mut snap, 2, 0, MouseButton::Left);
+    assert!(song_view(&snap).mods.save.is_some());
+    s.tick(at(2), &[key(KEY_ENTER)], &mut snap);
+    assert!(song_view(&snap).mods.save.is_none());
     assert_eq!(presets_of(&s), ["DT"]);
     assert!(s.take_save_request().is_some());
     assert_eq!(song_view(&snap).presets[0].mods, "DT");
     assert_eq!(song_view(&snap).mods.current_preset, Some(0));
     // The same mods again are not kept twice.
     preset_click(&mut s, &mut snap, 3, 1, MouseButton::Left);
+    s.tick(at(3), &[key(KEY_ENTER)], &mut snap);
     assert_eq!(presets_of(&s), ["DT"]);
     // Backspace deselects; applying the preset selects its mods again.
     s.tick(at(4), &[key(KEY_BACKSPACE)], &mut snap);
@@ -3458,6 +3463,7 @@ fn the_panel_saves_applies_and_removes_mod_presets() {
     s.tick(at(6), &[key(KEY_LEFT_CTRL), key(KEY_UP)], &mut snap);
     s.tick(at(7), &[key_up(KEY_LEFT_CTRL)], &mut snap);
     preset_click(&mut s, &mut snap, 8, 1, MouseButton::Left);
+    s.tick(at(8), &[key(KEY_ENTER)], &mut snap);
     assert_eq!(presets_of(&s).len(), 2);
     assert!(presets_of(&s)[1].starts_with("DT(speed_change="));
     // Right click removes.
@@ -3465,6 +3471,35 @@ fn the_panel_saves_applies_and_removes_mod_presets() {
     assert_eq!(presets_of(&s).len(), 1);
     assert!(presets_of(&s)[0].starts_with("DT(speed_change="));
     assert_eq!(song_view(&snap).presets.len(), 1);
+}
+
+#[test]
+fn the_save_form_keeps_a_name_and_the_skin_in_use() {
+    let (mut s, mut snap, _producer) = in_song_select();
+    s.rows.swap_skins(&mut vec!["Rafis".to_owned()]);
+    s.select_skin(Some("Rafis".to_owned()));
+    s.tick(at(1), &[key(KEY_F1), key(KEY_F)], &mut snap);
+    assert_eq!(song_view(&snap).skin_in_use.as_deref(), Some("Rafis"));
+    preset_click(&mut s, &mut snap, 2, 0, MouseButton::Left);
+    // The letters type the name instead of toggling mods; Right picks the skin in use.
+    s.tick(
+        at(3),
+        &[key(KEY_A), text("Farm"), key(KEY_RIGHT)],
+        &mut snap,
+    );
+    assert_eq!(acronyms(&s), ["DT"]);
+    let form = song_view(&snap).mods.save.expect("the form is open");
+    assert_eq!(form.name.as_str(), "Farm");
+    assert_eq!(form.skin, slam_ui::song_select::SaveSkin::Current);
+    s.tick(at(4), &[key(KEY_ENTER)], &mut snap);
+    assert_eq!(presets_of(&s), ["Farm | DT | skin=Rafis"]);
+    assert_eq!(song_view(&snap).presets[0].name, "Farm");
+    // Esc drops a form without keeping anything; a second Esc closes the panel.
+    preset_click(&mut s, &mut snap, 5, 1, MouseButton::Left);
+    s.tick(at(6), &[text("x"), key(KEY_ESCAPE)], &mut snap);
+    assert!(song_view(&snap).mods.save.is_none());
+    assert!(song_view(&snap).mods.open);
+    assert_eq!(presets_of(&s).len(), 1);
 }
 
 #[test]

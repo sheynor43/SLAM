@@ -77,6 +77,8 @@ enum Panel {
     Settings,
     /// Open, with a search typed.
     Search,
+    /// Open, with the save form filled in.
+    Save,
 }
 
 /// What the filter row shows.
@@ -123,7 +125,7 @@ const fn entering(name: &'static str, ms: f32) -> Variant {
     )
 }
 
-const VARIANTS: [Variant; 27] = [
+const VARIANTS: [Variant; 28] = [
     // Next to `docs/design/mockups/songselect.png` pixel for pixel.
     Variant {
         name: "mockup-scale",
@@ -312,6 +314,13 @@ const VARIANTS: [Variant; 27] = [
         // The keys show, as on the mockup.
         hints: true,
         panel: Panel::Settings,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "mods-panel-save",
+        // The keys show, as on the mockup.
+        hints: true,
+        panel: Panel::Save,
         ..staged("", Stage::Rest)
     },
     Variant {
@@ -797,6 +806,7 @@ fn open_mod_panel(
         preset("", "EZ HD", None, false),
     ]));
     screen.set_current_preset((panel != Panel::Settings).then_some(1));
+    screen.set_skin_in_use(Some(Arc::from("Rafis")));
     screen.input(SongSelectInput::ToggleMods, &layout);
     match panel {
         Panel::Settings => {
@@ -814,6 +824,19 @@ fn open_mod_panel(
         Panel::Search => {
             screen.input(SongSelectInput::Find, &layout);
             screen.type_text("time", &layout);
+        }
+        Panel::Save => {
+            let flow = *screen.mods().flow();
+            let row = layout
+                .mods
+                .preset_rect(flow.presets, &flow)
+                .expect("the save row is shown");
+            let [x, y] = row.centre();
+            screen.input(SongSelectInput::PointerPress { x, y }, &layout);
+            screen.type_text("Farm 2", &layout);
+            screen.input(SongSelectInput::Right, &layout);
+            // The pointer away from the form, so that nothing shows hovered.
+            screen.input(SongSelectInput::PointerMove { x: 0.0, y: 0.0 }, &layout);
         }
         Panel::Open | Panel::Closed => {}
     }

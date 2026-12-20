@@ -488,13 +488,99 @@ fn presets_apply_save_and_remove() {
     let (x, y) = centre(save);
     panel.input(I::PointerMove { x, y }, &l);
     assert_eq!(panel.snapshot().hover, ModHover::SavePreset);
-    assert_eq!(
-        panel.input(I::PointerPress { x, y }, &l),
-        Some(ModSelectAction::SavePreset)
-    );
+    // Nothing selected: nothing to keep, the form does not open.
+    assert_eq!(panel.input(I::PointerPress { x, y }, &l), None);
+    assert!(panel.save_form().is_none());
     // A current preset past the count is none.
     panel.set_presets(1, 0, Some(3));
     assert_eq!(panel.snapshot().current_preset, None);
+}
+
+#[test]
+fn the_save_form_takes_a_name_and_a_skin_choice() {
+    let l = layout();
+    let mut panel = open_panel();
+    panel.set_active(1, 0, true);
+    panel.set_presets(1, 0, None);
+    let save = l.preset_rect(1, panel.flow()).unwrap();
+    let (x, y) = centre(save);
+    assert_eq!(panel.input(I::PointerPress { x, y }, &l), None);
+    assert!(panel.flow().save_form);
+    let parts = l.save_form(panel.flow()).expect("the form is laid out");
+    // The form is taller than the row it replaces, and its parts stand inside it.
+    assert!(parts.form.height > save.height);
+    for part in [
+        parts.name,
+        parts.keep,
+        parts.current,
+        parts.cancel,
+        parts.save,
+    ] {
+        assert!(part.y >= parts.form.y && part.y + part.height <= parts.form.y + parts.form.height);
+    }
+    assert!(parts.keep.x + parts.keep.width <= parts.current.x);
+    // The letters, the space and Backspace edit the name; hotkeys toggle nothing.
+    for input in [
+        I::Type('F'),
+        I::Type('a'),
+        I::Type('r'),
+        I::Type('m'),
+        I::Type('x'),
+    ] {
+        assert_eq!(panel.input(input, &l), None);
+    }
+    assert_eq!(panel.input(I::DeselectMods, &l), None);
+    assert_eq!(
+        panel.input(
+            I::ModHotkey {
+                column: 0,
+                index: 0
+            },
+            &l
+        ),
+        None
+    );
+    assert_eq!(panel.save_form().unwrap().name.as_str(), "Farm");
+    assert!(panel.is_typing());
+    // Without a skin in use, the form keeps none; with one, Right picks it.
+    panel.input(I::Right, &l);
+    assert_eq!(panel.save_form().unwrap().skin, SaveSkin::Keep);
+    panel.set_skin_in_use(true);
+    panel.input(I::Right, &l);
+    assert_eq!(panel.save_form().unwrap().skin, SaveSkin::Current);
+    let (kx, ky) = centre(parts.keep);
+    panel.input(I::PointerPress { x: kx, y: ky }, &l);
+    assert_eq!(panel.save_form().unwrap().skin, SaveSkin::Keep);
+    // Enter and Save ask the application to keep it.
+    assert_eq!(
+        panel.input(I::Activate, &l),
+        Some(ModSelectAction::SavePreset)
+    );
+    let (sx, sy) = centre(parts.save);
+    assert_eq!(
+        panel.input(I::PointerPress { x: sx, y: sy }, &l),
+        Some(ModSelectAction::SavePreset)
+    );
+    // The name stops at its longest.
+    for _ in 0..40 {
+        panel.input(I::Type('z'), &l);
+    }
+    assert_eq!(
+        panel.save_form().unwrap().name.as_str().chars().count(),
+        MAX_PRESET_NAME
+    );
+    // Cancel and Esc drop it; closing the panel does too.
+    let (cx, cy) = centre(parts.cancel);
+    panel.input(I::PointerPress { x: cx, y: cy }, &l);
+    assert!(panel.save_form().is_none() && !panel.flow().save_form);
+    panel.input(I::PointerPress { x, y }, &l);
+    assert!(panel.save_form().is_some());
+    panel.input(I::Back, &l);
+    assert!(panel.save_form().is_none());
+    assert!(panel.is_open());
+    panel.input(I::PointerPress { x, y }, &l);
+    panel.close();
+    assert!(panel.save_form().is_none());
 }
 
 #[test]
