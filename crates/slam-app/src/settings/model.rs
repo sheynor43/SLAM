@@ -1216,6 +1216,9 @@ pub struct SongSelect {
     /// The footer's pinned mod presets (ADR-0175): each a set of mods with their settings
     /// as text (`HD DT(speed_change=1.3)`), at most [`crate::mod_presets::MAX`].
     pub mod_presets: Vec<String>,
+    /// Last difficulty that actually started, for the main menu Continue card (ADR-0210).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_played: Option<PathBuf>,
     /// The filter row under the search line (ADR-0210): how the sets are ordered and grouped,
     /// the collection by name (empty: all beatmaps), and the star range in half stars
     /// (`star_max` at 10 puts no limit on the stars).
@@ -1259,6 +1262,7 @@ impl Default for SongSelect {
             thumbnail_style: ThumbnailStyle::default(),
             selected_pattern: true,
             mod_presets: Vec::new(),
+            last_played: None,
             sort: SortMode::default(),
             group: GroupMode::default(),
             collection: String::new(),
@@ -1545,33 +1549,36 @@ impl ResultsStyle {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MenuStyle {
-    /// A bar across the screen, as lazer's.
+    /// The SLAM A3 menu.
     #[default]
-    Lazer,
+    Slam,
     /// A column sliding out of the logo, as stable's.
     Stable,
 }
 
 impl MenuStyle {
-    pub const ALL: [MenuStyle; 2] = [MenuStyle::Lazer, MenuStyle::Stable];
+    pub const ALL: [MenuStyle; 2] = [MenuStyle::Slam, MenuStyle::Stable];
 
     /// The name in the settings file.
     pub fn name(self) -> &'static str {
         match self {
-            MenuStyle::Lazer => "lazer",
+            MenuStyle::Slam => "slam",
             MenuStyle::Stable => "stable",
         }
     }
 
     /// The value called `name`.
     pub fn from_name(name: &str) -> Option<MenuStyle> {
+        if name == "lazer" {
+            return Some(MenuStyle::Slam);
+        }
         MenuStyle::ALL.into_iter().find(|s| s.name() == name)
     }
 
     /// The menu's own style.
     pub fn ui(self) -> slam_ui::menu::MenuStyle {
         match self {
-            MenuStyle::Lazer => slam_ui::menu::MenuStyle::Lazer,
+            MenuStyle::Slam => slam_ui::menu::MenuStyle::Slam,
             MenuStyle::Stable => slam_ui::menu::MenuStyle::Stable,
         }
     }

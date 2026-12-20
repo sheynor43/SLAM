@@ -121,6 +121,8 @@ fn labels() -> SettingsLabels {
             mouse: ["Left", "Middle", "Right", "X1", "X2"].map(String::from),
             mods: ["Ctrl+", "Shift+", "Alt+"].map(String::from),
             conflict_title: "Already bound:".into(),
+            conflict_current: "Current binding".into(),
+            conflict_new: "New binding".into(),
             conflict_keep: "Keep".into(),
             conflict_apply: "Apply".into(),
             primary: "Primary".into(),

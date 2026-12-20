@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use slam_osu::{Beatmap, ModSet, Vec2};
+use slam_osu::{Beatmap, GameplayMod, ModSet, Vec2};
 use slam_play::circles::{
     CircleMods, CircleSettings, CircleSkinConfig, CircleStyle, CircleVisuals, HitCircles,
 };
@@ -31,12 +31,14 @@ use slam_render::slider::{SliderBuffer, SliderDraw, SliderMesh, SliderRenderer};
 use slam_render::sprite::{
     Affine, DEFAULT_SLOTS, Projection, Sprite, SpriteBatch, SpriteRenderer, SpriteStats, tint_srgb,
 };
-use slam_render::textures::Textures;
+use slam_render::textures::{TextureId, Textures};
 use slam_render::upload::{
     TextureHandle, TextureKind, TextureLoaderConfig, TextureRequests, TextureUploads,
     texture_loader,
 };
-use slam_render::{Color, Device, Extent, Limits, shaders};
+use slam_render::{
+    Blend, Color, Device, DeviceError, Extent, Limits, RenderTargetDesc, TextureFormat, shaders,
+};
 use slam_skin::{Skin, SkinChain};
 use slam_text::{FontRegistry, GlyphAtlasConfig, GlyphCache, glyph_atlas};
 use slam_ui::cursor::{CursorStyle, MAX_CURSOR_SHAPES};
@@ -65,10 +67,9 @@ const TEXTURE_REQUEST_CAPACITY: usize = 1024;
 const MAX_TEXTURES: usize = 64;
 /// Glyph sprites of one frame: the HUD's numbers and the skip button.
 const MAX_GLYPH_SPRITES: usize = 256;
-/// Dim, backing, each button with its outline, the fail footer, the save button and its
-/// hover, and the FPS counter's box.
+/// Gameplay menu and the FPS counter's backing.
 const MAX_MENU_SPRITES: usize =
-    6 + 2 * slam_play::menu_overlay::MAX_BUTTONS + 3 + slam_play::fps_view::MAX_FPS_SHAPES;
+    slam_play::menu_overlay::MAX_MENU_SHAPES + slam_play::fps_view::MAX_FPS_SHAPES;
 
 /// What a play takes from the player's settings.
 #[derive(Clone, Debug, PartialEq)]
@@ -175,6 +176,7 @@ pub(crate) struct Loaded {
     pub background: Option<(String, Vec<u8>)>,
     /// MD5 of the beatmap file, lowercase hex: its replays name it.
     pub beatmap_hash: String,
+    pub song_details: String,
 }
 
 pub(crate) fn load(map: &Path, settings: &PlaySettings) -> Result<Loaded, String> {
@@ -192,7 +194,17 @@ pub(crate) fn load(map: &Path, settings: &PlaySettings) -> Result<Loaded, String
         bytes.map(|bytes| (name.to_owned(), bytes))
     });
     // The play's start time and the visuals take the preempt of the beatmap with mods applied.
+    let mut song_details = format!("{} · {}", file.metadata.title, file.metadata.version);
     let mut mods = settings.mods.clone();
+    if !mods.mods().is_empty() {
+        song_details.push_str(" · ");
+        for (index, m) in mods.ordered().enumerate() {
+            if index != 0 {
+                song_details.push(' ');
+            }
+            song_details.push_str(m.acronym());
+        }
+    }
     let beatmap = mods
         .playable_beatmap(file)
         .map_err(|e| format!("{}: {e}", map.display()))?;
@@ -219,6 +231,7 @@ pub(crate) fn load(map: &Path, settings: &PlaySettings) -> Result<Loaded, String
         skins,
         background,
         beatmap_hash: crate::replays::md5_hex(&bytes),
+        song_details,
     })
 }
 
@@ -261,6 +274,14 @@ pub fn hud_labels(localizer: &Localizer) -> HudLabels {
             retry_count: text("play-menu-retry-count"),
             song_progress: text("play-menu-song-progress"),
             accuracy: text("play-menu-accuracy"),
+            watch_replay: text("play-menu-watch-replay"),
+            watch_unavailable: text("play-menu-watch-unavailable"),
+            combo: text("play-menu-combo"),
+            max_combo: text("play-menu-max-combo"),
+            misses: text("play-menu-misses"),
+            fail_progress: text("play-menu-fail-progress"),
+            pause_hint: text("play-menu-pause-hint"),
+            fail_hint: text("play-menu-fail-hint"),
         },
         fps: FpsLabels {
             frame_time: text("fps-counter-frame-time"),
@@ -468,7 +489,9 @@ pub fn prepare(
         .ok();
     let glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(limits))
         .map_err(|e| e.to_string())?;
-    let menu = MenuView::new(Arc::clone(&registry), &labels.menu);
+    let mut menu = MenuView::new(Arc::clone(&registry), &labels.menu);
+    menu.set_song_details(&loaded.song_details);
+    let menu_glyphs = menu.max_glyphs();
     // Each element grows about its anchor (ADR-0118).
     let hud_layout: Vec<LayoutElement> = settings
         .hud_layout
@@ -527,7 +550,9 @@ pub fn prepare(
             MAX_MENU_SPRITES + slam_play::break_countdown::MAX_BREAK_SHAPES,
         ),
         menu_text: SpriteBatch::with_capacity(
-            MAX_GLYPH_SPRITES + MAX_FPS_GLYPHS + slam_play::break_countdown::MAX_BREAK_GLYPHS,
+            menu_glyphs.max(MAX_GLYPH_SPRITES)
+                + MAX_FPS_GLYPHS
+                + slam_play::break_countdown::MAX_BREAK_GLYPHS,
         ),
         stats: PlayfieldStats::default(),
         break_countdown,
@@ -552,6 +577,148 @@ pub fn prepare(
     })
 }
 
+/// The SLAM overlay blurs the actual composed gameplay scene, including slider bodies
+/// and the HUD. Targets are prepared on scene creation or resize, as for slider prepasses.
+struct PauseBackdrop<D: Device> {
+    blur: slam_render::blur::Blur<D>,
+    renderer: SpriteRenderer<D>,
+    batch: SpriteBatch,
+    target: Option<D::RenderTarget>,
+    size: Extent,
+}
+
+impl<D: Device> PauseBackdrop<D> {
+    fn new(device: &mut D) -> Result<Self, DeviceError> {
+        let blur = slam_render::blur::Blur::new(device)?;
+        let renderer = match SpriteRenderer::new(device, DEFAULT_SLOTS) {
+            Ok(renderer) => renderer,
+            Err(error) => {
+                blur.destroy(device);
+                return Err(error);
+            }
+        };
+        Ok(Self {
+            blur,
+            renderer,
+            batch: SpriteBatch::with_capacity(2),
+            target: None,
+            size: Extent::new(0, 0),
+        })
+    }
+
+    fn blur_size(size: Extent) -> Extent {
+        Extent::new(size.width.div_ceil(4), size.height.div_ceil(4))
+    }
+
+    fn resize(&mut self, device: &mut D, size: Extent) {
+        if self.size == size {
+            return;
+        }
+        self.size = size;
+        if let Some(target) = self.target.take() {
+            device.destroy_render_target(target);
+        }
+        if size.is_empty() {
+            return;
+        }
+        let Ok(target) = device.create_render_target(&RenderTargetDesc {
+            size,
+            format: TextureFormat::Rgba8,
+        }) else {
+            return;
+        };
+        // Prime blur and composite buffers on the same resize, outside repeated pause draws.
+        device.begin_pass(Some(&target), Some(Color::BLACK));
+        let source = device.render_target_texture(&target);
+        let mut prepared = self
+            .blur
+            .run(
+                device,
+                source,
+                slam_render::atlas::UvRect::FULL,
+                Self::blur_size(size),
+                0.0,
+            )
+            .is_ok();
+        self.batch.clear();
+        let mut sprite = Sprite::new(
+            TextureId(0),
+            slam_render::atlas::UvRect::FULL,
+            [0.0, 0.0],
+            [size.width as f32, size.height as f32],
+        );
+        sprite.blend = Blend::Replace;
+        self.batch.push(&sprite);
+        self.batch.push(&sprite);
+        self.renderer.begin_frame();
+        for _ in 0..DEFAULT_SLOTS {
+            prepared &= self
+                .renderer
+                .upload(device, &self.batch, &Projection::pixels(size), |_| {
+                    Some(source)
+                })
+                .is_ok();
+        }
+        device.begin_pass(None, None);
+        if prepared {
+            self.target = Some(target);
+        } else {
+            device.destroy_render_target(target);
+        }
+    }
+
+    fn composite(&mut self, device: &mut D, radius: f32, amount: f32) {
+        let Some(target) = &self.target else { return };
+        let source = device.render_target_texture(target);
+        let blurred = self
+            .blur
+            .run(
+                device,
+                source,
+                slam_render::atlas::UvRect::FULL,
+                Self::blur_size(self.size),
+                radius / 4.0,
+            )
+            .is_ok();
+        device.begin_pass(None, None);
+        let softened = blurred
+            .then(|| self.blur.result(device))
+            .flatten()
+            .unwrap_or(source);
+        self.batch.clear();
+        let mut sprite = Sprite::new(
+            TextureId(0),
+            slam_render::atlas::UvRect::FULL,
+            [0.0, 0.0],
+            [self.size.width as f32, self.size.height as f32],
+        );
+        sprite.blend = Blend::Replace;
+        self.batch.push(&sprite);
+        // The small blur target itself softens the image, so crossfade from the sharp
+        // image to avoid a visible step at the start and end of the pause animation.
+        if blurred {
+            sprite.texture = TextureId(1);
+            sprite.blend = Blend::Alpha;
+            sprite.colour.a = amount;
+            self.batch.push(&sprite);
+        }
+        self.renderer.begin_frame();
+        let _ = self
+            .renderer
+            .draw(device, &self.batch, &Projection::pixels(self.size), |id| {
+                Some(if id == TextureId(0) { source } else { softened })
+            });
+    }
+
+    fn destroy(self, device: &mut D) {
+        self.blur.destroy(device);
+        self.renderer.destroy(device);
+        if let Some(target) = self.target {
+            device.destroy_render_target(target);
+        }
+    }
+}
+
 /// The GPU resources of a play, made by [`PlayScene::start`] and destroyed by
 /// [`SceneGpu::destroy`]. The draw thread keeps them beside the scene, so the scene
 /// (made by the loader and passed through the update thread) does not name the render
@@ -566,6 +733,7 @@ pub struct SceneGpu<D: Device> {
     sliders: SliderRenderer<D>,
     /// Slider body meshes on the GPU, by object index.
     slider_buffers: Vec<Option<SliderBuffer<D>>>,
+    pause_backdrop: Option<PauseBackdrop<D>>,
 }
 
 /// The draw side of a play: its textures, glyphs, views and sprite batches.
@@ -696,6 +864,11 @@ impl PlayScene {
             self.glyphs.process(device, &mut textures);
             std::thread::sleep(Duration::from_millis(1));
         }
+        let size = device.begin_pass(None, None);
+        let mut pause_backdrop = PauseBackdrop::new(device).ok();
+        if let Some(backdrop) = &mut pause_backdrop {
+            backdrop.resize(device, size);
+        }
         SceneGpu {
             textures,
             renderer,
@@ -703,6 +876,7 @@ impl PlayScene {
             shape_renderer,
             sliders,
             slider_buffers,
+            pause_backdrop,
         }
     }
 
@@ -927,6 +1101,29 @@ impl PlayScene {
         // A failed draw loses one frame; the next one tries again.
         let texture = |id| gpu_textures.get(id);
         let _ = r.sliders.begin_frame(device, size);
+        let menu = &snapshot.menu;
+        let amount =
+            (menu.alpha.value_at(now_ns) * menu.placement.background.alpha).clamp(0.0, 1.0);
+        let radius = if menu.style == slam_play::menu_overlay::MenuStyle::Slam
+            && menu.placement.background.visible
+        {
+            menu.background_blur * amount * height / 768.0
+        } else {
+            0.0
+        };
+        if let Some(backdrop) = &mut r.pause_backdrop {
+            backdrop.resize(device, size);
+        }
+        let target = r.pause_backdrop.as_ref().and_then(|backdrop| {
+            if radius > 0.0 {
+                backdrop.target.as_ref()
+            } else {
+                None
+            }
+        });
+        if let Some(target) = target {
+            device.begin_pass(Some(target), Some(Color::BLACK));
+        }
         self.stats = PlayfieldStats::default();
         // The playfield's sprites in parts, with the slider bodies between them.
         if let Ok(uploaded) = r.renderer.upload(device, &self.batch, &projection, texture) {
@@ -951,18 +1148,24 @@ impl PlayScene {
                     .scaled(layout.scale(), [origin.x, origin.y]);
                 let tint = tint_srgb(body.tint, layer_tint);
                 self.stats.slider_bodies += 1;
-                let _ = r.sliders.draw(
-                    device,
-                    buffer,
-                    &SliderDraw {
-                        projection: &path,
-                        radius: body.radius,
-                        range: body.range,
-                        tint,
-                        gradient: self.view.sliders.visuals.gradient(body.gradient),
-                    },
-                    None,
-                );
+                if r.sliders
+                    .draw(
+                        device,
+                        buffer,
+                        &SliderDraw {
+                            projection: &path,
+                            radius: body.radius,
+                            range: body.range,
+                            tint,
+                            gradient: self.view.sliders.visuals.gradient(body.gradient),
+                        },
+                        target,
+                    )
+                    .is_err()
+                {
+                    // A failed prepass may have left its target bound.
+                    device.begin_pass(target, None);
+                }
             }
             if let Ok(stats) =
                 r.renderer
@@ -989,6 +1192,11 @@ impl PlayScene {
             let _ = r
                 .shape_renderer
                 .draw(device, &self.cursor_shapes, &projection, texture);
+        }
+        if target.is_some()
+            && let Some(backdrop) = &mut r.pause_backdrop
+        {
+            backdrop.composite(device, radius, amount);
         }
         if !self.menu_shapes.is_empty() {
             let _ = r
@@ -1067,7 +1275,11 @@ impl<D: Device> SceneGpu<D> {
             shape_renderer,
             mut sliders,
             slider_buffers,
+            pause_backdrop,
         } = self;
+        if let Some(backdrop) = pause_backdrop {
+            backdrop.destroy(device);
+        }
         for buffer in slider_buffers.into_iter().flatten() {
             sliders.release(device, buffer);
         }

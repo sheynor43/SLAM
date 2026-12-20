@@ -155,10 +155,15 @@ fn draw_on(
     let text = |key: &str| localizer.format(key, None).into_owned();
     let labels = MenuLabels {
         title: text("menu-title"),
+        idle_hint: text("menu-idle-hint"),
+        exit_hold: text("menu-exit-hold"),
+        exit_release: text("menu-exit-release"),
+        resume: None,
         buttons: [
             text("menu-play-button"),
             text("menu-settings-button"),
             text("menu-exit-button"),
+            text("menu-skins-button"),
         ],
     };
     let mut views = Views {

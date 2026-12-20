@@ -124,6 +124,8 @@ pub fn key_labels(localizer: &Localizer) -> KeyLabels {
             text("key-mod-alt"),
         ],
         conflict_title: text("settings-keybind-conflict-title"),
+        conflict_current: text("settings-keybind-conflict-current"),
+        conflict_new: text("settings-keybind-conflict-new"),
         conflict_keep: text("settings-keybind-conflict-keep"),
         conflict_apply: text("settings-keybind-conflict-apply"),
         primary: text("settings-keybind-primary"),

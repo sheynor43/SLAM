@@ -45,7 +45,7 @@ use slam_ui::choreography::{LogoFlight, LogoPlace};
 use slam_ui::cursor::CursorStyle;
 use slam_ui::i18n::Localizer;
 use slam_ui::intro::{Intro, IntroSnapshot, IntroView};
-use slam_ui::menu::{MainMenu, MenuAction, MenuInput, MenuLayout, MenuSnapshot, MenuView};
+use slam_ui::menu::{MainMenu, MenuInput, MenuLayout, MenuSnapshot, MenuView};
 use slam_ui::results::stable::StableArt;
 use slam_ui::results::{
     Results, ResultsAction, ResultsData, ResultsInput, ResultsLayout, ResultsMods, ResultsSnapshot,
@@ -102,6 +102,7 @@ use output::{DeviceList, DeviceViews, OutputLink, Request};
 use scale_motion::ScaleMotion;
 mod keybinds;
 pub(crate) mod language;
+mod main_menu;
 mod menu_music;
 mod mod_presets;
 mod mod_settings;
@@ -600,6 +601,7 @@ pub struct ShellState {
     otd: otd::OtdSection,
     /// The window's pointer and place on the desktop, for the tablet page's pen dot.
     pointer: Option<slam_input::PointerWatch>,
+    menu_focus_losses: u32,
     /// The settings being edited while the screen is open; committed when it closes.
     editing: Option<Settings>,
     /// Settings to write to the file, not yet taken by [`ShellState::take_save_request`].
@@ -639,6 +641,7 @@ pub struct ShellState {
     loader_key: u64,
     /// The difficulty last played from the song select.
     last_play: Option<(usize, usize)>,
+    menu_resume: main_menu::ResumeCard,
     clock: u16,
     clock_at_ns: u64,
     /// How far the toolbar is in (ADR-0178), and the music player's state: what plays, the
@@ -861,6 +864,7 @@ impl ShellState {
             clipboard: slam_input::Clipboard::default(),
             paste_target: PasteTarget::None,
             pointer: None,
+            menu_focus_losses: 0,
             otd: otd::OtdSection::new(Dirs::detect().map(|dirs| otd::presets::file_in(&dirs.data))),
             editing: None,
             save_request: None,
@@ -886,6 +890,7 @@ impl ShellState {
             loader_card: slam_ui::player_loader::LoaderCard::default(),
             loader_key: 0,
             last_play: None,
+            menu_resume: main_menu::ResumeCard::default(),
             clock: slam_ui::toolbar::NO_CLOCK,
             clock_at_ns: 0,
             toolbar_slide: slam_ui::toolbar::Slide::default(),
@@ -1452,6 +1457,7 @@ impl ShellState {
         ));
         self.fonts = Some(fonts);
         self.measure_pin_menu();
+        self.measure_resume_card();
         self
     }
 
@@ -1920,6 +1926,7 @@ impl ShellState {
     pub fn finish_loading(&mut self, now_ns: u64, started: Option<u64>) {
         self.set_loading(false);
         if let Some(id) = started {
+            self.record_last_play();
             let play = AppScreen::Play(id);
             if matches!(self.stack.top(), AppScreen::Loader(_)) {
                 self.replace_loader(play, now_ns);
@@ -2122,6 +2129,7 @@ impl ShellState {
     /// Gives the settings panel the localizer for its search texts.
     pub fn set_localizer(&mut self, localizer: Arc<Localizer>) {
         self.localizer = Some(localizer);
+        self.measure_resume_card();
         // The playlists' detail texts are in the language in force.
         self.player_revision = u64::MAX;
         self.measure_pin_menu();
@@ -2904,10 +2912,14 @@ impl ShellState {
                 && self.theme.pinned_style != theme.pinned_style;
             // The rows' text widths follow the fonts of the theme (not its interface scale,
             // which the rows take at draw time).
-            if !theme.same_style(&self.theme) {
+            let restyled = !theme.same_style(&self.theme);
+            if restyled {
                 self.player_revision = u64::MAX;
             }
             self.theme = theme;
+            if restyled {
+                self.measure_resume_card();
+            }
             self.now_stale = true;
             if entered_chips {
                 self.measure_pin_menu();
@@ -3166,7 +3178,8 @@ impl ShellState {
                     // lazer's ButtonSystem keys.
                     let item = match code {
                         19 => MenuItem::Play,
-                        18 | 22 => MenuItem::Settings,
+                        18 => MenuItem::Settings,
+                        22 => MenuItem::Skins,
                         20 => MenuItem::Exit,
                         _ => return None,
                     };
@@ -3218,6 +3231,7 @@ impl ShellState {
     /// A shell that knows where the pointer is on the desktop (the window's pointer handle),
     /// for the pen dot of the tablet page.
     pub fn with_pointer(mut self, pointer: slam_input::PointerWatch) -> ShellState {
+        self.menu_focus_losses = pointer.keyboard_focus_losses();
         self.pointer = Some(pointer);
         self
     }
@@ -3547,6 +3561,9 @@ impl ShellState {
         self.song_select.set_scanning_text(published.scanning_text);
         self.song_select.set_collections(published.collections);
         self.files = published.files;
+        if !matches!(published.status, SongSelectStatus::Scanning { .. }) {
+            self.update_resume_availability();
+        }
         if let Some(mut change) = published.change {
             self.change_folder(&mut change);
             if let Some(songs) = &mut self.songs {
@@ -3844,7 +3861,23 @@ impl ShellState {
         }
     }
 
+    /// Consumes any window focus loss, including one followed by a focus gain.
+    fn menu_focus_lost(&mut self) -> bool {
+        let Some(pointer) = &self.pointer else {
+            return false;
+        };
+        let focused = pointer.keyboard_focused();
+        let losses = pointer.keyboard_focus_losses();
+        let lost = !focused || losses != self.menu_focus_losses;
+        self.menu_focus_losses = losses;
+        lost
+    }
+
     pub fn handle(&mut self, events: &[InputEvent], now_ns: u64) -> Navigated {
+        let focus_lost = self.menu_focus_lost();
+        if focus_lost && let AppScreen::Menu(menu) = self.stack.top_mut() {
+            menu.cancel_pending_actions();
+        }
         for event in events {
             // The shell takes window modes from the window itself (`Shell::sync_window`).
             if let InputKind::WindowMode(_) = event.kind {
@@ -3853,6 +3886,24 @@ impl ShellState {
             // Before the intro and the screens: lazer takes the volume keys first.
             if self.volume_input(event.kind, now_ns) {
                 continue;
+            }
+            // The clicked Play button finishes its brief press animation before navigation.
+            // Escape can cancel it. Other screen controls must not leave the menu with a
+            // pending action that could unexpectedly fire on returning.
+            if let AppScreen::Menu(menu) = self.stack.top_mut()
+                && menu.play_pending()
+            {
+                if matches!(
+                    event.kind,
+                    InputKind::Key {
+                        scancode: KEY_ESCAPE,
+                        down: true
+                    }
+                ) {
+                    menu.cancel_pending_actions();
+                } else {
+                    continue;
+                }
             }
             if self.notification_input(event.kind, now_ns) {
                 continue;
@@ -3885,6 +3936,30 @@ impl ShellState {
                 let listening = self.panel.as_ref().is_some_and(|p| p.screen.is_listening());
                 if self.captured_key == 0 && !listening {
                     self.type_text(text.as_str(), now_ns);
+                }
+                continue;
+            }
+            if !self.settings_open()
+                && !self.toolbar.popup_open()
+                && !self.notifications.panel.is_open()
+                && let InputKind::Key {
+                    scancode: KEY_ESCAPE,
+                    down,
+                } = event.kind
+                && matches!(self.stack.top(), AppScreen::Menu(_))
+            {
+                let lost = focus_lost || self.menu_focus_lost();
+                if let AppScreen::Menu(menu) = self.stack.top_mut() {
+                    if lost {
+                        menu.cancel_pending_actions();
+                    } else if let Some(action) = menu.input(
+                        MenuInput::Escape { down },
+                        &self.layout,
+                        event.time_ns.min(now_ns),
+                    ) && self.act_on_main_menu(action, now_ns) == Navigated::Exit
+                    {
+                        return Navigated::Exit;
+                    }
                 }
                 continue;
             }
@@ -3929,19 +4004,16 @@ impl ShellState {
                         ScreenInput::MenuHotkey(item) => Some(MenuInput::Hotkey(item)),
                         _ => None,
                     };
-                    match common
+                    let action = common
                         .and_then(menu_input)
                         .or(hotkey)
-                        .and_then(|input| menu.input(input, &self.layout, now_ns))
+                        .and_then(|input| menu.input(input, &self.layout, now_ns));
+                    if let Some(action) = action
+                        && self.act_on_main_menu(action, now_ns) == Navigated::Exit
                     {
-                        Some(MenuAction::Play) => Some(Nav::Push(AppScreen::SongSelect)),
-                        Some(MenuAction::Settings) => {
-                            open_panel = true;
-                            None
-                        }
-                        Some(MenuAction::Exit) => Some(Nav::Exit),
-                        None => None,
+                        return Navigated::Exit;
                     }
+                    None
                 }
                 AppScreen::SongSelect if let ScreenInput::ModSpeed(delta) = input => {
                     self.change_mod_speed(delta);
@@ -4073,6 +4145,17 @@ impl ShellState {
                 return Navigated::Exit;
             }
         }
+        let blocked = self.settings_open()
+            || self.toolbar.popup_open()
+            || self.notifications.panel.is_open()
+            || self.menu_focus_lost();
+        if let AppScreen::Menu(menu) = self.stack.top_mut() {
+            if blocked {
+                menu.cancel_pending_actions();
+            } else if let Some(action) = menu.take_action(now_ns) {
+                return self.act_on_main_menu(action, now_ns);
+            }
+        }
         Navigated::Stay
     }
 
@@ -4100,6 +4183,7 @@ impl ShellState {
         self.receive_displays();
         self.receive_otd(now_ns);
         self.receive_updates(now_ns);
+        self.sync_menu_resume();
         let navigated = self.handle(events, now_ns);
         if std::mem::take(&mut self.builder_request) {
             self.open_skin_builder(now_ns);
@@ -4191,6 +4275,7 @@ impl ShellState {
         if let AppScreen::Menu(menu) = self.stack.top_mut() {
             menu.set_style(menu_style);
             menu.set_motion(&self.theme);
+            menu.set_hold_ns(Theme::ns(self.theme.hold_confirm_ms));
             let audio = slam_ui::menu::LogoAudio {
                 track_ms: self.menu_track_ms,
                 timing: timing.as_ref().filter(|_| self.menu_track.is_some()),
@@ -4480,10 +4565,12 @@ impl ScreenInput {
 /// only the songs folder is kept.
 pub(crate) fn reset_all(settings: &mut Settings) {
     let paths = settings.paths.clone();
+    let last_played = settings.song_select.last_played.take();
     *settings = Settings {
         paths,
         ..Settings::default()
     };
+    settings.song_select.last_played = last_played;
 }
 
 /// Makes the edited settings the ones in force, and asks for them to be saved, if they
@@ -6257,6 +6344,9 @@ impl Shell {
         self.mouse.set_sensitivity(input.sensitivity);
         if let Some(host) = &mut self.host {
             host.apply_settings(self.state.live_settings(), self.state.volume_muted());
+            if let Some(game) = &mut host.game {
+                game.session.set_menu_motion(self.state.theme());
+            }
         }
         self.state.sync_rules();
         // The menus follow the scale setting smoothly (ADR-0230); off with the animations.
@@ -6269,6 +6359,8 @@ impl Shell {
         self.ui_scale
             .set_target(live.general.menu_scale, now_ns, duration_ns);
         theme.set_ui_scale(self.ui_scale.value(now_ns, duration_ns));
+        self.language
+            .set_resume(self.state.menu_resume.track.as_ref());
         if self
             .language
             .apply(self.state.live_settings(), self.state.rows(), theme)
@@ -6276,6 +6368,7 @@ impl Shell {
             // The open screen's device list in the new language too.
             self.state.relist_devices();
             self.state.measure_pin_menu();
+            self.state.measure_resume_card();
         }
         // Update the input layout while the view thread prepares the matching draw layout.
         // Without that thread the theme stays, so both sides keep the same layout.
@@ -7065,7 +7158,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         // Six a screen, the flying logo, the toolbar's two, the notification centre and the
         // settings panel's.
         const DRAW_LAYERS: usize =
-            6 * MAX_LAYERS + 1 + 2 + 1 + crate::panel_layers::PANEL_LAYER_COUNT;
+            6 * MAX_LAYERS + 1 + 2 + 2 + crate::panel_layers::PANEL_LAYER_COUNT;
         let mut ends = [(0_u32, 0_u32, false); DRAW_LAYERS];
         let mut clips: [Option<ScissorRect>; DRAW_LAYERS] = [None; DRAW_LAYERS];
         let mut layers = 0;
@@ -7084,6 +7177,14 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 }))
             })
             .flatten();
+        let exit_hold = snapshot
+            .layers
+            .iter()
+            .flatten()
+            .find_map(|layer| match &layer.view {
+                ScreenView::Menu(menu) if menu.exit_hold.is_some() => Some(menu),
+                _ => None,
+            });
         for layer in snapshot.layers.iter().flatten() {
             // Where the screen's own quads start: its background is not scaled.
             let mut layer_from = (self.shapes.len(), self.text.len());
@@ -7168,17 +7269,19 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             }
             match &layer.view {
                 ScreenView::Menu(menu) => {
-                    self.menu.push(
-                        &mut self.shapes,
-                        &mut self.text,
-                        &mut self.glyphs,
-                        width,
-                        height,
-                        menu,
-                        layer.pose,
-                        r.white,
-                        r.logo.as_ref(),
-                    );
+                    if menu.exit_hold.is_none() {
+                        self.menu.push(
+                            &mut self.shapes,
+                            &mut self.text,
+                            &mut self.glyphs,
+                            width,
+                            height,
+                            menu,
+                            layer.pose,
+                            r.white,
+                            r.logo.as_ref(),
+                        );
+                    }
                     // The buttons shift less than the background; hit-testing stays on
                     // the layout without it.
                     self.shapes
@@ -7521,6 +7624,21 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 &snapshot.notifications_frame,
                 content,
                 info.wait.woke_ns,
+                r.white,
+            );
+            ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);
+            layers += 1;
+        }
+        // The exit hold dims the whole menu including the toolbar, without menu parallax.
+        if let Some(menu) = exit_hold {
+            self.menu.push_exit_hold(
+                &mut self.shapes,
+                &mut self.text,
+                &mut self.glyphs,
+                width,
+                height,
+                menu,
+                1.0,
                 r.white,
             );
             ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);

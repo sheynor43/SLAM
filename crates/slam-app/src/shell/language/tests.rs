@@ -145,6 +145,7 @@ fn the_thread_lays_out_views_and_frees_the_ones_given_back() {
         rows: Rows::new(&settings),
         theme: theme_of(&settings),
         settings,
+        resume: None,
         switch: 7,
     });
     assert!(link.request(rebuild).is_ok());

@@ -252,6 +252,9 @@ pub struct KeyLabels {
     pub mods: [String; 3],
     /// "This input is already bound:".
     pub conflict_title: String,
+    /// Captions of the current and prospective binding, respectively.
+    pub conflict_current: String,
+    pub conflict_new: String,
     /// The answer that keeps the old binding.
     pub conflict_keep: String,
     /// The answer that takes the new one.
@@ -517,6 +520,8 @@ struct KeyLines {
     mouse: Vec<Line>,
     mods: Vec<Line>,
     title: Line,
+    current: Line,
+    new: Line,
     keep: Line,
     apply: Line,
     primary: Line,
@@ -534,15 +539,22 @@ struct KeyLines {
 
 impl KeyLines {
     fn new(labels: &KeyLabels) -> KeyLines {
+        let dialog_line = |source: &str| {
+            let mut line = Line::with_capacity(source.len(), source.len().max(1));
+            line.text.push_str(source);
+            line
+        };
         KeyLines {
             empty: Line::new(&labels.empty),
             prompt: Line::new(&labels.prompt),
             keys: labels.keys.iter().map(|k| Line::new(k)).collect(),
             mouse: labels.mouse.iter().map(|k| Line::new(k)).collect(),
             mods: labels.mods.iter().map(|k| Line::new(k)).collect(),
-            title: Line::new(&labels.conflict_title),
-            keep: Line::new(&labels.conflict_keep),
-            apply: Line::new(&labels.conflict_apply),
+            title: dialog_line(&labels.conflict_title),
+            current: dialog_line(&labels.conflict_current),
+            new: dialog_line(&labels.conflict_new),
+            keep: dialog_line(&labels.conflict_keep),
+            apply: dialog_line(&labels.conflict_apply),
             primary: Line::new(&labels.primary.to_uppercase()),
             alternative: Line::new(&labels.alternative.to_uppercase()),
             unbind: Line::new(&labels.unbind),
@@ -600,6 +612,8 @@ impl KeyLines {
             &self.empty,
             &self.prompt,
             &self.title,
+            &self.current,
+            &self.new,
             &self.keep,
             &self.apply,
         ]
@@ -616,6 +630,8 @@ impl KeyLines {
             &mut self.empty,
             &mut self.prompt,
             &mut self.title,
+            &mut self.current,
+            &mut self.new,
             &mut self.keep,
             &mut self.apply,
         ]
@@ -934,6 +950,10 @@ pub struct SettingsView {
     /// Per row of the key bindings page: the text of its conflict, laid out; and the texts
     /// of the snapshot they were made from.
     conflict_lines: Vec<Line>,
+    /// Complete binding names in the confirmation card, independent of the narrow rows.
+    dialog_targets: Vec<Line>,
+    dialog_key: Line,
+    dialog_key_seen: Option<(KeyValue, u32, u32)>,
     conflicts_seen: Arc<[Box<str>]>,
     /// Per row: the whole text of its hint lines.
     hint_full: Vec<Vec<String>>,
@@ -1328,7 +1348,7 @@ impl SettingsView {
                 if pair { 2 } else { 1 }
             })
             .collect();
-        let views = rows
+        let views: Vec<RowView> = rows
             .iter()
             .enumerate()
             .map(|(i, spec)| {
@@ -1673,6 +1693,34 @@ impl SettingsView {
             strip: None,
             toolbar_editor: crate::toolbar::EditorView::new(&labels.toolbar_icon_hint),
             conflict_lines: Vec::new(),
+            dialog_targets: rows
+                .iter()
+                .enumerate()
+                .map(|(i, _)| {
+                    if matches!(views.get(i), Some(RowView::Bind | RowView::Key)) {
+                        let source = row_text(rows, labels, i);
+                        let mut line = Line::with_capacity(source.len(), source.len().max(1));
+                        line.text.push_str(source);
+                        line
+                    } else {
+                        Line::new("")
+                    }
+                })
+                .collect(),
+            dialog_key: Line::with_capacity(
+                labels
+                    .keys
+                    .keys
+                    .iter()
+                    .chain(&labels.keys.mouse)
+                    .map(String::len)
+                    .max()
+                    .unwrap_or(0)
+                    .max(labels.keys.empty.len())
+                    + labels.keys.mods.iter().map(String::len).sum::<usize>(),
+                8,
+            ),
+            dialog_key_seen: None,
             conflicts_seen: Arc::from([]),
             hint_full: (0..rows.len())
                 .map(|i| {
@@ -1774,9 +1822,52 @@ impl SettingsView {
             })
             .collect();
         view.lay_out();
+        view.warm_dialog_key();
         view.warm_dynamic();
         view.warm_conflicts();
         view
+    }
+
+    fn dialog_key_face(&self) -> Face {
+        self.theme
+            .regular_face(crate::theme::typography::LG * self.layout.dialog_scale())
+    }
+
+    fn warm_dialog_key(&mut self) {
+        let longest = self
+            .keys
+            .keys
+            .iter()
+            .chain(&self.keys.mouse)
+            .chain([&self.keys.empty])
+            .max_by_key(|key| key.text.len());
+        for prefix in &self.keys.mods {
+            self.dialog_key.text.push_str(&prefix.text);
+        }
+        if let Some(key) = longest {
+            self.dialog_key.text.push_str(&key.text);
+        }
+        let face = self.dialog_key_face();
+        self.type_setter
+            .lay_out_wrapped(&mut self.dialog_key, face, 1.0);
+        self.dialog_key.text.clear();
+    }
+
+    fn prepare_dialog_key(&mut self, value: KeyValue) {
+        let face = self.dialog_key_face();
+        let width = self.layout.dialog_row(1).width - 18.0 * self.layout.dialog_scale();
+        let key = (value, face.size.to_bits(), width.to_bits());
+        if self.dialog_key_seen == Some(key) {
+            return;
+        }
+        self.dialog_key_seen = Some(key);
+        self.dialog_key.text.clear();
+        for prefix in self.keys.prefixes(value) {
+            self.dialog_key.text.push_str(&prefix.text);
+        }
+        self.dialog_key.text.push_str(&self.keys.line(value).text);
+        self.type_setter
+            .lay_out_wrapped(&mut self.dialog_key, face, width);
     }
 
     /// Lays every page row's conflict line out once with the longest text it holds, so that
@@ -2422,6 +2513,38 @@ impl SettingsView {
                 );
             }
         }
+        let dialog_scale = self.layout.dialog_scale();
+        let dialog_body = self
+            .theme
+            .regular_face(crate::theme::typography::BASE * dialog_scale);
+        let dialog_caption = self
+            .theme
+            .regular_face(crate::theme::typography::SM * dialog_scale);
+        let dialog_heading = self
+            .theme
+            .semibold_face(crate::theme::typography::XL * dialog_scale);
+        let dialog_button = self
+            .theme
+            .semibold_face(crate::theme::typography::BASE * dialog_scale);
+        let room = self.layout.dialog_row(2).width - 18.0 * dialog_scale;
+        self.type_setter.lay_out_wrapped(
+            &mut self.keys.title,
+            dialog_heading,
+            room - 44.0 * dialog_scale,
+        );
+        for line in [&mut self.keys.current, &mut self.keys.new] {
+            self.type_setter.lay_out_wrapped(line, dialog_caption, room);
+        }
+        for line in [&mut self.keys.keep, &mut self.keys.apply] {
+            self.type_setter.lay_out_wrapped(line, dialog_button, room);
+        }
+        for line in self
+            .dialog_targets
+            .iter_mut()
+            .filter(|line| !line.text.is_empty())
+        {
+            self.type_setter.lay_out_wrapped(line, dialog_body, room);
+        }
         // The conflict lines of the page keep their texts and fit the new width.
         let conflict_room = self.conflict_room();
         for line in &mut self.conflict_lines {
@@ -2619,6 +2742,7 @@ impl SettingsView {
         .chain(&self.labels)
         .chain(self.keys.all())
         .chain(&self.conflict_lines)
+        .chain(&self.dialog_targets)
         .chain(self.hints.iter().flatten())
         .chain(&self.rename_keys)
         .chain(&self.rename_texts)
@@ -3285,6 +3409,7 @@ impl SettingsView {
         });
 
         if let Some(conflict) = snapshot.conflict {
+            self.prepare_dialog_key(conflict.key);
             self.push_conflict(shapes, text, glyphs, &layout, &conflict, opacity, white);
             // The dialog has no list: both layers are empty and sit at the end.
             let end = (shapes.len() as u32, text.len() as u32);
@@ -4335,7 +4460,10 @@ impl SettingsView {
             push_left(
                 text,
                 &self.no_results,
-                &layout.dialog_row(0),
+                &Rect {
+                    height: theme.widget_height * scale,
+                    ..layout.content()
+                },
                 pad,
                 faded(theme.disabled_text, opacity),
                 glyphs,
@@ -5160,41 +5288,131 @@ impl SettingsView {
         white: AtlasRegion,
     ) {
         let theme = &self.theme;
-        let pad = theme.widget_pad * layout.scale;
+        let scale = layout.dialog_scale();
+        let pad = 9.0 * scale;
         let colour = faded(theme.text, opacity);
-        let popup = faded(theme.widget_popup_fill, opacity);
+        let muted = faded(theme.text, opacity * 0.70);
+        // The panel remains visible under the darkened modal surface.
+        draw(
+            shapes,
+            white,
+            &Rect {
+                x: 0.0,
+                y: 0.0,
+                width: layout.width(),
+                height: layout.window_height,
+            },
+            faded(Color::BLACK, 0.55 * opacity),
+            Look::Plain,
+            theme,
+            scale,
+        );
         draw(
             shapes,
             white,
             &layout.dialog(),
-            popup,
+            faded(theme.bg[0], opacity),
             Look::Panel,
             theme,
-            layout.scale,
+            scale,
+        );
+        let heading = layout.dialog_row(0);
+        let icon = Rect {
+            x: heading.x,
+            y: heading.y + (heading.height - 36.0 * scale) / 2.0,
+            width: 36.0 * scale,
+            height: 36.0 * scale,
+        };
+        draw(
+            shapes,
+            white,
+            &icon,
+            faded(theme.warning, 0.18 * opacity),
+            Look::Round,
+            theme,
+            scale,
+        );
+        icons::push_icon(
+            text,
+            glyphs,
+            &icon,
+            0.55,
+            faded(theme.warning, opacity),
+            icons::Icon::Warning,
+            theme,
         );
         push_left(
             text,
             &self.keys.title,
-            &layout.dialog_row(0),
-            pad,
+            &heading,
+            icon.width + pad,
             colour,
             glyphs,
             theme,
         );
-        self.keys.push(
+        let key = layout.dialog_row(1);
+        draw(
+            shapes,
+            white,
+            &key,
+            faded(theme.bg[2], opacity),
+            Look::Panel,
+            theme,
+            scale,
+        );
+        push_left(
             text,
-            conflict.key,
-            &layout.dialog_row(1),
-            pad,
+            &self.dialog_key,
+            &key,
+            (key.width - self.dialog_key.layout.width()) / 2.0,
             colour,
             glyphs,
             theme,
         );
-        if let Some(other) = conflict.other.and_then(|row| self.labels.get(row)) {
+        // Show the existing binding (if the conflicting action is exposed in the menu),
+        // followed by the binding receiving this key. Names are wrapped at the card width.
+        for (index, target, caption) in [
+            (2, conflict.other, &self.keys.current),
+            (3, Some(conflict.row), &self.keys.new),
+        ] {
+            let Some(name) = target.and_then(|row| self.dialog_targets.get(row)) else {
+                continue;
+            };
+            let rect = layout.dialog_row(index);
+            draw(
+                shapes,
+                white,
+                &rect,
+                faded(theme.bg[1], opacity),
+                Look::Panel,
+                theme,
+                scale,
+            );
+            let title_height = caption.layout.height();
+            let name_height = name.layout.height();
+            let gap = 4.0 * scale;
+            let top = rect.y + (rect.height - title_height - name_height - gap) / 2.0;
             push_left(
                 text,
-                other,
-                &layout.dialog_row(2),
+                caption,
+                &Rect {
+                    y: top,
+                    height: title_height,
+                    ..rect
+                },
+                pad,
+                muted,
+                glyphs,
+                theme,
+            );
+            push_left(
+                text,
+                name,
+                &Rect {
+                    y: top + title_height + gap,
+                    height: name_height,
+                    ..rect
+                },
                 pad,
                 colour,
                 glyphs,
@@ -5202,23 +5420,42 @@ impl SettingsView {
             );
         }
         let [keep, apply] = layout.conflict_buttons();
-        for (rect, line, chosen) in [
-            (keep, &self.keys.keep, !conflict.apply),
-            (apply, &self.keys.apply, conflict.apply),
+        for (rect, line, chosen, primary) in [
+            (keep, &self.keys.keep, !conflict.apply, false),
+            (apply, &self.keys.apply, conflict.apply, true),
         ] {
-            let fill_colour = if chosen {
-                theme.button_hover_fill
-            } else {
-                theme.button_fill
-            };
-            let look = Look::Button {
-                highlighted: chosen,
-                seed: rect.x * 0.01,
-                fade: opacity,
-            };
-            let fill_colour = faded(fill_colour, opacity);
-            draw(shapes, white, &rect, fill_colour, look, theme, layout.scale);
-            push_left(text, line, &rect, pad, colour, glyphs, theme);
+            let fill = if primary { theme.accent } else { theme.bg[2] };
+            draw(
+                shapes,
+                white,
+                &rect,
+                faded(fill, opacity),
+                Look::Round,
+                theme,
+                scale,
+            );
+            if chosen {
+                shapes.push_shape(&Shape {
+                    radius: theme.button_radius * scale,
+                    outline: 1.4 * scale,
+                    ..Shape::new(
+                        white.texture,
+                        white.uv,
+                        [rect.x, rect.y],
+                        [rect.width, rect.height],
+                        faded(theme.primary_light, opacity),
+                    )
+                });
+            }
+            push_left(
+                text,
+                line,
+                &rect,
+                (rect.width - line.layout.width()) / 2.0,
+                colour,
+                glyphs,
+                theme,
+            );
         }
     }
 }

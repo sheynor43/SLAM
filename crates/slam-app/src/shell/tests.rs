@@ -185,10 +185,41 @@ fn a_click_skips_the_intro_and_without_it_the_menu_shows_at_once() {
 }
 
 #[test]
-fn escape_at_the_root_exits() {
+fn escape_at_the_root_needs_a_full_hold() {
     let mut s = state();
     let mut snap = ShellSnapshot::default();
-    assert_eq!(s.tick(0, &[key(KEY_ESCAPE)], &mut snap), Navigated::Exit);
+    let hold = Theme::ns(s.theme().hold_confirm_ms);
+    let esc = |time_ns, down| InputEvent {
+        time_ns,
+        kind: InputKind::Key {
+            scancode: KEY_ESCAPE,
+            down,
+        },
+    };
+    assert_eq!(s.tick(0, &[esc(0, true)], &mut snap), Navigated::Stay);
+    // The release happened before the threshold, but reached a late update tick.
+    assert_eq!(
+        s.tick(hold, &[esc(hold / 2, false)], &mut snap),
+        Navigated::Stay
+    );
+    assert_eq!(
+        s.tick(hold + 1, &[esc(hold + 1, true)], &mut snap),
+        Navigated::Stay
+    );
+    assert_eq!(s.tick(2 * hold, &[], &mut snap), Navigated::Stay);
+    assert_eq!(s.tick(2 * hold + 1, &[], &mut snap), Navigated::Exit);
+}
+
+#[test]
+fn a_focus_loss_between_ticks_cancels_exit() {
+    let pointer = slam_input::PointerWatch::default();
+    pointer.record_keyboard_focus(true);
+    let mut s = state().with_pointer(pointer.clone());
+    let mut snap = ShellSnapshot::default();
+    assert_eq!(s.tick(0, &[key(KEY_ESCAPE)], &mut snap), Navigated::Stay);
+    pointer.record_keyboard_focus(false);
+    pointer.record_keyboard_focus(true);
+    assert_eq!(s.tick(2_000_000_000, &[], &mut snap), Navigated::Stay);
 }
 
 #[test]
@@ -203,7 +234,12 @@ fn down_enter_exits_and_other_keys_and_releases_do_nothing() {
     assert_eq!(
         s.tick(
             0,
-            &[key(KEY_DOWN), key(KEY_DOWN), key(KEY_KEYPAD_ENTER)],
+            &[
+                key(KEY_DOWN),
+                key(KEY_DOWN),
+                key(KEY_DOWN),
+                key(KEY_KEYPAD_ENTER)
+            ],
             &mut snap
         ),
         Navigated::Exit
@@ -233,12 +269,14 @@ fn mouse_clicks_buttons_and_x1_goes_back() {
     assert!(menu.is_open());
     let play = menu.snapshot(&s.layout, later).buttons[0].rect.centre();
     s.tick(later, &click(play), &mut snap);
+    assert!(matches!(s.stack().top(), AppScreen::Menu(_)));
+    s.tick(later + 1_000_000_000, &[], &mut snap);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
     let x1 = mouse(InputKind::MouseButton {
         button: MouseButton::X1,
         down: true,
     });
-    s.tick(later + SETTLE_NS, &[x1], &mut snap);
+    s.tick(later + 1_000_000_000 + SETTLE_NS, &[x1], &mut snap);
     assert!(matches!(s.stack().top(), AppScreen::Menu(_)));
 }
 
@@ -571,6 +609,42 @@ fn in_results() -> (
     s.leave_play(end, Some(results_data(1)));
     s.tick(end + SETTLE_NS, &[], &mut snap);
     (s, snap, producer, end + SETTLE_NS)
+}
+
+#[test]
+fn continue_card_returns_to_the_last_started_difficulty() {
+    let (mut s, mut snap, _producer, now) = in_results();
+    s.fonts = Some(Arc::new(FontRegistry::with_builtin()));
+    s.set_localizer(Arc::new(Localizer::builtin().unwrap()));
+    s.tick(now + 1, &[key(KEY_ESCAPE)], &mut snap);
+    s.tick(now + SETTLE_NS + 1, &[key(KEY_DOWN)], &mut snap);
+    assert_eq!(s.selected(), Some((1, 0)));
+    s.tick(now + 2 * SETTLE_NS, &[key(KEY_ESCAPE)], &mut snap);
+    let open = now + 3 * SETTLE_NS;
+    s.tick(open, &[key(KEY_DOWN)], &mut snap);
+    let click = open + 2_000_000_000;
+    let AppScreen::Menu(menu) = s.stack().top() else {
+        panic!("menu")
+    };
+    let [x, y] = menu
+        .snapshot(&s.layout, click)
+        .resume
+        .expect("last play card")
+        .centre();
+    s.tick(
+        click,
+        &[
+            mouse(InputKind::MouseMove { x, y }),
+            mouse(InputKind::MouseButton {
+                button: MouseButton::Left,
+                down: true,
+            }),
+        ],
+        &mut snap,
+    );
+    assert_eq!(*s.stack().top(), AppScreen::SongSelect);
+    assert_eq!(s.selected(), Some((0, 1)));
+    assert_eq!(s.take_play_request(), None);
 }
 
 #[test]

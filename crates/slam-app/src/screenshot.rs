@@ -32,7 +32,7 @@ pub use settings::{render_player, render_settings};
 pub use song_select::{render_song_select, render_song_select_variants};
 
 pub const USAGE: &str = "usage: slam-app screenshot MAP.osu --time MS [--time MS ...] \
-                         [--skin DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--out DIR] [--any-renderer]";
+                         [--skin DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--fail] [--language LANG] [--out DIR] [--any-renderer]";
 
 /// The renderer the references are drawn with.
 pub const REFERENCE_RENDERER: &str = "llvmpipe";
@@ -112,6 +112,10 @@ pub struct Shots {
     pub any_renderer: bool,
     /// Pause at each time and shoot the pause menu in this style (ADR-0122).
     pub pause: Option<slam_play::menu_overlay::MenuStyle>,
+    /// Miss every object to capture the fail menu.
+    pub fail: bool,
+    /// Language of the HUD and menus.
+    pub language: String,
 }
 
 /// Draws the play of `shots` at each of its times. Opens SDL video: one call at a time in
@@ -166,8 +170,10 @@ fn draw_on(device: &mut GlDevice<SdlGlSurface>, shots: &Shots) -> Result<Vec<Fra
     check(shots)?;
     let size = Extent::new(shots.size.0, shots.size.1);
     let registry = Arc::new(FontRegistry::with_builtin());
-    // English, as the play command (#98).
     let localizer = Localizer::builtin().map_err(|e| e.to_string())?;
+    localizer
+        .set_language(&shots.language)
+        .map_err(|e| e.to_string())?;
     let labels = scene::hud_labels(&localizer);
     let Prepared {
         beatmap,
@@ -195,10 +201,25 @@ fn draw_on(device: &mut GlDevice<SdlGlSurface>, shots: &Shots) -> Result<Vec<Fra
             style => style,
         };
         play.set_menu_style(style, stable.unwrap_or_default());
-        play.pause_at_each(&shots.times);
+        let lead_ms = if style == slam_play::menu_overlay::MenuStyle::Slam {
+            400
+        } else {
+            250
+        };
+        play.pause_at_each(&shots.times, lead_ms);
+    }
+    if shots.fail {
+        play.set_menu_style(slam_play::menu_overlay::MenuStyle::Slam, [[0.0; 2]; 3]);
+        play.miss_everything();
     }
     let frames = shoot(device, &mut scene, &mut gpu, &mut play, &shots.times, size);
     gpu.destroy(device);
+    if frames.is_ok() && shots.fail && play.snapshot().state != slam_play::PlayState::Failed {
+        return Err(
+            "the scripted miss play did not reach the fail menu; use a later time or a longer map"
+                .to_owned(),
+        );
+    }
     frames
 }
 
@@ -329,6 +350,9 @@ fn check(shots: &Shots) -> Result<(), String> {
             "mods that change the speed (rate {rate}) are not supported"
         ));
     }
+    if shots.fail && shots.pause.is_some() {
+        return Err("--pause and --fail cannot be combined".to_owned());
+    }
     if shots.times.is_empty() {
         return Err("no times given".to_owned());
     }
@@ -359,6 +383,8 @@ impl Options {
         let mut out = PathBuf::from(".");
         let mut any_renderer = false;
         let mut pause = None;
+        let mut fail = false;
+        let mut language = slam_ui::i18n::FALLBACK_LANGUAGE.to_owned();
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -383,6 +409,8 @@ impl Options {
                 }
                 "--out" => out = value()?.into(),
                 "--any-renderer" => any_renderer = true,
+                "--fail" => fail = true,
+                "--language" => language = value()?,
                 "--pause" => {
                     use slam_play::menu_overlay::MenuStyle;
                     pause = Some(match value()?.as_str() {
@@ -413,6 +441,8 @@ impl Options {
             size,
             any_renderer,
             pause,
+            fail,
+            language,
         };
         check(&shots)?;
         Ok(Self { shots, out })
@@ -509,5 +539,13 @@ mod tests {
         assert_eq!(options.shots.pause, Some(MenuStyle::Stable));
         assert!(parse(&["map.osu", "--time", "10", "--pause", "fancy"]).is_err());
         assert!(parse(&["map.osu", "--time", "1", "--time", "2", "--pause", "slam"]).is_err());
+    }
+
+    #[test]
+    fn fail_shots_can_be_localized_and_cannot_pause() {
+        let options = parse(&["map.osu", "--time", "9000", "--fail", "--language", "ru"]).unwrap();
+        assert!(options.shots.fail);
+        assert_eq!(options.shots.language, "ru");
+        assert!(parse(&["map.osu", "--time", "9000", "--fail", "--pause", "slam"]).is_err());
     }
 }

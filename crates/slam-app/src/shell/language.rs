@@ -10,7 +10,7 @@ use std::time::Duration;
 use slam_play::FpsView;
 use slam_text::FontRegistry;
 use slam_ui::i18n::{FALLBACK_LANGUAGE, Localizer};
-use slam_ui::menu::{MenuLabels, MenuView};
+use slam_ui::menu::{MenuLabels, MenuResumeLabels, MenuView};
 use slam_ui::results::{ResultsLabels, ResultsView, StatKind};
 use slam_ui::settings_screen::SettingsView;
 use slam_ui::song_select::{DetailLabels, SongSelectLabels, SongSelectView};
@@ -123,10 +123,15 @@ pub fn interface_views(
     let text = |key: &str| localizer.format(key, None).into_owned();
     let menu = MenuLabels {
         title: text("menu-title"),
+        idle_hint: text("menu-idle-hint"),
+        exit_hold: text("menu-exit-hold"),
+        exit_release: text("menu-exit-release"),
+        resume: None,
         buttons: [
             text("menu-play-button"),
             text("menu-settings-button"),
             text("menu-exit-button"),
+            text("menu-skins-button"),
         ],
     };
     let song_select = SongSelectLabels {
@@ -365,10 +370,30 @@ impl<V: Numbered> LanguageSwap<V> {
     }
 }
 
+/// The last difficulty played, formatted from the library's metadata.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ResumeTrack {
+    pub title: String,
+    pub detail: String,
+    pub star: Option<String>,
+}
+
+impl ResumeTrack {
+    pub(super) fn labels(&self, localizer: &Localizer) -> MenuResumeLabels {
+        MenuResumeLabels {
+            caption: localizer.format("menu-continue-caption", None).into_owned(),
+            title: self.title.clone(),
+            detail: self.detail.clone(),
+            star: self.star.clone(),
+        }
+    }
+}
+
 /// What the views are laid out from: the settings screen's options and values.
 pub struct Rebuild {
     pub rows: Rows,
     pub settings: Settings,
+    resume: Option<ResumeTrack>,
     /// The theme to lay the views out with (ADR-0117, ADR-0118).
     pub theme: Theme,
     /// Numbers the switch, from 1.
@@ -486,6 +511,11 @@ pub fn spawn(
                         &rebuild.rows,
                         &rebuild.settings,
                     );
+                    let resume = rebuild
+                        .resume
+                        .as_ref()
+                        .map(|track| track.labels(&localizer));
+                    views.menu.set_resume(resume.as_ref());
                     let (width, height) = crate::play::unpack_size(surface.load(Ordering::Relaxed));
                     // A minimised window reports 0×0: the views lay out when it comes back.
                     if width != 0 && height != 0 {
@@ -517,6 +547,8 @@ pub struct AppliedLanguage {
     link: Option<LanguageLink>,
     /// A request the full ring refused, sent again next tick.
     pending: Option<Box<Rebuild>>,
+    resume: Option<ResumeTrack>,
+    resume_dirty: bool,
     /// Switches that asked for views so far.
     switches: u64,
     /// The interface theme (colour scheme, menu scale) the views were last asked with.
@@ -540,9 +572,19 @@ impl AppliedLanguage {
             applied,
             link,
             pending: None,
+            resume: None,
+            resume_dirty: false,
             switches: 0,
             theme,
             rules,
+        }
+    }
+
+    /// Requests the card's text layouts only when the last played difficulty changes.
+    pub(super) fn set_resume(&mut self, resume: Option<&ResumeTrack>) {
+        if self.resume.as_ref() != resume {
+            self.resume = resume.cloned();
+            self.resume_dirty = true;
         }
     }
 
@@ -578,13 +620,15 @@ impl AppliedLanguage {
                 switched = true;
             }
         }
-        if (switched || restyled) && self.link.is_some() {
+        let resume_changed = std::mem::take(&mut self.resume_dirty);
+        if (switched || restyled || resume_changed) && self.link.is_some() {
             self.switches += 1;
             // A request the full ring refused is freed here: a player's pick, as a commit
             // of the settings is.
             self.pending = Some(Box::new(Rebuild {
                 rows: rows.clone(),
                 settings: settings.clone(),
+                resume: self.resume.clone(),
                 theme,
                 switch: self.switches,
             }));

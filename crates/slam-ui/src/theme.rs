@@ -2264,7 +2264,7 @@ impl Theme {
             menu_background_dim: 0.5,
             logo: scheme.logo(p.primary),
             menu_lazer_tints: scheme.menu_tints(&p),
-            menu_bar_fill: alpha(Color::rgb(0.13, 0.13, 0.15), 0.85),
+            menu_bar_fill: alpha(p.bg[0], 0.82),
             menu_lazer_icon_size: 30.0,
             menu_lazer_label_size: typography::BASE,
             menu_particle_colours: [Color::rgb(1.0, 0.62, 0.94), Color::rgb(0.72, 0.96, 0.88)],

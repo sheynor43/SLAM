@@ -532,12 +532,22 @@ fn escape_closes_the_popup_before_it_leaves_the_screen() {
     s.tick(0, &[], &mut snap);
     click_pin(&mut s, &mut snap, 1, 0);
     assert!(snap.toolbar.popup.is_some());
-    // On the menu Escape would exit: it closes the popup instead.
+    // The popup consumes Escape before the main menu can start its exit hold.
     let nav = s.tick(2, &[key(KEY_ESCAPE)], &mut snap);
     assert_eq!(nav, Navigated::Stay);
     assert!(snap.toolbar.popup.is_none());
-    let nav = s.tick(3, &[key(KEY_ESCAPE)], &mut snap);
-    assert_eq!(nav, Navigated::Exit);
+    let hold = Theme::ns(s.theme().hold_confirm_ms);
+    assert_eq!(s.tick(hold + 2, &[], &mut snap), Navigated::Stay);
+    let mut escape = key(KEY_ESCAPE);
+    escape.time_ns = hold + 3;
+    assert_eq!(
+        s.tick(escape.time_ns, &[escape], &mut snap),
+        Navigated::Stay
+    );
+    assert_eq!(
+        s.tick(escape.time_ns + hold, &[], &mut snap),
+        Navigated::Exit
+    );
 }
 
 #[test]
@@ -654,6 +664,8 @@ fn the_toolbar_takes_clicks_on_it_and_the_menu_below_still_works() {
         other => panic!("{other:?}"),
     };
     click(&mut s, &mut snap, later, play);
+    assert!(matches!(s.stack().top(), AppScreen::Menu(_)));
+    s.tick(later + 1_000_000_000, &[], &mut snap);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
 }
 

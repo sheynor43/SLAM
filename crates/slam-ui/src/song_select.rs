@@ -2189,6 +2189,53 @@ impl SongSelect {
             }
         }
     }
+
+    /// Selects the last played difficulty by stable library keys, clearing a search
+    /// if it was hiding the map. A removed difficulty leaves the current selection alone.
+    pub fn select_difficulty_by_key(&mut self, set_key: u64, difficulty_key: u64) -> bool {
+        let Some(set_index) = self.list.sets.iter().position(|set| set.key == set_key) else {
+            return false;
+        };
+        let Some(difficulty_index) = self.list.sets[set_index]
+            .difficulties
+            .iter()
+            .position(|difficulty| difficulty.key == difficulty_key)
+        else {
+            return false;
+        };
+        if self.filter.set_position(set_index).is_none_or(|set| {
+            self.filter
+                .difficulty_position(set, difficulty_index)
+                .is_none()
+        }) {
+            self.query.clear();
+            self.search_sel = Selection::default();
+            self.refilter();
+        }
+        if self.filter.set_position(set_index).is_none_or(|set| {
+            self.filter
+                .difficulty_position(set, difficulty_index)
+                .is_none()
+        }) {
+            let mut choice = self.filters.choice();
+            choice.collection.clear();
+            choice.star_min = 0.0;
+            choice.star_max = STAR_MAX;
+            self.set_filter_choice(&choice);
+        }
+        let Some(set) = self.filter.set_position(set_index) else {
+            return false;
+        };
+        let Some(difficulty) = self.filter.difficulty_position(set, difficulty_index) else {
+            return false;
+        };
+        self.set = set;
+        self.difficulty = difficulty;
+        self.hovered = None;
+        self.pressed = None;
+        self.centre_selection();
+        true
+    }
 }
 
 #[cfg(test)]

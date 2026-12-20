@@ -36,7 +36,7 @@ fn menu_input_and_ticks_do_not_allocate() {
     let layout = MenuLayout::new(1280.0, 720.0, &Theme::default());
     let timing = timing();
     let spectrum = [0.5f32; 256];
-    for style in [MenuStyle::Lazer, MenuStyle::Stable] {
+    for style in [MenuStyle::Slam, MenuStyle::Stable] {
         let mut menu = MainMenu::new();
         menu.set_style(style);
         assert_no_alloc(|| {
@@ -48,6 +48,8 @@ fn menu_input_and_ticks_do_not_allocate() {
                 MenuInput::PointerPress { x: 1.0, y: 1.0 },
                 MenuInput::Activate,
                 MenuInput::Back,
+                MenuInput::Escape { down: true },
+                MenuInput::Escape { down: false },
             ]
             .into_iter()
             .enumerate()
@@ -79,7 +81,21 @@ fn views_push_without_allocating_once_warm() {
     let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(limits)).unwrap();
     let labels = MenuLabels {
         title: "SLAM".into(),
-        buttons: ["Play".into(), "Settings".into(), "Exit".into()],
+        idle_hint: "Click the logo or press Enter".into(),
+        exit_hold: "Hold Esc to exit".into(),
+        exit_release: "Release to stay".into(),
+        resume: Some(slam_ui::menu::MenuResumeLabels {
+            caption: "Continue".into(),
+            title: "A song — Artist".into(),
+            star: Some("2.50".into()),
+            detail: "Normal".into(),
+        }),
+        buttons: [
+            "Play".into(),
+            "Settings".into(),
+            "Exit".into(),
+            "Skins".into(),
+        ],
     };
     let mut menu = MenuView::new(registry, Theme::default(), &labels);
     let white = AtlasRegion {
@@ -112,6 +128,8 @@ fn views_push_without_allocating_once_warm() {
         };
         state.tick(ms * 1_000_000, &audio, true);
     }
+    menu.lay_out_for(1280.0, 720.0);
+    state.set_resume_size(menu.resume_size());
     let snapshot = state.snapshot(&layout, 2400 * 1_000_000);
     let pose = Pose {
         opacity: 0.5,
@@ -119,30 +137,40 @@ fn views_push_without_allocating_once_warm() {
         scale: 1.0,
         stage: slam_ui::screen::Stage::Rest,
     };
-    let mut frame = |width: f32, height: f32, glyphs: &mut _| {
-        shapes.clear();
-        text.clear();
-        menu.push(
-            &mut shapes,
-            &mut text,
-            glyphs,
-            width,
-            height,
-            &snapshot,
-            pose,
-            white,
-            Some(&art),
-        );
-    };
+    let mut frame =
+        |width: f32, height: f32, snapshot: &slam_ui::menu::MenuSnapshot, glyphs: &mut _| {
+            shapes.clear();
+            text.clear();
+            menu.push(
+                &mut shapes,
+                &mut text,
+                glyphs,
+                width,
+                height,
+                snapshot,
+                pose,
+                white,
+                Some(&art),
+            );
+        };
     // Warm: the first frames at each size lay out and request glyphs (not allocation-free).
-    frame(1280.0, 720.0, &mut glyphs);
-    frame(800.0, 600.0, &mut glyphs);
-    frame(1280.0, 720.0, &mut glyphs);
+    frame(1280.0, 720.0, &snapshot, &mut glyphs);
+    frame(800.0, 600.0, &snapshot, &mut glyphs);
+    frame(1280.0, 720.0, &snapshot, &mut glyphs);
     assert_no_alloc(|| {
         for _ in 0..10 {
-            frame(1280.0, 720.0, &mut glyphs);
+            frame(1280.0, 720.0, &snapshot, &mut glyphs);
         }
     });
-    // The side flash, the bar, three buttons, the visualiser and the logo's layers.
-    assert!(shapes.len() > 1000, "{}", shapes.len());
+    // Repeat with the exit confirmation, warmed including its glyphs.
+    state.input(MenuInput::Escape { down: true }, &layout, 2400 * 1_000_000);
+    let held = state.snapshot(&layout, 2800 * 1_000_000);
+    frame(1280.0, 720.0, &held, &mut glyphs);
+    assert_no_alloc(|| {
+        for _ in 0..10 {
+            frame(1280.0, 720.0, &held, &mut glyphs);
+        }
+    });
+    // The full-window dim and the exit ring's segments.
+    assert!(shapes.len() > 96, "{}", shapes.len());
 }

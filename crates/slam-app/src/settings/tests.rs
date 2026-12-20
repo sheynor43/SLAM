@@ -2394,8 +2394,18 @@ fn the_results_style_setting_defaults_reads_and_writes_by_name() {
 fn the_menu_style_setting_defaults_reads_and_writes_by_name() {
     assert_eq!(
         Settings::default().general.menu_style,
-        crate::settings::MenuStyle::Lazer
+        crate::settings::MenuStyle::Slam
     );
+    for name in ["slam", "lazer"] {
+        let loaded = file::from_toml_str(&format!("[general]\nmenu_style = \"{name}\"\n"));
+        assert_eq!(
+            loaded.settings.general.menu_style,
+            crate::settings::MenuStyle::Slam
+        );
+        assert!(loaded.warnings.is_empty());
+        let text = file::to_toml_string(&loaded.settings).unwrap();
+        assert!(text.contains("menu_style = \"slam\""));
+    }
     let loaded = file::from_toml_str("[general]\nmenu_style = \"stable\"\n");
     assert_eq!(
         loaded.settings.general.menu_style,
@@ -2408,13 +2418,26 @@ fn the_menu_style_setting_defaults_reads_and_writes_by_name() {
     let bad = file::from_toml_str("[general]\nmenu_style = \"cube\"\n");
     assert_eq!(
         bad.settings.general.menu_style,
-        crate::settings::MenuStyle::Lazer
+        crate::settings::MenuStyle::Slam
     );
     assert!(
         bad.warnings
             .iter()
             .any(|w| w.starts_with("general.menu_style"))
     );
+}
+
+#[test]
+fn last_played_map_survives_a_settings_round_trip() {
+    let mut settings = Settings::default();
+    settings.song_select.last_played = Some("Songs/Artist - Title [Hard].osu".into());
+    let text = file::to_toml_string(&settings).unwrap();
+    let loaded = file::from_toml_str(&text);
+    assert_eq!(
+        loaded.settings.song_select.last_played,
+        settings.song_select.last_played
+    );
+    assert!(loaded.warnings.is_empty());
 }
 
 #[test]

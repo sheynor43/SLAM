@@ -432,6 +432,9 @@ impl InputWindow {
         let sdl_fullscreen = window_flags.0 & SDL_WINDOW_FULLSCREEN.0 != 0;
         // Off at this point, so nothing to apply.
         relative.set_confined(sdl_fullscreen);
+        let pointer = crate::PointerWatch::default();
+        let focused = window_flags.0 & SDL_WINDOW_INPUT_FOCUS.0 != 0;
+        pointer.record_keyboard_focus(focused);
         Ok(Self {
             window,
             opengl,
@@ -439,11 +442,11 @@ impl InputWindow {
             counters: Arc::default(),
             alive,
             cursor_hidden: Arc::default(),
-            pointer: crate::PointerWatch::default(),
+            pointer,
             cursor_applied: false,
             win_key_wanted: Arc::default(),
             win_key_hook: WinKeyHook::default(),
-            focused: window_flags.0 & SDL_WINDOW_INPUT_FOCUS.0 != 0,
+            focused,
             text_wanted: Arc::default(),
             text_applied: false,
             mouse_settings: MouseSettings::default(),
@@ -941,10 +944,12 @@ impl InputWindow {
         let change = match kind {
             SDL_EVENT_WINDOW_FOCUS_GAINED => {
                 self.focused = true;
+                self.pointer.record_keyboard_focus(true);
                 self.relative.set_focused(true)
             }
             SDL_EVENT_WINDOW_FOCUS_LOST => {
                 self.focused = false;
+                self.pointer.record_keyboard_focus(false);
                 self.pointer.release_all();
                 self.relative.set_focused(false)
             }

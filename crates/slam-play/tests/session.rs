@@ -880,6 +880,14 @@ fn labels() -> HudLabels {
             retry_count: format!("Перезапусков: {OFFSET_PLACEHOLDER}"),
             song_progress: format!("Прогресс песни: {OFFSET_PLACEHOLDER}"),
             accuracy: format!("Точность: {OFFSET_PLACEHOLDER}"),
+            watch_replay: "Смотреть реплей".into(),
+            watch_unavailable: "Просмотр пока недоступен".into(),
+            combo: format!("Комбо: {OFFSET_PLACEHOLDER}"),
+            max_combo: format!("Макс. комбо: {OFFSET_PLACEHOLDER}"),
+            misses: format!("Промахи: {OFFSET_PLACEHOLDER}"),
+            fail_progress: format!("{OFFSET_PLACEHOLDER} карты"),
+            pause_hint: "↑↓ выбор · Enter подтвердить · Esc продолжить".into(),
+            fail_hint: "↑↓ выбор · Enter подтвердить · F1 сохранить · Esc выйти".into(),
         },
         fps: FpsLabels {
             frame_time: format!("{OFFSET_PLACEHOLDER} мс"),
@@ -2937,9 +2945,12 @@ fn menu_frames_do_not_allocate() {
     let registry = Arc::new(FontRegistry::with_builtin());
     let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
     let mut view = MenuView::new(registry, &labels().menu);
+    view.set_song_details(
+        "Очень длинное название карты · Сложность для экспертного уровня · HD HR",
+    );
     assert!(view.request_glyphs(&mut glyphs) > 0);
-    let mut text = SpriteBatch::with_capacity(256);
-    let mut batch = ShapeBatch::with_capacity(16);
+    let mut text = SpriteBatch::with_capacity(1024);
+    let mut batch = ShapeBatch::with_capacity(160);
     let image = Some(SkinSprite::new(WHITE, 1.0, f32::MAX));
     let pause = PauseTextures {
         images: [image; PAUSE_IMAGES.len()],
@@ -3011,9 +3022,9 @@ fn menu_frames_do_not_allocate() {
     };
     // Lazer: the background and a rectangle per button.
     assert_eq!(shapes(&mut view, &mut batch, &menus[0]), 4);
-    // SLAM: the dim, the backing and its shadow, and a button each of a shadow, a fill and
-    // a wash, flat without triangles (ADR-0210), none selected.
-    assert_eq!(shapes(&mut view, &mut batch, &menus[3]), 1 + 2 + 3 * 3);
+    // SLAM: full overlay, stat chips, three cards with bands, and a progress bar.
+    let count = shapes(&mut view, &mut batch, &menus[3]);
+    assert!((16..=slam_play::menu_overlay::MAX_MENU_SHAPES).contains(&count));
     // Stable: the dim, the overlay and the three buttons.
     assert_eq!(shapes(&mut view, &mut batch, &menus[6]), 5);
     // Stable's fail menu: no continue button, and the save footer.

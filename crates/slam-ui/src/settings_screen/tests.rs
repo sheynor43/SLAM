@@ -571,6 +571,33 @@ fn right_chooses_apply_and_left_goes_back() {
 }
 
 #[test]
+fn vertical_arrows_choose_the_stacked_conflict_answers() {
+    let mut s = asked();
+    assert_eq!(input(&mut s, SettingsInput::Down), None);
+    assert!(s.conflict().unwrap().apply);
+    assert_eq!(input(&mut s, SettingsInput::Up), None);
+    assert!(!s.conflict().unwrap().apply);
+}
+
+#[test]
+fn conflict_dialog_fits_the_panel_at_all_scales() {
+    for (width, height) in [(640.0, 480.0), (460.0, 720.0), (320.0, 540.0)] {
+        for scale in [0.75, 1.0, 1.5] {
+            let l = SettingsLayout::new(width, height, &Theme::new(Default::default(), scale));
+            let frame = l.dialog();
+            assert!(frame.x >= 0.0 && frame.y >= 0.0);
+            assert!(frame.x + frame.width <= width && frame.y + frame.height <= height);
+            for i in 0..6 {
+                let row = l.dialog_row(i);
+                assert!(row.x >= frame.x && row.y >= frame.y);
+                assert!(row.x + row.width <= frame.x + frame.width + 0.01);
+                assert!(row.y + row.height <= frame.y + frame.height + 0.01);
+            }
+        }
+    }
+}
+
+#[test]
 fn escape_keeps_the_old_binding_and_does_not_close() {
     let mut s = asked();
     input(&mut s, SettingsInput::Right);
@@ -592,6 +619,9 @@ fn escape_keeps_the_old_binding_and_does_not_close() {
 fn the_conflict_buttons_answer_to_the_pointer() {
     let l = layout();
     let [keep, apply] = l.conflict_buttons();
+    assert_eq!((keep.x, keep.width), (apply.x, apply.width));
+    assert!(keep.y + keep.height < apply.y);
+    assert!(apply.y + apply.height <= l.dialog().y + l.dialog().height);
     let mut s = asked();
     s.input(
         SettingsInput::PointerMove {
