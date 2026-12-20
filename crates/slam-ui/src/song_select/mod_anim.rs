@@ -254,18 +254,18 @@ impl ModPanelAnim {
         self.current.get(index).copied().unwrap_or(0.0)
     }
 
-    /// The `n`th block's rise as the panel opens, as the settings' groups rise
-    /// (`settings_wave_*`): how far below its place it is, in reference units, and its
-    /// opacity. Blocks past [`WAVE_BLOCKS`] rise with the last.
+    /// The `n`th block's rise as the panel opens, as the settings' groups rise but quicker
+    /// (`mod_wave_*`, the height of `settings_wave_rise`): how far below its place it is, in
+    /// reference units, and its opacity. Blocks past [`WAVE_BLOCKS`] rise with the last.
     pub fn wave(&self, n: usize, theme: &Theme) -> (f32, f32) {
         let Some(start) = self.opened_at.filter(|_| self.waves) else {
             return (0.0, 1.0);
         };
-        let stagger = Theme::ns(theme.settings_wave_stagger_ms);
+        let stagger = Theme::ns(theme.mod_wave_stagger_ms);
         let t = crate::anim::progress(
             start + n.min(WAVE_BLOCKS) as u64 * stagger,
             self.now_ns,
-            Theme::ns(theme.settings_wave_ms),
+            Theme::ns(theme.mod_wave_ms),
         );
         (
             (1.0 - crate::anim::ease_out_back(t)) * theme.settings_wave_rise,
@@ -329,7 +329,7 @@ mod tests {
         assert_eq!(anim.wave(0, &theme), (0.0, 1.0));
         snap.open = true;
         anim.update(MS, &snap, &theme);
-        anim.update(41 * MS, &snap, &theme);
+        anim.update(21 * MS, &snap, &theme);
         let (first_dy, first_alpha) = anim.wave(0, &theme);
         let (later_dy, later_alpha) = anim.wave(3, &theme);
         assert!(first_alpha > later_alpha, "{first_alpha} {later_alpha}");

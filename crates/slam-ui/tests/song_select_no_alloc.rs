@@ -1116,8 +1116,8 @@ fn panel_vertices(
 fn the_mod_panel_rises_whole_as_the_settings_panel_comes_in() {
     // Without the blocks' own rise, so that only the panel's motion shows.
     let theme = Theme {
-        settings_wave_ms: 0.0,
-        settings_wave_stagger_ms: 0.0,
+        mod_wave_ms: 0.0,
+        mod_wave_stagger_ms: 0.0,
         ..Theme::default()
     };
     let in_ms = theme.settings_panel_ms as u64;
@@ -1187,7 +1187,7 @@ fn the_mod_panels_blocks_rise_in_one_after_another_as_it_opens() {
     let ms = 1_000_000u64;
     panel_vertices(&mut rig, &closed, 1000 * ms);
     panel_vertices(&mut rig, &open, 1000 * ms);
-    let (early, _) = panel_vertices(&mut rig, &open, 1040 * ms);
+    let (early, _) = panel_vertices(&mut rig, &open, 1030 * ms);
     let (late, _) = panel_vertices(&mut rig, &open, 3000 * ms);
     assert_eq!(early.len(), late.len());
     // Some blocks are still below their place and fading in; later ones more so.

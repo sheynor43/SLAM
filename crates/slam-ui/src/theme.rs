@@ -1255,6 +1255,10 @@ pub struct Theme {
     pub mod_panel_out_ms: f32,
     pub mod_column_stagger_ms: f32,
     pub mod_panel_distance: f32,
+    /// The mod panel's blocks rising in as it opens, as the settings' groups do but quicker
+    /// (ADR-0242): each takes `mod_wave_ms`, the next one `mod_wave_stagger_ms` later.
+    pub mod_wave_ms: f32,
+    pub mod_wave_stagger_ms: f32,
     /// Margin around the results screen.
     pub results_margin: f32,
     /// Size of the beatmap line on top of the results.
@@ -2209,6 +2213,8 @@ impl Theme {
             mod_panel_in_ms: 400.0,
             mod_panel_out_ms: 200.0,
             mod_column_stagger_ms: 30.0,
+            mod_wave_ms: 180.0,
+            mod_wave_stagger_ms: 18.0,
             mod_panel_distance: 700.0,
             results_margin: 24.0,
             results_title_size: typography::XXXL,
@@ -2691,6 +2697,8 @@ impl Theme {
             restart_flash_ms,
             settings_wave_ms,
             settings_wave_stagger_ms,
+            mod_wave_ms,
+            mod_wave_stagger_ms,
             settings_results_ms,
             settings_page_ms,
             hold_cancel_ms,
