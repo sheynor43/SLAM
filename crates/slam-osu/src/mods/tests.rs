@@ -619,6 +619,10 @@ fn incompatible_mods_are_rejected_like_lazer() {
     let (hd, hr) = (Mod::from_acronym("HD"), Mod::from_acronym("HR"));
     assert!(!hd.conflicts_with(&hr));
     assert!(hd.conflicts_with(&hd), "a mod goes with no copy of itself");
+    // A mod SLAM lacks lists nothing: it conflicts only with itself, in any case.
+    let (xx, lower) = (Mod::from_acronym("XX"), Mod::from_acronym("xx"));
+    assert!(xx.conflicts_with(&lower));
+    assert!(!xx.conflicts_with(&hd) && !hd.conflicts_with(&xx));
     let err = set("HD HR EZ").check_compatible().unwrap_err();
     assert!(matches!(&err, ModError::Incompatible(a, b) if a == "HR" && b == "EZ"));
     assert_eq!(err.to_string(), "mods HR and EZ are incompatible");

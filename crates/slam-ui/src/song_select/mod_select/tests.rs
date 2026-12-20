@@ -651,6 +651,54 @@ fn a_right_click_on_a_preset_opens_its_menu_and_delete_wants_a_hold() {
 }
 
 #[test]
+fn the_form_follows_a_removed_preset_and_the_menu_waits_for_it() {
+    let l = layout();
+    let mut panel = open_panel();
+    panel.set_active(1, 0, true);
+    panel.set_presets(3, 0, None);
+    panel.edit_preset(2, "Third");
+    // A right click on a preset does not open its menu while the form is open.
+    let (x, y) = centre(l.preset_rect(0, panel.flow()).unwrap());
+    panel.input(I::SecondaryPress { x, y }, &l);
+    assert!(panel.snapshot().menu.is_none());
+    // A preset before it goes: the form edits the same preset at its new place.
+    panel.preset_removed(0);
+    assert_eq!(panel.save_form().unwrap().editing, Some(1));
+    // The preset itself goes: the form closes.
+    panel.preset_removed(1);
+    assert!(panel.save_form().is_none());
+}
+
+#[test]
+fn the_save_row_does_nothing_when_the_presets_are_full() {
+    let l = layout();
+    let mut panel = open_panel();
+    panel.set_active(1, 0, true);
+    panel.set_presets(MAX_PRESETS, 0, None);
+    if let Some(save) = l.preset_rect(MAX_PRESETS, panel.flow()) {
+        let (x, y) = centre(save);
+        panel.input(I::PointerPress { x, y }, &l);
+    }
+    assert!(panel.save_form().is_none());
+}
+
+#[test]
+fn an_open_menu_takes_the_keys_before_the_search() {
+    let l = layout();
+    let mut panel = open_panel();
+    panel.set_presets(1, 0, None);
+    panel.input(I::Find, &l);
+    let (x, y) = centre(l.preset_rect(0, panel.flow()).unwrap());
+    panel.input(I::SecondaryPress { x, y }, &l);
+    assert!(panel.snapshot().menu.is_some());
+    panel.input(I::Type('h'), &l);
+    assert!(panel.search().is_empty());
+    panel.input(I::Back, &l);
+    assert!(panel.snapshot().menu.is_none());
+    assert!(panel.is_searching());
+}
+
+#[test]
 fn the_bottom_row_deselects_and_picks_random_mods() {
     let l = layout();
     let mut panel = open_panel();

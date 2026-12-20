@@ -187,7 +187,9 @@ pub(super) struct ModPanelView {
     form_skin_name: Line,
     form_skin_for: Option<usize>,
     form_chips: Vec<Line>,
-    form_chips_for: Option<TileFlags>,
+    form_chips_for: Option<(TileFlags, Option<usize>, usize)>,
+    /// The skin of the preset the form edits.
+    form_preset_skin: Line,
     form_edit_title: Line,
     menu: [Line; 4],
     anim: ModPanelAnim,
@@ -297,6 +299,7 @@ impl ModPanelView {
             form_skin_for: None,
             form_chips: (0..PRESET_CHIPS).map(|_| line("")).collect(),
             form_chips_for: None,
+            form_preset_skin: line(""),
             form_edit_title: line(&panel.form_edit_title),
             menu: std::array::from_fn(|i| line(&panel.menu[i])),
             anim: ModPanelAnim::default(),
@@ -355,7 +358,12 @@ impl ModPanelView {
         .chain(self.preset_chips.iter().flatten())
         .chain(&self.preset_skins)
         .chain(&self.form)
-        .chain([&self.form_name, &self.form_skin_name, &self.form_edit_title])
+        .chain([
+            &self.form_name,
+            &self.form_skin_name,
+            &self.form_edit_title,
+            &self.form_preset_skin,
+        ])
         .chain(&self.menu)
         .chain(&self.form_chips)
         .chain(self.setting_lines.iter().map(|(_, line)| line))
@@ -508,17 +516,43 @@ impl ModPanelView {
             let room = layout.presets.width * 0.6;
             ts.lay_out_ellipsis(&mut self.form_skin_name, faces.skin, room, 1);
         }
-        if self.form_chips_for != Some(snapshot.active) {
-            self.form_chips_for = Some(snapshot.active);
+        // The form shows the mods it keeps: the selection for a new preset, the preset's
+        // own when it edits one (with its skin).
+        let editing = snapshot.save.and_then(|f| f.editing);
+        let chips_key = (
+            snapshot.active,
+            editing,
+            Arc::as_ptr(presets).cast::<()>() as usize,
+        );
+        if self.form_chips_for != Some(chips_key) {
+            self.form_chips_for = Some(chips_key);
             let mut chips = self.form_chips.iter_mut();
-            for (column, acronyms) in self.mod_columns.iter().enumerate() {
-                for (index, acronym) in acronyms.iter().enumerate() {
-                    if snapshot.active[column] >> index & 1 != 0
-                        && let Some(chip) = chips.next()
-                    {
+            match editing.and_then(|i| presets.get(i)) {
+                Some(preset) => {
+                    for acronym in preset.mods.split_whitespace() {
+                        let Some(chip) = chips.next() else { break };
                         chip.text.clear();
-                        chip.text.push_str(acronym);
+                        chip.text.push_str(acronym.split('(').next().unwrap_or(""));
                         ts.lay_out_face(chip, faces.chip);
+                    }
+                    self.form_preset_skin.text.clear();
+                    if let Some(skin) = &preset.skin {
+                        self.form_preset_skin.text.push_str(skin);
+                    }
+                    let room = layout.presets.width * 0.6;
+                    ts.lay_out_ellipsis(&mut self.form_preset_skin, faces.skin, room, 1);
+                }
+                None => {
+                    for (column, acronyms) in self.mod_columns.iter().enumerate() {
+                        for (index, acronym) in acronyms.iter().enumerate() {
+                            if snapshot.active[column] >> index & 1 != 0
+                                && let Some(chip) = chips.next()
+                            {
+                                chip.text.clear();
+                                chip.text.push_str(acronym);
+                                ts.lay_out_face(chip, faces.chip);
+                            }
+                        }
                     }
                 }
             }
@@ -1078,8 +1112,8 @@ impl ModPanelView {
         } else if let Some(save) = layout.preset_rect(flow.presets, flow).map(down) {
             let feel = self.anim.button(Button::Save);
             let save_from = (p.mark)();
-            // Nothing selected: nothing to keep, the row is dimmed.
-            let any = snapshot.active.iter().any(|&a| a != 0);
+            // Nothing selected, or no room: nothing to keep, the row is dimmed.
+            let any = snapshot.active.iter().any(|&a| a != 0) && flow.presets < MAX_PRESETS;
             // An outline of the column's plate colour: the row is a place, not a preset.
             (p.rect)(&save, theme.bg[4], Look::Radius(m.tile_radius));
             let inset = 1.5 * s * (768.0 / 1080.0);
@@ -1273,23 +1307,29 @@ impl ModPanelView {
         let skin_y = centre(&parts.skin);
         let icon = m.preset_skin_font * s * 1.1;
         let shown = form.skin == SaveSkin::Current && current_ok;
-        let ink = if shown { theme.text } else { dim };
-        (p.icon)(
-            &Rect {
-                x: parts.skin.x,
-                y: skin_y - icon / 2.0,
-                width: icon,
-                height: icon,
-            },
-            ink,
-            Icon::Skin,
-        );
-        let skin_line = if current_ok {
+        // Editing with "Don't change": the skin the preset keeps, if any.
+        let kept = form.editing.is_some() && !shown;
+        let skin_line = if kept {
+            &self.form_preset_skin
+        } else if current_ok {
             &self.form_skin_name
         } else {
             &self.form[FORM_DEFAULT_SKIN]
         };
-        (p.text)(skin_line, parts.skin.x + icon * 1.45, skin_y, ink);
+        let ink = if shown || kept { theme.text } else { dim };
+        if !(kept && skin_line.text.is_empty()) {
+            (p.icon)(
+                &Rect {
+                    x: parts.skin.x,
+                    y: skin_y - icon / 2.0,
+                    width: icon,
+                    height: icon,
+                },
+                ink,
+                Icon::Skin,
+            );
+            (p.text)(skin_line, parts.skin.x + icon * 1.45, skin_y, ink);
+        }
         // The buttons: Cancel, and Save in the accent.
         for (rect, label, primary, hover) in [
             (

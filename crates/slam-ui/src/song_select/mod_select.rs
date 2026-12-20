@@ -1237,6 +1237,23 @@ impl ModSelect {
         Some(ModSelectAction::RemovePreset(preset))
     }
 
+    /// The preset `index` went: the form editing it closes, one editing a later preset
+    /// follows it to its new place.
+    pub fn preset_removed(&mut self, index: usize) {
+        if let Some(form) = &mut self.save
+            && let Some(editing) = form.editing
+        {
+            if editing == index {
+                self.close_save_form();
+            } else if editing > index {
+                form.editing = Some(editing - 1);
+            }
+        }
+        if self.menu.is_some_and(|m| m.preset >= index) {
+            self.close_menu();
+        }
+    }
+
     /// Closes the preset menu.
     pub fn close_menu(&mut self) {
         self.menu = None;
@@ -1338,6 +1355,7 @@ impl ModSelect {
                 // Let go before the hold filled: nothing goes.
                 self.hold_since = None;
                 self.pressed = ModHover::None;
+                self.customise.release();
                 if let Some(menu) = &mut self.menu {
                     menu.hold = 0.0;
                 }
@@ -1578,13 +1596,14 @@ impl ModSelect {
         layout: &ModSelectLayout,
     ) -> Option<ModSelectAction> {
         use SongSelectInput as I;
-        if let Some(taken) = self.search_key(input) {
-            return taken;
-        }
+        // An open preset menu takes the keys first: only Esc acts while it is open.
         if let Some(taken) = self.menu_key(input) {
             return taken;
         }
         if let Some(taken) = self.menu_pointer(input, layout) {
+            return taken;
+        }
+        if let Some(taken) = self.search_key(input) {
             return taken;
         }
         if let Some(taken) = self.save_key(input) {
@@ -1668,7 +1687,10 @@ impl ModSelect {
                     ModHover::Preset(row) => Some(ModSelectAction::ApplyPreset(row)),
                     // The "save" row opens the form; the form's button keeps the preset.
                     ModHover::SavePreset => {
-                        if self.active.iter().any(|&a| a != 0) && self.save.is_none() {
+                        if self.active.iter().any(|&a| a != 0)
+                            && self.save.is_none()
+                            && self.flow.presets < MAX_PRESETS
+                        {
                             self.save = Some(SaveForm::default());
                             self.flow.save_form = true;
                         }
@@ -1708,7 +1730,8 @@ impl ModSelect {
                     ModHover::Tile(column, index) | ModHover::Gear(column, index) => {
                         self.settings_of(column, index)
                     }
-                    ModHover::Preset(row) => {
+                    // Not while the form is open: it may be editing a preset.
+                    ModHover::Preset(row) if self.save.is_none() => {
                         self.menu = Some(PresetMenu {
                             preset: row,
                             at: (x, y),

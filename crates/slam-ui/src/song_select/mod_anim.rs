@@ -147,7 +147,7 @@ impl ModPanelAnim {
         self.last_ns = Some(now_ns);
         self.now_ns = now_ns;
         self.effects = theme.effects;
-        self.waves = theme.animations != crate::theme::Animations::Off;
+        self.waves = theme.effects && theme.animations != crate::theme::Animations::Off;
         let step = |ms: f32| {
             if snap || ms <= 0.0 {
                 1.0

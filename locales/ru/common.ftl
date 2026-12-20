@@ -1019,6 +1019,7 @@ skin-trashed-folder = { $name } · системной корзины нет, с�
 toast-show-in-folder = Показать в папке
 skin-action-failed = Не удалось выполнить действие со скином
 toast-preset-skin-missing = Скин пресета не найден
+toast-preset-exists = Такой пресет уже есть
 skin-action-no-folder = Нет папки, в которой можно работать
 skin-action-failed-thread = Поток скинов не запущен
 

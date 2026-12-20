@@ -1331,6 +1331,7 @@ impl ShellState {
     pub fn with_skins(mut self, mut skins: Vec<String>) -> ShellState {
         self.rows.swap_skins(&mut skins);
         self.measure_pin_menu();
+        self.sync_presets();
         self
     }
 
@@ -4033,7 +4034,7 @@ impl ShellState {
                             None
                         }
                         Some(SongSelectAction::PinPreset) => {
-                            self.pin_preset();
+                            self.pin_preset(now_ns);
                             None
                         }
                         Some(SongSelectAction::RemovePresetSkin(index)) => {

@@ -66,6 +66,7 @@ fn kind(variant: u8) -> NotificationKind {
         5
         | import::TOAST_PIN_FULL
         | import::TOAST_PRESET_SKIN
+        | import::TOAST_PRESET_EXISTS
         | import::TOAST_SCREENSHOT_UNSUPPORTED
         | import::TOAST_ASSOC_OFFER
         | updates::TOAST_READY => NotificationKind::Warning,

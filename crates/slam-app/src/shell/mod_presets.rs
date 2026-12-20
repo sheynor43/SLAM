@@ -81,7 +81,7 @@ impl ShellState {
     /// The save form's Save (or Enter): keeps the selected mods as a preset, with the name
     /// typed and, if the form says so, the skin in use. A preset that is there already (the
     /// same mods and skin) is not kept twice; neither is a thirteenth.
-    pub(super) fn pin_preset(&mut self) {
+    pub(super) fn pin_preset(&mut self, now_ns: u64) {
         let form = self
             .song_select
             .mods()
@@ -103,7 +103,18 @@ impl ShellState {
         };
         let text = compose(form.name.as_str().trim(), &encode(mods), skin.as_deref());
         let presets = &self.settings.song_select.mod_presets;
-        if presets.len() >= MAX || presets.iter().any(|p| same(p, &text)) {
+        if presets.len() >= MAX {
+            return;
+        }
+        // The same mods and skin are a preset already: say which, keep nothing.
+        if let Some(existing) = presets.iter().find(|p| same(p, &text)) {
+            let parts = split(existing);
+            let name = if parts.name.is_empty() {
+                label(existing)
+            } else {
+                parts.name.to_owned()
+            };
+            self.show_dynamic_notice(crate::import::TOAST_PRESET_EXISTS, name, now_ns);
             return;
         }
         self.edit_presets(|presets| presets.push(text.clone()));
@@ -183,6 +194,7 @@ impl ShellState {
     /// Right click on a preset: removes it.
     pub(super) fn remove_preset(&mut self, index: usize) {
         if index < self.settings.song_select.mod_presets.len() {
+            self.song_select.mods_mut().preset_removed(index);
             self.edit_presets(|presets| {
                 if index < presets.len() {
                     presets.remove(index);

@@ -114,7 +114,7 @@ impl SpeedHotkeys {
 
         // The other mods, then the new one (`Where(m => m is not ModRateAdjust).Append`).
         let removed = position.map(|p| mods.mods.remove(p));
-        if mods.mods.iter().any(|m| conflicts(m, &target)) {
+        if mods.mods.iter().any(|m| m.conflicts_with(&target)) {
             if let (Some(p), Some(m)) = (position, removed) {
                 mods.mods.insert(p, m);
             }
@@ -124,11 +124,6 @@ impl SpeedHotkeys {
         self.observe(mods);
         true
     }
-}
-
-/// Whether two mods cannot be selected together (`ModUtils.CheckCompatibleSet` for a pair).
-fn conflicts(a: &Mod, b: &Mod) -> bool {
-    a.conflicts_with(b)
 }
 
 /// Changes the approach rate by `delta` through Difficulty Adjust (ADR-0056): from the
@@ -192,7 +187,7 @@ pub fn change_approach_rate(mods: &mut ModSet, beatmap: f32, delta: f64) -> bool
         None if empty => {}
         None => {
             let added = Mod::DifficultyAdjust(settings);
-            if mods.mods.iter().any(|m| conflicts(m, &added)) {
+            if mods.mods.iter().any(|m| m.conflicts_with(&added)) {
                 return false;
             }
             mods.mods.push(added);

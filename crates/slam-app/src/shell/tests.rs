@@ -3603,6 +3603,18 @@ fn the_current_preset_follows_the_mods_and_the_skin() {
 }
 
 #[test]
+fn a_preset_that_is_there_already_is_named_in_a_toast() {
+    let (mut s, mut snap, _producer) = in_song_select();
+    s.settings.song_select.mod_presets = vec!["Fast | DT".to_owned()];
+    s.sync_presets();
+    s.tick(at(1), &[key(KEY_F1), key(KEY_F)], &mut snap);
+    preset_click(&mut s, &mut snap, 2, 1, MouseButton::Left);
+    s.tick(at(3), &[text("Again"), key(KEY_ENTER)], &mut snap);
+    assert_eq!(presets_of(&s), ["Fast | DT"]);
+    assert_eq!(snap.toast.variant, crate::import::TOAST_PRESET_EXISTS);
+}
+
+#[test]
 fn at_most_twelve_presets_are_kept() {
     let (mut s, mut snap, _producer) = in_song_select();
     s.settings.song_select.mod_presets = [
@@ -3613,7 +3625,7 @@ fn at_most_twelve_presets_are_kept() {
     s.sync_presets();
     s.tick(at(1), &[key(KEY_F1), key(KEY_F)], &mut snap);
     assert_eq!(song_view(&snap).presets.len(), 12);
-    s.pin_preset();
+    s.pin_preset(0);
     assert_eq!(presets_of(&s).len(), 12, "no room for a thirteenth");
     // Each applies its own mods.
     preset_click(&mut s, &mut snap, 2, 1, MouseButton::Left);

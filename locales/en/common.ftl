@@ -1009,6 +1009,7 @@ skin-trashed-folder = { $name } · no system trash here, kept in SLAM's trash fo
 toast-show-in-folder = Show in folder
 skin-action-failed = The skin action failed
 toast-preset-skin-missing = Preset skin not found
+toast-preset-exists = This preset is there already
 skin-action-no-folder = There is no folder to work in
 skin-action-failed-thread = The skin worker is not running
 
