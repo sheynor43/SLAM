@@ -37,18 +37,31 @@ impl ShellState {
             .iter()
             .map(|p| parse(p).unwrap_or_default())
             .collect();
+        self.preset_skins = self
+            .settings
+            .song_select
+            .mod_presets
+            .iter()
+            .map(|p| split(p).skin.map(str::to_owned))
+            .collect();
         self.sync_pinned();
     }
 
     /// Tells the presets column which preset the selected mods are, if any.
     pub(super) fn sync_pinned(&mut self) {
         // Compared as mods, in no order, without allocating: this runs at every toggle.
+        // A preset that keeps a skin is current only with that skin in use.
         let mods = self.selected_mods.mods();
+        let skin = self.live_settings().skin.name.as_deref();
         let current = (!mods.is_empty())
             .then(|| {
-                self.preset_mods
-                    .iter()
-                    .position(|p| p.len() == mods.len() && mods.iter().all(|m| p.contains(m)))
+                self.preset_mods.iter().enumerate().position(|(i, p)| {
+                    p.len() == mods.len()
+                        && mods.iter().all(|m| p.contains(m))
+                        && self.preset_skins.get(i).is_none_or(|kept| {
+                            kept.as_deref().is_none_or(|kept| Some(kept) == skin)
+                        })
+                })
             })
             .flatten();
         self.song_select.set_current_preset(current);
@@ -153,7 +166,8 @@ impl ShellState {
         });
     }
 
-    /// Gives the save form the skin in use when it changed. Allocates then only.
+    /// Gives the save form the skin in use when it changed, and the presets column which
+    /// preset is current with it. Allocates then only.
     pub(super) fn sync_skin_in_use(&mut self) {
         let skin = &self.live_settings().skin.name;
         if self.skin_in_use.as_ref() == Some(skin) {
@@ -163,6 +177,7 @@ impl ShellState {
         self.song_select
             .set_skin_in_use(skin.as_deref().map(Arc::from));
         self.skin_in_use = Some(skin);
+        self.sync_pinned();
     }
 
     /// Right click on a preset: removes it.
@@ -205,7 +220,9 @@ impl ShellState {
         if let Some(skin) = skin {
             if self.rows.skins().contains(&skin) {
                 if self.settings.skin.name.as_deref() != Some(skin.as_str()) {
-                    self.select_skin(Some(skin));
+                    self.select_skin(Some(skin.clone()));
+                    // The skin changed with the mods: the toast of a skin key says so.
+                    self.show_dynamic_notice(crate::import::TOAST_SKIN, skin, now_ns);
                 }
             } else {
                 self.show_dynamic_notice(crate::import::TOAST_PRESET_SKIN, skin, now_ns);

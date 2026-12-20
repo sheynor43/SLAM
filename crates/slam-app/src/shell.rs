@@ -695,6 +695,8 @@ pub struct ShellState {
     /// The mods of each pinned preset, parsed once so that comparing them with the
     /// selection allocates nothing (ADR-0175).
     preset_mods: Vec<Vec<Mod>>,
+    /// The skin each preset keeps, by position (ADR-0242).
+    preset_skins: Vec<Option<String>>,
     /// The mod select's selection being built on a toggle; kept for its capacity.
     mod_buffer: Vec<Mod>,
     /// What the mod speed hotkeys remember of the selection.
@@ -921,6 +923,7 @@ impl ShellState {
             selected_mods: ModSet::new(Vec::with_capacity(SELECTED_MODS_CAPACITY))
                 .unwrap_or_default(),
             preset_mods: Vec::new(),
+            preset_skins: Vec::new(),
             rules: RulesProfile::default(),
             mod_templates: mod_templates(RulesProfile::default()),
             mod_buffer: Vec::with_capacity(SELECTED_MODS_CAPACITY),

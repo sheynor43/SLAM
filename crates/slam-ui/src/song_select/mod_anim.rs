@@ -78,6 +78,9 @@ impl Feel {
     }
 }
 
+/// Blocks that rise one after another as the panel opens; the later ones rise with the last.
+const WAVE_BLOCKS: usize = 8;
+
 /// How much smaller a pressed tile or button is drawn.
 const PRESS_SHRINK: f32 = 0.035;
 /// How much a toggled tile shrinks at the deepest of its pop.
@@ -98,6 +101,10 @@ pub(super) struct ModPanelAnim {
     current: [f32; MAX_PRESETS],
     buttons: [Feel; BUTTONS],
     active: Option<TileFlags>,
+    /// When the panel last opened: its blocks rise in one after another from then.
+    opened_at: Option<u64>,
+    was_open: bool,
+    waves: bool,
     now_ns: u64,
     last_ns: Option<u64>,
     effects: bool,
@@ -114,6 +121,9 @@ impl Default for ModPanelAnim {
             current: [0.0; MAX_PRESETS],
             buttons: [Feel::default(); BUTTONS],
             active: None,
+            opened_at: None,
+            was_open: false,
+            waves: true,
             now_ns: 0,
             last_ns: None,
             effects: true,
@@ -129,9 +139,15 @@ impl ModPanelAnim {
             .map_or(0.0, |last| now_ns.saturating_sub(last) as f32 / 1.0e6);
         // A closed panel starts from where it stands when it opens again.
         let snap = !theme.effects || self.last_ns.is_none() || !snapshot.open;
+        // The blocks rise in as the panel opens, as the settings' groups do.
+        if snapshot.open && !self.was_open {
+            self.opened_at = Some(now_ns);
+        }
+        self.was_open = snapshot.open;
         self.last_ns = Some(now_ns);
         self.now_ns = now_ns;
         self.effects = theme.effects;
+        self.waves = theme.animations != crate::theme::Animations::Off;
         let step = |ms: f32| {
             if snap || ms <= 0.0 {
                 1.0
@@ -180,6 +196,11 @@ impl ModPanelAnim {
             let is = |h: ModHover| button_of(h).map(button_slot) == Some(slot);
             feel.step(is(hover), is(pressed), &step, theme);
         }
+    }
+
+    /// The panel is not drawn (closed): its next opening rises in again.
+    pub fn rest(&mut self) {
+        self.was_open = false;
     }
 
     pub fn tile(&self, column: usize, index: usize) -> Feel {
@@ -233,6 +254,25 @@ impl ModPanelAnim {
         self.current.get(index).copied().unwrap_or(0.0)
     }
 
+    /// The `n`th block's rise as the panel opens, as the settings' groups rise
+    /// (`settings_wave_*`): how far below its place it is, in reference units, and its
+    /// opacity. Blocks past [`WAVE_BLOCKS`] rise with the last.
+    pub fn wave(&self, n: usize, theme: &Theme) -> (f32, f32) {
+        let Some(start) = self.opened_at.filter(|_| self.waves) else {
+            return (0.0, 1.0);
+        };
+        let stagger = Theme::ns(theme.settings_wave_stagger_ms);
+        let t = crate::anim::progress(
+            start + n.min(WAVE_BLOCKS) as u64 * stagger,
+            self.now_ns,
+            Theme::ns(theme.settings_wave_ms),
+        );
+        (
+            (1.0 - crate::anim::ease_out_back(t)) * theme.settings_wave_rise,
+            crate::anim::ease_out_cubic(t),
+        )
+    }
+
     pub fn button(&self, button: Button) -> Feel {
         self.buttons[button_slot(button)]
     }
@@ -277,6 +317,25 @@ mod tests {
         snap.pressed = ModHover::Random;
         anim.update(2_100 * MS, &snap, &theme);
         assert!(anim.button(Button::Random).scale() < 1.0);
+    }
+
+    #[test]
+    fn the_blocks_rise_in_one_after_another_as_the_panel_opens() {
+        let theme = Theme::default();
+        let mut anim = ModPanelAnim::default();
+        let mut snap = open();
+        snap.open = false;
+        anim.update(0, &snap, &theme);
+        assert_eq!(anim.wave(0, &theme), (0.0, 1.0));
+        snap.open = true;
+        anim.update(MS, &snap, &theme);
+        anim.update(41 * MS, &snap, &theme);
+        let (first_dy, first_alpha) = anim.wave(0, &theme);
+        let (later_dy, later_alpha) = anim.wave(3, &theme);
+        assert!(first_alpha > later_alpha, "{first_alpha} {later_alpha}");
+        assert!(later_dy > first_dy && later_dy > 0.0);
+        anim.update(2_000 * MS, &snap, &theme);
+        assert_eq!(anim.wave(3, &theme), (0.0, 1.0));
     }
 
     #[test]

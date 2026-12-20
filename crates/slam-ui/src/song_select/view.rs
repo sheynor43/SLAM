@@ -2454,11 +2454,12 @@ impl SongSelectView {
                     target.borrow_mut().0.clip_y_from(from.1, top, bottom);
                 },
                 layer: &layer,
-                transform: &mut |from: (usize, usize), map: &slam_render::sprite::Affine| {
-                    shape_target
-                        .borrow_mut()
-                        .transform_from(from.0, map, [1.0; 4]);
-                    target.borrow_mut().0.transform_from(from.1, map, [1.0; 4]);
+                transform: &mut |from: (usize, usize),
+                                 map: &slam_render::sprite::Affine,
+                                 alpha: f32| {
+                    let tint = [1.0, 1.0, 1.0, alpha];
+                    shape_target.borrow_mut().transform_from(from.0, map, tint);
+                    target.borrow_mut().0.transform_from(from.1, map, tint);
                 },
             };
             self.mod_panel.draw(
@@ -2482,6 +2483,9 @@ impl SongSelectView {
                     panel_back,
                 );
             }
+        }
+        if !panel {
+            self.mod_panel.rest();
         }
         if list_open && let Some((menu, scroll, _)) = self.list_open {
             layer.set(1.0);

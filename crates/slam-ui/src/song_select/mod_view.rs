@@ -676,6 +676,11 @@ impl ModPanelView {
         self.draw_at(p, snapshot, presets, layout, theme, back);
     }
 
+    /// The panel is not drawn: its blocks rise in again when it next opens.
+    pub(super) fn rest(&mut self) {
+        self.anim.rest();
+    }
+
     /// How far below its place the panel is, `back` of the way in.
     pub(super) fn rise(layout: &ModSelectLayout, back: f32) -> f32 {
         (1.0 - back.clamp(0.0, 1.0)) * (layout.panel.height + layout.panel.y * 0.25)
@@ -690,7 +695,6 @@ impl ModPanelView {
         theme: &Theme,
         back: f32,
     ) {
-        let column_shown = |_: f32| 1.0;
         let m = &theme.mod_mock;
         let s = layout.scale;
         let dim = faded(theme.text, 0.62);
@@ -710,39 +714,23 @@ impl ModPanelView {
         // Everything else is the panel, which rises whole and does not fade.
         p.layer.set(1.0);
         let panel_from = (p.mark)();
-        // Opaque, as on the mockup: the list does not show through.
-        (p.rect)(
-            &layout.panel,
-            Color {
-                a: 1.0,
-                ..theme.bg[0]
-            },
-            Look::Plain,
-        );
+        // As see-through as the notifications panel (its fill, the settings panel's).
+        (p.rect)(&layout.panel, theme.settings_panel_fill, Look::Plain);
         // The title row: the title, the search box, the effect chips.
         let title_y = layout.title.y + layout.title.height / 2.0;
         (p.text)(&self.title, layout.title.x, title_y, theme.text);
         self.draw_search(p, snapshot, layout, theme, dim);
         self.draw_effect(p, snapshot, layout, theme, dim);
-        // The columns, each sliding in after the one on its left (ADR-0242).
+        // The columns; their blocks rise in as the settings' groups do (ADR-0242): the
+        // first block of a column one step after the column on its left.
         let mut slot = 0;
-        let shown = column_shown(slot as f32);
-        if shown > 0.0 {
-            // A column's own visibility already holds the panel's.
-            p.layer.set(shown);
-            self.draw_presets(p, snapshot, presets, layout, theme, shown, dim);
-        }
+        self.draw_presets(p, snapshot, presets, layout, theme, slot, dim);
         for column in 0..MAX_COLUMNS {
             if !layout.has_visible(column, &snapshot.flow) {
                 continue;
             }
             slot += 1;
-            let shown = column_shown(slot as f32);
-            if shown <= 0.0 {
-                continue;
-            }
-            p.layer.set(shown);
-            self.draw_column(p, snapshot, layout, theme, column, shown, dim, dimmer);
+            self.draw_column(p, snapshot, layout, theme, column, slot, dim, dimmer);
         }
         p.layer.set(1.0);
         // The bottom row.
@@ -752,6 +740,7 @@ impl ModPanelView {
             (p.transform)(
                 panel_from,
                 &Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, rise]),
+                1.0,
             );
         }
         let _ = (m, s);
@@ -775,7 +764,7 @@ impl ModPanelView {
             self.draw_menu(p, snapshot, &menu, layout, theme, dim);
             let rise = Self::rise(layout, back);
             if rise > 0.0 {
-                (p.transform)(from, &Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, rise]));
+                (p.transform)(from, &Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, rise]), 1.0);
             }
         }
     }
@@ -984,17 +973,19 @@ impl ModPanelView {
         presets: &[PresetEntry],
         layout: &ModSelectLayout,
         theme: &Theme,
-        shown: f32,
+        slot: usize,
         dim: Color,
     ) {
         let m = &theme.mod_mock;
         let s = layout.scale;
         let flow = &snapshot.flow;
-        let dy = (1.0 - shown) * theme.mod_panel_distance * s * 0.25;
+        let dy = 0.0;
         let down = |r: Rect| Rect { y: r.y + dy, ..r };
         let plate = down(layout.column_rect(PRESETS_COLUMN, flow));
         let tint = theme.primary_light;
+        let plate_from = (p.mark)();
         self.draw_plate(p, &plate, tint, &self.presets_title, theme, layout);
+        self.rise_in(p, plate_from, slot, theme, s);
         let clip = down(layout.column_clip(PRESETS_COLUMN));
         let from = (p.mark)();
         for (i, preset) in presets.iter().take(flow.presets).enumerate() {
@@ -1080,6 +1071,7 @@ impl ModPanelView {
                 );
             }
             press(p, row_from, &row, feel.scale());
+            self.rise_in(p, row_from, slot + 1 + i, theme, s);
         }
         if let (Some(form), Some(parts)) = (snapshot.save, layout.save_form(flow)) {
             self.draw_save_form(p, snapshot, &form, &parts, dy, theme, layout, dim);
@@ -1378,18 +1370,21 @@ impl ModPanelView {
         layout: &ModSelectLayout,
         theme: &Theme,
         column: usize,
-        shown: f32,
+        slot: usize,
         dim: Color,
         dimmer: Color,
     ) {
         let m = &theme.mod_mock;
         let s = layout.scale;
         let flow = &snapshot.flow;
-        let dy = (1.0 - shown) * theme.mod_panel_distance * s * 0.25;
+        let dy = 0.0;
         let down = |r: Rect| Rect { y: r.y + dy, ..r };
         let tint = theme.mod_column_tints[column % theme.mod_column_tints.len()];
         let plate = down(layout.column_rect(column, flow));
+        let plate_from = (p.mark)();
         self.draw_plate(p, &plate, tint, &self.column_titles[column], theme, layout);
+        self.rise_in(p, plate_from, slot, theme, s);
+        let mut block = slot;
         let clip = down(layout.column_clip(column));
         let from = (p.mark)();
         let open = snapshot.customise.open_tile();
@@ -1584,11 +1579,17 @@ impl ModPanelView {
             let scale = self.anim.tile_scale(column, index);
             if settings.is_none() && (scale - 1.0).abs() > 1.0e-4 {
                 let [cx, cy] = tile.centre();
-                (p.transform)(tile_from, &Affine::about([cx, cy], scale, 0.0, [0.0, 0.0]));
+                (p.transform)(
+                    tile_from,
+                    &Affine::about([cx, cy], scale, 0.0, [0.0, 0.0]),
+                    1.0,
+                );
             }
             if let Some(area) = settings {
                 self.draw_settings(p, snapshot, layout, theme, area, tint, dim);
             }
+            block += 1;
+            self.rise_in(p, tile_from, block, theme, s);
             p.layer.set(base);
         }
         (p.clip)(from, clip.y, clip.y + clip.height);
@@ -1906,12 +1907,27 @@ const BAR: f32 = 4.0 * (768.0 / 1080.0);
 /// A selected plate: the plate in `tint`, then its fill moved in by the bar's `width` from
 /// the left. As CSS's `inset 4px 0 0` draws it, the bar follows the plate's rounded
 /// corners, as on the mockup's active tiles.
+impl ModPanelView {
+    /// Moves what was drawn since `from` (the `n`th block) to where its rise stands as the
+    /// panel opens, and fades it by as much.
+    fn rise_in(&self, p: &mut Painter<'_>, from: (usize, usize), n: usize, theme: &Theme, s: f32) {
+        let (dy, alpha) = self.anim.wave(n, theme);
+        if dy != 0.0 || alpha < 1.0 {
+            (p.transform)(
+                from,
+                &Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, dy * s]),
+                alpha,
+            );
+        }
+    }
+}
+
 /// Draws what was drawn since `from` (a button `area`) at `scale` about its centre: the press
 /// feedback.
 fn press(p: &mut Painter<'_>, from: (usize, usize), area: &Rect, scale: f32) {
     if (scale - 1.0).abs() > 1.0e-4 {
         let [cx, cy] = area.centre();
-        (p.transform)(from, &Affine::about([cx, cy], scale, 0.0, [0.0, 0.0]));
+        (p.transform)(from, &Affine::about([cx, cy], scale, 0.0, [0.0, 0.0]), 1.0);
     }
 }
 
@@ -1928,6 +1944,9 @@ fn mix(a: Color, b: Color, amount: f32) -> Color {
 
 /// What the panel draws with: the screen's shapes and texts, placed, faded and clipped as
 /// the rest of the screen.
+/// What [`Painter::transform`] calls: the mark, the map and the opacity.
+pub(super) type Transform<'a> = dyn FnMut((usize, usize), &Affine, f32) + 'a;
+
 pub(super) struct Painter<'a> {
     pub rect: &'a mut dyn FnMut(&Rect, Color, Look),
     /// A line at `x`, centred on `y`.
@@ -1939,6 +1958,6 @@ pub(super) struct Painter<'a> {
     pub clip: &'a mut dyn FnMut((usize, usize), f32, f32),
     /// The layer's opacity.
     pub layer: &'a Cell<f32>,
-    /// Moves, scales and tints what was drawn since a mark.
-    pub transform: &'a mut dyn FnMut((usize, usize), &Affine),
+    /// Moves and scales what was drawn since a mark, and multiplies its opacity.
+    pub transform: &'a mut Transform<'a>,
 }

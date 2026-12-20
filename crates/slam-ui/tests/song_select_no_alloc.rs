@@ -1114,7 +1114,12 @@ fn panel_vertices(
 
 #[test]
 fn the_mod_panel_rises_whole_as_the_settings_panel_comes_in() {
-    let theme = Theme::default();
+    // Without the blocks' own rise, so that only the panel's motion shows.
+    let theme = Theme {
+        settings_wave_ms: 0.0,
+        settings_wave_stagger_ms: 0.0,
+        ..Theme::default()
+    };
     let in_ms = theme.settings_panel_ms as u64;
     let mut rig = Rig::with_theme(theme);
     let mut screen = SongSelect::new();
@@ -1162,6 +1167,39 @@ fn the_mod_panel_rises_whole_as_the_settings_panel_comes_in() {
         );
         assert!((mid.1 - full.1).abs() < 1e-4);
     }
+}
+
+#[test]
+fn the_mod_panels_blocks_rise_in_one_after_another_as_it_opens() {
+    let theme = Theme {
+        // The panel itself in place at once: only the blocks move.
+        settings_panel_ms: 0.0,
+        ..Theme::default()
+    };
+    let mut rig = Rig::with_theme(theme);
+    let mut screen = SongSelect::new();
+    put(&mut screen, list_of(10));
+    screen.set_status(SongSelectStatus::Ready);
+    *screen.mods_mut() = slam_ui::song_select::ModSelect::new(MOD_COLUMNS);
+    let closed = screen.snapshot();
+    screen.mods_mut().open();
+    let open = screen.snapshot();
+    let ms = 1_000_000u64;
+    panel_vertices(&mut rig, &closed, 1000 * ms);
+    panel_vertices(&mut rig, &open, 1000 * ms);
+    let (early, _) = panel_vertices(&mut rig, &open, 1040 * ms);
+    let (late, _) = panel_vertices(&mut rig, &open, 3000 * ms);
+    assert_eq!(early.len(), late.len());
+    // Some blocks are still below their place and fading in; later ones more so.
+    let moved = early
+        .iter()
+        .zip(&late)
+        .filter(|(e, l)| e.0 > l.0 + 0.5 && e.1 < l.1)
+        .count();
+    assert!(moved > 8, "{moved}");
+    // At rest nothing moves any more.
+    let (again, _) = panel_vertices(&mut rig, &open, 4000 * ms);
+    assert_eq!(again, late);
 }
 
 #[test]

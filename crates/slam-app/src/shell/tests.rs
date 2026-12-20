@@ -3573,6 +3573,36 @@ fn the_save_form_keeps_a_name_and_the_skin_in_use() {
 }
 
 #[test]
+fn the_current_preset_follows_the_mods_and_the_skin() {
+    let (mut s, mut snap, _producer) = in_song_select();
+    s.rows
+        .swap_skins(&mut vec!["Rafis".to_owned(), "Other".to_owned()]);
+    s.settings.song_select.mod_presets = vec![
+        "Farm | HD DT | skin=Rafis".to_owned(),
+        "Hard | HD HR".to_owned(),
+    ];
+    s.sync_presets();
+    s.tick(at(1), &[key(KEY_F1)], &mut snap);
+    // A preset with another skin switches to it and says so.
+    preset_click(&mut s, &mut snap, 2, 0, MouseButton::Left);
+    assert_eq!(s.settings.skin.name.as_deref(), Some("Rafis"));
+    assert_eq!(snap.toast.variant, crate::import::TOAST_SKIN);
+    assert_eq!(song_view(&snap).mods.current_preset, Some(0));
+    // Another mod: no preset is current.
+    s.tick(at(3), &[key(KEY_A)], &mut snap);
+    assert_eq!(song_view(&snap).mods.current_preset, None);
+    s.tick(at(4), &[key(KEY_A)], &mut snap);
+    assert_eq!(song_view(&snap).mods.current_preset, Some(0));
+    // Another skin: the preset that keeps a skin is not current; one without a skin is.
+    s.select_skin(Some("Other".to_owned()));
+    s.tick(at(5), &[], &mut snap);
+    assert_eq!(song_view(&snap).mods.current_preset, None);
+    preset_click(&mut s, &mut snap, 6, 1, MouseButton::Left);
+    assert_eq!(song_view(&snap).mods.current_preset, Some(1));
+    assert_eq!(s.settings.skin.name.as_deref(), Some("Other"));
+}
+
+#[test]
 fn at_most_twelve_presets_are_kept() {
     let (mut s, mut snap, _producer) = in_song_select();
     s.settings.song_select.mod_presets = [
