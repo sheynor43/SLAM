@@ -63,6 +63,20 @@ struct Variant {
     search: &'static str,
     /// The frame at which the selection moves to the next set (0: never).
     flip_at: u32,
+    /// The mod select panel (ADR-0242).
+    panel: Panel,
+}
+
+/// What the mod select panel shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    Closed,
+    /// Open: Hidden and Hard Rock on, the presets column with a skin and a missing one.
+    Open,
+    /// Open, with Double Time on and its settings under its tile.
+    Settings,
+    /// Open, with a search typed.
+    Search,
 }
 
 /// What the filter row shows.
@@ -94,6 +108,7 @@ const fn staged(name: &'static str, stage: Stage) -> Variant {
         frames: MOVING_FRAMES,
         search: "",
         flip_at: 0,
+        panel: Panel::Closed,
     }
 }
 
@@ -108,7 +123,7 @@ const fn entering(name: &'static str, ms: f32) -> Variant {
     )
 }
 
-const VARIANTS: [Variant; 23] = [
+const VARIANTS: [Variant; 27] = [
     // Next to `docs/design/mockups/songselect.png` pixel for pixel.
     Variant {
         name: "mockup-scale",
@@ -141,6 +156,7 @@ const VARIANTS: [Variant; 23] = [
         frames: MOVING_FRAMES,
         search: "",
         flip_at: 0,
+        panel: Panel::Closed,
     },
     Variant {
         name: "thumbnail-left",
@@ -157,6 +173,7 @@ const VARIANTS: [Variant; 23] = [
         frames: MOVING_FRAMES,
         search: "",
         flip_at: 0,
+        panel: Panel::Closed,
     },
     Variant {
         name: "ru",
@@ -173,6 +190,7 @@ const VARIANTS: [Variant; 23] = [
         frames: MOVING_FRAMES,
         search: "",
         flip_at: 0,
+        panel: Panel::Closed,
     },
     Variant {
         name: "long-titles",
@@ -189,6 +207,7 @@ const VARIANTS: [Variant; 23] = [
         frames: MOVING_FRAMES,
         search: "",
         flip_at: 0,
+        panel: Panel::Closed,
     },
     Variant {
         name: "hotkey-hints",
@@ -205,6 +224,7 @@ const VARIANTS: [Variant; 23] = [
         frames: MOVING_FRAMES,
         search: "",
         flip_at: 0,
+        panel: Panel::Closed,
     },
     Variant {
         name: "no-pattern-no-art",
@@ -221,6 +241,7 @@ const VARIANTS: [Variant; 23] = [
         frames: MOVING_FRAMES,
         search: "",
         flip_at: 0,
+        panel: Panel::Closed,
     },
     Variant {
         name: "filters-collections-open",
@@ -268,6 +289,36 @@ const VARIANTS: [Variant; 23] = [
     Variant {
         name: "search-selection",
         search: "cat loving",
+        ..staged("", Stage::Rest)
+    },
+    // Next to `docs/design/mockups/mods.png`.
+    Variant {
+        name: "mods-panel",
+        // The keys show, as on the mockup.
+        hints: true,
+        panel: Panel::Open,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "mods-panel-ru",
+        // The keys show, as on the mockup.
+        hints: true,
+        language: "ru",
+        panel: Panel::Open,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "mods-panel-settings",
+        // The keys show, as on the mockup.
+        hints: true,
+        panel: Panel::Settings,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "mods-panel-search",
+        // The keys show, as on the mockup.
+        hints: true,
+        panel: Panel::Search,
         ..staged("", Stage::Rest)
     },
     entering("enter-300ms", 300.0),
@@ -435,6 +486,19 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
         screen.mods_mut().set_active(1, 0, true);
         screen.mods_mut().set_active(1, 1, true);
     }
+    let layout = if variant.panel == Panel::Closed {
+        layout
+    } else {
+        open_mod_panel(
+            &mut screen,
+            layout,
+            variant.panel,
+            &registry,
+            &theme,
+            &localizer,
+            &settings,
+        )
+    };
     // The logo's beat and a beat for the selection's glow.
     screen.set_beat(Some(0.35));
     let audio = LogoAudio {
@@ -650,6 +714,112 @@ fn art_image(seed: u32, width: u32, height: u32, bright: bool) -> Image {
 /// difficulty.
 /// `high_stars`: the selected set's difficulties are all rated 7.9 and up, in the dark end of
 /// the star colours.
+/// Opens the mod select panel on `screen` as the shell dresses it: the tiles measured, keys,
+/// settings and what rules a tile out, the presets and the effect on the selected beatmap.
+/// Returns the layout fitted to the measured tiles.
+fn open_mod_panel(
+    screen: &mut SongSelect,
+    mut layout: SongSelectLayout,
+    panel: Panel,
+    registry: &Arc<FontRegistry>,
+    theme: &Theme,
+    localizer: &Localizer,
+    settings: &Settings,
+) -> SongSelectLayout {
+    use crate::shell::mod_panel::sync_tiles;
+    use slam_osu::mods::{ModSet, SliderBounds};
+    use slam_ui::song_select::{ModEffect, ModSelect, PresetEntry};
+    let labels = crate::shell::language::song_select_labels(localizer, settings);
+    let measure = slam_ui::song_select::measure_mod_select(
+        Arc::clone(registry),
+        theme,
+        &labels,
+        &layout.mods,
+    );
+    layout.mods.fit(&measure);
+    let columns = crate::shell::mod_columns(RulesProfile::Lazer);
+    let templates = crate::shell::mod_templates(RulesProfile::Lazer);
+    *screen.mods_mut() = ModSelect::new(columns);
+    let mods = screen.mods_mut();
+    mods.set_theme(theme);
+    mods.set_names(
+        labels
+            .mod_texts
+            .iter()
+            .map(|column| column.iter().map(|(name, _)| name.clone()).collect())
+            .collect(),
+    );
+    let on: &[&str] = if panel == Panel::Settings {
+        &["HD", "DT"]
+    } else {
+        &["HD", "HR"]
+    };
+    let selected = ModSet::new(on.iter().map(|a| slam_osu::Mod::from_acronym(a)).collect())
+        .expect("the shot's mods go together");
+    sync_tiles(
+        mods,
+        &templates,
+        &selected,
+        crate::settings::model::ModHotkeyStyle::Sequential,
+    );
+    let difficulty = crate::multipliers::NEUTRAL_DIFFICULTY;
+    for (c, acronyms) in columns.iter().enumerate() {
+        for (i, acronym) in acronyms.iter().enumerate() {
+            mods.set_active(c, i, on.contains(acronym));
+            let shown = selected
+                .get(acronym)
+                .unwrap_or_else(|| crate::multipliers::default_mod(acronym));
+            mods.set_multiplier(c, i, crate::multipliers::mod_multiplier(shown, &difficulty));
+        }
+    }
+    mods.set_total_multiplier(crate::multipliers::set_multiplier(&selected, &difficulty));
+    let hard_rock = on.contains(&"HR");
+    mods.set_effect(ModEffect {
+        shown: true,
+        stars: [5.42, if hard_rock { 5.87 } else { 7.31 }],
+        approach_rate: [9.0, if hard_rock { 10.0 } else { 10.33 }],
+        overall_difficulty: [8.0, if hard_rock { 10.0 } else { 9.78 }],
+        circle_size: [4.0, if hard_rock { 5.2 } else { 4.0 }],
+        drain_rate: [5.0, if hard_rock { 7.0 } else { 5.0 }],
+        bpm: [180.0, if hard_rock { 180.0 } else { 270.0 }],
+        length_ms: [212_000.0, if hard_rock { 212_000.0 } else { 141_333.0 }],
+    });
+    let preset = |name: &str, mods: &str, skin: Option<&str>, missing: bool| PresetEntry {
+        name: name.to_owned(),
+        mods: mods.to_owned(),
+        skin: skin.map(str::to_owned),
+        skin_missing: missing,
+    };
+    screen.set_mod_presets(Arc::from([
+        preset("Farm", "HD DT", Some("Rafis"), false),
+        preset("Hard", "HD HR", None, false),
+        preset("Old tourney", "HD HR", Some("WhiteCat 2.1"), true),
+        preset("", "EZ HD", None, false),
+    ]));
+    screen.set_current_preset((panel != Panel::Settings).then_some(1));
+    screen.input(SongSelectInput::ToggleMods, &layout);
+    match panel {
+        Panel::Settings => {
+            let mut rows = crate::shell::mod_settings::SettingRows::default();
+            rows.build(&selected, Some("DT"), &SliderBounds::default(), None);
+            let dt = columns
+                .iter()
+                .enumerate()
+                .find_map(|(c, a)| a.iter().position(|m| *m == "DT").map(|i| (c, i)))
+                .expect("Double Time has a tile");
+            let mods = screen.mods_mut();
+            mods.set_setting_rows(rows.rows());
+            mods.open_settings(dt.0, dt.1);
+        }
+        Panel::Search => {
+            screen.input(SongSelectInput::Find, &layout);
+            screen.type_text("time", &layout);
+        }
+        Panel::Open | Panel::Closed => {}
+    }
+    layout
+}
+
 fn sample_screen(long_titles: bool, high_stars: bool, layout: &SongSelectLayout) -> SongSelect {
     type Sample = (
         &'static str,

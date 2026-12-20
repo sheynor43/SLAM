@@ -103,9 +103,9 @@ use scale_motion::ScaleMotion;
 mod keybinds;
 pub(crate) mod language;
 mod menu_music;
-mod mod_panel;
+pub(crate) mod mod_panel;
 mod mod_presets;
-mod mod_settings;
+pub(crate) mod mod_settings;
 pub mod next_track;
 pub mod queue;
 mod scale_motion;
@@ -304,7 +304,7 @@ pub fn mod_columns(profile: RulesProfile) -> ModColumns {
 }
 
 /// The panel's mods with default settings, by column and tile, for `profile`.
-fn mod_templates(profile: RulesProfile) -> Vec<Vec<Mod>> {
+pub(crate) fn mod_templates(profile: RulesProfile) -> Vec<Vec<Mod>> {
     mod_columns(profile)
         .iter()
         .map(|c| c.iter().map(|a| Mod::from_acronym(a)).collect())

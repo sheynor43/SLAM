@@ -2068,7 +2068,9 @@ impl SongSelectView {
                 left(line, hint.x + pad, hint.y + hint.height / 2.0, theme.text);
                 place(hint_from, frame_parts[2]);
             }
-            // The footer bar slides up from below with the screen (ADR-0175).
+            // The footer bar slides up from below with the screen (ADR-0175); the open mod
+            // panel covers it, so it fades as the panel comes (ADR-0242).
+            layer.set(1.0 - panel_back);
             let footer_from = mark();
             let bar = layout.footer.bar;
             let up = (1.0 - footer_slide) * bar.height;
@@ -2382,6 +2384,7 @@ impl SongSelectView {
                 }
             }
             place(footer_from, frame_parts[2]);
+            layer.set(1.0);
         }
         // The beating logo in the corner, over the list's texts and under the mod select
         // panel (ADR-0186).

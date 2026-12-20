@@ -331,7 +331,9 @@ impl ModPanelView {
                 } else {
                     0.0
                 }
-                - m.tile_multiplier_room * layout.scale)
+                - m.tile_multiplier_room * layout.scale
+                // The gear beside the multiplier, on the tiles of mods with settings.
+                - (m.gear_size + m.gear_inset) * layout.scale)
                 .max(0.0)
         };
         let row_gap = m.tile_row_gap * layout.scale;
@@ -561,7 +563,15 @@ impl ModPanelView {
             theme.mod_backdrop_fill,
             Look::Plain,
         );
-        (p.rect)(&layout.panel, faded(theme.bg[0], 0.9), Look::Plain);
+        // Opaque, as on the mockup: the list does not show through.
+        (p.rect)(
+            &layout.panel,
+            Color {
+                a: 1.0,
+                ..theme.bg[0]
+            },
+            Look::Plain,
+        );
         // The title row: the title, the search box, the effect chips.
         let title_y = layout.title.y + layout.title.height / 2.0;
         (p.text)(&self.title, layout.title.x, title_y, theme.text);

@@ -5,9 +5,9 @@
 use std::sync::Arc;
 
 use slam_osu::Difficulty;
-use slam_osu::mods::Mod;
+use slam_osu::mods::{Mod, ModSet};
 use slam_ui::song_select::mod_select::{HOTKEY_COLUMNS, MAX_COLUMNS};
-use slam_ui::song_select::{ModEffect, TileFlags};
+use slam_ui::song_select::{ModEffect, ModSelect, TileFlags};
 
 use super::{CLASSIC_MOD_HOTKEYS, MOD_HOTKEY_ROWS, ShellState, language};
 use crate::settings::model::ModHotkeyStyle;
@@ -39,6 +39,41 @@ fn hotkey_of(style: ModHotkeyStyle, column: usize, index: usize, acronym: &str) 
     }
 }
 
+/// Tells every tile of `panel` which of the `selected` mods rule it out, whether its mod
+/// (as in `templates`, by column and tile) has settings, and its key in `style`. Does not
+/// allocate.
+pub(crate) fn sync_tiles(
+    panel: &mut ModSelect,
+    templates: &[Vec<Mod>],
+    selected: &ModSet,
+    style: ModHotkeyStyle,
+) {
+    let columns = *panel.columns();
+    for (c, acronyms) in columns.iter().enumerate().take(MAX_COLUMNS) {
+        for (i, acronym) in acronyms.iter().enumerate() {
+            let Some(template) = templates.get(c).and_then(|m| m.get(i)) else {
+                continue;
+            };
+            let mut blockers: TileFlags = [0; MAX_COLUMNS];
+            for (c2, others) in columns.iter().enumerate().take(MAX_COLUMNS) {
+                for (i2, other) in others.iter().enumerate() {
+                    if (c2, i2) == (c, i) {
+                        continue;
+                    }
+                    if let Some(on) = selected.get(other)
+                        && template.conflicts_with(on)
+                    {
+                        blockers[c2] |= 1 << i2;
+                    }
+                }
+            }
+            panel.set_blockers(c, i, blockers);
+            panel.set_configurable(c, i, !template.setting_infos().is_empty());
+            panel.set_hotkey(c, i, hotkey_of(style, c, i, acronym));
+        }
+    }
+}
+
 /// The next number of the xorshift `rng`.
 fn next(rng: &mut u64) -> u64 {
     *rng ^= *rng << 13;
@@ -52,32 +87,12 @@ impl ShellState {
     /// its key. Does not allocate.
     pub(super) fn sync_mod_tiles(&mut self) {
         let style = self.live_settings().song_select.mod_hotkeys;
-        let columns = *self.song_select.mods().columns();
-        for (c, acronyms) in columns.iter().enumerate().take(MAX_COLUMNS) {
-            for (i, acronym) in acronyms.iter().enumerate() {
-                let Some(template) = self.mod_templates.get(c).and_then(|m| m.get(i)) else {
-                    continue;
-                };
-                let mut blockers: TileFlags = [0; MAX_COLUMNS];
-                for (c2, others) in columns.iter().enumerate().take(MAX_COLUMNS) {
-                    for (i2, other) in others.iter().enumerate() {
-                        if (c2, i2) == (c, i) {
-                            continue;
-                        }
-                        if let Some(selected) = self.selected_mods.get(other)
-                            && template.conflicts_with(selected)
-                        {
-                            blockers[c2] |= 1 << i2;
-                        }
-                    }
-                }
-                let configurable = !template.setting_infos().is_empty();
-                let mods = self.song_select.mods_mut();
-                mods.set_blockers(c, i, blockers);
-                mods.set_configurable(c, i, configurable);
-                mods.set_hotkey(c, i, hotkey_of(style, c, i, acronym));
-            }
-        }
+        sync_tiles(
+            self.song_select.mods_mut(),
+            &self.mod_templates,
+            &self.selected_mods,
+            style,
+        );
     }
 
     /// Tells the panel what the selected mods do to the selected difficulty `at`: its
