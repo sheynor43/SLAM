@@ -3804,7 +3804,7 @@ fn the_menu_to_song_select_storyboard_flies_the_logo_and_stages_both_screens() {
     s.tick(10, &[key(KEY_ENTER)], &mut snap);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
     let ms = 1_000_000;
-    s.tick(10 + 160 * ms, &[], &mut snap);
+    s.tick(10 + 200 * ms, &[], &mut snap);
     let poses: Vec<Pose> = snap.layers.iter().flatten().map(|l| l.pose).collect();
     assert_eq!(poses.len(), 2);
     assert!(matches!(poses[0].stage, Stage::Leave { back: false, .. }));
@@ -3813,26 +3813,26 @@ fn the_menu_to_song_select_storyboard_flies_the_logo_and_stages_both_screens() {
     assert!(poses.iter().all(|p| p.opacity == 1.0 && p.offset == 0.0));
     let flying = snap.logo_flight.expect("the logo flies to the corner");
     assert!(flying.size > s.song_layout.logo_size, "still shrinking");
-    // After landing at 270 ms, the logo remains above the stack through 450 ms.
-    s.tick(10 + 300 * ms, &[], &mut snap);
+    // After landing at 360 ms, the logo remains above the stack through 600 ms.
+    s.tick(10 + 400 * ms, &[], &mut snap);
     let landed = snap.logo_flight.expect("the source menu still has a layer");
     assert_eq!(landed.centre, s.song_layout.logo_centre);
     assert_eq!(landed.size, s.song_layout.logo_size);
     assert_eq!(layers(&snap), 2);
-    s.tick(10 + 451 * ms, &[], &mut snap);
+    s.tick(10 + 601 * ms, &[], &mut snap);
     assert_eq!(layers(&snap), 1);
     assert_eq!(snap.layers[0].as_ref().unwrap().pose, Pose::SHOWN);
     assert!(snap.logo_flight.is_none());
 
-    let back = 10 + 500 * ms;
+    let back = 10 + 650 * ms;
     s.tick(back, &[key(KEY_ESCAPE)], &mut snap);
-    s.tick(back + 250 * ms, &[], &mut snap);
+    s.tick(back + 350 * ms, &[], &mut snap);
     assert_eq!(layers(&snap), 2);
     assert!(
         snap.logo_flight.is_some(),
         "the landed logo still owns the drawing"
     );
-    s.tick(back + 301 * ms, &[], &mut snap);
+    s.tick(back + 401 * ms, &[], &mut snap);
     assert_eq!(layers(&snap), 1);
     assert!(snap.logo_flight.is_none());
 }

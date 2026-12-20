@@ -259,6 +259,7 @@ pub fn hud_labels(localizer: &Localizer) -> HudLabels {
     };
     HudLabels {
         skip: text("play-skip-button"),
+        skip_hint: text("key-space"),
         offset_zero: text("play-offset"),
         offset_earlier: text("play-offset-earlier"),
         offset_later: text("play-offset-later"),
@@ -901,6 +902,8 @@ impl PlayScene {
         let textures = self.textures.resolve(&self.uploads);
         let (width, height) = (size.width as f32, size.height as f32);
         let layout = PlayfieldLayout::new(width, height);
+        // Resolve before any HUD drawing, including the first frame after a reskin.
+        self.hud.set_skip_style(self.skip_style());
         self.hud.update(
             width,
             height,
@@ -967,15 +970,8 @@ impl PlayScene {
             textures.meter.as_ref(),
             &textures.hud,
         );
-        let skip_style = self.skip_style();
-        self.hud.set_skip_style(skip_style);
-        self.hud.push_skip_shapes(
-            &mut self.hud_shapes,
-            snapshot,
-            &textures.hud,
-            textures.white,
-            &self.cursor_theme,
-        );
+        self.hud
+            .push_skip_shapes(&mut self.hud_shapes, snapshot, textures.white);
         // The skip dips the picture to black around its seek (ADR-0160), under the HUD's
         // text; quick retry's hold and a restart cover the text too (ADR-0164).
         if let Some(white) = textures.white {

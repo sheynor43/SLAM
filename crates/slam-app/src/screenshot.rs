@@ -32,7 +32,7 @@ pub use settings::{render_player, render_settings};
 pub use song_select::{render_song_select, render_song_select_variants};
 
 pub const USAGE: &str = "usage: slam-app screenshot MAP.osu --time MS [--time MS ...] \
-                         [--skin DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--fail] [--language LANG] [--out DIR] [--any-renderer]";
+                         [--skin DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--skip slam|lazer|skin] [--fail] [--language LANG] [--out DIR] [--any-renderer]";
 
 /// The renderer the references are drawn with.
 pub const REFERENCE_RENDERER: &str = "llvmpipe";
@@ -411,6 +411,12 @@ impl Options {
                 "--any-renderer" => any_renderer = true,
                 "--fail" => fail = true,
                 "--language" => language = value()?,
+                "--skip" => {
+                    let name = value()?;
+                    settings.skip_style = crate::settings::SkipButtonStyle::from_name(&name)
+                        .ok_or_else(|| format!("bad --skip {name}"))?
+                        .play();
+                }
                 "--pause" => {
                     use slam_play::menu_overlay::MenuStyle;
                     pause = Some(match value()?.as_str() {

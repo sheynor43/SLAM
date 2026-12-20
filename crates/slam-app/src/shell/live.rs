@@ -460,7 +460,7 @@ mod tests {
                 hud_animations: false,
                 cursor_trail: false,
                 cursor_ripple: true,
-                skip_style: slam_play::skip::SkipStyle::Skin,
+                skip_style: slam_play::skip::SkipStyle::Slam,
                 cursor_size: 0.65,
                 auto_cursor_size: true,
                 cursor_style: CursorStyle::Slam,

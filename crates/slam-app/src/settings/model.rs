@@ -1586,11 +1586,11 @@ impl MenuStyle {
 pub enum SkipButtonStyle {
     /// The skin's `play-skip` where the HUD layout puts it, as in stable; lazer's without
     /// the image.
-    #[default]
     Skin,
     /// Lazer's bar across the lower middle of the screen.
     Lazer,
-    /// A plate in SLAM's style where the HUD layout puts it.
+    /// SLAM's centred pill with the remaining skip time at its sides (ADR-0244).
+    #[default]
     Slam,
 }
 

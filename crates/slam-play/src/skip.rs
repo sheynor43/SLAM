@@ -32,7 +32,7 @@ pub enum SkipStyle {
     Skin,
     /// Lazer's `SkipOverlay`: a bar across the lower middle of the screen.
     Lazer,
-    /// A plate in SLAM's interface style where the HUD layout puts it.
+    /// SLAM's centred pill and timer wings (ADR-0244).
     Slam,
 }
 
@@ -65,8 +65,7 @@ use slam_render::Color;
 use slam_render::atlas::AtlasRegion;
 use slam_render::shape::{Shape, ShapeBatch};
 use slam_ui::menu::Rect;
-use slam_ui::theme::Theme;
-use slam_ui::widgets::{Look, draw};
+use slam_ui::theme::{Theme, typography};
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/SkipOverlay.cs (fade_time)
 /// How long the button fades in and out, ms.
@@ -344,45 +343,198 @@ fn push_chevron(
 /// Shapes [`push_lazer`] and [`push_slam`] write at most: generous for the theme's layers.
 pub const MAX_SKIP_SHAPES: usize = 32;
 
-/// Writes the skip button in SLAM's style in `rect` (window pixels) with `theme` at `scale`
-/// pixels per reference unit: a button plate, lit on hover, flashing on the click. Its text
-/// is drawn over it with the HUD's text.
-pub fn push_slam(
+// The approved C mockup's dimensions, expressed in the 768-high HUD coordinates.
+const SLAM_WIDTH: f32 = typography::units(640.0);
+const SLAM_HEIGHT: f32 = typography::units(82.0);
+const SLAM_PILL_HEIGHT: f32 = typography::units(72.0);
+const SLAM_GAP: f32 = typography::units(12.0);
+const SLAM_WING_GAP: f32 = typography::units(14.0);
+const SLAM_ICON_WIDTH: f32 = typography::units(52.0);
+const SLAM_PAD_LEFT: f32 = typography::units(18.0);
+const SLAM_PAD_RIGHT: f32 = typography::units(22.0);
+const SLAM_KEY_PAD: f32 = typography::units(9.0);
+const SLAM_TRACK_HEIGHT: f32 = typography::units(3.0);
+
+fn slam_scale(width: f32, height: f32) -> f32 {
+    slam_ui::hud_layout::unit_scale(width, height) / crate::hit_error::LAZER_PIXELS_PER_UNIT
+}
+
+/// The whole pill and both timer wings are clickable (ADR-0244), independent of the HUD
+/// layout and text widths. Draw and input use this same box.
+pub fn slam_area(width: f32, height: f32) -> [f32; 4] {
+    let scale = slam_scale(width, height);
+    let [x, y] = [width * 0.5, height * LAZER_BAND_Y];
+    let half_w = SLAM_WIDTH * scale * 0.5;
+    let half_h = SLAM_HEIGHT * scale * 0.5;
+    [x - half_w, y - half_h, x + half_w, y + half_h]
+}
+
+/// Shared shape and text geometry measured from the pre-laid reference-sized text.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SlamSkipLayout {
+    pub scale: f32,
+    pub pill: Rect,
+    pub label_at: [f32; 2],
+    pub key: Option<Rect>,
+    chevrons_centre: [f32; 2],
+    wings: [Rect; 2],
+}
+
+impl SlamSkipLayout {
+    pub(crate) fn new(
+        width: f32,
+        height: f32,
+        label: [f32; 2],
+        hint: Option<[f32; 2]>,
+        pose: &SkipPose,
+    ) -> Self {
+        let scale = slam_scale(width, height);
+        let [left, _, right, _] = slam_area(width, height);
+        let centre_y = height * LAZER_BAND_Y;
+        let key_width = hint.map_or(0.0, |[w, _]| w + 2.0 * SLAM_KEY_PAD + SLAM_GAP);
+        let pill_width =
+            SLAM_PAD_LEFT + SLAM_ICON_WIDTH + SLAM_GAP + label[0] + key_width + SLAM_PAD_RIGHT;
+        // The text and plate compress together at the click; reserve at least a short
+        // timer wing on each side even when the translated label is wide.
+        let content_scale = scale.min(scale * (SLAM_WIDTH - 4.0 * SLAM_WING_GAP) / pill_width)
+            * (1.0 - 0.035 * pose.flash);
+        let pill_w = pill_width * content_scale;
+        let pill_h = SLAM_PILL_HEIGHT * content_scale;
+        let pill = Rect {
+            x: (width - pill_w) * 0.5,
+            y: centre_y - pill_h * 0.5,
+            width: pill_w,
+            height: pill_h,
+        };
+        let icon_left = pill.x + SLAM_PAD_LEFT * content_scale;
+        let label_x = icon_left + (SLAM_ICON_WIDTH + SLAM_GAP) * content_scale;
+        let key = hint.map(|[w, h]| {
+            let height = (h + typography::units(6.0)) * content_scale;
+            Rect {
+                x: label_x + (label[0] + SLAM_GAP) * content_scale,
+                y: centre_y - height * 0.5,
+                width: (w + 2.0 * SLAM_KEY_PAD) * content_scale,
+                height,
+            }
+        });
+        let track_height = SLAM_TRACK_HEIGHT * scale;
+        let wing_gap = SLAM_WING_GAP * scale;
+        let right_start = pill.x + pill.width + wing_gap;
+        let wing = |x, w: f32| Rect {
+            x,
+            y: centre_y - track_height * 0.5,
+            width: w.max(0.0),
+            height: track_height,
+        };
+        Self {
+            scale: content_scale,
+            pill,
+            label_at: [label_x, centre_y - label[1] * content_scale * 0.5],
+            key,
+            chevrons_centre: [icon_left + SLAM_ICON_WIDTH * content_scale * 0.5, centre_y],
+            wings: [
+                wing(left, pill.x - wing_gap - left),
+                wing(right_start, right - right_start),
+            ],
+        }
+    }
+}
+
+/// The approved pill, three chevrons and the two countdown tracks (ADR-0244).
+/// Its label and key are drawn over the shapes by the HUD. Allocation-free once warm.
+pub(crate) fn push_slam(
     shapes: &mut ShapeBatch,
     white: AtlasRegion,
     theme: &Theme,
-    rect: &Rect,
-    scale: f32,
+    layout: &SlamSkipLayout,
     pose: &SkipPose,
+    progress: f32,
 ) {
-    if pose.alpha <= 0.0 {
+    if pose.alpha <= 0.0 || layout.scale <= 0.0 {
         return;
     }
-    let fill = mix(
-        theme.button_fill,
-        theme.button_hover_fill,
-        pose.hover.max(pose.flash),
-    );
-    let grown = Rect {
-        x: rect.x + rect.width * (1.0 - pose.scale) / 2.0,
-        y: rect.y + rect.height * (1.0 - pose.scale) / 2.0,
-        width: rect.width * pose.scale,
-        height: rect.height * pose.scale,
+    let alpha = pose.alpha;
+    let scale = layout.scale;
+    let rounded = |rect: Rect, colour: Color, radius: f32| {
+        let mut shape = Shape::new(
+            white.texture,
+            white.uv,
+            [rect.x, rect.y],
+            [rect.width, rect.height],
+            with_alpha(colour, alpha),
+        );
+        shape.radius = radius;
+        shape
     };
-    let look = Look::Button {
-        highlighted: pose.hover > 0.5 || pose.flash > 0.0,
-        seed: 0.61,
-        fade: pose.alpha,
-    };
-    draw(
-        shapes,
-        white,
-        &grown,
-        with_alpha(fill, pose.alpha),
-        look,
-        theme,
-        scale,
-    );
+    let fill = with_alpha(mix(theme.bg[1], theme.bg[4], pose.hover), 0.92);
+    let pill = rounded(layout.pill, fill, layout.pill.height * 0.5);
+    if theme.effects && theme.shadow > 0.0 {
+        shapes.push_shape(&Shape {
+            colour: with_alpha(Color::BLACK, 0.48 * alpha * theme.shadow),
+            shadow: true,
+            glow: typography::units(22.0) * scale,
+            phase: typography::units(7.0) * scale,
+            ..pill
+        });
+    }
+    shapes.push_shape(&pill);
+    shapes.push_shape(&Shape {
+        colour: with_alpha(theme.primary, alpha * (0.25 + 0.75 * pose.hover)),
+        outline: typography::units(1.0) * scale,
+        ..pill
+    });
+    if let Some(key) = layout.key {
+        let key = rounded(
+            key,
+            with_alpha(theme.bg[3], 0.68),
+            typography::units(7.0) * scale,
+        );
+        shapes.push_shape(&key);
+        shapes.push_shape(&Shape {
+            colour: with_alpha(theme.primary_light, alpha * 0.3),
+            outline: typography::units(1.0) * scale,
+            ..key
+        });
+    }
+    let size = typography::units(14.0) * scale;
+    let step = typography::units(12.0) * scale;
+    let [cx, cy] = layout.chevrons_centre;
+    for (i, opacity) in [0.48, 0.76, 1.0].into_iter().enumerate() {
+        push_chevron(
+            shapes,
+            white,
+            [cx - step - size * 0.5 + i as f32 * step, cy],
+            size,
+            with_alpha(
+                mix(theme.primary_light, theme.text, pose.hover),
+                alpha * opacity,
+            ),
+        );
+    }
+    // The timer wings retract towards the pill, rather than filling on the press.
+    for (i, wing) in layout.wings.into_iter().enumerate() {
+        if wing.width <= 0.0 {
+            continue;
+        }
+        shapes.push_shape(&rounded(
+            wing,
+            with_alpha(theme.primary_light, 0.13),
+            wing.height * 0.5,
+        ));
+        let remaining = wing.width * progress.clamp(0.0, 1.0);
+        if remaining > 0.0 {
+            let track = Rect {
+                x: if i == 0 {
+                    wing.x + wing.width - remaining
+                } else {
+                    wing.x
+                },
+                width: remaining,
+                ..wing
+            };
+            shapes.push_shape(&rounded(track, theme.primary, wing.height * 0.5));
+        }
+    }
 }
 
 #[cfg(test)]

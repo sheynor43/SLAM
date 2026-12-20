@@ -1248,10 +1248,10 @@ impl PlaySession {
         let _ = self.menu.take_cues();
     }
 
-    /// Places the skip button for clicks (ADR-0141): the gameplay layout's `skip_button`
-    /// element as drawn (with the game scale), and the size of a `play-skip` frame in
-    /// display units (`None`: the plain button). A hidden element or `None` leaves skipping
-    /// to the skip keys. Allocates; call it off the hot path.
+    /// Places the skin's skip button for clicks (ADR-0141): the gameplay layout's
+    /// `skip_button` element as drawn (with game scale), and `play-skip` frame size in
+    /// display units. A hidden element or `None` leaves the skin style to skip keys.
+    /// The fixed styles use their own screen box. Allocates; call it off the hot path.
     pub fn set_skip_button(
         &mut self,
         element: Option<&LayoutElement>,
@@ -1263,7 +1263,7 @@ impl PlaySession {
     }
 
     /// Sets how the skip button looks (ADR-0160), already resolved: [`SkipStyle::Skin`]
-    /// only with the skin's `play-skip`. Lazer's band takes clicks across the window.
+    /// only with the skin's `play-skip`. Lazer and SLAM use their fixed screen boxes.
     ///
     /// [`SkipStyle::Skin`]: crate::skip::SkipStyle::Skin
     pub fn set_skip_style(&mut self, style: crate::skip::SkipStyle) {
@@ -1310,9 +1310,7 @@ impl PlaySession {
                     / crate::hit_error::LAZER_PIXELS_PER_UNIT;
                 crate::skip::lazer_area(width, height, unit)
             }
-            (crate::skip::SkipStyle::Slam, Some((element, _))) => {
-                crate::hud::skip_button_area(element, width, height, None)
-            }
+            (crate::skip::SkipStyle::Slam, _) => crate::skip::slam_area(width, height),
             (crate::skip::SkipStyle::Skin, Some((element, skin_size))) => {
                 crate::hud::skip_button_area(element, width, height, *skin_size)
             }

@@ -2428,6 +2428,21 @@ fn the_menu_style_setting_defaults_reads_and_writes_by_name() {
 }
 
 #[test]
+fn new_settings_use_slam_skip_and_old_style_choices_still_load() {
+    use crate::settings::SkipButtonStyle;
+    assert_eq!(
+        Settings::default().gameplay.skip_button,
+        SkipButtonStyle::Slam
+    );
+    for style in SkipButtonStyle::ALL {
+        let file = format!("[gameplay]\nskip_button = \"{}\"\n", style.name());
+        let loaded = file::from_toml_str(&file);
+        assert_eq!(loaded.settings.gameplay.skip_button, style);
+        assert!(loaded.warnings.is_empty());
+    }
+}
+
+#[test]
 fn obsolete_last_played_key_is_ignored() {
     let loaded =
         file::from_toml_str("[song_select]\nlast_played = \"Songs/Artist - Title [Hard].osu\"\n");
