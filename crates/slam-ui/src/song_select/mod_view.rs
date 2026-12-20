@@ -11,6 +11,9 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use slam_render::Color;
+use slam_render::sprite::Affine;
+
+use super::mod_anim::{Button, ModPanelAnim};
 use slam_text::FontRegistry;
 
 use super::mod_select::{
@@ -187,6 +190,7 @@ pub(super) struct ModPanelView {
     form_chips_for: Option<TileFlags>,
     form_edit_title: Line,
     menu: [Line; 4],
+    anim: ModPanelAnim,
     deselect: Line,
     deselect_key: Line,
     random: Line,
@@ -295,6 +299,7 @@ impl ModPanelView {
             form_chips_for: None,
             form_edit_title: line(&panel.form_edit_title),
             menu: std::array::from_fn(|i| line(&panel.menu[i])),
+            anim: ModPanelAnim::default(),
             deselect: line(&panel.deselect_all),
             deselect_key: line(&panel.deselect_key),
             random: line(&panel.random),
@@ -654,9 +659,29 @@ impl ModPanelView {
             .find_map(|(k, line)| (*k == key).then_some(line))
     }
 
-    /// Draws the panel.
+    /// Draws the panel, `back` of the way in: the screen dims by that much and the panel
+    /// rises from below the window as the settings panel comes in from the left (ADR-0242).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn draw(
+        &mut self,
+        p: &mut Painter<'_>,
+        snapshot: &ModSelectSnapshot,
+        presets: &[PresetEntry],
+        layout: &ModSelectLayout,
+        theme: &Theme,
+        back: f32,
+        now_ns: u64,
+    ) {
+        self.anim.update(now_ns, snapshot, theme);
+        self.draw_at(p, snapshot, presets, layout, theme, back);
+    }
+
+    /// How far below its place the panel is, `back` of the way in.
+    pub(super) fn rise(layout: &ModSelectLayout, back: f32) -> f32 {
+        (1.0 - back.clamp(0.0, 1.0)) * (layout.panel.height + layout.panel.y * 0.25)
+    }
+
+    fn draw_at(
         &self,
         p: &mut Painter<'_>,
         snapshot: &ModSelectSnapshot,
@@ -664,8 +689,8 @@ impl ModPanelView {
         layout: &ModSelectLayout,
         theme: &Theme,
         back: f32,
-        column_shown: &dyn Fn(f32) -> f32,
     ) {
+        let column_shown = |_: f32| 1.0;
         let m = &theme.mod_mock;
         let s = layout.scale;
         let dim = faded(theme.text, 0.62);
@@ -682,6 +707,9 @@ impl ModPanelView {
             theme.mod_backdrop_fill,
             Look::Plain,
         );
+        // Everything else is the panel, which rises whole and does not fade.
+        p.layer.set(1.0);
+        let panel_from = (p.mark)();
         // Opaque, as on the mockup: the list does not show through.
         (p.rect)(
             &layout.panel,
@@ -716,9 +744,16 @@ impl ModPanelView {
             p.layer.set(shown);
             self.draw_column(p, snapshot, layout, theme, column, shown, dim, dimmer);
         }
-        p.layer.set(back);
+        p.layer.set(1.0);
         // The bottom row.
-        self.draw_bar(p, snapshot, layout, theme, dim);
+        self.draw_bar(p, layout, theme, dim);
+        let rise = Self::rise(layout, back);
+        if rise > 0.0 {
+            (p.transform)(
+                panel_from,
+                &Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, rise]),
+            );
+        }
         let _ = (m, s);
     }
 
@@ -734,9 +769,14 @@ impl ModPanelView {
         back: f32,
     ) {
         if let Some(menu) = snapshot.menu {
-            p.layer.set(back);
+            p.layer.set(1.0);
+            let from = (p.mark)();
             let dim = faded(theme.text, 0.62);
             self.draw_menu(p, snapshot, &menu, layout, theme, dim);
+            let rise = Self::rise(layout, back);
+            if rise > 0.0 {
+                (p.transform)(from, &Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, rise]));
+            }
         }
     }
 
@@ -833,11 +873,12 @@ impl ModPanelView {
                 Look::Radius(m.search_radius + 2.0),
             );
         }
-        let fill = if snapshot.hover == ModHover::Search && !snapshot.search_focus {
-            theme.bg[3]
+        let hover = if snapshot.search_focus {
+            0.0
         } else {
-            theme.bg[2]
+            self.anim.button(Button::Search).hover
         };
+        let fill = mix(theme.bg[3], theme.bg[2], hover);
         (p.rect)(&area, fill, Look::Radius(m.search_radius));
         let pad = m.bar_pad * s * 0.9;
         let icon = area.height * 0.42;
@@ -960,20 +1001,27 @@ impl ModPanelView {
             let Some(row) = layout.preset_rect(i, flow).map(down) else {
                 continue;
             };
-            let current = snapshot.current_preset == Some(i);
-            let hovered = snapshot.hover == ModHover::Preset(i);
-            let fill = if current {
-                mix(tint, theme.bg[2], 0.2)
-            } else if hovered {
-                theme.bg[3]
-            } else {
-                theme.bg[2]
-            };
-            if current {
-                selected_plate(p, &row, tint, fill, m.tile_radius, BAR * s);
-            } else {
-                (p.rect)(&row, fill, Look::Radius(m.tile_radius));
+            let feel = self.anim.preset(i);
+            let current = self.anim.current(i);
+            let row_from = (p.mark)();
+            let idle = mix(theme.bg[3], theme.bg[2], feel.hover);
+            let fill = mix(mix(tint, theme.bg[2], 0.2), idle, current);
+            if current > 0.0 {
+                let base = p.layer.get();
+                p.layer.set(base * current);
+                (p.rect)(&row, tint, Look::Radius(m.tile_radius));
+                p.layer.set(base);
             }
+            let bar = BAR * s * current;
+            (p.rect)(
+                &Rect {
+                    x: row.x + bar,
+                    width: (row.width - bar).max(0.0),
+                    ..row
+                },
+                fill,
+                Look::Radius(m.tile_radius),
+            );
             let pad = m.tile_pad_x * s;
             // A row with a skin has two lines, placed as on the mockup: the name and its
             // chips a third of the way down, the skin under them.
@@ -1031,11 +1079,13 @@ impl ModPanelView {
                     ink,
                 );
             }
+            press(p, row_from, &row, feel.scale());
         }
         if let (Some(form), Some(parts)) = (snapshot.save, layout.save_form(flow)) {
             self.draw_save_form(p, snapshot, &form, &parts, dy, theme, layout, dim);
         } else if let Some(save) = layout.preset_rect(flow.presets, flow).map(down) {
-            let hovered = snapshot.hover == ModHover::SavePreset;
+            let feel = self.anim.button(Button::Save);
+            let save_from = (p.mark)();
             // Nothing selected: nothing to keep, the row is dimmed.
             let any = snapshot.active.iter().any(|&a| a != 0);
             // An outline of the column's plate colour: the row is a place, not a preset.
@@ -1048,8 +1098,8 @@ impl ModPanelView {
                     width: save.width - 2.0 * inset,
                     height: save.height - 2.0 * inset,
                 },
-                if hovered && any {
-                    theme.bg[2]
+                if any {
+                    mix(theme.bg[2], theme.bg[1], feel.hover)
                 } else {
                     theme.bg[1]
                 },
@@ -1059,14 +1109,15 @@ impl ModPanelView {
                 &self.save,
                 save.x + (save.width - self.save.layout.width()) / 2.0,
                 save.y + save.height / 2.0,
-                if hovered && any {
-                    theme.text
-                } else if any {
-                    dim
+                if any {
+                    mix(theme.text, dim, feel.hover)
                 } else {
                     faded(dim, 0.5)
                 },
             );
+            if any {
+                press(p, save_from, &save, feel.scale());
+            }
         }
         (p.clip)(from, clip.y, clip.y + clip.height);
     }
@@ -1364,16 +1415,17 @@ impl ModPanelView {
             let faded_by = if blocked && !on { 0.38 } else { 1.0 };
             let base = p.layer.get();
             p.layer.set(base * faded_by);
-            let fill = if on {
-                mix(tint, theme.bg[2], 0.2)
-            } else if hovered {
-                theme.bg[3]
-            } else {
-                theme.bg[2]
-            };
+            let tile_from = (p.mark)();
+            // The colours follow the eased amounts: lit by the pointer, on (ADR-0242).
+            let feel = self.anim.tile(column, index);
+            let lit = self.anim.on(column, index);
+            let _ = hovered;
+            // `mix(a, b, t)` is `t` of `a`.
+            let idle = mix(theme.bg[3], theme.bg[2], feel.hover);
+            let fill = mix(mix(tint, theme.bg[2], 0.2), idle, lit);
             // The tile and its open settings are one plate; an active one has the bar of
             // its column's colour at its left edge, following the plate's corners.
-            let bar = if on { BAR * s } else { 0.0 };
+            let bar = BAR * s * lit;
             let plate = match settings {
                 Some(area) => Rect {
                     height: tile.height + area.height,
@@ -1386,8 +1438,10 @@ impl ModPanelView {
                 width: (r.width - bar).max(0.0),
                 ..r
             };
-            if on {
+            if lit > 0.0 {
+                p.layer.set(base * faded_by * lit);
                 (p.rect)(&plate, tint, Look::Radius(m.tile_radius));
+                p.layer.set(base * faded_by);
             }
             match settings {
                 Some(area) => {
@@ -1417,23 +1471,19 @@ impl ModPanelView {
             // The acronym square.
             let square = layout.square_rect(&tile);
             let acronym = &self.acronyms[column][index];
-            if on {
-                (p.rect)(&square, tint, Look::Radius(m.tile_square_radius));
-            } else {
-                (p.rect)(
-                    &square,
-                    faded(tint, 0.14),
-                    Look::Radius(m.tile_square_radius),
-                );
-            }
-            let ink = if on {
+            (p.rect)(
+                &square,
+                mix(tint, faded(tint, 0.14), lit),
+                Look::Radius(m.tile_square_radius),
+            );
+            let ink = mix(
                 Color {
                     a: 1.0,
                     ..theme.bg[0]
-                }
-            } else {
-                tint
-            };
+                },
+                tint,
+                lit,
+            );
             (p.text)(
                 acronym,
                 square.x + (square.width - acronym.layout.width()) / 2.0,
@@ -1456,7 +1506,7 @@ impl ModPanelView {
                 multiplier,
                 right - multiplier.layout.width(),
                 y + name.layout.height() / 2.0,
-                if on { theme.text } else { dim },
+                mix(theme.text, dim, lit),
             );
             y += name.layout.height();
             let desc = &self.descs[column][index];
@@ -1477,10 +1527,14 @@ impl ModPanelView {
             }
             if configurable {
                 let gear = layout.gear_rect(&tile);
-                let lit = snapshot.hover == ModHover::Gear(column, index) || settings.is_some();
+                let glow = if settings.is_some() {
+                    1.0
+                } else {
+                    self.anim.gear(column, index)
+                };
                 (p.rect)(
                     &gear,
-                    if lit { theme.bg[4] } else { theme.bg[3] },
+                    mix(theme.bg[4], theme.bg[3], glow),
                     Look::Radius(8.0 * (768.0 / 1080.0)),
                 );
                 let icon = gear.width * 0.55;
@@ -1491,7 +1545,7 @@ impl ModPanelView {
                         width: icon,
                         height: icon,
                     },
-                    if lit { theme.text } else { dim },
+                    mix(theme.text, dim, glow),
                     Icon::Gear,
                 );
             }
@@ -1506,7 +1560,7 @@ impl ModPanelView {
                     width: hotkey.layout.width() + 2.0 * pad,
                     height,
                 };
-                let border = if on { faded(tint, 0.6) } else { theme.bg[4] };
+                let border = mix(faded(tint, 0.6), theme.bg[4], lit);
                 (p.rect)(&area, border, Look::Radius(4.0 * (768.0 / 1080.0)));
                 let line = 1.0 * s * (768.0 / 1080.0);
                 (p.rect)(
@@ -1523,8 +1577,14 @@ impl ModPanelView {
                     hotkey,
                     area.x + pad,
                     area.y + area.height / 2.0,
-                    if on { theme.text } else { dimmer },
+                    mix(theme.text, dimmer, lit),
                 );
+            }
+            // A press and a toggle give the tile a little pop; not with its settings open.
+            let scale = self.anim.tile_scale(column, index);
+            if settings.is_none() && (scale - 1.0).abs() > 1.0e-4 {
+                let [cx, cy] = tile.centre();
+                (p.transform)(tile_from, &Affine::about([cx, cy], scale, 0.0, [0.0, 0.0]));
             }
             if let Some(area) = settings {
                 self.draw_settings(p, snapshot, layout, theme, area, tint, dim);
@@ -1681,25 +1741,29 @@ impl ModPanelView {
         }
     }
 
-    fn draw_bar(
-        &self,
-        p: &mut Painter<'_>,
-        snapshot: &ModSelectSnapshot,
-        layout: &ModSelectLayout,
-        theme: &Theme,
-        dim: Color,
-    ) {
+    fn draw_bar(&self, p: &mut Painter<'_>, layout: &ModSelectLayout, theme: &Theme, dim: Color) {
         let m = &theme.mod_mock;
         let s = layout.scale;
         let pad = m.bar_pad * s;
-        for (area, label, hover) in [
-            (layout.deselect, &self.deselect, ModHover::Deselect),
-            (layout.random, &self.random, ModHover::Random),
+        for (area, label, hover, button) in [
+            (
+                layout.deselect,
+                &self.deselect,
+                ModHover::Deselect,
+                Button::Deselect,
+            ),
+            (
+                layout.random,
+                &self.random,
+                ModHover::Random,
+                Button::Random,
+            ),
         ] {
-            let lit = snapshot.hover == hover;
+            let feel = self.anim.button(button);
+            let from = (p.mark)();
             (p.rect)(
                 &area,
-                if lit { theme.bg[3] } else { theme.bg[2] },
+                mix(theme.bg[3], theme.bg[2], feel.hover),
                 Look::Radius(m.tile_radius - 2.0),
             );
             let y = area.y + area.height / 2.0;
@@ -1716,6 +1780,7 @@ impl ModPanelView {
                 (p.rect)(&badge, theme.bg[3], Look::Radius(5.0 * (768.0 / 1080.0)));
                 (p.text)(key, badge.x + kp, y, dim);
             }
+            press(p, from, &area, feel.scale());
         }
         if !theme.hotkey_hints {
             return;
@@ -1841,24 +1906,13 @@ const BAR: f32 = 4.0 * (768.0 / 1080.0);
 /// A selected plate: the plate in `tint`, then its fill moved in by the bar's `width` from
 /// the left. As CSS's `inset 4px 0 0` draws it, the bar follows the plate's rounded
 /// corners, as on the mockup's active tiles.
-fn selected_plate(
-    p: &mut Painter<'_>,
-    plate: &Rect,
-    tint: Color,
-    fill: Color,
-    radius: f32,
-    width: f32,
-) {
-    (p.rect)(plate, tint, Look::Radius(radius));
-    (p.rect)(
-        &Rect {
-            x: plate.x + width,
-            width: (plate.width - width).max(0.0),
-            ..*plate
-        },
-        fill,
-        Look::Radius(radius),
-    );
+/// Draws what was drawn since `from` (a button `area`) at `scale` about its centre: the press
+/// feedback.
+fn press(p: &mut Painter<'_>, from: (usize, usize), area: &Rect, scale: f32) {
+    if (scale - 1.0).abs() > 1.0e-4 {
+        let [cx, cy] = area.centre();
+        (p.transform)(from, &Affine::about([cx, cy], scale, 0.0, [0.0, 0.0]));
+    }
 }
 
 /// `a` over `b` at `amount` of `a`.
@@ -1885,4 +1939,6 @@ pub(super) struct Painter<'a> {
     pub clip: &'a mut dyn FnMut((usize, usize), f32, f32),
     /// The layer's opacity.
     pub layer: &'a Cell<f32>,
+    /// Moves, scales and tints what was drawn since a mark.
+    pub transform: &'a mut dyn FnMut((usize, usize), &Affine),
 }

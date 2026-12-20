@@ -893,6 +893,8 @@ pub struct ModSelectSnapshot {
     pub save: Option<SaveForm>,
     /// The open preset menu, if any.
     pub menu: Option<PresetMenu>,
+    /// What the left button went down on and is still held on, for the press feedback.
+    pub pressed: ModHover,
     /// A skin is in use that a preset can keep (not the default skin).
     pub skin_in_use: bool,
 }
@@ -928,6 +930,7 @@ pub struct ModSelect {
     save: Option<SaveForm>,
     skin_in_use: bool,
     menu: Option<PresetMenu>,
+    pressed: ModHover,
     /// When Delete was pressed in the menu; the clock the panel was last ticked at; how
     /// long Delete is held.
     hold_since: Option<u64>,
@@ -967,6 +970,7 @@ impl ModSelect {
             save: None,
             skin_in_use: false,
             menu: None,
+            pressed: ModHover::None,
             hold_since: None,
             now_ns: 0,
             hold_ns: 200_000_000,
@@ -996,6 +1000,7 @@ impl ModSelect {
     pub fn close(&mut self) {
         self.open = false;
         self.hover = ModHover::None;
+        self.pressed = ModHover::None;
         self.customise.collapse();
         self.search_focus = false;
         self.search.clear();
@@ -1201,6 +1206,7 @@ impl ModSelect {
             customise: self.customise.snapshot(),
             save: self.save,
             menu: self.menu,
+            pressed: self.pressed,
             skin_in_use: self.skin_in_use,
         }
     }
@@ -1331,6 +1337,7 @@ impl ModSelect {
             I::PointerRelease => {
                 // Let go before the hold filled: nothing goes.
                 self.hold_since = None;
+                self.pressed = ModHover::None;
                 if let Some(menu) = &mut self.menu {
                     menu.hold = 0.0;
                 }
@@ -1643,6 +1650,7 @@ impl ModSelect {
             I::PointerPress { x, y } => {
                 self.pointer = Some((x, y));
                 self.hover = self.hover_at(x, y, layout);
+                self.pressed = self.hover;
                 self.search_focus = self.hover == ModHover::Search;
                 if let Some(settings) = layout.settings_layout(&self.flow)
                     && settings.area.contains(x, y)
@@ -1715,6 +1723,7 @@ impl ModSelect {
             }
             I::PointerRelease => {
                 self.customise.release();
+                self.pressed = ModHover::None;
                 None
             }
             _ => None,

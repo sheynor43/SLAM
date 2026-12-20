@@ -1123,14 +1123,9 @@ impl SongSelectView {
         // shown column with the most.
         let now = thumbs.now_ns;
         self.mods_slide.follow(snapshot.mods.open, now, &self.theme);
-        // The presets column and the mod columns.
-        let shown_columns = 1
-            + (0..MAX_COLUMNS)
-                .filter(|&c| self.layout.mods.is_shown(c))
-                .count();
-        let last_delay = shown_columns.saturating_sub(1) as f32 * self.theme.mod_column_stagger_ms;
+        // The panel comes up whole, as the settings panel comes in (ADR-0242).
         let panel_back = self.mods_slide.visibility(now, 0.0, &self.theme);
-        let panel_columns = self.mods_slide.visibility(now, last_delay, &self.theme) > 0.0;
+        let panel_columns = panel_back > 0.0;
         self.info.refresh(
             &mut self.type_setter,
             &self.theme,
@@ -2447,8 +2442,8 @@ impl SongSelectView {
             )
         });
         if panel {
-            // The panel over the screen (ADR-0242): the backdrop and the rows fade, the
-            // columns rise one after another.
+            // The panel over the screen (ADR-0242): the backdrop dims the screen as the
+            // panel rises from below, as the settings panel comes in from the left.
             let mut painter = super::mod_view::Painter {
                 rect: &mut rect,
                 text: &mut left,
@@ -2459,10 +2454,13 @@ impl SongSelectView {
                     target.borrow_mut().0.clip_y_from(from.1, top, bottom);
                 },
                 layer: &layer,
+                transform: &mut |from: (usize, usize), map: &slam_render::sprite::Affine| {
+                    shape_target
+                        .borrow_mut()
+                        .transform_from(from.0, map, [1.0; 4]);
+                    target.borrow_mut().0.transform_from(from.1, map, [1.0; 4]);
+                },
             };
-            let slide = &self.mods_slide;
-            let column_shown =
-                |slot: f32| slide.visibility(now_ns, slot * theme.mod_column_stagger_ms, theme);
             self.mod_panel.draw(
                 &mut painter,
                 &snapshot.mods,
@@ -2470,7 +2468,7 @@ impl SongSelectView {
                 &layout.mods,
                 theme,
                 panel_back,
-                &column_shown,
+                now_ns,
             );
             // A preset's menu over the panel, in a layer of its own (ADR-0242).
             if snapshot.mods.menu.is_some() {
@@ -2678,10 +2676,14 @@ impl PanelSlide {
                 (elapsed / duration).clamp(0.0, 1.0)
             }
         };
+        // The settings panel's motion (`PanelMotion`): eased out over its time, the rest of
+        // the way taking its share of it.
+        let ms = theme.settings_panel_ms;
         if self.open {
-            self.from + (1.0 - self.from) * ease_out_quint(part(theme.mod_panel_in_ms))
+            let t = crate::anim::ease_out_cubic(part(ms * (1.0 - self.from)));
+            self.from + (1.0 - self.from) * t
         } else {
-            self.from * (1.0 - ease_out_quint(part(theme.mod_panel_out_ms)))
+            self.from * (1.0 - crate::anim::ease_out_cubic(part(ms * self.from)))
         }
     }
 }

@@ -3750,6 +3750,19 @@ fn random_mods_pick_one_to_three_that_go_together() {
         assert!(s.selected_mods().check_compatible().is_ok(), "{picked:?}");
         s.tick(at(2 + n), &[], &mut snap);
     }
+    // Only among the tiles the search shows.
+    s.tick(
+        at(50),
+        &[
+            key(KEY_LEFT_CTRL),
+            key(KEY_F),
+            key_up(KEY_LEFT_CTRL),
+            text("hd"),
+        ],
+        &mut snap,
+    );
+    s.random_mods();
+    assert_eq!(acronyms(&s), ["HD"]);
 }
 
 #[test]

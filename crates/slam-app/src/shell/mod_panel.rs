@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use slam_osu::Difficulty;
-use slam_osu::mods::{Mod, ModSet};
+use slam_osu::mods::{GameplayMod as _, Mod, ModSet};
 use slam_ui::song_select::mod_select::{HOTKEY_COLUMNS, MAX_COLUMNS};
 use slam_ui::song_select::{ModEffect, ModSelect, TileFlags};
 
@@ -17,6 +17,9 @@ const RANDOM_COLUMNS: [usize; 3] = [0, 1, 3];
 
 /// The most mods [`ShellState::random_mods`] picks.
 const RANDOM_MOST: u64 = 3;
+
+/// How many times a random set the same as the selection is picked again.
+const RANDOM_TRIES: usize = 8;
 
 /// The letter of a key by its USB scancode (A is 4), if it is a letter.
 fn letter(scancode: u16) -> Option<char> {
@@ -142,21 +145,42 @@ impl ShellState {
         if self.loading {
             return;
         }
-        let mut candidates: Vec<&Mod> = RANDOM_COLUMNS
+        // The tiles the search shows, of the reduction, increase and conversion columns.
+        let visible = self.song_select.mods().visible();
+        let all: Vec<&Mod> = RANDOM_COLUMNS
             .iter()
-            .filter_map(|&c| self.mod_templates.get(c))
-            .flatten()
+            .filter_map(|&c| Some((c, self.mod_templates.get(c)?)))
+            .flat_map(|(c, mods)| {
+                mods.iter()
+                    .enumerate()
+                    .filter(move |(i, _)| visible[c] >> i & 1 != 0)
+                    .map(|(_, m)| m)
+            })
             .filter(|m| !m.requires_configuration())
             .collect();
         let rng = &mut self.rng;
-        let wanted = 1 + next(rng) % RANDOM_MOST;
+        let current = &self.selected_mods;
         let mut picked: Vec<Mod> = Vec::with_capacity(RANDOM_MOST as usize);
-        while (picked.len() as u64) < wanted && !candidates.is_empty() {
-            let pick = (next(rng) % candidates.len() as u64) as usize;
-            let m = candidates.swap_remove(pick);
-            if !picked.iter().any(|b| b.conflicts_with(m)) {
-                picked.push(m.clone());
+        // A set that is the selection already is picked again, a few times at most.
+        for _ in 0..RANDOM_TRIES {
+            let mut candidates = all.clone();
+            let wanted = 1 + next(rng) % RANDOM_MOST;
+            picked.clear();
+            while (picked.len() as u64) < wanted && !candidates.is_empty() {
+                let pick = (next(rng) % candidates.len() as u64) as usize;
+                let m = candidates.swap_remove(pick);
+                if !picked.iter().any(|b| b.conflicts_with(m)) {
+                    picked.push(m.clone());
+                }
             }
+            let same = picked.len() == current.mods().len()
+                && picked.iter().all(|m| current.get(m.acronym()).is_some());
+            if !same {
+                break;
+            }
+        }
+        if picked.is_empty() {
+            return;
         }
         self.selected_mods.apply_selection(&picked);
         self.sync_mod_flags();

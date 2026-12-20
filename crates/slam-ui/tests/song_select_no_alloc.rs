@@ -1070,11 +1070,15 @@ impl Device for UploadDevice {
 
 /// One frame at `now_ns` with the pose shown; returns the alphas of the panel layer's shape
 /// and text vertices.
-fn panel_alphas(
+/// Vertices as `(y, alpha)`.
+type Points = Vec<(f32, f32)>;
+
+/// The panel's vertices (shapes, then texts) as `(y, alpha)`, drawn at `now_ns`.
+fn panel_vertices(
     rig: &mut Rig,
     snapshot: &slam_ui::song_select::SongSelectSnapshot,
     now_ns: u64,
-) -> (Vec<f32>, Vec<f32>) {
+) -> (Points, Points) {
     rig.shapes.clear();
     rig.text.clear();
     let split = rig.view.push(
@@ -1099,23 +1103,19 @@ fn panel_alphas(
         .unwrap_or((rig.shapes.len() as u32, rig.text.len() as u32));
     let shapes = rig.shapes.vertices()[shapes_at as usize * 4..]
         .iter()
-        .map(|v| v.colour[3])
+        .map(|v| (v.position[1], v.colour[3]))
         .collect();
     let text = rig.text.vertices()[text_at as usize * 4..]
         .iter()
-        .map(|v| v.colour[3])
+        .map(|v| (v.position[1], v.colour[3]))
         .collect();
     (shapes, text)
 }
 
 #[test]
-fn the_mod_panel_fades_its_plates_and_texts_as_one_layer() {
-    // Without the stagger every part of the panel slides together, so one factor scales all.
-    let theme = Theme {
-        mod_column_stagger_ms: 0.0,
-        ..Theme::default()
-    };
-    let in_ms = theme.mod_panel_in_ms as u64;
+fn the_mod_panel_rises_whole_as_the_settings_panel_comes_in() {
+    let theme = Theme::default();
+    let in_ms = theme.settings_panel_ms as u64;
     let mut rig = Rig::with_theme(theme);
     let mut screen = SongSelect::new();
     put(&mut screen, list_of(10));
@@ -1125,40 +1125,42 @@ fn the_mod_panel_fades_its_plates_and_texts_as_one_layer() {
     screen.mods_mut().open();
     let open = screen.snapshot();
     let ms = 1_000_000u64;
-    panel_alphas(&mut rig, &closed, 1000 * ms);
+    panel_vertices(&mut rig, &closed, 1000 * ms);
     // The slide starts when the view first sees the panel open.
-    panel_alphas(&mut rig, &open, 1000 * ms);
+    panel_vertices(&mut rig, &open, 1000 * ms);
     // Warm the glyph cache at the end of the slide, then look part way through it.
     let (mut device, mut textures) = (UploadDevice::default(), Textures::with_capacity(16));
     for _ in 0..2000 {
-        panel_alphas(&mut rig, &open, 1000 * ms + (in_ms + 100) * ms);
+        panel_vertices(&mut rig, &open, 1000 * ms + (in_ms + 100) * ms);
         if rig.glyphs.all_ready() && !rig.text.vertices().is_empty() {
             break;
         }
         rig.glyphs.process(&mut device, &mut textures);
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    let (mid_shapes, mid_text) = panel_alphas(&mut rig, &open, 1000 * ms + 60 * ms);
-    let (full_shapes, full_text) = panel_alphas(&mut rig, &open, 1000 * ms + (in_ms + 100) * ms);
+    let (mid_shapes, mid_text) = panel_vertices(&mut rig, &open, 1000 * ms + in_ms / 3 * ms);
+    let (full_shapes, full_text) = panel_vertices(&mut rig, &open, 1000 * ms + (in_ms + 100) * ms);
     assert_eq!(mid_shapes.len(), full_shapes.len());
     assert_eq!(mid_text.len(), full_text.len());
-    assert!(
-        mid_text.len() > 40,
-        "{} of {} sprites",
-        mid_text.len(),
-        rig.text.len()
-    );
-    let ratios: Vec<f32> = mid_shapes
+    assert!(mid_text.len() > 40, "{} sprites", mid_text.len());
+    // The first shape is the dim over the screen: it fades and stays in place.
+    assert!(mid_shapes[0].1 < full_shapes[0].1);
+    assert_eq!(mid_shapes[0].0, full_shapes[0].0);
+    // The rest is the panel: all of it lower by one distance, none of it faded.
+    let pairs: Vec<_> = mid_shapes[4..]
         .iter()
-        .zip(&full_shapes)
+        .zip(&full_shapes[4..])
         .chain(mid_text.iter().zip(&full_text))
-        .filter(|(_, full)| **full > 0.0)
-        .map(|(mid, full)| mid / full)
         .collect();
-    let first = ratios[0];
-    assert!(first > 0.0 && first < 1.0, "{first}");
-    for r in &ratios {
-        assert!((r - first).abs() < 1e-3, "{r} vs {first}");
+    let drop = pairs[0].0.0 - pairs[0].1.0;
+    assert!(drop > 10.0, "{drop}");
+    for (mid, full) in pairs {
+        assert!(
+            (mid.0 - full.0 - drop).abs() < 0.01,
+            "{} vs {drop}",
+            mid.0 - full.0
+        );
+        assert!((mid.1 - full.1).abs() < 1e-4);
     }
 }
 
