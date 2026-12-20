@@ -25,7 +25,7 @@ use slam_ui::song_select::{
 };
 use slam_ui::theme::Theme;
 
-use super::intro::{Gl, Gpu, draw_layers, settle, with_headless_gl};
+use super::intro::{Gl, Gpu, draw_clipped_layers, settle, with_headless_gl};
 use super::{Frame, LOAD_TIMEOUT, REFERENCE_RENDERER};
 use crate::settings::Settings;
 use crate::shell::Rows;
@@ -79,6 +79,8 @@ enum Panel {
     Search,
     /// Open, with the save form filled in.
     Save,
+    /// Open, with a preset's right-click menu.
+    Menu,
 }
 
 /// What the filter row shows.
@@ -125,7 +127,7 @@ const fn entering(name: &'static str, ms: f32) -> Variant {
     )
 }
 
-const VARIANTS: [Variant; 28] = [
+const VARIANTS: [Variant; 29] = [
     // Next to `docs/design/mockups/songselect.png` pixel for pixel.
     Variant {
         name: "mockup-scale",
@@ -321,6 +323,12 @@ const VARIANTS: [Variant; 28] = [
         // The keys show, as on the mockup.
         hints: true,
         panel: Panel::Save,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "mods-panel-menu",
+        language: "ru",
+        panel: Panel::Menu,
         ..staged("", Stage::Rest)
     },
     Variant {
@@ -670,7 +678,24 @@ impl State {
             },
         );
         let _ = &self.theme;
-        draw_layers(device, gpu, &self.shapes, &self.text, size, split.logo)
+        // As the game's frame: the logo over the list, the mod panel over both, a preset's
+        // menu over the panel.
+        let mut layers: Vec<crate::panel_layers::PanelLayer> =
+            [split.logo, split.panel, split.popup]
+                .into_iter()
+                .flatten()
+                .map(|(shapes_end, text_end)| crate::panel_layers::PanelLayer {
+                    shapes_end,
+                    text_end,
+                    clip: None,
+                })
+                .collect();
+        layers.push(crate::panel_layers::PanelLayer {
+            shapes_end: self.shapes.len() as u32,
+            text_end: self.text.len() as u32,
+            clip: None,
+        });
+        draw_clipped_layers(device, gpu, &self.shapes, &self.text, size, &layers)
     }
 }
 
@@ -837,6 +862,21 @@ fn open_mod_panel(
             screen.input(SongSelectInput::Right, &layout);
             // The pointer away from the form, so that nothing shows hovered.
             screen.input(SongSelectInput::PointerMove { x: 0.0, y: 0.0 }, &layout);
+        }
+        Panel::Menu => {
+            let flow = *screen.mods().flow();
+            let row = layout
+                .mods
+                .preset_rect(0, &flow)
+                .expect("the first preset is shown");
+            let [x, y] = row.centre();
+            screen.input(SongSelectInput::SecondaryPress { x, y }, &layout);
+            let menu = screen.mods().snapshot().menu.expect("the menu is open");
+            let edit = layout
+                .mods
+                .menu_row(menu.at, slam_ui::song_select::MenuItem::Edit);
+            let [x, y] = edit.centre();
+            screen.input(SongSelectInput::PointerMove { x, y }, &layout);
         }
         Panel::Open | Panel::Closed => {}
     }

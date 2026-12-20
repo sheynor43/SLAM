@@ -53,6 +53,11 @@ pub struct ModPanelLabels {
     pub form_default_skin: String,
     pub form_cancel: String,
     pub form_save: String,
+    /// The form's caption when it edits a preset.
+    pub form_edit_title: String,
+    /// A preset's right-click menu: edit (name and skin), remove the skin, give it the
+    /// selected mods, delete (held).
+    pub menu: [String; 4],
     /// The effect chips' captions: stars, AR / OD, CS / HP, BPM · length, score.
     pub effect: [String; 5],
     /// The key hints: the key groups ("Q…P", "A…L", "Z…M"), what they do, Esc and what it
@@ -180,6 +185,8 @@ pub(super) struct ModPanelView {
     form_skin_for: Option<usize>,
     form_chips: Vec<Line>,
     form_chips_for: Option<TileFlags>,
+    form_edit_title: Line,
+    menu: [Line; 4],
     deselect: Line,
     deselect_key: Line,
     random: Line,
@@ -286,6 +293,8 @@ impl ModPanelView {
             form_skin_for: None,
             form_chips: (0..PRESET_CHIPS).map(|_| line("")).collect(),
             form_chips_for: None,
+            form_edit_title: line(&panel.form_edit_title),
+            menu: std::array::from_fn(|i| line(&panel.menu[i])),
             deselect: line(&panel.deselect_all),
             deselect_key: line(&panel.deselect_key),
             random: line(&panel.random),
@@ -341,7 +350,8 @@ impl ModPanelView {
         .chain(self.preset_chips.iter().flatten())
         .chain(&self.preset_skins)
         .chain(&self.form)
-        .chain([&self.form_name, &self.form_skin_name])
+        .chain([&self.form_name, &self.form_skin_name, &self.form_edit_title])
+        .chain(&self.menu)
         .chain(&self.form_chips)
         .chain(self.setting_lines.iter().map(|(_, line)| line))
         .chain(self.value_slots.iter().map(|slot| &slot.line))
@@ -382,6 +392,10 @@ impl ModPanelView {
                 _ => faces.bar,
             };
             ts.lay_out_face(line, face);
+        }
+        ts.lay_out_face(&mut self.form_edit_title, faces.skin);
+        for line in &mut self.menu {
+            ts.lay_out_face(line, faces.preset);
         }
         for line in self.acronyms.iter_mut().flatten() {
             ts.lay_out_face(line, faces.acronym);
@@ -708,6 +722,92 @@ impl ModPanelView {
         let _ = (m, s);
     }
 
+    /// Draws a preset's open menu, if any, at the panel's opacity `back`. Called after
+    /// [`ModPanelView::draw`], in a layer of its own, so that the panel's texts do not show
+    /// through it.
+    pub(super) fn draw_menu_layer(
+        &self,
+        p: &mut Painter<'_>,
+        snapshot: &ModSelectSnapshot,
+        layout: &ModSelectLayout,
+        theme: &Theme,
+        back: f32,
+    ) {
+        if let Some(menu) = snapshot.menu {
+            p.layer.set(back);
+            let dim = faded(theme.text, 0.62);
+            self.draw_menu(p, snapshot, &menu, layout, theme, dim);
+        }
+    }
+
+    /// Draws a preset's right-click menu: its rows, the unavailable ones dimmed, Delete in
+    /// the error colour with its hold filling the row (ADR-0242).
+    fn draw_menu(
+        &self,
+        p: &mut Painter<'_>,
+        snapshot: &ModSelectSnapshot,
+        menu: &super::mod_select::PresetMenu,
+        layout: &ModSelectLayout,
+        theme: &Theme,
+        dim: Color,
+    ) {
+        use super::mod_select::MenuItem;
+        let m = &theme.mod_mock;
+        let s = layout.scale;
+        let plate = layout.menu_rect(menu.at);
+        // A thin outline and a shadow-like ring of the backdrop, as the toolbar's popups.
+        let ring = 1.0 * s;
+        (p.rect)(
+            &Rect {
+                x: plate.x - ring,
+                y: plate.y - ring,
+                width: plate.width + 2.0 * ring,
+                height: plate.height + 2.0 * ring,
+            },
+            theme.bg[4],
+            Look::Radius(m.tile_radius + 1.0),
+        );
+        (p.rect)(&plate, theme.bg[2], Look::Radius(m.tile_radius));
+        let has_skin = menu.preset < 16 && snapshot.flow.preset_skins >> menu.preset & 1 != 0;
+        let any_mods = snapshot.active.iter().any(|&a| a != 0);
+        for (item, label) in MenuItem::ALL.iter().zip(&self.menu) {
+            let row = layout.menu_row(menu.at, *item);
+            let enabled = match item {
+                MenuItem::RemoveSkin => has_skin,
+                MenuItem::Update => any_mods,
+                MenuItem::Edit | MenuItem::Delete => true,
+            };
+            let hovered = menu.hover == Some(*item) && enabled;
+            if hovered {
+                (p.rect)(&row, theme.bg[3], Look::Radius(m.tile_radius * 0.8));
+            }
+            let delete = *item == MenuItem::Delete;
+            if delete && menu.hold > 0.0 {
+                (p.rect)(
+                    &Rect {
+                        width: row.width * menu.hold,
+                        ..row
+                    },
+                    faded(theme.error, 0.35),
+                    Look::Radius(m.tile_radius * 0.8),
+                );
+            }
+            let ink = if !enabled {
+                faded(dim, 0.45)
+            } else if delete {
+                theme.error
+            } else {
+                theme.text
+            };
+            (p.text)(
+                label,
+                row.x + m.tile_pad_x * s * 0.8,
+                row.y + row.height / 2.0,
+                ink,
+            );
+        }
+    }
+
     fn draw_search(
         &self,
         p: &mut Painter<'_>,
@@ -1008,7 +1108,11 @@ impl ModPanelView {
             Look::Radius(m.tile_radius - 1.0),
         );
         (p.text)(
-            &self.form[FORM_TITLE],
+            if form.editing.is_some() {
+                &self.form_edit_title
+            } else {
+                &self.form[FORM_TITLE]
+            },
             parts.caption.x,
             centre(&parts.caption),
             dim,

@@ -76,6 +76,10 @@ impl ShellState {
             .copied()
             .unwrap_or_default();
         self.song_select.mods_mut().close_save_form();
+        if let Some(index) = form.editing {
+            self.edit_preset(index, form.name.as_str().trim(), form.skin);
+            return;
+        }
         let mods = self.selected_mods.mods();
         if mods.is_empty() {
             return;
@@ -90,6 +94,63 @@ impl ShellState {
             return;
         }
         self.edit_presets(|presets| presets.push(text.clone()));
+    }
+
+    /// The form on the preset `index`: gives it the name `name` and, with
+    /// [`SaveSkin::Current`], the skin in use (its skin stays otherwise).
+    fn edit_preset(&mut self, index: usize, name: &str, skin: SaveSkin) {
+        let Some(text) = self.settings.song_select.mod_presets.get(index) else {
+            return;
+        };
+        let parts = split(text);
+        let skin = match skin {
+            SaveSkin::Current => self.live_settings().skin.name.clone(),
+            SaveSkin::Keep => parts.skin.map(str::to_owned),
+        };
+        let edited = compose(name, parts.mods, skin.as_deref());
+        self.replace_preset(index, edited);
+    }
+
+    /// The preset's menu: drops its skin.
+    pub(super) fn remove_preset_skin(&mut self, index: usize) {
+        let Some(text) = self.settings.song_select.mod_presets.get(index) else {
+            return;
+        };
+        let parts = split(text);
+        let edited = compose(parts.name, parts.mods, None);
+        self.replace_preset(index, edited);
+    }
+
+    /// The preset's menu: gives it the selected mods, keeping its name and skin.
+    pub(super) fn update_preset(&mut self, index: usize) {
+        let mods = self.selected_mods.mods();
+        let Some(text) = self.settings.song_select.mod_presets.get(index) else {
+            return;
+        };
+        if mods.is_empty() {
+            return;
+        }
+        let parts = split(text);
+        let edited = compose(parts.name, &encode(mods), parts.skin);
+        self.replace_preset(index, edited);
+    }
+
+    /// Puts `text` in place of the preset `index`, unless another preset is the same mods
+    /// and skin already; saves and tells the panel.
+    fn replace_preset(&mut self, index: usize, text: String) {
+        let presets = &self.settings.song_select.mod_presets;
+        if presets
+            .iter()
+            .enumerate()
+            .any(|(i, p)| i != index && same(p, &text))
+        {
+            return;
+        }
+        self.edit_presets(|presets| {
+            if let Some(preset) = presets.get_mut(index) {
+                preset.clone_from(&text);
+            }
+        });
     }
 
     /// Gives the save form the skin in use when it changed. Allocates then only.

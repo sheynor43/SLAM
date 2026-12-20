@@ -81,7 +81,7 @@ pub struct Splits {
     pub logo: Option<(u32, u32)>,
     /// Under it the list and the footer; over it the mod select panel.
     pub panel: Option<(u32, u32)>,
-    /// Under it the panel; over it the floating settings panel.
+    /// Under it the mod select panel; over it a preset's menu (ADR-0242).
     pub popup: Option<(u32, u32)>,
 }
 
@@ -2439,7 +2439,7 @@ impl SongSelectView {
         }
         let list_shown = crate::popup_motion::shown(self.list_level, list_wanted);
         let list_open = list_shown > 0.0 && !panel;
-        let popup_split = None;
+        let mut popup_split = None;
         let split = (panel || list_open).then(|| {
             (
                 shape_target.borrow().len() as u32,
@@ -2472,6 +2472,18 @@ impl SongSelectView {
                 panel_back,
                 &column_shown,
             );
+            // A preset's menu over the panel, in a layer of its own (ADR-0242).
+            if snapshot.mods.menu.is_some() {
+                let (shapes, texts) = (painter.mark)();
+                popup_split = Some((shapes as u32, texts as u32));
+                self.mod_panel.draw_menu_layer(
+                    &mut painter,
+                    &snapshot.mods,
+                    &layout.mods,
+                    theme,
+                    panel_back,
+                );
+            }
         }
         if list_open && let Some((menu, scroll, _)) = self.list_open {
             layer.set(1.0);

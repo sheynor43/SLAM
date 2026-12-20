@@ -480,10 +480,10 @@ fn presets_apply_save_and_remove() {
         panel.input(I::PointerPress { x, y }, &l),
         Some(ModSelectAction::ApplyPreset(1))
     );
-    assert_eq!(
-        panel.input(I::SecondaryPress { x, y }, &l),
-        Some(ModSelectAction::RemovePreset(1))
-    );
+    // A right click opens its menu (removing takes a held Delete there).
+    assert_eq!(panel.input(I::SecondaryPress { x, y }, &l), None);
+    assert_eq!(panel.snapshot().menu.map(|m| m.preset), Some(1));
+    panel.close_menu();
     let save = l.preset_rect(2, panel.flow()).unwrap();
     let (x, y) = centre(save);
     panel.input(I::PointerMove { x, y }, &l);
@@ -519,6 +519,9 @@ fn the_save_form_takes_a_name_and_a_skin_choice() {
         assert!(part.y >= parts.form.y && part.y + part.height <= parts.form.y + parts.form.height);
     }
     assert!(parts.keep.x + parts.keep.width <= parts.current.x);
+    // Without a name nothing is kept.
+    assert_eq!(panel.input(I::Activate, &l), None);
+    assert!(panel.save_form().is_some());
     // The letters, the space and Backspace edit the name; hotkeys toggle nothing.
     for input in [
         I::Type('F'),
@@ -581,6 +584,70 @@ fn the_save_form_takes_a_name_and_a_skin_choice() {
     panel.input(I::PointerPress { x, y }, &l);
     panel.close();
     assert!(panel.save_form().is_none());
+}
+
+#[test]
+fn a_right_click_on_a_preset_opens_its_menu_and_delete_wants_a_hold() {
+    let l = layout();
+    let mut panel = open_panel();
+    panel.set_presets(2, 0b10, None);
+    let (x, y) = centre(l.preset_rect(0, panel.flow()).unwrap());
+    assert_eq!(panel.input(I::SecondaryPress { x, y }, &l), None);
+    let menu = panel.snapshot().menu.expect("the menu is open");
+    assert_eq!(menu.preset, 0);
+    // The menu stays inside the panel.
+    let plate = l.menu_rect(menu.at);
+    assert!(plate.x + plate.width <= l.panel.x + l.panel.width);
+    let row = |item| centre(l.menu_row(menu.at, item));
+    // The first preset has no skin and nothing is selected: those rows do nothing.
+    let (rx, ry) = row(MenuItem::RemoveSkin);
+    assert_eq!(panel.input(I::PointerPress { x: rx, y: ry }, &l), None);
+    let (ux, uy) = row(MenuItem::Update);
+    assert_eq!(panel.input(I::PointerPress { x: ux, y: uy }, &l), None);
+    assert!(panel.snapshot().menu.is_some());
+    // The keys do nothing while it is open; Esc closes it.
+    assert_eq!(
+        panel.input(
+            I::ModHotkey {
+                column: 0,
+                index: 0
+            },
+            &l
+        ),
+        None
+    );
+    assert!(panel.snapshot().menu.is_some());
+    // Delete: held to the end it removes; let go before, nothing goes.
+    panel.set_hold_ms(200.0);
+    panel.tick(1_000);
+    let (dx, dy) = row(MenuItem::Delete);
+    panel.input(I::PointerPress { x: dx, y: dy }, &l);
+    assert_eq!(panel.tick(100_001_000), None);
+    assert!(panel.snapshot().menu.unwrap().hold > 0.4);
+    panel.input(I::PointerRelease, &l);
+    assert_eq!(panel.tick(400_000_000), None);
+    assert_eq!(panel.snapshot().menu.unwrap().hold, 0.0);
+    panel.input(I::PointerPress { x: dx, y: dy }, &l);
+    assert_eq!(
+        panel.tick(600_000_001),
+        Some(ModSelectAction::RemovePreset(0))
+    );
+    assert!(panel.snapshot().menu.is_none());
+    // Edit asks for the form; the song select fills the name in.
+    panel.input(I::SecondaryPress { x, y }, &l);
+    let (ex, ey) = row(MenuItem::Edit);
+    assert_eq!(
+        panel.input(I::PointerPress { x: ex, y: ey }, &l),
+        Some(ModSelectAction::EditPreset(0))
+    );
+    panel.edit_preset(0, "Farm");
+    assert_eq!(panel.save_form().unwrap().editing, Some(0));
+    assert_eq!(panel.save_form().unwrap().name.as_str(), "Farm");
+    // A press outside a menu closes it; Esc does too.
+    panel.close_save_form();
+    panel.input(I::SecondaryPress { x, y }, &l);
+    panel.input(I::Back, &l);
+    assert!(panel.snapshot().menu.is_none() && panel.is_open());
 }
 
 #[test]

@@ -856,6 +856,10 @@ pub struct ModMock {
     pub form_field: f32,
     pub form_segment: f32,
     pub form_button: f32,
+    /// The right-click menu of a preset: its width, padding and a row's height.
+    pub menu_width: f32,
+    pub menu_pad: f32,
+    pub menu_row: f32,
     /// The settings under a tile: padding (sides, top, bottom), a number row's and a
     /// one-line row's height, the label's size, the toggle's size.
     pub setting_pad_x: f32,
@@ -936,6 +940,9 @@ impl ModMock {
         form_field: units(36.0),
         form_segment: units(30.0),
         form_button: units(38.0),
+        menu_width: units(240.0),
+        menu_pad: units(6.0),
+        menu_row: units(34.0),
         setting_pad_x: units(14.0),
         setting_pad_top: units(6.0),
         setting_pad_bottom: units(12.0),

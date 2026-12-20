@@ -65,10 +65,17 @@ pub enum ModSelectAction {
     },
     /// The preset at this position was clicked: select its mods.
     ApplyPreset(usize),
-    /// The preset at this position was right-clicked: remove it.
+    /// The preset at this position is to go: its menu's Delete was held.
     RemovePreset(usize),
-    /// "Save current" was clicked.
+    /// The save form's Save or Enter: keep the selection as a preset, or change the preset
+    /// the form edits ([`SaveForm::editing`]).
     SavePreset,
+    /// The preset's menu: open the form on it (the song select fills its name in).
+    EditPreset(usize),
+    /// The preset's menu: drop its skin.
+    RemovePresetSkin(usize),
+    /// The preset's menu: give it the selected mods.
+    UpdatePreset(usize),
     /// "Random mods" was clicked (ADR-0242): the application picks a set among the tiles
     /// [`ModSelect::visible`] shows.
     RandomMods,
@@ -598,6 +605,34 @@ impl ModSelectLayout {
         })
     }
 
+    /// The plate of a preset menu opened at `at`, kept inside the panel.
+    pub fn menu_rect(&self, at: (f32, f32)) -> Rect {
+        let m = &self.mock;
+        let width = self.px(m.menu_width);
+        let height = self.px(2.0 * m.menu_pad + MenuItem::ALL.len() as f32 * m.menu_row);
+        let panel = self.panel;
+        Rect {
+            x: at.0.min(panel.x + panel.width - width).max(panel.x),
+            y: at.1.min(panel.y + panel.height - height).max(panel.y),
+            width,
+            height,
+        }
+    }
+
+    /// The row of `item` in a preset menu opened at `at`.
+    pub fn menu_row(&self, at: (f32, f32), item: MenuItem) -> Rect {
+        let m = &self.mock;
+        let plate = self.menu_rect(at);
+        let index = MenuItem::ALL.iter().position(|&i| i == item).unwrap_or(0);
+        let pad = self.px(m.menu_pad);
+        Rect {
+            x: plate.x + pad,
+            y: plate.y + pad + index as f32 * self.px(m.menu_row),
+            width: plate.width - 2.0 * pad,
+            height: self.px(m.menu_row),
+        }
+    }
+
     /// The column under the point (the presets as [`PRESETS_COLUMN`]).
     pub fn column_at(&self, x: f32, y: f32, flow: &Flow) -> Option<usize> {
         if self.column_rect(PRESETS_COLUMN, flow).contains(x, y) {
@@ -661,12 +696,47 @@ pub enum SaveSkin {
     Current,
 }
 
-/// The open form that keeps the current mods as a preset: the name typed so far and the
-/// skin choice.
+/// The open form that keeps the current mods as a preset, or edits a preset: the name typed
+/// so far and the skin choice.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SaveForm {
     pub name: SearchQuery,
     pub skin: SaveSkin,
+    /// The preset it edits; `None`: it keeps a new one. Editing, [`SaveSkin::Keep`] leaves
+    /// the preset's skin as it is.
+    pub editing: Option<usize>,
+}
+
+/// A row of a preset's right-click menu (ADR-0242).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuItem {
+    /// Opens the form on the preset: its name and skin.
+    Edit,
+    RemoveSkin,
+    /// Gives it the selected mods.
+    Update,
+    /// Removes it, held for the hold-to-confirm time.
+    Delete,
+}
+
+impl MenuItem {
+    pub const ALL: [MenuItem; 4] = [
+        MenuItem::Edit,
+        MenuItem::RemoveSkin,
+        MenuItem::Update,
+        MenuItem::Delete,
+    ];
+}
+
+/// An open preset menu.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PresetMenu {
+    pub preset: usize,
+    /// Where it was opened (its top left, before it is kept inside the panel).
+    pub at: (f32, f32),
+    pub hover: Option<MenuItem>,
+    /// How far Delete has been held, 0 to 1.
+    pub hold: f32,
 }
 
 /// The tiles of each column.
@@ -821,6 +891,8 @@ pub struct ModSelectSnapshot {
     pub customise: CustomisationSnapshot,
     /// The open save form, if any.
     pub save: Option<SaveForm>,
+    /// The open preset menu, if any.
+    pub menu: Option<PresetMenu>,
     /// A skin is in use that a preset can keep (not the default skin).
     pub skin_in_use: bool,
 }
@@ -855,6 +927,12 @@ pub struct ModSelect {
     customise: Customisation,
     save: Option<SaveForm>,
     skin_in_use: bool,
+    menu: Option<PresetMenu>,
+    /// When Delete was pressed in the menu; the clock the panel was last ticked at; how
+    /// long Delete is held.
+    hold_since: Option<u64>,
+    now_ns: u64,
+    hold_ns: u64,
     mock: ModMock,
 }
 
@@ -888,6 +966,10 @@ impl ModSelect {
             customise: Customisation::default(),
             save: None,
             skin_in_use: false,
+            menu: None,
+            hold_since: None,
+            now_ns: 0,
+            hold_ns: 200_000_000,
             mock: ModMock::DEFAULT,
         }
     }
@@ -920,6 +1002,7 @@ impl ModSelect {
         self.refilter();
         self.refresh_settings_height();
         self.close_save_form();
+        self.close_menu();
     }
 
     /// Whether a text box of the panel takes the typed keys: the search or the save form's
@@ -1117,7 +1200,144 @@ impl ModSelect {
             effect: self.effect,
             customise: self.customise.snapshot(),
             save: self.save,
+            menu: self.menu,
             skin_in_use: self.skin_in_use,
+        }
+    }
+
+    /// Sets how long Delete in a preset's menu is held (the hold-to-confirm setting).
+    pub fn set_hold_ms(&mut self, ms: f64) {
+        self.hold_ns = (ms.max(0.0) * 1e6) as u64;
+    }
+
+    /// Advances the hold on Delete to `now_ns`: a full hold removes the preset. Does not
+    /// allocate.
+    pub fn tick(&mut self, now_ns: u64) -> Option<ModSelectAction> {
+        self.now_ns = now_ns;
+        let (Some(since), Some(menu)) = (self.hold_since, &mut self.menu) else {
+            return None;
+        };
+        let held = now_ns.saturating_sub(since);
+        menu.hold = if self.hold_ns == 0 {
+            1.0
+        } else {
+            (held as f64 / self.hold_ns as f64).min(1.0) as f32
+        };
+        if held < self.hold_ns {
+            return None;
+        }
+        let preset = menu.preset;
+        self.close_menu();
+        Some(ModSelectAction::RemovePreset(preset))
+    }
+
+    /// Closes the preset menu.
+    pub fn close_menu(&mut self) {
+        self.menu = None;
+        self.hold_since = None;
+    }
+
+    /// Opens the form on the preset `index`, its name `name` filled in.
+    pub fn edit_preset(&mut self, index: usize, name: &str) {
+        let mut form = SaveForm {
+            editing: Some(index),
+            ..SaveForm::default()
+        };
+        for c in name.chars().take(MAX_PRESET_NAME) {
+            form.name.push(c);
+        }
+        self.save = Some(form);
+        self.flow.save_form = true;
+        self.close_menu();
+    }
+
+    /// The keys of the open preset menu: Esc closes it, every other key does nothing
+    /// while it is open. `None`: not the menu's.
+    fn menu_key(&mut self, input: SongSelectInput) -> Option<Option<ModSelectAction>> {
+        use SongSelectInput as I;
+        self.menu?;
+        match input {
+            I::Back => self.close_menu(),
+            I::PointerMove { .. }
+            | I::PointerPress { .. }
+            | I::SecondaryPress { .. }
+            | I::PointerRelease
+            | I::Scroll { .. } => return None,
+            _ => {}
+        }
+        Some(None)
+    }
+
+    /// A pointer event while the menu is open: hovers and picks its rows; a press outside
+    /// closes it.
+    fn menu_pointer(
+        &mut self,
+        input: SongSelectInput,
+        layout: &ModSelectLayout,
+    ) -> Option<Option<ModSelectAction>> {
+        use SongSelectInput as I;
+        let menu = self.menu?;
+        let item_at = |x: f32, y: f32| {
+            MenuItem::ALL
+                .into_iter()
+                .find(|&item| layout.menu_row(menu.at, item).contains(x, y))
+        };
+        match input {
+            I::PointerMove { x, y } => {
+                self.pointer = Some((x, y));
+                let hover = item_at(x, y);
+                if hover != Some(MenuItem::Delete) {
+                    self.hold_since = None;
+                }
+                if let Some(menu) = &mut self.menu {
+                    menu.hover = hover;
+                    if self.hold_since.is_none() {
+                        menu.hold = 0.0;
+                    }
+                }
+                Some(None)
+            }
+            I::PointerPress { x, y } | I::SecondaryPress { x, y } => {
+                self.pointer = Some((x, y));
+                if !layout.menu_rect(menu.at).contains(x, y) {
+                    self.close_menu();
+                    // The press goes on to what is under it, as it would without the menu,
+                    // except a right click, which only closes.
+                    return matches!(input, I::SecondaryPress { .. }).then_some(None);
+                }
+                if matches!(input, I::SecondaryPress { .. }) {
+                    return Some(None);
+                }
+                let preset = menu.preset;
+                let action = match item_at(x, y) {
+                    Some(MenuItem::Edit) => Some(ModSelectAction::EditPreset(preset)),
+                    Some(MenuItem::RemoveSkin) => {
+                        let has_skin = preset < 16 && self.flow.preset_skins >> preset & 1 != 0;
+                        has_skin.then_some(ModSelectAction::RemovePresetSkin(preset))
+                    }
+                    Some(MenuItem::Update) => (self.active.iter().any(|&a| a != 0))
+                        .then_some(ModSelectAction::UpdatePreset(preset)),
+                    Some(MenuItem::Delete) => {
+                        self.hold_since = Some(self.now_ns);
+                        return Some(None);
+                    }
+                    None => return Some(None),
+                };
+                if action.is_some() {
+                    self.close_menu();
+                }
+                Some(action)
+            }
+            I::PointerRelease => {
+                // Let go before the hold filled: nothing goes.
+                self.hold_since = None;
+                if let Some(menu) = &mut self.menu {
+                    menu.hold = 0.0;
+                }
+                Some(None)
+            }
+            I::Scroll { .. } => Some(None),
+            _ => None,
         }
     }
 
@@ -1176,7 +1396,12 @@ impl ModSelect {
             }
             I::Left => form.skin = SaveSkin::Keep,
             I::Right if self.skin_in_use => form.skin = SaveSkin::Current,
-            I::Activate => return Some(Some(ModSelectAction::SavePreset)),
+            // A preset needs the name the player gives it.
+            I::Activate => {
+                return Some(
+                    (!form.name.as_str().trim().is_empty()).then_some(ModSelectAction::SavePreset),
+                );
+            }
             I::Back => self.close_save_form(),
             // The letters and the space type (as text) while the form is open.
             I::ModHotkey { .. } | I::Space | I::Right | I::Up | I::Down => {}
@@ -1349,6 +1574,12 @@ impl ModSelect {
         if let Some(taken) = self.search_key(input) {
             return taken;
         }
+        if let Some(taken) = self.menu_key(input) {
+            return taken;
+        }
+        if let Some(taken) = self.menu_pointer(input, layout) {
+            return taken;
+        }
         if let Some(taken) = self.save_key(input) {
             return taken;
         }
@@ -1453,7 +1684,10 @@ impl ModSelect {
                         self.close_save_form();
                         None
                     }
-                    ModHover::SaveConfirm => Some(ModSelectAction::SavePreset),
+                    ModHover::SaveConfirm => self
+                        .save
+                        .filter(|form| !form.name.as_str().trim().is_empty())
+                        .map(|_| ModSelectAction::SavePreset),
                     ModHover::SaveName => None,
                     ModHover::Deselect => Some(ModSelectAction::DeselectAll),
                     ModHover::Random => Some(ModSelectAction::RandomMods),
@@ -1466,7 +1700,16 @@ impl ModSelect {
                     ModHover::Tile(column, index) | ModHover::Gear(column, index) => {
                         self.settings_of(column, index)
                     }
-                    ModHover::Preset(row) => Some(ModSelectAction::RemovePreset(row)),
+                    ModHover::Preset(row) => {
+                        self.menu = Some(PresetMenu {
+                            preset: row,
+                            at: (x, y),
+                            hover: None,
+                            hold: 0.0,
+                        });
+                        self.hold_since = None;
+                        None
+                    }
                     _ => None,
                 }
             }

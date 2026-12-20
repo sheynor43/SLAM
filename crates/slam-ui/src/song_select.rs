@@ -55,10 +55,11 @@ pub use filter_view::{COUNT_MARK, FilterLabels, measure_filter_boxes};
 pub use info_panel::measure_chip_rows;
 pub use mod_select::{
     CustomisationLayout, CustomisationSnapshot, CustomisationState, Flow, MAX_CHOICES,
-    MAX_PRESET_NAME, MAX_PRESETS, MAX_SETTING_ROWS, ModColumns, ModEffect, ModHover, ModSelect,
-    ModSelectAction, ModSelectLayout, ModSelectSnapshot, MultiplierTone, PresetEntry, SaveForm,
-    SaveFormParts, SaveSkin, SettingRow, SettingRowKind, SettingValue, TileBlockers, TileDetail,
-    TileDetails, TileFlags, TileMeasure, TileMultipliers, column_counts, push_multiplier,
+    MAX_PRESET_NAME, MAX_PRESETS, MAX_SETTING_ROWS, MenuItem, ModColumns, ModEffect, ModHover,
+    ModSelect, ModSelectAction, ModSelectLayout, ModSelectSnapshot, MultiplierTone, PresetEntry,
+    PresetMenu, SaveForm, SaveFormParts, SaveSkin, SettingRow, SettingRowKind, SettingValue,
+    TileBlockers, TileDetail, TileDetails, TileFlags, TileMeasure, TileMultipliers, column_counts,
+    push_multiplier,
 };
 pub use mod_view::{ModPanelLabels, measure_mod_select};
 pub use search_edit::SearchMeasure;
@@ -294,10 +295,15 @@ pub enum SongSelectAction {
     },
     /// The preset at this position was clicked: select its mods.
     ApplyPreset(usize),
-    /// The preset at this position was right-clicked: remove it.
+    /// The preset at this position is to go (its menu's Delete was held).
     RemovePreset(usize),
-    /// "Save current" was clicked: save the selected mods as a preset.
+    /// The save form's Save: keep the selected mods as a preset, or change the preset the
+    /// form edits ([`ModSelect::save_form`]).
     PinPreset,
+    /// The preset's menu: drop its skin (ADR-0242).
+    RemovePresetSkin(usize),
+    /// The preset's menu: give it the selected mods.
+    UpdatePreset(usize),
     /// The settings of a mod tile were asked for (its gear, a right click, Tab): select the
     /// mod if it is not, give its rows and open them under the tile (ADR-0242).
     ModSettings {
@@ -1862,10 +1868,17 @@ impl SongSelect {
             if let I::PointerMove { x, y } | I::PointerPress { x, y } = input {
                 self.pointer = Some((x, y));
             }
-            return self
-                .mods
-                .input(input, &layout.mods)
-                .map(|action| match action {
+            let action = self.mods.input(input, &layout.mods);
+            // The form on a preset opens here, with the name the preset has.
+            if let Some(ModSelectAction::EditPreset(row)) = action {
+                let name = self.presets.get(row).map_or("", |p| p.name.as_str());
+                if row < self.presets.len() {
+                    self.mods.edit_preset(row, name);
+                }
+                return None;
+            }
+            return action.and_then(|action| {
+                Some(match action {
                     ModSelectAction::Toggle { column, index } => {
                         SongSelectAction::ToggleMod { column, index }
                     }
@@ -1883,7 +1896,14 @@ impl SongSelect {
                     ModSelectAction::RemovePreset(row) => SongSelectAction::RemovePreset(row),
                     ModSelectAction::SavePreset => SongSelectAction::PinPreset,
                     ModSelectAction::RandomMods => SongSelectAction::RandomMods,
-                });
+                    ModSelectAction::RemovePresetSkin(row) => {
+                        SongSelectAction::RemovePresetSkin(row)
+                    }
+                    ModSelectAction::UpdatePreset(row) => SongSelectAction::UpdatePreset(row),
+                    // Handled above.
+                    ModSelectAction::EditPreset(_) => return None,
+                })
+            });
         }
         let loading = self.status == SongSelectStatus::Loading;
         if input == I::Back {

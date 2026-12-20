@@ -185,6 +185,13 @@ fn labels() -> SongSelectLabels {
             form_default_skin: "Default skin".into(),
             form_cancel: "Cancel".into(),
             form_save: "Save".into(),
+            form_edit_title: "Edit preset".into(),
+            menu: [
+                "Edit\u{2026}".into(),
+                "Remove skin".into(),
+                "Update with current mods".into(),
+                "Delete (hold)".into(),
+            ],
             effect: [
                 "Stars".into(),
                 "AR / OD".into(),

@@ -3444,16 +3444,20 @@ fn the_panel_saves_applies_and_removes_mod_presets() {
     // the current preset.
     preset_click(&mut s, &mut snap, 2, 0, MouseButton::Left);
     assert!(song_view(&snap).mods.save.is_some());
+    // Without a name Enter keeps nothing; with one it keeps the preset.
     s.tick(at(2), &[key(KEY_ENTER)], &mut snap);
+    assert!(presets_of(&s).is_empty());
+    s.tick(at(2), &[text("Fast"), key(KEY_ENTER)], &mut snap);
     assert!(song_view(&snap).mods.save.is_none());
-    assert_eq!(presets_of(&s), ["DT"]);
+    assert_eq!(presets_of(&s), ["Fast | DT"]);
     assert!(s.take_save_request().is_some());
     assert_eq!(song_view(&snap).presets[0].mods, "DT");
+    assert_eq!(song_view(&snap).presets[0].name, "Fast");
     assert_eq!(song_view(&snap).mods.current_preset, Some(0));
     // The same mods again are not kept twice.
     preset_click(&mut s, &mut snap, 3, 1, MouseButton::Left);
-    s.tick(at(3), &[key(KEY_ENTER)], &mut snap);
-    assert_eq!(presets_of(&s), ["DT"]);
+    s.tick(at(3), &[text("Again"), key(KEY_ENTER)], &mut snap);
+    assert_eq!(presets_of(&s), ["Fast | DT"]);
     // Backspace deselects; applying the preset selects its mods again.
     s.tick(at(4), &[key(KEY_BACKSPACE)], &mut snap);
     assert!(acronyms(&s).is_empty());
@@ -3463,14 +3467,80 @@ fn the_panel_saves_applies_and_removes_mod_presets() {
     s.tick(at(6), &[key(KEY_LEFT_CTRL), key(KEY_UP)], &mut snap);
     s.tick(at(7), &[key_up(KEY_LEFT_CTRL)], &mut snap);
     preset_click(&mut s, &mut snap, 8, 1, MouseButton::Left);
-    s.tick(at(8), &[key(KEY_ENTER)], &mut snap);
+    s.tick(at(8), &[text("Faster"), key(KEY_ENTER)], &mut snap);
     assert_eq!(presets_of(&s).len(), 2);
-    assert!(presets_of(&s)[1].starts_with("DT(speed_change="));
-    // Right click removes.
+    assert!(presets_of(&s)[1].starts_with("Faster | DT(speed_change="));
+    // A right click opens the preset's menu; Delete held to the end removes it.
     preset_click(&mut s, &mut snap, 9, 0, MouseButton::Right);
+    assert_eq!(presets_of(&s).len(), 2);
+    let menu = song_view(&snap).mods.menu.expect("the menu is open");
+    let [x, y] = s
+        .song_layout
+        .mods
+        .menu_row(menu.at, slam_ui::song_select::MenuItem::Delete)
+        .centre();
+    s.tick(
+        at(10),
+        &[
+            mouse(InputKind::MouseMove { x, y }),
+            button_press(MouseButton::Left, true),
+        ],
+        &mut snap,
+    );
+    s.tick(at(11), &[], &mut snap);
+    assert_eq!(presets_of(&s).len(), 2, "not held long enough yet");
+    s.tick(at(11) + 400_000_000, &[], &mut snap);
     assert_eq!(presets_of(&s).len(), 1);
-    assert!(presets_of(&s)[0].starts_with("DT(speed_change="));
+    assert!(presets_of(&s)[0].starts_with("Faster | DT(speed_change="));
     assert_eq!(song_view(&snap).presets.len(), 1);
+    assert!(song_view(&snap).mods.menu.is_none());
+}
+
+#[test]
+fn the_preset_menu_edits_drops_the_skin_and_updates_the_mods() {
+    use slam_ui::song_select::MenuItem;
+    let (mut s, mut snap, _producer) = in_song_select();
+    s.rows.swap_skins(&mut vec!["Rafis".to_owned()]);
+    s.settings.song_select.mod_presets = vec!["Farm | HD DT | skin=Rafis".to_owned()];
+    s.sync_presets();
+    s.tick(at(1), &[key(KEY_F1), key(KEY_A)], &mut snap);
+    let pick = |s: &mut ShellState, snap: &mut ShellSnapshot, n: u64, item: MenuItem| {
+        preset_click(s, snap, n, 0, MouseButton::Right);
+        let menu = song_view(snap).mods.menu.expect("the menu is open");
+        let [x, y] = s.song_layout.mods.menu_row(menu.at, item).centre();
+        s.tick(
+            at(n),
+            &[
+                mouse(InputKind::MouseMove { x, y }),
+                button_press(MouseButton::Left, true),
+                button_press(MouseButton::Left, false),
+            ],
+            snap,
+        );
+    };
+    // Edit: the form opens with the name; a new name keeps the mods and the skin.
+    pick(&mut s, &mut snap, 2, MenuItem::Edit);
+    let form = song_view(&snap).mods.save.expect("the form is open");
+    assert_eq!(form.name.as_str(), "Farm");
+    assert_eq!(form.editing, Some(0));
+    s.tick(
+        at(3),
+        &[key(KEY_BACKSPACE), text("ming"), key(KEY_ENTER)],
+        &mut snap,
+    );
+    assert_eq!(presets_of(&s), ["Farming | HD DT | skin=Rafis"]);
+    // Update with the selected mods (Hard Rock): the name and the skin stay.
+    pick(&mut s, &mut snap, 4, MenuItem::Update);
+    assert_eq!(presets_of(&s), ["Farming | HR | skin=Rafis"]);
+    // Remove the skin.
+    pick(&mut s, &mut snap, 5, MenuItem::RemoveSkin);
+    assert_eq!(presets_of(&s), ["Farming | HR"]);
+    assert!(song_view(&snap).mods.menu.is_none());
+    // Esc closes an open menu without leaving the panel.
+    preset_click(&mut s, &mut snap, 6, 0, MouseButton::Right);
+    s.tick(at(7), &[key(KEY_ESCAPE)], &mut snap);
+    assert!(song_view(&snap).mods.menu.is_none());
+    assert!(song_view(&snap).mods.open);
 }
 
 #[test]

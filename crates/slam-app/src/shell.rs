@@ -4033,6 +4033,14 @@ impl ShellState {
                             self.pin_preset();
                             None
                         }
+                        Some(SongSelectAction::RemovePresetSkin(index)) => {
+                            self.remove_preset_skin(index);
+                            None
+                        }
+                        Some(SongSelectAction::UpdatePreset(index)) => {
+                            self.update_preset(index);
+                            None
+                        }
                         Some(SongSelectAction::ModSettings { column, index }) => {
                             self.show_mod_settings(column, index);
                             None
@@ -4165,6 +4173,14 @@ impl ShellState {
         self.refit_song_filters();
         self.refit_mod_panel();
         self.sync_skin_in_use();
+        // Delete in a preset's menu, held to the end, removes it (ADR-0242).
+        let hold_ms = self.live_settings().gameplay.hold_to_confirm_ms;
+        let mods = self.song_select.mods_mut();
+        mods.set_hold_ms(hold_ms);
+        if let Some(slam_ui::song_select::ModSelectAction::RemovePreset(index)) = mods.tick(now_ns)
+        {
+            self.remove_preset(index);
+        }
         self.song_select.tick(now_ns, &self.song_layout);
         self.sync_song_search();
         // The star thread calculates what is in view first (ADR-0134).
@@ -7252,7 +7268,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         },
                     );
                     // The mod panel over the list's texts (ADR-0152).
-                    // The floating mod settings over the panel (ADR-0177).
+                    // A preset's menu over the panel (ADR-0242).
                     // The corner logo over the list's texts (ADR-0186).
                     let splits = [split.logo, split.panel, split.popup];
                     for (shapes_at, text_at) in splits.into_iter().flatten() {

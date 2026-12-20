@@ -132,6 +132,13 @@ pub fn mod_panel_labels(localizer: &Localizer) -> slam_ui::song_select::ModPanel
         form_default_skin: text("song-select-mods-form-default-skin"),
         form_cancel: text("song-select-mods-form-cancel"),
         form_save: text("song-select-mods-form-save"),
+        form_edit_title: text("song-select-mods-form-edit-title"),
+        menu: [
+            text("song-select-mods-menu-edit"),
+            text("song-select-mods-menu-remove-skin"),
+            text("song-select-mods-menu-update"),
+            text("song-select-mods-menu-delete"),
+        ],
         effect: [
             text("song-select-mods-effect-stars"),
             text("song-select-mods-effect-ar-od"),
