@@ -1,32 +1,44 @@
-//! The mod select panel of the song select: columns of mod tiles the player toggles with the
-//! keyboard or the mouse. The panel knows only acronyms and an active flag per mod; the
+//! The mod select panel of the song select in the slam style (ADR-0242, ADR-0210): a title
+//! row with the mod search and what the mods do to the beatmap, a column of presets, columns
+//! of mod tiles by type (ADR-0152) and a bottom row with "deselect all" and "random mods".
+//!
+//! The panel knows acronyms, flags and what the application tells it of each tile; the
 //! application owns the mod set, decides what a toggle does (incompatible mods drop out) and
 //! writes the result back with [`ModSelect::set_active`], as lazer's overlay does with an
 //! external selection.
 
-use super::SongSelectInput;
+use std::sync::Arc;
+
+use super::{SearchQuery, SongSelectInput};
 use crate::menu::Rect;
-use crate::theme::Theme;
+use crate::theme::{ModMock, Theme};
 
 mod settings;
 
 pub use settings::{
     Customisation, CustomisationLayout, CustomisationSnapshot, CustomisationState, MAX_CHOICES,
-    MAX_SETTING_ROWS, SettingRow, SettingRowKind, SettingValue,
+    MAX_SETTING_ROWS, SettingRow, SettingRowKind, SettingValue, settings_height,
 };
 
-/// Columns of the panel, lazer's: difficulty reduction, difficulty increase, automation,
+/// Columns of mods, lazer's: difficulty reduction, difficulty increase, automation,
 /// conversion, fun (ADR-0152). A column without mods is not shown.
 pub const MAX_COLUMNS: usize = 5;
-/// Most tiles of a column; the active flags of a column are a `u16`.
+/// Most tiles of a column; the flags of a column are a `u16`.
 pub const MAX_COLUMN_MODS: usize = 16;
 /// The first columns have keyboard hotkeys, as in lazer; conversion and fun do not.
 pub const HOTKEY_COLUMNS: usize = 3;
+/// Most presets the presets column holds (ADR-0242).
+pub const MAX_PRESETS: usize = 12;
+/// The index of the presets column among the scrolled columns (after the mod columns).
+pub const PRESETS_COLUMN: usize = MAX_COLUMNS;
 
 /// The acronyms of each column, in display order.
 pub type ModColumns = [&'static [&'static str]; MAX_COLUMNS];
 
-/// What the panel asks the application to do; the application then reports the new flags.
+/// A flag per tile: bit `i` of column `c` for the tile `i` of that column.
+pub type TileFlags = [u16; MAX_COLUMNS];
+
+/// What the panel asks the application to do; the application then reports the new state.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ModSelectAction {
     /// The tile `index` of `column` was toggled.
@@ -35,152 +47,246 @@ pub enum ModSelectAction {
         index: usize,
     },
     DeselectAll,
-    /// The tile `index` of `column` was right-clicked at `x`, `y`: the application shows
-    /// that mod's settings there ([`ModSelect::open_customisation_at`]).
+    /// The settings of the tile `index` of `column` are asked for (its gear, a right click,
+    /// Tab): the application selects the mod if it is not, gives its rows
+    /// ([`ModSelect::set_setting_rows`]) and opens them ([`ModSelect::open_settings`]).
     Settings {
         column: usize,
         index: usize,
-        x: f32,
-        y: f32,
     },
-    /// The settings panel changed the row `row` it was given.
+    /// The open settings changed the row `row` they were given.
     SetSetting {
         row: usize,
         value: SettingValue,
     },
-    /// The settings panel resets the row `row` to its default.
+    /// The open settings reset the row `row` to its default.
     ResetSetting {
         row: usize,
     },
+    /// The preset at this position was clicked: select its mods.
+    ApplyPreset(usize),
+    /// The preset at this position was right-clicked: remove it.
+    RemovePreset(usize),
+    /// "Save current" was clicked.
+    SavePreset,
+    /// "Random mods" was clicked (ADR-0242): the application picks a set among the tiles
+    /// [`ModSelect::visible`] shows.
+    RandomMods,
 }
 
-/// Where the panel's texts and tiles are: a function of the window size, the theme and
-/// which columns have mods ([`ModSelectLayout::place`]), shared by hit testing (update) and
-/// drawing.
+/// What the panel measures of its texts, which only the side with fonts can: both the
+/// application and the view measure them alike ([`measure`](super::measure_mod_select)), so
+/// that hit testing and drawing agree.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TileMeasure {
+    /// Height of each tile's name and wrapped description, in pixels.
+    pub text: [[f32; MAX_COLUMN_MODS]; MAX_COLUMNS],
+    /// Height of the line that names what a tile is incompatible with.
+    pub reason: f32,
+    /// Width of the title, which the search box follows.
+    pub title: f32,
+    /// Widths of the bottom row's buttons: "deselect all" (with its key) and "random mods".
+    pub buttons: [f32; 2],
+}
+
+impl Default for TileMeasure {
+    fn default() -> TileMeasure {
+        TileMeasure {
+            text: [[0.0; MAX_COLUMN_MODS]; MAX_COLUMNS],
+            reason: 0.0,
+            title: 0.0,
+            buttons: [0.0; 2],
+        }
+    }
+}
+
+/// What changes where the tiles stand: which show (the search), which carry the
+/// incompatibility line, the open settings, the columns' scroll and the presets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flow {
+    pub visible: TileFlags,
+    pub blocked: TileFlags,
+    /// The tile the settings hang under, and their height in [`ModMock`] units.
+    pub settings: Option<(usize, usize, f32)>,
+    /// Pixels each column is scrolled by: the mod columns, then the presets
+    /// ([`PRESETS_COLUMN`]).
+    pub scroll: [f32; MAX_COLUMNS + 1],
+    pub presets: usize,
+    /// The presets that keep a skin: they have a second line (ADR-0242).
+    pub preset_skins: u16,
+}
+
+impl Default for Flow {
+    fn default() -> Flow {
+        Flow {
+            visible: [u16::MAX; MAX_COLUMNS],
+            blocked: [0; MAX_COLUMNS],
+            settings: None,
+            scroll: [0.0; MAX_COLUMNS + 1],
+            presets: 0,
+            preset_skins: 0,
+        }
+    }
+}
+
+/// Where the panel's parts are: a function of the window size, the theme, which columns have
+/// mods ([`ModSelectLayout::place`]) and the texts' measures ([`ModSelectLayout::fit`]),
+/// shared by hit testing (update) and drawing. Tiles depend on the [`Flow`] too.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ModSelectLayout {
+    pub scale: f32,
+    /// The panel's area: from its top to the window's bottom.
+    pub panel: Rect,
+    /// The title, the search box and the room right of them for the effect chips.
     pub title: Rect,
-    /// The columns' headers, in their colours; a column not shown has an empty one.
-    pub column_titles: [Rect; MAX_COLUMNS],
+    pub search: Rect,
+    pub effect: Rect,
+    /// The bottom row's buttons and the key hints at its right.
+    pub deselect: Rect,
+    pub random: Rect,
     pub hint: Rect,
-    /// The settings panel, as it stands before the player places it.
-    pub customise: CustomisationLayout,
-    /// Left edge of each column.
+    /// The presets column's plate, header to the bottom of the room the columns have.
+    pub presets: Rect,
+    /// The mod columns' left edges and width, which show.
     column_x: [f32; MAX_COLUMNS],
-    /// Which columns are shown: those with tiles.
+    pub column_width: f32,
     shown: [bool; MAX_COLUMNS],
-    /// The tiles in each column, from the last [`ModSelectLayout::place`].
     counts: [usize; MAX_COLUMNS],
+    /// Top of the columns and the lowest their plates reach.
+    columns_top: f32,
+    columns_bottom: f32,
     width: f32,
     margin: f32,
-    max_tile_width: f32,
-    tile_width: f32,
-    gap: f32,
-    /// Where the columns hang: right under the title.
-    min_top: f32,
-    /// Top and bottom of the tallest column, set by [`ModSelectLayout::place`].
-    top: f32,
-    bottom: f32,
-    header_height: f32,
-    pad: f32,
-    tiles_top: f32,
-    tile_height: f32,
-    pitch: f32,
+    pub measure: TileMeasure,
+    pub mock: ModMock,
 }
 
 impl ModSelectLayout {
     /// The layout with every column shown; [`ModSelectLayout::place`] hides the empty ones.
-    /// The columns hang under the header, as lazer's (ADR-0152).
     pub fn new(width: f32, height: f32, theme: &Theme) -> ModSelectLayout {
         let scale = theme.scale(height);
-        let margin = theme.song_margin * scale;
-        let gap = theme.mod_column_gap * scale;
-        // Under the toolbar (ADR-0168), above the footer (ADR-0175, ADR-0177).
-        let title = Rect {
-            x: margin,
-            y: (theme.toolbar_extent() + theme.song_top_gap) * scale,
-            width: width - 2.0 * margin,
-            height: theme.song_header_height * scale,
+        let m = theme.mod_mock;
+        let margin = m.margin * scale;
+        // Under the toolbar (ADR-0168), with the song's header seen above.
+        let top = m.top.max(theme.toolbar_extent() + m.title_top) * scale;
+        let panel = Rect {
+            x: 0.0,
+            y: top,
+            width,
+            height: (height - top).max(0.0),
         };
-        let label_height = theme.song_detail_size * scale * 1.5;
-        let header_height = theme.mod_column_header_height * scale;
-        let pad = theme.mod_column_pad * scale;
-        let footer_top = height - theme.footer_height * scale;
-        let hint = Rect {
-            x: margin,
-            y: footer_top - margin / 2.0 - label_height,
-            width: width - 2.0 * margin,
-            height: label_height,
-        };
-        let min_top = (height * theme.mod_panel_top).max(title.y + title.height + margin);
-        let (top, bottom) = (min_top, min_top + header_height);
+        let bar_height = m.bar_height * scale;
+        let bar_y = height - m.bottom * scale - bar_height;
+        let columns_top = top + m.columns_top * scale;
         let mut layout = ModSelectLayout {
-            title,
-            column_titles: [Rect::default(); MAX_COLUMNS],
-            hint,
-            customise: CustomisationLayout::new(width, height, theme),
+            scale,
+            panel,
+            title: Rect {
+                x: margin,
+                y: top + m.title_top * scale,
+                width: 0.0,
+                height: m.title_height * scale,
+            },
+            search: Rect::default(),
+            effect: Rect::default(),
+            deselect: Rect {
+                x: margin,
+                y: bar_y,
+                width: 0.0,
+                height: bar_height,
+            },
+            random: Rect {
+                y: bar_y,
+                height: bar_height,
+                ..Rect::default()
+            },
+            hint: Rect {
+                x: margin,
+                y: bar_y,
+                width: width - 2.0 * margin,
+                height: bar_height,
+            },
+            presets: Rect::default(),
             column_x: [0.0; MAX_COLUMNS],
-            shown: [false; MAX_COLUMNS],
-            counts: [0; MAX_COLUMNS],
+            column_width: 0.0,
+            shown: [true; MAX_COLUMNS],
+            counts: [1; MAX_COLUMNS],
+            columns_top,
+            // The columns stop above the bottom row, as far from it as the row from the
+            // window's edge.
+            columns_bottom: (bar_y - m.bottom * scale).max(columns_top),
             width,
             margin,
-            max_tile_width: theme.mod_tile_width * scale,
-            tile_width: theme.mod_tile_width * scale,
-            gap,
-            min_top,
-            top,
-            bottom,
-            header_height,
-            pad,
-            tiles_top: min_top + header_height + pad,
-            tile_height: theme.mod_tile_height * scale,
-            pitch: theme.mod_tile_pitch * scale,
+            measure: TileMeasure::default(),
+            mock: m,
         };
+        layout.fit(&TileMeasure::default());
         layout.place([1; MAX_COLUMNS]);
         layout
     }
 
-    /// Shows the columns with tiles (`counts` per column), centred in the window and narrowed
-    /// to fit it. Does not allocate.
-    pub fn place(&mut self, counts: [usize; MAX_COLUMNS]) {
-        // The columns are as tall as their content and hang right under the header, as in
-        // lazer's overlay; the room under them stays free.
-        self.counts = counts;
-        let tallest = counts.iter().copied().max().unwrap_or(0);
-        let content = self.column_height(tallest);
-        self.top = self.min_top;
-        self.bottom = self.top + content;
-        self.tiles_top = self.top + self.header_height + self.pad;
-        let shown = counts.iter().filter(|&&n| n > 0).count();
-        let gaps = self.gap * shown.saturating_sub(1) as f32;
-        let room = self.width - 2.0 * self.margin - gaps;
-        self.tile_width = if shown == 0 {
-            self.max_tile_width
-        } else {
-            self.max_tile_width
-                .min(room / shown as f32 - 2.0 * self.pad)
-                .max(0.0)
+    /// Takes the measures of the texts: the search box follows the title, the buttons are as
+    /// wide as their texts, the tiles as tall as theirs.
+    pub fn fit(&mut self, measure: &TileMeasure) {
+        let s = self.scale;
+        let m = self.mock;
+        self.measure = *measure;
+        self.title.width = measure.title;
+        let search_height = m.search_height * s;
+        self.search = Rect {
+            x: self.title.x + measure.title + m.title_gap * s,
+            y: self.title.y + (self.title.height - search_height) / 2.0,
+            width: m.search_width * s,
+            height: search_height,
         };
-        let column_width = self.tile_width + 2.0 * self.pad;
-        let total = column_width * shown as f32 + gaps;
-        let left = (self.width - total) / 2.0;
-        let mut slot = 0;
+        let effect_x = self.search.x + self.search.width + m.title_gap * s;
+        self.effect = Rect {
+            x: effect_x,
+            y: self.title.y,
+            width: (self.width - self.margin - effect_x).max(0.0),
+            height: self.title.height,
+        };
+        let button = |text: f32| text + 2.0 * m.bar_pad * s;
+        self.deselect.width = button(measure.buttons[0]);
+        self.random = Rect {
+            x: self.deselect.x + self.deselect.width + m.bar_gap * s,
+            width: button(measure.buttons[1]),
+            ..self.deselect
+        };
+    }
+
+    /// Shows the columns with tiles (`counts` per column) right of the presets, as wide as
+    /// the window lets them, the group centred. Does not allocate.
+    pub fn place(&mut self, counts: [usize; MAX_COLUMNS]) {
+        let s = self.scale;
+        let m = self.mock;
+        self.counts = counts.map(|c| c.min(MAX_COLUMN_MODS));
+        let shown = counts.iter().filter(|&&n| n > 0).count();
+        let gap = m.column_gap * s;
+        let preset_width = m.preset_width * s;
+        let room = (self.width - 2.0 * self.margin - preset_width - gap * shown as f32).max(0.0);
+        self.column_width = if shown == 0 {
+            m.column_max * s
+        } else {
+            (room / shown as f32).min(m.column_max * s)
+        };
+        let total = preset_width + shown as f32 * (self.column_width + gap);
+        let left = ((self.width - total) / 2.0).max(self.margin.min(self.width - total));
+        self.presets = Rect {
+            x: left,
+            y: self.columns_top,
+            width: preset_width,
+            height: self.columns_bottom - self.columns_top,
+        };
+        let mut x = left + preset_width + gap;
         for (column, &count) in counts.iter().enumerate() {
             self.shown[column] = count > 0;
             if count == 0 {
                 self.column_x[column] = 0.0;
-                self.column_titles[column] = Rect::default();
                 continue;
             }
-            let x = left + slot as f32 * (column_width + self.gap);
-            slot += 1;
             self.column_x[column] = x;
-            self.column_titles[column] = Rect {
-                x,
-                y: self.top,
-                width: column_width,
-                height: self.header_height,
-            };
+            x += self.column_width + gap;
         }
     }
 
@@ -189,57 +295,266 @@ impl ModSelectLayout {
         self.shown.get(column).copied().unwrap_or(false)
     }
 
-    /// Height of a column plate holding `count` tiles: its header, the tiles and the padding.
-    fn column_height(&self, count: usize) -> f32 {
-        if count == 0 {
-            return self.header_height;
-        }
-        self.header_height
-            + self.pad
-            + (count - 1) as f32 * self.pitch
-            + self.tile_height
-            + self.pad
+    /// The tiles of `column` the layout was placed for.
+    pub fn count(&self, column: usize) -> usize {
+        self.counts.get(column).copied().unwrap_or(0)
     }
 
-    /// The plate of `column` holding `count` tiles, from the top of its header down to its
-    /// last tile and a padding.
-    pub fn column_rect(&self, column: usize, count: usize) -> Rect {
-        let height = self.column_height(count);
+    fn px(&self, units: f32) -> f32 {
+        units * self.scale
+    }
+
+    /// The most room a column's plate takes: from the columns' top to their bottom.
+    pub fn column_room(&self, column: usize) -> Rect {
+        if column == PRESETS_COLUMN {
+            return self.presets;
+        }
         Rect {
             x: self.column_x[column.min(MAX_COLUMNS - 1)],
-            y: self.top,
-            width: self.tile_width + 2.0 * self.pad,
-            height,
+            y: self.columns_top,
+            width: self.column_width,
+            height: self.columns_bottom - self.columns_top,
         }
     }
 
-    /// The bottom of the tallest column plate.
-    pub fn content_bottom(&self) -> f32 {
-        self.bottom
-    }
-
-    /// The tile `index` of `column`.
-    pub fn tile_rect(&self, column: usize, index: usize) -> Rect {
+    /// The column's header: the colour bar and the title.
+    pub fn column_header(&self, column: usize) -> Rect {
         Rect {
-            x: self.column_x[column.min(MAX_COLUMNS - 1)] + self.pad,
-            y: self.tiles_top + index as f32 * self.pitch,
-            width: self.tile_width,
-            height: self.tile_height,
+            height: self.px(self.mock.column_header),
+            ..self.column_room(column)
         }
     }
 
-    /// The tile under the point, with `counts` tiles in each column.
-    pub fn tile_at(&self, x: f32, y: f32, counts: [usize; MAX_COLUMNS]) -> Option<(usize, usize)> {
-        let offset = y - self.tiles_top;
-        if offset < 0.0 {
+    /// Where the column's tiles scroll: under its header, above its bottom padding.
+    pub fn column_clip(&self, column: usize) -> Rect {
+        let room = self.column_room(column);
+        let top = self.px(self.mock.column_header);
+        Rect {
+            y: room.y + top,
+            height: (room.height - top).max(0.0),
+            ..room
+        }
+    }
+
+    /// The height of the tile `index` of `column`, with the incompatibility line or not.
+    pub fn tile_height(&self, column: usize, index: usize, blocked: bool) -> f32 {
+        let m = &self.mock;
+        let text = self
+            .measure
+            .text
+            .get(column)
+            .and_then(|c| c.get(index))
+            .copied()
+            .unwrap_or(0.0);
+        let reason = if blocked {
+            self.px(m.tile_row_gap) + self.measure.reason
+        } else {
+            0.0
+        };
+        self.px(2.0 * m.tile_pad_y) + (text + reason).max(self.px(m.tile_square))
+    }
+
+    /// The height of the column's content as the flow stands: its tiles, their gaps, the
+    /// open settings and the padding.
+    pub fn content_height(&self, column: usize, flow: &Flow) -> f32 {
+        let m = &self.mock;
+        if column == PRESETS_COLUMN {
+            let rows = flow.presets.min(MAX_PRESETS);
+            return self.preset_top(rows, flow)
+                + self.px(m.preset_save_height + m.column_pad_bottom);
+        }
+        let mut height = self.px(m.column_pad_top + m.column_pad_bottom);
+        let mut any = false;
+        for index in 0..self.count(column) {
+            if flow.visible[column] >> index & 1 == 0 {
+                continue;
+            }
+            if any {
+                height += self.px(m.tile_gap);
+            }
+            any = true;
+            height += self.tile_height(column, index, flow.blocked[column] >> index & 1 != 0);
+            if let Some((c, i, settings)) = flow.settings
+                && (c, i) == (column, index)
+            {
+                height += self.px(settings);
+            }
+        }
+        height
+    }
+
+    /// The farthest the column scrolls: its content past its room.
+    pub fn max_scroll(&self, column: usize, flow: &Flow) -> f32 {
+        (self.content_height(column, flow) - self.column_clip(column).height).max(0.0)
+    }
+
+    /// The column's plate: its header and as much of its content as fits.
+    pub fn column_rect(&self, column: usize, flow: &Flow) -> Rect {
+        let room = self.column_room(column);
+        let header = self.px(self.mock.column_header);
+        Rect {
+            height: (header + self.content_height(column, flow)).min(room.height),
+            ..room
+        }
+    }
+
+    /// Whether some tile of the column shows.
+    pub fn has_visible(&self, column: usize, flow: &Flow) -> bool {
+        column < MAX_COLUMNS
+            && self.is_shown(column)
+            && (0..self.count(column)).any(|i| flow.visible[column] >> i & 1 != 0)
+    }
+
+    /// The tile `index` of `column` as the flow places it (scrolled; draw it clipped to
+    /// [`ModSelectLayout::column_clip`]); `None` when it does not show.
+    pub fn tile_rect(&self, column: usize, index: usize, flow: &Flow) -> Option<Rect> {
+        if column >= MAX_COLUMNS
+            || !self.is_shown(column)
+            || index >= self.count(column)
+            || flow.visible[column] >> index & 1 == 0
+        {
             return None;
         }
-        let index = (offset / self.pitch).floor() as usize;
+        let m = &self.mock;
+        let clip = self.column_clip(column);
+        let mut y = clip.y + self.px(m.column_pad_top) - flow.scroll[column];
+        for i in 0..index {
+            if flow.visible[column] >> i & 1 == 0 {
+                continue;
+            }
+            y += self.tile_height(column, i, flow.blocked[column] >> i & 1 != 0)
+                + self.px(m.tile_gap);
+            if let Some((c, at, settings)) = flow.settings
+                && (c, at) == (column, i)
+            {
+                y += self.px(settings);
+            }
+        }
+        let pad = self.px(m.column_pad);
+        Some(Rect {
+            x: clip.x + pad,
+            y,
+            width: (clip.width - 2.0 * pad).max(0.0),
+            height: self.tile_height(column, index, flow.blocked[column] >> index & 1 != 0),
+        })
+    }
+
+    /// The open settings' area, right under their tile.
+    pub fn settings_rect(&self, flow: &Flow) -> Option<Rect> {
+        let (column, index, height) = flow.settings?;
+        let tile = self.tile_rect(column, index, flow)?;
+        Some(Rect {
+            y: tile.y + tile.height,
+            height: self.px(height),
+            ..tile
+        })
+    }
+
+    /// The open settings' layout.
+    pub fn settings_layout(&self, flow: &Flow) -> Option<CustomisationLayout> {
+        self.settings_rect(flow)
+            .map(|area| CustomisationLayout::new(area, &self.mock, self.scale))
+    }
+
+    /// The gear of a tile with settings, in its top right corner.
+    pub fn gear_rect(&self, tile: &Rect) -> Rect {
+        let size = self.px(self.mock.gear_size);
+        let inset = self.px(self.mock.gear_inset);
+        Rect {
+            x: tile.x + tile.width - inset - size,
+            y: tile.y + inset,
+            width: size,
+            height: size,
+        }
+    }
+
+    /// The acronym square of a tile.
+    pub fn square_rect(&self, tile: &Rect) -> Rect {
+        let m = &self.mock;
+        Rect {
+            x: tile.x + self.px(m.tile_pad_x),
+            y: tile.y + self.px(m.tile_pad_y),
+            width: self.px(m.tile_square),
+            height: self.px(m.tile_square),
+        }
+    }
+
+    /// The width a tile's description wraps at: right of the square, less the hotkey's room.
+    pub fn text_width(&self, hotkey: bool) -> f32 {
+        let m = &self.mock;
+        let inner = self.column_width - 2.0 * self.px(m.column_pad);
+        let room = if hotkey { self.px(m.hotkey_room) } else { 0.0 };
+        (inner - self.px(2.0 * m.tile_pad_x + m.tile_square + m.tile_text_gap) - room).max(0.0)
+    }
+
+    /// The height of preset row `index`: two lines when it keeps a skin.
+    pub fn preset_height(&self, index: usize, flow: &Flow) -> f32 {
+        let m = &self.mock;
+        let skin = index < 16 && flow.preset_skins >> index & 1 != 0;
+        self.px(m.preset_height + if skin { m.preset_skin_line } else { 0.0 })
+    }
+
+    /// The offset of preset row `index` from the top of the column's content (padding
+    /// included), unscrolled.
+    fn preset_top(&self, index: usize, flow: &Flow) -> f32 {
+        let gap = self.px(self.mock.preset_gap);
+        self.px(self.mock.column_pad_top)
+            + (0..index)
+                .map(|i| self.preset_height(i, flow) + gap)
+                .sum::<f32>()
+    }
+
+    /// The preset row `index` (scrolled; clipped like the tiles), or "save current" for
+    /// `index == flow.presets`.
+    pub fn preset_rect(&self, index: usize, flow: &Flow) -> Option<Rect> {
+        let rows = flow.presets.min(MAX_PRESETS);
+        if index > rows {
+            return None;
+        }
+        let m = &self.mock;
+        let clip = self.column_clip(PRESETS_COLUMN);
+        let pad = self.px(m.column_pad);
+        Some(Rect {
+            x: clip.x + pad,
+            y: clip.y + self.preset_top(index, flow) - flow.scroll[PRESETS_COLUMN],
+            width: (clip.width - 2.0 * pad).max(0.0),
+            height: if index == rows {
+                self.px(m.preset_save_height)
+            } else {
+                self.preset_height(index, flow)
+            },
+        })
+    }
+
+    /// The column under the point (the presets as [`PRESETS_COLUMN`]).
+    pub fn column_at(&self, x: f32, y: f32, flow: &Flow) -> Option<usize> {
+        if self.column_rect(PRESETS_COLUMN, flow).contains(x, y) {
+            return Some(PRESETS_COLUMN);
+        }
         (0..MAX_COLUMNS)
-            .find(|&c| {
-                self.shown[c] && index < counts[c] && self.tile_rect(c, index).contains(x, y)
-            })
-            .map(|c| (c, index))
+            .find(|&c| self.has_visible(c, flow) && self.column_rect(c, flow).contains(x, y))
+    }
+
+    /// The tile under the point.
+    pub fn tile_at(&self, x: f32, y: f32, flow: &Flow) -> Option<(usize, usize)> {
+        let column = self.column_at(x, y, flow).filter(|&c| c < MAX_COLUMNS)?;
+        if !self.column_clip(column).contains(x, y) {
+            return None;
+        }
+        (0..self.count(column)).find_map(|index| {
+            self.tile_rect(column, index, flow)
+                .filter(|r| r.contains(x, y))
+                .map(|_| (column, index))
+        })
+    }
+
+    /// The preset row under the point; `Some(flow.presets)` for "save current".
+    pub fn preset_at(&self, x: f32, y: f32, flow: &Flow) -> Option<usize> {
+        if !self.column_clip(PRESETS_COLUMN).contains(x, y) {
+            return None;
+        }
+        (0..=flow.presets.min(MAX_PRESETS))
+            .find(|&i| self.preset_rect(i, flow).is_some_and(|r| r.contains(x, y)))
     }
 }
 
@@ -265,6 +580,9 @@ pub type TileDetails = [[TileDetail; MAX_COLUMN_MODS]; MAX_COLUMNS];
 
 /// The score multiplier of every tile, by column.
 pub type TileMultipliers = [[f64; MAX_COLUMN_MODS]; MAX_COLUMNS];
+
+/// The active tiles each tile cannot go with, by column and tile.
+pub type TileBlockers = [[TileFlags; MAX_COLUMN_MODS]; MAX_COLUMNS];
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Utils/ModUtils.cs (FormatScoreMultiplier)
 /// Writes a score multiplier as lazer shows it: rounded to hundredths away from 1 (up above
@@ -302,31 +620,93 @@ impl MultiplierTone {
     }
 }
 
+/// What the selected mods do to the selected beatmap, for the effect chips (ADR-0242):
+/// each value before and after the mods. A `NaN` after-value is not known yet (the star
+/// rating with mods is computed in the background, ADR-0151).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModEffect {
+    /// A beatmap is selected; without one only the score multiplier shows.
+    pub shown: bool,
+    pub stars: [f64; 2],
+    pub approach_rate: [f64; 2],
+    pub overall_difficulty: [f64; 2],
+    pub circle_size: [f64; 2],
+    pub drain_rate: [f64; 2],
+    pub bpm: [f64; 2],
+    pub length_ms: [f64; 2],
+}
+
+impl Default for ModEffect {
+    fn default() -> ModEffect {
+        ModEffect {
+            shown: false,
+            stars: [0.0; 2],
+            approach_rate: [0.0; 2],
+            overall_difficulty: [0.0; 2],
+            circle_size: [0.0; 2],
+            drain_rate: [0.0; 2],
+            bpm: [0.0; 2],
+            length_ms: [0.0; 2],
+        }
+    }
+}
+
+/// A preset as the presets column shows it (ADR-0242).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PresetEntry {
+    /// The name the player gave; a preset saved before names shows its mods instead.
+    pub name: String,
+    /// Its mods' acronyms, separated by spaces: the chips of the row.
+    pub mods: String,
+    /// The skin it switches to, if it keeps one.
+    pub skin: Option<String>,
+    /// That skin is not in the skins folder.
+    pub skin_missing: bool,
+}
+
+/// What the pointer is over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModHover {
+    #[default]
+    None,
+    Tile(usize, usize),
+    /// The gear of a tile.
+    Gear(usize, usize),
+    Preset(usize),
+    SavePreset,
+    Search,
+    Deselect,
+    Random,
+}
+
 /// What the draw side needs; `Copy`, so a snapshot allocates nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ModSelectSnapshot {
     pub open: bool,
     /// Bit `i` of column `c`: the tile `i` of that column is active.
-    pub active: [u16; MAX_COLUMNS],
+    pub active: TileFlags,
     pub details: TileDetails,
     /// The score multiplier of each tile's mod, and of the whole selection.
     pub multipliers: TileMultipliers,
     pub total_multiplier: f64,
-    pub hover: Option<(usize, usize)>,
+    /// The active tiles each tile is incompatible with.
+    pub blockers: TileBlockers,
+    /// The tiles that have settings (a gear).
+    pub configurable: TileFlags,
+    /// Each tile's hotkey (an ASCII letter), 0 for none.
+    pub hotkeys: [[u8; MAX_COLUMN_MODS]; MAX_COLUMNS],
+    pub hover: ModHover,
+    pub search: SearchQuery,
+    pub search_focus: bool,
+    pub flow: Flow,
+    pub current_preset: Option<usize>,
+    pub effect: ModEffect,
     pub customise: CustomisationSnapshot,
 }
 
 impl Default for ModSelectSnapshot {
     fn default() -> ModSelectSnapshot {
-        ModSelectSnapshot {
-            open: false,
-            active: [0; MAX_COLUMNS],
-            details: TileDetails::default(),
-            multipliers: [[1.0; MAX_COLUMN_MODS]; MAX_COLUMNS],
-            total_multiplier: 1.0,
-            hover: None,
-            customise: CustomisationSnapshot::default(),
-        }
+        ModSelect::default().snapshot()
     }
 }
 
@@ -335,17 +715,24 @@ impl Default for ModSelectSnapshot {
 pub struct ModSelect {
     columns: ModColumns,
     open: bool,
-    active: [u16; MAX_COLUMNS],
+    active: TileFlags,
     details: TileDetails,
     multipliers: TileMultipliers,
     total_multiplier: f64,
-    hover: Option<(usize, usize)>,
-    customise: Customisation,
-    /// Where the pointer was last, where a settings panel opened by the keyboard or by a
-    /// mod's selection goes.
+    blockers: TileBlockers,
+    configurable: TileFlags,
+    hotkeys: [[u8; MAX_COLUMN_MODS]; MAX_COLUMNS],
+    hover: ModHover,
     pointer: Option<(f32, f32)>,
-    /// Where the settings panel goes without a pointer: its place in the layout last seen.
-    anchor: (f32, f32),
+    search: SearchQuery,
+    search_focus: bool,
+    /// The names the search matches, by column and tile ([`ModSelect::set_names`]).
+    names: Arc<[Vec<String>]>,
+    flow: Flow,
+    current_preset: Option<usize>,
+    effect: ModEffect,
+    customise: Customisation,
+    mock: ModMock,
 }
 
 impl Default for ModSelect {
@@ -364,16 +751,26 @@ impl ModSelect {
             details: TileDetails::default(),
             multipliers: [[1.0; MAX_COLUMN_MODS]; MAX_COLUMNS],
             total_multiplier: 1.0,
-            hover: None,
-            customise: Customisation::default(),
+            blockers: [[[0; MAX_COLUMNS]; MAX_COLUMN_MODS]; MAX_COLUMNS],
+            configurable: [0; MAX_COLUMNS],
+            hotkeys: [[0; MAX_COLUMN_MODS]; MAX_COLUMNS],
+            hover: ModHover::None,
             pointer: None,
-            anchor: (0.0, 0.0),
+            search: SearchQuery::default(),
+            search_focus: false,
+            names: Arc::from([]),
+            flow: Flow::default(),
+            current_preset: None,
+            effect: ModEffect::default(),
+            customise: Customisation::default(),
+            mock: ModMock::DEFAULT,
         }
     }
 
-    /// Tells the panel where the settings panel goes when nothing else says.
-    pub fn set_anchor(&mut self, layout: &ModSelectLayout) {
-        self.anchor = layout.customise.origin();
+    /// Takes the sizes of `theme` the open settings' height is counted in.
+    pub fn set_theme(&mut self, theme: &Theme) {
+        self.mock = theme.mod_mock;
+        self.refresh_settings_height();
     }
 
     pub fn columns(&self) -> &ModColumns {
@@ -388,39 +785,64 @@ impl ModSelect {
         self.open = true;
     }
 
+    /// Closes the panel: the settings close, the search clears.
     pub fn close(&mut self) {
         self.open = false;
-        self.hover = None;
+        self.hover = ModHover::None;
         self.customise.collapse();
+        self.search_focus = false;
+        self.search.clear();
+        self.refilter();
+        self.refresh_settings_height();
     }
 
-    /// Replaces the rows of the settings panel; see [`Customisation::set_rows`].
+    /// Whether the search box takes the typed keys (the application sends letters as
+    /// [`SongSelectInput::Type`] then, not as mod hotkeys).
+    pub fn is_searching(&self) -> bool {
+        self.open && self.search_focus
+    }
+
+    pub fn search(&self) -> &SearchQuery {
+        &self.search
+    }
+
+    /// Gives the names the search matches, by column and tile (the localized names; the
+    /// acronyms match too). Allocates: call it when the language changes.
+    pub fn set_names(&mut self, names: Arc<[Vec<String>]>) {
+        self.names = names;
+        self.refilter();
+    }
+
+    /// Replaces the rows of the settings; see [`Customisation::set_rows`].
     pub fn set_setting_rows(&mut self, rows: &[SettingRow]) {
         self.customise.set_rows(rows);
+        self.refresh_settings_height();
     }
 
-    /// Collapses the settings panel (the selected mods changed).
+    /// Closes the settings.
     pub fn collapse_customisation(&mut self) {
         self.customise.collapse();
+        self.refresh_settings_height();
     }
 
-    /// Opens the settings panel with its header's corner at `(x, y)`; its place before is
-    /// forgotten (ADR-0177). Does nothing without a setting, or while the mod select is
-    /// closed.
-    pub fn open_customisation_at(&mut self, x: f32, y: f32) {
-        if self.open {
-            self.customise.open_at((x, y));
+    /// Opens the settings (the rows given last) under the tile `index` of `column`. Does
+    /// nothing without a setting, or while the panel is closed.
+    pub fn open_settings(&mut self, column: usize, index: usize) {
+        if self.open && column < MAX_COLUMNS && index < self.columns[column].len() {
+            self.customise.open_under(column, index);
+            self.refresh_settings_height();
         }
-    }
-
-    /// Opens the settings panel for a mod that needs configuring, at the pointer.
-    pub fn expand_customisation_by_mod(&mut self) {
-        let (x, y) = self.pointer.unwrap_or(self.anchor);
-        self.open_customisation_at(x, y);
     }
 
     pub fn customisation(&self) -> &Customisation {
         &self.customise
+    }
+
+    fn refresh_settings_height(&mut self) {
+        self.flow.settings = self
+            .customise
+            .open_tile()
+            .map(|(c, i)| (c, i, self.customise.height(&self.mock)));
     }
 
     /// Whether the tile `index` of `column` is active.
@@ -429,13 +851,18 @@ impl ModSelect {
     }
 
     /// The active flags, bit `i` of column `c` for the tile `i` of that column.
-    pub fn active_flags(&self) -> [u16; MAX_COLUMNS] {
+    pub fn active_flags(&self) -> TileFlags {
         self.active
     }
 
-    /// Sets the flag of a tile; out-of-range tiles are ignored.
+    fn holds(&self, column: usize, index: usize) -> bool {
+        index < self.columns.get(column).map_or(0, |c| c.len())
+    }
+
+    /// Sets the flag of a tile; out-of-range tiles are ignored. The settings under a tile
+    /// that goes off close.
     pub fn set_active(&mut self, column: usize, index: usize, on: bool) {
-        if index >= self.columns.get(column).map_or(0, |c| c.len()) {
+        if !self.holds(column, index) {
             return;
         }
         let bit = 1u16 << index;
@@ -443,19 +870,22 @@ impl ModSelect {
             self.active[column] |= bit;
         } else {
             self.active[column] &= !bit;
+            if self.customise.open_tile() == Some((column, index)) {
+                self.collapse_customisation();
+            }
         }
     }
 
     /// Sets the detail of a tile; out-of-range tiles are ignored.
     pub fn set_detail(&mut self, column: usize, index: usize, detail: TileDetail) {
-        if index < self.columns.get(column).map_or(0, |c| c.len()) {
+        if self.holds(column, index) {
             self.details[column][index] = detail;
         }
     }
 
     /// Sets the score multiplier of a tile's mod; out-of-range tiles are ignored.
     pub fn set_multiplier(&mut self, column: usize, index: usize, multiplier: f64) {
-        if index < self.columns.get(column).map_or(0, |c| c.len()) {
+        if self.holds(column, index) {
             self.multipliers[column][index] = multiplier;
         }
     }
@@ -463,6 +893,69 @@ impl ModSelect {
     /// Sets the score multiplier of the whole selection.
     pub fn set_total_multiplier(&mut self, multiplier: f64) {
         self.total_multiplier = multiplier;
+    }
+
+    /// Sets which active tiles the tile cannot go with; a tile with any shows why, dimmed.
+    pub fn set_blockers(&mut self, column: usize, index: usize, blockers: TileFlags) {
+        if !self.holds(column, index) {
+            return;
+        }
+        self.blockers[column][index] = blockers;
+        let bit = 1u16 << index;
+        if blockers.iter().any(|&b| b != 0) {
+            self.flow.blocked[column] |= bit;
+        } else {
+            self.flow.blocked[column] &= !bit;
+        }
+    }
+
+    /// Sets whether the tile's mod has settings (a gear).
+    pub fn set_configurable(&mut self, column: usize, index: usize, on: bool) {
+        if self.holds(column, index) {
+            let bit = 1u16 << index;
+            if on {
+                self.configurable[column] |= bit;
+            } else {
+                self.configurable[column] &= !bit;
+            }
+        }
+    }
+
+    fn is_configurable(&self, column: usize, index: usize) -> bool {
+        self.configurable
+            .get(column)
+            .is_some_and(|c| c >> index & 1 != 0)
+    }
+
+    /// Sets the tile's hotkey, shown in its corner (ASCII letters only).
+    pub fn set_hotkey(&mut self, column: usize, index: usize, key: Option<char>) {
+        if self.holds(column, index) {
+            self.hotkeys[column][index] = key
+                .filter(char::is_ascii_alphanumeric)
+                .map_or(0, |c| c.to_ascii_uppercase() as u8);
+        }
+    }
+
+    /// Sets how many presets there are, which keep a skin (bit per preset) and which the
+    /// selection is.
+    pub fn set_presets(&mut self, count: usize, skins: u16, current: Option<usize>) {
+        self.flow.presets = count.min(MAX_PRESETS);
+        self.flow.preset_skins = skins & ((1u32 << self.flow.presets) - 1) as u16;
+        self.current_preset = current.filter(|&c| c < self.flow.presets);
+    }
+
+    /// Sets what the selection does to the selected beatmap.
+    pub fn set_effect(&mut self, effect: ModEffect) {
+        self.effect = effect;
+    }
+
+    /// The tiles the search shows.
+    pub fn visible(&self) -> TileFlags {
+        self.flow.visible
+    }
+
+    pub fn flow(&self) -> &Flow {
+        &self.flow
     }
 
     /// Every acronym of the panel, column by column, with its flag.
@@ -481,78 +974,282 @@ impl ModSelect {
             details: self.details,
             multipliers: self.multipliers,
             total_multiplier: self.total_multiplier,
+            blockers: self.blockers,
+            configurable: self.configurable,
+            hotkeys: self.hotkeys,
             hover: self.hover,
+            search: self.search,
+            search_focus: self.search_focus,
+            flow: self.flow,
+            current_preset: self.current_preset,
+            effect: self.effect,
             customise: self.customise.snapshot(),
         }
     }
 
-    fn counts(&self) -> [usize; MAX_COLUMNS] {
-        column_counts(&self.columns)
+    /// Shows the tiles whose acronym or name holds the query, ignoring case. Does not
+    /// allocate.
+    fn refilter(&mut self) {
+        let query = self.search.as_str().trim();
+        for (column, acronyms) in self.columns.iter().enumerate() {
+            let mut visible = 0u16;
+            for (index, acronym) in acronyms.iter().enumerate() {
+                let name = self
+                    .names
+                    .get(column)
+                    .and_then(|n| n.get(index))
+                    .map_or("", String::as_str);
+                if query.is_empty()
+                    || contains_ignore_case(acronym, query)
+                    || contains_ignore_case(name, query)
+                {
+                    visible |= 1 << index;
+                }
+            }
+            self.flow.visible[column] = visible;
+        }
+        self.flow.scroll = [0.0; MAX_COLUMNS + 1];
+        // Settings under a tile the search hides close.
+        if let Some((c, i)) = self.customise.open_tile()
+            && self.flow.visible[c] >> i & 1 == 0
+        {
+            self.collapse_customisation();
+        }
     }
 
-    /// Applies `input` while the panel is open: it takes every key. Closing and hovering are
-    /// handled here; a toggle is for the application to resolve. Does not allocate.
+    /// Keeps every column's scroll within its content.
+    fn clamp_scroll(&mut self, layout: &ModSelectLayout) {
+        for column in 0..=MAX_COLUMNS {
+            let max = layout.max_scroll(column, &self.flow);
+            self.flow.scroll[column] = self.flow.scroll[column].clamp(0.0, max);
+        }
+    }
+
+    fn hover_at(&self, x: f32, y: f32, layout: &ModSelectLayout) -> ModHover {
+        if layout.search.contains(x, y) {
+            return ModHover::Search;
+        }
+        if layout.deselect.contains(x, y) {
+            return ModHover::Deselect;
+        }
+        if layout.random.contains(x, y) {
+            return ModHover::Random;
+        }
+        if let Some(row) = layout.preset_at(x, y, &self.flow) {
+            return if row == self.flow.presets {
+                ModHover::SavePreset
+            } else {
+                ModHover::Preset(row)
+            };
+        }
+        if let Some((column, index)) = layout.tile_at(x, y, &self.flow) {
+            let gear = self.is_configurable(column, index)
+                && layout
+                    .tile_rect(column, index, &self.flow)
+                    .is_some_and(|tile| layout.gear_rect(&tile).contains(x, y));
+            return if gear {
+                ModHover::Gear(column, index)
+            } else {
+                ModHover::Tile(column, index)
+            };
+        }
+        ModHover::None
+    }
+
+    /// Opens or closes the settings of a tile: closes them if they hang under it, asks for
+    /// them otherwise.
+    fn settings_of(&mut self, column: usize, index: usize) -> Option<ModSelectAction> {
+        if self.customise.open_tile() == Some((column, index)) {
+            self.collapse_customisation();
+            return None;
+        }
+        self.is_configurable(column, index)
+            .then_some(ModSelectAction::Settings { column, index })
+    }
+
+    /// The tile Tab opens the settings of: the hovered one, or the first active one with
+    /// settings.
+    fn tab_target(&self) -> Option<(usize, usize)> {
+        if let ModHover::Tile(c, i) | ModHover::Gear(c, i) = self.hover
+            && self.is_configurable(c, i)
+        {
+            return Some((c, i));
+        }
+        self.iter()
+            .find(|&(c, i, _, on)| {
+                on && self.is_configurable(c, i) && self.flow.visible[c] >> i & 1 != 0
+            })
+            .map(|(c, i, _, _)| (c, i))
+    }
+
+    /// Types into the search box while it has the focus. Returns whether the key was taken.
+    fn search_key(&mut self, input: SongSelectInput) -> Option<Option<ModSelectAction>> {
+        use SongSelectInput as I;
+        if !self.search_focus {
+            return None;
+        }
+        match input {
+            I::Type(c) => {
+                if !c.is_control() && !(c == ' ' && self.search.is_empty()) && self.search.push(c) {
+                    self.refilter();
+                }
+            }
+            I::Erase | I::DeselectMods => {
+                if self.search.pop() {
+                    self.refilter();
+                }
+            }
+            I::EraseWord => {
+                while self.search.as_str().ends_with(' ') && self.search.pop() {}
+                while !self.search.as_str().is_empty() && !self.search.as_str().ends_with(' ') {
+                    self.search.pop();
+                }
+                self.refilter();
+            }
+            // Esc clears the query, then leaves the box; Enter leaves it with the query.
+            I::Back => {
+                if self.search.is_empty() {
+                    self.search_focus = false;
+                } else {
+                    self.search.clear();
+                    self.refilter();
+                }
+            }
+            I::Activate => self.search_focus = false,
+            // The letters and the space type (as text) while the box has the keys.
+            I::ModHotkey { .. } | I::Space => {}
+            _ => return None,
+        }
+        Some(None)
+    }
+
+    /// Applies `input` while the panel is open: it takes every key. Closing, hovering, the
+    /// search, scrolling and the settings are handled here; a toggle is for the application
+    /// to resolve. Does not allocate.
     pub fn input(
         &mut self,
         input: SongSelectInput,
         layout: &ModSelectLayout,
     ) -> Option<ModSelectAction> {
         use SongSelectInput as I;
-        if self.customise.is_expanded() {
-            // The expanded settings panel takes every key and the pointer; the tiles are
-            // out of reach, as under lazer's dimmed columns.
-            self.hover = None;
-            if input == I::ToggleMods {
-                self.close();
-                return None;
-            }
-            if let I::PointerMove { x, y } | I::PointerPress { x, y } = input {
-                self.pointer = Some((x, y));
-            }
-            return self.customise.input_expanded(input, &layout.customise);
+        if let Some(taken) = self.search_key(input) {
+            return taken;
         }
-        match input {
-            // lazer: Back and ToggleModSelection hide the overlay, so does Select without a
-            // search.
+        if let Some(settings) = layout.settings_layout(&self.flow)
+            && let Some(taken) = self.customise.key(input, &settings)
+        {
+            return taken;
+        }
+        let action = match input {
+            I::Find => {
+                self.search_focus = true;
+                None
+            }
+            // The open settings close first, then the panel (ADR-0242).
+            I::Back if self.customise.is_expanded() => {
+                self.collapse_customisation();
+                None
+            }
+            I::Back if !self.search.is_empty() => {
+                self.search.clear();
+                self.refilter();
+                None
+            }
             I::Back | I::Activate | I::ToggleMods => {
                 self.close();
                 None
             }
             I::DeselectMods => Some(ModSelectAction::DeselectAll),
             I::ModHotkey { column, index } => (column < HOTKEY_COLUMNS
-                && index < self.columns[column].len())
-            .then_some(ModSelectAction::Toggle { column, index }),
+                && index < self.columns[column].len()
+                && self.flow.visible[column] >> index & 1 != 0)
+                .then_some(ModSelectAction::Toggle { column, index }),
             I::ToggleCustomisation => {
-                // From the keyboard: where the pointer is, or the top right without one.
-                let origin = self.pointer.unwrap_or_else(|| layout.customise.origin());
-                self.customise.open_at(origin);
+                if self.customise.is_expanded() {
+                    self.collapse_customisation();
+                    None
+                } else {
+                    self.tab_target()
+                        .map(|(column, index)| ModSelectAction::Settings { column, index })
+                }
+            }
+            I::Scroll { lines } => {
+                if let Some((x, y)) = self.pointer
+                    && let Some(column) = layout.column_at(x, y, &self.flow)
+                {
+                    let step = layout.px(self.mock.tile_square + self.mock.tile_gap);
+                    self.flow.scroll[column] += lines * step;
+                }
                 None
             }
             I::PointerMove { x, y } => {
                 self.pointer = Some((x, y));
-                self.hover = layout.tile_at(x, y, self.counts());
+                let settings = layout.settings_layout(&self.flow);
+                let dragged = self.customise.pointer_move(x, y, settings.as_ref());
+                if dragged.is_some() || self.customise.is_dragging() {
+                    return dragged;
+                }
+                self.hover = self.hover_at(x, y, layout);
                 None
             }
             I::PointerPress { x, y } => {
                 self.pointer = Some((x, y));
-                self.hover = layout.tile_at(x, y, self.counts());
-                self.hover
-                    .map(|(column, index)| ModSelectAction::Toggle { column, index })
+                self.hover = self.hover_at(x, y, layout);
+                self.search_focus = self.hover == ModHover::Search;
+                if let Some(settings) = layout.settings_layout(&self.flow)
+                    && settings.area.contains(x, y)
+                    && layout
+                        .column_clip(self.customise.open_tile().map_or(0, |t| t.0))
+                        .contains(x, y)
+                {
+                    return self.customise.press(x, y, &settings);
+                }
+                match self.hover {
+                    ModHover::Tile(column, index) => {
+                        Some(ModSelectAction::Toggle { column, index })
+                    }
+                    ModHover::Gear(column, index) => self.settings_of(column, index),
+                    ModHover::Preset(row) => Some(ModSelectAction::ApplyPreset(row)),
+                    ModHover::SavePreset => Some(ModSelectAction::SavePreset),
+                    ModHover::Deselect => Some(ModSelectAction::DeselectAll),
+                    ModHover::Random => Some(ModSelectAction::RandomMods),
+                    ModHover::Search | ModHover::None => None,
+                }
             }
             I::SecondaryPress { x, y } => {
                 self.pointer = Some((x, y));
-                layout.tile_at(x, y, self.counts()).map(|(column, index)| {
-                    ModSelectAction::Settings {
-                        column,
-                        index,
-                        x,
-                        y,
+                match self.hover_at(x, y, layout) {
+                    ModHover::Tile(column, index) | ModHover::Gear(column, index) => {
+                        self.settings_of(column, index)
                     }
-                })
+                    ModHover::Preset(row) => Some(ModSelectAction::RemovePreset(row)),
+                    _ => None,
+                }
+            }
+            I::PointerRelease => {
+                self.customise.release();
+                None
             }
             _ => None,
-        }
+        };
+        self.clamp_scroll(layout);
+        action
     }
+}
+
+/// Whether `text` holds `needle`, ignoring case, without allocating.
+fn contains_ignore_case(text: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let lower = |c: char| c.to_lowercase();
+    text.char_indices().any(|(start, _)| {
+        let mut rest = text[start..].chars().flat_map(lower);
+        needle
+            .chars()
+            .flat_map(lower)
+            .all(|n| rest.next() == Some(n))
+    })
 }
 
 #[cfg(test)]

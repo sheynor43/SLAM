@@ -1,23 +1,35 @@
-//! The song select footer's mod presets and the right-click on a mod tile (ADR-0175,
-//! ADR-0177): the presets live in the settings (`song_select.mod_presets`), the footer shows
-//! their labels, and the shell applies, pins and removes them.
+//! The mod presets of the mod select panel (ADR-0175, ADR-0242): the presets live in the
+//! settings (`song_select.mod_presets`), the panel's presets column shows them with their
+//! names and skins, and the shell applies, saves and removes them.
 
 use std::sync::Arc;
 
+use slam_ui::song_select::PresetEntry;
+
 use super::ShellState;
-use crate::mod_presets::{MAX, encode, label, parse, same};
+use crate::mod_presets::{MAX, encode, label, parse, same, split};
 
 impl ShellState {
-    /// Gives the footer the presets in the settings; call after they changed.
+    /// Gives the panel the presets in the settings; call after they or the skins changed.
     pub(super) fn sync_presets(&mut self) {
-        let labels: Arc<[Arc<str>]> = self
+        let skins = self.rows.skins();
+        let entries: Arc<[PresetEntry]> = self
             .settings
             .song_select
             .mod_presets
             .iter()
-            .map(|p| Arc::from(label(p)))
+            .map(|p| {
+                let parts = split(p);
+                let skin = parts.skin.map(str::to_owned);
+                PresetEntry {
+                    name: parts.name.to_owned(),
+                    mods: label(p),
+                    skin_missing: skin.as_ref().is_some_and(|s| !skins.iter().any(|k| k == s)),
+                    skin,
+                }
+            })
             .collect();
-        self.song_select.set_mod_presets(labels);
+        self.song_select.set_mod_presets(entries);
         self.preset_mods = self
             .settings
             .song_select
@@ -28,7 +40,7 @@ impl ShellState {
         self.sync_pinned();
     }
 
-    /// Tells the footer whether the selected mods are a preset already.
+    /// Tells the presets column which preset the selected mods are, if any.
     pub(super) fn sync_pinned(&mut self) {
         // Compared as mods, in no order, without allocating: this runs at every toggle.
         let mods = self.selected_mods.mods();
@@ -53,7 +65,7 @@ impl ShellState {
         self.sync_presets();
     }
 
-    /// The footer's "+": pins the selected mods.
+    /// The presets column's save row: keeps the selected mods as a preset.
     pub(super) fn pin_preset(&mut self) {
         let mods = self.selected_mods.mods();
         if mods.is_empty() {
@@ -67,7 +79,7 @@ impl ShellState {
         self.edit_presets(|presets| presets.push(text.clone()));
     }
 
-    /// Right click on a pinned preset: removes it.
+    /// Right click on a preset: removes it.
     pub(super) fn remove_preset(&mut self, index: usize) {
         if index < self.settings.song_select.mod_presets.len() {
             self.edit_presets(|presets| {
@@ -78,16 +90,17 @@ impl ShellState {
         }
     }
 
-    /// Click on a pinned preset: selects its mods, as they were pinned. Not while a play
-    /// loads.
-    pub(super) fn apply_preset(&mut self, index: usize) {
+    /// Click on a preset: selects its mods, as they were kept, and switches to its skin
+    /// when it keeps one. A skin that is gone leaves the skin as it is and says so; the mods
+    /// go on all the same. Not while a play loads.
+    pub(super) fn apply_preset(&mut self, index: usize, now_ns: u64) {
         if self.loading {
             return;
         }
         let Some(mods) = self.preset_mods.get(index).filter(|m| !m.is_empty()) else {
             return;
         };
-        // A preset pinned in the other profile may hold mods this one does not offer.
+        // A preset kept in the other profile may hold mods this one does not offer.
         let rules = self.rules;
         self.mod_buffer.clear();
         self.mod_buffer.extend(
@@ -97,11 +110,27 @@ impl ShellState {
         );
         self.selected_mods.apply_selection(&self.mod_buffer);
         self.sync_mod_flags();
+        let skin = self
+            .settings
+            .song_select
+            .mod_presets
+            .get(index)
+            .and_then(|p| split(p).skin.map(str::to_owned));
+        if let Some(skin) = skin {
+            if self.rows.skins().contains(&skin) {
+                if self.settings.skin.name.as_deref() != Some(skin.as_str()) {
+                    self.select_skin(Some(skin));
+                }
+            } else {
+                self.show_dynamic_notice(crate::import::TOAST_PRESET_SKIN, skin, now_ns);
+            }
+        }
     }
 
-    /// Right click on a mod tile at `at`: shows the mod's settings there, selecting the mod
-    /// first when it is not selected. Does nothing for a mod without settings.
-    pub(super) fn show_mod_settings(&mut self, column: usize, index: usize, at: (f32, f32)) {
+    /// A tile's gear, a right click on it or Tab: shows the mod's settings under its tile,
+    /// selecting the mod first when it is not selected. Does nothing for a mod without
+    /// settings, or while a play loads.
+    pub(super) fn show_mod_settings(&mut self, column: usize, index: usize) {
         if self.loading {
             return;
         }
@@ -115,12 +144,18 @@ impl ShellState {
         if template.setting_infos().is_empty() {
             return;
         }
-        let selected = self.song_select.mods().is_active(column, index);
-        if !selected {
+        if !self.song_select.mods().is_active(column, index) {
             self.toggle_mod(column, index);
         }
-        self.song_select
-            .mods_mut()
-            .open_customisation_at(at.0, at.1);
+        self.open_mod_settings(column, index);
+    }
+
+    /// Opens the settings of the tile `index` of `column`, with the rows of its mod.
+    pub(super) fn open_mod_settings(&mut self, column: usize, index: usize) {
+        let acronym = self.song_select.mods().columns()[column]
+            .get(index)
+            .copied();
+        self.build_setting_rows(acronym);
+        self.song_select.mods_mut().open_settings(column, index);
     }
 }

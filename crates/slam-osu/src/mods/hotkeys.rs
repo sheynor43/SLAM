@@ -5,8 +5,7 @@ use super::customise::DA_DECIMALS;
 use super::setting::DifficultyRange;
 use super::setting::set_bindable_double;
 use super::{
-    DA_AR_RANGE, DA_RANGE, DifficultyAdjustSettings, GameplayMod, Mod, ModSet, RateAdjust,
-    SPEED_DECIMALS,
+    DA_AR_RANGE, DA_RANGE, DifficultyAdjustSettings, Mod, ModSet, RateAdjust, SPEED_DECIMALS,
 };
 use super::{SPEED_DOWN, SPEED_UP, is_default_speed};
 
@@ -129,9 +128,7 @@ impl SpeedHotkeys {
 
 /// Whether two mods cannot be selected together (`ModUtils.CheckCompatibleSet` for a pair).
 fn conflicts(a: &Mod, b: &Mod) -> bool {
-    a.acronym().eq_ignore_ascii_case(b.acronym())
-        || a.lists_incompatible(b)
-        || b.lists_incompatible(a)
+    a.conflicts_with(b)
 }
 
 /// Changes the approach rate by `delta` through Difficulty Adjust (ADR-0056): from the

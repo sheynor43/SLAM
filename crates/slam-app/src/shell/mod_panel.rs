@@ -1,0 +1,182 @@
+//! The mod select panel's tiles as the selection makes them (ADR-0242): which tiles the
+//! selection rules out, which have settings and keys, what the mods do to the selected
+//! beatmap, the random mods, and the tiles measured for the panel's columns.
+
+use std::sync::Arc;
+
+use slam_osu::Difficulty;
+use slam_osu::mods::Mod;
+use slam_ui::song_select::mod_select::{HOTKEY_COLUMNS, MAX_COLUMNS};
+use slam_ui::song_select::{ModEffect, TileFlags};
+
+use super::{CLASSIC_MOD_HOTKEYS, MOD_HOTKEY_ROWS, ShellState, language};
+use crate::settings::model::ModHotkeyStyle;
+
+/// The columns random mods are picked from: reduction, increase and conversion.
+const RANDOM_COLUMNS: [usize; 3] = [0, 1, 3];
+
+/// The most mods [`ShellState::random_mods`] picks.
+const RANDOM_MOST: u64 = 3;
+
+/// The letter of a key by its USB scancode (A is 4), if it is a letter.
+fn letter(scancode: u16) -> Option<char> {
+    (4..=29)
+        .contains(&scancode)
+        .then(|| char::from(b'A' + (scancode - 4) as u8))
+}
+
+/// The key a tile's mod toggles with, as its corner shows it.
+fn hotkey_of(style: ModHotkeyStyle, column: usize, index: usize, acronym: &str) -> Option<char> {
+    if column >= HOTKEY_COLUMNS {
+        return None;
+    }
+    match style {
+        ModHotkeyStyle::Sequential => letter(*MOD_HOTKEY_ROWS[column].get(index)?),
+        ModHotkeyStyle::Classic => CLASSIC_MOD_HOTKEYS
+            .iter()
+            .find(|(_, mods)| mods.contains(&acronym))
+            .and_then(|(code, _)| letter(*code)),
+    }
+}
+
+/// The next number of the xorshift `rng`.
+fn next(rng: &mut u64) -> u64 {
+    *rng ^= *rng << 13;
+    *rng ^= *rng >> 7;
+    *rng ^= *rng << 17;
+    *rng
+}
+
+impl ShellState {
+    /// Tells every tile which active tiles rule it out, whether its mod has settings and
+    /// its key. Does not allocate.
+    pub(super) fn sync_mod_tiles(&mut self) {
+        let style = self.live_settings().song_select.mod_hotkeys;
+        let columns = *self.song_select.mods().columns();
+        for (c, acronyms) in columns.iter().enumerate().take(MAX_COLUMNS) {
+            for (i, acronym) in acronyms.iter().enumerate() {
+                let Some(template) = self.mod_templates.get(c).and_then(|m| m.get(i)) else {
+                    continue;
+                };
+                let mut blockers: TileFlags = [0; MAX_COLUMNS];
+                for (c2, others) in columns.iter().enumerate().take(MAX_COLUMNS) {
+                    for (i2, other) in others.iter().enumerate() {
+                        if (c2, i2) == (c, i) {
+                            continue;
+                        }
+                        if let Some(selected) = self.selected_mods.get(other)
+                            && template.conflicts_with(selected)
+                        {
+                            blockers[c2] |= 1 << i2;
+                        }
+                    }
+                }
+                let configurable = !template.setting_infos().is_empty();
+                let mods = self.song_select.mods_mut();
+                mods.set_blockers(c, i, blockers);
+                mods.set_configurable(c, i, configurable);
+                mods.set_hotkey(c, i, hotkey_of(style, c, i, acronym));
+            }
+        }
+    }
+
+    /// Tells the panel what the selected mods do to the selected difficulty `at`: its
+    /// difficulty `base` and with the mods `shown`, its stars, BPM and length. Does not
+    /// allocate.
+    pub(super) fn sync_mod_effect(
+        &mut self,
+        at: (usize, usize),
+        base: Difficulty,
+        shown: Difficulty,
+        statistics: Option<&slam_osu::statistics::BeatmapStatistics>,
+    ) {
+        let row = self
+            .song_select
+            .list()
+            .sets
+            .get(at.0)
+            .and_then(|set| set.difficulties.get(at.1));
+        let stars = row.and_then(|r| r.stars).map_or(f64::NAN, f64::from);
+        let nomod = row
+            .and_then(|r| r.nomod_stars.or(r.stars))
+            .map_or(f64::NAN, f64::from);
+        let rate = self.selected_mods.rate().rate;
+        let pair = |before: f32, after: f32| [f64::from(before), f64::from(after)];
+        let (bpm, length_ms) = statistics.map_or(([f64::NAN; 2], [f64::NAN; 2]), |s| {
+            (
+                [s.bpm_most_common, s.bpm_most_common * rate],
+                [s.length, s.length / rate],
+            )
+        });
+        self.song_select.mods_mut().set_effect(ModEffect {
+            shown: true,
+            stars: [nomod, stars],
+            approach_rate: pair(base.approach_rate, shown.approach_rate),
+            overall_difficulty: pair(base.overall_difficulty, shown.overall_difficulty),
+            circle_size: pair(base.circle_size, shown.circle_size),
+            drain_rate: pair(base.drain_rate, shown.drain_rate),
+            bpm,
+            length_ms,
+        });
+    }
+
+    /// «Random mods»: a random set of one to three mods that go together, from the
+    /// reduction, increase and conversion columns, with their default settings; mods that
+    /// need configuring are left out. Not while a play loads.
+    pub(super) fn random_mods(&mut self) {
+        if self.loading {
+            return;
+        }
+        let mut candidates: Vec<&Mod> = RANDOM_COLUMNS
+            .iter()
+            .filter_map(|&c| self.mod_templates.get(c))
+            .flatten()
+            .filter(|m| !m.requires_configuration())
+            .collect();
+        let rng = &mut self.rng;
+        let wanted = 1 + next(rng) % RANDOM_MOST;
+        let mut picked: Vec<Mod> = Vec::with_capacity(RANDOM_MOST as usize);
+        while (picked.len() as u64) < wanted && !candidates.is_empty() {
+            let pick = (next(rng) % candidates.len() as u64) as usize;
+            let m = candidates.swap_remove(pick);
+            if !picked.iter().any(|b| b.conflicts_with(m)) {
+                picked.push(m.clone());
+            }
+        }
+        self.selected_mods.apply_selection(&picked);
+        self.sync_mod_flags();
+    }
+
+    /// Measures the panel's tiles (their texts' lines) when the scale or the language
+    /// changed, and gives the search the localized mod names. Allocates then.
+    pub(super) fn refit_mod_panel(&mut self) {
+        let (Some(fonts), Some(localizer)) = (&self.fonts, &self.localizer) else {
+            return;
+        };
+        let language = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            localizer.language().hash(&mut hasher);
+            hasher.finish()
+        };
+        let fit = (self.song_layout.scale.to_bits(), language);
+        if self.mod_fit == Some(fit) {
+            return;
+        }
+        self.mod_fit = Some(fit);
+        let labels = language::song_select_labels(localizer, self.live_settings());
+        let measure = slam_ui::song_select::measure_mod_select(
+            Arc::clone(fonts),
+            &self.theme,
+            &labels,
+            &self.song_layout.mods,
+        );
+        self.song_layout.mods.fit(&measure);
+        let names: Arc<[Vec<String>]> = labels
+            .mod_texts
+            .iter()
+            .map(|column| column.iter().map(|(name, _)| name.clone()).collect())
+            .collect();
+        self.song_select.mods_mut().set_names(names);
+    }
+}

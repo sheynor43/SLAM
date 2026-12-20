@@ -111,25 +111,38 @@ pub fn filter_labels(localizer: &Localizer) -> slam_ui::song_select::FilterLabel
     })
 }
 
-/// Lays out every screen's texts in the localizer's language: the settings screen shows
-/// `rows` and `settings`. Allocates and takes milliseconds: call it off the hot paths.
-pub fn interface_views(
-    registry: &Arc<FontRegistry>,
-    theme: Theme,
-    localizer: &Localizer,
-    rows: &Rows,
-    settings: &Settings,
-) -> InterfaceViews {
+/// The mod select panel's own texts (ADR-0242).
+pub fn mod_panel_labels(localizer: &Localizer) -> slam_ui::song_select::ModPanelLabels {
     let text = |key: &str| localizer.format(key, None).into_owned();
-    let menu = MenuLabels {
-        title: text("menu-title"),
-        buttons: [
-            text("menu-play-button"),
-            text("menu-settings-button"),
-            text("menu-exit-button"),
+    slam_ui::song_select::ModPanelLabels {
+        search_placeholder: text("song-select-mods-search"),
+        presets: text("song-select-mods-presets"),
+        save_preset: text("song-select-mods-save-preset"),
+        deselect_all: text("song-select-mods-deselect-all"),
+        deselect_key: text("song-select-mods-deselect-key"),
+        random: text("song-select-mods-random"),
+        incompatible: text("song-select-mods-incompatible"),
+        skin_missing: text("song-select-mods-skin-missing"),
+        effect: [
+            text("song-select-mods-effect-stars"),
+            text("song-select-mods-effect-ar-od"),
+            text("song-select-mods-effect-cs-hp"),
+            text("song-select-mods-effect-bpm-length"),
+            text("song-select-mods-effect-score"),
         ],
-    };
-    let song_select = SongSelectLabels {
+        // Key names stay as the keys show them.
+        hint_keys: ["Q\u{2026}P", "A\u{2026}L", "Z\u{2026}M"].map(str::to_owned),
+        hint_toggle: text("song-select-mods-hint-toggle"),
+        hint_close_key: "Esc".to_owned(),
+        hint_close: text("song-select-mods-hint-close"),
+    }
+}
+
+/// The song select's texts in the localizer's language, for the columns of
+/// `settings`' rules. Allocates.
+pub fn song_select_labels(localizer: &Localizer, settings: &Settings) -> SongSelectLabels {
+    let text = |key: &str| localizer.format(key, None).into_owned();
+    SongSelectLabels {
         no_folder: text("song-select-no-folder"),
         failed: text("song-select-failed"),
         loading: text("song-select-loading"),
@@ -173,8 +186,30 @@ pub fn interface_views(
                 .collect()
         }),
         mod_columns: mod_columns(settings.gameplay.rules),
+        mod_panel: mod_panel_labels(localizer),
         filters: filter_labels(localizer),
+    }
+}
+
+/// Lays out every screen's texts in the localizer's language: the settings screen shows
+/// `rows` and `settings`. Allocates and takes milliseconds: call it off the hot paths.
+pub fn interface_views(
+    registry: &Arc<FontRegistry>,
+    theme: Theme,
+    localizer: &Localizer,
+    rows: &Rows,
+    settings: &Settings,
+) -> InterfaceViews {
+    let text = |key: &str| localizer.format(key, None).into_owned();
+    let menu = MenuLabels {
+        title: text("menu-title"),
+        buttons: [
+            text("menu-play-button"),
+            text("menu-settings-button"),
+            text("menu-exit-button"),
+        ],
     };
+    let song_select = song_select_labels(localizer, settings);
     let results = ResultsLabels {
         score: text("results-score-title"),
         accuracy: text("results-accuracy-title"),
