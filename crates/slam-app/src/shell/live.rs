@@ -200,6 +200,7 @@ pub fn skin_profile(settings: &Settings) -> Option<crate::skin_profiles::Profile
 pub fn play_options(settings: &Settings) -> PlayOptions {
     PlayOptions {
         dim: settings.gameplay.dim,
+        gamma: settings.gameplay.gamma,
         beatmap_skins: settings.gameplay.beatmap_skins,
         beatmap_colours: settings.gameplay.beatmap_colours,
         beatmap_hitsounds: settings.gameplay.beatmap_hitsounds,
@@ -439,10 +440,12 @@ mod tests {
         settings.gameplay.cursor_style = CursorStyle::Slam;
         settings.general.colour_scheme = ColourScheme::Blue;
         settings.audio.positional_hitsounds_level = 0.65;
+        settings.gameplay.gamma = 1.25;
         assert_eq!(
             play_options(&settings),
             PlayOptions {
                 dim: 0.3,
+                gamma: 1.25,
                 beatmap_skins: false,
                 beatmap_colours: false,
                 beatmap_hitsounds: false,

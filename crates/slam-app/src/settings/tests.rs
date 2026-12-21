@@ -476,6 +476,24 @@ fn recovered_file_is_not_overwritten() {
 }
 
 #[test]
+fn gamma_reads_within_its_range() {
+    assert_eq!(Settings::default().gameplay.gamma, 1.0);
+    let loaded = file::from_toml_str("[gameplay]\ngamma = 1.5\n");
+    assert_eq!(loaded.settings.gameplay.gamma, 1.5);
+    let loaded = file::from_toml_str("[gameplay]\ngamma = 7.0\n");
+    assert_eq!(
+        loaded.settings.gameplay.gamma, 1.0,
+        "out of range: the default"
+    );
+    assert!(
+        loaded
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("gameplay.gamma"))
+    );
+}
+
+#[test]
 fn future_version_and_unknown_keys() {
     let loaded = file::from_toml_str(
         "version = 99\n[gameplay]\ndim = 0.2\nbogus = 1\n[extra]\nx = 1\ntop = 2\n",

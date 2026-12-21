@@ -119,7 +119,7 @@ mod notifications;
 mod otd;
 pub use otd::Demo as TabletDemo;
 mod output;
-mod player_loader;
+pub(crate) mod player_loader;
 pub(crate) mod results;
 pub(crate) mod rows;
 mod skin_builder;
@@ -401,6 +401,11 @@ pub struct ShellSnapshot {
     /// The logo flying over the screens between two of them (ADR-0210); the screens leave
     /// out their own meanwhile.
     pub logo_flight: Option<LogoPlace>,
+    /// The loading arc around that logo while the screen before play waits for the play:
+    /// how visible it is and how far round it has turned (ADR-0246).
+    pub logo_arc: Option<(f32, f32)>,
+    /// The beat of that logo when no screen under it has one: the song select's.
+    pub logo_beat: Option<slam_ui::menu::LogoSnapshot>,
     /// The display lists the settings screen shows (ADR-0072).
     pub display_generation: u64,
     pub display_selection: usize,
@@ -645,6 +650,8 @@ pub struct ShellState {
     /// Its card, and a counter that tells one card from the next.
     loader_card: slam_ui::player_loader::LoaderCard,
     loader_key: u64,
+    /// Its groups folded to their headers, kept until the game closes (ADR-0246).
+    loader_collapsed: [bool; 3],
     /// The difficulty last played from the song select.
     last_play: Option<(usize, usize)>,
     clock: u16,
@@ -898,6 +905,7 @@ impl ShellState {
             loader_dirty: false,
             loader_card: slam_ui::player_loader::LoaderCard::default(),
             loader_key: 0,
+            loader_collapsed: slam_ui::player_loader::DEFAULT_COLLAPSED,
             last_play: None,
             clock: slam_ui::toolbar::NO_CLOCK,
             clock_at_ns: 0,
@@ -2015,10 +2023,12 @@ impl ShellState {
             }
             _ => None,
         };
+        // Where the screen before play holds the logo (ADR-0246).
+        let held = self.loader_layout().map(|layout| layout.logo_place());
         let start = if from == ScreenKind::Menu {
             menu_logo(self)
         } else {
-            Some(corner)
+            held.or(Some(corner))
         };
         let navigated = match board {
             Some(ms) => {
@@ -2047,7 +2057,10 @@ impl ShellState {
             return navigated;
         }
         self.logo_flight = None;
-        if board.is_none() || self.theme.animations != slam_ui::theme::Animations::Full {
+        let back_to_corner = from == ScreenKind::Loader && to == ScreenKind::SongSelect;
+        if (board.is_none() && !back_to_corner)
+            || self.theme.animations != slam_ui::theme::Animations::Full
+        {
             return navigated;
         }
         let at = |ms: f32| {
@@ -2074,29 +2087,34 @@ impl ShellState {
                     at(slam_ui::choreography::SONG_SELECT_TO_MENU_MS * 0.8),
                 )
             }),
-            // Pressed, the logo pulses, then rises out of the corner and shrinks
-            // (`storyboard-play.png`, `storyboard-direct.png`). The screen before play has no
-            // logo of its own yet (#458): the logo fades as it reaches the card.
+            // Pressed, the logo pulses, then rises out of the corner and shrinks to its
+            // place over the card, or small in the middle without the screen
+            // (`storyboard-play.png`, `storyboard-direct.png`); the screen holds it there.
             (ScreenKind::SongSelect, ScreenKind::Loader | ScreenKind::Play, _) => {
-                let target = match self.loader_layout() {
-                    Some(layout) => {
-                        let [x, y] = layout.card_centre();
-                        [x, y - corner.size * 0.9]
-                    }
-                    None => [width / 2.0, height / 2.0],
-                };
-                Some(LogoFlight::new(
-                    from_corner,
+                let target = self.loader_layout().map_or(
                     LogoPlace {
-                        centre: target,
+                        centre: [width / 2.0, height / 2.0],
                         size: corner.size * 0.5,
                         opacity: 0.0,
                     },
+                    |layout| layout.logo_place(),
+                );
+                Some(LogoFlight::new(
+                    from_corner,
+                    target,
                     now_ns,
                     at(wait(100.0)),
                     at(350.0),
                 ))
             }
+            // Back from the screen before play: the logo flies home to the corner.
+            (ScreenKind::Loader, ScreenKind::SongSelect, _) => Some(LogoFlight::new(
+                in_flight.or(held).unwrap_or(corner),
+                corner,
+                now_ns,
+                0,
+                at(350.0),
+            )),
             _ => None,
         };
         self.logo_flight = flight;
@@ -4459,9 +4477,40 @@ impl ShellState {
         {
             self.logo_flight = None;
         }
+        // The screen before play holds the logo over its card, the loading arc round it,
+        // once it has flown there; going to play, it fades with the card (ADR-0246).
+        let held = match self.stack.top() {
+            AppScreen::Loader(loader) => {
+                let frame = loader.frame();
+                let layout = loader.layout(self.size[0], self.size[1], &self.theme);
+                let (alpha, size) = frame.logo_fade(now_ns, &self.theme);
+                Some((
+                    layout.logo_place(),
+                    alpha,
+                    size,
+                    (
+                        frame.arc(now_ns, &self.theme),
+                        frame.arc_turns(now_ns, &self.theme),
+                    ),
+                ))
+            }
+            _ => None,
+        };
+        let flown = self.logo_flight.map(|f| f.place(now_ns));
+        let shown = match (flown, held) {
+            (Some(place), None) => Some(place),
+            (place, Some((at, alpha, size, _))) => {
+                let mut place = place.unwrap_or(at);
+                place.opacity *= alpha;
+                place.size *= size;
+                Some(place)
+            }
+            (None, None) => None,
+        };
+        snapshot.logo_arc = held.map(|(.., arc)| arc).filter(|(alpha, _)| *alpha > 0.0);
+        snapshot.logo_beat = held.map(|_| self.song_select.logo_snapshot());
         // It moves aside with the screens under the settings panel (ADR-0179).
-        snapshot.logo_flight = self.logo_flight.map(|f| {
-            let mut place = f.place(now_ns);
+        snapshot.logo_flight = shown.map(|mut place| {
             place.centre[0] += aside * self.size[0];
             place
         });
@@ -5504,7 +5553,7 @@ impl PlayHost {
                         *opened = true;
                     }
                     // The screen before play may go now (ADR-0190).
-                    state.set_play_prepared();
+                    state.set_play_prepared(now_ns);
                     self.start_when_allowed(state, id, now_ns);
                 }
                 None if opened => self.start_when_allowed(state, id, now_ns),
@@ -6593,6 +6642,9 @@ struct Resources<D: Device> {
     blur_failed: Option<BlurKey>,
     glass_blurs: [BlurSlot<D>; 2],
     glass_blur_failed: Option<BlurKey>,
+    /// The background blurred harder under the screen before play (ADR-0246).
+    loader_blurs: [BlurSlot<D>; 2],
+    loader_blur_failed: Option<BlurKey>,
 }
 
 /// A background blurred into a render target, and which image at which window size.
@@ -6611,6 +6663,7 @@ type BlurKey = (slam_render::upload::TextureHandle, Extent, f32);
 /// Texture ids the blurred backgrounds are drawn by: past any the registry hands out.
 const BLUR_TEXTURES: [TextureId; 2] = [TextureId(u32::MAX - 1), TextureId(u32::MAX - 2)];
 const GLASS_TEXTURES: [TextureId; 2] = [TextureId(u32::MAX - 3), TextureId(u32::MAX - 4)];
+const LOADER_BLUR_TEXTURES: [TextureId; 2] = [TextureId(u32::MAX - 5), TextureId(u32::MAX - 6)];
 
 fn blurred_region<D: Device>(
     region: AtlasRegion,
@@ -6755,6 +6808,10 @@ struct View<B: render::Backend> {
     /// `scene` was on a layer: a snapshot without it now means it went (the scene arrives
     /// before the snapshot that shows it).
     scene_shown: bool,
+    /// When `scene` came and, once its images and glyphs are in (or it waited
+    /// [`SCENE_MAX_WAIT_NS`]), when it was first shown: until then it loads unseen, so a
+    /// play never opens on the default skin (ADR-0246).
+    scene_reveal: SceneReveal,
     /// Takes scenes no longer shown, to free them off this thread.
     scene_trash: Option<SceneTrash>,
     /// Read by the update thread for the layout.
@@ -6811,6 +6868,51 @@ fn scene_on_layers(snapshot: &ShellSnapshot, id: u64) -> bool {
 /// The longest a shown play's new look loads behind its old one before it takes over
 /// whatever is missing (ADR-0202).
 const INCOMING_MAX_WAIT_NS: u64 = 2_000_000_000;
+
+/// The longest a new play's scene loads unseen before it shows whatever is missing
+/// (ADR-0246): the play's clock runs meanwhile, inside its lead-in.
+const SCENE_MAX_WAIT_NS: u64 = 1_000_000_000;
+
+/// How long a new play's scene rises from black once loaded (ADR-0246).
+const SCENE_REVEAL_NS: u64 = 250_000_000;
+
+/// How long the HUD fades in after the scene is shown (ADR-0246).
+const HUD_REVEAL_NS: u64 = 600_000_000;
+
+/// When the play's scene came and when it was first shown (ADR-0246).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct SceneReveal {
+    arrived_ns: u64,
+    shown_ns: Option<u64>,
+}
+
+impl SceneReveal {
+    fn arrived(now_ns: u64) -> Self {
+        Self {
+            arrived_ns: now_ns,
+            shown_ns: None,
+        }
+    }
+
+    /// Shows the scene once `loaded`, or once it waited [`SCENE_MAX_WAIT_NS`].
+    fn settle(&mut self, loaded: bool, now_ns: u64) {
+        if self.shown_ns.is_none()
+            && (loaded || now_ns.saturating_sub(self.arrived_ns) >= SCENE_MAX_WAIT_NS)
+        {
+            self.shown_ns = Some(now_ns);
+        }
+    }
+
+    /// The scene's and the HUD's opacity at `now_ns`: `None` while it loads unseen.
+    fn alphas(&self, now_ns: u64) -> Option<(f32, f32)> {
+        let since = now_ns.saturating_sub(self.shown_ns?);
+        let ramp = |length: u64| {
+            let t = (since as f64 / length as f64).clamp(0.0, 1.0) as f32;
+            t * t * (3.0 - 2.0 * t)
+        };
+        Some((ramp(SCENE_REVEAL_NS), ramp(HUD_REVEAL_NS)))
+    }
+}
 
 /// Frees the new look still loading, if any, as [`retire`].
 fn retire_incoming<D: Device>(
@@ -6880,6 +6982,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         };
         let blurs = [blur_slot(&mut device), blur_slot(&mut device)];
         let glass_blurs = [blur_slot(&mut device), blur_slot(&mut device)];
+        let loader_blurs = [blur_slot(&mut device), blur_slot(&mut device)];
         self.resources = Some(Resources {
             device,
             textures,
@@ -6892,6 +6995,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             blur_failed: None,
             glass_blurs,
             glass_blur_failed: None,
+            loader_blurs,
+            loader_blur_failed: None,
         });
     }
 
@@ -6928,7 +7033,14 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 retire(&mut self.scene, &mut self.scene_trash, &mut r.device);
                 self.scene = Some((id, scene, gpu));
                 self.scene_shown = false;
+                self.scene_reveal = SceneReveal::arrived(info.wait.woke_ns);
             }
+        }
+        if let Some((_, scene, gpu)) = &mut self.scene
+            && self.scene_reveal.shown_ns.is_none()
+        {
+            scene.load(gpu, &mut r.device);
+            self.scene_reveal.settle(scene.loaded(), info.wait.woke_ns);
         }
         if let Some((id, scene, gpu, since)) = &mut self.incoming {
             scene.load(gpu, &mut r.device);
@@ -7087,6 +7199,13 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             };
         let glass_radius = self.theme.toolbar_blur_radius * snapshot.toolbar.blur * scale;
         let glass_separate = glass_height > 0 && glass_radius != blur_radius;
+        // The screen before play blurs the background harder (`loader.png`, ADR-0246).
+        let loader_radius = self.theme.loader_blur * scale;
+        let loader_shown = snapshot
+            .layers
+            .iter()
+            .flatten()
+            .any(|layer| matches!(layer.view, ScreenView::Loader(_)));
         if let Some((uploads, fade)) = &mut self.backgrounds {
             uploads.process(&mut r.device, &mut r.textures);
             fade.set_dim(snapshot.background_dim);
@@ -7098,7 +7217,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 .flatten()
                 .any(|layer| match layer.view {
                     ScreenView::Menu(_) => snapshot.menu_background,
-                    ScreenView::SongSelect(_) => true,
+                    ScreenView::SongSelect(_) | ScreenView::Loader(_) => true,
                     _ => false,
                 });
             if shows_background && size.width > 0 && size.height > 0 {
@@ -7113,6 +7232,18 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         visible,
                         size,
                         blur_radius,
+                    );
+                }
+                if loader_shown && loader_radius > 0.0 {
+                    blur_backgrounds(
+                        &mut r.device,
+                        &r.textures,
+                        &mut r.loader_blurs,
+                        &mut r.loader_blur_failed,
+                        uploads,
+                        visible,
+                        size,
+                        loader_radius,
                     );
                 }
                 if glass_separate && glass_radius > 0.0 {
@@ -7413,31 +7544,52 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     }
                 }
                 ScreenView::Loader(frame) => {
-                    // The song select's background stays under it, without the slide.
-                    // The card's cover is the background in view.
-                    let cover = self.backgrounds.as_ref().and_then(|(uploads, fade)| {
-                        fade.visible(info.wait.woke_ns)
-                            .into_iter()
-                            .flatten()
-                            .find_map(|h| match uploads.get(h) {
-                                TextureState::Ready(region) => Some(region),
-                                _ => None,
-                            })
-                    });
-                    if let Some((uploads, fade)) = &self.backgrounds {
+                    // The song select's background stays under it, without the slide, and
+                    // blurs harder as the screen comes in (ADR-0246). Going to play it goes
+                    // with the screen's black: the play comes in out of black alone, with
+                    // no glimpse of the background as the screen fades (ADR-0191).
+                    let now = info.wait.woke_ns;
+                    let shown = layer.pose.opacity * (1.0 - frame.out(now, &self.theme));
+                    let soft = if self.theme.effects {
+                        slam_ui::anim::ease_out_cubic(slam_ui::anim::progress(
+                            frame.since_ns,
+                            now,
+                            Theme::ns(self.theme.loader_fade_ms),
+                        ))
+                    } else {
+                        1.0
+                    };
+                    if let Some((uploads, fade)) = &self.backgrounds
+                        && shown > 0.0
+                    {
                         let from = self.shapes.len();
-                        fade.push(
-                            &mut self.shapes,
-                            width,
-                            height,
-                            info.wait.woke_ns,
-                            layer.pose.opacity,
-                            1.0,
-                            |h| match uploads.get(h) {
+                        fade.push(&mut self.shapes, width, height, now, shown, 1.0, |h| {
+                            match uploads.get(h) {
                                 TextureState::Ready(region) => Some(in_place(region, h)),
                                 _ => None,
-                            },
-                        );
+                            }
+                        });
+                        if soft > 0.0 {
+                            fade.push(
+                                &mut self.shapes,
+                                width,
+                                height,
+                                now,
+                                shown * soft,
+                                1.0,
+                                |h| match uploads.get(h) {
+                                    TextureState::Ready(region) => Some(blurred_region(
+                                        region,
+                                        h,
+                                        &r.loader_blurs,
+                                        LOADER_BLUR_TEXTURES,
+                                        size,
+                                        loader_radius,
+                                    )),
+                                    _ => None,
+                                },
+                            );
+                        }
                         self.shapes.transform_from(from, &background_map, [1.0; 4]);
                     }
                     layer_from = (self.shapes.len(), self.text.len());
@@ -7448,7 +7600,6 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         &mut self.settings,
                         frame,
                         &snapshot.loader_card,
-                        cover,
                         width,
                         height,
                         layer.pose.opacity,
@@ -7549,7 +7700,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                             ScreenView::Menu(menu) => Some(&menu.logo),
                             _ => None,
                         })
-                });
+                })
+                .or(snapshot.logo_beat.as_ref());
             if let Some(beat) = beat {
                 slam_ui::menu::view::push_logo(
                     &mut self.shapes,
@@ -7562,6 +7714,16 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     place.opacity,
                     None,
                 );
+                if let Some((alpha, turns)) = snapshot.logo_arc {
+                    slam_ui::choreography::push_loading_arc(
+                        &mut self.shapes,
+                        r.white,
+                        place,
+                        turns,
+                        self.theme.text,
+                        alpha,
+                    );
+                }
                 ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);
                 layers += 1;
             }
@@ -7781,11 +7943,17 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             r.glass_blurs[0].blur.result(&r.device),
             r.glass_blurs[1].blur.result(&r.device),
         ];
+        let loader_results = [
+            r.loader_blurs[0].blur.result(&r.device),
+            r.loader_blurs[1].blur.result(&r.device),
+        ];
         let texture = |id: TextureId| {
             if let Some(slot) = BLUR_TEXTURES.iter().position(|b| *b == id) {
                 blur_results[slot]
             } else if let Some(slot) = GLASS_TEXTURES.iter().position(|b| *b == id) {
                 glass_results[slot]
+            } else if let Some(slot) = LOADER_BLUR_TEXTURES.iter().position(|b| *b == id) {
+                loader_results[slot]
             } else {
                 gpu_textures.get(id)
             }
@@ -7805,7 +7973,9 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 // mislead its views.
                 if let Some((id, scene, gpu)) = &mut self.scene
                     && scene_on_layers(snapshot, *id)
+                    && let Some((shown, hud)) = self.scene_reveal.alphas(info.wait.woke_ns)
                 {
+                    scene.set_reveal(shown, hud);
                     // Over the screen it enters from (a 200 ms transition), the background
                     // must hide that screen even when fully dimmed.
                     let over_layer = i > 0;
@@ -7907,9 +8077,10 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             outline_renderer,
             blurs,
             glass_blurs,
+            loader_blurs,
             ..
         } = self.resources.take().expect("started");
-        for slot in blurs.into_iter().chain(glass_blurs) {
+        for slot in blurs.into_iter().chain(glass_blurs).chain(loader_blurs) {
             slot.blur.destroy(&mut device);
         }
         retire(&mut self.scene, &mut self.scene_trash, &mut device);
@@ -8990,6 +9161,7 @@ fn run_with<B: render::Backend>(
         scene: None,
         incoming: None,
         scene_shown: false,
+        scene_reveal: SceneReveal::default(),
         scene_trash: Some(scene_trash),
         surface_size,
         fps: FpsOverlay::with_view(

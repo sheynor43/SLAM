@@ -92,6 +92,9 @@ pub struct PlaySettings {
     pub mods: ModSet,
     /// How dark the background is, 0 ..= 1 (lazer's `DimLevel`).
     pub dim: f64,
+    /// Gamma of the play's picture (ADR-0246): everything but the pause and fail menus and
+    /// the frame counter is drawn with it.
+    pub gamma: f64,
     /// The gameplay elements of the active HUD layout (ADR-0109).
     pub hud_layout: Vec<LayoutElement>,
     /// The pause and fail menus' section of the active HUD layout (ADR-0199).
@@ -141,6 +144,7 @@ impl Default for PlaySettings {
             service: slam_play::service::ServiceOptions::default(),
             mods: ModSet::default(),
             dim: BackgroundSettings::default().dim_level,
+            gamma: 1.0,
             hud_layout: Builtin::Stable.layout().gameplay,
             pause_layout: Builtin::Stable.layout().pause,
             hud_sprites: None,
@@ -562,6 +566,8 @@ pub fn prepare(
         stats: PlayfieldStats::default(),
         break_countdown,
         service: settings.service,
+        gamma: settings.gamma as f32,
+        reveal: (1.0, 1.0),
         skip_element: hud_layout
             .iter()
             .find(|e| e.component == ComponentKind::SkipButton)
@@ -673,19 +679,22 @@ impl<D: Device> PauseBackdrop<D> {
         }
     }
 
-    fn composite(&mut self, device: &mut D, radius: f32, amount: f32) {
+    /// Draws the target's picture on the surface, blurred by `radius` crossfaded by
+    /// `amount`, at `gamma` (ADR-0246).
+    fn composite(&mut self, device: &mut D, radius: f32, amount: f32, gamma: f32) {
         let Some(target) = &self.target else { return };
         let source = device.render_target_texture(target);
-        let blurred = self
-            .blur
-            .run(
-                device,
-                source,
-                slam_render::atlas::UvRect::FULL,
-                Self::blur_size(self.size),
-                radius / 4.0,
-            )
-            .is_ok();
+        let blurred = radius > 0.0
+            && self
+                .blur
+                .run(
+                    device,
+                    source,
+                    slam_render::atlas::UvRect::FULL,
+                    Self::blur_size(self.size),
+                    radius / 4.0,
+                )
+                .is_ok();
         device.begin_pass(None, None);
         let softened = blurred
             .then(|| self.blur.result(device))
@@ -709,11 +718,12 @@ impl<D: Device> PauseBackdrop<D> {
             self.batch.push(&sprite);
         }
         self.renderer.begin_frame();
-        let _ = self
-            .renderer
-            .draw(device, &self.batch, &Projection::pixels(self.size), |id| {
-                Some(if id == TextureId(0) { source } else { softened })
-            });
+        let _ = self.renderer.draw(
+            device,
+            &self.batch,
+            &Projection::pixels(self.size).with_gamma(gamma),
+            |id| Some(if id == TextureId(0) { source } else { softened }),
+        );
     }
 
     fn destroy(self, device: &mut D) {
@@ -794,6 +804,11 @@ pub struct PlayScene {
     break_countdown: slam_play::break_countdown::BreakCountdownView,
     /// Which service elements the play shows (ADR-0142).
     service: slam_play::service::ServiceOptions,
+    /// Gamma of the play's picture (ADR-0246), applied to it whole once it is drawn.
+    gamma: f32,
+    /// How far the play has risen from black and its HUD faded in (ADR-0246), `1.0`
+    /// each when shown whole, as screenshots draw it.
+    reveal: (f32, f32),
 }
 
 /// What the last frame drew of the playfield batch (background, objects, HUD shapes).
@@ -886,6 +901,12 @@ impl PlayScene {
         }
     }
 
+    /// Sets how far the next draws rise from black (`scene`) and show the HUD (`hud`),
+    /// each `0.0..=1.0`, as the play opens (ADR-0246).
+    pub fn set_reveal(&mut self, scene: f32, hud: f32) {
+        self.reveal = (scene.clamp(0.0, 1.0), hud.clamp(0.0, 1.0));
+    }
+
     /// Draws the play with `r`, the resources its [`PlayScene::start`] made, into the
     /// frame `device` began at `size`, with the FPS counter `fps` on top (ADR-0060). The
     /// player's cursor is drawn at `pointer`, the pointer's freshest position in pixels,
@@ -967,6 +988,7 @@ impl PlayScene {
             time,
             &textures.service,
         );
+        let hud_first = self.batch.len();
         self.hud.push_shapes(
             &mut self.batch,
             snapshot,
@@ -977,6 +999,14 @@ impl PlayScene {
         );
         self.hud
             .push_skip_shapes(&mut self.hud_shapes, snapshot, textures.white);
+        let (risen, hud) = self.reveal;
+        if hud < 1.0 {
+            // The HUD fades in as the play opens (ADR-0246).
+            let fade = [1.0, 1.0, 1.0, hud];
+            self.batch
+                .transform_from(hud_first, &Affine::IDENTITY, fade);
+            self.hud_shapes.transform_from(0, &Affine::IDENTITY, fade);
+        }
         // The skip dips the picture to black around its seek (ADR-0160), under the HUD's
         // text; quick retry's hold and a restart cover the text too (ADR-0164).
         if let Some(white) = textures.white {
@@ -998,7 +1028,8 @@ impl PlayScene {
                     self.hud_shapes.push_shape(&black(alpha));
                 }
             }
-            let cover = slam_play::restart::cover_alpha(snapshot, now_ns);
+            // The play rises from black as it opens (ADR-0246).
+            let cover = slam_play::restart::cover_alpha(snapshot, now_ns).max(1.0 - risen);
             if cover > 0.0 {
                 self.cover_shapes.push_shape(&black(cover));
             }
@@ -1010,6 +1041,10 @@ impl PlayScene {
             &mut self.glyphs,
             &textures.hud,
         );
+        if hud < 1.0 {
+            self.text
+                .transform_from(0, &Affine::IDENTITY, [1.0, 1.0, 1.0, hud]);
+        }
         // The OS cursor stays with `system`: nothing of the cursor is drawn but the resume
         // overlay's target, which the player must click.
         if self.cursor_style == CursorStyle::System {
@@ -1115,8 +1150,11 @@ impl PlayScene {
         if let Some(backdrop) = &mut r.pause_backdrop {
             backdrop.resize(device, size);
         }
+        // The play's picture goes through the backdrop's target when the pause blurs it or
+        // when it takes a gamma (ADR-0246): the composite raises the finished picture.
+        let graded = self.gamma != 1.0;
         let target = r.pause_backdrop.as_ref().and_then(|backdrop| {
-            if radius > 0.0 {
+            if radius > 0.0 || graded {
                 backdrop.target.as_ref()
             } else {
                 None
@@ -1197,7 +1235,7 @@ impl PlayScene {
         if target.is_some()
             && let Some(backdrop) = &mut r.pause_backdrop
         {
-            backdrop.composite(device, radius, amount);
+            backdrop.composite(device, radius, amount, self.gamma);
         }
         if !self.menu_shapes.is_empty() {
             let _ = r

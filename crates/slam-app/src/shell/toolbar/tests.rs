@@ -850,9 +850,10 @@ fn the_toolbar_leaves_with_the_screen_into_a_play() {
         early > mid,
         "{early} then {mid}: it goes out with the screen"
     );
-    // At the end it is hidden and the own timer takes over.
+    // At the end the own timer takes over from where the bar was, and hides it.
+    let slide = (s.theme.toolbar_slide_ms * 1e6) as u64;
     s.tick(start + TRANSITION_NS, &[], &mut snap);
-    s.tick(start + 2 * TRANSITION_NS, &[], &mut snap);
+    s.tick(start + TRANSITION_NS + slide + 1, &[], &mut snap);
     assert!(!snap.toolbar.follows);
     assert!(!snap.toolbar.visible);
 }

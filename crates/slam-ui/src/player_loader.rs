@@ -1,8 +1,18 @@
-//! The screen before play (ADR-0190), after lazer's `PlayerLoader`: the beatmap that is
-//! about to start in a card in the middle, and a column of quick settings on the right
-//! made of the settings screen's own rows. Play starts once it is prepared, no sooner than
+//! The screen before play (ADR-0190, variant C of ADR-0210 and ADR-0246), after lazer's
+//! `PlayerLoader`: the beatmap that is about to start in a card in the middle, under the
+//! logo, and groups of quick settings at the top right made of the settings screen's own
+//! widgets. Play starts once it is prepared, no sooner than
 //! [`Theme::loader_push_delay_ms`] after the screen came in, and not while the pointer is
 //! on the quick settings.
+//!
+//! The logo is not the screen's: the application flies it in, holds it over the card and
+//! turns the loading arc around it ([`crate::choreography::push_loading_arc`]); the screen
+//! says where it goes ([`LoaderLayout::logo_place`]) and how far the arc and the leaving are
+//! ([`LoaderFrame::arc`], [`LoaderFrame::logo_fade`]).
+//!
+//! With `gameplay.player_loader` off the same screen stands in without its card and column
+//! ([`PlayerLoader::direct`]): a darkened scene with the logo small in the middle until the
+//! play is prepared.
 //!
 //! The update side ([`PlayerLoader`]) keeps the rows' widgets, follows the pointer and
 //! decides when the screen may go; the draw side ([`PlayerLoaderView`]) draws a
@@ -12,11 +22,12 @@
 use std::sync::Arc;
 
 use slam_render::atlas::AtlasRegion;
-use slam_render::shape::{Shape, ShapeBatch};
+use slam_render::shape::ShapeBatch;
 use slam_render::sprite::{Affine, SpriteBatch};
-use slam_text::{FontRegistry, GlyphCache};
+use slam_text::{FontRegistry, GlyphCache, Icon};
 
 use crate::anim::{ease_out_cubic, ease_out_quint, progress};
+use crate::choreography::LogoPlace;
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter, push_centred};
 use crate::settings_screen::panel::panel_width;
@@ -24,10 +35,8 @@ use crate::settings_screen::{
     RowValue, RowWidget, SettingsInput, SettingsLayout, SettingsView, route_value,
 };
 use crate::song_select::ScoreMods;
-use crate::star_colour;
 use crate::theme::{Theme, faded};
-use crate::toolbar::push_cover;
-use crate::widgets::{Look, draw, push_left, push_shadow};
+use crate::widgets::{Look, draw, push_left};
 
 /// The most quick settings the column holds.
 pub const MAX_QUICK_ROWS: usize = 12;
@@ -43,7 +52,7 @@ pub enum QuickGroup {
 impl QuickGroup {
     pub const ALL: [QuickGroup; 3] = [QuickGroup::Visual, QuickGroup::Audio, QuickGroup::Input];
 
-    fn index(self) -> usize {
+    pub fn index(self) -> usize {
         match self {
             QuickGroup::Visual => 0,
             QuickGroup::Audio => 1,
@@ -51,6 +60,13 @@ impl QuickGroup {
         }
     }
 }
+
+/// The quick settings' controls as a part of the settings screen's: the same size, as the
+/// rest of the interface (the user found them too small at 0.75).
+const CONTROL_SCALE: f32 = 1.0;
+
+/// Which groups are folded to their headers: «Ввод» by default (ADR-0246).
+pub const DEFAULT_COLLAPSED: [bool; 3] = [false, false, true];
 
 /// One quick setting: a row of the settings screen, its group and its widget's state.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,6 +84,9 @@ pub enum LoaderEvent {
     Absorbed,
     /// A quick setting changed: the settings screen's row `row` takes `value`.
     Changed { row: usize, value: RowValue },
+    /// A group was folded or unfolded: the application keeps the groups' state for the
+    /// next time the screen comes in.
+    Folded { collapsed: [bool; 3] },
     /// Back to the song select; the play being prepared is dropped.
     Back,
 }
@@ -78,55 +97,90 @@ pub struct LoaderLayout {
     window: [f32; 2],
     scale: f32,
     theme: Theme,
-    /// Each row's place, in the order of the screen's rows.
+    /// Without the card and the column ([`PlayerLoader::direct`]).
+    direct: bool,
+    /// Each row's place, in the order of the screen's rows; empty in a folded group.
     slots: [Rect; MAX_QUICK_ROWS],
-    /// Each group's plate and header; empty when the group has no rows.
+    /// Whether each row is a slider: its name and value over its track. The screen writes
+    /// every row's name itself ([`SettingsLayout::stacked`]).
+    stacked: [bool; MAX_QUICK_ROWS],
+    /// Each group's plate and header; empty when the group has no rows. A folded group's
+    /// plate is its header.
     groups: [Rect; 3],
     headers: [Rect; 3],
+    /// The button at the right of each header that folds the group.
+    folds: [Rect; 3],
     /// All the groups together.
     column: Rect,
+    /// The back button at the bottom left.
+    back: Rect,
 }
 
 impl LoaderLayout {
-    /// The layout of `rows` in a `width` × `height` window.
-    pub fn new(width: f32, height: f32, theme: &Theme, rows: &[QuickRow]) -> LoaderLayout {
+    /// The layout of `rows` in a `width` × `height` window, the groups `collapsed` folded.
+    pub fn new(
+        width: f32,
+        height: f32,
+        theme: &Theme,
+        rows: &[QuickRow],
+        collapsed: [bool; 3],
+    ) -> LoaderLayout {
         let scale = theme.scale(height);
         let column_width = theme.loader_column_width * scale;
         let margin = theme.loader_margin * scale;
         let pad = theme.widget_pad * scale;
-        let row_height = theme.widget_height * scale * theme.loader_row_scale;
-        let row_gap = theme.widget_pad * scale;
         let header = theme.loader_header * scale;
         let x = (width - column_width - margin).max(0.0);
         let mut y = margin;
         let mut slots = [Rect::default(); MAX_QUICK_ROWS];
+        let mut stacked = [false; MAX_QUICK_ROWS];
         let mut groups = [Rect::default(); 3];
         let mut headers = [Rect::default(); 3];
+        let mut folds = [Rect::default(); 3];
+        for (i, row) in rows.iter().take(MAX_QUICK_ROWS).enumerate() {
+            stacked[i] = matches!(row.widget, RowWidget::Slider(_));
+        }
         for group in QuickGroup::ALL {
+            let g = group.index();
             let members = rows.iter().take(MAX_QUICK_ROWS).enumerate();
             let mut members = members.filter(|(_, r)| r.group == group).peekable();
             if members.peek().is_none() {
                 continue;
             }
             let top = y;
-            headers[group.index()] = Rect {
+            headers[g] = Rect {
                 x: x + pad,
                 y: top + pad / 2.0,
                 width: column_width - 2.0 * pad,
                 height: header,
             };
+            let side = header * 0.8;
+            folds[g] = Rect {
+                x: x + column_width - pad - side,
+                y: headers[g].y + (header - side) / 2.0,
+                width: side,
+                height: side,
+            };
             y = top + pad / 2.0 + header;
-            for (i, _) in members {
-                slots[i] = Rect {
-                    x: x + pad,
-                    y,
-                    width: column_width - 2.0 * pad,
-                    height: row_height,
-                };
-                y += row_height + row_gap;
+            if !collapsed[g] {
+                for (i, _) in members {
+                    let tall = if stacked[i] {
+                        theme.loader_slider_row
+                    } else {
+                        theme.loader_toggle_row
+                    };
+                    let row_height = tall * scale;
+                    slots[i] = Rect {
+                        x: x + pad,
+                        y,
+                        width: column_width - 2.0 * pad,
+                        height: row_height,
+                    };
+                    y += row_height;
+                }
             }
-            y += pad - row_gap;
-            groups[group.index()] = Rect {
+            y += pad / 2.0;
+            groups[g] = Rect {
                 x,
                 y: top,
                 width: column_width,
@@ -140,21 +194,47 @@ impl LoaderLayout {
             width: column_width,
             height: (y - margin - theme.loader_group_gap * scale).max(0.0),
         };
+        let back_height = theme.widget_height * scale;
+        let back = Rect {
+            x: margin,
+            y: height - margin - back_height,
+            width: back_height * 3.2,
+            height: back_height,
+        };
         LoaderLayout {
             window: [width, height],
             scale,
             theme: *theme,
+            direct: false,
             slots,
+            stacked,
             groups,
             headers,
+            folds,
             column,
+            back,
         }
     }
 
-    /// The layout of row `i` of the screen, as a single settings row.
+    /// The layout of the screen without its card and column ([`PlayerLoader::direct`]).
+    pub fn direct(width: f32, height: f32, theme: &Theme) -> LoaderLayout {
+        LoaderLayout {
+            direct: true,
+            column: Rect::default(),
+            back: Rect::default(),
+            ..LoaderLayout::new(width, height, theme, &[], [false; 3])
+        }
+    }
+
+    /// The layout of row `i` of the screen, as a single settings row: a slider's value and
+    /// track under the top line, any other widget across the row, at its right.
     pub fn row(&self, i: usize) -> SettingsLayout {
         let slot = self.slots.get(i).copied().unwrap_or_default();
-        SettingsLayout::single(slot, self.window[1], &self.theme)
+        // The controls are smaller than the settings screen's (`loader.png`); the screen
+        // writes the names itself.
+        let mut theme = self.theme;
+        theme.ui_scale *= CONTROL_SCALE;
+        SettingsLayout::stacked(slot, self.window[1], &theme)
     }
 
     /// All the quick settings: the pointer on it holds play back.
@@ -162,15 +242,43 @@ impl LoaderLayout {
         self.column
     }
 
-    /// Where the pointer reveals the hidden quick settings: right of this.
-    pub fn reveal_x(&self) -> f32 {
-        self.window[0] - self.theme.loader_reveal_zone * self.scale
+    /// The header of group `group`; empty when it has no rows.
+    pub fn header(&self, group: QuickGroup) -> Rect {
+        self.headers[group.index()]
     }
 
-    /// The middle of the window, where the card goes: the quick settings are hidden
-    /// until asked for and slide over the right edge (ADR-0191).
+    /// The back button.
+    pub fn back(&self) -> Rect {
+        self.back
+    }
+
+    /// The middle of the window, across which the card is centred.
     pub fn card_centre(&self) -> [f32; 2] {
         [self.window[0] / 2.0, self.window[1] / 2.0]
+    }
+
+    /// Where the logo stands on the screen: over the title (`loader.png`), or small in the
+    /// middle of the scene without the card (`storyboard-direct.png`).
+    pub fn logo_place(&self) -> LogoPlace {
+        let [cx, cy] = self.card_centre();
+        if self.direct {
+            return LogoPlace {
+                centre: [cx, cy],
+                size: self.theme.loader_direct_logo * self.scale,
+                opacity: 1.0,
+            };
+        }
+        LogoPlace {
+            centre: [cx, cy - self.theme.loader_logo_rise * self.scale],
+            size: self.theme.loader_logo_size * self.scale,
+            opacity: 1.0,
+        }
+    }
+
+    /// Where the card's texts start: under the logo's disc.
+    fn card_top(&self) -> f32 {
+        let logo = self.logo_place();
+        logo.centre[1] + logo.size / 2.0 + self.theme.widget_pad * self.scale * 4.0
     }
 }
 
@@ -180,19 +288,27 @@ pub struct PlayerLoader {
     since_ns: u64,
     rows: [Option<QuickRow>; MAX_QUICK_ROWS],
     count: usize,
-    /// The quick settings are shown: the pointer came to the right edge and stays by them.
-    revealed: bool,
+    /// The groups folded to their headers.
+    collapsed: [bool; 3],
+    /// The pointer is on the quick settings: play waits.
+    over_column: bool,
     /// The row under the pointer: it takes the arrows.
     hover_row: Option<usize>,
-    /// The play is prepared and waits for the screen.
-    prepared: bool,
+    /// The pointer is on the back button.
+    back_hover: bool,
+    /// The play is prepared and waits for the screen, since when.
+    prepared: Option<u64>,
     leaving_since: Option<u64>,
+    /// Without the card and the column: play starts as soon as it is prepared.
+    direct: bool,
+    /// How much darker the scene gets, 0 to 1 ([`PlayerLoader::direct`]).
+    dim: f32,
 }
 
 impl PlayerLoader {
     /// The screen coming in at `now_ns` with the quick settings `rows` (the first
-    /// [`MAX_QUICK_ROWS`]).
-    pub fn new(rows: &[QuickRow], now_ns: u64) -> PlayerLoader {
+    /// [`MAX_QUICK_ROWS`]), the groups `collapsed` folded.
+    pub fn new(rows: &[QuickRow], collapsed: [bool; 3], now_ns: u64) -> PlayerLoader {
         let mut all = [None; MAX_QUICK_ROWS];
         let count = rows.len().min(MAX_QUICK_ROWS);
         for (slot, row) in all.iter_mut().zip(rows) {
@@ -202,11 +318,39 @@ impl PlayerLoader {
             since_ns: now_ns,
             rows: all,
             count,
-            revealed: false,
+            collapsed,
+            over_column: false,
             hover_row: None,
-            prepared: false,
+            back_hover: false,
+            prepared: None,
             leaving_since: None,
+            direct: false,
+            dim: 0.0,
         }
+    }
+
+    /// The scene that stands in for the screen when it is off (ADR-0246): no card, no
+    /// quick settings, no delay; the scene goes `dim` darker.
+    pub fn direct(dim: f32, now_ns: u64) -> PlayerLoader {
+        PlayerLoader {
+            direct: true,
+            dim: dim.clamp(0.0, 1.0),
+            ..PlayerLoader::new(&[], [false; 3], now_ns)
+        }
+    }
+
+    /// Whether this is the scene without the card ([`PlayerLoader::direct`]).
+    pub fn is_direct(&self) -> bool {
+        self.direct
+    }
+
+    /// The layout of the screen in a `width` × `height` window.
+    pub fn layout(&self, width: f32, height: f32, theme: &Theme) -> LoaderLayout {
+        if self.direct {
+            return LoaderLayout::direct(width, height, theme);
+        }
+        let (rows, count) = self.row_list();
+        LoaderLayout::new(width, height, theme, &rows[..count], self.collapsed)
     }
 
     /// The quick settings, in order.
@@ -233,15 +377,29 @@ impl PlayerLoader {
         (list, self.count)
     }
 
+    /// The groups folded to their headers.
+    pub fn collapsed(&self) -> [bool; 3] {
+        self.collapsed
+    }
+
+    /// Whether the play is prepared, as of `now_ns`: the loading arc fades from then.
+    pub fn set_prepared(&mut self, prepared: bool, now_ns: u64) {
+        self.prepared = match (prepared, self.prepared) {
+            (true, Some(since)) => Some(since),
+            (true, None) => Some(now_ns),
+            (false, _) => None,
+        };
+    }
+
     /// Whether the play is prepared.
-    pub fn set_prepared(&mut self, prepared: bool) {
-        self.prepared = prepared;
+    pub fn is_prepared(&self) -> bool {
+        self.prepared.is_some()
     }
 
     /// Whether something on the screen holds play back: the pointer on the quick settings,
     /// a slider dragged or typed into, a list open.
     pub fn holds(&self) -> bool {
-        self.revealed
+        self.over_column
             || self.rows().any(|r| match r.widget {
                 RowWidget::Slider(s) => s.is_dragging() || s.is_editing(),
                 RowWidget::Dropdown(d) => d.is_open(),
@@ -250,11 +408,16 @@ impl PlayerLoader {
     }
 
     /// Whether the screen may start going to play at `now_ns`: prepared, shown long
-    /// enough, nothing holding it, not going already.
+    /// enough, nothing holding it, not going already. Without the card, as soon as it is
+    /// prepared.
     pub fn may_leave(&self, now_ns: u64, theme: &Theme) -> bool {
-        let delay = (f64::from(theme.loader_push_delay_ms.max(0.0)) * 1e6) as u64;
+        let delay = if self.direct {
+            0
+        } else {
+            (f64::from(theme.loader_push_delay_ms.max(0.0)) * 1e6) as u64
+        };
         self.leaving_since.is_none()
-            && self.prepared
+            && self.prepared.is_some()
             && now_ns >= self.since_ns.saturating_add(delay)
             && !self.holds()
     }
@@ -262,8 +425,14 @@ impl PlayerLoader {
     /// Starts going to play.
     pub fn leave(&mut self, now_ns: u64) {
         self.leaving_since.get_or_insert(now_ns);
-        self.revealed = false;
+        self.over_column = false;
         self.hover_row = None;
+        self.back_hover = false;
+    }
+
+    /// Whether the screen is going to play.
+    pub fn is_leaving(&self) -> bool {
+        self.leaving_since.is_some()
     }
 
     /// Whether the screen has gone out and play may start; at once without effects.
@@ -283,9 +452,14 @@ impl PlayerLoader {
         LoaderFrame {
             since_ns: self.since_ns,
             leaving_since: self.leaving_since,
-            loading: !self.prepared,
-            held: self.prepared && self.holds() && self.leaving_since.is_none(),
-            revealed: self.revealed,
+            prepared_since: self.prepared,
+            loading: self.prepared.is_none(),
+            held: self.prepared.is_some() && self.holds() && self.leaving_since.is_none(),
+            over_column: self.over_column,
+            back_hover: self.back_hover,
+            collapsed: self.collapsed,
+            direct: self.direct,
+            dim: self.dim,
             rows,
             count,
         }
@@ -326,17 +500,17 @@ impl PlayerLoader {
         if self.leaving_since.is_some() {
             return None;
         }
-        // Shown from the right edge on; they stay while the pointer is by them.
-        self.revealed = if self.revealed {
-            x >= layout.column.x - layout.theme.widget_pad * layout.scale * 2.0
-        } else {
-            x >= layout.reveal_x()
-        };
-        self.hover_row = if self.revealed {
+        // A little room around the column, so that the pointer at its edge holds too.
+        let room = layout.theme.widget_pad * layout.scale * 2.0;
+        let column = layout.column;
+        self.over_column =
+            column.width > 0.0 && x >= column.x - room && y <= column.y + column.height + room;
+        self.hover_row = if self.over_column {
             self.slot_at(x, y, layout)
         } else {
             None
         };
+        self.back_hover = layout.back.contains(x, y);
         let input = SettingsInput::PointerMove { x, y };
         if let Some(i) = self.open_dropdown() {
             return self.route(i, input, layout);
@@ -356,8 +530,20 @@ impl PlayerLoader {
         if let Some(i) = self.editing().or_else(|| self.open_dropdown()) {
             return self.route(i, input, layout).or(Some(LoaderEvent::Absorbed));
         }
-        if !self.revealed {
-            return None;
+        if layout.back.contains(x, y) {
+            return Some(LoaderEvent::Back);
+        }
+        // A press anywhere on a header folds or unfolds its group.
+        if let Some(group) = QuickGroup::ALL
+            .into_iter()
+            .find(|g| layout.headers[g.index()].contains(x, y))
+        {
+            let g = group.index();
+            self.collapsed[g] = !self.collapsed[g];
+            self.hover_row = None;
+            return Some(LoaderEvent::Folded {
+                collapsed: self.collapsed,
+            });
         }
         let i = self.slot_at(x, y, layout)?;
         self.route(i, input, layout).or(Some(LoaderEvent::Absorbed))
@@ -408,14 +594,77 @@ impl PlayerLoader {
 pub struct LoaderFrame {
     pub since_ns: u64,
     pub leaving_since: Option<u64>,
+    /// When the play was prepared, if it is.
+    pub prepared_since: Option<u64>,
     /// The play is still being prepared.
     pub loading: bool,
     /// Prepared, but held back by the pointer on the quick settings.
     pub held: bool,
-    /// The quick settings are shown.
-    pub revealed: bool,
+    /// The pointer is on the quick settings.
+    pub over_column: bool,
+    /// The pointer is on the back button.
+    pub back_hover: bool,
+    /// The groups folded to their headers.
+    pub collapsed: [bool; 3],
+    /// Without the card and the column ([`PlayerLoader::direct`]).
+    pub direct: bool,
+    /// How much darker the scene gets.
+    pub dim: f32,
     pub rows: [QuickRow; MAX_QUICK_ROWS],
     pub count: usize,
+}
+
+impl LoaderFrame {
+    /// The layout of the frame's screen in a `width` × `height` window.
+    pub fn layout(&self, width: f32, height: f32, theme: &Theme) -> LoaderLayout {
+        if self.direct {
+            LoaderLayout::direct(width, height, theme)
+        } else {
+            LoaderLayout::new(
+                width,
+                height,
+                theme,
+                &self.rows[..self.count],
+                self.collapsed,
+            )
+        }
+    }
+
+    /// How far the screen has gone out at `now_ns`, 0 to 1; 1 at once without effects.
+    pub fn out(&self, now_ns: u64, theme: &Theme) -> f32 {
+        let Some(since) = self.leaving_since else {
+            return 0.0;
+        };
+        if !theme.effects {
+            return 1.0;
+        }
+        ease_out_cubic(progress(since, now_ns, Theme::ns(theme.loader_out_ms)))
+    }
+
+    /// How visible the loading arc around the logo is at `now_ns`, 0 to 1: it fades in as
+    /// the screen comes, and out once the play is prepared.
+    pub fn arc(&self, now_ns: u64, theme: &Theme) -> f32 {
+        let fade = Theme::ns(theme.loader_arc_fade_ms);
+        let shown = progress(self.since_ns, now_ns, fade);
+        let gone = self
+            .prepared_since
+            .map_or(0.0, |since| progress(since, now_ns, fade));
+        (shown * (1.0 - gone) * (1.0 - self.out(now_ns, theme))).clamp(0.0, 1.0)
+    }
+
+    /// How far round the arc has turned at `now_ns`, in turns.
+    pub fn arc_turns(&self, now_ns: u64, theme: &Theme) -> f32 {
+        let turn = Theme::ns(theme.loader_arc_turn_ms).max(1);
+        let elapsed = now_ns.saturating_sub(self.since_ns);
+        (elapsed % turn) as f32 / turn as f32
+    }
+
+    /// The logo's opacity and size, as parts of its own, at `now_ns`: going to play it
+    /// fades and shrinks a little with the card.
+    pub fn logo_fade(&self, now_ns: u64, theme: &Theme) -> (f32, f32) {
+        let out = self.out(now_ns, theme);
+        (1.0 - out, 1.0 - 0.2 * out)
+    }
 }
 
 /// The beatmap the card shows; cloning it shares the strings.
@@ -426,11 +675,14 @@ pub struct LoaderCard {
     pub title: Arc<str>,
     pub artist: Arc<str>,
     pub version: Arc<str>,
-    pub source: Arc<str>,
-    pub mapper: Arc<str>,
     /// Star rating with the selected mods, when known.
     pub stars: Option<f32>,
+    /// CS, AR, OD, HP with the selected mods.
+    pub stats: [f32; 4],
     pub mods: ScoreMods,
+    /// The mods' columns in the mod select, as indices into [`Theme::mod_column_tints`]
+    /// (none past them: the accent).
+    pub mod_kinds: [u8; CARD_MODS],
 }
 
 /// The texts of the screen that do not come from the beatmap.
@@ -438,14 +690,20 @@ pub struct LoaderCard {
 pub struct LoaderLabels {
     /// Group headers: visual, audio, input.
     pub groups: [String; 3],
-    pub source: String,
-    pub mapper: String,
-    /// Over the cover while the pointer holds play back.
+    /// The hint at the bottom, before and after the key's chip: «Loading… hover the
+    /// settings to pause,» «Esc» «to go back».
+    pub hint_before: String,
+    pub hint_key: String,
+    pub hint_after: String,
+    /// In the hint's place while the pointer holds play back.
     pub held: String,
+    pub back: String,
+    /// The bars' captions: CS, AR, OD, HP.
+    pub stats: [String; 4],
 }
 
 /// How many mod acronyms the card shows.
-const CARD_MODS: usize = crate::song_select::MAX_SCORE_MODS;
+pub const CARD_MODS: usize = crate::song_select::MAX_SCORE_MODS;
 
 /// The draw side of the screen.
 pub struct PlayerLoaderView {
@@ -458,19 +716,22 @@ pub struct PlayerLoaderView {
     version: Line,
     stars: Line,
     star_value: Option<f32>,
-    source_label: Line,
-    /// The card has a source to show: without one its row is left out.
-    show_source: bool,
-    mapper_label: Line,
-    source: Line,
-    mapper: Line,
+    stats: [f32; 4],
+    stat_labels: [Line; 4],
+    stat_values: [Line; 4],
     mods: [Line; CARD_MODS],
+    mod_kinds: [u8; CARD_MODS],
     mod_count: usize,
     groups: [Line; 3],
+    /// The sliders' names, on their rows' top lines; laid out again when a name changes
+    /// (another language).
+    row_labels: [Line; MAX_QUICK_ROWS],
+    row_label_scale: [f32; MAX_QUICK_ROWS],
+    hint_before: Line,
+    hint_key: Line,
+    hint_after: Line,
     held: Line,
-    /// How far the quick settings are in, 0 hidden to 1 shown, and when it was stepped.
-    reveal: f32,
-    reveal_ns: Option<u64>,
+    back: Line,
 }
 
 impl PlayerLoaderView {
@@ -489,17 +750,20 @@ impl PlayerLoaderView {
             version: Line::new(""),
             stars: Line::new(""),
             star_value: None,
-            source_label: Line::new(&labels.source),
-            show_source: false,
-            mapper_label: Line::new(&labels.mapper),
-            source: Line::new(""),
-            mapper: Line::new(""),
+            stats: [0.0; 4],
+            stat_labels: std::array::from_fn(|i| Line::new(&labels.stats[i])),
+            stat_values: std::array::from_fn(|_| Line::new("")),
             mods: std::array::from_fn(|_| Line::new("")),
+            mod_kinds: [u8::MAX; CARD_MODS],
             mod_count: 0,
             groups: std::array::from_fn(|i| Line::new(&labels.groups[i])),
+            row_labels: std::array::from_fn(|_| Line::new("")),
+            row_label_scale: [0.0; MAX_QUICK_ROWS],
+            hint_before: Line::new(&labels.hint_before),
+            hint_key: Line::new(&labels.hint_key),
+            hint_after: Line::new(&labels.hint_after),
             held: Line::new(&labels.held),
-            reveal: 0.0,
-            reveal_ns: None,
+            back: Line::new(&labels.back),
         }
     }
 
@@ -528,13 +792,15 @@ impl PlayerLoaderView {
         fill(&mut self.title, &card.title);
         fill(&mut self.artist, &card.artist);
         fill(&mut self.version, &card.version);
-        fill(&mut self.source, &card.source);
-        fill(&mut self.mapper, &card.mapper);
         self.stars.text.clear();
         self.star_value = card.stars;
-        self.show_source = !card.source.is_empty();
         if let Some(stars) = card.stars {
             crate::song_select::push_stars(&mut self.stars.text, stars);
+        }
+        self.stats = card.stats;
+        for (line, value) in self.stat_values.iter_mut().zip(card.stats) {
+            line.text.clear();
+            crate::song_select::info_panel::push_difficulty(&mut line.text, value);
         }
         self.mod_count = 0;
         for (line, acronym) in self.mods.iter_mut().zip(card.mods.iter()) {
@@ -542,42 +808,51 @@ impl PlayerLoaderView {
             line.text.push_str(acronym);
             self.mod_count += 1;
         }
+        self.mod_kinds = card.mod_kinds;
+        // Long names wrap under the logo: no ellipsis (rule of ADR-0221).
+        let room = theme.loader_bar_width * scale * 3.0;
         let ts = &mut self.type_setter;
-        ts.lay_out_face(
+        ts.lay_out_centred(
             &mut self.title,
             theme.heading_face(theme.loader_title_size * scale),
+            room,
+            3,
         );
-        ts.lay_out_face(
+        ts.lay_out_centred(
             &mut self.artist,
-            theme.semibold_face(theme.loader_artist_size * scale),
+            theme.regular_face(theme.loader_artist_size * scale),
+            room,
+            2,
         );
         ts.lay_out_face(
             &mut self.version,
-            theme.semibold_face(theme.loader_artist_size * scale),
+            theme.heading_face(theme.loader_artist_size * scale),
         );
         let small = theme.value_text_size * scale;
         ts.lay_out_face(&mut self.stars, theme.heading_face(small));
-        for line in [
-            &mut self.source_label,
-            &mut self.mapper_label,
-            &mut self.source,
-            &mut self.mapper,
-            &mut self.held,
-        ] {
-            ts.lay_out_face(line, theme.regular_face(small));
+        for line in self.stat_labels.iter_mut().chain(&mut self.stat_values) {
+            ts.lay_out_face(line, theme.semibold_face(small));
         }
         for line in &mut self.mods[..self.mod_count] {
             ts.lay_out_face(line, theme.heading_face(theme.note_size * scale));
         }
         for line in &mut self.groups {
-            ts.lay_out_face(line, theme.heading_face(theme.note_size * scale));
+            ts.lay_out_face(line, theme.heading_face(theme.section_text_size * scale));
         }
+        for line in [&mut self.hint_before, &mut self.hint_after, &mut self.held] {
+            ts.lay_out_face(line, theme.regular_face(small));
+        }
+        ts.lay_out_face(
+            &mut self.hint_key,
+            theme.heading_face(theme.note_size * scale),
+        );
+        ts.lay_out_face(&mut self.back, theme.semibold_face(small));
         self.scale = scale;
         self.seen = Some(card.key);
     }
 
     /// Draws the screen at `now_ns` with the layer's `opacity` (its transition, ADR-0126).
-    /// `cover` is the beatmap's background, if ready; `rows` draws the quick settings.
+    /// `rows` draws the quick settings. The logo is the application's (see the module).
     #[allow(clippy::too_many_arguments)]
     pub fn push(
         &mut self,
@@ -587,7 +862,6 @@ impl PlayerLoaderView {
         rows: &mut SettingsView,
         frame: &LoaderFrame,
         card: &LoaderCard,
-        cover: Option<AtlasRegion>,
         width: f32,
         height: f32,
         opacity: f32,
@@ -595,68 +869,68 @@ impl PlayerLoaderView {
         white: AtlasRegion,
     ) {
         let theme = self.theme;
-        let layout = LoaderLayout::new(width, height, &theme, &frame.rows[..frame.count]);
+        let layout = frame.layout(width, height, &theme);
         let scale = layout.scale;
         self.lay_out(card, scale);
         let ms = |ms: f32| (f64::from(ms.max(0.0)) * 1e6) as u64;
-        let (fade, grow, out, away) = if theme.effects {
-            let out_since = frame.leaving_since.unwrap_or(u64::MAX);
+        let (fade, grow, slide) = if theme.effects {
             (
                 ease_out_cubic(progress(frame.since_ns, now_ns, ms(theme.loader_fade_ms))),
                 ease_out_quint(progress(frame.since_ns, now_ns, ms(theme.loader_grow_ms))),
-                ease_out_cubic(progress(out_since, now_ns, ms(theme.loader_out_ms))),
-                ease_out_quint(progress(out_since, now_ns, ms(2.0 * theme.loader_out_ms))),
+                ease_out_cubic(progress(frame.since_ns, now_ns, ms(theme.loader_column_ms))),
             )
         } else {
-            let gone = if frame.leaving_since.is_some() {
-                1.0
-            } else {
-                0.0
-            };
-            (1.0, 1.0, gone, gone)
+            (1.0, 1.0, 1.0)
         };
-        let slide = self.step_reveal(frame, now_ns);
-        // The card.
-        let first = (shapes.len(), text.len());
-        self.push_card(shapes, text, glyphs, &layout, frame, cover, now_ns, white);
-        let from = theme.loader_card_from;
-        let size = (from + (1.0 - from) * grow) * (1.0 - (1.0 - from) * away);
-        let alpha = (fade * (1.0 - out) * opacity).clamp(0.0, 1.0);
-        let map = Affine::about(layout.card_centre(), size, 0.0, [0.0, 0.0]);
-        shapes.transform_from(first.0, &map, [1.0, 1.0, 1.0, alpha]);
-        text.transform_from(first.1, &map, [1.0, 1.0, 1.0, alpha]);
-        // The quick settings: hidden off the right edge, a faint mark there showing where
-        // they are; they slide in while revealed.
-        let hint = (1.0 - slide) * (1.0 - out) * opacity;
-        if hint > 0.0 {
-            let w = 4.0 * scale;
-            let mark = crate::menu::Rect {
-                x: width - 3.0 * w,
-                y: height * 0.4,
-                width: w,
-                height: height * 0.2,
+        let out = frame.out(now_ns, &theme);
+        let away = if theme.effects {
+            let out_since = frame.leaving_since.unwrap_or(u64::MAX);
+            ease_out_quint(progress(out_since, now_ns, ms(2.0 * theme.loader_out_ms)))
+        } else {
+            out
+        };
+        let all = Rect {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        };
+        // The scene darkens to the play's dim (`storyboard-direct.png`).
+        if frame.direct && frame.dim > 0.0 {
+            let shade = slam_render::Color {
+                a: (frame.dim * fade * opacity).clamp(0.0, 1.0),
+                ..slam_render::Color::rgb(0.0, 0.0, 0.0)
             };
-            draw(
-                shapes,
-                white,
-                &mark,
-                faded(theme.accent, 0.4 * hint),
-                Look::Pill,
-                &theme,
-                scale,
-            );
+            crate::widgets::fill(shapes, white, &all, shade);
         }
-        if slide > 0.0 {
+        if !frame.direct {
+            // The card.
             let first = (shapes.len(), text.len());
-            self.push_column(
-                shapes, text, glyphs, rows, &layout, frame, 1.0, now_ns, white,
-            );
-            let margin = width - layout.column.x;
-            let dx = margin * (1.0 - slide);
-            let alpha = (slide * (1.0 - out) * opacity).clamp(0.0, 1.0);
-            let map = Affine::about([0.0, 0.0], 1.0, 0.0, [dx, 0.0]);
+            self.push_card(shapes, text, glyphs, &layout, white);
+            let from = theme.loader_card_from;
+            let size = (from + (1.0 - from) * grow) * (1.0 - (1.0 - from) * away);
+            let alpha = (fade * (1.0 - out) * opacity).clamp(0.0, 1.0);
+            let map = Affine::about(layout.logo_place().centre, size, 0.0, [0.0, 0.0]);
             shapes.transform_from(first.0, &map, [1.0, 1.0, 1.0, alpha]);
             text.transform_from(first.1, &map, [1.0, 1.0, 1.0, alpha]);
+            // The hint and the back button.
+            let first = (shapes.len(), text.len());
+            self.push_footer(shapes, text, glyphs, &layout, frame, now_ns, white);
+            let alpha = (fade * (1.0 - out) * opacity).clamp(0.0, 1.0);
+            shapes.transform_from(first.0, &Affine::IDENTITY, [1.0, 1.0, 1.0, alpha]);
+            text.transform_from(first.1, &Affine::IDENTITY, [1.0, 1.0, 1.0, alpha]);
+            // The quick settings slide in from the right edge, and away going to play.
+            let shown = slide * (1.0 - away);
+            if shown > 0.0 {
+                let first = (shapes.len(), text.len());
+                self.push_column(shapes, text, glyphs, rows, &layout, frame, now_ns, white);
+                let margin = width - layout.column.x;
+                let dx = margin * (1.0 - shown);
+                let alpha = (shown * (1.0 - out) * opacity).clamp(0.0, 1.0);
+                let map = Affine::about([0.0, 0.0], 1.0, 0.0, [dx, 0.0]);
+                shapes.transform_from(first.0, &map, [1.0, 1.0, 1.0, alpha]);
+                text.transform_from(first.1, &map, [1.0, 1.0, 1.0, alpha]);
+            }
         }
         // Going to play, everything goes to black: the play comes in from it (ADR-0191).
         if out > 0.0 {
@@ -664,241 +938,363 @@ impl PlayerLoaderView {
                 a: (out * opacity).clamp(0.0, 1.0),
                 ..slam_render::Color::rgb(0.0, 0.0, 0.0)
             };
-            let all = crate::menu::Rect {
-                x: 0.0,
-                y: 0.0,
-                width,
-                height,
-            };
             crate::widgets::fill(shapes, white, &all, black);
         }
     }
 
-    /// Steps how far the quick settings are in towards the frame's wish at `now_ns`; the
-    /// eased share, 0 to 1. At once without effects.
-    fn step_reveal(&mut self, frame: &LoaderFrame, now_ns: u64) -> f32 {
-        let target = if frame.revealed && frame.leaving_since.is_none() {
-            1.0
-        } else {
-            0.0
-        };
-        let dt = self
-            .reveal_ns
-            .map_or(0, |last| now_ns.saturating_sub(last).min(100_000_000));
-        self.reveal_ns = Some(now_ns);
-        let ms = self.theme.loader_column_ms;
-        if !self.theme.effects || ms <= 0.0 {
-            self.reveal = target;
-        } else {
-            let step = (dt as f64 / (f64::from(ms) * 1e6)) as f32;
-            self.reveal = if target > self.reveal {
-                (self.reveal + step).min(target)
-            } else {
-                (self.reveal - step).max(target)
-            };
-        }
-        ease_out_cubic(self.reveal)
-    }
-
-    #[allow(clippy::too_many_arguments)]
+    /// The card under the logo: title, artist, stars and difficulty, the CS/AR/OD/HP
+    /// bars and the mods (`loader.png`).
     fn push_card(
         &mut self,
         shapes: &mut ShapeBatch,
         text: &mut SpriteBatch,
         glyphs: &mut GlyphCache,
         layout: &LoaderLayout,
-        frame: &LoaderFrame,
-        cover: Option<AtlasRegion>,
-        now_ns: u64,
         white: AtlasRegion,
     ) {
         let theme = self.theme;
         let scale = layout.scale;
-        let [cx, cy] = layout.card_centre();
+        let [cx, _] = layout.card_centre();
         let gap = theme.widget_pad * scale * 2.0;
-        let small = theme.widget_height * scale * 0.75;
-        let cover_size = [
-            theme.loader_cover_width * scale,
-            theme.loader_cover_height * scale,
-        ];
-        let heights = [
-            self.title.layout.height(),
-            self.artist.layout.height(),
-            cover_size[1] + 2.0 * gap,
-            small,
-            gap,
-            if self.show_source { 2.0 } else { 1.0 } * self.source.layout.height(),
-            gap,
-            if self.mod_count > 0 { small } else { 0.0 },
-        ];
-        let mut y = cy - heights.iter().sum::<f32>() / 2.0;
         let text_colour = theme.text;
+        let mut y = layout.card_top();
         // Title and artist.
-        push_centred(
+        // The wrapped lines are centred in the room they were laid out in.
+        let room = theme.loader_bar_width * scale * 3.0;
+        let title_h = self.title.layout.height();
+        crate::text::push_text(
             text,
-            &self.title,
-            [cx, y + heights[0] / 2.0],
+            &self.title.layout,
+            [cx - room / 2.0, y],
             text_colour,
             glyphs,
             &theme,
         );
-        y += heights[0];
-        push_centred(
+        y += title_h;
+        let artist_h = self.artist.layout.height();
+        crate::text::push_text(
             text,
-            &self.artist,
-            [cx, y + heights[1] / 2.0],
-            faded(text_colour, 0.85),
+            &self.artist.layout,
+            [cx - room / 2.0, y],
+            faded(text_colour, 0.7),
             glyphs,
             &theme,
         );
-        y += heights[1] + gap;
-        // The cover on a plate, the loading ring or the held note on it.
-        let plate = Shape {
-            radius: theme.panel_radius * scale,
-            ..Shape::new(
-                white.texture,
-                white.uv,
-                [cx - cover_size[0] / 2.0, y],
-                cover_size,
-                theme.widget_popup_fill,
-            )
-        };
-        push_shadow(shapes, &plate, &theme, scale, 1.0);
-        if theme.effects {
-            shapes.push_shape(&Shape {
-                glow: theme.glow_width * scale,
-                colour: faded(theme.accent, theme.glow_alpha * 0.5),
-                ..plate
-            });
-        }
-        shapes.push_shape(&plate);
-        if let Some(region) = cover {
-            push_cover(shapes, region, &plate, 1.0);
-        }
-        let seconds = (now_ns as f64 / 1e9) as f32;
-        let wave = 0.5 + 0.5 * (seconds * std::f32::consts::TAU).sin();
-        if frame.held {
-            // As lazer's blocking layer: tinted, breathing between 0.6 and 1.
-            shapes.push_shape(&Shape {
-                colour: faded(theme.accent, 0.45 * (0.6 + 0.4 * wave)),
-                ..plate
-            });
-            push_centred(
-                text,
-                &self.held,
-                [cx, y + cover_size[1] / 2.0],
-                text_colour,
-                glyphs,
-                &theme,
-            );
-        } else if frame.loading {
-            let side = cover_size[1] * 0.3;
-            let ring = Rect {
-                x: cx + cover_size[0] / 2.0 - side * 1.6,
-                y: y + cover_size[1] - side * 1.4,
-                width: side,
-                height: side,
-            };
-            shapes.push_shape(&Shape {
-                radius: side / 2.0,
-                outline: theme.outline_width * scale * 2.0,
-                ..Shape::new(
-                    white.texture,
-                    white.uv,
-                    [ring.x, ring.y],
-                    [side, side],
-                    faded(theme.accent, 0.4 + 0.6 * wave),
-                )
-            });
-        }
-        y += cover_size[1] + gap;
-        // The difficulty and its stars.
+        y += artist_h + gap;
+        // The stars' pill and the difficulty's name, as the song select's card has them.
+        let row_h = self.version.layout.height();
         let version_w = self.version.layout.width();
-        let has_stars = self.star_value.is_some();
-        let pill_w = if has_stars {
-            self.stars.layout.width() + small
+        let small_gap = gap / 2.0;
+        let pill_w = if self.star_value.is_some() {
+            crate::song_select::info_panel::star_pill_width(&self.stars, &theme, scale)
         } else {
             0.0
         };
-        let row_w = version_w + if has_stars { gap + pill_w } else { 0.0 };
+        let row_w = version_w
+            + if pill_w > 0.0 {
+                small_gap + pill_w
+            } else {
+                0.0
+            };
         let left = cx - row_w / 2.0;
+        let mid = y + row_h / 2.0;
+        if let Some(stars) = self.star_value {
+            let shapes = std::cell::RefCell::new(&mut *shapes);
+            let texts = std::cell::RefCell::new((&mut *text, &mut *glyphs));
+            crate::song_select::info_panel::push_star_pill(
+                &mut |rect: &Rect, colour, look| {
+                    draw(
+                        &mut shapes.borrow_mut(),
+                        white,
+                        rect,
+                        colour,
+                        look,
+                        &theme,
+                        scale,
+                    );
+                },
+                &mut |line: &crate::menu::view::Line, x: f32, centre_y: f32, colour| {
+                    let (text, glyphs) = &mut *texts.borrow_mut();
+                    crate::text::push_text(
+                        text,
+                        &line.layout,
+                        [x, centre_y - line.layout.height() / 2.0],
+                        colour,
+                        glyphs,
+                        &theme,
+                    );
+                },
+                &self.stars,
+                stars,
+                &theme,
+                scale,
+                left,
+                mid,
+            );
+        }
+        let version_x = left
+            + if pill_w > 0.0 {
+                pill_w + small_gap
+            } else {
+                0.0
+            };
         push_centred(
             text,
             &self.version,
-            [left + version_w / 2.0, y + small / 2.0],
+            [version_x + version_w / 2.0, mid],
             text_colour,
             glyphs,
             &theme,
         );
-        if let Some(stars) = self.star_value {
-            let pill = Rect {
-                x: left + version_w + gap,
-                y: y + small * 0.15,
-                width: pill_w,
-                height: small * 0.7,
-            };
-            let colour = star_colour::for_stars(stars);
-            draw(shapes, white, &pill, colour, Look::Pill, &theme, scale);
-            push_centred(
-                text,
-                &self.stars,
-                pill.centre(),
-                star_colour::text_for_stars(stars),
-                glyphs,
-                &theme,
-            );
-        }
-        y += small + gap;
-        // Source and mapper: names right of the middle, labels left of it.
-        let line_h = self.source.layout.height();
-        let rows = [
-            (&self.source_label, &self.source),
-            (&self.mapper_label, &self.mapper),
-        ];
-        let skip = usize::from(!self.show_source);
-        for (label, value) in rows.into_iter().skip(skip) {
-            let mid = y + line_h / 2.0;
-            let label_pos = [cx - gap / 2.0 - label.layout.width() / 2.0, mid];
+        y += row_h + gap;
+        // CS, AR, OD, HP: caption, bar out of 10, value.
+        let bar_w = theme.loader_bar_width * scale;
+        let bar_row = theme.loader_bar_row * scale;
+        let caption_w = self
+            .stat_labels
+            .iter()
+            .map(|l| l.layout.width())
+            .fold(0.0, f32::max);
+        let value_w = 2.0 * self.stat_values[0].layout.height();
+        let total = caption_w + small_gap + bar_w + small_gap + value_w;
+        let x0 = cx - total / 2.0;
+        let thickness = theme.widget_track_height * scale;
+        for i in 0..4 {
+            let mid = y + bar_row / 2.0;
+            let label = &self.stat_labels[i];
             push_centred(
                 text,
                 label,
-                label_pos,
+                [x0 + label.layout.width() / 2.0, mid],
                 faded(text_colour, 0.65),
                 glyphs,
                 &theme,
             );
-            let value_pos = [cx + gap / 2.0 + value.layout.width() / 2.0, mid];
-            push_centred(text, value, value_pos, text_colour, glyphs, &theme);
-            y += line_h;
+            let track = Rect {
+                x: x0 + caption_w + small_gap,
+                y: mid - thickness / 2.0,
+                width: bar_w,
+                height: thickness,
+            };
+            draw(
+                shapes,
+                white,
+                &track,
+                theme.bg[3],
+                Look::Pill,
+                &theme,
+                scale,
+            );
+            let part = (self.stats[i] / 10.0).clamp(0.0, 1.0);
+            if part > 0.0 {
+                let filled = Rect {
+                    width: bar_w * part,
+                    ..track
+                };
+                draw(
+                    shapes,
+                    white,
+                    &filled,
+                    theme.primary,
+                    Look::Pill,
+                    &theme,
+                    scale,
+                );
+            }
+            let value = &self.stat_values[i];
+            let right = x0 + total;
+            push_centred(
+                text,
+                value,
+                [right - value.layout.width() / 2.0, mid],
+                text_colour,
+                glyphs,
+                &theme,
+            );
+            y += bar_row;
         }
         y += gap;
-        // The mods, as pills.
+        // The mods, as pills in their columns' colours.
         if self.mod_count > 0 {
-            let pad = small * 0.4;
+            let height = self.mods[0].layout.height() * 2.0;
+            let pad = height * 0.4;
             let widths = self.mods[..self.mod_count]
                 .iter()
                 .map(|l| l.layout.width() + 2.0 * pad);
             let total: f32 = widths.clone().sum::<f32>() + gap * (self.mod_count - 1) as f32 / 2.0;
             let mut x = cx - total / 2.0;
-            for (line, w) in self.mods[..self.mod_count].iter().zip(widths) {
+            for ((line, w), kind) in self.mods[..self.mod_count]
+                .iter()
+                .zip(widths)
+                .zip(self.mod_kinds)
+            {
+                let tint = theme
+                    .mod_column_tints
+                    .get(usize::from(kind))
+                    .copied()
+                    .unwrap_or(theme.accent);
                 let pill = Rect {
                     x,
                     y,
                     width: w,
-                    height: small * 0.8,
+                    height,
                 };
+                shadow(shapes, white, &pill, &theme, scale);
                 draw(
                     shapes,
                     white,
                     &pill,
-                    theme.widget_accent_fill,
+                    faded(tint, 0.28),
                     Look::Round,
                     &theme,
                     scale,
                 );
-                push_centred(text, line, pill.centre(), theme.text, glyphs, &theme);
+                push_centred(text, line, pill.centre(), tint, glyphs, &theme);
                 x += w + gap / 2.0;
             }
+        }
+    }
+
+    /// The hint at the bottom and the back button at the bottom left.
+    #[allow(clippy::too_many_arguments)]
+    fn push_footer(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        layout: &LoaderLayout,
+        frame: &LoaderFrame,
+        now_ns: u64,
+        white: AtlasRegion,
+    ) {
+        let theme = self.theme;
+        let scale = layout.scale;
+        let back = layout.back;
+        let mid = back.y + back.height / 2.0;
+        let [cx, _] = layout.card_centre();
+        let gap = theme.widget_pad * scale;
+        let dim = faded(theme.text, 0.7);
+        if frame.held {
+            // As lazer's blocking layer: breathing between 0.6 and 1.
+            let seconds = (now_ns as f64 / 1e9) as f32;
+            let wave = 0.5 + 0.5 * (seconds * std::f32::consts::TAU).sin();
+            push_centred(
+                text,
+                &self.held,
+                [cx, mid],
+                faded(theme.text, 0.6 + 0.4 * wave),
+                glyphs,
+                &theme,
+            );
+        } else {
+            let chip_w = self.hint_key.layout.width() + 2.0 * gap;
+            let chip_h = self.hint_key.layout.height() * 1.7;
+            let total = self.hint_before.layout.width()
+                + gap
+                + chip_w
+                + gap
+                + self.hint_after.layout.width();
+            let mut x = cx - total / 2.0;
+            push_centred(
+                text,
+                &self.hint_before,
+                [x + self.hint_before.layout.width() / 2.0, mid],
+                dim,
+                glyphs,
+                &theme,
+            );
+            x += self.hint_before.layout.width() + gap;
+            let chip = Rect {
+                x,
+                y: mid - chip_h / 2.0,
+                width: chip_w,
+                height: chip_h,
+            };
+            shadow(shapes, white, &chip, &theme, scale);
+            draw(
+                shapes,
+                white,
+                &chip,
+                theme.widget_popup_fill,
+                Look::Round,
+                &theme,
+                scale,
+            );
+            push_centred(
+                text,
+                &self.hint_key,
+                chip.centre(),
+                theme.text,
+                glyphs,
+                &theme,
+            );
+            x += chip_w + gap;
+            push_centred(
+                text,
+                &self.hint_after,
+                [x + self.hint_after.layout.width() / 2.0, mid],
+                dim,
+                glyphs,
+                &theme,
+            );
+        }
+        // Back: a chevron and its word on a plate, the key's chip after them with hints on.
+        let fill = if frame.back_hover {
+            theme.widget_accent_fill
+        } else {
+            theme.widget_popup_fill
+        };
+        let hints = theme.hotkey_hints;
+        let chip_w = if hints {
+            self.hint_key.layout.width() + 2.0 * gap
+        } else {
+            0.0
+        };
+        let side = back.height * 0.42;
+        let content =
+            side + gap + self.back.layout.width() + if hints { gap + chip_w } else { 0.0 };
+        let width = back.width.max(content + 3.0 * gap);
+        let plate = Rect { width, ..back };
+        shadow(shapes, white, &plate, &theme, scale);
+        draw(shapes, white, &plate, fill, Look::Round, &theme, scale);
+        let mut x = plate.x + (plate.width - content) / 2.0;
+        crate::text::push_icon(
+            text,
+            glyphs,
+            Icon::ChevronLeft,
+            [x, mid - side / 2.0],
+            side,
+            theme.text,
+            &theme,
+        );
+        x += side + gap;
+        push_centred(
+            text,
+            &self.back,
+            [x + self.back.layout.width() / 2.0, mid],
+            theme.text,
+            glyphs,
+            &theme,
+        );
+        if hints {
+            x += self.back.layout.width() + gap;
+            let chip_h = self.hint_key.layout.height() * 1.6;
+            let chip = Rect {
+                x,
+                y: mid - chip_h / 2.0,
+                width: chip_w,
+                height: chip_h,
+            };
+            draw(
+                shapes,
+                white,
+                &chip,
+                faded(theme.bg[3], 0.8),
+                Look::Round,
+                &theme,
+                scale,
+            );
+            push_centred(text, &self.hint_key, chip.centre(), dim, glyphs, &theme);
         }
     }
 
@@ -911,7 +1307,6 @@ impl PlayerLoaderView {
         rows: &mut SettingsView,
         layout: &LoaderLayout,
         frame: &LoaderFrame,
-        alpha: f32,
         now_ns: u64,
         white: AtlasRegion,
     ) {
@@ -924,11 +1319,12 @@ impl PlayerLoaderView {
             if plate.height <= 0.0 {
                 continue;
             }
+            shadow(shapes, white, &plate, &theme, scale);
             draw(
                 shapes,
                 white,
                 &plate,
-                faded(theme.widget_popup_fill, alpha),
+                theme.widget_popup_fill,
                 Look::Round,
                 &theme,
                 scale,
@@ -938,12 +1334,71 @@ impl PlayerLoaderView {
                 &self.groups[i],
                 &layout.headers[i],
                 0.0,
-                faded(theme.text, alpha),
+                theme.text,
                 glyphs,
+                &theme,
+            );
+            // The fold button: up while the group is open, down while it is folded.
+            let fold = layout.folds[i];
+            shadow(shapes, white, &fold, &theme, scale);
+            draw(
+                shapes,
+                white,
+                &fold,
+                faded(theme.bg[3], 0.8),
+                Look::Round,
+                &theme,
+                scale,
+            );
+            let side = fold.height * 0.55;
+            let icon = if frame.collapsed[i] {
+                Icon::Chevron
+            } else {
+                Icon::ChevronUp
+            };
+            crate::text::push_icon(
+                text,
+                glyphs,
+                icon,
+                [
+                    fold.x + (fold.width - side) / 2.0,
+                    fold.y + (fold.height - side) / 2.0,
+                ],
+                side,
+                faded(theme.text, 0.8),
                 &theme,
             );
         }
         for (i, row) in frame.rows[..frame.count].iter().enumerate() {
+            if layout.slots[i].height <= 0.0 {
+                continue;
+            }
+            {
+                // The name on a slider's top line, the value at its end (drawn by the
+                // row); on any other row, left of its control.
+                let name = rows
+                    .shown_label(usize::from(row.row))
+                    .map_or("", |(t, _)| t);
+                let line = &mut self.row_labels[i];
+                if line.text != name || self.row_label_scale[i] != scale {
+                    line.text.clear();
+                    line.text.push_str(name);
+                    // The settings menu's row names (ADR-0246).
+                    self.type_setter
+                        .lay_out_face(line, theme.caption_face(scale));
+                    self.row_label_scale[i] = scale;
+                }
+                let slot = layout.slots[i];
+                let top = if layout.stacked[i] {
+                    Rect {
+                        height: slot.height * 0.5,
+                        ..slot
+                    }
+                } else {
+                    slot
+                };
+                push_left(text, line, &top, 0.0, theme.text, glyphs, &theme);
+            }
             rows.push_row(
                 shapes,
                 text,
@@ -953,7 +1408,7 @@ impl PlayerLoaderView {
                 height,
                 usize::from(row.row),
                 &row.widget,
-                alpha,
+                1.0,
                 white,
                 now_ns,
             );
@@ -961,9 +1416,25 @@ impl PlayerLoaderView {
     }
 }
 
+/// The soft shadow under a plate drawn with [`Look::Round`], as the rest of the
+/// interface casts (ADR-0210).
+fn shadow(shapes: &mut ShapeBatch, white: AtlasRegion, rect: &Rect, theme: &Theme, scale: f32) {
+    let plate = slam_render::shape::Shape {
+        radius: theme.button_radius * scale,
+        ..slam_render::shape::Shape::new(
+            white.texture,
+            white.uv,
+            [rect.x, rect.y],
+            [rect.width, rect.height],
+            theme.widget_popup_fill,
+        )
+    };
+    crate::widgets::push_shadow(shapes, &plate, theme, scale, 1.0);
+}
+
 impl Default for LoaderFrame {
     fn default() -> LoaderFrame {
-        PlayerLoader::new(&[], 0).frame()
+        PlayerLoader::new(&[], [false; 3], 0).frame()
     }
 }
 

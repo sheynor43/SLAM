@@ -190,7 +190,9 @@ impl ShellState {
                     AppScreen::Play(_) | AppScreen::Results(_) | AppScreen::Loader(_)
                 )
             })
-            .map(|(_, pose)| pose.opacity)
+            // A storyboarded screen stays opaque while its parts move: the bar goes with
+            // its stage instead (ADR-0236), out as it leaves, in as it comes.
+            .map(|(_, pose)| pose.opacity * pose.stage.fade())
             .sum();
         Some(shown.clamp(0.0, 1.0))
     }

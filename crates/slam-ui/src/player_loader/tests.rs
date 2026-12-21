@@ -24,39 +24,115 @@ fn rows() -> [QuickRow; 3] {
 }
 
 fn layout() -> LoaderLayout {
-    LoaderLayout::new(1920.0, 1080.0, &Theme::default(), &rows())
+    LoaderLayout::new(1920.0, 1080.0, &Theme::default(), &rows(), [false; 3])
 }
 
 fn centre(rect: Rect) -> [f32; 2] {
     rect.centre()
 }
 
+fn open() -> PlayerLoader {
+    PlayerLoader::new(&rows(), [false; 3], 0)
+}
+
 #[test]
-fn the_column_is_on_the_right_with_groups_in_order_and_empty_ones_skipped() {
+fn the_column_is_at_the_top_right_with_groups_in_order_and_empty_ones_skipped() {
     let l = layout();
     let column = l.column();
-    assert!(column.x > 1920.0 / 2.0, "{column:?}");
+    assert!(column.x > 1920.0 * 0.75, "{column:?}");
     assert!(column.x + column.width <= 1920.0);
+    assert!(column.y < 1080.0 * 0.05, "at the top: {column:?}");
     // Visual above input, audio (empty) has no plate.
     assert!(l.groups[0].height > 0.0);
     assert_eq!(l.groups[1].height, 0.0);
     assert!(l.groups[2].y > l.groups[0].y + l.groups[0].height);
-    // Rows inside their groups, one under another.
-    assert!(l.slots[1].y > l.slots[0].y);
+    // Rows inside their groups, one under another; a slider's row is taller.
+    assert!(l.slots[1].y >= l.slots[0].y + l.slots[0].height);
+    assert!(l.slots[0].height > l.slots[1].height);
     assert!(l.groups[2].contains(centre(l.slots[2])[0], centre(l.slots[2])[1]));
-    // The card is in the middle of the window.
-    let [cx, cy] = l.card_centre();
+    // The card is centred across the window, the back button at the bottom left.
+    let [cx, _] = l.card_centre();
     assert!((cx - 960.0).abs() < 1e-3);
-    assert!((cy - 540.0).abs() < 1e-3);
+    assert!(l.back().x < 100.0 && l.back().y > 950.0, "{:?}", l.back());
+}
+
+#[test]
+fn a_slider_shows_its_value_on_its_names_line_over_the_whole_width_track() {
+    let l = layout();
+    let row = l.row(0);
+    let slider = row.slider(0, crate::settings_screen::Grow::default());
+    let name = row.label(0);
+    assert!(
+        slider.track.y > name.y + name.height - 1e-3,
+        "the track is under the name"
+    );
+    assert!(
+        (slider.value.y - name.y).abs() < 1e-3,
+        "the value is on the name's line"
+    );
+    assert!(slider.track.width > l.slots[0].width * 0.8, "{slider:?}");
+    // A toggle's row is a single line: name left, switch right.
+    let toggle = l.row(1);
+    assert!(toggle.label(0).width < l.slots[1].width);
+}
+
+#[test]
+fn a_folded_group_is_its_header_alone() {
+    let open = layout();
+    let folded = LoaderLayout::new(
+        1920.0,
+        1080.0,
+        &Theme::default(),
+        &rows(),
+        [true, false, false],
+    );
+    assert!(folded.groups[0].height < open.groups[0].height);
+    assert_eq!(folded.slots[0].height, 0.0);
+    assert_eq!(folded.slots[1].height, 0.0);
+    // The input group moves up under it.
+    assert!(folded.groups[2].y < open.groups[2].y);
+    // Its header stays where it was.
+    assert_eq!(
+        folded.header(QuickGroup::Visual),
+        open.header(QuickGroup::Visual)
+    );
+}
+
+#[test]
+fn a_press_on_a_header_folds_and_unfolds_its_group() {
+    let mut s = open();
+    let l = s.layout(1920.0, 1080.0, &Theme::default());
+    let [x, y] = l.header(QuickGroup::Visual).centre();
+    assert_eq!(
+        s.press(x, y, &l),
+        Some(LoaderEvent::Folded {
+            collapsed: [true, false, false]
+        })
+    );
+    assert_eq!(s.collapsed(), [true, false, false]);
+    // Its rows are gone from the layout.
+    let folded = s.layout(1920.0, 1080.0, &Theme::default());
+    assert_eq!(folded.slots[1].height, 0.0);
+    assert_eq!(
+        s.press(x, y, &folded),
+        Some(LoaderEvent::Folded {
+            collapsed: [false; 3]
+        })
+    );
+}
+
+#[test]
+fn input_is_folded_by_default() {
+    assert_eq!(DEFAULT_COLLAPSED, [false, false, true]);
 }
 
 #[test]
 fn play_waits_for_the_delay_and_the_preparation() {
     let theme = Theme::default();
     let delay = (theme.loader_push_delay_ms as u64) * MS;
-    let mut s = PlayerLoader::new(&rows(), 0);
+    let mut s = open();
     assert!(!s.may_leave(delay, &theme), "not prepared");
-    s.set_prepared(true);
+    s.set_prepared(true, 0);
     assert!(!s.may_leave(delay - MS, &theme), "too soon");
     assert!(s.may_leave(delay, &theme));
     s.leave(delay);
@@ -72,7 +148,7 @@ fn without_effects_the_screen_goes_at_once() {
         effects: false,
         ..Theme::default()
     };
-    let mut s = PlayerLoader::new(&rows(), 0);
+    let mut s = open();
     s.leave(5);
     assert!(s.gone(5, &theme));
 }
@@ -81,26 +157,28 @@ fn without_effects_the_screen_goes_at_once() {
 fn the_pointer_on_the_quick_settings_holds_play_back() {
     let theme = Theme::default();
     let l = layout();
-    let mut s = PlayerLoader::new(&rows(), 0);
-    s.set_prepared(true);
+    let mut s = open();
+    s.set_prepared(true, 0);
     let [x, y] = centre(l.slots[1]);
-    s.pointer(1919.0, y, &l);
     s.pointer(x, y, &l);
     assert!(s.holds());
     assert!(!s.may_leave(10_000 * MS, &theme));
     assert!(s.frame().held);
-    s.pointer(100.0, 100.0, &l);
+    assert!(s.frame().over_column);
+    s.pointer(100.0, 600.0, &l);
     assert!(!s.holds());
     assert!(s.may_leave(10_000 * MS, &theme));
+    // Under the column, at the right edge, the pointer holds nothing.
+    s.pointer(1919.0, 1000.0, &l);
+    assert!(!s.holds());
 }
 
 #[test]
 fn a_press_on_a_toggle_changes_its_settings_row() {
     let l = layout();
-    let mut s = PlayerLoader::new(&rows(), 0);
+    let mut s = open();
     let toggle = l.row(1).widget(0);
     let [x, y] = toggle.centre();
-    s.pointer(1919.0, y, &l);
     s.pointer(x, y, &l);
     let event = s.press(x, y, &l);
     assert_eq!(
@@ -111,20 +189,38 @@ fn a_press_on_a_toggle_changes_its_settings_row() {
         })
     );
     // Elsewhere a press is not the screen's.
-    assert_eq!(s.press(10.0, 10.0, &l), None);
+    assert_eq!(s.press(600.0, 600.0, &l), None);
+}
+
+#[test]
+fn dragging_a_slider_follows_its_track_under_the_name() {
+    let l = layout();
+    let mut s = open();
+    let track = l
+        .row(0)
+        .slider(0, crate::settings_screen::Grow::default())
+        .track;
+    let y = track.y + track.height / 2.0;
+    let event = s.press(track.x + track.width, y, &l);
+    assert_eq!(
+        event,
+        Some(LoaderEvent::Changed {
+            row: 40,
+            value: RowValue::Slider(100.0),
+        })
+    );
 }
 
 #[test]
 fn arrows_step_the_slider_under_the_pointer() {
     let l = layout();
-    let mut s = PlayerLoader::new(&rows(), 0);
+    let mut s = open();
     assert_eq!(
         s.key(SettingsInput::Right, &l),
         None,
         "nothing under the pointer"
     );
     let [x, y] = centre(l.slots[0]);
-    s.pointer(1919.0, y, &l);
     s.pointer(x, y, &l);
     assert_eq!(
         s.key(SettingsInput::Right, &l),
@@ -143,42 +239,91 @@ fn arrows_step_the_slider_under_the_pointer() {
 }
 
 #[test]
-fn back_leaves_the_screen_and_nothing_is_taken_once_it_goes() {
+fn back_and_the_back_button_leave_and_nothing_is_taken_once_it_goes() {
     let l = layout();
-    let mut s = PlayerLoader::new(&rows(), 0);
+    let mut s = open();
     assert_eq!(s.key(SettingsInput::Back, &l), Some(LoaderEvent::Back));
+    let [bx, by] = l.back().centre();
+    s.pointer(bx, by, &l);
+    assert!(s.frame().back_hover);
+    assert_eq!(s.press(bx, by, &l), Some(LoaderEvent::Back));
     s.leave(1);
     assert_eq!(s.key(SettingsInput::Back, &l), None);
     let [x, y] = centre(l.slots[1]);
-    s.pointer(1919.0, y, &l);
     assert_eq!(s.press(x, y, &l), None);
 }
 
 #[test]
 fn rows_past_the_limit_are_dropped() {
     let many = [rows()[1]; MAX_QUICK_ROWS + 3];
-    let s = PlayerLoader::new(&many, 0);
+    let s = PlayerLoader::new(&many, [false; 3], 0);
     assert_eq!(s.rows().count(), MAX_QUICK_ROWS);
     assert_eq!(s.frame().count, MAX_QUICK_ROWS);
 }
 
 #[test]
-fn the_quick_settings_hide_until_the_pointer_reaches_the_right_edge() {
+fn the_logo_stands_over_the_card_and_small_in_the_middle_without_it() {
+    let theme = Theme::default();
     let l = layout();
-    let mut s = PlayerLoader::new(&rows(), 0);
-    let [x, y] = centre(l.slots[1]);
-    // Hidden: the column's place is not theirs.
-    s.pointer(x, y, &l);
-    assert!(!s.frame().revealed);
-    assert_eq!(s.press(x, y, &l), None);
-    // The right edge shows them; they stay while the pointer is by them.
-    s.pointer(1919.0, y, &l);
-    assert!(s.frame().revealed);
-    s.pointer(x, y, &l);
-    assert!(s.frame().revealed);
-    assert!(s.press(x, y, &l).is_some());
-    // Away from them, they hide again.
-    s.pointer(200.0, y, &l);
-    assert!(!s.frame().revealed);
+    let logo = l.logo_place();
+    assert!((logo.centre[0] - 960.0).abs() < 1e-3);
+    assert!(
+        logo.centre[1] < 540.0 - logo.size / 2.0,
+        "above the middle: {logo:?}"
+    );
+    assert!(l.card_top() > logo.centre[1] + logo.size / 2.0);
+    let direct = PlayerLoader::direct(0.5, 0).layout(1920.0, 1080.0, &theme);
+    let small = direct.logo_place();
+    assert_eq!(small.centre, [960.0, 540.0]);
+    assert!(small.size < logo.size);
+    assert_eq!(direct.column().width, 0.0, "no quick settings");
+}
+
+#[test]
+fn without_the_screen_play_starts_as_soon_as_it_is_prepared() {
+    let theme = Theme::default();
+    let mut s = PlayerLoader::direct(0.4, 0);
+    assert!(s.is_direct());
+    assert!(!s.may_leave(5 * MS, &theme));
+    s.set_prepared(true, 5 * MS);
+    assert!(s.may_leave(5 * MS, &theme), "no 1.8 s wait");
+    // Its pointer and presses do nothing but Back.
+    let l = s.layout(1920.0, 1080.0, &theme);
+    s.pointer(1900.0, 20.0, &l);
     assert!(!s.holds());
+    assert_eq!(s.key(SettingsInput::Back, &l), Some(LoaderEvent::Back));
+    assert_eq!(s.frame().dim, 0.4);
+}
+
+#[test]
+fn the_arc_turns_while_loading_and_fades_once_prepared() {
+    let theme = Theme::default();
+    let fade = (theme.loader_arc_fade_ms as u64) * MS;
+    let mut s = open();
+    assert_eq!(s.frame().arc(0, &theme), 0.0, "it fades in");
+    assert_eq!(s.frame().arc(fade, &theme), 1.0);
+    let turn = (theme.loader_arc_turn_ms as u64) * MS;
+    assert!((s.frame().arc_turns(turn / 4, &theme) - 0.25).abs() < 1e-3);
+    assert!(s.frame().arc_turns(turn, &theme) < 1e-3, "a whole turn");
+    s.set_prepared(true, 1000 * MS);
+    // Prepared again later: the fade keeps its start.
+    s.set_prepared(true, 1100 * MS);
+    let frame = s.frame();
+    assert_eq!(frame.arc(1000 * MS, &theme), 1.0);
+    assert_eq!(frame.arc(1000 * MS + fade, &theme), 0.0);
+    // Prepared again after a change of the quick settings: it turns again.
+    s.set_prepared(false, 2000 * MS);
+    assert_eq!(s.frame().arc(2000 * MS, &theme), 1.0);
+}
+
+#[test]
+fn going_to_play_the_logo_fades_and_shrinks_with_the_card() {
+    let theme = Theme::default();
+    let mut s = open();
+    assert_eq!(s.frame().logo_fade(0, &theme), (1.0, 1.0));
+    s.leave(100 * MS);
+    let out = (theme.loader_out_ms as u64) * MS;
+    let (alpha, size) = s.frame().logo_fade(100 * MS + out, &theme);
+    assert_eq!(alpha, 0.0);
+    assert!(size < 1.0 && size > 0.5);
 }

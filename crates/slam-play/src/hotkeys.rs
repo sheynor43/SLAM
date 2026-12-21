@@ -302,6 +302,11 @@ impl Hotkeys {
         self.retry.progress(now_ns, self.hold_ns)
     }
 
+    /// Whether quick retry fired and its key is still held (ADR-0246).
+    pub fn retry_held(&self) -> bool {
+        self.retry.since.is_some() && self.retry.fired
+    }
+
     /// How far quick exit is held at `now_ns`, 0..=1.
     pub fn exit_progress(&self, now_ns: u64) -> f32 {
         self.exit.progress(now_ns, self.hold_ns)

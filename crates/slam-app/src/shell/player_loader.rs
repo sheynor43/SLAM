@@ -1,6 +1,8 @@
-//! The screen before play in the shell (ADR-0190): it comes in over the song select when a
-//! beatmap is played, shows the card and the quick settings while the play is prepared,
-//! and hands over to the play once the play is ready and the screen may go.
+//! The screen before play in the shell (ADR-0190, ADR-0246): it comes in over the song
+//! select when a beatmap is played, shows the card and the quick settings while the play is
+//! prepared, and hands over to the play once the play is ready and the screen may go. With
+//! `gameplay.player_loader` off the same screen stands in without its card and column: a
+//! darkened scene with the logo in the middle until the play is ready.
 //!
 //! The quick settings edit a copy of the settings, as the toolbar's popups do (ADR-0168);
 //! the copy is committed when the screen goes. A play prepared before a change is prepared
@@ -10,7 +12,7 @@ use std::sync::Arc;
 
 use slam_osu::mods::GameplayMod;
 use slam_ui::player_loader::{
-    LoaderCard, LoaderEvent, LoaderLayout, PlayerLoader, QuickGroup, QuickRow,
+    CARD_MODS, LoaderCard, LoaderEvent, LoaderLayout, PlayerLoader, QuickGroup, QuickRow,
 };
 use slam_ui::settings_screen::{RowValue, SettingsInput};
 use slam_ui::song_select::ScoreMods;
@@ -21,8 +23,9 @@ use super::*;
 use crate::menu_sounds::MenuSound;
 
 /// The quick settings, top to bottom.
-const QUICK: [(Row, QuickGroup); 9] = [
+const QUICK: [(Row, QuickGroup); 10] = [
     (Row::Dim, QuickGroup::Visual),
+    (Row::Gamma, QuickGroup::Visual),
     (Row::CursorSize, QuickGroup::Visual),
     (Row::BeatmapSkins, QuickGroup::Visual),
     (Row::BeatmapColours, QuickGroup::Visual),
@@ -33,32 +36,27 @@ const QUICK: [(Row, QuickGroup); 9] = [
     (Row::MouseButtons, QuickGroup::Input),
 ];
 
-/// The source as the card shows it: left out when the interface's fonts cannot draw it.
-/// There is no system fallback for CJK yet (KNOWN_ISSUES), and a row of empty boxes says
-/// nothing.
-fn shown_source(source: &str) -> &str {
-    let drawable = |c: char| {
-        !matches!(
-            u32::from(c),
-            0x1100..=0x11FF       // Hangul Jamo
-                | 0x2E80..=0x9FFF // CJK radicals, kana, ideographs
-                | 0xA960..=0xA97F
-                | 0xAC00..=0xD7FF // Hangul syllables
-                | 0xF900..=0xFAFF // CJK compatibility ideographs
-                | 0xFF00..=0xFFEF // half- and full-width forms
-                | 0x20000..=0x3FFFF
-        )
-    };
-    if source.chars().all(drawable) {
-        source.trim()
-    } else {
-        ""
-    }
+/// The quick settings of the screen before play with their widgets at `settings`' values.
+/// Allocates (navigation).
+pub(crate) fn quick_rows(rows: &Rows, settings: &Settings) -> Vec<QuickRow> {
+    QUICK
+        .iter()
+        .filter_map(|&(row, group)| {
+            let widget = rows.quick_widget(row, settings)?;
+            let index = Row::ALL.iter().position(|r| *r == row)?;
+            Some(QuickRow {
+                row: index as u16,
+                group,
+                widget,
+            })
+        })
+        .collect()
 }
 
 impl ShellState {
-    /// The screen before play for difficulty `difficulty` of set `set`, when the setting
-    /// shows it; `None` plays at once as before. Allocates the card's texts (navigation).
+    /// The screen before play for difficulty `difficulty` of set `set`; without it (the
+    /// setting off), the darkened scene that stands in for it (ADR-0246). Allocates the
+    /// card's texts (navigation).
     pub(super) fn enter_loader(
         &mut self,
         set: usize,
@@ -66,39 +64,63 @@ impl ShellState {
         now_ns: u64,
     ) -> Option<Nav<AppScreen>> {
         if !self.settings.gameplay.player_loader {
-            return None;
+            // The scene darkens from the song select's dim to the play's.
+            let song = self.settings.song_select.background_dim as f32;
+            let play = self.settings.gameplay.dim as f32;
+            let dim = if song >= 1.0 {
+                0.0
+            } else {
+                (1.0 - (1.0 - play) / (1.0 - song)).clamp(0.0, 1.0)
+            };
+            return Some(Nav::Push(AppScreen::Loader(PlayerLoader::direct(
+                dim, now_ns,
+            ))));
         }
         let row = self.song_select.list().sets.get(set)?;
         let diff = row.difficulties.get(difficulty)?;
+        let file = self.files.get(set)?.get(difficulty)?;
+        let base = Difficulty {
+            drain_rate: file.drain_rate.clamp(0.0, 10.0),
+            circle_size: file.circle_size.clamp(0.0, 10.0),
+            overall_difficulty: file.overall_difficulty.clamp(0.0, 10.0),
+            approach_rate: file.approach_rate.clamp(0.0, 10.0),
+            slider_multiplier: 1.0,
+            slider_tick_rate: 1.0,
+        };
+        let shown = adjusted_display_difficulty(base, &self.selected_mods);
+        let columns = mod_columns(self.rules);
+        let mods = ScoreMods::from_acronyms(self.selected_mods.mods().iter().map(|m| m.acronym()));
+        let mut mod_kinds = [u8::MAX; CARD_MODS];
+        for (kind, acronym) in mod_kinds.iter_mut().zip(mods.iter()) {
+            if let Some(column) = columns.iter().position(|c| c.contains(&acronym)) {
+                *kind = column as u8;
+            }
+        }
         self.loader_key = self.loader_key.wrapping_add(1);
         self.loader_card = LoaderCard {
             key: self.loader_key,
             title: Arc::from(row.title.as_str()),
             artist: Arc::from(row.artist.as_str()),
             version: Arc::from(diff.version.as_str()),
-            source: Arc::from(shown_source(&diff.source)),
-            mapper: Arc::from(row.creator.as_str()),
             stars: diff.stars,
-            mods: ScoreMods::from_acronyms(self.selected_mods.mods().iter().map(|m| m.acronym())),
+            stats: [
+                shown.circle_size,
+                shown.approach_rate,
+                shown.overall_difficulty,
+                shown.drain_rate,
+            ],
+            mods,
+            mod_kinds,
         };
-        let quick: Vec<QuickRow> = QUICK
-            .iter()
-            .filter_map(|&(row, group)| {
-                let widget = self.rows.quick_widget(row, &self.settings)?;
-                let index = Row::ALL.iter().position(|r| *r == row)?;
-                Some(QuickRow {
-                    row: index as u16,
-                    group,
-                    widget,
-                })
-            })
-            .collect();
+        let quick = quick_rows(&self.rows, &self.settings);
         self.close_popup();
         self.editing = Some(self.settings.clone());
         self.loader_editing = true;
         self.loader_dirty = false;
         Some(Nav::Push(AppScreen::Loader(PlayerLoader::new(
-            &quick, now_ns,
+            &quick,
+            self.loader_collapsed,
+            now_ns,
         ))))
     }
 
@@ -107,13 +129,7 @@ impl ShellState {
         let AppScreen::Loader(loader) = self.stack.top() else {
             return None;
         };
-        let (rows, count) = loader.row_list();
-        Some(LoaderLayout::new(
-            self.size[0],
-            self.size[1],
-            &self.theme,
-            &rows[..count],
-        ))
+        Some(loader.layout(self.size[0], self.size[1], &self.theme))
     }
 
     /// Input for the screen before play; the navigation it asks for.
@@ -145,6 +161,12 @@ impl ShellState {
         };
         match event? {
             LoaderEvent::Absorbed => None,
+            LoaderEvent::Folded { collapsed } => {
+                // Kept for the next time the screen comes in, until the game closes.
+                self.loader_collapsed = collapsed;
+                self.ui_sounds.push(MenuSound::Click);
+                None
+            }
             LoaderEvent::Changed { row, value } => {
                 self.ui_sounds.push(match value {
                     RowValue::Toggle(true) => MenuSound::ToggleOn,
@@ -199,7 +221,7 @@ impl ShellState {
             return;
         }
         if dirty {
-            loader.set_prepared(false);
+            loader.set_prepared(false, now_ns);
             self.loader_dirty = false;
             self.commit_loader();
             self.editing = Some(self.settings.clone());
@@ -212,9 +234,13 @@ impl ShellState {
     }
 
     /// The window's play host has the play prepared: the screen before play may go.
-    pub fn set_play_prepared(&mut self) {
+    pub fn set_play_prepared(&mut self, now_ns: u64) {
         if let AppScreen::Loader(loader) = self.stack.top_mut() {
-            loader.set_prepared(true);
+            loader.set_prepared(true, now_ns);
+            // Without the card nothing holds the play: the logo goes at once (ADR-0246).
+            if loader.is_direct() {
+                loader.leave(now_ns);
+            }
         }
     }
 
@@ -247,18 +273,3 @@ impl ShellState {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod source_tests {
-    use super::shown_source;
-
-    #[test]
-    fn a_source_the_fonts_cannot_draw_is_left_out() {
-        assert_eq!(shown_source("Touhou"), "Touhou");
-        assert_eq!(shown_source("  Ateliér "), "Ateliér");
-        assert_eq!(shown_source("東方Project"), "");
-        assert_eq!(shown_source("ぼっち・ざ・ろっく！"), "");
-        assert_eq!(shown_source("블루 아카이브"), "");
-        assert_eq!(shown_source(""), "");
-    }
-}

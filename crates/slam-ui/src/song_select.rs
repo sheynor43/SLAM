@@ -21,7 +21,6 @@ pub use geometry::{RowGeometry, RowPitches};
 
 pub mod beat;
 mod card;
-mod corner_logo;
 pub mod drag;
 pub mod filter;
 pub mod filter_bar;
@@ -1668,6 +1667,12 @@ impl SongSelect {
     /// Whether the "choose folder" button is shown.
     pub fn shows_choose_folder(&self) -> bool {
         can_choose_folder(&self.list, self.status)
+    }
+
+    /// The corner logo's beat alone, for the logo the application holds over the screen
+    /// before play (ADR-0246).
+    pub fn logo_snapshot(&self) -> crate::menu::LogoSnapshot {
+        self.logo.snapshot(self.logo_now_ns)
     }
 
     pub fn snapshot(&self) -> SongSelectSnapshot {

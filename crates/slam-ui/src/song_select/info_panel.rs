@@ -316,7 +316,7 @@ fn pill_rect(line: &Line, theme: &Theme, scale: f32, x: f32, centre_y: f32) -> R
 /// Draws the star-rating pill of `stars` around `line`, its left edge at `x`, centred on
 /// `centre_y`: the pill in the rating's colour, a star and the rating in its text colour.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn push_star_pill(
+pub(crate) fn push_star_pill(
     rect: &mut impl FnMut(&Rect, Color, Look),
     left: &mut impl FnMut(&Line, f32, f32, Color),
     line: &Line,
@@ -367,7 +367,7 @@ pub(super) fn push_star_pill(
 }
 
 /// Width of the pill [`push_star_pill`] draws around `line`.
-pub(super) fn star_pill_width(line: &Line, theme: &Theme, scale: f32) -> f32 {
+pub(crate) fn star_pill_width(line: &Line, theme: &Theme, scale: f32) -> f32 {
     pill_rect(line, theme, scale, 0.0, 0.0).width
 }
 
@@ -1644,7 +1644,7 @@ impl std::fmt::Write for StackText {
 /// A difficulty value as lazer's `float.ToString("0.##")`: .NET rounds the float to 7
 /// significant digits first, then those digits to two decimals half away from zero, and
 /// drops trailing zeros.
-fn push_difficulty(text: &mut String, value: f32) {
+pub(crate) fn push_difficulty(text: &mut String, value: f32) {
     let mut digits = StackText {
         bytes: [0; 32],
         len: 0,

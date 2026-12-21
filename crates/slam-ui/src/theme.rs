@@ -1544,17 +1544,20 @@ pub struct Theme {
     pub player_queue_stagger_ms: f32,
     pub player_part_ms: f32,
     pub player_remove_ms: f32,
-    /// The screen before play (ADR-0190): play starts `loader_push_delay_ms` after it
-    /// comes in at the earliest. Its card fades in over `loader_fade_ms` and grows from
-    /// `loader_card_from` of its size over `loader_grow_ms`; the quick settings slide in
-    /// over `loader_column_ms`; going to play, the card fades over `loader_out_ms` and both
-    /// move away over twice that. Sizes in points: the column `loader_column_width` wide,
-    /// `loader_margin` from the window's edges, groups `loader_group_gap` apart with
-    /// headers `loader_header` tall; the card's title and artist `loader_title_size` and
-    /// `loader_artist_size`, the cover `loader_cover_width` × `loader_cover_height`. The
-    /// quick settings are hidden until the pointer comes within `loader_reveal_zone` of the
-    /// window's right edge (ADR-0191); their rows are `loader_row_scale` of a settings row
-    /// tall.
+    /// The screen before play (ADR-0190, ADR-0246): play starts `loader_push_delay_ms`
+    /// after it comes in at the earliest. Its card fades in over `loader_fade_ms` and grows
+    /// from `loader_card_from` of its size over `loader_grow_ms`; the quick settings slide
+    /// in over `loader_column_ms`; going to play, the card fades over `loader_out_ms` and
+    /// both move away over twice that. While the play is prepared an arc turns around the
+    /// logo once per `loader_arc_turn_ms`, and fades over `loader_arc_fade_ms` once it is.
+    /// Sizes in points: the column `loader_column_width` wide, `loader_margin` from the
+    /// window's edges, groups `loader_group_gap` apart with headers `loader_header` tall;
+    /// a slider's row `loader_slider_row` tall, any other row `loader_toggle_row`. The
+    /// card: the logo's disc `loader_logo_size` across, its centre `loader_logo_rise` above
+    /// the window's middle; the title and artist `loader_title_size` and
+    /// `loader_artist_size`; the CS/AR/OD/HP bars `loader_bar_width` wide, a row each
+    /// `loader_bar_row` tall. Without the screen the logo is `loader_direct_logo` across
+    /// in the window's middle.
     pub loader_push_delay_ms: f32,
     pub loader_fade_ms: f32,
     pub loader_grow_ms: f32,
@@ -1567,10 +1570,18 @@ pub struct Theme {
     pub loader_header: f32,
     pub loader_title_size: f32,
     pub loader_artist_size: f32,
-    pub loader_cover_width: f32,
-    pub loader_cover_height: f32,
-    pub loader_reveal_zone: f32,
-    pub loader_row_scale: f32,
+    pub loader_slider_row: f32,
+    pub loader_toggle_row: f32,
+    pub loader_logo_size: f32,
+    pub loader_logo_rise: f32,
+    pub loader_bar_width: f32,
+    pub loader_bar_row: f32,
+    pub loader_direct_logo: f32,
+    pub loader_arc_turn_ms: f32,
+    pub loader_arc_fade_ms: f32,
+    /// How wide the blur of the background under the screen before play is, points
+    /// (ADR-0246); the menus' own blur is [`Theme::background_blur`].
+    pub loader_blur: f32,
     /// The black behind the startup intro (ADR-0114).
     pub intro_backdrop: Color,
     /// The colour scheme the colours above come from (ADR-0117).
@@ -2389,18 +2400,27 @@ impl Theme {
             loader_fade_ms: 500.0,
             loader_grow_ms: 650.0,
             loader_card_from: 0.7,
-            loader_column_ms: 200.0,
+            // The column comes in with the card (`storyboard-play.png`, 450 ms).
+            loader_column_ms: 450.0,
             loader_out_ms: 300.0,
-            loader_column_width: 340.0,
-            loader_margin: 16.0,
-            loader_group_gap: 10.0,
-            loader_header: 26.0,
-            loader_title_size: typography::XXL,
-            loader_artist_size: typography::LG,
-            loader_cover_width: 300.0,
-            loader_cover_height: 64.0,
-            loader_reveal_zone: 48.0,
-            loader_row_scale: 0.8,
+            // `loader.png` at 1080 lines: 30 px in; the column and its rows are larger than
+            // the mockup's, as the user asked, to match the rest of the interface.
+            loader_column_width: 290.0,
+            loader_margin: 19.0,
+            loader_group_gap: 9.0,
+            loader_header: 32.0,
+            loader_title_size: 31.0,
+            loader_artist_size: 15.5,
+            loader_slider_row: 38.0,
+            loader_toggle_row: 30.0,
+            loader_logo_size: 97.0,
+            loader_logo_rise: 187.0,
+            loader_bar_width: 142.0,
+            loader_bar_row: 17.0,
+            loader_direct_logo: 48.0,
+            loader_arc_turn_ms: 900.0,
+            loader_arc_fade_ms: 200.0,
+            loader_blur: 28.0,
             intro_backdrop: Color::rgb(0.0, 0.0, 0.0),
             scheme,
             accent: p.primary,
@@ -2660,6 +2680,7 @@ impl Theme {
             loader_grow_ms,
             loader_column_ms,
             loader_out_ms,
+            loader_arc_fade_ms,
             volume_in_ms,
             volume_out_ms,
             volume_value_ms,

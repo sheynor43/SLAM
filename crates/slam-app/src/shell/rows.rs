@@ -583,6 +583,8 @@ pub enum Row {
     PlayerLoader,
     /// Which rules profile plays follow (ADR-0150).
     Rules,
+    /// Gamma of the play's picture (ADR-0246).
+    Gamma,
     Dim,
     SongSelectDim,
     /// Height of a set row in the song list (ADR-0149).
@@ -660,7 +662,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 173] = [
+    pub const ALL: [Row; 174] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -793,6 +795,7 @@ impl Row {
         Row::FpsMode,
         Row::PlayerLoader,
         Row::Rules,
+        Row::Gamma,
         Row::Dim,
         Row::SongSelectDim,
         Row::SongSelectSetHeight,
@@ -1011,6 +1014,7 @@ impl Row {
             Row::HitLighting => Some("settings-gameplay-hit-lighting-hint"),
             Row::HudAnimations => Some("settings-gameplay-hud-animations-hint"),
             Row::HoldToConfirm => Some("settings-gameplay-hold-to-confirm-hint"),
+            Row::Gamma => Some("settings-gameplay-gamma-hint"),
             Row::RestartAnimation => Some("settings-gameplay-restart-animation-hint"),
             Row::BeatmapSkins => Some("settings-gameplay-beatmap-skins-hint"),
             Row::BeatmapColours => Some("settings-gameplay-beatmap-colours-hint"),
@@ -1214,7 +1218,7 @@ impl Row {
             Row::ShowFps | Row::FpsCorner | Row::FpsScreens | Row::FpsMode => {
                 "settings-group-fps-counter"
             }
-            Row::PlayerLoader | Row::Rules | Row::Dim => "settings-group-general",
+            Row::PlayerLoader | Row::Rules | Row::Gamma | Row::Dim => "settings-group-general",
             Row::SongSelectDim
             | Row::SongSelectSetHeight
             | Row::SongSelectDifficultyHeight
@@ -1399,6 +1403,7 @@ impl Row {
             | Row::FpsMode => section::FRAME,
             Row::SongSelectModHotkeys
             | Row::Rules
+            | Row::Gamma
             | Row::Dim
             | Row::PlayerLoader
             | Row::AlwaysPlayFirstComboBreak
@@ -1540,6 +1545,7 @@ impl Row {
             Row::FpsScreens => "settings-frame-fps-screens",
             Row::FpsMode => "settings-frame-fps-mode",
             Row::Dim => "settings-gameplay-dim",
+            Row::Gamma => "settings-gameplay-gamma",
             Row::PlayerLoader => "settings-gameplay-player-loader",
             Row::SongSelectDim => "settings-song-select-dim",
             Row::SongSelectSetHeight => "settings-song-select-set-height",
@@ -2498,6 +2504,12 @@ impl Rows {
             Row::HitsoundVolume => percent(s.audio.hitsound_volume),
             Row::EffectsVolume => percent(s.audio.effects_volume),
             Row::Dim => percent(s.gameplay.dim),
+            Row::Gamma => RowKind::Slider {
+                min: *crate::settings::model::Gameplay::GAMMA_RANGE.start(),
+                max: *crate::settings::model::Gameplay::GAMMA_RANGE.end(),
+                step: 0.05,
+                value: round_to(s.gameplay.gamma, 2),
+            },
             Row::SongSelectDim => percent(s.song_select.background_dim),
             Row::SongSelectSetHeight => RowKind::Slider {
                 min: 48.0,
@@ -3009,6 +3021,10 @@ impl Rows {
                 settings.audio.effects_volume = percent(v);
             }
             (Row::Dim, RowValue::Slider(v)) => settings.gameplay.dim = percent(v),
+            (Row::Gamma, RowValue::Slider(v)) => {
+                let range = crate::settings::model::Gameplay::GAMMA_RANGE;
+                settings.gameplay.gamma = round_to(v, 2).clamp(*range.start(), *range.end());
+            }
             (Row::SongSelectDim, RowValue::Slider(v)) => {
                 settings.song_select.background_dim = percent(v);
             }
@@ -3889,7 +3905,7 @@ impl Rows {
                     // Lazer shows the cursor size as `{v:0.##}x`.
                     trim_zeros: matches!(
                         row,
-                        Row::Sensitivity | Row::CursorSize | Row::MenuCursorSize
+                        Row::Sensitivity | Row::CursorSize | Row::MenuCursorSize | Row::Gamma
                     ),
                     zero_text,
                     rate,
@@ -4989,6 +5005,17 @@ mod tests {
         assert_eq!(s.audio.positional_hitsounds_level, 1.0);
         rows.apply(&mut s, index(Row::AutoCursorSize), RowValue::Toggle(true));
         assert!(s.gameplay.auto_cursor_size);
+        // Gamma (ADR-0246): to two decimals, within its range.
+        rows.apply(
+            &mut s,
+            index(Row::Gamma),
+            RowValue::Slider(1.2500000000000002),
+        );
+        assert_eq!(s.gameplay.gamma, 1.25);
+        rows.apply(&mut s, index(Row::Gamma), RowValue::Slider(9.0));
+        assert_eq!(s.gameplay.gamma, 2.0);
+        rows.apply(&mut s, index(Row::Gamma), RowValue::Slider(0.1));
+        assert_eq!(s.gameplay.gamma, 0.5);
         // 0.3 and 0.07 exactly as typed, not 0.30000000000000004.
         assert_eq!(s.audio.master_volume, 0.3);
         assert_eq!(s.gameplay.dim, 0.07);
