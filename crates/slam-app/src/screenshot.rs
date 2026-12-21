@@ -8,6 +8,7 @@ pub mod check;
 pub mod compare;
 pub mod corpus;
 mod intro;
+mod loader;
 mod offline;
 pub mod preview;
 mod settings;
@@ -27,6 +28,7 @@ use slam_ui::i18n::Localizer;
 
 use crate::play::scene::{self, PlaySettings, Prepared};
 pub use intro::render_intro;
+pub use loader::render_loader;
 use offline::OfflinePlay;
 pub use settings::{render_player, render_settings};
 pub use song_select::{render_song_select, render_song_select_variants};

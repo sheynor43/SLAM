@@ -923,8 +923,10 @@ update-toast-ready-hint = Click to restart and install it
 player-loader-group-visual = Visual
 player-loader-group-audio = Audio
 player-loader-group-input = Input
-player-loader-source = Source
-player-loader-mapper = Mapper
+player-loader-hint-before = Loading… hover the settings to pause,
+player-loader-hint-key = Esc
+player-loader-hint-after = to go back
+player-loader-back = Back
 player-loader-held = Loading paused
 
 file-assoc-offer = Open osu! files with SLAM?

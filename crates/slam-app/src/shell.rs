@@ -119,7 +119,7 @@ mod notifications;
 mod otd;
 pub use otd::Demo as TabletDemo;
 mod output;
-mod player_loader;
+pub(crate) mod player_loader;
 pub(crate) mod results;
 pub(crate) mod rows;
 mod skin_builder;
@@ -401,6 +401,11 @@ pub struct ShellSnapshot {
     /// The logo flying over the screens between two of them (ADR-0210); the screens leave
     /// out their own meanwhile.
     pub logo_flight: Option<LogoPlace>,
+    /// The loading arc around that logo while the screen before play waits for the play:
+    /// how visible it is and how far round it has turned (ADR-0246).
+    pub logo_arc: Option<(f32, f32)>,
+    /// The beat of that logo when no screen under it has one: the song select's.
+    pub logo_beat: Option<slam_ui::menu::LogoSnapshot>,
     /// The display lists the settings screen shows (ADR-0072).
     pub display_generation: u64,
     pub display_selection: usize,
@@ -645,6 +650,8 @@ pub struct ShellState {
     /// Its card, and a counter that tells one card from the next.
     loader_card: slam_ui::player_loader::LoaderCard,
     loader_key: u64,
+    /// Its groups folded to their headers, kept until the game closes (ADR-0246).
+    loader_collapsed: [bool; 3],
     /// The difficulty last played from the song select.
     last_play: Option<(usize, usize)>,
     clock: u16,
@@ -898,6 +905,7 @@ impl ShellState {
             loader_dirty: false,
             loader_card: slam_ui::player_loader::LoaderCard::default(),
             loader_key: 0,
+            loader_collapsed: slam_ui::player_loader::DEFAULT_COLLAPSED,
             last_play: None,
             clock: slam_ui::toolbar::NO_CLOCK,
             clock_at_ns: 0,
@@ -2015,10 +2023,12 @@ impl ShellState {
             }
             _ => None,
         };
+        // Where the screen before play holds the logo (ADR-0246).
+        let held = self.loader_layout().map(|layout| layout.logo_place());
         let start = if from == ScreenKind::Menu {
             menu_logo(self)
         } else {
-            Some(corner)
+            held.or(Some(corner))
         };
         let navigated = match board {
             Some(ms) => {
@@ -2047,7 +2057,10 @@ impl ShellState {
             return navigated;
         }
         self.logo_flight = None;
-        if board.is_none() || self.theme.animations != slam_ui::theme::Animations::Full {
+        let back_to_corner = from == ScreenKind::Loader && to == ScreenKind::SongSelect;
+        if (board.is_none() && !back_to_corner)
+            || self.theme.animations != slam_ui::theme::Animations::Full
+        {
             return navigated;
         }
         let at = |ms: f32| {
@@ -2074,29 +2087,34 @@ impl ShellState {
                     at(slam_ui::choreography::SONG_SELECT_TO_MENU_MS * 0.8),
                 )
             }),
-            // Pressed, the logo pulses, then rises out of the corner and shrinks
-            // (`storyboard-play.png`, `storyboard-direct.png`). The screen before play has no
-            // logo of its own yet (#458): the logo fades as it reaches the card.
+            // Pressed, the logo pulses, then rises out of the corner and shrinks to its
+            // place over the card, or small in the middle without the screen
+            // (`storyboard-play.png`, `storyboard-direct.png`); the screen holds it there.
             (ScreenKind::SongSelect, ScreenKind::Loader | ScreenKind::Play, _) => {
-                let target = match self.loader_layout() {
-                    Some(layout) => {
-                        let [x, y] = layout.card_centre();
-                        [x, y - corner.size * 0.9]
-                    }
-                    None => [width / 2.0, height / 2.0],
-                };
-                Some(LogoFlight::new(
-                    from_corner,
+                let target = self.loader_layout().map_or(
                     LogoPlace {
-                        centre: target,
+                        centre: [width / 2.0, height / 2.0],
                         size: corner.size * 0.5,
                         opacity: 0.0,
                     },
+                    |layout| layout.logo_place(),
+                );
+                Some(LogoFlight::new(
+                    from_corner,
+                    target,
                     now_ns,
                     at(wait(100.0)),
                     at(350.0),
                 ))
             }
+            // Back from the screen before play: the logo flies home to the corner.
+            (ScreenKind::Loader, ScreenKind::SongSelect, _) => Some(LogoFlight::new(
+                in_flight.or(held).unwrap_or(corner),
+                corner,
+                now_ns,
+                0,
+                at(350.0),
+            )),
             _ => None,
         };
         self.logo_flight = flight;
@@ -4459,9 +4477,40 @@ impl ShellState {
         {
             self.logo_flight = None;
         }
+        // The screen before play holds the logo over its card, the loading arc round it,
+        // once it has flown there; going to play, it fades with the card (ADR-0246).
+        let held = match self.stack.top() {
+            AppScreen::Loader(loader) => {
+                let frame = loader.frame();
+                let layout = loader.layout(self.size[0], self.size[1], &self.theme);
+                let (alpha, size) = frame.logo_fade(now_ns, &self.theme);
+                Some((
+                    layout.logo_place(),
+                    alpha,
+                    size,
+                    (
+                        frame.arc(now_ns, &self.theme),
+                        frame.arc_turns(now_ns, &self.theme),
+                    ),
+                ))
+            }
+            _ => None,
+        };
+        let flown = self.logo_flight.map(|f| f.place(now_ns));
+        let shown = match (flown, held) {
+            (Some(place), None) => Some(place),
+            (place, Some((at, alpha, size, _))) => {
+                let mut place = place.unwrap_or(at);
+                place.opacity *= alpha;
+                place.size *= size;
+                Some(place)
+            }
+            (None, None) => None,
+        };
+        snapshot.logo_arc = held.map(|(.., arc)| arc).filter(|(alpha, _)| *alpha > 0.0);
+        snapshot.logo_beat = held.map(|_| self.song_select.logo_snapshot());
         // It moves aside with the screens under the settings panel (ADR-0179).
-        snapshot.logo_flight = self.logo_flight.map(|f| {
-            let mut place = f.place(now_ns);
+        snapshot.logo_flight = shown.map(|mut place| {
             place.centre[0] += aside * self.size[0];
             place
         });
@@ -5503,7 +5552,7 @@ impl PlayHost {
                         *opened = true;
                     }
                     // The screen before play may go now (ADR-0190).
-                    state.set_play_prepared();
+                    state.set_play_prepared(now_ns);
                     self.start_when_allowed(state, id, now_ns);
                 }
                 None if opened => self.start_when_allowed(state, id, now_ns),
@@ -7408,16 +7457,6 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 }
                 ScreenView::Loader(frame) => {
                     // The song select's background stays under it, without the slide.
-                    // The card's cover is the background in view.
-                    let cover = self.backgrounds.as_ref().and_then(|(uploads, fade)| {
-                        fade.visible(info.wait.woke_ns)
-                            .into_iter()
-                            .flatten()
-                            .find_map(|h| match uploads.get(h) {
-                                TextureState::Ready(region) => Some(region),
-                                _ => None,
-                            })
-                    });
                     if let Some((uploads, fade)) = &self.backgrounds {
                         let from = self.shapes.len();
                         fade.push(
@@ -7442,7 +7481,6 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         &mut self.settings,
                         frame,
                         &snapshot.loader_card,
-                        cover,
                         width,
                         height,
                         layer.pose.opacity,
@@ -7543,7 +7581,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                             ScreenView::Menu(menu) => Some(&menu.logo),
                             _ => None,
                         })
-                });
+                })
+                .or(snapshot.logo_beat.as_ref());
             if let Some(beat) = beat {
                 slam_ui::menu::view::push_logo(
                     &mut self.shapes,
@@ -7556,6 +7595,16 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     place.opacity,
                     None,
                 );
+                if let Some((alpha, turns)) = snapshot.logo_arc {
+                    slam_ui::choreography::push_loading_arc(
+                        &mut self.shapes,
+                        r.white,
+                        place,
+                        turns,
+                        self.theme.text,
+                        alpha,
+                    );
+                }
                 ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);
                 layers += 1;
             }

@@ -1,4 +1,4 @@
-//! The screen before play in the shell (ADR-0190).
+//! The screen before play in the shell (ADR-0190, ADR-0246).
 
 use slam_ui::screen::TRANSITION_NS;
 
@@ -22,6 +22,18 @@ fn at(x: f32, y: f32) -> InputEvent {
         time_ns: 0,
         kind: InputKind::MouseMove { x, y },
     }
+}
+
+/// A press and release of the primary button at `[x, y]`.
+fn click([x, y]: [f32; 2]) -> [InputEvent; 3] {
+    let button = |down| InputEvent {
+        time_ns: 0,
+        kind: InputKind::MouseButton {
+            button: MouseButton::Left,
+            down,
+        },
+    };
+    [at(x, y), button(true), button(false)]
 }
 
 fn delay() -> u64 {
@@ -67,7 +79,7 @@ fn the_play_starts_after_the_delay_once_prepared_through_black() {
     let depth = s.stack().depth();
     s.take_play_request();
     assert!(!s.play_may_start(now + 1));
-    s.set_play_prepared();
+    s.set_play_prepared(0);
     // Not before the delay.
     s.tick(now + delay() - MS, &[], &mut snap);
     assert!(!s.play_may_start(now + delay() - MS));
@@ -89,17 +101,15 @@ fn the_play_starts_after_the_delay_once_prepared_through_black() {
 fn the_pointer_on_the_quick_settings_holds_the_play() {
     let (mut s, mut snap, now) = entered();
     s.take_play_request();
-    s.set_play_prepared();
+    s.set_play_prepared(0);
     let layout = s.loader_layout().unwrap();
-    // The middle of the column is not enough while it is hidden.
+    // The column is shown from the start: the pointer on it holds the play.
     let [x, y] = layout.column().centre();
     s.tick(now + 1, &[at(x, y)], &mut snap);
     let AppScreen::Loader(loader) = s.stack().top() else {
         unreachable!()
     };
-    assert!(!loader.holds());
-    // The right edge reveals it; then the column holds.
-    s.tick(now + 2, &[at(1279.0, y), at(x, y)], &mut snap);
+    assert!(loader.holds());
     s.tick(now + 10 * delay(), &[], &mut snap);
     assert!(!s.play_may_start(now + 10 * delay() + out()));
     // Away from it, the screen goes.
@@ -129,7 +139,18 @@ fn a_failed_load_goes_back_to_the_song_select() {
 fn a_quick_setting_applies_and_the_play_is_prepared_again_with_it() {
     let (mut s, mut snap, now) = entered();
     assert_eq!(s.take_play_request(), Some((0, 0)));
-    s.set_play_prepared();
+    s.set_play_prepared(0);
+    // The input group is folded: a press on its header opens it.
+    let header = s
+        .loader_layout()
+        .unwrap()
+        .header(QuickGroup::Input)
+        .centre();
+    s.tick(now, &click(header), &mut snap);
+    let AppScreen::Loader(loader) = s.stack().top() else {
+        unreachable!()
+    };
+    assert_eq!(loader.collapsed(), [false; 3]);
     // The input toggle (mouse buttons) is the last row.
     let layout = s.loader_layout().unwrap();
     let AppScreen::Loader(loader) = s.stack().top() else {
@@ -142,7 +163,6 @@ fn a_quick_setting_applies_and_the_play_is_prepared_again_with_it() {
     s.tick(
         now + 1,
         &[
-            at(1279.0, y),
             at(x, y),
             InputEvent {
                 time_ns: 0,
@@ -168,16 +188,70 @@ fn a_quick_setting_applies_and_the_play_is_prepared_again_with_it() {
     assert_eq!(s.settings().gameplay.mouse_buttons, !before, "committed");
     assert_eq!(s.take_play_request(), Some((0, 0)));
     assert!(!s.play_may_start(now + delay() + out()));
-    s.set_play_prepared();
+    s.set_play_prepared(0);
     s.tick(now + delay() + 1, &[], &mut snap);
     assert!(s.play_may_start(now + delay() + 1 + out()));
 }
 
 #[test]
-fn off_the_play_comes_in_over_the_song_select_at_once() {
+fn off_a_dark_scene_with_the_logo_stands_in_until_the_play_is_prepared() {
     let (mut s, mut snap, _producer) = in_song_select();
     s.settings.gameplay.player_loader = false;
-    s.tick(TRANSITION_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    let now = TRANSITION_NS + 1;
+    s.tick(now, &[key(KEY_ENTER)], &mut snap);
+    let AppScreen::Loader(loader) = s.stack().top() else {
+        panic!("the scene stands in: {:?}", s.stack().top());
+    };
+    assert!(loader.is_direct());
+    assert!(!s.play_may_start(now));
+    // The logo flies to the middle and stays there, small, the arc turning round it.
+    s.tick(now + 2 * delay(), &[], &mut snap);
+    let place = snap.logo_flight.expect("the logo stays");
+    assert!((place.centre[0] - s.size[0] / 2.0).abs() < 1.0, "{place:?}");
+    assert!((place.centre[1] - s.size[1] / 2.0).abs() < 1.0, "{place:?}");
+    assert!(snap.logo_arc.is_some());
+    // Prepared: no wait; the logo goes, then the play may start.
+    let ready = now + 2 * delay() + 1;
+    s.set_play_prepared(ready);
+    assert!(!s.play_may_start(ready));
+    assert!(s.play_may_start(ready + out()));
+}
+
+#[test]
+fn folded_groups_are_kept_for_the_next_time() {
+    let (mut s, mut snap, now) = entered();
+    let header = s
+        .loader_layout()
+        .unwrap()
+        .header(QuickGroup::Visual)
+        .centre();
+    s.tick(now + 1, &click(header), &mut snap);
+    s.tick(now + 2, &[key(KEY_ESCAPE)], &mut snap);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
-    assert!(s.play_may_start(TRANSITION_NS + 1));
+    let later = now + 10 * TRANSITION_NS;
+    s.tick(later, &[], &mut snap);
+    s.tick(later + 1, &[key(KEY_ENTER)], &mut snap);
+    let AppScreen::Loader(loader) = s.stack().top() else {
+        panic!("the screen again");
+    };
+    assert_eq!(loader.collapsed(), [true, false, true]);
+}
+
+#[test]
+fn the_logo_flies_to_the_card_stays_with_the_arc_and_flies_home_on_escape() {
+    let (mut s, mut snap, now) = entered();
+    let place = s.loader_layout().unwrap().logo_place();
+    let landed = now + 2 * delay();
+    s.tick(landed, &[], &mut snap);
+    let held = snap.logo_flight.expect("held over the card");
+    assert!((held.centre[1] - place.centre[1]).abs() < 1.0, "{held:?}");
+    assert_eq!(held.opacity, 1.0);
+    let (alpha, _) = snap.logo_arc.expect("the arc turns while the play loads");
+    assert!(alpha > 0.9);
+    // Back: it flies to the corner of the song select.
+    s.tick(landed + 1, &[key(KEY_ESCAPE)], &mut snap);
+    s.tick(landed + 100 * MS, &[], &mut snap);
+    let flying = snap.logo_flight.expect("on its way home");
+    assert!(flying.centre[1] > held.centre[1]);
+    assert!(snap.logo_arc.is_none());
 }

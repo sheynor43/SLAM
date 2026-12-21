@@ -8,6 +8,10 @@
 //! application flies it over the stack with a [`LogoFlight`] and the screens leave theirs
 //! out meanwhile. Pure and allocation-free.
 
+use slam_render::Color;
+use slam_render::atlas::AtlasRegion;
+use slam_render::shape::{Shape, ShapeBatch};
+
 use crate::anim::{ease_out_cubic, progress};
 
 /// Real duration of a storyboard relative to its reference clock (ADR-0245).
@@ -315,6 +319,58 @@ impl LogoFlight {
             self.flight_ns,
         );
         self.from.lerp(self.to, ease_out_cubic(flown))
+    }
+}
+
+/// Dots of the loading arc at most.
+pub const ARC_DOTS: usize = 48;
+
+/// How much of a turn the loading arc covers.
+const ARC_LENGTH: f32 = 0.28;
+
+/// The loading arc around the logo of `place` (ADR-0246): a stroke a quarter of a turn
+/// long that has turned `turns` round from the top, clockwise, its tail fading. Round dots
+/// close enough to read as one stroke, as the volume rings draw theirs. `alpha` 0 draws
+/// nothing. At most [`ARC_DOTS`] shapes; does not allocate once the batch has room.
+pub fn push_loading_arc(
+    shapes: &mut ShapeBatch,
+    white: AtlasRegion,
+    place: LogoPlace,
+    turns: f32,
+    colour: Color,
+    alpha: f32,
+) {
+    let alpha = alpha * place.opacity;
+    if alpha <= 0.0 || place.size <= 0.0 {
+        return;
+    }
+    let stroke = (place.size * 0.035).max(1.5);
+    // Just outside the disc.
+    let radius = place.size * 0.5 + stroke * 1.6;
+    let [cx, cy] = place.centre;
+    let length = std::f32::consts::TAU * ARC_LENGTH * radius;
+    let steps = ((length / (stroke * 0.35)).ceil() as usize).clamp(2, ARC_DOTS) - 1;
+    for k in 0..=steps {
+        let along = k as f32 / steps as f32;
+        // The head leads at `turns`; the tail trails behind it and fades.
+        let angle = std::f32::consts::TAU * (turns - ARC_LENGTH * (1.0 - along));
+        let at = [
+            cx + radius * angle.sin() - stroke / 2.0,
+            cy - radius * angle.cos() - stroke / 2.0,
+        ];
+        shapes.push_shape(&Shape {
+            radius: stroke / 2.0,
+            ..Shape::new(
+                white.texture,
+                white.uv,
+                at,
+                [stroke, stroke],
+                Color {
+                    a: colour.a * alpha * (0.15 + 0.85 * along),
+                    ..colour
+                },
+            )
+        });
     }
 }
 

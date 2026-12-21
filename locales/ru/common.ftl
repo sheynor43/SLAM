@@ -933,8 +933,10 @@ update-toast-ready-hint = Нажмите, чтобы перезапустить 
 player-loader-group-visual = Визуал
 player-loader-group-audio = Звук
 player-loader-group-input = Ввод
-player-loader-source = Источник
-player-loader-mapper = Маппер
+player-loader-hint-before = Загрузка… наведите на настройки, чтобы приостановить,
+player-loader-hint-key = Esc
+player-loader-hint-after = — назад
+player-loader-back = Назад
 player-loader-held = Загрузка на паузе
 
 file-assoc-offer = Открывать файлы osu! в SLAM?

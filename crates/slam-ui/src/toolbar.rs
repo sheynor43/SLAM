@@ -44,7 +44,6 @@ pub use free::{
 };
 pub use order::{Slot, ToolbarOrder};
 
-pub(crate) use player::push_cover;
 pub use player::{
     AddMenu, AddMenuGeom, COLLAGE, ChipParts, Drag, EDIT_MAX, EditBuf, ListKind, NowPlayingFrame,
     NowPlayingText, OpenPlaylist, PLAYLIST_ROW_SLOTS, PanelFrame, PanelGeom, PanelHit, PanelLabels,
