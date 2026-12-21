@@ -5064,6 +5064,7 @@ enum Reskin {
 /// reference to one.
 struct Retiring {
     session: Box<PlaySession>,
+    beatmap: Arc<ReplayBeatmap>,
     /// Since when the mixer has had no voice.
     idle_since: Option<u64>,
 }
@@ -5071,7 +5072,7 @@ struct Retiring {
 impl Retiring {
     /// What the loader takes to free the session.
     fn into_trash(self) -> Trash {
-        Trash::Session(self.session)
+        Trash::Session(self.session, self.beatmap)
     }
 }
 
@@ -5642,6 +5643,7 @@ impl PlayHost {
             mut scene,
             background_name,
             beatmap_hash,
+            beatmap_bytes,
         } = *prepared;
         // A full mixer queue leaves a looping voice to the next update's retried stops.
         let _ = game
@@ -5672,6 +5674,7 @@ impl PlayHost {
             sounds,
             background_name,
             beatmap_hash,
+            beatmap_bytes,
         ))));
     }
 
@@ -5723,6 +5726,7 @@ impl PlayHost {
             // Two quits in a row on a stuck mixer: the older session goes anyway.
             if let Some(old) = self.retiring.replace(Retiring {
                 session: game.session,
+                beatmap: game.beatmap,
                 idle_since: None,
             }) {
                 self.loader.free(old.into_trash());
@@ -6137,17 +6141,9 @@ impl PlayHost {
             sounds,
             scene,
             beatmap_hash,
+            beatmap_bytes,
             ..
         } = prepared;
-        let replay_beatmap = Arc::new(ReplayBeatmap {
-            hash: beatmap_hash,
-            format_version: beatmap.format_version,
-            name: map.as_ref().map_or_else(String::new, |map| {
-                map.file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            }),
-        });
         let shown_mods = results::mods(&mods);
         // The difficulty as the mods make it, for the results' details (ADR-0161).
         let info = results::PlayInfo {
@@ -6197,7 +6193,17 @@ impl PlayHost {
         session.set_pointer(slam_osu::Vec2::new(pointer[0], pointer[1]));
         session.set_menu_effects(self.effects);
         session.set_restart_animation(self.restart_animation);
-        self.loader.free(Trash::Other(Box::new((beatmap, mods))));
+        let replay_beatmap = Arc::new(ReplayBeatmap {
+            hash: beatmap_hash,
+            map: beatmap,
+            bytes: beatmap_bytes,
+            name: map.as_ref().map_or_else(String::new, |map| {
+                map.file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            }),
+        });
+        self.loader.free(Trash::Other(Box::new(mods)));
         // The caller checked for a free slot.
         let _ = self.scenes.push((id, scene));
         self.game = Some(Game {

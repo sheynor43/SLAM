@@ -283,6 +283,7 @@ fn the_reader_lists_the_scores_found_under_the_files_hash() {
                 player: "Guest".into(),
                 replay: None,
                 rules: "lazer".into(),
+                analysis: None,
             },
         )
         .unwrap();

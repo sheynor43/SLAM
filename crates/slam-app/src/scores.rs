@@ -15,9 +15,11 @@ use crate::shell::results::hit_result;
 use serde::{Deserialize, Serialize};
 use slam_osu::RulesProfile;
 use slam_osu::scoring::ScoreRank;
-use slam_play::FinishedAttempt;
 use slam_ui::results::StatKind;
 use slam_ui::song_select::{LocalScores, MAX_LOCAL_SCORES, ScoreMods, ScorePlayer, ScoreRow};
+
+pub(crate) mod analysis;
+use analysis::Analysis;
 
 /// The file's format version.
 pub const VERSION: u32 = 1;
@@ -48,6 +50,9 @@ pub struct Record {
     /// saved before it was kept are lazer's.
     #[serde(default = "default_rules")]
     pub rules: String,
+    /// Detailed analysis of the attempt; absent in older records (ADR-0247).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analysis: Option<Analysis>,
 }
 
 fn default_rules() -> String {
@@ -63,7 +68,8 @@ struct File {
 impl Record {
     /// The record of a finished attempt saved at `date_ms` (Unix milliseconds); `replay` is
     /// its replay file's name.
-    pub fn of(attempt: &FinishedAttempt, date_ms: i64, replay: Option<String>) -> Record {
+    pub fn of(job: &ReplayJob, date_ms: i64, replay: Option<String>) -> Record {
+        let attempt = &job.attempt;
         let statistics = attempt.statistics();
         let maximum = attempt.maximum_statistics();
         Record {
@@ -87,6 +93,7 @@ impl Record {
             player: crate::replays::PLAYER_NAME.to_owned(),
             replay,
             rules: attempt.profile().name().to_owned(),
+            analysis: Some(Analysis::of(job)),
         }
     }
 }
@@ -146,7 +153,7 @@ pub fn append(dir: &Path, hash: &str, record: Record) -> std::io::Result<()> {
         }
     };
     scores.push(record);
-    let bytes = serde_json::to_vec_pretty(&File {
+    let bytes = serde_json::to_vec(&File {
         version: VERSION,
         scores,
     })
@@ -236,7 +243,7 @@ pub fn save_passed(job: &ReplayJob, replay: Option<String>, dir: &Path) {
         .ended
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-    let record = Record::of(&job.attempt, date, replay);
+    let record = Record::of(job, date, replay);
     if let Err(e) = append(dir, &job.beatmap.hash, record) {
         tracing::warn!("score not saved: {e}");
         return;

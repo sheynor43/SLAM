@@ -179,8 +179,9 @@ impl HitEvents {
         }
     }
 
-    /// Takes a judgement the play counts (not one after the player failed).
-    pub fn apply(&mut self, judgement: &Judgement) {
+    /// Takes a judgement the play counts (not one after the player failed), returning the
+    /// offset if it counts for the timing statistics.
+    pub fn apply(&mut self, judgement: &Judgement) -> Option<f64> {
         if let Some(offset) = self.targets.hit_offset(judgement) {
             debug_assert!(
                 self.offsets.len() < self.offsets.capacity(),
@@ -188,6 +189,9 @@ impl HitEvents {
             );
             self.offsets.push(offset);
             self.unstable_rate.push(offset, self.rate);
+            Some(offset)
+        } else {
+            None
         }
     }
 
@@ -433,7 +437,7 @@ mod tests {
 
         let mut events = HitEvents::new(&map, 1.0);
         for j in [circle, late_miss, classic_head, classic_head_miss, tail] {
-            events.apply(&j);
+            let _ = events.apply(&j);
         }
         assert_eq!(events.offsets(), &[-10.0, 15.0]);
         events.restart();

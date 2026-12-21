@@ -13,7 +13,8 @@ use slam_audio::{
 use slam_input::{InputEvent, InputKind, MouseButton};
 use slam_osu::breaks::BreakTracker;
 use slam_osu::hit_events::{HitErrorSummary, HitEvents};
-use slam_osu::judgement::{HitResult, JudgementLog, Statistics};
+use slam_osu::hit_windows::HitWindows;
+use slam_osu::judgement::{HitResult, Judgement, JudgementLog, Statistics};
 use slam_osu::lead_in::{IntroSkip, earliest_start_time, gameplay_start_time};
 use slam_osu::replay::{ActionEvent, Actions, InputFrame, ReplayRecorder, Rules, StepInput};
 use slam_osu::rules::{OsuRules, RulesOptions};
@@ -31,6 +32,7 @@ use slam_skin::{
 };
 use slam_ui::hud_layout::{ComponentKind, LayoutElement};
 
+use crate::attempt_trace::{AttemptTrace, TimedHit};
 use crate::auto::{AutoInput, AutoMode};
 use crate::circles::{
     CircleTextures, HitCircles, LiveCircles, OBJECT_SIZE, PieceTextures, SkinSprite,
@@ -210,12 +212,24 @@ pub struct FinishedAttempt {
     rank: ScoreRank,
     statistics: Statistics,
     maximum_statistics: Statistics,
+    trace: AttemptTrace,
+    health_graph: crate::health_graph::HealthGraph,
+    miss_progress: [u64; 2],
+    hit_windows: HitWindows,
+    key_counts: [u32; SLOTS],
 }
 
 impl FinishedAttempt {
     /// An attempt slot recording into `recorder`, filled when an attempt passes or its fail
     /// is saved.
-    fn spare(recorder: ReplayRecorder, mods: ModSet, profile: RulesProfile) -> FinishedAttempt {
+    fn spare(
+        recorder: ReplayRecorder,
+        mods: ModSet,
+        profile: RulesProfile,
+        trace: AttemptTrace,
+        health_graph: crate::health_graph::HealthGraph,
+        hit_windows: HitWindows,
+    ) -> FinishedAttempt {
         FinishedAttempt {
             recorder,
             mods,
@@ -226,6 +240,11 @@ impl FinishedAttempt {
             rank: ScoreRank::F,
             statistics: Statistics::default(),
             maximum_statistics: Statistics::default(),
+            trace,
+            health_graph,
+            miss_progress: [0; 2],
+            hit_windows,
+            key_counts: [0; SLOTS],
         }
     }
 
@@ -271,6 +290,51 @@ impl FinishedAttempt {
     /// The counts and combo of a perfect play.
     pub fn maximum_statistics(&self) -> &Statistics {
         &self.maximum_statistics
+    }
+
+    /// Hits contributing to the timing statistics, in judgement order.
+    pub fn timed_hits(&self) -> &[TimedHit] {
+        &self.trace.hits
+    }
+
+    /// The first counted misses, up to [`crate::MAX_MISSES`].
+    pub fn misses(&self) -> &[Judgement] {
+        &self.trace.misses
+    }
+
+    /// The completed attempt's health graph.
+    pub fn health_graph(&self) -> &crate::health_graph::HealthGraph {
+        &self.health_graph
+    }
+
+    /// All counted misses, in percent bins of playable time (0..=100).
+    pub fn miss_progress(&self) -> [u64; 2] {
+        self.miss_progress
+    }
+
+    /// The actual hit windows used by the rules.
+    pub fn hit_windows(&self) -> HitWindows {
+        self.hit_windows
+    }
+
+    /// Presses counted by the gameplay key overlay (stable's four, then lazer's three).
+    pub fn key_counts(&self) -> [u32; SLOTS] {
+        self.key_counts
+    }
+
+    /// Combo resets from a nonzero combo.
+    pub fn combo_breaks(&self) -> u32 {
+        self.trace.combo_breaks
+    }
+
+    /// Missed slider tails.
+    pub fn slider_ends_missed(&self) -> u32 {
+        self.trace.slider_ends_missed
+    }
+
+    /// Percent bins of missed combo-bearing slider parts (large ticks).
+    pub fn slider_break_progress(&self) -> [u64; 2] {
+        self.trace.slider_break_progress
     }
 }
 
@@ -527,6 +591,7 @@ pub struct PlaySession {
     hit_errors: HitErrorRing,
     /// The hit errors the play counts, for the results (ADR-0074).
     hit_events: HitEvents,
+    attempt_trace: AttemptTrace,
     health: HealthProcessor,
     score: ScoreProcessor,
     /// The mods' state for the health processor (lives of Easy).
@@ -678,13 +743,23 @@ impl PlaySession {
             RulesProfile::Lazer => recorder,
             RulesProfile::Stable => recorder.input_frames_only(),
         };
+        let attempt_trace = AttemptTrace::new(beatmap.hit_objects.len());
+        let health_graph = crate::health_graph::HealthGraph::new(playable.0, playable.1);
+        let spare_attempt = FinishedAttempt::spare(
+            recorder.spare(),
+            mods.clone(),
+            profile,
+            attempt_trace.spare(),
+            health_graph.clone(),
+            *rules.hit_windows(),
+        );
         PlaySession {
             profile,
             clock: GameClock::new(track),
             offsets,
             start_time,
             gameplay_start_time,
-            health_graph: crate::health_graph::HealthGraph::new(playable.0, playable.1),
+            health_graph,
             offset_adjustable: true,
             offset_panel: OffsetPanel::new(offsets.beatmap_ms),
             breaks,
@@ -727,6 +802,7 @@ impl PlaySession {
             hit_error_targets: HitErrorTargets::new(beatmap),
             hit_errors: HitErrorRing::default(),
             hit_events: HitEvents::new(beatmap, mods.true_gameplay_rate()),
+            attempt_trace,
             health,
             score,
             mods: mods.clone(),
@@ -752,11 +828,7 @@ impl PlaySession {
             speed,
             speed_set: false,
             fail: None,
-            spare_attempt: Some(Box::new(FinishedAttempt::spare(
-                recorder.spare(),
-                mods.clone(),
-                profile,
-            ))),
+            spare_attempt: Some(Box::new(spare_attempt)),
             finished_attempt: None,
             failed_replay_saved: false,
             recorder,
@@ -1412,7 +1484,13 @@ impl PlaySession {
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Scoring/ScoreProcessor.cs (ApplyResultInternal)
             // Judgements after the fail make no hit events.
             if !failed_before {
-                self.hit_events.apply(judgement);
+                let offset = self.hit_events.apply(judgement);
+                self.attempt_trace.apply(
+                    judgement,
+                    offset,
+                    old_combo > 0 && new_combo == 0,
+                    self.playable,
+                );
                 if judgement.result == HitResult::Miss {
                     let percent =
                         song_progress(judgement.time, self.playable.0, self.playable.1) as usize;
@@ -1532,7 +1610,11 @@ impl PlaySession {
             .breaks
             .update(step_time, self.score.has_completed(step_time))
             .period;
-        self.health_graph.record(step_time, self.health.health());
+        // Results and the saved score share the graph at completion, even if the last
+        // circle was hit early and the play keeps running through the results delay.
+        if !self.passed {
+            self.health_graph.record(step_time, self.health.health());
+        }
         let (service, sounds) = self.service.update(
             step_time,
             self.health.health(),
@@ -1571,6 +1653,10 @@ impl PlaySession {
             return false;
         };
         std::mem::swap(&mut attempt.recorder, &mut self.recorder);
+        std::mem::swap(&mut attempt.trace, &mut self.attempt_trace);
+        attempt.health_graph.clone_from(&self.health_graph);
+        attempt.miss_progress = self.menu_miss_progress;
+        attempt.key_counts = self.key_counts;
         attempt.score = self.score.total_score();
         attempt.score_without_mods = self.score.total_score_without_mods();
         attempt.accuracy = self.score.accuracy();
@@ -1580,6 +1666,7 @@ impl PlaySession {
         // An attempt nobody took becomes the next spare, without freeing it here.
         if let Some(mut old) = self.finished_attempt.replace(attempt) {
             old.recorder.clear();
+            old.trace.clear();
             self.spare_attempt = Some(old);
         }
         true
@@ -1817,11 +1904,15 @@ impl PlaySession {
         self.track_effects = TrackEffects::Neutral;
         self.fail = None;
         self.recorder.clear();
+        self.attempt_trace.clear();
         if self.spare_attempt.is_none() {
             self.spare_attempt = Some(Box::new(FinishedAttempt::spare(
                 self.recorder.spare(),
                 self.initial.mods.clone(),
                 self.profile,
+                self.attempt_trace.spare(),
+                self.health_graph.clone(),
+                *self.rules.hit_windows(),
             )));
         }
         self.input.reset();
