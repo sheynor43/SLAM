@@ -1139,6 +1139,7 @@ impl PlayerLoaderView {
                     width: w,
                     height,
                 };
+                shadow(shapes, white, &pill, &theme, scale);
                 draw(
                     shapes,
                     white,
@@ -1209,6 +1210,7 @@ impl PlayerLoaderView {
                 width: chip_w,
                 height: chip_h,
             };
+            shadow(shapes, white, &chip, &theme, scale);
             draw(
                 shapes,
                 white,
@@ -1253,6 +1255,7 @@ impl PlayerLoaderView {
             side + gap + self.back.layout.width() + if hints { gap + chip_w } else { 0.0 };
         let width = back.width.max(content + 3.0 * gap);
         let plate = Rect { width, ..back };
+        shadow(shapes, white, &plate, &theme, scale);
         draw(shapes, white, &plate, fill, Look::Round, &theme, scale);
         let mut x = plate.x + (plate.width - content) / 2.0;
         crate::text::push_icon(
@@ -1316,6 +1319,7 @@ impl PlayerLoaderView {
             if plate.height <= 0.0 {
                 continue;
             }
+            shadow(shapes, white, &plate, &theme, scale);
             draw(
                 shapes,
                 white,
@@ -1336,6 +1340,7 @@ impl PlayerLoaderView {
             );
             // The fold button: up while the group is open, down while it is folded.
             let fold = layout.folds[i];
+            shadow(shapes, white, &fold, &theme, scale);
             draw(
                 shapes,
                 white,
@@ -1408,6 +1413,22 @@ impl PlayerLoaderView {
             );
         }
     }
+}
+
+/// The soft shadow under a plate drawn with [`Look::Round`], as the rest of the
+/// interface casts (ADR-0210).
+fn shadow(shapes: &mut ShapeBatch, white: AtlasRegion, rect: &Rect, theme: &Theme, scale: f32) {
+    let plate = slam_render::shape::Shape {
+        radius: theme.button_radius * scale,
+        ..slam_render::shape::Shape::new(
+            white.texture,
+            white.uv,
+            [rect.x, rect.y],
+            [rect.width, rect.height],
+            theme.widget_popup_fill,
+        )
+    };
+    crate::widgets::push_shadow(shapes, &plate, theme, scale, 1.0);
 }
 
 impl Default for LoaderFrame {

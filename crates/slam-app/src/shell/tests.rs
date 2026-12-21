@@ -4214,3 +4214,30 @@ fn the_menu_and_the_song_select_share_one_background_in_their_storyboard() {
         None
     );
 }
+
+#[test]
+fn a_new_play_stays_unseen_until_loaded_then_rises_with_its_hud_after() {
+    let mut reveal = SceneReveal::arrived(1_000);
+    assert_eq!(reveal.alphas(1_000), None);
+    reveal.settle(false, 1_000 + SCENE_MAX_WAIT_NS / 2);
+    assert_eq!(reveal.alphas(1_000 + SCENE_MAX_WAIT_NS / 2), None);
+    let shown = 2_000_000;
+    reveal.settle(true, shown);
+    assert_eq!(reveal.alphas(shown), Some((0.0, 0.0)));
+    let (scene, hud) = reveal.alphas(shown + SCENE_REVEAL_NS).unwrap();
+    assert_eq!(scene, 1.0);
+    assert!(hud > 0.0 && hud < 1.0);
+    assert_eq!(reveal.alphas(shown + HUD_REVEAL_NS), Some((1.0, 1.0)));
+    // Once shown, it stays shown.
+    reveal.settle(false, shown + HUD_REVEAL_NS);
+    assert_eq!(reveal.alphas(shown + HUD_REVEAL_NS), Some((1.0, 1.0)));
+}
+
+#[test]
+fn a_new_play_that_loads_slowly_shows_after_the_longest_wait() {
+    let mut reveal = SceneReveal::arrived(0);
+    reveal.settle(false, SCENE_MAX_WAIT_NS - 1);
+    assert_eq!(reveal.alphas(SCENE_MAX_WAIT_NS - 1), None);
+    reveal.settle(false, SCENE_MAX_WAIT_NS);
+    assert_eq!(reveal.alphas(SCENE_MAX_WAIT_NS), Some((0.0, 0.0)));
+}

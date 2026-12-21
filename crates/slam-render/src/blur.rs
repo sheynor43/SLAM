@@ -12,6 +12,13 @@ use crate::textures::TextureId;
 /// Taps on each side of a pass's centre: the shader's.
 const TAPS: f32 = 4.0;
 
+/// The widest gap between two taps, pixels of the output, before the samples part and a
+/// wide blur shows blocks (ADR-0246): a wider blur runs the passes again instead.
+const MAX_SPACING: f32 = 1.25;
+
+/// The most rounds of the two passes a run makes.
+const MAX_ROUNDS: usize = 4;
+
 /// Blurs images into its pair of render targets.
 pub struct Blur<D: Device> {
     renderer: SpriteRenderer<D>,
@@ -56,8 +63,8 @@ fn pass<D: Device>(
 impl<D: Device> Blur<D> {
     pub fn new(device: &mut D) -> Result<Self, DeviceError> {
         Ok(Self {
-            // Two draws a run.
-            renderer: SpriteRenderer::with_shader(device, 2, &shaders::BLUR)?,
+            // Two draws a round.
+            renderer: SpriteRenderer::with_shader(device, 2 * MAX_ROUNDS, &shaders::BLUR)?,
             batch: SpriteBatch::with_capacity(1),
             targets: None,
         })
@@ -107,7 +114,11 @@ impl<D: Device> Blur<D> {
         };
         renderer.begin_frame();
         let projection = Projection::pixels(size);
+        // A Gaussian run `rounds` times is one √rounds wider: a wide blur takes more rounds
+        // with the taps closer together, so that it stays smooth.
         let spacing = radius.max(0.0) / TAPS;
+        let rounds = ((spacing / MAX_SPACING).powi(2).ceil() as usize).clamp(1, MAX_ROUNDS);
+        let spacing = spacing / (rounds as f32).sqrt();
         let (w, h) = (size.width as f32, size.height as f32);
         // Across: the source's texture coordinates per output pixel, times the spacing.
         let across = (uv.u1 - uv.u0) / w * spacing;
@@ -133,7 +144,33 @@ impl<D: Device> Blur<D> {
             UvRect::FULL,
             &projection,
             [0.0, down],
-        )
+        )?;
+        // The further rounds: across from the second into the first, down back.
+        for _ in 1..rounds {
+            let blurred = device.render_target_texture(second);
+            pass(
+                renderer,
+                batch,
+                device,
+                first,
+                blurred,
+                UvRect::FULL,
+                &projection,
+                [spacing / w, 0.0],
+            )?;
+            let blurred_across = device.render_target_texture(first);
+            pass(
+                renderer,
+                batch,
+                device,
+                second,
+                blurred_across,
+                UvRect::FULL,
+                &projection,
+                [0.0, down],
+            )?;
+        }
+        Ok(())
     }
 
     /// The blurred image of the last run, if any.
@@ -165,7 +202,7 @@ mod tests {
         let mut blur = Blur::new(&mut d).expect("blur");
         assert!(blur.result(&d).is_none());
         let source = 7;
-        blur.run(&mut d, &source, UvRect::FULL, Extent::new(64, 36), 8.0)
+        blur.run(&mut d, &source, UvRect::FULL, Extent::new(64, 36), 4.0)
             .expect("run");
         let first = *blur.result(&d).expect("a result");
         // Two passes, each one quad with its own pipeline (replacing, not blending).
@@ -176,18 +213,41 @@ mod tests {
             .count();
         assert_eq!(draws, 2);
         assert!(d.log.contains(&Call::Pipeline(Blend::Replace)));
-        blur.run(&mut d, &source, UvRect::FULL, Extent::new(64, 36), 8.0)
+        blur.run(&mut d, &source, UvRect::FULL, Extent::new(64, 36), 4.0)
             .expect("run");
         assert_eq!(*blur.result(&d).unwrap(), first, "same size, same targets");
-        blur.run(&mut d, &source, UvRect::FULL, Extent::new(32, 18), 8.0)
+        blur.run(&mut d, &source, UvRect::FULL, Extent::new(32, 18), 4.0)
             .expect("run");
         assert_ne!(*blur.result(&d).unwrap(), first, "new targets");
         // An empty size draws nothing and keeps the last result.
         let before = d.log.len();
-        blur.run(&mut d, &source, UvRect::FULL, Extent::new(0, 18), 8.0)
+        blur.run(&mut d, &source, UvRect::FULL, Extent::new(0, 18), 4.0)
             .expect("run");
         assert_eq!(d.log.len(), before);
         blur.destroy(&mut d);
+    }
+
+    #[test]
+    fn a_wide_blur_runs_more_rounds_with_closer_taps() {
+        let count = |radius: f32| {
+            let mut d = Fake::default();
+            let mut blur = Blur::new(&mut d).expect("blur");
+            blur.run(&mut d, &7, UvRect::FULL, Extent::new(64, 36), radius)
+                .expect("run");
+            let draws = d
+                .log
+                .iter()
+                .filter(|c| matches!(c, Call::DrawIndexed(_)))
+                .count();
+            blur.destroy(&mut d);
+            draws
+        };
+        // Taps up to 1.25 px apart: one round.
+        assert_eq!(count(5.0), 2);
+        // 2.5 px apart: four rounds at 1.25.
+        assert_eq!(count(10.0), 8);
+        // Wider still: at most four rounds.
+        assert_eq!(count(40.0), 8);
     }
 
     #[test]

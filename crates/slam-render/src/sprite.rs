@@ -1950,8 +1950,15 @@ mod tests {
             let mut d = Fake::default();
             let r = SpriteRenderer::with_shader(&mut d, 1, shader).expect("renderer");
             assert!(r.pipelines.iter().all(|p| p.shader == shader.name));
-            // The batcher binds what `sprite.wgsl` declares, at the same slots.
-            assert_eq!(shader.glsl.bindings, shaders::SPRITE.glsl.bindings);
+            // The batcher binds what `sprite.wgsl` declares, at the same slots; only the
+            // sprite shader reads the frame's parameters in its fragment stage (ADR-0246).
+            for binding in shader.glsl.bindings {
+                assert!(
+                    shaders::SPRITE.glsl.bindings.contains(binding),
+                    "{}: {binding:?}",
+                    shader.name
+                );
+            }
             r.destroy(&mut d);
         }
     }

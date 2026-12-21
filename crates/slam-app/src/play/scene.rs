@@ -563,6 +563,7 @@ pub fn prepare(
         break_countdown,
         service: settings.service,
         gamma: settings.gamma as f32,
+        reveal: (1.0, 1.0),
         skip_element: hud_layout
             .iter()
             .find(|e| e.component == ComponentKind::SkipButton)
@@ -800,6 +801,9 @@ pub struct PlayScene {
     service: slam_play::service::ServiceOptions,
     /// Gamma of the play's picture (ADR-0246), applied to it whole once it is drawn.
     gamma: f32,
+    /// How far the play has risen from black and its HUD faded in (ADR-0246), `1.0`
+    /// each when shown whole, as screenshots draw it.
+    reveal: (f32, f32),
 }
 
 /// What the last frame drew of the playfield batch (background, objects, HUD shapes).
@@ -892,6 +896,12 @@ impl PlayScene {
         }
     }
 
+    /// Sets how far the next draws rise from black (`scene`) and show the HUD (`hud`),
+    /// each `0.0..=1.0`, as the play opens (ADR-0246).
+    pub fn set_reveal(&mut self, scene: f32, hud: f32) {
+        self.reveal = (scene.clamp(0.0, 1.0), hud.clamp(0.0, 1.0));
+    }
+
     /// Draws the play with `r`, the resources its [`PlayScene::start`] made, into the
     /// frame `device` began at `size`, with the FPS counter `fps` on top (ADR-0060). The
     /// player's cursor is drawn at `pointer`, the pointer's freshest position in pixels,
@@ -973,6 +983,7 @@ impl PlayScene {
             time,
             &textures.service,
         );
+        let hud_first = self.batch.len();
         self.hud.push_shapes(
             &mut self.batch,
             snapshot,
@@ -983,6 +994,14 @@ impl PlayScene {
         );
         self.hud
             .push_skip_shapes(&mut self.hud_shapes, snapshot, textures.white);
+        let (risen, hud) = self.reveal;
+        if hud < 1.0 {
+            // The HUD fades in as the play opens (ADR-0246).
+            let fade = [1.0, 1.0, 1.0, hud];
+            self.batch
+                .transform_from(hud_first, &Affine::IDENTITY, fade);
+            self.hud_shapes.transform_from(0, &Affine::IDENTITY, fade);
+        }
         // The skip dips the picture to black around its seek (ADR-0160), under the HUD's
         // text; quick retry's hold and a restart cover the text too (ADR-0164).
         if let Some(white) = textures.white {
@@ -1004,7 +1023,8 @@ impl PlayScene {
                     self.hud_shapes.push_shape(&black(alpha));
                 }
             }
-            let cover = slam_play::restart::cover_alpha(snapshot, now_ns);
+            // The play rises from black as it opens (ADR-0246).
+            let cover = slam_play::restart::cover_alpha(snapshot, now_ns).max(1.0 - risen);
             if cover > 0.0 {
                 self.cover_shapes.push_shape(&black(cover));
             }
@@ -1016,6 +1036,10 @@ impl PlayScene {
             &mut self.glyphs,
             &textures.hud,
         );
+        if hud < 1.0 {
+            self.text
+                .transform_from(0, &Affine::IDENTITY, [1.0, 1.0, 1.0, hud]);
+        }
         // The OS cursor stays with `system`: nothing of the cursor is drawn but the resume
         // overlay's target, which the player must click.
         if self.cursor_style == CursorStyle::System {

@@ -6802,6 +6802,10 @@ struct View<B: render::Backend> {
     /// `scene` was on a layer: a snapshot without it now means it went (the scene arrives
     /// before the snapshot that shows it).
     scene_shown: bool,
+    /// When `scene` came and, once its images and glyphs are in (or it waited
+    /// [`SCENE_MAX_WAIT_NS`]), when it was first shown: until then it loads unseen, so a
+    /// play never opens on the default skin (ADR-0246).
+    scene_reveal: SceneReveal,
     /// Takes scenes no longer shown, to free them off this thread.
     scene_trash: Option<SceneTrash>,
     /// Read by the update thread for the layout.
@@ -6858,6 +6862,51 @@ fn scene_on_layers(snapshot: &ShellSnapshot, id: u64) -> bool {
 /// The longest a shown play's new look loads behind its old one before it takes over
 /// whatever is missing (ADR-0202).
 const INCOMING_MAX_WAIT_NS: u64 = 2_000_000_000;
+
+/// The longest a new play's scene loads unseen before it shows whatever is missing
+/// (ADR-0246): the play's clock runs meanwhile, inside its lead-in.
+const SCENE_MAX_WAIT_NS: u64 = 1_000_000_000;
+
+/// How long a new play's scene rises from black once loaded (ADR-0246).
+const SCENE_REVEAL_NS: u64 = 250_000_000;
+
+/// How long the HUD fades in after the scene is shown (ADR-0246).
+const HUD_REVEAL_NS: u64 = 600_000_000;
+
+/// When the play's scene came and when it was first shown (ADR-0246).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct SceneReveal {
+    arrived_ns: u64,
+    shown_ns: Option<u64>,
+}
+
+impl SceneReveal {
+    fn arrived(now_ns: u64) -> Self {
+        Self {
+            arrived_ns: now_ns,
+            shown_ns: None,
+        }
+    }
+
+    /// Shows the scene once `loaded`, or once it waited [`SCENE_MAX_WAIT_NS`].
+    fn settle(&mut self, loaded: bool, now_ns: u64) {
+        if self.shown_ns.is_none()
+            && (loaded || now_ns.saturating_sub(self.arrived_ns) >= SCENE_MAX_WAIT_NS)
+        {
+            self.shown_ns = Some(now_ns);
+        }
+    }
+
+    /// The scene's and the HUD's opacity at `now_ns`: `None` while it loads unseen.
+    fn alphas(&self, now_ns: u64) -> Option<(f32, f32)> {
+        let since = now_ns.saturating_sub(self.shown_ns?);
+        let ramp = |length: u64| {
+            let t = (since as f64 / length as f64).clamp(0.0, 1.0) as f32;
+            t * t * (3.0 - 2.0 * t)
+        };
+        Some((ramp(SCENE_REVEAL_NS), ramp(HUD_REVEAL_NS)))
+    }
+}
 
 /// Frees the new look still loading, if any, as [`retire`].
 fn retire_incoming<D: Device>(
@@ -6978,7 +7027,14 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 retire(&mut self.scene, &mut self.scene_trash, &mut r.device);
                 self.scene = Some((id, scene, gpu));
                 self.scene_shown = false;
+                self.scene_reveal = SceneReveal::arrived(info.wait.woke_ns);
             }
+        }
+        if let Some((_, scene, gpu)) = &mut self.scene
+            && self.scene_reveal.shown_ns.is_none()
+        {
+            scene.load(gpu, &mut r.device);
+            self.scene_reveal.settle(scene.loaded(), info.wait.woke_ns);
         }
         if let Some((id, scene, gpu, since)) = &mut self.incoming {
             scene.load(gpu, &mut r.device);
@@ -7911,7 +7967,9 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 // mislead its views.
                 if let Some((id, scene, gpu)) = &mut self.scene
                     && scene_on_layers(snapshot, *id)
+                    && let Some((shown, hud)) = self.scene_reveal.alphas(info.wait.woke_ns)
                 {
+                    scene.set_reveal(shown, hud);
                     // Over the screen it enters from (a 200 ms transition), the background
                     // must hide that screen even when fully dimmed.
                     let over_layer = i > 0;
@@ -9097,6 +9155,7 @@ fn run_with<B: render::Backend>(
         scene: None,
         incoming: None,
         scene_shown: false,
+        scene_reveal: SceneReveal::default(),
         scene_trash: Some(scene_trash),
         surface_size,
         fps: FpsOverlay::with_view(
