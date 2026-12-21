@@ -609,6 +609,9 @@ fn linear_to_srgb(c: f32) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Projection(pub [f32; 16], pub [f32; 4]);
 
+// The `Globals` block: the matrix, then the parameters, with no padding between them.
+const _: () = assert!(size_of::<Projection>() == 80);
+
 /// The frame's parameters of a [`Projection`] that draws colours as they are.
 pub const PLAIN_PARAMS: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
 
@@ -970,7 +973,8 @@ impl<D: Device> SpriteRenderer<D> {
             unreachable!("created above")
         };
         device.write_buffer(vertices, 0, bytes)?;
-        // SAFETY: `Projection` is `repr(transparent)` over 16 `f32`s: initialised bytes.
+        // SAFETY: `Projection` is `repr(C)` over two `f32` arrays, 80 bytes without padding:
+        // initialised bytes.
         let globals = unsafe {
             std::slice::from_raw_parts(
                 std::ptr::from_ref(projection).cast::<u8>(),
