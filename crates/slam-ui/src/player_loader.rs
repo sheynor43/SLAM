@@ -35,7 +35,6 @@ use crate::settings_screen::{
     RowValue, RowWidget, SettingsInput, SettingsLayout, SettingsView, route_value,
 };
 use crate::song_select::ScoreMods;
-use crate::star_colour;
 use crate::theme::{Theme, faded};
 use crate::widgets::{Look, draw, push_left};
 

@@ -23,8 +23,9 @@ use super::*;
 use crate::menu_sounds::MenuSound;
 
 /// The quick settings, top to bottom.
-const QUICK: [(Row, QuickGroup); 9] = [
+const QUICK: [(Row, QuickGroup); 10] = [
     (Row::Dim, QuickGroup::Visual),
+    (Row::Gamma, QuickGroup::Visual),
     (Row::CursorSize, QuickGroup::Visual),
     (Row::BeatmapSkins, QuickGroup::Visual),
     (Row::BeatmapColours, QuickGroup::Visual),

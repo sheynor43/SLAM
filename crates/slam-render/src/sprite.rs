@@ -601,10 +601,16 @@ fn linear_to_srgb(c: f32) -> f32 {
 }
 
 /// Maps target pixels (origin top left, y down) to clip space: a column-major 4x4
-/// matrix, the `Globals` uniform block of `shaders/sprite.wgsl`.
-#[repr(transparent)]
+/// matrix, then the frame's parameters; the `Globals` uniform block of
+/// `shaders/sprite.wgsl`, `ui_shape.wgsl`, `msdf.wgsl` and `msdf_outline.wgsl`.
+/// `params[0]` is the power the drawn colours are raised to before blending: 1 / gamma
+/// (ADR-0246), 1 to draw them as they are.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Projection(pub [f32; 16]);
+pub struct Projection(pub [f32; 16], pub [f32; 4]);
+
+/// The frame's parameters of a [`Projection`] that draws colours as they are.
+pub const PLAIN_PARAMS: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
 
 impl Projection {
     /// Pixels of a target of `size`.
@@ -617,7 +623,24 @@ impl Projection {
             0.0, 0.0, 1.0, 0.0,
             -1.0, 1.0, 0.0, 1.0,
         ];
-        Self(m)
+        Self(m, PLAIN_PARAMS)
+    }
+
+    /// This projection drawing with `gamma` (ADR-0246): colours are raised to 1 / `gamma`
+    /// before blending, so a gamma over 1 brightens. Gammas that are not positive and
+    /// finite draw as they are.
+    pub fn with_gamma(self, gamma: f32) -> Self {
+        let power = if gamma.is_finite() && gamma > 0.0 {
+            1.0 / gamma
+        } else {
+            1.0
+        };
+        Self(self.0, [power, self.1[1], self.1[2], self.1[3]])
+    }
+
+    /// The power colours are raised to (see [`Projection::with_gamma`]).
+    pub fn power(&self) -> f32 {
+        self.1[0]
     }
 
     /// The projection of points `p` drawn at `offset + p * scale` by this one: for
@@ -630,7 +653,7 @@ impl Projection {
             m[4 + row] = y * scale;
             m[12 + row] = x * ox + y * oy + self.0[12 + row];
         }
-        Self(m)
+        Self(m, self.1)
     }
 
     /// The projection of points `p` drawn at `map(p)` by this one.
@@ -642,7 +665,7 @@ impl Projection {
             m[4 + row] = x * map.c + y * map.d;
             m[12 + row] = x * map.tx + y * map.ty + self.0[12 + row];
         }
-        Self(m)
+        Self(m, self.1)
     }
 
     /// Clip-space x and y of a point.
@@ -949,7 +972,10 @@ impl<D: Device> SpriteRenderer<D> {
         device.write_buffer(vertices, 0, bytes)?;
         // SAFETY: `Projection` is `repr(transparent)` over 16 `f32`s: initialised bytes.
         let globals = unsafe {
-            std::slice::from_raw_parts(projection.0.as_ptr().cast::<u8>(), size_of::<Projection>())
+            std::slice::from_raw_parts(
+                std::ptr::from_ref(projection).cast::<u8>(),
+                size_of::<Projection>(),
+            )
         };
         device.write_buffer(&slot.globals, 0, globals)?;
         Ok(UploadedBatch {
@@ -1409,6 +1435,24 @@ mod tests {
     }
 
     #[test]
+    fn gamma_sets_the_power_and_survives_placing() {
+        let projection = Projection::pixels(Extent::new(800, 600));
+        assert_eq!(projection.power(), 1.0, "drawn as they are");
+        let bright = projection.with_gamma(2.0);
+        assert_eq!(bright.power(), 0.5);
+        assert_eq!(bright.0, projection.0, "the matrix is the same");
+        let placed = bright
+            .transformed(&Affine::about([10.0, 20.0], 2.0, 0.3, [5.0, 0.0]))
+            .scaled(1.5, [100.0, 50.0]);
+        assert_eq!(placed.power(), 0.5);
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(projection.with_gamma(bad).power(), 1.0, "{bad}");
+        }
+        // The `Globals` block: the matrix, then the parameters.
+        assert_eq!(size_of::<Projection>(), 80);
+    }
+
+    #[test]
     fn transformed_projection_projects_the_mapped_point() {
         let projection = Projection::pixels(Extent::new(800, 600));
         let map = Affine::about([400.0, 300.0], 0.85, 0.017, [0.0, 10.0]);
@@ -1583,7 +1627,7 @@ mod tests {
         (device, renderer)
     }
 
-    const P: Projection = Projection([0.0; 16]);
+    const P: Projection = Projection([0.0; 16], PLAIN_PARAMS);
 
     #[test]
     fn draws_each_batch_with_its_pipeline_and_texture() {
@@ -1636,7 +1680,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(writes, [3 * 4 * 32, 64]);
+        assert_eq!(writes, [3 * 4 * 32, 80]);
     }
 
     #[test]

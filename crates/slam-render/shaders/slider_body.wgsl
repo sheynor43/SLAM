@@ -13,7 +13,7 @@ struct Body {
     bounds: vec4<f32>,
     // Straight-alpha colour multiplying the result.
     tint: vec4<f32>,
-    // x: texels in use.
+    // x: texels in use; y: the power the colour is raised to (1 / gamma, ADR-0246).
     gradient: vec4<f32>,
     // RGBA bytes, r in the low byte, four texels per element.
     texels: array<vec4<u32>, 32>,
@@ -66,5 +66,10 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     if value <= 0.0 {
         colour.a = 0.0;
     }
-    return body.tint * colour;
+    let tinted = body.tint * colour;
+    // Skipped at 1, as the other shaders' `graded`.
+    if body.gradient.y == 1.0 {
+        return tinted;
+    }
+    return vec4<f32>(pow(max(tinted.rgb, vec3<f32>(0.0)), vec3<f32>(body.gradient.y)), tinted.a);
 }

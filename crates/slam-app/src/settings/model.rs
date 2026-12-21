@@ -1359,6 +1359,9 @@ pub struct Gameplay {
     pub rules: slam_osu::RulesProfile,
     /// Background dim, 0 ..= 1.
     pub dim: f64,
+    /// Gamma of the play's picture (ADR-0246): its colours are raised to 1 / gamma, so
+    /// over 1 brightens. [`Gameplay::GAMMA_RANGE`]; 1 draws them as they are.
+    pub gamma: f64,
     /// Beatmap skin textures and configuration (lazer's `BeatmapSkins`): skin elements from the
     /// beatmap's folder. Colours stay under `beatmap_colours`, samples under `beatmap_hitsounds`.
     pub beatmap_skins: bool,
@@ -1437,6 +1440,8 @@ impl Gameplay {
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Configuration/OsuConfigManager.cs (UIHoldActivationDelay)
     /// Range of `hold_to_confirm_ms`.
     pub const HOLD_TO_CONFIRM_RANGE: std::ops::RangeInclusive<f64> = 0.0..=500.0;
+    /// Where [`Gameplay::gamma`] may be (ADR-0246).
+    pub const GAMMA_RANGE: std::ops::RangeInclusive<f64> = 0.5..=2.0;
     /// Step of `hold_to_confirm_ms` on the settings screen.
     pub const HOLD_TO_CONFIRM_STEP: f64 = 50.0;
 }
@@ -1446,6 +1451,7 @@ impl Default for Gameplay {
         Gameplay {
             rules: slam_osu::RulesProfile::default(),
             dim: BackgroundSettings::default().dim_level,
+            gamma: 1.0,
             beatmap_skins: true,
             beatmap_skin_over_profile: false,
             player_loader: true,

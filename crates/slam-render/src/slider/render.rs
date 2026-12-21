@@ -272,7 +272,12 @@ impl<D: Device> SliderRenderer<D> {
         s.path = [body.radius, body.range.0, body.range.1, 0.0];
         s.bounds = [bounds.min[0], bounds.min[1], bounds.max[0], bounds.max[1]];
         s.tint = body.tint;
-        s.gradient = [body.gradient.width() as f32, 0.0, 0.0, 0.0];
+        s.gradient = [
+            body.gradient.width() as f32,
+            body.projection.power(),
+            0.0,
+            0.0,
+        ];
         s.texels = body.gradient.texels;
         device.write_buffer(uniforms, 0, s.bytes())?;
 

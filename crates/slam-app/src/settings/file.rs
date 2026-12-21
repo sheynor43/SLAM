@@ -1040,6 +1040,13 @@ fn from_table(mut table: Table) -> Loaded {
         &mut settings.gameplay.dim,
         0.0..=1.0,
     );
+    cx.float(
+        &mut gameplay,
+        "gameplay",
+        "gamma",
+        &mut settings.gameplay.gamma,
+        crate::settings::model::Gameplay::GAMMA_RANGE,
+    );
     cx.field(
         &mut gameplay,
         "gameplay",

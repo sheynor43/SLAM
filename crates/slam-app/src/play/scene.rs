@@ -92,6 +92,9 @@ pub struct PlaySettings {
     pub mods: ModSet,
     /// How dark the background is, 0 ..= 1 (lazer's `DimLevel`).
     pub dim: f64,
+    /// Gamma of the play's picture (ADR-0246): everything but the pause and fail menus and
+    /// the frame counter is drawn with it.
+    pub gamma: f64,
     /// The gameplay elements of the active HUD layout (ADR-0109).
     pub hud_layout: Vec<LayoutElement>,
     /// The pause and fail menus' section of the active HUD layout (ADR-0199).
@@ -141,6 +144,7 @@ impl Default for PlaySettings {
             service: slam_play::service::ServiceOptions::default(),
             mods: ModSet::default(),
             dim: BackgroundSettings::default().dim_level,
+            gamma: 1.0,
             hud_layout: Builtin::Stable.layout().gameplay,
             pause_layout: Builtin::Stable.layout().pause,
             hud_sprites: None,
@@ -558,6 +562,7 @@ pub fn prepare(
         stats: PlayfieldStats::default(),
         break_countdown,
         service: settings.service,
+        gamma: settings.gamma as f32,
         skip_element: hud_layout
             .iter()
             .find(|e| e.component == ComponentKind::SkipButton)
@@ -789,6 +794,8 @@ pub struct PlayScene {
     break_countdown: slam_play::break_countdown::BreakCountdownView,
     /// Which service elements the play shows (ADR-0142).
     service: slam_play::service::ServiceOptions,
+    /// Gamma of the play's picture (ADR-0246).
+    gamma: f32,
 }
 
 /// What the last frame drew of the playfield batch (background, objects, HUD shapes).
@@ -1094,6 +1101,8 @@ impl PlayScene {
         r.shape_renderer.begin_frame();
         let gpu_textures = &r.textures;
         let projection = Projection::pixels(size);
+        // The play's own picture takes its gamma; the menus over it do not (ADR-0246).
+        let play = projection.with_gamma(self.gamma);
         // A failed draw loses one frame; the next one tries again.
         let texture = |id| gpu_textures.get(id);
         let _ = r.sliders.begin_frame(device, size);
@@ -1122,7 +1131,7 @@ impl PlayScene {
         }
         self.stats = PlayfieldStats::default();
         // The playfield's sprites in parts, with the slider bodies between them.
-        if let Ok(uploaded) = r.renderer.upload(device, &self.batch, &projection, texture) {
+        if let Ok(uploaded) = r.renderer.upload(device, &self.batch, &play, texture) {
             let mut from = 0;
             for body in self.bodies.as_slice() {
                 if let Ok(stats) = r.renderer.draw_range(
@@ -1139,7 +1148,7 @@ impl PlayScene {
                     continue;
                 };
                 let origin = layout.to_window(body.position);
-                let path = projection
+                let path = play
                     .transformed(&layer.then_after(&body.transform))
                     .scaled(layout.scale(), [origin.x, origin.y]);
                 let tint = tint_srgb(body.tint, layer_tint);
@@ -1173,21 +1182,19 @@ impl PlayScene {
         if !self.hud_shapes.is_empty() {
             let _ = r
                 .shape_renderer
-                .draw(device, &self.hud_shapes, &projection, texture);
+                .draw(device, &self.hud_shapes, &play, texture);
         }
-        let _ = r
-            .text_renderer
-            .draw(device, &self.text, &projection, texture);
+        let _ = r.text_renderer.draw(device, &self.text, &play, texture);
         if !self.cover_shapes.is_empty() {
             let _ = r
                 .shape_renderer
-                .draw(device, &self.cover_shapes, &projection, texture);
+                .draw(device, &self.cover_shapes, &play, texture);
         }
-        let _ = r.renderer.draw(device, &self.cursor, &projection, texture);
+        let _ = r.renderer.draw(device, &self.cursor, &play, texture);
         if !self.cursor_shapes.is_empty() {
             let _ = r
                 .shape_renderer
-                .draw(device, &self.cursor_shapes, &projection, texture);
+                .draw(device, &self.cursor_shapes, &play, texture);
         }
         if target.is_some()
             && let Some(backdrop) = &mut r.pause_backdrop

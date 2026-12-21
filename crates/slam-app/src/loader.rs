@@ -41,6 +41,8 @@ pub struct LoadRequest {
 pub struct PlayOptions {
     /// How dark the background is, 0 ..= 1.
     pub dim: f64,
+    /// Gamma of the play's picture (ADR-0246).
+    pub gamma: f64,
     pub beatmap_skins: bool,
     pub beatmap_colours: bool,
     pub beatmap_hitsounds: bool,
@@ -307,6 +309,7 @@ pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTras
                     idle = false;
                     config.settings.sample_rate = sample_rate;
                     config.settings.dim = options.dim;
+                    config.settings.gamma = options.gamma;
                     config.settings.beatmap_skins = options.beatmap_skins;
                     config.settings.beatmap_colours = options.beatmap_colours;
                     config.settings.beatmap_hitsounds = options.beatmap_hitsounds;
@@ -390,6 +393,7 @@ mod tests {
     fn options() -> PlayOptions {
         PlayOptions {
             dim: 0.7,
+            gamma: 1.0,
             beatmap_skins: true,
             beatmap_colours: true,
             beatmap_hitsounds: true,

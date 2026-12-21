@@ -43,7 +43,7 @@ pub use view::{
 };
 
 /// Most rows; more are ignored.
-pub const MAX_ROWS: usize = 360;
+pub const MAX_ROWS: usize = 368;
 /// Most sections; rows of later ones go into the last.
 pub const MAX_SECTIONS: usize = 13;
 /// The section of the rows of the key bindings page (ADR-0210): never in the main list, they

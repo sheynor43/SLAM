@@ -292,7 +292,8 @@ pub(crate) struct BodyUniforms {
     pub bounds: [f32; 4],
     /// Straight-alpha colour multiplying the body.
     pub tint: [f32; 4],
-    /// Gradient width in texels, unused ×3.
+    /// Gradient width in texels, the power the colour is raised to (1 / gamma, ADR-0246),
+    /// unused ×2.
     pub gradient: [f32; 4],
     pub texels: [u32; MAX_GRADIENT_TEXELS],
 }
