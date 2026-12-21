@@ -8,7 +8,8 @@
 use std::io;
 use std::path::Path;
 
-use crate::{Mod, ModSet};
+use crate::judgement::{HitResult, Statistics};
+use crate::{Mod, ModSet, RulesProfile};
 
 /// The version of the calculator behind the values; part of every cache key. Keep in sync
 /// with the pinned `rosu-pp` version in the workspace manifest.
@@ -21,6 +22,26 @@ pub struct Rating {
     pub stars: f32,
     /// The pp of an SS: full combo at 100 % accuracy.
     pub pp: f32,
+}
+
+/// Performance of an actual score, calculated after the play (ADR-0247).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PerformanceBreakdown {
+    /// Star rating of the played difficulty with its mods.
+    pub stars: f64,
+    /// Total performance in pp.
+    pub total: f64,
+    /// Aim component of the performance.
+    pub aim: f64,
+    /// Speed component of the performance.
+    pub speed: f64,
+    /// Accuracy component of the performance.
+    pub accuracy: f64,
+    /// Flashlight component of the performance.
+    pub flashlight: f64,
+    /// Full combo at the same 100 and 50 counts, with misses replaced by 300s and all
+    /// slider parts hit.
+    pub full_combo: f64,
 }
 
 /// What of a mod selection changes the star rating and the performance, in a form that is
@@ -179,10 +200,31 @@ pub fn stars_from_bytes(bytes: &[u8]) -> io::Result<f32> {
 /// The star rating and SS performance of the `.osu` file `bytes` with `mods`, by lazer's
 /// formula. Suspicious maps are an error, as in [`stars_from_bytes`].
 pub fn rating_from_bytes(bytes: &[u8], mods: &RatingMods) -> io::Result<Rating> {
+    let map = checked_map(bytes)?;
+    let difficulty = rating_difficulty(mods, true);
+    let attributes = difficulty.calculate(&map);
+    let stars = attributes.stars();
+    // No hit counts given: a full combo of 300s.
+    let pp = rosu_pp::Performance::new(attributes)
+        .difficulty(difficulty)
+        .lazer(true)
+        .calculate()
+        .pp();
+    Ok(Rating {
+        stars: stars as f32,
+        pp: pp as f32,
+    })
+}
+
+fn checked_map(bytes: &[u8]) -> io::Result<rosu_pp::Beatmap> {
     let map = rosu_pp::Beatmap::from_bytes(bytes)?;
     map.check_suspicion()
         .map_err(|sus| io::Error::new(io::ErrorKind::InvalidData, format!("{sus:?}")))?;
-    let mut difficulty = rosu_pp::Difficulty::new().mods(mods.rosu()).lazer(true);
+    Ok(map)
+}
+
+fn rating_difficulty(mods: &RatingMods, lazer: bool) -> rosu_pp::Difficulty {
+    let mut difficulty = rosu_pp::Difficulty::new().mods(mods.rosu()).lazer(lazer);
     if mods.rate > 0.0 {
         difficulty = difficulty.clock_rate(mods.rate);
     }
@@ -199,18 +241,84 @@ pub fn rating_from_bytes(bytes: &[u8], mods: &RatingMods) -> io::Result<Rating> 
     if !hp.is_nan() {
         difficulty = difficulty.hp(hp, false);
     }
-    let attributes = difficulty.calculate(&map);
-    let stars = attributes.stars();
-    // No hit counts given: a full combo of 300s.
-    let pp = rosu_pp::Performance::new(attributes)
+    difficulty
+}
+
+/// Performance of a passed osu!standard attempt of the original `.osu` `bytes`.
+/// The calculator uses the profile's scoring model and the actual mod settings, combo and
+/// judgement counts. Call on a worker, as with [`rating_from_bytes`].
+pub fn performance_from_bytes(
+    bytes: &[u8],
+    mods: &ModSet,
+    profile: RulesProfile,
+    statistics: &Statistics,
+) -> io::Result<PerformanceBreakdown> {
+    use rosu_pp::osu::{Osu, OsuPerformance};
+
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "beatmap file too large",
+        ));
+    }
+    let map = checked_map(bytes)?;
+    let lazer = profile == RulesProfile::Lazer;
+    let difficulty = rating_difficulty(&RatingMods::of(mods), lazer);
+    let attributes = difficulty
+        .calculate_for_mode::<Osu>(&map)
+        .map_err(io::Error::other)?;
+    let n300 = statistics.count(HitResult::Great);
+    let n100 = statistics.count(HitResult::Ok);
+    let n50 = statistics.count(HitResult::Meh);
+    let misses = statistics.count(HitResult::Miss);
+    let performance = OsuPerformance::new(attributes.clone())
+        .difficulty(difficulty.clone())
+        .combo(statistics.max_combo)
+        .n300(n300)
+        .n100(n100)
+        .n50(n50)
+        .misses(misses)
+        .large_tick_hits(statistics.count(HitResult::LargeTickHit))
+        .small_tick_hits(statistics.count(HitResult::SmallTickHit))
+        .slider_end_hits(statistics.count(HitResult::SliderTailHit));
+    // The live score is normalized even under the stable rules profile. With no legacy
+    // ScoreV1 total available, rosu-pp estimates slider breaks from the combo.
+    let actual = performance.calculate().map_err(io::Error::other)?;
+    let full_combo = OsuPerformance::new(attributes)
         .difficulty(difficulty)
-        .lazer(true)
+        .n300(n300.saturating_add(misses))
+        .n100(n100)
+        .n50(n50)
+        .misses(0)
         .calculate()
-        .pp();
-    Ok(Rating {
-        stars: stars as f32,
-        pp: pp as f32,
-    })
+        .map_err(io::Error::other)?;
+    let result = PerformanceBreakdown {
+        stars: actual.stars(),
+        total: actual.pp,
+        aim: actual.pp_aim,
+        speed: actual.pp_speed,
+        accuracy: actual.pp_acc,
+        flashlight: actual.pp_flashlight,
+        full_combo: full_combo.pp,
+    };
+    if [
+        result.stars,
+        result.total,
+        result.aim,
+        result.speed,
+        result.accuracy,
+        result.flashlight,
+        result.full_combo,
+    ]
+    .into_iter()
+    .any(|value| !value.is_finite())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "non-finite performance",
+        ));
+    }
+    Ok(result)
 }
 
 /// The largest `.osu` file rated; a bigger one counts as not computable (ADR-0135).
@@ -280,6 +388,42 @@ mod tests {
         assert!((f64::from(got.pp) - pp).abs() < 1e-2, "{} vs {pp}", got.pp);
         let nomod = rating_from_path(Path::new(&path), &RatingMods::NONE).unwrap();
         assert!(got.stars > nomod.stars && got.pp > nomod.pp && nomod.pp > 0.0);
+    }
+
+    #[test]
+    fn performance_uses_actual_counts_combo_mods_and_profile() {
+        use rosu_pp::osu::{Osu, OsuPerformance};
+
+        let bytes = b"osu file format v14\n[General]\nMode: 0\n[Difficulty]\nOverallDifficulty:7\nApproachRate:8\n[HitObjects]\n128,192,1000,1,0\n256,192,1200,1,0\n384,192,1400,1,0\n";
+        let map = rosu_pp::Beatmap::from_bytes(bytes).unwrap();
+        let mods = ModSet::from_legacy(64);
+        let mut stats = Statistics::default();
+        stats.counts[HitResult::Great.index()] = 1;
+        stats.counts[HitResult::Ok.index()] = 1;
+        stats.counts[HitResult::Miss.index()] = 1;
+        stats.max_combo = 2;
+        for profile in [RulesProfile::Lazer, RulesProfile::Stable] {
+            let lazer = profile == RulesProfile::Lazer;
+            let difficulty = rosu_pp::Difficulty::new()
+                .mods(64u32)
+                .lazer(lazer)
+                .clock_rate(1.5);
+            let attrs = difficulty.calculate_for_mode::<Osu>(&map).unwrap();
+            let perf = OsuPerformance::new(attrs)
+                .difficulty(difficulty)
+                .combo(2)
+                .n300(1)
+                .n100(1)
+                .n50(0)
+                .misses(1);
+            let expected = perf.calculate().unwrap();
+            let actual = performance_from_bytes(bytes, &mods, profile, &stats).unwrap();
+            assert!((actual.total - expected.pp).abs() < 1e-8);
+            assert!((actual.aim - expected.pp_aim).abs() < 1e-8);
+            assert!((actual.speed - expected.pp_speed).abs() < 1e-8);
+            assert!((actual.accuracy - expected.pp_acc).abs() < 1e-8);
+            assert!(actual.full_combo > actual.total);
+        }
     }
 
     #[test]

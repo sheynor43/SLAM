@@ -180,6 +180,8 @@ pub(crate) struct Loaded {
     pub background: Option<(String, Vec<u8>)>,
     /// MD5 of the beatmap file, lowercase hex: its replays name it.
     pub beatmap_hash: String,
+    /// Original map bytes, kept with the play for post-attempt performance calculation.
+    pub beatmap_bytes: Vec<u8>,
     pub song_details: String,
 }
 
@@ -235,6 +237,7 @@ pub(crate) fn load(map: &Path, settings: &PlaySettings) -> Result<Loaded, String
         skins,
         background,
         beatmap_hash: crate::replays::md5_hex(&bytes),
+        beatmap_bytes: bytes,
         song_details,
     })
 }
@@ -251,6 +254,7 @@ pub struct Prepared {
     pub background_name: Option<String>,
     /// MD5 of the beatmap file, lowercase hex.
     pub beatmap_hash: String,
+    pub beatmap_bytes: Vec<u8>,
 }
 
 /// The HUD's texts in the language of `localizer`.
@@ -581,6 +585,7 @@ pub fn prepare(
         beatmap: loaded.beatmap,
         mods: loaded.mods,
         beatmap_hash: loaded.beatmap_hash,
+        beatmap_bytes: loaded.beatmap_bytes,
     })
 }
 

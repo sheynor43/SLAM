@@ -16,12 +16,14 @@ use slam_play::FinishedAttempt;
 pub const PLAYER_NAME: &str = "Guest";
 
 /// What a replay names its beatmap by, taken when the play is prepared.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ReplayBeatmap {
     /// MD5 of the beatmap file, lowercase hex.
     pub hash: String,
-    /// The beatmap's format version.
-    pub format_version: i32,
+    /// The actual playable map, with mods and stacking already applied.
+    pub map: slam_osu::Beatmap,
+    /// Its original file, for performance calculation even if the file changes later.
+    pub bytes: Vec<u8>,
     /// The beatmap file's name without its extension, for the replay's.
     pub name: String,
 }
@@ -57,7 +59,7 @@ pub fn build(job: &ReplayJob) -> Option<(String, Vec<u8>)> {
         },
         &ReplayInfo {
             beatmap_hash: job.beatmap.hash.clone(),
-            beatmap_format_version: job.beatmap.format_version,
+            beatmap_format_version: job.beatmap.map.format_version,
             player_name: PLAYER_NAME.to_owned(),
             date_ticks: osr::ticks_from_unix_millis(unix_millis),
             client_version: concat!("slam-", env!("CARGO_PKG_VERSION")).to_owned(),

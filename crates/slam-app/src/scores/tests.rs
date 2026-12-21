@@ -34,6 +34,7 @@ fn record(total_score: i64) -> Record {
         player: "Guest".into(),
         replay: Some("map (1).osr".into()),
         rules: "lazer".into(),
+        analysis: None,
     }
 }
 
@@ -42,8 +43,8 @@ fn records_round_trip_through_json() {
     let t = TempDir::new("round");
     append(&t.0, HASH, record(5)).unwrap();
     let text = std::fs::read_to_string(t.0.join(format!("{HASH}.json"))).unwrap();
-    assert!(text.contains("\"version\": 1"), "{text}");
-    assert!(text.contains("\"great\": 300"), "{text}");
+    assert!(text.contains("\"version\":1"), "{text}");
+    assert!(text.contains("\"great\":300"), "{text}");
     assert_eq!(load_top(&t.0, HASH, 10, RulesProfile::Lazer), [record(5)]);
     assert!(!t.0.join(format!("{HASH}.json.tmp")).exists());
 }
@@ -55,7 +56,7 @@ fn a_record_without_a_replay_keeps_null() {
     r.replay = None;
     append(&t.0, HASH, r.clone()).unwrap();
     let text = std::fs::read_to_string(t.0.join(format!("{HASH}.json"))).unwrap();
-    assert!(text.contains("\"replay\": null"), "{text}");
+    assert!(text.contains("\"replay\":null"), "{text}");
     assert_eq!(load_top(&t.0, HASH, 10, RulesProfile::Lazer), [r]);
 }
 
@@ -201,8 +202,41 @@ fn a_record_saved_without_the_perfect_counts_still_reads() {
         "mods":[],"statistics":{"great":3},"player":"Guest","replay":null}"#;
     let record: Record = serde_json::from_str(json).unwrap();
     assert!(record.maximum_statistics.is_empty());
+    assert!(record.analysis.is_none());
     let row = rows_of(&[record]).rows[0].unwrap();
     assert_eq!((row.maximum_combo, row.maximums), (0, [0; StatKind::COUNT]));
+}
+
+#[test]
+fn appending_analysis_keeps_older_scores_and_the_detailed_data() {
+    let t = TempDir::new("analysis");
+    std::fs::create_dir_all(&t.0).unwrap();
+    let old = r#"{"version":1,"scores":[{"date":1,"total_score":5,"accuracy":0.5,
+        "max_combo":3,"rank":"A","mods":[],"statistics":{"great":3},"player":"Guest","replay":null}]}"#;
+    std::fs::write(t.0.join(format!("{HASH}.json")), old).unwrap();
+    let mut new = record(10);
+    new.analysis = Some(
+        serde_json::from_value(serde_json::json!({
+            "rate": 1.5, "playable": [1000.0, 4000.0], "difficulty": [4.0, 9.0, 8.0, 6.0],
+            "hit_windows": [49.5, 99.5, 149.5, 400.0], "timings": [[980.0, -20.0], [2010.0, 10.0]],
+            "average_error": -5.0, "median_error": -5.0, "unstable_rate": 100.0,
+        "health": [1.0, 0.75], "miss_progress": [90], "slider_break_progress": [50],
+        "combo_breaks": 2, "slider_ends_missed": 1, "key_counts": [1,2,3,4,4,6,0], "misses": [{
+                "object": 2, "nested": null, "kind": "circle", "judgement_time": 4010.0,
+                "target_time": 4000.0, "position": [256.0, 192.0], "radius": 32.0, "offset": 10.0,
+            "trajectory": [{"time": 3998.0, "position": [100.0, 200.0], "actions": 0, "pressed": 0},
+                {"time": 4010.0, "position": [100.0, 200.0], "actions": 1, "pressed": 1}]
+            }], "pp": {"calculator": "rosu-pp", "stars": 2.0, "total": 10.0, "aim": 4.0,
+                "speed": 4.0, "accuracy": 3.0, "flashlight": 0.0, "full_combo": 15.0}
+        }))
+        .unwrap(),
+    );
+    append(&t.0, HASH, new.clone()).unwrap();
+    let records = load_top(&t.0, HASH, 10, RulesProfile::Lazer);
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0], new);
+    assert_eq!(records[1].total_score, 5);
+    assert!(records[1].analysis.is_none());
 }
 
 #[test]

@@ -1,5 +1,7 @@
 //! Gameplay presentation: playfield layout, hit object and cursor drawables, live input, hitsounds, gameplay screen.
 
+mod attempt_trace;
+pub use attempt_trace::{MAX_MISSES, TimedHit};
 pub mod auto;
 pub mod background;
 pub mod break_countdown;
