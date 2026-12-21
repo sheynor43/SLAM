@@ -2100,6 +2100,21 @@ fn hit_error_statistics_count_the_attempt_and_reach_the_results() {
     let results = d.session.results().unwrap();
     assert_eq!(results.hit_errors.hits, 1);
     assert_eq!(results.hit_errors, d.session.hit_error_summary());
+    let attempt = d.session.take_finished_attempt().unwrap();
+    assert_eq!(attempt.timed_hits().len(), 1);
+    assert_eq!(
+        Some(attempt.timed_hits()[0].offset),
+        results.hit_errors.average
+    );
+    assert!(
+        attempt.timed_hits()[0].offset > 0.0,
+        "only the retry's hit was kept"
+    );
+    assert_eq!(
+        attempt.misses().len(),
+        results.statistics.count(HitResult::Miss) as usize
+    );
+    assert_eq!(attempt.health_graph().curve(), d.session.health_curve());
 }
 
 #[test]
@@ -2307,6 +2322,26 @@ fn the_health_curve_follows_the_play_and_restarts() {
     d.hold(None, GRAVE, 200);
     assert_eq!(d.snapshot.restarts, 1);
     assert!(d.session.health_curve().iter().all(|&h| h == 1.0));
+}
+
+#[test]
+fn the_saved_health_curve_is_the_one_shown_after_the_results_delay() {
+    let map = beatmap();
+    let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+    let last = map.hit_objects.last().unwrap();
+    d.run_to(last.start_time - 45.0);
+    let at = d.mouse(last.stacked_position());
+    d.tick(&[at]);
+    d.tap(Z);
+    d.run_until(1000, |s| s.state == PlayState::Passed);
+    assert!(
+        d.snapshot.time < last.start_time,
+        "the last circle was hit early"
+    );
+    let attempt = d.session.take_finished_attempt().unwrap();
+    assert!(attempt.key_counts()[0] > 0);
+    d.run_until(2000, |s| s.state == PlayState::Results);
+    assert_eq!(attempt.health_graph().curve(), d.session.health_curve());
 }
 
 /// With no hold-to-confirm delay, quick retry restarts in the tick of the press, and once
@@ -4383,6 +4418,26 @@ fn passing_and_taking_the_attempt_do_not_allocate() {
     assert_no_alloc(|| d.run_until(12_000, |s| s.state == PlayState::Passed));
     let attempt = d.session.take_finished_attempt().unwrap();
     assert!(!attempt.frames().unwrap().is_empty());
+}
+
+#[test]
+fn a_long_miss_list_keeps_only_the_first_hundred_details_without_allocating() {
+    use std::fmt::Write as _;
+    let mut text = String::from("osu file format v14\n[General]\nMode: 0\n[HitObjects]\n");
+    for i in 0..110 {
+        writeln!(text, "256,192,{},1,0", 1000 + i * 20).unwrap();
+    }
+    let map = Beatmap::decode(text.as_bytes()).unwrap();
+    let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+    let attempt = assert_no_alloc(|| {
+        d.run_until(12_000, |s| s.state == PlayState::Passed);
+        d.session.take_finished_attempt().unwrap()
+    });
+    assert_eq!(attempt.statistics().count(HitResult::Miss), 110);
+    assert_eq!(attempt.misses().len(), slam_play::MAX_MISSES);
+    assert_eq!(attempt.misses().last().unwrap().object.index, 99);
+    // The final misses still appear on the graph after the detailed list is full.
+    assert_ne!(attempt.miss_progress()[1] & (1 << (100 - 64)), 0);
 }
 
 #[test]

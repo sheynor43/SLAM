@@ -17,7 +17,7 @@ use slam_ui::i18n::Localizer;
 use crate::hud_layouts::migrate::resolve;
 use crate::hud_layouts::{LayoutId, LayoutStore};
 use crate::play::scene::{PlayScene, PlaySettings, Prepared, prepare};
-use crate::replays::ReplayJob;
+use crate::replays::{ReplayBeatmap, ReplayJob};
 
 /// Requests and results in flight: one play is prepared at a time.
 const RING: usize = 4;
@@ -111,7 +111,7 @@ pub enum Trash {
     /// Any other value: a finished play's beatmap.
     Other(Box<dyn Send>),
     /// A finished play.
-    Session(Box<PlaySession>),
+    Session(Box<PlaySession>, Arc<ReplayBeatmap>),
     /// An attempt that passed, or failed and was kept: its replay is saved.
     Replay(ReplayJob),
     /// The path of a saved replay the toast no longer shows (ADR-0154).
@@ -133,7 +133,7 @@ pub enum Trash {
 /// replay it saved.
 fn log(trash: Trash, replays: Option<&Path>, scores: Option<&Path>) -> Option<PathBuf> {
     match trash {
-        Trash::Session(session) => log_hit_errors(&session),
+        Trash::Session(session, _beatmap) => log_hit_errors(&session),
         // Autoplay keeps neither a replay nor a score, as in lazer (ADR-0153).
         Trash::Replay(job) if !crate::scores::is_kept_play(job.attempt.mods()) => {}
         Trash::Replay(job) => {

@@ -2574,6 +2574,7 @@ fn a_passed_play_saves_its_replay_before_the_results() {
     let map = std::fs::read_to_string(&path).unwrap();
     let map = map.replacen("168,256,30579,", "168,256,500,", 1);
     assert!(map.contains("168,256,500,"));
+    let original_map = map.as_bytes().to_vec();
     std::fs::write(&path, map).unwrap();
     let (mut s, mut snap) = listing(&fixture);
     // No Fail: the play passes without input.
@@ -2584,6 +2585,8 @@ fn a_passed_play_saves_its_replay_before_the_results() {
     );
     s.tick(at(2), &[key(KEY_ENTER)], &mut snap);
     let mut now = advance_until(&mut fixture, &mut s, at(2), |_, s| s.playing());
+    // Analysis must use the exact map that was loaded, even if it is replaced on disk.
+    std::fs::write(&path, "changed after loading").unwrap();
     // The output plays in steps of 16 ms, as its callback would report them.
     const STEP_FRAMES: u64 = SAMPLE_RATE as u64 * 16 / 1000;
     let mut out = vec![0.0f32; usize::from(CHANNELS) * STEP_FRAMES as usize];
@@ -2649,7 +2652,7 @@ fn a_passed_play_saves_its_replay_before_the_results() {
         replay.player_name.as_deref(),
         Some(crate::replays::PLAYER_NAME)
     );
-    let map = std::fs::read(fixture.dir.join("map.osu")).unwrap();
+    let map = original_map;
     assert_eq!(
         replay.beatmap_hash.as_deref(),
         Some(crate::replays::md5_hex(&map).as_str())
@@ -2674,6 +2677,28 @@ fn a_passed_play_saves_its_replay_before_the_results() {
     assert_eq!(top[0].replay.as_deref(), Some(name.as_str()));
     assert_eq!(top[0].player, crate::replays::PLAYER_NAME);
     assert_ne!(top[0].rank, "F");
+    let analysis = top[0]
+        .analysis
+        .as_ref()
+        .expect("the saved attempt's analysis");
+    assert_eq!(analysis.rate, 1.0);
+    assert_eq!(
+        analysis.health.len(),
+        slam_play::health_graph::HEALTH_SAMPLES
+    );
+    assert!(analysis.timings.is_empty());
+    assert_eq!(analysis.unstable_rate, None);
+    assert_eq!(analysis.misses.len(), top[0].statistics["miss"] as usize);
+    assert!(!analysis.misses.is_empty());
+    assert!(!analysis.miss_progress.is_empty());
+    assert!(analysis.misses.iter().all(|m| {
+        m.trajectory
+            .as_ref()
+            .is_some_and(|samples| !samples.is_empty())
+    }));
+    let pp = analysis.pp.as_ref().expect("performance of the played map");
+    assert_eq!(pp.calculator, slam_osu::stars::CALCULATOR_VERSION);
+    assert!(pp.full_combo >= pp.total);
 }
 
 #[test]

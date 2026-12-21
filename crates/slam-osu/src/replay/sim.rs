@@ -251,7 +251,7 @@ impl<R: Rules> Simulator<R> {
             if !failed_before {
                 self.counted += 1;
                 if let Some(events) = &mut self.hit_events {
-                    events.apply(judgement);
+                    let _ = events.apply(judgement);
                 }
             }
         }

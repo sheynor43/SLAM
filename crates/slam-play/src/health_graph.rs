@@ -40,6 +40,11 @@ impl HealthGraph {
         self.samples = [f32::NAN; HEALTH_SAMPLES];
     }
 
+    /// The playable time covered by the graph, in gameplay milliseconds.
+    pub fn bounds(&self) -> [f64; 2] {
+        [self.start, self.end]
+    }
+
     /// The curve, [`HEALTH_SAMPLES`] points from the start to the end: a bucket nothing
     /// fell in has the one before it (full health before the first). Allocates.
     pub fn curve(&self) -> Vec<f32> {
