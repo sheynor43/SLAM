@@ -44,6 +44,19 @@ fn out() -> u64 {
     Theme::default().loader_out_ms as u64 * MS
 }
 
+/// Runs a test on a thread with a large stack: the shell and its snapshot take a few
+/// hundred kilobytes each, and a debug build's copies of them overflow the test thread's
+/// stack on Windows.
+fn on_big_stack(test: fn()) {
+    let thread = std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(test)
+        .expect("test thread");
+    if let Err(panic) = thread.join() {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 /// The song select with the screen before play on, Enter pressed at `TRANSITION_NS`.
 fn entered() -> (ShellState, ShellSnapshot, u64) {
     let (mut s, mut snap, producer) = in_song_select();
@@ -57,6 +70,10 @@ fn entered() -> (ShellState, ShellSnapshot, u64) {
 
 #[test]
 fn the_screen_comes_in_with_the_card_and_the_play_is_asked_for() {
+    on_big_stack(the_screen_comes_in_with_the_card_and_the_play_is_asked_for_body);
+}
+
+fn the_screen_comes_in_with_the_card_and_the_play_is_asked_for_body() {
     let (mut s, mut snap, now) = entered();
     assert!(matches!(s.stack().top(), AppScreen::Loader(_)));
     assert!(s.is_loading());
@@ -75,6 +92,10 @@ fn the_screen_comes_in_with_the_card_and_the_play_is_asked_for() {
 
 #[test]
 fn the_play_starts_after_the_delay_once_prepared_through_black() {
+    on_big_stack(the_play_starts_after_the_delay_once_prepared_through_black_body);
+}
+
+fn the_play_starts_after_the_delay_once_prepared_through_black_body() {
     let (mut s, mut snap, now) = entered();
     let depth = s.stack().depth();
     s.take_play_request();
@@ -99,6 +120,10 @@ fn the_play_starts_after_the_delay_once_prepared_through_black() {
 
 #[test]
 fn the_pointer_on_the_quick_settings_holds_the_play() {
+    on_big_stack(the_pointer_on_the_quick_settings_holds_the_play_body);
+}
+
+fn the_pointer_on_the_quick_settings_holds_the_play_body() {
     let (mut s, mut snap, now) = entered();
     s.take_play_request();
     s.set_play_prepared(0);
@@ -120,6 +145,10 @@ fn the_pointer_on_the_quick_settings_holds_the_play() {
 
 #[test]
 fn escape_goes_back_and_drops_the_play() {
+    on_big_stack(escape_goes_back_and_drops_the_play_body);
+}
+
+fn escape_goes_back_and_drops_the_play_body() {
     let (mut s, mut snap, now) = entered();
     s.tick(now + 1, &[key(KEY_ESCAPE)], &mut snap);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
@@ -129,6 +158,10 @@ fn escape_goes_back_and_drops_the_play() {
 
 #[test]
 fn a_failed_load_goes_back_to_the_song_select() {
+    on_big_stack(a_failed_load_goes_back_to_the_song_select_body);
+}
+
+fn a_failed_load_goes_back_to_the_song_select_body() {
     let (mut s, _snap, now) = entered();
     s.take_play_request();
     s.finish_loading(now + 1, None);
@@ -137,6 +170,10 @@ fn a_failed_load_goes_back_to_the_song_select() {
 
 #[test]
 fn a_quick_setting_applies_and_the_play_is_prepared_again_with_it() {
+    on_big_stack(a_quick_setting_applies_and_the_play_is_prepared_again_with_it_body);
+}
+
+fn a_quick_setting_applies_and_the_play_is_prepared_again_with_it_body() {
     let (mut s, mut snap, now) = entered();
     assert_eq!(s.take_play_request(), Some((0, 0)));
     s.set_play_prepared(0);
@@ -195,6 +232,10 @@ fn a_quick_setting_applies_and_the_play_is_prepared_again_with_it() {
 
 #[test]
 fn off_a_dark_scene_with_the_logo_stands_in_until_the_play_is_prepared() {
+    on_big_stack(off_a_dark_scene_with_the_logo_stands_in_until_the_play_is_prepared_body);
+}
+
+fn off_a_dark_scene_with_the_logo_stands_in_until_the_play_is_prepared_body() {
     let (mut s, mut snap, _producer) = in_song_select();
     s.settings.gameplay.player_loader = false;
     let now = TRANSITION_NS + 1;
@@ -219,6 +260,10 @@ fn off_a_dark_scene_with_the_logo_stands_in_until_the_play_is_prepared() {
 
 #[test]
 fn folded_groups_are_kept_for_the_next_time() {
+    on_big_stack(folded_groups_are_kept_for_the_next_time_body);
+}
+
+fn folded_groups_are_kept_for_the_next_time_body() {
     let (mut s, mut snap, now) = entered();
     let header = s
         .loader_layout()
@@ -239,6 +284,10 @@ fn folded_groups_are_kept_for_the_next_time() {
 
 #[test]
 fn the_logo_flies_to_the_card_stays_with_the_arc_and_flies_home_on_escape() {
+    on_big_stack(the_logo_flies_to_the_card_stays_with_the_arc_and_flies_home_on_escape_body);
+}
+
+fn the_logo_flies_to_the_card_stays_with_the_arc_and_flies_home_on_escape_body() {
     let (mut s, mut snap, now) = entered();
     let place = s.loader_layout().unwrap().logo_place();
     let landed = now + 2 * delay();
