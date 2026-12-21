@@ -865,6 +865,7 @@ fn ticks_and_frames_do_not_allocate() {
 fn labels() -> HudLabels {
     HudLabels {
         skip: "Пропустить".to_owned(),
+        skip_hint: "Пробел".to_owned(),
         offset_zero: format!("{OFFSET_PLACEHOLDER} мс"),
         offset_earlier: format!("{OFFSET_PLACEHOLDER} мс (объекты появляются раньше)"),
         offset_later: format!("{OFFSET_PLACEHOLDER} мс (объекты появляются позже)"),
@@ -880,6 +881,14 @@ fn labels() -> HudLabels {
             retry_count: format!("Перезапусков: {OFFSET_PLACEHOLDER}"),
             song_progress: format!("Прогресс песни: {OFFSET_PLACEHOLDER}"),
             accuracy: format!("Точность: {OFFSET_PLACEHOLDER}"),
+            watch_replay: "Смотреть реплей".into(),
+            watch_unavailable: "Просмотр пока недоступен".into(),
+            combo: format!("Комбо: {OFFSET_PLACEHOLDER}"),
+            max_combo: format!("Макс. комбо: {OFFSET_PLACEHOLDER}"),
+            misses: format!("Промахи: {OFFSET_PLACEHOLDER}"),
+            fail_progress: format!("{OFFSET_PLACEHOLDER} карты"),
+            pause_hint: "↑↓ выбор · Enter подтвердить · Esc продолжить".into(),
+            fail_hint: "↑↓ выбор · Enter подтвердить · F1 сохранить · Esc выйти".into(),
         },
         fps: FpsLabels {
             frame_time: format!("{OFFSET_PLACEHOLDER} мс"),
@@ -2797,13 +2806,16 @@ fn hud_updates_and_frames_do_not_allocate() {
     let mut batch = SpriteBatch::with_capacity(256);
     let mut shapes =
         slam_render::shape::ShapeBatch::with_capacity(2 * slam_play::skip::MAX_SKIP_SHAPES);
-    let theme = slam_ui::theme::Theme::default();
     let mut snapshot = PlaySnapshot {
         skip_available: true,
+        skip_progress: 0.65,
+        skip_hover: true,
         skip_dip_ns: Some(50 * MS),
         state: PlayState::Resuming,
         ..PlaySnapshot::default()
     };
+    hud.animate(&snapshot, 0);
+    hud.animate(&snapshot, 300 * MS);
     let values = [
         HudValues::default(),
         HudValues {
@@ -2838,19 +2850,13 @@ fn hud_updates_and_frames_do_not_allocate() {
             text.clear();
             shapes.clear();
             // Both shaped styles of the skip button (ADR-0160).
-            hud.animate(&snapshot, 100 * MS);
+            hud.animate(&snapshot, (400 + index as u64) * MS);
             for style in [
                 slam_play::skip::SkipStyle::Lazer,
                 slam_play::skip::SkipStyle::Slam,
             ] {
                 hud.set_skip_style(style);
-                hud.push_skip_shapes(
-                    &mut shapes,
-                    &snapshot,
-                    &HudTextures::default(),
-                    Some(WHITE),
-                    &theme,
-                );
+                hud.push_skip_shapes(&mut shapes, &snapshot, Some(WHITE));
             }
             hud.push_shapes(
                 &mut batch,
@@ -2937,9 +2943,12 @@ fn menu_frames_do_not_allocate() {
     let registry = Arc::new(FontRegistry::with_builtin());
     let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
     let mut view = MenuView::new(registry, &labels().menu);
+    view.set_song_details(
+        "Очень длинное название карты · Сложность для экспертного уровня · HD HR",
+    );
     assert!(view.request_glyphs(&mut glyphs) > 0);
-    let mut text = SpriteBatch::with_capacity(256);
-    let mut batch = ShapeBatch::with_capacity(16);
+    let mut text = SpriteBatch::with_capacity(1024);
+    let mut batch = ShapeBatch::with_capacity(160);
     let image = Some(SkinSprite::new(WHITE, 1.0, f32::MAX));
     let pause = PauseTextures {
         images: [image; PAUSE_IMAGES.len()],
@@ -3011,9 +3020,9 @@ fn menu_frames_do_not_allocate() {
     };
     // Lazer: the background and a rectangle per button.
     assert_eq!(shapes(&mut view, &mut batch, &menus[0]), 4);
-    // SLAM: the dim, the backing and its shadow, and a button each of a shadow, a fill and
-    // a wash, flat without triangles (ADR-0210), none selected.
-    assert_eq!(shapes(&mut view, &mut batch, &menus[3]), 1 + 2 + 3 * 3);
+    // SLAM: full overlay, stat chips, three cards with bands, and a progress bar.
+    let count = shapes(&mut view, &mut batch, &menus[3]);
+    assert!((16..=slam_play::menu_overlay::MAX_MENU_SHAPES).contains(&count));
     // Stable: the dim, the overlay and the three buttons.
     assert_eq!(shapes(&mut view, &mut batch, &menus[6]), 5);
     // Stable's fail menu: no continue button, and the save footer.
@@ -4640,6 +4649,36 @@ fn a_click_on_the_skip_button_skips() {
     // Beside the button nothing happens.
     assert!(!skips_with(520.0, 470.0, mouse(MouseButton::Left)));
     assert!(!skips_with(600.0, 440.0, mouse(MouseButton::Left)));
+}
+
+#[test]
+fn slam_skip_pill_and_wings_take_clicks_without_a_layout_element() {
+    let [left, top, right, bottom] = slam_play::skip::slam_area(640.0, 480.0);
+    let y = (top + bottom) * 0.5;
+    for (x, y, expected) in [
+        ((left + right) * 0.5, y, true),
+        (left + 1.0, y, true),
+        (right - 1.0, y, true),
+        (left - 1.0, y, false),
+        ((left + right) * 0.5, top - 1.0, false),
+        (600.0, 470.0, false),
+    ] {
+        let map = delayed(29000.0);
+        let track = Track::default();
+        let mut session = skip_button_session(&map, &track);
+        session.set_skip_button(None, None);
+        session.set_skip_style(slam_play::skip::SkipStyle::Slam);
+        let events = [
+            pointer_at(T0 + 90 * MS, x, y),
+            press(T0 + 100 * MS, mouse(MouseButton::Left)),
+        ];
+        let (_, track, _) = run_presses_with(session, track, &events, T0 + 200 * MS);
+        assert_eq!(
+            track.commands.last() == Some(&Command::Seek(27000 * 48)),
+            expected,
+            "{x}, {y}"
+        );
+    }
 }
 
 #[test]

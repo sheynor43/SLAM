@@ -111,6 +111,14 @@ pub fn run(options: &Options) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum MenuPreview {
+    Idle,
+    Open,
+    Pressed,
+    HeldExit { elapsed_ms: u64 },
+}
+
 /// What one preview shows.
 #[derive(Clone, Copy)]
 enum Scene {
@@ -118,7 +126,7 @@ enum Scene {
     /// one of its buttons, on a loud beat.
     Menu {
         style: MenuStyle,
-        open: bool,
+        state: MenuPreview,
     },
     /// The mod select panel open over the song select, a few mods on (ADR-0152).
     Mods,
@@ -145,6 +153,7 @@ enum Scene {
         effects: bool,
     },
     Settings,
+    SettingsConflict,
     Cursor,
     /// The FPS counter in each of its modes, one per corner (ADR-0138).
     Fps,
@@ -173,22 +182,50 @@ const SCENES: &[(&str, Scene)] = &[
     (
         "menu-logo",
         Scene::Menu {
-            style: MenuStyle::Lazer,
-            open: false,
+            style: MenuStyle::Slam,
+            state: MenuPreview::Idle,
         },
     ),
     (
-        "menu-lazer",
+        "menu-slam",
         Scene::Menu {
-            style: MenuStyle::Lazer,
-            open: true,
+            style: MenuStyle::Slam,
+            state: MenuPreview::Open,
         },
     ),
     (
         "menu-stable",
         Scene::Menu {
             style: MenuStyle::Stable,
-            open: true,
+            state: MenuPreview::Open,
+        },
+    ),
+    (
+        "menu-exit-opening-50",
+        Scene::Menu {
+            style: MenuStyle::Slam,
+            state: MenuPreview::HeldExit { elapsed_ms: 50 },
+        },
+    ),
+    (
+        "menu-exit-opening-125",
+        Scene::Menu {
+            style: MenuStyle::Slam,
+            state: MenuPreview::HeldExit { elapsed_ms: 125 },
+        },
+    ),
+    (
+        "menu-exit-held",
+        Scene::Menu {
+            style: MenuStyle::Slam,
+            state: MenuPreview::HeldExit { elapsed_ms: 460 },
+        },
+    ),
+    (
+        "menu-play-pressed",
+        Scene::Menu {
+            style: MenuStyle::Slam,
+            state: MenuPreview::Pressed,
         },
     ),
     ("song-select", Scene::SongSelect { effects: true }),
@@ -303,6 +340,7 @@ const SCENES: &[(&str, Scene)] = &[
         Scene::SongSelect { effects: false },
     ),
     ("settings", Scene::Settings),
+    ("settings-confirmation", Scene::SettingsConflict),
     ("cursor", Scene::Cursor),
     ("fps", Scene::Fps),
     ("results", Scene::Results { full_combo: false }),
@@ -577,17 +615,33 @@ impl State {
         let mut split = None;
         let white = gpu.white;
         match scene {
-            Scene::Menu { style, open } => self.views.menu.push(
-                &mut self.shapes,
-                &mut self.text,
-                &mut self.glyphs,
-                width,
-                height,
-                &sample_menu(style, open, width, height, &self.views.theme),
-                Pose::SHOWN,
-                white,
-                gpu.logo.as_ref(),
-            ),
+            Scene::Menu { style, state } => {
+                let snapshot = sample_menu(style, state, width, height, &self.views.theme);
+                self.views.menu.push(
+                    &mut self.shapes,
+                    &mut self.text,
+                    &mut self.glyphs,
+                    width,
+                    height,
+                    &snapshot,
+                    Pose::SHOWN,
+                    white,
+                    gpu.logo.as_ref(),
+                );
+                if snapshot.exit_hold.is_some() {
+                    split = Some((self.shapes.len() as u32, self.text.len() as u32));
+                    self.views.menu.push_exit_hold(
+                        &mut self.shapes,
+                        &mut self.text,
+                        &mut self.glyphs,
+                        width,
+                        height,
+                        &snapshot,
+                        1.0,
+                        white,
+                    );
+                }
+            }
             Scene::SongSelect { effects } => {
                 let views = if effects {
                     &mut self.views
@@ -867,16 +921,28 @@ impl State {
                     white,
                 );
             }
-            Scene::Settings => {
+            Scene::Settings | Scene::SettingsConflict => {
                 let mut screen = SettingsScreen::new(&self.rows.specs(&self.settings), SECTIONS);
                 self.rows.refresh(&mut screen, &self.settings);
+                let mut panel_width = width;
+                if matches!(scene, Scene::SettingsConflict) {
+                    use crate::shell::rows::Row;
+                    use slam_ui::settings_screen::KeyValue;
+                    let index = |row| Row::ALL.iter().position(|&r| r == row).unwrap();
+                    screen.ask_conflict(
+                        index(Row::ToggleFpsKey),
+                        KeyValue::Key(27),
+                        Some(index(Row::RightKey1)),
+                    );
+                    panel_width = (460.0 * self.views.theme.scale(height)).min(width);
+                }
                 // The preview clock stays at zero, before any rows have faded in.
                 self.views.settings.disable_wave();
                 self.views.settings.push(
                     &mut self.shapes,
                     &mut self.text,
                     &mut self.glyphs,
-                    width,
+                    panel_width,
                     height,
                     &screen.snapshot(),
                     Pose::SHOWN,
@@ -1403,7 +1469,7 @@ fn sample_details() -> BeatmapDetails {
 /// pointer on the second, when `open`.
 fn sample_menu(
     style: MenuStyle,
-    open: bool,
+    state: MenuPreview,
     width: f32,
     height: f32,
     theme: &Theme,
@@ -1411,6 +1477,7 @@ fn sample_menu(
     let layout = MenuLayout::new(width, height, theme);
     let mut menu = MainMenu::new();
     menu.set_style(style);
+    menu.set_motion(theme);
     let mut timing = BeatTiming::default();
     timing.push_point(BeatPoint {
         time: 0.0,
@@ -1422,6 +1489,7 @@ fn sample_menu(
     let spectrum: [f32; slam_audio::SPECTRUM_BINS] =
         std::array::from_fn(|i| 0.45 / (1.0 + i as f32 / 8.0));
     const MS: u64 = 1_000_000;
+    let open = !matches!(state, MenuPreview::Idle);
     if open {
         menu.input(MenuInput::Up, &layout, 0);
         menu.input(MenuInput::Down, &layout, 0);
@@ -1434,9 +1502,14 @@ fn sample_menu(
             spectrum: Some(&spectrum),
         };
         menu.tick(ms * MS, &audio, theme.effects);
-        if open && ms == 1500 {
+        if matches!(state, MenuPreview::HeldExit { elapsed_ms } if ms == end - elapsed_ms) {
+            menu.input(MenuInput::Escape { down: true }, &layout, ms * MS);
+        } else if matches!(state, MenuPreview::Pressed) && ms == 1890 {
+            let [x, y] = menu.snapshot(&layout, ms * MS).buttons[0].rect.centre();
+            menu.input(MenuInput::PointerPress { x, y }, &layout, ms * MS);
+        } else if open && ms == 1500 {
             let snapshot = menu.snapshot(&layout, ms * MS);
-            let [x, y] = snapshot.buttons[1].rect.centre();
+            let [x, y] = snapshot.buttons[0].rect.centre();
             menu.input(MenuInput::PointerMove { x, y }, &layout, ms * MS);
         }
     }

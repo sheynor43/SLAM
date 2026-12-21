@@ -138,7 +138,7 @@ impl TrackControl for Track {
     }
 
     fn adjust(&mut self, _: &[TrackAdjustment]) -> Result<(), PlayError> {
-        // Frequency changes (the fail animation) are not followed: the player never fails.
+        // The offline track does not simulate frequency changes.
         Ok(())
     }
 
@@ -246,12 +246,18 @@ impl OfflinePlay {
             .set_menu_style(style, slam_ui::theme::ColourScheme::default(), stable);
     }
 
-    /// Presses Escape a quarter of a second before each of `times` (milliseconds of the
-    /// beatmap), so each shot shows the pause menu in full.
-    pub fn pause_at_each(&mut self, times: &[f64]) {
+    /// Drops the scripted player's inputs before the first gameplay tick.
+    pub fn miss_everything(&mut self) {
+        self.events.clear();
+        self.next_event = 0;
+    }
+
+    /// Presses Escape `lead_ms` before each of `times` (milliseconds of the beatmap),
+    /// so each shot can show the pause menu in full.
+    pub fn pause_at_each(&mut self, times: &[f64], lead_ms: u64) {
         let start = self.session.start_time();
         for &time in times {
-            let at = engine_ns(time, start).saturating_sub(250 * MS);
+            let at = engine_ns(time, start).saturating_sub(lead_ms * MS);
             for down in [true, false] {
                 let event = InputEvent {
                     time_ns: at + u64::from(!down) * MS,

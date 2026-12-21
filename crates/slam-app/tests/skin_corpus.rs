@@ -128,6 +128,8 @@ fn check_frames(
         size: DEFAULT_SIZE,
         any_renderer: false,
         pause: None,
+        fail: false,
+        language: "en".into(),
     };
     let frames = match render(&shots) {
         Ok(frames) => frames,

@@ -1334,44 +1334,45 @@ impl SettingsLayout {
             .position(|tab| tab.contains(x, y))
     }
 
-    /// The pitch of the conflict box's lines, pixels.
-    fn dialog_pitch(&self) -> f32 {
-        6.0 * self.cell
+    /// The confirmation fits inside the panel even in a small window. Its reference
+    /// height includes the two binding labels and the two full-width actions.
+    pub fn dialog_scale(&self) -> f32 {
+        self.scale
+            .min(self.window_height / 400.0)
+            .min(self.width / 360.0)
     }
 
-    /// The box of the conflict question: it takes the place of the rows. Its parts are the
-    /// rows 0 to 2 of [`SettingsLayout::dialog_row`] (title, key, other binding) and the two
-    /// buttons of [`SettingsLayout::conflict_buttons`] below them.
+    /// The confirmation is centred over the settings panel, with its own inset.
     pub fn dialog(&self) -> Rect {
+        let scale = self.dialog_scale();
+        let width = (400.0 * scale).min((self.width - 24.0 * scale).max(0.0));
+        let height = 374.0 * scale;
         Rect {
-            height: 3.0 * self.dialog_pitch() + self.dialog_row(3).height,
-            ..self.dialog_row(0)
+            x: (self.width - width) / 2.0,
+            y: (self.window_height - height) / 2.0,
+            width,
+            height,
         }
     }
 
-    /// Line `i` (0 to 3) of the conflict box, at the top whatever the scroll.
+    /// Title, key, current binding, new binding, keep and apply, top to bottom.
     pub fn dialog_row(&self, i: usize) -> Rect {
+        let scale = self.dialog_scale();
+        let frame = self.dialog();
+        let heights = [52.0, 40.0, 66.0, 66.0, 38.0, 38.0];
+        let i = i.min(heights.len() - 1);
+        let y = heights[..i].iter().sum::<f32>() + i as f32 * 8.0;
         Rect {
-            x: self.content.x,
-            y: self.content.y + i as f32 * self.dialog_pitch(),
-            width: self.content.width,
-            height: self.theme.widget_height * self.scale,
+            x: frame.x + 17.0 * scale,
+            y: frame.y + (17.0 + y) * scale,
+            width: (frame.width - 34.0 * scale).max(0.0),
+            height: heights[i] * scale,
         }
     }
 
-    /// The "keep" and "apply" buttons, left and right.
+    /// The two answers occupy separate full-width rows.
     pub fn conflict_buttons(&self) -> [Rect; 2] {
-        let row = self.dialog_row(3);
-        let gap = self.theme.widget_pad * self.scale;
-        let width = ((row.width - gap) / 2.0).max(0.0);
-        [
-            Rect { width, ..row },
-            Rect {
-                x: row.x + width + gap,
-                width,
-                ..row
-            },
-        ]
+        [self.dialog_row(4), self.dialog_row(5)]
     }
 
     fn toggle(&self, slot: usize) -> ToggleLayout {
@@ -4544,8 +4545,8 @@ impl SettingsScreen {
             None
         };
         match input {
-            SettingsInput::Left => choose(self, false),
-            SettingsInput::Right => choose(self, true),
+            SettingsInput::Left | SettingsInput::Up => choose(self, false),
+            SettingsInput::Right | SettingsInput::Down => choose(self, true),
             SettingsInput::Activate => resolve(self, conflict.apply),
             SettingsInput::Back => resolve(self, false),
             SettingsInput::PointerMove { x, y } if keep.contains(x, y) => choose(self, false),

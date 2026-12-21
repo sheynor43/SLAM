@@ -1752,7 +1752,7 @@ fn channel_key(channel: Channel) -> &'static str {
 
 fn menu_style_key(style: MenuStyle) -> &'static str {
     match style {
-        MenuStyle::Lazer => "settings-option-menu-style-lazer",
+        MenuStyle::Slam => "settings-option-menu-style-slam",
         MenuStyle::Stable => "settings-option-menu-style-stable",
     }
 }
@@ -4868,7 +4868,7 @@ mod tests {
         assert_eq!(s.general.results_style, ResultsStyle::Skin);
         rows.apply(&mut s, index(Row::ResultsStyle), RowValue::Choice(1));
         assert_eq!(s.general.results_style, ResultsStyle::Slam);
-        assert_eq!(s.general.menu_style, MenuStyle::Lazer);
+        assert_eq!(s.general.menu_style, MenuStyle::Slam);
         rows.apply(&mut s, index(Row::MenuStyle), RowValue::Choice(1));
         assert_eq!(s.general.menu_style, MenuStyle::Stable);
         rows.apply(&mut s, index(Row::PauseMenuScale), RowValue::Slider(150.0));

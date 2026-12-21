@@ -219,10 +219,14 @@ pub fn interface_views(
     let text = |key: &str| localizer.format(key, None).into_owned();
     let menu = MenuLabels {
         title: text("menu-title"),
+        idle_hint: text("menu-idle-hint"),
+        exit_hold: text("menu-exit-hold"),
+        exit_release: text("menu-exit-release"),
         buttons: [
             text("menu-play-button"),
             text("menu-settings-button"),
             text("menu-exit-button"),
+            text("menu-skins-button"),
         ],
     };
     let song_select = song_select_labels(localizer, settings);

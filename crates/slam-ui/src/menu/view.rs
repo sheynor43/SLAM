@@ -19,14 +19,18 @@ use slam_render::sprite::{Affine, Sprite};
 use slam_text::Icon;
 
 use super::logo::{BAR_ALPHA, BAR_LENGTH, BARS, DEAD_ZONE, LogoSnapshot, ROUNDS};
-use super::{MenuItem, MenuSnapshot, MenuStyle};
+use super::{MenuItem, MenuLayout, MenuSnapshot, MenuStyle, Rect};
 use crate::screen::Pose;
-use crate::theme::{LogoColours, Theme, faded};
+use crate::theme::{LogoColours, Theme, faded, typography};
+use crate::widgets::{HoldShape, HoldView};
 
 /// The menu's localised texts, already formatted.
 #[derive(Clone, Debug)]
 pub struct MenuLabels {
     pub title: String,
+    pub idle_hint: String,
+    pub exit_hold: String,
+    pub exit_release: String,
     /// Button labels in [`MenuItem::ALL`] order.
     pub buttons: [String; MenuItem::ALL.len()],
 }
@@ -462,7 +466,16 @@ pub fn push_logo(
 }
 
 /// The icon of each item, in [`MenuItem::ALL`] order.
-const ICONS: [Icon; 3] = [Icon::Play, Icon::Gear, Icon::Power];
+const ICONS: [Icon; MenuItem::ALL.len()] = [Icon::Play, Icon::Gear, Icon::Power, Icon::Pen];
+
+fn bar_tint(theme: &Theme, i: usize) -> Color {
+    match MenuItem::ALL[i] {
+        MenuItem::Play => theme.primary,
+        MenuItem::Settings => theme.menu_lazer_tints[0],
+        MenuItem::Exit => theme.disabled_text,
+        MenuItem::Skins => theme.primary,
+    }
+}
 
 /// The draw side of [`super::MainMenu`].
 pub struct MenuView {
@@ -471,8 +484,11 @@ pub struct MenuView {
     frame: Frame,
     scale: f32,
     buttons: [Line; MenuItem::ALL.len()],
-    /// The same labels small and regular, for lazer's bar.
+    /// Button labels in the A3 bar, separate from the stable column.
     small: [Line; MenuItem::ALL.len()],
+    hint: Line,
+    exit: [Line; 2],
+    bar_scale: f32,
     /// The startup intro draws the logo meanwhile (ADR-0186).
     logo_hidden: bool,
 }
@@ -494,6 +510,12 @@ impl MenuView {
             scale: theme.scale(height),
             buttons: labels.buttons.each_ref().map(|text| Line::new(text)),
             small: labels.buttons.each_ref().map(|text| Line::new(text)),
+            hint: Line::new(&labels.idle_hint),
+            exit: [
+                Line::new(&labels.exit_hold),
+                Line::new(&labels.exit_release),
+            ],
+            bar_scale: 1.0,
             logo_hidden: false,
             theme,
         };
@@ -530,12 +552,36 @@ impl MenuView {
                     .heading_face(self.theme.button_text_size * self.scale),
             );
         }
-        let small = self
-            .theme
-            .regular_face(self.theme.menu_lazer_label_size * self.scale);
-        for line in &mut self.small {
-            self.type_setter.lay_out_face(line, small);
+        self.bar_scale =
+            MenuLayout::new(self.frame.width, self.frame.height, &self.theme).bar_scale();
+        for (i, line) in self.small.iter_mut().enumerate() {
+            let size = if i == 0 {
+                typography::XL
+            } else {
+                typography::LG
+            };
+            let face = self.theme.heading_face(size * self.bar_scale);
+            self.type_setter.lay_out_wrapped(
+                line,
+                face,
+                (super::BUTTON_WIDTH - 12.0) * self.bar_scale,
+            );
         }
+        self.type_setter.lay_out_wrapped(
+            &mut self.hint,
+            self.theme.regular_face(typography::MD * self.bar_scale),
+            self.frame.width * 0.9,
+        );
+        self.type_setter.lay_out_wrapped(
+            &mut self.exit[0],
+            self.theme.heading_face(typography::XXXL * self.bar_scale),
+            self.frame.width * 0.9,
+        );
+        self.type_setter.lay_out_wrapped(
+            &mut self.exit[1],
+            self.theme.regular_face(typography::BASE * self.bar_scale),
+            self.frame.width * 0.9,
+        );
     }
 
     /// Leaves the logo out of [`MenuView::push`] while the startup intro draws it.
@@ -555,9 +601,108 @@ impl MenuView {
                 .buttons
                 .iter()
                 .chain(&self.small)
+                .chain(std::iter::once(&self.hint))
+                .chain(&self.exit)
                 .flat_map(|line| line.layout.glyphs())
                 .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
                 .count()
+    }
+
+    /// Draws the held Esc confirmation as a modal layer, including the full-window dim.
+    /// Returns true while the modal exists. Draw after the menu and the toolbar.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_exit_hold(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        width: f32,
+        height: f32,
+        snapshot: &MenuSnapshot,
+        opacity: f32,
+        white: AtlasRegion,
+    ) -> bool {
+        let Some(exit) = snapshot.exit_hold else {
+            return false;
+        };
+        let opacity = opacity * exit.opacity;
+        if opacity <= 0.0 {
+            return true;
+        }
+        self.lay_out_for(width, height);
+        let theme = &self.theme;
+        let scale = self.bar_scale;
+        shapes.push_shape(&Shape::new(
+            white.texture,
+            white.uv,
+            [0.0, 0.0],
+            [width, height],
+            faded(theme.bg[0], 0.72 * opacity),
+        ));
+        let side = 85.0 * scale;
+        let gap = 13.0 * scale;
+        let total = side
+            + self
+                .exit
+                .iter()
+                .map(|line| line.layout.height())
+                .sum::<f32>()
+            + 2.0 * gap;
+        let top = (height - total) / 2.0;
+        let rect = Rect {
+            x: (width - side) / 2.0,
+            y: top,
+            width: side,
+            height: side,
+        };
+        let hold_view = HoldView::new(*theme, HoldShape::Ring);
+        if exit.hold.progress(exit.now_ns) <= 0.0 {
+            let mut track = Shape::new(
+                white.texture,
+                white.uv,
+                [rect.x, rect.y],
+                [side, side],
+                faded(theme.error, 0.25 * opacity),
+            );
+            track.radius = side / 2.0;
+            track.outline = 0.12 * side;
+            shapes.push_shape(&track);
+        } else {
+            hold_view.push(
+                shapes,
+                &exit.hold,
+                &rect,
+                theme.error,
+                opacity,
+                exit.now_ns,
+                white,
+                scale,
+            );
+        }
+        let icon = side * 0.34;
+        let [cx, cy] = rect.centre();
+        crate::text::push_icon(
+            text,
+            glyphs,
+            Icon::Power,
+            [cx - icon / 2.0, cy - icon / 2.0],
+            icon,
+            faded(theme.error, opacity),
+            theme,
+        );
+        let mut y = rect.y + rect.height + gap;
+        for (i, line) in self.exit.iter().enumerate() {
+            push_centred(
+                text,
+                line,
+                [cx, y + line.layout.height() / 2.0],
+                faded(theme.text, opacity * if i == 0 { 1.0 } else { 0.7 }),
+                glyphs,
+                theme,
+            );
+            y += line.layout.height() + gap;
+        }
+        true
     }
 
     /// Writes the menu at `pose` on a `width` × `height` window: shapes and the logo into
@@ -585,7 +730,12 @@ impl MenuView {
         let shift = pose.offset * width;
         let theme = &self.theme;
         let scale = self.scale;
-        let opacity = pose.opacity;
+        let bar_scale = self.bar_scale;
+        // Keep the underlying menu visible while the confirmation fades in.
+        let opacity = pose.opacity * (1.0 - snapshot.exit_hold.map_or(0.0, |exit| exit.opacity));
+        if opacity <= 0.0 {
+            return;
+        }
         // The storyboard to and from the song select (ADR-0210): the buttons fly off to
         // the right one after another and the bar folds in height.
         let count = snapshot.buttons.len();
@@ -607,43 +757,60 @@ impl MenuView {
                 continue;
             }
             let mut rect = button.rect;
-            let (away, _) = crate::choreography::menu_away(pose.stage, i, count);
-            rect.x += shift + away * (width - rect.x).max(0.0);
+            let pressed = if i == 0 {
+                snapshot
+                    .play_press
+                    .map_or(0.0, |t| (std::f32::consts::PI * t).sin())
+            } else {
+                0.0
+            };
+            let shrink = rect.height * 0.06 * pressed;
+            rect.y += shrink / 2.0;
+            rect.height -= shrink;
+            let ordinal = if snapshot.style == MenuStyle::Slam {
+                [1, 0, 3, 2][i]
+            } else {
+                i
+            };
+            let (away, _) = crate::choreography::menu_away(pose.stage, ordinal, count);
+            let slide = shift + away * (width - rect.x).max(0.0);
+            rect.x += slide;
             match snapshot.style {
-                MenuStyle::Lazer => {
-                    // lazer's MainMenuButton: a flat wedge in its colour over a soft shadow,
-                    // lit white by the pointer.
-                    // Settings and play run on under the logo to its centre, so no gap shows
-                    // behind it; as much as the button is out.
-                    let out = (rect.width / (super::BUTTON_WIDTH * scale)).min(1.0);
-                    let middle = snapshot.logo_centre[0] + shift;
-                    let mut fill = rect;
-                    if i == 1 && middle > rect.x + rect.width {
-                        fill.width += (middle - rect.x - rect.width) * out;
-                    } else if i == 0 && middle < rect.x {
-                        let reach = (rect.x - middle) * out;
-                        fill.x -= reach;
-                        fill.width += reach;
+                MenuStyle::Slam => {
+                    let alpha = opacity * snapshot.bar_alpha;
+                    let tint = bar_tint(theme, i);
+                    // Extend the two adjacent plates beneath the logo while keeping the
+                    // content centred in the exposed part of each button.
+                    let mut fill = super::bar_plate(button.rect, i, snapshot.logo_centre[0]);
+                    fill.x += slide;
+                    fill.y = rect.y;
+                    fill.height = rect.height;
+                    let lit = button.lit.max(pressed);
+                    let mut plate = Shape::new(
+                        white.texture,
+                        white.uv,
+                        [fill.x, fill.y],
+                        [fill.width, fill.height],
+                        faded(Color::WHITE, 0.05 * alpha),
+                    );
+                    if theme.effects && lit > 0.0 {
+                        shapes.push_shape(&Shape {
+                            glow: theme.glow_width * bar_scale,
+                            colour: faded(tint, theme.glow_alpha * lit * alpha),
+                            ..plate
+                        });
                     }
-                    let plate = |colour: Color, glow: f32| {
-                        let mut shape = Shape::new(
-                            white.texture,
-                            white.uv,
-                            [fill.x, fill.y],
-                            [fill.width, fill.height],
-                            colour,
-                        );
-                        shape.glow = glow;
-                        shape
-                    };
-                    shapes.push_shape(&plate(faded(Color::BLACK, 0.2 * opacity), 8.0 * scale));
-                    shapes.push_shape(&plate(faded(theme.menu_lazer_tints[i], opacity), 0.0));
-                    if button.lit > 0.0 {
-                        shapes.push_shape(&plate(
-                            faded(Color::WHITE, 0.1 * button.lit * opacity),
-                            0.0,
-                        ));
-                    }
+                    shapes.push_shape(&plate);
+                    plate.colour = faded(tint, 0.45 * lit * alpha);
+                    shapes.push_shape(&plate);
+                    let edge = (3.0 + 1.5 * lit) * bar_scale;
+                    shapes.push_shape(&Shape::new(
+                        white.texture,
+                        white.uv,
+                        [fill.x, fill.y + fill.height - edge],
+                        [fill.width, edge],
+                        faded(tint, (0.52 + 0.48 * lit) * alpha),
+                    ));
                 }
                 MenuStyle::Stable => {
                     // Stable's column: purple, the hovered button pink.
@@ -666,28 +833,43 @@ impl MenuView {
                     );
                 }
             }
-            let colour = faded(theme.text, opacity * button.alpha);
+            let alpha = opacity
+                * button.alpha
+                * if snapshot.style == MenuStyle::Slam {
+                    snapshot.bar_alpha
+                } else {
+                    1.0
+                };
+            let colour = faded(theme.text, alpha);
             if colour.a <= 0.0 {
                 continue;
             }
             match snapshot.style {
-                MenuStyle::Lazer => {
-                    // Icon a little above the middle, the label small below, as lazer's.
-                    let side = theme.menu_lazer_icon_size * scale;
+                MenuStyle::Slam => {
+                    let side = if i == 0 { 34.0 } else { 26.0 } * bar_scale;
                     let [cx, cy] = rect.centre();
+                    let label = &self.small[i];
+                    let gap = 7.0 * bar_scale;
+                    let content = side + gap + label.layout.height();
+                    let top = cy - content / 2.0;
+                    let icon_colour = if button.lit.max(pressed) > 0.5 {
+                        colour
+                    } else {
+                        faded(bar_tint(theme, i), alpha)
+                    };
                     crate::text::push_icon(
                         text,
                         glyphs,
                         ICONS[i],
-                        [cx - side / 2.0, cy - side * 0.75],
+                        [cx - side / 2.0, top],
                         side,
-                        colour,
+                        icon_colour,
                         theme,
                     );
                     push_centred(
                         text,
-                        &self.small[i],
-                        [cx, cy + side * 0.8],
+                        label,
+                        [cx, top + side + gap + label.layout.height() / 2.0],
                         colour,
                         glyphs,
                         theme,
@@ -724,6 +906,20 @@ impl MenuView {
                     }
                 }
             }
+        }
+        if snapshot.style == MenuStyle::Slam
+            && !self.logo_hidden
+            && theme.hotkey_hints
+            && snapshot.bar_alpha < 1.0
+        {
+            push_centred(
+                text,
+                &self.hint,
+                [width / 2.0 + shift, height * 0.85],
+                faded(theme.text, 0.62 * opacity * (1.0 - snapshot.bar_alpha)),
+                glyphs,
+                theme,
+            );
         }
         if !self.logo_hidden
             && let Some(art) = art
@@ -781,7 +977,15 @@ mod tests {
     fn a_new_ui_scale_lays_out_once_and_the_same_one_not_at_all() {
         let labels = MenuLabels {
             title: "SLAM".into(),
-            buttons: ["Play".into(), "Settings".into(), "Exit".into()],
+            idle_hint: "Click the logo or press Enter".into(),
+            exit_hold: "Hold Esc to exit".into(),
+            exit_release: "Release to stay".into(),
+            buttons: [
+                "Play".into(),
+                "Settings".into(),
+                "Exit".into(),
+                "Skins".into(),
+            ],
         };
         let mut view = MenuView::new(
             Arc::new(FontRegistry::with_builtin()),

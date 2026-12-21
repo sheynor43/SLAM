@@ -71,6 +71,8 @@ fn skins_draw_as_the_references() {
             size: DEFAULT_SIZE,
             any_renderer: false,
             pause: None,
+            fail: false,
+            language: "en".into(),
         };
         let frames = render(&shots).unwrap_or_else(|e| panic!("{}: {e}", case.name));
         for (frame, time) in frames.iter().zip(case.times) {

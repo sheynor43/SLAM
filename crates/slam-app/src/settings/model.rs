@@ -1545,33 +1545,36 @@ impl ResultsStyle {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MenuStyle {
-    /// A bar across the screen, as lazer's.
+    /// The SLAM A3 menu.
     #[default]
-    Lazer,
+    Slam,
     /// A column sliding out of the logo, as stable's.
     Stable,
 }
 
 impl MenuStyle {
-    pub const ALL: [MenuStyle; 2] = [MenuStyle::Lazer, MenuStyle::Stable];
+    pub const ALL: [MenuStyle; 2] = [MenuStyle::Slam, MenuStyle::Stable];
 
     /// The name in the settings file.
     pub fn name(self) -> &'static str {
         match self {
-            MenuStyle::Lazer => "lazer",
+            MenuStyle::Slam => "slam",
             MenuStyle::Stable => "stable",
         }
     }
 
     /// The value called `name`.
     pub fn from_name(name: &str) -> Option<MenuStyle> {
+        if name == "lazer" {
+            return Some(MenuStyle::Slam);
+        }
         MenuStyle::ALL.into_iter().find(|s| s.name() == name)
     }
 
     /// The menu's own style.
     pub fn ui(self) -> slam_ui::menu::MenuStyle {
         match self {
-            MenuStyle::Lazer => slam_ui::menu::MenuStyle::Lazer,
+            MenuStyle::Slam => slam_ui::menu::MenuStyle::Slam,
             MenuStyle::Stable => slam_ui::menu::MenuStyle::Stable,
         }
     }
@@ -1583,11 +1586,11 @@ impl MenuStyle {
 pub enum SkipButtonStyle {
     /// The skin's `play-skip` where the HUD layout puts it, as in stable; lazer's without
     /// the image.
-    #[default]
     Skin,
     /// Lazer's bar across the lower middle of the screen.
     Lazer,
-    /// A plate in SLAM's style where the HUD layout puts it.
+    /// SLAM's centred pill with the remaining skip time at its sides (ADR-0245).
+    #[default]
     Slam,
 }
 

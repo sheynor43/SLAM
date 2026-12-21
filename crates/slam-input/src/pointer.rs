@@ -18,6 +18,9 @@ struct Shared {
     buttons: AtomicU32,
     /// Non-zero while the pointer is outside the window (the OS cursor shows there).
     outside: AtomicU32,
+    /// Whether a window with this watch has keyboard focus.
+    keyboard_focused: AtomicU32,
+    keyboard_focus_losses: AtomicU32,
     /// The window's top-left on the desktop, `x` in the high half and `y` in the low half as
     /// `i32` bits; valid while `origin_known` is non-zero.
     origin: AtomicU64,
@@ -79,6 +82,29 @@ impl PointerWatch {
             }
             None => self.shared.origin_known.store(0, Ordering::Release),
         }
+    }
+
+    /// Whether the window currently has keyboard focus.
+    pub fn keyboard_focused(&self) -> bool {
+        self.shared.keyboard_focused.load(Ordering::Acquire) != 0
+    }
+
+    /// Records changes of keyboard focus on the window thread.
+    pub fn record_keyboard_focus(&self, focused: bool) {
+        let was = self
+            .shared
+            .keyboard_focused
+            .swap(u32::from(focused), Ordering::AcqRel);
+        if was != 0 && !focused {
+            self.shared
+                .keyboard_focus_losses
+                .fetch_add(1, Ordering::Release);
+        }
+    }
+
+    /// Counts focus losses, including a loss followed by regaining focus between ticks.
+    pub fn keyboard_focus_losses(&self) -> u32 {
+        self.shared.keyboard_focus_losses.load(Ordering::Acquire)
     }
 
     /// Whether any mouse button is held.

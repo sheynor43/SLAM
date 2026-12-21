@@ -1,0 +1,22 @@
+//! Routes main menu actions to the shell.
+
+use slam_ui::menu::MenuAction;
+
+use super::{AppScreen, Nav, Navigated, ShellState};
+
+impl ShellState {
+    pub(super) fn act_on_main_menu(&mut self, action: MenuAction, now_ns: u64) -> Navigated {
+        match action {
+            MenuAction::Play => self.navigate_screens(Nav::Push(AppScreen::SongSelect), now_ns),
+            MenuAction::Settings => {
+                self.open_settings(now_ns);
+                Navigated::Stay
+            }
+            MenuAction::Skins => {
+                self.open_skin_builder(now_ns);
+                Navigated::Stay
+            }
+            MenuAction::Exit => Navigated::Exit,
+        }
+    }
+}

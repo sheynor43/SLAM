@@ -45,7 +45,7 @@ use slam_ui::choreography::{LogoFlight, LogoPlace};
 use slam_ui::cursor::CursorStyle;
 use slam_ui::i18n::Localizer;
 use slam_ui::intro::{Intro, IntroSnapshot, IntroView};
-use slam_ui::menu::{MainMenu, MenuAction, MenuInput, MenuLayout, MenuSnapshot, MenuView};
+use slam_ui::menu::{MainMenu, MenuInput, MenuLayout, MenuSnapshot, MenuView};
 use slam_ui::results::stable::StableArt;
 use slam_ui::results::{
     Results, ResultsAction, ResultsData, ResultsInput, ResultsLayout, ResultsMods, ResultsSnapshot,
@@ -102,6 +102,7 @@ use output::{DeviceList, DeviceViews, OutputLink, Request};
 use scale_motion::ScaleMotion;
 mod keybinds;
 pub(crate) mod language;
+mod main_menu;
 mod menu_music;
 pub(crate) mod mod_panel;
 mod mod_presets;
@@ -606,6 +607,7 @@ pub struct ShellState {
     otd: otd::OtdSection,
     /// The window's pointer and place on the desktop, for the tablet page's pen dot.
     pointer: Option<slam_input::PointerWatch>,
+    menu_focus_losses: u32,
     /// The settings being edited while the screen is open; committed when it closes.
     editing: Option<Settings>,
     /// Settings to write to the file, not yet taken by [`ShellState::take_save_request`].
@@ -871,6 +873,7 @@ impl ShellState {
             clipboard: slam_input::Clipboard::default(),
             paste_target: PasteTarget::None,
             pointer: None,
+            menu_focus_losses: 0,
             otd: otd::OtdSection::new(Dirs::detect().map(|dirs| otd::presets::file_in(&dirs.data))),
             editing: None,
             save_request: None,
@@ -2019,7 +2022,9 @@ impl ShellState {
         };
         let navigated = match board {
             Some(ms) => {
-                let length = self.theme.transition_ns(Theme::ns(ms));
+                let length = self
+                    .theme
+                    .transition_ns(Theme::ns(ms * slam_ui::choreography::STORYBOARD_TIME_SCALE));
                 let navigated = self.stack.navigate_choreographed(nav, now_ns, length);
                 if navigated == Navigated::Stay {
                     self.storyboard_ms = ms;
@@ -2045,7 +2050,10 @@ impl ShellState {
         if board.is_none() || self.theme.animations != slam_ui::theme::Animations::Full {
             return navigated;
         }
-        let at = |ms: f32| self.theme.transition_ns(Theme::ns(ms));
+        let at = |ms: f32| {
+            self.theme
+                .transition_ns(Theme::ns(ms * slam_ui::choreography::STORYBOARD_TIME_SCALE))
+        };
         let [width, height] = self.size;
         let flight = match (from, to, start) {
             // The logo shrinks into the corner while the buttons fly off
@@ -2943,7 +2951,8 @@ impl ShellState {
                 && self.theme.pinned_style != theme.pinned_style;
             // The rows' text widths follow the fonts of the theme (not its interface scale,
             // which the rows take at draw time).
-            if !theme.same_style(&self.theme) {
+            let restyled = !theme.same_style(&self.theme);
+            if restyled {
                 self.player_revision = u64::MAX;
             }
             self.theme = theme;
@@ -3211,7 +3220,8 @@ impl ShellState {
                     // lazer's ButtonSystem keys.
                     let item = match code {
                         19 => MenuItem::Play,
-                        18 | 22 => MenuItem::Settings,
+                        18 => MenuItem::Settings,
+                        22 => MenuItem::Skins,
                         20 => MenuItem::Exit,
                         _ => return None,
                     };
@@ -3263,6 +3273,7 @@ impl ShellState {
     /// A shell that knows where the pointer is on the desktop (the window's pointer handle),
     /// for the pen dot of the tablet page.
     pub fn with_pointer(mut self, pointer: slam_input::PointerWatch) -> ShellState {
+        self.menu_focus_losses = pointer.keyboard_focus_losses();
         self.pointer = Some(pointer);
         self
     }
@@ -3889,7 +3900,23 @@ impl ShellState {
         }
     }
 
+    /// Consumes any window focus loss, including one followed by a focus gain.
+    fn menu_focus_lost(&mut self) -> bool {
+        let Some(pointer) = &self.pointer else {
+            return false;
+        };
+        let focused = pointer.keyboard_focused();
+        let losses = pointer.keyboard_focus_losses();
+        let lost = !focused || losses != self.menu_focus_losses;
+        self.menu_focus_losses = losses;
+        lost
+    }
+
     pub fn handle(&mut self, events: &[InputEvent], now_ns: u64) -> Navigated {
+        let focus_lost = self.menu_focus_lost();
+        if focus_lost && let AppScreen::Menu(menu) = self.stack.top_mut() {
+            menu.cancel_pending_actions();
+        }
         for event in events {
             // The shell takes window modes from the window itself (`Shell::sync_window`).
             if let InputKind::WindowMode(_) = event.kind {
@@ -3930,6 +3957,30 @@ impl ShellState {
                 let listening = self.panel.as_ref().is_some_and(|p| p.screen.is_listening());
                 if self.captured_key == 0 && !listening {
                     self.type_text(text.as_str(), now_ns);
+                }
+                continue;
+            }
+            if !self.settings_open()
+                && !self.toolbar.popup_open()
+                && !self.notifications.panel.is_open()
+                && let InputKind::Key {
+                    scancode: KEY_ESCAPE,
+                    down,
+                } = event.kind
+                && matches!(self.stack.top(), AppScreen::Menu(_))
+            {
+                let lost = focus_lost || self.menu_focus_lost();
+                if let AppScreen::Menu(menu) = self.stack.top_mut() {
+                    if lost {
+                        menu.cancel_pending_actions();
+                    } else if let Some(action) = menu.input(
+                        MenuInput::Escape { down },
+                        &self.layout,
+                        event.time_ns.min(now_ns),
+                    ) && self.act_on_main_menu(action, now_ns) == Navigated::Exit
+                    {
+                        return Navigated::Exit;
+                    }
                 }
                 continue;
             }
@@ -3974,19 +4025,16 @@ impl ShellState {
                         ScreenInput::MenuHotkey(item) => Some(MenuInput::Hotkey(item)),
                         _ => None,
                     };
-                    match common
+                    let action = common
                         .and_then(menu_input)
                         .or(hotkey)
-                        .and_then(|input| menu.input(input, &self.layout, now_ns))
+                        .and_then(|input| menu.input(input, &self.layout, now_ns));
+                    if let Some(action) = action
+                        && self.act_on_main_menu(action, now_ns) == Navigated::Exit
                     {
-                        Some(MenuAction::Play) => Some(Nav::Push(AppScreen::SongSelect)),
-                        Some(MenuAction::Settings) => {
-                            open_panel = true;
-                            None
-                        }
-                        Some(MenuAction::Exit) => Some(Nav::Exit),
-                        None => None,
+                        return Navigated::Exit;
                     }
+                    None
                 }
                 AppScreen::SongSelect if let ScreenInput::ModSpeed(delta) = input => {
                     self.change_mod_speed(delta);
@@ -4125,6 +4173,17 @@ impl ShellState {
                 return Navigated::Exit;
             }
         }
+        let blocked = self.settings_open()
+            || self.toolbar.popup_open()
+            || self.notifications.panel.is_open()
+            || self.menu_focus_lost();
+        if let AppScreen::Menu(menu) = self.stack.top_mut() {
+            if blocked {
+                menu.cancel_pending_actions();
+            } else if let Some(action) = menu.take_action(now_ns) {
+                return self.act_on_main_menu(action, now_ns);
+            }
+        }
         Navigated::Stay
     }
 
@@ -4253,6 +4312,7 @@ impl ShellState {
         if let AppScreen::Menu(menu) = self.stack.top_mut() {
             menu.set_style(menu_style);
             menu.set_motion(&self.theme);
+            menu.set_hold_ns(Theme::ns(self.theme.hold_confirm_ms));
             let audio = slam_ui::menu::LogoAudio {
                 track_ms: self.menu_track_ms,
                 timing: timing.as_ref().filter(|_| self.menu_track.is_some()),
@@ -4394,7 +4454,9 @@ impl ShellState {
                 content.screen_offset(&snapshot.notifications_frame, &self.theme, self.size[0])
             });
         snapshot.aside = aside;
-        if self.logo_flight.is_some_and(|f| f.is_done(now_ns)) {
+        // Keep the landed logo above both screens until the source layer is gone.
+        if self.logo_flight.is_some_and(|f| f.is_done(now_ns)) && !self.stack.in_transition(now_ns)
+        {
             self.logo_flight = None;
         }
         // It moves aside with the screens under the settings panel (ADR-0179).
@@ -6319,6 +6381,9 @@ impl Shell {
         self.mouse.set_sensitivity(input.sensitivity);
         if let Some(host) = &mut self.host {
             host.apply_settings(self.state.live_settings(), self.state.volume_muted());
+            if let Some(game) = &mut host.game {
+                game.session.set_menu_motion(self.state.theme());
+            }
         }
         self.state.sync_rules();
         // The menus follow the scale setting smoothly (ADR-0230); off with the animations.
@@ -7127,7 +7192,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         // Six a screen, the flying logo, the toolbar's two, the notification centre and the
         // settings panel's.
         const DRAW_LAYERS: usize =
-            6 * MAX_LAYERS + 1 + 2 + 1 + crate::panel_layers::PANEL_LAYER_COUNT;
+            6 * MAX_LAYERS + 1 + 2 + 2 + crate::panel_layers::PANEL_LAYER_COUNT;
         let mut ends = [(0_u32, 0_u32, false); DRAW_LAYERS];
         let mut clips: [Option<ScissorRect>; DRAW_LAYERS] = [None; DRAW_LAYERS];
         let mut layers = 0;
@@ -7146,6 +7211,14 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 }))
             })
             .flatten();
+        let exit_hold = snapshot
+            .layers
+            .iter()
+            .flatten()
+            .find_map(|layer| match &layer.view {
+                ScreenView::Menu(menu) if menu.exit_hold.is_some() => Some(menu),
+                _ => None,
+            });
         for layer in snapshot.layers.iter().flatten() {
             // Where the screen's own quads start: its background is not scaled.
             let mut layer_from = (self.shapes.len(), self.text.len());
@@ -7583,6 +7656,21 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 &snapshot.notifications_frame,
                 content,
                 info.wait.woke_ns,
+                r.white,
+            );
+            ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);
+            layers += 1;
+        }
+        // The exit hold dims the whole menu including the toolbar, without menu parallax.
+        if let Some(menu) = exit_hold {
+            self.menu.push_exit_hold(
+                &mut self.shapes,
+                &mut self.text,
+                &mut self.glyphs,
+                width,
+                height,
+                menu,
+                1.0,
                 r.white,
             );
             ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);

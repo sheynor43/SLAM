@@ -55,7 +55,8 @@ use crate::key_overlay::{KeyOverlayTextures, KeyValues, SLOTS};
 use crate::legacy_hit_error::triangle_image;
 use crate::legacy_text::{self, FontSprites};
 use crate::menu_overlay::{
-    GameplayMenu, MenuButton, MenuCues, MenuInfo, MenuKind, MenuSnapshot, ReplaySave, song_progress,
+    GameplayMenu, MenuButton, MenuCues, MenuInfo, MenuKind, MenuSnapshot, ReplaySave, SlamMenuInfo,
+    song_progress,
 };
 use crate::offset::{self, OffsetPanel};
 use crate::playfield::PlayfieldLayout;
@@ -553,6 +554,8 @@ pub struct PlaySession {
     key_presses_seen: [u32; SLOTS],
     /// The pause or fail menu.
     menu: GameplayMenu,
+    /// Percent bins of counted misses, used by the pause progress bar.
+    menu_miss_progress: [u64; 2],
     /// The menu's retry was pressed: the play restarts at the end of the tick.
     menu_restart: bool,
     /// Start of the first object and the latest end of an object, for the song progress.
@@ -740,6 +743,7 @@ impl PlaySession {
             key_counts: [0; SLOTS],
             key_presses_seen: [0; SLOTS],
             menu: GameplayMenu::default(),
+            menu_miss_progress: [0; 2],
             menu_restart: false,
             playable,
             clock_errors: 0,
@@ -779,6 +783,11 @@ impl PlaySession {
     /// says (ADR-0199).
     pub fn set_menu_placement(&mut self, placement: crate::menu_overlay::MenuPlacement) {
         self.menu.set_placement(placement);
+    }
+
+    /// Applies animation and hotkey-hint preferences to the gameplay menus.
+    pub fn set_menu_motion(&mut self, theme: &slam_ui::theme::Theme) {
+        self.menu.set_motion(theme);
     }
 
     /// Turns the menus' glow and sheen on or off (ADR-0123).
@@ -1239,10 +1248,10 @@ impl PlaySession {
         let _ = self.menu.take_cues();
     }
 
-    /// Places the skip button for clicks (ADR-0141): the gameplay layout's `skip_button`
-    /// element as drawn (with the game scale), and the size of a `play-skip` frame in
-    /// display units (`None`: the plain button). A hidden element or `None` leaves skipping
-    /// to the skip keys. Allocates; call it off the hot path.
+    /// Places the skin's skip button for clicks (ADR-0141): the gameplay layout's
+    /// `skip_button` element as drawn (with game scale), and `play-skip` frame size in
+    /// display units. A hidden element or `None` leaves the skin style to skip keys.
+    /// The fixed styles use their own screen box. Allocates; call it off the hot path.
     pub fn set_skip_button(
         &mut self,
         element: Option<&LayoutElement>,
@@ -1254,7 +1263,7 @@ impl PlaySession {
     }
 
     /// Sets how the skip button looks (ADR-0160), already resolved: [`SkipStyle::Skin`]
-    /// only with the skin's `play-skip`. Lazer's band takes clicks across the window.
+    /// only with the skin's `play-skip`. Lazer and SLAM use their fixed screen boxes.
     ///
     /// [`SkipStyle::Skin`]: crate::skip::SkipStyle::Skin
     pub fn set_skip_style(&mut self, style: crate::skip::SkipStyle) {
@@ -1301,9 +1310,7 @@ impl PlaySession {
                     / crate::hit_error::LAZER_PIXELS_PER_UNIT;
                 crate::skip::lazer_area(width, height, unit)
             }
-            (crate::skip::SkipStyle::Slam, Some((element, _))) => {
-                crate::hud::skip_button_area(element, width, height, None)
-            }
+            (crate::skip::SkipStyle::Slam, _) => crate::skip::slam_area(width, height),
             (crate::skip::SkipStyle::Skin, Some((element, skin_size))) => {
                 crate::hud::skip_button_area(element, width, height, *skin_size)
             }
@@ -1406,6 +1413,11 @@ impl PlaySession {
             // Judgements after the fail make no hit events.
             if !failed_before {
                 self.hit_events.apply(judgement);
+                if judgement.result == HitResult::Miss {
+                    let percent =
+                        song_progress(judgement.time, self.playable.0, self.playable.1) as usize;
+                    self.menu_miss_progress[percent / 64] |= 1 << (percent % 64);
+                }
             }
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Scoring/HealthProcessor.cs (ApplyResultInternal)
             // The judgement that fails still counts; later ones are `FailedAtJudgement`.
@@ -1638,6 +1650,7 @@ impl PlaySession {
                 self.menu.note_press(button);
                 return;
             }
+            MenuButton::WatchReplay => return,
             MenuButton::Continue => self.resume(),
             MenuButton::Retry => self.menu_restart = true,
             // The menu shows: `PerformExitWithConfirmation` exits at once.
@@ -1659,7 +1672,21 @@ impl PlaySession {
     }
 
     fn show_menu(&mut self, kind: MenuKind, now_ns: u64, sink: &mut impl VoiceSink) {
-        let info = self.menu_info();
+        let mut info = self.menu_info();
+        let time = self.fail.map_or(self.last_time, |fail| fail.time);
+        if self.menu.snapshot().style == crate::menu_overlay::MenuStyle::Slam {
+            info.progress = song_progress(time, self.playable.0, self.playable.1);
+        }
+        let stats = self.score.statistics();
+        let seconds = |ms: f64| (ms.max(0.0) / 1000.0) as u32;
+        self.menu.set_slam_info(SlamMenuInfo {
+            elapsed_seconds: seconds(time),
+            duration_seconds: seconds(self.playable.1),
+            combo: stats.combo,
+            max_combo: stats.max_combo,
+            misses: stats.count(HitResult::Miss),
+            miss_progress: self.menu_miss_progress,
+        });
         let size = self.input.layout().window_size();
         self.menu.show(kind, info, now_ns, size);
         self.sounds.show_pause_loop(now_ns, sink);
@@ -1817,6 +1844,7 @@ impl PlaySession {
         self.restart_on_fail = false;
         self.passed = false;
         self.failed_replay_saved = false;
+        self.menu_miss_progress = [0; 2];
         self.restarts += 1;
         self.key_counts = [0; SLOTS];
         self.key_presses_seen = [0; SLOTS];

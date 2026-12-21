@@ -128,6 +128,8 @@ const WARM_OFFSET: &str = "-0123456789.";
 pub struct HudLabels {
     /// The skip button's text.
     pub skip: String,
+    /// The fixed keyboard shortcut (Space), localised.
+    pub skip_hint: String,
     /// The offset panel's text at zero, with [`OFFSET_PLACEHOLDER`] for the number.
     pub offset_zero: String,
     /// The panel's text for a positive offset: objects appear earlier.
@@ -518,6 +520,8 @@ pub struct HudView {
     combo: Counter,
     skip_label: String,
     skip: Layout,
+    slam_skip: Layout,
+    skip_hint: Layout,
     /// How the skip button looks, resolved (ADR-0160).
     skip_style: crate::skip::SkipStyle,
     skip_anim: crate::skip::SkipAnimation,
@@ -654,6 +658,8 @@ impl HudView {
             combo: Counter::new(COMBO_SIZE),
             skip_label: labels.skip.clone(),
             skip: Layout::new(),
+            slam_skip: Layout::new(),
+            skip_hint: Layout::new(),
             skip_style: crate::skip::SkipStyle::default(),
             skip_anim: crate::skip::SkipAnimation::default(),
             offset_templates,
@@ -683,6 +689,26 @@ impl HudView {
             .layout_into(&hud.registry, WARM_DIGITS, &style, digits);
         hud.context
             .layout_into(&hud.registry, &hud.skip_label, &style, &mut hud.skip);
+        // The SLAM pill's labels are laid out once in reference units; the shared geometry
+        // scales them with the plate, including on resize or click. No frame-time shaping.
+        let label_style = hud.style(slam_ui::theme::typography::XL);
+        let hint_style = TextStyle::new(
+            family,
+            slam_ui::theme::typography::BODY,
+            slam_ui::theme::typography::BASE,
+        );
+        hud.context.layout_into(
+            &hud.registry,
+            &labels.skip,
+            &label_style,
+            &mut hud.slam_skip,
+        );
+        hud.context.layout_into(
+            &hud.registry,
+            &labels.skip_hint,
+            &hint_style,
+            &mut hud.skip_hint,
+        );
         for (template, warm) in hud.offset_templates.iter().zip(&mut hud.warm_offset) {
             template.write(WARM_OFFSET, &mut hud.offset_text);
             hud.context
@@ -703,7 +729,7 @@ impl HudView {
     pub fn request_glyphs(&self, glyphs: &mut GlyphCache) -> usize {
         self.warm
             .iter()
-            .chain([&self.skip])
+            .chain([&self.skip, &self.slam_skip, &self.skip_hint])
             .chain(&self.warm_offset)
             .flat_map(Layout::glyphs)
             .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), slam_text::Glyph::Pending))
@@ -903,12 +929,17 @@ impl HudView {
             .iter()
             .map(|placed| match placed.part {
                 Part::Score | Part::Accuracy | Part::Combo => counter,
-                Part::SkipButton => self.skip.glyphs().len(),
+                Part::SkipButton => 0,
                 Part::KeyCounter => KEYS * NUMBER_TEXT_LEN,
                 Part::Health | Part::SongProgress | Part::Meter(_) => 0,
             })
             .sum();
-        elements + offset
+        let skip = self
+            .skip
+            .glyphs()
+            .len()
+            .max(self.slam_skip.glyphs().len() + self.skip_hint.glyphs().len());
+        elements + offset + skip
     }
 
     /// The hit error meters, in the layout's order.
@@ -1040,8 +1071,8 @@ impl HudView {
                 let element = &placed.element;
                 let mut alpha = element.alpha.min(1.0);
                 if placed.part == Part::SkipButton {
-                    // Lazer's band is not in the layout; the others fade (ADR-0160).
-                    if self.skip_style == crate::skip::SkipStyle::Lazer {
+                    // Lazer's band and SLAM's pill have fixed screen geometry (ADR-0245).
+                    if self.skip_style != crate::skip::SkipStyle::Skin {
                         return None;
                     }
                     alpha *= self.skip_pose(snapshot).alpha;
@@ -1068,57 +1099,61 @@ impl HudView {
         self.skip_anim.pose(self.time, clicked)
     }
 
-    /// Writes the skip button of lazer's and SLAM's styles (ADR-0160), under the HUD's text:
-    /// lazer's band, or SLAM's plate where the layout puts the button, in `theme`.
-    /// Allocation-free once `shapes` has room for
-    /// [`MAX_SKIP_SHAPES`](crate::skip::MAX_SKIP_SHAPES).
+    fn slam_skip_layout(
+        &self,
+        snapshot: &PlaySnapshot,
+        pose: &crate::skip::SkipPose,
+    ) -> crate::skip::SlamSkipLayout {
+        crate::skip::SlamSkipLayout::new(
+            self.frame.width,
+            self.frame.height,
+            [self.slam_skip.width(), self.slam_skip.height()],
+            snapshot
+                .menu
+                .hotkey_hints
+                .then(|| [self.skip_hint.width(), self.skip_hint.height()]),
+            pose,
+        )
+    }
+
+    /// Writes the skip button in lazer's or SLAM's style (ADR-0160, ADR-0245), under the
+    /// HUD's text. Allocation-free once `shapes` has room for [`crate::skip::MAX_SKIP_SHAPES`].
     pub fn push_skip_shapes(
         &self,
         shapes: &mut ShapeBatch,
         snapshot: &PlaySnapshot,
-        textures: &HudTextures,
         white: Option<AtlasRegion>,
-        theme: &slam_ui::theme::Theme,
     ) {
         let Some(white) = white else { return };
+        let pose = self.skip_pose(snapshot);
+        if pose.alpha <= 0.0 {
+            return;
+        }
         let Frame {
             width,
             height,
             scale,
         } = self.frame;
         match self.skip_style {
-            crate::skip::SkipStyle::Lazer => {
-                let pose = self.skip_pose(snapshot);
-                crate::skip::push_lazer(
+            crate::skip::SkipStyle::Lazer => crate::skip::push_lazer(
+                shapes,
+                white,
+                [width, height],
+                scale,
+                &pose,
+                snapshot.skip_progress,
+            ),
+            crate::skip::SkipStyle::Slam => {
+                let theme = slam_ui::theme::Theme::new(snapshot.menu.scheme, 1.0);
+                let layout = self.slam_skip_layout(snapshot, &pose);
+                crate::skip::push_slam(
                     shapes,
                     white,
-                    [width, height],
-                    scale,
+                    &theme,
+                    &layout,
                     &pose,
                     snapshot.skip_progress,
                 );
-            }
-            crate::skip::SkipStyle::Slam => {
-                let Some((_, map, alpha)) = self
-                    .placed(snapshot, textures)
-                    .find(|(part, ..)| *part == Part::SkipButton)
-                else {
-                    return;
-                };
-                let [w, h] = self.part_size(Part::SkipButton, textures);
-                let [x0, y0] = map.apply([0.0, 0.0]);
-                let [x1, y1] = map.apply([w, h]);
-                let rect = slam_ui::menu::Rect {
-                    x: x0.min(x1),
-                    y: y0.min(y1),
-                    width: (x1 - x0).abs(),
-                    height: (y1 - y0).abs(),
-                };
-                let pose = crate::skip::SkipPose {
-                    alpha,
-                    ..self.skip_pose(snapshot)
-                };
-                crate::skip::push_slam(shapes, white, theme, &rect, scale, &pose);
             }
             crate::skip::SkipStyle::Skin => {}
         }
@@ -1382,14 +1417,8 @@ impl HudView {
                         );
                     }
                 }
-                // The skin's image draws itself (and nothing until it loads).
-                Part::SkipButton if self.skip_style == crate::skip::SkipStyle::Skin => continue,
-                Part::SkipButton => {
-                    let [w, h] = self.part_size(part, textures);
-                    let skip = &self.skip;
-                    let at = [(w - skip.width()) / 2.0, (h - skip.height()) / 2.0];
-                    text(batch, skip, at, TEXT);
-                }
+                // The skin's image draws itself; the two fixed styles are drawn below.
+                Part::SkipButton => continue,
                 Part::Health | Part::SongProgress | Part::Meter(_) => continue,
             }
             batch.transform_from(first, &map, [1.0, 1.0, 1.0, alpha]);
@@ -1417,6 +1446,31 @@ impl HudView {
                 &Affine::about([0.0, 0.0], k, 0.0, offset),
                 [1.0, 1.0, 1.0, pose.alpha],
             );
+        }
+        if self.skip_style == crate::skip::SkipStyle::Slam && pose.alpha > 0.0 {
+            let layout = self.slam_skip_layout(snapshot, &pose);
+            let theme = slam_ui::theme::Theme::new(snapshot.menu.scheme, 1.0);
+            let mut draw = |line: &Layout, at: [f32; 2], colour: Color| {
+                let first = batch.len();
+                text(batch, line, [0.0, 0.0], colour);
+                batch.transform_from(
+                    first,
+                    &Affine::about([0.0, 0.0], layout.scale, 0.0, at),
+                    [1.0, 1.0, 1.0, pose.alpha],
+                );
+            };
+            draw(&self.slam_skip, layout.label_at, theme.text);
+            if let Some(key) = layout.key {
+                let [x, y] = key.centre();
+                draw(
+                    &self.skip_hint,
+                    [
+                        x - self.skip_hint.width() * layout.scale * 0.5,
+                        y - self.skip_hint.height() * layout.scale * 0.5,
+                    ],
+                    theme.song_hint_text,
+                );
+            }
         }
         if let Some((position, _, alpha)) = self.offset_box(&snapshot.offset_panel, now_ns) {
             let padding = OFFSET_PADDING * scale;
@@ -1500,6 +1554,7 @@ mod tests {
     fn labels() -> HudLabels {
         HudLabels {
             skip: "Skip".to_owned(),
+            skip_hint: "Space".to_owned(),
             offset_zero: format!("{OFFSET_PLACEHOLDER} ms"),
             offset_earlier: format!("{OFFSET_PLACEHOLDER} ms (hit objects appear earlier)"),
             offset_later: format!("{OFFSET_PLACEHOLDER} ms (hit objects appear later)"),
@@ -1761,53 +1816,28 @@ mod tests {
         hud.set_skip_style(crate::skip::SkipStyle::Slam);
         hud.update(1280.0, 720.0, &HudValues::default(), 0.0);
         let mut snapshot = PlaySnapshot::default();
-        let theme = slam_ui::theme::Theme::default();
         let mut shapes = ShapeBatch::with_capacity(crate::skip::MAX_SKIP_SHAPES);
         hud.animate(&snapshot, 0);
-        hud.push_skip_shapes(
-            &mut shapes,
-            &snapshot,
-            &HudTextures::default(),
-            Some(white()),
-            &theme,
-        );
+        hud.push_skip_shapes(&mut shapes, &snapshot, Some(white()));
         assert!(shapes.is_empty());
         // It fades in over 300 ms (ADR-0160).
         snapshot.skip_available = true;
         hud.animate(&snapshot, 0);
         hud.animate(&snapshot, 300_000_000);
-        hud.push_skip_shapes(
-            &mut shapes,
-            &snapshot,
-            &HudTextures::default(),
-            Some(white()),
-            &theme,
-        );
+        hud.push_skip_shapes(&mut shapes, &snapshot, Some(white()));
         assert!(!shapes.is_empty());
         // Lazer's band is drawn whatever the layout says.
         let mut band = ShapeBatch::with_capacity(crate::skip::MAX_SKIP_SHAPES);
         hud.set_skip_style(crate::skip::SkipStyle::Lazer);
-        hud.push_skip_shapes(
-            &mut band,
-            &snapshot,
-            &HudTextures::default(),
-            Some(white()),
-            &theme,
-        );
+        hud.push_skip_shapes(&mut band, &snapshot, Some(white()));
         assert!(!band.is_empty());
         // Each style fits the room the scene keeps for it, in every colour scheme.
         for scheme in slam_ui::theme::ColourScheme::ALL {
-            let theme = slam_ui::theme::Theme::new(scheme, 1.0);
+            snapshot.menu.scheme = scheme;
             for style in [crate::skip::SkipStyle::Lazer, crate::skip::SkipStyle::Slam] {
                 let mut shapes = ShapeBatch::new();
                 hud.set_skip_style(style);
-                hud.push_skip_shapes(
-                    &mut shapes,
-                    &snapshot,
-                    &HudTextures::default(),
-                    Some(white()),
-                    &theme,
-                );
+                hud.push_skip_shapes(&mut shapes, &snapshot, Some(white()));
                 assert!(
                     shapes.len() <= crate::skip::MAX_SKIP_SHAPES,
                     "{style:?} {scheme:?}"
@@ -1884,6 +1914,8 @@ mod tests {
                 .map(|l| l.glyphs().len())
                 .max()
                 .unwrap()
+                + hud.slam_skip.glyphs().len()
+                + hud.skip_hint.glyphs().len()
         );
     }
 

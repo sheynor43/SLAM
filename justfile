@@ -104,3 +104,16 @@ ui-preview:
 notification-volume-shots:
     {{lp}} cargo run -p slam-app -- ui-preview --size 1920x1080 --language en --out target/tmp/notification-volume-shots/en --any-renderer --prefix notifications --prefix toast --prefix volume-rings --prefix volume-pill
     {{lp}} cargo run -p slam-app -- ui-preview --size 1920x1080 --language ru --out target/tmp/notification-volume-shots/ru --any-renderer --prefix notifications --prefix toast --prefix volume-rings --prefix volume-pill
+
+# Главное меню, подтверждения, пауза и провал в en/ru на двух разрешениях.
+menu-shots:
+    set -e; \
+    for size in 1920x1080 960x540; do \
+        for lang in en ru; do \
+            out="target/tmp/menu-shots/$size/$lang"; \
+            map="crates/slam-app/tests/data/screenshots/maps/scene/scene.osu"; \
+            {{lp}} cargo run -p slam-app -- ui-preview --size "$size" --language "$lang" --out "$out" --any-renderer --prefix menu- --prefix settings-confirmation; \
+            {{lp}} cargo run -p slam-app -- screenshot "$map" --time 4800 --pause slam --language "$lang" --size "$size" --out "$out/pause" --any-renderer; \
+            {{lp}} cargo run -p slam-app -- screenshot "$map" --time 9000 --fail --language "$lang" --size "$size" --out "$out/fail" --any-renderer; \
+        done; \
+    done

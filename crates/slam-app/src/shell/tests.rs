@@ -185,10 +185,41 @@ fn a_click_skips_the_intro_and_without_it_the_menu_shows_at_once() {
 }
 
 #[test]
-fn escape_at_the_root_exits() {
+fn escape_at_the_root_needs_a_full_hold() {
     let mut s = state();
     let mut snap = ShellSnapshot::default();
-    assert_eq!(s.tick(0, &[key(KEY_ESCAPE)], &mut snap), Navigated::Exit);
+    let hold = Theme::ns(s.theme().hold_confirm_ms);
+    let esc = |time_ns, down| InputEvent {
+        time_ns,
+        kind: InputKind::Key {
+            scancode: KEY_ESCAPE,
+            down,
+        },
+    };
+    assert_eq!(s.tick(0, &[esc(0, true)], &mut snap), Navigated::Stay);
+    // The release happened before the threshold, but reached a late update tick.
+    assert_eq!(
+        s.tick(hold, &[esc(hold / 2, false)], &mut snap),
+        Navigated::Stay
+    );
+    assert_eq!(
+        s.tick(hold + 1, &[esc(hold + 1, true)], &mut snap),
+        Navigated::Stay
+    );
+    assert_eq!(s.tick(2 * hold, &[], &mut snap), Navigated::Stay);
+    assert_eq!(s.tick(2 * hold + 1, &[], &mut snap), Navigated::Exit);
+}
+
+#[test]
+fn a_focus_loss_between_ticks_cancels_exit() {
+    let pointer = slam_input::PointerWatch::default();
+    pointer.record_keyboard_focus(true);
+    let mut s = state().with_pointer(pointer.clone());
+    let mut snap = ShellSnapshot::default();
+    assert_eq!(s.tick(0, &[key(KEY_ESCAPE)], &mut snap), Navigated::Stay);
+    pointer.record_keyboard_focus(false);
+    pointer.record_keyboard_focus(true);
+    assert_eq!(s.tick(2_000_000_000, &[], &mut snap), Navigated::Stay);
 }
 
 #[test]
@@ -203,7 +234,12 @@ fn down_enter_exits_and_other_keys_and_releases_do_nothing() {
     assert_eq!(
         s.tick(
             0,
-            &[key(KEY_DOWN), key(KEY_DOWN), key(KEY_KEYPAD_ENTER)],
+            &[
+                key(KEY_DOWN),
+                key(KEY_DOWN),
+                key(KEY_DOWN),
+                key(KEY_KEYPAD_ENTER)
+            ],
             &mut snap
         ),
         Navigated::Exit
@@ -234,11 +270,12 @@ fn mouse_clicks_buttons_and_x1_goes_back() {
     let play = menu.snapshot(&s.layout, later).buttons[0].rect.centre();
     s.tick(later, &click(play), &mut snap);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
+    assert!(snap.logo_flight.is_some());
     let x1 = mouse(InputKind::MouseButton {
         button: MouseButton::X1,
         down: true,
     });
-    s.tick(later + SETTLE_NS, &[x1], &mut snap);
+    s.tick(later + 1_000_000_000 + SETTLE_NS, &[x1], &mut snap);
     assert!(matches!(s.stack().top(), AppScreen::Menu(_)));
 }
 
@@ -4022,7 +4059,7 @@ fn the_menu_to_song_select_storyboard_flies_the_logo_and_stages_both_screens() {
     s.tick(10, &[key(KEY_ENTER)], &mut snap);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
     let ms = 1_000_000;
-    s.tick(10 + 300 * ms, &[], &mut snap);
+    s.tick(10 + 200 * ms, &[], &mut snap);
     let poses: Vec<Pose> = snap.layers.iter().flatten().map(|l| l.pose).collect();
     assert_eq!(poses.len(), 2);
     assert!(matches!(poses[0].stage, Stage::Leave { back: false, .. }));
@@ -4031,10 +4068,27 @@ fn the_menu_to_song_select_storyboard_flies_the_logo_and_stages_both_screens() {
     assert!(poses.iter().all(|p| p.opacity == 1.0 && p.offset == 0.0));
     let flying = snap.logo_flight.expect("the logo flies to the corner");
     assert!(flying.size > s.song_layout.logo_size, "still shrinking");
-    // The storyboard is longer than a plain transition; then all rests.
-    s.tick(10 + 760 * ms, &[], &mut snap);
+    // After landing at 360 ms, the logo remains above the stack through 600 ms.
+    s.tick(10 + 400 * ms, &[], &mut snap);
+    let landed = snap.logo_flight.expect("the source menu still has a layer");
+    assert_eq!(landed.centre, s.song_layout.logo_centre);
+    assert_eq!(landed.size, s.song_layout.logo_size);
+    assert_eq!(layers(&snap), 2);
+    s.tick(10 + 601 * ms, &[], &mut snap);
     assert_eq!(layers(&snap), 1);
     assert_eq!(snap.layers[0].as_ref().unwrap().pose, Pose::SHOWN);
+    assert!(snap.logo_flight.is_none());
+
+    let back = 10 + 650 * ms;
+    s.tick(back, &[key(KEY_ESCAPE)], &mut snap);
+    s.tick(back + 350 * ms, &[], &mut snap);
+    assert_eq!(layers(&snap), 2);
+    assert!(
+        snap.logo_flight.is_some(),
+        "the landed logo still owns the drawing"
+    );
+    s.tick(back + 401 * ms, &[], &mut snap);
+    assert_eq!(layers(&snap), 1);
     assert!(snap.logo_flight.is_none());
 }
 
