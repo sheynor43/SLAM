@@ -2294,6 +2294,37 @@ fn holding_quick_retry_restarts_from_the_start() {
     assert_eq!(d.session.log().events().len(), 1);
 }
 
+/// A quick retry held past its fire keeps the new play at its start, under the black,
+/// until the key is released: nothing can be missed meanwhile (ADR-0246).
+#[test]
+fn a_retry_held_past_its_fire_waits_for_the_release() {
+    let map = beatmap();
+    let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+    d.run_to(2500.0);
+    let press = d.key(GRAVE, true);
+    d.tick(&[press]);
+    d.run(200);
+    assert_eq!(d.snapshot.restarts, 1);
+    let held_at = d.snapshot.time;
+    // Long past the first circle's time: still at the start, black, nothing judged.
+    d.run(3000);
+    assert_eq!(d.snapshot.restarts, 1);
+    assert!(
+        (d.snapshot.time - held_at).abs() < 1.0,
+        "{} {held_at}",
+        d.snapshot.time
+    );
+    assert!(d.session.log().events().is_empty());
+    assert_eq!(d.snapshot.retry_progress, 1.0);
+    assert_eq!(slam_play::restart::cover_alpha(&d.snapshot, d.now), 1.0);
+    let release = d.key(GRAVE, false);
+    let released = d.now;
+    d.tick(&[release]);
+    assert_eq!(d.snapshot.restart_ns, Some(released));
+    d.run(500);
+    assert!(d.snapshot.time > held_at + 400.0, "{}", d.snapshot.time);
+}
+
 /// The results' health line (ADR-0161): misses pull it down; a restart starts it over.
 #[test]
 fn the_health_curve_follows_the_play_and_restarts() {

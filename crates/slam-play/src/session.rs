@@ -508,6 +508,9 @@ pub struct PlaySession {
     restart_animation: bool,
     /// Engine time of the last restart with the animation on.
     restart_ns: Option<u64>,
+    /// A quick retry restarted the play while its key is still held: the clock and input
+    /// wait, under the black, until the key is released (ADR-0246).
+    held_restart: bool,
     /// Which objects are kiai ones, and the kiai sections, for the cursor particles.
     kiai: KiaiObjects,
     smoke: SmokeTracker,
@@ -716,6 +719,7 @@ impl PlaySession {
             expand: ExpandTracker::default(),
             restart_animation: true,
             restart_ns: None,
+            held_restart: false,
             kiai: KiaiObjects::new(beatmap),
             smoke: SmokeTracker::default(),
             ripples: RippleRing::default(),
@@ -1101,6 +1105,25 @@ impl PlaySession {
                 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/PlayerLoader.cs (OnResuming, contentIn)
                 self.restart_ns = Some(now_ns);
                 self.sounds.play_restart(sink);
+            }
+            if restart && self.hotkeys.retry_held() {
+                // Still held: the new play waits under the black for the release, its
+                // clock stopped at the start (ADR-0246).
+                self.held_restart = true;
+                self.run = false;
+            }
+        } else if self.held_restart {
+            if self.hotkeys.retry_held() {
+                self.run = false;
+            } else {
+                // Released: the play starts now, rising from black as a restart does.
+                self.held_restart = false;
+                if self.phase == Phase::Playing {
+                    self.run = true;
+                }
+                if self.restart_animation {
+                    self.restart_ns = Some(now_ns);
+                }
             }
         } else if self.phase == Phase::Playing && !seeking {
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/Player.cs (PerformIntroSkip)
@@ -1842,6 +1865,7 @@ impl PlaySession {
         self.last_pause_time = None;
         self.last_time = self.start_time;
         self.restart_on_fail = false;
+        self.held_restart = false;
         self.passed = false;
         self.failed_replay_saved = false;
         self.menu_miss_progress = [0; 2];

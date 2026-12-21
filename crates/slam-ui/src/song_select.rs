@@ -21,7 +21,6 @@ pub use geometry::{RowGeometry, RowPitches};
 
 pub mod beat;
 mod card;
-mod corner_logo;
 pub mod drag;
 pub mod filter;
 pub mod filter_bar;

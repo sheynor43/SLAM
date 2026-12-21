@@ -5,12 +5,13 @@
 use crate::session::PlaySnapshot;
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/PlayerLoader.cs (contentIn)
-/// How long a restarted play stays fully black, ns.
-pub const BLACK_NS: u64 = 50_000_000;
-/// How long the black then takes to fade out (OutQuint), ns: as long as lazer's content
-/// takes to fade in (`FadeInFromZero(500, OutQuint)`); lazer's own black layer takes 5 s,
-/// which feels too slow without its loader screen.
-pub const FADE_NS: u64 = 500_000_000;
+/// How long a restarted play stays fully black, ns: longer than lazer's 50 ms, so the
+/// dip reads as one (ADR-0246).
+pub const BLACK_NS: u64 = 200_000_000;
+/// How long the black then takes to fade out (OutCubic), ns: lazer's content fades in
+/// over 500 ms with OutQuint, which reads as a cut without its loader screen; lazer's own
+/// black layer takes 5 s, which feels too slow (ADR-0246).
+pub const FADE_NS: u64 = 900_000_000;
 
 /// The black over a play restarted `since_ns` ago.
 pub fn after_restart(since_ns: u64) -> f32 {
@@ -19,8 +20,8 @@ pub fn after_restart(since_ns: u64) -> f32 {
     };
     let t = (fading as f64 / FADE_NS as f64).min(1.0);
     let u = t - 1.0;
-    // 1 − OutQuint.
-    -(u * u * u * u * u) as f32
+    // 1 − OutCubic.
+    -(u * u * u) as f32
 }
 
 /// The black over the play of `snapshot` at engine time `now_ns`: the hold of quick retry
@@ -44,13 +45,13 @@ mod tests {
     const MS: u64 = 1_000_000;
 
     #[test]
-    fn a_restarted_play_stays_black_for_50_ms_then_fades_out_quint() {
+    fn a_restarted_play_stays_black_for_200_ms_then_fades_out_cubic() {
         assert_eq!(after_restart(0), 1.0);
-        assert_eq!(after_restart(50 * MS), 1.0);
-        // OutQuint: most of the black is gone within the first fifth of the half second.
-        let a = after_restart((50 + 100) * MS);
-        assert!((a - 0.8f32.powi(5)).abs() < 1e-4, "{a}");
-        assert_eq!(after_restart((50 + 500) * MS), 0.0);
+        assert_eq!(after_restart(200 * MS), 1.0);
+        // OutCubic: half the black is gone after about a fifth of the fade.
+        let a = after_restart((200 + 180) * MS);
+        assert!((a - 0.8f32.powi(3)).abs() < 1e-4, "{a}");
+        assert_eq!(after_restart((200 + 900) * MS), 0.0);
         assert_eq!(after_restart(60_000 * MS), 0.0);
     }
 

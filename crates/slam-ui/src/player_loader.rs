@@ -1383,8 +1383,9 @@ impl PlayerLoaderView {
                 if line.text != name || self.row_label_scale[i] != scale {
                     line.text.clear();
                     line.text.push_str(name);
+                    // The settings menu's row names (ADR-0246).
                     self.type_setter
-                        .lay_out_face(line, theme.semibold_face(theme.widget_text_size * scale));
+                        .lay_out_face(line, theme.caption_face(scale));
                     self.row_label_scale[i] = scale;
                 }
                 let slot = layout.slots[i];

@@ -394,8 +394,6 @@ pub struct SongSelectView {
     list_level: f32,
     list_clock: u64,
     list_hl: f32,
-    /// The corner logo's bars as shown (smoothed in time).
-    logo_bars: super::corner_logo::Bars,
     /// The typed search with its selection and caret (the settings' edited line).
     search_edit: crate::widgets::edit_line::EditLineView,
 }
@@ -656,7 +654,6 @@ impl SongSelectView {
             thumbs_on: false,
             filters: super::filter_view::FilterView::new(&labels.filters),
             bar_look: crate::scrollbar::ScrollbarLook::new(),
-            logo_bars: super::corner_logo::Bars::default(),
             search_edit: crate::widgets::edit_line::EditLineView::new(),
             list_open: None,
             list_level: 0.0,
@@ -2392,9 +2389,9 @@ impl SongSelectView {
         });
         if let Some(art) = thumbs.logo {
             let layout = &self.layout;
-            super::corner_logo::push(
-                &mut self.logo_bars,
-                thumbs.now_ns,
+            // The main menu's logo with its visualiser, as it flies between the screens
+            // (ADR-0246).
+            crate::menu::view::push_logo(
                 &mut shape_target.borrow_mut(),
                 art,
                 white,
@@ -2406,7 +2403,7 @@ impl SongSelectView {
                 ],
                 layout.logo_size,
                 pose.opacity,
-                layout.scale,
+                None,
             );
         }
         let panel = panel_back > 0.0 || panel_columns;
