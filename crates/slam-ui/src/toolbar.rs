@@ -1075,6 +1075,10 @@ pub struct Slide {
     now: f32,
 }
 
+/// The start of a [`Slide`] after [`Slide::follow`]: the slide's own run starts at the next
+/// update.
+const FOLLOWED: u64 = u64::MAX;
+
 impl Default for Slide {
     /// Out of sight.
     fn default() -> Slide {
@@ -1093,7 +1097,9 @@ impl Slide {
     pub fn follow(&mut self, value: f32, shown: bool) -> f32 {
         self.from = value;
         self.to = if shown { 1.0 } else { 0.0 };
-        self.since_ns = 0;
+        // The rest of the way starts at the next update, not at time 0: otherwise the bar
+        // jumped to its end as soon as the transition was over.
+        self.since_ns = FOLLOWED;
         self.now = value;
         value
     }
@@ -1110,7 +1116,7 @@ impl Slide {
     /// Returns how far in the bar is.
     pub fn update(&mut self, shown: bool, now_ns: u64, theme: &Theme) -> f32 {
         let to = if shown { 1.0 } else { 0.0 };
-        if to != self.to {
+        if to != self.to || self.since_ns == FOLLOWED {
             self.from = self.now;
             self.to = to;
             self.since_ns = now_ns;

@@ -3869,7 +3869,9 @@ fn the_toolbar_is_hidden_on_the_results_and_slides_back_on_the_song_select() {
     s.tick(later + TRANSITION_NS / 2, &[], &mut snap);
     assert!(snap.toolbar.slide > 0.0 && snap.toolbar.slide < 1.0);
     assert!(snap.toolbar.follows);
+    // Then its own slide finishes from where the transition left it.
     s.tick(later + ms.max(SETTLE_NS), &[], &mut snap);
+    s.tick(later + ms.max(SETTLE_NS) + ms + 1, &[], &mut snap);
     assert_eq!(snap.toolbar.slide, 1.0);
 }
 

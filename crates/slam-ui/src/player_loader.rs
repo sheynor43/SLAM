@@ -61,8 +61,9 @@ impl QuickGroup {
     }
 }
 
-/// The quick settings' controls as a part of the settings screen's.
-const CONTROL_SCALE: f32 = 0.75;
+/// The quick settings' controls as a part of the settings screen's: the same size, as the
+/// rest of the interface (the user found them too small at 0.75).
+const CONTROL_SCALE: f32 = 1.0;
 
 /// Which groups are folded to their headers: «Ввод» by default (ADR-0246).
 pub const DEFAULT_COLLAPSED: [bool; 3] = [false, false, true];
@@ -836,7 +837,7 @@ impl PlayerLoaderView {
             ts.lay_out_face(line, theme.heading_face(theme.note_size * scale));
         }
         for line in &mut self.groups {
-            ts.lay_out_face(line, theme.heading_face(theme.value_text_size * scale));
+            ts.lay_out_face(line, theme.heading_face(theme.section_text_size * scale));
         }
         for line in [&mut self.hint_before, &mut self.hint_after, &mut self.held] {
             ts.lay_out_face(line, theme.regular_face(small));
@@ -1378,7 +1379,7 @@ impl PlayerLoaderView {
                     line.text.clear();
                     line.text.push_str(name);
                     self.type_setter
-                        .lay_out_face(line, theme.semibold_face(theme.value_text_size * scale));
+                        .lay_out_face(line, theme.semibold_face(theme.widget_text_size * scale));
                     self.row_label_scale[i] = scale;
                 }
                 let slot = layout.slots[i];

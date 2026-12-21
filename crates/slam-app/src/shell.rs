@@ -6636,6 +6636,9 @@ struct Resources<D: Device> {
     blur_failed: Option<BlurKey>,
     glass_blurs: [BlurSlot<D>; 2],
     glass_blur_failed: Option<BlurKey>,
+    /// The background blurred harder under the screen before play (ADR-0246).
+    loader_blurs: [BlurSlot<D>; 2],
+    loader_blur_failed: Option<BlurKey>,
 }
 
 /// A background blurred into a render target, and which image at which window size.
@@ -6654,6 +6657,7 @@ type BlurKey = (slam_render::upload::TextureHandle, Extent, f32);
 /// Texture ids the blurred backgrounds are drawn by: past any the registry hands out.
 const BLUR_TEXTURES: [TextureId; 2] = [TextureId(u32::MAX - 1), TextureId(u32::MAX - 2)];
 const GLASS_TEXTURES: [TextureId; 2] = [TextureId(u32::MAX - 3), TextureId(u32::MAX - 4)];
+const LOADER_BLUR_TEXTURES: [TextureId; 2] = [TextureId(u32::MAX - 5), TextureId(u32::MAX - 6)];
 
 fn blurred_region<D: Device>(
     region: AtlasRegion,
@@ -6923,6 +6927,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         };
         let blurs = [blur_slot(&mut device), blur_slot(&mut device)];
         let glass_blurs = [blur_slot(&mut device), blur_slot(&mut device)];
+        let loader_blurs = [blur_slot(&mut device), blur_slot(&mut device)];
         self.resources = Some(Resources {
             device,
             textures,
@@ -6935,6 +6940,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             blur_failed: None,
             glass_blurs,
             glass_blur_failed: None,
+            loader_blurs,
+            loader_blur_failed: None,
         });
     }
 
@@ -7130,6 +7137,13 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             };
         let glass_radius = self.theme.toolbar_blur_radius * snapshot.toolbar.blur * scale;
         let glass_separate = glass_height > 0 && glass_radius != blur_radius;
+        // The screen before play blurs the background harder (`loader.png`, ADR-0246).
+        let loader_radius = self.theme.loader_blur * scale;
+        let loader_shown = snapshot
+            .layers
+            .iter()
+            .flatten()
+            .any(|layer| matches!(layer.view, ScreenView::Loader(_)));
         if let Some((uploads, fade)) = &mut self.backgrounds {
             uploads.process(&mut r.device, &mut r.textures);
             fade.set_dim(snapshot.background_dim);
@@ -7141,7 +7155,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 .flatten()
                 .any(|layer| match layer.view {
                     ScreenView::Menu(_) => snapshot.menu_background,
-                    ScreenView::SongSelect(_) => true,
+                    ScreenView::SongSelect(_) | ScreenView::Loader(_) => true,
                     _ => false,
                 });
             if shows_background && size.width > 0 && size.height > 0 {
@@ -7156,6 +7170,18 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         visible,
                         size,
                         blur_radius,
+                    );
+                }
+                if loader_shown && loader_radius > 0.0 {
+                    blur_backgrounds(
+                        &mut r.device,
+                        &r.textures,
+                        &mut r.loader_blurs,
+                        &mut r.loader_blur_failed,
+                        uploads,
+                        visible,
+                        size,
+                        loader_radius,
                     );
                 }
                 if glass_separate && glass_radius > 0.0 {
@@ -7456,21 +7482,52 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     }
                 }
                 ScreenView::Loader(frame) => {
-                    // The song select's background stays under it, without the slide.
-                    if let Some((uploads, fade)) = &self.backgrounds {
+                    // The song select's background stays under it, without the slide, and
+                    // blurs harder as the screen comes in (ADR-0246). Going to play it goes
+                    // with the screen's black: the play comes in out of black alone, with
+                    // no glimpse of the background as the screen fades (ADR-0191).
+                    let now = info.wait.woke_ns;
+                    let shown = layer.pose.opacity * (1.0 - frame.out(now, &self.theme));
+                    let soft = if self.theme.effects {
+                        slam_ui::anim::ease_out_cubic(slam_ui::anim::progress(
+                            frame.since_ns,
+                            now,
+                            Theme::ns(self.theme.loader_fade_ms),
+                        ))
+                    } else {
+                        1.0
+                    };
+                    if let Some((uploads, fade)) = &self.backgrounds
+                        && shown > 0.0
+                    {
                         let from = self.shapes.len();
-                        fade.push(
-                            &mut self.shapes,
-                            width,
-                            height,
-                            info.wait.woke_ns,
-                            layer.pose.opacity,
-                            1.0,
-                            |h| match uploads.get(h) {
+                        fade.push(&mut self.shapes, width, height, now, shown, 1.0, |h| {
+                            match uploads.get(h) {
                                 TextureState::Ready(region) => Some(in_place(region, h)),
                                 _ => None,
-                            },
-                        );
+                            }
+                        });
+                        if soft > 0.0 {
+                            fade.push(
+                                &mut self.shapes,
+                                width,
+                                height,
+                                now,
+                                shown * soft,
+                                1.0,
+                                |h| match uploads.get(h) {
+                                    TextureState::Ready(region) => Some(blurred_region(
+                                        region,
+                                        h,
+                                        &r.loader_blurs,
+                                        LOADER_BLUR_TEXTURES,
+                                        size,
+                                        loader_radius,
+                                    )),
+                                    _ => None,
+                                },
+                            );
+                        }
                         self.shapes.transform_from(from, &background_map, [1.0; 4]);
                     }
                     layer_from = (self.shapes.len(), self.text.len());
@@ -7824,11 +7881,17 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             r.glass_blurs[0].blur.result(&r.device),
             r.glass_blurs[1].blur.result(&r.device),
         ];
+        let loader_results = [
+            r.loader_blurs[0].blur.result(&r.device),
+            r.loader_blurs[1].blur.result(&r.device),
+        ];
         let texture = |id: TextureId| {
             if let Some(slot) = BLUR_TEXTURES.iter().position(|b| *b == id) {
                 blur_results[slot]
             } else if let Some(slot) = GLASS_TEXTURES.iter().position(|b| *b == id) {
                 glass_results[slot]
+            } else if let Some(slot) = LOADER_BLUR_TEXTURES.iter().position(|b| *b == id) {
+                loader_results[slot]
             } else {
                 gpu_textures.get(id)
             }
@@ -7950,9 +8013,10 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             outline_renderer,
             blurs,
             glass_blurs,
+            loader_blurs,
             ..
         } = self.resources.take().expect("started");
-        for slot in blurs.into_iter().chain(glass_blurs) {
+        for slot in blurs.into_iter().chain(glass_blurs).chain(loader_blurs) {
             slot.blur.destroy(&mut device);
         }
         retire(&mut self.scene, &mut self.scene_trash, &mut device);

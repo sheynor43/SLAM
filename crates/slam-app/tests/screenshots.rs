@@ -79,6 +79,33 @@ fn skins_draw_as_the_references() {
             checker.check(&format!("{}-{time}", case.name), frame);
         }
     }
+    // Gamma (ADR-0246) lifts the whole picture, the dimmed background too: the frame
+    // with gamma 2 is brighter than the reference frame at 1, which it does not replace.
+    let gamma = |gamma: f64| {
+        let shots = Shots {
+            map: beatmap("scene"),
+            settings: PlaySettings {
+                gamma,
+                ..PlaySettings::default()
+            },
+            times: vec![900.0],
+            size: DEFAULT_SIZE,
+            any_renderer: false,
+            pause: None,
+            fail: false,
+            language: "en".into(),
+        };
+        let frames = render(&shots).unwrap_or_else(|e| panic!("gamma {gamma}: {e}"));
+        let frame = &frames[0];
+        frame
+            .pixels
+            .chunks(4)
+            .map(|p| f64::from(p[0]) + f64::from(p[1]) + f64::from(p[2]))
+            .sum::<f64>()
+            / (frame.pixels.len() / 4) as f64
+    };
+    let (plain, bright) = (gamma(1.0), gamma(2.0));
+    assert!(bright > plain * 1.3, "gamma 2: {bright} against {plain}");
     let frames =
         render_intro(INTRO_TIMES, DEFAULT_SIZE, false).unwrap_or_else(|e| panic!("intro: {e}"));
     for (frame, ms) in frames.iter().zip(INTRO_TIMES) {

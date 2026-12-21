@@ -1579,6 +1579,9 @@ pub struct Theme {
     pub loader_direct_logo: f32,
     pub loader_arc_turn_ms: f32,
     pub loader_arc_fade_ms: f32,
+    /// How wide the blur of the background under the screen before play is, points
+    /// (ADR-0246); the menus' own blur is [`Theme::background_blur`].
+    pub loader_blur: f32,
     /// The black behind the startup intro (ADR-0114).
     pub intro_backdrop: Color,
     /// The colour scheme the colours above come from (ADR-0117).
@@ -2400,15 +2403,16 @@ impl Theme {
             // The column comes in with the card (`storyboard-play.png`, 450 ms).
             loader_column_ms: 450.0,
             loader_out_ms: 300.0,
-            // `loader.png` at 1080 lines: a column 360 px wide, 30 px in.
-            loader_column_width: 233.0,
+            // `loader.png` at 1080 lines: 30 px in; the column and its rows are larger than
+            // the mockup's, as the user asked, to match the rest of the interface.
+            loader_column_width: 290.0,
             loader_margin: 19.0,
-            loader_group_gap: 7.0,
-            loader_header: 26.0,
+            loader_group_gap: 9.0,
+            loader_header: 32.0,
             loader_title_size: 31.0,
             loader_artist_size: 15.5,
-            loader_slider_row: 27.0,
-            loader_toggle_row: 22.0,
+            loader_slider_row: 38.0,
+            loader_toggle_row: 30.0,
             loader_logo_size: 97.0,
             loader_logo_rise: 187.0,
             loader_bar_width: 142.0,
@@ -2416,6 +2420,7 @@ impl Theme {
             loader_direct_logo: 48.0,
             loader_arc_turn_ms: 900.0,
             loader_arc_fade_ms: 200.0,
+            loader_blur: 28.0,
             intro_backdrop: Color::rgb(0.0, 0.0, 0.0),
             scheme,
             accent: p.primary,

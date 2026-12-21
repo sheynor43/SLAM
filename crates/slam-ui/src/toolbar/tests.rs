@@ -933,3 +933,24 @@ fn a_panel_over_the_bar_takes_its_shadow_and_the_fade_tail_away() {
         }
     }
 }
+
+#[test]
+fn after_a_followed_transition_the_bar_slides_the_rest_of_the_way() {
+    let theme = Theme::default();
+    let ms = |ms: f32| (f64::from(ms) * 1e6) as u64;
+    let mut slide = Slide::default();
+    slide.update(true, 0, &theme);
+    assert_eq!(slide.update(true, ms(theme.toolbar_slide_ms), &theme), 1.0);
+    // A transition into a screen without the bar drives it part of the way.
+    let at = ms(10_000.0);
+    assert_eq!(slide.follow(0.6, false), 0.6);
+    // Then it goes on from there over its own slide, without a jump.
+    let first = slide.update(false, at, &theme);
+    assert!((first - 0.6).abs() < 1e-6, "{first}");
+    let half = slide.update(false, at + ms(theme.toolbar_slide_ms / 2.0), &theme);
+    assert!(half > 0.0 && half < 0.6, "{half}");
+    assert_eq!(
+        slide.update(false, at + ms(theme.toolbar_slide_ms), &theme),
+        0.0
+    );
+}

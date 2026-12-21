@@ -178,28 +178,38 @@ fn draws_rounded_skewed_outlined_shining_and_glowing_shapes() {
         blur.destroy(&mut d);
         d.destroy_texture(halves);
 
-        // Gamma (ADR-0246): a quarter grey drawn with gamma 2 comes out at half; the same
+        // Gamma (ADR-0246): the sprite shader, which carries the play's finished picture
+        // to the window, raises a quarter grey drawn with gamma 2 to half; the same
         // projection's matrix places it as before.
-        let mut grey = ShapeBatch::with_capacity(1);
-        grey.push_shape(&Shape {
+        let mut sprites = SpriteRenderer::new(&mut d, DEFAULT_SLOTS).expect("sprite renderer");
+        let mut grey = SpriteBatch::with_capacity(1);
+        grey.push(&Sprite {
             colour: Color::rgb(0.25, 0.25, 0.25),
-            ..shape([0.0, 0.0], [W as f32 / 2.0, H as f32])
-        });
-        let size = d.begin_frame(Color::rgb(0.0, 0.0, 0.0));
-        renderer.begin_frame();
-        renderer
-            .draw(
-                &mut d,
-                &grey,
-                &Projection::pixels(size).with_gamma(2.0),
-                |id| textures.get(id),
+            ..Sprite::new(
+                white.texture,
+                white.uv,
+                [0.0, 0.0],
+                [W as f32 / 2.0, H as f32],
             )
-            .expect("draw");
-        let frame = Frame(d.read_frame(size));
-        d.present().expect("present");
-        let lit = frame.red(W / 4, H / 2);
-        assert!((124..=132).contains(&lit), "gamma 2: {lit}");
-        assert_eq!(frame.red(3 * W / 4, H / 2), 0, "outside the shape");
+        });
+        for (gamma, expected) in [(1.0, 62..=66), (2.0, 124..=132)] {
+            let size = d.begin_frame(Color::rgb(0.0, 0.0, 0.0));
+            sprites.begin_frame();
+            sprites
+                .draw(
+                    &mut d,
+                    &grey,
+                    &Projection::pixels(size).with_gamma(gamma),
+                    |id| textures.get(id),
+                )
+                .expect("draw");
+            let frame = Frame(d.read_frame(size));
+            d.present().expect("present");
+            let lit = frame.red(W / 4, H / 2);
+            assert!(expected.contains(&lit), "gamma {gamma}: {lit}");
+            assert_eq!(frame.red(3 * W / 4, H / 2), 0, "outside the sprite");
+        }
+        sprites.destroy(&mut d);
 
         renderer.destroy(&mut d);
         for texture in textures.drain() {

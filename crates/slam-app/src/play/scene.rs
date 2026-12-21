@@ -673,19 +673,22 @@ impl<D: Device> PauseBackdrop<D> {
         }
     }
 
-    fn composite(&mut self, device: &mut D, radius: f32, amount: f32) {
+    /// Draws the target's picture on the surface, blurred by `radius` crossfaded by
+    /// `amount`, at `gamma` (ADR-0246).
+    fn composite(&mut self, device: &mut D, radius: f32, amount: f32, gamma: f32) {
         let Some(target) = &self.target else { return };
         let source = device.render_target_texture(target);
-        let blurred = self
-            .blur
-            .run(
-                device,
-                source,
-                slam_render::atlas::UvRect::FULL,
-                Self::blur_size(self.size),
-                radius / 4.0,
-            )
-            .is_ok();
+        let blurred = radius > 0.0
+            && self
+                .blur
+                .run(
+                    device,
+                    source,
+                    slam_render::atlas::UvRect::FULL,
+                    Self::blur_size(self.size),
+                    radius / 4.0,
+                )
+                .is_ok();
         device.begin_pass(None, None);
         let softened = blurred
             .then(|| self.blur.result(device))
@@ -709,11 +712,12 @@ impl<D: Device> PauseBackdrop<D> {
             self.batch.push(&sprite);
         }
         self.renderer.begin_frame();
-        let _ = self
-            .renderer
-            .draw(device, &self.batch, &Projection::pixels(self.size), |id| {
-                Some(if id == TextureId(0) { source } else { softened })
-            });
+        let _ = self.renderer.draw(
+            device,
+            &self.batch,
+            &Projection::pixels(self.size).with_gamma(gamma),
+            |id| Some(if id == TextureId(0) { source } else { softened }),
+        );
     }
 
     fn destroy(self, device: &mut D) {
@@ -794,7 +798,7 @@ pub struct PlayScene {
     break_countdown: slam_play::break_countdown::BreakCountdownView,
     /// Which service elements the play shows (ADR-0142).
     service: slam_play::service::ServiceOptions,
-    /// Gamma of the play's picture (ADR-0246).
+    /// Gamma of the play's picture (ADR-0246), applied to it whole once it is drawn.
     gamma: f32,
 }
 
@@ -1101,8 +1105,6 @@ impl PlayScene {
         r.shape_renderer.begin_frame();
         let gpu_textures = &r.textures;
         let projection = Projection::pixels(size);
-        // The play's own picture takes its gamma; the menus over it do not (ADR-0246).
-        let play = projection.with_gamma(self.gamma);
         // A failed draw loses one frame; the next one tries again.
         let texture = |id| gpu_textures.get(id);
         let _ = r.sliders.begin_frame(device, size);
@@ -1119,8 +1121,11 @@ impl PlayScene {
         if let Some(backdrop) = &mut r.pause_backdrop {
             backdrop.resize(device, size);
         }
+        // The play's picture goes through the backdrop's target when the pause blurs it or
+        // when it takes a gamma (ADR-0246): the composite raises the finished picture.
+        let graded = self.gamma != 1.0;
         let target = r.pause_backdrop.as_ref().and_then(|backdrop| {
-            if radius > 0.0 {
+            if radius > 0.0 || graded {
                 backdrop.target.as_ref()
             } else {
                 None
@@ -1131,7 +1136,7 @@ impl PlayScene {
         }
         self.stats = PlayfieldStats::default();
         // The playfield's sprites in parts, with the slider bodies between them.
-        if let Ok(uploaded) = r.renderer.upload(device, &self.batch, &play, texture) {
+        if let Ok(uploaded) = r.renderer.upload(device, &self.batch, &projection, texture) {
             let mut from = 0;
             for body in self.bodies.as_slice() {
                 if let Ok(stats) = r.renderer.draw_range(
@@ -1148,7 +1153,7 @@ impl PlayScene {
                     continue;
                 };
                 let origin = layout.to_window(body.position);
-                let path = play
+                let path = projection
                     .transformed(&layer.then_after(&body.transform))
                     .scaled(layout.scale(), [origin.x, origin.y]);
                 let tint = tint_srgb(body.tint, layer_tint);
@@ -1182,24 +1187,26 @@ impl PlayScene {
         if !self.hud_shapes.is_empty() {
             let _ = r
                 .shape_renderer
-                .draw(device, &self.hud_shapes, &play, texture);
+                .draw(device, &self.hud_shapes, &projection, texture);
         }
-        let _ = r.text_renderer.draw(device, &self.text, &play, texture);
+        let _ = r
+            .text_renderer
+            .draw(device, &self.text, &projection, texture);
         if !self.cover_shapes.is_empty() {
             let _ = r
                 .shape_renderer
-                .draw(device, &self.cover_shapes, &play, texture);
+                .draw(device, &self.cover_shapes, &projection, texture);
         }
-        let _ = r.renderer.draw(device, &self.cursor, &play, texture);
+        let _ = r.renderer.draw(device, &self.cursor, &projection, texture);
         if !self.cursor_shapes.is_empty() {
             let _ = r
                 .shape_renderer
-                .draw(device, &self.cursor_shapes, &play, texture);
+                .draw(device, &self.cursor_shapes, &projection, texture);
         }
         if target.is_some()
             && let Some(backdrop) = &mut r.pause_backdrop
         {
-            backdrop.composite(device, radius, amount);
+            backdrop.composite(device, radius, amount, self.gamma);
         }
         if !self.menu_shapes.is_empty() {
             let _ = r
