@@ -104,6 +104,16 @@ impl SongProgress {
         }
     }
 
+    /// How long the first object is past at gameplay `time` and how far the last one is, in
+    /// milliseconds; both stop at the last object.
+    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/SongProgressInfo.cs (Update)
+    pub fn times(&self, time: f64) -> [f64; 2] {
+        let length = self.last - self.first;
+        // Lazer's texts keep what they showed before the end.
+        let passed = (time - self.first).min((length - 1.0).max(0.0));
+        [passed, length - passed]
+    }
+
     /// Writes the progress at gameplay `time` with the box's top left at (0, 0), each lazer
     /// pixel `scale` window pixels: the pie with `disc` (a white disc), the ring with `ring`
     /// ([`ring_image`]) and the dot.

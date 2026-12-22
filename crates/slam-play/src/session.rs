@@ -12,6 +12,7 @@ use slam_audio::{
 };
 use slam_input::{InputEvent, InputKind, MouseButton};
 use slam_osu::breaks::BreakTracker;
+use slam_osu::control_points::{TimingPoint, active_point};
 use slam_osu::hit_events::{HitErrorSummary, HitEvents};
 use slam_osu::hit_windows::HitWindows;
 use slam_osu::judgement::{HitResult, Judgement, JudgementLog, Statistics};
@@ -166,6 +167,18 @@ pub struct HudValues {
     /// Judgements that are hits, ignored hits aside: each flashes the health bar's marker
     /// (`HealthDisplay.onNewJudgement`).
     pub hits: u32,
+    /// Judgements that are Great, Ok, Meh and Miss.
+    pub counts: [u32; 4],
+    /// The rank so far.
+    pub rank: ScoreRank,
+    /// The unstable rate; `None` before the first hit.
+    pub unstable_rate: Option<f64>,
+    /// The beats per minute now, at the play's rate.
+    pub bpm: f64,
+    /// Presses of the last second.
+    pub clicks_per_second: u32,
+    /// Whether every object is judged (`HasCompleted`).
+    pub completed: bool,
 }
 
 impl Default for HudValues {
@@ -175,19 +188,67 @@ impl Default for HudValues {
             accuracy: 1.0,
             combo: 0,
             hits: 0,
+            counts: [0; 4],
+            rank: ScoreRank::X,
+            unstable_rate: None,
+            bpm: 0.0,
+            clicks_per_second: 0,
+            completed: false,
         }
     }
 }
 
 impl HudValues {
-    /// The values of `score` now.
+    /// The values of `score` now; the rest are the session's.
     pub fn of(score: &ScoreProcessor) -> HudValues {
         HudValues {
             score: score.total_score(),
             accuracy: score.accuracy(),
             combo: score.statistics().combo,
             hits: hits(score.statistics()),
+            counts: [
+                HitResult::Great,
+                HitResult::Ok,
+                HitResult::Meh,
+                HitResult::Miss,
+            ]
+            .map(|r| score.statistics().count(r)),
+            ..HudValues::default()
         }
+    }
+}
+
+/// The most presses the clicks per second counts.
+const CLICK_TIMES: usize = 64;
+
+/// The gameplay times of the last presses.
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/ClicksPerSecond/ClicksPerSecondController.cs
+#[derive(Debug, Clone, Copy)]
+struct ClickTimes {
+    times: [f64; CLICK_TIMES],
+    next: usize,
+}
+
+impl Default for ClickTimes {
+    fn default() -> Self {
+        ClickTimes {
+            times: [f64::NEG_INFINITY; CLICK_TIMES],
+            next: 0,
+        }
+    }
+}
+
+impl ClickTimes {
+    fn push(&mut self, time: f64) {
+        self.times[self.next] = time;
+        self.next = (self.next + 1) % CLICK_TIMES;
+    }
+
+    /// The presses of the second of real time before `now` at gameplay `rate`.
+    fn count(&self, now: f64, rate: f64) -> u32 {
+        let earliest = now - 1000.0 * rate;
+        let valid = |t: &&f64| **t >= earliest && **t <= now;
+        self.times.iter().filter(valid).count() as u32
     }
 }
 
@@ -626,6 +687,11 @@ pub struct PlaySession {
     /// The overlay keys' presses counted this attempt, and the presses of the input seen.
     key_counts: [u32; SLOTS],
     key_presses_seen: [u32; SLOTS],
+    /// The last presses, for the clicks per second.
+    clicks: ClickTimes,
+    /// The beatmap's timing points and the play's rate, for the BPM.
+    timing: Box<[TimingPoint]>,
+    rate: f64,
     /// The pause or fail menu.
     menu: GameplayMenu,
     /// Percent bins of counted misses, used by the pause progress bar.
@@ -828,6 +894,9 @@ impl PlaySession {
             restarts: 0,
             key_counts: [0; SLOTS],
             key_presses_seen: [0; SLOTS],
+            clicks: ClickTimes::default(),
+            timing: beatmap.control_points.timing_points().into(),
+            rate: mods.true_gameplay_rate(),
             menu: GameplayMenu::default(),
             menu_miss_progress: [0; 2],
             menu_restart: false,
@@ -1618,6 +1687,18 @@ impl PlaySession {
                 *count = count.wrapping_add(now.wrapping_sub(*seen));
             }
         }
+        if self.phase == Phase::Playing {
+            // By action: the other slots count the same presses by key.
+            let actions = crate::key_overlay::ACTION_SLOTS..;
+            for (&now, seen) in presses[actions.clone()]
+                .iter()
+                .zip(&self.key_presses_seen[actions])
+            {
+                for _ in 0..now.wrapping_sub(*seen).min(CLICK_TIMES as u32) {
+                    self.clicks.push(step_time);
+                }
+            }
+        }
         self.key_presses_seen = presses;
         self.last_time = step_time;
 
@@ -1976,6 +2057,7 @@ impl PlaySession {
         self.restarts += 1;
         self.key_counts = [0; SLOTS];
         self.key_presses_seen = [0; SLOTS];
+        self.clicks = ClickTimes::default();
         // A new player shows no panel and no menu.
         self.offset_panel.reset();
         self.menu.reset();
@@ -2050,7 +2132,7 @@ impl PlaySession {
         snapshot.is_break_time = self.is_break_time(self.start_time);
         snapshot.health = self.health.health();
         snapshot.service = ServiceState::default();
-        snapshot.hud = HudValues::of(&self.score);
+        snapshot.hud = self.hud_values();
         let (presses, held) = self.input.keys();
         snapshot.keys = KeyValues {
             presses,
@@ -2086,11 +2168,26 @@ impl PlaySession {
         snapshot.buttons = self.expand.buttons();
     }
 
+    /// The HUD's numbers now. Allocation-free.
+    fn hud_values(&self) -> HudValues {
+        // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/BPMCounter.cs (Update)
+        let point = active_point(&self.timing, self.last_time).or(self.timing.first());
+        let beat_length = point.map_or(TimingPoint::DEFAULT_BEAT_LENGTH, |p| p.beat_length);
+        HudValues {
+            rank: self.score.rank(&self.mods),
+            unstable_rate: self.hit_events.unstable_rate(),
+            bpm: 60_000.0 / beat_length * self.rate,
+            clicks_per_second: self.clicks.count(self.last_time, self.rate),
+            completed: self.score.has_completed(self.last_time),
+            ..HudValues::of(&self.score)
+        }
+    }
+
     /// Fills the fields every gameplay tick writes alike.
     fn fill(&self, snapshot: &mut PlaySnapshot, now_ns: u64) {
         snapshot.health = self.health.health();
         snapshot.service = self.service_state;
-        snapshot.hud = HudValues::of(&self.score);
+        snapshot.hud = self.hud_values();
         let (presses, held) = self.input.keys();
         snapshot.keys = KeyValues {
             presses,

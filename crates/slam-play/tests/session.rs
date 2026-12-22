@@ -869,6 +869,7 @@ fn labels() -> HudLabels {
         offset_zero: format!("{OFFSET_PLACEHOLDER} мс"),
         offset_earlier: format!("{OFFSET_PLACEHOLDER} мс (объекты появляются раньше)"),
         offset_later: format!("{OFFSET_PLACEHOLDER} мс (объекты появляются позже)"),
+        attributes: Default::default(),
         menu: MenuLabels {
             paused: "пауза".to_owned(),
             failed: "провал".to_owned(),
@@ -934,7 +935,7 @@ fn the_hud_shows_the_score_of_the_play() {
     let mut seen = 0;
     let (session, _, _) = run(&map, MS, end, |s| {
         seen += 1;
-        if first_judged.is_none() && s.hud != HudValues::default() {
+        if first_judged.is_none() && s.hud.counts != [0; 4] {
             first_judged = Some(s.hud);
         }
     });
@@ -942,7 +943,17 @@ fn the_hud_shows_the_score_of_the_play() {
     let events = session.log().events();
     assert!(!events.is_empty());
     let first = first_judged.expect("the play scores");
-    assert_eq!(first, scored(&map, &events[..1]));
+    // The session adds what the score alone does not know.
+    assert!(first.bpm > 0.0);
+    let of_the_score = |hud: HudValues| HudValues {
+        score: hud.score,
+        accuracy: hud.accuracy,
+        combo: hud.combo,
+        hits: hud.hits,
+        counts: hud.counts,
+        ..HudValues::default()
+    };
+    assert_eq!(of_the_score(first), scored(&map, &events[..1]));
     let last = HudValues::of(session.score());
     assert_eq!(last, scored(&map, events));
     assert!(last.score > 0);
@@ -961,6 +972,8 @@ fn hud_view(registry: Arc<FontRegistry>, map: &Beatmap, layout: &[LayoutElement]
             meter_hiding: &slam_play::hit_error::SpinnerHiding::new(map),
             song_progress: slam_play::song_progress::SongProgress::new(map),
             key_overlay: Some(slam_play::key_overlay::KeyAnimation::Stable.into()),
+            beatmap: &slam_play::hud_info::BeatmapTexts::default(),
+            interface_scale: 1.0,
             animations: true,
         },
     )
@@ -2294,7 +2307,11 @@ fn holding_quick_retry_restarts_from_the_start() {
     assert_eq!(d.snapshot.retry_progress, 0.0);
     assert_eq!(d.snapshot.restarts, 1);
     assert!(d.session.log().events().is_empty());
-    assert_eq!(d.snapshot.hud, HudValues::default());
+    let fresh = HudValues {
+        bpm: d.snapshot.hud.bpm,
+        ..HudValues::default()
+    };
+    assert_eq!(d.snapshot.hud, fresh);
     let seek = d
         .track
         .commands
@@ -2768,9 +2785,26 @@ fn skinned_hud() -> HudTextures {
 #[test]
 fn a_skinned_hud_animates_and_draws_without_allocating() {
     let registry = Arc::new(FontRegistry::with_builtin());
-    let stable = Builtin::Stable.layout();
+    let mut layout = Builtin::Stable.layout().gameplay;
+    // Lazer's text elements beside them (ADR-0252).
+    let lazer = [
+        "TextElement",
+        "BeatmapAttributeText",
+        "JudgementCounterDisplay",
+        "DefaultRankDisplay",
+        "BPMCounter",
+        "ClicksPerSecondCounter",
+        "BoxElement",
+    ]
+    .map(|class| ComponentKind::Unknown(format!("osu.Game.{class}")));
+    for kind in lazer.into_iter().chain([ComponentKind::UnstableRate]) {
+        layout.push(LayoutElement::new(kind, Anchor::TopLeft, [0.0, 0.0]));
+    }
+    let mut bar = LayoutElement::new(ComponentKind::SongProgress, Anchor::TopLeft, [0.0, 0.0]);
+    bar.properties.insert("style".into(), "argon".into());
+    layout.push(bar);
     let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
-    let mut hud = hud_view(registry, &beatmap(), &stable.gameplay);
+    let mut hud = hud_view(registry, &beatmap(), &layout);
     hud.request_glyphs(&mut glyphs);
     let textures = skinned_hud();
     let mut batch = SpriteBatch::with_capacity(MAX_HUD_SHAPES);
@@ -2791,6 +2825,15 @@ fn a_skinned_hud_animates_and_draws_without_allocating() {
                 accuracy: 1.0 - f64::from(frame) / 1000.0,
                 combo,
                 hits: frame / 3,
+                counts: [frame, frame / 2, frame / 50, frame / 90],
+                rank: {
+                    use slam_osu::scoring::ScoreRank::{A, D, X};
+                    [X, A, D][frame as usize / 150]
+                },
+                unstable_rate: (frame > 20).then(|| f64::from(frame) * 0.7),
+                bpm: 120.0 + f64::from(frame / 40),
+                clicks_per_second: frame % 13,
+                completed: frame > 390,
             };
             snapshot.health = (f64::from(frame % 100) / 100.0).max(0.1);
             snapshot.keys.presses[frame as usize % 4] += u32::from(frame % 3 == 0);
@@ -2840,6 +2883,7 @@ fn accuracy_draws_in_its_own_font() {
             accuracy: 0.5,
             combo: 0,
             hits: 1,
+            ..HudValues::default()
         },
         ..PlaySnapshot::default()
     };
@@ -2889,18 +2933,21 @@ fn hud_updates_and_frames_do_not_allocate() {
             accuracy: 0.987_65,
             combo: 1234,
             hits: 5,
+            ..HudValues::default()
         },
         HudValues {
             score: i64::MAX,
             accuracy: f64::NAN,
             combo: u32::MAX,
             hits: 2,
+            ..HudValues::default()
         },
         HudValues {
             score: -1,
             accuracy: 0.0,
             combo: 0,
             hits: 0,
+            ..HudValues::default()
         },
     ];
     let offsets = [0.0, -1.0, 12.5, 50.0, -50.0];
@@ -4635,8 +4682,11 @@ fn overlay_keys_count_while_playing_and_start_over_on_a_retry() {
     let released = d.key(Z, false);
     d.tick(&[released]);
     assert_eq!(d.snapshot.keys.counts, [2, 0, 0, 0, 2, 0, 0]);
+    // Each press is one click, although the overlay counts it by key and by action.
+    assert_eq!(d.snapshot.hud.clicks_per_second, 2);
     d.hold(None, GRAVE, 300);
     assert_eq!(d.snapshot.restarts, 1);
+    assert_eq!(d.snapshot.hud.clicks_per_second, 0);
     assert_eq!(
         d.snapshot.keys,
         slam_play::key_overlay::KeyValues::default()

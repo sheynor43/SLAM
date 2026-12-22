@@ -1173,16 +1173,31 @@ impl Default for Frame {
 }
 
 /// HUD options (ADR-0109).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct HudSettings {
     /// Id of the active HUD layout: `builtin:*` or a user layout's folder name.
     pub layout: String,
+    /// Size of the hit error meter of the "as in stable" layout, 0.5..=2. Any other layout
+    /// has the meter's size of its own (ADR-0252).
+    pub stable_meter_scale: f32,
+}
+
+impl HudSettings {
+    /// The factor of the meter's size in the active layout.
+    pub fn meter_scale(&self) -> f32 {
+        if self.layout == slam_ui::hud_layout::Builtin::Stable.id() {
+            self.stable_meter_scale
+        } else {
+            1.0
+        }
+    }
 }
 
 impl Default for HudSettings {
     fn default() -> HudSettings {
         HudSettings {
             layout: "builtin:stable".to_owned(),
+            stable_meter_scale: 1.0,
         }
     }
 }

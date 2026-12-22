@@ -1350,6 +1350,9 @@ fn from_table(mut table: Table) -> Loaded {
     {
         settings.hud.layout = now.id().to_owned();
     }
+    let mut meter = f64::from(settings.hud.stable_meter_scale);
+    cx.float(&mut hud, "hud", "stable_meter_scale", &mut meter, 0.5..=2.0);
+    settings.hud.stable_meter_scale = ((meter * 100.0).round() / 100.0) as f32;
     cx.unknown(&hud, "hud");
 
     let mut song_select = cx.section(&mut table, "song_select");

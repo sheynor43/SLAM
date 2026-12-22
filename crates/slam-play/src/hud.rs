@@ -36,9 +36,10 @@ use crate::combo_counter::ComboCounter;
 use crate::fps_counter::FpsLabels;
 use crate::health_bar::{HealthBar, HealthTextures};
 use crate::hit_error::{
-    HitErrorMeter, HitErrorStyle, LAZER_PIXELS_PER_UNIT, MAX_HIT_ERROR_SPRITES, MeterTextures,
-    SpinnerHiding,
+    BarLook, CentreMarker, HitErrorMeter, HitErrorStyle, HitErrorView, LAZER_PIXELS_PER_UNIT,
+    MAX_HIT_ERROR_SPRITES, MeterTextures, SpinnerHiding,
 };
+use crate::hud_info::{ATTRIBUTES, BeatmapTexts, InfoElement, MAX_INFO_SHAPES};
 use crate::key_overlay::{self, KEYS, KeyOverlay, KeyOverlayTextures, KeyStyle};
 use crate::legacy_text::{FontSprites, LegacyFont};
 use crate::menu_overlay::MenuLabels;
@@ -89,7 +90,12 @@ pub const MAX_HIT_ERROR_METERS: usize = 4;
 /// The most shape sprites [`HudView::push_shapes`] writes: per element the song progress's
 /// most, the offset panel, the meters and the counters in skin fonts (two texts each for the
 /// combo).
-pub const MAX_HUD_SHAPES: usize = MAX_HUD_ELEMENTS * MAX_SONG_PROGRESS_SPRITES
+pub const MAX_HUD_SHAPES: usize = MAX_HUD_ELEMENTS
+    * if MAX_SONG_PROGRESS_SPRITES > MAX_INFO_SHAPES {
+        MAX_SONG_PROGRESS_SPRITES
+    } else {
+        MAX_INFO_SHAPES
+    }
     + 1
     + MAX_HIT_ERROR_METERS * MAX_HIT_ERROR_SPRITES
     + MAX_HUD_TEXT_ELEMENTS * 2 * NUMBER_TEXT_LEN;
@@ -136,6 +142,9 @@ pub struct HudLabels {
     pub offset_earlier: String,
     /// The panel's text for a negative offset: objects appear later.
     pub offset_later: String,
+    /// What the beatmap's attributes are called, in the order of lazer's `BeatmapAttribute`
+    /// ([`crate::hud_info::ATTRIBUTE_NAMES`]).
+    pub attributes: [String; ATTRIBUTES],
     /// The pause and fail menus' texts.
     pub menu: MenuLabels,
     /// The FPS counter's texts.
@@ -346,6 +355,8 @@ enum Part {
     SkipButton,
     /// The meter at this index of [`HudView::meters`].
     Meter(usize),
+    /// The element at this index of [`HudView::infos`].
+    Info(usize),
 }
 
 /// A layout element the HUD draws.
@@ -366,6 +377,26 @@ fn meter_style(element: &LayoutElement) -> HitErrorStyle {
     {
         Some("bar") => HitErrorStyle::Bar,
         _ => HitErrorStyle::Legacy,
+    }
+}
+
+/// The bar meter's settings of `element`, named as lazer writes them.
+// From osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/HitErrorMeters/BarHitErrorMeter.cs
+fn bar_look(element: &LayoutElement) -> BarLook {
+    let default = BarLook::default();
+    let get = |key: &str| element.properties.get(key);
+    let flag = |key, default| get(key).and_then(|v| v.as_bool()).unwrap_or(default);
+    BarLook {
+        line_thickness: get("judgement_line_thickness")
+            .and_then(|v| v.as_f64())
+            .map_or(default.line_thickness, |v| (v as f32).clamp(1.0, 8.0)),
+        colour_bar: flag("colour_bar_visibility", default.colour_bar),
+        average: flag("show_moving_average", default.average),
+        centre: match get("centre_marker_style").and_then(|v| v.as_u64()) {
+            Some(0) => CentreMarker::None,
+            Some(2) => CentreMarker::Line,
+            _ => CentreMarker::Circle,
+        },
     }
 }
 
@@ -481,6 +512,11 @@ pub struct HudSetup<'a> {
     /// The key overlay's animation; `None`: the overlay is off and its elements are left
     /// out (ADR-0113).
     pub key_overlay: Option<KeyStyle>,
+    /// What the beatmap texts show (ADR-0252).
+    pub beatmap: &'a BeatmapTexts,
+    /// The interface scale the layout's elements are at already (ADR-0118): a size relative
+    /// to the screen stays relative to it.
+    pub interface_scale: f32,
     /// Whether the counters roll, the combo pops and the health bar eases, bulges and
     /// flashes; off, they show their values at once.
     pub animations: bool,
@@ -495,6 +531,8 @@ pub struct HudView {
     /// The layout's elements the HUD draws, in the layout's order (later on top).
     elements: Vec<Placed>,
     meters: Vec<HitErrorMeter>,
+    infos: Vec<InfoElement>,
+    interface_scale: f32,
     meter_hiding: SpinnerHiding,
     song_progress: SongProgress,
     animations: bool,
@@ -558,6 +596,8 @@ impl HudView {
     pub fn new(registry: Arc<FontRegistry>, labels: &HudLabels, setup: HudSetup<'_>) -> HudView {
         let mut elements = Vec::new();
         let mut meters = Vec::new();
+        let mut infos = Vec::new();
+        let mut context = LayoutContext::new();
         let mut texts = 0;
         for element in setup.layout {
             if elements.len() == MAX_HUD_ELEMENTS {
@@ -584,7 +624,12 @@ impl HudView {
                 continue;
             }
             texts += usize::from(text);
+            let info = InfoElement::new(element, setup.beatmap, &mut context, &registry);
             let part = match element.component {
+                _ if info.is_some() => {
+                    infos.extend(info);
+                    Part::Info(infos.len() - 1)
+                }
                 ComponentKind::Score => Part::Score,
                 ComponentKind::Accuracy => Part::Accuracy,
                 ComponentKind::Combo => Part::Combo,
@@ -593,7 +638,12 @@ impl HudView {
                 ComponentKind::KeyCounter => Part::KeyCounter,
                 ComponentKind::SkipButton => Part::SkipButton,
                 ComponentKind::HitErrorMeter if meters.len() < MAX_HIT_ERROR_METERS => {
-                    meters.push(HitErrorMeter::new(meter_style(element), setup.windows));
+                    meters.push(match meter_style(element) {
+                        HitErrorStyle::Bar => HitErrorMeter::Bar(Box::new(
+                            HitErrorView::new(setup.windows).with_look(bar_look(element)),
+                        )),
+                        style => HitErrorMeter::new(style, setup.windows),
+                    });
                     Part::Meter(meters.len() - 1)
                 }
                 ComponentKind::HitErrorMeter => {
@@ -632,7 +682,7 @@ impl HudView {
         let mut hud = HudView {
             registry,
             family,
-            context: LayoutContext::new(),
+            context,
             frame: Frame {
                 width: 0.0,
                 height: 0.0,
@@ -640,6 +690,8 @@ impl HudView {
             },
             elements,
             meters,
+            infos,
+            interface_scale: setup.interface_scale,
             meter_hiding: setup.meter_hiding.clone(),
             song_progress: setup.song_progress,
             animations: setup.animations,
@@ -731,6 +783,7 @@ impl HudView {
             .iter()
             .chain([&self.skip, &self.slam_skip, &self.skip_hint])
             .chain(&self.warm_offset)
+            .chain(self.infos.iter().flat_map(InfoElement::warm))
             .flat_map(Layout::glyphs)
             .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), slam_text::Glyph::Pending))
             .count()
@@ -838,6 +891,9 @@ impl HudView {
         for meter in &mut self.meters {
             meter.update(&snapshot.hit_errors, snapshot.restarts, time);
         }
+        let (progress, intro) = self.song_progress.at(time);
+        let progress = if intro { 0.0 } else { progress };
+        let times = self.song_progress.times(time);
         // The HUD is not on the gameplay clock.
         let shown = self.time;
         self.time = now_ns as f64 / 1e6;
@@ -848,6 +904,9 @@ impl HudView {
             // A new attempt's counters start at its values.
             self.score_roll = None;
             self.accuracy_roll = None;
+            for info in &mut self.infos {
+                info.restart();
+            }
         }
         if std::mem::take(&mut self.settle) {
             self.health_bar.settle();
@@ -860,6 +919,18 @@ impl HudView {
         self.health_bar
             .update(snapshot.health, snapshot.hud.hits, self.time);
         self.key_overlay.update(&snapshot.keys, self.time);
+        let scale = self.frame.scale;
+        for info in &mut self.infos {
+            info.update(
+                &mut self.context,
+                &self.registry,
+                &snapshot.hud,
+                self.time,
+                scale,
+                self.frame.width / scale / self.interface_scale,
+                (progress, times),
+            );
+        }
         self.skip_anim
             .update(snapshot.skip_available, snapshot.skip_hover, self.time);
         // `TransformCount` at the frame's time, from what the last frame showed.
@@ -931,6 +1002,7 @@ impl HudView {
                 Part::Score | Part::Accuracy | Part::Combo => counter,
                 Part::SkipButton => 0,
                 Part::KeyCounter => KEYS * NUMBER_TEXT_LEN,
+                Part::Info(i) => self.infos[i].max_glyphs(),
                 Part::Health | Part::SongProgress | Part::Meter(_) => 0,
             })
             .sum();
@@ -1012,6 +1084,7 @@ impl HudView {
             }
             Part::SkipButton => [SKIP_BUTTON[0] * scale, SKIP_BUTTON[1] * scale],
             Part::Meter(i) => self.meters[i].size(scale),
+            Part::Info(i) => self.infos[i].size().map(|side| side * scale),
         }
     }
 
@@ -1250,6 +1323,10 @@ impl HudView {
                     };
                     self.song_progress.push(batch, time, scale, disc, ring);
                 }
+                (Part::Info(i), Some(white)) => {
+                    let Some(disc) = textures.disc else { continue };
+                    self.infos[i].push_shapes(batch, scale, disc, white);
+                }
                 (Part::Health, _) if textures.health.is_drawn() => {
                     self.health_bar
                         .push(batch, &textures.health, scale, self.time);
@@ -1417,6 +1494,13 @@ impl HudView {
                         );
                     }
                 }
+                Part::Info(i) => {
+                    for (layout, place, colour) in self.infos[i].texts() {
+                        let run_first = batch.len();
+                        text(batch, layout, [0.0, 0.0], colour);
+                        batch.transform_from(run_first, &place, [1.0; 4]);
+                    }
+                }
                 // The skin's image draws itself; the two fixed styles are drawn below.
                 Part::SkipButton => continue,
                 Part::Health | Part::SongProgress | Part::Meter(_) => continue,
@@ -1558,6 +1642,7 @@ mod tests {
             offset_zero: format!("{OFFSET_PLACEHOLDER} ms"),
             offset_earlier: format!("{OFFSET_PLACEHOLDER} ms (hit objects appear earlier)"),
             offset_later: format!("{OFFSET_PLACEHOLDER} ms (hit objects appear later)"),
+            attributes: Default::default(),
             menu: crate::menu_overlay::tests::labels(),
             fps: crate::fps_counter::tests::labels(),
         }
@@ -1576,6 +1661,8 @@ mod tests {
                 windows: &HitWindows::new(5.0),
                 meter_hiding: &SpinnerHiding::default(),
                 song_progress: SongProgress::default(),
+                beatmap: &BeatmapTexts::default(),
+                interface_scale: 1.0,
                 key_overlay: Some(crate::key_overlay::KeyAnimation::Stable.into()),
                 animations,
             },
@@ -1634,6 +1721,7 @@ mod tests {
                 accuracy: 0.98765,
                 combo: 42,
                 hits: 0,
+                ..HudValues::default()
             },
             -1.0,
         );
@@ -2237,6 +2325,8 @@ mod tests {
                 windows: &HitWindows::new(5.0),
                 meter_hiding: &SpinnerHiding::default(),
                 song_progress: SongProgress::default(),
+                beatmap: &BeatmapTexts::default(),
+                interface_scale: 1.0,
                 key_overlay: None,
                 animations: true,
             },

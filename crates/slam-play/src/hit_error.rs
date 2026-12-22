@@ -242,6 +242,8 @@ const JUDGEMENT_LINE_WIDTH: f32 = 14.0;
 const JUDGEMENT_LINE_THICKNESS: f32 = 4.0;
 const MAX_CONCURRENT_JUDGEMENTS: usize = 50;
 const CENTRE_MARKER_SIZE: f32 = 8.0;
+/// The colour left around the front of the centre line.
+const CENTRE_LINE_BORDER: f32 = 1.5;
 const BAR_HEIGHT: f32 = 200.0;
 const BAR_WIDTH: f32 = 2.0;
 const CHEVRON_SIZE: f32 = 8.0;
@@ -445,9 +447,40 @@ pub struct MeterTextures {
     pub triangle: AtlasRegion,
 }
 
+/// What marks the middle of the bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CentreMarker {
+    None,
+    #[default]
+    Circle,
+    Line,
+}
+
+/// The player's choices for the bar meter (lazer's settings of it).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BarLook {
+    pub line_thickness: f32,
+    pub colour_bar: bool,
+    /// The arrow at the moving average.
+    pub average: bool,
+    pub centre: CentreMarker,
+}
+
+impl Default for BarLook {
+    fn default() -> Self {
+        BarLook {
+            line_thickness: JUDGEMENT_LINE_THICKNESS,
+            colour_bar: true,
+            average: true,
+            centre: CentreMarker::default(),
+        }
+    }
+}
+
 /// The meter of a play on the draw side.
 #[derive(Debug, Clone)]
 pub struct HitErrorView {
+    look: BarLook,
     /// The colour zones from the outside in: Meh, Ok, Great with their windows.
     windows: [(HitResult, f64); 3],
     max_window: f64,
@@ -471,6 +504,7 @@ impl HitErrorView {
         let windows = [HitResult::Meh, HitResult::Ok, HitResult::Great]
             .map(|result| (result, windows.window_for(result)));
         HitErrorView {
+            look: BarLook::default(),
             windows,
             max_window: windows[0].1.max(1.0),
             lines: [JudgementLine::EMPTY; MAX_LINES],
@@ -481,6 +515,11 @@ impl HitErrorView {
             floating_average: 0.0,
             arrow: ArrowMove::CENTRE,
         }
+    }
+
+    /// The same meter with `look`.
+    pub fn with_look(self, look: BarLook) -> Self {
+        HitErrorView { look, ..self }
     }
 
     /// The meter's box in window pixels at `scale` window pixels per lazer HUD pixel:
@@ -617,9 +656,21 @@ impl HitErrorView {
         let middle = BAR_HEIGHT / 2.0;
         let great = colour_for(self.windows[2].0);
 
-        draw.disc([axis, middle], [CENTRE_MARKER_SIZE; 2], great, Blend::Alpha);
+        let line = [JUDGEMENT_LINE_WIDTH, CENTRE_MARKER_SIZE / 3.0];
+        match self.look.centre {
+            CentreMarker::None => {}
+            CentreMarker::Circle => {
+                draw.disc([axis, middle], [CENTRE_MARKER_SIZE; 2], great, Blend::Alpha);
+            }
+            CentreMarker::Line => draw.rect([axis, middle], line, great),
+        }
         // The early bars grow up from the middle, the late ones down.
-        for direction in [-1.0, 1.0] {
+        let sides: &[f32] = if self.look.colour_bar {
+            &[-1.0, 1.0]
+        } else {
+            &[]
+        };
+        for &direction in sides {
             for (i, &(result, window)) in self.windows.iter().enumerate() {
                 let colour = colour_for(result);
                 let length = (window / self.max_window) as f32 * middle;
@@ -651,20 +702,31 @@ impl HitErrorView {
             let colour = colour_for(line.result);
             draw.capsule(
                 [axis, line.position * BAR_HEIGHT],
-                [JUDGEMENT_LINE_WIDTH * pose.width, JUDGEMENT_LINE_THICKNESS],
+                [JUDGEMENT_LINE_WIDTH * pose.width, self.look.line_thickness],
                 Color {
                     a: colour.a * pose.alpha,
                     ..colour
                 },
             );
         }
-        draw.disc(
-            [axis, middle],
-            [CENTRE_MARKER_SIZE / 2.0; 2],
-            darken(great, 0.3),
-            Blend::Alpha,
-        );
-        draw.chevron([CHEVRON_SIZE / 2.0, self.arrow.at(time) * BAR_HEIGHT]);
+        let front = darken(great, 0.3);
+        match self.look.centre {
+            CentreMarker::None => {}
+            CentreMarker::Circle => draw.disc(
+                [axis, middle],
+                [CENTRE_MARKER_SIZE / 2.0; 2],
+                front,
+                Blend::Alpha,
+            ),
+            CentreMarker::Line => draw.rect(
+                [axis, middle],
+                line.map(|side| side - CENTRE_LINE_BORDER),
+                front,
+            ),
+        }
+        if self.look.average {
+            draw.chevron([CHEVRON_SIZE / 2.0, self.arrow.at(time) * BAR_HEIGHT]);
+        }
     }
 }
 
@@ -725,6 +787,12 @@ impl Draw<'_> {
         let disc = self.textures.disc;
         let (centre, size) = (self.place.point(centre), self.place.size(size));
         self.sprite(&disc, disc.uv, centre, size, colour, blend);
+    }
+
+    fn rect(&mut self, centre: [f32; 2], size: [f32; 2], colour: Color) {
+        let white = self.textures.white;
+        let (centre, size) = (self.place.point(centre), self.place.size(size));
+        self.sprite(&white, white.uv, centre, size, colour, Blend::Alpha);
     }
 
     /// A colour bar `BAR_WIDTH` wide on the axis at `x`, from `start` to `start + length` away

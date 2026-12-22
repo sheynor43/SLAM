@@ -17,7 +17,7 @@ use slam_render::Limits;
 use slam_text::FontRegistry;
 use slam_ui::i18n::Localizer;
 
-use crate::hud_layouts::migrate::resolve;
+use crate::hud_layouts::migrate::{resolve, scale_hit_error_meters};
 use crate::hud_layouts::{LayoutId, LayoutStore};
 use crate::play::scene::{PlayScene, PlaySettings, Prepared, prepare};
 use crate::replays::{ReplayBeatmap, ReplayJob};
@@ -83,6 +83,8 @@ pub struct PlayOptions {
     pub positional_hitsounds_level: f32,
     /// Id of the active HUD layout (ADR-0109); resolved on the loader thread.
     pub hud_layout: String,
+    /// The factor of the hit error meters' size ([`crate::settings::HudSettings`]).
+    pub meter_scale: f32,
     /// The in-game interface scale of the HUD (ADR-0118).
     pub game_scale: f32,
     /// The chosen skin's folder (ADR-0051); `None` plays on the default skin.
@@ -366,7 +368,8 @@ fn apply_options(config: &mut LoaderConfig, options: PlayOptions, sample_rate: u
         .hud_layouts
         .as_ref()
         .map(|store| store.with_skin(options.skin.clone()));
-    let layout = resolve(store.as_ref(), &options.hud_layout);
+    let mut layout = resolve(store.as_ref(), &options.hud_layout);
+    scale_hit_error_meters(&mut layout, f64::from(options.meter_scale));
     config.settings.hud_layout = layout.gameplay;
     config.settings.pause_layout = layout.pause;
     config.settings.hud_sprites = config
@@ -623,6 +626,7 @@ mod tests {
             cursor_scheme: slam_ui::theme::ColourScheme::default(),
             positional_hitsounds_level: 0.2,
             hud_layout: "builtin:stable".into(),
+            meter_scale: 1.0,
             game_scale: 1.0,
             skin: None,
             skin_profile: None,

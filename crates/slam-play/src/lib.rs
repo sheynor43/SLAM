@@ -21,6 +21,7 @@ pub mod hit_error;
 pub mod hitsounds;
 pub mod hotkeys;
 pub mod hud;
+pub mod hud_info;
 pub mod input;
 pub mod judgements;
 pub mod key_overlay;

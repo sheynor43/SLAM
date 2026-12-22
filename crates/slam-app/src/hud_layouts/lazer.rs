@@ -22,11 +22,10 @@ const UNITS_PER_PIXEL: f32 = 0.625;
 const MAX_FILE_BYTES: u64 = 4 << 20;
 /// The file a skin exported by lazer names its base in.
 const SKIN_INFO: &str = "skininfo.json";
-/// The hit error meter's style property.
+/// The style property of a hit error meter and a song progress.
 const STYLE: &str = slam_play::hud::METER_STYLE_PROPERTY;
-/// The properties keeping lazer's `Width` and `Height` as written.
-pub const LAZER_WIDTH: &str = "lazer_width";
-pub const LAZER_HEIGHT: &str = "lazer_height";
+// The properties keeping lazer's `Width` and `Height` as written.
+pub use slam_play::hud_info::{LAZER_HEIGHT, LAZER_WIDTH};
 
 /// The layout file of the skin in `skin_dir`, matched without regard to case.
 pub fn find_file(skin_dir: &Path) -> Option<PathBuf> {
@@ -60,7 +59,7 @@ fn anchor(a: LazerAnchor) -> Anchor {
     }
 }
 
-/// The kind a lazer class maps to, the hit error meter style it sets, and the scale lazer
+/// The kind a lazer class maps to, the meter or progress style it sets, and the scale lazer
 /// gives it by default (SLAM's scale 1 is the skin element's own size).
 // Default scales from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacyScoreCounter.cs,
 // LegacyAccuracyCounter.cs, LegacyDefaultComboCounter.cs, LegacyPerformancePointsCounter.cs
@@ -77,9 +76,9 @@ fn component(short_name: &str) -> Option<(ComponentKind, Option<&'static str>, f
         "LegacyHealthDisplay" | "DefaultHealthDisplay" | "ArgonHealthDisplay" => {
             (K::Health, None, 1.0)
         }
-        "LegacySongProgress" | "DefaultSongProgress" | "ArgonSongProgress" => {
-            (K::SongProgress, None, 1.0)
-        }
+        "LegacySongProgress" => (K::SongProgress, None, 1.0),
+        // Both are bars along the screen.
+        "DefaultSongProgress" | "ArgonSongProgress" => (K::SongProgress, Some("argon"), 1.0),
         "LegacyBarHitErrorMeter" => (K::HitErrorMeter, Some("legacy"), 1.0),
         "BarHitErrorMeter" => (K::HitErrorMeter, Some("bar"), 1.0),
         "ColourHitErrorMeter" => (K::HitErrorMeter, Some("colour"), 1.0),

@@ -304,6 +304,9 @@ const CURSOR_SIZE_RANGE: (f64, f64) = (0.1, 2.0);
 /// The range of the menu cursor size slider (ADR-0184).
 const MENU_CURSOR_SIZE_RANGE: (f64, f64) = (0.5, 2.0);
 
+/// The range of the stable layout's meter size slider, in percents.
+const METER_SCALE_PERCENT: (f64, f64) = (50.0, 200.0);
+
 /// The interface scale sliders show percents: this is their step (ADR-0118).
 const UI_SCALE_STEP_PERCENT: f64 = 5.0;
 
@@ -536,6 +539,7 @@ pub enum Row {
     SkinBuilder,
     /// The active HUD layout (ADR-0195): the built-ins, then the player's own.
     HudLayout,
+    HudMeterScale,
     /// Opens the HUD layouts screen (ADR-0195); not in a play.
     HudLayouts,
     BeatmapSkins,
@@ -669,7 +673,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 177] = [
+    pub const ALL: [Row; 178] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -771,6 +775,7 @@ impl Row {
         Row::SkinApplyInPlay,
         Row::SkinBuilder,
         Row::HudLayout,
+        Row::HudMeterScale,
         Row::HudLayouts,
         Row::BeatmapSkins,
         Row::BeatmapSkinOverProfile,
@@ -1041,6 +1046,7 @@ impl Row {
             Row::SkinHotkeysScope => Some("settings-skin-hotkeys-scope-hint"),
             Row::SkinApplyInPlay => Some("settings-skin-apply-in-play-hint"),
             Row::HudLayout => Some("settings-skin-hud-layout-hint"),
+            Row::HudMeterScale => Some("settings-skin-hud-meter-scale-hint"),
             Row::DiscordPresence => Some("settings-feedback-discord-hint"),
             Row::UpdatesChannel => Some("settings-updates-channel-hint"),
             Row::Sensitivity => Some("settings-input-sensitivity-hint"),
@@ -1205,7 +1211,7 @@ impl Row {
             | Row::SkinHotkeyToast
             | Row::SkinApplyInPlay
             | Row::SkinBuilder => "settings-group-skin",
-            Row::HudLayout | Row::HudLayouts => "settings-group-hud",
+            Row::HudLayout | Row::HudMeterScale | Row::HudLayouts => "settings-group-hud",
             Row::BeatmapSkins
             | Row::BeatmapSkinOverProfile
             | Row::BeatmapColours
@@ -1399,6 +1405,7 @@ impl Row {
             | Row::SkinApplyInPlay
             | Row::SkinBuilder
             | Row::HudLayout
+            | Row::HudMeterScale
             | Row::HudLayouts
             | Row::BeatmapSkins
             | Row::BeatmapSkinOverProfile
@@ -1619,6 +1626,7 @@ impl Row {
             Row::SkinApplyInPlay => "settings-skin-apply-in-play",
             Row::SkinBuilder => "settings-skin-builder",
             Row::HudLayout => "settings-skin-hud-layout",
+            Row::HudMeterScale => "settings-skin-hud-meter-scale",
             Row::HudLayouts => "settings-skin-hud-layouts",
             Row::OpenDataFolder => "settings-general-data-folder",
             Row::SongsFolder => "settings-library-songs-folder",
@@ -2591,6 +2599,12 @@ impl Rows {
                 step: 0.01,
                 value: round_to(s.gameplay.cursor_size, 2),
             },
+            Row::HudMeterScale => RowKind::Slider {
+                min: METER_SCALE_PERCENT.0,
+                max: METER_SCALE_PERCENT.1,
+                step: UI_SCALE_STEP_PERCENT,
+                value: (f64::from(s.hud.stable_meter_scale) * 100.0).round(),
+            },
             Row::MenuScale | Row::GameScale | Row::PauseMenuScale => {
                 let scale = match row {
                     Row::MenuScale => s.general.menu_scale,
@@ -3310,6 +3324,12 @@ impl Rows {
                     settings.hud.layout = id;
                 }
             }
+            (Row::HudMeterScale, RowValue::Slider(v)) => {
+                let percent = v
+                    .round()
+                    .clamp(METER_SCALE_PERCENT.0, METER_SCALE_PERCENT.1);
+                settings.hud.stable_meter_scale = (percent / 100.0) as f32;
+            }
             (Row::Intro, RowValue::Toggle(v)) => settings.general.intro = v,
             (Row::DiscordPresence, RowValue::Toggle(v)) => settings.general.discord_presence = v,
             (Row::FileAssociations, RowValue::Toggle(v)) => settings.general.file_associations = v,
@@ -3558,6 +3578,10 @@ impl Rows {
                     {
                         screen.set_slider_range(i, *range.start(), *range.end(), 0.05);
                     }
+                }
+                // Any other layout has the meter's size of its own (ADR-0252).
+                Row::HudMeterScale => {
+                    screen.set_hidden(i, settings.hud.layout != Builtin::Stable.id())
                 }
                 // Without the snap there is no grid to size (ADR-0235).
                 Row::ToolbarGridSize => screen.set_hidden(i, !settings.general.toolbar_grid_snap),
@@ -3853,6 +3877,7 @@ impl Rows {
                     | Row::SongSelectDim
                     | Row::MenuScale
                     | Row::GameScale
+                    | Row::HudMeterScale
                     | Row::PauseMenuScale
                     | Row::PositionalHitsoundsLevel => text("settings-unit-percent"),
                     Row::ToolbarHeight
@@ -5263,6 +5288,22 @@ mod tests {
     }
 
     #[test]
+    fn the_meter_size_belongs_to_the_stable_layout() {
+        let (rows, mut s) = with_skins(&[], None);
+        let row = index(Row::HudMeterScale);
+        rows.apply(&mut s, row, RowValue::Slider(130.0));
+        assert_eq!(s.hud.stable_meter_scale, 1.3);
+        assert_eq!(s.hud.meter_scale(), 1.3);
+        rows.apply(&mut s, row, RowValue::Slider(900.0));
+        assert_eq!(s.hud.stable_meter_scale, 2.0);
+        // Another layout places its meters itself, and the size waits for the stable one.
+        s.hud.layout = "builtin:skin".into();
+        assert_eq!(s.hud.meter_scale(), 1.0);
+        s.hud.layout = "builtin:stable".into();
+        assert_eq!(s.hud.meter_scale(), 2.0);
+    }
+
+    #[test]
     fn the_profile_row_offers_none_and_the_profiles() {
         let (mut rows, mut s) = with_skins(&[], None);
         rows.set_profiles(vec!["Mine".into(), "Other".into()]);
@@ -6216,6 +6257,7 @@ mod tests {
             Row::SkinHotkeysScope,
             Row::SkinApplyInPlay,
             Row::HudLayout,
+            Row::HudMeterScale,
             Row::DiscordPresence,
             Row::UpdatesChannel,
         ];

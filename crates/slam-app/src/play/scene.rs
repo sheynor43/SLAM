@@ -14,6 +14,7 @@ use slam_play::cursor::{CursorScale, CursorView, MAX_CURSOR_SPRITES};
 use slam_play::fail::FailFrame;
 use slam_play::gameplay_sounds::DEFAULT_POSITIONAL_LEVEL;
 use slam_play::hud::OFFSET_PLACEHOLDER;
+use slam_play::hud_info::{ATTRIBUTES, BeatmapTexts};
 use slam_play::judgements::JudgementView;
 use slam_play::resume::MAX_TARGET_SPRITES;
 use slam_play::slider_body::Snaking;
@@ -186,6 +187,65 @@ pub(crate) struct Loaded {
     /// Original map bytes, kept with the play for post-attempt performance calculation.
     pub beatmap_bytes: Vec<u8>,
     pub song_details: String,
+    /// The values of the HUD's beatmap texts (ADR-0252).
+    pub attributes: [String; ATTRIBUTES],
+}
+
+/// The values of lazer's `BeatmapAttribute` for the beatmap `file` of `bytes` played with
+/// `mods`. The star rating and the most pp take a calculation: only with `rating`.
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/Components/BeatmapAttributeText.cs (getValueString)
+fn beatmap_attributes(
+    metadata: &slam_formats::osu::Metadata,
+    beatmap: &Beatmap,
+    mods: &ModSet,
+    bytes: &[u8],
+    rating: bool,
+) -> [String; ATTRIBUTES] {
+    use slam_osu::statistics as stats;
+    let rate = mods.rate().rate;
+    let difficulty = stats::adjusted_display_difficulty(beatmap.difficulty_without_mods, mods);
+    // `0.##`.
+    let short = |v: f32| {
+        // .NET rounds a float's 7 significant digits, halves away from zero.
+        let digits: f64 = format!("{v:.6e}").parse().unwrap_or_default();
+        let text = format!(
+            "{:.2}",
+            slam_play::hud_info::round_shown(digits * 100.0) / 100.0
+        );
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    };
+    // `Math.Round(ms).ToFormattedDuration()`.
+    let ms = (stats::playable_length(&beatmap.hit_objects) / rate).round_ties_even();
+    let seconds = (ms / 1000.0) as u64;
+    let length = match seconds / 3600 {
+        0 => format!("{:02}:{:02}", seconds / 60, seconds % 60),
+        hours => format!("{hours:02}:{:02}:{:02}", seconds / 60 % 60, seconds % 60),
+    };
+    let bpm = 60_000.0 / stats::most_common_beat_length(beatmap);
+    let rating = rating.then(|| {
+        slam_osu::stars::rating_from_bytes(bytes, &slam_osu::stars::RatingMods::of(mods))
+            .inspect_err(|e| tracing::warn!("hud: star rating: {e}"))
+            .ok()
+    });
+    let (stars, pp) = rating.flatten().map_or((0.0, 0.0), |r| (r.stars, r.pp));
+    [
+        short(difficulty.circle_size),
+        short(difficulty.drain_rate),
+        short(difficulty.overall_difficulty),
+        short(difficulty.approach_rate),
+        // Never rounded up to the next whole star.
+        format!("{:.2}", (f64::from(stars) * 100.0).floor() / 100.0),
+        metadata.title.clone(),
+        metadata.artist.clone(),
+        metadata.version.clone(),
+        metadata.creator.clone(),
+        length,
+        // Not known here.
+        String::new(),
+        stats::round_bpm(bpm, rate).to_string(),
+        metadata.source.clone(),
+        format!("{:.0}", pp.round()),
+    ]
 }
 
 pub(crate) fn load(map: &Path, settings: &PlaySettings) -> Result<Loaded, String> {
@@ -214,9 +274,17 @@ pub(crate) fn load(map: &Path, settings: &PlaySettings) -> Result<Loaded, String
             song_details.push_str(m.acronym());
         }
     }
+    let metadata = file.metadata.clone();
     let beatmap = mods
         .playable_beatmap(file)
         .map_err(|e| format!("{}: {e}", map.display()))?;
+    let attributes = beatmap_attributes(
+        &metadata,
+        &beatmap,
+        &mods,
+        &bytes,
+        slam_play::hud_info::needs_rating(&settings.hud_layout),
+    );
     let beatmap_skin = Skin::load_beatmap(dir, &bytes).map_err(|e| format!("beatmap skin: {e}"))?;
     let default_dir = crate::default_skin::dir()?;
     let default = Skin::load_default(&default_dir)
@@ -242,6 +310,7 @@ pub(crate) fn load(map: &Path, settings: &PlaySettings) -> Result<Loaded, String
         beatmap_hash: crate::replays::md5_hex(&bytes),
         beatmap_bytes: bytes,
         song_details,
+        attributes,
     })
 }
 
@@ -274,6 +343,22 @@ pub fn hud_labels(localizer: &Localizer) -> HudLabels {
         offset_zero: text("play-offset"),
         offset_earlier: text("play-offset-earlier"),
         offset_later: text("play-offset-later"),
+        attributes: [
+            text("hud-attribute-circle-size"),
+            text("hud-attribute-hp-drain"),
+            text("hud-attribute-accuracy"),
+            text("hud-attribute-approach-rate"),
+            text("hud-attribute-star-rating"),
+            text("hud-attribute-title"),
+            text("hud-attribute-artist"),
+            text("hud-attribute-difficulty"),
+            text("hud-attribute-creator"),
+            text("hud-attribute-length"),
+            text("hud-attribute-status"),
+            text("hud-attribute-bpm"),
+            text("hud-attribute-source"),
+            text("hud-attribute-max-pp"),
+        ],
         menu: MenuLabels {
             paused: text("play-menu-paused"),
             failed: text("play-menu-failed"),
@@ -527,6 +612,11 @@ pub fn prepare(
             meter_hiding: &slam_play::hit_error::SpinnerHiding::new(beatmap),
             song_progress: slam_play::song_progress::SongProgress::new(beatmap),
             key_overlay: settings.key_overlay,
+            beatmap: &BeatmapTexts {
+                labels: labels.attributes.clone(),
+                values: loaded.attributes,
+            },
+            interface_scale: settings.game_scale,
             animations: settings.hud_animations,
         },
     );

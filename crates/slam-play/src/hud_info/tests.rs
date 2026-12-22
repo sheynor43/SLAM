@@ -1,0 +1,270 @@
+use serde_json::{Value, json};
+use slam_ui::hud_layout::Anchor;
+
+use super::*;
+
+fn element(class: &str, properties: Value) -> LayoutElement {
+    let kind = ComponentKind::Unknown(format!("osu.Game.Some.{class}"));
+    let mut e = LayoutElement::new(kind, Anchor::TopLeft, [0.0, 0.0]);
+    e.properties = properties.as_object().unwrap().clone();
+    e
+}
+
+struct Bench {
+    context: LayoutContext,
+    registry: FontRegistry,
+    texts: BeatmapTexts,
+}
+
+impl Bench {
+    fn new() -> Bench {
+        let mut texts = BeatmapTexts::default();
+        texts.labels[5] = "Title".into();
+        texts.values[5] = "Song".into();
+        texts.values[6] = "Band".into();
+        Bench {
+            context: LayoutContext::new(),
+            registry: FontRegistry::with_builtin(),
+            texts,
+        }
+    }
+
+    fn info(&mut self, e: &LayoutElement) -> InfoElement {
+        InfoElement::new(e, &self.texts, &mut self.context, &self.registry).unwrap()
+    }
+
+    fn update(&mut self, info: &mut InfoElement, values: &HudValues, time: f64) {
+        info.update(
+            &mut self.context,
+            &self.registry,
+            values,
+            time,
+            1.5,
+            1366.0,
+            (0.25, [61_000.0, 5_000.0]),
+        );
+    }
+}
+
+fn shown(info: &InfoElement) -> Vec<&str> {
+    info.runs
+        .iter()
+        .map(|r| r.fixed_text.as_deref().unwrap_or_else(|| r.text.as_str()))
+        .collect()
+}
+
+#[test]
+fn templates_take_labels_values_and_named_attributes() {
+    let texts = Bench::new().texts;
+    let fill = |template: &str| fill_template(template, 5, &texts);
+    assert_eq!(fill("{Label}: {Value}"), "Title: Song");
+    assert_eq!(fill("{Artist} - {Title}"), "Band - Song");
+    // Anything else stays as written.
+    assert_eq!(fill("{Nope} {Value} {"), "{Nope} Song {");
+    assert_eq!(fill("{{Value}}"), "{Song}");
+}
+
+#[test]
+fn only_star_and_pp_texts_need_a_rating() {
+    let needs = |properties| needs_rating(&[element("BeatmapAttributeText", properties)]);
+    assert!(needs(json!({})), "the star rating is the default");
+    assert!(!needs(json!({"attribute": 5, "template": "{Value}"})));
+    assert!(needs(
+        json!({"attribute": 5, "template": "{Value} {MaxPP}"})
+    ));
+    assert!(!needs(json!({"attribute": 4, "template": "{Title}"})));
+}
+
+#[test]
+fn a_text_has_lazers_line_height_and_letters() {
+    let mut bench = Bench::new();
+    let e = element("TextElement", json!({"text": "Ok", "font": 1}));
+    let mut info = bench.info(&e);
+    bench.update(&mut info, &HudValues::default(), 0.0);
+    assert_eq!(info.size()[1], 40.0);
+    assert!(info.size()[0] > 10.0);
+    // The baseline sits where lazer's does whatever the stand-in's line is.
+    let run = &info.runs[0];
+    let baseline = run.position()[1] + run.layout.lines()[0].baseline;
+    assert!((baseline - 0.837 * 40.0 * 1.5).abs() < 1e-3, "{baseline}");
+}
+
+#[test]
+fn judgement_counts_stand_a_cell_and_a_gap_apart() {
+    let mut bench = Bench::new();
+    let e = element(
+        "JudgementCounterDisplay",
+        json!({"show_judgement_names": false}),
+    );
+    let mut info = bench.info(&e);
+    let values = HudValues {
+        counts: [2, 2, 0, 0],
+        ..HudValues::default()
+    };
+    bench.update(&mut info, &values, 0.0);
+    assert_eq!(shown(&info), ["2", "2", "0", "0"]);
+    // On lazer's own picture the counts are 26.3 lazer pixels apart.
+    let step = info.runs[1].at[0] - info.runs[0].at[0];
+    assert!((step - 26.32).abs() < 0.05, "{step}");
+    assert_eq!(info.texts().count(), 4);
+
+    let e = element(
+        "JudgementCounterDisplay",
+        json!({"mode": 3, "show_max_judgement": false}),
+    );
+    let mut misses = bench.info(&e);
+    bench.update(&mut misses, &values, 0.0);
+    // The misses and their name.
+    assert_eq!(misses.texts().count(), 2);
+}
+
+#[test]
+fn a_rank_stays_a_while_and_a_fail_shows_at_once() {
+    let mut bench = Bench::new();
+    let mut info = bench.info(&element("DefaultRankDisplay", json!({})));
+    assert_eq!(info.runs.len(), 1);
+    let rank = |rank| HudValues {
+        rank,
+        ..HudValues::default()
+    };
+    bench.update(&mut info, &rank(ScoreRank::X), 0.0);
+    assert_eq!(shown(&info), ["SS"]);
+    assert_eq!(info.size(), [70.0, 35.0]);
+    bench.update(&mut info, &rank(ScoreRank::A), 1000.0);
+    assert_eq!(shown(&info), ["SS"]);
+    bench.update(&mut info, &rank(ScoreRank::A), 1500.0);
+    assert_eq!(shown(&info), ["A"]);
+    bench.update(&mut info, &rank(ScoreRank::F), 1600.0);
+    assert_eq!(shown(&info), ["F"]);
+    // A new attempt does not start with the last one's.
+    info.restart();
+    bench.update(&mut info, &rank(ScoreRank::X), 1700.0);
+    assert_eq!(shown(&info), ["SS"]);
+    // The last object's rank does not wait.
+    let last = HudValues {
+        completed: true,
+        ..rank(ScoreRank::A)
+    };
+    bench.update(&mut info, &last, 1800.0);
+    assert_eq!(shown(&info), ["A"]);
+}
+
+#[test]
+fn counters_show_whole_numbers_with_their_unit() {
+    let mut bench = Bench::new();
+    let values = HudValues {
+        unstable_rate: Some(98.6),
+        bpm: 179.7,
+        clicks_per_second: 12,
+        ..HudValues::default()
+    };
+    let rate = LayoutElement::new(ComponentKind::UnstableRate, Anchor::TopLeft, [0.0, 0.0]);
+    for (e, wanted) in [
+        (rate, vec!["99", "UR"]),
+        (element("BPMCounter", json!({})), vec!["180", "BPM"]),
+        (
+            element("ClicksPerSecondCounter", json!({})),
+            vec!["12", "clicks", "/sec"],
+        ),
+    ] {
+        let mut info = bench.info(&e);
+        bench.update(&mut info, &values, 0.0);
+        assert_eq!(shown(&info), wanted);
+        assert_eq!(info.size()[1], 16.0);
+    }
+}
+
+#[test]
+fn argons_progress_is_a_bar_of_the_screens_width() {
+    let mut bench = Bench::new();
+    let mut e = LayoutElement::new(ComponentKind::SongProgress, Anchor::TopLeft, [0.0, 0.0]);
+    let not_argon = InfoElement::new(&e, &bench.texts, &mut bench.context, &bench.registry);
+    assert!(not_argon.is_none(), "the pie draws itself");
+    e.properties = json!({"style": "argon", "lazer_width": 0.5, "show_time": false})
+        .as_object()
+        .unwrap()
+        .clone();
+    let mut info = bench.info(&e);
+    bench.update(&mut info, &HudValues::default(), 0.0);
+    assert_eq!(info.size(), [683.0, 20.0]);
+    assert_eq!(info.progress, 0.25);
+    e.properties.insert("show_time".into(), true.into());
+    let mut info = bench.info(&e);
+    bench.update(&mut info, &HudValues::default(), 0.0);
+    assert_eq!(shown(&info), ["1:01", "0:05"]);
+}
+
+#[test]
+fn colours_and_sizes_come_from_lazers_settings() {
+    let mut bench = Bench::new();
+    let e = element(
+        "BoxElement",
+        json!({"accent_colour": "#FF000080", "lazer_width": 100.0, "lazer_height": 0.0}),
+    );
+    let info = bench.info(&e);
+    let Kind::Box { size, colour, .. } = info.kind else {
+        panic!("not a box")
+    };
+    assert_eq!(size, [100.0, 80.0]);
+    assert_eq!((colour.r, colour.g), (1.0, 0.0));
+    assert!((colour.a - 0.502).abs() < 0.001);
+    assert!(
+        InfoElement::new(
+            &element("SpectatorList", json!({})),
+            &bench.texts,
+            &mut bench.context,
+            &bench.registry
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn numbers_round_as_dotnet_shows_them() {
+    // 117 BPM with Double Time.
+    let bpm = 60_000.0 / 512.820512820513 * 1.5;
+    assert!(bpm < 175.5);
+    assert_eq!(round_shown(bpm), 176.0);
+    assert_eq!(round_shown(175.4), 175.0);
+    assert_eq!(round_shown(0.0), 0.0);
+}
+
+#[test]
+fn clock_texts_round_down_before_the_start_too() {
+    let text = |ms| clock_text(ms).as_str().to_owned();
+    assert_eq!(text(61_999.0), "1:01");
+    assert_eq!(text(-500.0), "-0:01");
+    assert_eq!(text(-1500.0), "-0:02");
+}
+
+#[test]
+fn wild_properties_stay_finite_and_short() {
+    let mut bench = Bench::new();
+    let mut e = element(
+        "BoxElement",
+        json!({"lazer_width": 3e38, "lazer_height": -5}),
+    );
+    let mut info = bench.info(&e);
+    bench.update(&mut info, &HudValues::default(), 0.0);
+    assert_eq!(info.size(), [1e5, 80.0]);
+    e = element("TextElement", json!({"text": "я".repeat(5000)}));
+    let info = bench.info(&e);
+    assert_eq!(
+        info.runs[0].fixed_text.as_ref().unwrap().chars().count(),
+        MAX_TEXT
+    );
+    // A window of no size lays nothing out.
+    let mut info = bench.info(&element("BPMCounter", json!({})));
+    let (context, registry) = (&mut bench.context, &bench.registry);
+    let still = (0.0, [0.0, 0.0]);
+    info.update(
+        context,
+        registry,
+        &HudValues::default(),
+        0.0,
+        0.0,
+        f32::NAN,
+        still,
+    );
+    assert_eq!(info.size(), [0.0, 0.0]);
+}

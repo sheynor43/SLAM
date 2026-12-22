@@ -279,6 +279,7 @@ fn hud_layout_defaults_to_stable_and_round_trips() {
     assert_eq!(missing.settings.hud.layout, "builtin:stable");
     let mut s = Settings::default();
     s.hud.layout = "my-hud".into();
+    s.hud.stable_meter_scale = 1.35;
     let text = file::to_toml_string(&s).unwrap();
     assert!(text.contains("[hud]\nlayout = \"my-hud\""), "{text}");
     let loaded = file::from_toml_str(&text);
