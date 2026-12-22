@@ -1278,6 +1278,22 @@ pub struct Theme {
     pub results_header_weight: u16,
     /// Colour of the rank letter of a silver rank (Hidden, Flashlight).
     pub rank_silver: Color,
+    /// The results screen B's entrance (ADR-0248, `storyboard-results.png`), from the
+    /// screen's start: each right card rises over `results_card_ms`, the n-th
+    /// `results_card_stagger_ms` after the one before, from `results_card_delay_ms`.
+    pub results_card_delay_ms: f32,
+    pub results_card_ms: f32,
+    pub results_card_stagger_ms: f32,
+    /// The accuracy ring fills and the numbers count up over `results_fill_ms`, from
+    /// `results_fill_delay_ms`.
+    pub results_fill_delay_ms: f32,
+    pub results_fill_ms: f32,
+    /// The rank letter drops into the ring over `results_rank_ms`, with a flash over
+    /// `results_flash_ms`.
+    pub results_rank_ms: f32,
+    pub results_flash_ms: f32,
+    /// The miss browser opens and closes (ADR-0248).
+    pub results_window_ms: f32,
     /// Height of a settings widget row (toggle, slider, dropdown box, key binding box).
     pub widget_height: f32,
     /// Size of the texts inside widgets.
@@ -2236,6 +2252,14 @@ impl Theme {
             results_column_gap: 48.0,
             results_header_weight: typography::BODY,
             rank_silver: Color::rgb(0.78, 0.82, 0.88),
+            results_card_delay_ms: 120.0,
+            results_card_ms: 420.0,
+            results_card_stagger_ms: 60.0,
+            results_fill_delay_ms: 440.0,
+            results_fill_ms: 900.0,
+            results_rank_ms: 220.0,
+            results_flash_ms: 320.0,
+            results_window_ms: 220.0,
             widget_height: 40.0,
             widget_text_size: typography::LG,
             value_text_size: typography::MD,
@@ -2676,6 +2700,14 @@ impl Theme {
             player_queue_stagger_ms,
             player_part_ms,
             player_remove_ms,
+            results_card_delay_ms,
+            results_card_ms,
+            results_card_stagger_ms,
+            results_fill_delay_ms,
+            results_fill_ms,
+            results_rank_ms,
+            results_flash_ms,
+            results_window_ms,
             loader_fade_ms,
             loader_grow_ms,
             loader_column_ms,

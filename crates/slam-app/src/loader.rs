@@ -3,6 +3,9 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::Sender;
+
+use crate::results_detail::DetailMessage;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -132,27 +135,42 @@ pub enum Trash {
 }
 
 /// Logs and frees `trash`, saving a finished play's replay and score; returns the path of a
-/// replay it saved.
-fn log(trash: Trash, replays: Option<&Path>, scores: Option<&Path>) -> Option<PathBuf> {
+/// replay it saved. A passed attempt's results detail goes to `details` (ADR-0248), also
+/// for Autoplay, which keeps neither a replay nor a score (ADR-0153).
+fn log(
+    trash: Trash,
+    replays: Option<&Path>,
+    scores: Option<&Path>,
+    details: Option<&Sender<DetailMessage>>,
+) -> Option<PathBuf> {
     match trash {
         Trash::Session(session, _beatmap) => log_hit_errors(&session),
-        // Autoplay keeps neither a replay nor a score, as in lazer (ADR-0153).
-        Trash::Replay(job) if !crate::scores::is_kept_play(job.attempt.mods()) => {}
         Trash::Replay(job) => {
-            let replay = match replays {
-                Some(dir) => crate::replays::save(&job, dir),
-                None => {
-                    tracing::warn!("replay not saved: no data folder");
-                    None
+            let kept = crate::scores::is_kept_play(job.attempt.mods());
+            let passed = crate::scores::is_kept(job.attempt.rank());
+            // Only a passed attempt keeps a score or shows the results (ADR-0247, ADR-0248).
+            let analysis = passed.then(|| crate::scores::analysis::Analysis::of(&job));
+            let mut saved = None;
+            let mut recorded = false;
+            if kept {
+                let replay = match replays {
+                    Some(dir) => crate::replays::save(&job, dir),
+                    None => {
+                        tracing::warn!("replay not saved: no data folder");
+                        None
+                    }
+                };
+                saved = replay
+                    .as_ref()
+                    .zip(replays)
+                    .map(|(name, dir)| dir.join(name));
+                // The score of a passed attempt follows its replay (ADR-0125).
+                if let Some(dir) = scores {
+                    recorded = crate::scores::save_passed(&job, replay, dir, analysis.clone());
                 }
-            };
-            let saved = replay
-                .as_ref()
-                .zip(replays)
-                .map(|(name, dir)| dir.join(name));
-            // The score of a passed attempt follows its replay (ADR-0125).
-            if let Some(dir) = scores {
-                crate::scores::save_passed(&job, replay, dir);
+            }
+            if passed && let Some(to) = details {
+                send_detail(&job, analysis.as_ref(), scores, recorded, saved.clone(), to);
             }
             return saved;
         }
@@ -166,6 +184,37 @@ fn log(trash: Trash, replays: Option<&Path>, scores: Option<&Path>) -> Option<Pa
         _ => {}
     }
     None
+}
+
+/// Builds the results detail of `job`'s passed attempt and sends it (ADR-0248).
+fn send_detail(
+    job: &crate::replays::ReplayJob,
+    analysis: Option<&crate::scores::analysis::Analysis>,
+    scores: Option<&Path>,
+    recorded: bool,
+    replay: Option<PathBuf>,
+    to: &Sender<DetailMessage>,
+) {
+    use slam_osu::judgement::HitResult;
+    let attempt = &job.attempt;
+    let records = scores.map_or_else(Vec::new, |dir| {
+        crate::scores::load_top(dir, &job.beatmap.hash, usize::MAX, attempt.profile())
+    });
+    let statistics = attempt.statistics();
+    let detail = crate::results_detail::build(&crate::results_detail::Sources {
+        analysis,
+        map: Some(&job.beatmap.map),
+        slider_breaks: statistics.count(HitResult::LargeTickMiss),
+        miss_count: statistics.count(HitResult::Miss),
+        records: &records,
+        current: recorded.then(|| (crate::scores::date_of(job), attempt.score())),
+        replay_saved: replay.is_some(),
+    });
+    let _ = to.send(DetailMessage {
+        id: job.play_id,
+        detail: Arc::new(detail),
+        replay,
+    });
 }
 
 /// The results screen shows the average and the unstable rate; the median is only here
@@ -188,6 +237,8 @@ pub struct LoaderConfig {
     pub scores: Option<PathBuf>,
     /// Where user HUD layouts live; `None` knows only the built-in ones.
     pub hud_layouts: Option<LayoutStore>,
+    /// Where passed attempts' results details go (ADR-0248); `None` builds none.
+    pub details: Option<Sender<DetailMessage>>,
 }
 
 /// The update thread's end.
@@ -287,9 +338,12 @@ pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTras
             while !flag.load(Ordering::Relaxed) {
                 let mut idle = true;
                 while let Ok(trash) = trash_rx.pop() {
-                    if let Some(path) =
-                        log(trash, config.replays.as_deref(), config.scores.as_deref())
-                    {
+                    if let Some(path) = log(
+                        trash,
+                        config.replays.as_deref(),
+                        config.scores.as_deref(),
+                        config.details.as_ref(),
+                    ) {
                         // Full: the update thread is gone or far behind; no toast then.
                         let _ = saved_tx.push(path);
                     }
@@ -362,7 +416,12 @@ pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTras
             }
             // Replays of the last plays are still saved when the game closes.
             while let Ok(trash) = trash_rx.pop() {
-                log(trash, config.replays.as_deref(), config.scores.as_deref());
+                log(
+                    trash,
+                    config.replays.as_deref(),
+                    config.scores.as_deref(),
+                    None,
+                );
             }
         })?;
     Ok((
@@ -435,6 +494,7 @@ mod tests {
             replays: None,
             scores: None,
             hud_layouts: None,
+            details: None,
         }
     }
 

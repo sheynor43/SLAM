@@ -999,16 +999,18 @@ impl State {
                     None if scene.needs_skin() => {
                         return Err("the skin's ranking images are not usable".to_owned());
                     }
-                    None => self.views.results.push(
-                        &mut self.shapes,
-                        &mut self.text,
-                        &mut self.glyphs,
-                        width,
-                        height,
-                        &snapshot,
-                        Pose::SHOWN,
-                        white,
-                    ),
+                    None => {
+                        self.views.results.push(
+                            &mut self.shapes,
+                            &mut self.text,
+                            &mut self.glyphs,
+                            width,
+                            height,
+                            &snapshot,
+                            Pose::SHOWN,
+                            white,
+                        );
+                    }
                 }
             }
             Scene::Cursor => {
@@ -1242,6 +1244,7 @@ fn sample_results(full_combo: bool, average_text: Option<String>) -> ResultsData
         average_hit_error_text: average_text,
         unstable_rate: Some(98.5),
         extra: slam_ui::results::ResultsExtra::default(),
+        header: Default::default(),
     }
 }
 

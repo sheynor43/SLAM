@@ -11,6 +11,7 @@ mod intro;
 mod loader;
 mod offline;
 pub mod preview;
+mod results;
 mod settings;
 mod song_select;
 
@@ -30,6 +31,7 @@ use crate::play::scene::{self, PlaySettings, Prepared};
 pub use intro::render_intro;
 pub use loader::render_loader;
 use offline::OfflinePlay;
+pub use results::render_results;
 pub use settings::{render_player, render_settings};
 pub use song_select::{render_song_select, render_song_select_variants};
 

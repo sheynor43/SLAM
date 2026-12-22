@@ -587,6 +587,7 @@ fn results_data(id: u64) -> ResultsData {
         average_hit_error_text: None,
         unstable_rate: None,
         extra: slam_ui::results::ResultsExtra::default(),
+        header: Default::default(),
     }
 }
 
@@ -606,8 +607,10 @@ fn in_results() -> (
     s.finish_loading(start, Some(1));
     let end = start + 2 * SETTLE_NS;
     s.leave_play(end, Some(results_data(1)));
-    s.tick(end + SETTLE_NS, &[], &mut snap);
-    (s, snap, producer, end + SETTLE_NS)
+    // Past the screen B's entrance: a press during it only skips it (ADR-0248).
+    let settled = end + SETTLE_NS + 3_000_000_000;
+    s.tick(settled, &[], &mut snap);
+    (s, snap, producer, settled)
 }
 
 #[test]
@@ -685,19 +688,21 @@ fn the_results_buttons_are_clickable() {
         button: MouseButton::Left,
         down: true,
     });
-    let [x, y] = s.results_layout.buttons[0].centre();
+    let board = s.results_layout.board.expect("the screen B");
+    let retry = slam_ui::results::board::BarButton::Retry;
+    let [x, y] = board.buttons[retry as usize].centre();
     s.tick(now + 1, &[mouse(InputKind::MouseMove { x, y })], &mut snap);
     let hovered = snap.layers.iter().flatten().find_map(|l| match &l.view {
-        ScreenView::Results(r) => r.hovered,
+        ScreenView::Results(r) => Some(r.bar_hover(u64::MAX)[retry as usize]),
         _ => None,
     });
-    assert_eq!(hovered, Some(slam_ui::results::ResultsButton::Retry));
+    assert_eq!(hovered, Some(1.0));
     s.tick(now + 2, &[click], &mut snap);
     assert!(s.is_loading());
     assert!(s.take_retry_request());
     s.tick(now + 3, &[key(KEY_ESCAPE)], &mut snap);
 
-    let [x, y] = s.results_layout.buttons[1].centre();
+    let [x, y] = board.buttons[slam_ui::results::board::BarButton::Back as usize].centre();
     s.tick(
         now + 4,
         &[mouse(InputKind::MouseMove { x, y }), click],
@@ -803,6 +808,7 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         replays: Some(dir.join("replays")),
         scores: Some(dir.join("scores")),
         hud_layouts: None,
+        details: None,
     })
     .unwrap();
     let (audio, mixer) = detached_audio();
@@ -3307,7 +3313,7 @@ fn a_listed_score_opens_its_results_and_back_returns_to_the_song_select() {
         player: ScorePlayer::new("Guest"),
     };
     s.tick(SETTLE_NS + 1, &[key(KEY_DOWN)], &mut snap);
-    let nav = s.open_score(&row);
+    let nav = s.open_score(&row, 0);
     assert!(matches!(nav, Some(Nav::Push(AppScreen::Results(_)))));
     let Some(Nav::Push(AppScreen::Results(results))) = nav else {
         unreachable!()
@@ -3338,7 +3344,7 @@ fn an_opened_score_goes_back_and_retries_like_the_results_of_a_play() {
     ));
     s.tick(SETTLE_NS + 1, &[key(KEY_DOWN)], &mut snap);
     let row = slam_ui::song_select::ScoreRow::default();
-    let nav = s.open_score(&row).unwrap();
+    let nav = s.open_score(&row, 0).unwrap();
     s.stack.navigate(nav, SETTLE_NS + 2);
     let now = 3 * SETTLE_NS;
     s.tick(now, &[], &mut snap);

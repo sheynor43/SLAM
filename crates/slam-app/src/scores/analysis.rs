@@ -234,8 +234,9 @@ fn aim_errors(map: &Beatmap, hits: &[slam_play::TimedHit], frames: &[InputFrame]
         .collect()
 }
 
-/// Each spinner's average spin speed in rotations per gameplay minute, counting the cursor's
-/// turn about the spinner's centre only while a button is held (ADR-0248).
+/// Each spinner's average spin speed in rotations per gameplay minute while a button is held:
+/// the cursor's turn about the spinner's centre over the time it was held (ADR-0248); 0 for a
+/// spinner never held.
 fn spinner_rpm(map: &Beatmap, frames: &[InputFrame]) -> Vec<f32> {
     use std::f32::consts::{PI, TAU};
     map.hit_objects
@@ -243,21 +244,18 @@ fn spinner_rpm(map: &Beatmap, frames: &[InputFrame]) -> Vec<f32> {
         .filter(|object| matches!(object.kind, OsuHitObjectKind::Spinner(_)))
         .map(|object| {
             let (start, end) = (object.start_time, object.end_time());
-            let duration = end - start;
-            if duration <= 0.0 {
-                return 0.0;
-            }
             let centre = object.stacked_position();
             let first = frames.partition_point(|f| f.time < start);
             let last = frames.partition_point(|f| f.time <= end);
             let mut turned = 0.0f32;
-            let mut previous: Option<f32> = None;
-            for frame in &frames[first..last] {
+            let mut held_ms = 0.0f64;
+            let mut previous: Option<(f64, f32)> = None;
+            for frame in frames.get(first..last).unwrap_or(&[]) {
                 let held =
                     frame.actions.contains(Actions::LEFT) || frame.actions.contains(Actions::RIGHT);
                 let offset = frame.position - centre;
                 let angle = offset.y.atan2(offset.x);
-                if let (true, Some(before)) = (held, previous) {
+                if let (true, Some((time, before))) = (held, previous) {
                     let mut delta = angle - before;
                     if delta > PI {
                         delta -= TAU;
@@ -265,10 +263,14 @@ fn spinner_rpm(map: &Beatmap, frames: &[InputFrame]) -> Vec<f32> {
                         delta += TAU;
                     }
                     turned += delta.abs();
+                    held_ms += frame.time - time;
                 }
-                previous = held.then_some(angle);
+                previous = held.then_some((frame.time, angle));
             }
-            (f64::from(turned / TAU) / (duration / 60_000.0)) as f32
+            if held_ms <= 0.0 {
+                return 0.0;
+            }
+            (f64::from(turned / TAU) / (held_ms / 60_000.0)) as f32
         })
         .collect()
 }
@@ -477,8 +479,8 @@ mod tests {
             .collect();
         let rpm = spinner_rpm(&map, &frames);
         assert_eq!(rpm.len(), 1);
-        // Five turns in the spinner's second.
-        assert!((rpm[0] - 300.0).abs() < 1.0, "{rpm:?}");
+        // 600 rpm while held; the unheld half does not count.
+        assert!((rpm[0] - 600.0).abs() < 1.0, "{rpm:?}");
     }
 
     #[test]

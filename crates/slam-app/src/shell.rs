@@ -561,6 +561,14 @@ pub struct ShellState {
     play_request: Option<(usize, usize)>,
     /// The `.osu` file of the last play asked for from the song select: what Retry plays.
     last_file: Option<PathBuf>,
+    /// Where the results details come back to (ADR-0248): the loader's for plays, the
+    /// threads' for saved scores.
+    details_tx: std::sync::mpsc::Sender<crate::results_detail::DetailMessage>,
+    details_rx: std::sync::mpsc::Receiver<crate::results_detail::DetailMessage>,
+    /// A play's detail that came before its results screen.
+    pending_detail: Option<(u64, Arc<slam_ui::results::board::ResultsDetail>)>,
+    /// The replay files of the last results screens, by their data's id.
+    results_replays: Vec<(u64, PathBuf)>,
     /// Every results screen's data stays here until a navigation finds this the last
     /// reference: the update tick and the snapshot buffers only change counts, never free.
     held_results: Vec<Arc<ResultsData>>,
@@ -820,6 +828,7 @@ pub struct IntroEvents {
 
 impl ShellState {
     pub fn new(theme: Theme, width: f32, height: f32, pixels_per_point: f32) -> ShellState {
+        let (details_tx, details_rx) = std::sync::mpsc::channel();
         let empty: (Arc<SongList>, Arc<SongFiles>, Arc<str>) =
             (Arc::default(), Arc::from([]), Arc::from(""));
         let mut song_select = SongSelect::new();
@@ -862,6 +871,10 @@ impl ShellState {
             last_title: String::new(),
             last_info: results::PlayInfo::default(),
             held_results: Vec::new(),
+            details_tx,
+            details_rx,
+            pending_detail: None,
+            results_replays: Vec::with_capacity(8),
             retry_request: false,
             viewed_id: u64::MAX,
             track_stop: false,
@@ -1739,7 +1752,7 @@ impl ShellState {
 
     /// The results of the saved score `row` of the selected difficulty, over the song select.
     /// Back returns to it; Retry plays that difficulty, as the results of a play do. Navigation.
-    fn open_score(&mut self, row: &ScoreRow) -> Option<Nav<AppScreen>> {
+    fn open_score(&mut self, row: &ScoreRow, now_ns: u64) -> Option<Nav<AppScreen>> {
         let (set, difficulty) = self.song_select.selected()?;
         let file = self.file(set, difficulty)?.clone();
         let localizer = self.localizer.clone()?;
@@ -1756,20 +1769,77 @@ impl ShellState {
             &crate::local_time::text_at(row.date_ms.div_euclid(1000)),
             &localizer,
         );
-        let screen = Results::new(data);
+        let mut screen = Results::new(data);
+        screen.start(now_ns);
+        self.request_score_detail(self.viewed_id, row, set, difficulty);
         self.held_results.retain(|data| Arc::strong_count(data) > 1);
         self.held_results.push(screen.share());
         Some(Nav::Push(AppScreen::Results(screen)))
     }
 
+    /// Asks for the results detail of the saved score `row` of `set`, `difficulty`
+    /// (ADR-0248): a thread reads its record and the beatmap and sends it back.
+    fn request_score_detail(&mut self, id: u64, row: &ScoreRow, set: usize, difficulty: usize) {
+        let Some(dirs) = Dirs::detect() else {
+            return;
+        };
+        let Some(map) = self.file(set, difficulty).cloned() else {
+            return;
+        };
+        let request = crate::results_detail::ScoreRequest {
+            id,
+            scores: dirs.scores(),
+            replays: Some(dirs.replays()),
+            profile: self.rules,
+            date_ms: row.date_ms,
+            total_score: i64::try_from(row.total_score).unwrap_or(i64::MAX),
+            map,
+        };
+        crate::results_detail::spawn_for_score(request, self.details_tx.clone());
+    }
+
+    /// Where the loader sends the results details of passed plays (ADR-0248).
+    pub fn details_sender(&self) -> std::sync::mpsc::Sender<crate::results_detail::DetailMessage> {
+        self.details_tx.clone()
+    }
+
+    /// Takes the results details built off the update thread (ADR-0248): a screen showing
+    /// their play gets its own; a play's that comes before its screen waits for it.
+    pub fn take_results_details(&mut self) {
+        while let Ok(message) = self.details_rx.try_recv() {
+            let crate::results_detail::DetailMessage { id, detail, replay } = message;
+            if let Some(path) = replay {
+                if self.results_replays.len() >= 8 {
+                    self.results_replays.remove(0);
+                }
+                self.results_replays.push((id, path));
+            }
+            let mut shown = false;
+            for screen in self.stack.iter_mut() {
+                if let AppScreen::Results(results) = screen
+                    && results.data().id == id
+                {
+                    results.set_detail(Arc::clone(&detail));
+                    shown = true;
+                }
+            }
+            if !shown {
+                self.pending_detail = Some((id, detail));
+            }
+        }
+    }
+
     /// The mapper and the star rating of a difficulty of the song select's list.
     fn play_info(&self, set: usize, difficulty: usize) -> results::PlayInfo {
         let row = self.song_select.list().sets.get(set);
+        let diff = row.and_then(|r| r.difficulties.get(difficulty));
         results::PlayInfo {
+            title: row.map(|r| r.title.clone()).unwrap_or_default(),
+            artist: row.map(|r| r.artist.clone()).unwrap_or_default(),
+            version: diff.map(|d| d.version.clone()).unwrap_or_default(),
+            rules: self.rules,
             creator: row.map(|r| r.creator.clone()).unwrap_or_default(),
-            stars: row
-                .and_then(|r| r.difficulties.get(difficulty))
-                .and_then(|d| d.stars),
+            stars: diff.and_then(|d| d.stars),
             difficulty: None,
             rate: 1.0,
         }
@@ -2135,7 +2205,14 @@ impl ShellState {
             // Navigation: the data nobody else holds goes now.
             self.held_results.retain(|data| Arc::strong_count(data) > 1);
             self.navigate_screens(after_play(results), now_ns);
-            if let AppScreen::Results(results) = self.stack.top() {
+            let pending = self.pending_detail.take();
+            if let AppScreen::Results(results) = self.stack.top_mut() {
+                results.start(now_ns);
+                if let Some((id, detail)) = pending
+                    && id == results.data().id
+                {
+                    results.set_detail(detail);
+                }
                 self.held_results.push(results.share());
             }
         }
@@ -4135,7 +4212,7 @@ impl ShellState {
                             self.save_filters();
                             None
                         }
-                        Some(SongSelectAction::OpenScore { row }) => self.open_score(&row),
+                        Some(SongSelectAction::OpenScore { row }) => self.open_score(&row, now_ns),
                         Some(SongSelectAction::Play { set, difficulty }) => {
                             if let Some(file) = self.file(set, difficulty) {
                                 self.last_file = Some(file.clone());
@@ -4170,6 +4247,16 @@ impl ShellState {
                             if !self.loading && self.last_file.is_some() {
                                 self.retry_request = true;
                                 self.set_loading(true);
+                            }
+                            None
+                        }
+                        // The replay file in the file manager (ADR-0248).
+                        Some(ResultsAction::Export) => {
+                            let id = results.data().id;
+                            if let Some((_, path)) =
+                                self.results_replays.iter().find(|(of, _)| *of == id)
+                            {
+                                crate::reveal::reveal(path.clone());
                             }
                             None
                         }
@@ -4949,8 +5036,8 @@ fn results_input(input: ScreenInput) -> Option<ResultsInput> {
             ) =>
         {
             match scroll {
-                SongSelectInput::Up => ResultsInput::Scroll { delta: -1.0 },
-                SongSelectInput::Down => ResultsInput::Scroll { delta: 1.0 },
+                SongSelectInput::Up => ResultsInput::Step { forward: false },
+                SongSelectInput::Down => ResultsInput::Step { forward: true },
                 SongSelectInput::PageUp => ResultsInput::Page { delta: -1.0 },
                 SongSelectInput::PageDown => ResultsInput::Page { delta: 1.0 },
                 SongSelectInput::Home => ResultsInput::Edge { bottom: false },
@@ -5314,6 +5401,7 @@ impl PlayHost {
                 attempt,
                 beatmap: Arc::clone(&game.beatmap),
                 ended: SystemTime::now(),
+                play_id: game.id,
             }));
         }
         if play_over(snapshot.state) {
@@ -5390,6 +5478,7 @@ impl PlayHost {
                 self.loader.free(Trash::Path(older));
             }
         }
+        state.take_results_details();
         self.switch_output();
         let live = !(self.switching || self.no_output);
         self.audio_feed.follow(live.then(|| self.audio.reading()));
@@ -5741,6 +5830,7 @@ impl PlayHost {
             self.win_key.set_blocked(false);
             // The results come from the session before it retires.
             let results = game.session.results().map(|r| {
+                let date = crate::local_time::now_text();
                 results::results_data(
                     game.id,
                     std::mem::take(&mut game.title),
@@ -5750,11 +5840,12 @@ impl PlayHost {
                     results::extra(
                         &game.info,
                         crate::replays::PLAYER_NAME,
-                        &crate::local_time::now_text(),
+                        &date,
                         game.session.health_curve(),
                         game.session.hit_offsets(),
                         &self.localizer,
                     ),
+                    results::header(&game.info, crate::replays::PLAYER_NAME, &date, &game.mods),
                 )
             });
             // The track plays on under the results, as in lazer; a failed command leaves it
@@ -7530,7 +7621,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         }
                         None => {
                             self.results.set_placement(snapshot.results_placement);
-                            self.results.push(
+                            // The miss browser over the screen's texts (ADR-0248).
+                            if let Some((shapes_at, text_at)) = self.results.push(
                                 &mut self.shapes,
                                 &mut self.text,
                                 &mut self.glyphs,
@@ -7539,7 +7631,10 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                 results,
                                 layer.pose,
                                 r.white,
-                            );
+                            ) {
+                                ends[layers] = (shapes_at as u32, text_at as u32, false);
+                                layers += 1;
+                            }
                         }
                     }
                 }
@@ -8991,6 +9086,7 @@ fn run_with<B: render::Backend>(
         replays: Dirs::detect().map(|dirs| dirs.replays()),
         scores: Dirs::detect().map(|dirs| dirs.scores()),
         hud_layouts: Dirs::detect().map(|dirs| crate::hud_layouts::LayoutStore::in_data_dir(&dirs)),
+        details: Some(state.details_sender()),
     })
     .map_err(|e| e.to_string())?;
     let (scene_tx, scene_rx) = rtrb::RingBuffer::<(u64, PlayScene)>::new(2);

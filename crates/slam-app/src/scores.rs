@@ -67,8 +67,13 @@ struct File {
 
 impl Record {
     /// The record of a finished attempt saved at `date_ms` (Unix milliseconds); `replay` is
-    /// its replay file's name.
-    pub fn of(job: &ReplayJob, date_ms: i64, replay: Option<String>) -> Record {
+    /// its replay file's name and `analysis` its analysis (ADR-0247).
+    pub fn of(
+        job: &ReplayJob,
+        date_ms: i64,
+        replay: Option<String>,
+        analysis: Option<Analysis>,
+    ) -> Record {
         let attempt = &job.attempt;
         let statistics = attempt.statistics();
         let maximum = attempt.maximum_statistics();
@@ -93,7 +98,7 @@ impl Record {
             player: crate::replays::PLAYER_NAME.to_owned(),
             replay,
             rules: attempt.profile().name().to_owned(),
-            analysis: Some(Analysis::of(job)),
+            analysis,
         }
     }
 }
@@ -233,22 +238,31 @@ pub fn is_kept(rank: ScoreRank) -> bool {
     rank != ScoreRank::F
 }
 
-/// Saves the score of `job`'s attempt into `dir` if it passed; `replay` is its replay
-/// file's name. Logs the outcome.
-pub fn save_passed(job: &ReplayJob, replay: Option<String>, dir: &Path) {
-    if !is_kept(job.attempt.rank()) {
-        return;
-    }
-    let date = job
-        .ended
+/// When `job`'s attempt was taken, in Unix milliseconds: its record's date.
+pub fn date_of(job: &ReplayJob) -> i64 {
+    job.ended
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-    let record = Record::of(job, date, replay);
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// Saves the score of `job`'s attempt into `dir` if it passed; `replay` is its replay
+/// file's name, `analysis` its analysis. Logs the outcome; whether it saved.
+pub fn save_passed(
+    job: &ReplayJob,
+    replay: Option<String>,
+    dir: &Path,
+    analysis: Option<Analysis>,
+) -> bool {
+    if !is_kept(job.attempt.rank()) {
+        return false;
+    }
+    let record = Record::of(job, date_of(job), replay, analysis);
     if let Err(e) = append(dir, &job.beatmap.hash, record) {
         tracing::warn!("score not saved: {e}");
-        return;
+        return false;
     }
     SCORES_WRITTEN.fetch_add(1, Ordering::Release);
+    true
 }
 
 /// Scores saved since start: the song select reads the selected difficulty's scores again

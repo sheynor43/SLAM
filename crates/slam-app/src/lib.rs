@@ -32,6 +32,7 @@ pub mod playlists;
 pub mod ranking_skin;
 pub mod replay_stats;
 pub mod replays;
+pub mod results_detail;
 pub mod reveal;
 pub mod scores;
 pub mod screenshot;

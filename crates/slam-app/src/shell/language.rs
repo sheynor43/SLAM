@@ -244,6 +244,8 @@ pub fn interface_views(
         back: text("results-back-button"),
         hint: text("results-hint"),
         details_title: text("results-details-title"),
+        board: board_labels(localizer),
+        browser: browser_labels(localizer),
     };
     let fps = crate::play::scene::hud_labels(localizer).fps;
     InterfaceViews {
@@ -664,3 +666,140 @@ impl AppliedLanguage {
 
 #[cfg(test)]
 mod tests;
+
+/// `key` with each named argument replaced by a placeholder the results screen B fills in
+/// (ADR-0248): the first by [`slam_ui::results::pen::ARG1`], the second by `ARG2`.
+fn template(localizer: &Localizer, key: &str, names: &[&str]) -> String {
+    let mut args = slam_ui::i18n::FluentArgs::new();
+    for (name, placeholder) in names.iter().zip(["\u{1}", "\u{2}"]) {
+        args.set(*name, placeholder);
+    }
+    localizer.format(key, Some(&args)).into_owned()
+}
+
+/// The texts of the results screen B (ADR-0248).
+fn board_labels(localizer: &Localizer) -> slam_ui::results::board_view::BoardLabels {
+    let text = |key: &str| localizer.format(key, None).into_owned();
+    let t = |key: &str, names: &[&str]| template(localizer, key, names);
+    slam_ui::results::board_view::BoardLabels {
+        mapped_by: t("results-b-mapped-by", &["mapper"]),
+        played_by: t("results-b-played-by", &["player", "date"]),
+        personal_best: t("results-b-personal-best", &["score", "rank"]),
+        accuracy: text("results-b-accuracy"),
+        max_combo: text("results-b-max-combo"),
+        performance: text("results-b-performance"),
+        breakdown: text("results-b-breakdown"),
+        if_fc: t("results-b-if-fc", &["pp"]),
+        aim: text("results-b-aim"),
+        speed: text("results-b-speed"),
+        accuracy_pp: text("results-b-accuracy-pp"),
+        details: text("results-b-details"),
+        slider_breaks: text("results-b-slider-breaks"),
+        slider_ends: text("results-b-slider-ends"),
+        combo_breaks: text("results-b-combo-breaks"),
+        keys: text("results-b-keys"),
+        aim_error: text("results-b-aim-error"),
+        spinner_speed: text("results-b-spinner-speed"),
+        judgements: text("results-b-judgements"),
+        objects: t("results-b-objects", &["count"]),
+        objects_word: text("results-b-objects-word"),
+        miss: text("results-b-miss"),
+        max_combo_row: text("results-b-max-combo-row"),
+        timing: text("results-b-timing"),
+        early_axis: t("results-b-early-axis", &["ms"]),
+        late_axis: t("results-b-late-axis", &["ms"]),
+        great_window: t("results-b-great-window", &["ms"]),
+        average: text("results-b-average"),
+        early_late: text("results-b-early-late"),
+        unstable_rate: text("results-b-unstable-rate"),
+        hit_error: text("results-b-hit-error"),
+        drift_late: t("results-b-drift-late", &["from", "to"]),
+        drift_early: t("results-b-drift-early", &["from", "to"]),
+        legend_early: text("results-b-legend-early"),
+        legend_late: text("results-b-legend-late"),
+        health: text("results-b-health"),
+        lowest: t("results-b-lowest", &["percent"]),
+        legend_health: text("results-b-legend-health"),
+        legend_slider_break: text("results-b-legend-slider-break"),
+        misses: text("results-b-misses"),
+        browse: text("results-b-browse"),
+        local: text("results-b-local"),
+        local_place: t("results-b-local-place", &["place", "count"]),
+        back: text("results-b-back"),
+        retry: text("results-b-retry"),
+        replay: text("results-b-replay"),
+        export: text("results-b-export"),
+        replay_unavailable: text("results-b-replay-unavailable"),
+        no_detail: text("results-b-no-detail"),
+        loading: text("results-b-loading"),
+        ms: text("results-b-ms"),
+        radii: text("results-b-radii"),
+        rpm: text("results-b-rpm"),
+        reasons: reason_names(localizer),
+    }
+}
+
+fn reason_names(localizer: &Localizer) -> [String; slam_ui::results::misses::MissReason::COUNT] {
+    [
+        "results-reason-no-press",
+        "results-reason-too-early",
+        "results-reason-too-late",
+        "results-reason-off-circle",
+        "results-reason-locked",
+        "results-reason-slider-break",
+        "results-reason-slider-end",
+        "results-reason-spinner",
+    ]
+    .map(|key| localizer.format(key, None).into_owned())
+}
+
+/// The texts of the miss browser (ADR-0248).
+fn browser_labels(localizer: &Localizer) -> slam_ui::results::misses_view::BrowserLabels {
+    let text = |key: &str| localizer.format(key, None).into_owned();
+    let t = |key: &str, names: &[&str]| template(localizer, key, names);
+    slam_ui::results::misses_view::BrowserLabels {
+        title: text("results-misses-title"),
+        kept: text("results-misses-kept"),
+        filter: text("results-misses-filter"),
+        filters: [
+            text("results-misses-filter-all"),
+            text("results-misses-filter-circles"),
+            text("results-misses-filter-sliders"),
+            text("results-misses-filter-spinners"),
+        ],
+        frame_press: t("results-misses-frame-press", &["ms", "numbers"]),
+        frame_target: t("results-misses-frame-target", &["ms", "numbers"]),
+        press_tag: t("results-misses-press-tag", &["timing"]),
+        distance_tag: t("results-misses-distance-tag", &["distance"]),
+        facts: [
+            text("results-misses-fact-time"),
+            text("results-misses-fact-object"),
+            text("results-misses-fact-timing"),
+            text("results-misses-fact-distance"),
+        ],
+        object: t("results-misses-object", &["index", "kind"]),
+        kinds: [
+            text("results-misses-kind-circle"),
+            text("results-misses-kind-slider-head"),
+            text("results-misses-kind-slider-tick"),
+            text("results-misses-kind-slider-end"),
+            text("results-misses-kind-spinner"),
+        ],
+        why: [
+            t("results-misses-why-no-press", &[]),
+            t("results-misses-why-too-early", &["ms", "window"]),
+            t("results-misses-why-too-late", &["ms", "window"]),
+            t("results-misses-why-off-circle", &["distance"]),
+            t("results-misses-why-locked", &[]),
+            t("results-misses-why-slider-break", &["distance"]),
+            t("results-misses-why-slider-end", &[]),
+            t("results-misses-why-spinner", &[]),
+        ],
+        watch_from: text("results-misses-watch-from"),
+        unavailable: text("results-misses-unavailable"),
+        reasons: reason_names(localizer),
+        ms: text("results-b-ms"),
+        radii: text("results-b-radii"),
+        px: text("results-b-px"),
+    }
+}

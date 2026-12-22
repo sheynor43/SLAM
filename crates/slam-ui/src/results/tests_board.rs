@@ -1,0 +1,366 @@
+//! Tests of the screen B's model and the miss browser (ADR-0248).
+
+use super::board::*;
+use super::misses::*;
+use super::{Rank, Results, ResultsInput, ResultsLayout};
+use crate::theme::Theme;
+
+const MS: u64 = 1_000_000;
+
+fn close(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-3
+}
+
+#[test]
+fn the_layout_keeps_the_columns_and_bar_inside_the_window() {
+    let theme = Theme::default();
+    for (w, h) in [
+        (1920.0, 1080.0),
+        (1280.0, 720.0),
+        (1024.0, 768.0),
+        (2560.0, 1080.0),
+    ] {
+        let l = BoardLayout::new(w, h, &theme);
+        let inside = |r: &crate::menu::Rect| {
+            r.x >= 0.0 && r.y >= 0.0 && r.x + r.width <= w + 0.5 && r.y + r.height <= h + 0.5
+        };
+        assert!(inside(&l.left), "{w}x{h}");
+        for card in Card::ALL {
+            let r = l.card(card);
+            assert!(inside(&r), "{card:?} at {w}x{h}");
+            // The cards end above the bar.
+            assert!(r.y + r.height <= l.bar.y, "{card:?} at {w}x{h}");
+            assert!(r.x >= l.left.x + l.left.width, "{card:?} at {w}x{h}");
+        }
+        for b in l.buttons {
+            assert!(l.bar.contains(b.x + 1.0, b.y + 1.0));
+        }
+        for row in l.miss_rows {
+            assert!(row.y + row.height <= l.browse.y + 1.0);
+        }
+    }
+    // At the mockup's size the left column is 600 px wide.
+    let l = BoardLayout::new(1920.0, 1080.0, &theme);
+    assert!(close(l.left.width, 600.0));
+    assert!(close(l.card(Card::Judgements).x, 40.0 + 600.0 + 18.0));
+}
+
+#[test]
+fn the_ring_runs_through_the_rank_colours_and_ends_in_the_ranks() {
+    let theme = Theme::default();
+    let same = |a: slam_render::Color, b: slam_render::Color| {
+        close(a.r, b.r) && close(a.g, b.g) && close(a.b, b.b) && close(a.a, b.a)
+    };
+    assert!(same(
+        ring_colour(0.5, 0.3, Rank::A, &theme),
+        rank_colour(Rank::D, &theme)
+    ));
+    assert!(same(
+        ring_colour(0.85, 0.5, Rank::A, &theme),
+        rank_colour(Rank::B, &theme)
+    ));
+    // Filled: the rank's own colour, even when the accuracy says otherwise (stable).
+    assert!(same(
+        ring_colour(0.85, 1.0, Rank::S, &theme),
+        rank_colour(Rank::S, &theme)
+    ));
+    // Silver ranks take the theme's silver.
+    assert_eq!(rank_colour(Rank::XH, &theme), theme.rank_silver);
+}
+
+#[test]
+fn the_entrance_follows_the_storyboard_and_a_press_skips_it() {
+    let theme = Theme::default();
+    let at = |ms: u64| Entrance::at(0, ms * MS, false, &theme);
+    let start = at(0);
+    assert_eq!(start.fill, 0.0);
+    assert_eq!(start.rank, 0.0);
+    assert!(start.cards.iter().all(|c| *c == 0.0));
+    // Cards rise one after another.
+    let mid = at(300);
+    assert!(mid.cards[0] > mid.cards[5]);
+    // The ring fills before the letter drops.
+    let filling = at(900);
+    assert!(filling.fill > 0.0 && filling.fill < 1.0);
+    assert_eq!(filling.rank, 0.0);
+    let done = at(5_000);
+    assert!(done.done());
+    assert_eq!(done.flash, 0.0);
+    assert_eq!(Entrance::at(0, 1, true, &theme), Entrance::DONE);
+}
+
+#[test]
+fn the_histogram_spans_the_hundreds_window_and_clamps_the_rest() {
+    let timings = [
+        [0.0, -200.0],
+        [0.0, -90.0],
+        [0.0, 0.0],
+        [0.0, 0.1],
+        [0.0, 89.9],
+        [0.0, 500.0],
+    ];
+    let bins = histogram(&timings, 90.0);
+    assert_eq!(bins.iter().sum::<u32>(), 6);
+    assert_eq!(bins[0], 2);
+    assert_eq!(bins[HISTOGRAM_BINS / 2], 2);
+    assert_eq!(bins[HISTOGRAM_BINS - 1], 2);
+    assert_eq!(histogram(&timings, 0.0), [0; HISTOGRAM_BINS]);
+}
+
+#[test]
+fn drift_finds_the_span_furthest_from_the_average() {
+    // Steady at 0 except 40–60 s, 15 ms late.
+    let timings: Vec<_> = (0..120)
+        .map(|i| {
+            let t = f64::from(i) * 1000.0;
+            [
+                t,
+                if (40_000.0..60_000.0).contains(&t) {
+                    15.0
+                } else {
+                    0.0
+                },
+            ]
+        })
+        .collect();
+    let d = drift(&timings, [0.0, 120_000.0]).unwrap();
+    assert!(d.late);
+    assert_eq!((d.from_ms, d.to_ms), (40_000.0, 60_000.0));
+    let steady: Vec<_> = (0..120).map(|i| [f64::from(i) * 1000.0, 1.0]).collect();
+    assert_eq!(drift(&steady, [0.0, 120_000.0]), None);
+}
+
+#[test]
+fn shares_and_clock_texts() {
+    let shares = judgement_shares([252, 18, 3, 7]);
+    assert!(close(shares[0].share, 0.9));
+    assert_eq!(judgement_shares([0; 4])[0].share, 0.0);
+    let mut out = String::new();
+    write_clock(&mut out, 42_315.0, true).unwrap();
+    assert_eq!(out, "0:42.315");
+    out.clear();
+    write_clock(&mut out, 70_000.0, false).unwrap();
+    assert_eq!(out, "1:10");
+}
+
+fn point(time: f64, x: f32, pressed: bool) -> CursorPoint {
+    CursorPoint {
+        time,
+        position: [x, 192.0],
+        held: pressed,
+        pressed,
+    }
+}
+
+fn circle(offset: Option<f64>, judgement: f64, trajectory: Vec<CursorPoint>) -> MissEntry {
+    MissEntry {
+        kind: MissKind::Circle,
+        object: 3,
+        target_ms: 1000.0,
+        judgement_ms: judgement,
+        position: [100.0, 192.0],
+        radius: 10.0,
+        offset,
+        trajectory,
+        neighbours: Vec::new(),
+    }
+}
+
+#[test]
+fn misses_read_why_from_the_press_and_the_cursor() {
+    let meh = 137.0;
+    // Judged at a press 151 ms early.
+    let early = circle(Some(-151.0), 849.0, vec![point(849.0, 103.0, true)]);
+    let f = facts(&early, meh);
+    assert_eq!(f.reason, MissReason::TooEarly);
+    assert_eq!(f.press_offset, Some(-151.0));
+    assert!(close(f.distance.unwrap(), 0.3));
+    // A press in time 1.6 radii off the circle, then the timeout.
+    let off = circle(
+        Some(137.0),
+        1137.0,
+        vec![point(990.0, 110.0, false), point(1018.0, 116.0, true)],
+    );
+    let f = facts(&off, meh);
+    assert_eq!(f.reason, MissReason::OffCircle);
+    assert_eq!(f.press_offset, Some(18.0));
+    assert!(close(f.distance.unwrap(), 1.6));
+    // In time and on the circle: something else held the input.
+    let locked = circle(Some(137.0), 1137.0, vec![point(1010.0, 101.0, true)]);
+    assert_eq!(facts(&locked, meh).reason, MissReason::Locked);
+    // Pressed after the window.
+    let late = circle(Some(137.0), 1137.0, vec![point(1164.0, 105.0, true)]);
+    let f = facts(&late, meh);
+    assert_eq!(f.reason, MissReason::TooLate);
+    assert_eq!(f.press_offset, Some(164.0));
+    // No press at all; the distance is the cursor's at the target.
+    let none = circle(
+        Some(137.0),
+        1137.0,
+        vec![point(900.0, 100.0, false), point(1100.0, 120.0, false)],
+    );
+    let f = facts(&none, meh);
+    assert_eq!(f.reason, MissReason::NoPress);
+    assert!(close(f.distance.unwrap(), 1.0));
+    // Slider parts and spinners are named by their kind.
+    let tick = MissEntry {
+        kind: MissKind::SliderTick,
+        ..none.clone()
+    };
+    assert_eq!(facts(&tick, meh).reason, MissReason::SliderBreak);
+    let spinner = MissEntry {
+        kind: MissKind::Spinner,
+        trajectory: Vec::new(),
+        ..none
+    };
+    let f = facts(&spinner, meh);
+    assert_eq!((f.reason, f.distance), (MissReason::Spinner, None));
+}
+
+fn object(time: f64, number: u32) -> FrameObject {
+    FrameObject {
+        time,
+        position: [0.0, 0.0],
+        radius: 30.0,
+        number,
+        spinner: false,
+    }
+}
+
+#[test]
+fn a_frame_takes_the_neighbours_on_screen_around_the_miss() {
+    let objects = [
+        object(0.0, 1),
+        object(500.0, 2),
+        object(1000.0, 3),
+        object(1400.0, 4),
+        object(3000.0, 5),
+    ];
+    let frame = frame_objects(&objects, 2, 600.0);
+    assert_eq!(
+        frame.iter().map(|o| o.number).collect::<Vec<_>>(),
+        [2, 3, 4]
+    );
+    // Too far apart to be on screen together: the miss alone.
+    let frame = frame_objects(&objects, 4, 600.0);
+    assert_eq!(frame.iter().map(|o| o.number).collect::<Vec<_>>(), [5]);
+    let frame = frame_objects(&objects, 0, 600.0);
+    assert_eq!(frame.iter().map(|o| o.number).collect::<Vec<_>>(), [1, 2]);
+    assert!(frame_objects(&objects, 9, 600.0).is_empty());
+}
+
+fn kinds() -> Vec<MissEntry> {
+    [
+        MissKind::Circle,
+        MissKind::SliderTick,
+        MissKind::Circle,
+        MissKind::Spinner,
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, kind)| MissEntry {
+        kind,
+        target_ms: 1000.0 * (i + 1) as f64,
+        ..circle(None, 0.0, Vec::new())
+    })
+    .collect()
+}
+
+#[test]
+fn the_browser_steps_filters_and_closes() {
+    let theme = Theme::default();
+    let layout = BrowserLayout::new(1920.0, 1080.0, &theme);
+    let misses = kinds();
+    let playable = [0.0, 5000.0];
+    let mut browser = MissBrowser::open(0, 0);
+    browser.input(BrowserInput::Next, &misses, playable, &layout, 1);
+    assert_eq!(browser.selected, 1);
+    browser.input(BrowserInput::Previous, &misses, playable, &layout, 1);
+    browser.input(BrowserInput::Previous, &misses, playable, &layout, 1);
+    assert_eq!(browser.selected, 0);
+    // Circles only: the next one skips the slider tick.
+    browser.input(BrowserInput::NextFilter, &misses, playable, &layout, 1);
+    assert_eq!(browser.filter, MissFilter::Circles);
+    browser.input(BrowserInput::Next, &misses, playable, &layout, 1);
+    assert_eq!(browser.selected, 2);
+    // Spinners only: the selection moves to one that is listed.
+    browser.input(BrowserInput::NextFilter, &misses, playable, &layout, 1);
+    browser.input(BrowserInput::NextFilter, &misses, playable, &layout, 1);
+    assert_eq!(browser.filter, MissFilter::Spinners);
+    assert_eq!(browser.selected, 3);
+    // A press on the timeline picks the miss under it.
+    let tl = layout.timeline;
+    let x = tl.x + timeline_fraction(1000.0, playable) * tl.width;
+    browser.input(
+        BrowserInput::PointerPress {
+            x,
+            y: tl.y + tl.height / 2.0,
+        },
+        &misses,
+        playable,
+        &layout,
+        1,
+    );
+    assert_eq!(browser.selected, 0);
+    let watch = layout.control(BrowserControl::WatchFrom).centre();
+    assert_eq!(
+        browser.input(
+            BrowserInput::PointerPress {
+                x: watch[0],
+                y: watch[1]
+            },
+            &misses,
+            playable,
+            &layout,
+            1
+        ),
+        Some(BrowserAction::WatchUnavailable)
+    );
+    // A press outside the window closes it.
+    assert_eq!(
+        browser.input(
+            BrowserInput::PointerPress { x: 1.0, y: 1.0 },
+            &misses,
+            playable,
+            &layout,
+            5
+        ),
+        Some(BrowserAction::Closed)
+    );
+    assert!(browser.gone(5 + Theme::ns(theme.results_window_ms), &theme));
+}
+
+#[test]
+fn the_screen_skips_its_entrance_on_a_press_then_opens_the_browser() {
+    let theme = Theme::default();
+    let layout = ResultsLayout::new(1920.0, 1080.0, &theme);
+    let board = layout.board.unwrap();
+    let mut screen = Results::new(super::tests::sample_data());
+    screen.start(0);
+    // During the entrance Retry only skips it.
+    assert_eq!(screen.input(ResultsInput::Retry, &layout, MS), None);
+    assert!(screen.snapshot().skipped);
+    let detail = ResultsDetail {
+        misses: kinds(),
+        miss_count: 4,
+        playable: [0.0, 5000.0],
+        hit_windows: [42.0, 90.0, 137.0],
+        ..ResultsDetail::default()
+    };
+    screen.set_detail(std::sync::Arc::new(detail));
+    let [x, y] = board.miss_rows[2].centre();
+    screen.input(ResultsInput::PointerPress { x, y }, &layout, 2 * MS);
+    assert!(screen.browsing());
+    assert_eq!(screen.snapshot().browser.unwrap().selected, 2);
+    // Down steps through the browser, Esc closes it and does not leave the screen.
+    screen.input(ResultsInput::Step { forward: true }, &layout, 3 * MS);
+    assert_eq!(screen.snapshot().browser.unwrap().selected, 3);
+    assert_eq!(screen.input(ResultsInput::Back, &layout, 4 * MS), None);
+    assert!(!screen.browsing());
+    // Once it has gone, Esc leaves.
+    let later = 4 * MS + Theme::ns(theme.results_window_ms) + 1;
+    assert_eq!(
+        screen.input(ResultsInput::Back, &layout, later),
+        Some(super::ResultsAction::Back)
+    );
+}

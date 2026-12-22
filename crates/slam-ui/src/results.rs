@@ -13,6 +13,11 @@ use crate::menu::Rect;
 use crate::theme::Theme;
 use placement::{BlockMap, place_rect, union};
 
+pub mod board;
+pub mod board_view;
+pub mod misses;
+pub mod misses_view;
+mod pen;
 mod placement;
 pub mod stable;
 pub mod view;
@@ -206,6 +211,8 @@ pub struct ResultsData {
     pub unstable_rate: Option<f64>,
     /// What stable's results add (ADR-0161).
     pub extra: ResultsExtra,
+    /// The screen B's header (ADR-0248).
+    pub header: board::ResultsHeader,
 }
 
 /// What stable's results show besides the counts (ADR-0161), already localised.
@@ -364,6 +371,11 @@ impl ResultsButton {
 pub enum ResultsInput {
     Retry,
     Back,
+    /// Up (`forward: false`) or down: a line of the stable look, the miss browser's
+    /// previous or next miss (ADR-0248).
+    Step {
+        forward: bool,
+    },
     PointerMove {
         x: f32,
         y: f32,
@@ -401,6 +413,12 @@ pub struct ResultsMotion {
     pub hover_ns: u64,
     /// How long the scroll eases to its target.
     pub scroll_ns: u64,
+    /// How long the screen B's entrance runs (ADR-0248): a press before then only skips it.
+    pub entrance_ns: u64,
+    /// How long the note under a dimmed button stays.
+    pub notice_ns: u64,
+    /// How long the miss browser takes to open or close.
+    pub window_ns: u64,
 }
 
 impl ResultsMotion {
@@ -410,6 +428,11 @@ impl ResultsMotion {
             overscroll_back_ns: Theme::ns(theme.results_overscroll_back_ms),
             hover_ns: Theme::ns(theme.results_hover_ms),
             scroll_ns: Theme::ns(theme.results_scroll_ms),
+            entrance_ns: Theme::ns(
+                theme.results_fill_delay_ms + theme.results_fill_ms + theme.results_rank_ms,
+            ),
+            notice_ns: 2_500_000_000,
+            window_ns: Theme::ns(theme.results_window_ms),
         }
     }
 }
@@ -470,6 +493,8 @@ impl Overscroll {
 pub enum ResultsAction {
     Retry,
     Back,
+    /// Show the play's replay file in the file manager (ADR-0248).
+    Export,
 }
 
 impl From<ResultsButton> for ResultsAction {
@@ -514,6 +539,10 @@ pub struct ResultsLayout {
     /// What the layout's `results` section does to the parts (ADR-0199): already applied to
     /// the rectangles; the draw side reads the text scale, alpha and visibility from it.
     pub placement: ResultsPlacement,
+    /// The screen B's panels (ADR-0248); `None` in the stable look.
+    pub board: Option<board::BoardLayout>,
+    /// The miss browser's window.
+    pub browser: misses::BrowserLayout,
 }
 
 impl ResultsLayout {
@@ -584,6 +613,8 @@ impl ResultsLayout {
             scroll_area: 0.0,
             motion: ResultsMotion::from_theme(theme),
             placement: ResultsPlacement::default(),
+            board: Some(board::BoardLayout::new(width, height, theme)),
+            browser: misses::BrowserLayout::new(width, height, theme),
         }
     }
 
@@ -637,6 +668,7 @@ impl ResultsLayout {
         self.buttons = [geometry.retry, geometry.back];
         self.place_buttons(width, height);
         self.scroll_area = geometry.scroll_area;
+        self.board = None;
         self
     }
 
@@ -700,6 +732,19 @@ pub struct ResultsSnapshot {
     target: f32,
     overscroll: Overscroll,
     motion: ResultsMotion,
+    /// The screen B's detail, once the application has built it (ADR-0248).
+    pub detail: board::SharedDetail,
+    /// When the screen came in; `None` until the application starts it.
+    pub since_ns: Option<u64>,
+    /// A press skipped the entrance.
+    pub skipped: bool,
+    bar_hover: [Towards; board::BarButton::COUNT],
+    /// The miss row of the card under the pointer.
+    pub miss_hover: Option<usize>,
+    /// The miss browser, while it is open or closing.
+    pub browser: Option<misses::MissBrowser>,
+    /// When the note under a dimmed button appeared.
+    pub notice_since: Option<u64>,
 }
 
 impl ResultsSnapshot {
@@ -713,6 +758,13 @@ impl ResultsSnapshot {
             target: 0.0,
             overscroll: Overscroll::default(),
             motion: ResultsMotion::default(),
+            detail: None,
+            since_ns: None,
+            skipped: false,
+            bar_hover: [Towards::default(); board::BarButton::COUNT],
+            miss_hover: None,
+            browser: None,
+            notice_since: None,
         }
     }
 
@@ -724,9 +776,28 @@ impl ResultsSnapshot {
         self
     }
 
+    /// This snapshot with its entrance done and `detail` built: the screen at rest.
+    pub fn settled(mut self, detail: Option<Arc<board::ResultsDetail>>) -> ResultsSnapshot {
+        self.detail = detail;
+        self.skipped = true;
+        self.since_ns = Some(0);
+        self
+    }
+
     /// How far `button`'s highlight has come at `now_ns`, 0 ..= 1.
     pub fn hover_amount(&self, button: ResultsButton, now_ns: u64) -> f32 {
         self.hover[button as usize].at(now_ns, self.motion.hover_ns, ease_out_quad)
+    }
+
+    /// How far the bar buttons' highlights have come at `now_ns`.
+    pub fn bar_hover(&self, now_ns: u64) -> [f32; board::BarButton::COUNT] {
+        self.bar_hover
+            .map(|h| h.at(now_ns, self.motion.hover_ns, ease_out_quad))
+    }
+
+    /// How visible the note under the dimmed replay button is at `now_ns`.
+    pub fn notice(&self, now_ns: u64) -> f32 {
+        notice(self.notice_since, &self.motion, now_ns)
     }
 
     /// The scroll position at `now_ns`, 0 (top) ..= 1 (bottom of the range), below 0 while
@@ -739,6 +810,21 @@ impl ResultsSnapshot {
     pub fn scroll_target(&self) -> f32 {
         self.target
     }
+}
+
+/// How visible a note that appeared at `since` is: in fast, out at the end of its stay.
+fn notice(since: Option<u64>, motion: &ResultsMotion, now_ns: u64) -> f32 {
+    let Some(since) = since else {
+        return 0.0;
+    };
+    let t = now_ns.saturating_sub(since);
+    let fade = motion.hover_ns.max(1);
+    if t >= motion.notice_ns {
+        return 0.0;
+    }
+    let rise = (t as f32 / fade as f32).min(1.0);
+    let fall = ((motion.notice_ns - t) as f32 / fade as f32).min(1.0);
+    rise.min(fall)
 }
 
 /// The scroll position at `now_ns` of `scroll`, less the pull past the top.
@@ -764,6 +850,14 @@ pub struct Results {
     target: f32,
     overscroll: Overscroll,
     motion: ResultsMotion,
+    detail: board::SharedDetail,
+    since_ns: Option<u64>,
+    skipped: bool,
+    bar_hovered: Option<board::BarButton>,
+    bar_hover: [Towards; board::BarButton::COUNT],
+    miss_hover: Option<usize>,
+    browser: Option<misses::MissBrowser>,
+    notice_since: Option<u64>,
 }
 
 impl Results {
@@ -776,7 +870,34 @@ impl Results {
             target: 0.0,
             overscroll: Overscroll::default(),
             motion: ResultsMotion::default(),
+            detail: None,
+            since_ns: None,
+            skipped: false,
+            bar_hovered: None,
+            bar_hover: [Towards::default(); board::BarButton::COUNT],
+            miss_hover: None,
+            browser: None,
+            notice_since: None,
         }
+    }
+
+    /// Starts the entrance at `now_ns` if it has not started (ADR-0248).
+    pub fn start(&mut self, now_ns: u64) {
+        self.since_ns.get_or_insert(now_ns);
+    }
+
+    /// The screen B's detail, built by the application (ADR-0248).
+    pub fn set_detail(&mut self, detail: Arc<board::ResultsDetail>) {
+        self.detail = Some(detail);
+    }
+
+    pub fn detail(&self) -> Option<&Arc<board::ResultsDetail>> {
+        self.detail.as_ref()
+    }
+
+    /// Whether the miss browser is open.
+    pub fn browsing(&self) -> bool {
+        self.browser.is_some_and(|b| b.closing_since.is_none())
     }
 
     /// A reference to the data, for the application to keep until the next navigation, so
@@ -798,6 +919,13 @@ impl Results {
             target: self.target,
             overscroll: self.overscroll,
             motion: self.motion,
+            detail: self.detail.clone(),
+            since_ns: self.since_ns,
+            skipped: self.skipped,
+            bar_hover: self.bar_hover,
+            miss_hover: self.miss_hover,
+            browser: self.browser,
+            notice_since: self.notice_since,
         }
     }
 
@@ -821,6 +949,125 @@ impl Results {
         }
     }
 
+    /// Whether the entrance is still running at `now_ns` (a press then only skips it).
+    fn entering(&self, now_ns: u64) -> bool {
+        !self.skipped
+            && self
+                .since_ns
+                .is_some_and(|since| now_ns < since.saturating_add(self.motion.entrance_ns))
+    }
+
+    fn misses(&self) -> &[misses::MissEntry] {
+        self.detail.as_deref().map_or(&[], |d| d.misses.as_slice())
+    }
+
+    /// Applies `input` on the screen B (ADR-0248).
+    fn input_board(
+        &mut self,
+        input: ResultsInput,
+        layout: &ResultsLayout,
+        board: &board::BoardLayout,
+        now_ns: u64,
+    ) -> Option<ResultsAction> {
+        // A closing browser lets the screen take the input again once it is gone.
+        if self.browser.is_some_and(|b| {
+            b.closing_since
+                .is_some_and(|since| now_ns >= since.saturating_add(self.motion.window_ns))
+        }) {
+            self.browser = None;
+        }
+        if let Some(mut browser) = self.browser.filter(|b| b.closing_since.is_none()) {
+            let detail = self.detail.clone();
+            let (misses, playable) = detail
+                .as_deref()
+                .map_or((&[][..], [0.0, 0.0]), |d| (d.misses.as_slice(), d.playable));
+            let input = match input {
+                ResultsInput::Back => Some(misses::BrowserInput::Close),
+                ResultsInput::Step { forward: false } => Some(misses::BrowserInput::Previous),
+                ResultsInput::Step { forward: true } => Some(misses::BrowserInput::Next),
+                ResultsInput::Scroll { delta } => Some(misses::BrowserInput::Scroll(delta)),
+                ResultsInput::PointerMove { x, y } => {
+                    Some(misses::BrowserInput::PointerMove { x, y })
+                }
+                ResultsInput::PointerPress { x, y } => {
+                    Some(misses::BrowserInput::PointerPress { x, y })
+                }
+                _ => None,
+            };
+            if let Some(input) = input {
+                let action = browser.input(input, misses, playable, &layout.browser, now_ns);
+                if action == Some(misses::BrowserAction::WatchUnavailable) {
+                    self.notice_since = Some(now_ns);
+                }
+            }
+            self.browser = Some(browser);
+            return None;
+        }
+        let press = matches!(
+            input,
+            ResultsInput::Retry
+                | ResultsInput::Back
+                | ResultsInput::PointerPress { .. }
+                | ResultsInput::Step { .. }
+        );
+        if press && self.entering(now_ns) {
+            self.skipped = true;
+            return None;
+        }
+        match input {
+            ResultsInput::Retry => Some(ResultsAction::Retry),
+            ResultsInput::Back => Some(ResultsAction::Back),
+            ResultsInput::PointerMove { x, y } => {
+                self.point_board(x, y, board, now_ns);
+                None
+            }
+            ResultsInput::PointerPress { x, y } => {
+                self.point_board(x, y, board, now_ns);
+                match board.button_at(x, y) {
+                    Some(board::BarButton::Back) => return Some(ResultsAction::Back),
+                    Some(board::BarButton::Retry) => return Some(ResultsAction::Retry),
+                    Some(board::BarButton::Replay) => {
+                        self.notice_since = Some(now_ns);
+                        return None;
+                    }
+                    Some(board::BarButton::Export) => {
+                        return self
+                            .detail
+                            .as_ref()
+                            .is_some_and(|d| d.replay_saved)
+                            .then_some(ResultsAction::Export);
+                    }
+                    None => {}
+                }
+                let count = self.misses().len().min(board::MISS_ROWS);
+                let row = board.miss_row_at(x, y, count);
+                let browse = !self.misses().is_empty() && board.browse.contains(x, y);
+                if row.is_some() || browse {
+                    self.browser = Some(misses::MissBrowser::open(row.unwrap_or(0), now_ns));
+                }
+                None
+            }
+            ResultsInput::Step { .. }
+            | ResultsInput::Scroll { .. }
+            | ResultsInput::Page { .. }
+            | ResultsInput::Edge { .. } => None,
+        }
+    }
+
+    fn point_board(&mut self, x: f32, y: f32, board: &board::BoardLayout, now_ns: u64) {
+        self.bar_hovered = board.button_at(x, y);
+        for button in board::BarButton::ALL {
+            let to = if self.bar_hovered == Some(button) {
+                1.0
+            } else {
+                0.0
+            };
+            self.bar_hover[button as usize].aim(to, now_ns, self.motion.hover_ns, ease_out_quad);
+        }
+        let count = self.misses().len().min(board::MISS_ROWS);
+        self.miss_hover = board.miss_row_at(x, y, count);
+    }
+
     /// Applies `input` at `now_ns`; `layout` places the buttons for the pointer. Does not
     /// allocate.
     pub fn input(
@@ -830,7 +1077,16 @@ impl Results {
         now_ns: u64,
     ) -> Option<ResultsAction> {
         self.motion = layout.motion;
+        if let Some(board) = layout.board {
+            return self.input_board(input, layout, &board, now_ns);
+        }
         let scrolls = layout.scroll_area > 0.0;
+        let input = match input {
+            ResultsInput::Step { forward } => ResultsInput::Scroll {
+                delta: if forward { 1.0 } else { -1.0 },
+            },
+            other => other,
+        };
         match input {
             ResultsInput::Retry => Some(ResultsAction::Retry),
             ResultsInput::Back => Some(ResultsAction::Back),
@@ -859,12 +1115,16 @@ impl Results {
                 self.scroll_to(if bottom { 1.0 } else { 0.0 }, now_ns);
                 None
             }
-            ResultsInput::Scroll { .. } | ResultsInput::Page { .. } | ResultsInput::Edge { .. } => {
-                None
-            }
+            ResultsInput::Scroll { .. }
+            | ResultsInput::Page { .. }
+            | ResultsInput::Edge { .. }
+            | ResultsInput::Step { .. } => None,
         }
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tests_board;
