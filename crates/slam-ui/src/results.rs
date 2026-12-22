@@ -1058,8 +1058,12 @@ impl Results {
     }
 
     /// Whether the entrance is still running at `now_ns` (a press then only skips it).
+    /// Whether the rank's entrance still plays, so that a press skips it rather than
+    /// acting. A saved score opened from the list plays none (ADR-0249): its first Back
+    /// leaves.
     fn entering(&self, now_ns: u64) -> bool {
         !self.skipped
+            && !self.viewed
             && self
                 .since_ns
                 .is_some_and(|since| now_ns < since.saturating_add(self.motion.entrance_ns))

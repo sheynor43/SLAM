@@ -466,3 +466,17 @@ fn the_preview_zooms_under_the_wheel_pans_and_takes_its_speed_from_the_slider() 
     assert_eq!(browser.playback.speed, 2.0);
     input(&mut browser, BrowserInput::PointerRelease);
 }
+
+#[test]
+fn a_saved_score_opened_from_the_list_leaves_on_the_first_back() {
+    let theme = Theme::default();
+    let layout = ResultsLayout::new(1920.0, 1080.0, &theme);
+    let mut screen = Results::new(super::tests::sample_data());
+    screen.view_saved();
+    screen.start(0);
+    // No rank entrance to skip (ADR-0249): Back leaves at once.
+    assert_eq!(
+        screen.input(ResultsInput::Back, &layout, MS),
+        Some(super::ResultsAction::Back)
+    );
+}

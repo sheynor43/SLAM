@@ -1365,6 +1365,9 @@ pub struct Gameplay {
     /// Gamma of the play's picture (ADR-0246): its colours are raised to 1 / gamma, so
     /// over 1 brightens. [`Gameplay::GAMMA_RANGE`]; 1 draws them as they are.
     pub gamma: f64,
+    /// Whether [`Gameplay::gamma`] may go up to [`Gameplay::GAMMA_EXTENDED_RANGE`]
+    /// (ADR-0249); off keeps it in [`Gameplay::GAMMA_RANGE`].
+    pub extended_gamma: bool,
     /// Beatmap skin textures and configuration (lazer's `BeatmapSkins`): skin elements from the
     /// beatmap's folder. Colours stay under `beatmap_colours`, samples under `beatmap_hitsounds`.
     pub beatmap_skins: bool,
@@ -1445,8 +1448,29 @@ impl Gameplay {
     pub const HOLD_TO_CONFIRM_RANGE: std::ops::RangeInclusive<f64> = 0.0..=500.0;
     /// Where [`Gameplay::gamma`] may be (ADR-0246).
     pub const GAMMA_RANGE: std::ops::RangeInclusive<f64> = 0.5..=2.0;
+    /// Where [`Gameplay::gamma`] may be with [`Gameplay::extended_gamma`] on (ADR-0249).
+    pub const GAMMA_EXTENDED_RANGE: std::ops::RangeInclusive<f64> = 0.5..=10.0;
     /// Step of `hold_to_confirm_ms` on the settings screen.
     pub const HOLD_TO_CONFIRM_STEP: f64 = 50.0;
+}
+
+impl Gameplay {
+    /// Where [`Gameplay::gamma`] may be now: wider with [`Gameplay::extended_gamma`] on.
+    pub fn gamma_range(&self) -> std::ops::RangeInclusive<f64> {
+        if self.extended_gamma {
+            Gameplay::GAMMA_EXTENDED_RANGE
+        } else {
+            Gameplay::GAMMA_RANGE
+        }
+    }
+
+    /// Switches the extended gamma; switched off, a gamma past the usual range comes back
+    /// to its end.
+    pub fn set_extended_gamma(&mut self, on: bool) {
+        self.extended_gamma = on;
+        let range = self.gamma_range();
+        self.gamma = self.gamma.clamp(*range.start(), *range.end());
+    }
 }
 
 impl Default for Gameplay {
@@ -1455,6 +1479,7 @@ impl Default for Gameplay {
             rules: slam_osu::RulesProfile::default(),
             dim: BackgroundSettings::default().dim_level,
             gamma: 1.0,
+            extended_gamma: false,
             beatmap_skins: true,
             beatmap_skin_over_profile: false,
             player_loader: true,

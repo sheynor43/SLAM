@@ -1060,8 +1060,18 @@ fn from_table(mut table: Table) -> Loaded {
         "gameplay",
         "gamma",
         &mut settings.gameplay.gamma,
-        crate::settings::model::Gameplay::GAMMA_RANGE,
+        crate::settings::model::Gameplay::GAMMA_EXTENDED_RANGE,
     );
+    cx.field(
+        &mut gameplay,
+        "gameplay",
+        "extended_gamma",
+        &mut settings.gameplay.extended_gamma,
+        |_| Ok(()),
+    );
+    // A gamma past the usual range counts only with the extended gamma on (ADR-0249).
+    let extended = settings.gameplay.extended_gamma;
+    settings.gameplay.set_extended_gamma(extended);
     cx.field(
         &mut gameplay,
         "gameplay",
