@@ -17,12 +17,19 @@ use super::misses::{
     MissKind, MissReason, TRAIL_MS, facts, timeline_fraction,
 };
 use super::pen::{Pen, fill_template};
+use super::preview::{self, PreviewSource};
 use crate::menu::Rect;
 use crate::menu::view::{Face, Line, Typesetter};
 use crate::settings_screen::icons::Icon;
 use crate::theme::{Theme, faded};
 
 const CAPACITY: usize = 96;
+
+/// The texture the application draws the miss preview into (ADR-0249): it renders the
+/// play around the miss with the skin into a picture the size of the frame, and maps this id
+/// to it.
+pub const PREVIEW_TEXTURE: slam_render::textures::TextureId =
+    slam_render::textures::TextureId(u32::MAX - 7);
 
 /// The browser's localised texts; templates carry [`super::pen::ARG1`] and
 /// [`super::pen::ARG2`].
@@ -55,6 +62,14 @@ pub struct BrowserLabels {
     pub ms: String,
     pub radii: String,
     pub px: String,
+    /// The preview's speeds, in [`preview::SPEEDS`] order (ADR-0249).
+    pub speeds: [String; 3],
+    /// Seconds from the miss: "{ARG1} s".
+    pub seconds: String,
+    /// While the preview is made.
+    pub loading: String,
+    /// Without a replay: only the saved cursor plays.
+    pub cursor_only: String,
 }
 
 fn line() -> Line {
@@ -114,6 +129,13 @@ pub struct BrowserView {
     windows: [Line; 7],
     watch: Line,
     notice: Line,
+    speeds: [Line; 3],
+    status: [Line; 2],
+    /// The preview's time, and the tenth of a second it shows.
+    clock: Line,
+    clock_for: Option<(i64, u32)>,
+    /// The clock's whole seconds and hundredths, written before the template takes them.
+    clock_parts: (String, String),
 }
 
 impl std::fmt::Debug for BrowserView {
@@ -147,6 +169,11 @@ impl BrowserView {
             windows: std::array::from_fn(|_| line()),
             watch: line(),
             notice: line(),
+            speeds: std::array::from_fn(|_| line()),
+            status: std::array::from_fn(|_| line()),
+            clock: line(),
+            clock_for: None,
+            clock_parts: (String::with_capacity(16), String::with_capacity(8)),
         }
     }
 
@@ -175,8 +202,11 @@ impl BrowserView {
             &self.why,
             &self.watch,
             &self.notice,
+            &self.clock,
         ]
         .into_iter()
+        .chain(&self.speeds)
+        .chain(&self.status)
         .chain(&self.numbers)
         .chain(&self.fact_names)
         .chain(&self.fact_values)
@@ -223,6 +253,17 @@ impl BrowserView {
         self.notice.text.clear();
         self.notice.text.push_str(&l.unavailable);
         ts.lay_out_face(&mut self.notice, face(13.5 * s, semi));
+        for (line, label) in self.speeds.iter_mut().zip(&l.speeds) {
+            line.text.clear();
+            line.text.push_str(label);
+            ts.lay_out_face(line, face(13.5 * s, semi));
+        }
+        for (line, label) in self.status.iter_mut().zip([&l.loading, &l.cursor_only]) {
+            line.text.clear();
+            line.text.push_str(label);
+            ts.lay_out_face(line, face(13.0 * s, semi));
+        }
+        self.clock_for = None;
         self.listed.clear();
         self.listed.extend(
             detail
@@ -404,6 +445,33 @@ impl BrowserView {
         }
     }
 
+    /// Lays out the preview's time `at` (ms from the miss) when the tenth it shows changes.
+    fn lay_out_clock(&mut self, at: Option<f64>, s: f32) {
+        let tenths = at.map_or(i64::MIN, |at| (at / 10.0).round() as i64);
+        let key = (tenths, s.to_bits());
+        if self.clock_for == Some(key) {
+            return;
+        }
+        self.clock_for = Some(key);
+        self.clock.text.clear();
+        if let Some(at) = at {
+            let hundredths = (at / 10.0).round() as i64;
+            let sign = match hundredths.signum() {
+                -1 => "\u{2212}",
+                1 => "+",
+                _ => "",
+            };
+            let whole = hundredths.abs() / 100;
+            let (first, second) = &mut self.clock_parts;
+            first.clear();
+            second.clear();
+            let _ = write!(first, "{sign}{whole}");
+            let _ = write!(second, "{:02}", hundredths.abs() % 100);
+            fill_template(&mut self.clock.text, &self.labels.seconds, first, second);
+        }
+        self.ts.lay_out_face(&mut self.clock, face(14.0 * s, 650));
+    }
+
     /// Writes the browser over the screen.
     #[allow(clippy::too_many_arguments)]
     pub fn push(
@@ -429,6 +497,8 @@ impl BrowserView {
         let s = layout.scale;
         self.lay_out_list(detail, browser.filter, s);
         self.lay_out_shown(detail, browser.selected, s);
+        let at = browser.preview_at(now_ns);
+        self.lay_out_clock(at, s);
         let mut pen = Pen {
             shapes,
             text,
@@ -457,7 +527,8 @@ impl BrowserView {
         self.push_header(&mut pen, layout, browser);
         self.push_list(&mut pen, layout, browser, detail);
         if let Some(miss) = detail.misses.get(browser.selected) {
-            self.push_frame(&mut pen, layout, miss, detail);
+            self.push_frame(&mut pen, layout, browser, miss, detail, at, now_ns);
+            self.push_playbar(&mut pen, layout, browser, at);
             self.push_facts(&mut pen, layout, miss, detail);
         }
         self.push_timeline(&mut pen, layout, browser, detail);
@@ -511,10 +582,12 @@ impl BrowserView {
             cy,
             faded(t.text, 0.68),
         );
-        for control in BrowserControl::ALL {
-            if control == BrowserControl::WatchFrom {
-                continue;
-            }
+        for control in [
+            BrowserControl::Filter,
+            BrowserControl::Previous,
+            BrowserControl::Next,
+            BrowserControl::Close,
+        ] {
             let r = layout.control(control);
             let hover = browser.hovered == Some(control);
             pen.rect(&r, if hover { t.bg[3] } else { t.bg[2] }, 10.0);
@@ -537,7 +610,7 @@ impl BrowserView {
                         faded(t.text, pen.alpha),
                     );
                 }
-                BrowserControl::WatchFrom => {}
+                _ => {}
             }
         }
         pen.rect(
@@ -620,17 +693,103 @@ impl BrowserView {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn push_frame(
         &self,
         pen: &mut Pen<'_>,
         layout: &BrowserLayout,
+        browser: &MissBrowser,
         miss: &MissEntry,
         detail: &ResultsDetail,
+        at: Option<f64>,
+        now_ns: u64,
+    ) {
+        let t = *pen.theme;
+        let field = layout.field;
+        pen.rect(&field, Color::rgb(0.047, 0.035, 0.063), 14.0);
+        // The frame fades in when another miss is picked.
+        let alpha = pen.alpha;
+        let fresh = crate::anim::ease_out_cubic(crate::anim::progress(
+            browser.selected_ns,
+            now_ns,
+            Theme::ns(t.results_window_ms),
+        ));
+        pen.alpha = alpha * fresh;
+        if browser.source.ready().is_some() {
+            self.push_preview(pen, layout, miss, at);
+        } else {
+            self.push_diagram(pen, layout, browser, miss, detail, at, now_ns);
+        }
+        pen.alpha = alpha;
+    }
+
+    /// The application's picture of the play around the miss, with the missed object
+    /// marked about its time (ADR-0249).
+    fn push_preview(
+        &self,
+        pen: &mut Pen<'_>,
+        layout: &BrowserLayout,
+        miss: &MissEntry,
+        at: Option<f64>,
     ) {
         let s = pen.s;
         let t = *pen.theme;
         let field = layout.field;
-        pen.rect(&field, Color::rgb(0.047, 0.035, 0.063), 14.0);
+        pen.image(
+            &field,
+            PREVIEW_TEXTURE,
+            slam_render::atlas::UvRect::FULL,
+            Color::WHITE,
+            14.0,
+        );
+        let (origin, scale) = preview::fit(field.width, field.height);
+        let centre = [
+            field.x + origin[0] + miss.position[0] * scale,
+            field.y + origin[1] + miss.position[1] * scale,
+        ];
+        if let Some(at) = at {
+            let near = 1.0 - (at.abs() / 450.0).clamp(0.0, 1.0) as f32;
+            if near > 0.0 {
+                let alpha = pen.alpha;
+                pen.alpha = alpha * near;
+                dashed_ring(
+                    pen,
+                    centre,
+                    miss.radius * scale + 8.0 * s,
+                    2.0 * s,
+                    board::MISS,
+                );
+                pen.alpha = alpha;
+            }
+        }
+        if !self.clock.text.is_empty() {
+            let r = Rect {
+                x: field.x + 14.0 * s,
+                y: field.y + 12.0 * s,
+                width: self.clock.layout.width() + 16.0 * s,
+                height: 24.0 * s,
+            };
+            pen.rect(&r, faded(t.bg[2], 0.9), 6.0);
+            pen.centred(&self.clock, r.centre(), faded(t.text, 0.9));
+        }
+    }
+
+    /// The drawn frame: the objects, the saved cursor and the press. Without a replay the
+    /// saved cursor plays over it; while the picture is made it waits under a spinner.
+    #[allow(clippy::too_many_arguments)]
+    fn push_diagram(
+        &self,
+        pen: &mut Pen<'_>,
+        layout: &BrowserLayout,
+        browser: &MissBrowser,
+        miss: &MissEntry,
+        detail: &ResultsDetail,
+        at: Option<f64>,
+        now_ns: u64,
+    ) {
+        let s = pen.s;
+        let t = *pen.theme;
+        let field = layout.field;
         let meh = detail.hit_windows[2];
         let f = facts(miss, meh);
         let neighbours = frame_of(miss);
@@ -735,12 +894,18 @@ impl BrowserView {
             pen.dot(c, r, mix(board::MISS, t.bg[0], 0.55));
             pen.ring(c, r, 4.0 * s, Color::WHITE);
         }
-        // The cursor's trail up to the press (or the target).
+        // The cursor's trail up to the press (or the target); without a replay up to where
+        // the saved cursor plays.
+        let playing = match browser.source {
+            PreviewSource::Cursor { .. } => at.map(|at| miss.target_ms + at),
+            _ => None,
+        };
+        let trail_end = playing.unwrap_or(press_time);
         let mut previous: Option<[f32; 2]> = None;
         for p in miss
             .trajectory
             .iter()
-            .filter(|p| p.time >= press_time - TRAIL_MS && p.time <= press_time + 0.5)
+            .filter(|p| p.time >= trail_end - TRAIL_MS && p.time <= trail_end + 0.5)
         {
             let at = to_screen(p.position);
             if let Some(before) = previous {
@@ -748,6 +913,13 @@ impl BrowserView {
             }
             pen.dot(at, 2.5 * s, faded(t.text, 0.7));
             previous = Some(at);
+        }
+        if let Some(time) = playing
+            && let Some(cursor) = super::misses::cursor_at(&miss.trajectory, time)
+        {
+            let c = to_screen(cursor);
+            pen.glow(c, 5.0 * s, 10.0 * s, faded(t.primary, 0.5));
+            pen.dot(c, 6.0 * s, Color::WHITE);
         }
         if let Some(press) = f.press_at {
             let at = to_screen(press);
@@ -812,6 +984,132 @@ impl BrowserView {
         };
         pen.rect(&r, faded(t.bg[2], 0.95), 6.0);
         pen.centred(&self.corner, r.centre(), faded(t.text, 0.85));
+        match browser.source {
+            PreviewSource::Loading => {
+                pen.rect(&field, faded(t.bg[0], 0.55), 14.0);
+                let c = field.centre();
+                // A turning arc, a turn a second.
+                let turn = (now_ns % 1_000_000_000) as f32 / 1e9;
+                pen.arc(c, 18.0 * s, 3.0 * s, 0.0, 1.0, faded(t.text, 0.15), false);
+                pen.arc(c, 18.0 * s, 3.0 * s, turn, turn + 0.28, t.primary, false);
+                pen.centred(&self.status[0], [c[0], c[1] + 40.0 * s], faded(t.text, 0.8));
+            }
+            PreviewSource::Cursor { .. } => {
+                let r = Rect {
+                    x: field.x + 14.0 * s,
+                    y: field.y + field.height - 36.0 * s,
+                    width: self.status[1].layout.width() + 16.0 * s,
+                    height: 24.0 * s,
+                };
+                pen.rect(&r, faded(t.bg[2], 0.95), 6.0);
+                pen.centred(&self.status[1], r.centre(), faded(t.text, 0.7));
+            }
+            PreviewSource::Ready { .. } => {}
+        }
+    }
+
+    /// The preview's bar: play and pause, the speeds and the scrub line over the window,
+    /// with the miss in its middle (ADR-0249).
+    fn push_playbar(
+        &self,
+        pen: &mut Pen<'_>,
+        layout: &BrowserLayout,
+        browser: &MissBrowser,
+        at: Option<f64>,
+    ) {
+        let s = pen.s;
+        let t = *pen.theme;
+        let span = browser.source.span();
+        let ink = if span.is_some() {
+            t.text
+        } else {
+            faded(t.text, 0.4)
+        };
+        let play = layout.control(BrowserControl::PlayPause);
+        let hover = |c| browser.hovered == Some(c) && span.is_some();
+        pen.rect(
+            &play,
+            if hover(BrowserControl::PlayPause) {
+                t.bg[3]
+            } else {
+                t.bg[2]
+            },
+            10.0,
+        );
+        let icon = if browser.playback.playing {
+            Icon::Pause
+        } else {
+            Icon::Play
+        };
+        pen.icon(icon, play.centre(), 16.0 * s, ink);
+        for (i, (control, label)) in BrowserControl::SPEEDS
+            .into_iter()
+            .zip(&self.speeds)
+            .enumerate()
+        {
+            let r = layout.control(control);
+            let chosen = browser.playback.speed == i;
+            let fill = if chosen {
+                faded(t.primary, 0.22)
+            } else if hover(control) {
+                t.bg[3]
+            } else {
+                t.bg[2]
+            };
+            pen.rect(&r, fill, 10.0);
+            let colour = if chosen { t.primary } else { faded(ink, 0.75) };
+            pen.centred(label, r.centre(), colour);
+        }
+        let bar = layout.scrub;
+        let cy = bar.y + bar.height / 2.0;
+        let x_of = |ms: f64| bar.x + preview::bar_fraction(ms) * bar.width;
+        let track = |pen: &mut Pen<'_>, from: f32, to: f32, colour: Color| {
+            pen.rect(
+                &Rect {
+                    x: from,
+                    y: cy - 2.0 * s,
+                    width: (to - from).max(0.0),
+                    height: 4.0 * s,
+                },
+                colour,
+                2.0,
+            );
+        };
+        track(pen, bar.x, bar.x + bar.width, t.bg[2]);
+        if let Some(span) = span {
+            track(pen, x_of(span[0]), x_of(span[1]), faded(t.text, 0.22));
+            if let Some(at) = at {
+                track(pen, x_of(span[0]), x_of(at), faded(t.primary, 0.7));
+            }
+        }
+        // The miss in the middle.
+        let mx = x_of(0.0);
+        pen.rect(
+            &Rect {
+                x: mx - 1.5 * s,
+                y: cy - 9.0 * s,
+                width: 3.0 * s,
+                height: 18.0 * s,
+            },
+            board::MISS,
+            1.5,
+        );
+        if let Some(at) = at {
+            let x = x_of(at);
+            let grow = if browser.playback.scrubbing {
+                1.25
+            } else {
+                1.0
+            };
+            pen.glow([x, cy], 5.0 * s * grow, 8.0 * s, faded(t.primary, 0.45));
+            pen.dot([x, cy], 7.0 * s * grow, Color::WHITE);
+        }
+        pen.left(
+            &self.clock,
+            bar.x + bar.width + 14.0 * s,
+            cy,
+            faded(t.text, 0.85),
+        );
     }
 
     fn push_facts(

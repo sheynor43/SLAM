@@ -65,6 +65,32 @@ impl Pen<'_> {
         self.shapes.push_shape(&shape);
     }
 
+    /// `uv` of `texture` over `r`, tinted by `colour`, with rounded corners: the miss
+    /// preview's picture (ADR-0249).
+    pub fn image(
+        &mut self,
+        r: &Rect,
+        texture: slam_render::textures::TextureId,
+        uv: slam_render::atlas::UvRect,
+        colour: Color,
+        radius: f32,
+    ) {
+        if r.width <= 0.0 || r.height <= 0.0 {
+            return;
+        }
+        let shape = Shape {
+            radius: (radius * self.s).min(r.width.min(r.height) / 2.0),
+            ..Shape::new(
+                texture,
+                uv,
+                [r.x, r.y],
+                [r.width, r.height],
+                faded(colour, self.alpha),
+            )
+        };
+        self.shapes.push_shape(&shape);
+    }
+
     /// A rectangle running from `colour` at the top to `bottom` at the bottom.
     pub fn gradient(&mut self, r: &Rect, colour: Color, bottom: Color) {
         if r.width <= 0.0 || r.height <= 0.0 {

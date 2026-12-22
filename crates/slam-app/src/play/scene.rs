@@ -1247,6 +1247,113 @@ impl PlayScene {
         }
     }
 
+    /// Draws `snapshot`, a miss preview's (ADR-0249), into `target` of `size` pixels over
+    /// `clear`: the playfield's objects with the cursor, its trail and its ripples, the
+    /// playfield at `origin` with `scale` pixels per osu!pixel. Without the background,
+    /// the HUD and the menus; targets the surface again after. Does not allocate once the
+    /// batches have room.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_preview<D: Device>(
+        &mut self,
+        r: &mut SceneGpu<D>,
+        device: &mut D,
+        target: &D::RenderTarget,
+        size: Extent,
+        origin: [f32; 2],
+        scale: f32,
+        now_ns: u64,
+        snapshot: &PlaySnapshot,
+        clear: Color,
+    ) {
+        self.uploads.process(device, &mut r.textures);
+        self.glyphs.process(device, &mut r.textures);
+        let textures = self.textures.resolve(&self.uploads);
+        let (width, height) = (size.width as f32, size.height as f32);
+        let layout = PlayfieldLayout::at(Vec2::new(origin[0], origin[1]), scale, [width, height]);
+        self.batch.clear();
+        self.cursor.clear();
+        self.cursor_shapes.clear();
+        self.view.push(
+            &mut self.batch,
+            &mut self.bodies,
+            &layout,
+            snapshot,
+            now_ns,
+            &textures,
+        );
+        self.view
+            .push_cursor(&mut self.cursor, &layout, snapshot, now_ns, None, &textures);
+        self.view.push_ripple_rings(
+            &mut self.cursor_shapes,
+            &layout,
+            snapshot,
+            now_ns,
+            &textures,
+        );
+        if self.cursor_style == CursorStyle::Slam {
+            self.view.push_slam_cursors(
+                &mut self.cursor_shapes,
+                &self.cursor_theme,
+                textures.white,
+            );
+        }
+        device.begin_pass(Some(target), Some(clear));
+        r.renderer.begin_frame();
+        r.shape_renderer.begin_frame();
+        let gpu_textures = &r.textures;
+        let projection = Projection::pixels(size);
+        let texture = |id| gpu_textures.get(id);
+        let _ = r.sliders.begin_frame(device, size);
+        if let Ok(uploaded) = r.renderer.upload(device, &self.batch, &projection, texture) {
+            let mut from = 0;
+            for body in self.bodies.as_slice() {
+                let _ = r.renderer.draw_range(
+                    device,
+                    &uploaded,
+                    &self.batch,
+                    from..body.before_sprite,
+                    texture,
+                );
+                from = body.before_sprite;
+                let Some(Some(buffer)) = r.slider_buffers.get(body.index as usize) else {
+                    continue;
+                };
+                let origin = layout.to_window(body.position);
+                let path = projection
+                    .transformed(&body.transform)
+                    .scaled(layout.scale(), [origin.x, origin.y]);
+                if r.sliders
+                    .draw(
+                        device,
+                        buffer,
+                        &SliderDraw {
+                            projection: &path,
+                            radius: body.radius,
+                            range: body.range,
+                            tint: tint_srgb(body.tint, [1.0; 4]),
+                            gradient: self.view.sliders.visuals.gradient(body.gradient),
+                        },
+                        Some(target),
+                    )
+                    .is_err()
+                {
+                    // A failed prepass may have left its target bound.
+                    device.begin_pass(Some(target), None);
+                }
+            }
+            let _ = r
+                .renderer
+                .draw_range(device, &uploaded, &self.batch, from..u32::MAX, texture);
+        }
+        let _ = r.renderer.draw(device, &self.cursor, &projection, texture);
+        if !self.cursor_shapes.is_empty() {
+            let _ = r
+                .shape_renderer
+                .draw(device, &self.cursor_shapes, &projection, texture);
+        }
+        device.begin_pass(None, None);
+    }
+
     /// The display sizes of the skin's stable pause buttons, if it has them all: stable's
     /// pause menu needs them (ADR-0122).
     pub fn stable_pause_sizes(&self) -> Option<[[f32; 2]; 3]> {

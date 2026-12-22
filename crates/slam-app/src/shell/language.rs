@@ -801,5 +801,13 @@ fn browser_labels(localizer: &Localizer) -> slam_ui::results::misses_view::Brows
         ms: text("results-b-ms"),
         radii: text("results-b-radii"),
         px: text("results-b-px"),
+        speeds: [
+            text("results-misses-speed-quarter"),
+            text("results-misses-speed-half"),
+            text("results-misses-speed-full"),
+        ],
+        seconds: t("results-misses-seconds", &["whole", "hundredths"]),
+        loading: text("results-misses-preview-loading"),
+        cursor_only: text("results-misses-preview-cursor"),
     }
 }

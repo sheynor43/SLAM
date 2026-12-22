@@ -5,6 +5,8 @@
 use crate::menu::Rect;
 use crate::theme::Theme;
 
+use super::preview::{self, Playback, PreviewSource};
+
 /// What was missed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MissKind {
@@ -283,6 +285,13 @@ pub enum BrowserInput {
         x: f32,
         y: f32,
     },
+    PointerRelease,
+    /// Space: plays or pauses the preview (ADR-0249).
+    Toggle,
+    /// Left (`forward: false`) or Right: moves the preview a little and stops it.
+    Nudge {
+        forward: bool,
+    },
 }
 
 /// The browser's controls.
@@ -293,17 +302,37 @@ pub enum BrowserControl {
     Next = 2,
     Close = 3,
     WatchFrom = 4,
+    /// The preview's play and pause (ADR-0249).
+    PlayPause = 5,
+    /// The preview's speeds, [`preview::SPEEDS`] in order.
+    Slow = 6,
+    Half = 7,
+    Full = 8,
 }
 
 impl BrowserControl {
-    pub const COUNT: usize = 5;
+    pub const COUNT: usize = 9;
     pub const ALL: [BrowserControl; BrowserControl::COUNT] = [
         BrowserControl::Filter,
         BrowserControl::Previous,
         BrowserControl::Next,
         BrowserControl::Close,
         BrowserControl::WatchFrom,
+        BrowserControl::PlayPause,
+        BrowserControl::Slow,
+        BrowserControl::Half,
+        BrowserControl::Full,
     ];
+    pub const SPEEDS: [BrowserControl; 3] = [
+        BrowserControl::Slow,
+        BrowserControl::Half,
+        BrowserControl::Full,
+    ];
+
+    /// The speed this control sets, an index into [`preview::SPEEDS`].
+    pub fn speed(self) -> Option<usize> {
+        BrowserControl::SPEEDS.iter().position(|c| *c == self)
+    }
 }
 
 /// Rows the list shows at once at most.
@@ -319,6 +348,8 @@ pub struct BrowserLayout {
     pub row_height: f32,
     pub controls: [Rect; BrowserControl::COUNT],
     pub field: Rect,
+    /// The preview's bar under the frame: its scrub line (ADR-0249).
+    pub scrub: Rect,
     pub facts: [Rect; 4],
     pub why: Rect,
     pub timing: Rect,
@@ -369,14 +400,37 @@ impl BrowserLayout {
         let pane_x = list.x + list_w + 24.0 * s;
         let pane_w = window.x + w - 24.0 * s - pane_x;
         let mut y = list.y + 20.0 * s;
-        let field_h = (470.0 * s).min(h * 0.55);
+        let field_h = (424.0 * s).min(h * 0.5);
         let field = Rect {
             x: pane_x,
             y,
             width: pane_w,
             height: field_h,
         };
-        y += field_h + 14.0 * s;
+        y += field_h + 10.0 * s;
+        // The preview's bar: play, three speeds, the scrub line and its time.
+        let bar_h = 36.0 * s;
+        let play = Rect {
+            x: pane_x,
+            y,
+            width: bar_h,
+            height: bar_h,
+        };
+        let speed_w = 58.0 * s;
+        let speeds: [Rect; 3] = std::array::from_fn(|i| Rect {
+            x: play.x + bar_h + 10.0 * s + i as f32 * (speed_w + 4.0 * s),
+            y,
+            width: speed_w,
+            height: bar_h,
+        });
+        let scrub_x = speeds[2].x + speed_w + 18.0 * s;
+        let scrub = Rect {
+            x: scrub_x,
+            y,
+            width: (pane_x + pane_w - 96.0 * s - scrub_x).max(0.0),
+            height: bar_h,
+        };
+        y += bar_h + 12.0 * s;
         let fact_gap = 10.0 * s;
         let fact_w = (pane_w - 3.0 * fact_gap) / 4.0;
         let facts = std::array::from_fn(|i| Rect {
@@ -418,6 +472,10 @@ impl BrowserLayout {
         controls[BrowserControl::Next as usize] = next;
         controls[BrowserControl::Close as usize] = close;
         controls[BrowserControl::WatchFrom as usize] = watch;
+        controls[BrowserControl::PlayPause as usize] = play;
+        for (control, rect) in BrowserControl::SPEEDS.into_iter().zip(speeds) {
+            controls[control as usize] = rect;
+        }
         BrowserLayout {
             scale: s,
             window,
@@ -426,6 +484,7 @@ impl BrowserLayout {
             row_height,
             controls,
             field,
+            scrub,
             facts,
             why,
             timing,
@@ -467,6 +526,11 @@ pub struct MissBrowser {
     pub since_ns: u64,
     pub closing_since: Option<u64>,
     pub hovered: Option<BrowserControl>,
+    /// Where the shown miss's preview comes from (ADR-0249): the application sets it.
+    pub source: PreviewSource,
+    pub playback: Playback,
+    /// When the shown miss was chosen: its frame fades in from then.
+    pub selected_ns: u64,
 }
 
 impl MissBrowser {
@@ -478,7 +542,44 @@ impl MissBrowser {
             since_ns: now_ns,
             closing_since: None,
             hovered: None,
+            source: PreviewSource::Loading,
+            playback: Playback::new(now_ns),
+            selected_ns: now_ns,
         }
+    }
+
+    /// Shows miss `index`: its preview starts over and waits for its picture.
+    fn select(&mut self, index: usize, now_ns: u64) {
+        if index == self.selected {
+            return;
+        }
+        self.selected = index;
+        self.selected_ns = now_ns;
+        self.source = PreviewSource::Loading;
+        let speed = self.playback.speed;
+        self.playback = Playback::new(now_ns);
+        self.playback.speed = speed;
+    }
+
+    /// Sets where the shown miss's preview comes from; a new span starts it again.
+    pub fn set_source(&mut self, source: PreviewSource, now_ns: u64) {
+        if self.source == source {
+            return;
+        }
+        let respan = self.source.span() != source.span();
+        self.source = source;
+        if respan {
+            let speed = self.playback.speed;
+            self.playback = Playback::new(now_ns);
+            self.playback.speed = speed;
+        }
+    }
+
+    /// Where the preview is at `now_ns`, ms from the miss, once it has a span.
+    pub fn preview_at(&self, now_ns: u64) -> Option<f64> {
+        self.source
+            .span()
+            .map(|span| self.playback.at(now_ns, span))
     }
 
     /// The listed misses: indices into `misses`.
@@ -508,7 +609,7 @@ impl MissBrowser {
             .is_some_and(|since| now_ns >= since.saturating_add(Theme::ns(theme.results_window_ms)))
     }
 
-    fn step(&mut self, misses: &[MissEntry], forward: bool) {
+    fn step(&mut self, misses: &[MissEntry], forward: bool, now_ns: u64) {
         let count = self.listed(misses).count();
         if count == 0 {
             return;
@@ -520,7 +621,7 @@ impl MissBrowser {
             (Some(at), false) => at.saturating_sub(1),
         };
         if let Some(index) = self.listed(misses).nth(next) {
-            self.selected = index;
+            self.select(index, now_ns);
         }
         self.keep_in_view(next);
     }
@@ -549,8 +650,29 @@ impl MissBrowser {
             return None;
         }
         match input {
-            BrowserInput::Previous => self.step(misses, false),
-            BrowserInput::Next => self.step(misses, true),
+            BrowserInput::Previous => self.step(misses, false, now_ns),
+            BrowserInput::Next => self.step(misses, true, now_ns),
+            BrowserInput::Toggle => {
+                if let Some(span) = self.source.span() {
+                    self.playback.toggle(now_ns, span);
+                }
+            }
+            BrowserInput::Nudge { forward } => {
+                if let Some(span) = self.source.span() {
+                    let delta = if forward {
+                        preview::NUDGE_MS
+                    } else {
+                        -preview::NUDGE_MS
+                    };
+                    self.playback.nudge(delta, now_ns, span);
+                }
+            }
+            BrowserInput::PointerRelease => {
+                if self.playback.scrubbing {
+                    self.playback.scrubbing = false;
+                    self.playback.anchor_ns = now_ns;
+                }
+            }
             BrowserInput::Close => {
                 self.closing_since = Some(now_ns);
                 return Some(BrowserAction::Closed);
@@ -563,7 +685,7 @@ impl MissBrowser {
                         .filter
                         .keeps(misses[self.selected.min(misses.len() - 1)].kind)
                 {
-                    self.selected = first;
+                    self.select(first, now_ns);
                 }
             }
             BrowserInput::Scroll(delta) => {
@@ -575,6 +697,16 @@ impl MissBrowser {
                 self.hovered = BrowserControl::ALL
                     .into_iter()
                     .find(|c| layout.control(*c).contains(x, y));
+                if self.playback.scrubbing
+                    && let Some(span) = self.source.span()
+                {
+                    let at = preview::scrub_at(
+                        layout.scrub,
+                        x,
+                        [-preview::WINDOW_MS, preview::WINDOW_MS],
+                    );
+                    self.playback.seek(at, now_ns, span);
+                }
             }
             BrowserInput::PointerPress { x, y } => {
                 if !layout.window.contains(x, y) {
@@ -591,16 +723,36 @@ impl MissBrowser {
                         BrowserControl::Next => BrowserInput::Next,
                         BrowserControl::Close => BrowserInput::Close,
                         BrowserControl::WatchFrom => return Some(BrowserAction::WatchUnavailable),
+                        BrowserControl::PlayPause => BrowserInput::Toggle,
+                        BrowserControl::Slow | BrowserControl::Half | BrowserControl::Full => {
+                            if let (Some(speed), Some(span)) = (control.speed(), self.source.span())
+                            {
+                                self.playback.set_speed(speed, now_ns, span);
+                            }
+                            return None;
+                        }
                     };
                     return self.input(input, misses, playable, layout, now_ns);
+                }
+                if layout.scrub.contains(x, y)
+                    && let Some(span) = self.source.span()
+                {
+                    self.playback.scrubbing = true;
+                    let at = preview::scrub_at(
+                        layout.scrub,
+                        x,
+                        [-preview::WINDOW_MS, preview::WINDOW_MS],
+                    );
+                    self.playback.seek(at, now_ns, span);
+                    return None;
                 }
                 if let Some(row) = layout.row_at(x, y, self.scroll.floor())
                     && let Some(index) = self.listed(misses).nth(row)
                 {
-                    self.selected = index;
+                    self.select(index, now_ns);
                 }
                 if let Some(index) = timeline_at(layout, misses, playable, x, y) {
-                    self.selected = index;
+                    self.select(index, now_ns);
                 }
             }
         }

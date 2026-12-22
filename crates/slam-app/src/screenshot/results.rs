@@ -26,7 +26,9 @@ use slam_ui::theme::Theme;
 
 use super::Frame;
 use super::REFERENCE_RENDERER;
-use super::intro::{Gl, Gpu, draw_clipped_layers, settle, with_headless_gl};
+use super::intro::{
+    Gl, Gpu, draw_clipped_layers, draw_clipped_layers_with, settle, with_headless_gl,
+};
 use super::loader::backdrop_image;
 use crate::settings::Settings;
 use crate::shell::Rows;
@@ -44,6 +46,9 @@ struct Variant {
     entrance_ms: Option<u64>,
     /// The note under the dimmed replay button.
     notice: bool,
+    /// The browser's preview drawn by the gameplay renderer from an Autoplay of a test
+    /// beatmap (ADR-0249), at this many ms from its miss; `None`: the saved cursor plays.
+    preview: Option<f64>,
 }
 
 const fn variant(name: &'static str, language: &'static str) -> Variant {
@@ -54,10 +59,11 @@ const fn variant(name: &'static str, language: &'static str) -> Variant {
         old: false,
         entrance_ms: None,
         notice: false,
+        preview: None,
     }
 }
 
-const VARIANTS: [Variant; 7] = [
+const VARIANTS: [Variant; 8] = [
     variant("results", "en"),
     variant("results-ru", "ru"),
     Variant {
@@ -79,6 +85,11 @@ const VARIANTS: [Variant; 7] = [
     Variant {
         browser: Some(0),
         ..variant("misses-ru", "ru")
+    },
+    Variant {
+        browser: Some(2),
+        preview: Some(-180.0),
+        ..variant("misses-preview", "ru")
     },
 ];
 
@@ -347,6 +358,95 @@ fn detail(old: bool) -> ResultsDetail {
     }
 }
 
+/// The miss preview of a shot: its scene, the picture and the snapshot drawn into it.
+struct ShotPreview {
+    scene: crate::play::scene::PlayScene,
+    gpu: crate::play::scene::SceneGpu<Gl>,
+    target: <Gl as Device>::RenderTarget,
+    extent: Extent,
+    snapshot: Box<slam_play::PlaySnapshot>,
+    now_ns: u64,
+}
+
+/// The preview of `variant` at `at` ms from its miss: an Autoplay of a test beatmap from
+/// the loader's preparation, played to its second object by the preview's capture. Moves the
+/// shown miss of `detail` onto that object.
+fn shot_preview(
+    device: &mut Gl,
+    size: Extent,
+    theme: &Theme,
+    selected: usize,
+    at: f64,
+    detail: &mut ResultsDetail,
+) -> Result<(ShotPreview, [f64; 2]), String> {
+    let map = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../slam-osu/tests/data/slider-samples.osu");
+    let localizer = Localizer::builtin().map_err(|e| e.to_string())?;
+    let settings = crate::play::scene::PlaySettings {
+        mods: crate::miss_preview::mods_of(None, &["AT".to_owned()])?,
+        ..crate::play::scene::PlaySettings::default()
+    };
+    let prepared = crate::play::scene::prepare(
+        &map,
+        &settings,
+        device.limits(),
+        Arc::new(FontRegistry::with_builtin()),
+        &crate::play::scene::hud_labels(&localizer),
+    )?;
+    let object = &prepared.beatmap.hit_objects[1];
+    let miss_ms = object.start_time;
+    let position = object.stacked_position();
+    if let Some(miss) = detail.misses.get_mut(selected) {
+        miss.target_ms = miss_ms;
+        miss.position = [position.x, position.y];
+        miss.radius = object.defaults.radius() as f32;
+    }
+    let frames = crate::miss_preview::capture(
+        &prepared.beatmap,
+        &prepared.mods,
+        slam_osu::RulesProfile::Lazer,
+        prepared.sounds,
+        None,
+        miss_ms,
+    );
+    let mut scene = prepared.scene;
+    let mut gpu = scene.start(device, Duration::from_secs(2), None);
+    let deadline = Instant::now() + super::LOAD_TIMEOUT;
+    while !scene.loaded() {
+        scene.load(&mut gpu, device);
+        if Instant::now() > deadline {
+            return Err("the preview's images did not load".to_owned());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let field =
+        slam_ui::results::misses::BrowserLayout::new(size.width as f32, size.height as f32, theme)
+            .field;
+    let extent = Extent::new(field.width.round() as u32, field.height.round() as u32);
+    let target = device
+        .create_render_target(&slam_render::RenderTargetDesc {
+            size: extent,
+            format: slam_render::TextureFormat::Rgba8,
+        })
+        .map_err(|e| e.to_string())?;
+    let mut snapshot = Box::<slam_play::PlaySnapshot>::default();
+    let now_ns = frames
+        .write(at, &mut snapshot)
+        .ok_or("the preview kept nothing")?;
+    let span = frames.span();
+    Ok((
+        ShotPreview {
+            scene,
+            gpu,
+            target,
+            extent,
+            snapshot,
+            now_ns,
+        },
+        span,
+    ))
+}
+
 struct State {
     glyphs: GlyphCache,
     view: ResultsView,
@@ -358,6 +458,7 @@ struct State {
     text: SpriteBatch,
     dim: f32,
     now_ns: u64,
+    preview: Option<ShotPreview>,
 }
 
 fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Result<Frame, String> {
@@ -370,9 +471,17 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
         .map_err(|e| e.to_string())?;
     let rows = Rows::new(&settings);
     let views = interface_views(&registry, theme, &localizer, &rows, &settings);
+    let mut detail = detail(variant.old);
+    let mut preview = None;
+    let mut source = None;
+    if let (Some(selected), Some(at)) = (variant.browser, variant.preview) {
+        let (shot, span) = shot_preview(device, size, &theme, selected, at, &mut detail)?;
+        preview = Some(shot);
+        source = Some((span, at));
+    }
     let mut snapshot = Results::new(data(variant.language))
         .snapshot()
-        .settled(Some(Arc::new(detail(variant.old))));
+        .settled(Some(Arc::new(detail)));
     let mut now_ns = 10_000_000_000;
     if let Some(ms) = variant.entrance_ms {
         snapshot.skipped = false;
@@ -380,7 +489,36 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
         now_ns = ms * 1_000_000;
     }
     if let Some(selected) = variant.browser {
-        snapshot.browser = Some(MissBrowser::open(selected, 0));
+        let mut browser = MissBrowser::open(selected, 0);
+        match source {
+            Some((span, at)) => {
+                browser.set_source(
+                    slam_ui::results::preview::PreviewSource::Ready { id: 1, span },
+                    0,
+                );
+                browser.playback.playing = false;
+                browser.playback.anchor_ms = at;
+            }
+            None => {
+                // The saved cursor plays, stopped a little before the target.
+                let miss = &snapshot.detail.as_ref().map(|d| d.misses[selected].clone());
+                if let Some(miss) = miss {
+                    let span = [
+                        miss.trajectory
+                            .first()
+                            .map_or(0.0, |p| p.time - miss.target_ms),
+                        miss.trajectory
+                            .last()
+                            .map_or(0.0, |p| p.time - miss.target_ms),
+                    ];
+                    browser
+                        .set_source(slam_ui::results::preview::PreviewSource::Cursor { span }, 0);
+                    browser.playback.playing = false;
+                    browser.playback.anchor_ms = -60.0;
+                }
+            }
+        }
+        snapshot.browser = Some(browser);
     }
     if variant.notice {
         snapshot.notice_since = Some(now_ns - 500_000_000);
@@ -405,6 +543,7 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
         text: SpriteBatch::with_capacity(16384),
         dim: 0.6,
         now_ns,
+        preview,
     };
     let deadline = Instant::now() + super::LOAD_TIMEOUT;
     while !matches!(state.uploads.get(state.backdrop), TextureState::Ready(_)) {
@@ -415,7 +554,7 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
         std::thread::sleep(Duration::from_millis(1));
     }
     let background = theme.background;
-    settle(
+    let frame = settle(
         device,
         gpu,
         &mut state,
@@ -423,12 +562,32 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
         background,
         size,
         |device, gpu, state| state.draw(device, gpu, size),
-    )
+    );
+    if let Some(preview) = state.preview.take() {
+        preview.gpu.destroy(device);
+        device.destroy_render_target(preview.target);
+    }
+    frame
 }
 
 impl State {
     fn draw(&mut self, device: &mut Gl, gpu: &mut Gpu, size: Extent) -> Result<(), String> {
         let (width, height) = (size.width as f32, size.height as f32);
+        if let Some(p) = &mut self.preview {
+            let (origin, scale) =
+                slam_ui::results::preview::fit(p.extent.width as f32, p.extent.height as f32);
+            p.scene.draw_preview(
+                &mut p.gpu,
+                device,
+                &p.target,
+                p.extent,
+                origin,
+                scale,
+                p.now_ns,
+                &p.snapshot,
+                Color::rgb(0.047, 0.035, 0.063),
+            );
+        }
         self.uploads.process(device, &mut gpu.textures);
         self.shapes.clear();
         self.text.clear();
@@ -473,15 +632,22 @@ impl State {
             text_end: text as u32,
             clip: None,
         };
+        let picture = self.preview.as_ref().map(|p| {
+            (
+                slam_ui::results::misses_view::PREVIEW_TEXTURE,
+                device.render_target_texture(&p.target),
+            )
+        });
         // The miss browser is a layer over the screen's texts.
         match split {
-            Some(at) => draw_clipped_layers(
+            Some(at) => draw_clipped_layers_with(
                 device,
                 gpu,
                 &self.shapes,
                 &self.text,
                 size,
                 &[layer(at), layer(end)],
+                picture,
             ),
             None => draw_clipped_layers(device, gpu, &self.shapes, &self.text, size, &[layer(end)]),
         }

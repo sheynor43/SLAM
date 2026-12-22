@@ -15,7 +15,7 @@ fn results_frames() {
     for (width, height) in [(1920, 1080), (1280, 720)] {
         let frames =
             render_results((width, height), false).unwrap_or_else(|e| panic!("results: {e}"));
-        assert_eq!(frames.len(), 7);
+        assert_eq!(frames.len(), 8);
         for (name, frame) in &frames {
             frame
                 .write_png(&out.join(format!("{name}-{width}x{height}.png")))

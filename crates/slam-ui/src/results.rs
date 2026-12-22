@@ -19,6 +19,7 @@ pub mod misses;
 pub mod misses_view;
 mod pen;
 mod placement;
+pub mod preview;
 pub mod stable;
 pub mod view;
 
@@ -395,6 +396,13 @@ pub enum ResultsInput {
     /// Scrolls to the top or the bottom.
     Edge {
         bottom: bool,
+    },
+    PointerRelease,
+    /// Space: plays or pauses the miss browser's preview (ADR-0249).
+    Toggle,
+    /// Left (`forward: false`) or Right: moves the preview a little and stops it.
+    Nudge {
+        forward: bool,
     },
 }
 
@@ -900,6 +908,18 @@ impl Results {
         self.browser.is_some_and(|b| b.closing_since.is_none())
     }
 
+    /// The open miss browser, for the application to get its preview ready (ADR-0249).
+    pub fn browser(&self) -> Option<&misses::MissBrowser> {
+        self.browser.as_ref().filter(|b| b.closing_since.is_none())
+    }
+
+    /// Sets where the open browser's preview comes from.
+    pub fn set_preview_source(&mut self, source: preview::PreviewSource, now_ns: u64) {
+        if let Some(browser) = &mut self.browser {
+            browser.set_source(source, now_ns);
+        }
+    }
+
     /// A reference to the data, for the application to keep until the next navigation, so
     /// that the last one is never dropped by a snapshot buffer.
     pub fn share(&self) -> Arc<ResultsData> {
@@ -992,6 +1012,9 @@ impl Results {
                 ResultsInput::PointerPress { x, y } => {
                     Some(misses::BrowserInput::PointerPress { x, y })
                 }
+                ResultsInput::PointerRelease => Some(misses::BrowserInput::PointerRelease),
+                ResultsInput::Toggle => Some(misses::BrowserInput::Toggle),
+                ResultsInput::Nudge { forward } => Some(misses::BrowserInput::Nudge { forward }),
                 _ => None,
             };
             if let Some(input) = input {
@@ -1050,7 +1073,10 @@ impl Results {
             ResultsInput::Step { .. }
             | ResultsInput::Scroll { .. }
             | ResultsInput::Page { .. }
-            | ResultsInput::Edge { .. } => None,
+            | ResultsInput::Edge { .. }
+            | ResultsInput::PointerRelease
+            | ResultsInput::Toggle
+            | ResultsInput::Nudge { .. } => None,
         }
     }
 
@@ -1118,7 +1144,10 @@ impl Results {
             ResultsInput::Scroll { .. }
             | ResultsInput::Page { .. }
             | ResultsInput::Edge { .. }
-            | ResultsInput::Step { .. } => None,
+            | ResultsInput::Step { .. }
+            | ResultsInput::PointerRelease
+            | ResultsInput::Toggle
+            | ResultsInput::Nudge { .. } => None,
         }
     }
 }

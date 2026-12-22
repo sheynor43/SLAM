@@ -569,6 +569,17 @@ pub struct ShellState {
     pending_detail: Option<(u64, Arc<slam_ui::results::board::ResultsDetail>)>,
     /// The replay files of the last results screens, by their data's id.
     results_replays: Vec<(u64, PathBuf)>,
+    /// The beatmaps of the last results screens, by their data's id (ADR-0249).
+    results_maps: Vec<(u64, PathBuf)>,
+    /// Where the loader sends the miss browser's previews (ADR-0249).
+    previews_tx: std::sync::mpsc::Sender<crate::miss_preview::PreviewMessage>,
+    previews_rx: std::sync::mpsc::Receiver<crate::miss_preview::PreviewMessage>,
+    /// The preview shown or asked for last: its request id (0: none asked, the saved
+    /// cursor plays), the results' id and the miss.
+    preview_asked: Option<(u64, u64, usize)>,
+    preview_next: u64,
+    /// A preview request the play host has not sent yet.
+    preview_request: Option<crate::miss_preview::PreviewRequest>,
     /// Every results screen's data stays here until a navigation finds this the last
     /// reference: the update tick and the snapshot buffers only change counts, never free.
     held_results: Vec<Arc<ResultsData>>,
@@ -829,6 +840,7 @@ pub struct IntroEvents {
 impl ShellState {
     pub fn new(theme: Theme, width: f32, height: f32, pixels_per_point: f32) -> ShellState {
         let (details_tx, details_rx) = std::sync::mpsc::channel();
+        let (previews_tx, previews_rx) = std::sync::mpsc::channel();
         let empty: (Arc<SongList>, Arc<SongFiles>, Arc<str>) =
             (Arc::default(), Arc::from([]), Arc::from(""));
         let mut song_select = SongSelect::new();
@@ -875,6 +887,12 @@ impl ShellState {
             details_rx,
             pending_detail: None,
             results_replays: Vec::with_capacity(8),
+            results_maps: Vec::with_capacity(8),
+            previews_tx,
+            previews_rx,
+            preview_asked: None,
+            preview_next: 0,
+            preview_request: None,
             retry_request: false,
             viewed_id: u64::MAX,
             track_stop: false,
@@ -1771,6 +1789,7 @@ impl ShellState {
         );
         let mut screen = Results::new(data);
         screen.start(now_ns);
+        self.remember_results_map(self.viewed_id);
         self.request_score_detail(self.viewed_id, row, set, difficulty);
         self.held_results.retain(|data| Arc::strong_count(data) > 1);
         self.held_results.push(screen.share());
@@ -1796,6 +1815,154 @@ impl ShellState {
             map,
         };
         crate::results_detail::spawn_for_score(request, self.details_tx.clone());
+    }
+
+    /// Keeps the beatmap of the results `id` (the last one asked for) for its miss
+    /// previews (ADR-0249). Navigation.
+    fn remember_results_map(&mut self, id: u64) {
+        let Some(map) = self.last_file.clone() else {
+            return;
+        };
+        if self.results_maps.len() >= 8 {
+            self.results_maps.remove(0);
+        }
+        self.results_maps.push((id, map));
+    }
+
+    /// Where the loader sends the miss browser's previews (ADR-0249).
+    pub fn previews_sender(&self) -> std::sync::mpsc::Sender<crate::miss_preview::PreviewMessage> {
+        self.previews_tx.clone()
+    }
+
+    /// Follows the miss the open browser shows (ADR-0249): asks for its preview when it
+    /// changes, or lets the saved cursor play when its play has no replay to play again.
+    pub fn want_preview(&mut self, now_ns: u64) {
+        let AppScreen::Results(results) = self.stack.top_mut() else {
+            self.preview_asked = None;
+            return;
+        };
+        let Some(browser) = results.browser() else {
+            self.preview_asked = None;
+            return;
+        };
+        let id = results.data().id;
+        let selected = browser.selected;
+        if self
+            .preview_asked
+            .is_some_and(|(_, of, miss)| of == id && miss == selected)
+        {
+            return;
+        }
+        let Some(miss) = results.detail().and_then(|d| d.misses.get(selected)) else {
+            return;
+        };
+        let miss_ms = miss.target_ms;
+        let cursor = slam_ui::results::preview::PreviewSource::Cursor {
+            span: match (miss.trajectory.first(), miss.trajectory.last()) {
+                (Some(a), Some(b)) => [a.time - miss_ms, b.time - miss_ms],
+                _ => [0.0, 0.0],
+            },
+        };
+        let mods: Vec<String> = results
+            .data()
+            .mods
+            .iter()
+            .map(|m| m.as_str().to_owned())
+            .collect();
+        let replay = self
+            .results_replays
+            .iter()
+            .find(|(of, _)| *of == id)
+            .map(|(_, path)| path.clone());
+        let map = self
+            .results_maps
+            .iter()
+            .find(|(of, _)| *of == id)
+            .map(|(_, path)| path.clone());
+        let autoplay = mods.iter().any(|m| m == "AT");
+        match map.filter(|_| replay.is_some() || autoplay) {
+            Some(map) => {
+                self.preview_next += 1;
+                self.preview_asked = Some((self.preview_next, id, selected));
+                self.preview_request = Some(crate::miss_preview::PreviewRequest {
+                    id: self.preview_next,
+                    map,
+                    replay,
+                    mods,
+                    profile: self.rules,
+                    miss_ms,
+                });
+                results
+                    .set_preview_source(slam_ui::results::preview::PreviewSource::Loading, now_ns);
+            }
+            None => {
+                self.preview_asked = Some((0, id, selected));
+                self.preview_request = None;
+                results.set_preview_source(cursor, now_ns);
+            }
+        }
+    }
+
+    /// The preview request to send, if any.
+    pub fn take_preview_request(&mut self) -> Option<crate::miss_preview::PreviewRequest> {
+        self.preview_request.take()
+    }
+
+    /// Puts back a request the loader had no room for: sent on the next tick.
+    pub fn return_preview_request(&mut self, request: crate::miss_preview::PreviewRequest) {
+        if self.preview_asked.is_some_and(|(id, ..)| id == request.id) {
+            self.preview_request = Some(request);
+        }
+    }
+
+    /// The next preview the loader sent, if any.
+    pub fn poll_preview(&mut self) -> Option<crate::miss_preview::PreviewMessage> {
+        self.previews_rx.try_recv().ok()
+    }
+
+    /// Whether preview `id` is the one the browser waits for.
+    pub fn preview_wanted(&self, id: u64) -> bool {
+        id != 0 && self.preview_asked.is_some_and(|(asked, ..)| asked == id)
+    }
+
+    /// Preview `id`, covering `span` (ms from the miss), went to the draw thread: the
+    /// browser shows it.
+    pub fn preview_ready(&mut self, id: u64, span: [f64; 2], now_ns: u64) {
+        if self.preview_wanted(id)
+            && let AppScreen::Results(results) = self.stack.top_mut()
+        {
+            results.set_preview_source(
+                slam_ui::results::preview::PreviewSource::Ready { id, span },
+                now_ns,
+            );
+        }
+    }
+
+    /// Preview `id` could not be made: the saved cursor plays instead.
+    pub fn preview_failed(&mut self, id: u64, now_ns: u64) {
+        if !self.preview_wanted(id) {
+            return;
+        }
+        let AppScreen::Results(results) = self.stack.top_mut() else {
+            return;
+        };
+        let Some(browser) = results.browser() else {
+            return;
+        };
+        let Some(miss) = results
+            .detail()
+            .and_then(|d| d.misses.get(browser.selected))
+        else {
+            return;
+        };
+        let span = match (miss.trajectory.first(), miss.trajectory.last()) {
+            (Some(a), Some(b)) => [a.time - miss.target_ms, b.time - miss.target_ms],
+            _ => [0.0, 0.0],
+        };
+        results.set_preview_source(
+            slam_ui::results::preview::PreviewSource::Cursor { span },
+            now_ns,
+        );
     }
 
     /// Where the loader sends the results details of passed plays (ADR-0248).
@@ -2206,6 +2373,10 @@ impl ShellState {
             self.held_results.retain(|data| Arc::strong_count(data) > 1);
             self.navigate_screens(after_play(results), now_ns);
             let pending = self.pending_detail.take();
+            if let AppScreen::Results(results) = self.stack.top() {
+                let id = results.data().id;
+                self.remember_results_map(id);
+            }
             if let AppScreen::Results(results) = self.stack.top_mut() {
                 results.start(now_ns);
                 if let Some((id, detail)) = pending
@@ -5048,6 +5219,14 @@ fn results_input(input: ScreenInput) -> Option<ResultsInput> {
         }
         ScreenInput::Retry => ResultsInput::Retry,
         ScreenInput::Common(SongSelectInput::Back) => ResultsInput::Back,
+        // The miss browser's preview (ADR-0249).
+        ScreenInput::Common(SongSelectInput::Space) => ResultsInput::Toggle,
+        ScreenInput::Common(SongSelectInput::Left) | ScreenInput::Repeat(SongSelectInput::Left) => {
+            ResultsInput::Nudge { forward: false }
+        }
+        ScreenInput::Common(SongSelectInput::Right)
+        | ScreenInput::Repeat(SongSelectInput::Right) => ResultsInput::Nudge { forward: true },
+        ScreenInput::Common(SongSelectInput::PointerRelease) => ResultsInput::PointerRelease,
         ScreenInput::Common(SongSelectInput::PointerMove { x, y }) => {
             ResultsInput::PointerMove { x, y }
         }
@@ -5135,6 +5314,13 @@ enum Ending {
 }
 
 /// A play on the stack.
+/// A miss preview on its way to the draw thread (ADR-0249).
+struct MissPreview {
+    id: u64,
+    scene: PlayScene,
+    frames: crate::miss_preview::PreviewFrames,
+}
+
 struct Game {
     session: Box<PlaySession>,
     ending: Ending,
@@ -5251,6 +5437,8 @@ struct PlayHost {
     loader: LoaderLink,
     /// Scenes for the draw thread, one per play, named by the play's id.
     scenes: rtrb::Producer<(u64, PlayScene)>,
+    /// The miss browser's previews for the draw thread (ADR-0249).
+    previews: rtrb::Producer<MissPreview>,
     /// Blocks the Windows key while playing (ADR-0094).
     win_key: WinKeyBlock,
     /// The play showed its pause or fail menu at its last tick (ADR-0095).
@@ -5469,6 +5657,39 @@ impl PlayHost {
         self.input.disable_win_key = settings.gameplay.disable_win_key;
     }
 
+    /// Sends the miss browser's preview requests to the loader and passes the previews it
+    /// makes to the draw thread (ADR-0249). Navigation: allocates when a miss is picked.
+    fn miss_previews(&mut self, now_ns: u64, state: &mut ShellState) {
+        state.want_preview(now_ns);
+        if let Some(request) = state.take_preview_request() {
+            let options = state.play_options();
+            if !self
+                .loader
+                .request_preview(request.clone(), options, self.audio.sample_rate)
+            {
+                state.return_preview_request(request);
+            }
+        }
+        while let Some(message) = state.poll_preview() {
+            let crate::miss_preview::PreviewMessage { id, result } = message;
+            match result {
+                Ok(ready) if state.preview_wanted(id) => {
+                    let crate::miss_preview::PreviewReady { scene, frames } = *ready;
+                    let span = frames.span();
+                    match self.previews.push(MissPreview { id, scene, frames }) {
+                        Ok(()) => state.preview_ready(id, span, now_ns),
+                        Err(rtrb::PushError::Full(preview)) => {
+                            self.loader.free(Trash::Other(Box::new(preview)));
+                            state.preview_failed(id, now_ns);
+                        }
+                    }
+                }
+                Ok(ready) => self.loader.free(Trash::Other(ready)),
+                Err(_) => state.preview_failed(id, now_ns),
+            }
+        }
+    }
+
     /// Takes requests, prepared plays and track events; ends a quit play. Allocates only
     /// when a play is asked for, starts or ends; logs and frees on the loader thread.
     fn advance(&mut self, now_ns: u64, state: &mut ShellState) {
@@ -5479,6 +5700,7 @@ impl PlayHost {
             }
         }
         state.take_results_details();
+        self.miss_previews(now_ns, state);
         self.switch_output();
         let live = !(self.switching || self.no_output);
         self.audio_feed.follow(live.then(|| self.audio.reading()));
@@ -6892,6 +7114,10 @@ struct View<B: render::Backend> {
     /// Scenes of plays the update thread starts, and the one shown with its GPU resources.
     scenes: Option<rtrb::Consumer<(u64, PlayScene)>>,
     scene: Option<(u64, PlayScene, SceneGpu<B::Device>)>,
+    /// The miss browser's previews the update thread passes on, and the one held
+    /// (ADR-0249).
+    previews: Option<rtrb::Consumer<MissPreview>>,
+    preview: Option<HeldPreview<B::Device>>,
     /// A shown play's new look (ADR-0202) loading behind `scene`, with when it came: it
     /// takes over once its images and glyphs are in, so the play never shows a scene
     /// without textures.
@@ -7029,6 +7255,56 @@ fn retire<D: Device>(
     }
 }
 
+/// The miss preview the draw thread holds (ADR-0249): its scene with its GPU resources,
+/// the window's snapshots, the picture it draws into and the snapshot it draws.
+struct HeldPreview<D: Device> {
+    id: u64,
+    scene: PlayScene,
+    gpu: SceneGpu<D>,
+    frames: crate::miss_preview::PreviewFrames,
+    target: Option<(D::RenderTarget, Extent)>,
+    snapshot: Box<slam_play::PlaySnapshot>,
+    /// When it came, and whether its images are in: until then (or
+    /// [`SCENE_MAX_WAIT_NS`]) the picture stays empty, as a play's scene loads unseen.
+    arrived_ns: u64,
+    loaded: bool,
+}
+
+/// Destroys the held preview's GPU resources and hands its scene and snapshots to the
+/// loader. Navigation.
+fn retire_preview<D: Device>(
+    preview: &mut Option<HeldPreview<D>>,
+    trash: &mut Option<SceneTrash>,
+    device: &mut D,
+) {
+    if let Some(held) = preview.take() {
+        held.gpu.destroy(device);
+        if let Some((target, _)) = held.target {
+            device.destroy_render_target(target);
+        }
+        if let Some(trash) = trash {
+            trash.free(held.scene);
+            trash.free_frames(held.frames);
+        }
+    }
+}
+
+/// The miss preview the results on a layer of `snapshot` show, and where it is at
+/// `now_ns` (ms from the miss) (ADR-0249).
+fn shown_preview(snapshot: &ShellSnapshot, now_ns: u64) -> Option<(u64, f64)> {
+    snapshot
+        .layers
+        .iter()
+        .flatten()
+        .find_map(|layer| match &layer.view {
+            ScreenView::Results(results) => {
+                let browser = results.browser.as_ref()?;
+                Some((browser.source.ready()?, browser.preview_at(now_ns)?))
+            }
+            _ => None,
+        })
+}
+
 impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
     fn start(&mut self) {
         // The window thread made the surface and a device on it (ADR-0018, ADR-0080);
@@ -7157,6 +7433,86 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     self.scene_shown = false;
                 }
                 (false, false) => {}
+            }
+        }
+        if let Some(previews) = &mut self.previews
+            && let Ok(MissPreview {
+                id,
+                mut scene,
+                frames,
+            }) = previews.pop()
+        {
+            retire_preview(&mut self.preview, &mut self.scene_trash, &mut r.device);
+            let gpu = scene.start(&mut r.device, Duration::ZERO, None);
+            self.preview = Some(HeldPreview {
+                id,
+                scene,
+                gpu,
+                frames,
+                target: None,
+                snapshot: Box::default(),
+                arrived_ns: info.wait.woke_ns,
+                loaded: false,
+            });
+        }
+        let shown = shown_preview(snapshot, info.wait.woke_ns);
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|held| shown.is_none_or(|(id, _)| id != held.id))
+        {
+            retire_preview(&mut self.preview, &mut self.scene_trash, &mut r.device);
+        }
+        if let (Some(held), Some((_, at))) = (&mut self.preview, shown) {
+            let field = self
+                .results
+                .preview_frame(size.width as f32, size.height as f32);
+            let want = Extent::new(
+                field.width.round().max(0.0) as u32,
+                field.height.round().max(0.0) as u32,
+            );
+            if held.target.as_ref().is_none_or(|(_, has)| *has != want) {
+                if let Some((target, _)) = held.target.take() {
+                    r.device.destroy_render_target(target);
+                }
+                if !want.is_empty()
+                    && let Ok(target) =
+                        r.device
+                            .create_render_target(&slam_render::RenderTargetDesc {
+                                size: want,
+                                format: TextureFormat::Rgba8,
+                            })
+                {
+                    held.target = Some((target, want));
+                }
+            }
+            if !held.loaded {
+                held.scene.load(&mut held.gpu, &mut r.device);
+                held.loaded = held.scene.loaded()
+                    || info.wait.woke_ns.saturating_sub(held.arrived_ns) >= SCENE_MAX_WAIT_NS;
+            }
+            let background = Color::rgb(0.047, 0.035, 0.063);
+            if let Some((target, _)) = &held.target
+                && !held.loaded
+            {
+                r.device.begin_pass(Some(target), Some(background));
+                r.device.begin_pass(None, None);
+            } else if let Some((target, extent)) = &held.target
+                && let Some(now_ns) = held.frames.write(at, &mut held.snapshot)
+            {
+                let (origin, scale) =
+                    slam_ui::results::preview::fit(extent.width as f32, extent.height as f32);
+                held.scene.draw_preview(
+                    &mut held.gpu,
+                    &mut r.device,
+                    target,
+                    *extent,
+                    origin,
+                    scale,
+                    now_ns,
+                    &held.snapshot,
+                    background,
+                );
             }
         }
         self.surface_size
@@ -8042,6 +8398,11 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             r.loader_blurs[0].blur.result(&r.device),
             r.loader_blurs[1].blur.result(&r.device),
         ];
+        let preview_picture = self
+            .preview
+            .as_ref()
+            .and_then(|held| held.target.as_ref())
+            .map(|(target, _)| r.device.render_target_texture(target));
         let texture = |id: TextureId| {
             if let Some(slot) = BLUR_TEXTURES.iter().position(|b| *b == id) {
                 blur_results[slot]
@@ -8049,6 +8410,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 glass_results[slot]
             } else if let Some(slot) = LOADER_BLUR_TEXTURES.iter().position(|b| *b == id) {
                 loader_results[slot]
+            } else if id == slam_ui::results::misses_view::PREVIEW_TEXTURE {
+                preview_picture
             } else {
                 gpu_textures.get(id)
             }
@@ -8180,6 +8543,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         }
         retire(&mut self.scene, &mut self.scene_trash, &mut device);
         retire_incoming(&mut self.incoming, &mut self.scene_trash, &mut device);
+        retire_preview(&mut self.preview, &mut self.scene_trash, &mut device);
         renderer.destroy(&mut device);
         text_renderer.destroy(&mut device);
         outline_renderer.destroy(&mut device);
@@ -9087,9 +9451,11 @@ fn run_with<B: render::Backend>(
         scores: Dirs::detect().map(|dirs| dirs.scores()),
         hud_layouts: Dirs::detect().map(|dirs| crate::hud_layouts::LayoutStore::in_data_dir(&dirs)),
         details: Some(state.details_sender()),
+        previews: Some(state.previews_sender()),
     })
     .map_err(|e| e.to_string())?;
     let (scene_tx, scene_rx) = rtrb::RingBuffer::<(u64, PlayScene)>::new(2);
+    let (preview_tx, preview_rx) = rtrb::RingBuffer::<MissPreview>::new(2);
     // Without an output the window still opens; the song select does not play.
     // The output thread owns the output from here on and closes it when it is dropped,
     // after the engine (ADR-0089). Without the thread there is no output.
@@ -9135,6 +9501,7 @@ fn run_with<B: render::Backend>(
             ui_sounds: ui_sounds::UiSoundPlayer::new(audio_rate),
             loader,
             scenes: scene_tx,
+            previews: preview_tx,
             win_key: window.win_key_block(),
             menu_shown: false,
             pending: Pending::Idle,
@@ -9255,6 +9622,8 @@ fn run_with<B: render::Backend>(
         shown,
         scenes: Some(scene_rx),
         scene: None,
+        previews: Some(preview_rx),
+        preview: None,
         incoming: None,
         scene_shown: false,
         scene_reveal: SceneReveal::default(),

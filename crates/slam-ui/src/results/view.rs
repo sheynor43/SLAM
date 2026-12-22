@@ -918,6 +918,12 @@ impl ResultsView {
         Some(split)
     }
 
+    /// The miss browser's frame at a window of `width` × `height`: the application draws
+    /// the preview into a picture of its size (ADR-0249).
+    pub fn preview_frame(&self, width: f32, height: f32) -> crate::menu::Rect {
+        BrowserLayout::new(width, height, &self.theme).field
+    }
+
     /// [`push`](Self::push) in stable's look when the skin gives one (ADR-0158): the
     /// skin's panel, letter and counters replace SLAM's rows; the buttons stay.
     #[allow(clippy::too_many_arguments)]

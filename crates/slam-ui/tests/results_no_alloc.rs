@@ -448,13 +448,38 @@ fn the_screen_b_and_its_miss_browser_push_without_allocating_once_warm() {
             pose,
             white(),
         );
+        shapes.len()
     };
     frame(&snapshot, 1_000_000_000);
     frame(&snapshot, 1_000_000_001);
+    let mut drawn = 0;
     assert_no_alloc(|| {
         for i in 0..10 {
-            frame(&snapshot, 1_000_000_002 + i);
+            drawn = frame(&snapshot, 1_000_000_002 + i);
         }
     });
-    assert!(shapes.len() > 500);
+    assert!(drawn > 500);
+    // The preview playing (ADR-0249): its time changes the text every frame, the picture
+    // and then the saved cursor.
+    use slam_ui::results::preview::PreviewSource;
+    for source in [
+        PreviewSource::Ready {
+            id: 1,
+            span: [-2000.0, 2000.0],
+        },
+        PreviewSource::Cursor {
+            span: [-400.0, 400.0],
+        },
+    ] {
+        if let Some(browser) = &mut snapshot.browser {
+            browser.set_source(source, 0);
+        }
+        frame(&snapshot, 2_000_000_000);
+        frame(&snapshot, 2_016_000_000);
+        assert_no_alloc(|| {
+            for i in 0..30 {
+                frame(&snapshot, 2_032_000_000 + i * 16_000_000);
+            }
+        });
+    }
 }

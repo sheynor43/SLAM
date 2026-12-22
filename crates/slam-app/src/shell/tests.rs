@@ -682,6 +682,103 @@ fn back_while_the_retry_loads_cancels_it_and_stays_on_the_results() {
 }
 
 #[test]
+fn the_miss_browser_asks_for_a_preview_and_shows_it() {
+    use slam_ui::results::misses::{MissEntry, MissKind};
+    use slam_ui::results::preview::PreviewSource;
+    let (mut s, mut snap, _producer, now) = in_results();
+    let miss = MissEntry {
+        kind: MissKind::Circle,
+        object: 4,
+        target_ms: 5_000.0,
+        judgement_ms: 5_137.0,
+        position: [256.0, 192.0],
+        radius: 32.0,
+        offset: Some(137.0),
+        trajectory: vec![
+            slam_ui::results::misses::CursorPoint {
+                time: 4_600.0,
+                position: [200.0, 192.0],
+                held: false,
+                pressed: false,
+            },
+            slam_ui::results::misses::CursorPoint {
+                time: 5_400.0,
+                position: [300.0, 192.0],
+                held: false,
+                pressed: false,
+            },
+        ],
+        neighbours: Vec::new(),
+    };
+    let detail = Arc::new(slam_ui::results::board::ResultsDetail {
+        misses: vec![miss.clone(), miss],
+        miss_count: 2,
+        replay_saved: true,
+        ..Default::default()
+    });
+    s.details_tx
+        .send(crate::results_detail::DetailMessage {
+            id: 1,
+            detail,
+            replay: Some(PathBuf::from("play.osr")),
+        })
+        .unwrap();
+    s.take_results_details();
+    // Opens the browser from the misses card.
+    let board = s.results_layout.board.expect("the screen B");
+    let [x, y] = board.browse.centre();
+    let click = mouse(InputKind::MouseButton {
+        button: MouseButton::Left,
+        down: true,
+    });
+    s.tick(
+        now + 1,
+        &[mouse(InputKind::MouseMove { x, y }), click],
+        &mut snap,
+    );
+    s.want_preview(now + 2);
+    let request = s
+        .take_preview_request()
+        .expect("a preview of the first miss");
+    assert_eq!(request.map, PathBuf::from("a").join("Hard.osu"));
+    assert_eq!(request.replay, Some(PathBuf::from("play.osr")));
+    assert_eq!(request.miss_ms, 5_000.0);
+    // Asked once for the shown miss.
+    s.want_preview(now + 3);
+    assert!(s.take_preview_request().is_none());
+    let source = |s: &ShellState| match s.stack().top() {
+        AppScreen::Results(r) => r.browser().map(|b| b.source),
+        _ => None,
+    };
+    assert_eq!(source(&s), Some(PreviewSource::Loading));
+    // A stale answer changes nothing; the wanted one shows.
+    s.preview_ready(request.id + 7, [-2000.0, 2000.0], now + 4);
+    assert_eq!(source(&s), Some(PreviewSource::Loading));
+    s.preview_ready(request.id, [-2000.0, 1500.0], now + 4);
+    assert_eq!(
+        source(&s),
+        Some(PreviewSource::Ready {
+            id: request.id,
+            span: [-2000.0, 1500.0]
+        })
+    );
+    // The next miss asks again, and a failure lets its saved cursor play.
+    s.tick(now + 5, &[key(KEY_DOWN)], &mut snap);
+    s.want_preview(now + 6);
+    let next = s
+        .take_preview_request()
+        .expect("a preview of the second miss");
+    assert_ne!(next.id, request.id);
+    s.preview_failed(next.id, now + 7);
+    assert_eq!(
+        source(&s),
+        Some(PreviewSource::Cursor {
+            span: [-400.0, 400.0]
+        })
+    );
+}
+
+#[test]
 fn the_results_buttons_are_clickable() {
     let (mut s, mut snap, _producer, now) = in_results();
     let click = mouse(InputKind::MouseButton {
@@ -809,10 +906,12 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         scores: Some(dir.join("scores")),
         hud_layouts: None,
         details: None,
+        previews: None,
     })
     .unwrap();
     let (audio, mixer) = detached_audio();
     let (scene_tx, scenes) = rtrb::RingBuffer::new(2);
+    let (preview_tx, _previews) = rtrb::RingBuffer::new(2);
     let host = PlayHost {
         audio_feed: AudioFeed::new(Arc::default()),
         audio,
@@ -831,6 +930,7 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         ui_sounds: ui_sounds::UiSoundPlayer::new(SAMPLE_RATE),
         loader,
         scenes: scene_tx,
+        previews: preview_tx,
         win_key: WinKeyBlock::default(),
         menu_shown: false,
         pending: Pending::Idle,
