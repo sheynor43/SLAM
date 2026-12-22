@@ -17,14 +17,17 @@ use crate::hud_layouts::{LayoutEntry, LayoutId, unique_copy_name};
 /// The layout the settings fall back to when the active one goes.
 const FALLBACK: &str = "builtin:stable";
 
+/// The layout that follows the skin's own one (ADR-0252).
+const FROM_SKIN: &str = "builtin:skin";
+
 /// The update side's view of the layouts: the last list from the thread.
 #[derive(Default)]
 pub struct LayoutsSide {
     pub(super) entries: Vec<LayoutEntry>,
     /// The layout a delete request is out for.
     deleting: Option<LayoutId>,
-    /// The skin folder and name whose lazer layout the toast offers (ADR-0198).
-    lazer_offer: Option<(std::path::PathBuf, String)>,
+    /// The skin whose lazer layout the toast offers (ADR-0198).
+    lazer_offer: Option<String>,
     /// The layout whose results section was asked for (ADR-0199).
     results_for: Option<String>,
     /// Where the active layout puts the results screen's parts.
@@ -169,7 +172,9 @@ impl ShellState {
                 let name = rows.get(i)?.name.clone();
                 let taken: Vec<String> = rows.iter().map(|r| r.name.to_lowercase()).collect();
                 let name = self.copy_name(&name, &taken);
-                self.layouts_link.send(Request::Duplicate { from, name });
+                let skin = self.layout_skin().map(|(dir, _)| dir);
+                self.layouts_link
+                    .send(Request::Duplicate { from, name, skin });
             }
             LayoutsEvent::Rename(i, name) => {
                 let id = self.layouts.entries.get(i)?.id.clone();
@@ -178,7 +183,8 @@ impl ShellState {
             LayoutsEvent::Export(i) => {
                 let entry = self.layouts.entries.get(i)?;
                 let (id, title) = (entry.id.clone(), self.layout_title(entry));
-                self.layouts_link.send(Request::Export { id, title });
+                let skin = self.layout_skin().map(|(dir, _)| dir);
+                self.layouts_link.send(Request::Export { id, title, skin });
             }
             LayoutsEvent::Delete(i) => {
                 let id = self.layouts.entries.get(i)?.id.clone();
@@ -189,36 +195,60 @@ impl ShellState {
         None
     }
 
+    /// The folder and name of the skin the settings choose, the open panel's draft first.
+    fn layout_skin(&self) -> Option<(std::path::PathBuf, String)> {
+        let settings = self.editing.as_ref().unwrap_or(&self.settings);
+        let skin = settings.skin.name.clone()?;
+        let dir = crate::settings::skins::skin_path(settings.paths.songs.as_deref(), Some(&skin))?;
+        Some((dir, skin))
+    }
+
     /// Asks the layouts thread whether the skin just chosen in the settings has a lazer HUD
-    /// layout to offer (ADR-0198). On the player's action only.
+    /// layout to offer (ADR-0198), unless the active layout follows the skin's already. On
+    /// the player's action only.
     pub(super) fn offer_lazer_layout(&mut self) {
         self.layouts.lazer_offer = None;
         self.notifications.invalidate();
         let settings = self.editing.as_ref().unwrap_or(&self.settings);
-        let Some(skin) = settings.skin.name.clone() else {
+        if settings.hud.layout == FROM_SKIN {
             return;
-        };
-        let Some(dir) =
-            crate::settings::skins::skin_path(settings.paths.songs.as_deref(), Some(&skin))
-        else {
+        }
+        let Some((dir, skin)) = self.layout_skin() else {
             return;
         };
         self.layouts_link.send(Request::OfferLazer { dir, skin });
     }
 
     pub(super) fn notification_layout_offer(&self) -> bool {
-        self.layouts.lazer_offer.as_ref().is_some_and(|(_, skin)| {
-            self.live_settings().skin.name.as_deref() == Some(skin.as_str())
-        })
+        self.layouts
+            .lazer_offer
+            .as_ref()
+            .is_some_and(|skin| self.can_offer_layout_of(skin))
     }
 
-    /// A press on the offer toast: imports the offered layout (ADR-0198). Returns whether
-    /// there was one.
+    /// Whether `skin` is still the one chosen and the layout does not follow it already.
+    fn can_offer_layout_of(&self, skin: &str) -> bool {
+        let settings = self.live_settings();
+        settings.skin.name.as_deref() == Some(skin) && settings.hud.layout != FROM_SKIN
+    }
+
+    /// A press on the offer toast: the layout follows the skin's from now on (ADR-0252).
+    /// Returns whether there was an offer.
     pub(super) fn accept_lazer_offer(&mut self) -> bool {
-        let Some((dir, skin)) = self.layouts.lazer_offer.take() else {
+        if self.layouts.lazer_offer.take().is_none() {
             return false;
-        };
-        self.layouts_link.send(Request::ImportLazer { dir, skin });
+        }
+        if let Some(editing) = &mut self.editing {
+            editing.hud.layout = FROM_SKIN.to_owned();
+        }
+        self.set_active_layout(FROM_SKIN.to_owned());
+        // A play that is on takes it too.
+        self.settings_changed = true;
+        self.show_active_layout();
+        let (_, active) = self.layout_rows();
+        if let AppScreen::HudLayouts(screen) = self.stack.top_mut() {
+            screen.set_active(active);
+        }
         true
     }
 
@@ -254,26 +284,13 @@ impl ShellState {
                 }
                 Reply::Listed { entries, select } => self.take_layout_list(entries, select),
                 // Offered only while the skin is still the one chosen (ADR-0198).
-                Reply::LazerOffer { dir, skin } => {
-                    let settings = self.editing.as_ref().unwrap_or(&self.settings);
-                    if settings.skin.name.as_deref() == Some(skin.as_str()) {
-                        self.layouts.lazer_offer = Some((dir, skin));
+                Reply::LazerOffer { skin } => {
+                    if self.can_offer_layout_of(&skin) {
+                        self.layouts.lazer_offer = Some(skin);
                         self.show_notice(crate::import::TOAST_LAYOUT_OFFER, now_ns);
                     }
                 }
                 Reply::NoLazerLayout => {}
-                // The import becomes the active layout, in the open panel's draft too.
-                Reply::LazerImported { entries, id } => {
-                    if let Some(editing) = &mut self.editing {
-                        editing.hud.layout = id.as_str().to_owned();
-                    }
-                    self.set_active_layout(id.as_str().to_owned());
-                    self.take_layout_list(entries, Some(id));
-                    self.show_notice(crate::import::TOAST_LAYOUT_IMPORTED, now_ns);
-                }
-                Reply::LazerFailed => {
-                    self.show_notice(crate::import::TOAST_IMPORT_FAILED, now_ns);
-                }
                 Reply::NameTaken => {
                     if let AppScreen::HudLayouts(screen) = self.stack.top_mut() {
                         screen.set_message(Some(Message::NameTaken));
@@ -323,6 +340,17 @@ impl ShellState {
         }
     }
 
+    /// Shows the settings' layout in the open panel's row.
+    fn show_active_layout(&mut self) {
+        if let Some(panel) = &mut self.panel {
+            let settings = self.editing.as_ref().unwrap_or(&self.settings);
+            let (options, selected) = self.rows.layout_choice(settings);
+            panel
+                .screen
+                .set_dropdown(rows::layout_row(), options, selected);
+        }
+    }
+
     fn take_layout_list(&mut self, entries: Vec<LayoutEntry>, select: Option<LayoutId>) {
         // A deleted layout in use is replaced by the stable one (ADR-0195).
         if let Some(gone) = self.layouts.deleting.take()
@@ -339,13 +367,7 @@ impl ShellState {
         self.layouts.entries = entries;
         self.rows.set_layouts(own);
         self.measure_pin_menu();
-        if let Some(panel) = &mut self.panel {
-            let settings = self.editing.as_ref().unwrap_or(&self.settings);
-            let (options, selected) = self.rows.layout_choice(settings);
-            panel
-                .screen
-                .set_dropdown(rows::layout_row(), options, selected);
-        }
+        self.show_active_layout();
         let (rows, active) = self.layout_rows();
         let selected = select
             .and_then(|id| self.layouts.entries.iter().position(|e| e.id == id))

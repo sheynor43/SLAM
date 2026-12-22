@@ -34,9 +34,10 @@ fn a_duplicate_is_listed_and_selected() {
         Request::Duplicate {
             from: id("builtin:lazer"),
             name: "Mine".into(),
+            skin: None,
         },
     );
-    assert_eq!(names(&reply), ["stable", "lazer", "slam", "Mine"]);
+    assert_eq!(names(&reply), ["stable", "skin", "lazer", "slam", "Mine"]);
     let Reply::Listed { select, .. } = reply else {
         unreachable!()
     };
@@ -56,7 +57,7 @@ fn rename_and_delete_answer_with_the_new_list() {
             name: "z".into(),
         },
     );
-    assert_eq!(names(&reply), ["stable", "lazer", "slam", "b", "z"]);
+    assert_eq!(names(&reply), ["stable", "skin", "lazer", "slam", "b", "z"]);
     assert_eq!(
         handle(
             &store,
@@ -68,7 +69,7 @@ fn rename_and_delete_answer_with_the_new_list() {
         Reply::NameTaken
     );
     let reply = handle(&store, Request::Delete(a.clone()));
-    assert_eq!(names(&reply), ["stable", "lazer", "slam", "b"]);
+    assert_eq!(names(&reply), ["stable", "skin", "lazer", "slam", "b"]);
     assert_eq!(handle(&store, Request::Delete(a)), Reply::Failed);
     assert_eq!(
         handle(&store, Request::Delete(id("builtin:slam"))),
@@ -91,6 +92,7 @@ fn the_thread_answers_in_order() {
     link.send(Request::Duplicate {
         from: id("builtin:slam"),
         name: "Copy".into(),
+        skin: None,
     });
     let mut replies = Vec::new();
     let start = Instant::now();
@@ -101,8 +103,8 @@ fn the_thread_answers_in_order() {
         }
     }
     assert_eq!(replies.len(), 2);
-    assert_eq!(names(&replies[0]).len(), 3);
-    assert_eq!(names(&replies[1]).len(), 4);
+    assert_eq!(names(&replies[0]).len(), 4);
+    assert_eq!(names(&replies[1]).len(), 5);
     // The first list has no own layouts and the second one copy: two dropdowns, and the
     // newest is the one taken.
     let start = Instant::now();
@@ -132,6 +134,7 @@ fn export_answers_with_the_file() {
         Request::Export {
             id: id("builtin:slam"),
             title: "SLAM".into(),
+            skin: None,
         },
     );
     assert_eq!(reply, Reply::Exported(root.join("exports/SLAM.slamhud")));
@@ -141,6 +144,7 @@ fn export_answers_with_the_file() {
         Request::Export {
             id: id("gone"),
             title: "gone".into(),
+            skin: None,
         },
     );
     assert_eq!(missing, Reply::Failed);
@@ -148,7 +152,7 @@ fn export_answers_with_the_file() {
 }
 
 #[test]
-fn a_skin_with_a_lazer_layout_is_offered_and_imported() {
+fn a_skin_with_a_lazer_layout_is_offered_and_copied() {
     let (store, root) = store("lazer");
     let skin = root.join("Skins/Cool");
     std::fs::create_dir_all(&skin).unwrap();
@@ -157,12 +161,6 @@ fn a_skin_with_a_lazer_layout_is_offered_and_imported() {
         skin: "Cool".into(),
     };
     assert_eq!(handle(&store, offer.clone()), Reply::NoLazerLayout);
-    let import = Request::ImportLazer {
-        dir: skin.clone(),
-        skin: "Cool".into(),
-    };
-    assert_eq!(handle(&store, import.clone()), Reply::LazerFailed);
-
     std::fs::write(
         skin.join("MainHUDComponents.json"),
         include_str!("../../../../slam-formats/tests/data/lazer_hud/classic-layout-version-0.json"),
@@ -171,16 +169,28 @@ fn a_skin_with_a_lazer_layout_is_offered_and_imported() {
     assert_eq!(
         handle(&store, offer),
         Reply::LazerOffer {
-            dir: skin.clone(),
             skin: "Cool".into(),
         }
     );
-    let Reply::LazerImported { entries, id } = handle(&store, import) else {
-        panic!("not imported");
+    // A copy of the skin's layout has the skin's elements (ADR-0252).
+    let Reply::Listed { entries, select } = handle(
+        &store,
+        Request::Duplicate {
+            from: id("builtin:skin"),
+            name: "Cool".into(),
+            skin: Some(skin.clone()),
+        },
+    ) else {
+        panic!("not duplicated");
     };
     let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
-    assert_eq!(names, ["stable", "lazer", "slam", "Cool"]);
-    assert_eq!(entries[3].id, id);
+    assert_eq!(names, ["stable", "skin", "lazer", "slam", "Cool"]);
+    let copy = select.unwrap();
+    assert_eq!(entries[4].id, copy);
+    assert_eq!(
+        store.load(&copy).unwrap().gameplay,
+        crate::hud_layouts::lazer::of_skin(&skin).unwrap().gameplay
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -192,6 +202,7 @@ fn the_results_section_of_a_layout_is_read() {
         Request::Duplicate {
             from: id("builtin:stable"),
             name: "Mine".into(),
+            skin: None,
         },
     ) else {
         panic!("not duplicated")

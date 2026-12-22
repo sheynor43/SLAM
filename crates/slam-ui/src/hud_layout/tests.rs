@@ -25,7 +25,7 @@ fn builtin_ids_are_unique_and_round_trip() {
     assert_eq!(Builtin::from_id("builtin:nope"), None);
     ids.sort_unstable();
     ids.dedup();
-    assert_eq!(ids.len(), 3);
+    assert_eq!(ids.len(), Builtin::ALL.len());
 }
 
 #[test]

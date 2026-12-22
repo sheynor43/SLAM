@@ -370,17 +370,26 @@ pub fn to_json(layout: &HudLayout) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Builtin {
     Stable,
+    /// The lazer layout saved in the chosen skin (ADR-0252). The app reads it;
+    /// [`Builtin::layout`] is what a skin without one shows.
+    Skin,
     Lazer,
     Slam,
 }
 
 impl Builtin {
-    pub const ALL: [Builtin; 3] = [Builtin::Stable, Builtin::Lazer, Builtin::Slam];
+    pub const ALL: [Builtin; 4] = [
+        Builtin::Stable,
+        Builtin::Skin,
+        Builtin::Lazer,
+        Builtin::Slam,
+    ];
 
     /// The layout id, such as `builtin:stable`.
     pub fn id(self) -> &'static str {
         match self {
             Self::Stable => "builtin:stable",
+            Self::Skin => "builtin:skin",
             Self::Lazer => "builtin:lazer",
             Self::Slam => "builtin:slam",
         }
@@ -393,11 +402,16 @@ impl Builtin {
     /// The preset layout.
     pub fn layout(self) -> HudLayout {
         let text = match self {
-            Self::Stable => include_str!("../../assets/hud-layouts/stable.json"),
+            Self::Stable | Self::Skin => include_str!("../../assets/hud-layouts/stable.json"),
             Self::Lazer => include_str!("../../assets/hud-layouts/lazer.json"),
             Self::Slam => include_str!("../../assets/hud-layouts/slam.json"),
         };
-        from_json(text).unwrap_or_else(|e| panic!("built-in layout {} is broken: {e}", self.id()))
+        let mut layout = from_json(text)
+            .unwrap_or_else(|e| panic!("built-in layout {} is broken: {e}", self.id()));
+        if self == Self::Skin {
+            layout.name = "skin".to_owned();
+        }
+        layout
     }
 }
 

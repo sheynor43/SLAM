@@ -36,7 +36,7 @@ pub use settings::{render_player, render_settings};
 pub use song_select::{render_song_select, render_song_select_variants};
 
 pub const USAGE: &str = "usage: slam-app screenshot MAP.osu --time MS [--time MS ...] \
-                         [--skin DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--skip slam|lazer|skin] [--fail] [--language LANG] [--out DIR] [--any-renderer]";
+                         [--skin DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--skip slam|lazer|skin] [--hud BUILTIN_ID] [--fail] [--language LANG] [--out DIR] [--any-renderer]";
 
 /// The renderer the references are drawn with.
 pub const REFERENCE_RENDERER: &str = "llvmpipe";
@@ -389,6 +389,7 @@ impl Options {
         let mut pause = None;
         let mut fail = false;
         let mut language = slam_ui::i18n::FALLBACK_LANGUAGE.to_owned();
+        let mut hud = None;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -415,6 +416,13 @@ impl Options {
                 "--any-renderer" => any_renderer = true,
                 "--fail" => fail = true,
                 "--language" => language = value()?,
+                "--hud" => {
+                    let id = value()?;
+                    hud = Some(
+                        slam_ui::hud_layout::Builtin::from_id(&id)
+                            .ok_or_else(|| format!("bad --hud {id}, expected a built-in id"))?,
+                    );
+                }
                 "--skip" => {
                     let name = value()?;
                     settings.skip_style = crate::settings::SkipButtonStyle::from_name(&name)
@@ -436,6 +444,14 @@ impl Options {
             }
         }
         let map = map.ok_or("no beatmap given")?;
+        if let Some(hud) = hud {
+            // The skin's own layout needs the skin, which may come after the option.
+            let store = crate::hud_layouts::LayoutStore::new(PathBuf::new())
+                .with_skin(settings.skin.clone());
+            let layout = crate::hud_layouts::migrate::resolve(Some(&store), hud.id());
+            settings.hud_layout = layout.gameplay;
+            settings.pause_layout = layout.pause;
+        }
         if times.is_empty() {
             return Err("no --time given".to_owned());
         }
@@ -520,6 +536,20 @@ mod tests {
         assert!(parse(&["map.osu", "--time", "1", "--size", "640"]).is_err());
         assert!(parse(&["map.osu", "--time", "1", "--dim", "101"]).is_err());
         assert!(parse(&["map.osu", "--time", "1", "--frobnicate"]).is_err());
+        assert!(parse(&["map.osu", "--time", "1", "--hud", "mine"]).is_err());
+        let hud = parse(&[
+            "map.osu",
+            "--time",
+            "1",
+            "--hud",
+            "builtin:slam",
+            "--skin",
+            "skins/a",
+        ]);
+        assert_eq!(
+            hud.unwrap().shots.settings.hud_layout,
+            slam_ui::hud_layout::Builtin::Slam.layout().gameplay
+        );
         assert!(
             parse(&["map.osu", "--time", "2", "--time", "1"]).is_err(),
             "times out of order"

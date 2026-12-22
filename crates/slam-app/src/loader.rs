@@ -362,7 +362,11 @@ fn apply_options(config: &mut LoaderConfig, options: PlayOptions, sample_rate: u
     config.settings.beatmap_hitsounds = options.beatmap_hitsounds;
     config.settings.always_play_first_combo_break = options.always_play_first_combo_break;
     config.settings.service = options.service;
-    let layout = resolve(config.hud_layouts.as_ref(), &options.hud_layout);
+    let store = config
+        .hud_layouts
+        .as_ref()
+        .map(|store| store.with_skin(options.skin.clone()));
+    let layout = resolve(store.as_ref(), &options.hud_layout);
     config.settings.hud_layout = layout.gameplay;
     config.settings.pause_layout = layout.pause;
     config.settings.hud_sprites = config
@@ -655,6 +659,39 @@ mod tests {
             assert!(Instant::now() < deadline, "the loader did not answer");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn the_skins_own_layout_follows_the_skin() {
+        let root = std::env::temp_dir().join(format!("slam-loader-hud-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let skin = |name: &str, x: f32| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let json = format!(
+                r#"{{"Version":1,"DrawableInfo":{{"osu":[],"global":[
+                {{"Type":"osu.Game.Screens.Play.HUD.BPMCounter","Position":{{"x":{x},"y":0}}}}]}}}}"#
+            );
+            std::fs::write(dir.join("MainHUDComponents.json"), json).unwrap();
+            dir
+        };
+        let (a, b) = (skin("a", 16.0), skin("b", 32.0));
+        let mut config = config();
+        config.hud_layouts = Some(crate::hud_layouts::LayoutStore::new(root.join("layouts")));
+        let mut x_with = |skin: Option<PathBuf>| {
+            let options = PlayOptions {
+                hud_layout: "builtin:skin".into(),
+                skin,
+                ..options()
+            };
+            apply_options(&mut config, options, 48_000);
+            config.settings.hud_layout[0].position[0]
+        };
+        assert_eq!(x_with(Some(a)), 10.0);
+        assert_eq!(x_with(Some(b)), 20.0);
+        // The default skin has no layout of its own: the stable one.
+        assert_eq!(x_with(None), 0.0);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

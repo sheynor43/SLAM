@@ -122,6 +122,17 @@ pub struct LayoutEntry {
 #[derive(Debug, Clone)]
 pub struct LayoutStore {
     root: PathBuf,
+    /// The skin folder [`Builtin::Skin`] reads its layout from.
+    skin: Option<PathBuf>,
+}
+
+/// The built-in layout `builtin`; [`Builtin::Skin`] is read from the skin folder `skin`, and
+/// is the stable layout when the skin has none that reads (ADR-0252).
+fn builtin_layout(builtin: Builtin, skin: Option<&Path>) -> HudLayout {
+    (builtin == Builtin::Skin)
+        .then(|| lazer::of_skin(skin?))
+        .flatten()
+        .unwrap_or_else(|| builtin.layout())
 }
 
 /// The id for a new layout named `name`: lowercase ASCII alphanumerics, other runs become
@@ -146,7 +157,15 @@ fn slug(name: &str) -> String {
 
 impl LayoutStore {
     pub fn new(root: PathBuf) -> Self {
-        Self { root }
+        Self { root, skin: None }
+    }
+
+    /// The same store with [`Builtin::Skin`] read from the skin in `skin` (ADR-0252).
+    pub fn with_skin(&self, skin: Option<PathBuf>) -> Self {
+        Self {
+            root: self.root.clone(),
+            skin,
+        }
     }
 
     pub fn in_data_dir(dirs: &Dirs) -> Self {
@@ -222,7 +241,7 @@ impl LayoutStore {
 
     pub fn load(&self, id: &LayoutId) -> Result<HudLayout> {
         match id.builtin() {
-            Some(b) => Ok(b.layout()),
+            Some(b) => Ok(builtin_layout(b, self.skin.as_deref())),
             None => self.read_user(id),
         }
     }

@@ -211,6 +211,12 @@ pub struct LazerHudLayout {
     /// file order. Other rulesets' sections are ignored. Unlike lazer's migration of version 0,
     /// combo counters stay where the file puts them: only the order of drawing differs.
     pub drawables: Vec<LazerDrawable>,
+    /// Whether the file sets the `global` section. Lazer fills a section the file leaves out
+    /// with the skin's defaults; an empty one stays empty.
+    pub has_global: bool,
+    /// Whether the file sets the `osu` section. True for a version 0 file with a `global`
+    /// one: lazer's migration makes the rulesets' sections from it.
+    pub has_osu: bool,
     /// Everything that was skipped or repaired, in file order.
     pub warnings: Vec<LazerHudWarning>,
 }
@@ -244,6 +250,8 @@ pub fn parse(text: &str) -> Result<LazerHudLayout, LazerHudError> {
     let mut layout = LazerHudLayout {
         version,
         drawables: Vec::new(),
+        has_global: false,
+        has_osu: false,
         warnings: Vec::new(),
     };
     if version > LATEST_VERSION {
@@ -265,6 +273,12 @@ pub fn parse(text: &str) -> Result<LazerHudLayout, LazerHudError> {
                 _ => continue,
             },
         };
+        if section == "global" {
+            layout.has_global = true;
+            layout.has_osu = version == 0;
+        } else {
+            layout.has_osu = true;
+        }
         for (index, element) in elements.iter().enumerate() {
             match parse_drawable(element, &mut layout.warnings) {
                 Some(drawable) => layout.drawables.push(drawable),

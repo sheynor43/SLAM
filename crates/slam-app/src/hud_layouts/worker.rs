@@ -18,6 +18,8 @@ pub enum Request {
     Duplicate {
         from: LayoutId,
         name: String,
+        /// The skin folder the skin's own layout is read from (ADR-0252).
+        skin: Option<PathBuf>,
     },
     Rename {
         id: LayoutId,
@@ -28,14 +30,11 @@ pub enum Request {
     Export {
         id: LayoutId,
         title: String,
+        /// As in [`Request::Duplicate`].
+        skin: Option<PathBuf>,
     },
     /// Asks whether the skin `skin` in `dir` has a lazer HUD layout (ADR-0198).
     OfferLazer {
-        dir: PathBuf,
-        skin: String,
-    },
-    /// Imports the lazer HUD layout of the skin `skin` in `dir` as a new layout.
-    ImportLazer {
         dir: PathBuf,
         skin: String,
     },
@@ -58,17 +57,10 @@ pub enum Reply {
     Exported(PathBuf),
     /// The disk refused.
     Failed,
-    /// The skin `skin` in `dir` has a lazer HUD layout to offer (ADR-0198).
-    LazerOffer { dir: PathBuf, skin: String },
-    /// The lazer layout was imported as `id`; the layouts as they are now.
-    LazerImported {
-        entries: Vec<LayoutEntry>,
-        id: LayoutId,
-    },
+    /// The skin `skin` has a lazer HUD layout to offer (ADR-0198).
+    LazerOffer { skin: String },
     /// The skin has no lazer HUD layout.
     NoLazerLayout,
-    /// The lazer layout could not be imported.
-    LazerFailed,
     /// The results section of layout `id`; stable's when it cannot be read (ADR-0199).
     Results {
         id: LayoutId,
@@ -80,10 +72,12 @@ pub enum Reply {
 pub fn handle(store: &LayoutStore, request: Request) -> Reply {
     let select = match request {
         Request::List => None,
-        Request::Duplicate { from, name } => match store.duplicate(&from, &name) {
-            Ok(id) => Some(id),
-            Err(e) => return failed(&e),
-        },
+        Request::Duplicate { from, name, skin } => {
+            match store.with_skin(skin).duplicate(&from, &name) {
+                Ok(id) => Some(id),
+                Err(e) => return failed(&e),
+            }
+        }
         Request::Rename { id, name } => match store.rename(&id, &name) {
             Ok(()) => Some(id),
             Err(StoreError::NameTaken) => return Reply::NameTaken,
@@ -93,8 +87,11 @@ pub fn handle(store: &LayoutStore, request: Request) -> Reply {
             Ok(()) => None,
             Err(e) => return failed(&e),
         },
-        Request::Export { id, title } => {
-            return match store.export(&id, &title, &store.exports_dir()) {
+        Request::Export { id, title, skin } => {
+            return match store
+                .with_skin(skin)
+                .export(&id, &title, &store.exports_dir())
+            {
                 Ok(path) => {
                     tracing::info!(path = %path.display(), "HUD layouts: exported `{id}`");
                     Reply::Exported(path)
@@ -104,28 +101,13 @@ pub fn handle(store: &LayoutStore, request: Request) -> Reply {
         }
         Request::OfferLazer { dir, skin } => {
             return match super::lazer::find_file(&dir) {
-                Some(_) => Reply::LazerOffer { dir, skin },
+                Some(_) => Reply::LazerOffer { skin },
                 None => Reply::NoLazerLayout,
             };
         }
         Request::Results(id) => {
             let section = super::migrate::resolve(Some(store), id.as_str()).results;
             return Reply::Results { id, section };
-        }
-        Request::ImportLazer { dir, skin } => {
-            return match store.import_lazer(&dir, &skin) {
-                Ok(id) => {
-                    tracing::info!(%id, skin, "HUD layouts: imported the skin's lazer layout");
-                    Reply::LazerImported {
-                        entries: store.list(),
-                        id,
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!(skin, "HUD layouts: lazer layout import: {e}");
-                    Reply::LazerFailed
-                }
-            };
         }
     };
     Reply::Listed {
@@ -181,7 +163,7 @@ impl Dropdowns {
     /// ones.
     fn follow(&mut self, reply: &Reply) {
         while self.old.pop().is_ok() {}
-        let (Reply::Listed { entries, .. } | Reply::LazerImported { entries, .. }) = reply else {
+        let Reply::Listed { entries, .. } = reply else {
             return;
         };
         let own: Vec<(String, String)> = entries

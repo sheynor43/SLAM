@@ -445,3 +445,28 @@ fn numbers_out_of_f32_range_take_the_default() {
     assert_eq!(drawable.scale, [1.0, 3.0]);
     assert_eq!(drawable.width, None);
 }
+
+#[test]
+fn the_sections_a_file_sets_are_known() {
+    let sections = |text: &str| {
+        let layout = parse(text).unwrap();
+        (layout.has_global, layout.has_osu)
+    };
+    assert_eq!(
+        sections(r#"{"Version":1,"DrawableInfo":{}}"#),
+        (false, false)
+    );
+    assert_eq!(
+        sections(r#"{"Version":1,"DrawableInfo":{"global":[],"taiko":[]}}"#),
+        (true, false)
+    );
+    assert_eq!(
+        sections(r#"{"Version":1,"DrawableInfo":{"osu":[]}}"#),
+        (false, true)
+    );
+    // The migration of version 0 makes the rulesets' sections from the global one.
+    assert_eq!(sections("[]"), (true, true));
+    assert_eq!(sections(r#"{"DrawableInfo":{"global":[]}}"#), (true, true));
+    assert_eq!(sections(r#"{"DrawableInfo":{}}"#), (false, false));
+    assert_eq!(sections(r#"{"DrawableInfo":{"osu":[]}}"#), (false, true));
+}

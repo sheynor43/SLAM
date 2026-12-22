@@ -8,15 +8,16 @@ use super::{LayoutId, LayoutStore};
 use crate::settings::Settings;
 
 /// The layout `id` names; the stable preset when the id is unusable or the layout cannot be
-/// read. Cold path: a play calls it while it loads.
+/// read. The skin's own layout comes from the store's skin (ADR-0252). Cold path: a play
+/// calls it while it loads.
 pub fn resolve(store: Option<&LayoutStore>, id: &str) -> HudLayout {
     let Some(parsed) = LayoutId::parse(id) else {
         tracing::warn!("hud: `{id}` is not a layout id, using the stable layout");
         return Builtin::Stable.layout();
     };
     let loaded = match (store, parsed.builtin()) {
-        (_, Some(builtin)) => Ok(builtin.layout()),
-        (Some(store), None) => store.load(&parsed),
+        (Some(store), _) => store.load(&parsed),
+        (None, Some(builtin)) => Ok(builtin.layout()),
         (None, None) => Err(super::StoreError::NotFound(parsed)),
     };
     loaded.unwrap_or_else(|e| {
