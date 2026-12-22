@@ -474,6 +474,8 @@ pub struct Wanted {
     pub selected: usize,
     pub picture: Extent,
     pub thumb: Extent,
+    /// The place in the stretch to hold the big picture at, ms; `None` plays it round.
+    pub at_ms: Option<f64>,
 }
 
 fn target<D: Device>(device: &mut D, size: Extent) -> Option<Target<D>> {
@@ -623,7 +625,10 @@ impl<D: Device> Pictures<D> {
         let started = *held.started_ns.get_or_insert(now_ns);
         let [from, to] = held.stage.frames.span();
         let length = (to - from).max(1.0);
-        let at = from + (now_ns.saturating_sub(started) as f64 / 1e6) % length;
+        let at = match wanted.at_ms {
+            Some(at) => from + at.clamp(0.0, length),
+            None => from + (now_ns.saturating_sub(started) as f64 / 1e6) % length,
+        };
         if let Some(into) = &self.picture {
             held.draw(device, into, at);
         }

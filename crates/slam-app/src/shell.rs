@@ -536,6 +536,8 @@ pub struct ShellState {
     /// The HUD layouts' thread, last list and pictures (ADR-0195).
     layouts_link: crate::hud_layouts::worker::LayoutsLink,
     layouts: hud_layouts::LayoutsSide,
+    /// The settings panel comes back when the screen its button opened closes.
+    back_to_settings: bool,
     /// The settings' HUD layouts button was pressed: the screen opens after the input.
     layouts_request: bool,
     /// The update tick the builder's snapshot carries.
@@ -874,6 +876,7 @@ impl ShellState {
             builder: skin_builder::BuilderSide::default(),
             layouts_link: crate::hud_layouts::worker::LayoutsLink::none(),
             layouts: hud_layouts::LayoutsSide::default(),
+            back_to_settings: false,
             layouts_request: false,
             builder_seq: 0,
             builder_request: false,
@@ -2247,6 +2250,11 @@ impl ShellState {
     /// Applies `nav` at `now_ns` with the storyboard of the pair of screens, if it has one,
     /// and flies the logo between them (ADR-0210). Navigation: allocates what the screens do.
     fn navigate_screens(&mut self, nav: Nav<AppScreen>, now_ns: u64) -> Navigated {
+        let from_settings = matches!(nav, Nav::Pop)
+            && matches!(
+                self.stack.top(),
+                AppScreen::SkinBuilder(_) | AppScreen::HudLayouts(_)
+            );
         let from = ScreenKind::of(self.stack.top());
         let to = match &nav {
             Nav::Push(screen) | Nav::Replace(screen) => ScreenKind::of(screen),
@@ -2294,6 +2302,14 @@ impl ShellState {
             }
             None => self.stack.navigate(nav, now_ns),
         };
+        // The builder and the layouts open from the settings: closed, they give the panel
+        // back where it was.
+        if navigated == Navigated::Stay
+            && from_settings
+            && std::mem::take(&mut self.back_to_settings)
+        {
+            self.open_settings(now_ns);
+        }
         // A logo still flying turns back from where it is (ADR-0236).
         let in_flight = self
             .logo_flight
@@ -4506,9 +4522,11 @@ impl ShellState {
         let navigated = self.handle(events, now_ns);
         if std::mem::take(&mut self.builder_request) {
             self.open_skin_builder(now_ns);
+            self.back_to_settings = matches!(self.stack.top(), AppScreen::SkinBuilder(_));
         }
         if std::mem::take(&mut self.layouts_request) {
             self.open_hud_layouts(now_ns);
+            self.back_to_settings = matches!(self.stack.top(), AppScreen::HudLayouts(_));
         }
         self.builder_seq = self.tick_skin_builder(now_ns);
         self.tick_hud_layouts(now_ns);
@@ -4793,7 +4811,13 @@ impl ShellState {
         snapshot.play_exit = 0.0;
         let mut play_exit = 0.0;
         let mut play_exiting = false;
-        for (slot, layer) in snapshot.layers.iter_mut().zip(self.stack.layers(now_ns)) {
+        let layers = self.stack.layers(now_ns);
+        // Under the layouts screen the other one only fades: their storyboard is not its own.
+        let over = layers
+            .iter()
+            .flatten()
+            .any(|(screen, _)| matches!(screen, AppScreen::HudLayouts(_)));
+        for (slot, layer) in snapshot.layers.iter_mut().zip(layers) {
             *slot = layer.and_then(|(screen, mut pose)| {
                 pose.offset += aside;
                 // A play the player left goes out over the first part of its storyboard
@@ -4806,7 +4830,7 @@ impl ShellState {
                     }
                     _ => false,
                 };
-                if !choreographs(screen) {
+                if !choreographs(screen) || (over && !matches!(screen, AppScreen::HudLayouts(_))) {
                     // A screen without a storyboard part of its own fades (ADR-0210).
                     pose.opacity *= unchoreographed_fade(pose.stage, storyboard_ms);
                     pose.stage = Stage::Rest;
@@ -5142,7 +5166,10 @@ fn menu_song_progress(layers: impl Iterator<Item = (bool, bool, Stage)>) -> Opti
 fn choreographs(screen: &AppScreen) -> bool {
     matches!(
         screen,
-        AppScreen::Menu(_) | AppScreen::SongSelect | AppScreen::Results(_)
+        AppScreen::Menu(_)
+            | AppScreen::SongSelect
+            | AppScreen::Results(_)
+            | AppScreen::HudLayouts(_)
     )
 }
 
@@ -5174,6 +5201,7 @@ enum ScreenKind {
     Loader,
     Play,
     Results,
+    HudLayouts,
     Other,
 }
 
@@ -5185,7 +5213,8 @@ impl ScreenKind {
             AppScreen::Loader(_) => ScreenKind::Loader,
             AppScreen::Play(_) => ScreenKind::Play,
             AppScreen::Results(_) => ScreenKind::Results,
-            AppScreen::SkinBuilder(_) | AppScreen::HudLayouts(_) => ScreenKind::Other,
+            AppScreen::HudLayouts(_) => ScreenKind::HudLayouts,
+            AppScreen::SkinBuilder(_) => ScreenKind::Other,
         }
     }
 }
@@ -5195,8 +5224,8 @@ impl ScreenKind {
 fn storyboard(from: ScreenKind, to: ScreenKind) -> Option<f32> {
     use ScreenKind::*;
     use slam_ui::choreography::{
-        MENU_TO_SONG_SELECT_MS, PLAY_AWAY_MS, PLAY_TO_RESULTS_MS, RESULTS_AWAY_MS,
-        SONG_SELECT_TO_MENU_MS, SONG_SELECT_TO_PLAY_MS, SONG_SELECT_TO_RESULTS_MS,
+        LAYOUTS_IN_MS, LAYOUTS_OUT_MS, MENU_TO_SONG_SELECT_MS, PLAY_AWAY_MS, PLAY_TO_RESULTS_MS,
+        RESULTS_AWAY_MS, SONG_SELECT_TO_MENU_MS, SONG_SELECT_TO_PLAY_MS, SONG_SELECT_TO_RESULTS_MS,
     };
     match (from, to) {
         (Menu, SongSelect) => Some(MENU_TO_SONG_SELECT_MS),
@@ -5208,6 +5237,9 @@ fn storyboard(from: ScreenKind, to: ScreenKind) -> Option<f32> {
         (Results, SongSelect | Loader | Play) => Some(RESULTS_AWAY_MS),
         // The player left the play: it goes to black, the song select comes in after.
         (Play, SongSelect) => Some(PLAY_AWAY_MS),
+        // The layouts come over whatever they were opened from (ADR-0252).
+        (_, HudLayouts) => Some(LAYOUTS_IN_MS),
+        (HudLayouts, _) => Some(LAYOUTS_OUT_MS),
         _ => None,
     }
 }
@@ -6934,6 +6966,9 @@ impl Update for Shell {
                 if let Some(acronym) = step.select_mod {
                     self.state.select_mod_alone(acronym);
                 }
+                if step.layouts {
+                    self.state.layouts_request = true;
+                }
                 if step.exit {
                     self.exited.store(true, Ordering::Relaxed);
                 }
@@ -7693,6 +7728,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 let picture = self.hud_layouts.picture_rect();
                 crate::hud_preview::Wanted {
                     selected: frame.selected(),
+                    at_ms: None,
                     picture: whole(picture.map_or([0.0; 2], |r| [r.width, r.height])),
                     thumb: whole(slam_ui::hud_screen::thumb_size(width, height, &self.theme)),
                 }
@@ -8363,7 +8399,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     // The beatmap's background, as under the results screen B.
                     if let Some((uploads, fade)) = &self.backgrounds {
                         let from = self.shapes.len();
-                        let shown = layer.pose.opacity;
+                        let shown = layer.pose.opacity * layer.pose.stage.fade();
                         fade.push(
                             &mut self.shapes,
                             width,
@@ -8397,6 +8433,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         width,
                         height,
                         layer.pose.opacity,
+                        layer.pose.stage,
                         r.white,
                         info.wait.woke_ns,
                     ) {

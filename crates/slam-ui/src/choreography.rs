@@ -34,6 +34,49 @@ pub const RESULTS_AWAY_MS: f32 = 380.0;
 /// comes back in (ADR-0249).
 pub const PLAY_AWAY_MS: f32 = 500.0;
 
+/// The HUD layouts screen coming in, and going out (ADR-0252).
+pub const LAYOUTS_IN_MS: f32 = 480.0;
+pub const LAYOUTS_OUT_MS: f32 = 360.0;
+
+/// The parts of the HUD layouts screen that move on their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutsPart {
+    /// The title and the buttons, from above.
+    Header,
+    /// The list, from the left.
+    List,
+    /// The big picture's panel, from the right.
+    Picture,
+    /// The keys' hints, from below.
+    Hints,
+}
+
+/// Where a part of the HUD layouts screen is: coming in, the list and the picture slide in
+/// from their sides with a light spring, the header from above, the hints last; going out,
+/// they leave the same ways together.
+pub fn layouts_part(stage: crate::screen::Stage, part: LayoutsPart) -> PartPose {
+    use crate::screen::Stage;
+    let (start, dx, dy) = match part {
+        LayoutsPart::Header => (0.0, 0.0, -0.06),
+        LayoutsPart::List => (0.08, -0.12, 0.0),
+        LayoutsPart::Picture => (0.16, 0.12, 0.0),
+        LayoutsPart::Hints => (0.35, 0.0, 0.05),
+    };
+    let (away, opacity) = match stage {
+        Stage::Rest => return PartPose::REST,
+        Stage::Enter { t, .. } => (
+            1.0 - spring(part_t(t, start, 1.0 - start)),
+            part_t(t, start, 0.4),
+        ),
+        Stage::Leave { t, .. } => (crate::anim::ease_in_cubic(t), 1.0 - part_t(t, 0.1, 0.8)),
+    };
+    PartPose {
+        dx: dx * away,
+        dy: dy * away,
+        opacity,
+    }
+}
+
 /// Progress of a part of a storyboard that starts at `start_ms` and lasts `length_ms`, at
 /// `now_ms` into it: 0 before, 1 after, linear in between.
 pub fn part(now_ms: f32, start_ms: f32, length_ms: f32) -> f32 {
@@ -497,6 +540,33 @@ pub fn push_loading_arc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_layouts_screen_comes_in_to_its_place_and_goes_out_of_sight() {
+        use crate::screen::Stage;
+        for part in [
+            LayoutsPart::Header,
+            LayoutsPart::List,
+            LayoutsPart::Picture,
+            LayoutsPart::Hints,
+        ] {
+            let at = |stage| layouts_part(stage, part);
+            let first = at(Stage::Enter {
+                t: 0.0,
+                back: false,
+            });
+            assert_eq!(first.opacity, 0.0);
+            assert!(first.dx != 0.0 || first.dy != 0.0);
+            let last = at(Stage::Enter {
+                t: 1.0,
+                back: false,
+            });
+            assert_eq!(last.opacity, 1.0);
+            assert!(last.dx.abs() < 1e-5 && last.dy.abs() < 1e-5);
+            assert_eq!(at(Stage::Leave { t: 0.0, back: true }).opacity, 1.0);
+            assert_eq!(at(Stage::Leave { t: 1.0, back: true }).opacity, 0.0);
+        }
+    }
 
     const MS: u64 = 1_000_000;
 

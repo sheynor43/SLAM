@@ -106,6 +106,7 @@ fn wanted(selected: usize) -> Option<Wanted> {
         selected,
         picture: Extent::new(640, 360),
         thumb: Extent::new(64, 36),
+        at_ms: None,
     })
 }
 

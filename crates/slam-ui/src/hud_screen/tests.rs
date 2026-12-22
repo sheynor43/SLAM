@@ -386,6 +386,7 @@ fn texts_stay_in_their_places_at_every_size_and_scale() {
                         w,
                         h,
                         1.0,
+                        crate::screen::Stage::Rest,
                         white(),
                         u64::MAX / 2,
                     );
@@ -511,6 +512,7 @@ fn the_open_list_is_a_layer_of_its_own() {
         1920.0,
         1080.0,
         1.0,
+        crate::screen::Stage::Rest,
         white(),
         10_000 * MS,
     );
@@ -531,4 +533,19 @@ fn thumbnails_have_their_own_textures_and_the_windows_shape() {
         PREVIEW_TEXTURE,
         crate::results::misses_view::PREVIEW_TEXTURE
     );
+}
+
+#[test]
+fn a_short_click_still_shows_whole_and_a_key_presses_its_button() {
+    const MS: u64 = 1_000_000;
+    let theme = Theme::default();
+    let hit = Hit::Button(Button::New);
+    let mut press = Press::down(hit, 0);
+    press.release(MS);
+    assert!(press.amount(hit, 60 * MS, &theme) > 0.95);
+    assert!(press.amount(hit, 600 * MS, &theme) < 0.01);
+    assert_eq!(press.amount(Hit::Skin, 60 * MS, &theme), 0.0);
+    // Held, it stays in.
+    assert_eq!(Press::down(hit, 0).amount(hit, 5_000 * MS, &theme), 1.0);
+    assert!(Press::tap(hit, 0).amount(hit, 60 * MS, &theme) > 0.95);
 }

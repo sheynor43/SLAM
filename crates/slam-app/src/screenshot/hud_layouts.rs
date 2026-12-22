@@ -180,6 +180,7 @@ fn shoot(
         selected: 1,
         picture: Extent::new(whole(picture.width), whole(picture.height)),
         thumb: Extent::new(whole(thumb_w), whole(thumb_h)),
+        at_ms: Some(2_000.0),
     };
     let start = Instant::now();
     let all = (1u64 << count) - 1;
@@ -234,6 +235,7 @@ impl State {
             size.width as f32,
             size.height as f32,
             1.0,
+            slam_ui::screen::Stage::Rest,
             gpu.white,
             NOW_NS,
         );

@@ -45,6 +45,7 @@ fn a_frame_of_the_loop_does_not_allocate() {
         selected: 0,
         picture: Extent::new(640, 360),
         thumb: Extent::new(64, 36),
+        at_ms: None,
     });
     let mut device = Fake::default();
     device.log.reserve(1 << 16);

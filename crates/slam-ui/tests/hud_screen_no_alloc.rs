@@ -79,6 +79,7 @@ fn input_frame_and_push_do_not_allocate_once_warm() {
             1280.0,
             720.0,
             1.0,
+            slam_ui::screen::Stage::Rest,
             white(),
             now,
         );

@@ -19,6 +19,8 @@ pub enum Step {
     Keys(&'static [u16]),
     /// Selects this mod alone (an acronym), for a play the tour can watch.
     Mod(&'static str),
+    /// Opens the HUD layouts screen, as its button in the settings does.
+    Layouts,
     /// Saves the frame as `<name>.png`.
     Capture(&'static str),
     /// Closes the game.
@@ -55,9 +57,37 @@ pub const SCRIPT: &[(u64, Step)] = &[
     (35_000, Step::Exit),
 ];
 
+/// The HUD layouts screen (`SLAM_TOUR_SCRIPT=layouts`): over the settings, its way in and out
+/// frame by frame, and its picture playing.
+pub const LAYOUTS: &[(u64, Step)] = &[
+    (5_000, Step::Keys(&[CTRL, KEY_O])),
+    (7_000, Step::Capture("a-settings")),
+    (7_100, Step::Layouts),
+    (7_200, Step::Capture("b-in-100")),
+    (7_300, Step::Capture("b-in-200")),
+    (7_420, Step::Capture("b-in-320")),
+    (9_900, Step::Capture("c-00")),
+    (13_000, Step::Capture("c-01")),
+    (13_300, Step::Capture("c-02")),
+    (13_600, Step::Capture("c-03")),
+    (13_900, Step::Capture("c-04")),
+    (14_200, Step::Capture("c-05")),
+    (14_500, Step::Capture("c-06")),
+    (14_800, Step::Capture("c-07")),
+    (15_100, Step::Capture("c-08")),
+    (16_000, Step::Keys(&[KEY_ENTER])),
+    (16_050, Step::Capture("d-press")),
+    (17_000, Step::Keys(&[KEY_ESCAPE])),
+    (17_120, Step::Capture("e-out-120")),
+    (17_240, Step::Capture("e-out-240")),
+    (18_500, Step::Capture("f-back")),
+    (19_000, Step::Exit),
+];
+
 /// The update thread's side: where in the script it is.
 #[derive(Debug)]
 pub struct Tour {
+    script: &'static [(u64, Step)],
     start_ns: Option<u64>,
     next: usize,
     /// Counts the captures asked for; the draw thread saves each new one.
@@ -72,6 +102,8 @@ pub struct TourTick<'a> {
     pub events: &'a [InputEvent],
     /// A mod to select alone.
     pub select_mod: Option<&'static str>,
+    /// Open the HUD layouts screen.
+    pub layouts: bool,
     /// Close the game.
     pub exit: bool,
 }
@@ -88,6 +120,10 @@ impl Tour {
         tracing::info!("tour: saving screens to {}", dir.display());
         Some((
             Tour {
+                script: match std::env::var("SLAM_TOUR_SCRIPT").as_deref() {
+                    Ok("layouts") => LAYOUTS,
+                    _ => SCRIPT,
+                },
                 start_ns: None,
                 next: 0,
                 seq: 0,
@@ -99,7 +135,7 @@ impl Tour {
 
     /// The capture asked for last: its count and name, for the snapshot.
     pub fn capture(&self) -> (u32, &'static str) {
-        let name = SCRIPT[..self.next]
+        let name = self.script[..self.next]
             .iter()
             .rev()
             .find_map(|(_, step)| match step {
@@ -116,8 +152,9 @@ impl Tour {
         let elapsed_ms = now_ns.saturating_sub(start) / 1_000_000;
         self.events.clear();
         let mut select_mod = None;
+        let mut layouts = false;
         let mut exit = false;
-        while let Some(&(at, step)) = SCRIPT.get(self.next) {
+        while let Some(&(at, step)) = self.script.get(self.next) {
             if at > elapsed_ms {
                 break;
             }
@@ -132,6 +169,7 @@ impl Tour {
                     self.events
                         .extend(keys.iter().rev().map(|&k| key(k, false)));
                 }
+                Step::Layouts => layouts = true,
                 Step::Mod(acronym) => select_mod = Some(acronym),
                 Step::Capture(name) => {
                     self.seq += 1;
@@ -143,6 +181,7 @@ impl Tour {
         TourTick {
             events: &self.events,
             select_mod,
+            layouts,
             exit,
         }
     }
@@ -236,6 +275,7 @@ mod tests {
 
     fn tour() -> Tour {
         Tour {
+            script: SCRIPT,
             start_ns: None,
             next: 0,
             seq: 0,
@@ -245,8 +285,10 @@ mod tests {
 
     #[test]
     fn the_script_runs_in_time_order_and_ends() {
-        assert!(SCRIPT.windows(2).all(|w| w[0].0 < w[1].0));
-        assert_eq!(SCRIPT.last().map(|s| s.1), Some(Step::Exit));
+        for script in [SCRIPT, LAYOUTS] {
+            assert!(script.windows(2).all(|w| w[0].0 < w[1].0));
+            assert_eq!(script.last().map(|s| s.1), Some(Step::Exit));
+        }
     }
 
     #[test]

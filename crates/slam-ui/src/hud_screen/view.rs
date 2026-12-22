@@ -7,7 +7,7 @@ use std::sync::Arc;
 use slam_render::Color;
 use slam_render::atlas::{AtlasRegion, UvRect};
 use slam_render::shape::ShapeBatch;
-use slam_render::sprite::SpriteBatch;
+use slam_render::sprite::{Affine, SpriteBatch};
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
 use super::layout::{
@@ -19,10 +19,12 @@ use super::{
     thumb_texture,
 };
 use crate::anim::{ease_out_cubic, progress};
+use crate::choreography::{LayoutsPart, layouts_part};
 use crate::menu::Rect;
 use crate::menu::view::Line;
 use crate::results::board::text;
 use crate::results::pen::Pen;
+use crate::screen::Stage;
 use crate::settings_screen::icons::Icon;
 use crate::skin_builder::NAME_MAX_BYTES;
 use crate::theme::{Animations, Theme, faded};
@@ -154,6 +156,7 @@ impl HudScreenView {
         width: f32,
         height: f32,
         opacity: f32,
+        stage: Stage,
         white: AtlasRegion,
         now_ns: u64,
     ) -> Option<(usize, usize)> {
@@ -182,11 +185,12 @@ impl HudScreenView {
             frame,
             now_ns,
             opacity,
+            stage,
         };
-        draw.header(&mut pen);
-        draw.list(&mut pen);
-        draw.right(&mut pen);
-        draw.hints(&mut pen);
+        draw.part(&mut pen, LayoutsPart::Header, Draw::header);
+        draw.part(&mut pen, LayoutsPart::List, Draw::list);
+        draw.part(&mut pen, LayoutsPart::Picture, Draw::right);
+        draw.part(&mut pen, LayoutsPart::Hints, Draw::hints);
         draw.skins(&mut pen)
     }
 
@@ -213,6 +217,7 @@ struct Draw<'a> {
     frame: &'a HudFrame,
     now_ns: u64,
     opacity: f32,
+    stage: Stage,
 }
 
 fn mix(a: Color, b: Color, t: f32) -> Color {
@@ -234,38 +239,55 @@ fn expand(r: Rect, by: f32) -> Rect {
 }
 
 impl Draw<'_> {
-    /// Sets the pen for the `k`-th part of the entrance wave; returns how far down the part
-    /// still is, pixels.
-    fn enter(&self, pen: &mut Pen<'_>, k: f32) -> f32 {
-        let t = pen.theme;
-        let a = if t.animations == Animations::Off {
-            1.0
-        } else {
-            let start = self
-                .frame
-                .entered_ns
-                .saturating_add((f64::from(k * t.results_card_stagger_ms) * 1e6) as u64);
-            ease_out_cubic(progress(start, self.now_ns, Theme::ns(t.results_card_ms)))
-        };
-        pen.alpha = self.opacity * a;
-        (1.0 - a) * t.settings_wave_rise * self.layout.s
+    /// Draws a part of the screen with `draw`, where the storyboard has it at `stage`.
+    fn part(&self, pen: &mut Pen<'_>, part: LayoutsPart, draw: impl FnOnce(&Self, &mut Pen<'_>)) {
+        let pose = layouts_part(self.stage, part);
+        let first = (pen.shapes.len(), pen.text.len());
+        pen.alpha = self.opacity * pose.opacity;
+        draw(self, pen);
+        if !pose.is_rest() {
+            let shift = [pose.dx * self.layout.width, pose.dy * self.layout.height];
+            let map = Affine::about([0.0, 0.0], 1.0, 0.0, shift);
+            pen.shapes.transform_from(first.0, &map, [1.0; 4]);
+            pen.text.transform_from(first.1, &map, [1.0; 4]);
+        }
     }
 
     fn lit(&self, hit: Hit, theme: &Theme) -> f32 {
         self.frame.hover.amount(hit, self.now_ns, theme)
     }
 
-    /// A control's box: a little smaller while the pointer's button is down on it.
+    /// How far `hit` is pressed in, 0..=1.
+    fn press(&self, hit: Hit, theme: &Theme) -> f32 {
+        self.frame.pressed.amount(hit, self.now_ns, theme)
+    }
+
+    /// A control's box: a little smaller while it is pressed in.
     fn pressed(&self, r: Rect, hit: Hit, theme: &Theme) -> Rect {
-        if self.frame.pressed != hit {
-            return r;
-        }
-        let by = (1.0 - theme.control_press_scale) / 2.0;
-        Rect {
-            x: r.x + r.width * by,
-            y: r.y + r.height * by,
-            width: r.width * (1.0 - 2.0 * by),
-            height: r.height * (1.0 - 2.0 * by),
+        let by = (1.0 - theme.control_press_scale) * self.press(hit, theme) / 2.0;
+        // As much off the short side as off the long one, so that a wide box does not jump.
+        let by = by * r.width.min(4.0 * r.height);
+        expand(r, -by)
+    }
+
+    /// How bright `hit` is: under the pointer, and more as it is pressed.
+    fn glow(&self, hit: Hit, theme: &Theme) -> f32 {
+        self.lit(hit, theme) + self.press(hit, theme)
+    }
+
+    /// How selected row `i` looks, 0..=1: the outline passes from the row before.
+    fn chosen(&self, i: usize, theme: &Theme) -> f32 {
+        let t = ease_out_cubic(progress(
+            self.frame.selected_since,
+            self.now_ns,
+            Theme::ns(theme.results_window_ms),
+        ));
+        if i == self.frame.selected {
+            t
+        } else if i == self.frame.previous {
+            1.0 - t
+        } else {
+            0.0
         }
     }
 
@@ -274,24 +296,21 @@ impl Draw<'_> {
         let layout = self.layout;
         let texts = &self.view.measure.texts;
         let s = layout.s;
-        let rise = self.enter(pen, 0.0);
         if let Some(title) = &texts.title {
-            pen.left(title, layout.title[0], layout.title[1] + rise, t.text);
+            pen.left(title, layout.title[0], layout.title[1], t.text);
         }
         let row = self.frame.rows.get(self.frame.selected);
         let alpha = pen.alpha;
         for (i, button) in Button::HEADER.into_iter().enumerate() {
             let enabled = matches!(button, Button::New | Button::Import) || row.is_some();
-            let mut r = layout.buttons[i];
-            r.y += rise;
+            let r = layout.buttons[i];
             let hit = Hit::Button(button);
             let r = self.pressed(r, hit, &t);
-            let lit = self.lit(hit, &t);
             let accent = button == Button::Edit;
             let fill = if accent {
-                mix(t.primary, t.primary_light, 0.3 * lit)
+                mix(t.primary, t.primary_light, 0.3 * self.glow(hit, &t))
             } else {
-                mix(t.bg[2], t.bg[3], lit)
+                mix(t.bg[2], t.bg[3], self.glow(hit, &t))
             };
             pen.alpha = if enabled { alpha } else { 0.5 * alpha };
             pen.panel(&r, fill, 10.0);
@@ -323,7 +342,7 @@ impl Draw<'_> {
             _ => None,
         };
         if let Some(line) = line {
-            pen.right(line, layout.message[0], layout.message[1] + rise, t.error);
+            pen.right(line, layout.message[0], layout.message[1], t.error);
         }
     }
 
@@ -332,11 +351,7 @@ impl Draw<'_> {
         let layout = self.layout;
         let texts = &self.view.measure.texts;
         let s = layout.s;
-        let rise = self.enter(pen, 1.0);
-        let view = Rect {
-            y: layout.list.y + rise,
-            ..layout.list
-        };
+        let view = layout.list;
         pen.panel(&view, faded(t.bg[0], 0.9), 16.0);
         let scroll = self.frame.scroll.at(self.now_ns, &t, layout.max_scroll());
         let first = (pen.shapes.len(), pen.text.len());
@@ -365,10 +380,9 @@ impl Draw<'_> {
             );
         }
         for i in 0..self.frame.rows.len() {
-            let Some(mut card) = layout.card_rect(i, scroll) else {
+            let Some(card) = layout.card_rect(i, scroll) else {
                 continue;
             };
-            card.y += rise;
             if card.y + card.height < view.y || card.y > view.y + view.height {
                 continue;
             }
@@ -403,14 +417,17 @@ impl Draw<'_> {
         let lines = &texts.rows[i];
         let selected = i == frame.selected;
         let own = !row.builtin;
-        let lit = self.lit(Hit::Card(i), &t);
-        let fill = if selected {
-            mix(t.bg[2], t.primary, 0.14)
-        } else {
-            mix(t.bg[2], t.bg[3], lit)
-        };
-        if selected {
-            pen.rect(&expand(card, 2.0 * s), t.primary, 16.0);
+        let chosen = self.chosen(i, &t);
+        let hit = Hit::Card(i);
+        let box_first = pen.shapes.len();
+        let text_first = pen.text.len();
+        let fill = mix(
+            mix(t.bg[2], t.bg[3], self.glow(hit, &t) * (1.0 - chosen)),
+            t.primary,
+            0.14 * chosen + 0.06 * self.press(hit, &t),
+        );
+        if chosen > 0.0 {
+            pen.rect(&expand(card, 2.0 * s), faded(t.primary, chosen), 16.0);
         }
         pen.rect(&card, fill, 14.0);
 
@@ -507,7 +524,7 @@ impl Draw<'_> {
             for button in [Button::Rename, Button::Delete] {
                 let hit = Hit::Button(button);
                 let r = self.pressed(layout.card_icon(&card, button), hit, &t);
-                pen.rect(&r, mix(t.bg[3], t.bg[4], self.lit(hit, &t)), 9.0);
+                pen.rect(&r, mix(t.bg[3], t.bg[4], self.glow(hit, &t)), 9.0);
                 if button == Button::Delete {
                     let held = frame.hold_progress(self.now_ns);
                     if held > 0.0 {
@@ -530,6 +547,13 @@ impl Draw<'_> {
                     pen.icon(Icon::Pen, r.centre(), 18.0 * s, t.text);
                 }
             }
+        }
+        let press = self.press(hit, &t);
+        if press > 0.0 {
+            let scale = 1.0 - 0.4 * (1.0 - t.control_press_scale) * press;
+            let map = Affine::about(card.centre(), scale, 0.0, [0.0, 0.0]);
+            pen.shapes.transform_from(box_first, &map, [1.0; 4]);
+            pen.text.transform_from(text_first, &map, [1.0; 4]);
         }
     }
 
@@ -604,9 +628,7 @@ impl Draw<'_> {
         let frame = self.frame;
         let texts = &self.view.measure.texts;
         let s = layout.s;
-        let rise = self.enter(pen, 2.0);
-        let mut panel = layout.right;
-        panel.y += rise;
+        let panel = layout.right;
         pen.panel(&panel, faded(t.bg[0], 0.9), 16.0);
         let alpha = pen.alpha;
         // The texts that belong to the selected row cross over to the next one's.
@@ -636,8 +658,7 @@ impl Draw<'_> {
             );
         }
 
-        let mut picture = layout.picture;
-        picture.y += rise;
+        let picture = layout.picture;
         pen.rect(&picture, t.bg[1], 0.0);
         let shown = ease_out_cubic(progress(
             frame.picture_since,
@@ -661,15 +682,9 @@ impl Draw<'_> {
 
         let dim = faded(t.text, 0.68);
         if let Some(label) = &texts.skin_label {
-            pen.left(
-                label,
-                layout.skin_label[0],
-                layout.skin_label[1] + rise,
-                dim,
-            );
+            pen.left(label, layout.skin_label[0], layout.skin_label[1], dim);
         }
         let mut skin = layout.skin;
-        skin.y += rise;
         if let Some([name, _]) = self.view.skin_names.get(frame.skin) {
             let tall = (name.layout.height() + 10.0 * s)
                 .max(skin.height)
@@ -677,7 +692,7 @@ impl Draw<'_> {
             skin.y -= (tall - skin.height) / 2.0;
             skin.height = tall;
             let skin = self.pressed(skin, Hit::Skin, &t);
-            pen.panel(&skin, mix(t.bg[2], t.bg[3], self.lit(Hit::Skin, &t)), 10.0);
+            pen.panel(&skin, mix(t.bg[2], t.bg[3], self.glow(Hit::Skin, &t)), 10.0);
             let cy = skin.y + skin.height / 2.0;
             let first = pen.text.len();
             pen.left(name, skin.x + 14.0 * s, cy, t.text);
@@ -694,11 +709,10 @@ impl Draw<'_> {
             && let Some(label) = &texts.activate
         {
             let hit = Hit::Button(Button::Activate);
-            let mut r = layout.activate;
-            r.y += rise;
+            let r = layout.activate;
             let r = self.pressed(r, hit, &t);
             pen.alpha = alpha * fresh;
-            pen.panel(&r, mix(t.bg[3], t.bg[4], self.lit(hit, &t)), 10.0);
+            pen.panel(&r, mix(t.bg[3], t.bg[4], self.glow(hit, &t)), 10.0);
             pen.centred(label, r.centre(), t.text);
             pen.alpha = alpha;
         }
@@ -713,7 +727,7 @@ impl Draw<'_> {
             };
             if let Some(note) = texts.notes.get(kind) {
                 pen.alpha = alpha * fresh;
-                pen.right(note, layout.note[0], layout.note[1] + rise, dim);
+                pen.right(note, layout.note[0], layout.note[1], dim);
                 pen.alpha = alpha;
             }
         }
@@ -726,8 +740,7 @@ impl Draw<'_> {
         }
         let s = pen.s;
         let texts = &self.view.measure.texts;
-        let rise = self.enter(pen, 3.0);
-        let cy = self.layout.hint[1] + rise;
+        let cy = self.layout.hint[1];
         let mut x = self.layout.hint[0];
         for (key, hint) in texts.keys.iter().zip(&texts.hints) {
             let cap = Rect {

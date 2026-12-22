@@ -241,6 +241,8 @@ impl ShellState {
             self.layouts.preview_map = self
                 .menu_track
                 .or_else(|| self.selected())
+                // No music: any beatmap shows the layouts.
+                .or(Some((0, 0)))
                 .and_then(|(set, difficulty)| self.files.get(set)?.get(difficulty))
                 .map(|file| (file.path.clone(), f64::from(file.preview_ms)));
         }
@@ -306,8 +308,7 @@ impl ShellState {
         // The disk may have changed since the last list.
         self.layouts_link.send(Request::List);
         self.describe_skin();
-        self.stack
-            .navigate(Nav::Push(AppScreen::HudLayouts(Box::new(screen))), now_ns);
+        self.navigate_screens(Nav::Push(AppScreen::HudLayouts(Box::new(screen))), now_ns);
         self.lay_out_layouts(true);
     }
 
@@ -379,6 +380,10 @@ impl ShellState {
     }
 
     fn layouts_event(&mut self, event: ScreenEvent) -> Option<Nav<AppScreen>> {
+        self.ui_sounds.push(match event {
+            ScreenEvent::Back => crate::menu_sounds::MenuSound::Back,
+            _ => crate::menu_sounds::MenuSound::Click,
+        });
         match event {
             ScreenEvent::Selected(_) => {}
             ScreenEvent::New => {
@@ -430,7 +435,6 @@ impl ShellState {
             ScreenEvent::Back => return Some(Nav::Pop),
             ScreenEvent::Activate(i) => {
                 let id = self.layouts.entries.get(i)?.id.as_str().to_owned();
-                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
                 self.set_active_layout(id);
                 let (_, active) = self.layout_rows();
                 if let AppScreen::HudLayouts(screen) = self.stack.top_mut() {

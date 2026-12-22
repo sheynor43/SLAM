@@ -174,6 +174,52 @@ impl Hover {
     }
 }
 
+/// What was pressed last, by the pointer or a key, and when it went down and up: a click
+/// shows whole however short it was.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Press {
+    pub hit: Hit,
+    down_ns: u64,
+    up_ns: Option<u64>,
+}
+
+impl Press {
+    fn down(hit: Hit, now_ns: u64) -> Press {
+        Press {
+            hit,
+            down_ns: now_ns,
+            up_ns: None,
+        }
+    }
+
+    /// Down and up at once: a key.
+    fn tap(hit: Hit, now_ns: u64) -> Press {
+        Press {
+            up_ns: Some(now_ns),
+            ..Press::down(hit, now_ns)
+        }
+    }
+
+    fn release(&mut self, now_ns: u64) {
+        self.up_ns.get_or_insert(now_ns);
+    }
+
+    /// How far `hit` is pressed in, 0..=1.
+    pub(crate) fn amount(&self, hit: Hit, now_ns: u64, theme: &Theme) -> f32 {
+        if hit != self.hit || hit == Hit::None {
+            return 0.0;
+        }
+        let length = Theme::ns(theme.footer_press_ms);
+        let down = ease_out_quad(progress(self.down_ns, now_ns, length));
+        let Some(up) = self.up_ns else { return down };
+        let from = up.max(self.down_ns.saturating_add(length));
+        if now_ns < from {
+            return down;
+        }
+        1.0 - ease_out_cubic(progress(from, now_ns, Theme::ns(theme.footer_release_ms)))
+    }
+}
+
 /// A scroll in pixels that eases to its target.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Scroll {
@@ -249,9 +295,10 @@ pub struct HudFrame {
     pub(crate) active: Option<usize>,
     pub(crate) selected: usize,
     pub(crate) selected_since: u64,
+    /// The row selected before.
+    pub(crate) previous: usize,
     pub(crate) hover: Hover,
-    /// What the pointer's button is down on.
-    pub(crate) pressed: Hit,
+    pub(crate) pressed: Press,
     pub(crate) rename: Option<NameBuf>,
     pub(crate) rename_since: u64,
     pub(crate) message: Option<Message>,
@@ -264,7 +311,6 @@ pub struct HudFrame {
     pub(crate) picture: Picture,
     pub(crate) picture_since: u64,
     pub(crate) thumbs: u64,
-    pub(crate) entered_ns: u64,
 }
 
 impl HudFrame {
@@ -288,8 +334,9 @@ impl HudScreen {
                 active: None,
                 selected: 0,
                 selected_since: 0,
+                previous: 0,
                 hover: Hover::default(),
-                pressed: Hit::None,
+                pressed: Press::default(),
                 rename: None,
                 rename_since: now_ns,
                 message: None,
@@ -302,7 +349,6 @@ impl HudScreen {
                 picture: Picture::Loading,
                 picture_since: now_ns,
                 thumbs: 0,
-                entered_ns: now_ns,
             },
             pointer: [-1.0; 2],
             last_press: None,
@@ -322,7 +368,6 @@ impl HudScreen {
         f.rename = None;
         f.hold_since = None;
         f.hover = Hover::default();
-        f.pressed = Hit::None;
         self.last_press = None;
     }
 
@@ -464,7 +509,7 @@ impl HudScreen {
             }
             SettingsInput::PointerRelease => {
                 self.frame.hold_since = None;
-                self.frame.pressed = Hit::None;
+                self.frame.pressed.release(now_ns);
                 return None;
             }
             _ => {}
@@ -493,8 +538,8 @@ impl HudScreen {
             SettingsInput::Back => Some(ScreenEvent::Back),
             SettingsInput::Up => self.step(false, layout, now_ns),
             SettingsInput::Down => self.step(true, layout, now_ns),
-            SettingsInput::Activate => self.press_button(Button::Activate, now_ns),
-            SettingsInput::Type('e' | 'E' | 'у' | 'У') => self.press_button(Button::Edit, now_ns),
+            SettingsInput::Activate => self.tap(Button::Activate, now_ns),
+            SettingsInput::Type('e' | 'E' | 'у' | 'У') => self.tap(Button::Edit, now_ns),
             _ => None,
         };
         if matches!(event, Some(ref e) if !matches!(e, ScreenEvent::Selected(_))) {
@@ -563,7 +608,10 @@ impl HudScreen {
                 self.pointer = [x, y];
                 self.point(layout, now_ns);
                 match self.frame.hover.hit {
-                    Hit::SkinRow(i) => return Some(self.pick(i, layout, now_ns)),
+                    Hit::SkinRow(i) => {
+                        self.frame.pressed = Press::down(Hit::Skin, now_ns);
+                        return Some(self.pick(i, layout, now_ns));
+                    }
                     _ => {
                         if !list.area.contains(x, y) {
                             self.close_drop(layout, now_ns);
@@ -665,7 +713,7 @@ impl HudScreen {
 
     fn press(&mut self, layout: &ScreenLayout, now_ns: u64) -> Option<ScreenEvent> {
         let hit = self.frame.hover.hit;
-        self.frame.pressed = hit;
+        self.frame.pressed = Press::down(hit, now_ns);
         let previous = self.last_press.take();
         match hit {
             Hit::Card(i) => {
@@ -704,6 +752,14 @@ impl HudScreen {
         }
     }
 
+    /// [`Self::press_button`] by its key: the button shows it too.
+    fn tap(&mut self, button: Button, now_ns: u64) -> Option<ScreenEvent> {
+        if self.enabled(button) {
+            self.frame.pressed = Press::tap(Hit::Button(button), now_ns);
+        }
+        self.press_button(button, now_ns)
+    }
+
     fn press_button(&mut self, button: Button, now_ns: u64) -> Option<ScreenEvent> {
         if !self.enabled(button) {
             return None;
@@ -729,6 +785,7 @@ impl HudScreen {
     }
 
     fn select(&mut self, row: usize, layout: &ScreenLayout, now_ns: u64) -> ScreenEvent {
+        self.frame.previous = self.frame.selected;
         self.frame.selected = row;
         self.frame.selected_since = now_ns;
         self.frame.hold_since = None;

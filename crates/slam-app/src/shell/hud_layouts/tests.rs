@@ -290,3 +290,17 @@ fn showing_another_skin_leaves_the_settings_alone() {
     assert_eq!(s.shown_skin(), None);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn closed_the_screen_gives_the_settings_back_only_when_they_opened_it() {
+    let (mut s, root) = shell("return", "builtin:stable");
+    s.open_hud_layouts(0);
+    s.back_to_settings = true;
+    s.navigate_screens(Nav::Pop, 1_000_000_000);
+    assert!(s.settings_open());
+    s.close_settings(2_000_000_000);
+    s.open_hud_layouts(3_000_000_000);
+    s.navigate_screens(Nav::Pop, 4_000_000_000);
+    assert!(!s.settings_open());
+    let _ = std::fs::remove_dir_all(&root);
+}
