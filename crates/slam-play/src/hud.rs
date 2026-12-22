@@ -43,7 +43,8 @@ use crate::hit_error::{
     MAX_HIT_ERROR_SPRITES, MeterTextures, SpinnerHiding,
 };
 use crate::hud_info::{
-    ATTRIBUTES, BeatmapTexts, InfoElement, InfoFrame, KeyNow, MAX_ARGON_BAR, MAX_INFO_SHAPES,
+    ATTRIBUTES, BeatmapTexts, InfoElement, InfoFrame, KeyNow, MAX_ARGON_BAR, MAX_BOARD_SHAPES,
+    MAX_INFO_SHAPES,
 };
 use crate::key_overlay::{self, KEYS, KeyOverlay, KeyOverlayTextures, KeyStyle};
 use crate::legacy_text::{FontSprites, LegacyFont};
@@ -104,6 +105,7 @@ pub const MAX_HUD_SHAPES: usize = MAX_HUD_ELEMENTS
     + 1
     + MAX_HIT_ERROR_METERS * MAX_HIT_ERROR_SPRITES
     + MAX_ARGON_BARS * MAX_ARGON_BAR
+    + MAX_BOARD_SHAPES
     + MAX_HUD_TEXT_ELEMENTS * 2 * NUMBER_TEXT_LEN;
 
 /// The most of lazer's Argon health bars; further ones are the skin's.
@@ -422,6 +424,12 @@ fn is_rank(kind: &ComponentKind) -> bool {
     matches!(kind, ComponentKind::Unknown(name) if name.rsplit('.').next() == Some("LegacyRankDisplay"))
 }
 
+/// Whether `kind` is lazer's `DrawableGameplayLeaderboard`.
+fn is_board(kind: &ComponentKind) -> bool {
+    matches!(kind, ComponentKind::Unknown(name)
+        if name.rsplit('.').next() == Some("DrawableGameplayLeaderboard"))
+}
+
 /// Lazer's `LegacyRankDisplay`: the skin's small rank, which flies out as it changes.
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacyRankDisplay.cs
 #[derive(Debug, Clone, Copy, Default)]
@@ -738,6 +746,7 @@ impl HudView {
         let mut infos = Vec::new();
         let mut sprites = 0;
         let mut argon_bars = 0;
+        let mut board = false;
         let mut context = LayoutContext::new();
         let mut texts = 0;
         for (index, element) in setup.layout.iter().enumerate() {
@@ -772,6 +781,10 @@ impl HudView {
                     .and_then(|v| v.as_str())
                     == Some("argon");
             argon_bars += usize::from(argon_bar);
+            // One table of scores: another would show the same.
+            if is_board(&element.component) && std::mem::replace(&mut board, true) {
+                continue;
+            }
             let info = (!argon_bar || argon_bars <= MAX_ARGON_BARS)
                 .then(|| InfoElement::new(element, setup.beatmap, &mut context, &registry))
                 .flatten();
@@ -1160,6 +1173,10 @@ impl HudView {
                     rolled,
                     animations: self.animations,
                     last: shown,
+                    playing: matches!(
+                        snapshot.state,
+                        crate::session::PlayState::Waiting | crate::session::PlayState::Playing
+                    ) && !snapshot.is_break_time,
                 },
                 (progress, times),
             );

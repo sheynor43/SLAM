@@ -58,6 +58,7 @@ impl Bench {
                 rolled: (0, 1.0),
                 animations: false,
                 last: 0.0,
+                playing: true,
             },
         }
     }

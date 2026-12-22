@@ -25,6 +25,7 @@ const FRAME: InfoFrame = InfoFrame {
     rolled: (0, 1.0),
     animations: true,
     last: 0.0,
+    playing: true,
 };
 
 struct Bench {

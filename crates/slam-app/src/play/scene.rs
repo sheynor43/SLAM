@@ -100,6 +100,10 @@ pub struct PlaySettings {
     pub hud_layout: Vec<LayoutElement>,
     /// The pause and fail menus' section of the active HUD layout (ADR-0199).
     pub pause_layout: Vec<LayoutElement>,
+    /// Where the local scores are, for the table of them; `None` shows the play's own alone.
+    pub scores: Option<PathBuf>,
+    /// The profile whose scores they are.
+    pub scores_profile: slam_osu::RulesProfile,
     /// The active layout's `sprites/` folder; `None` for built-in layouts (ADR-0196).
     pub hud_sprites: Option<PathBuf>,
     /// The in-game interface scale the HUD's elements take (ADR-0118).
@@ -149,6 +153,8 @@ impl Default for PlaySettings {
             dim: BackgroundSettings::default().dim_level,
             gamma: 1.0,
             hud_layout: Builtin::Stable.layout().gameplay,
+            scores: None,
+            scores_profile: slam_osu::RulesProfile::default(),
             pause_layout: Builtin::Stable.layout().pause,
             hud_sprites: None,
             game_scale: 1.0,
@@ -458,6 +464,25 @@ fn hud_layers(
         }
     }
     layers
+}
+
+/// The saved scores of the beatmap `hash` for the table of them. Read even if the layout has
+/// none: the editor's maker may be given one later.
+fn board_scores(settings: &PlaySettings, hash: &str) -> Vec<slam_play::hud_info::BoardScore> {
+    let Some(dir) = &settings.scores else {
+        return Vec::new();
+    };
+    // One more tells the table that there are others.
+    let count = slam_play::hud_info::MAX_BOARD_SCORES + 1;
+    crate::scores::load_top(dir, hash, count, settings.scores_profile)
+        .into_iter()
+        .map(|r| slam_play::hud_info::BoardScore {
+            player: r.player,
+            score: r.total_score,
+            accuracy: r.accuracy,
+            max_combo: r.max_combo,
+        })
+        .collect()
 }
 
 /// `mods` as the HUD shows them.
@@ -808,6 +833,8 @@ pub fn prepare_with_huds(
             values: loaded.attributes,
             mods: hud_mods(&loaded.mods),
             player: crate::replays::PLAYER_NAME.to_owned(),
+            scores: board_scores(settings, &loaded.beatmap_hash),
+            watched: loaded.mods.get("AT").is_some(),
         },
         key_overlay: settings.key_overlay,
         interface_scale: settings.game_scale,
@@ -1926,6 +1953,39 @@ mod tests {
             sprite: sprite.map(str::to_owned),
             ..LayoutElement::new(kind, Anchor::TopLeft, [0.0, 0.0])
         }
+    }
+
+    #[test]
+    fn the_table_of_scores_takes_those_of_the_profile() {
+        let dir = std::env::temp_dir().join(format!("slam-board-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let hash = "0123456789abcdef0123456789abcdef";
+        let record = |score: i64, rules: &str| {
+            serde_json::json!({
+                "date": 1, "total_score": score, "accuracy": 0.5, "max_combo": 7, "rank": "A",
+                "mods": [], "statistics": {}, "player": "p", "replay": null, "rules": rules,
+            })
+        };
+        let lazer = slam_osu::RulesProfile::Lazer.name();
+        let stable = slam_osu::RulesProfile::Stable.name();
+        let scores = [record(10, lazer), record(30, stable), record(20, lazer)];
+        let file = serde_json::json!({"version": crate::scores::VERSION, "scores": scores});
+        std::fs::write(dir.join(format!("{hash}.json")), file.to_string()).unwrap();
+        let mut settings = PlaySettings::default();
+        assert!(board_scores(&settings, hash).is_empty());
+        settings.scores = Some(dir.clone());
+        settings.scores_profile = slam_osu::RulesProfile::Lazer;
+        let found = board_scores(&settings, hash);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found.iter().map(|s| s.score).collect::<Vec<_>>(), [20, 10]);
+        assert_eq!(
+            (
+                found[0].player.as_str(),
+                found[0].accuracy,
+                found[0].max_combo
+            ),
+            ("p", 0.5, 7)
+        );
     }
 
     #[test]

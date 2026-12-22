@@ -380,6 +380,8 @@ pub(crate) fn apply_options(config: &mut LoaderConfig, options: PlayOptions, sam
         .as_ref()
         .and_then(|store| store.sprites_dir(&LayoutId::parse(&options.hud_layout)?));
     config.settings.game_scale = options.game_scale;
+    config.settings.scores.clone_from(&config.scores);
+    config.settings.scores_profile = options.rules;
     config.settings.snaking = options.snaking();
     config.settings.hit_lighting = options.hit_lighting;
     config.settings.combo_bursts = options.combo_bursts;

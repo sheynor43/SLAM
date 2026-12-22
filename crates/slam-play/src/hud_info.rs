@@ -54,9 +54,9 @@ const STAR_RATING: usize = 4;
 const MAX_PP: usize = 13;
 
 mod more;
-pub use more::HudMod;
 use more::More;
-pub(crate) use more::{KeyNow, MAX_ARGON_BAR};
+pub use more::{BoardScore, HudMod, MAX_BOARD_SCORES};
+pub(crate) use more::{KeyNow, MAX_ARGON_BAR, MAX_BOARD_SHAPES};
 
 /// What a beatmap text shows: the localised label and the value of each attribute.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -65,6 +65,11 @@ pub struct BeatmapTexts {
     pub mods: Vec<HudMod>,
     /// The player's name.
     pub player: String,
+    /// The beatmap's saved scores, best first; more than [`MAX_BOARD_SCORES`] tell that not
+    /// all are shown.
+    pub scores: Vec<BoardScore>,
+    /// Whether the player only watches (Autoplay).
+    pub watched: bool,
     pub labels: [String; ATTRIBUTES],
     pub values: [String; ATTRIBUTES],
 }
@@ -461,6 +466,8 @@ pub(crate) struct InfoFrame {
     pub animations: bool,
     /// The HUD's clock a frame ago.
     pub last: f64,
+    /// Whether the player is busy: not in a break, paused or done.
+    pub playing: bool,
 }
 
 /// An element of the kinds above.
@@ -691,8 +698,13 @@ impl InfoElement {
             _ => return None,
         };
         runs.append(&mut more_runs);
-        for (i, run) in runs.iter_mut().enumerate() {
+        for run in &mut runs {
             run.choose_font(chosen, asked, registry);
+        }
+        if let Kind::More(more) = &kind {
+            more.fit(&mut runs, context, registry);
+        }
+        for (i, run) in runs.iter_mut().enumerate() {
             let style = run.style(registry, 1.0);
             let ranks = matches!(kind, Kind::Rank { .. });
             let combo = matches!(kind, Kind::LongestCombo);

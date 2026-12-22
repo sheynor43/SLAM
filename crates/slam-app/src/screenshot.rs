@@ -37,7 +37,7 @@ pub use settings::{render_player, render_settings};
 pub use song_select::{render_song_select, render_song_select_variants};
 
 pub const USAGE: &str = "usage: slam-app screenshot MAP.osu --time MS [--time MS ...] \
-                         [--skin DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--skip slam|lazer|skin] [--hud BUILTIN_ID] [--game-scale FACTOR] [--layouts] [--fail] [--language LANG] [--out DIR] [--any-renderer]";
+                         [--skin DIR] [--scores DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--skip slam|lazer|skin] [--hud BUILTIN_ID] [--game-scale FACTOR] [--layouts] [--fail] [--language LANG] [--out DIR] [--any-renderer]";
 
 /// The renderer the references are drawn with.
 pub const REFERENCE_RENDERER: &str = "llvmpipe";
@@ -412,6 +412,7 @@ impl Options {
                     times.push(time);
                 }
                 "--skin" => settings.skin = Some(value()?.into()),
+                "--scores" => settings.scores = Some(value()?.into()),
                 "--size" => size = parse_size(&value()?)?,
                 "--dim" => {
                     let v = value()?;

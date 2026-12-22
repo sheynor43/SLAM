@@ -10043,7 +10043,7 @@ fn run_with<B: render::Backend>(
     // its link.
     let hud_pictures = match crate::hud_preview::spawn(LoaderConfig {
         replays: None,
-        scores: None,
+        scores: Dirs::detect().map(|dirs| dirs.scores()),
         details: None,
         previews: None,
         ..play_loader.clone()

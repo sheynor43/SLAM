@@ -85,7 +85,7 @@ macro_rules! component {
 
 /// Every component that can be added, in the list's order. A kind with styles has its plain
 /// one before the styled.
-pub const CATALOGUE: [Component; 43] = [
+pub const CATALOGUE: [Component; 44] = [
     component!(
         Is::Kind("score"),
         Counters,
@@ -261,6 +261,13 @@ pub const CATALOGUE: [Component; 43] = [
         "icons",
         Sample::Text("HD DT")
     ),
+    component!(
+        Is::Class("osu.Game.Screens.Play.HUD.DrawableGameplayLeaderboard"),
+        Player,
+        "leaderboard",
+        "local-scores",
+        Sample::Text("#1")
+    ),
     component!(Is::Kind("health"), Scales, "health", "skin", Sample::Bar),
     component!(
         Is::Kind("song_progress"),
@@ -422,7 +429,6 @@ pub fn component_name_key(element: &LayoutElement) -> &'static str {
 /// The names of lazer's components the HUD does not draw yet.
 fn undrawn_name_key(element: &LayoutElement) -> &'static str {
     match short(element.component.as_str()) {
-        "DrawableGameplayLeaderboard" => "hud-editor-component-leaderboard",
         "SpectatorList" => "hud-editor-component-spectators",
         "PlayerTeamFlag" => "hud-editor-component-team-flag",
         _ => "hud-editor-component-unknown",
@@ -863,6 +869,11 @@ const MODS: [Setting; 3] = [
     ),
     setting("direction", "hud-editor-setting-flow", choice(&FLOWS, 0)),
 ];
+const BOARD: [Setting; 1] = [setting(
+    "collapse_during_gameplay",
+    "hud-editor-setting-collapse",
+    Control::Flag(true),
+)];
 const WEDGE: [Setting; 2] = [
     setting(
         "invert_shear",
@@ -926,6 +937,7 @@ pub(crate) fn settings_of(element: &LayoutElement) -> &'static [Setting] {
         (_, "hit_error_meter") if style(element) == "colour" => &COLOUR_METER,
         (_, "ArgonJudgementCounterDisplay") => &ARGON_JUDGEMENTS,
         (_, "ArgonWedgePiece") => &WEDGE,
+        (_, "DrawableGameplayLeaderboard") => &BOARD,
         (_, "BigBlackBox") => &BLACK_BOX,
         (_, "PlayerName") => &NAME,
         (_, "PlayerAvatar") => &BOX[..1],

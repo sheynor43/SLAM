@@ -980,6 +980,14 @@ fn hud_view(registry: Arc<FontRegistry>, map: &Beatmap, layout: &[LayoutElement]
                     extended: "1.30x".into(),
                 }],
                 player: "Guest".into(),
+                scores: (0..15)
+                    .map(|i| slam_play::hud_info::BoardScore {
+                        player: format!("Player {i}"),
+                        score: i64::from(400 - 25 * i) * 1234,
+                        accuracy: 0.95,
+                        max_combo: 300,
+                    })
+                    .collect(),
                 ..Default::default()
             },
             interface_scale: 1.0,
@@ -2848,6 +2856,7 @@ fn a_skinned_hud_animates_and_draws_without_allocating() {
         class("ArgonWedgePiece"),
         (K::ModDisplay, ""),
         class("PlayerName"),
+        class("DrawableGameplayLeaderboard"),
     ]));
     draws_without_allocating(&of_kinds(&[
         (K::Score, "triangles"),
@@ -2922,6 +2931,8 @@ fn draws_without_allocating(layout: &[LayoutElement]) {
                 false,
             ];
             snapshot.skip_available = frame < 50;
+            snapshot.is_break_time = (100..200).contains(&frame);
+            snapshot.state = PlayState::Playing;
             if frame == 300 {
                 snapshot.restarts += 1;
             }

@@ -2,6 +2,8 @@
 //! shapes. Their pictures and fonts are not distributed with SLAM: the sizes, places and
 //! moves are lazer's, the shapes and the stand-in fonts are not.
 
+mod board;
+
 use slam_render::Blend;
 use slam_render::Color;
 use slam_render::atlas::AtlasRegion;
@@ -18,6 +20,9 @@ use crate::hit_error::colour_for;
 use crate::hud::{NumberText, Roll, format_accuracy, format_combo, format_score, number_text};
 use crate::key_overlay::KEYS;
 use crate::session::HudValues;
+
+pub(crate) use board::MAX_BOARD_SHAPES;
+pub use board::{BoardScore, MAX_BOARD_SCORES};
 
 /// A mod as the HUD shows it.
 #[derive(Debug, Clone, PartialEq)]
@@ -115,6 +120,7 @@ pub(super) enum More {
     },
     /// A text alone: the player's name.
     Name,
+    Board(Box<board::Board>),
 }
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/ArgonCounterTextComponent.cs
@@ -266,12 +272,14 @@ const MOD_EXTENDED: f32 = 116.0;
 const MOD_POINT: f32 = 15.0;
 
 /// `n` with commas between thousands (`#,0`).
-fn grouped(n: u32) -> NumberText {
-    let (thousands, rest) = (n / 1000, n % 1000);
-    match (thousands / 1000, thousands % 1000) {
-        (0, 0) => number_text(format_args!("{rest}")),
-        (0, t) => number_text(format_args!("{t},{rest:03}")),
-        (m, t) => number_text(format_args!("{m},{t:03},{rest:03}")),
+fn grouped(n: u64) -> NumberText {
+    let part = |unit: u64| n / unit % 1000;
+    let (b, m, t, rest) = (n / 1_000_000_000, part(1_000_000), part(1000), part(1));
+    match n {
+        0..1000 => number_text(format_args!("{rest}")),
+        1000..1_000_000 => number_text(format_args!("{t},{rest:03}")),
+        1_000_000..1_000_000_000 => number_text(format_args!("{m},{t:03},{rest:03}")),
+        _ => number_text(format_args!("{b},{m:03},{t:03},{rest:03}")),
     }
 }
 
@@ -478,6 +486,9 @@ impl More {
                         },
                     }
                 }
+                (_, _, _, Some("DrawableGameplayLeaderboard")) => {
+                    More::Board(Box::new(board::Board::new(e, texts, runs)))
+                }
                 (ComponentKind::Health, _, "argon", _) => {
                     More::ArgonHealth(Box::new(ArgonBar::new(e)))
                 }
@@ -521,7 +532,25 @@ impl More {
             More::Triangles(What::Accuracy) => Some(["0123456789.%", "0123456789.%"]),
             More::Keys { .. } if index.is_multiple_of(2) => Some(["K1M2B3", "K1M2B3"]),
             More::Keys { .. } => Some(["0123456789,", "0,123,456,789"]),
+            More::Board(_) => match index % board::RUNS {
+                0 => Some(["#0123456789-", "#01"]),
+                3 => Some(["0123456789.%", "100.00%"]),
+                4 => Some(["0123456789,", "0,123,456,789"]),
+                _ => Some(["0123456789x", "0123456789x"]),
+            },
             _ => None,
+        }
+    }
+
+    /// Makes the texts fit that cannot make their element grow. Off the hot paths.
+    pub(super) fn fit(
+        &self,
+        runs: &mut [Run],
+        context: &mut slam_text::LayoutContext,
+        registry: &slam_text::FontRegistry,
+    ) {
+        if let More::Board(board) = self {
+            board.fit_names(runs, context, registry);
         }
     }
 
@@ -538,6 +567,7 @@ impl More {
                 };
             }
             More::ArgonHealth(bar) => bar.restart(),
+            More::Board(board) => board.restart(),
             More::TrianglesHealth(bar) => *bar = FlatBar::default(),
             _ => {}
         }
@@ -645,6 +675,7 @@ impl More {
                 };
                 bar.update(frame.health, values, now, width);
             }
+            More::Board(board) => board.update(runs, values, now, frame),
             More::TrianglesHealth(bar) => bar.update(frame.health, values.hits, now, frame.screen),
             More::Keys {
                 argon,
@@ -658,7 +689,7 @@ impl More {
                 for (i, (key, look)) in frame.keys.iter().zip(keys).enumerate() {
                     look.update(key.held, now, times);
                     runs[2 * i].set(number_text(format_args!("{}", key.label)));
-                    runs[2 * i + 1].set(grouped(key.count));
+                    runs[2 * i + 1].set(grouped(key.count.into()));
                     let up = if *argon { LABEL_COLOUR } else { Color::WHITE };
                     let down = if *argon { Color::WHITE } else { hex(0xa9a9a9) };
                     runs[2 * i].colour = mix(up, down, look.now);
@@ -772,6 +803,10 @@ impl More {
                 size
             }
             More::ArgonHealth(bar) => bar.size,
+            More::Board(board) => {
+                board.arrange(runs);
+                board.size()
+            }
             More::TrianglesHealth(bar) => [bar.width, FlatBar::HEIGHT],
             More::Keys { argon, count, .. } => {
                 let ([w, h], gap) = if *argon {
@@ -905,6 +940,7 @@ impl More {
                 }
             }
             More::ArgonHealth(bar) => bar.push(&mut strip),
+            More::Board(board) => board.push(&mut strip),
             More::TrianglesHealth(bar) => bar.push(&mut strip),
             More::Keys {
                 argon, count, keys, ..
