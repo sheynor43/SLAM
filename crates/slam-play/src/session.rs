@@ -39,6 +39,7 @@ use crate::auto::{AutoInput, AutoMode};
 use crate::circles::{
     CircleTextures, HitCircles, LiveCircles, OBJECT_SIZE, PieceTextures, SkinSprite,
 };
+use crate::combo_burst::{ComboBurstTextures, ComboBursts};
 use crate::cursor::{
     CursorFrame, CursorPath, CursorSkinConfig, CursorSources, CursorTextures, CursorView,
     ExpandTimes, ExpandTracker,
@@ -381,6 +382,8 @@ pub struct PlaySnapshot {
     pub smoke: SmokeEvents,
     /// The presses that leave ripples (ADR-0159).
     pub ripples: RippleRing,
+    /// Recent combo milestones and their attempt-wide sequence (ADR-0251).
+    pub combo_bursts: ComboBursts,
     /// The judgements that show popups (ADR-0043).
     pub judgements: JudgementRing,
     /// The judgements the hit error meter shows.
@@ -453,6 +456,7 @@ impl Default for PlaySnapshot {
             cursor_expand: ExpandTimes::default(),
             smoke: SmokeEvents::default(),
             ripples: RippleRing::default(),
+            combo_bursts: ComboBursts::default(),
             judgements: JudgementRing::default(),
             hit_errors: HitErrorRing::default(),
             skip_available: false,
@@ -2072,6 +2076,7 @@ impl PlaySession {
         snapshot.judgements.clone_from(&self.popups);
         snapshot.smoke.clone_from(self.smoke.events());
         snapshot.ripples.clone_from(&self.ripples);
+        snapshot.combo_bursts = self.sounds.combo_bursts();
         snapshot.hit_errors.clone_from(&self.hit_errors);
         snapshot.circles.clear();
         snapshot.sliders.clear();
@@ -2109,6 +2114,7 @@ impl PlaySession {
         snapshot.judgements.clone_from(&self.popups);
         snapshot.smoke.clone_from(self.smoke.events());
         snapshot.ripples.clone_from(&self.ripples);
+        snapshot.combo_bursts = self.sounds.combo_bursts();
         snapshot.hit_errors.clone_from(&self.hit_errors);
         snapshot.circles.capture(&self.rules);
         snapshot.sliders.capture(&self.rules);
@@ -2406,6 +2412,8 @@ pub struct PlayTextures {
     /// The frames of the follow points and their length.
     follow_points: Vec<Requested>,
     follow_point_frame_length: f64,
+    combo_bursts: Vec<Requested>,
+    combo_burst_shuffle: bool,
     cursor: CursorSkinConfig,
     /// The judgement popups' frames and particles, by `judgements::slot`.
     judgements: [RequestedPiece; PIECE_SLOTS],
@@ -2671,6 +2679,23 @@ impl PlayTextures {
                 *slot = Some(request_file_as(requests, &found.value, kind)?);
             }
         }
+        let burst_skin = skins.element("combo-burst");
+        // The numbered images are alternatives: their animation framerate is irrelevant.
+        let mut combo_bursts = Vec::new();
+        if let Some(found) = burst_skin.animation(
+            "comboburst",
+            AnimationOptions {
+                animatable: true,
+                ..AnimationOptions::default()
+            },
+        ) {
+            for file in found.value.frames.iter().take(MAX_ANIMATION_FRAMES) {
+                combo_bursts.push(request_file_as(requests, file, TextureKind::Standalone)?);
+            }
+        }
+        let combo_burst_shuffle = burst_skin
+            .config(|skin| skin.setting_bool("ComboBurstRandom"))
+            .is_some_and(|found| found.value);
         Ok(PlayTextures {
             requested,
             white,
@@ -2684,6 +2709,8 @@ impl PlayTextures {
             follow_frame_length,
             follow_points,
             follow_point_frame_length,
+            combo_bursts,
+            combo_burst_shuffle,
             cursor: CursorSkinConfig::new(skins),
             judgements,
             lighting,
@@ -2834,6 +2861,15 @@ impl PlayTextures {
             self.follow_point_frame_length,
             MAX_FOLLOW_POINT_SIZE,
         );
+        frame.combo_bursts = ComboBurstTextures::new(
+            self.combo_bursts
+                .iter()
+                .map(|r| match uploads.get(r.handle) {
+                    TextureState::Ready(region) => Some(SkinSprite::new(region, r.scale, f32::MAX)),
+                    _ => None,
+                }),
+            self.combo_burst_shuffle,
+        );
         if !self.head_prefix {
             frame.sliders.head = PieceTextures::from(&frame.circles);
         }
@@ -2913,6 +2949,7 @@ impl PlayTextures {
             + self.ball.len()
             + self.follow.len()
             + self.follow_points.len()
+            + self.combo_bursts.len()
             + judgements
             + usize::from(self.lighting.is_some())
             + self.hud.found()
@@ -3394,6 +3431,7 @@ pub struct FrameTextures {
     pub judgements: JudgementTextures,
     /// The frames of `followpoint`.
     pub follow_points: AnimationSprites,
+    pub combo_bursts: ComboBurstTextures,
     /// An opaque white image.
     pub white: Option<AtlasRegion>,
     /// The hit error meter's images.
@@ -3561,6 +3599,13 @@ impl PlayView {
                 &snapshot.shakes,
                 &textures.circles,
                 fail,
+            );
+            snapshot.combo_bursts.push(
+                batch,
+                [width, height],
+                time,
+                &textures.combo_bursts,
+                textures.cursor.star,
             );
         }
     }

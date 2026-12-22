@@ -1403,6 +1403,8 @@ pub struct Gameplay {
     pub snaking_out: bool,
     /// Hit lighting on hit circles and slider ends (lazer's `OsuSetting.HitLighting`).
     pub hit_lighting: bool,
+    /// Shows combo burst images and plays their sounds at combo milestones.
+    pub combo_bursts: bool,
     /// Shows the key overlay during play (lazer's `OsuSetting.KeyOverlay`, ADR-0113).
     pub key_overlay: bool,
     /// How the key overlay's keys light up (ADR-0113).
@@ -1495,6 +1497,7 @@ impl Default for Gameplay {
             snaking_in: false,
             snaking_out: false,
             hit_lighting: true,
+            combo_bursts: true,
             key_overlay: false,
             key_overlay_animation: KeyOverlayAnimation::default(),
             hud_animations: true,

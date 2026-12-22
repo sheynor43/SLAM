@@ -318,6 +318,8 @@ graph TD
 
 ## 10. Скины
 
+Комбо-взрывы stable (`comboburst`, нумерованные изображения и звуки, `ComboBurstRandom`, `CustomComboBurstSounds`) работают в обоих профилях правил. Пороги и анимация сверены с записью stable; настройка `gameplay.combo_bursts` — [ADR-0251](adr/0251-stable-combo-burst.md).
+
 Подробности — [ADR-0008].
 
 - Форматы: stable (`skin.ini` всех версий, `@2x`, анимационные кадры) и lazer (тот же формат + JSON-раскладки HUD).
