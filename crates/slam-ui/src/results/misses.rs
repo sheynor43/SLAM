@@ -6,6 +6,7 @@ use crate::menu::Rect;
 use crate::theme::Theme;
 
 use super::preview::{self, Playback, PreviewSource};
+use crate::anim::{Towards, ease_out_quad, ease_out_quint};
 
 /// What was missed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -455,9 +456,9 @@ impl BrowserLayout {
         };
         let bottom = window.y + h - 18.0 * s - 42.0 * s;
         let watch = Rect {
-            x: pane_x + pane_w - 178.0 * s,
+            x: pane_x + pane_w - 232.0 * s,
             y: bottom,
-            width: 178.0 * s,
+            width: 232.0 * s,
             height: 42.0 * s,
         };
         let timeline = Rect {
@@ -529,8 +530,20 @@ pub struct MissBrowser {
     /// Where the shown miss's preview comes from (ADR-0249): the application sets it.
     pub source: PreviewSource,
     pub playback: Playback,
-    /// When the shown miss was chosen: its frame fades in from then.
+    /// When the shown miss was chosen: its frame fades in from then and the list's
+    /// highlight slides from `previous` (ADR-0249).
     pub selected_ns: u64,
+    pub previous: usize,
+    /// The controls' highlights.
+    hover: [Towards; BrowserControl::COUNT],
+    /// The list row under the pointer (counted in the listed misses) and since when.
+    pub row_hovered: Option<usize>,
+    pub row_hover_since: u64,
+    /// The list's scroll eases from `scroll_from` to [`MissBrowser::scroll`].
+    scroll_from: f32,
+    scroll_since: u64,
+    /// When the filter last changed: the list fades in.
+    pub filter_since: u64,
 }
 
 impl MissBrowser {
@@ -545,7 +558,34 @@ impl MissBrowser {
             source: PreviewSource::Loading,
             playback: Playback::new(now_ns),
             selected_ns: now_ns,
+            previous: selected,
+            hover: [Towards::default(); BrowserControl::COUNT],
+            row_hovered: None,
+            row_hover_since: now_ns,
+            scroll_from: 0.0,
+            scroll_since: now_ns,
+            filter_since: 0,
         }
+    }
+
+    /// How lit each control is at `now_ns`, over `hover_ns`.
+    pub fn hover_amounts(&self, now_ns: u64, hover_ns: u64) -> [f32; BrowserControl::COUNT] {
+        self.hover.map(|h| h.at(now_ns, hover_ns, ease_out_quad))
+    }
+
+    /// The list's scroll at `now_ns`, in rows, easing over `scroll_ns`.
+    pub fn scroll_at(&self, now_ns: u64, scroll_ns: u64) -> f32 {
+        let t = ease_out_quint(crate::anim::progress(self.scroll_since, now_ns, scroll_ns));
+        self.scroll_from + (self.scroll - self.scroll_from) * t
+    }
+
+    fn scroll_to(&mut self, rows: f32, now_ns: u64, motion: &super::ResultsMotion) {
+        if rows == self.scroll {
+            return;
+        }
+        self.scroll_from = self.scroll_at(now_ns, motion.scroll_ns);
+        self.scroll_since = now_ns;
+        self.scroll = rows;
     }
 
     /// Shows miss `index`: its preview starts over and waits for its picture.
@@ -553,6 +593,7 @@ impl MissBrowser {
         if index == self.selected {
             return;
         }
+        self.previous = self.selected;
         self.selected = index;
         self.selected_ns = now_ns;
         self.source = PreviewSource::Loading;
@@ -609,7 +650,13 @@ impl MissBrowser {
             .is_some_and(|since| now_ns >= since.saturating_add(Theme::ns(theme.results_window_ms)))
     }
 
-    fn step(&mut self, misses: &[MissEntry], forward: bool, now_ns: u64) {
+    fn step(
+        &mut self,
+        misses: &[MissEntry],
+        forward: bool,
+        now_ns: u64,
+        motion: &super::ResultsMotion,
+    ) {
         let count = self.listed(misses).count();
         if count == 0 {
             return;
@@ -623,16 +670,16 @@ impl MissBrowser {
         if let Some(index) = self.listed(misses).nth(next) {
             self.select(index, now_ns);
         }
-        self.keep_in_view(next);
+        self.keep_in_view(next, now_ns, motion);
     }
 
-    fn keep_in_view(&mut self, row: usize) {
+    fn keep_in_view(&mut self, row: usize, now_ns: u64, motion: &super::ResultsMotion) {
         let row = row as f32;
         let rows = (LIST_ROWS - 1) as f32;
         if row < self.scroll {
-            self.scroll = row;
+            self.scroll_to(row, now_ns, motion);
         } else if row > self.scroll + rows {
-            self.scroll = row - rows;
+            self.scroll_to(row - rows, now_ns, motion);
         }
     }
 
@@ -644,14 +691,15 @@ impl MissBrowser {
         misses: &[MissEntry],
         playable: [f64; 2],
         layout: &BrowserLayout,
+        motion: &super::ResultsMotion,
         now_ns: u64,
     ) -> Option<BrowserAction> {
         if self.closing_since.is_some() {
             return None;
         }
         match input {
-            BrowserInput::Previous => self.step(misses, false, now_ns),
-            BrowserInput::Next => self.step(misses, true, now_ns),
+            BrowserInput::Previous => self.step(misses, false, now_ns, motion),
+            BrowserInput::Next => self.step(misses, true, now_ns, motion),
             BrowserInput::Toggle => {
                 if let Some(span) = self.source.span() {
                     self.playback.toggle(now_ns, span);
@@ -679,7 +727,9 @@ impl MissBrowser {
             }
             BrowserInput::NextFilter => {
                 self.filter = self.filter.next();
+                self.filter_since = now_ns;
                 self.scroll = 0.0;
+                self.scroll_from = 0.0;
                 if let Some(first) = self.listed(misses).next()
                     && !self
                         .filter
@@ -691,12 +741,29 @@ impl MissBrowser {
             BrowserInput::Scroll(delta) => {
                 let count = self.listed(misses).count();
                 let most = count.saturating_sub(LIST_ROWS) as f32;
-                self.scroll = (self.scroll + delta).clamp(0.0, most);
+                let to = (self.scroll + delta).clamp(0.0, most);
+                self.scroll_to(to, now_ns, motion);
             }
             BrowserInput::PointerMove { x, y } => {
                 self.hovered = BrowserControl::ALL
                     .into_iter()
                     .find(|c| layout.control(*c).contains(x, y));
+                for control in BrowserControl::ALL {
+                    let to = if self.hovered == Some(control) {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    self.hover[control as usize].aim(to, now_ns, motion.hover_ns, ease_out_quad);
+                }
+                let count = self.listed(misses).count();
+                let row = layout
+                    .row_at(x, y, self.scroll.floor())
+                    .filter(|row| *row < count);
+                if row != self.row_hovered {
+                    self.row_hovered = row;
+                    self.row_hover_since = now_ns;
+                }
                 if self.playback.scrubbing
                     && let Some(span) = self.source.span()
                 {
@@ -732,7 +799,7 @@ impl MissBrowser {
                             return None;
                         }
                     };
-                    return self.input(input, misses, playable, layout, now_ns);
+                    return self.input(input, misses, playable, layout, motion, now_ns);
                 }
                 if layout.scrub.contains(x, y)
                     && let Some(span) = self.source.span()

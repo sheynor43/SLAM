@@ -1839,10 +1839,12 @@ impl ShellState {
     pub fn want_preview(&mut self, now_ns: u64) {
         let AppScreen::Results(results) = self.stack.top_mut() else {
             self.preview_asked = None;
+            self.preview_request = None;
             return;
         };
         let Some(browser) = results.browser() else {
             self.preview_asked = None;
+            self.preview_request = None;
             return;
         };
         let id = results.data().id;
@@ -1972,7 +1974,7 @@ impl ShellState {
 
     /// Takes the results details built off the update thread (ADR-0248): a screen showing
     /// their play gets its own; a play's that comes before its screen waits for it.
-    pub fn take_results_details(&mut self) {
+    pub fn take_results_details(&mut self, now_ns: u64) {
         while let Ok(message) = self.details_rx.try_recv() {
             let crate::results_detail::DetailMessage { id, detail, replay } = message;
             if let Some(path) = replay {
@@ -1986,7 +1988,7 @@ impl ShellState {
                 if let AppScreen::Results(results) = screen
                     && results.data().id == id
                 {
-                    results.set_detail(Arc::clone(&detail));
+                    results.set_detail(Arc::clone(&detail), now_ns);
                     shown = true;
                 }
             }
@@ -2382,7 +2384,7 @@ impl ShellState {
                 if let Some((id, detail)) = pending
                     && id == results.data().id
                 {
-                    results.set_detail(detail);
+                    results.set_detail(detail, now_ns);
                 }
                 self.held_results.push(results.share());
             }
@@ -5699,7 +5701,7 @@ impl PlayHost {
                 self.loader.free(Trash::Path(older));
             }
         }
-        state.take_results_details();
+        state.take_results_details(now_ns);
         self.miss_previews(now_ns, state);
         self.switch_output();
         let live = !(self.switching || self.no_output);
@@ -6915,6 +6917,11 @@ impl Update for Shell {
                 // The queue and the playlists need no output: they are managed, and a play
                 // asked for does nothing (they are saved when an output exists).
                 self.state.update_player(now);
+                // No loader either: the miss browser's saved cursor plays (ADR-0249).
+                self.state.want_preview(now);
+                if let Some(request) = self.state.take_preview_request() {
+                    self.state.preview_failed(request.id, now);
+                }
                 if self.state.take_play_request().is_some() {
                     tracing::warn!("play: not started, the audio output failed to open");
                     self.state.set_no_audio(true);
@@ -7268,6 +7275,13 @@ struct HeldPreview<D: Device> {
     /// [`SCENE_MAX_WAIT_NS`]) the picture stays empty, as a play's scene loads unseen.
     arrived_ns: u64,
     loaded: bool,
+    /// A snapshot has shown it: from then on a snapshot without it means it went. Until
+    /// then the snapshot that shows it may still be on its way (it comes a tick after).
+    shown: bool,
+    /// Where it was drawn last (ms from the miss) and how often it went back: each time
+    /// counts as a restart, so the cursor's trail starts over (ADR-0249).
+    last_at: f64,
+    rewinds: u32,
 }
 
 /// Destroys the held preview's GPU resources and hands its scene and snapshots to the
@@ -7453,17 +7467,27 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 snapshot: Box::default(),
                 arrived_ns: info.wait.woke_ns,
                 loaded: false,
+                shown: false,
+                last_at: f64::NEG_INFINITY,
+                rewinds: 0,
             });
         }
         let shown = shown_preview(snapshot, info.wait.woke_ns);
-        if self
-            .preview
-            .as_ref()
-            .is_some_and(|held| shown.is_none_or(|(id, _)| id != held.id))
-        {
-            retire_preview(&mut self.preview, &mut self.scene_trash, &mut r.device);
+        if let Some(held) = &mut self.preview {
+            let on_show = shown.is_some_and(|(id, _)| id == held.id);
+            held.shown |= on_show;
+            // Another preview shows, or this one showed and went, or it never came to show.
+            let other = shown.is_some_and(|(id, _)| id != held.id);
+            let gone = held.shown && !on_show;
+            let unwanted = !held.shown
+                && info.wait.woke_ns.saturating_sub(held.arrived_ns) >= 2 * SCENE_MAX_WAIT_NS;
+            if other || gone || unwanted {
+                retire_preview(&mut self.preview, &mut self.scene_trash, &mut r.device);
+            }
         }
-        if let (Some(held), Some((_, at))) = (&mut self.preview, shown) {
+        if let (Some(held), Some((id, at))) = (&mut self.preview, shown)
+            && held.id == id
+        {
             let field = self
                 .results
                 .preview_frame(size.width as f32, size.height as f32);
@@ -7500,6 +7524,11 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             } else if let Some((target, extent)) = &held.target
                 && let Some(now_ns) = held.frames.write(at, &mut held.snapshot)
             {
+                if at < held.last_at {
+                    held.rewinds = held.rewinds.wrapping_add(1);
+                }
+                held.last_at = at;
+                held.snapshot.restarts = held.snapshot.restarts.wrapping_add(held.rewinds);
                 let (origin, scale) =
                     slam_ui::results::preview::fit(extent.width as f32, extent.height as f32);
                 held.scene.draw_preview(

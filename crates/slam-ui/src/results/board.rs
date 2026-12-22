@@ -398,6 +398,16 @@ impl BarButton {
 }
 
 /// Rows of misses on the card.
+/// How much larger than the mockup's pixels the screen's texts are (ADR-0249): the
+/// mockup's 15 px body text is the settings panel's body size, so the screen reads at the
+/// size of the rest of the interface. Display figures (24 px and up) keep their size.
+pub const TEXT_SCALE: f32 = 18.75 / 15.0;
+
+/// The size of a text of `px` mockup pixels: [`TEXT_SCALE`] larger below 24 px.
+pub fn text(px: f32) -> f32 {
+    if px < 24.0 { px * TEXT_SCALE } else { px }
+}
+
 pub const MISS_ROWS: usize = 5;
 /// Rows of the local scores' card.
 pub const LOCAL_ROWS: usize = 3;
@@ -469,7 +479,7 @@ impl BoardLayout {
         };
         let button_h = 42.0 * s;
         // Room for the longest labels (Russian) at the bar's text size.
-        let widths = [112.0, 140.0, 218.0, 172.0];
+        let widths = [136.0, 176.0, 262.0, 206.0];
         let mut x = 30.0 * s;
         let buttons = widths.map(|w| {
             let r = Rect {

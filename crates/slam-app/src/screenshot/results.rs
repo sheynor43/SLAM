@@ -408,6 +408,8 @@ fn shot_preview(
         prepared.sounds,
         None,
         miss_ms,
+        1,
+        &std::sync::atomic::AtomicU64::new(1),
     );
     let mut scene = prepared.scene;
     let mut gpu = scene.start(device, Duration::from_secs(2), None);

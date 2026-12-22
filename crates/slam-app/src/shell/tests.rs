@@ -723,7 +723,7 @@ fn the_miss_browser_asks_for_a_preview_and_shows_it() {
             replay: Some(PathBuf::from("play.osr")),
         })
         .unwrap();
-    s.take_results_details();
+    s.take_results_details(now + 1);
     // Opens the browser from the misses card.
     let board = s.results_layout.board.expect("the screen B");
     let [x, y] = board.browse.centre();

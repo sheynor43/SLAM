@@ -883,8 +883,12 @@ impl ResultsView {
             &snapshot.data.header,
             snapshot.detail.as_deref(),
             &entrance,
-            &snapshot.bar_hover(now),
-            snapshot.miss_hover,
+            &super::board_view::BoardMotion {
+                bar_hover: snapshot.bar_hover(now),
+                bar_press: snapshot.bar_press(now),
+                miss_hover: snapshot.miss_hover_amount(now),
+                detail_fade: snapshot.detail_fade(now),
+            },
             if browsing { 0.0 } else { snapshot.notice(now) },
             opacity,
         );

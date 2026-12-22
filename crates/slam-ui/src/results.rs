@@ -427,6 +427,11 @@ pub struct ResultsMotion {
     pub notice_ns: u64,
     /// How long the miss browser takes to open or close.
     pub window_ns: u64,
+    /// How long a pressed button takes to sink and to come back (ADR-0249).
+    pub press_ns: u64,
+    pub release_ns: u64,
+    /// How long the play's details take to fade in when they arrive late.
+    pub detail_ns: u64,
 }
 
 impl ResultsMotion {
@@ -441,6 +446,9 @@ impl ResultsMotion {
             ),
             notice_ns: 2_500_000_000,
             window_ns: Theme::ns(theme.results_window_ms),
+            press_ns: Theme::ns(theme.footer_press_ms),
+            release_ns: Theme::ns(theme.footer_release_ms),
+            detail_ns: Theme::ns(theme.results_detail_ms),
         }
     }
 }
@@ -749,6 +757,11 @@ pub struct ResultsSnapshot {
     bar_hover: [Towards; board::BarButton::COUNT],
     /// The miss row of the card under the pointer.
     pub miss_hover: Option<usize>,
+    miss_hover_anim: [Towards; board::MISS_ROWS],
+    /// The bar button pressed last and when (ADR-0249).
+    pub bar_pressed: Option<(board::BarButton, u64)>,
+    /// When the detail arrived.
+    pub detail_since: Option<u64>,
     /// The miss browser, while it is open or closing.
     pub browser: Option<misses::MissBrowser>,
     /// When the note under a dimmed button appeared.
@@ -771,6 +784,9 @@ impl ResultsSnapshot {
             skipped: false,
             bar_hover: [Towards::default(); board::BarButton::COUNT],
             miss_hover: None,
+            miss_hover_anim: [Towards::default(); board::MISS_ROWS],
+            bar_pressed: None,
+            detail_since: None,
             browser: None,
             notice_since: None,
         }
@@ -808,6 +824,32 @@ impl ResultsSnapshot {
         notice(self.notice_since, &self.motion, now_ns)
     }
 
+    /// How lit the card's miss rows are by the pointer at `now_ns`.
+    pub fn miss_hover_amount(&self, now_ns: u64) -> [f32; board::MISS_ROWS] {
+        self.miss_hover_anim
+            .map(|h| h.at(now_ns, self.motion.hover_ns, ease_out_quad))
+    }
+
+    /// How far each bar button is pressed in at `now_ns`: it sinks over the press time and
+    /// comes back over the release time.
+    pub fn bar_press(&self, now_ns: u64) -> [f32; board::BarButton::COUNT] {
+        let mut press = [0.0; board::BarButton::COUNT];
+        if let Some((button, since)) = self.bar_pressed {
+            press[button as usize] = press_pulse(since, now_ns, &self.motion);
+        }
+        press
+    }
+
+    /// How far the late detail has faded in at `now_ns`, 1 when it came with the screen.
+    pub fn detail_fade(&self, now_ns: u64) -> f32 {
+        match (self.detail_since, self.since_ns) {
+            (Some(at), Some(since)) if at > since => crate::anim::ease_out_cubic(
+                crate::anim::progress(at, now_ns, self.motion.detail_ns),
+            ),
+            _ => 1.0,
+        }
+    }
+
     /// The scroll position at `now_ns`, 0 (top) ..= 1 (bottom of the range), below 0 while
     /// the content is pulled past the top.
     pub fn scroll_at(&self, now_ns: u64) -> f32 {
@@ -818,6 +860,20 @@ impl ResultsSnapshot {
     pub fn scroll_target(&self) -> f32 {
         self.target
     }
+}
+
+/// How far a button pressed at `since` is in at `now_ns`: 0 to 1 over the press time, back
+/// to 0 over the release time.
+pub(crate) fn press_pulse(since: u64, now_ns: u64, motion: &ResultsMotion) -> f32 {
+    let t = now_ns.saturating_sub(since);
+    if t < motion.press_ns {
+        return ease_out_quad(t as f32 / motion.press_ns.max(1) as f32);
+    }
+    let back = t - motion.press_ns;
+    if back >= motion.release_ns {
+        return 0.0;
+    }
+    1.0 - ease_out_quad(back as f32 / motion.release_ns.max(1) as f32)
 }
 
 /// How visible a note that appeared at `since` is: in fast, out at the end of its stay.
@@ -864,6 +920,9 @@ pub struct Results {
     bar_hovered: Option<board::BarButton>,
     bar_hover: [Towards; board::BarButton::COUNT],
     miss_hover: Option<usize>,
+    miss_hover_anim: [Towards; board::MISS_ROWS],
+    bar_pressed: Option<(board::BarButton, u64)>,
+    detail_since: Option<u64>,
     browser: Option<misses::MissBrowser>,
     notice_since: Option<u64>,
 }
@@ -884,6 +943,9 @@ impl Results {
             bar_hovered: None,
             bar_hover: [Towards::default(); board::BarButton::COUNT],
             miss_hover: None,
+            miss_hover_anim: [Towards::default(); board::MISS_ROWS],
+            bar_pressed: None,
+            detail_since: None,
             browser: None,
             notice_since: None,
         }
@@ -894,9 +956,11 @@ impl Results {
         self.since_ns.get_or_insert(now_ns);
     }
 
-    /// The screen B's detail, built by the application (ADR-0248).
-    pub fn set_detail(&mut self, detail: Arc<board::ResultsDetail>) {
+    /// The screen B's detail, built by the application (ADR-0248), arrived at `now_ns`:
+    /// after the screen's start it fades in.
+    pub fn set_detail(&mut self, detail: Arc<board::ResultsDetail>, now_ns: u64) {
         self.detail = Some(detail);
+        self.detail_since = Some(now_ns);
     }
 
     pub fn detail(&self) -> Option<&Arc<board::ResultsDetail>> {
@@ -944,6 +1008,9 @@ impl Results {
             skipped: self.skipped,
             bar_hover: self.bar_hover,
             miss_hover: self.miss_hover,
+            miss_hover_anim: self.miss_hover_anim,
+            bar_pressed: self.bar_pressed,
+            detail_since: self.detail_since,
             browser: self.browser,
             notice_since: self.notice_since,
         }
@@ -1018,7 +1085,14 @@ impl Results {
                 _ => None,
             };
             if let Some(input) = input {
-                let action = browser.input(input, misses, playable, &layout.browser, now_ns);
+                let action = browser.input(
+                    input,
+                    misses,
+                    playable,
+                    &layout.browser,
+                    &self.motion,
+                    now_ns,
+                );
                 if action == Some(misses::BrowserAction::WatchUnavailable) {
                     self.notice_since = Some(now_ns);
                 }
@@ -1046,6 +1120,9 @@ impl Results {
             }
             ResultsInput::PointerPress { x, y } => {
                 self.point_board(x, y, board, now_ns);
+                if let Some(button) = board.button_at(x, y) {
+                    self.bar_pressed = Some((button, now_ns));
+                }
                 match board.button_at(x, y) {
                     Some(board::BarButton::Back) => return Some(ResultsAction::Back),
                     Some(board::BarButton::Retry) => return Some(ResultsAction::Retry),
@@ -1092,6 +1169,10 @@ impl Results {
         }
         let count = self.misses().len().min(board::MISS_ROWS);
         self.miss_hover = board.miss_row_at(x, y, count);
+        for (i, hover) in self.miss_hover_anim.iter_mut().enumerate() {
+            let to = if self.miss_hover == Some(i) { 1.0 } else { 0.0 };
+            hover.aim(to, now_ns, self.motion.hover_ns, ease_out_quad);
+        }
     }
 
     /// Applies `input` at `now_ns`; `layout` places the buttons for the pointer. Does not

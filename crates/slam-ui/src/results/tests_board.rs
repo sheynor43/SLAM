@@ -270,22 +270,58 @@ fn kinds() -> Vec<MissEntry> {
 fn the_browser_steps_filters_and_closes() {
     let theme = Theme::default();
     let layout = BrowserLayout::new(1920.0, 1080.0, &theme);
+    let motion = super::ResultsMotion::from_theme(&theme);
     let misses = kinds();
     let playable = [0.0, 5000.0];
     let mut browser = MissBrowser::open(0, 0);
-    browser.input(BrowserInput::Next, &misses, playable, &layout, 1);
+    browser.input(BrowserInput::Next, &misses, playable, &layout, &motion, 1);
     assert_eq!(browser.selected, 1);
-    browser.input(BrowserInput::Previous, &misses, playable, &layout, 1);
-    browser.input(BrowserInput::Previous, &misses, playable, &layout, 1);
+    browser.input(
+        BrowserInput::Previous,
+        &misses,
+        playable,
+        &layout,
+        &motion,
+        1,
+    );
+    browser.input(
+        BrowserInput::Previous,
+        &misses,
+        playable,
+        &layout,
+        &motion,
+        1,
+    );
     assert_eq!(browser.selected, 0);
     // Circles only: the next one skips the slider tick.
-    browser.input(BrowserInput::NextFilter, &misses, playable, &layout, 1);
+    browser.input(
+        BrowserInput::NextFilter,
+        &misses,
+        playable,
+        &layout,
+        &motion,
+        1,
+    );
     assert_eq!(browser.filter, MissFilter::Circles);
-    browser.input(BrowserInput::Next, &misses, playable, &layout, 1);
+    browser.input(BrowserInput::Next, &misses, playable, &layout, &motion, 1);
     assert_eq!(browser.selected, 2);
     // Spinners only: the selection moves to one that is listed.
-    browser.input(BrowserInput::NextFilter, &misses, playable, &layout, 1);
-    browser.input(BrowserInput::NextFilter, &misses, playable, &layout, 1);
+    browser.input(
+        BrowserInput::NextFilter,
+        &misses,
+        playable,
+        &layout,
+        &motion,
+        1,
+    );
+    browser.input(
+        BrowserInput::NextFilter,
+        &misses,
+        playable,
+        &layout,
+        &motion,
+        1,
+    );
     assert_eq!(browser.filter, MissFilter::Spinners);
     assert_eq!(browser.selected, 3);
     // A press on the timeline picks the miss under it.
@@ -299,6 +335,7 @@ fn the_browser_steps_filters_and_closes() {
         &misses,
         playable,
         &layout,
+        &motion,
         1,
     );
     assert_eq!(browser.selected, 0);
@@ -312,6 +349,7 @@ fn the_browser_steps_filters_and_closes() {
             &misses,
             playable,
             &layout,
+            &motion,
             1
         ),
         Some(BrowserAction::WatchUnavailable)
@@ -323,6 +361,7 @@ fn the_browser_steps_filters_and_closes() {
             &misses,
             playable,
             &layout,
+            &motion,
             5
         ),
         Some(BrowserAction::Closed)
@@ -347,7 +386,7 @@ fn the_screen_skips_its_entrance_on_a_press_then_opens_the_browser() {
         hit_windows: [42.0, 90.0, 137.0],
         ..ResultsDetail::default()
     };
-    screen.set_detail(std::sync::Arc::new(detail));
+    screen.set_detail(std::sync::Arc::new(detail), 0);
     let [x, y] = board.miss_rows[2].centre();
     screen.input(ResultsInput::PointerPress { x, y }, &layout, 2 * MS);
     assert!(screen.browsing());

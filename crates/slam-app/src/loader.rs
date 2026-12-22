@@ -252,6 +252,8 @@ pub struct LoaderLink {
     saved: rtrb::Consumer<PathBuf>,
     /// The miss browser's preview requests (ADR-0249).
     previews: rtrb::Producer<(crate::miss_preview::PreviewRequest, PlayOptions, u32)>,
+    /// The preview wanted now: older ones are dropped or stop where they are.
+    wanted_preview: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl LoaderLink {
@@ -288,6 +290,8 @@ impl LoaderLink {
         options: PlayOptions,
         sample_rate: u32,
     ) -> bool {
+        // First: the loader drops what it holds of older ones as soon as it looks.
+        self.wanted_preview.store(request.id, Ordering::Relaxed);
         self.previews.push((request, options, sample_rate)).is_ok()
     }
 
@@ -390,6 +394,7 @@ fn prepare_preview(
     options: PlayOptions,
     sample_rate: u32,
     hud_labels: &slam_play::hud::HudLabels,
+    wanted: &Arc<std::sync::atomic::AtomicU64>,
 ) {
     use crate::miss_preview::{PreviewMessage, mods_of, read_replay, spawn_capture};
     let Some(to) = config.previews.clone() else {
@@ -411,8 +416,11 @@ fn prepare_preview(
         Ok(mods) => mods,
         Err(e) => return fail(e),
     };
-    // Without a replay only the automation mods play by themselves.
-    if replay.is_none() && !mods.has_automation() {
+    if !mods.is_supported() {
+        return fail("unsupported mods".to_owned());
+    }
+    // Without a replay only Autoplay plays by itself.
+    if replay.is_none() && mods.get("AT").is_none() {
         return fail("no replay".to_owned());
     }
     apply_options(config, options, sample_rate);
@@ -442,6 +450,7 @@ fn prepare_preview(
                 replay,
                 request.miss_ms,
                 to.clone(),
+                Arc::clone(wanted),
             );
         }
         Err(e) => fail(e),
@@ -457,7 +466,10 @@ pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTras
     let (scene_trash, mut scene_rx) = rtrb::RingBuffer::<PlayScene>::new(TRASH);
     let (frames_trash, mut frames_rx) =
         rtrb::RingBuffer::<crate::miss_preview::PreviewFrames>::new(TRASH);
-    let (previews, mut preview_rx) = rtrb::RingBuffer::new(RING);
+    let (previews, mut preview_rx) =
+        rtrb::RingBuffer::<(crate::miss_preview::PreviewRequest, PlayOptions, u32)>::new(RING);
+    let wanted_preview = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let wanted = Arc::clone(&wanted_preview);
     let stop = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&stop);
     let thread = std::thread::Builder::new()
@@ -513,14 +525,28 @@ pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTras
                     // A slot was free and this thread is the only producer.
                     let _ = result_tx.push(LoadResult { id, result });
                 }
-                if let Ok((request, options, sample_rate)) = preview_rx.pop() {
+                // Only the newest request: the browser moved on from the others.
+                let mut newest = None;
+                while let Ok(request) = preview_rx.pop() {
+                    newest = Some(request);
+                }
+                if let Some((request, options, sample_rate)) = newest
+                    && request.id == wanted.load(Ordering::Relaxed)
+                {
                     idle = false;
                     let current = config.localizer.generation();
                     if current != generation {
                         generation = current;
                         hud_labels = crate::play::scene::hud_labels(&config.localizer);
                     }
-                    prepare_preview(&mut config, request, options, sample_rate, &hud_labels);
+                    prepare_preview(
+                        &mut config,
+                        request,
+                        options,
+                        sample_rate,
+                        &hud_labels,
+                        &wanted,
+                    );
                 }
                 if idle {
                     std::thread::sleep(POLL);
@@ -543,6 +569,7 @@ pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTras
             trash,
             saved,
             previews,
+            wanted_preview,
         },
         SceneTrash {
             trash: scene_trash,
@@ -648,6 +675,40 @@ mod tests {
         let result = wait(&mut link);
         assert_eq!(result.id, 8);
         assert!(result.result.is_err());
+        drop(thread);
+    }
+
+    #[test]
+    fn a_miss_preview_is_prepared_and_played_up_to_the_miss() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (mut link, _scenes, thread) = spawn(LoaderConfig {
+            previews: Some(tx),
+            ..config()
+        })
+        .unwrap();
+        let map =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../slam-osu/tests/data/slider-samples.osu");
+        let request = |id| crate::miss_preview::PreviewRequest {
+            id,
+            map: map.clone(),
+            replay: None,
+            mods: vec!["AT".to_owned()],
+            profile: slam_osu::RulesProfile::Lazer,
+            miss_ms: 33_696.0,
+        };
+        assert!(link.request_preview(request(4), options(), slam_audio::DEFAULT_SAMPLE_RATE));
+        let message = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert_eq!(message.id, 4);
+        let ready = message.result.unwrap();
+        assert!(ready.frames.len() > 100);
+        // Without a replay nothing but Autoplay plays.
+        let mut plain = request(5);
+        plain.mods.clear();
+        assert!(link.request_preview(plain, options(), slam_audio::DEFAULT_SAMPLE_RATE));
+        let message = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert_eq!(message.id, 5);
+        assert!(message.result.is_err());
+        drop(ready);
         drop(thread);
     }
 
@@ -837,6 +898,7 @@ mod tests {
             trash,
             saved,
             previews,
+            wanted_preview: Arc::default(),
         };
         assert_eq!(link.saved_replay(), None);
         for name in ["a.osr", "b.osr", "c.osr"] {

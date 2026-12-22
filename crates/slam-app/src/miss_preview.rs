@@ -8,6 +8,8 @@
 //! the browser's time into a picture the window shows.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 
 use slam_osu::replay::ReplayInput;
@@ -27,9 +29,13 @@ const COARSE_MS: u64 = 4;
 /// Milliseconds it ticks by inside the window.
 const FINE_MS: u64 = 1;
 
-/// The most engine time a preview runs, so a beatmap whose clock never reaches the window
-/// (a broken one) still ends: an hour.
-const LONGEST_NS: u64 = 3_600_000_000_000;
+/// Engine time the run may take beyond the game time it needs at the play's rate, so a
+/// beatmap whose clock never reaches the window (a broken one) still ends.
+const SLACK_NS: u64 = 10_000_000_000;
+
+/// Engine time the window's clock may stand still before the run ends: the play passed or
+/// failed before the window's end.
+const STALL_NS: u64 = 50_000_000;
 
 /// One kept tick: its engine time and its snapshot.
 pub struct PreviewFrame {
@@ -101,7 +107,9 @@ impl PreviewFrames {
 }
 
 /// Plays `beatmap` with `mods` under `profile` from `frames` (the saved replay's; Autoplay
-/// makes its own) up to the window around `miss_ms` and keeps its snapshots.
+/// makes its own) up to the window around `miss_ms` and keeps its snapshots. Stops early,
+/// with nothing kept, once `wanted` names another preview.
+#[allow(clippy::too_many_arguments)]
 pub fn capture(
     beatmap: &Beatmap,
     mods: &ModSet,
@@ -109,14 +117,31 @@ pub fn capture(
     sounds: GameplaySounds,
     frames: Option<ReplayInput>,
     miss_ms: f64,
+    id: u64,
+    wanted: &AtomicU64,
 ) -> PreviewFrames {
     let layout = PlayfieldLayout::new(1024.0, 768.0);
     let mut play = OfflinePlay::replay(beatmap, mods, profile, sounds, layout, frames);
     let from = miss_ms - slam_ui::results::preview::WINDOW_MS;
     let to = miss_ms + slam_ui::results::preview::WINDOW_MS;
-    let deadline = play.now_ns().saturating_add(LONGEST_NS);
+    let rate = mods.true_gameplay_rate().max(0.05);
+    let needed_ms = (to - play.snapshot().time).max(0.0) / rate;
+    let deadline = play.now_ns() + (needed_ms * 1e6) as u64 + SLACK_NS;
+    let empty = |miss_ms| PreviewFrames {
+        frames: Vec::new(),
+        miss_ms,
+    };
+    let stale = || wanted.load(Ordering::Relaxed) != id;
     // Up to just before the window in coarse ticks.
+    let mut ticks = 0u32;
     while play.snapshot().time < from - 2.0 * COARSE_MS as f64 && play.now_ns() < deadline {
+        ticks = ticks.wrapping_add(1);
+        if ticks.is_multiple_of(1024) && stale() {
+            return empty(miss_ms);
+        }
+        if over(play.snapshot().state) {
+            break;
+        }
         let next = play.now_ns() + COARSE_MS * 1_000_000;
         play.run_coarse_to(next, COARSE_MS);
     }
@@ -124,6 +149,8 @@ pub fn capture(
     let count = (2.0 * slam_ui::results::preview::WINDOW_MS / step).ceil() as usize + 2;
     let mut kept = Vec::with_capacity(count);
     let mut next_kept = from;
+    let mut last_time = play.snapshot().time;
+    let mut moved_ns = play.now_ns();
     while play.snapshot().time <= to + step && play.now_ns() < deadline && kept.len() < count {
         let time = play.snapshot().time;
         if time >= next_kept {
@@ -135,6 +162,15 @@ pub fn capture(
                 next_kept += step;
             }
         }
+        if time != last_time {
+            last_time = time;
+            moved_ns = play.now_ns();
+        } else if play.now_ns() - moved_ns >= STALL_NS || over(play.snapshot().state) {
+            break;
+        }
+        if kept.len().is_multiple_of(32) && stale() {
+            return empty(miss_ms);
+        }
         let next = play.now_ns() + FINE_MS * 1_000_000;
         play.run_coarse_to(next, FINE_MS);
     }
@@ -142,6 +178,14 @@ pub fn capture(
         frames: kept,
         miss_ms,
     }
+}
+
+/// Whether gameplay is over: the clock stands still from here on.
+fn over(state: slam_play::PlayState) -> bool {
+    matches!(
+        state,
+        slam_play::PlayState::Failed | slam_play::PlayState::Results | slam_play::PlayState::Exited
+    )
 }
 
 /// What the update thread asks for: the preview `id` of the miss at `miss_ms` of a play of
@@ -210,7 +254,8 @@ pub fn mods_of(
 }
 
 /// Plays the replay of a prepared play on a `slam-miss-preview` thread and sends the
-/// result to `to`: the update thread passes the scene on to the draw thread.
+/// result to `to`: the update thread passes the scene on to the draw thread. A preview no
+/// longer `wanted` stops early and is sent as a failure nobody waits for.
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_capture(
     id: u64,
@@ -222,21 +267,27 @@ pub fn spawn_capture(
     replay: Option<slam_formats::osr::Replay>,
     miss_ms: f64,
     to: Sender<PreviewMessage>,
+    wanted: Arc<AtomicU64>,
 ) {
+    let answer = to.clone();
     let spawned = std::thread::Builder::new()
         .name("slam-miss-preview".to_owned())
         .spawn(move || {
-            let frames = replay
-                .as_ref()
-                .map(|replay| ReplayInput::from_replay(replay, beatmap.format_version));
             // A bad replay or map must not take the game down: the browser keeps the saved
             // cursor then.
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                capture(&beatmap, &mods, profile, sounds, frames, miss_ms)
+                let frames = replay
+                    .as_ref()
+                    .map(|replay| ReplayInput::from_replay(replay, beatmap.format_version));
+                capture(
+                    &beatmap, &mods, profile, sounds, frames, miss_ms, id, &wanted,
+                )
             }));
             let result = match result {
                 Ok(frames) if !frames.is_empty() => Ok(Box::new(PreviewReady { scene, frames })),
-                Ok(_) => Err("the play did not reach the miss".to_owned()),
+                Ok(_) => {
+                    Err("the play did not reach the miss, or another one is wanted".to_owned())
+                }
                 Err(_) => Err("the preview's play panicked".to_owned()),
             };
             if let Err(e) = &result {
@@ -246,6 +297,10 @@ pub fn spawn_capture(
         });
     if let Err(e) = spawned {
         tracing::warn!("miss preview {id}: {e}");
+        let _ = answer.send(PreviewMessage {
+            id,
+            result: Err(e.to_string()),
+        });
     }
 }
 

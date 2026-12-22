@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use slam_osu::replay::ReplayInput;
 use slam_play::PlaySnapshot;
@@ -41,6 +42,8 @@ fn a_replay_plays_to_the_miss_and_keeps_the_window_around_it() {
         p.sounds,
         Some(frames),
         miss,
+        1,
+        &AtomicU64::new(1),
     );
     // Four seconds at 60 a second.
     assert!((235..=243).contains(&preview.len()), "{}", preview.len());
@@ -66,6 +69,8 @@ fn the_cursor_moves_between_kept_snapshots() {
         p.sounds,
         Some(frames),
         miss,
+        1,
+        &AtomicU64::new(1),
     );
     let mut a = PlaySnapshot::default();
     let mut b = PlaySnapshot::default();
@@ -113,8 +118,49 @@ fn autoplay_plays_without_a_replay() {
         p.sounds,
         None,
         miss,
+        1,
+        &AtomicU64::new(1),
     );
     let mut snapshot = PlaySnapshot::default();
     preview.write(preview.span()[1], &mut snapshot).unwrap();
     assert!(snapshot.hud.combo > 0);
+}
+
+#[test]
+fn a_miss_near_the_end_stops_where_the_play_does() {
+    let p = prepared();
+    let frames = ReplayInput::new(slam_osu::auto::generate(&p.beatmap, &p.mods));
+    let last = p.beatmap.hit_objects.last().unwrap().start_time;
+    let started = std::time::Instant::now();
+    let preview = capture(
+        &p.beatmap,
+        &p.mods,
+        RulesProfile::Lazer,
+        p.sounds,
+        Some(frames),
+        last,
+        1,
+        &AtomicU64::new(1),
+    );
+    assert!(!preview.is_empty());
+    assert!(preview.span()[1] < 2000.0);
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+}
+
+#[test]
+fn a_preview_nobody_wants_stops_with_nothing() {
+    let p = prepared();
+    let frames = ReplayInput::new(slam_osu::auto::generate(&p.beatmap, &p.mods));
+    let miss = p.beatmap.hit_objects[1].start_time;
+    let preview = capture(
+        &p.beatmap,
+        &p.mods,
+        RulesProfile::Lazer,
+        p.sounds,
+        Some(frames),
+        miss,
+        1,
+        &AtomicU64::new(2),
+    );
+    assert!(preview.is_empty());
 }

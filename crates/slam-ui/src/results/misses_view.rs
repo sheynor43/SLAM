@@ -234,34 +234,37 @@ impl BrowserView {
         let regular = self.theme.font_weight;
         self.title.text.clear();
         self.title.text.push_str(&l.title);
-        ts.lay_out_face(&mut self.title, face(21.0 * s, bold));
+        ts.lay_out_face(&mut self.title, face(super::board::text(21.0) * s, bold));
         self.count.text.clear();
         let _ = write!(self.count.text, "{}", detail.miss_count);
-        ts.lay_out_face(&mut self.count, face(13.0 * s, 800));
+        ts.lay_out_face(&mut self.count, face(super::board::text(13.0) * s, 800));
         self.kept.text.clear();
         self.kept.text.push_str(&l.kept);
-        ts.lay_out_face(&mut self.kept, face(14.0 * s, regular));
+        ts.lay_out_face(&mut self.kept, face(super::board::text(14.0) * s, regular));
         self.filter_label.text.clear();
         self.filter_label.text.push_str(&l.filter);
-        ts.lay_out_face(&mut self.filter_label, face(13.5 * s, regular));
+        ts.lay_out_face(
+            &mut self.filter_label,
+            face(super::board::text(13.5) * s, regular),
+        );
         self.filter.text.clear();
         self.filter.text.push_str(&l.filters[filter.index()]);
-        ts.lay_out_face(&mut self.filter, face(14.0 * s, semi));
+        ts.lay_out_face(&mut self.filter, face(super::board::text(14.0) * s, semi));
         self.watch.text.clear();
         self.watch.text.push_str(&l.watch_from);
-        ts.lay_out_face(&mut self.watch, face(15.0 * s, semi));
+        ts.lay_out_face(&mut self.watch, face(super::board::text(15.0) * s, semi));
         self.notice.text.clear();
         self.notice.text.push_str(&l.unavailable);
-        ts.lay_out_face(&mut self.notice, face(13.5 * s, semi));
+        ts.lay_out_face(&mut self.notice, face(super::board::text(13.5) * s, semi));
         for (line, label) in self.speeds.iter_mut().zip(&l.speeds) {
             line.text.clear();
             line.text.push_str(label);
-            ts.lay_out_face(line, face(13.5 * s, semi));
+            ts.lay_out_face(line, face(super::board::text(13.5) * s, semi));
         }
         for (line, label) in self.status.iter_mut().zip([&l.loading, &l.cursor_only]) {
             line.text.clear();
             line.text.push_str(label);
-            ts.lay_out_face(line, face(13.0 * s, semi));
+            ts.lay_out_face(line, face(super::board::text(13.0) * s, semi));
         }
         self.clock_for = None;
         self.listed.clear();
@@ -302,10 +305,10 @@ impl BrowserView {
             if let Some(d) = f.distance {
                 let _ = write!(row.detail.text, " \u{b7} {d:.1} {}", l.radii);
             }
-            ts.lay_out_face(&mut row.number, face(14.0 * s, 800));
-            ts.lay_out_face(&mut row.reason, face(15.0 * s, semi));
-            ts.lay_out_face(&mut row.time, face(13.0 * s, regular));
-            ts.lay_out_face(&mut row.detail, face(12.5 * s, regular));
+            ts.lay_out_face(&mut row.number, face(super::board::text(14.0) * s, 800));
+            ts.lay_out_face(&mut row.reason, face(super::board::text(15.0) * s, semi));
+            ts.lay_out_face(&mut row.time, face(super::board::text(13.0) * s, regular));
+            ts.lay_out_face(&mut row.detail, face(super::board::text(12.5) * s, regular));
         }
     }
 
@@ -346,13 +349,13 @@ impl BrowserView {
             &format!("{TRAIL_MS:.0}"),
             &numbers,
         );
-        ts.lay_out_face(&mut self.corner, face(13.0 * s, 700));
+        ts.lay_out_face(&mut self.corner, face(super::board::text(13.0) * s, 700));
         for (line, object) in self.numbers.iter_mut().zip(neighbours.iter()) {
             line.text.clear();
             if !object.spinner {
                 let _ = write!(line.text, "{}", object.number);
             }
-            ts.lay_out_face(line, face(30.0 * s, 700));
+            ts.lay_out_face(line, face(super::board::text(30.0) * s, 700));
         }
         let mut value = String::new();
         match f.press_offset {
@@ -362,7 +365,7 @@ impl BrowserView {
             None => value.push('\u{2013}'),
         }
         fill_template(&mut self.press_tag.text, &l.press_tag, &value, "");
-        ts.lay_out_face(&mut self.press_tag, face(13.0 * s, 700));
+        ts.lay_out_face(&mut self.press_tag, face(super::board::text(13.0) * s, 700));
         self.distance_tag.text.clear();
         if let Some(d) = f.distance {
             fill_template(
@@ -372,12 +375,15 @@ impl BrowserView {
                 "",
             );
         }
-        ts.lay_out_face(&mut self.distance_tag, face(13.0 * s, 700));
+        ts.lay_out_face(
+            &mut self.distance_tag,
+            face(super::board::text(13.0) * s, 700),
+        );
         // Facts.
         for (line, name) in self.fact_names.iter_mut().zip(&l.facts) {
             line.text.clear();
             line.text.push_str(name);
-            ts.lay_out_face(line, face(12.5 * s, regular));
+            ts.lay_out_face(line, face(super::board::text(12.5) * s, regular));
         }
         let [time, object, timing, distance] = &mut self.fact_values;
         time.text.clear();
@@ -412,7 +418,7 @@ impl BrowserView {
             None => distance.text.push('\u{2013}'),
         }
         for line in &mut self.fact_values {
-            ts.lay_out_face(line, face(18.0 * s, 700));
+            ts.lay_out_face(line, face(super::board::text(18.0) * s, 700));
         }
         // Why.
         let mut a = String::new();
@@ -432,7 +438,7 @@ impl BrowserView {
             _ => {}
         }
         fill_template(&mut self.why.text, &l.why[f.reason.index()], &a, &b);
-        ts.lay_out_face(&mut self.why, face(14.5 * s, regular));
+        ts.lay_out_face(&mut self.why, face(super::board::text(14.5) * s, regular));
         // The timing bar's marks.
         let marks = [-meh, -ok, -great, 0.0, great, ok, meh];
         for (line, mark) in self.windows.iter_mut().zip(marks) {
@@ -441,7 +447,7 @@ impl BrowserView {
                 line.text.push('+');
             }
             let _ = write!(line.text, "{mark:.0}");
-            ts.lay_out_face(line, face(11.5 * s, regular));
+            ts.lay_out_face(line, face(super::board::text(11.5) * s, regular));
         }
     }
 
@@ -469,7 +475,8 @@ impl BrowserView {
             let _ = write!(second, "{:02}", hundredths.abs() % 100);
             fill_template(&mut self.clock.text, &self.labels.seconds, first, second);
         }
-        self.ts.lay_out_face(&mut self.clock, face(14.0 * s, 650));
+        self.ts
+            .lay_out_face(&mut self.clock, face(super::board::text(14.0) * s, 650));
     }
 
     /// Writes the browser over the screen.
@@ -524,11 +531,11 @@ impl BrowserView {
         let first = (pen.shapes.len(), pen.text.len());
         let w = layout.window;
         pen.panel(&w, theme.bg[0], 20.0);
-        self.push_header(&mut pen, layout, browser);
-        self.push_list(&mut pen, layout, browser, detail);
+        self.push_header(&mut pen, layout, browser, now_ns);
+        self.push_list(&mut pen, layout, browser, now_ns);
         if let Some(miss) = detail.misses.get(browser.selected) {
             self.push_frame(&mut pen, layout, browser, miss, detail, at, now_ns);
-            self.push_playbar(&mut pen, layout, browser, at);
+            self.push_playbar(&mut pen, layout, browser, at, now_ns);
             self.push_facts(&mut pen, layout, miss, detail);
         }
         self.push_timeline(&mut pen, layout, browser, detail);
@@ -557,9 +564,16 @@ impl BrowserView {
         }
     }
 
-    fn push_header(&self, pen: &mut Pen<'_>, layout: &BrowserLayout, browser: &MissBrowser) {
+    fn push_header(
+        &self,
+        pen: &mut Pen<'_>,
+        layout: &BrowserLayout,
+        browser: &MissBrowser,
+        now_ns: u64,
+    ) {
         let s = pen.s;
         let t = *pen.theme;
+        let hover = browser.hover_amounts(now_ns, Theme::ns(t.results_hover_ms));
         let h = layout.header;
         let cy = h.y + h.height / 2.0;
         let mut x = h.x + 22.0 * s;
@@ -589,8 +603,7 @@ impl BrowserView {
             BrowserControl::Close,
         ] {
             let r = layout.control(control);
-            let hover = browser.hovered == Some(control);
-            pen.rect(&r, if hover { t.bg[3] } else { t.bg[2] }, 10.0);
+            pen.rect(&r, mix(t.bg[2], t.bg[3], hover[control as usize]), 10.0);
             let c = r.centre();
             match control {
                 BrowserControl::Filter => pen.centred(&self.filter, c, t.text),
@@ -630,7 +643,7 @@ impl BrowserView {
         pen: &mut Pen<'_>,
         layout: &BrowserLayout,
         browser: &MissBrowser,
-        detail: &ResultsDetail,
+        now_ns: u64,
     ) {
         let s = pen.s;
         let t = *pen.theme;
@@ -645,25 +658,46 @@ impl BrowserView {
             0.0,
         );
         let pad = 10.0 * s;
-        let first = browser.scroll.floor() as usize;
-        let room = ((list.height - 2.0 * pad) / layout.row_height).floor() as usize;
-        let _ = detail;
-        for (n, (row, index)) in self
-            .rows
-            .iter()
-            .zip(&self.listed)
-            .enumerate()
-            .skip(first)
-            .take(room.min(LIST_ROWS))
-        {
-            let y = list.y + pad + (n - first) as f32 * layout.row_height;
-            let r = Rect {
-                x: list.x + pad,
-                y,
-                width: list.width - 2.0 * pad,
-                height: layout.row_height - 4.0 * s,
-            };
-            if *index == browser.selected {
+        let row_h = layout.row_height;
+        // The list eases to its scroll and fades in after a filter change (ADR-0249).
+        let scroll = browser.scroll_at(now_ns, Theme::ns(t.results_scroll_ms));
+        let alpha = pen.alpha;
+        let fresh = crate::anim::ease_out_cubic(crate::anim::progress(
+            browser.filter_since,
+            now_ns,
+            Theme::ns(t.results_window_ms),
+        ));
+        pen.alpha = alpha * fresh;
+        let rise = (1.0 - fresh) * 12.0 * s;
+        let top = list.y + pad;
+        let bottom = list.y + list.height - pad;
+        let y_of = |n: usize| top + (n as f32 - scroll) * row_h + rise;
+        let row_rect = |y: f32| Rect {
+            x: list.x + pad,
+            y,
+            width: list.width - 2.0 * pad,
+            height: row_h - 4.0 * s,
+        };
+        // How much of a row at `y` is inside the list: rows scrolling out fade.
+        let inside = |y: f32| {
+            let h = row_h - 4.0 * s;
+            ((y + h).min(bottom) - y.max(top)).max(0.0) / h
+        };
+        // The selection's highlight slides from the miss shown before.
+        let at = |index: usize| self.listed.iter().position(|i| *i == index);
+        if let Some(to) = at(browser.selected) {
+            let slide = crate::anim::ease_out_cubic(crate::anim::progress(
+                browser.selected_ns,
+                now_ns,
+                Theme::ns(t.results_window_ms),
+            ));
+            let from = at(browser.previous).unwrap_or(to);
+            let y = y_of(from) + (y_of(to) - y_of(from)) * slide;
+            let shown = inside(y);
+            if shown > 0.0 {
+                let r = row_rect(y);
+                let a = pen.alpha;
+                pen.alpha = a * shown;
                 pen.rect(&r, faded(t.primary, 0.16), 12.0);
                 pen.rect(
                     &Rect {
@@ -673,24 +707,58 @@ impl BrowserView {
                     t.primary,
                     1.5,
                 );
+                pen.alpha = a;
             }
-            let top = r.y + 20.0 * s;
-            let bottom = r.y + 42.0 * s;
+        }
+        let hover_in = crate::anim::ease_out_quad(crate::anim::progress(
+            browser.row_hover_since,
+            now_ns,
+            Theme::ns(t.results_hover_ms),
+        ));
+        let first = scroll.floor().max(0.0) as usize;
+        for (n, (row, index)) in self
+            .rows
+            .iter()
+            .zip(&self.listed)
+            .enumerate()
+            .skip(first)
+            .take(LIST_ROWS + 1)
+        {
+            let y = y_of(n);
+            let shown = inside(y);
+            if shown <= 0.0 {
+                continue;
+            }
+            let a = pen.alpha;
+            pen.alpha = a * shown;
+            let r = row_rect(y);
+            if browser.row_hovered == Some(n) && *index != browser.selected {
+                pen.rect(&r, faded(t.text, 0.05 * hover_in), 12.0);
+            }
+            let top_line = r.y + 20.0 * s;
+            let bottom_line = r.y + 42.0 * s;
             pen.left(
                 &row.number,
                 r.x + 12.0 * s,
                 r.y + r.height / 2.0,
                 faded(t.text, 0.48),
             );
-            pen.left(&row.reason, r.x + 46.0 * s, top, t.text);
+            pen.left(&row.reason, r.x + 46.0 * s, top_line, t.text);
             pen.right(
                 &row.time,
                 r.x + r.width - 12.0 * s,
-                top,
+                top_line,
                 faded(t.text, 0.68),
             );
-            pen.left(&row.detail, r.x + 46.0 * s, bottom, faded(t.text, 0.68));
+            pen.left(
+                &row.detail,
+                r.x + 46.0 * s,
+                bottom_line,
+                faded(t.text, 0.68),
+            );
+            pen.alpha = a;
         }
+        pen.alpha = alpha;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1016,24 +1084,22 @@ impl BrowserView {
         layout: &BrowserLayout,
         browser: &MissBrowser,
         at: Option<f64>,
+        now_ns: u64,
     ) {
         let s = pen.s;
         let t = *pen.theme;
         let span = browser.source.span();
+        let lit = browser.hover_amounts(now_ns, Theme::ns(t.results_hover_ms));
         let ink = if span.is_some() {
             t.text
         } else {
             faded(t.text, 0.4)
         };
         let play = layout.control(BrowserControl::PlayPause);
-        let hover = |c| browser.hovered == Some(c) && span.is_some();
+        let hover = |c: BrowserControl| if span.is_some() { lit[c as usize] } else { 0.0 };
         pen.rect(
             &play,
-            if hover(BrowserControl::PlayPause) {
-                t.bg[3]
-            } else {
-                t.bg[2]
-            },
+            mix(t.bg[2], t.bg[3], hover(BrowserControl::PlayPause)),
             10.0,
         );
         let icon = if browser.playback.playing {
@@ -1051,10 +1117,8 @@ impl BrowserView {
             let chosen = browser.playback.speed == i;
             let fill = if chosen {
                 faded(t.primary, 0.22)
-            } else if hover(control) {
-                t.bg[3]
             } else {
-                t.bg[2]
+                mix(t.bg[2], t.bg[3], hover(control))
             };
             pen.rect(&r, fill, 10.0);
             let colour = if chosen { t.primary } else { faded(ink, 0.75) };

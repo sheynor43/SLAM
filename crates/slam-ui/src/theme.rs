@@ -1294,6 +1294,8 @@ pub struct Theme {
     pub results_flash_ms: f32,
     /// The miss browser opens and closes (ADR-0248).
     pub results_window_ms: f32,
+    /// The play's details fade in when they arrive after the screen (ADR-0249).
+    pub results_detail_ms: f32,
     /// Height of a settings widget row (toggle, slider, dropdown box, key binding box).
     pub widget_height: f32,
     /// Size of the texts inside widgets.
@@ -2260,6 +2262,7 @@ impl Theme {
             results_rank_ms: 220.0,
             results_flash_ms: 320.0,
             results_window_ms: 220.0,
+            results_detail_ms: 320.0,
             widget_height: 40.0,
             widget_text_size: typography::LG,
             value_text_size: typography::MD,
@@ -2708,6 +2711,7 @@ impl Theme {
             results_rank_ms,
             results_flash_ms,
             results_window_ms,
+            results_detail_ms,
             loader_fade_ms,
             loader_grow_ms,
             loader_column_ms,

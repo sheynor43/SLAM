@@ -112,6 +112,27 @@ fn set(line: &mut Line, text: &str) {
     line.text.push_str(text);
 }
 
+/// What moves on the board at a frame (ADR-0249): the bar's hover and press, the miss
+/// rows' hover and the late detail's fade.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoardMotion {
+    pub bar_hover: [f32; BarButton::COUNT],
+    pub bar_press: [f32; BarButton::COUNT],
+    pub miss_hover: [f32; super::board::MISS_ROWS],
+    pub detail_fade: f32,
+}
+
+impl Default for BoardMotion {
+    fn default() -> BoardMotion {
+        BoardMotion {
+            bar_hover: [0.0; BarButton::COUNT],
+            bar_press: [0.0; BarButton::COUNT],
+            miss_hover: [0.0; super::board::MISS_ROWS],
+            detail_fade: 1.0,
+        }
+    }
+}
+
 /// Texts of a two-part row: a label and a value.
 struct Row {
     label: Line,
@@ -662,15 +683,15 @@ impl BoardView {
         let regular = t.font_weight;
         macro_rules! face {
             ($line:expr, $size:expr, $weight:expr) => {{
-                let f = face($size * s, $weight);
+                let f = face(super::board::text($size) * s, $weight);
                 self.ts.lay_out_face(&mut $line, f);
             }};
         }
         let left_w = 556.0 * s;
-        let title_face = face(28.0 * s, bold);
+        let title_face = face(super::board::text(28.0) * s, bold);
         self.ts
             .lay_out_ellipsis(&mut self.title, title_face, left_w, 2);
-        let artist_face = face(17.0 * s, regular);
+        let artist_face = face(super::board::text(17.0) * s, regular);
         self.ts
             .lay_out_ellipsis(&mut self.artist, artist_face, left_w, 1);
         face!(self.version, 15.0, semi);
@@ -685,9 +706,10 @@ impl BoardView {
         face!(self.best, 14.0, regular);
         face!(self.best_diff, 14.0, semi);
         for row in &mut self.tiles {
-            let f = face(11.5 * s, bold);
+            // Caps labels keep the mockup's size, as the settings' badges.
+            let f = face(12.0 * s, bold);
             self.ts.lay_out_face(&mut row.label, f);
-            let f = face(22.0 * s, bold);
+            let f = face(super::board::text(22.0) * s, bold);
             self.ts.lay_out_face(&mut row.value, f);
         }
         face!(self.combo_of, 13.0, semi);
@@ -695,39 +717,39 @@ impl BoardView {
         face!(self.if_fc, 14.0, semi);
         face!(self.details, 13.0, bold);
         for row in self.pp_rows.iter_mut().chain(&mut self.detail_rows) {
-            let f = face(14.0 * s, semi);
+            let f = face(super::board::text(14.0) * s, semi);
             self.ts.lay_out_face(&mut row.label, f);
-            let f = face(14.0 * s, bold);
+            let f = face(super::board::text(14.0) * s, bold);
             self.ts.lay_out_face(&mut row.value, f);
         }
         for row in &mut self.detail_rows {
-            let f = face(13.5 * s, regular);
+            let f = face(super::board::text(13.5) * s, regular);
             self.ts.lay_out_face(&mut row.label, f);
         }
         for line in &mut self.heads {
-            let f = face(13.0 * s, bold);
+            let f = face(super::board::text(13.0) * s, bold);
             self.ts.lay_out_face(line, f);
         }
         for line in &mut self.corners {
-            let f = face(14.0 * s, semi);
+            let f = face(super::board::text(14.0) * s, semi);
             self.ts.lay_out_face(line, f);
         }
-        let empty_face = face(14.0 * s, regular);
+        let empty_face = face(super::board::text(14.0) * s, regular);
         self.ts
             .lay_out_centred(&mut self.empty, empty_face, 420.0 * s, 3);
         face!(self.loading, 14.0, regular);
         face!(self.donut_count, 34.0, bold);
         face!(self.donut_word, 14.0, regular);
         for row in self.judgement_rows.iter_mut().chain([&mut self.combo_row]) {
-            let f = face(15.0 * s, heavy);
+            let f = face(super::board::text(15.0) * s, heavy);
             self.ts.lay_out_face(&mut row.label, f);
-            let f = face(15.0 * s, bold);
+            let f = face(super::board::text(15.0) * s, bold);
             self.ts.lay_out_face(&mut row.value, f);
         }
-        let f = face(15.0 * s, semi);
+        let f = face(super::board::text(15.0) * s, semi);
         self.ts.lay_out_face(&mut self.combo_row.label, f);
         for line in &mut self.judgement_shares {
-            let f = face(13.0 * s, regular);
+            let f = face(super::board::text(13.0) * s, regular);
             self.ts.lay_out_face(line, f);
         }
         for line in self
@@ -736,13 +758,13 @@ impl BoardView {
             .chain(&mut self.legend)
             .chain(&mut self.health_legend)
         {
-            let f = face(12.5 * s, regular);
+            let f = face(super::board::text(12.5) * s, regular);
             self.ts.lay_out_face(line, f);
         }
         for row in &mut self.timing_tiles {
-            let f = face(12.0 * s, regular);
+            let f = face(super::board::text(12.0) * s, regular);
             self.ts.lay_out_face(&mut row.label, f);
-            let f = face(17.0 * s, bold);
+            let f = face(super::board::text(17.0) * s, bold);
             self.ts.lay_out_face(&mut row.value, f);
         }
         for row in &mut self.miss_rows {
@@ -753,7 +775,7 @@ impl BoardView {
                     2 => (14.0, semi),
                     _ => (13.0, regular),
                 };
-                let f = face(size * s, weight);
+                let f = face(super::board::text(size) * s, weight);
                 self.ts.lay_out_face(line, f);
             }
         }
@@ -765,14 +787,14 @@ impl BoardView {
                     1 => (14.5, bold),
                     _ => (13.0, regular),
                 };
-                let f = face(size * s, weight);
+                let f = face(super::board::text(size) * s, weight);
                 self.ts.lay_out_face(line, f);
             }
-            let f = face(17.0 * s, heavy);
+            let f = face(super::board::text(17.0) * s, heavy);
             self.ts.lay_out_face(rank, f);
         }
         for line in &mut self.buttons {
-            let f = face(15.0 * s, semi);
+            let f = face(super::board::text(15.0) * s, semi);
             self.ts.lay_out_face(line, f);
         }
         face!(self.retry_key, 11.5, semi);
@@ -787,7 +809,7 @@ impl BoardView {
             &mut self.score.text,
             (data.score as f64 * fill).round() as i64,
         );
-        let f = face(52.0 * s, 700);
+        let f = face(super::board::text(52.0) * s, 700);
         self.ts.lay_out_face(&mut self.score, f);
         let values = &mut self.tiles;
         values[0].value.text.clear();
@@ -806,7 +828,7 @@ impl BoardView {
             None => values[2].value.text.push('\u{2013}'),
         }
         for row in &mut self.tiles {
-            let f = face(22.0 * s, 700);
+            let f = face(super::board::text(22.0) * s, 700);
             self.ts.lay_out_face(&mut row.value, f);
         }
     }
@@ -824,8 +846,7 @@ impl BoardView {
         header: &ResultsHeader,
         detail: Option<&ResultsDetail>,
         entrance: &Entrance,
-        hover: &[f32; BarButton::COUNT],
-        hovered_miss: Option<usize>,
+        motion: &BoardMotion,
         notice: f32,
         opacity: f32,
     ) {
@@ -857,7 +878,7 @@ impl BoardView {
             let first = (pen.shapes.len(), pen.text.len());
             pen.alpha = opacity * shown;
             pen.panel(&r, pane, 18.0);
-            self.push_card(&mut pen, card, &r, data, detail, hovered_miss, layout);
+            self.push_card(&mut pen, card, &r, data, detail, motion, layout);
             if lift != 0.0 {
                 let map = slam_render::sprite::Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, lift]);
                 pen.shapes.transform_from(first.0, &map, [1.0; 4]);
@@ -865,7 +886,7 @@ impl BoardView {
             }
         }
         pen.alpha = opacity;
-        self.push_bar(&mut pen, layout, detail, hover, notice);
+        self.push_bar(&mut pen, layout, detail, motion, notice);
     }
 
     fn push_left(
@@ -1052,7 +1073,13 @@ impl BoardView {
         pen.left(&self.breakdown, x0, y + 8.0 * s, dim);
         pen.right(&self.if_fc, x1, y + 8.0 * s, t.text);
         y += 30.0 * s;
-        let label_w = 82.0 * s;
+        // The bars start after the widest label.
+        let label_w = self
+            .pp_rows
+            .iter()
+            .map(|r| r.label.layout.width())
+            .fold(0.0, f32::max)
+            + 16.0 * s;
         let value_w = 54.0 * s;
         for (row, share) in self.pp_rows.iter().zip(self.pp_share) {
             let cy = y + 9.0 * s;
@@ -1098,7 +1125,7 @@ impl BoardView {
         r: &Rect,
         data: &ResultsData,
         detail: Option<&ResultsDetail>,
-        hovered_miss: Option<usize>,
+        motion: &BoardMotion,
         layout: &BoardLayout,
     ) {
         let s = pen.s;
@@ -1130,14 +1157,18 @@ impl BoardView {
             }
             Some(d) => d,
         };
+        // A detail that came after the screen fades in (ADR-0249).
+        let alpha = pen.alpha;
+        pen.alpha = alpha * motion.detail_fade;
         match card {
             Card::Judgements => {}
             Card::Timing => self.push_timing(pen, &body, d),
             Card::HitError => self.push_hit_error(pen, &body, d),
             Card::Health => self.push_health(pen, &body, d),
-            Card::Misses => self.push_misses(pen, &body, d, hovered_miss, layout),
+            Card::Misses => self.push_misses(pen, &body, d, &motion.miss_hover, layout),
             Card::Local => self.push_local(pen, &body),
         }
+        pen.alpha = alpha;
     }
 
     fn push_judgements(&self, pen: &mut Pen<'_>, body: &Rect, data: &ResultsData) {
@@ -1475,7 +1506,7 @@ impl BoardView {
         pen: &mut Pen<'_>,
         _body: &Rect,
         d: &ResultsDetail,
-        hovered: Option<usize>,
+        hover: &[f32; super::board::MISS_ROWS],
         layout: &BoardLayout,
     ) {
         let s = pen.s;
@@ -1484,18 +1515,17 @@ impl BoardView {
         let dimmer = faded(t.text, 0.48);
         for (i, row) in self.miss_rows.iter().take(self.miss_shown).enumerate() {
             let r = layout.miss_rows[i];
-            let fill = if hovered == Some(i) {
-                faded(t.primary, 0.16)
-            } else if i % 2 == 0 {
-                faded(t.text, 0.03)
-            } else {
-                faded(t.text, 0.0)
-            };
-            pen.rect(&r, fill, 10.0);
+            if i % 2 == 0 {
+                pen.rect(&r, faded(t.text, 0.03), 10.0);
+            }
+            // The pointer's highlight fades in and out.
+            if hover[i] > 0.0 {
+                pen.rect(&r, faded(t.primary, 0.16 * hover[i]), 10.0);
+            }
             let cy = r.y + r.height / 2.0;
             pen.left(&row[0], r.x + 8.0 * s, cy, dimmer);
             pen.left(&row[1], r.x + 44.0 * s, cy, dim);
-            pen.left(&row[2], r.x + 124.0 * s, cy, t.text);
+            pen.left(&row[2], r.x + 140.0 * s, cy, t.text);
             pen.right(&row[3], r.x + r.width - 8.0 * s, cy, dim);
         }
         if d.misses.is_empty() {
@@ -1556,11 +1586,12 @@ impl BoardView {
         pen: &mut Pen<'_>,
         layout: &BoardLayout,
         detail: Option<&ResultsDetail>,
-        hover: &[f32; BarButton::COUNT],
+        motion: &BoardMotion,
         notice: f32,
     ) {
         let s = pen.s;
         let t = *pen.theme;
+        let hover = &motion.bar_hover;
         pen.rect(&layout.bar, t.bg[0], 0.0);
         let icons = [Icon::ChevronLeft, Icon::Reset, Icon::Play, Icon::Export];
         let exportable = detail.is_some_and(|d| d.replay_saved);
@@ -1578,7 +1609,9 @@ impl BoardView {
             } else {
                 faded(t.bg[3], 0.92)
             };
-            let lit = hover[i] * if enabled { 0.12 } else { 0.0 };
+            let press = if enabled { motion.bar_press[i] } else { 0.0 };
+            let first = (pen.shapes.len(), pen.text.len());
+            let lit = (hover[i] * 0.12 + press * 0.08) * if enabled { 1.0 } else { 0.0 };
             let fill = Color {
                 r: base.r + (1.0 - base.r) * lit,
                 g: base.g + (1.0 - base.g) * lit,
@@ -1607,6 +1640,17 @@ impl BoardView {
                 };
                 pen.rect(&key, faded(ink, 0.25), 4.0);
                 pen.centred(&self.retry_key, key.centre(), faded(ink, 0.85));
+            }
+            // A press sinks the button a little (as the song select's footer).
+            if press > 0.0 {
+                let map = slam_render::sprite::Affine::about(
+                    r.centre(),
+                    1.0 - 0.05 * press,
+                    0.0,
+                    [0.0, 0.0],
+                );
+                pen.shapes.transform_from(first.0, &map, [1.0; 4]);
+                pen.text.transform_from(first.1, &map, [1.0; 4]);
             }
         }
         if notice > 0.0 {
