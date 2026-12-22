@@ -285,11 +285,13 @@ pub fn song_select_frame(stage: crate::screen::Stage) -> [PartPose; 3] {
 /// Where the song select starts coming back in, of the storyboard back to it.
 const BACK_START: f32 = 0.3;
 
-/// How opaque the song select's background is coming back over a play or results that
-/// went (ADR-0249): out of their black, as its panels come in.
+/// How opaque the song select's background is coming back over a play that went
+/// (ADR-0249): it fades in over the play's last picture as its panels come in.
 pub fn song_select_back_background(stage: crate::screen::Stage) -> f32 {
     match stage {
-        crate::screen::Stage::Enter { t, back: true } => part_t(t, BACK_START + 0.05, 0.35),
+        // Over the play's last picture, from the start: the play fades under it, never
+        // through black.
+        crate::screen::Stage::Enter { t, back: true } => ease_out_cubic(part_t(t, 0.0, 0.5)),
         _ => 1.0,
     }
 }
@@ -694,7 +696,8 @@ mod tests {
         assert!(song_select_card(back(0.2), 0).dx > 0.0);
         assert_eq!(song_select_frame(back(1.0)), [PartPose::REST; 3]);
         assert_eq!(song_select_card(back(1.0), 4), PartPose::REST);
-        assert_eq!(song_select_back_background(back(0.3)), 0.0);
+        assert_eq!(song_select_back_background(back(0.0)), 0.0);
+        assert!(song_select_back_background(back(0.2)) > 0.0);
         assert_eq!(song_select_back_background(back(1.0)), 1.0);
     }
 }

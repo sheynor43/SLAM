@@ -4793,6 +4793,7 @@ impl ShellState {
         let storyboard_ms = self.storyboard_ms;
         snapshot.play_exit = 0.0;
         let mut play_exit = 0.0;
+        let mut play_exiting = false;
         for (slot, layer) in snapshot.layers.iter_mut().zip(self.stack.layers(now_ns)) {
             *slot = layer.and_then(|(screen, mut pose)| {
                 pose.offset += aside;
@@ -4801,6 +4802,7 @@ impl ShellState {
                 let exiting = match (screen, pose.stage) {
                     (AppScreen::Play(_), Stage::Leave { t, back: true }) if t < PLAY_SHOWN => {
                         play_exit = t / PLAY_SHOWN;
+                        play_exiting = true;
                         true
                     }
                     _ => false,
@@ -4830,6 +4832,11 @@ impl ShellState {
             });
         }
         snapshot.play_exit = play_exit;
+        // The play the player left is drawn under the song select coming back, which fades
+        // in over its last picture (ADR-0249): no black between them.
+        if play_exiting {
+            snapshot.layers.swap(0, 1);
+        }
         snapshot.play_soft_start = self
             .soft_start
             .filter(|_| matches!(self.stack.top(), AppScreen::Play(_) | AppScreen::Loader(_)));
@@ -5155,7 +5162,7 @@ fn unchoreographed_fade(stage: Stage, storyboard_ms: f32) -> f32 {
 
 /// The part of the storyboard out of a play the player left over which its picture stays
 /// up and goes to black (ADR-0249).
-const PLAY_SHOWN: f32 = 0.3;
+const PLAY_SHOWN: f32 = 0.55;
 
 /// How long a screen without a storyboard part fades (ADR-0210).
 const UNCHOREOGRAPHED_FADE_MS: f32 = 300.0;
@@ -8242,7 +8249,21 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                 },
                             );
                         }
-                        self.shapes.transform_from(from, &background_map, [1.0; 4]);
+                        // Into a play in its intro the parallax settles to the middle as
+                        // the screen goes: the play's background does not move (ADR-0249).
+                        let map = if intro.is_some() {
+                            crate::parallax::aside_map(snapshot.aside * width, [width, height])
+                                .then_after(&crate::parallax::layer_map(
+                                    pointer,
+                                    [width, height],
+                                    self.theme.parallax_background,
+                                    strength * (1.0 - out),
+                                    true,
+                                ))
+                        } else {
+                            background_map
+                        };
+                        self.shapes.transform_from(from, &map, [1.0; 4]);
                     }
                     if intro.is_some()
                         && let Some((_, fade)) = &mut self.backgrounds

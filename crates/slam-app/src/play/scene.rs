@@ -1041,10 +1041,10 @@ impl PlayScene {
                 }
             }
             // The play rises from black as it opens (ADR-0246).
-            // Leaving, it goes back to black (ADR-0249).
+            // Leaving, it darkens as the song select comes over it (ADR-0249).
             let cover = slam_play::restart::cover_alpha(snapshot, now_ns)
                 .max(1.0 - risen)
-                .max(1.0 - (1.0 - exit) * (1.0 - exit));
+                .max(0.55 * (1.0 - (1.0 - exit) * (1.0 - exit)));
             if cover > 0.0 {
                 self.cover_shapes.push_shape(&black(cover));
             }

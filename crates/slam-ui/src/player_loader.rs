@@ -307,6 +307,13 @@ pub struct PlayerLoader {
     out_dim: f32,
 }
 
+/// How long the screen takes to go: twice as long into a play that starts in its intro,
+/// whose background it clears and lightens to (ADR-0249).
+fn out_ms(theme: &Theme, out_dim: f32) -> f32 {
+    let base = theme.loader_out_ms.max(0.0);
+    if out_dim < 1.0 { 2.0 * base } else { base }
+}
+
 impl PlayerLoader {
     /// The screen coming in at `now_ns` with the quick settings `rows` (the first
     /// [`MAX_QUICK_ROWS`]), the groups `collapsed` folded.
@@ -455,7 +462,7 @@ impl PlayerLoader {
     /// Whether the screen has gone out and play may start; at once without effects.
     pub fn gone(&self, now_ns: u64, theme: &Theme) -> bool {
         let out = if theme.effects {
-            (f64::from(theme.loader_out_ms.max(0.0)) * 1e6) as u64
+            (f64::from(out_ms(theme, self.out_dim)) * 1e6) as u64
         } else {
             0
         };
@@ -658,7 +665,11 @@ impl LoaderFrame {
         if !theme.effects {
             return 1.0;
         }
-        ease_out_cubic(progress(since, now_ns, Theme::ns(theme.loader_out_ms)))
+        ease_out_cubic(progress(
+            since,
+            now_ns,
+            Theme::ns(out_ms(theme, self.out_dim)),
+        ))
     }
 
     /// How visible the loading arc around the logo is at `now_ns`, 0 to 1: it fades in as

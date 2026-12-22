@@ -529,13 +529,14 @@ fn the_play_screen_comes_in_ignores_screen_input_and_leaves() {
 
     s.leave_play(start + 2 * SETTLE_NS, None);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
-    // The play left from its menu stays up as it goes to black (ADR-0249), its last
-    // picture frozen, over the song select coming back.
+    // The play left from its menu stays up for a moment, its last picture frozen and
+    // darkening (ADR-0249).
     s.tick(start + 2 * SETTLE_NS + 1, &[], &mut snap);
     let views: Vec<_> = snap.layers.iter().flatten().map(|l| &l.view).collect();
     assert_eq!(views.len(), 2);
-    assert!(matches!(views[0], ScreenView::SongSelect(_)));
-    assert!(matches!(views[1], ScreenView::Play(1)));
+    // Under the song select, which comes in over its last picture.
+    assert!(matches!(views[0], ScreenView::Play(1)));
+    assert!(matches!(views[1], ScreenView::SongSelect(_)));
     assert!(snap.play_exit < 0.1);
     // Gone to black, it leaves the layers; the song select comes in alone.
     s.tick(start + 2 * SETTLE_NS + 3 * SETTLE_NS / 4, &[], &mut snap);
