@@ -374,6 +374,25 @@ struct Placed {
     element: LayoutElement,
     /// The index in [`HudView::elements`] of the element it is attached to (ADR-0112).
     attached_to: Option<usize>,
+    /// Its index in the layout the view was made of.
+    index: usize,
+}
+
+/// The map of an element into the window, the size of its box, the size of the box others
+/// attach to and its origin as a part of the box.
+type PlacedBox = (Affine, [f32; 2], [f32; 2], [f32; 2]);
+
+/// Where an element of the layout is drawn, for the editor.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct DrawnElement {
+    /// Its index in the layout.
+    pub index: usize,
+    /// The size of its box before its own scale, window pixels.
+    pub size: [f32; 2],
+    /// Where its origin is in the window.
+    pub origin: [f32; 2],
+    /// Whether it has something to draw with the skin.
+    pub shows: bool,
 }
 
 /// The style a hit error meter element asks for; unknown values give the default.
@@ -609,7 +628,7 @@ impl HudView {
         let mut infos = Vec::new();
         let mut context = LayoutContext::new();
         let mut texts = 0;
-        for element in setup.layout {
+        for (index, element) in setup.layout.iter().enumerate() {
             if elements.len() == MAX_HUD_ELEMENTS {
                 tracing::warn!(
                     "HUD layout has more than {MAX_HUD_ELEMENTS} elements; the rest are left out"
@@ -676,6 +695,7 @@ impl HudView {
                 part,
                 element: element.clone(),
                 attached_to,
+                index,
             });
         }
         let offset_templates = [
@@ -1151,8 +1171,72 @@ impl HudView {
         snapshot: &'a PlaySnapshot,
         textures: &'a HudTextures,
     ) -> impl Iterator<Item = (Part, Affine, f32)> + 'a {
+        let boxes = self.boxes(textures);
+        self.elements
+            .iter()
+            .zip(boxes)
+            .filter_map(move |(placed, (map, ..))| {
+                let element = &placed.element;
+                let mut alpha = element.alpha.min(1.0);
+                if placed.part == Part::SkipButton {
+                    // Lazer's band and SLAM's pill have fixed screen geometry (ADR-0245).
+                    if self.skip_style != crate::skip::SkipStyle::Skin {
+                        return None;
+                    }
+                    alpha *= self.skip_pose(snapshot).alpha;
+                }
+                let shown = element.visible && alpha > 0.0;
+                shown.then_some((placed.part, map, alpha))
+            })
+    }
+
+    /// Where the elements were drawn last, for the editor: those the HUD draws, in the
+    /// layout's order. Does not allocate.
+    pub fn drawn<'a>(
+        &'a self,
+        textures: &'a HudTextures,
+    ) -> impl Iterator<Item = DrawnElement> + 'a {
+        self.elements
+            .iter()
+            .zip(self.boxes(textures))
+            .map(|(placed, (map, size, _, origin))| DrawnElement {
+                index: placed.index,
+                size,
+                origin: map.apply([origin[0] * size[0], origin[1] * size[1]]),
+                shows: size[0] > 0.0 && size[1] > 0.0,
+            })
+    }
+
+    /// Takes the places of `layout`'s elements (not at the interface scale: `factor` is it):
+    /// where they are, how large, turned, faint and hidden. An element of another kind than the view was made with keeps its place: the layout changed more than
+    /// its places, and another view is on its way. Does not allocate but for an attachment
+    /// taken away.
+    pub fn place(&mut self, layout: &[LayoutElement], factor: f32) {
+        for placed in &mut self.elements {
+            let Some(from) = layout.get(placed.index) else {
+                continue;
+            };
+            let to = &mut placed.element;
+            if from.component != to.component {
+                continue;
+            }
+            to.anchor = from.anchor;
+            to.origin = from.origin;
+            to.position = from.position.map(|p| p * factor);
+            to.scale = from.scale.map(|s| s * factor);
+            to.rotation = from.rotation;
+            to.alpha = from.alpha;
+            to.visible = from.visible;
+            if from.attach.is_none() {
+                to.attach = None;
+                placed.attached_to = None;
+            }
+        }
+    }
+
+    /// Each element's map, size, size to attach to and origin.
+    fn boxes(&self, textures: &HudTextures) -> [PlacedBox; MAX_HUD_ELEMENTS] {
         let Frame { width, height, .. } = self.frame;
-        // Each element's map, size, size to attach to and origin.
         let mut boxes =
             [(Affine::IDENTITY, [0.0f32; 2], [0.0f32; 2], [0.0f32; 2]); MAX_HUD_ELEMENTS];
         for (i, placed) in self.elements.iter().enumerate() {
@@ -1176,22 +1260,7 @@ impl HudView {
             let attach_size = self.attach_size(placed.part, textures, size);
             boxes[i] = (map, size, attach_size, element.origin.fraction());
         }
-        self.elements
-            .iter()
-            .zip(boxes)
-            .filter_map(move |(placed, (map, ..))| {
-                let element = &placed.element;
-                let mut alpha = element.alpha.min(1.0);
-                if placed.part == Part::SkipButton {
-                    // Lazer's band and SLAM's pill have fixed screen geometry (ADR-0245).
-                    if self.skip_style != crate::skip::SkipStyle::Skin {
-                        return None;
-                    }
-                    alpha *= self.skip_pose(snapshot).alpha;
-                }
-                let shown = element.visible && alpha > 0.0;
-                shown.then_some((placed.part, map, alpha))
-            })
+        boxes
     }
 
     /// Sets how the skip button looks, resolved: [`SkipStyle::Skin`] only with the skin's
@@ -2419,6 +2488,34 @@ mod tests {
         // The captions turn into counts.
         assert_eq!(hud.key_texts[0].text.as_str(), "1");
         assert_eq!(hud.key_texts[1].text.as_str(), "K2");
+    }
+
+    #[test]
+    fn the_editor_moves_elements_in_place_and_reads_their_boxes() {
+        let layout = [
+            element(ComponentKind::ModDisplay, Anchor::TopLeft, [0.0, 0.0]),
+            element(ComponentKind::Score, Anchor::TopRight, [0.0, 0.0]),
+            element(ComponentKind::Accuracy, Anchor::TopRight, [0.0, 40.0]),
+        ];
+        let mut hud = hud(&layout);
+        hud.update(1280.0, 960.0, &HudValues::default(), 0.0);
+        let textures = skin_textures();
+        // The mods are not drawn: the others keep their places in the layout.
+        let drawn: Vec<_> = hud.drawn(&textures).collect();
+        assert_eq!([drawn[0].index, drawn[1].index], [1, 2]);
+        assert!(drawn[0].shows && drawn[0].size[0] > 0.0);
+        assert_eq!(drawn[0].origin, [1280.0, 0.0]);
+        let mut moved = layout.clone();
+        moved[1].position = [-10.0, 20.0];
+        moved[1].scale = [2.0, 2.0];
+        // Another kind in this place: the view does not take it.
+        moved[2] = element(ComponentKind::Combo, Anchor::Centre, [0.0, 0.0]);
+        hud.place(&moved, 0.5);
+        let after: Vec<_> = hud.drawn(&textures).collect();
+        assert_eq!(after[0].origin, [1280.0 - 10.0, 20.0]);
+        assert_eq!(after[0].size, drawn[0].size);
+        assert_eq!(hud.elements[0].element.scale, [1.0, 1.0]);
+        assert_eq!(after[1], drawn[1]);
     }
 
     #[test]

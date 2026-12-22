@@ -97,6 +97,21 @@ impl LazerAnchor {
         })
     }
 
+    /// osu-framework's flag value.
+    pub fn flags(self) -> u64 {
+        match self {
+            Self::TopLeft => 9,
+            Self::TopCentre => 17,
+            Self::TopRight => 33,
+            Self::CentreLeft => 10,
+            Self::Centre => 18,
+            Self::CentreRight => 34,
+            Self::BottomLeft => 12,
+            Self::BottomCentre => 20,
+            Self::BottomRight => 36,
+        }
+    }
+
     /// From the C# enum name.
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
@@ -114,9 +129,32 @@ impl LazerAnchor {
     }
 }
 
+/// The sections of a layout file that are read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LazerSection {
+    /// Every ruleset's.
+    Global,
+    /// osu!standard's.
+    Osu,
+}
+
+impl LazerSection {
+    /// The key in the file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::Osu => "osu",
+        }
+    }
+}
+
 /// One entry of a layout section: a positioned HUD component.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LazerDrawable {
+    /// The section it is in.
+    pub section: LazerSection,
+    /// Its index in the section's array, to find its entry again when writing.
+    pub index: Option<usize>,
     /// Full .NET type name without the assembly part (text before the first ','), trimmed,
     /// after the renames of [`TYPE_RENAMES`].
     pub type_name: String,
@@ -258,7 +296,8 @@ pub fn parse(text: &str) -> Result<LazerHudLayout, LazerHudError> {
         layout.warnings.push(LazerHudWarning::NewerVersion(version));
     }
 
-    for section in ["global", "osu"] {
+    for kind in [LazerSection::Global, LazerSection::Osu] {
+        let section = kind.key();
         let elements: &[Value] = match root {
             // A version 0 array is the global section; there is no other.
             Root::Bare(elements) => {
@@ -281,7 +320,11 @@ pub fn parse(text: &str) -> Result<LazerHudLayout, LazerHudError> {
         }
         for (index, element) in elements.iter().enumerate() {
             match parse_drawable(element, &mut layout.warnings) {
-                Some(drawable) => layout.drawables.push(drawable),
+                Some(drawable) => layout.drawables.push(LazerDrawable {
+                    section: kind,
+                    index: Some(index),
+                    ..drawable
+                }),
                 None => layout.warnings.push(LazerHudWarning::BadElement {
                     section: section.to_owned(),
                     index,
@@ -319,6 +362,177 @@ fn split_root(root: &Value) -> Result<(u32, Root<'_>), LazerHudError> {
     }
 }
 
+/// The text of a layout file with `drawables` in its `global` and `osu` sections, in the
+/// order given. With the `original` text, what is not a drawable's own stays as it was: the
+/// other rulesets' sections, unknown fields, and for a drawable of the same class with an
+/// `index` its nested children and the way its type is written.
+///
+/// # Errors
+/// When `original` is not a layout file.
+// The shape is osu!lazer's 2026.1005.0-lazer: osu.Game/Skinning/{SkinLayoutInfo,SerialisedDrawableInfo}.cs
+pub fn write(original: Option<&str>, drawables: &[LazerDrawable]) -> Result<String, LazerHudError> {
+    let root: Value = match original {
+        Some(text) => serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(text))?,
+        None => Value::Object(Map::new()),
+    };
+    let mut old_version = LATEST_VERSION;
+    let old_sections = match (original, &root) {
+        (None, _) => Map::new(),
+        (Some(_), root) => match split_root(root).map(|(version, root)| {
+            old_version = version;
+            root
+        })? {
+            Root::Bare(elements) => {
+                Map::from_iter([("global".to_owned(), Value::Array(elements.to_vec()))])
+            }
+            Root::Sections(info) => info.clone(),
+        },
+    };
+    let mut sections = old_sections.clone();
+    // Lazer moves the combo counters out of the `global` section as it reads version 0, and
+    // not again once the file says 1.
+    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/Skin.cs (applyMigration)
+    let moved = old_version == 0 && old_sections.contains_key("global");
+    let moves = |d: &LazerDrawable| moved && is_combo(d.short_name());
+    if moved {
+        let combos: Vec<Value> = old_sections
+            .get("global")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .get("Type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|name| {
+                        let name = apply_type_renames(name.split(',').next().unwrap_or(name));
+                        is_combo(name.trim().rsplit('.').next().unwrap_or_default())
+                    })
+            })
+            .cloned()
+            .collect();
+        for ruleset in ["taiko", "fruits", "mania"] {
+            let own = sections
+                .entry(ruleset)
+                .or_insert_with(|| Value::Array(Vec::new()));
+            if let Value::Array(own) = own {
+                own.extend(combos.iter().cloned());
+            }
+        }
+    }
+    for kind in [LazerSection::Global, LazerSection::Osu] {
+        let entries = drawables
+            .iter()
+            .filter(|d| match moves(d) {
+                true => kind == LazerSection::Osu,
+                false => d.section == kind,
+            })
+            .map(|d| {
+                let old = old_sections.get(d.section.key()).and_then(Value::as_array);
+                let same = d
+                    .index
+                    .and_then(|index| old?.get(index))
+                    .filter(|entry| is_of_class(entry, &d.type_name));
+                write_drawable(d, same)
+            })
+            .collect();
+        sections.insert(kind.key().to_owned(), Value::Array(entries));
+    }
+    let mut root = match root {
+        Value::Object(object) => object,
+        _ => Map::new(),
+    };
+    // A newer lazer's file stays one: it would move its entries again.
+    root.insert("Version".to_owned(), old_version.max(LATEST_VERSION).into());
+    root.insert("DrawableInfo".to_owned(), Value::Object(sections));
+    Ok(serde_json::to_string_pretty(&Value::Object(root))?)
+}
+
+/// The section and the index in it that [`write`] gives each of `drawables`.
+pub fn written_places(
+    original: Option<&str>,
+    drawables: &[LazerDrawable],
+) -> Result<Vec<(LazerSection, usize)>, LazerHudError> {
+    let old = original.map(parse).transpose()?;
+    let moved = old.is_some_and(|old| old.version == 0 && old.has_global);
+    let mut next = [0; 2];
+    Ok(drawables
+        .iter()
+        .map(|d| {
+            let section = match moved && is_combo(d.short_name()) {
+                true => LazerSection::Osu,
+                false => d.section,
+            };
+            let at = &mut next[usize::from(section == LazerSection::Osu)];
+            *at += 1;
+            (section, *at - 1)
+        })
+        .collect())
+}
+
+fn is_combo(short_name: &str) -> bool {
+    matches!(
+        short_name,
+        "LegacyDefaultComboCounter" | "DefaultComboCounter" | "ArgonComboCounter"
+    )
+}
+
+/// Whether the entry of a file is a drawable of the class `type_name`, its old name counting.
+fn is_of_class(entry: &Value, type_name: &str) -> bool {
+    entry
+        .get("Type")
+        .and_then(Value::as_str)
+        .is_some_and(|name| {
+            let name = name.split(',').next().unwrap_or(name).trim();
+            apply_type_renames(name) == type_name
+        })
+}
+
+fn write_drawable(d: &LazerDrawable, old: Option<&Value>) -> Value {
+    let mut entry = old.and_then(Value::as_object).cloned().unwrap_or_default();
+    let number = |v: f32| {
+        // An f32 as lazer prints it: the shortest digits that read back the same.
+        v.to_string()
+            .parse::<f64>()
+            .ok()
+            .and_then(serde_json::Number::from_f64)
+            .map_or(Value::from(0.0), Value::Number)
+    };
+    let pair = |[x, y]: [f32; 2]| {
+        Value::Object(Map::from_iter([
+            ("x".to_owned(), number(x)),
+            ("y".to_owned(), number(y)),
+        ]))
+    };
+    if old.is_none() {
+        let assembly = if d.type_name.starts_with("osu.Game.Rulesets.Osu.") {
+            "osu.Game.Rulesets.Osu"
+        } else {
+            "osu.Game"
+        };
+        entry.insert(
+            "Type".to_owned(),
+            format!("{}, {assembly}", d.type_name).into(),
+        );
+        entry.insert("Children".to_owned(), Value::Array(Vec::new()));
+    }
+    let size = |side: Option<f32>| side.map_or(Value::Null, number);
+    for (key, value) in [
+        ("Position", pair(d.position)),
+        ("Rotation", number(d.rotation)),
+        ("Scale", pair(d.scale)),
+        ("Width", size(d.width)),
+        ("Height", size(d.height)),
+        ("Anchor", d.anchor.flags().into()),
+        ("Origin", d.origin.flags().into()),
+        ("UsesFixedAnchor", d.uses_fixed_anchor.into()),
+        ("Settings", Value::Object(d.settings.clone())),
+    ] {
+        entry.insert(key.to_owned(), value);
+    }
+    Value::Object(entry)
+}
+
 fn apply_type_renames(text: &str) -> String {
     let mut text = text.to_owned();
     for &(from, to) in TYPE_RENAMES {
@@ -351,6 +565,8 @@ fn parse_drawable(value: &Value, warnings: &mut Vec<LazerHudWarning>) -> Option<
     }
 
     Some(LazerDrawable {
+        section: LazerSection::Global,
+        index: None,
         position: vec2(object.get("Position"), 0.0),
         rotation: object.get("Rotation").and_then(as_f32).unwrap_or(0.0),
         scale: vec2(object.get("Scale"), 1.0),

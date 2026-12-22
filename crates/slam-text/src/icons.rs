@@ -678,11 +678,17 @@ pub enum Icon {
     Copy,
     /// Closed padlock.
     Lock,
+    /// Eye.
+    Eye,
+    /// Eye struck through: hidden.
+    EyeOff,
+    /// Chevron pointing right (a submenu).
+    ChevronRight,
 }
 
 impl Icon {
     /// Every icon, by glyph id.
-    pub const ALL: [Icon; 61] = [
+    pub const ALL: [Icon; 64] = [
         Icon::Audio,
         Icon::Offset,
         Icon::Keys,
@@ -744,6 +750,9 @@ impl Icon {
         Icon::AudioMuted,
         Icon::Copy,
         Icon::Lock,
+        Icon::Eye,
+        Icon::EyeOff,
+        Icon::ChevronRight,
     ];
 
     /// The glyph id of this icon.
@@ -860,6 +869,14 @@ impl Icon {
                 c.path("M7 11h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2Z");
                 c.path("M8 11V8a4 4 0 0 1 8 0v3");
             }
+            Icon::Eye | Icon::EyeOff => {
+                c.path("M2.5 12Q6 5.5 12 5.5Q18 5.5 21.5 12Q18 18.5 12 18.5Q6 18.5 2.5 12Z");
+                c.path("M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0Z");
+                if self == Icon::EyeOff {
+                    c.path("M4 20L20 4");
+                }
+            }
+            Icon::ChevronRight => c.path("M9 6l6 6-6 6"),
         }
         c
     }

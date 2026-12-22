@@ -68,6 +68,11 @@ impl PreviewFrames {
         self.frames.len()
     }
 
+    /// Gameplay ms the frames' times are told from.
+    pub fn origin(&self) -> f64 {
+        self.miss_ms
+    }
+
     /// The part of the window the play covers, ms from the miss.
     pub fn span(&self) -> [f64; 2] {
         match (self.frames.first(), self.frames.last()) {

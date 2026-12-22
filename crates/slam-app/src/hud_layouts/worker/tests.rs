@@ -235,3 +235,77 @@ fn the_results_section_of_a_layout_is_read() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_editor_saves_over_its_layout_in_a_new_one_and_in_a_new_skin() {
+    let (store, root) = store("save");
+    let skin = root.join("Skins/Mine");
+    std::fs::create_dir_all(skin.join("sub")).unwrap();
+    std::fs::write(skin.join("skin.ini"), "[General]\nName: Mine\nAuthor: me\n").unwrap();
+    std::fs::write(skin.join("sub/a.txt"), "a").unwrap();
+    let from = SkinRef {
+        dir: Some(skin.clone()),
+        profile: None,
+    };
+    let Reply::Opened { layout, .. } = handle(
+        &store,
+        Request::Open {
+            id: id("builtin:stable"),
+            skin: from.clone(),
+        },
+    ) else {
+        panic!("not opened");
+    };
+    let mut elements = layout.gameplay;
+    elements[0].position = [-7.0, 8.0];
+    let new = |name: &str| {
+        Request::Save(Save::NewLayout {
+            from: id("builtin:stable"),
+            name: name.into(),
+            elements: elements.clone(),
+            skin: from.clone(),
+        })
+    };
+    let Reply::Saved(Saved::Layout { id: made, .. }) = handle(&store, new("Edited")) else {
+        panic!("not saved");
+    };
+    assert_eq!(handle(&store, new("edited")), Reply::SaveNameTaken);
+    let read = store.load(&made).unwrap();
+    assert_eq!(read.gameplay[0].position, [-7.0, 8.0]);
+    assert!(crate::hud_layouts::sprites::independent(&read.gameplay));
+    // Over it: the sprites and the name stay.
+    let mut again = read.gameplay.clone();
+    again[0].position = [1.0, 1.0];
+    let reply = handle(
+        &store,
+        Request::Save(Save::Layout {
+            id: made.clone(),
+            elements: again.clone(),
+        }),
+    );
+    assert!(matches!(reply, Reply::Saved(Saved::Layout { .. })));
+    let read = store.load(&made).unwrap();
+    assert_eq!((read.name.as_str(), read.gameplay), ("Edited", again));
+    // A built-in one is never written over.
+    let over = Request::Save(Save::Layout {
+        id: id("builtin:stable"),
+        elements: elements.clone(),
+    });
+    assert_eq!(handle(&store, over), Reply::SaveFailed);
+    // A new skin has everything of the old one, which stays as it was.
+    let copy = Request::Save(Save::NewSkin {
+        dir: Some(skin.clone()),
+        root: root.join("Skins"),
+        name: "Mine 2".into(),
+        elements,
+    });
+    let reply = handle(&store, copy.clone());
+    assert!(matches!(&reply, Reply::Saved(Saved::NewSkin { name, .. }) if name == "Mine 2"));
+    let made = root.join("Skins/Mine 2");
+    assert!(made.join("sub/a.txt").is_file() && made.join("MainHUDComponents.json").is_file());
+    let ini = std::fs::read_to_string(made.join("skin.ini")).unwrap();
+    assert!(ini.contains("Name: Mine 2") && ini.contains("Author: me"));
+    assert!(!skin.join("MainHUDComponents.json").exists());
+    assert_eq!(handle(&store, copy), Reply::SaveNameTaken);
+    let _ = std::fs::remove_dir_all(&root);
+}

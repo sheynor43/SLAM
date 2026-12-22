@@ -126,3 +126,27 @@ fn a_copy_leaves_out_broken_images_and_finds_no_missing_button_elsewhere() {
     assert!(!skip.provides_animation("play-skip", ANIMATED));
     assert_eq!(skip.setting_bool(WHOLE_KEY), Some(true));
 }
+
+#[test]
+fn sprites_taken_again_never_touch_the_players_own() {
+    let root = Root::new("again");
+    let store = LayoutStore::new(root.0.join("layouts"));
+    let from = LayoutId::parse("builtin:stable").unwrap();
+    let id = store
+        .with_sprites_of(root.skin())
+        .duplicate(&from, "Mine")
+        .unwrap();
+    let elements = store.load(&id).unwrap().gameplay;
+    let score = elements.iter().find(|e| e.sprite.is_some()).unwrap();
+    let old = score.sprite.clone().unwrap();
+    let own = store.sprites_dir(&id).unwrap().join(&old).join("own.png");
+    std::fs::write(&own, "mine").unwrap();
+    let mut seen = vec![old];
+    for _ in 0..2 {
+        let folder = store.take_sprites(&id, score, &root.skin()).unwrap();
+        let folder = folder.unwrap();
+        assert!(!seen.contains(&folder), "{folder}");
+        seen.push(folder);
+    }
+    assert_eq!(std::fs::read_to_string(&own).unwrap(), "mine");
+}

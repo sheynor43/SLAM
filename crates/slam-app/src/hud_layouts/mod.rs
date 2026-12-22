@@ -13,7 +13,7 @@ pub mod worker;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use slam_ui::hud_layout::{self, Builtin, HudLayout, LAYOUT_VERSION, LayoutError};
+use slam_ui::hud_layout::{self, Builtin, HudLayout, LAYOUT_VERSION, LayoutElement, LayoutError};
 
 use crate::settings::Dirs;
 
@@ -71,6 +71,8 @@ pub enum StoreError {
     InvalidId,
     /// Another layout already has the name.
     NameTaken,
+    /// A skin's layout could not be written.
+    Skin(String),
 }
 
 impl fmt::Display for StoreError {
@@ -82,6 +84,7 @@ impl fmt::Display for StoreError {
             Self::ReadOnly(id) => write!(f, "layout `{id}` is built in and read-only"),
             Self::InvalidId => write!(f, "invalid layout id"),
             Self::NameTaken => write!(f, "another layout has this name"),
+            Self::Skin(e) => write!(f, "the skin's layout: {e}"),
         }
     }
 }
@@ -281,7 +284,12 @@ impl LayoutStore {
 
     /// Copies any layout, built-in included, into a new user layout named `new_name`.
     pub fn duplicate(&self, id: &LayoutId, new_name: &str) -> Result<LayoutId> {
-        let mut layout = self.load(id)?;
+        self.create(self.load(id)?, id, new_name)
+    }
+
+    /// Makes a new user layout named `new_name` of `layout`, an edited `id`, with the
+    /// sprites a copy of `id` takes along.
+    pub fn create(&self, mut layout: HudLayout, id: &LayoutId, new_name: &str) -> Result<LayoutId> {
         layout.name = new_name.to_owned();
         layout.version = LAYOUT_VERSION;
         let base = slug(new_name);
@@ -323,6 +331,26 @@ impl LayoutStore {
             &dir.join(LAYOUT_FILE),
             hud_layout::to_json(layout).as_bytes(),
         )
+    }
+
+    /// Puts the sprites of `skin` that `element` draws in a folder of
+    /// layout `id`; its name, `None` when the element draws none.
+    pub fn take_sprites(
+        &self,
+        id: &LayoutId,
+        element: &LayoutElement,
+        skin: &sprites::SkinRef,
+    ) -> Result<Option<String>> {
+        let dir = self
+            .sprites_dir(id)
+            .ok_or_else(|| StoreError::ReadOnly(id.clone()))?;
+        let mut alone = [LayoutElement {
+            sprite: None,
+            ..element.clone()
+        }];
+        sprites::copy(&mut alone, skin, &dir)?;
+        let [taken] = alone;
+        Ok(taken.sprite)
     }
 
     /// Changes the display name; the id stays.

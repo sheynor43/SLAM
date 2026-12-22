@@ -64,7 +64,7 @@ fn only_a_new_beatmap_or_skin_makes_a_new_scene() {
     assert_eq!(link.stand(), Stand::Working);
     let first = next(&mut pictures);
     let stage = first.stage.expect("a scene");
-    let [from, to] = stage.frames.span();
+    let [from, to] = stage.stretch.frames.span();
     // The beatmap ends before the stretch does: what there is of it loops.
     assert!(
         (1_000.0..STRETCH_MS).contains(&(to - from)),
@@ -101,12 +101,14 @@ fn a_beatmap_that_does_not_load_shows_nothing() {
 }
 
 /// What the screen asks for with layout `selected`.
-fn wanted(selected: usize) -> Option<Wanted> {
+fn wanted(selected: usize) -> Option<Wanted<'static>> {
     Some(Wanted {
         selected,
+        instead: 0,
         picture: Extent::new(640, 360),
         thumb: Extent::new(64, 36),
         at_ms: None,
+        places: None,
     })
 }
 
@@ -166,4 +168,62 @@ fn the_draw_side_keeps_no_textures_of_replaced_huds() {
     assert!(pictures.picture(&device).is_some());
     drop(link);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_editor_moves_elements_reads_their_boxes_and_seeks() {
+    let (mut link, pictures) = spawn(config()).unwrap();
+    let mut device = Fake::default();
+    let mut pictures = Pictures::new(pictures);
+    let elements: Arc<[LayoutElement]> = Builtin::Stable.layout().gameplay.into();
+    let edited = |start_ms, revision| Job {
+        start_ms,
+        revision,
+        layouts: vec![Shown::Edited(Arc::clone(&elements), None)],
+        ..job(&[])
+    };
+    link.show(edited(-1.0, 0));
+    settle(&link, &mut pictures, &mut device, 1);
+    let mut moved = elements.to_vec();
+    moved[0].position[0] -= 100.0;
+    let mut places = Places {
+        revision: 1,
+        elements: Arc::clone(&elements),
+        game_scale: 1.0,
+    };
+    let mut frame = |link: &mut PreviewLink, places: &Places, at_ms, now_ns| {
+        device.log.clear();
+        let wanted = Wanted {
+            at_ms,
+            places: Some(places),
+            ..wanted(0).unwrap()
+        };
+        pictures.frame(&mut device, Some(wanted), now_ns);
+        link.drawn()
+    };
+    let before = frame(&mut link, &places, None, 0).expect("boxes");
+    // Told once, not every frame the same.
+    assert!(frame(&mut link, &places, None, 0).is_none());
+    places = Places {
+        revision: 2,
+        elements: moved.into(),
+        game_scale: 1.0,
+    };
+    let after = frame(&mut link, &places, None, 0).expect("boxes moved");
+    let first = |drawn: &Drawn| drawn.elements()[0].origin[0];
+    assert!((first(&before) - first(&after) - 100.0 * 360.0 / 480.0).abs() < 0.1);
+    // Held at a time, it shows that one; the beatmap's length is known.
+    let (_, length) = link.time();
+    assert_eq!(length, 33_696.0);
+    frame(&mut link, &places, Some(33_000.0), 0);
+    assert_eq!(link.time().0, 33_000.0);
+    // Another stretch keeps the scene: the picture stays ready all the way.
+    link.show(edited(30_600.0, 0));
+    let start = Instant::now();
+    while link.stand() != Stand::Ready(1) {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        assert_ne!(link.stand(), Stand::Working);
+        frame(&mut link, &places, None, start.elapsed().as_nanos() as u64);
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }

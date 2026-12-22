@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use slam_ui::hud_editor::SaveProblem;
 use slam_ui::hud_layout::Builtin;
 use slam_ui::hud_screen::{
     Badge, HudMeasure, HudScreen, HudScreenLabels, LayoutRow, Message, Picture, ScreenEvent,
@@ -46,10 +47,10 @@ pub struct LayoutsSide {
     skin_elements: Option<usize>,
     /// The skin the layouts are shown with, by its folder's name (`None`: the default one),
     /// while it is another than the settings'.
-    shown_skin: Option<Option<String>>,
+    pub(super) shown_skin: Option<Option<String>>,
     pub(super) preview: PreviewLink,
     /// The beatmap of the picture and where it starts: the one heard as the screen opened.
-    preview_map: Option<(std::path::PathBuf, f64)>,
+    pub(super) preview_map: Option<(std::path::PathBuf, f64)>,
     /// The list asked for as the screen opened has not come: the pictures wait for it.
     awaiting_list: bool,
     /// Goes up when the layouts' files may have changed.
@@ -68,6 +69,12 @@ impl ShellState {
     ) -> ShellState {
         self.layouts_link = link;
         self.layouts_link.send(Request::List);
+        self
+    }
+
+    /// A shell that knows where the layouts' files are, to open their folders.
+    pub fn with_layout_store(mut self, store: crate::hud_layouts::LayoutStore) -> ShellState {
+        self.layouts_store = Some(store);
         self
     }
 
@@ -151,19 +158,19 @@ impl ShellState {
         }
     }
 
-    fn default_skin_title(&self) -> String {
+    pub(super) fn default_skin_title(&self) -> String {
         self.localizer.as_ref().map_or_else(String::new, |l| {
             l.format("settings-option-default-skin", None).into_owned()
         })
     }
 
-    fn shown_skin_title(&self) -> String {
+    pub(super) fn shown_skin_title(&self) -> String {
         self.shown_skin()
             .map_or_else(|| self.default_skin_title(), str::to_owned)
     }
 
     /// The names in the screen's skin list, the default skin first, and the one shown.
-    fn skin_choices(&self) -> (Arc<[Box<str>]>, usize) {
+    pub(super) fn skin_choices(&self) -> (Arc<[Box<str>]>, usize) {
         let skins = self.rows.skins();
         let shown = self
             .shown_skin()
@@ -176,7 +183,7 @@ impl ShellState {
     }
 
     /// The settings of a play with the skin the layouts are shown with.
-    fn shown_options(&self) -> PlayOptions {
+    pub(super) fn shown_options(&self) -> PlayOptions {
         let mut options = self.play_options();
         if let Some(skin) = &self.layouts.shown_skin {
             options.skin = crate::settings::skins::skin_path(
@@ -231,6 +238,11 @@ impl ShellState {
     /// Keeps the pictures on what the screen shows and tells it how far they are. Allocates
     /// only when something they are made of changed.
     fn follow_pictures(&mut self, now_ns: u64) {
+        if matches!(self.stack.top(), AppScreen::HudEditor(_)) {
+            // The editor has the picture now; back here it is asked for anew.
+            self.layouts.preview_of = None;
+            return;
+        }
         if !matches!(self.stack.top(), AppScreen::HudLayouts(_)) {
             self.layouts.preview.clear();
             self.layouts.preview_map = None;
@@ -246,12 +258,7 @@ impl ShellState {
                 .and_then(|(set, difficulty)| self.files.get(set)?.get(difficulty))
                 .map(|file| (file.path.clone(), f64::from(file.preview_ms)));
         }
-        let live = self.live_settings();
-        let of = (
-            self.skin_generation,
-            live.general.game_scale.to_bits(),
-            live.hud.meter_scale().to_bits(),
-        );
+        let of = self.pictures_of();
         if self.layouts.preview_of != Some(of)
             && !self.layouts.awaiting_list
             && let Some((map, start_ms)) = self.layouts.preview_map.clone()
@@ -312,8 +319,35 @@ impl ShellState {
         self.lay_out_layouts(true);
     }
 
+    /// Shows the layouts with skin `i` of [`Self::skin_choices`].
+    pub(super) fn show_with_skin(&mut self, i: usize) {
+        let name = i.checked_sub(1).and_then(|i| self.rows.skins().get(i));
+        // The settings' own skin comes back with its profile.
+        self.layouts.shown_skin = (name != self.settings.skin.name.as_ref()).then(|| name.cloned());
+        self.layouts.preview_of = None;
+        self.describe_skin();
+    }
+
+    /// Says on the open layouts screen why an action was refused.
+    fn refuse_layout(&mut self, message: Message) {
+        if let AppScreen::HudLayouts(screen) = self.stack.top_mut() {
+            screen.set_message(Some(message));
+        }
+    }
+
+    /// What the pictures are made of besides the layouts and the skin's name: the skin's
+    /// files and the scales.
+    pub(super) fn pictures_of(&self) -> (u64, u32, u32) {
+        let live = self.live_settings();
+        (
+            self.skin_generation,
+            live.general.game_scale.to_bits(),
+            live.hud.meter_scale().to_bits(),
+        )
+    }
+
     /// Asks for the lazer layout of the skin shown, for its card.
-    fn describe_skin(&self) {
+    pub(super) fn describe_skin(&self) {
         let dir = self.shown_options().skin;
         self.layouts_link.send(Request::Describe(dir));
     }
@@ -415,22 +449,15 @@ impl ShellState {
                 }
             }
             ScreenEvent::PreviewSkin(i) => {
-                let name = i.checked_sub(1).and_then(|i| self.rows.skins().get(i));
-                // The settings' own skin comes back with its profile.
-                self.layouts.shown_skin =
-                    (name != self.settings.skin.name.as_ref()).then(|| name.cloned());
-                self.layouts.preview_of = None;
-                self.describe_skin();
+                self.show_with_skin(i);
                 let (skins, shown) = self.skin_choices();
                 if let AppScreen::HudLayouts(screen) = self.stack.top_mut() {
                     screen.set_skins(skins, shown);
                 }
             }
-            // A built-in layout is edited in a copy.
             ScreenEvent::Edit(i) => {
-                if self.layouts.entries.get(i)?.builtin {
-                    return self.layouts_event(ScreenEvent::Duplicate(i));
-                }
+                let id = self.layouts.entries.get(i)?.id.clone();
+                self.edit_layout(id);
             }
             ScreenEvent::Back => return Some(Nav::Pop),
             ScreenEvent::Activate(i) => {
@@ -478,7 +505,7 @@ impl ShellState {
     }
 
     /// The skin a play would take now, for a copy or a package of a built-in layout.
-    fn skin_ref(&self) -> SkinRef {
+    pub(super) fn skin_ref(&self) -> SkinRef {
         let options = self.shown_options();
         SkinRef {
             dir: options.skin,
@@ -586,6 +613,21 @@ impl ShellState {
                     self.layouts.skin_elements = elements;
                     self.show_layout_rows(None, now_ns);
                 }
+                Reply::Opened { id, skin, layout } => {
+                    self.open_editor(id, skin, *layout, now_ns);
+                }
+                Reply::NotOpened => self.refuse_layout(Message::Failed),
+                Reply::Saved(saved) => self.editor_saved(saved),
+                Reply::SaveNameTaken => self.editor_refused(SaveProblem::NameTaken),
+                Reply::SaveFailed => self.editor_refused(SaveProblem::Failed),
+                Reply::SpritesFailed => {
+                    if let AppScreen::HudEditor(screen) = self.stack.top_mut() {
+                        screen.action_failed();
+                    }
+                }
+                Reply::Sprites { id, number, folder } => {
+                    self.editor_sprites(&id, number, folder);
+                }
                 Reply::NameTaken => {
                     if let AppScreen::HudLayouts(screen) = self.stack.top_mut() {
                         screen.set_message(Some(Message::NameTaken));
@@ -593,8 +635,10 @@ impl ShellState {
                 }
                 Reply::Failed => {
                     self.layouts.deleting = None;
-                    if let AppScreen::HudLayouts(screen) = self.stack.top_mut() {
-                        screen.set_message(Some(Message::Failed));
+                    match self.stack.top_mut() {
+                        AppScreen::HudLayouts(screen) => screen.set_message(Some(Message::Failed)),
+                        AppScreen::HudEditor(screen) => screen.action_failed(),
+                        _ => {}
                     }
                 }
             }

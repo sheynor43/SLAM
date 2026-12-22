@@ -60,8 +60,9 @@ const ANIMATED: AnimationOptions<'static> = AnimationOptions {
 };
 
 /// Copies the sprites that the elements of `layout` without a folder draw with `skin` into
-/// folders of `sprites`, and names the folders in the elements. A skin that cannot be read
-/// leaves the elements with the skin.
+/// folders of `sprites`, and names the folders in the elements. Always new folders: what is
+/// there may be the player's own images. A skin that cannot be read leaves the elements with
+/// the skin.
 pub(super) fn copy(layout: &mut [LayoutElement], skin: &SkinRef, sprites: &Path) -> Result<()> {
     let chain = match skin.chain() {
         Ok(chain) => chain,
@@ -70,7 +71,7 @@ pub(super) fn copy(layout: &mut [LayoutElement], skin: &SkinRef, sprites: &Path)
             return Ok(());
         }
     };
-    let mut copied = Vec::new();
+    let mut copied: Vec<(&str, String)> = Vec::new();
     for element in layout {
         if element.sprite.is_some() {
             continue;
@@ -78,15 +79,39 @@ pub(super) fn copy(layout: &mut [LayoutElement], skin: &SkinRef, sprites: &Path)
         let Some(name) = folder(&element.component) else {
             continue;
         };
-        if !copied.contains(&name) {
-            let dir = sprites.join(name);
-            io(&dir, std::fs::create_dir_all(&dir))?;
-            copy_kind(&element.component, &chain, &dir)?;
-            copied.push(name);
-        }
-        element.sprite = Some(name.to_owned());
+        let folder = match copied.iter().find(|(kind, _)| *kind == name) {
+            Some((_, folder)) => folder.clone(),
+            None => {
+                let (folder, dir) = new_folder(sprites, name)?;
+                if let Err(e) = copy_kind(&element.component, &chain, &dir) {
+                    let _ = std::fs::remove_dir_all(&dir);
+                    return Err(e);
+                }
+                copied.push((name, folder.clone()));
+                folder
+            }
+        };
+        element.sprite = Some(folder);
     }
     Ok(())
+}
+
+/// Makes the first of `name`, `name-2`, `name-3`, ... that is not in `sprites` yet.
+fn new_folder(sprites: &Path, name: &str) -> Result<(String, PathBuf)> {
+    io(sprites, std::fs::create_dir_all(sprites))?;
+    for n in 1u32.. {
+        let folder = if n == 1 {
+            name.to_owned()
+        } else {
+            format!("{name}-{n}")
+        };
+        let dir = sprites.join(&folder);
+        match std::fs::create_dir(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            made => return io(&dir, made).map(|()| (folder, dir.clone())),
+        }
+    }
+    unreachable!("an unbounded range always has a free name")
 }
 
 fn copy_kind(kind: &ComponentKind, chain: &SkinChain, dir: &Path) -> Result<()> {

@@ -9,10 +9,12 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use slam_formats::lazer_hud::{self, LazerAnchor, LazerDrawable, LazerHudLayout};
+use slam_formats::lazer_hud::{self, LazerAnchor, LazerDrawable, LazerHudLayout, LazerSection};
 use slam_ui::hud_layout::{
     Anchor, Builtin, ComponentKind, HudLayout, LAYOUT_VERSION, LayoutElement, argon_defaults,
 };
+
+use slam_ui::hud_editor::document::FIXED_ANCHOR;
 
 use super::package::PackageError;
 
@@ -109,6 +111,195 @@ fn margin(short_name: &str) -> [f32; 2] {
     }
 }
 
+/// The lazer class that draws `e`'s kind and style, for an element that did not come from a
+/// lazer file, and the section it goes in.
+// The sections are those of osu!lazer's 2026.1005.0-lazer osu.Game/Skinning/LegacySkin.cs
+// (GetDrawableComponent) and osu.Game.Rulesets.Osu/Skinning/Legacy/OsuLegacySkinTransformer.cs.
+fn class_of(e: &LayoutElement) -> Option<(&str, LazerSection)> {
+    use ComponentKind as K;
+    use LazerSection::{Global, Osu};
+    let style = e.properties.get(STYLE).and_then(Value::as_str);
+    Some(match (&e.component, style) {
+        (K::Score, _) => ("osu.Game.Skinning.LegacyScoreCounter", Global),
+        (K::Accuracy, _) => ("osu.Game.Skinning.LegacyAccuracyCounter", Global),
+        (K::Combo, _) => ("osu.Game.Skinning.LegacyDefaultComboCounter", Osu),
+        (K::Health, _) => ("osu.Game.Skinning.LegacyHealthDisplay", Global),
+        (K::SongProgress, Some("argon")) => ("osu.Game.Screens.Play.HUD.ArgonSongProgress", Global),
+        (K::SongProgress, _) => ("osu.Game.Skinning.LegacySongProgress", Global),
+        (K::HitErrorMeter, Some("bar")) => (
+            "osu.Game.Screens.Play.HUD.HitErrorMeters.BarHitErrorMeter",
+            Osu,
+        ),
+        (K::HitErrorMeter, Some("colour")) => (
+            "osu.Game.Screens.Play.HUD.HitErrorMeters.ColourHitErrorMeter",
+            Osu,
+        ),
+        (K::HitErrorMeter, _) => (
+            "osu.Game.Screens.Play.HUD.HitErrorMeters.LegacyBarHitErrorMeter",
+            Osu,
+        ),
+        (K::UnstableRate, _) => ("osu.Game.Screens.Play.HUD.ArgonUnstableRateCounter", Osu),
+        (K::KeyCounter, _) => ("osu.Game.Skinning.LegacyKeyCounterDisplay", Osu),
+        (K::PpCounter, Some("text")) => (
+            "osu.Game.Screens.Play.HUD.ArgonPerformancePointsCounter",
+            Global,
+        ),
+        (K::PpCounter, _) => ("osu.Game.Skinning.LegacyPerformancePointsCounter", Global),
+        (K::ModDisplay, _) => ("osu.Game.Screens.Play.HUD.SkinnableModDisplay", Global),
+        (K::Unknown(name), _) if name.starts_with("osu.Game") => (name, Global),
+        _ => return None,
+    })
+}
+
+/// The field of an element that says where in a lazer file it came from; written to layouts
+/// too, so a copy can go back.
+const SOURCE: &str = "lazer";
+
+/// The class, section and index `e` came from, while its kind and style are still that
+/// class's.
+fn source_of(e: &LayoutElement) -> Option<(&str, LazerSection, Option<usize>)> {
+    let source = e.extra.get(SOURCE)?;
+    let class = source.get("type")?.as_str()?;
+    let section = match source.get("section")?.as_str()? {
+        "osu" => LazerSection::Osu,
+        _ => LazerSection::Global,
+    };
+    let index = source.get("index").and_then(Value::as_u64);
+    let short = class.rsplit('.').next().unwrap_or(class);
+    let still = match component(short) {
+        Some((kind, style, _)) => {
+            kind == e.component && style == e.properties.get(STYLE).and_then(Value::as_str)
+        }
+        None => e.component == ComponentKind::Unknown(class.to_owned()),
+    };
+    still.then_some((class, section, index.map(|i| i as usize)))
+}
+
+fn lazer_anchor(a: Anchor) -> LazerAnchor {
+    match a {
+        Anchor::TopLeft => LazerAnchor::TopLeft,
+        Anchor::TopCentre => LazerAnchor::TopCentre,
+        Anchor::TopRight => LazerAnchor::TopRight,
+        Anchor::CentreLeft => LazerAnchor::CentreLeft,
+        Anchor::Centre => LazerAnchor::Centre,
+        Anchor::CentreRight => LazerAnchor::CentreRight,
+        Anchor::BottomLeft => LazerAnchor::BottomLeft,
+        Anchor::BottomCentre => LazerAnchor::BottomCentre,
+        Anchor::BottomRight => LazerAnchor::BottomRight,
+    }
+}
+
+/// `e` as lazer keeps it, the inverse of [`element`]; `None` for what lazer has no class
+/// for, and for a hidden one: lazer has no such thing. An attachment is not written: give
+/// elements placed on their own.
+fn drawable(e: &LayoutElement) -> Option<LazerDrawable> {
+    if !e.visible {
+        return None;
+    }
+    let (type_name, section, index) = match source_of(e) {
+        Some(source) => source,
+        None => class_of(e).map(|(class, section)| (class, section, None))?,
+    };
+    let base = component(type_name.rsplit('.').next()?).map_or(1.0, |(.., base)| base);
+    let side = |key: &str| Some(e.properties.get(key)?.as_f64()? as f32);
+    // What only this layout's format has.
+    let mut settings = e.properties.clone();
+    for ours in [
+        STYLE,
+        LAZER_WIDTH,
+        LAZER_HEIGHT,
+        FIXED_ANCHOR,
+        slam_play::hud_info::FONT_PROPERTY,
+    ] {
+        settings.remove(ours);
+    }
+    let mut d = LazerDrawable {
+        section,
+        index,
+        type_name: type_name.to_owned(),
+        position: [0.0; 2],
+        rotation: e.rotation,
+        scale: e.scale.map(|s| s * base),
+        width: side(LAZER_WIDTH),
+        height: side(LAZER_HEIGHT),
+        anchor: lazer_anchor(e.anchor),
+        origin: lazer_anchor(e.origin),
+        uses_fixed_anchor: e
+            .properties
+            .get(FIXED_ANCHOR)
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        settings,
+    };
+    let offset = margin_offset(&d);
+    d.position = [0, 1].map(|axis| e.position[axis] / UNITS_PER_PIXEL - offset[axis]);
+    Some(d)
+}
+
+/// Writes `elements` as the lazer layout of the skin in `skin_dir`. With `backup` the file
+/// there is kept beside it under a free name ending in `.bak`; what of it is not the
+/// elements' stays. Gives the elements with their places in the file now.
+pub fn save(
+    skin_dir: &Path,
+    elements: &[LayoutElement],
+    backup: bool,
+) -> Result<Vec<LayoutElement>, PackageError> {
+    let path = find_file(skin_dir).unwrap_or_else(|| skin_dir.join(lazer_hud::FILE_NAME));
+    let original = match path.is_file() {
+        true => Some(read_text(&path)?),
+        false => None,
+    };
+    let made: Vec<Option<LazerDrawable>> = elements.iter().map(drawable).collect();
+    let drawables: Vec<LazerDrawable> = made.iter().flatten().cloned().collect();
+    let lazer = |e: lazer_hud::LazerHudError| PackageError::Lazer(e.to_string());
+    let text = lazer_hud::write(original.as_deref(), &drawables).map_err(lazer)?;
+    let places = lazer_hud::written_places(original.as_deref(), &drawables).map_err(lazer)?;
+    let io = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| PackageError::Io { path, source }
+    };
+    if original.is_some() && backup {
+        let backup = (1u32..)
+            .map(|n| {
+                let end = if n == 1 {
+                    ".bak".to_owned()
+                } else {
+                    format!(".bak{n}")
+                };
+                let mut name = path.clone().into_os_string();
+                name.push(end);
+                PathBuf::from(name)
+            })
+            .find(|p| !p.exists())
+            .expect("an unbounded range always has a free name");
+        fs::copy(&path, &backup).map_err(io(&backup))?;
+    }
+    crate::atomic_file::write(&path, text.as_bytes()).map_err(io(&path))?;
+    let mut written = elements.to_vec();
+    // One left out has no entry any more: the number would name another's.
+    for (element, _) in written.iter_mut().zip(&made).filter(|(_, d)| d.is_none()) {
+        if let Some(Value::Object(source)) = element.extra.get_mut(SOURCE) {
+            source.remove("index");
+        }
+    }
+    let saved = written.iter_mut().zip(&made).filter(|(_, d)| d.is_some());
+    for (((element, _), d), (section, index)) in saved.zip(&drawables).zip(places) {
+        note_source(element, &d.type_name, section, Some(index));
+    }
+    Ok(written)
+}
+
+/// Notes on `e` where in a lazer file it is.
+fn note_source(e: &mut LayoutElement, class: &str, section: LazerSection, index: Option<usize>) {
+    let mut source = serde_json::Map::new();
+    source.insert("type".to_owned(), class.into());
+    source.insert("section".to_owned(), section.key().into());
+    if let Some(index) = index {
+        source.insert("index".to_owned(), index.into());
+    }
+    e.extra.insert(SOURCE.to_owned(), Value::Object(source));
+}
+
 /// How far a drawable's own box lies from where `Position` alone puts it, in lazer pixels:
 /// osu-framework takes the origin of the box with its margin around, which scales and turns
 /// with the drawable. The box's size does not matter, so the layout's offset can hold it.
@@ -150,6 +341,10 @@ fn element(d: &LazerDrawable) -> LayoutElement {
     if let Some(style) = style {
         e.properties.insert(STYLE.to_owned(), style.into());
     }
+    if !d.uses_fixed_anchor {
+        e.properties.insert(FIXED_ANCHOR.to_owned(), false.into());
+    }
+    note_source(&mut e, &d.type_name, d.section, d.index);
     e
 }
 

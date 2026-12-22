@@ -77,6 +77,94 @@ pub fn layouts_part(stage: crate::screen::Stage, part: LayoutsPart) -> PartPose 
     }
 }
 
+/// The HUD layout editor coming in from the layouts screen, and going back
+/// (`storyboard-hudeditor.png`).
+pub const EDITOR_IN_MS: f32 = 520.0;
+pub const EDITOR_OUT_MS: f32 = 380.0;
+
+/// The parts of the editor that move on their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditorPart {
+    /// The ground that covers the screen before.
+    Backdrop,
+    /// The menus, from above.
+    TopBar,
+    /// The components and layers, from the left.
+    Left,
+    /// The properties, from the right.
+    Right,
+    /// The controls about the canvas, from below.
+    Middle,
+    /// The elements' boxes, over the picture once it has arrived.
+    Frames,
+}
+
+/// Where a part of the editor is.
+pub fn editor_part(stage: crate::screen::Stage, part: EditorPart) -> PartPose {
+    use crate::screen::Stage;
+    // Start and length in the way in, the shift it comes from.
+    let (start, length, dx, dy) = match part {
+        EditorPart::Backdrop => (0.0, 180.0, 0.0, 0.0),
+        EditorPart::TopBar => (180.0, 200.0, 0.0, -0.06),
+        EditorPart::Left => (200.0, 240.0, -0.16, 0.0),
+        EditorPart::Right => (200.0, 240.0, 0.18, 0.0),
+        EditorPart::Middle => (280.0, 220.0, 0.0, 0.05),
+        EditorPart::Frames => (340.0, 180.0, 0.0, 0.0),
+    };
+    let (away, opacity) = match stage {
+        Stage::Rest => return PartPose::REST,
+        Stage::Enter { t, .. } => {
+            let now = t * EDITOR_IN_MS;
+            (
+                1.0 - spring(part_t(now, start, length)),
+                part_t(now, start, length * 0.6),
+            )
+        }
+        // The panels and the boxes leave first; the ground goes as the picture lands.
+        Stage::Leave { t, .. } => {
+            let now = t * EDITOR_OUT_MS;
+            let (start, length) = if part == EditorPart::Backdrop {
+                (160.0, 220.0)
+            } else {
+                (0.0, 200.0)
+            };
+            let gone = crate::anim::ease_in_cubic(part_t(now, start, length));
+            (gone, 1.0 - gone)
+        }
+    };
+    PartPose {
+        dx: dx * away,
+        dy: dy * away,
+        opacity,
+    }
+}
+
+/// How far the picture is from its place on the layouts screen (0) to the canvas (1).
+pub fn editor_flight(stage: crate::screen::Stage) -> f32 {
+    use crate::screen::Stage;
+    match stage {
+        Stage::Rest => 1.0,
+        Stage::Enter { t, .. } => {
+            crate::anim::ease_out_cubic(part_t(t * EDITOR_IN_MS, 80.0, 200.0))
+        }
+        Stage::Leave { t, .. } => {
+            1.0 - crate::anim::ease_out_cubic(part_t(t * EDITOR_OUT_MS, 140.0, 240.0))
+        }
+    }
+}
+
+/// How far the `index`-th card of a panel has risen, 0 to 1.
+pub fn editor_wave(stage: crate::screen::Stage, index: usize) -> f32 {
+    use crate::screen::Stage;
+    match stage {
+        Stage::Enter { t, .. } => {
+            let step = 120.0 / 24.0;
+            crate::anim::ease_out_cubic(wave(t * EDITOR_IN_MS, 260.0, step, index.min(24), 140.0))
+        }
+        _ => 1.0,
+    }
+}
+
 /// Progress of a part of a storyboard that starts at `start_ms` and lasts `length_ms`, at
 /// `now_ms` into it: 0 before, 1 after, linear in between.
 pub fn part(now_ms: f32, start_ms: f32, length_ms: f32) -> f32 {

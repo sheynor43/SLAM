@@ -60,7 +60,6 @@ pub struct HudScreenLabels {
     pub export: String,
     pub duplicate: String,
     pub edit: String,
-    pub edit_copy: String,
     pub activate: String,
     pub active: String,
     pub section_skin: String,
@@ -101,7 +100,6 @@ impl HudScreenLabels {
             export: t("hud-layouts-export"),
             duplicate: t("hud-layouts-duplicate"),
             edit: t("hud-layouts-edit"),
-            edit_copy: t("hud-layouts-edit-copy"),
             activate: t("hud-layouts-activate"),
             active: t("hud-layouts-active").to_uppercase(),
             section_skin: t("hud-layouts-section-skin"),
@@ -362,25 +360,12 @@ impl ScreenLayout {
 
         // The header: the buttons beside the title, or under it.
         texts.title = Some(single(ts, &l.title, face(30.0 * s, 700)));
-        texts.buttons = [
-            &l.new,
-            &l.import,
-            &l.export,
-            &l.duplicate,
-            &l.edit,
-            &l.edit_copy,
-        ]
-        .into_iter()
-        .map(|t| single(ts, t, face(text(14.5) * s, 600)))
-        .collect();
+        texts.buttons = [&l.new, &l.import, &l.export, &l.duplicate, &l.edit]
+            .into_iter()
+            .map(|t| single(ts, t, face(text(14.5) * s, 600)))
+            .collect();
         let fixed = (2.0 * BUTTON_PAD + BUTTON_ICON + BUTTON_ICON_GAP) * s;
-        let widths: [f32; 5] = std::array::from_fn(|i| {
-            let mut label = texts.buttons[i].layout.width();
-            if Button::HEADER[i] == Button::Edit {
-                label = label.max(texts.buttons[5].layout.width());
-            }
-            label + fixed
-        });
+        let widths: [f32; 5] = std::array::from_fn(|i| texts.buttons[i].layout.width() + fixed);
         let gap = BUTTON_GAP * s;
         let total: f32 = widths.iter().sum::<f32>() + 4.0 * gap;
         let title_w = texts.title.as_ref().map_or(0.0, |t| t.layout.width());

@@ -349,3 +349,105 @@ fn properties_and_numbers_apply_to_the_whole_selection() {
     doc.set_visible(1, false);
     assert!(!doc.elements()[1].visible);
 }
+
+#[test]
+fn ids_stay_with_their_elements_through_reordering_and_undo() {
+    let canvas = Canvas {
+        width: 640.0,
+        height: 480.0,
+        game_scale: 1.0,
+    };
+    let element = |x| LayoutElement::new(ComponentKind::Score, Anchor::TopLeft, [x, 0.0]);
+    // Two alike elements are still two.
+    let mut doc = Document::new(vec![element(0.0), element(0.0)], canvas);
+    doc.reorder(0, 1);
+    assert_eq!([doc.id(0), doc.id(1)], [1, 0]);
+    assert!(doc.is_changed());
+    doc.undo();
+    assert_eq!([doc.id(0), doc.id(1)], [0, 1]);
+}
+
+#[test]
+fn align_lines_the_boxes_up_and_an_edit_is_one_step() {
+    let canvas = Canvas {
+        width: 640.0,
+        height: 480.0,
+        game_scale: 1.0,
+    };
+    let element = |x, y| LayoutElement::new(ComponentKind::Score, Anchor::TopLeft, [x, y]);
+    let mut doc = Document::new(vec![element(10.0, 10.0), element(100.0, 60.0)], canvas);
+    for i in 0..2 {
+        doc.set_drawn(
+            i,
+            Drawn {
+                size: [50.0, 20.0],
+                origin: [0.0, 0.0],
+            },
+        );
+    }
+    doc.select_all();
+    for (to, expect) in [
+        (Align::Left, [10.0, 10.0]),
+        (Align::Right, [100.0, 100.0]),
+        (Align::Centre, [55.0, 55.0]),
+    ] {
+        doc.align(to);
+        assert_eq!([doc.bounds(0).x, doc.bounds(1).x], expect, "{to:?}");
+        doc.undo();
+    }
+    for (to, expect) in [
+        (Align::Top, [10.0, 10.0]),
+        (Align::Bottom, [60.0, 60.0]),
+        (Align::Middle, [35.0, 35.0]),
+    ] {
+        doc.align(to);
+        assert_eq!([doc.bounds(0).y, doc.bounds(1).y], expect, "{to:?}");
+        doc.undo();
+    }
+    doc.begin_edit();
+    doc.set_alpha(0.5);
+    doc.set_alpha(0.25);
+    doc.end_edit();
+    doc.undo();
+    assert_eq!(doc.elements()[0].alpha, 1.0);
+    assert!(!doc.can_undo());
+}
+
+#[test]
+fn a_save_only_gives_the_folders_it_made() {
+    let mut doc = document(vec![element(Anchor::TopLeft, [10.0, 10.0]); 2]);
+    let ids = doc.ids().to_vec();
+    doc.set_sprite(ids[0], Some("score".to_owned()));
+    // Taken away, saved and undone: the player's folder is back.
+    doc.set_sprite(ids[0], None);
+    let sent = doc.elements().to_vec();
+    let mut written = sent.clone();
+    written[1].sprite = Some("score-2".to_owned());
+    // Chosen while the save was under way.
+    doc.set_sprite(ids[0], Some("score-3".to_owned()));
+    doc.mark_saved_as(&sent, &ids, &written);
+    let folders = |doc: &Document| [0, 1].map(|i| doc.elements()[i].sprite.clone());
+    let own = Some("score-2".to_owned());
+    assert!(doc.is_changed());
+    assert_eq!(folders(&doc), [Some("score-3".to_owned()), own.clone()]);
+    doc.undo();
+    assert!(!doc.is_changed());
+    assert_eq!(folders(&doc), [None, own.clone()]);
+    doc.undo();
+    assert_eq!(folders(&doc), [Some("score".to_owned()), own]);
+}
+
+#[test]
+fn an_attached_elements_place_is_known_once_its_target_is_drawn() {
+    let mut attached = element(Anchor::TopLeft, [0.0, 4.0]);
+    attached.component = ComponentKind::Accuracy;
+    attached.attach = Some(Attach {
+        to: ComponentKind::Score,
+        point: Anchor::BottomLeft,
+    });
+    let score = element(Anchor::TopLeft, [10.0, 10.0]);
+    let mut doc = Document::new(vec![score, attached], CANVAS);
+    assert!(!doc.places_known());
+    draw(&mut doc);
+    assert!(doc.places_known());
+}

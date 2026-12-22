@@ -470,3 +470,128 @@ fn the_sections_a_file_sets_are_known() {
     assert_eq!(sections(r#"{"DrawableInfo":{}}"#), (false, false));
     assert_eq!(sections(r#"{"DrawableInfo":{"osu":[]}}"#), (false, true));
 }
+
+#[test]
+fn a_file_written_back_unchanged_says_the_same() {
+    for text in [
+        CLASSIC_V0,
+        ARGON_V0,
+        MODIFIED_CLASSIC_20220801,
+        MODIFIED_CLASSIC_20260806,
+        MODIFIED_ARGON_20250809,
+        MODIFIED_DEFAULT_20241207,
+    ] {
+        let layout = parse_ok(text);
+        let again = parse_ok(&write(Some(text), &layout.drawables).unwrap());
+        let plain = |l: &LazerHudLayout| -> Vec<LazerDrawable> {
+            let mut drawables: Vec<LazerDrawable> = l
+                .drawables
+                .iter()
+                .map(|d| LazerDrawable {
+                    index: None,
+                    // Of version 0, the combo counters go to osu! as lazer moves them.
+                    section: match is_combo(d.short_name()) {
+                        true => LazerSection::Osu,
+                        false => d.section,
+                    },
+                    ..d.clone()
+                })
+                .collect();
+            // The sections one after the other, each in its order.
+            drawables.sort_by_key(|d| d.section == LazerSection::Osu);
+            drawables
+        };
+        assert_eq!(plain(&again), plain(&layout));
+        assert_eq!(again.version, LATEST_VERSION);
+        assert!(again.has_global && again.has_osu);
+    }
+    // To the letter when nothing was left out: every number and unknown field.
+    let old: Value = serde_json::from_str(MODIFIED_CLASSIC_20260806).unwrap();
+    let layout = parse_ok(MODIFIED_CLASSIC_20260806);
+    let new: Value =
+        serde_json::from_str(&write(Some(MODIFIED_CLASSIC_20260806), &layout.drawables).unwrap())
+            .unwrap();
+    assert_eq!(new["DrawableInfo"]["global"], old["DrawableInfo"]["global"]);
+}
+
+#[test]
+fn writing_keeps_what_is_not_ours_and_makes_new_entries() {
+    let text = r#"{"Version": 1, "Other": 5, "DrawableInfo": {
+        "taiko": [{"Type": "T"}],
+        "global": [
+            {"Type": "osu.Game.Skinning.LegacyScoreCounter, osu.Game, Version=2.0", "Children": [1], "New": true},
+            {"Type": "osu.Game.Skinning.LegacyAccuracyCounter, osu.Game"}
+        ]}}"#;
+    let mut drawables = parse_ok(text).drawables;
+    drawables.reverse();
+    drawables[1].position = [1.1, -2.0];
+    drawables[1].anchor = LazerAnchor::BottomRight;
+    drawables.push(LazerDrawable {
+        section: LazerSection::Osu,
+        index: Some(0),
+        type_name: "osu.Game.Skinning.LegacyDefaultComboCounter".into(),
+        ..drawables[0].clone()
+    });
+    let value: Value = serde_json::from_str(&write(Some(text), &drawables).unwrap()).unwrap();
+    assert_eq!(value["Other"], 5);
+    let info = &value["DrawableInfo"];
+    assert_eq!(info["taiko"][0]["Type"], "T");
+    let score = &info["global"][1];
+    assert_eq!(score["New"], true);
+    assert_eq!(score["Children"][0], 1);
+    assert!(score["Type"].as_str().unwrap().ends_with("Version=2.0"));
+    assert_eq!(score["Position"]["x"], 1.1);
+    assert_eq!(score["Anchor"], 36);
+    let combo = &info["osu"][0];
+    assert_eq!(
+        combo["Type"],
+        "osu.Game.Skinning.LegacyDefaultComboCounter, osu.Game"
+    );
+    // Without a file there is one after.
+    assert_eq!(
+        parse_ok(&write(None, &drawables).unwrap()).drawables.len(),
+        3
+    );
+    assert!(write(Some("5"), &drawables).is_err());
+}
+
+#[test]
+fn a_version_0_file_gets_its_combos_moved_as_lazer_does() {
+    let text = r#"{"DrawableInfo": {"global": [
+        {"Type": "osu.Game.Skinning.LegacyDefaultComboCounter, osu.Game"},
+        {"Type": "osu.Game.Skinning.LegacyScoreCounter, osu.Game"}
+    ]}}"#;
+    let layout = parse_ok(text);
+    assert_eq!(layout.version, 0);
+    let new = write(Some(text), &layout.drawables).unwrap();
+    let json: Value = serde_json::from_str(&new).unwrap();
+    let count = |section: &str| json["DrawableInfo"][section].as_array().map_or(0, Vec::len);
+    assert_eq!(json["Version"], LATEST_VERSION);
+    assert_eq!((count("global"), count("osu")), (1, 1));
+    assert_eq!([count("taiko"), count("fruits"), count("mania")], [1, 1, 1]);
+    // Every element is where it is said to be.
+    let places = written_places(Some(text), &layout.drawables).unwrap();
+    let again = parse_ok(&new);
+    for (d, place) in layout.drawables.iter().zip(places) {
+        assert!(again.drawables.iter().any(
+            |a| a.type_name == d.type_name && (a.section, a.index) == (place.0, Some(place.1))
+        ));
+    }
+}
+
+#[test]
+fn only_a_version_0_file_with_a_global_section_is_moved_and_a_newer_one_stays_newer() {
+    let combo = r#"[{"Type": "osu.Game.Skinning.LegacyDefaultComboCounter, osu.Game"}]"#;
+    let written = |text: &str| -> Value {
+        let layout = parse_ok(text);
+        serde_json::from_str(&write(Some(text), &layout.drawables).unwrap()).unwrap()
+    };
+    let new = written(&format!(r#"{{"DrawableInfo": {{"osu": {combo}}}}}"#));
+    assert_eq!(new["DrawableInfo"]["osu"].as_array().unwrap().len(), 1);
+    // An empty section would take lazer's own combo away from the other modes.
+    assert!(new["DrawableInfo"].get("mania").is_none());
+    let new = written(&format!(
+        r#"{{"Version": 2, "DrawableInfo": {{"global": [], "osu": {combo}}}}}"#
+    ));
+    assert_eq!(new["Version"], 2);
+}

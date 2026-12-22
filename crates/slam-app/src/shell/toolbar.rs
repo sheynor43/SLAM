@@ -125,7 +125,7 @@ impl ShellState {
     /// black starts to fade, with the menu, so it is there as the menu is.
     pub(super) fn toolbar_available(&self, now_ns: u64) -> bool {
         let screen = match self.stack.top() {
-            AppScreen::Play(_) | AppScreen::Loader(_) => false,
+            AppScreen::Play(_) | AppScreen::Loader(_) | AppScreen::HudEditor(_) => false,
             AppScreen::Results(_) => self.results_toolbar(),
             _ => true,
         };
@@ -195,7 +195,7 @@ impl ShellState {
             .iter()
             .flatten()
             .filter(|(screen, _)| match screen {
-                AppScreen::Play(_) | AppScreen::Loader(_) => false,
+                AppScreen::Play(_) | AppScreen::Loader(_) | AppScreen::HudEditor(_) => false,
                 AppScreen::Results(_) => self.results_toolbar(),
                 _ => true,
             })
@@ -525,7 +525,7 @@ impl ShellState {
                     self.player_command(PlayerCommand::QueueAdd { set, difficulty });
                 }
             }
-            AppScreen::Play(_) | AppScreen::Loader(_) => {}
+            AppScreen::Play(_) | AppScreen::Loader(_) | AppScreen::HudEditor(_) => {}
             _ => {
                 self.toolbar.close_player();
                 self.go_home(now_ns);

@@ -5,14 +5,14 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use slam_ui::hud_layout::LayoutElement;
+use slam_ui::hud_layout::{HudLayout, LayoutElement};
 use slam_ui::widgets::DropdownView;
 
 use super::sprites::SkinRef;
 use super::{LayoutEntry, LayoutId, LayoutStore, StoreError};
 
 /// What the update thread asks for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     List,
     /// Copies `from` into a new layout named `name`.
@@ -45,6 +45,70 @@ pub enum Request {
     },
     /// Reads the results section of layout `id` (ADR-0199).
     Results(LayoutId),
+    /// Reads layout `id` for the editor.
+    Open {
+        id: LayoutId,
+        /// As in [`Request::Duplicate`].
+        skin: SkinRef,
+    },
+    /// Saves the elements edited in the editor.
+    Save(Save),
+    /// Copies the skin's sprites of `element`, `number` in the editor, into layout `id`.
+    TakeSprites {
+        id: LayoutId,
+        number: u32,
+        element: Box<LayoutElement>,
+        skin: SkinRef,
+    },
+}
+
+/// Where the editor saves, with the gameplay elements to save (ADR-0252).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Save {
+    /// Over layout `id`.
+    Layout {
+        id: LayoutId,
+        elements: Vec<LayoutElement>,
+    },
+    /// In a new layout named `name`, made of `from`; a built-in one's takes the sprites of
+    /// `skin` along.
+    NewLayout {
+        from: LayoutId,
+        name: String,
+        elements: Vec<LayoutElement>,
+        skin: SkinRef,
+    },
+    /// In the lazer layout file of the skin in `dir`.
+    Skin {
+        dir: PathBuf,
+        elements: Vec<LayoutElement>,
+    },
+    /// In a copy of the skin in `dir` (`None`: the default one) named `name` in `root`.
+    NewSkin {
+        dir: Option<PathBuf>,
+        root: PathBuf,
+        name: String,
+        elements: Vec<LayoutElement>,
+    },
+}
+
+/// Where the editor's layout was saved.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Saved {
+    /// The layout of this id and name.
+    Layout {
+        id: LayoutId,
+        name: String,
+        /// The elements as they were written.
+        elements: Vec<LayoutElement>,
+    },
+    /// The skin.
+    Skin { elements: Vec<LayoutElement> },
+    /// A new skin's folder name.
+    NewSkin {
+        name: String,
+        elements: Vec<LayoutElement>,
+    },
 }
 
 /// What the thread answers.
@@ -63,7 +127,9 @@ pub enum Reply {
     /// The disk refused.
     Failed,
     /// The skin `skin` has a lazer HUD layout to offer (ADR-0198).
-    LazerOffer { skin: String },
+    LazerOffer {
+        skin: String,
+    },
     /// The skin has no lazer HUD layout.
     NoLazerLayout,
     /// What [`Request::Describe`] asked: the number of elements of the skin's own layout,
@@ -73,6 +139,28 @@ pub enum Reply {
     Results {
         id: LayoutId,
         section: Vec<LayoutElement>,
+    },
+    /// Layout `id` for the editor.
+    Opened {
+        id: LayoutId,
+        /// As it was asked for.
+        skin: SkinRef,
+        layout: Box<HudLayout>,
+    },
+    /// The layout edited could not be read.
+    NotOpened,
+    Saved(Saved),
+    /// The save was refused: the name is taken.
+    SaveNameTaken,
+    /// The disk refused the save.
+    SaveFailed,
+    /// The disk refused the sprites.
+    SpritesFailed,
+    /// The folder of layout `id` that [`Request::TakeSprites`] made for element `number`.
+    Sprites {
+        id: LayoutId,
+        number: u32,
+        folder: Option<String>,
     },
 }
 
@@ -127,6 +215,43 @@ pub fn handle(store: &LayoutStore, request: Request) -> Reply {
                 None => Reply::NoLazerLayout,
             };
         }
+        Request::Open { id, skin } => {
+            return match store.with_skin(skin.dir.clone()).load(&id) {
+                Ok(layout) => Reply::Opened {
+                    id,
+                    skin,
+                    layout: Box::new(layout),
+                },
+                Err(e) => {
+                    failed(&e);
+                    Reply::NotOpened
+                }
+            };
+        }
+        Request::Save(to) => {
+            return match save(store, to) {
+                Ok(saved) => Reply::Saved(saved),
+                Err(StoreError::NameTaken) => Reply::SaveNameTaken,
+                Err(e) => {
+                    failed(&e);
+                    Reply::SaveFailed
+                }
+            };
+        }
+        Request::TakeSprites {
+            id,
+            number,
+            element,
+            skin,
+        } => {
+            return match store.take_sprites(&id, &element, &skin) {
+                Ok(folder) => Reply::Sprites { id, number, folder },
+                Err(e) => {
+                    failed(&e);
+                    Reply::SpritesFailed
+                }
+            };
+        }
         Request::Results(id) => {
             let section = super::migrate::resolve(Some(store), id.as_str()).results;
             return Reply::Results { id, section };
@@ -135,6 +260,75 @@ pub fn handle(store: &LayoutStore, request: Request) -> Reply {
     Reply::Listed {
         entries: store.list(),
         select,
+    }
+}
+
+fn save(store: &LayoutStore, to: Save) -> Result<Saved, StoreError> {
+    let skin_error = |e: super::package::PackageError| match e {
+        super::package::PackageError::Io { path, source } => StoreError::Io { path, source },
+        other => StoreError::Skin(other.to_string()),
+    };
+    match to {
+        Save::Layout { id, elements } => {
+            let mut layout = store.load(&id)?;
+            layout.gameplay = elements;
+            store.save(&id, &layout)?;
+            Ok(Saved::Layout {
+                id,
+                name: layout.name,
+                elements: layout.gameplay,
+            })
+        }
+        Save::NewLayout {
+            from,
+            name,
+            elements,
+            skin,
+        } => {
+            if store.name_taken(&name, None) {
+                return Err(StoreError::NameTaken);
+            }
+            let store = store.with_sprites_of(skin);
+            let mut layout = store.load(&from)?;
+            layout.gameplay = elements;
+            let id = store.create(layout, &from, &name)?;
+            let elements = store.load(&id)?.gameplay;
+            Ok(Saved::Layout { id, name, elements })
+        }
+        Save::Skin { dir, elements } => {
+            let elements = super::lazer::save(&dir, &elements, true).map_err(skin_error)?;
+            Ok(Saved::Skin { elements })
+        }
+        Save::NewSkin {
+            dir,
+            root,
+            name,
+            elements,
+        } => {
+            let from = match dir {
+                Some(dir) => dir,
+                None => crate::default_skin::dir().map_err(StoreError::Skin)?,
+            };
+            let folder = super::package::file_stem(&name);
+            let copy =
+                crate::skin_export::copy_skin(&from, &root, &folder).map_err(
+                    |source| match source.kind() {
+                        std::io::ErrorKind::AlreadyExists => StoreError::NameTaken,
+                        _ => StoreError::Io {
+                            path: root.join(&folder),
+                            source,
+                        },
+                    },
+                )?;
+            let elements = super::lazer::save(&copy, &elements, false).map_err(|e| {
+                let _ = std::fs::remove_dir_all(&copy);
+                skin_error(e)
+            })?;
+            Ok(Saved::NewSkin {
+                name: folder,
+                elements,
+            })
+        }
     }
 }
 

@@ -43,12 +43,16 @@ fn a_frame_of_the_loop_does_not_allocate() {
     });
     let wanted = Some(Wanted {
         selected: 0,
+        instead: 0,
         picture: Extent::new(640, 360),
         thumb: Extent::new(64, 36),
         at_ms: None,
+        places: None,
     });
     let mut device = Fake::default();
     device.log.reserve(1 << 16);
+    // A texture may still come in late on a busy machine.
+    device.live_textures.reserve(1 << 12);
     let mut pictures = Pictures::new(pictures);
     let start = Instant::now();
     let mut now_ns = 0;

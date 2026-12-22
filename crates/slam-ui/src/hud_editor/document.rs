@@ -86,6 +86,17 @@ struct Drag {
     bounds: Rect,
 }
 
+/// Which edge or middle the selection is aligned by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Centre,
+    Right,
+    Top,
+    Middle,
+    Bottom,
+}
+
 /// The layout being edited.
 #[derive(Clone, Debug)]
 pub struct Document {
@@ -99,6 +110,12 @@ pub struct Document {
     current: usize,
     /// The state as it was last saved, if it is still kept.
     saved: Option<usize>,
+    /// A number per element that stays with it through reordering and undo.
+    ids: Vec<u32>,
+    id_states: Vec<Vec<u32>>,
+    next_id: u32,
+    /// Set between [`Document::begin_edit`] and [`Document::end_edit`].
+    holding: bool,
     drag: Option<Drag>,
     clipboard: Vec<LayoutElement>,
 }
@@ -144,8 +161,13 @@ fn turned(p: [f32; 2], pivot: [f32; 2], degrees: f32) -> [f32; 2] {
 impl Document {
     /// `elements` as saved, with nothing selected.
     pub fn new(elements: Vec<LayoutElement>, canvas: Canvas) -> Document {
+        let ids: Vec<u32> = (0..elements.len() as u32).collect();
         Document {
             canvas,
+            next_id: elements.len() as u32,
+            id_states: vec![ids.clone()],
+            ids,
+            holding: false,
             drawn: vec![Drawn::default(); elements.len()],
             states: vec![elements.clone()],
             elements,
@@ -164,8 +186,13 @@ impl Document {
         if self.canvas != canvas {
             // What was drawn is in the old pixels; the next frame gives it anew.
             let k = canvas.unit() / self.canvas.unit();
+            let grown = [
+                canvas.width / self.canvas.width,
+                canvas.height / self.canvas.height,
+            ];
             for drawn in &mut self.drawn {
                 drawn.size = drawn.size.map(|side| side * k);
+                drawn.origin = [drawn.origin[0] * grown[0], drawn.origin[1] * grown[1]];
             }
             self.canvas = canvas;
         }
@@ -179,6 +206,20 @@ impl Document {
     }
 
     // ---- Reading. ----
+
+    /// The number of element `index`, the same wherever it moves in the list.
+    pub fn id(&self, index: usize) -> u32 {
+        self.ids.get(index).copied().unwrap_or(u32::MAX)
+    }
+
+    /// Element `index` as it was drawn last.
+    pub fn drawn(&self, index: usize) -> Drawn {
+        self.drawn.get(index).copied().unwrap_or_default()
+    }
+
+    pub fn canvas(&self) -> Canvas {
+        self.canvas
+    }
 
     pub fn elements(&self) -> &[LayoutElement] {
         &self.elements
@@ -221,14 +262,42 @@ impl Document {
     /// Where the origin of element `index` is on the canvas.
     pub fn origin(&self, index: usize) -> [f32; 2] {
         let element = &self.elements[index];
-        if element.attach.is_some() {
-            return self.drawn[index].origin;
-        }
         let unit = self.canvas.unit();
+        if let Some(attach) = &element.attach {
+            if self.drawn[index].size != [0.0; 2] {
+                return self.drawn[index].origin;
+            }
+            // Not drawn yet: near enough from the box it is attached to (ADR-0112).
+            let target = self.elements[..index]
+                .iter()
+                .position(|e| e.component == attach.to);
+            if let Some(target) = target {
+                let point = point_of(attach.point, self.drawn[target].size);
+                return add(
+                    self.map(target).apply(point),
+                    element.position.map(|p| p * unit),
+                );
+            }
+        }
         add(
             self.canvas.anchor(element.anchor),
             element.position.map(|p| p * unit),
         )
+    }
+
+    /// Whether [`Self::origin`] of every element that shows is known: one attached to an
+    /// element that was not drawn yet is not.
+    pub fn places_known(&self) -> bool {
+        self.elements.iter().enumerate().all(|(index, element)| {
+            let Some(attach) = element.attach.as_ref().filter(|_| element.visible) else {
+                return true;
+            };
+            let drawn = |i: usize| self.drawn[i].size != [0.0; 2];
+            let target = self.elements[..index]
+                .iter()
+                .position(|e| e.component == attach.to);
+            drawn(index) || target.is_none_or(|i| drawn(i) || !self.elements[i].visible)
+        })
     }
 
     /// The map from the box of element `index` to the canvas.
@@ -270,7 +339,20 @@ impl Document {
 
     /// The topmost element with `at` within `slack` pixels of its box.
     pub fn hit(&self, at: [f32; 2], slack: f32) -> Option<usize> {
+        self.hit_where(at, slack, |_| true)
+    }
+
+    /// [`Self::hit`] among the elements `wanted` accepts.
+    pub fn hit_where(
+        &self,
+        at: [f32; 2],
+        slack: f32,
+        wanted: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
         (0..self.elements.len()).rev().find(|&i| {
+            if !wanted(i) {
+                return false;
+            }
             let [w, h] = self.drawn[i].size;
             if w <= 0.0 || h <= 0.0 {
                 return false;
@@ -316,6 +398,11 @@ impl Document {
         self.selected.clear();
     }
 
+    /// Takes out of the selection what `keep` refuses.
+    pub fn retain_selected(&mut self, keep: impl Fn(usize) -> bool) {
+        self.selected.retain(|&i| keep(i));
+    }
+
     /// Selects the elements whose boxes touch `area`.
     pub fn select_in(&mut self, area: Rect) {
         self.selected = (0..self.elements.len())
@@ -334,16 +421,22 @@ impl Document {
 
     /// Keeps the elements as a new state if they changed since the last one.
     fn commit(&mut self) {
-        if self.states[self.current] == self.elements {
+        if self.holding
+            || (self.states[self.current] == self.elements
+                && self.id_states[self.current] == self.ids)
+        {
             return;
         }
         self.states.truncate(self.current + 1);
+        self.id_states.truncate(self.current + 1);
+        self.id_states.push(self.ids.clone());
         if self.saved.is_some_and(|s| s > self.current) {
             self.saved = None;
         }
         self.states.push(self.elements.clone());
         if self.states.len() > MAX_STATES {
             self.states.remove(0);
+            self.id_states.remove(0);
             // The state saved may be the one that went.
             self.saved = self.saved.and_then(|s| s.checked_sub(1));
         }
@@ -354,9 +447,20 @@ impl Document {
         self.drag = None;
         self.current = state;
         self.elements.clone_from(&self.states[state]);
-        self.drawn.resize(self.elements.len(), Drawn::default());
-        let count = self.elements.len();
-        self.selected.retain(|&i| i < count);
+        // What was drawn and what is selected go with their elements, whatever their order.
+        let old = std::mem::replace(&mut self.ids, self.id_states[state].clone());
+        let place = |id: u32, ids: &[u32]| ids.iter().position(|&i| i == id);
+        self.drawn = self
+            .ids
+            .iter()
+            .map(|&id| place(id, &old).map_or(Drawn::default(), |i| self.drawn[i]))
+            .collect();
+        self.selected = self
+            .selected
+            .iter()
+            .filter_map(|&i| place(old[i], &self.ids))
+            .collect();
+        self.holding = false;
     }
 
     pub fn undo(&mut self) {
@@ -371,6 +475,109 @@ impl Document {
         if self.can_redo() {
             self.show_state(self.current + 1);
         }
+    }
+
+    /// Steps until [`Self::end_edit`] are one step of undo (a slider's drag).
+    pub fn begin_edit(&mut self) {
+        self.holding = true;
+    }
+
+    pub fn end_edit(&mut self) {
+        if std::mem::take(&mut self.holding) {
+            self.commit();
+        }
+    }
+
+    /// Shows `elements` instead, as one step of undo (revert).
+    pub fn replace(&mut self, elements: Vec<LayoutElement>) {
+        self.drag = None;
+        self.selected.clear();
+        self.ids = (0..elements.len())
+            .map(|i| self.next_id + i as u32)
+            .collect();
+        self.next_id += elements.len() as u32;
+        self.drawn.resize(elements.len(), Drawn::default());
+        self.elements = elements;
+        self.commit();
+    }
+
+    /// Sets the sprite folder of the element with this [`Self::id`]; `None` takes the
+    /// skin's. In the middle of a drag it is one step of undo with it.
+    pub fn set_sprite(&mut self, id: u32, folder: Option<String>) {
+        let Some(index) = self.ids.iter().position(|&i| i == id) else {
+            return;
+        };
+        if let Some(drag) = &mut self.drag {
+            drag.elements[index].sprite.clone_from(&folder);
+            self.elements[index].sprite = folder;
+        } else {
+            self.elements[index].sprite = folder;
+            self.commit();
+        }
+    }
+
+    /// Every element's [`Self::id`], in order.
+    pub fn ids(&self) -> &[u32] {
+        &self.ids
+    }
+
+    /// The layout was saved as it was when its elements were `elements` with these `ids`,
+    /// and is `written` now: the sprite folders the save made and where a lazer file has its
+    /// elements, which every state of undo takes too. What was changed since stays unsaved.
+    pub fn mark_saved_as(
+        &mut self,
+        elements: &[LayoutElement],
+        ids: &[u32],
+        written: &[LayoutElement],
+    ) {
+        self.saved = (0..self.states.len())
+            .rev()
+            .find(|&i| self.id_states[i] == ids && self.states[i] == elements);
+        let elements_sent = elements;
+        let take = |elements: &mut [LayoutElement], of: &[u32]| {
+            for (element, id) in elements.iter_mut().zip(of) {
+                let Some(i) = ids.iter().position(|i| i == id) else {
+                    continue;
+                };
+                let (Some(sent), Some(new)) = (elements_sent.get(i), written.get(i)) else {
+                    continue;
+                };
+                // Only a folder the save made: one the player chose or took away stays so.
+                if new.sprite != sent.sprite && element.sprite == sent.sprite {
+                    element.sprite.clone_from(&new.sprite);
+                }
+                element.extra.clone_from(&new.extra);
+            }
+        };
+        for (state, of) in self.states.iter_mut().zip(&self.id_states) {
+            take(state, of);
+        }
+        take(&mut self.elements, &self.ids);
+        if let Some(drag) = &mut self.drag {
+            take(&mut drag.elements, &self.ids);
+        }
+    }
+
+    /// Lines the selected elements' boxes up along the box around them all.
+    pub fn align(&mut self, to: Align) {
+        let Some(all) = self.selection_bounds() else {
+            return;
+        };
+        self.each(|doc, i| {
+            let b = doc.bounds(i);
+            let delta = match to {
+                Align::Left => [all.x - b.x, 0.0],
+                Align::Centre => [all.x + all.width / 2.0 - b.x - b.width / 2.0, 0.0],
+                Align::Right => [all.x + all.width - b.x - b.width, 0.0],
+                Align::Top => [0.0, all.y - b.y],
+                Align::Middle => [0.0, all.y + all.height / 2.0 - b.y - b.height / 2.0],
+                Align::Bottom => [0.0, all.y + all.height - b.y - b.height],
+            };
+            if delta != [0.0; 2] {
+                let at = add(doc.origin(i), delta);
+                doc.place(i, at);
+            }
+        });
     }
 
     /// The layout was saved as it is.
@@ -789,6 +996,7 @@ impl Document {
             self.place(i, at);
         }
         self.elements = order.iter().map(|&i| self.elements[i].clone()).collect();
+        self.ids = order.iter().map(|&i| self.ids[i]).collect();
         self.drawn = order.iter().map(|&i| self.drawn[i]).collect();
         for chosen in &mut self.selected {
             if let Some(at) = order.iter().position(|i| i == chosen) {
@@ -816,14 +1024,21 @@ impl Document {
         self.delete();
     }
 
+    /// Puts a new element on top.
+    fn push(&mut self, element: LayoutElement) {
+        self.elements.push(element);
+        self.drawn.push(Drawn::default());
+        self.ids.push(self.next_id);
+        self.next_id += 1;
+    }
+
     /// Adds what was copied on top and selects it.
     pub fn paste(&mut self) {
         let first = self.elements.len();
         for mut element in self.clipboard.clone() {
             // What it was attached to may be gone, or be another one by now.
             element.attach = None;
-            self.elements.push(element);
-            self.drawn.push(Drawn::default());
+            self.push(element);
         }
         self.selected = (first..self.elements.len()).collect();
         self.commit();
@@ -847,8 +1062,7 @@ impl Document {
         element
             .properties
             .insert(FIXED_ANCHOR.to_owned(), Value::Bool(false));
-        self.elements.push(element);
-        self.drawn.push(Drawn::default());
+        self.push(element);
         self.selected = vec![self.elements.len() - 1];
         self.commit();
     }

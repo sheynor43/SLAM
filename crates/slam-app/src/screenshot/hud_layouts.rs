@@ -178,9 +178,11 @@ fn shoot(
     let [thumb_w, thumb_h] = hud_screen::thumb_size(width, height, &theme);
     let wanted = Wanted {
         selected: 1,
+        instead: 0,
         picture: Extent::new(whole(picture.width), whole(picture.height)),
         thumb: Extent::new(whole(thumb_w), whole(thumb_h)),
-        at_ms: Some(2_000.0),
+        at_ms: (shots.times[0] >= 0.0).then_some(shots.times[0] + 2_000.0),
+        places: None,
     };
     let start = Instant::now();
     let all = (1u64 << count) - 1;

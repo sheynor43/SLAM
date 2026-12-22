@@ -942,6 +942,11 @@ impl PlaySession {
         }
     }
 
+    /// The sounds the session was made with, for another one of the same beatmap.
+    pub fn into_sounds(self) -> GameplaySounds {
+        self.sounds
+    }
+
     /// Plays `frames` back instead of the player's input: the session becomes a replay of
     /// the play they recorded, for the results screen's miss preview (ADR-0249). Call it
     /// before the first tick, off the hot paths.

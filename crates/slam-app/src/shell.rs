@@ -115,6 +115,7 @@ mod ui_sounds;
 use menu_music::{MenuMusic, Picked, Want};
 use next_track::{NextTrack, PlayerCommand};
 mod file_assoc;
+mod hud_editor;
 mod hud_layouts;
 mod notifications;
 mod otd;
@@ -336,6 +337,8 @@ pub enum AppScreen {
     SkinBuilder(Box<slam_ui::skin_builder::SkinBuilder>),
     /// The HUD layouts (ADR-0195).
     HudLayouts(Box<slam_ui::hud_screen::HudScreen>),
+    /// The HUD layout editor (ADR-0252).
+    HudEditor(Box<slam_ui::hud_editor::EditorScreen>),
 }
 
 /// What the draw thread needs to draw a screen.
@@ -358,6 +361,13 @@ pub enum ScreenView {
     },
     /// The HUD layouts (ADR-0195).
     HudLayouts(slam_ui::hud_screen::HudFrame),
+    /// The HUD layout editor (ADR-0252), the places of its elements for the picture, and
+    /// the gameplay ms the picture is held at.
+    HudEditor {
+        frame: slam_ui::hud_editor::EditorFrame,
+        places: Option<Arc<crate::hud_preview::Places>>,
+        at_ms: Option<f64>,
+    },
 }
 
 /// The settings panel as drawn (ADR-0095). Its snapshot is large (roughly 1 KB), but it is
@@ -535,7 +545,10 @@ pub struct ShellState {
     builder: skin_builder::BuilderSide,
     /// The HUD layouts' thread, last list and pictures (ADR-0195).
     layouts_link: crate::hud_layouts::worker::LayoutsLink,
+    layouts_store: Option<crate::hud_layouts::LayoutStore>,
     layouts: hud_layouts::LayoutsSide,
+    /// The layout editor's (ADR-0252).
+    editor: hud_editor::EditorSide,
     /// The settings panel comes back when the screen its button opened closes.
     back_to_settings: bool,
     /// The settings' HUD layouts button was pressed: the screen opens after the input.
@@ -875,7 +888,9 @@ impl ShellState {
             builder_link: crate::skin_builder::BuilderLink::none(),
             builder: skin_builder::BuilderSide::default(),
             layouts_link: crate::hud_layouts::worker::LayoutsLink::none(),
+            layouts_store: None,
             layouts: hud_layouts::LayoutsSide::default(),
+            editor: hud_editor::EditorSide::default(),
             back_to_settings: false,
             layouts_request: false,
             builder_seq: 0,
@@ -2467,6 +2482,7 @@ impl ShellState {
         self.player_revision = u64::MAX;
         self.measure_pin_menu();
         self.lay_out_layouts(true);
+        self.editor.forget_texts();
     }
 
     /// Whether the settings panel is open or opening, and so takes the input.
@@ -2488,7 +2504,7 @@ impl ShellState {
     pub fn settings_allowed(&self) -> bool {
         match self.stack.top() {
             AppScreen::Play(_) => self.play_menu,
-            AppScreen::Loader(_) => false,
+            AppScreen::Loader(_) | AppScreen::HudEditor(_) => false,
             _ => true,
         }
     }
@@ -3060,6 +3076,7 @@ impl ShellState {
         self.settings_layout = panel_layout(width, height, &self.theme);
         self.builder_layout = slam_ui::skin_builder::BuilderLayout::new(width, height, &self.theme);
         self.lay_out_layouts(false);
+        self.editor_resized();
     }
 
     /// The beatmap whose music plays in the menus, as set and difficulty (ADR-0119).
@@ -4246,6 +4263,9 @@ impl ShellState {
             if self.intro_input(event.kind, now_ns) {
                 continue;
             }
+            if self.editor_input(event.kind, now_ns) {
+                continue;
+            }
             if let InputKind::Text(text) = event.kind {
                 // The OS sends a key's text after the key itself: a key a key row took
                 // (until it is released), or any key while one listens, is a binding,
@@ -4471,6 +4491,8 @@ impl ShellState {
                 AppScreen::Loader(_) => self.loader_input(input),
                 AppScreen::SkinBuilder(_) => self.builder_input(input, now_ns),
                 AppScreen::HudLayouts(_) => self.layouts_input(input, now_ns),
+                // Takes its input before this.
+                AppScreen::HudEditor(_) => None,
             };
             if open_panel {
                 self.open_settings(now_ns);
@@ -4530,6 +4552,7 @@ impl ShellState {
         }
         self.builder_seq = self.tick_skin_builder(now_ns);
         self.tick_hud_layouts(now_ns);
+        self.tick_hud_editor(now_ns);
         self.tick_file_assoc(now_ns);
         self.tick_volume(now_ns, snapshot);
         self.tick_notifications(now_ns, snapshot);
@@ -4813,10 +4836,14 @@ impl ShellState {
         let mut play_exiting = false;
         let layers = self.stack.layers(now_ns);
         // Under the layouts screen the other one only fades: their storyboard is not its own.
-        let over = layers
+        let over = layers.iter().flatten().any(|(screen, _)| {
+            matches!(screen, AppScreen::HudLayouts(_) | AppScreen::HudEditor(_))
+        });
+        // Of the two of them the editor has the storyboard.
+        let editor = layers
             .iter()
             .flatten()
-            .any(|(screen, _)| matches!(screen, AppScreen::HudLayouts(_)));
+            .any(|(screen, _)| matches!(screen, AppScreen::HudEditor(_)));
         for (slot, layer) in snapshot.layers.iter_mut().zip(layers) {
             *slot = layer.and_then(|(screen, mut pose)| {
                 pose.offset += aside;
@@ -4830,7 +4857,12 @@ impl ShellState {
                     }
                     _ => false,
                 };
-                if !choreographs(screen) || (over && !matches!(screen, AppScreen::HudLayouts(_))) {
+                let its_own = match screen {
+                    AppScreen::HudEditor(_) => true,
+                    AppScreen::HudLayouts(_) => !editor,
+                    _ => !over,
+                };
+                if !choreographs(screen) || !its_own {
                     // A screen without a storyboard part of its own fades (ADR-0210).
                     pose.opacity *= unchoreographed_fade(pose.stage, storyboard_ms);
                     pose.stage = Stage::Rest;
@@ -4846,6 +4878,11 @@ impl ShellState {
                         seq: self.builder_seq,
                     },
                     AppScreen::HudLayouts(screen) => ScreenView::HudLayouts(screen.frame()),
+                    AppScreen::HudEditor(screen) => ScreenView::HudEditor {
+                        frame: screen.frame(),
+                        places: self.editor.places(),
+                        at_ms: self.editor.held_ms(),
+                    },
                     AppScreen::Play(id) if std::ptr::eq(screen, top) || exiting => {
                         ScreenView::Play(*id)
                     }
@@ -5170,6 +5207,7 @@ fn choreographs(screen: &AppScreen) -> bool {
             | AppScreen::SongSelect
             | AppScreen::Results(_)
             | AppScreen::HudLayouts(_)
+            | AppScreen::HudEditor(_)
     )
 }
 
@@ -5202,6 +5240,7 @@ enum ScreenKind {
     Play,
     Results,
     HudLayouts,
+    HudEditor,
     Other,
 }
 
@@ -5214,6 +5253,7 @@ impl ScreenKind {
             AppScreen::Play(_) => ScreenKind::Play,
             AppScreen::Results(_) => ScreenKind::Results,
             AppScreen::HudLayouts(_) => ScreenKind::HudLayouts,
+            AppScreen::HudEditor(_) => ScreenKind::HudEditor,
             AppScreen::SkinBuilder(_) => ScreenKind::Other,
         }
     }
@@ -5224,8 +5264,9 @@ impl ScreenKind {
 fn storyboard(from: ScreenKind, to: ScreenKind) -> Option<f32> {
     use ScreenKind::*;
     use slam_ui::choreography::{
-        LAYOUTS_IN_MS, LAYOUTS_OUT_MS, MENU_TO_SONG_SELECT_MS, PLAY_AWAY_MS, PLAY_TO_RESULTS_MS,
-        RESULTS_AWAY_MS, SONG_SELECT_TO_MENU_MS, SONG_SELECT_TO_PLAY_MS, SONG_SELECT_TO_RESULTS_MS,
+        EDITOR_IN_MS, EDITOR_OUT_MS, LAYOUTS_IN_MS, LAYOUTS_OUT_MS, MENU_TO_SONG_SELECT_MS,
+        PLAY_AWAY_MS, PLAY_TO_RESULTS_MS, RESULTS_AWAY_MS, SONG_SELECT_TO_MENU_MS,
+        SONG_SELECT_TO_PLAY_MS, SONG_SELECT_TO_RESULTS_MS,
     };
     match (from, to) {
         (Menu, SongSelect) => Some(MENU_TO_SONG_SELECT_MS),
@@ -5238,6 +5279,8 @@ fn storyboard(from: ScreenKind, to: ScreenKind) -> Option<f32> {
         // The player left the play: it goes to black, the song select comes in after.
         (Play, SongSelect) => Some(PLAY_AWAY_MS),
         // The layouts come over whatever they were opened from (ADR-0252).
+        (_, HudEditor) => Some(EDITOR_IN_MS),
+        (HudEditor, _) => Some(EDITOR_OUT_MS),
         (_, HudLayouts) => Some(LAYOUTS_IN_MS),
         (HudLayouts, _) => Some(LAYOUTS_OUT_MS),
         _ => None,
@@ -6365,7 +6408,9 @@ impl PlayHost {
                     .unwrap_or(Want::Keep),
                 AppScreen::Menu(_) => Want::Menu,
                 // The music of the screen it opened over plays on (ADR-0193).
-                AppScreen::SkinBuilder(_) | AppScreen::HudLayouts(_) => Want::Keep,
+                AppScreen::SkinBuilder(_) | AppScreen::HudLayouts(_) | AppScreen::HudEditor(_) => {
+                    Want::Keep
+                }
             }
         };
         // The background behind the menu follows the music (ADR-0119).
@@ -6830,9 +6875,10 @@ impl Shell {
         };
         let menu_shown = self.host.as_ref().is_some_and(PlayHost::menu_shown);
         let scene = match self.state.stack.top() {
-            AppScreen::Menu(_) | AppScreen::SkinBuilder(_) | AppScreen::HudLayouts(_) => {
-                Scene::Menu
-            }
+            AppScreen::Menu(_)
+            | AppScreen::SkinBuilder(_)
+            | AppScreen::HudLayouts(_)
+            | AppScreen::HudEditor(_) => Scene::Menu,
             AppScreen::SongSelect => Scene::SongSelect,
             AppScreen::Results(_) => Scene::Results,
             AppScreen::Loader(_) => Scene::SongSelect,
@@ -7269,6 +7315,8 @@ struct View<B: render::Backend> {
     builder: slam_ui::skin_builder::SkinBuilderView,
     /// The HUD layouts screen (ADR-0195) and the layout row's dropdowns.
     hud_layouts: slam_ui::hud_screen::HudScreenView,
+    /// The HUD layout editor (ADR-0252).
+    hud_editor: slam_ui::hud_editor::EditorView,
     /// The layouts' pictures (ADR-0252); `None` when their thread did not start.
     hud_pictures: Option<crate::hud_preview::Pictures<B::Device>>,
     layout_views: Option<crate::hud_layouts::worker::LayoutViews>,
@@ -7712,28 +7760,41 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             }
         }
         if let Some(pictures) = &mut self.hud_pictures {
-            let frame = snapshot
-                .layers
-                .iter()
-                .flatten()
-                .find_map(|layer| match &layer.view {
-                    ScreenView::HudLayouts(frame) => Some(frame),
-                    _ => None,
-                });
+            let (width, height) = (size.width as f32, size.height as f32);
+            let whole = |[w, h]: [f32; 2]| {
+                Extent::new(w.round().max(0.0) as u32, h.round().max(0.0) as u32)
+            };
+            let views = || snapshot.layers.iter().flatten().map(|layer| &layer.view);
+            let frame = views().find_map(|view| match view {
+                ScreenView::HudLayouts(frame) => Some(frame),
+                _ => None,
+            });
+            // The editor's canvas goes before the picture of the layouts screen under it.
+            let edited = views().find_map(|view| match view {
+                ScreenView::HudEditor { places, at_ms, .. } => Some((places.as_deref(), *at_ms)),
+                _ => None,
+            });
+            let canvas = self.hud_editor.canvas().or(self.hud_layouts.picture_rect());
+            let edited = edited.map(|(places, at_ms)| crate::hud_preview::Wanted {
+                selected: crate::hud_preview::ONLY,
+                instead: frame.map_or(0, |frame| frame.selected()),
+                at_ms,
+                places,
+                picture: whole(canvas.map_or([0.0; 2], |r| [r.width, r.height])),
+                thumb: Extent::new(0, 0),
+            });
             let wanted = frame.map(|frame| {
-                let (width, height) = (size.width as f32, size.height as f32);
-                let whole = |[w, h]: [f32; 2]| {
-                    Extent::new(w.round().max(0.0) as u32, h.round().max(0.0) as u32)
-                };
                 let picture = self.hud_layouts.picture_rect();
                 crate::hud_preview::Wanted {
                     selected: frame.selected(),
+                    instead: 0,
                     at_ms: None,
+                    places: None,
                     picture: whole(picture.map_or([0.0; 2], |r| [r.width, r.height])),
                     thumb: whole(slam_ui::hud_screen::thumb_size(width, height, &self.theme)),
                 }
             });
-            pictures.frame(&mut r.device, wanted, info.wait.woke_ns);
+            pictures.frame(&mut r.device, edited.or(wanted), info.wait.woke_ns);
         }
         self.surface_size
             .store(pack_size(size.width, size.height), Ordering::Relaxed);
@@ -7794,6 +7855,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             std::mem::swap(&mut self.loader, &mut views.loader);
             std::mem::swap(&mut self.builder, &mut views.builder);
             std::mem::swap(&mut self.hud_layouts, &mut views.hud_layouts);
+            std::mem::swap(&mut self.hud_editor, &mut views.hud_editor);
             self.theme = views.theme;
             if views.language != self.shown_language {
                 // Instead of the curtain, the texts fade in again in the new language
@@ -7819,6 +7881,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             self.loader.set_ui_scale(ui_scale);
             self.builder.set_ui_scale(ui_scale);
             self.hud_layouts.set_ui_scale(ui_scale);
+            self.hud_editor.set_ui_scale(ui_scale);
         }
         self.glyphs.process(&mut r.device, &mut r.textures);
         self.menu_cursor.process(&mut r.device, &mut r.textures);
@@ -8441,6 +8504,24 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         layers += 1;
                     }
                 }
+                ScreenView::HudEditor { frame, .. } => {
+                    if let Some((shapes_at, text_at)) = self.hud_editor.push(
+                        &mut self.shapes,
+                        &mut self.text,
+                        &mut self.glyphs,
+                        frame,
+                        width,
+                        height,
+                        layer.pose.opacity,
+                        layer.pose.stage,
+                        self.hud_layouts.picture_rect(),
+                        r.white,
+                        info.wait.woke_ns,
+                    ) {
+                        ends[layers] = (shapes_at as u32, text_at as u32, false);
+                        layers += 1;
+                    }
+                }
                 // Drawn whole, without the transition's slide. Out of the screen before
                 // play in its intro, its background stands in until the scene is in
                 // (ADR-0249): the play does not open out of black then.
@@ -8767,9 +8848,11 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             .or(self.preview.as_ref().and_then(|held| held.target.as_ref()))
             .map(|(target, _)| r.device.render_target_texture(target));
         let hud_pictures = self.hud_pictures.as_ref();
-        let hud_picture = hud_pictures.and_then(|p| p.picture(&r.device));
+        // One missing texture loses the whole batch: a picture not there yet is plain.
+        let plain = r.textures.get(r.white.texture);
+        let hud_picture = hud_pictures.and_then(|p| p.picture(&r.device)).or(plain);
         let hud_thumbs: [_; crate::hud_preview::MAX_THUMBS] =
-            std::array::from_fn(|i| hud_pictures.and_then(|p| p.thumb(&r.device, i)));
+            std::array::from_fn(|i| hud_pictures.and_then(|p| p.thumb(&r.device, i)).or(plain));
         let texture = |id: TextureId| {
             if let Some(slot) = BLUR_TEXTURES.iter().position(|b| *b == id) {
                 blur_results[slot]
@@ -9492,6 +9575,7 @@ fn run_with<B: render::Backend>(
         loader: loader_view,
         builder: builder_view,
         hud_layouts: hud_layouts_view,
+        hud_editor: hud_editor_view,
         ..
     } = language::interface_views(&registry, theme, &localizer, state.rows(), &settings);
     // Its first showing would otherwise lay out and grow its lines in a frame (ADR-0145).
@@ -9672,6 +9756,7 @@ fn run_with<B: render::Backend>(
                 DropdownView::new(Arc::clone(&registry), theme, &options)
             });
             let store = crate::hud_layouts::LayoutStore::in_data_dir(&dirs);
+            state = state.with_layout_store(store.clone());
             match crate::hud_layouts::worker::LayoutsLink::spawn(store, dropdown) {
                 Ok((link, views)) => {
                     state = state.with_layouts_link(link);
@@ -10078,6 +10163,7 @@ fn run_with<B: render::Backend>(
         loader: loader_view,
         builder: builder_view,
         hud_layouts: hud_layouts_view,
+        hud_editor: hud_editor_view,
         hud_pictures,
         layout_views,
         builder_textures: crate::skin_builder::BuilderTextures::new(builder_uploads, builder_shown),

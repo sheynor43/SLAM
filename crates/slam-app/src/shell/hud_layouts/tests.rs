@@ -258,10 +258,10 @@ fn a_new_layout_draws_the_skin_and_a_copy_takes_its_sprites() {
     pump(&mut s, |s| s.layouts.entries.len() == 3);
     assert_eq!(names(&s)[2], "New layout");
     assert_eq!(screen(&s).rows()[2].badge, Badge::SkinSprites);
-    // The next one's name is numbered; editing a built-in layout makes a copy.
+    // The next one's name is numbered.
     s.layouts_event(ScreenEvent::New);
     pump(&mut s, |s| s.layouts.entries.len() == 4);
-    s.layouts_event(ScreenEvent::Edit(0));
+    s.layouts_event(ScreenEvent::Duplicate(0));
     pump(&mut s, |s| s.layouts.entries.len() == 5);
     let copy = screen(&s).selected();
     assert_eq!(names(&s)[copy], "stable (copy)");

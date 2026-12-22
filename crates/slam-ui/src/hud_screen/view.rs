@@ -314,11 +314,7 @@ impl Draw<'_> {
             };
             pen.alpha = if enabled { alpha } else { 0.5 * alpha };
             pen.panel(&r, fill, 10.0);
-            let label = if accent && row.is_some_and(|r| r.builtin) {
-                &texts.buttons[5]
-            } else {
-                &texts.buttons[i]
-            };
+            let label = &texts.buttons[i];
             let icon = match button {
                 Button::New => Icon::Plus,
                 Button::Import => Icon::Library,

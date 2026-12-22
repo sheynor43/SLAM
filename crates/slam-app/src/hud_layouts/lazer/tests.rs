@@ -282,3 +282,135 @@ fn a_relative_width_is_kept_as_written() {
     let progress = first(&layout, &ComponentKind::SongProgress);
     assert_eq!(progress.properties[LAZER_WIDTH].as_f64(), Some(1.0));
 }
+
+/// The elements of `text`, and them again after a save to a skin that has it.
+fn there_and_back(text: &str, edit: impl Fn(&mut Vec<LayoutElement>)) -> [Vec<LayoutElement>; 2] {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("slam-lazer-save-{}-{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(lazer_hud::FILE_NAME), text).unwrap();
+    let mut elements = of_skin(&dir).unwrap().gameplay;
+    edit(&mut elements);
+    let written = save(&dir, &elements, true).unwrap();
+    let again = of_skin(&dir).unwrap().gameplay;
+    // The file that was there is kept.
+    let kept = fs::read_to_string(dir.join(format!("{}.bak", lazer_hud::FILE_NAME))).unwrap();
+    assert_eq!(kept, text);
+    // Every element knows its place in the file: a second save finds its entry.
+    for e in written
+        .iter()
+        .filter(|e| e.component != ComponentKind::SkipButton)
+    {
+        assert!(
+            again
+                .iter()
+                .any(|a| a.extra == e.extra && a.component == e.component)
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+    [elements, again]
+}
+
+fn same_place(a: &LayoutElement, b: &LayoutElement) {
+    let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3;
+    assert_eq!(
+        (&a.component, a.anchor, a.origin),
+        (&b.component, b.anchor, b.origin)
+    );
+    assert!(
+        near(a.position, b.position),
+        "{:?} {:?}",
+        a.position,
+        b.position
+    );
+    assert!(near(a.scale, b.scale), "{:?} {:?}", a.scale, b.scale);
+    assert_eq!(a.rotation, b.rotation);
+    // A meter without a style is the legacy one; read from a file it says so.
+    let mut a = a.properties.clone();
+    if b.component == ComponentKind::HitErrorMeter {
+        a.entry(STYLE).or_insert("legacy".into());
+    }
+    assert_eq!(a, b.properties);
+}
+
+#[test]
+fn a_skins_layout_saved_reads_back_the_same() {
+    for text in [
+        include_str!(
+            "../../../../slam-formats/tests/data/lazer_hud/modified-classic-20260806.json"
+        ),
+        include_str!("../../../../slam-formats/tests/data/lazer_hud/modified-argon-20250809.json"),
+        include_str!("../../../../slam-formats/tests/data/lazer_hud/classic-layout-version-0.json"),
+    ] {
+        // Turned and moved, so that the margins count.
+        let [saved, read] = there_and_back(text, |elements| {
+            for (i, e) in elements.iter_mut().enumerate() {
+                e.position[0] += i as f32;
+                e.rotation = 15.0 * i as f32;
+            }
+        });
+        assert_eq!(saved.len(), read.len());
+        // The skip button is not lazer's: the reading adds it anew.
+        for a in saved
+            .iter()
+            .filter(|e| e.component != ComponentKind::SkipButton)
+        {
+            // The sections are written one after the other: the order between them may differ.
+            let b = read
+                .iter()
+                .find(|b| b.rotation == a.rotation && b.component == a.component);
+            same_place(a, b.unwrap_or_else(|| panic!("{:?} is lost", a.component)));
+        }
+    }
+}
+
+#[test]
+fn an_element_changed_to_another_look_gets_its_class() {
+    let text = include_str!(
+        "../../../../slam-formats/tests/data/lazer_hud/modified-classic-20260806.json"
+    );
+    let [_, read] = there_and_back(text, |elements| {
+        let meter = elements
+            .iter_mut()
+            .find(|e| e.component == ComponentKind::HitErrorMeter)
+            .unwrap();
+        meter.properties.insert(STYLE.into(), "bar".into());
+        elements.push(LayoutElement::new(
+            ComponentKind::Unknown("osu.Game.Skinning.Components.TextElement".into()),
+            Anchor::Centre,
+            [1.0, 2.0],
+        ));
+    });
+    let find = |kind: ComponentKind| read.iter().find(|e| e.component == kind).unwrap();
+    assert_eq!(find(ComponentKind::HitErrorMeter).properties[STYLE], "bar");
+    let text = find(ComponentKind::Unknown(
+        "osu.Game.Skinning.Components.TextElement".into(),
+    ));
+    assert_eq!(text.position, [1.0, 2.0]);
+}
+
+#[test]
+fn the_stable_defaults_go_into_a_skin_without_a_layout() {
+    let dir = std::env::temp_dir().join(format!("slam-lazer-new-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let mut elements = Builtin::Stable.layout().gameplay;
+    // An attached element is placed on its own before it is saved.
+    for e in &mut elements {
+        e.attach = None;
+    }
+    save(&dir, &elements, true).unwrap();
+    let read = of_skin(&dir).unwrap().gameplay;
+    for a in elements
+        .iter()
+        .filter(|e| e.component != ComponentKind::SkipButton)
+    {
+        let b = read.iter().find(|b| b.component == a.component).unwrap();
+        assert_eq!(a.anchor, b.anchor);
+        assert!((a.position[0] - b.position[0]).abs() < 1e-3);
+        assert!((a.scale[0] - b.scale[0]).abs() < 1e-3);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -142,14 +142,14 @@ pub(crate) enum Hit {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Hover {
-    pub hit: Hit,
-    pub was: Hit,
+pub(crate) struct Hover<H = Hit> {
+    pub hit: H,
+    pub was: H,
     pub since: u64,
 }
 
-impl Hover {
-    fn to(&mut self, hit: Hit, now_ns: u64) {
+impl<H: Copy + PartialEq> Hover<H> {
+    pub(crate) fn to(&mut self, hit: H, now_ns: u64) {
         if self.hit != hit {
             self.was = self.hit;
             self.hit = hit;
@@ -158,7 +158,7 @@ impl Hover {
     }
 
     /// How lit `hit` is, 0..=1.
-    pub(crate) fn amount(&self, hit: Hit, now_ns: u64, theme: &Theme) -> f32 {
+    pub(crate) fn amount(&self, hit: H, now_ns: u64, theme: &Theme) -> f32 {
         let t = ease_out_quad(progress(
             self.since,
             now_ns,
@@ -177,14 +177,14 @@ impl Hover {
 /// What was pressed last, by the pointer or a key, and when it went down and up: a click
 /// shows whole however short it was.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Press {
-    pub hit: Hit,
+pub(crate) struct Press<H = Hit> {
+    pub hit: H,
     down_ns: u64,
     up_ns: Option<u64>,
 }
 
-impl Press {
-    fn down(hit: Hit, now_ns: u64) -> Press {
+impl<H: Copy + PartialEq + Default> Press<H> {
+    pub(crate) fn down(hit: H, now_ns: u64) -> Press<H> {
         Press {
             hit,
             down_ns: now_ns,
@@ -193,20 +193,20 @@ impl Press {
     }
 
     /// Down and up at once: a key.
-    fn tap(hit: Hit, now_ns: u64) -> Press {
+    fn tap(hit: H, now_ns: u64) -> Press<H> {
         Press {
             up_ns: Some(now_ns),
             ..Press::down(hit, now_ns)
         }
     }
 
-    fn release(&mut self, now_ns: u64) {
+    pub(crate) fn release(&mut self, now_ns: u64) {
         self.up_ns.get_or_insert(now_ns);
     }
 
     /// How far `hit` is pressed in, 0..=1.
-    pub(crate) fn amount(&self, hit: Hit, now_ns: u64, theme: &Theme) -> f32 {
-        if hit != self.hit || hit == Hit::None {
+    pub(crate) fn amount(&self, hit: H, now_ns: u64, theme: &Theme) -> f32 {
+        if hit != self.hit || hit == H::default() {
             return 0.0;
         }
         let length = Theme::ns(theme.footer_press_ms);
@@ -228,7 +228,11 @@ pub(crate) struct Scroll {
 }
 
 impl Scroll {
-    fn to(&mut self, target: f32, now_ns: u64, theme: &Theme) {
+    pub(crate) fn target(&self) -> f32 {
+        self.target
+    }
+
+    pub(crate) fn to(&mut self, target: f32, now_ns: u64, theme: &Theme) {
         if target != self.target {
             self.target = target;
             self.motion.aim(

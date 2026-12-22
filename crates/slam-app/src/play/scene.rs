@@ -798,6 +798,7 @@ pub fn prepare_with_huds(
         ),
         stats: PlayfieldStats::default(),
         break_countdown,
+        hud_textures: slam_play::hud::HudTextures::default(),
         service: settings.service,
         gamma: settings.gamma as f32,
         reveal: (1.0, 1.0),
@@ -1051,6 +1052,8 @@ pub struct PlayScene {
     menu_placement: slam_play::menu_overlay::MenuPlacement,
     /// The time left in a break (ADR-0142).
     break_countdown: slam_play::break_countdown::BreakCountdownView,
+    /// The HUD's textures of the last draw, for [`PlayScene::drawn_hud`].
+    hud_textures: slam_play::hud::HudTextures,
     /// Which service elements the play shows (ADR-0142).
     service: slam_play::service::ServiceOptions,
     /// Gamma of the play's picture (ADR-0246), applied to it whole once it is drawn.
@@ -1080,6 +1083,33 @@ impl PlayScene {
     /// that jump.
     pub(crate) fn hold_background(&mut self) {
         self.background_view.hold();
+    }
+
+    /// Loads `part`'s images and glyphs behind the HUD shown; whether they are all in.
+    pub fn warm_hud<D: Device>(
+        &mut self,
+        part: &mut HudPart,
+        r: &mut SceneGpu<D>,
+        device: &mut D,
+    ) -> bool {
+        let sprites = part.sprites.as_mut().is_none_or(|own| {
+            own.uploads.process(device, &mut r.textures);
+            own.requests.all_finished(&own.uploads)
+        });
+        let glyphs = part.hud.request_glyphs(&mut self.glyphs);
+        self.glyphs.process(device, &mut r.textures);
+        sprites && glyphs == 0
+    }
+
+    /// Takes the places of the elements of `layout`, the one the HUD was made of, at the
+    /// interface scale `factor` ([`HudView::place`]).
+    pub fn place_hud(&mut self, layout: &[LayoutElement], factor: f32) {
+        self.hud.place(layout, factor);
+    }
+
+    /// Where the HUD's elements were drawn last.
+    pub fn drawn_hud(&self) -> impl Iterator<Item = slam_play::hud::DrawnElement> + '_ {
+        self.hud.drawn(&self.hud_textures)
     }
 
     /// Swaps the HUD with `part`'s: the scene shows it from the next draw, and `part` keeps
@@ -1252,6 +1282,7 @@ impl PlayScene {
             own.uploads.process(device, &mut r.textures);
             own.sprites.resolve_into(&own.uploads, &mut textures);
         }
+        self.hud_textures = textures.hud;
         let (width, height) = (size.width as f32, size.height as f32);
         let layout = PlayfieldLayout::new(width, height);
         // Resolve before any HUD drawing, including the first frame after a reskin.

@@ -345,7 +345,7 @@ mod tests {
                 rig.settle(GlyphKey::icon(icon, side > ICON_HIRES_ABOVE));
             }
         }
-        let mut batch = SpriteBatch::with_capacity(64);
+        let mut batch = SpriteBatch::with_capacity(Icon::ALL.len() + 1);
         let (stats, allocs) = count_allocs(|| {
             let mut stats = TextStats::default();
             for icon in Icon::ALL {

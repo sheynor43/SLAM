@@ -1,3 +1,4 @@
+use std::fs;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
@@ -121,4 +122,31 @@ fn a_preset_is_saved_as_its_base_with_the_replaced_elements() {
     // The base itself is untouched, and a second save gets a new name.
     assert_eq!(read(skins.join("Base").join("cursor.png")), "base cursor");
     assert_eq!(export(&profile, "Mine", &dirs).unwrap(), "Mine (2)");
+}
+
+#[test]
+fn a_copied_skin_keeps_its_ini_but_for_the_name() {
+    let dir = temp_dir();
+    // Shift-JIS bytes are not UTF-8.
+    let old = b"[General]\r\nName: \x83X\r\nAuthor: \x83L\r\nVersion: 2.5\r\n";
+    let from = dir.join("Old");
+    fs::create_dir_all(&from).unwrap();
+    fs::write(from.join("Skin.INI"), old).unwrap();
+    let copy = copy_skin(&from, &dir, "Новый").unwrap();
+    let names: Vec<_> = fs::read_dir(&copy).unwrap().flatten().collect();
+    assert_eq!(names.len(), 1);
+    let new = fs::read(copy.join("Skin.INI")).unwrap();
+    let has = |part: &[u8]| new.windows(part.len()).any(|w| w == part);
+    assert!(has(b"Author: \x83L") && has(b"Version: 2.5"));
+    assert!(has("Name: Новый".as_bytes()) && !has(b"Name: \x83X"));
+    assert_eq!(fs::read(from.join("Skin.INI")).unwrap(), old);
+
+    // Without the file a skin is of the latest version, and stays so.
+    let bare = dir.join("Bare");
+    fs::create_dir_all(&bare).unwrap();
+    let copy = copy_skin(&bare, &dir, "Bare 2").unwrap();
+    assert!(read(copy.join("skin.ini")).contains("Version: latest"));
+    let taken = copy_skin(&bare, &dir, "Bare 2").unwrap_err();
+    assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
+    fs::remove_dir_all(dir).unwrap();
 }
