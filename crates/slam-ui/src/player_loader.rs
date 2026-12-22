@@ -35,7 +35,7 @@ use crate::settings_screen::{
     RowValue, RowWidget, SettingsInput, SettingsLayout, SettingsView, route_value,
 };
 use crate::song_select::ScoreMods;
-use crate::theme::{SETTINGS_SCALE, Theme, faded};
+use crate::theme::{Theme, faded};
 use crate::widgets::{Look, draw, push_left};
 
 /// The most quick settings the column holds.
@@ -229,27 +229,15 @@ impl LoaderLayout {
         }
     }
 
-    /// The layout of row `i` of the screen, as a single settings row: a slider's value and
-    /// track under the top line, any other widget across the row, at its right.
+    /// The layout of row `i` of the screen, as a single settings row: a slider's track and
+    /// value under the top line, any other widget across the row, at its right. The screen
+    /// writes the names itself.
     pub fn row(&self, i: usize) -> SettingsLayout {
         let slot = self.slots.get(i).copied().unwrap_or_default();
-        // The controls are smaller than the settings screen's (`loader.png`); the screen
-        // writes the names itself.
-        let mut theme = self.theme;
+        // The controls are the settings panel's, at its size: fills, corners, toggles, the
+        // slider's knob, track and value chip, the value's text.
+        let mut theme = self.theme.settings();
         theme.ui_scale *= CONTROL_SCALE;
-        // The controls look as in the settings panel: its fills, corners and the slider's
-        // value chip, knob and track at the panel's size.
-        let panel = theme.settings();
-        theme.bg = panel.bg;
-        theme.button_fill = panel.button_fill;
-        theme.button_hover_fill = panel.button_hover_fill;
-        theme.control_accent = panel.control_accent;
-        theme.button_radius = panel.button_radius;
-        theme.widget_value_width = panel.widget_value_width * SETTINGS_SCALE;
-        theme.widget_value_gap = panel.widget_value_gap * SETTINGS_SCALE;
-        theme.widget_knob_width = panel.widget_knob_width * SETTINGS_SCALE;
-        theme.widget_knob_height = panel.widget_knob_height * SETTINGS_SCALE;
-        theme.widget_track_height = panel.widget_track_height * SETTINGS_SCALE;
         SettingsLayout::stacked(slot, self.window[1], &theme)
     }
 
