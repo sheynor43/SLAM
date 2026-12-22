@@ -1,7 +1,7 @@
 //! A play run without a window, an audio device or real time: the track follows the commands
 //! on the frame they are given, the output reports its position exactly every tick, and a
-//! scripted player hits every object. The same beatmap and time always give the same
-//! snapshot.
+//! scripted player hits every object, or a saved replay plays (the results screen's miss
+//! preview, ADR-0249). The same beatmap and time always give the same snapshot.
 
 use std::sync::Arc;
 
@@ -234,6 +234,54 @@ impl OfflinePlay {
         };
         play.tick();
         play
+    }
+
+    /// A play of `beatmap` with `mods` under `profile` on a window of `layout`, driven by
+    /// `frames` (a saved replay's) or, without them, by the automation mod of `mods`
+    /// (Autoplay makes its own input). Nobody presses anything else.
+    pub fn replay(
+        beatmap: &Beatmap,
+        mods: &ModSet,
+        profile: slam_osu::RulesProfile,
+        sounds: GameplaySounds,
+        layout: PlayfieldLayout,
+        frames: Option<slam_osu::replay::ReplayInput>,
+    ) -> Self {
+        let track = Track::new();
+        let input = LiveInput::new(Bindings::default(), layout);
+        let mut session = PlaySession::new(
+            beatmap,
+            mods,
+            profile,
+            &track,
+            input,
+            sounds,
+            Offsets::default(),
+        );
+        if let Some(frames) = frames {
+            session.play_replay(frames);
+        }
+        let mut play = Self {
+            session,
+            track,
+            sink: Silence::default(),
+            snapshot: PlaySnapshot::default(),
+            events: Vec::new(),
+            next_event: 0,
+            now_ns: T0 - 10 * MS,
+        };
+        play.tick();
+        play
+    }
+
+    /// Ticks `step_ms` milliseconds at a time, up to `target_ns`: the miss preview runs to
+    /// its window in coarse ticks, as a replay's playback steps frame by frame whatever the
+    /// tick.
+    pub fn run_coarse_to(&mut self, target_ns: u64, step_ms: u64) {
+        while self.now_ns < target_ns {
+            self.now_ns = (self.now_ns + step_ms * MS).min(target_ns);
+            self.tick();
+        }
     }
 
     /// Draws the pause menu in `style`, stable's with buttons of `stable` sizes.

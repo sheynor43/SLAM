@@ -100,7 +100,7 @@ fn the_play_starts_after_the_delay_once_prepared_through_black_body() {
     let depth = s.stack().depth();
     s.take_play_request();
     assert!(!s.play_may_start(now + 1));
-    s.set_play_prepared(0);
+    s.set_play_prepared(0, false);
     // Not before the delay.
     s.tick(now + delay() - MS, &[], &mut snap);
     assert!(!s.play_may_start(now + delay() - MS));
@@ -126,7 +126,7 @@ fn the_pointer_on_the_quick_settings_holds_the_play() {
 fn the_pointer_on_the_quick_settings_holds_the_play_body() {
     let (mut s, mut snap, now) = entered();
     s.take_play_request();
-    s.set_play_prepared(0);
+    s.set_play_prepared(0, false);
     let layout = s.loader_layout().unwrap();
     // The column is shown from the start: the pointer on it holds the play.
     let [x, y] = layout.column().centre();
@@ -176,7 +176,7 @@ fn a_quick_setting_applies_and_the_play_is_prepared_again_with_it() {
 fn a_quick_setting_applies_and_the_play_is_prepared_again_with_it_body() {
     let (mut s, mut snap, now) = entered();
     assert_eq!(s.take_play_request(), Some((0, 0)));
-    s.set_play_prepared(0);
+    s.set_play_prepared(0, false);
     // The input group is folded: a press on its header opens it.
     let header = s
         .loader_layout()
@@ -225,7 +225,7 @@ fn a_quick_setting_applies_and_the_play_is_prepared_again_with_it_body() {
     assert_eq!(s.settings().gameplay.mouse_buttons, !before, "committed");
     assert_eq!(s.take_play_request(), Some((0, 0)));
     assert!(!s.play_may_start(now + delay() + out()));
-    s.set_play_prepared(0);
+    s.set_play_prepared(0, false);
     s.tick(now + delay() + 1, &[], &mut snap);
     assert!(s.play_may_start(now + delay() + 1 + out()));
 }
@@ -253,7 +253,7 @@ fn off_a_dark_scene_with_the_logo_stands_in_until_the_play_is_prepared_body() {
     assert!(snap.logo_arc.is_some());
     // Prepared: no wait; the logo goes, then the play may start.
     let ready = now + 2 * delay() + 1;
-    s.set_play_prepared(ready);
+    s.set_play_prepared(ready, false);
     assert!(!s.play_may_start(ready));
     assert!(s.play_may_start(ready + out()));
 }

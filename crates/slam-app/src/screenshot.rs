@@ -9,8 +9,9 @@ pub mod compare;
 pub mod corpus;
 mod intro;
 mod loader;
-mod offline;
+
 pub mod preview;
+mod results;
 mod settings;
 mod song_select;
 
@@ -26,10 +27,11 @@ use slam_render::{Color, Device, Extent};
 use slam_text::FontRegistry;
 use slam_ui::i18n::Localizer;
 
+use crate::offline::OfflinePlay;
 use crate::play::scene::{self, PlaySettings, Prepared};
 pub use intro::render_intro;
 pub use loader::render_loader;
-use offline::OfflinePlay;
+pub use results::render_results;
 pub use settings::{render_player, render_settings};
 pub use song_select::{render_song_select, render_song_select_variants};
 

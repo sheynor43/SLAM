@@ -13,6 +13,10 @@ use slam_render::sprite::{Affine, Sprite, SpriteBatch};
 use crate::widgets::Look;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
+use super::board::{BoardLayout, Entrance};
+use super::board_view::{BoardLabels, BoardView};
+use super::misses::BrowserLayout;
+use super::misses_view::{BrowserLabels, BrowserView};
 use super::placement::{BlockMap, SlotMaps, moves, place_rect, union};
 use super::stable::{self, HeaderKind, Item, Metrics, Part, Slot, StableSkin, StableSprite};
 use super::{
@@ -54,6 +58,10 @@ pub struct ResultsLabels {
     pub hint: String,
     /// Heading of the details page of the stable look (ADR-0161).
     pub details_title: String,
+    /// The screen B's texts (ADR-0248).
+    pub board: BoardLabels,
+    /// The miss browser's texts.
+    pub browser: BrowserLabels,
 }
 
 impl std::fmt::Debug for ResultsLabels {
@@ -157,6 +165,9 @@ pub struct ResultsView {
     stat_values: [Line; StatKind::COUNT],
     buttons: [Line; 2],
     hint: Line,
+    /// The screen B (ADR-0248) and its miss browser.
+    board: BoardView,
+    browser: BrowserView,
 }
 
 impl std::fmt::Debug for ResultsView {
@@ -173,7 +184,11 @@ impl ResultsView {
     pub fn new(registry: Arc<FontRegistry>, theme: Theme, labels: &ResultsLabels) -> ResultsView {
         let (width, height) = (1280.0, theme.reference_height);
         let labelled = |text: &str| Line::new(text);
+        let board = BoardView::new(Arc::clone(&registry), theme, labels.board.clone());
+        let browser = BrowserView::new(Arc::clone(&registry), theme, labels.browser.clone());
         let mut view = ResultsView {
+            board,
+            browser,
             type_setter: Typesetter::new(registry, theme.font_weight),
             frame: Frame { width, height },
             layout: ResultsLayout::new(width, height, &theme),
@@ -246,6 +261,8 @@ impl ResultsView {
     pub fn set_ui_scale(&mut self, ui_scale: f32) {
         if self.theme.set_ui_scale(ui_scale) {
             self.frame = Frame::STALE;
+            self.board.set_theme(self.theme);
+            self.browser.set_theme(self.theme);
         }
     }
 
@@ -810,6 +827,8 @@ impl ResultsView {
             .flat_map(|line| line.layout.glyphs())
             .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
             .count()
+            + self.board.request_glyphs(glyphs)
+            + self.browser.request_glyphs(glyphs)
     }
 
     /// Lays out the texts of `data` (the draw thread does it on entering), so that
@@ -821,9 +840,11 @@ impl ResultsView {
         }
     }
 
-    /// Writes the screen at `pose` on a `width` x `height` window: rectangles into
+    /// Writes the screen B at `pose` on a `width` x `height` window: rectangles into
     /// `shapes` (tinting `white`, an opaque white image) and texts into `text` (drawn with
-    /// the MSDF shader). Allocation-free once the data's texts are laid out.
+    /// the MSDF shader). Allocation-free once the data's texts are laid out. With the miss
+    /// browser open, returns where its layer starts in `shapes` and `text`: the caller
+    /// draws the screen's texts before it.
     #[allow(clippy::too_many_arguments)]
     pub fn push(
         &mut self,
@@ -835,10 +856,90 @@ impl ResultsView {
         snapshot: &ResultsSnapshot,
         pose: Pose,
         white: AtlasRegion,
-    ) {
-        self.push_with(
-            shapes, text, glyphs, width, height, snapshot, pose, white, None,
+        now_ns: u64,
+    ) -> Option<(usize, usize)> {
+        // The frame's time comes with every call: the entrance, the hovers and the preview
+        // all run on it (ADR-0249).
+        self.now_ns = now_ns;
+        // The screen B (ADR-0248): it rises with the storyboard from the play (ADR-0210),
+        // then its cards and numbers come in by its own entrance.
+        // Leaving, its parts go one by one (ADR-0249) rather than the whole fading.
+        let (shown, lift) = match pose.stage {
+            crate::screen::Stage::Leave { .. } => (1.0, 0.0),
+            stage => crate::choreography::results_rise(stage),
+        };
+        if shown <= 0.0 {
+            return None;
+        }
+        let opacity = pose.opacity * shown;
+        let theme = self.theme;
+        let now = self.now_ns;
+        let layout = BoardLayout::new(width, height, &theme);
+        let entrance = match snapshot.since_ns {
+            Some(since) => Entrance::at(since, now, snapshot.skipped, snapshot.viewed, &theme),
+            None => Entrance::DONE,
+        };
+        let from = (shapes.len(), text.len());
+        let browsing = snapshot.browser.is_some();
+        self.board.push(
+            shapes,
+            text,
+            glyphs,
+            white,
+            &layout,
+            &snapshot.data,
+            &snapshot.data.header,
+            snapshot.detail.as_deref(),
+            &entrance,
+            &super::board_view::BoardMotion {
+                bar_hover: snapshot.bar_hover(now),
+                bar_press: snapshot.bar_press(now),
+                miss_hover: snapshot.miss_hover_amount(now),
+                detail_fade: snapshot.detail_fade(now),
+            },
+            if browsing { 0.0 } else { snapshot.notice(now) },
+            opacity,
+            pose.stage,
         );
+        if lift != 0.0 {
+            let map = Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, lift * height]);
+            shapes.transform_from(from.0, &map, [1.0; 4]);
+            text.transform_from(from.1, &map, [1.0; 4]);
+        }
+        let (Some(browser), Some(detail)) = (&snapshot.browser, snapshot.detail.as_deref()) else {
+            return None;
+        };
+        // The browser is a layer over the screen: its shapes cover the screen's texts.
+        let split = (shapes.len(), text.len());
+        {
+            let layout = BrowserLayout::new(width, height, &theme);
+            self.browser.push(
+                shapes,
+                text,
+                glyphs,
+                white,
+                &layout,
+                browser,
+                detail,
+                // Leaving, the browser goes before the screen under it.
+                opacity
+                    * match pose.stage {
+                        crate::screen::Stage::Leave { t, .. } => 1.0 - (t / 0.4).min(1.0),
+                        _ => 1.0,
+                    },
+                snapshot.notice(now),
+                now,
+                width,
+                height,
+            );
+        }
+        Some(split)
+    }
+
+    /// The miss browser's frame at a window of `width` × `height`: the application draws
+    /// the preview into a picture of its size (ADR-0249).
+    pub fn preview_frame(&self, width: f32, height: f32) -> crate::menu::Rect {
+        BrowserLayout::new(width, height, &self.theme).field
     }
 
     /// [`push`](Self::push) in stable's look when the skin gives one (ADR-0158): the

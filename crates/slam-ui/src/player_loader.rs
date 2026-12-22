@@ -65,6 +65,9 @@ impl QuickGroup {
 /// rest of the interface (the user found them too small at 0.75).
 const CONTROL_SCALE: f32 = 1.0;
 
+/// How far the quick settings move in from the right as they fade in, in points.
+const COLUMN_SLIDE: f32 = 40.0;
+
 /// Which groups are folded to their headers: «Ввод» by default (ADR-0246).
 pub const DEFAULT_COLLAPSED: [bool; 3] = [false, false, true];
 
@@ -101,7 +104,7 @@ pub struct LoaderLayout {
     direct: bool,
     /// Each row's place, in the order of the screen's rows; empty in a folded group.
     slots: [Rect; MAX_QUICK_ROWS],
-    /// Whether each row is a slider: its name and value over its track. The screen writes
+    /// Whether each row is a slider: its name over its track and value. The screen writes
     /// every row's name itself ([`SettingsLayout::stacked`]).
     stacked: [bool; MAX_QUICK_ROWS],
     /// Each group's plate and header; empty when the group has no rows. A folded group's
@@ -226,13 +229,14 @@ impl LoaderLayout {
         }
     }
 
-    /// The layout of row `i` of the screen, as a single settings row: a slider's value and
-    /// track under the top line, any other widget across the row, at its right.
+    /// The layout of row `i` of the screen, as a single settings row: a slider's track and
+    /// value under the top line, any other widget across the row, at its right. The screen
+    /// writes the names itself.
     pub fn row(&self, i: usize) -> SettingsLayout {
         let slot = self.slots.get(i).copied().unwrap_or_default();
-        // The controls are smaller than the settings screen's (`loader.png`); the screen
-        // writes the names itself.
-        let mut theme = self.theme;
+        // The controls are the settings panel's, at its size: fills, corners, toggles, the
+        // slider's knob, track and value chip, the value's text.
+        let mut theme = self.theme.settings();
         theme.ui_scale *= CONTROL_SCALE;
         SettingsLayout::stacked(slot, self.window[1], &theme)
     }
@@ -303,6 +307,15 @@ pub struct PlayerLoader {
     direct: bool,
     /// How much darker the scene gets, 0 to 1 ([`PlayerLoader::direct`]).
     dim: f32,
+    /// How dark the scene goes going to play: black (1) unless the play starts lighter.
+    out_dim: f32,
+}
+
+/// How long the screen takes to go: twice as long into a play that starts in its intro,
+/// whose background it clears and lightens to (ADR-0249).
+fn out_ms(theme: &Theme, out_dim: f32) -> f32 {
+    let base = theme.loader_out_ms.max(0.0);
+    if out_dim < 1.0 { 2.0 * base } else { base }
 }
 
 impl PlayerLoader {
@@ -326,6 +339,7 @@ impl PlayerLoader {
             leaving_since: None,
             direct: false,
             dim: 0.0,
+            out_dim: 1.0,
         }
     }
 
@@ -336,6 +350,20 @@ impl PlayerLoader {
             direct: true,
             dim: dim.clamp(0.0, 1.0),
             ..PlayerLoader::new(&[], [false; 3], now_ns)
+        }
+    }
+
+    /// How dark the scene goes going to play, 0 to 1 over it: a play that starts in its
+    /// intro, a break, shows its background lighter than its dim, so the screen does not
+    /// go to black only for the background to come back (ADR-0191, ADR-0249). Without
+    /// the card the scene's own darkening goes to it.
+    pub fn set_out_dim(&mut self, dim: f32) {
+        let dim = dim.clamp(0.0, 1.0);
+        if self.direct {
+            self.dim = dim;
+            self.out_dim = 0.0;
+        } else {
+            self.out_dim = dim;
         }
     }
 
@@ -438,7 +466,7 @@ impl PlayerLoader {
     /// Whether the screen has gone out and play may start; at once without effects.
     pub fn gone(&self, now_ns: u64, theme: &Theme) -> bool {
         let out = if theme.effects {
-            (f64::from(theme.loader_out_ms.max(0.0)) * 1e6) as u64
+            (f64::from(out_ms(theme, self.out_dim)) * 1e6) as u64
         } else {
             0
         };
@@ -460,6 +488,7 @@ impl PlayerLoader {
             collapsed: self.collapsed,
             direct: self.direct,
             dim: self.dim,
+            out_dim: self.out_dim,
             rows,
             count,
         }
@@ -610,6 +639,8 @@ pub struct LoaderFrame {
     pub direct: bool,
     /// How much darker the scene gets.
     pub dim: f32,
+    /// How dark it goes going to play ([`PlayerLoader::set_out_dim`]).
+    pub out_dim: f32,
     pub rows: [QuickRow; MAX_QUICK_ROWS],
     pub count: usize,
 }
@@ -638,7 +669,11 @@ impl LoaderFrame {
         if !theme.effects {
             return 1.0;
         }
-        ease_out_cubic(progress(since, now_ns, Theme::ns(theme.loader_out_ms)))
+        ease_out_cubic(progress(
+            since,
+            now_ns,
+            Theme::ns(out_ms(theme, self.out_dim)),
+        ))
     }
 
     /// How visible the loading arc around the logo is at `now_ns`, 0 to 1: it fades in as
@@ -919,23 +954,24 @@ impl PlayerLoaderView {
             let alpha = (fade * (1.0 - out) * opacity).clamp(0.0, 1.0);
             shapes.transform_from(first.0, &Affine::IDENTITY, [1.0, 1.0, 1.0, alpha]);
             text.transform_from(first.1, &Affine::IDENTITY, [1.0, 1.0, 1.0, alpha]);
-            // The quick settings slide in from the right edge, and away going to play.
+            // The quick settings fade in moving a little from the right, and away going to
+            // play.
             let shown = slide * (1.0 - away);
             if shown > 0.0 {
                 let first = (shapes.len(), text.len());
                 self.push_column(shapes, text, glyphs, rows, &layout, frame, now_ns, white);
-                let margin = width - layout.column.x;
-                let dx = margin * (1.0 - shown);
+                let dx = COLUMN_SLIDE * scale * (1.0 - shown);
                 let alpha = (shown * (1.0 - out) * opacity).clamp(0.0, 1.0);
                 let map = Affine::about([0.0, 0.0], 1.0, 0.0, [dx, 0.0]);
                 shapes.transform_from(first.0, &map, [1.0, 1.0, 1.0, alpha]);
                 text.transform_from(first.1, &map, [1.0, 1.0, 1.0, alpha]);
             }
         }
-        // Going to play, everything goes to black: the play comes in from it (ADR-0191).
-        if out > 0.0 {
+        // Going to play, everything goes to black, or to the play's first dim: the play
+        // comes in from it (ADR-0191).
+        if out > 0.0 && frame.out_dim > 0.0 {
             let black = slam_render::Color {
-                a: (out * opacity).clamp(0.0, 1.0),
+                a: (out * frame.out_dim * opacity).clamp(0.0, 1.0),
                 ..slam_render::Color::rgb(0.0, 0.0, 0.0)
             };
             crate::widgets::fill(shapes, white, &all, black);
@@ -1374,8 +1410,8 @@ impl PlayerLoaderView {
                 continue;
             }
             {
-                // The name on a slider's top line, the value at its end (drawn by the
-                // row); on any other row, left of its control.
+                // The name on a slider's top line, the track and the value's chip under
+                // it (drawn by the row); on any other row, left of its control.
                 let name = rows
                     .shown_label(usize::from(row.row))
                     .map_or("", |(t, _)| t);
@@ -1391,7 +1427,7 @@ impl PlayerLoaderView {
                 let slot = layout.slots[i];
                 let top = if layout.stacked[i] {
                     Rect {
-                        height: slot.height * 0.5,
+                        height: slot.height * crate::settings_screen::STACKED_LINE,
                         ..slot
                     }
                 } else {

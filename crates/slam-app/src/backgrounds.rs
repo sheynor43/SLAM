@@ -536,6 +536,11 @@ impl BackgroundFade {
         self.dim = dim;
     }
 
+    /// How dark the background is, 0 ..= 1.
+    pub fn dim(&self) -> f32 {
+        self.dim
+    }
+
     /// Advances to `target` at `now_ns`; `state` tells what the loader made of a handle.
     pub fn advance(
         &mut self,

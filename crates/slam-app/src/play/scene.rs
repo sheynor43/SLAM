@@ -568,6 +568,7 @@ pub fn prepare(
         service: settings.service,
         gamma: settings.gamma as f32,
         reveal: (1.0, 1.0),
+        exit: 0.0,
         skip_element: hud_layout
             .iter()
             .find(|e| e.component == ComponentKind::SkipButton)
@@ -809,6 +810,9 @@ pub struct PlayScene {
     /// How far the play has risen from black and its HUD faded in (ADR-0246), `1.0`
     /// each when shown whole, as screenshots draw it.
     reveal: (f32, f32),
+    /// How far the play has gone out, 0 to 1, after the player left it from its menu
+    /// (ADR-0249): the menu and the HUD go, the picture goes to black.
+    exit: f32,
 }
 
 /// What the last frame drew of the playfield batch (background, objects, HUD shapes).
@@ -907,6 +911,11 @@ impl PlayScene {
         self.reveal = (scene.clamp(0.0, 1.0), hud.clamp(0.0, 1.0));
     }
 
+    /// How far the play has gone out after the player left it (ADR-0249), 0 to 1.
+    pub fn set_exit(&mut self, exit: f32) {
+        self.exit = exit.clamp(0.0, 1.0);
+    }
+
     /// Draws the play with `r`, the resources its [`PlayScene::start`] made, into the
     /// frame `device` began at `size`, with the FPS counter `fps` on top (ADR-0060). The
     /// player's cursor is drawn at `pointer`, the pointer's freshest position in pixels,
@@ -1000,6 +1009,9 @@ impl PlayScene {
         self.hud
             .push_skip_shapes(&mut self.hud_shapes, snapshot, textures.white);
         let (risen, hud) = self.reveal;
+        // Leaving, the HUD goes first.
+        let exit = self.exit;
+        let hud = hud * (1.0 - (exit * 3.0).min(1.0));
         if hud < 1.0 {
             // The HUD fades in as the play opens (ADR-0246).
             let fade = [1.0, 1.0, 1.0, hud];
@@ -1029,7 +1041,10 @@ impl PlayScene {
                 }
             }
             // The play rises from black as it opens (ADR-0246).
-            let cover = slam_play::restart::cover_alpha(snapshot, now_ns).max(1.0 - risen);
+            // Leaving, it darkens as the song select comes over it (ADR-0249).
+            let cover = slam_play::restart::cover_alpha(snapshot, now_ns)
+                .max(1.0 - risen)
+                .max(0.55 * (1.0 - (1.0 - exit) * (1.0 - exit)));
             if cover > 0.0 {
                 self.cover_shapes.push_shape(&black(cover));
             }
@@ -1128,6 +1143,14 @@ impl PlayScene {
                 view.push_shapes(&mut self.menu_shapes, &self.cursor_theme, white);
             }
             view.push_text(&mut self.menu_text, &mut self.glyphs);
+        }
+        // Leaving, the menu sinks back and fades as the picture goes (ADR-0249).
+        if exit > 0.0 {
+            let k = slam_ui::anim::ease_out_cubic((exit * 1.6).min(1.0));
+            let map = Affine::about([width / 2.0, height / 2.0], 1.0 - 0.08 * k, 0.0, [0.0, 0.0]);
+            let tint = [1.0, 1.0, 1.0, 1.0 - k];
+            self.menu_shapes.transform_from(0, &map, tint);
+            self.menu_text.transform_from(0, &map, tint);
         }
         r.renderer.begin_frame();
         r.text_renderer.begin_frame();
@@ -1245,6 +1268,113 @@ impl PlayScene {
                 .text_renderer
                 .draw(device, &self.menu_text, &projection, texture);
         }
+    }
+
+    /// Draws `snapshot`, a miss preview's (ADR-0249), into `target` of `size` pixels over
+    /// `clear`: the playfield's objects with the cursor, its trail and its ripples, the
+    /// playfield at `origin` with `scale` pixels per osu!pixel. Without the background,
+    /// the HUD and the menus; targets the surface again after. Does not allocate once the
+    /// batches have room.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_preview<D: Device>(
+        &mut self,
+        r: &mut SceneGpu<D>,
+        device: &mut D,
+        target: &D::RenderTarget,
+        size: Extent,
+        origin: [f32; 2],
+        scale: f32,
+        now_ns: u64,
+        snapshot: &PlaySnapshot,
+        clear: Color,
+    ) {
+        self.uploads.process(device, &mut r.textures);
+        self.glyphs.process(device, &mut r.textures);
+        let textures = self.textures.resolve(&self.uploads);
+        let (width, height) = (size.width as f32, size.height as f32);
+        let layout = PlayfieldLayout::at(Vec2::new(origin[0], origin[1]), scale, [width, height]);
+        self.batch.clear();
+        self.cursor.clear();
+        self.cursor_shapes.clear();
+        self.view.push(
+            &mut self.batch,
+            &mut self.bodies,
+            &layout,
+            snapshot,
+            now_ns,
+            &textures,
+        );
+        self.view
+            .push_cursor(&mut self.cursor, &layout, snapshot, now_ns, None, &textures);
+        self.view.push_ripple_rings(
+            &mut self.cursor_shapes,
+            &layout,
+            snapshot,
+            now_ns,
+            &textures,
+        );
+        if self.cursor_style == CursorStyle::Slam {
+            self.view.push_slam_cursors(
+                &mut self.cursor_shapes,
+                &self.cursor_theme,
+                textures.white,
+            );
+        }
+        device.begin_pass(Some(target), Some(clear));
+        r.renderer.begin_frame();
+        r.shape_renderer.begin_frame();
+        let gpu_textures = &r.textures;
+        let projection = Projection::pixels(size);
+        let texture = |id| gpu_textures.get(id);
+        let _ = r.sliders.begin_frame(device, size);
+        if let Ok(uploaded) = r.renderer.upload(device, &self.batch, &projection, texture) {
+            let mut from = 0;
+            for body in self.bodies.as_slice() {
+                let _ = r.renderer.draw_range(
+                    device,
+                    &uploaded,
+                    &self.batch,
+                    from..body.before_sprite,
+                    texture,
+                );
+                from = body.before_sprite;
+                let Some(Some(buffer)) = r.slider_buffers.get(body.index as usize) else {
+                    continue;
+                };
+                let origin = layout.to_window(body.position);
+                let path = projection
+                    .transformed(&body.transform)
+                    .scaled(layout.scale(), [origin.x, origin.y]);
+                if r.sliders
+                    .draw(
+                        device,
+                        buffer,
+                        &SliderDraw {
+                            projection: &path,
+                            radius: body.radius,
+                            range: body.range,
+                            tint: tint_srgb(body.tint, [1.0; 4]),
+                            gradient: self.view.sliders.visuals.gradient(body.gradient),
+                        },
+                        Some(target),
+                    )
+                    .is_err()
+                {
+                    // A failed prepass may have left its target bound.
+                    device.begin_pass(Some(target), None);
+                }
+            }
+            let _ = r
+                .renderer
+                .draw_range(device, &uploaded, &self.batch, from..u32::MAX, texture);
+        }
+        let _ = r.renderer.draw(device, &self.cursor, &projection, texture);
+        if !self.cursor_shapes.is_empty() {
+            let _ = r
+                .shape_renderer
+                .draw(device, &self.cursor_shapes, &projection, texture);
+        }
+        device.begin_pass(None, None);
     }
 
     /// The display sizes of the skin's stable pause buttons, if it has them all: stable's

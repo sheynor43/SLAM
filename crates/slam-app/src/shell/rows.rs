@@ -21,7 +21,8 @@ use crate::settings::model::{ModHotkeyStyle, ReskinTiming, SkinHotkeyScope};
 use crate::settings::{
     BreakDisplay, DrawRate, FpsScreens, HitsoundDelay, InputSettings, KeyOverlayAnimation, KeySlot,
     MenuBackground, MenuSounds, MenuStyle, PauseMenuStyle, RendererChoice, ResultsStyle,
-    ScreenshotFormat, Settings, SkipButtonStyle, ThumbnailStyle, Thumbnails, Timing, skins,
+    ResultsToolbar, ScreenshotFormat, Settings, SkipButtonStyle, ThumbnailStyle, Thumbnails,
+    Timing, skins,
 };
 use crate::update::Channel;
 use slam_osu::RulesProfile;
@@ -571,6 +572,8 @@ pub enum Row {
     SkipButton,
     /// Which look the results screen takes (ADR-0163).
     ResultsStyle,
+    /// Whether the top bar stays over the results screen (ADR-0249).
+    ResultsToolbar,
     UpdateHz,
     DrawHz,
     MenuDrawHz,
@@ -585,6 +588,10 @@ pub enum Row {
     Rules,
     /// Gamma of the play's picture (ADR-0246).
     Gamma,
+    /// Whether the gamma slider reaches [`Gameplay::GAMMA_EXTENDED_RANGE`] (ADR-0249).
+    ///
+    /// [`Gameplay::GAMMA_EXTENDED_RANGE`]: crate::settings::model::Gameplay::GAMMA_EXTENDED_RANGE
+    ExtendedGamma,
     Dim,
     SongSelectDim,
     /// Height of a set row in the song list (ADR-0149).
@@ -662,7 +669,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 174] = [
+    pub const ALL: [Row; 176] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -786,6 +793,7 @@ impl Row {
         Row::PauseMenuStyle,
         Row::SkipButton,
         Row::ResultsStyle,
+        Row::ResultsToolbar,
         Row::UpdateHz,
         Row::DrawHz,
         Row::MenuDrawHz,
@@ -796,6 +804,7 @@ impl Row {
         Row::PlayerLoader,
         Row::Rules,
         Row::Gamma,
+        Row::ExtendedGamma,
         Row::Dim,
         Row::SongSelectDim,
         Row::SongSelectSetHeight,
@@ -1002,6 +1011,7 @@ impl Row {
             Row::MenuDrawHz => Some("settings-frame-menu-draw-rate-hint"),
             Row::FpsMode => Some("settings-frame-fps-mode-hint"),
             Row::PlayerLoader => Some("settings-gameplay-player-loader-hint"),
+            Row::ExtendedGamma => Some("settings-gameplay-extended-gamma-hint"),
             Row::SongSelectInfoAutoWidth => Some("settings-song-select-info-auto-width-hint"),
             Row::SongSelectModHotkeys => Some("settings-song-select-mod-hotkeys-hint"),
             Row::BreakDisplay => Some("settings-gameplay-break-display-hint"),
@@ -1024,6 +1034,7 @@ impl Row {
             Row::SkipButton => Some("settings-gameplay-skip-button-hint"),
             Row::PauseMenuStyle => Some("settings-gameplay-pause-menu-style-hint"),
             Row::ResultsStyle => Some("settings-general-results-style-hint"),
+            Row::ResultsToolbar => Some("settings-general-results-toolbar-hint"),
             Row::SkinProfile => Some("settings-skin-profile-hint"),
             Row::SkinHotkeysScope => Some("settings-skin-hotkeys-scope-hint"),
             Row::SkinApplyInPlay => Some("settings-skin-apply-in-play-hint"),
@@ -1213,12 +1224,15 @@ impl Row {
             | Row::MenuBackground
             | Row::PauseMenuStyle
             | Row::SkipButton
-            | Row::ResultsStyle => "settings-group-elements",
+            | Row::ResultsStyle
+            | Row::ResultsToolbar => "settings-group-elements",
             Row::UpdateHz | Row::DrawHz | Row::MenuDrawHz => "settings-group-rates",
             Row::ShowFps | Row::FpsCorner | Row::FpsScreens | Row::FpsMode => {
                 "settings-group-fps-counter"
             }
-            Row::PlayerLoader | Row::Rules | Row::Gamma | Row::Dim => "settings-group-general",
+            Row::PlayerLoader | Row::Rules | Row::Gamma | Row::ExtendedGamma | Row::Dim => {
+                "settings-group-general"
+            }
             Row::SongSelectDim
             | Row::SongSelectSetHeight
             | Row::SongSelectDifficultyHeight
@@ -1358,6 +1372,7 @@ impl Row {
             | Row::MenuCursorRipple
             | Row::PauseMenuStyle
             | Row::ResultsStyle
+            | Row::ResultsToolbar
             | Row::PauseMenuScale
             | Row::SongSelectDim
             | Row::SongSelectSetHeight
@@ -1404,6 +1419,7 @@ impl Row {
             Row::SongSelectModHotkeys
             | Row::Rules
             | Row::Gamma
+            | Row::ExtendedGamma
             | Row::Dim
             | Row::PlayerLoader
             | Row::AlwaysPlayFirstComboBreak
@@ -1546,6 +1562,7 @@ impl Row {
             Row::FpsMode => "settings-frame-fps-mode",
             Row::Dim => "settings-gameplay-dim",
             Row::Gamma => "settings-gameplay-gamma",
+            Row::ExtendedGamma => "settings-gameplay-extended-gamma",
             Row::PlayerLoader => "settings-gameplay-player-loader",
             Row::SongSelectDim => "settings-song-select-dim",
             Row::SongSelectSetHeight => "settings-song-select-set-height",
@@ -1583,6 +1600,7 @@ impl Row {
             Row::PauseMenuStyle => "settings-gameplay-pause-menu-style",
             Row::SkipButton => "settings-gameplay-skip-button",
             Row::ResultsStyle => "settings-general-results-style",
+            Row::ResultsToolbar => "settings-general-results-toolbar",
             Row::MenuStyle => "settings-general-menu-style",
             Row::PauseMenuScale => "settings-gameplay-pause-menu-scale",
             Row::HoldToConfirm => "settings-gameplay-hold-to-confirm",
@@ -1793,6 +1811,14 @@ fn screenshot_format_key(format: ScreenshotFormat) -> &'static str {
     match format {
         ScreenshotFormat::Jpeg => "settings-option-screenshot-format-jpeg",
         ScreenshotFormat::Png => "settings-option-screenshot-format-png",
+    }
+}
+
+fn results_toolbar_key(mode: ResultsToolbar) -> &'static str {
+    match mode {
+        ResultsToolbar::Auto => "settings-option-results-toolbar-auto",
+        ResultsToolbar::Shown => "settings-option-results-toolbar-shown",
+        ResultsToolbar::Hidden => "settings-option-results-toolbar-hidden",
     }
 }
 
@@ -2505,8 +2531,8 @@ impl Rows {
             Row::EffectsVolume => percent(s.audio.effects_volume),
             Row::Dim => percent(s.gameplay.dim),
             Row::Gamma => RowKind::Slider {
-                min: *crate::settings::model::Gameplay::GAMMA_RANGE.start(),
-                max: *crate::settings::model::Gameplay::GAMMA_RANGE.end(),
+                min: *s.gameplay.gamma_range().start(),
+                max: *s.gameplay.gamma_range().end(),
                 step: 0.05,
                 value: round_to(s.gameplay.gamma, 2),
             },
@@ -2773,6 +2799,12 @@ impl Rows {
                     .iter()
                     .position(|p| *p == s.general.results_style),
             ),
+            Row::ResultsToolbar => choice(
+                ResultsToolbar::ALL.len(),
+                ResultsToolbar::ALL
+                    .iter()
+                    .position(|p| *p == s.general.results_toolbar),
+            ),
             Row::Rules => choice(
                 RulesProfile::ALL.len(),
                 RulesProfile::ALL
@@ -2877,6 +2909,9 @@ impl Rows {
             },
             Row::PlayerLoader => RowKind::Toggle {
                 value: s.gameplay.player_loader,
+            },
+            Row::ExtendedGamma => RowKind::Toggle {
+                value: s.gameplay.extended_gamma,
             },
             Row::BeatmapColours => RowKind::Toggle {
                 value: s.gameplay.beatmap_colours,
@@ -3022,9 +3057,10 @@ impl Rows {
             }
             (Row::Dim, RowValue::Slider(v)) => settings.gameplay.dim = percent(v),
             (Row::Gamma, RowValue::Slider(v)) => {
-                let range = crate::settings::model::Gameplay::GAMMA_RANGE;
+                let range = settings.gameplay.gamma_range();
                 settings.gameplay.gamma = round_to(v, 2).clamp(*range.start(), *range.end());
             }
+            (Row::ExtendedGamma, RowValue::Toggle(v)) => settings.gameplay.set_extended_gamma(v),
             (Row::SongSelectDim, RowValue::Slider(v)) => {
                 settings.song_select.background_dim = percent(v);
             }
@@ -3201,6 +3237,11 @@ impl Rows {
             (Row::ResultsStyle, RowValue::Choice(i)) => {
                 if let Some(style) = ResultsStyle::ALL.get(i) {
                     settings.general.results_style = *style;
+                }
+            }
+            (Row::ResultsToolbar, RowValue::Choice(i)) => {
+                if let Some(mode) = ResultsToolbar::ALL.get(i) {
+                    settings.general.results_toolbar = *mode;
                 }
             }
             (Row::Rules, RowValue::Choice(i)) => {
@@ -3500,6 +3541,15 @@ impl Rows {
                     }
                 }
                 Row::OffsetDevice => screen.set_hidden(i, self.own_offset_key(settings).is_none()),
+                // The extended gamma widens the slider (ADR-0249).
+                Row::Gamma => {
+                    let range = settings.gameplay.gamma_range();
+                    if let Some(RowWidget::Slider(slider)) = screen.widget(i)
+                        && slider.max() != *range.end()
+                    {
+                        screen.set_slider_range(i, *range.start(), *range.end(), 0.05);
+                    }
+                }
                 // Without the snap there is no grid to size (ADR-0235).
                 Row::ToolbarGridSize => screen.set_hidden(i, !settings.general.toolbar_grid_snap),
                 // Nothing to size when the player is off the bar (ADR-0233).
@@ -3625,6 +3675,10 @@ impl Rows {
                     Row::ResultsStyle => ResultsStyle::ALL
                         .iter()
                         .map(|style| text(results_style_key(*style)))
+                        .collect(),
+                    Row::ResultsToolbar => ResultsToolbar::ALL
+                        .iter()
+                        .map(|mode| text(results_toolbar_key(*mode)))
                         .collect(),
                     Row::MenuStyle => MenuStyle::ALL
                         .iter()
@@ -4884,6 +4938,9 @@ mod tests {
         assert_eq!(s.general.results_style, ResultsStyle::Skin);
         rows.apply(&mut s, index(Row::ResultsStyle), RowValue::Choice(1));
         assert_eq!(s.general.results_style, ResultsStyle::Slam);
+        assert_eq!(s.general.results_toolbar, ResultsToolbar::Auto);
+        rows.apply(&mut s, index(Row::ResultsToolbar), RowValue::Choice(2));
+        assert_eq!(s.general.results_toolbar, ResultsToolbar::Hidden);
         assert_eq!(s.general.menu_style, MenuStyle::Slam);
         rows.apply(&mut s, index(Row::MenuStyle), RowValue::Choice(1));
         assert_eq!(s.general.menu_style, MenuStyle::Stable);
@@ -5016,6 +5073,15 @@ mod tests {
         assert_eq!(s.gameplay.gamma, 2.0);
         rows.apply(&mut s, index(Row::Gamma), RowValue::Slider(0.1));
         assert_eq!(s.gameplay.gamma, 0.5);
+        // The extended gamma lets it up to 10; switched off, it comes back to 2 (ADR-0249).
+        assert!(!s.gameplay.extended_gamma, "off by default");
+        rows.apply(&mut s, index(Row::ExtendedGamma), RowValue::Toggle(true));
+        rows.apply(&mut s, index(Row::Gamma), RowValue::Slider(7.5));
+        assert_eq!(s.gameplay.gamma, 7.5);
+        rows.apply(&mut s, index(Row::Gamma), RowValue::Slider(40.0));
+        assert_eq!(s.gameplay.gamma, 10.0);
+        rows.apply(&mut s, index(Row::ExtendedGamma), RowValue::Toggle(false));
+        assert_eq!(s.gameplay.gamma, 2.0);
         // 0.3 and 0.07 exactly as typed, not 0.30000000000000004.
         assert_eq!(s.audio.master_volume, 0.3);
         assert_eq!(s.gameplay.dim, 0.07);
@@ -5496,6 +5562,7 @@ mod tests {
             Row::PauseMenuStyle,
             Row::PauseMenuScale,
             Row::ResultsStyle,
+            Row::ResultsToolbar,
         ] {
             assert_eq!(row.section(), section::DESIGN, "{row:?}");
         }
@@ -6133,6 +6200,7 @@ mod tests {
             Row::SkipButton,
             Row::PauseMenuStyle,
             Row::ResultsStyle,
+            Row::ResultsToolbar,
             Row::SkinProfile,
             Row::SkinHotkeysScope,
             Row::SkinApplyInPlay,
