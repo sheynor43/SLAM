@@ -3984,8 +3984,19 @@ fn random_mods_pick_one_to_three_that_go_together() {
 }
 
 #[test]
+fn the_toolbar_stays_on_the_results_by_default() {
+    let (mut s, mut snap, _producer, now) = in_results();
+    let ms = (s.theme.toolbar_slide_ms * 1e6) as u64;
+    s.tick(now + 1, &[], &mut snap);
+    s.tick(now + 1 + ms, &[], &mut snap);
+    assert!(snap.toolbar.visible);
+}
+
+#[test]
 fn the_toolbar_is_hidden_on_the_results_and_slides_back_on_the_song_select() {
     let (mut s, mut snap, _producer, now) = in_results();
+    // The setting hides it there (ADR-0249).
+    s.settings.general.results_toolbar = crate::settings::ResultsToolbar::Hidden;
     // The slide out takes its time; after it nothing of the bar shows.
     let ms = (s.theme.toolbar_slide_ms * 1e6) as u64;
     s.tick(now + 1, &[], &mut snap);

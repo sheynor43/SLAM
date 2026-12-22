@@ -21,7 +21,8 @@ use crate::settings::model::{ModHotkeyStyle, ReskinTiming, SkinHotkeyScope};
 use crate::settings::{
     BreakDisplay, DrawRate, FpsScreens, HitsoundDelay, InputSettings, KeyOverlayAnimation, KeySlot,
     MenuBackground, MenuSounds, MenuStyle, PauseMenuStyle, RendererChoice, ResultsStyle,
-    ScreenshotFormat, Settings, SkipButtonStyle, ThumbnailStyle, Thumbnails, Timing, skins,
+    ResultsToolbar, ScreenshotFormat, Settings, SkipButtonStyle, ThumbnailStyle, Thumbnails,
+    Timing, skins,
 };
 use crate::update::Channel;
 use slam_osu::RulesProfile;
@@ -571,6 +572,8 @@ pub enum Row {
     SkipButton,
     /// Which look the results screen takes (ADR-0163).
     ResultsStyle,
+    /// Whether the top bar stays over the results screen (ADR-0249).
+    ResultsToolbar,
     UpdateHz,
     DrawHz,
     MenuDrawHz,
@@ -662,7 +665,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 174] = [
+    pub const ALL: [Row; 175] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -786,6 +789,7 @@ impl Row {
         Row::PauseMenuStyle,
         Row::SkipButton,
         Row::ResultsStyle,
+        Row::ResultsToolbar,
         Row::UpdateHz,
         Row::DrawHz,
         Row::MenuDrawHz,
@@ -1024,6 +1028,7 @@ impl Row {
             Row::SkipButton => Some("settings-gameplay-skip-button-hint"),
             Row::PauseMenuStyle => Some("settings-gameplay-pause-menu-style-hint"),
             Row::ResultsStyle => Some("settings-general-results-style-hint"),
+            Row::ResultsToolbar => Some("settings-general-results-toolbar-hint"),
             Row::SkinProfile => Some("settings-skin-profile-hint"),
             Row::SkinHotkeysScope => Some("settings-skin-hotkeys-scope-hint"),
             Row::SkinApplyInPlay => Some("settings-skin-apply-in-play-hint"),
@@ -1213,7 +1218,8 @@ impl Row {
             | Row::MenuBackground
             | Row::PauseMenuStyle
             | Row::SkipButton
-            | Row::ResultsStyle => "settings-group-elements",
+            | Row::ResultsStyle
+            | Row::ResultsToolbar => "settings-group-elements",
             Row::UpdateHz | Row::DrawHz | Row::MenuDrawHz => "settings-group-rates",
             Row::ShowFps | Row::FpsCorner | Row::FpsScreens | Row::FpsMode => {
                 "settings-group-fps-counter"
@@ -1358,6 +1364,7 @@ impl Row {
             | Row::MenuCursorRipple
             | Row::PauseMenuStyle
             | Row::ResultsStyle
+            | Row::ResultsToolbar
             | Row::PauseMenuScale
             | Row::SongSelectDim
             | Row::SongSelectSetHeight
@@ -1583,6 +1590,7 @@ impl Row {
             Row::PauseMenuStyle => "settings-gameplay-pause-menu-style",
             Row::SkipButton => "settings-gameplay-skip-button",
             Row::ResultsStyle => "settings-general-results-style",
+            Row::ResultsToolbar => "settings-general-results-toolbar",
             Row::MenuStyle => "settings-general-menu-style",
             Row::PauseMenuScale => "settings-gameplay-pause-menu-scale",
             Row::HoldToConfirm => "settings-gameplay-hold-to-confirm",
@@ -1793,6 +1801,14 @@ fn screenshot_format_key(format: ScreenshotFormat) -> &'static str {
     match format {
         ScreenshotFormat::Jpeg => "settings-option-screenshot-format-jpeg",
         ScreenshotFormat::Png => "settings-option-screenshot-format-png",
+    }
+}
+
+fn results_toolbar_key(mode: ResultsToolbar) -> &'static str {
+    match mode {
+        ResultsToolbar::Auto => "settings-option-results-toolbar-auto",
+        ResultsToolbar::Shown => "settings-option-results-toolbar-shown",
+        ResultsToolbar::Hidden => "settings-option-results-toolbar-hidden",
     }
 }
 
@@ -2773,6 +2789,12 @@ impl Rows {
                     .iter()
                     .position(|p| *p == s.general.results_style),
             ),
+            Row::ResultsToolbar => choice(
+                ResultsToolbar::ALL.len(),
+                ResultsToolbar::ALL
+                    .iter()
+                    .position(|p| *p == s.general.results_toolbar),
+            ),
             Row::Rules => choice(
                 RulesProfile::ALL.len(),
                 RulesProfile::ALL
@@ -3203,6 +3225,11 @@ impl Rows {
                     settings.general.results_style = *style;
                 }
             }
+            (Row::ResultsToolbar, RowValue::Choice(i)) => {
+                if let Some(mode) = ResultsToolbar::ALL.get(i) {
+                    settings.general.results_toolbar = *mode;
+                }
+            }
             (Row::Rules, RowValue::Choice(i)) => {
                 if let Some(profile) = RulesProfile::ALL.get(i) {
                     settings.gameplay.rules = *profile;
@@ -3625,6 +3652,10 @@ impl Rows {
                     Row::ResultsStyle => ResultsStyle::ALL
                         .iter()
                         .map(|style| text(results_style_key(*style)))
+                        .collect(),
+                    Row::ResultsToolbar => ResultsToolbar::ALL
+                        .iter()
+                        .map(|mode| text(results_toolbar_key(*mode)))
                         .collect(),
                     Row::MenuStyle => MenuStyle::ALL
                         .iter()
@@ -4884,6 +4915,9 @@ mod tests {
         assert_eq!(s.general.results_style, ResultsStyle::Skin);
         rows.apply(&mut s, index(Row::ResultsStyle), RowValue::Choice(1));
         assert_eq!(s.general.results_style, ResultsStyle::Slam);
+        assert_eq!(s.general.results_toolbar, ResultsToolbar::Auto);
+        rows.apply(&mut s, index(Row::ResultsToolbar), RowValue::Choice(2));
+        assert_eq!(s.general.results_toolbar, ResultsToolbar::Hidden);
         assert_eq!(s.general.menu_style, MenuStyle::Slam);
         rows.apply(&mut s, index(Row::MenuStyle), RowValue::Choice(1));
         assert_eq!(s.general.menu_style, MenuStyle::Stable);
@@ -5496,6 +5530,7 @@ mod tests {
             Row::PauseMenuStyle,
             Row::PauseMenuScale,
             Row::ResultsStyle,
+            Row::ResultsToolbar,
         ] {
             assert_eq!(row.section(), section::DESIGN, "{row:?}");
         }
@@ -6133,6 +6168,7 @@ mod tests {
             Row::SkipButton,
             Row::PauseMenuStyle,
             Row::ResultsStyle,
+            Row::ResultsToolbar,
             Row::SkinProfile,
             Row::SkinHotkeysScope,
             Row::SkinApplyInPlay,

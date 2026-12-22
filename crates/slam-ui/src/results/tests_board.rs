@@ -71,7 +71,7 @@ fn the_ring_runs_through_the_rank_colours_and_ends_in_the_ranks() {
 #[test]
 fn the_entrance_follows_the_storyboard_and_a_press_skips_it() {
     let theme = Theme::default();
-    let at = |ms: u64| Entrance::at(0, ms * MS, false, &theme);
+    let at = |ms: u64| Entrance::at(0, ms * MS, false, false, &theme);
     let start = at(0);
     assert_eq!(start.fill, 0.0);
     assert_eq!(start.rank, 0.0);
@@ -86,7 +86,11 @@ fn the_entrance_follows_the_storyboard_and_a_press_skips_it() {
     let done = at(5_000);
     assert!(done.done());
     assert_eq!(done.flash, 0.0);
-    assert_eq!(Entrance::at(0, 1, true, &theme), Entrance::DONE);
+    assert_eq!(Entrance::at(0, 1, true, false, &theme), Entrance::DONE);
+    // A saved score opened from the list: the rank in place at once, the cards still rise.
+    let viewed = Entrance::at(0, 1, false, true, &theme);
+    assert_eq!((viewed.fill, viewed.rank, viewed.flash), (1.0, 1.0, 0.0));
+    assert!(viewed.cards.iter().all(|c| *c < 1.0));
 }
 
 #[test]

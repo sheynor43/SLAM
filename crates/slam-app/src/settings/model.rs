@@ -174,6 +174,8 @@ pub struct General {
     pub menu_cursor: CursorStyle,
     /// Which look the results screen takes (ADR-0163). Applies live.
     pub results_style: ResultsStyle,
+    /// Whether the top bar stays over the results screen (ADR-0249). Applies live.
+    pub results_toolbar: ResultsToolbar,
     /// How the main menu's buttons come out of the logo (ADR-0186). Applies live.
     pub menu_style: MenuStyle,
     /// Whether the Discord status shows what the player does (ADR-0170). Applies live.
@@ -300,6 +302,7 @@ impl Default for General {
             menu_background: MenuBackground::default(),
             menu_cursor: CursorStyle::Slam,
             results_style: ResultsStyle::default(),
+            results_toolbar: ResultsToolbar::default(),
             menu_style: MenuStyle::default(),
             discord_presence: true,
             file_associations: false,
@@ -1544,6 +1547,50 @@ impl ResultsStyle {
     /// The value called `name`.
     pub fn from_name(name: &str) -> Option<ResultsStyle> {
         ResultsStyle::ALL.into_iter().find(|s| s.name() == name)
+    }
+}
+
+/// Whether the top bar stays over the results screen (ADR-0249).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResultsToolbar {
+    /// By the look: over SLAM's screen it stays, over stable's it hides.
+    #[default]
+    Auto,
+    /// It stays over either look.
+    Shown,
+    /// It hides over either look.
+    Hidden,
+}
+
+impl ResultsToolbar {
+    pub const ALL: [ResultsToolbar; 3] = [
+        ResultsToolbar::Auto,
+        ResultsToolbar::Shown,
+        ResultsToolbar::Hidden,
+    ];
+
+    /// The name in the settings file.
+    pub fn name(self) -> &'static str {
+        match self {
+            ResultsToolbar::Auto => "auto",
+            ResultsToolbar::Shown => "shown",
+            ResultsToolbar::Hidden => "hidden",
+        }
+    }
+
+    /// The value called `name`.
+    pub fn from_name(name: &str) -> Option<ResultsToolbar> {
+        ResultsToolbar::ALL.into_iter().find(|s| s.name() == name)
+    }
+
+    /// Whether the bar stays over the results in stable's look (`stable`) or SLAM's.
+    pub fn shown(self, stable: bool) -> bool {
+        match self {
+            ResultsToolbar::Auto => !stable,
+            ResultsToolbar::Shown => true,
+            ResultsToolbar::Hidden => false,
+        }
     }
 }
 

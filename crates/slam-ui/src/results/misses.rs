@@ -359,10 +359,12 @@ impl BrowserLayout {
     pub fn new(width: f32, height: f32, theme: &Theme) -> BrowserLayout {
         let s = super::board::mockup_scale(width, height, theme);
         let w = (1460.0 * s).min(width - 40.0 * s);
-        let h = (860.0 * s).min(height - 40.0 * s);
+        // Under the top bar when it stays over the screen (ADR-0249).
+        let band = super::board::toolbar_band(height, theme);
+        let h = (860.0 * s).min(height - band - 40.0 * s);
         let window = Rect {
             x: (width - w) / 2.0,
-            y: (height - h) / 2.0,
+            y: band + (height - band - h) / 2.0,
             width: w,
             height: h,
         };

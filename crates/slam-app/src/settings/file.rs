@@ -265,6 +265,21 @@ fn from_table(mut table: Table) -> Loaded {
             )),
         }
     }
+    let mut results_toolbar: Option<String> = None;
+    cx.opt(
+        &mut general,
+        "general",
+        "results_toolbar",
+        &mut results_toolbar,
+    );
+    if let Some(name) = results_toolbar {
+        match crate::settings::ResultsToolbar::from_name(&name) {
+            Some(mode) => settings.general.results_toolbar = mode,
+            None => cx.warn(format!(
+                "general.results_toolbar: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
     let mut format: Option<String> = None;
     cx.opt(&mut general, "general", "screenshot_format", &mut format);
     if let Some(name) = format {

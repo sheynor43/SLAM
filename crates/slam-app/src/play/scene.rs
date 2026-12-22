@@ -1011,7 +1011,7 @@ impl PlayScene {
         let (risen, hud) = self.reveal;
         // Leaving, the HUD goes first.
         let exit = self.exit;
-        let hud = hud * (1.0 - (exit * 2.0).min(1.0));
+        let hud = hud * (1.0 - (exit * 3.0).min(1.0));
         if hud < 1.0 {
             // The HUD fades in as the play opens (ADR-0246).
             let fade = [1.0, 1.0, 1.0, hud];
@@ -1044,7 +1044,7 @@ impl PlayScene {
             // Leaving, it goes back to black (ADR-0249).
             let cover = slam_play::restart::cover_alpha(snapshot, now_ns)
                 .max(1.0 - risen)
-                .max(exit * exit);
+                .max(1.0 - (1.0 - exit) * (1.0 - exit));
             if cover > 0.0 {
                 self.cover_shapes.push_shape(&black(cover));
             }

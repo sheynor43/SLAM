@@ -1494,6 +1494,8 @@ pub struct Theme {
     /// height. The visual tail only: it takes no input.
     pub toolbar_fade_length: f32,
     pub toolbar_visibility: crate::toolbar::ToolbarVisibility,
+    /// The top bar stays over the results screen B (ADR-0249): the screen keeps clear of it.
+    pub results_toolbar: bool,
     pub pinned_style: crate::toolbar::PinnedStyle,
     /// The music player as a button by the clock or a pill in the middle (ADR-0232).
     pub toolbar_player: crate::toolbar::ToolbarPlayer,
@@ -2380,6 +2382,7 @@ impl Theme {
             toolbar_style: crate::toolbar::ToolbarStyle::Solid,
             toolbar_fade_length: crate::toolbar::DEFAULT_FADE_LENGTH,
             toolbar_visibility: crate::toolbar::ToolbarVisibility::Always,
+            results_toolbar: true,
             pinned_style: crate::toolbar::PinnedStyle::default(),
             // The settings default to the pill; the base theme keeps the plain button.
             toolbar_player: crate::toolbar::ToolbarPlayer::Button,

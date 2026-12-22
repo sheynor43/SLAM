@@ -1800,6 +1800,7 @@ impl ShellState {
         );
         let mut screen = Results::new(data);
         screen.start(now_ns);
+        screen.view_saved();
         self.remember_results_map(self.viewed_id);
         self.request_score_detail(self.viewed_id, row, set, difficulty);
         self.held_results.retain(|data| Arc::strong_count(data) > 1);
@@ -4425,7 +4426,9 @@ impl ShellState {
                             None
                         }
                         Some(ResultsAction::Back) => {
-                            self.track_stop = true;
+                            // After a play its track stops; a saved score opened from the
+                            // song select goes back to its music playing on (ADR-0249).
+                            self.track_stop = !results.viewed();
                             Some(Nav::Pop)
                         }
                         Some(ResultsAction::Retry) => {
@@ -5152,7 +5155,7 @@ fn unchoreographed_fade(stage: Stage, storyboard_ms: f32) -> f32 {
 
 /// The part of the storyboard out of a play the player left over which its picture stays
 /// up and goes to black (ADR-0249).
-const PLAY_SHOWN: f32 = 0.45;
+const PLAY_SHOWN: f32 = 0.3;
 
 /// How long a screen without a storyboard part fades (ADR-0210).
 const UNCHOREOGRAPHED_FADE_MS: f32 = 300.0;
@@ -6300,6 +6303,8 @@ impl PlayHost {
             Want::Silence
         } else {
             match state.stack().top() {
+                // A saved score opened from the song select keeps its music (ADR-0249).
+                AppScreen::Results(results) if results.viewed() => Want::Keep,
                 AppScreen::Play(_) | AppScreen::Results(_) | AppScreen::Loader(_) => Want::Silence,
                 AppScreen::SongSelect => selected
                     .filter(|_| settled)
@@ -7941,6 +7946,12 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 ScreenView::Menu(menu) if menu.exit_hold.is_some() => Some(menu),
                 _ => None,
             });
+        let over_play_exit = snapshot.play_exit > 0.0
+            || snapshot
+                .layers
+                .iter()
+                .flatten()
+                .any(|layer| matches!(layer.view, ScreenView::Play(_)));
         for layer in snapshot.layers.iter().flatten() {
             // Where the screen's own quads start: its background is not scaled.
             let mut layer_from = (self.shapes.len(), self.text.len());
@@ -7957,7 +7968,9 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             // unless the two share it.
             let stage_background = if shared.is_some() {
                 1.0
-            } else if matches!(layer.view, ScreenView::SongSelect(_)) {
+            } else if matches!(layer.view, ScreenView::SongSelect(_)) && over_play_exit {
+                // Back from a play that went to black: out of its black (ADR-0249). Back
+                // from the results it keeps the background they shared.
                 slam_ui::choreography::background_fade(layer.pose.stage)
                     * slam_ui::choreography::song_select_back_background(layer.pose.stage)
             } else {
@@ -8119,9 +8132,13 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         None => {
                             // The beatmap's background under the screen B, dimmed so that
                             // its cards read (`results-b.png`); it rises with the results.
+                            // Drawn as the song select draws it, with its parallax, so the
+                            // two screens show one background across their transition
+                            // (ADR-0249).
                             if let Some((uploads, fade)) = &self.backgrounds {
                                 let shown = layer.pose.opacity
                                     * slam_ui::choreography::results_rise(layer.pose.stage).0;
+                                let from = self.shapes.len();
                                 fade.push(
                                     &mut self.shapes,
                                     width,
@@ -8130,10 +8147,11 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                     shown,
                                     1.0,
                                     |h| match uploads.get(h) {
-                                        TextureState::Ready(region) => Some(region),
+                                        TextureState::Ready(region) => Some(in_place(region, h)),
                                         _ => None,
                                     },
                                 );
+                                self.shapes.transform_from(from, &background_map, [1.0; 4]);
                                 self.shapes.push_shape(&slam_render::shape::Shape::new(
                                     r.white.texture,
                                     r.white.uv,
@@ -9238,6 +9256,8 @@ pub fn interface_theme(live: &Settings, ui_scale: f32) -> Theme {
     theme.toolbar_fade_length =
         (general.toolbar_fade_length as f32).clamp(0.0, slam_ui::toolbar::MAX_FADE_LENGTH);
     theme.toolbar_visibility = general.toolbar_visibility;
+    // SLAM's results screen keeps clear of the bar when it stays over it (ADR-0249).
+    theme.results_toolbar = general.results_toolbar.shown(false);
     theme.pinned_style = general.pinned_style;
     theme.toolbar_player = general.toolbar_player;
     theme.toolbar_player_scale = general.toolbar_player_scale as f32;

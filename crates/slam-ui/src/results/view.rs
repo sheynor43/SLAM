@@ -876,7 +876,7 @@ impl ResultsView {
         let now = self.now_ns;
         let layout = BoardLayout::new(width, height, &theme);
         let entrance = match snapshot.since_ns {
-            Some(since) => Entrance::at(since, now, snapshot.skipped, &theme),
+            Some(since) => Entrance::at(since, now, snapshot.skipped, snapshot.viewed, &theme),
             None => Entrance::DONE,
         };
         let from = (shapes.len(), text.len());

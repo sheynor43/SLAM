@@ -287,6 +287,20 @@ pub fn write_clock(out: &mut impl std::fmt::Write, ms: f64, millis: bool) -> std
     }
 }
 
+/// The bottom bar's sizes, the song select footer's in 1080p pixels (ADR-0175, ADR-0249):
+/// height, button height, margin, gap, and the widths of Back, Retry, Watch replay and
+/// Export (room for the Russian labels at the footer's text size).
+pub const FOOTER_HEIGHT: f32 = 64.0;
+pub const FOOTER_BUTTON: f32 = 42.0;
+pub const FOOTER_PAD: f32 = 22.0;
+pub const FOOTER_GAP: f32 = 10.0;
+pub const FOOTER_WIDTHS: [f32; BarButton::COUNT] = [86.0, 130.0, 170.0, 130.0];
+/// The footer's corner radius, 1080p pixels.
+pub const FOOTER_RADIUS: f32 = 10.0;
+
+/// How much quicker the cards rise on a saved score opened from the list (ADR-0249).
+const VIEWED_PACE: f32 = 0.6;
+
 /// Where the entrance is (ADR-0248): every part 0..=1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Entrance {
@@ -310,17 +324,25 @@ impl Entrance {
     };
 
     /// The entrance `now_ns`, the screen having come in at `since_ns`. `skipped` (any
-    /// press) puts everything in place.
-    pub fn at(since_ns: u64, now_ns: u64, skipped: bool, theme: &Theme) -> Entrance {
+    /// press) puts everything in place; `viewed` (a saved score opened from the list) puts
+    /// the rank, the ring and the numbers in place and leaves the cards their rise.
+    pub fn at(since_ns: u64, now_ns: u64, skipped: bool, viewed: bool, theme: &Theme) -> Entrance {
         if skipped {
             return Entrance::DONE;
         }
         let ns = |ms: f32| Theme::ns(ms);
         let after = |delay: f32| since_ns.saturating_add(ns(delay));
         let mut cards = [0.0; Card::COUNT];
+        // A saved score opened from the list has only its cards to bring in: they come
+        // quicker, so the screen is there as soon as it opened.
+        let pace = if viewed { VIEWED_PACE } else { 1.0 };
         for (i, card) in cards.iter_mut().enumerate() {
             let delay = theme.results_card_delay_ms + theme.results_card_stagger_ms * i as f32;
-            *card = progress(after(delay), now_ns, ns(theme.results_card_ms));
+            *card = progress(
+                after(delay * pace),
+                now_ns,
+                ns(theme.results_card_ms * pace),
+            );
         }
         let fill = progress(
             after(theme.results_fill_delay_ms),
@@ -335,6 +357,12 @@ impl Entrance {
             ns(theme.results_flash_ms),
         );
         let flash = if flash_t <= 0.0 { 0.0 } else { 1.0 - flash_t };
+        if viewed {
+            return Entrance {
+                cards,
+                ..Entrance::DONE
+            };
+        }
         Entrance {
             cards,
             fill: ease_out_cubic(fill),
@@ -433,14 +461,26 @@ pub fn mockup_scale(width: f32, height: f32, theme: &Theme) -> f32 {
     (height / 1080.0).min(width / 1920.0) * theme.ui_scale
 }
 
+/// The band the top bar takes over screen B when it stays there, in pixels (ADR-0249).
+pub fn toolbar_band(height: f32, theme: &Theme) -> f32 {
+    if theme.results_toolbar {
+        theme.toolbar_extent() * theme.scale(height)
+    } else {
+        0.0
+    }
+}
+
 impl BoardLayout {
     pub fn new(width: f32, height: f32, theme: &Theme) -> BoardLayout {
         let s = mockup_scale(width, height, theme);
         let margin = 40.0 * s;
         let gap = 18.0 * s;
-        let bar_h = 76.0 * s;
-        // A window taller than the mockup's shape keeps the cards in the middle.
-        let top = margin + ((height - 1080.0 * s) / 2.0).max(0.0);
+        // The bar along the bottom is the song select's footer (ADR-0249): its height, the
+        // buttons' height, margins and gaps, in the same 1080p pixels.
+        let bar_h = FOOTER_HEIGHT * s;
+        // A window taller than the mockup's shape keeps the cards in the middle; the top bar,
+        // when it stays over the screen, keeps its band (ADR-0249).
+        let top = margin + ((height - 1080.0 * s) / 2.0).max(0.0) + toolbar_band(height, theme);
         let left_w = (600.0 * s).min(width * 0.36);
         let side_w = ((width - 2.0 * margin - left_w - 2.0 * gap) / 2.0).max(0.0);
         let x1 = margin + left_w + gap;
@@ -480,18 +520,16 @@ impl BoardLayout {
             width,
             height: bar_h,
         };
-        let button_h = 42.0 * s;
-        // Room for the longest labels (Russian) at the bar's text size.
-        let widths = [136.0, 176.0, 262.0, 206.0];
-        let mut x = 30.0 * s;
-        let buttons = widths.map(|w| {
+        let button_h = FOOTER_BUTTON * s;
+        let mut x = FOOTER_PAD * s;
+        let buttons = FOOTER_WIDTHS.map(|w| {
             let r = Rect {
                 x,
                 y: bar.y + (bar_h - button_h) / 2.0,
                 width: w * s,
                 height: button_h,
             };
-            x += (w + 10.0) * s;
+            x += (w + FOOTER_GAP) * s;
             r
         });
         let pad_x = 22.0 * s;

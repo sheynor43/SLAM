@@ -28,11 +28,11 @@ pub const SONG_SELECT_TO_PLAY_MS: f32 = 450.0;
 pub const PLAY_TO_RESULTS_MS: f32 = 600.0;
 /// The results opened from the song select (a local score) and closed again, to the song
 /// select or to the next play (ADR-0249).
-pub const SONG_SELECT_TO_RESULTS_MS: f32 = 650.0;
-pub const RESULTS_AWAY_MS: f32 = 560.0;
+pub const SONG_SELECT_TO_RESULTS_MS: f32 = 420.0;
+pub const RESULTS_AWAY_MS: f32 = 380.0;
 /// The player left a play from its menu: the play goes to black, then the song select
 /// comes back in (ADR-0249).
-pub const PLAY_AWAY_MS: f32 = 750.0;
+pub const PLAY_AWAY_MS: f32 = 500.0;
 
 /// Progress of a part of a storyboard that starts at `start_ms` and lasts `length_ms`, at
 /// `now_ms` into it: 0 before, 1 after, linear in between.
@@ -283,7 +283,7 @@ pub fn song_select_frame(stage: crate::screen::Stage) -> [PartPose; 3] {
 }
 
 /// Where the song select starts coming back in, of the storyboard back to it.
-const BACK_START: f32 = 0.35;
+const BACK_START: f32 = 0.3;
 
 /// How opaque the song select's background is coming back over a play or results that
 /// went (ADR-0249): out of their black, as its panels come in.

@@ -793,11 +793,15 @@ impl BoardView {
             let f = face(super::board::text(17.0) * s, heavy);
             self.ts.lay_out_face(rank, f);
         }
+        // The bar's labels are the song select footer's (ADR-0249).
+        // The theme's footer size is in 768-high units: the board works in 1080p pixels.
+        let footer = self.theme.song_mock.button_font * 1080.0 / 768.0;
         for line in &mut self.buttons {
-            let f = face(super::board::text(15.0) * s, semi);
+            let f = face(footer * s, semi);
             self.ts.lay_out_face(line, f);
         }
-        face!(self.retry_key, 11.5, semi);
+        let f = face(12.5 * s, regular);
+        self.ts.lay_out_face(&mut self.retry_key, f);
         face!(self.notice, 13.5, semi);
     }
 
@@ -1616,9 +1620,17 @@ impl BoardView {
         let s = pen.s;
         let t = *pen.theme;
         let hover = &motion.bar_hover;
-        pen.rect(&layout.bar, t.bg[0], 0.0);
-        let icons = [Icon::ChevronLeft, Icon::Reset, Icon::Play, Icon::Export];
+        // The song select's footer (ADR-0175, ADR-0249): the bar in the screen's darkest
+        // fill with its shadow above; Back a chevron and its word with a fill only under the
+        // pointer, the others flat buttons with their key hint where they have one.
+        pen.panel(&layout.bar, t.bg[0], 0.0);
         let exportable = detail.is_some_and(|d| d.replay_saved);
+        let mix = |a: Color, b: Color, k: f32| Color {
+            r: a.r + (b.r - a.r) * k,
+            g: a.g + (b.g - a.g) * k,
+            b: a.b + (b.b - a.b) * k,
+            a: a.a + (b.a - a.a) * k,
+        };
         for button in BarButton::ALL {
             let i = button as usize;
             let r = layout.buttons[i];
@@ -1627,49 +1639,57 @@ impl BoardView {
                 BarButton::Export => exportable,
                 _ => true,
             };
-            let primary = button == BarButton::Retry;
-            let base = if primary {
-                t.primary
-            } else {
-                faded(t.bg[3], 0.92)
-            };
             let press = if enabled { motion.bar_press[i] } else { 0.0 };
+            let hot = if enabled { hover[i].max(press) } else { 0.0 };
             let first = (pen.shapes.len(), pen.text.len());
-            let lit = (hover[i] * 0.12 + press * 0.08) * if enabled { 1.0 } else { 0.0 };
-            let fill = Color {
-                r: base.r + (1.0 - base.r) * lit,
-                g: base.g + (1.0 - base.g) * lit,
-                b: base.b + (1.0 - base.b) * lit,
-                a: base.a,
-            };
-            pen.rect(&r, fill, 10.0);
-            let ink = if primary {
-                t.bg[0]
-            } else if enabled {
-                t.text
-            } else {
+            let mut fill = mix(t.bg[3], t.bg[4], hot);
+            if button == BarButton::Back {
+                fill.a *= hot;
+            }
+            pen.rect(&r, fill, super::board::FOOTER_RADIUS);
+            let ink = if !enabled {
                 faded(t.text, 0.42)
+            } else if button == BarButton::Back {
+                faded(t.text, 0.65 + 0.35 * hover[i])
+            } else {
+                t.text
             };
             let cy = r.y + r.height / 2.0;
-            let icon_x = r.x + 16.0 * s + 9.0 * s;
-            pen.icon(icons[i], [icon_x, cy], 18.0 * s, ink);
-            pen.left(&self.buttons[i], r.x + 16.0 * s + 26.0 * s, cy, ink);
-            if primary && t.hotkey_hints {
-                let kx = r.x + 16.0 * s + 26.0 * s + self.buttons[i].layout.width() + 8.0 * s;
-                let key = Rect {
-                    x: kx,
-                    y: cy - 9.0 * s,
-                    width: self.retry_key.layout.width() + 10.0 * s,
-                    height: 18.0 * s,
+            let label = &self.buttons[i];
+            if button == BarButton::Back {
+                let side = r.height * 0.42;
+                let total = side + 4.0 * s + label.layout.width();
+                let x = r.x + (r.width - total) / 2.0;
+                pen.icon(Icon::ChevronLeft, [x + side / 2.0, cy], side, ink);
+                pen.left(label, x + side + 4.0 * s, cy, ink);
+            } else {
+                let hinted = button == BarButton::Retry && t.hotkey_hints;
+                let chip_w = self.retry_key.layout.width() + 10.0 * s;
+                let (hint, gap) = if hinted {
+                    (chip_w, 8.0 * s)
+                } else {
+                    (0.0, 0.0)
                 };
-                pen.rect(&key, faded(ink, 0.25), 4.0);
-                pen.centred(&self.retry_key, key.centre(), faded(ink, 0.85));
+                let total = label.layout.width() + gap + hint;
+                let x = r.x + (r.width - total) / 2.0;
+                pen.left(label, x, cy, ink);
+                if hinted {
+                    let h = self.retry_key.layout.height() + 4.0 * s;
+                    let key = Rect {
+                        x: x + label.layout.width() + gap,
+                        y: cy - h / 2.0,
+                        width: chip_w,
+                        height: h,
+                    };
+                    pen.rect(&key, t.bg[4], 4.0);
+                    pen.left(&self.retry_key, key.x + 5.0 * s, cy, faded(t.text, 0.42));
+                }
             }
-            // A press sinks the button a little (as the song select's footer).
+            // A press pops the button a little larger, as the song select's footer does.
             if press > 0.0 {
                 let map = slam_render::sprite::Affine::about(
                     r.centre(),
-                    1.0 - 0.05 * press,
+                    1.0 + t.footer_pop * press,
                     0.0,
                     [0.0, 0.0],
                 );

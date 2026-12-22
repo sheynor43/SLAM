@@ -111,14 +111,24 @@ impl ShellState {
         })
     }
 
+    /// Whether the toolbar stays over the results: by the setting and the look shown
+    /// (ADR-0249).
+    fn results_toolbar(&self) -> bool {
+        self.live_settings()
+            .general
+            .results_toolbar
+            .shown(self.ranking_art.is_some())
+    }
+
     /// Whether this screen can show the toolbar: on the song select and the main menu, not in
-    /// the play and not on the results (ADR-0178). Over the intro it comes in when the
+    /// the play, and on the results as [`Self::results_toolbar`] says (ADR-0178, ADR-0249). Over the intro it comes in when the
     /// black starts to fade, with the menu, so it is there as the menu is.
     pub(super) fn toolbar_available(&self, now_ns: u64) -> bool {
-        let screen = !matches!(
-            self.stack.top(),
-            AppScreen::Play(_) | AppScreen::Results(_) | AppScreen::Loader(_)
-        );
+        let screen = match self.stack.top() {
+            AppScreen::Play(_) | AppScreen::Loader(_) => false,
+            AppScreen::Results(_) => self.results_toolbar(),
+            _ => true,
+        };
         let revealed = match &self.intro {
             Some(intro) => intro.reveal_at().is_some_and(|at| now_ns >= at),
             None => true,
@@ -184,11 +194,10 @@ impl ShellState {
             .layers(now_ns)
             .iter()
             .flatten()
-            .filter(|(screen, _)| {
-                !matches!(
-                    screen,
-                    AppScreen::Play(_) | AppScreen::Results(_) | AppScreen::Loader(_)
-                )
+            .filter(|(screen, _)| match screen {
+                AppScreen::Play(_) | AppScreen::Loader(_) => false,
+                AppScreen::Results(_) => self.results_toolbar(),
+                _ => true,
             })
             // A storyboarded screen stays opaque while its parts move: the bar goes with
             // its stage instead (ADR-0236), out as it leaves, in as it comes.
@@ -1051,7 +1060,7 @@ impl ShellState {
             return;
         }
         while self.stack.depth() > 1 && !matches!(self.stack.top(), AppScreen::Play(_)) {
-            if matches!(self.stack.top(), AppScreen::Results(_)) {
+            if matches!(self.stack.top(), AppScreen::Results(results) if !results.viewed()) {
                 self.track_stop = true;
             }
             self.stack.navigate(Nav::Pop, now_ns);

@@ -756,6 +756,9 @@ pub struct ResultsSnapshot {
     pub since_ns: Option<u64>,
     /// A press skipped the entrance.
     pub skipped: bool,
+    /// A saved score opened from the list: its rank, ring and numbers show at once, only
+    /// the cards come in (ADR-0249).
+    pub viewed: bool,
     bar_hover: [Towards; board::BarButton::COUNT],
     /// The miss row of the card under the pointer.
     pub miss_hover: Option<usize>,
@@ -784,6 +787,7 @@ impl ResultsSnapshot {
             detail: None,
             since_ns: None,
             skipped: false,
+            viewed: false,
             bar_hover: [Towards::default(); board::BarButton::COUNT],
             miss_hover: None,
             miss_hover_anim: [Towards::default(); board::MISS_ROWS],
@@ -919,6 +923,7 @@ pub struct Results {
     detail: board::SharedDetail,
     since_ns: Option<u64>,
     skipped: bool,
+    viewed: bool,
     bar_hovered: Option<board::BarButton>,
     bar_hover: [Towards; board::BarButton::COUNT],
     miss_hover: Option<usize>,
@@ -942,6 +947,7 @@ impl Results {
             detail: None,
             since_ns: None,
             skipped: false,
+            viewed: false,
             bar_hovered: None,
             bar_hover: [Towards::default(); board::BarButton::COUNT],
             miss_hover: None,
@@ -956,6 +962,18 @@ impl Results {
     /// Starts the entrance at `now_ns` if it has not started (ADR-0248).
     pub fn start(&mut self, now_ns: u64) {
         self.since_ns.get_or_insert(now_ns);
+    }
+
+    /// Marks the screen as a saved score opened from the list: the rank's entrance (the
+    /// ring filling, the letter dropping, the numbers counting) does not play again, the
+    /// screen shows them as they are (ADR-0249).
+    pub fn view_saved(&mut self) {
+        self.viewed = true;
+    }
+
+    /// Whether this is a saved score opened from the list ([`Results::view_saved`]).
+    pub fn viewed(&self) -> bool {
+        self.viewed
     }
 
     /// The screen B's detail, built by the application (ADR-0248), arrived at `now_ns`:
@@ -1008,6 +1026,7 @@ impl Results {
             detail: self.detail.clone(),
             since_ns: self.since_ns,
             skipped: self.skipped,
+            viewed: self.viewed,
             bar_hover: self.bar_hover,
             miss_hover: self.miss_hover,
             miss_hover_anim: self.miss_hover_anim,
