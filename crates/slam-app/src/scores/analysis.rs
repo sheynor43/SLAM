@@ -36,6 +36,16 @@ pub struct Analysis {
     pub key_counts: [u32; slam_play::key_overlay::SLOTS],
     pub misses: Vec<Miss>,
     pub pp: Option<Performance>,
+    /// The cursor's distance from the centre of the hit circle or slider head at each
+    /// entry of `timings`, in radii (ADR-0248). Absent in older records and when the
+    /// replay's recording overflowed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aim_errors: Option<Vec<f32>>,
+    /// The average spin speed of each spinner in rotations per minute of gameplay time,
+    /// counted while a button is held (ADR-0248). Absent in older records and when the
+    /// replay's recording overflowed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spinner_rpm: Option<Vec<f32>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -128,13 +138,10 @@ impl Analysis {
             slam_osu::statistics::adjusted_display_difficulty(map.difficulty, attempt.mods());
         // The replay's important frames can arrive at earlier times than a preceding frame.
         // Sort once with the same stable ordering used by replay playback.
-        let frames = (!attempt.misses().is_empty())
-            .then(|| {
-                attempt
-                    .frames()
-                    .map(|frames| ReplayInput::new(frames.iter().copied()))
-            })
-            .flatten();
+        let frames = attempt
+            .frames()
+            .map(|frames| ReplayInput::new(frames.iter().copied()));
+        let input = frames.as_ref().map(ReplayInput::frames);
         // Like the rating worker (ADR-0135), a bad map must not take down the loader.
         let pp = match catch_unwind(AssertUnwindSafe(|| {
             performance_from_bytes(
@@ -183,11 +190,87 @@ impl Analysis {
             misses: attempt
                 .misses()
                 .iter()
-                .filter_map(|j| Miss::of(map, j, frames.as_ref().map(ReplayInput::frames), rate))
+                .filter_map(|j| Miss::of(map, j, input, rate))
                 .collect(),
             pp,
+            aim_errors: input.map(|frames| aim_errors(map, attempt.timed_hits(), frames)),
+            spinner_rpm: input.map(|frames| spinner_rpm(map, frames)),
         }
     }
+}
+
+/// The cursor at gameplay time `time`: the last frame at or before it (a press is recorded
+/// on a frame of its own), or the first frame before any.
+fn cursor_at(frames: &[InputFrame], time: f64) -> Option<Vec2> {
+    let at = frames.partition_point(|f| f.time <= time);
+    frames
+        .get(at.saturating_sub(1))
+        .or(frames.first())
+        .map(|f| f.position)
+}
+
+/// Each timed hit's distance from its circle or slider head in radii (ADR-0248).
+fn aim_errors(map: &Beatmap, hits: &[slam_play::TimedHit], frames: &[InputFrame]) -> Vec<f32> {
+    hits.iter()
+        .map(|hit| {
+            let Some(object) = map.hit_objects.get(hit.object.index as usize) else {
+                return f32::NAN;
+            };
+            let (centre, scale) = match (&object.kind, hit.object.nested) {
+                (OsuHitObjectKind::Slider(slider), Some(index)) => {
+                    match slider.nested.get(index as usize) {
+                        Some(part) => (part.stacked_position(), part.defaults.scale),
+                        None => return f32::NAN,
+                    }
+                }
+                _ => (object.stacked_position(), object.defaults.scale),
+            };
+            let radius = OBJECT_RADIUS * scale;
+            match cursor_at(frames, hit.time) {
+                Some(cursor) if radius > 0.0 => (cursor - centre).length() / radius,
+                _ => f32::NAN,
+            }
+        })
+        .collect()
+}
+
+/// Each spinner's average spin speed in rotations per gameplay minute, counting the cursor's
+/// turn about the spinner's centre only while a button is held (ADR-0248).
+fn spinner_rpm(map: &Beatmap, frames: &[InputFrame]) -> Vec<f32> {
+    use std::f32::consts::{PI, TAU};
+    map.hit_objects
+        .iter()
+        .filter(|object| matches!(object.kind, OsuHitObjectKind::Spinner(_)))
+        .map(|object| {
+            let (start, end) = (object.start_time, object.end_time());
+            let duration = end - start;
+            if duration <= 0.0 {
+                return 0.0;
+            }
+            let centre = object.stacked_position();
+            let first = frames.partition_point(|f| f.time < start);
+            let last = frames.partition_point(|f| f.time <= end);
+            let mut turned = 0.0f32;
+            let mut previous: Option<f32> = None;
+            for frame in &frames[first..last] {
+                let held =
+                    frame.actions.contains(Actions::LEFT) || frame.actions.contains(Actions::RIGHT);
+                let offset = frame.position - centre;
+                let angle = offset.y.atan2(offset.x);
+                if let (true, Some(before)) = (held, previous) {
+                    let mut delta = angle - before;
+                    if delta > PI {
+                        delta -= TAU;
+                    } else if delta < -PI {
+                        delta += TAU;
+                    }
+                    turned += delta.abs();
+                }
+                previous = held.then_some(angle);
+            }
+            (f64::from(turned / TAU) / (duration / 60_000.0)) as f32
+        })
+        .collect()
 }
 
 fn progress_bins(bins: [u64; 2]) -> Vec<u8> {
@@ -322,6 +405,80 @@ mod tests {
         assert_eq!(samples[press + 1].actions, 0);
         assert_eq!(samples[press + 1].pressed, 0);
         assert!(trajectory(&[], 500.0, 1.0).is_empty());
+    }
+
+    #[test]
+    fn aim_errors_measure_the_cursor_at_each_hit_in_radii() {
+        let map = Beatmap::decode(
+            b"osu file format v14\n[General]\nMode: 0\n[HitObjects]\n128,192,1000,1,0\n",
+        )
+        .unwrap();
+        let radius = OBJECT_RADIUS * map.hit_objects[0].defaults.scale;
+        let frames = [
+            InputFrame {
+                time: 900.0,
+                position: Vec2::new(0.0, 0.0),
+                actions: Actions::NONE,
+            },
+            InputFrame {
+                time: 1010.0,
+                position: Vec2::new(128.0 + radius / 2.0, 192.0),
+                actions: Actions::LEFT,
+            },
+            InputFrame {
+                time: 1020.0,
+                position: Vec2::new(300.0, 300.0),
+                actions: Actions::LEFT,
+            },
+        ];
+        let hit = slam_play::TimedHit {
+            time: 1010.0,
+            offset: 10.0,
+            object: ObjectRef {
+                index: 0,
+                nested: None,
+            },
+        };
+        let errors = aim_errors(&map, &[hit], &frames);
+        assert_eq!(errors.len(), 1);
+        assert!((errors[0] - 0.5).abs() < 1e-4, "{errors:?}");
+        // An object the map does not have reads as unknown, not as a perfect hit.
+        let lost = slam_play::TimedHit {
+            object: ObjectRef {
+                index: 7,
+                nested: None,
+            },
+            ..hit
+        };
+        assert!(aim_errors(&map, &[lost], &frames)[0].is_nan());
+    }
+
+    #[test]
+    fn spinner_speed_counts_the_turn_while_a_button_is_held() {
+        let map = Beatmap::decode(
+            b"osu file format v14\n[General]\nMode: 0\n[HitObjects]\n256,192,1000,12,0,2000\n",
+        )
+        .unwrap();
+        // One turn every 100 ms (600 rpm), held for the first half only.
+        let frames: Vec<_> = (0..=100)
+            .map(|i| {
+                let time = 1000.0 + f64::from(i) * 10.0;
+                let angle = std::f32::consts::TAU * i as f32 / 10.0;
+                InputFrame {
+                    time,
+                    position: Vec2::new(256.0 + 50.0 * angle.cos(), 192.0 + 50.0 * angle.sin()),
+                    actions: if i <= 50 {
+                        Actions::LEFT
+                    } else {
+                        Actions::NONE
+                    },
+                }
+            })
+            .collect();
+        let rpm = spinner_rpm(&map, &frames);
+        assert_eq!(rpm.len(), 1);
+        // Five turns in the spinner's second.
+        assert!((rpm[0] - 300.0).abs() < 1.0, "{rpm:?}");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Timing and miss samples handed to the loader with a finished attempt (ADR-0247).
 
-use slam_osu::judgement::{HitResult, Judgement};
+use slam_osu::judgement::{HitResult, Judgement, ObjectRef};
 
 /// The first counted misses whose input is kept for detailed analysis.
 pub const MAX_MISSES: usize = 100;
@@ -12,6 +12,9 @@ pub struct TimedHit {
     pub time: f64,
     /// Hit error in gameplay milliseconds, negative when early.
     pub offset: f64,
+    /// The circle or slider head that was hit (ADR-0248: the loader measures the cursor's
+    /// distance from it).
+    pub object: ObjectRef,
 }
 
 #[derive(Debug)]
@@ -52,6 +55,7 @@ impl AttemptTrace {
                 self.hits.push(TimedHit {
                     time: judgement.time,
                     offset,
+                    object: judgement.object,
                 });
             }
         }
@@ -86,7 +90,6 @@ impl AttemptTrace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use slam_osu::judgement::ObjectRef;
 
     #[test]
     fn trace_keeps_the_first_misses_and_reuses_its_buffers() {
@@ -132,6 +135,14 @@ mod tests {
             keeps_combo: false,
         };
         trace.apply(&judgement, None, true, (0.0, 100.0));
+        // A timed hit remembers its object for the aim error (ADR-0248).
+        let mut head = judgement;
+        head.result = HitResult::Great;
+        head.max_result = HitResult::Great;
+        let mut trace_hits = AttemptTrace::new(1);
+        trace_hits.apply(&head, Some(-3.0), false, (0.0, 100.0));
+        assert_eq!(trace_hits.hits[0].object, head.object);
+        assert_eq!(trace_hits.hits[0].offset, -3.0);
         judgement.result = HitResult::IgnoreMiss;
         judgement.max_result = HitResult::SliderTailHit;
         trace.apply(&judgement, None, false, (0.0, 100.0));
