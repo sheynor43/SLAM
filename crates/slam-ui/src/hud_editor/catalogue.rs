@@ -42,6 +42,8 @@ pub(crate) enum Sample {
     Bar,
     Pie,
     Meter,
+    /// A disc with a cross.
+    Aim,
     Box,
 }
 
@@ -79,7 +81,7 @@ macro_rules! component {
 
 /// Every component that can be added, in the list's order. A kind with styles has its plain
 /// one before the styled.
-pub const CATALOGUE: [Component; 19] = [
+pub const CATALOGUE: [Component; 21] = [
     component!(
         Is::Kind("score"),
         Counters,
@@ -100,6 +102,13 @@ pub const CATALOGUE: [Component; 19] = [
         "combo",
         "skin-digits",
         Sample::Text("432x")
+    ),
+    component!(
+        Is::Class("osu.Game.Screens.Play.HUD.LongestComboCounter"),
+        Counters,
+        "longest-combo",
+        "text",
+        Sample::Text("987x")
     ),
     component!(
         Is::Kind("pp_counter"),
@@ -178,6 +187,13 @@ pub const CATALOGUE: [Component; 19] = [
         "hit-error",
         "skin",
         Sample::Meter
+    ),
+    component!(
+        Is::Class("osu.Game.Rulesets.Osu.HUD.AimErrorMeter"),
+        Scales,
+        "aim-error",
+        "disc",
+        Sample::Aim
     ),
     component!(
         Is::Class("osu.Game.Skinning.Components.TextElement"),
@@ -541,6 +557,51 @@ const BAR_METER: [Setting; 5] = [
         choice(&MARKERS, 1),
     ),
 ];
+const CROSSES: [Choice; 2] = [
+    (Key("hud-editor-cross-x"), Int(0)),
+    (Key("hud-editor-cross-plus"), Int(1)),
+];
+const PLACES: [Choice; 2] = [
+    (Key("hud-editor-place-absolute"), Int(0)),
+    (Key("hud-editor-place-normalised"), Int(1)),
+];
+const AIM_METER: [Setting; 5] = [
+    setting(
+        "position_display_style",
+        "hud-editor-setting-place",
+        choice(&PLACES, 0),
+    ),
+    setting(
+        "hit_marker_size",
+        "hud-editor-setting-hit-size",
+        Control::Number {
+            min: 0.0,
+            max: 12.0,
+            step: 1.0,
+            default: 7.0,
+        },
+    ),
+    setting(
+        "hit_marker_style",
+        "hud-editor-setting-hit-style",
+        choice(&CROSSES, 0),
+    ),
+    setting(
+        "average_marker_size",
+        "hud-editor-setting-average-size",
+        Control::Number {
+            min: 7.0,
+            max: 25.0,
+            step: 1.0,
+            default: 12.0,
+        },
+    ),
+    setting(
+        "average_marker_style",
+        "hud-editor-setting-average-style",
+        choice(&CROSSES, 1),
+    ),
+];
 const PROGRESS: [Setting; 3] = [
     setting("show_time", "hud-editor-setting-time", Control::Flag(true)),
     ACCENT,
@@ -571,13 +632,19 @@ pub(crate) fn settings_of(element: &LayoutElement) -> &'static [Setting] {
         (_, "BeatmapAttributeText") => &ATTRIBUTE,
         (_, "JudgementCounterDisplay") => &JUDGEMENTS,
         (_, "BoxElement") => &BOX,
+        (_, "AimErrorMeter") => &AIM_METER,
         (_, "hit_error_meter") if style(element) == "bar" => &BAR_METER,
         (_, "hit_error_meter") => &METER,
         (Is::Styled("song_progress", "argon"), _) => &PROGRESS,
         (Is::Styled("pp_counter", "text"), _)
-        | (_, "unstable_rate" | "BPMCounter" | "ClicksPerSecondCounter" | "DefaultRankDisplay") => {
-            &FONT_ONLY
-        }
+        | (
+            _,
+            "unstable_rate"
+            | "LongestComboCounter"
+            | "BPMCounter"
+            | "ClicksPerSecondCounter"
+            | "DefaultRankDisplay",
+        ) => &FONT_ONLY,
         _ => &[],
     }
 }

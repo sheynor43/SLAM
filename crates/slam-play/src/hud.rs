@@ -31,6 +31,7 @@ use slam_text::{
 };
 use slam_ui::hud_layout::{ComponentKind, LayoutElement, unit_scale};
 
+use crate::aim_error::{AimErrorView, AimLook};
 use crate::circles::SkinSprite;
 use crate::combo_counter::ComboCounter;
 use crate::fps_counter::FpsLabels;
@@ -395,8 +396,16 @@ pub struct DrawnElement {
     pub shows: bool,
 }
 
+/// Whether `kind` is lazer's `AimErrorMeter`, kept under its class.
+fn is_aim_meter(kind: &ComponentKind) -> bool {
+    matches!(kind, ComponentKind::Unknown(name) if name.rsplit('.').next() == Some("AimErrorMeter"))
+}
+
 /// The style a hit error meter element asks for; unknown values give the default.
 fn meter_style(element: &LayoutElement) -> HitErrorStyle {
+    if is_aim_meter(&element.component) {
+        return HitErrorStyle::Aim;
+    }
     match element
         .properties
         .get(METER_STYLE_PROPERTY)
@@ -667,16 +676,22 @@ impl HudView {
                 ComponentKind::SongProgress => Part::SongProgress,
                 ComponentKind::KeyCounter => Part::KeyCounter,
                 ComponentKind::SkipButton => Part::SkipButton,
-                ComponentKind::HitErrorMeter if meters.len() < MAX_HIT_ERROR_METERS => {
+                ref kind
+                    if (*kind == ComponentKind::HitErrorMeter || is_aim_meter(kind))
+                        && meters.len() < MAX_HIT_ERROR_METERS =>
+                {
                     meters.push(match meter_style(element) {
                         HitErrorStyle::Bar => HitErrorMeter::Bar(Box::new(
                             HitErrorView::new(setup.windows).with_look(bar_look(element)),
                         )),
+                        HitErrorStyle::Aim => {
+                            HitErrorMeter::Aim(Box::new(AimErrorView::new(AimLook::of(element))))
+                        }
                         style => HitErrorMeter::new(style, setup.windows),
                     });
                     Part::Meter(meters.len() - 1)
                 }
-                ComponentKind::HitErrorMeter => {
+                ref kind if *kind == ComponentKind::HitErrorMeter || is_aim_meter(kind) => {
                     tracing::warn!(
                         "HUD layout has more than {MAX_HIT_ERROR_METERS} hit error meters; the rest are left out"
                     );
@@ -931,7 +946,12 @@ impl HudView {
     pub fn animate(&mut self, snapshot: &PlaySnapshot, now_ns: u64) {
         let time = snapshot.time_at(now_ns);
         for meter in &mut self.meters {
-            meter.update(&snapshot.hit_errors, snapshot.restarts, time);
+            meter.update(
+                &snapshot.hit_errors,
+                &snapshot.aim_errors,
+                snapshot.restarts,
+                time,
+            );
         }
         let (progress, intro) = self.song_progress.at(time);
         let progress = if intro { 0.0 } else { progress };
@@ -1455,11 +1475,7 @@ impl HudView {
                     if alpha <= 0.0 {
                         continue;
                     }
-                    // The map to the window only turns and scales.
-                    // Lazer's edges take the mean of the two axes (`sh_Masking.h`).
-                    let shrunk = |x: f32, y: f32| x.hypot(y).max(1e-3).recip();
-                    let pixel = (shrunk(map.a, map.b) + shrunk(map.c, map.d)) / 2.0;
-                    self.meters[i].push(batch, scale, pixel, time, textures);
+                    self.meters[i].push(batch, scale, &map, time, textures);
                 }
                 _ => continue,
             }
@@ -1818,6 +1834,7 @@ mod tests {
             disc: white(),
             gradient: white(),
             triangle: white(),
+            outline: white(),
         }
     }
 
@@ -2097,7 +2114,7 @@ mod tests {
             &HudTextures::default(),
         );
         let mut one = SpriteBatch::with_capacity(MAX_HIT_ERROR_SPRITES);
-        hud.meters()[0].push(&mut one, hud.frame.scale, 1.0, 0.0, &textures);
+        hud.meters()[0].push(&mut one, hud.frame.scale, &Affine::IDENTITY, 0.0, &textures);
         let per_bar = one.len();
         assert!(batch.len() > 2 * per_bar);
         let (left_min, left_max) = bounds(&batch, 0, per_bar);

@@ -25,6 +25,7 @@ use slam_render::image::Image;
 use slam_render::sprite::{Affine, Sprite, SpriteBatch};
 use slam_render::{Blend, Color};
 
+use crate::aim_error::{AimErrorRing, AimErrorView, AimLook, MAX_AIM_METER_SPRITES};
 use crate::circles::{Easing, value_at};
 use crate::legacy_hit_error::{LegacyHitErrorView, MAX_LEGACY_METER_SPRITES};
 use crate::ring::EventRing;
@@ -68,6 +69,11 @@ impl HitErrorTargets {
         }
     }
 
+    /// Whether `judgement` is a circle's or a slider head's.
+    pub fn has_windows(&self, judgement: &Judgement) -> bool {
+        self.targets.offset(judgement).is_some()
+    }
+
     /// What the meter shows of `judgement`, if anything.
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/HitErrorMeters/BarHitErrorMeter.cs (OnNewJudgement)
     pub fn error(&self, judgement: &Judgement) -> Option<HitError> {
@@ -93,6 +99,8 @@ pub enum HitErrorStyle {
     Legacy,
     /// Lazer's `BarHitErrorMeter`: [`HitErrorView`].
     Bar,
+    /// Lazer's `AimErrorMeter`: [`AimErrorView`].
+    Aim,
 }
 
 /// The meter of a play in its style.
@@ -100,6 +108,7 @@ pub enum HitErrorStyle {
 pub enum HitErrorMeter {
     Legacy(Box<LegacyHitErrorView>),
     Bar(Box<HitErrorView>),
+    Aim(Box<AimErrorView>),
 }
 
 impl HitErrorMeter {
@@ -110,6 +119,9 @@ impl HitErrorMeter {
                 HitErrorMeter::Legacy(Box::new(LegacyHitErrorView::new(windows)))
             }
             HitErrorStyle::Bar => HitErrorMeter::Bar(Box::new(HitErrorView::new(windows))),
+            HitErrorStyle::Aim => {
+                HitErrorMeter::Aim(Box::new(AimErrorView::new(AimLook::default())))
+            }
         }
     }
 
@@ -118,6 +130,7 @@ impl HitErrorMeter {
         match self {
             HitErrorMeter::Legacy(view) => view.size(scale),
             HitErrorMeter::Bar(_) => HitErrorView::size(scale),
+            HitErrorMeter::Aim(_) => AimErrorView::size(scale),
         }
     }
 
@@ -125,6 +138,7 @@ impl HitErrorMeter {
         match self {
             HitErrorMeter::Legacy(_) => HitErrorStyle::Legacy,
             HitErrorMeter::Bar(_) => HitErrorStyle::Bar,
+            HitErrorMeter::Aim(_) => HitErrorStyle::Aim,
         }
     }
 
@@ -133,14 +147,16 @@ impl HitErrorMeter {
         match self {
             HitErrorMeter::Legacy(view) => view.clear(),
             HitErrorMeter::Bar(view) => view.clear(),
+            HitErrorMeter::Aim(view) => view.clear(),
         }
     }
 
-    /// Takes the new judgements of `ring` and drops what expired by game `time`.
-    pub fn update(&mut self, ring: &HitErrorRing, restarts: u32, time: f64) {
+    /// Takes the new judgements of `ring`, or of `aim`, and drops what expired by game `time`.
+    pub fn update(&mut self, ring: &HitErrorRing, aim: &AimErrorRing, restarts: u32, time: f64) {
         match self {
             HitErrorMeter::Legacy(view) => view.update(ring, restarts, time),
             HitErrorMeter::Bar(view) => view.update(ring, restarts, time),
+            HitErrorMeter::Aim(view) => view.update(aim, restarts, time),
         }
     }
 
@@ -148,19 +164,25 @@ impl HitErrorMeter {
     /// corner at (0, 0), at `scale` window pixels per lazer HUD pixel. Allocation-free once
     /// `batch` has room for [`MAX_HIT_ERROR_SPRITES`].
     ///
-    /// `pixel` is the size of a window pixel in the batch's units: the element's own scale
-    /// comes after.
+    /// `map` takes the box to the window after: the element's own scale and turn.
     pub fn push(
         &self,
         batch: &mut SpriteBatch,
         scale: f32,
-        pixel: f32,
+        map: &Affine,
         time: f64,
         textures: &MeterTextures,
     ) {
         match self {
             HitErrorMeter::Legacy(view) => view.push(batch, scale, time, textures),
-            HitErrorMeter::Bar(view) => view.push(batch, scale, pixel, time, textures),
+            HitErrorMeter::Bar(view) => {
+                // The map to the window only turns and scales.
+                // Lazer's edges take the mean of the two axes (`sh_Masking.h`).
+                let shrunk = |x: f32, y: f32| x.hypot(y).max(1e-3).recip();
+                let pixel = (shrunk(map.a, map.b) + shrunk(map.c, map.d)) / 2.0;
+                view.push(batch, scale, pixel, time, textures);
+            }
+            HitErrorMeter::Aim(view) => view.push(batch, scale, map, time, textures),
         }
     }
 }
@@ -243,6 +265,7 @@ pub const MAX_HIT_ERROR_SPRITES: usize = if MAX_METER_SPRITES > MAX_LEGACY_METER
 } else {
     MAX_LEGACY_METER_SPRITES
 };
+const _: () = assert!(MAX_AIM_METER_SPRITES <= MAX_HIT_ERROR_SPRITES);
 
 /// The most judgement lines alive at once; beyond it the oldest goes.
 pub const MAX_LINES: usize = 128;
@@ -272,7 +295,7 @@ const METER_WIDTH: f32 = CHEVRON_SIZE + JUDGEMENT_LINE_WIDTH;
 /// Lazer's HUD pixels per 640x480 screen unit: lazer lays its HUD out in 1024x768.
 pub const LAZER_PIXELS_PER_UNIT: f32 = 1024.0 / 640.0;
 
-const fn hex(rgb: u32) -> Color {
+pub(crate) const fn hex(rgb: u32) -> Color {
     Color::rgb(
         ((rgb >> 16) & 0xff) as f32 / 255.0,
         ((rgb >> 8) & 0xff) as f32 / 255.0,
@@ -455,6 +478,8 @@ pub struct MeterTextures {
     /// A white triangle pointing down, from
     /// [`triangle_image`](crate::legacy_hit_error::triangle_image).
     pub triangle: AtlasRegion,
+    /// The aim meter's border, from [`outline_image`](crate::aim_error::outline_image).
+    pub outline: AtlasRegion,
 }
 
 /// What marks the middle of the bar.

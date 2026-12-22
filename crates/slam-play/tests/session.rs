@@ -752,6 +752,7 @@ fn ticks_and_frames_do_not_allocate() {
         disc: WHITE,
         gradient: WHITE,
         triangle: WHITE,
+        outline: WHITE,
     });
     textures.disc = Some(WHITE);
     let mut batch = SpriteBatch::with_capacity(
@@ -2041,6 +2042,11 @@ fn hits_reach_the_meter_and_a_quick_retry_starts_it_over() {
     let errors: Vec<_> = d.snapshot.hit_errors.since(0).copied().collect();
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert_eq!(errors[0].result, HitResult::Great);
+    // Pressed on the middle.
+    let aims: Vec<_> = d.snapshot.aim_errors.since(0).copied().collect();
+    assert_eq!(aims.len(), 1, "{aims:?}");
+    assert_eq!(aims[0].time, errors[0].time);
+    assert!(aims[0].absolute.iter().all(|v| v.abs() < 0.02), "{aims:?}");
     assert!((errors[0].offset - (errors[0].time - circle.start_time)).abs() < 1e-9);
     // About 10 ms early: pressed between two ticks.
     assert!((-12.0..=-8.0).contains(&errors[0].offset), "{errors:?}");
@@ -2058,6 +2064,7 @@ fn hits_reach_the_meter_and_a_quick_retry_starts_it_over() {
     d.hold(None, GRAVE, 200);
     assert_eq!(d.snapshot.restarts, 1);
     assert_eq!(d.snapshot.hit_errors.since(0).count(), 0);
+    assert_eq!(d.snapshot.aim_errors.since(0).count(), 0);
 }
 
 #[test]
@@ -2794,6 +2801,8 @@ fn a_skinned_hud_animates_and_draws_without_allocating() {
         "DefaultRankDisplay",
         "BPMCounter",
         "ClicksPerSecondCounter",
+        "LongestComboCounter",
+        "AimErrorMeter",
         "BoxElement",
     ]
     .map(|class| ComponentKind::Unknown(format!("osu.Game.{class}")));
@@ -2807,6 +2816,13 @@ fn a_skinned_hud_animates_and_draws_without_allocating() {
     let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
     let mut hud = hud_view(registry, &beatmap(), &layout);
     hud.request_glyphs(&mut glyphs);
+    let meter = slam_play::hit_error::MeterTextures {
+        white: WHITE,
+        disc: WHITE,
+        gradient: WHITE,
+        triangle: WHITE,
+        outline: WHITE,
+    };
     let textures = skinned_hud();
     let mut batch = SpriteBatch::with_capacity(MAX_HUD_SHAPES);
     let mut text = SpriteBatch::with_capacity(hud.max_glyphs());
@@ -2825,6 +2841,7 @@ fn a_skinned_hud_animates_and_draws_without_allocating() {
                 score: i64::from(frame) * 1234,
                 accuracy: 1.0 - f64::from(frame) / 1000.0,
                 combo,
+                max_combo: frame,
                 hits: frame / 3,
                 counts: [frame, frame / 2, frame / 50, frame / 90],
                 rank: {
@@ -2853,10 +2870,23 @@ fn a_skinned_hud_animates_and_draws_without_allocating() {
             if frame == 300 {
                 snapshot.restarts += 1;
             }
+            snapshot.time = f64::from(frame) * 8.0;
+            snapshot.aim_errors.push(slam_play::aim_error::AimError {
+                time: snapshot.time,
+                absolute: [0.1, 0.2],
+                normalised: [0.2, 0.1],
+            });
             hud.update(1280.0, 720.0, &snapshot.hud, 0.0);
             hud.animate(&snapshot, now);
             batch.clear();
-            hud.push_shapes(&mut batch, &snapshot, now, Some(WHITE), None, &textures);
+            hud.push_shapes(
+                &mut batch,
+                &snapshot,
+                now,
+                Some(WHITE),
+                Some(&meter),
+                &textures,
+            );
             most = most.max(batch.len());
             text.clear();
             hud.push_text(&mut text, &snapshot, now, &mut glyphs, &textures);
@@ -4037,6 +4067,7 @@ fn the_hit_error_meter_hides_during_a_spinner_and_keeps_its_lines() {
             disc: WHITE,
             gradient: WHITE,
             triangle: WHITE,
+            outline: WHITE,
         }),
         ..FrameTextures::default()
     };
@@ -4089,6 +4120,7 @@ fn a_layout_with_two_meters_draws_without_allocating() {
         disc: WHITE,
         gradient: WHITE,
         triangle: WHITE,
+        outline: WHITE,
     };
     let mut snapshot = PlaySnapshot {
         skip_available: true,

@@ -440,6 +440,11 @@ fn sample(b: &mut Build<'_>, sample: Sample, r: Rect) {
             b.circle([cx, cy], 14.0 * s, t.text, 2.0 * s);
             b.circle([cx, cy], 8.0 * s, faded(t.text, 0.5), 0.0);
         }
+        Sample::Aim => {
+            b.circle([cx, cy], 14.0 * s, t.text, 2.0 * s);
+            let line = b.line("×", 15.0, 700, r.width);
+            b.centred(line, r, t.info);
+        }
         Sample::Meter => {
             let parts = [t.warning, t.success, t.info, t.success, t.warning];
             for (i, colour) in parts.into_iter().enumerate() {

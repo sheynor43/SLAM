@@ -353,6 +353,7 @@ const fn hex(rgb: u32) -> Color {
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/OsuColour.cs (BlueLighter)
 const BLUE_LIGHTER: Color = hex(0xddffff);
+const YELLOW_LIGHTER: Color = hex(0xffffdd);
 
 /// Lazer's `ScoreRank` on its pill: the letters, the pill's colour and the letters'.
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/OsuColour.cs (ForRank)
@@ -408,6 +409,7 @@ enum Kind {
     Pp,
     Bpm,
     Clicks,
+    LongestCombo,
     Box {
         size: [f32; 2],
         /// Of the shorter side.
@@ -617,6 +619,18 @@ impl InfoElement {
                 runs.push(unit(6.0, "/sec"));
                 Kind::Clicks
             }
+            // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/LongestComboCounter.cs
+            (_, Some("LongestComboCounter")) => {
+                runs.push(Run {
+                    fixed: false,
+                    ..Run::number(20.0, YELLOW_LIGHTER)
+                });
+                for name in ["longest", "combo"] {
+                    let face = Face::Venera;
+                    runs.push(Run::label(face, LAZER_BOLD, 8.0, YELLOW_LIGHTER, name));
+                }
+                Kind::LongestCombo
+            }
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/Components/BoxElement.cs
             (_, Some("BoxElement")) => Kind::Box {
                 size: stored_size(e, [400.0, 80.0]),
@@ -651,8 +665,11 @@ impl InfoElement {
             run.choose_font(chosen, asked, registry);
             let style = run.style(registry, 1.0);
             let ranks = matches!(kind, Kind::Rank { .. });
+            let combo = matches!(kind, Kind::LongestCombo);
             let warm = match &run.fixed_text {
                 Some(text) => text.as_str(),
+                // With a letter, the digits are of another script than alone.
+                None if combo => "0123456789x",
                 None if ranks => "SSABCDF",
                 None => WARM_NUMBER,
             };
@@ -660,6 +677,8 @@ impl InfoElement {
             // The longest text once, so that later ones find room.
             let long = if run.fixed_text.is_some() || ranks {
                 warm
+            } else if combo {
+                "01234567890123456789x"
             } else {
                 "0123456789:-0123456789"
             };
@@ -727,6 +746,9 @@ impl InfoElement {
                 dim(&mut self.runs, values.pp.is_none());
             }
             Kind::Bpm => self.runs[0].set(whole(round_shown(values.bpm) as i64)),
+            Kind::LongestCombo => {
+                self.runs[0].set(number_text(format_args!("{}x", values.max_combo)));
+            }
             Kind::Clicks => self.runs[0].set(whole(i64::from(values.clicks_per_second))),
             Kind::Progress { .. } => {
                 self.progress = progress.0.clamp(0.0, 1.0) as f32;
@@ -824,6 +846,15 @@ impl InfoElement {
                 self.runs[2].at = [x, 16.0 - 3.0 - 6.0];
                 let units = self.runs[1].width().max(self.runs[2].width());
                 [x + units, 16.0]
+            }
+            Kind::LongestCombo => {
+                let x = self.runs[0].width() + UNIT_GAP;
+                self.runs[0].at = [0.0, 0.0];
+                // Two lines ending 3 above the bottom.
+                self.runs[1].at = [x, 20.0 - 3.0 - 16.0];
+                self.runs[2].at = [x, 20.0 - 3.0 - 8.0];
+                let names = self.runs[1].width().max(self.runs[2].width());
+                [x + names, 20.0]
             }
             Kind::Box { size, .. } => *size,
             Kind::Progress {

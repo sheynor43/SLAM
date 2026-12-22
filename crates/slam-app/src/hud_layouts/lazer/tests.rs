@@ -414,3 +414,25 @@ fn the_stable_defaults_go_into_a_skin_without_a_layout() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_aim_meter_goes_to_the_rulesets_section_of_a_file() {
+    let class = "osu.Game.Rulesets.Osu.HUD.AimErrorMeter";
+    let mut meter = LayoutElement::new(
+        ComponentKind::Unknown(class.into()),
+        Anchor::CentreRight,
+        [-10.0, 0.0],
+    );
+    meter
+        .properties
+        .insert("position_display_style".into(), 1.into());
+    let made = super::drawable(&meter).unwrap();
+    assert_eq!(
+        (made.type_name.as_str(), made.section),
+        (class, LazerSection::Osu)
+    );
+    let text = lazer_hud::write(None, &[made]).unwrap();
+    assert!(text.contains("AimErrorMeter, osu.Game.Rulesets.Osu\""));
+    let read = lazer_hud::parse(&text).unwrap();
+    assert_eq!(read.drawables[0].settings["position_display_style"], 1);
+}

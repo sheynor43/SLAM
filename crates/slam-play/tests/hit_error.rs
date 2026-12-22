@@ -329,6 +329,7 @@ fn textures() -> MeterTextures {
         disc: region(DISC),
         gradient: region(GRADIENT),
         triangle: region(DISC),
+        outline: region(DISC),
     }
 }
 

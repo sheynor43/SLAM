@@ -498,6 +498,7 @@ impl ShellState {
             ScreenEvent::Delete(i) => {
                 let id = self.layouts.entries.get(i)?.id.clone();
                 self.layouts.deleting = Some(id.clone());
+                self.forget_copied(&id);
                 self.layouts_link.send(Request::Delete(id));
             }
         }
@@ -624,6 +625,9 @@ impl ShellState {
                     if let AppScreen::HudEditor(screen) = self.stack.top_mut() {
                         screen.action_failed();
                     }
+                }
+                Reply::Brought { id, number, folder } => {
+                    self.editor_brought(&id, number, folder);
                 }
                 Reply::Sprites { id, number, folder } => {
                     self.editor_sprites(&id, number, folder);

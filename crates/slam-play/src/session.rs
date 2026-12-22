@@ -35,6 +35,7 @@ use slam_skin::{
 };
 use slam_ui::hud_layout::{ComponentKind, LayoutElement};
 
+use crate::aim_error::{AimErrorRing, AimErrorTargets, outline_image};
 use crate::attempt_trace::{AttemptTrace, TimedHit};
 use crate::auto::{AutoInput, AutoMode};
 use crate::circles::{
@@ -164,6 +165,8 @@ pub struct HudValues {
     pub accuracy: f64,
     /// Current combo (`Combo`).
     pub combo: u32,
+    /// The highest combo so far (`HighestCombo`).
+    pub max_combo: u32,
     /// Judgements that are hits, ignored hits aside: each flashes the health bar's marker
     /// (`HealthDisplay.onNewJudgement`).
     pub hits: u32,
@@ -201,6 +204,7 @@ impl Default for HudValues {
             score: 0,
             accuracy: 1.0,
             combo: 0,
+            max_combo: 0,
             hits: 0,
             counts: [0; 4],
             rank: ScoreRank::X,
@@ -220,6 +224,7 @@ impl HudValues {
             score: score.total_score(),
             accuracy: score.accuracy(),
             combo: score.statistics().combo,
+            max_combo: score.statistics().max_combo,
             hits: hits(score.statistics()),
             counts: [
                 HitResult::Great,
@@ -475,6 +480,8 @@ pub struct PlaySnapshot {
     pub judgements: JudgementRing,
     /// The judgements the hit error meter shows.
     pub hit_errors: HitErrorRing,
+    /// Where the circles were hit, for the aim meter.
+    pub aim_errors: AimErrorRing,
     /// Whether the intro can be skipped now.
     pub skip_available: bool,
     /// Engine time the player's skip was pressed while its dip runs (ADR-0160).
@@ -546,6 +553,7 @@ impl Default for PlaySnapshot {
             combo_bursts: ComboBursts::default(),
             judgements: JudgementRing::default(),
             hit_errors: HitErrorRing::default(),
+            aim_errors: AimErrorRing::default(),
             skip_available: false,
             skip_dip_ns: None,
             skip_progress: 0.0,
@@ -685,6 +693,8 @@ pub struct PlaySession {
     hit_error_targets: HitErrorTargets,
     /// The judgements the meter showed, for the draw side; kept across restarts.
     hit_errors: HitErrorRing,
+    aim_targets: AimErrorTargets,
+    aim_errors: AimErrorRing,
     /// The hit errors the play counts, for the results (ADR-0074).
     hit_events: HitEvents,
     attempt_trace: AttemptTrace,
@@ -903,7 +913,9 @@ impl PlaySession {
             shakes: ObjectShakes::default(),
             popups_seen: 0,
             hit_error_targets: HitErrorTargets::new(beatmap),
+            aim_targets: AimErrorTargets::new(beatmap),
             hit_errors: HitErrorRing::default(),
+            aim_errors: AimErrorRing::default(),
             hit_events: HitEvents::new(beatmap, mods.true_gameplay_rate()),
             attempt_trace,
             health,
@@ -1604,6 +1616,13 @@ impl PlaySession {
             if let Some(error) = self.hit_error_targets.error(judgement) {
                 self.hit_errors.push(error);
             }
+            let press = self.rules.closest_press(judgement.object.index);
+            if let Some(error) = self
+                .aim_targets
+                .error(judgement, &self.hit_error_targets, press)
+            {
+                self.aim_errors.push(error);
+            }
         }
         self.popups_seen = self.log.events().len();
         // Per step, as lazer's frame-stable processors: drain, then the step's judgements.
@@ -2087,6 +2106,8 @@ impl PlaySession {
         self.popups.restart();
         self.shakes.clear();
         self.hit_errors.restart();
+        self.aim_errors.restart();
+        self.aim_targets.restart();
         self.hit_events.restart();
         self.failed_at = None;
         self.last_pause_time = None;
@@ -2202,6 +2223,7 @@ impl PlaySession {
         snapshot.ripples.clone_from(&self.ripples);
         snapshot.combo_bursts = self.sounds.combo_bursts();
         snapshot.hit_errors.clone_from(&self.hit_errors);
+        snapshot.aim_errors.clone_from(&self.aim_errors);
         snapshot.circles.clear();
         snapshot.sliders.clear();
         snapshot.spinners.clear();
@@ -2269,6 +2291,7 @@ impl PlaySession {
         snapshot.ripples.clone_from(&self.ripples);
         snapshot.combo_bursts = self.sounds.combo_bursts();
         snapshot.hit_errors.clone_from(&self.hit_errors);
+        snapshot.aim_errors.clone_from(&self.aim_errors);
         snapshot.circles.capture(&self.rules);
         snapshot.sliders.capture(&self.rules);
         snapshot.spinners.capture(&self.rules, &self.spm);
@@ -2553,6 +2576,7 @@ pub struct PlayTextures {
     disc: TextureHandle,
     gradient: TextureHandle,
     triangle: TextureHandle,
+    outline: TextureHandle,
     /// Whether slider heads use `sliderstartcircle` rather than the hit circle's textures.
     head_prefix: bool,
     /// Whether slider tails use `sliderendcircle` rather than the hit circle's textures.
@@ -2802,6 +2826,7 @@ impl PlayTextures {
         let disc = requests.load_pixels(disc_image(), TextureKind::Atlas)?;
         let gradient = requests.load_pixels(gradient_image(), TextureKind::Atlas)?;
         let triangle = requests.load_pixels(triangle_image(), TextureKind::Atlas)?;
+        let outline = requests.load_pixels(outline_image(), TextureKind::Atlas)?;
         let ring = requests.load_pixels(ring_image(), TextureKind::Atlas)?;
         let hud = HudRequests::request(skins, layers, requests, limits)?;
         let mut pause = [None; PAUSE_IMAGES.len()];
@@ -2855,6 +2880,7 @@ impl PlayTextures {
             disc,
             gradient,
             triangle,
+            outline,
             head_prefix,
             tail_prefix,
             ball,
@@ -2902,17 +2928,20 @@ impl PlayTextures {
             TextureState::Ready(disc),
             TextureState::Ready(gradient),
             TextureState::Ready(triangle),
+            TextureState::Ready(outline),
         ) = (
             frame.white,
             uploads.get(self.disc),
             uploads.get(self.gradient),
             uploads.get(self.triangle),
+            uploads.get(self.outline),
         ) {
             frame.meter = Some(MeterTextures {
                 white,
                 disc,
                 gradient,
                 triangle,
+                outline,
             });
         }
         for (requested, element) in self.requested.iter().zip(ELEMENTS) {

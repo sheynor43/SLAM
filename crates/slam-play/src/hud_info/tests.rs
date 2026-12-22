@@ -321,3 +321,19 @@ fn the_players_font_takes_the_place_of_the_stand_in_at_the_same_height() {
         assert!((capitals - 0.69).abs() < 1e-4, "{capitals}");
     }
 }
+
+#[test]
+fn the_longest_combo_has_its_name_in_two_lines() {
+    let mut bench = Bench::new();
+    let mut info = bench.info(&element("LongestComboCounter", json!({})));
+    let values = HudValues {
+        combo: 3,
+        max_combo: 1204,
+        ..HudValues::default()
+    };
+    bench.update(&mut info, &values, 0.0);
+    assert_eq!(shown(&info)[0], "1204x");
+    let [number, longest, combo] = [0, 1, 2].map(|i| info.runs[i].at);
+    assert_eq!(longest[0], number[0] + info.runs[0].width() + UNIT_GAP);
+    assert_eq!([longest[1], combo[1], info.size()[1]], [1.0, 9.0, 20.0]);
+}

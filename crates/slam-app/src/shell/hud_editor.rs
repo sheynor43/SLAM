@@ -63,6 +63,26 @@ pub struct EditorSide {
     of: Option<(u64, u32, u32)>,
     boxes_ns: u64,
     drawn: Option<crate::hud_preview::Drawn>,
+    /// What was copied, with the layout and the skin it is of: it outlives the editor, so
+    /// that elements can be taken to another layout or skin, as in lazer.
+    clipboard: Option<Clipboard>,
+}
+
+#[derive(Debug)]
+struct Clipboard {
+    id: LayoutId,
+    skin: SkinRef,
+    elements: Vec<LayoutElement>,
+}
+
+/// `elements` for another layout: without the sprites and the places of their own.
+fn carried(elements: &[LayoutElement]) -> Vec<LayoutElement> {
+    let mut elements = elements.to_vec();
+    for element in &mut elements {
+        element.sprite = None;
+        crate::hud_layouts::lazer::forget_place(element);
+    }
+    elements
 }
 
 impl EditorSide {
@@ -213,6 +233,7 @@ impl ShellState {
             }
             _ => layout.name,
         };
+        let source_is_own = source == Source::Own;
         let start = EditorStart {
             title,
             source,
@@ -222,6 +243,16 @@ impl ShellState {
         let mut screen = EditorScreen::new(start, now_ns);
         let (skins, shown) = self.skin_choices();
         screen.set_skins(skins, shown);
+        let clipboard = self.editor.clipboard.take();
+        if let Some(c) = &clipboard {
+            // All skins' layouts have one id.
+            let same = c.id == id && (source_is_own || c.skin == skin);
+            let elements = match same {
+                true => c.elements.clone(),
+                false => carried(&c.elements),
+            };
+            screen.set_clipboard(elements, !same);
+        }
         // The picture of the layouts screen flies to the canvas as it is.
         let ready = matches!(self.layouts.preview.stand(), Stand::Ready(_));
         screen.set_picture_ready(ready, 0);
@@ -230,6 +261,7 @@ impl ShellState {
             skin,
             skins: self.rows.skins().len(),
             measure: self.editor.measure.take(),
+            clipboard,
             ..EditorSide::default()
         };
         self.navigate_screens(Nav::Push(AppScreen::HudEditor(Box::new(screen))), now_ns);
@@ -350,6 +382,7 @@ impl ShellState {
         match event {
             EditorEvent::Save(to) => self.save_edited(to),
             EditorEvent::Leave => {
+                self.keep_clipboard();
                 self.ui_sounds.push(crate::menu_sounds::MenuSound::Back);
                 self.navigate_screens(Nav::Pop, now_ns);
                 // The layouts screen shows the layouts as they are now.
@@ -408,10 +441,54 @@ impl ShellState {
                     }
                 }
             }
+            EditorEvent::PastedForeign => self.bring_sprites(),
             EditorEvent::OpenSprites => {
                 if let Some(dir) = self.edited_sprites() {
                     crate::reveal::open_folder(dir);
                 }
+            }
+        }
+    }
+
+    /// Keeps what was copied in the open editor for the next one.
+    fn keep_clipboard(&mut self) {
+        let AppScreen::HudEditor(screen) = self.stack.top() else {
+            return;
+        };
+        let (elements, foreign) = screen.document().clipboard();
+        // Nothing copied here: what came from elsewhere is still that.
+        if elements.is_empty() || foreign {
+            return;
+        }
+        if let Some(id) = self.editor.id.clone() {
+            self.editor.clipboard = Some(Clipboard {
+                id,
+                skin: self.editor.skin.clone(),
+                elements: elements.to_vec(),
+            });
+        }
+    }
+
+    /// Copies the own sprites of the elements just pasted from another layout into this one.
+    /// A built-in layout has no place for them: the skin's show there.
+    fn bring_sprites(&mut self) {
+        let (AppScreen::HudEditor(screen), Some(id), Some(clipboard)) =
+            (self.stack.top(), &self.editor.id, &self.editor.clipboard)
+        else {
+            return;
+        };
+        if id.is_builtin() {
+            return;
+        }
+        let doc = screen.document();
+        for (&index, element) in doc.selected().iter().zip(&clipboard.elements) {
+            if let Some(folder) = &element.sprite {
+                self.layouts_link.send(Request::CopySprites {
+                    id: id.clone(),
+                    number: doc.id(index),
+                    from: clipboard.id.clone(),
+                    folder: folder.clone(),
+                });
             }
         }
     }
@@ -519,6 +596,23 @@ impl ShellState {
             && folder.is_some()
         {
             screen.set_sprites(number, folder);
+        }
+    }
+
+    /// The layouts thread copied the sprites of the pasted element `number`.
+    pub(super) fn editor_brought(&mut self, id: &LayoutId, number: u32, folder: Option<String>) {
+        if self.editor.id.as_ref() == Some(id)
+            && let AppScreen::HudEditor(screen) = self.stack.top_mut()
+            && let Some(folder) = folder
+        {
+            screen.bring_sprites(number, &folder);
+        }
+    }
+
+    /// Layout `id` is being deleted: what was copied in it has no sprites left to bring.
+    pub(super) fn forget_copied(&mut self, id: &LayoutId) {
+        if self.editor.clipboard.as_ref().is_some_and(|c| c.id == *id) {
+            self.editor.clipboard = None;
         }
     }
 

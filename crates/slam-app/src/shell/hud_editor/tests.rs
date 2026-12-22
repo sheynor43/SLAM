@@ -301,3 +301,61 @@ fn another_stretch_keeps_the_layouts_own_sprites() {
     assert_eq!(sprites(&s), own);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn copied_elements_go_to_another_skin_and_layout() {
+    let (mut s, root) = shell("clipboard");
+    open(&mut s, "builtin:stable");
+    save(&mut s, SaveTo::NewLayout("Mine".into()));
+    pump(&mut s, |s| editor(s).title() == "Mine");
+    let count = editor(&s).document().elements().len();
+    let folder = editor(&s).document().elements()[0].sprite.clone();
+    let folder = folder.expect("a new layout has its own sprites");
+    let own = LayoutStore::new(root.join("hud-layouts"));
+    let mine = own.sprites_dir(&LayoutId::parse("mine").unwrap()).unwrap();
+    std::fs::write(mine.join(&folder).join("own.txt"), "mine").unwrap();
+    for key in [EditorKey::SelectAll, EditorKey::Copy] {
+        s.give_editor(EditorInput::Key(key), 0);
+    }
+    s.editor_event(EditorEvent::Leave, 0);
+    // The skin's layout has no place for sprites.
+    open(&mut s, "builtin:skin");
+    let before = editor(&s).document().elements().len();
+    s.give_editor(EditorInput::Key(EditorKey::Paste), 0);
+    let pasted = &editor(&s).document().elements()[before..];
+    assert_eq!(pasted.len(), count);
+    assert!(pasted.iter().all(|e| e.sprite.is_none()));
+    s.editor_event(EditorEvent::Leave, 0);
+    // Another own layout gets copies of them.
+    open(&mut s, "builtin:stable");
+    save(&mut s, SaveTo::NewLayout("Other".into()));
+    pump(&mut s, |s| editor(s).title() == "Other");
+    s.give_editor(EditorInput::Key(EditorKey::Paste), 0);
+    pump(&mut s, |s| {
+        editor(s).document().elements()[count].sprite.is_some()
+    });
+    let new = editor(&s).document().elements()[count]
+        .sprite
+        .clone()
+        .unwrap();
+    pump(&mut s, |s| {
+        let pasted = &editor(s).document().elements()[count..];
+        pasted[0].sprite.is_some()
+            && pasted
+                .iter()
+                .zip(&editor(s).document().elements()[..count])
+                .all(|(p, own)| p.sprite.is_some() == own.sprite.is_some())
+    });
+    // The paste is one step, sprites and all.
+    s.give_editor(EditorInput::Key(EditorKey::Undo), 0);
+    assert_eq!(editor(&s).document().elements().len(), count);
+    s.give_editor(EditorInput::Key(EditorKey::Redo), 0);
+    assert_eq!(
+        editor(&s).document().elements()[count].sprite.as_ref(),
+        Some(&new)
+    );
+    let other = own.sprites_dir(&LayoutId::parse("other").unwrap()).unwrap();
+    let copied = std::fs::read_to_string(other.join(new).join("own.txt"));
+    assert_eq!(copied.unwrap(), "mine");
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -97,7 +97,7 @@ pub(super) fn copy(layout: &mut [LayoutElement], skin: &SkinRef, sprites: &Path)
 }
 
 /// Makes the first of `name`, `name-2`, `name-3`, ... that is not in `sprites` yet.
-fn new_folder(sprites: &Path, name: &str) -> Result<(String, PathBuf)> {
+pub(super) fn new_folder(sprites: &Path, name: &str) -> Result<(String, PathBuf)> {
     io(sprites, std::fs::create_dir_all(sprites))?;
     for n in 1u32.. {
         let folder = if n == 1 {

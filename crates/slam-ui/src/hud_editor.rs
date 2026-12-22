@@ -145,6 +145,8 @@ pub enum EditorEvent {
         own: bool,
     },
     OpenSprites,
+    /// Elements of another layout were pasted and are selected, in the clipboard's order.
+    PastedForeign,
 }
 
 /// Why a save was refused.
@@ -650,6 +652,12 @@ impl EditorScreen {
         &self.state.title
     }
 
+    /// Takes over what was copied in the layout edited before; `foreign`: another one.
+    pub fn set_clipboard(&mut self, elements: Vec<LayoutElement>, foreign: bool) {
+        self.state.doc.set_clipboard(elements, foreign);
+        self.publish();
+    }
+
     pub fn source(&self) -> &Source {
         &self.state.source
     }
@@ -778,6 +786,13 @@ impl EditorScreen {
     /// [`Document::id`] into `folder` of the layout, or dropped them: one step of undo.
     pub fn set_sprites(&mut self, id: u32, folder: Option<String>) {
         self.edit(|doc| doc.set_sprite(id, folder));
+        self.publish();
+    }
+
+    /// The application copied the own sprites of the pasted element with this
+    /// [`Document::id`] into `folder` of the layout.
+    pub fn bring_sprites(&mut self, id: u32, folder: &str) {
+        self.edit(|doc| doc.bring_sprite(id, folder));
         self.publish();
     }
 

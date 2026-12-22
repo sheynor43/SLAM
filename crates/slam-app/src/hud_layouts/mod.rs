@@ -353,6 +353,34 @@ impl LayoutStore {
         Ok(taken.sprite)
     }
 
+    /// Copies the sprite folder `folder` of layout `from` into layout `id`; the folder's name
+    /// there, or `None` when there is none to copy.
+    pub fn copy_sprites(
+        &self,
+        from: &LayoutId,
+        folder: &str,
+        id: &LayoutId,
+    ) -> Result<Option<String>> {
+        let to = self
+            .sprites_dir(id)
+            .ok_or_else(|| StoreError::ReadOnly(id.clone()))?;
+        let source = self.sprites_dir(from).map(|dir| dir.join(folder));
+        // A name with a path in it is not one of a layout's folders.
+        let plain = Path::new(folder).file_name() == Some(folder.as_ref());
+        let Some(source) = source.filter(|dir| {
+            // Not through a link: it leads out of the layout.
+            plain && std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir())
+        }) else {
+            return Ok(None);
+        };
+        let (name, dir) = sprites::new_folder(&to, folder)?;
+        if let Err(e) = copy_tree(&source, &dir) {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
+        Ok(Some(name))
+    }
+
     /// Changes the display name; the id stays.
     pub fn rename(&self, id: &LayoutId, new_name: &str) -> Result<()> {
         if id.is_builtin() {

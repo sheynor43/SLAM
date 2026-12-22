@@ -256,9 +256,25 @@ struct ObjectState {
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/UI/OsuPlayfield.cs (OsuHitObjectLifetimeEntry)
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Objects/Drawables/DrawableHitObject.cs (UpdateState)
     lifetime_end: f64,
+    /// The press nearest to the centre while the circle or slider head could be hit.
+    closest_press: Option<Vec2>,
 }
 
 impl ObjectState {
+    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableHitCircle.cs (HitReceptor.OnPressed, ClosestPressPosition)
+    fn take_press(&mut self, press: Vec2) {
+        let distance = |p: Vec2| {
+            let (dx, dy) = (p.x - self.position.x, p.y - self.position.y);
+            dx * dx + dy * dy
+        };
+        if self
+            .closest_press
+            .is_none_or(|old| distance(press) < distance(old))
+        {
+            self.closest_press = Some(press);
+        }
+    }
+
     /// Whether the object is alive at `time`, as osu-framework's lifetime manager decides.
     fn is_alive(&self, time: f64) -> bool {
         self.lifetime_start <= time && time < self.lifetime_end
@@ -458,6 +474,7 @@ impl OsuRules {
                     hit_state_time: f64::NAN,
                     result: None,
                     lifetime_end: o.end_time() + miss_window,
+                    closest_press: None,
                 }
             })
             .collect();
@@ -552,6 +569,12 @@ impl OsuRules {
             }
         }
         wants
+    }
+
+    /// The press nearest to the centre of circle or slider head `index` while it could be hit
+    /// (lazer's `CursorPositionAtHit` once it is judged), in osu!pixels.
+    pub fn closest_press(&self, index: u32) -> Option<Vec2> {
+        self.objects.get(index as usize)?.closest_press
     }
 
     /// The objects shaken by presses in the last update, in press order.
@@ -781,7 +804,14 @@ impl OsuRules {
                 }
                 Kind::Spinner(_) => false,
             };
-            if !can_be_hit || !hit_area_contains(o.position, o.scale, event.position) {
+            if !can_be_hit {
+                continue;
+            }
+            if !self.blocking_judged(i) {
+                self.objects[i].take_press(event.position);
+            }
+            let o = &self.objects[i];
+            if !hit_area_contains(o.position, o.scale, event.position) {
                 continue;
             }
             match o.kind {
@@ -1052,6 +1082,10 @@ impl OsuRules {
             let blocked = block;
             block = !self.stable_unblocks_next(i);
 
+            if self.is_blocking(i) && !self.blocking_judged(i) {
+                self.objects[i].take_press(event.position);
+            }
+            let o = &self.objects[i];
             let under = hit_area_contains(o.position, o.scale, event.position);
             match self.objects[i].kind {
                 Kind::Circle if under => {
@@ -1168,7 +1202,10 @@ impl OsuRules {
             if !o.is_alive(alive_time) || self.blocking_judged(j) {
                 continue;
             }
-            match o.kind {
+            let kind = o.kind;
+            // `MissForcefully` says no place, only a miss at the window's end does.
+            self.objects[j].closest_press = None;
+            match kind {
                 Kind::Circle => {
                     self.mark_judged(j, time, MISS_LIFETIME);
                     self.record(j, time, HitResult::Miss, HitResult::Great, log);
@@ -1570,6 +1607,83 @@ mod tests {
     }
 
     const TWO_CIRCLES: &str = "100,100,1000,1,0\n300,100,1100,1,0\n";
+
+    #[test]
+    fn the_press_nearest_to_a_circle_is_kept_until_it_is_hit() {
+        for profile in [RulesProfile::Lazer, RulesProfile::Stable] {
+            let map = map(TWO_CIRCLES);
+            let mut rules = OsuRules::for_profile(&map, &ModSet::default(), profile);
+            let mut log = JudgementLog::with_capacity(rules.max_judgements());
+            update_at(&mut rules, &mut log, &map, 0.0, 0, false);
+            let mut press = |time, x: f32| {
+                let position = Vec2::new(x, 100.0);
+                let events = [ActionEvent {
+                    time,
+                    position,
+                    action: Actions::LEFT,
+                    pressed: true,
+                }];
+                let step = StepInput {
+                    time,
+                    position,
+                    held: Actions::NONE,
+                    events: &events,
+                    frame: true,
+                };
+                rules.update(&step, &mut log);
+                [0, 1].map(|i| rules.closest_press(i).map(|p| p.x))
+            };
+            // Beside both, then nearer to the second, then on the first: it takes the press.
+            assert_eq!(
+                press(960.0, 200.0),
+                [Some(200.0), Some(200.0)],
+                "{profile:?}"
+            );
+            assert_eq!(
+                press(970.0, 240.0),
+                [Some(200.0), Some(240.0)],
+                "{profile:?}"
+            );
+            assert_eq!(
+                press(1000.0, 104.0),
+                [Some(104.0), Some(240.0)],
+                "{profile:?}"
+            );
+            // Judged, it takes no more.
+            assert_eq!(
+                press(1001.0, 101.0),
+                [Some(104.0), Some(240.0)],
+                "{profile:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_circle_missed_by_a_hit_on_the_next_has_no_press() {
+        let map = map(TWO_CIRCLES);
+        let mut rules = OsuRules::for_profile(&map, &ModSet::default(), RulesProfile::Lazer);
+        let mut log = JudgementLog::with_capacity(rules.max_judgements());
+        update_at(&mut rules, &mut log, &map, 0.0, 0, false);
+        for (time, x) in [(1000.0, 150.0), (1050.0, 300.0)] {
+            let position = Vec2::new(x, 100.0);
+            let step = StepInput {
+                time,
+                position,
+                held: Actions::NONE,
+                events: &[ActionEvent {
+                    time,
+                    position,
+                    action: Actions::LEFT,
+                    pressed: true,
+                }],
+                frame: true,
+            };
+            rules.update(&step, &mut log);
+        }
+        assert_eq!(results(&log, 0), [(HitResult::Miss, 1050.0)]);
+        assert_eq!(rules.closest_press(0), None);
+        assert_eq!(rules.closest_press(1), Some(Vec2::new(300.0, 100.0)));
+    }
 
     #[test]
     fn stable_profile_options() {

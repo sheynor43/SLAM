@@ -770,7 +770,12 @@ impl EditorScreen {
                 self.state.doc.copy();
                 self.dirty = true;
             }
-            K::Paste => self.edit(|doc| doc.paste()),
+            K::Paste => {
+                self.edit(|doc| doc.paste());
+                if self.state.doc.clipboard().1 {
+                    return Some(EditorEvent::PastedForeign);
+                }
+            }
             K::Clone => self.edit(|doc| doc.duplicate()),
             K::SelectAll => {
                 self.state.doc.select_all();

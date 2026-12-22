@@ -118,6 +118,10 @@ pub struct Document {
     holding: bool,
     drag: Option<Drag>,
     clipboard: Vec<LayoutElement>,
+    /// The ids of the elements copied; empty for those of another layout.
+    clipboard_ids: Vec<u32>,
+    /// Whether `clipboard` came from another layout.
+    clipboard_foreign: bool,
 }
 
 fn add(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
@@ -176,6 +180,8 @@ impl Document {
             saved: Some(0),
             drag: None,
             clipboard: Vec::new(),
+            clipboard_ids: Vec::new(),
+            clipboard_foreign: false,
         }
     }
 
@@ -555,6 +561,27 @@ impl Document {
         take(&mut self.elements, &self.ids);
         if let Some(drag) = &mut self.drag {
             take(&mut drag.elements, &self.ids);
+        }
+        take(&mut self.clipboard, &self.clipboard_ids);
+    }
+
+    /// The sprites of the pasted element with this [`Self::id`] are in `folder` now: part of
+    /// the paste, not a step of undo.
+    pub fn bring_sprite(&mut self, id: u32, folder: &str) {
+        let give = |elements: &mut [LayoutElement], of: &[u32]| {
+            if let Some(i) = of.iter().position(|&i| i == id)
+                && let Some(element) = elements.get_mut(i)
+                && element.sprite.is_none()
+            {
+                element.sprite = Some(folder.to_owned());
+            }
+        };
+        for (state, of) in self.states.iter_mut().zip(&self.id_states) {
+            give(state, of);
+        }
+        give(&mut self.elements, &self.ids);
+        if let Some(drag) = &mut self.drag {
+            give(&mut drag.elements, &self.ids);
         }
     }
 
@@ -1016,7 +1043,21 @@ impl Document {
         if !self.selected.is_empty() {
             let (chosen, _) = self.split();
             self.clipboard = chosen.iter().map(|&i| self.elements[i].clone()).collect();
+            self.clipboard_ids = chosen.iter().map(|&i| self.ids[i]).collect();
+            self.clipboard_foreign = false;
         }
+    }
+
+    /// What was copied, and whether it came from another layout.
+    pub fn clipboard(&self) -> (&[LayoutElement], bool) {
+        (&self.clipboard, self.clipboard_foreign)
+    }
+
+    /// Takes over what was copied in the layout edited before; `foreign`: another one.
+    pub fn set_clipboard(&mut self, elements: Vec<LayoutElement>, foreign: bool) {
+        self.clipboard = elements;
+        self.clipboard_ids.clear();
+        self.clipboard_foreign = foreign;
     }
 
     pub fn cut(&mut self) {

@@ -146,6 +146,7 @@ fn class_of(e: &LayoutElement) -> Option<(&str, LazerSection)> {
         ),
         (K::PpCounter, _) => ("osu.Game.Skinning.LegacyPerformancePointsCounter", Global),
         (K::ModDisplay, _) => ("osu.Game.Screens.Play.HUD.SkinnableModDisplay", Global),
+        (K::Unknown(name), _) if name.starts_with("osu.Game.Rulesets.") => (name, Osu),
         (K::Unknown(name), _) if name.starts_with("osu.Game") => (name, Global),
         _ => return None,
     })
@@ -278,15 +279,20 @@ pub fn save(
     let mut written = elements.to_vec();
     // One left out has no entry any more: the number would name another's.
     for (element, _) in written.iter_mut().zip(&made).filter(|(_, d)| d.is_none()) {
-        if let Some(Value::Object(source)) = element.extra.get_mut(SOURCE) {
-            source.remove("index");
-        }
+        forget_place(element);
     }
     let saved = written.iter_mut().zip(&made).filter(|(_, d)| d.is_some());
     for (((element, _), d), (section, index)) in saved.zip(&drawables).zip(places) {
         note_source(element, &d.type_name, section, Some(index));
     }
     Ok(written)
+}
+
+/// Forgets the place in a lazer file `e` came from, for another file: its class stays.
+pub fn forget_place(e: &mut LayoutElement) {
+    if let Some(Value::Object(source)) = e.extra.get_mut(SOURCE) {
+        source.remove("index");
+    }
 }
 
 /// Notes on `e` where in a lazer file it is.

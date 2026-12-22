@@ -53,6 +53,14 @@ pub enum Request {
     },
     /// Saves the elements edited in the editor.
     Save(Save),
+    /// Copies the sprite folder `folder` of layout `from` into layout `id` for the element
+    /// `number` in the editor.
+    CopySprites {
+        id: LayoutId,
+        number: u32,
+        from: LayoutId,
+        folder: String,
+    },
     /// Copies the skin's sprites of `element`, `number` in the editor, into layout `id`.
     TakeSprites {
         id: LayoutId,
@@ -156,6 +164,12 @@ pub enum Reply {
     SaveFailed,
     /// The disk refused the sprites.
     SpritesFailed,
+    /// The folder of layout `id` that [`Request::CopySprites`] made for element `number`.
+    Brought {
+        id: LayoutId,
+        number: u32,
+        folder: Option<String>,
+    },
     /// The folder of layout `id` that [`Request::TakeSprites`] made for element `number`.
     Sprites {
         id: LayoutId,
@@ -235,6 +249,20 @@ pub fn handle(store: &LayoutStore, request: Request) -> Reply {
                 Err(e) => {
                     failed(&e);
                     Reply::SaveFailed
+                }
+            };
+        }
+        Request::CopySprites {
+            id,
+            number,
+            from,
+            folder,
+        } => {
+            return match store.copy_sprites(&from, &folder, &id) {
+                Ok(folder) => Reply::Brought { id, number, folder },
+                Err(e) => {
+                    failed(&e);
+                    Reply::SpritesFailed
                 }
             };
         }
