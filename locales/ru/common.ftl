@@ -753,8 +753,6 @@ skin-builder-saved = Сохранено как скин «{ $name }»
 skin-builder-save-failed = Не удалось сохранить скин
 hud-layout-builtin-stable = Как в stable
 hud-layout-builtin-skin = Как в лазере
-hud-layout-builtin-lazer = lazer
-hud-layout-builtin-slam = SLAM
 hud-layouts-title = Раскладки HUD
 hud-layouts-activate = Сделать активной
 hud-layouts-duplicate = Дублировать
@@ -1116,7 +1114,7 @@ settings-general-results-toolbar-hint = По виду: над экраном SLA
 settings-skin-profile-hint = Сохранённый набор частей скина, который играет вместо скина.
 settings-skin-hotkeys-scope-hint = Где работают клавиши предыдущего, следующего и случайного скина.
 settings-skin-apply-in-play-hint = Когда идущая игра берёт новый скин.
-settings-skin-hud-layout-hint = Расположение HUD: как в stable, как в лазере (раскладка, сохранённая в скине), встроенные или своё.
+settings-skin-hud-layout-hint = Расположение HUD: как в stable, как в лазере (раскладка, сохранённая в скине) или своё.
 settings-feedback-discord-hint = Показывать в профиле Discord, во что вы играете.
 settings-updates-channel-hint = Предварительные версии выходят раньше и могут быть менее стабильными.
 

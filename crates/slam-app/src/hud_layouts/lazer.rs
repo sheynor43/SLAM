@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use slam_formats::lazer_hud::{self, LazerAnchor, LazerDrawable, LazerHudLayout};
 use slam_ui::hud_layout::{
-    Anchor, Builtin, ComponentKind, HudLayout, LAYOUT_VERSION, LayoutElement,
+    Anchor, Builtin, ComponentKind, HudLayout, LAYOUT_VERSION, LayoutElement, argon_defaults,
 };
 
 use super::package::PackageError;
@@ -191,17 +191,16 @@ impl SkinBase {
     }
 
     /// The default elements of the `global` and the `osu` section. Triangles has no preset
-    /// of its own: the lazer one stands in, with the combo in the `global` section.
+    /// of its own: Argon's stands in, with the combo in the `global` section.
     // From osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/{LegacySkin,ArgonSkin,TrianglesSkin}.cs
     // (GetDrawableComponent), osu.Game.Rulesets.Osu/Skinning/Legacy/OsuLegacySkinTransformer.cs.
     fn defaults(self) -> (Vec<LayoutElement>, Vec<LayoutElement>) {
         use ComponentKind as K;
-        let preset = match self {
-            SkinBase::Legacy => Builtin::Stable,
-            SkinBase::Argon | SkinBase::Triangles => Builtin::Lazer,
+        let layout = match self {
+            SkinBase::Legacy => Builtin::Stable.layout(),
+            SkinBase::Argon | SkinBase::Triangles => argon_defaults(),
         };
-        preset
-            .layout()
+        layout
             .gameplay
             .into_iter()
             .filter(|e| e.component != K::SkipButton)
@@ -227,8 +226,7 @@ pub fn convert(lazer: &LazerHudLayout, base: SkinBase, name: &str) -> HudLayout 
     if !gameplay
         .iter()
         .any(|e| e.component == ComponentKind::SkipButton)
-        && let Some(skip) = Builtin::Lazer
-            .layout()
+        && let Some(skip) = argon_defaults()
             .gameplay
             .into_iter()
             .find(|e| e.component == ComponentKind::SkipButton)

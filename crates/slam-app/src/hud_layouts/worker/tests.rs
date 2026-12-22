@@ -32,12 +32,12 @@ fn a_duplicate_is_listed_and_selected() {
     let reply = handle(
         &store,
         Request::Duplicate {
-            from: id("builtin:lazer"),
+            from: id("builtin:stable"),
             name: "Mine".into(),
             skin: None,
         },
     );
-    assert_eq!(names(&reply), ["stable", "skin", "lazer", "slam", "Mine"]);
+    assert_eq!(names(&reply), ["stable", "skin", "Mine"]);
     let Reply::Listed { select, .. } = reply else {
         unreachable!()
     };
@@ -57,7 +57,7 @@ fn rename_and_delete_answer_with_the_new_list() {
             name: "z".into(),
         },
     );
-    assert_eq!(names(&reply), ["stable", "skin", "lazer", "slam", "b", "z"]);
+    assert_eq!(names(&reply), ["stable", "skin", "b", "z"]);
     assert_eq!(
         handle(
             &store,
@@ -69,10 +69,10 @@ fn rename_and_delete_answer_with_the_new_list() {
         Reply::NameTaken
     );
     let reply = handle(&store, Request::Delete(a.clone()));
-    assert_eq!(names(&reply), ["stable", "skin", "lazer", "slam", "b"]);
+    assert_eq!(names(&reply), ["stable", "skin", "b"]);
     assert_eq!(handle(&store, Request::Delete(a)), Reply::Failed);
     assert_eq!(
-        handle(&store, Request::Delete(id("builtin:slam"))),
+        handle(&store, Request::Delete(id("builtin:stable"))),
         Reply::Failed
     );
     let _ = std::fs::remove_dir_all(&root);
@@ -90,7 +90,7 @@ fn the_thread_answers_in_order() {
     assert!(link.is_running());
     link.send(Request::List);
     link.send(Request::Duplicate {
-        from: id("builtin:slam"),
+        from: id("builtin:stable"),
         name: "Copy".into(),
         skin: None,
     });
@@ -103,8 +103,8 @@ fn the_thread_answers_in_order() {
         }
     }
     assert_eq!(replies.len(), 2);
-    assert_eq!(names(&replies[0]).len(), 4);
-    assert_eq!(names(&replies[1]).len(), 5);
+    assert_eq!(names(&replies[0]).len(), 2);
+    assert_eq!(names(&replies[1]).len(), 3);
     // The first list has no own layouts and the second one copy: two dropdowns, and the
     // newest is the one taken.
     let start = Instant::now();
@@ -132,7 +132,7 @@ fn export_answers_with_the_file() {
     let reply = handle(
         &store,
         Request::Export {
-            id: id("builtin:slam"),
+            id: id("builtin:stable"),
             title: "SLAM".into(),
             skin: None,
         },
@@ -184,9 +184,9 @@ fn a_skin_with_a_lazer_layout_is_offered_and_copied() {
         panic!("not duplicated");
     };
     let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
-    assert_eq!(names, ["stable", "skin", "lazer", "slam", "Cool"]);
+    assert_eq!(names, ["stable", "skin", "Cool"]);
     let copy = select.unwrap();
-    assert_eq!(entries[4].id, copy);
+    assert_eq!(entries[2].id, copy);
     assert_eq!(
         store.load(&copy).unwrap().gameplay,
         crate::hud_layouts::lazer::of_skin(&skin).unwrap().gameplay

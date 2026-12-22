@@ -101,8 +101,7 @@ fn the_skip_button_is_added_once() {
         .filter(|e| e.component == ComponentKind::SkipButton)
         .count();
     assert_eq!(skips, 1);
-    let lazer_skip = Builtin::Lazer
-        .layout()
+    let lazer_skip = argon_defaults()
         .gameplay
         .into_iter()
         .find(|e| e.component == ComponentKind::SkipButton)
@@ -126,7 +125,7 @@ fn unknown_components_are_kept_with_their_type_name() {
     assert!(layout.gameplay.iter().any(|e| e.component
         == ComponentKind::Unknown("osu.Game.Screens.Play.HUD.ArgonWedgePiece".into())));
     let score = first(&layout, &ComponentKind::Score);
-    // Argon's components keep lazer's scale, as in the lazer preset.
+    // Argon's components keep lazer's scale, as in its defaults.
     let lazer = lazer_hud::parse(ARGON).unwrap();
     let source = lazer
         .drawables

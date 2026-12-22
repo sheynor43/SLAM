@@ -542,13 +542,13 @@ mod tests {
             "--time",
             "1",
             "--hud",
-            "builtin:slam",
+            "builtin:skin",
             "--skin",
             "skins/a",
         ]);
         assert_eq!(
             hud.unwrap().shots.settings.hud_layout,
-            slam_ui::hud_layout::Builtin::Slam.layout().gameplay
+            slam_ui::hud_layout::Builtin::Skin.layout().gameplay
         );
         assert!(
             parse(&["map.osu", "--time", "2", "--time", "1"]).is_err(),

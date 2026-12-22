@@ -2277,11 +2277,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_builtin_pause_sections_keep_every_style() {
-        for builtin in [
-            slam_ui::hud_layout::Builtin::Stable,
-            slam_ui::hud_layout::Builtin::Lazer,
-            slam_ui::hud_layout::Builtin::Slam,
-        ] {
+        for builtin in slam_ui::hud_layout::Builtin::ALL {
             let placement = MenuPlacement::from_section(&builtin.layout().pause);
             assert_eq!(placement, MenuPlacement::default());
             for style in [MenuStyle::Slam, MenuStyle::Lazer, MenuStyle::Stable] {

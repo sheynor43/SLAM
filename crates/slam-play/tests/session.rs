@@ -770,7 +770,7 @@ fn ticks_and_frames_do_not_allocate() {
     // The HUD's glyphs are only requested here: without a device they stay pending.
     let registry = Arc::new(FontRegistry::with_builtin());
     let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
-    let lazer = Builtin::Lazer.layout();
+    let lazer = slam_ui::hud_layout::argon_defaults();
     let mut hud = hud_view(registry, &map, &lazer.gameplay);
     hud.request_glyphs(&mut glyphs);
     let mut text = SpriteBatch::with_capacity(256);
@@ -4031,7 +4031,7 @@ fn a_layout_with_two_meters_draws_without_allocating() {
     let registry = Arc::new(FontRegistry::with_builtin());
     let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
     let map = beatmap();
-    let lazer = Builtin::Lazer.layout();
+    let lazer = slam_ui::hud_layout::argon_defaults();
     let mut hud = hud_view(registry, &map, &lazer.gameplay);
     assert_eq!(hud.meters().len(), 2);
     hud.request_glyphs(&mut glyphs);

@@ -78,7 +78,7 @@ fn a_scale_of_one_changes_nothing() {
 fn a_user_layout_is_scaled_in_place() {
     let (store, root) = temp_store("user");
     let id = store
-        .duplicate(&LayoutId::parse("builtin:lazer").unwrap(), "Mine")
+        .duplicate(&LayoutId::parse("builtin:skin").unwrap(), "Mine")
         .unwrap();
     let before = meter_scales(&store.load(&id).unwrap());
     let mut settings = Settings::default();
@@ -127,9 +127,9 @@ fn resolve_falls_back_to_stable() {
     assert_eq!(resolve(Some(&store), "gone"), stable);
     assert_eq!(resolve(Some(&store), "../bad id"), stable);
     assert_eq!(resolve(None, "gone"), stable);
-    assert_eq!(resolve(None, "builtin:lazer"), Builtin::Lazer.layout());
+    assert_eq!(resolve(None, "builtin:skin"), Builtin::Skin.layout());
     let id = store
-        .duplicate(&LayoutId::parse("builtin:slam").unwrap(), "Mine")
+        .duplicate(&LayoutId::parse("builtin:skin").unwrap(), "Mine")
         .unwrap();
     assert_eq!(resolve(Some(&store), id.as_str()).name, "Mine");
     let _ = std::fs::remove_dir_all(&root);

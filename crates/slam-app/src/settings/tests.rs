@@ -284,8 +284,17 @@ fn hud_layout_defaults_to_stable_and_round_trips() {
     let loaded = file::from_toml_str(&text);
     assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
     assert_eq!(loaded.settings, s);
-    let builtin = file::from_toml_str("[hud]\nlayout = \"builtin:lazer\"\n");
-    assert_eq!(builtin.settings.hud.layout, "builtin:lazer");
+    let builtin = file::from_toml_str("[hud]\nlayout = \"builtin:skin\"\n");
+    assert_eq!(builtin.settings.hud.layout, "builtin:skin");
+    // Presets that are gone read as what plays instead (ADR-0252).
+    for (old, now) in [
+        ("builtin:lazer", "builtin:skin"),
+        ("builtin:slam", "builtin:stable"),
+    ] {
+        let loaded = file::from_toml_str(&format!("[hud]\nlayout = \"{old}\"\n"));
+        assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+        assert_eq!(loaded.settings.hud.layout, now);
+    }
 }
 
 #[test]

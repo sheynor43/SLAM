@@ -28,6 +28,11 @@ use super::model::{
 /// the span of design units a whole share maps to in the layout the old positions become.
 const LEGACY_PILL_POSITION: f64 = 0.5;
 const LEGACY_PILL_SPAN: f64 = 640.0;
+/// The ids of presets no longer offered and what plays instead (ADR-0252).
+const RETIRED_LAYOUTS: [(&str, slam_ui::hud_layout::Builtin); 2] = [
+    ("builtin:lazer", slam_ui::hud_layout::Builtin::Skin),
+    ("builtin:slam", slam_ui::hud_layout::Builtin::Stable),
+];
 
 /// The schema version this build writes.
 pub const CURRENT_VERSION: i64 = 2;
@@ -1335,9 +1340,16 @@ fn from_table(mut table: Table) -> Loaded {
         &mut settings.hud.layout,
         |id: &String| match crate::hud_layouts::LayoutId::parse(id) {
             Some(_) => Ok(()),
+            None if RETIRED_LAYOUTS.iter().any(|(old, _)| old == id) => Ok(()),
             None => Err(format!("`{id}` is not a layout id")),
         },
     );
+    if let Some((_, now)) = RETIRED_LAYOUTS
+        .iter()
+        .find(|(old, _)| *old == settings.hud.layout)
+    {
+        settings.hud.layout = now.id().to_owned();
+    }
     cx.unknown(&hud, "hud");
 
     let mut song_select = cx.section(&mut table, "song_select");

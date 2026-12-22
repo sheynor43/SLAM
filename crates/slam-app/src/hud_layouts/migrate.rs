@@ -99,7 +99,7 @@ pub fn migrate_hit_error_scale(
     }
 }
 
-/// The gameplay section of the stable and slam presets before the attached elements of
+/// The gameplay section of the stable preset (and the retired slam one) before the attached elements of
 /// ADR-0112: copies made from them by [`migrate_hit_error_scale`] still have it.
 const PRESET_GAMEPLAY_V1: &str = r#"[
     {"component": "health", "anchor": "top_left", "origin": "top_left", "position": [0, 0]},
@@ -136,8 +136,7 @@ pub fn refresh_migrated_copies(store: &LayoutStore) -> usize {
         if untouched.gameplay != layout.gameplay {
             continue;
         }
-        // The slam preset's gameplay section is the stable one's (a test in `slam-ui` keeps
-        // them the same), so a copy of either takes it.
+        // The retired slam preset had the stable one's gameplay section.
         layout.gameplay = Builtin::Stable.layout().gameplay;
         scale_hit_error_meters(&mut layout, scale);
         match store.save(&entry.id, &layout) {

@@ -745,8 +745,6 @@ skin-builder-saved = Saved as skin “{ $name }”
 skin-builder-save-failed = Could not save the skin
 hud-layout-builtin-stable = As in stable
 hud-layout-builtin-skin = As in lazer
-hud-layout-builtin-lazer = lazer
-hud-layout-builtin-slam = SLAM
 hud-layouts-title = HUD layouts
 hud-layouts-activate = Make active
 hud-layouts-duplicate = Duplicate
@@ -1106,7 +1104,7 @@ settings-general-results-toolbar-hint = By the look: shown over SLAM's screen, h
 settings-skin-profile-hint = A saved set of skin parts, played instead of the skin.
 settings-skin-hotkeys-scope-hint = Where the previous/next/random skin keys work.
 settings-skin-apply-in-play-hint = When a running play takes the new skin.
-settings-skin-hud-layout-hint = Arrangement of the HUD: as in stable, as in lazer (the layout saved in the skin), the built-in ones or your own.
+settings-skin-hud-layout-hint = Arrangement of the HUD: as in stable, as in lazer (the layout saved in the skin) or your own.
 settings-feedback-discord-hint = Show what you play in your Discord profile.
 settings-updates-channel-hint = Pre-releases come earlier and may be less stable.
 

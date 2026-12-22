@@ -266,8 +266,6 @@ pub fn builtin_layout_key(builtin: Builtin) -> &'static str {
     match builtin {
         Builtin::Stable => "hud-layout-builtin-stable",
         Builtin::Skin => "hud-layout-builtin-skin",
-        Builtin::Lazer => "hud-layout-builtin-lazer",
-        Builtin::Slam => "hud-layout-builtin-slam",
     }
 }
 
@@ -5247,21 +5245,21 @@ mod tests {
             RowKind::Button
         );
         // The default is the first built-in.
-        assert_eq!(rows.layout_choice(&s), (6, 0));
+        assert_eq!(rows.layout_choice(&s), (4, 0));
         rows.apply(&mut s, index(Row::HudLayout), RowValue::Choice(1));
         assert_eq!(s.hud.layout, "builtin:skin");
-        assert_eq!(rows.layout_choice(&s), (6, 1));
-        rows.apply(&mut s, index(Row::HudLayout), RowValue::Choice(5));
+        assert_eq!(rows.layout_choice(&s), (4, 1));
+        rows.apply(&mut s, index(Row::HudLayout), RowValue::Choice(3));
         assert_eq!(s.hud.layout, "other");
-        assert_eq!(rows.layout_choice(&s), (6, 5));
+        assert_eq!(rows.layout_choice(&s), (4, 3));
         // Out of range changes nothing.
         rows.apply(&mut s, index(Row::HudLayout), RowValue::Choice(9));
         assert_eq!(s.hud.layout, "other");
         // An id that is not listed shows as the stable layout and stays saved.
         s.hud.layout = "gone".into();
-        assert_eq!(rows.layout_choice(&s), (6, 0));
-        rows.apply(&mut s, index(Row::HudLayout), RowValue::Choice(3));
-        assert_eq!(s.hud.layout, "builtin:slam");
+        assert_eq!(rows.layout_choice(&s), (4, 0));
+        rows.apply(&mut s, index(Row::HudLayout), RowValue::Choice(1));
+        assert_eq!(s.hud.layout, "builtin:skin");
     }
 
     #[test]

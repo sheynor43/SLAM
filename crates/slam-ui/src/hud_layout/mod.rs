@@ -373,25 +373,16 @@ pub enum Builtin {
     /// The lazer layout saved in the chosen skin (ADR-0252). The app reads it;
     /// [`Builtin::layout`] is what a skin without one shows.
     Skin,
-    Lazer,
-    Slam,
 }
 
 impl Builtin {
-    pub const ALL: [Builtin; 4] = [
-        Builtin::Stable,
-        Builtin::Skin,
-        Builtin::Lazer,
-        Builtin::Slam,
-    ];
+    pub const ALL: [Builtin; 2] = [Builtin::Stable, Builtin::Skin];
 
     /// The layout id, such as `builtin:stable`.
     pub fn id(self) -> &'static str {
         match self {
             Self::Stable => "builtin:stable",
             Self::Skin => "builtin:skin",
-            Self::Lazer => "builtin:lazer",
-            Self::Slam => "builtin:slam",
         }
     }
 
@@ -401,18 +392,22 @@ impl Builtin {
 
     /// The preset layout.
     pub fn layout(self) -> HudLayout {
-        let text = match self {
-            Self::Stable | Self::Skin => include_str!("../../assets/hud-layouts/stable.json"),
-            Self::Lazer => include_str!("../../assets/hud-layouts/lazer.json"),
-            Self::Slam => include_str!("../../assets/hud-layouts/slam.json"),
-        };
-        let mut layout = from_json(text)
-            .unwrap_or_else(|e| panic!("built-in layout {} is broken: {e}", self.id()));
+        let mut layout = embedded(include_str!("../../assets/hud-layouts/stable.json"));
         if self == Self::Skin {
             layout.name = "skin".to_owned();
         }
         layout
     }
+}
+
+/// Where lazer's Argon skin puts its elements: the defaults a skin built on it leaves out of
+/// its own layout file (ADR-0252). Not offered to the player.
+pub fn argon_defaults() -> HudLayout {
+    embedded(include_str!("../../assets/hud-layouts/lazer.json"))
+}
+
+fn embedded(text: &str) -> HudLayout {
+    from_json(text).unwrap_or_else(|e| panic!("an embedded layout is broken: {e}"))
 }
 
 #[cfg(test)]

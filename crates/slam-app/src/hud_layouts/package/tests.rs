@@ -50,7 +50,7 @@ fn layout_json(version: u32, name: &str) -> Vec<u8> {
 #[test]
 fn export_then_import_keeps_the_layout_and_its_sprites() {
     let (store, root) = temp_store("roundtrip");
-    let mine = store.duplicate(&id("builtin:slam"), "Mine").unwrap();
+    let mine = store.duplicate(&id("builtin:skin"), "Mine").unwrap();
     let sprites = store.sprites_dir(&mine).unwrap();
     fs::create_dir_all(sprites.join("score/fonts")).unwrap();
     fs::write(sprites.join("score/score-0@2x.png"), b"IMG zero").unwrap();
@@ -91,11 +91,11 @@ fn export_then_import_keeps_the_layout_and_its_sprites() {
 #[test]
 fn a_builtin_exports_without_sprites_and_imports_as_an_own_layout() {
     let (store, root) = temp_store("builtin");
-    let bytes = store.package(&id("builtin:lazer")).unwrap();
+    let bytes = store.package(&id("builtin:skin")).unwrap();
     let new = import(&store, bytes).unwrap();
     assert!(!new.is_builtin());
     let mut layout = store.load(&new).unwrap();
-    let mut original = Builtin::Lazer.layout();
+    let mut original = Builtin::Skin.layout();
     // The built-in has the name already.
     assert_eq!(layout.name, format!("{} (2)", original.name));
     layout.name.clear();
