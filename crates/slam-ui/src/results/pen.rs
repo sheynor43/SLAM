@@ -4,7 +4,7 @@
 use slam_render::Color;
 use slam_render::atlas::AtlasRegion;
 use slam_render::shape::{Gradient, Shape, ShapeBatch};
-use slam_render::sprite::{Sprite, SpriteBatch};
+use slam_render::sprite::SpriteBatch;
 use slam_text::GlyphCache;
 
 use crate::menu::Rect;
@@ -163,11 +163,17 @@ impl Pen<'_> {
         if length <= 0.0 {
             return;
         }
-        let mut sprite = Sprite::new(self.white.texture, self.white.uv, from, [length, thickness]);
-        sprite.origin = [0.0, thickness / 2.0];
-        sprite.rotation = dy.atan2(dx);
-        sprite.colour = faded(colour, self.alpha);
-        self.shapes.push(&sprite);
+        // A shape turned into place, not a sprite: a turned shape keeps its edge smooth, a
+        // sprite's edge is a hard stair on a real display (ADR-0249).
+        let first = self.shapes.len();
+        let shape = self.shape(
+            [from[0], from[1] - thickness / 2.0],
+            [length, thickness],
+            colour,
+        );
+        self.shapes.push_shape(&shape);
+        let map = slam_render::sprite::Affine::about(from, 1.0, dy.atan2(dx), [0.0, 0.0]);
+        self.shapes.transform_from(first, &map, [1.0; 4]);
     }
 
     /// A dashed vertical line.

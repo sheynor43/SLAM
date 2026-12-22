@@ -6917,6 +6917,8 @@ impl Update for Shell {
                 // The queue and the playlists need no output: they are managed, and a play
                 // asked for does nothing (they are saved when an output exists).
                 self.state.update_player(now);
+                // Saved scores' details come from their own threads (ADR-0248).
+                self.state.take_results_details(now);
                 // No loader either: the miss browser's saved cursor plays (ADR-0249).
                 self.state.want_preview(now);
                 if let Some(request) = self.state.take_preview_request() {
@@ -7188,6 +7190,9 @@ fn scene_on_layers(snapshot: &ShellSnapshot, id: u64) -> bool {
         .flatten()
         .any(|layer| matches!(layer.view, ScreenView::Play(shown) if shown == id))
 }
+
+/// How much of the theme's background covers the beatmap's under the results screen B.
+const RESULTS_B_DIM: f32 = 0.72;
 
 /// The longest a shown play's new look loads behind its old one before it takes over
 /// whatever is missing (ADR-0202).
@@ -8011,6 +8016,35 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                             );
                         }
                         None => {
+                            // The beatmap's background under the screen B, dimmed so that
+                            // its cards read (`results-b.png`); it rises with the results.
+                            if let Some((uploads, fade)) = &self.backgrounds {
+                                let shown = layer.pose.opacity
+                                    * slam_ui::choreography::results_rise(layer.pose.stage).0;
+                                fade.push(
+                                    &mut self.shapes,
+                                    width,
+                                    height,
+                                    info.wait.woke_ns,
+                                    shown,
+                                    1.0,
+                                    |h| match uploads.get(h) {
+                                        TextureState::Ready(region) => Some(region),
+                                        _ => None,
+                                    },
+                                );
+                                self.shapes.push_shape(&slam_render::shape::Shape::new(
+                                    r.white.texture,
+                                    r.white.uv,
+                                    [0.0, 0.0],
+                                    [width, height],
+                                    Color {
+                                        a: RESULTS_B_DIM * shown,
+                                        ..self.theme.background
+                                    },
+                                ));
+                                layer_from = (self.shapes.len(), self.text.len());
+                            }
                             self.results.set_placement(snapshot.results_placement);
                             // The miss browser over the screen's texts (ADR-0248).
                             if let Some((shapes_at, text_at)) = self.results.push(
@@ -8022,6 +8056,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                 results,
                                 layer.pose,
                                 r.white,
+                                info.wait.woke_ns,
                             ) {
                                 ends[layers] = (shapes_at as u32, text_at as u32, false);
                                 layers += 1;

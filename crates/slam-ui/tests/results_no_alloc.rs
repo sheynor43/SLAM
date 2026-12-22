@@ -143,6 +143,7 @@ fn view_pushes_without_allocating_once_warm() {
             snapshot,
             pose,
             white(),
+            0,
         );
     };
     frame(&snapshot);
@@ -277,6 +278,7 @@ fn view_sprites(placement: ResultsPlacement) -> usize {
             &snapshot,
             Pose::SHOWN,
             white(),
+            0,
         );
     }
     shapes.len()
@@ -320,6 +322,7 @@ fn a_placed_view_pushes_without_allocating_once_warm() {
             &snapshot,
             Pose::SHOWN,
             white(),
+            0,
         );
     };
     frame();
@@ -437,7 +440,6 @@ fn the_screen_b_and_its_miss_browser_push_without_allocating_once_warm() {
     let mut frame = |snapshot: &_, now: u64| {
         shapes.clear();
         text.clear();
-        view.set_time(now);
         view.push(
             &mut shapes,
             &mut text,
@@ -447,6 +449,7 @@ fn the_screen_b_and_its_miss_browser_push_without_allocating_once_warm() {
             snapshot,
             pose,
             white(),
+            now,
         );
         shapes.len()
     };
@@ -485,4 +488,39 @@ fn the_screen_b_and_its_miss_browser_push_without_allocating_once_warm() {
             }
         });
     }
+}
+
+/// The screen B's entrance runs on the time each frame gives it: nothing else sets it.
+#[test]
+fn the_entrance_runs_on_the_frame_time() {
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
+    let mut view = ResultsView::new(registry, Theme::default(), &labels());
+    let mut shapes = ShapeBatch::with_capacity(256);
+    let mut text = SpriteBatch::with_capacity(8192);
+    let mut screen = Results::new(data(1));
+    let start = 5_000_000_000;
+    screen.start(start);
+    screen.set_detail(Arc::new(detail()), start);
+    let snapshot = screen.snapshot();
+    let mut frame = |now: u64| {
+        shapes.clear();
+        text.clear();
+        view.push(
+            &mut shapes,
+            &mut text,
+            &mut glyphs,
+            1920.0,
+            1080.0,
+            &snapshot,
+            Pose::SHOWN,
+            white(),
+            now,
+        );
+        (shapes.len(), text.len())
+    };
+    let first = frame(start);
+    let later = frame(start + 3_000_000_000);
+    // The cards have come in.
+    assert!(later.0 > first.0 + 100, "{first:?} -> {later:?}");
 }

@@ -856,7 +856,11 @@ impl ResultsView {
         snapshot: &ResultsSnapshot,
         pose: Pose,
         white: AtlasRegion,
+        now_ns: u64,
     ) -> Option<(usize, usize)> {
+        // The frame's time comes with every call: the entrance, the hovers and the preview
+        // all run on it (ADR-0249).
+        self.now_ns = now_ns;
         // The screen B (ADR-0248): it rises with the storyboard from the play (ADR-0210),
         // then its cards and numbers come in by its own entrance.
         let (shown, lift) = crate::choreography::results_rise(pose.stage);

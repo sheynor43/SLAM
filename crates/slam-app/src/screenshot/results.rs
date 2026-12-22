@@ -630,7 +630,6 @@ impl State {
                 },
             ));
         }
-        self.view.set_time(self.now_ns);
         let split = self.view.push(
             &mut self.shapes,
             &mut self.text,
@@ -645,6 +644,7 @@ impl State {
                 stage: Stage::Rest,
             },
             gpu.white,
+            self.now_ns,
         );
         let end = (self.shapes.len(), self.text.len());
         let layer = |(shapes, text): (usize, usize)| crate::panel_layers::PanelLayer {

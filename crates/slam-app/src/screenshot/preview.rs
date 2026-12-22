@@ -1009,6 +1009,7 @@ impl State {
                             &snapshot,
                             Pose::SHOWN,
                             white,
+                            0,
                         );
                     }
                 }
