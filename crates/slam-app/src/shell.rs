@@ -382,6 +382,12 @@ pub struct ShellSnapshot {
     pub layers: [Option<LayerSnapshot>; MAX_LAYERS],
     /// The play, while its screen is shown; too large for a layer (ADR-0044).
     pub play: PlaySnapshot,
+    /// How far the play has gone out after the player left it, 0 to 1 (ADR-0249): its
+    /// last picture stays up for the first part of the storyboard and goes to black.
+    pub play_exit: f32,
+    /// The play came out of the screen before play in its intro: its background's dim
+    /// there (ADR-0249), shown before its scene is in.
+    pub play_soft_start: Option<f32>,
     /// The FPS counter's settings, in force or being edited (ADR-0060).
     pub fps: FpsDisplay,
     /// The song select's background (ADR-0066).
@@ -673,6 +679,10 @@ pub struct ShellState {
     loader_collapsed: [bool; 3],
     /// The difficulty last played from the song select.
     last_play: Option<(usize, usize)>,
+    /// The play about to start, or started, out of the screen before play in its intro:
+    /// its background's dim there (ADR-0249). The draw side shows that background until
+    /// the play's scene is in, rather than black.
+    soft_start: Option<f32>,
     clock: u16,
     clock_at_ns: u64,
     /// How far the toolbar is in (ADR-0178), and the music player's state: what plays, the
@@ -938,6 +948,7 @@ impl ShellState {
             loader_key: 0,
             loader_collapsed: slam_ui::player_loader::DEFAULT_COLLAPSED,
             last_play: None,
+            soft_start: None,
             clock: slam_ui::toolbar::NO_CLOCK,
             clock_at_ns: 0,
             toolbar_slide: slam_ui::toolbar::Slide::default(),
@@ -2212,6 +2223,7 @@ impl ShellState {
                 self.replace_loader(play, now_ns);
                 return;
             }
+            self.soft_start = None;
             let nav = if matches!(self.stack.top(), AppScreen::Results(_)) {
                 Nav::Replace(play)
             } else {
@@ -4776,9 +4788,20 @@ impl ShellState {
         });
         let top: *const AppScreen = self.stack.top();
         let storyboard_ms = self.storyboard_ms;
+        snapshot.play_exit = 0.0;
+        let mut play_exit = 0.0;
         for (slot, layer) in snapshot.layers.iter_mut().zip(self.stack.layers(now_ns)) {
             *slot = layer.and_then(|(screen, mut pose)| {
                 pose.offset += aside;
+                // A play the player left goes out over the first part of its storyboard
+                // (ADR-0249); the screen it uncovers comes in after.
+                let exiting = match (screen, pose.stage) {
+                    (AppScreen::Play(_), Stage::Leave { t, back: true }) if t < PLAY_SHOWN => {
+                        play_exit = t / PLAY_SHOWN;
+                        true
+                    }
+                    _ => false,
+                };
                 if !choreographs(screen) {
                     // A screen without a storyboard part of its own fades (ADR-0210).
                     pose.opacity *= unchoreographed_fade(pose.stage, storyboard_ms);
@@ -4795,12 +4818,18 @@ impl ShellState {
                         seq: self.builder_seq,
                     },
                     AppScreen::HudLayouts(screen) => ScreenView::HudLayouts(screen.frame()),
-                    AppScreen::Play(id) if std::ptr::eq(screen, top) => ScreenView::Play(*id),
+                    AppScreen::Play(id) if std::ptr::eq(screen, top) || exiting => {
+                        ScreenView::Play(*id)
+                    }
                     AppScreen::Play(_) => return None,
                 };
                 Some(LayerSnapshot { view, pose })
             });
         }
+        snapshot.play_exit = play_exit;
+        snapshot.play_soft_start = self
+            .soft_start
+            .filter(|_| matches!(self.stack.top(), AppScreen::Play(_) | AppScreen::Loader(_)));
         if self
             .panel
             .as_ref()
@@ -5121,6 +5150,10 @@ fn unchoreographed_fade(stage: Stage, storyboard_ms: f32) -> f32 {
     }
 }
 
+/// The part of the storyboard out of a play the player left over which its picture stays
+/// up and goes to black (ADR-0249).
+const PLAY_SHOWN: f32 = 0.45;
+
 /// How long a screen without a storyboard part fades (ADR-0210).
 const UNCHOREOGRAPHED_FADE_MS: f32 = 300.0;
 
@@ -5153,13 +5186,19 @@ impl ScreenKind {
 fn storyboard(from: ScreenKind, to: ScreenKind) -> Option<f32> {
     use ScreenKind::*;
     use slam_ui::choreography::{
-        MENU_TO_SONG_SELECT_MS, PLAY_TO_RESULTS_MS, SONG_SELECT_TO_MENU_MS, SONG_SELECT_TO_PLAY_MS,
+        MENU_TO_SONG_SELECT_MS, PLAY_AWAY_MS, PLAY_TO_RESULTS_MS, RESULTS_AWAY_MS,
+        SONG_SELECT_TO_MENU_MS, SONG_SELECT_TO_PLAY_MS, SONG_SELECT_TO_RESULTS_MS,
     };
     match (from, to) {
         (Menu, SongSelect) => Some(MENU_TO_SONG_SELECT_MS),
         (SongSelect, Menu) => Some(SONG_SELECT_TO_MENU_MS),
         (SongSelect, Loader | Play) => Some(SONG_SELECT_TO_PLAY_MS),
         (Play, Results) => Some(PLAY_TO_RESULTS_MS),
+        // A local score opens and closes with the results' own storyboard (ADR-0249).
+        (SongSelect, Results) => Some(SONG_SELECT_TO_RESULTS_MS),
+        (Results, SongSelect | Loader | Play) => Some(RESULTS_AWAY_MS),
+        // The player left the play: it goes to black, the song select comes in after.
+        (Play, SongSelect) => Some(PLAY_AWAY_MS),
         _ => None,
     }
 }
@@ -5175,7 +5214,6 @@ fn after_play(results: Option<ResultsData>) -> Nav<AppScreen> {
 fn results_input(input: ScreenInput) -> Option<ResultsInput> {
     Some(match input {
         ScreenInput::Tab
-        | ScreenInput::Release
         | ScreenInput::ActivateRelease
         | ScreenInput::ResetRow
         | ScreenInput::ResetRowRelease
@@ -5228,7 +5266,11 @@ fn results_input(input: ScreenInput) -> Option<ResultsInput> {
         }
         ScreenInput::Common(SongSelectInput::Right)
         | ScreenInput::Repeat(SongSelectInput::Right) => ResultsInput::Nudge { forward: true },
-        ScreenInput::Common(SongSelectInput::PointerRelease) => ResultsInput::PointerRelease,
+        // The left button comes up as its own input: it ends a drag of the preview or of
+        // the speed slider.
+        ScreenInput::Release | ScreenInput::Common(SongSelectInput::PointerRelease) => {
+            ResultsInput::PointerRelease
+        }
         ScreenInput::Common(SongSelectInput::PointerMove { x, y }) => {
             ResultsInput::PointerMove { x, y }
         }
@@ -5315,7 +5357,16 @@ enum Ending {
     Sounds,
 }
 
-/// A play on the stack.
+/// Whether a play of `beatmap` starts in its intro, which counts as a break: its
+/// background is lighter then (ADR-0249). Allocates the break periods (a play's start).
+fn starts_in_break(beatmap: &slam_osu::Beatmap) -> bool {
+    let start = slam_osu::lead_in::earliest_start_time(beatmap, None);
+    let gameplay = slam_osu::lead_in::gameplay_start_time(beatmap);
+    slam_osu::breaks::BreakTracker::new(&beatmap.breaks, gameplay)
+        .update(start, false)
+        .is_break_time
+}
+
 /// A miss preview on its way to the draw thread (ADR-0249).
 struct MissPreview {
     id: u64,
@@ -5323,6 +5374,7 @@ struct MissPreview {
     frames: crate::miss_preview::PreviewFrames,
 }
 
+/// A play on the stack.
 struct Game {
     session: Box<PlaySession>,
     ending: Ending,
@@ -5866,7 +5918,11 @@ impl PlayHost {
                         *opened = true;
                     }
                     // The screen before play may go now (ADR-0190).
-                    state.set_play_prepared(now_ns);
+                    let starts_in_break = match &self.pending {
+                        Pending::Track { prepared, .. } => starts_in_break(&prepared.beatmap),
+                        _ => false,
+                    };
+                    state.set_play_prepared(now_ns, starts_in_break);
                     self.start_when_allowed(state, id, now_ns);
                 }
                 None if opened => self.start_when_allowed(state, id, now_ns),
@@ -7127,6 +7183,7 @@ struct View<B: render::Backend> {
     /// (ADR-0249).
     previews: Option<rtrb::Consumer<MissPreview>>,
     preview: Option<HeldPreview<B::Device>>,
+    preview_still: StillPicture<B::Device>,
     /// A shown play's new look (ADR-0202) loading behind `scene`, with when it came: it
     /// takes over once its images and glyphs are in, so the play never shows a scene
     /// without textures.
@@ -7287,25 +7344,46 @@ struct HeldPreview<D: Device> {
     /// counts as a restart, so the cursor's trail starts over (ADR-0249).
     last_at: f64,
     rewinds: u32,
+    /// A frame was drawn into `target`: the picture is this preview's from then on, the
+    /// last one's until then.
+    drawn: bool,
 }
 
+/// The last preview's picture, kept while the next one is made (ADR-0249).
+type StillPicture<D> = Option<(<D as Device>::RenderTarget, Extent)>;
+
 /// Destroys the held preview's GPU resources and hands its scene and snapshots to the
-/// loader. Navigation.
+/// loader. Navigation. A drawn picture goes to `still` (whose old one goes) when `keep`.
 fn retire_preview<D: Device>(
     preview: &mut Option<HeldPreview<D>>,
+    still: &mut StillPicture<D>,
+    keep: bool,
     trash: &mut Option<SceneTrash>,
     device: &mut D,
 ) {
     if let Some(held) = preview.take() {
         held.gpu.destroy(device);
-        if let Some((target, _)) = held.target {
-            device.destroy_render_target(target);
+        if let Some((target, extent)) = held.target {
+            if keep && held.drawn {
+                if let Some((old, _)) = still.replace((target, extent)) {
+                    device.destroy_render_target(old);
+                }
+            } else {
+                device.destroy_render_target(target);
+            }
         }
         if let Some(trash) = trash {
             trash.free(held.scene);
             trash.free_frames(held.frames);
         }
     }
+}
+
+/// Whether the results on a layer of `snapshot` have their miss browser open.
+fn browser_open(snapshot: &ShellSnapshot) -> bool {
+    snapshot.layers.iter().flatten().any(
+        |layer| matches!(&layer.view, ScreenView::Results(results) if results.browser.is_some()),
+    )
 }
 
 /// The miss preview the results on a layer of `snapshot` show, where it is at `now_ns`
@@ -7468,7 +7546,13 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 frames,
             }) = previews.pop()
         {
-            retire_preview(&mut self.preview, &mut self.scene_trash, &mut r.device);
+            retire_preview(
+                &mut self.preview,
+                &mut self.preview_still,
+                true,
+                &mut self.scene_trash,
+                &mut r.device,
+            );
             let gpu = scene.start(&mut r.device, Duration::ZERO, None);
             self.preview = Some(HeldPreview {
                 id,
@@ -7482,6 +7566,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 shown: false,
                 last_at: f64::NEG_INFINITY,
                 rewinds: 0,
+                drawn: false,
             });
         }
         let shown = shown_preview(snapshot, info.wait.woke_ns);
@@ -7494,8 +7579,20 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             let unwanted = !held.shown
                 && info.wait.woke_ns.saturating_sub(held.arrived_ns) >= 2 * SCENE_MAX_WAIT_NS;
             if other || gone || unwanted {
-                retire_preview(&mut self.preview, &mut self.scene_trash, &mut r.device);
+                retire_preview(
+                    &mut self.preview,
+                    &mut self.preview_still,
+                    true,
+                    &mut self.scene_trash,
+                    &mut r.device,
+                );
             }
+        }
+        // The browser closed: the last picture is not wanted any more.
+        if !browser_open(snapshot)
+            && let Some((still, _)) = self.preview_still.take()
+        {
+            r.device.destroy_render_target(still);
         }
         if let (Some(held), Some((id, at, zoom))) = (&mut self.preview, shown)
             && held.id == id
@@ -7553,6 +7650,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     &held.snapshot,
                     background,
                 );
+                held.drawn = true;
             }
         }
         self.surface_size
@@ -7859,6 +7957,9 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             // unless the two share it.
             let stage_background = if shared.is_some() {
                 1.0
+            } else if matches!(layer.view, ScreenView::SongSelect(_)) {
+                slam_ui::choreography::background_fade(layer.pose.stage)
+                    * slam_ui::choreography::song_select_back_background(layer.pose.stage)
             } else {
                 slam_ui::choreography::background_fade(layer.pose.stage)
             };
@@ -8068,18 +8169,30 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     // The song select's background stays under it, without the slide, and
                     // blurs harder as the screen comes in (ADR-0246). Going to play it goes
                     // with the screen's black: the play comes in out of black alone, with
-                    // no glimpse of the background as the screen fades (ADR-0191).
+                    // no glimpse of the background as the screen fades (ADR-0191). A play
+                    // that starts in its intro shows its background lighter: the background
+                    // goes only as dark as the play's (ADR-0249).
                     let now = info.wait.woke_ns;
-                    let shown = layer.pose.opacity * (1.0 - frame.out(now, &self.theme));
-                    let soft = if self.theme.effects {
-                        slam_ui::anim::ease_out_cubic(slam_ui::anim::progress(
-                            frame.since_ns,
-                            now,
-                            Theme::ns(self.theme.loader_fade_ms),
-                        ))
-                    } else {
-                        1.0
-                    };
+                    let out = frame.out(now, &self.theme);
+                    let shown = layer.pose.opacity * (1.0 - out * frame.out_dim);
+                    // Into a play in its intro, the background clears and lightens to the
+                    // play's own as the screen goes (ADR-0249).
+                    let intro = snapshot.play_soft_start.filter(|_| out > 0.0);
+                    let song_dim = self.backgrounds.as_ref().map_or(0.0, |(_, f)| f.dim());
+                    if let (Some(intro), Some((_, fade))) = (intro, &mut self.backgrounds) {
+                        fade.set_dim(song_dim + (intro - song_dim) * out);
+                    }
+                    let clear = if intro.is_some() { 1.0 - out } else { 1.0 };
+                    let soft = clear
+                        * if self.theme.effects {
+                            slam_ui::anim::ease_out_cubic(slam_ui::anim::progress(
+                                frame.since_ns,
+                                now,
+                                Theme::ns(self.theme.loader_fade_ms),
+                            ))
+                        } else {
+                            1.0
+                        };
                     if let Some((uploads, fade)) = &self.backgrounds
                         && shown > 0.0
                     {
@@ -8112,6 +8225,11 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                             );
                         }
                         self.shapes.transform_from(from, &background_map, [1.0; 4]);
+                    }
+                    if intro.is_some()
+                        && let Some((_, fade)) = &mut self.backgrounds
+                    {
+                        fade.set_dim(song_dim);
                     }
                     layer_from = (self.shapes.len(), self.text.len());
                     self.loader.push(
@@ -8182,8 +8300,37 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         info.wait.woke_ns,
                     );
                 }
-                // Drawn whole, without the transition's slide.
-                ScreenView::Play(_) => {}
+                // Drawn whole, without the transition's slide. Out of the screen before
+                // play in its intro, its background stands in until the scene is in
+                // (ADR-0249): the play does not open out of black then.
+                ScreenView::Play(id) => {
+                    let revealed = self.scene.as_ref().is_some_and(|(shown, ..)| shown == id)
+                        && self.scene_reveal.shown_ns.is_some();
+                    if let Some(dim) = snapshot.play_soft_start
+                        && !revealed
+                        && let Some((uploads, fade)) = &mut self.backgrounds
+                    {
+                        // At the play's own dim in its intro, sharp, as it will show.
+                        let now = info.wait.woke_ns;
+                        let song = fade.dim();
+                        fade.set_dim(dim);
+                        fade.push(
+                            &mut self.shapes,
+                            width,
+                            height,
+                            now,
+                            1.0,
+                            1.0,
+                            |h| match uploads.get(h) {
+                                TextureState::Ready(region) => Some(in_place(region, h)),
+                                _ => None,
+                            },
+                        );
+                        fade.set_dim(song);
+                        ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);
+                        layers += 1;
+                    }
+                }
             }
             // The transition's scale, about the window's centre, for all the layer's quads
             // (ADR-0126).
@@ -8468,10 +8615,15 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             r.loader_blurs[0].blur.result(&r.device),
             r.loader_blurs[1].blur.result(&r.device),
         ];
-        let preview_picture = self
+        // The held preview's picture once drawn; until then the last one, if any.
+        let drawn = self
             .preview
             .as_ref()
-            .and_then(|held| held.target.as_ref())
+            .filter(|held| held.drawn)
+            .and_then(|held| held.target.as_ref());
+        let preview_picture = drawn
+            .or(self.preview_still.as_ref())
+            .or(self.preview.as_ref().and_then(|held| held.target.as_ref()))
             .map(|(target, _)| r.device.render_target_texture(target));
         let texture = |id: TextureId| {
             if let Some(slot) = BLUR_TEXTURES.iter().position(|b| *b == id) {
@@ -8503,7 +8655,15 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     && scene_on_layers(snapshot, *id)
                     && let Some((shown, hud)) = self.scene_reveal.alphas(info.wait.woke_ns)
                 {
+                    // Out of the screen before play in its intro it does not rise from
+                    // black: its background stood in for it (ADR-0249).
+                    let shown = if snapshot.play_soft_start.is_some() {
+                        1.0
+                    } else {
+                        shown
+                    };
                     scene.set_reveal(shown, hud);
+                    scene.set_exit(snapshot.play_exit);
                     // Over the screen it enters from (a 200 ms transition), the background
                     // must hide that screen even when fully dimmed.
                     let over_layer = i > 0;
@@ -8613,7 +8773,16 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         }
         retire(&mut self.scene, &mut self.scene_trash, &mut device);
         retire_incoming(&mut self.incoming, &mut self.scene_trash, &mut device);
-        retire_preview(&mut self.preview, &mut self.scene_trash, &mut device);
+        retire_preview(
+            &mut self.preview,
+            &mut self.preview_still,
+            false,
+            &mut self.scene_trash,
+            &mut device,
+        );
+        if let Some((still, _)) = self.preview_still.take() {
+            device.destroy_render_target(still);
+        }
         renderer.destroy(&mut device);
         text_renderer.destroy(&mut device);
         outline_renderer.destroy(&mut device);
@@ -9694,6 +9863,7 @@ fn run_with<B: render::Backend>(
         scene: None,
         previews: Some(preview_rx),
         preview: None,
+        preview_still: None,
         incoming: None,
         scene_shown: false,
         scene_reveal: SceneReveal::default(),

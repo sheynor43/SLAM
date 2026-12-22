@@ -863,7 +863,11 @@ impl ResultsView {
         self.now_ns = now_ns;
         // The screen B (ADR-0248): it rises with the storyboard from the play (ADR-0210),
         // then its cards and numbers come in by its own entrance.
-        let (shown, lift) = crate::choreography::results_rise(pose.stage);
+        // Leaving, its parts go one by one (ADR-0249) rather than the whole fading.
+        let (shown, lift) = match pose.stage {
+            crate::screen::Stage::Leave { .. } => (1.0, 0.0),
+            stage => crate::choreography::results_rise(stage),
+        };
         if shown <= 0.0 {
             return None;
         }
@@ -895,6 +899,7 @@ impl ResultsView {
             },
             if browsing { 0.0 } else { snapshot.notice(now) },
             opacity,
+            pose.stage,
         );
         if lift != 0.0 {
             let map = Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, lift * height]);
@@ -916,7 +921,12 @@ impl ResultsView {
                 &layout,
                 browser,
                 detail,
-                opacity,
+                // Leaving, the browser goes before the screen under it.
+                opacity
+                    * match pose.stage {
+                        crate::screen::Stage::Leave { t, .. } => 1.0 - (t / 0.4).min(1.0),
+                        _ => 1.0,
+                    },
                 snapshot.notice(now),
                 now,
                 width,

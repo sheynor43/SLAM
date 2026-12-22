@@ -673,3 +673,7 @@ impl State {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "results_audit.rs"]
+mod audit;

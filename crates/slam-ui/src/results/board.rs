@@ -426,18 +426,21 @@ pub struct BoardLayout {
     pub browse: Rect,
 }
 
-/// Pixels per pixel of the 1920×1080 mockups at `height` and the interface scale.
-pub fn mockup_scale(height: f32, theme: &Theme) -> f32 {
-    height / 1080.0 * theme.ui_scale
+/// Pixels per pixel of the 1920×1080 mockups in a `width`×`height` window at the interface
+/// scale: the mockup fits both ways, so a narrower window (5:4, 4:3) gets a smaller screen
+/// rather than columns too narrow for their texts.
+pub fn mockup_scale(width: f32, height: f32, theme: &Theme) -> f32 {
+    (height / 1080.0).min(width / 1920.0) * theme.ui_scale
 }
 
 impl BoardLayout {
     pub fn new(width: f32, height: f32, theme: &Theme) -> BoardLayout {
-        let s = mockup_scale(height, theme);
+        let s = mockup_scale(width, height, theme);
         let margin = 40.0 * s;
         let gap = 18.0 * s;
         let bar_h = 76.0 * s;
-        let top = margin;
+        // A window taller than the mockup's shape keeps the cards in the middle.
+        let top = margin + ((height - 1080.0 * s) / 2.0).max(0.0);
         let left_w = (600.0 * s).min(width * 0.36);
         let side_w = ((width - 2.0 * margin - left_w - 2.0 * gap) / 2.0).max(0.0);
         let x1 = margin + left_w + gap;

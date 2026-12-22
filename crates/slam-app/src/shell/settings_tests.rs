@@ -173,10 +173,11 @@ fn gameplay_is_visible_while_a_play_is_on_a_layer() {
     s.tick(2 * TRANSITION_NS, &[], &mut snap);
     assert!(s.gameplay_visible(2 * TRANSITION_NS));
     s.leave_play(3 * TRANSITION_NS, None);
-    // Still leaving.
+    // Still leaving: the play goes out by its storyboard (ADR-0249).
     assert!(s.gameplay_visible(3 * TRANSITION_NS));
-    s.tick(5 * TRANSITION_NS, &[], &mut snap);
-    assert!(!s.gameplay_visible(5 * TRANSITION_NS));
+    let gone = 3 * TRANSITION_NS + 2_000_000_000;
+    s.tick(gone, &[], &mut snap);
+    assert!(!s.gameplay_visible(gone));
 }
 
 #[test]

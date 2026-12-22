@@ -29,6 +29,46 @@ pub fn fill_template(out: &mut String, template: &str, first: &str, second: &str
     }
 }
 
+/// A record of where the pen put its rectangles and texts, kept only while a test asks
+/// for it: the layout audit finds texts that leave their box or run into each other.
+#[doc(hidden)]
+pub mod audit {
+    use std::cell::RefCell;
+
+    use crate::menu::Rect;
+
+    /// One drawn item, in drawing order.
+    #[derive(Clone, Debug)]
+    pub enum Item {
+        Rect(Rect),
+        /// The line's box, its ink (cap height to baseline, and the descent where a
+        /// letter goes below it) and its text.
+        Text(Rect, Rect, String),
+    }
+
+    thread_local! {
+        static ITEMS: RefCell<Option<Vec<Item>>> = const { RefCell::new(None) };
+    }
+
+    /// Starts recording on this thread.
+    pub fn start() {
+        ITEMS.with(|i| *i.borrow_mut() = Some(Vec::new()));
+    }
+
+    /// Stops recording and returns what was drawn.
+    pub fn take() -> Vec<Item> {
+        ITEMS.with(|i| i.borrow_mut().take()).unwrap_or_default()
+    }
+
+    pub(super) fn note(item: impl FnOnce() -> Item) {
+        ITEMS.with(|i| {
+            if let Some(items) = i.borrow_mut().as_mut() {
+                items.push(item());
+            }
+        });
+    }
+}
+
 /// The pen: batches, the white texel, the theme, the scale and the opacity.
 pub struct Pen<'a> {
     pub shapes: &'a mut ShapeBatch,
@@ -40,6 +80,9 @@ pub struct Pen<'a> {
     pub s: f32,
     /// The layer's opacity.
     pub alpha: f32,
+    /// What is drawn is cut to this box when set: the marks over the miss preview stay in
+    /// its frame however far it is zoomed.
+    pub clip: Option<Rect>,
 }
 
 impl Pen<'_> {
@@ -53,6 +96,14 @@ impl Pen<'_> {
         )
     }
 
+    /// Cuts the shapes from the `first`-th on to [`Self::clip`].
+    fn cut(&mut self, first: usize) {
+        if let Some(c) = self.clip {
+            self.shapes.clip_x_from(first, c.x, c.x + c.width);
+            self.shapes.clip_y_from(first, c.y, c.y + c.height);
+        }
+    }
+
     /// A rounded rectangle, `radius` in reference units.
     pub fn rect(&mut self, r: &Rect, colour: Color, radius: f32) {
         if r.width <= 0.0 || r.height <= 0.0 {
@@ -62,7 +113,10 @@ impl Pen<'_> {
             radius: (radius * self.s).min(r.width.min(r.height) / 2.0),
             ..self.shape([r.x, r.y], [r.width, r.height], colour)
         };
+        let first = self.shapes.len();
         self.shapes.push_shape(&shape);
+        self.cut(first);
+        audit::note(|| audit::Item::Rect(*r));
     }
 
     /// `uv` of `texture` over `r`, tinted by `colour`, with rounded corners: the miss
@@ -113,6 +167,7 @@ impl Pen<'_> {
         let theme_scale = self.s * 1080.0 / self.theme.reference_height.max(1.0);
         crate::widgets::push_shadow(self.shapes, &shape, self.theme, theme_scale, self.alpha);
         self.shapes.push_shape(&shape);
+        audit::note(|| audit::Item::Rect(*r));
     }
 
     /// A ring of `stroke` pixels inside the circle of `radius` pixels about `centre`.
@@ -126,7 +181,9 @@ impl Pen<'_> {
                 colour,
             )
         };
+        let first = self.shapes.len();
         self.shapes.push_shape(&shape);
+        self.cut(first);
     }
 
     /// A filled circle.
@@ -139,7 +196,9 @@ impl Pen<'_> {
                 colour,
             )
         };
+        let first = self.shapes.len();
         self.shapes.push_shape(&shape);
+        self.cut(first);
     }
 
     /// A soft glow of `width` pixels about the circle of `radius`.
@@ -153,7 +212,9 @@ impl Pen<'_> {
                 colour,
             )
         };
+        let first = self.shapes.len();
         self.shapes.push_shape(&shape);
+        self.cut(first);
     }
 
     /// A straight stroke from `from` to `to`, `thickness` pixels wide with flat ends.
@@ -162,6 +223,20 @@ impl Pen<'_> {
         let length = (dx * dx + dy * dy).sqrt();
         if length <= 0.0 {
             return;
+        }
+        // A turned piece cannot be cut straight: one that leaves the box goes. The arcs'
+        // pieces are a few pixels long, so the cut still reads as the box's edge.
+        if let Some(c) = self.clip {
+            let room = thickness / 2.0;
+            let inside = |p: [f32; 2]| {
+                p[0] >= c.x + room
+                    && p[0] <= c.x + c.width - room
+                    && p[1] >= c.y + room
+                    && p[1] <= c.y + c.height - room
+            };
+            if !inside(from) || !inside(to) {
+                return;
+            }
         }
         // A shape turned into place, not a sprite: a turned shape keeps its edge smooth, a
         // sprite's edge is a hard stair on a real display (ADR-0249).
@@ -243,6 +318,41 @@ impl Pen<'_> {
 
     /// Draws `line` with its top left at `at`.
     pub fn line(&mut self, line: &Line, at: [f32; 2], colour: Color) {
+        if let Some(c) = self.clip
+            && (at[0] < c.x
+                || at[1] < c.y
+                || at[0] + line.layout.width() > c.x + c.width
+                || at[1] + line.layout.height() > c.y + c.height)
+        {
+            return;
+        }
+        audit::note(|| {
+            let size = line.layout.font_size();
+            let lines = line.layout.lines();
+            let first = lines.first().map_or(0.0, |l| l.baseline);
+            let last = lines.last().map_or(0.0, |l| l.baseline);
+            let descends = line
+                .text
+                .chars()
+                .any(|c| "gjpqyQ()[]{}|,;@_рудфцщзДЦЩ".contains(c));
+            let top = at[1] + first - 0.72 * size;
+            let bottom = at[1] + last + if descends { 0.21 * size } else { 0.0 };
+            audit::Item::Text(
+                Rect {
+                    x: at[0],
+                    y: at[1],
+                    width: line.layout.width(),
+                    height: line.layout.height(),
+                },
+                Rect {
+                    x: at[0],
+                    y: top,
+                    width: line.layout.width(),
+                    height: bottom - top,
+                },
+                line.text.clone(),
+            )
+        });
         crate::text::push_text(
             self.text,
             &line.layout,
@@ -251,6 +361,62 @@ impl Pen<'_> {
             self.glyphs,
             self.theme,
         );
+    }
+
+    /// The height from the top of `line`'s box to its first baseline.
+    pub fn baseline(line: &Line) -> f32 {
+        line.layout
+            .lines()
+            .first()
+            .map_or(line.layout.height(), |l| l.baseline)
+    }
+
+    /// A tile's two lines, `label` over `value`, from `x`: the block from the label's cap
+    /// height to the value's baseline centred in `tile`. Returns the value's baseline.
+    pub fn pair(
+        &mut self,
+        tile: &Rect,
+        x: f32,
+        (label, label_colour): (&Line, Color),
+        (value, value_colour): (&Line, Color),
+    ) -> f32 {
+        const CAP: f32 = 0.72;
+        let label_cap = CAP * label.layout.font_size();
+        let value_cap = CAP * value.layout.font_size();
+        let gap = 0.5 * label.layout.font_size();
+        let block = label_cap + gap + value_cap;
+        let top = tile.y + (tile.height - block) / 2.0;
+        let label_base = top + label_cap;
+        let value_base = top + block;
+        self.line(label, [x, label_base - Self::baseline(label)], label_colour);
+        self.line(value, [x, value_base - Self::baseline(value)], value_colour);
+        value_base
+    }
+
+    /// Draws `line` centred on `centre` by its cap height, not its box: a label in a chip
+    /// or a button sits in the middle whatever the font's leading.
+    pub fn centred_cap(&mut self, line: &Line, centre: [f32; 2], colour: Color) {
+        let base = centre[1] + 0.36 * line.layout.font_size();
+        self.line(
+            line,
+            [
+                centre[0] - line.layout.width() / 2.0,
+                base - Self::baseline(line),
+            ],
+            colour,
+        );
+    }
+
+    /// A chip around `line`: `pad` pixels either side, as tall as the text needs with room
+    /// above and below, its middle at `centre_y`, from `x`.
+    pub fn chip_rect(line: &Line, x: f32, centre_y: f32, pad: f32) -> Rect {
+        let height = 1.85 * line.layout.font_size();
+        Rect {
+            x,
+            y: centre_y - height / 2.0,
+            width: line.layout.width() + 2.0 * pad,
+            height,
+        }
     }
 
     /// Draws `line` from `x`, centred on `centre_y`.

@@ -30,6 +30,9 @@ const CAPACITY: usize = 96;
 /// to it.
 pub const PREVIEW_TEXTURE: slam_render::textures::TextureId =
     slam_render::textures::TextureId(u32::MAX - 7);
+/// How long a wait for a miss's picture goes before its spinner shows, and its words.
+const STILL_SPINNER_MS: u64 = 350;
+const STILL_WORDS_MS: u64 = 1200;
 
 /// The browser's localised texts; templates carry [`super::pen::ARG1`] and
 /// [`super::pen::ARG2`].
@@ -550,6 +553,7 @@ impl BrowserView {
             theme: &theme,
             s,
             alpha: shown,
+            clip: None,
         };
         pen.rect(
             &Rect {
@@ -811,7 +815,19 @@ impl BrowserView {
         let t = *pen.theme;
         let field = layout.field;
         pen.rect(&field, Color::rgb(0.047, 0.035, 0.063), 14.0);
-        // The frame fades in when another miss is picked.
+        match browser.source {
+            // A picture replaces the one before at once, as a film cuts.
+            PreviewSource::Ready { .. } => {
+                self.push_preview(pen, layout, browser, miss, at, now_ns);
+                return;
+            }
+            PreviewSource::Loading => {
+                self.push_waiting(pen, layout, browser, now_ns);
+                return;
+            }
+            PreviewSource::Cursor { .. } => {}
+        }
+        // The drawn frame fades in when another miss is picked.
         let alpha = pen.alpha;
         let fresh = crate::anim::ease_out_cubic(crate::anim::progress(
             browser.selected_ns,
@@ -819,10 +835,54 @@ impl BrowserView {
             Theme::ns(t.results_window_ms),
         ));
         pen.alpha = alpha * fresh;
-        if browser.source.ready().is_some() {
-            self.push_preview(pen, layout, browser, miss, at, now_ns);
-        } else {
-            self.push_diagram(pen, layout, browser, miss, detail, at, now_ns);
+        self.push_diagram(pen, layout, browser, miss, detail, at);
+        pen.alpha = alpha;
+    }
+
+    /// While the next miss's picture is made: the last picture stays, a little darker,
+    /// so a pick in the list does not flash the empty frame or its words. A spinner comes
+    /// only if the wait goes on, and the words later still, where no picture was shown yet.
+    fn push_waiting(
+        &self,
+        pen: &mut Pen<'_>,
+        layout: &BrowserLayout,
+        browser: &MissBrowser,
+        now_ns: u64,
+    ) {
+        let s = pen.s;
+        let t = *pen.theme;
+        let field = layout.field;
+        let waited = now_ns.saturating_sub(browser.selected_ns);
+        let after = |delay_ms: u64| {
+            crate::anim::ease_out_cubic(crate::anim::progress(
+                browser.selected_ns + delay_ms * 1_000_000,
+                now_ns,
+                Theme::ns(t.results_hover_ms).max(1),
+            ))
+        };
+        if browser.still {
+            pen.image(
+                &field,
+                PREVIEW_TEXTURE,
+                slam_render::atlas::UvRect::FULL,
+                Color::WHITE,
+                14.0,
+            );
+            pen.rect(&field, faded(t.bg[0], 0.35 * after(0)), 14.0);
+        }
+        if waited < STILL_SPINNER_MS * 1_000_000 {
+            return;
+        }
+        let alpha = pen.alpha;
+        pen.alpha = alpha * after(STILL_SPINNER_MS);
+        let c = field.centre();
+        // A turning arc, a turn a second.
+        let turn = (now_ns % 1_000_000_000) as f32 / 1e9;
+        pen.arc(c, 18.0 * s, 3.0 * s, 0.0, 1.0, faded(t.text, 0.15), false);
+        pen.arc(c, 18.0 * s, 3.0 * s, turn, turn + 0.28, t.primary, false);
+        if !browser.still && waited >= STILL_WORDS_MS * 1_000_000 {
+            pen.alpha = alpha * after(STILL_WORDS_MS);
+            pen.centred(&self.status[0], [c[0], c[1] + 40.0 * s], faded(t.text, 0.8));
         }
         pen.alpha = alpha;
     }
@@ -858,6 +918,8 @@ impl BrowserView {
             if near > 0.0 {
                 let alpha = pen.alpha;
                 pen.alpha = alpha * near;
+                // Zoomed in, the ring may reach past the frame: it is cut at its edge.
+                let clip = pen.clip.replace(field);
                 dashed_ring(
                     pen,
                     centre,
@@ -865,18 +927,14 @@ impl BrowserView {
                     2.0 * s,
                     board::MISS,
                 );
+                pen.clip = clip;
                 pen.alpha = alpha;
             }
         }
         if !self.clock.text.is_empty() {
-            let r = Rect {
-                x: field.x + 14.0 * s,
-                y: field.y + 12.0 * s,
-                width: self.clock.layout.width() + 16.0 * s,
-                height: 24.0 * s,
-            };
+            let r = Pen::chip_rect(&self.clock, field.x + 14.0 * s, field.y + 24.0 * s, 8.0 * s);
             pen.rect(&r, faded(t.bg[2], 0.9), 6.0);
-            pen.centred(&self.clock, r.centre(), faded(t.text, 0.9));
+            pen.centred_cap(&self.clock, r.centre(), faded(t.text, 0.9));
         }
         // Zoomed: the zoom in the corner; a press on it shows the whole playfield again.
         if browser.zoom.zoom > preview::ZOOM_RANGE[0] {
@@ -897,8 +955,8 @@ impl BrowserView {
         }
     }
 
-    /// The drawn frame: the objects, the saved cursor and the press. Without a replay the
-    /// saved cursor plays over it; while the picture is made it waits under a spinner.
+    /// The drawn frame: the objects, the saved cursor and the press, where no replay was
+    /// saved: the saved cursor plays over it.
     #[allow(clippy::too_many_arguments)]
     fn push_diagram(
         &self,
@@ -908,7 +966,6 @@ impl BrowserView {
         miss: &MissEntry,
         detail: &ResultsDetail,
         at: Option<f64>,
-        now_ns: u64,
     ) {
         let s = pen.s;
         let t = *pen.theme;
@@ -953,6 +1010,8 @@ impl BrowserView {
                 field.y + field.height / 2.0 + (p[1] - centre[1]) * zoom,
             ]
         };
+        // Everything over the frame stays in it.
+        let clip = pen.clip.replace(field);
         // A faint grid every 32 playfield pixels.
         let step = 32.0 * zoom;
         if step > 6.0 * s {
@@ -1071,14 +1130,9 @@ impl BrowserView {
             );
             // Tags: the press's timing beside it, the distance under it.
             let tag = |pen: &mut Pen<'_>, line: &Line, at: [f32; 2], colour: Color| {
-                let r = Rect {
-                    x: at[0],
-                    y: at[1] - 12.0 * s,
-                    width: line.layout.width() + 16.0 * s,
-                    height: 24.0 * s,
-                };
+                let r = Pen::chip_rect(line, at[0], at[1], 8.0 * s);
                 pen.rect(&r, faded(colour, 0.2), 6.0);
-                pen.centred(line, r.centre(), colour);
+                pen.centred_cap(line, r.centre(), colour);
             };
             tag(
                 pen,
@@ -1098,36 +1152,28 @@ impl BrowserView {
                 );
             }
         }
+        pen.clip = clip;
         // The corner tag.
-        let r = Rect {
-            x: field.x + 14.0 * s,
-            y: field.y + 12.0 * s,
-            width: self.corner.layout.width() + 16.0 * s,
-            height: 24.0 * s,
-        };
+        let r = Pen::chip_rect(
+            &self.corner,
+            field.x + 14.0 * s,
+            field.y + 24.0 * s,
+            8.0 * s,
+        );
         pen.rect(&r, faded(t.bg[2], 0.95), 6.0);
-        pen.centred(&self.corner, r.centre(), faded(t.text, 0.85));
+        pen.centred_cap(&self.corner, r.centre(), faded(t.text, 0.85));
         match browser.source {
-            PreviewSource::Loading => {
-                pen.rect(&field, faded(t.bg[0], 0.55), 14.0);
-                let c = field.centre();
-                // A turning arc, a turn a second.
-                let turn = (now_ns % 1_000_000_000) as f32 / 1e9;
-                pen.arc(c, 18.0 * s, 3.0 * s, 0.0, 1.0, faded(t.text, 0.15), false);
-                pen.arc(c, 18.0 * s, 3.0 * s, turn, turn + 0.28, t.primary, false);
-                pen.centred(&self.status[0], [c[0], c[1] + 40.0 * s], faded(t.text, 0.8));
-            }
+            PreviewSource::Loading | PreviewSource::Ready { .. } => {}
             PreviewSource::Cursor { .. } => {
-                let r = Rect {
-                    x: field.x + 14.0 * s,
-                    y: field.y + field.height - 36.0 * s,
-                    width: self.status[1].layout.width() + 16.0 * s,
-                    height: 24.0 * s,
-                };
+                let r = Pen::chip_rect(
+                    &self.status[1],
+                    field.x + 14.0 * s,
+                    field.y + field.height - 24.0 * s,
+                    8.0 * s,
+                );
                 pen.rect(&r, faded(t.bg[2], 0.95), 6.0);
-                pen.centred(&self.status[1], r.centre(), faded(t.text, 0.7));
+                pen.centred_cap(&self.status[1], r.centre(), faded(t.text, 0.7));
             }
-            PreviewSource::Ready { .. } => {}
         }
     }
 
@@ -1262,11 +1308,11 @@ impl BrowserView {
             .zip(&self.fact_values)
         {
             pen.rect(r, t.bg[2], 12.0);
-            pen.line(name, [r.x + 13.0 * s, r.y + 9.0 * s], faded(t.text, 0.68));
-            pen.line(
-                value,
-                [r.x + 13.0 * s, r.y + 11.0 * s + name.layout.height()],
-                t.text,
+            pen.pair(
+                r,
+                r.x + 13.0 * s,
+                (name, faded(t.text, 0.68)),
+                (value, t.text),
             );
         }
         let why = layout.why;

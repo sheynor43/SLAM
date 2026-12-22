@@ -26,6 +26,13 @@ pub const SONG_SELECT_TO_PLAY_MS: f32 = 450.0;
 /// Play → results (`storyboard-results.png`): the pause after the last object, the panels
 /// coming in and the numbers counting up.
 pub const PLAY_TO_RESULTS_MS: f32 = 600.0;
+/// The results opened from the song select (a local score) and closed again, to the song
+/// select or to the next play (ADR-0249).
+pub const SONG_SELECT_TO_RESULTS_MS: f32 = 650.0;
+pub const RESULTS_AWAY_MS: f32 = 560.0;
+/// The player left a play from its menu: the play goes to black, then the song select
+/// comes back in (ADR-0249).
+pub const PLAY_AWAY_MS: f32 = 750.0;
 
 /// Progress of a part of a storyboard that starts at `start_ms` and lasts `length_ms`, at
 /// `now_ms` into it: 0 before, 1 after, linear in between.
@@ -95,6 +102,71 @@ pub fn results_rise(stage: crate::screen::Stage) -> (f32, f32) {
         Stage::Rest | Stage::Enter { back: true, .. } => (1.0, 0.0),
         Stage::Leave { t, .. } => (1.0 - t, 0.0),
     }
+}
+
+/// The parts of the results screen B that move on their own in its storyboards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResultsPart {
+    /// The left column: the title, the rank and the numbers.
+    Left,
+    /// A card of the middle and right columns, `0` the first to rise (the results' own
+    /// entrance raises them coming in; leaving they go the other way round).
+    Card(usize),
+    /// The bar of buttons along the bottom.
+    Bar,
+}
+
+/// Where a part of the results screen B is (ADR-0249): coming in, the left column slides
+/// in from the left and the bar rises from below while the cards rise by the screen's own
+/// entrance; going out, the cards drop away one after another from the last, the left
+/// column slides back out and the bar sinks, each fading as it goes.
+pub fn results_part(stage: crate::screen::Stage, part: ResultsPart, cards: usize) -> PartPose {
+    use crate::anim::ease_in_cubic;
+    use crate::screen::Stage;
+    match stage {
+        Stage::Rest | Stage::Enter { back: true, .. } => PartPose::REST,
+        Stage::Enter { t, back: false } => match part {
+            ResultsPart::Left => {
+                let k = spring(part_t(t, 0.0, 0.6));
+                PartPose {
+                    dx: -0.05 * (1.0 - k),
+                    dy: 0.0,
+                    opacity: part_t(t, 0.0, 0.35),
+                }
+            }
+            ResultsPart::Card(_) => PartPose::REST,
+            ResultsPart::Bar => {
+                let k = ease_out_cubic(part_t(t, 0.2, 0.55));
+                PartPose {
+                    dx: 0.0,
+                    dy: 0.09 * (1.0 - k),
+                    opacity: part_t(t, 0.2, 0.3),
+                }
+            }
+        },
+        Stage::Leave { t, .. } => {
+            let (start, length, dx, dy) = match part {
+                ResultsPart::Card(i) => {
+                    // The last to rise goes first.
+                    let order = cards.saturating_sub(1).saturating_sub(i) as f32;
+                    (0.06 * order, 0.5, 0.0, 0.07)
+                }
+                ResultsPart::Left => (0.15, 0.55, -0.06, 0.0),
+                ResultsPart::Bar => (0.0, 0.45, 0.0, 0.1),
+            };
+            let k = ease_in_cubic(part_t(t, start, length));
+            PartPose {
+                dx: dx * k,
+                dy: dy * k,
+                opacity: 1.0 - k,
+            }
+        }
+    }
+}
+
+/// [`part`] on the stage's own 0..1 time.
+fn part_t(t: f32, start: f32, length: f32) -> f32 {
+    ((t - start) / length).clamp(0.0, 1.0)
 }
 
 /// Where a part of the song select is in its storyboards, as offsets in parts of the window
@@ -181,7 +253,44 @@ pub fn song_select_frame(stage: crate::screen::Stage) -> [PartPose; 3] {
                 },
             ]
         }
-        Stage::Rest | Stage::Enter { back: true, .. } => [PartPose::REST; 3],
+        // Back over a play or results that went (ADR-0249): the panels come in again once
+        // the screen over them has mostly gone.
+        Stage::Enter { t, back: true } => {
+            let panel = spring(part_t(t, BACK_START, 0.55));
+            let search = ease_out_cubic(part_t(t, BACK_START, 0.4));
+            let footer = ease_out_cubic(part_t(t, BACK_START, 0.45));
+            let opacity = part_t(t, BACK_START, 0.2);
+            [
+                PartPose {
+                    dx: -(1.0 - panel) * PANEL_TRAVEL,
+                    dy: 0.0,
+                    opacity,
+                },
+                PartPose {
+                    dx: 0.0,
+                    dy: -(1.0 - search) * SEARCH_TRAVEL,
+                    opacity,
+                },
+                PartPose {
+                    dx: 0.0,
+                    dy: (1.0 - footer) * FOOTER_TRAVEL,
+                    opacity,
+                },
+            ]
+        }
+        Stage::Rest => [PartPose::REST; 3],
+    }
+}
+
+/// Where the song select starts coming back in, of the storyboard back to it.
+const BACK_START: f32 = 0.35;
+
+/// How opaque the song select's background is coming back over a play or results that
+/// went (ADR-0249): out of their black, as its panels come in.
+pub fn song_select_back_background(stage: crate::screen::Stage) -> f32 {
+    match stage {
+        crate::screen::Stage::Enter { t, back: true } => part_t(t, BACK_START + 0.05, 0.35),
+        _ => 1.0,
     }
 }
 
@@ -215,7 +324,16 @@ pub fn song_select_card(stage: crate::screen::Stage, distance: usize) -> PartPos
                 opacity: 1.0 - gone,
             }
         }
-        Stage::Rest | Stage::Enter { back: true, .. } => PartPose::REST,
+        Stage::Enter { t, back: true } => {
+            let start = (BACK_START + 0.035 * distance as f32).min(0.5);
+            let p = spring(part_t(t, start, 0.5));
+            PartPose {
+                dx: (1.0 - p) * CARD_TRAVEL,
+                dy: 0.0,
+                opacity: part_t(t, start, 0.15),
+            }
+        }
+        Stage::Rest => PartPose::REST,
     }
 }
 
@@ -541,5 +659,42 @@ mod tests {
         let flight = LogoFlight::new(from, to, 0, 0, 100 * MS);
         assert!(flight.place(10 * MS).centre[0] > 0.0);
         assert_eq!(flight.place(100 * MS), to);
+    }
+
+    #[test]
+    fn the_results_parts_come_in_and_leave_the_last_card_first() {
+        use crate::screen::Stage;
+        let enter = |t| Stage::Enter { t, back: false };
+        let leave = |t| Stage::Leave { t, back: true };
+        let left = results_part(enter(0.0), ResultsPart::Left, 6);
+        assert!(left.dx < 0.0 && left.opacity == 0.0);
+        assert_eq!(
+            results_part(enter(1.0), ResultsPart::Left, 6),
+            PartPose::REST
+        );
+        assert!(results_part(enter(0.1), ResultsPart::Bar, 6).dy > 0.0);
+        assert_eq!(
+            results_part(Stage::Rest, ResultsPart::Card(3), 6),
+            PartPose::REST
+        );
+        // Leaving, the last card to rise goes first, and all are gone at the end.
+        let first = results_part(leave(0.2), ResultsPart::Card(5), 6);
+        let last = results_part(leave(0.2), ResultsPart::Card(0), 6);
+        assert!(first.opacity < last.opacity);
+        for part in [ResultsPart::Left, ResultsPart::Bar, ResultsPart::Card(0)] {
+            assert_eq!(results_part(leave(1.0), part, 6).opacity, 0.0);
+        }
+    }
+
+    #[test]
+    fn the_song_select_comes_back_in_after_the_screen_over_it_went() {
+        use crate::screen::Stage;
+        let back = |t| Stage::Enter { t, back: true };
+        assert_eq!(song_select_frame(back(0.0))[0].opacity, 0.0);
+        assert!(song_select_card(back(0.2), 0).dx > 0.0);
+        assert_eq!(song_select_frame(back(1.0)), [PartPose::REST; 3]);
+        assert_eq!(song_select_card(back(1.0), 4), PartPose::REST);
+        assert_eq!(song_select_back_background(back(0.3)), 0.0);
+        assert_eq!(song_select_back_background(back(1.0)), 1.0);
     }
 }

@@ -529,8 +529,16 @@ fn the_play_screen_comes_in_ignores_screen_input_and_leaves() {
 
     s.leave_play(start + 2 * SETTLE_NS, None);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
-    // The play going out leaves the layers at once: its snapshot is stale.
+    // The play left from its menu stays up as it goes to black (ADR-0249), its last
+    // picture frozen, over the song select coming back.
     s.tick(start + 2 * SETTLE_NS + 1, &[], &mut snap);
+    let views: Vec<_> = snap.layers.iter().flatten().map(|l| &l.view).collect();
+    assert_eq!(views.len(), 2);
+    assert!(matches!(views[0], ScreenView::SongSelect(_)));
+    assert!(matches!(views[1], ScreenView::Play(1)));
+    assert!(snap.play_exit < 0.1);
+    // Gone to black, it leaves the layers; the song select comes in alone.
+    s.tick(start + 2 * SETTLE_NS + 3 * SETTLE_NS / 4, &[], &mut snap);
     let views: Vec<_> = snap.layers.iter().flatten().map(|l| &l.view).collect();
     assert_eq!(views.len(), 1);
     assert!(matches!(views[0], ScreenView::SongSelect(_)));
@@ -4371,4 +4379,12 @@ fn a_new_play_that_loads_slowly_shows_after_the_longest_wait() {
     assert_eq!(reveal.alphas(SCENE_MAX_WAIT_NS - 1), None);
     reveal.settle(false, SCENE_MAX_WAIT_NS);
     assert_eq!(reveal.alphas(SCENE_MAX_WAIT_NS), Some((0.0, 0.0)));
+}
+
+#[test]
+fn the_left_button_coming_up_ends_a_drag_on_the_results() {
+    assert_eq!(
+        results_input(ScreenInput::Release),
+        Some(ResultsInput::PointerRelease)
+    );
 }

@@ -849,7 +849,9 @@ impl BoardView {
         motion: &BoardMotion,
         notice: f32,
         opacity: f32,
+        stage: crate::screen::Stage,
     ) {
+        use crate::choreography::{ResultsPart, results_part};
         let s = layout.scale;
         self.prepare(data, header, detail, s);
         self.count(data, detail, entrance.fill, s);
@@ -862,31 +864,54 @@ impl BoardView {
             theme: &theme,
             s,
             alpha: opacity,
+            clip: None,
         };
         let pane = faded(theme.bg[0], 0.9);
-        // The left column rises with the screen (the shell's transition).
-        pen.panel(&layout.left, pane, 18.0);
-        self.push_left(&mut pen, layout, data, detail, entrance);
-        // The cards rise one after another.
-        for card in Card::ALL {
+        // The window, for the storyboards' shifts.
+        let window = [layout.bar.width, layout.bar.y + layout.bar.height];
+        let shift = |pen: &mut Pen<'_>, first: (usize, usize), dx: f32, dy: f32| {
+            if dx != 0.0 || dy != 0.0 {
+                let map = slam_render::sprite::Affine::about([0.0, 0.0], 1.0, 0.0, [dx, dy]);
+                pen.shapes.transform_from(first.0, &map, [1.0; 4]);
+                pen.text.transform_from(first.1, &map, [1.0; 4]);
+            }
+        };
+        // The left column slides in and out on its own (ADR-0249).
+        let left = results_part(stage, ResultsPart::Left, Card::COUNT);
+        if left.opacity > 0.0 {
+            let first = (pen.shapes.len(), pen.text.len());
+            pen.alpha = opacity * left.opacity;
+            pen.panel(&layout.left, pane, 18.0);
+            self.push_left(&mut pen, layout, data, detail, entrance);
+            shift(&mut pen, first, left.dx * window[0], left.dy * window[1]);
+        }
+        // The cards rise one after another, and leave the other way round.
+        for (i, card) in Card::ALL.into_iter().enumerate() {
             let (below, shown) = entrance.card(card);
-            if shown <= 0.0 {
+            let away = results_part(stage, ResultsPart::Card(i), Card::COUNT);
+            if shown <= 0.0 || away.opacity <= 0.0 {
                 continue;
             }
             let r = layout.card(card);
             let lift = below * 0.25 * r.height;
             let first = (pen.shapes.len(), pen.text.len());
-            pen.alpha = opacity * shown;
+            pen.alpha = opacity * shown * away.opacity;
             pen.panel(&r, pane, 18.0);
             self.push_card(&mut pen, card, &r, data, detail, motion, layout);
-            if lift != 0.0 {
-                let map = slam_render::sprite::Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, lift]);
-                pen.shapes.transform_from(first.0, &map, [1.0; 4]);
-                pen.text.transform_from(first.1, &map, [1.0; 4]);
-            }
+            shift(
+                &mut pen,
+                first,
+                away.dx * window[0],
+                lift + away.dy * window[1],
+            );
         }
-        pen.alpha = opacity;
-        self.push_bar(&mut pen, layout, detail, motion, notice);
+        let bar = results_part(stage, ResultsPart::Bar, Card::COUNT);
+        if bar.opacity > 0.0 {
+            let first = (pen.shapes.len(), pen.text.len());
+            pen.alpha = opacity * bar.opacity;
+            self.push_bar(&mut pen, layout, detail, motion, notice);
+            shift(&mut pen, first, bar.dx * window[0], bar.dy * window[1]);
+        }
     }
 
     fn push_left(
@@ -1059,13 +1084,19 @@ impl BoardView {
                 height: tile_h,
             };
             pen.rect(&tile, t.bg[2], 12.0);
-            pen.line(&row.label, [tile.x + 12.0 * s, tile.y + 9.0 * s], dim);
-            let vy = tile.y + 9.0 * s + row.label.layout.height() + 2.0 * s;
-            pen.line(&row.value, [tile.x + 12.0 * s, vy], t.text);
+            let base = pen.pair(
+                &tile,
+                tile.x + 12.0 * s,
+                (&row.label, dim),
+                (&row.value, t.text),
+            );
             if i == 1 {
                 let vx = tile.x + 12.0 * s + row.value.layout.width() + 5.0 * s;
-                let base = vy + row.value.layout.height() - self.combo_of.layout.height() - 2.0 * s;
-                pen.line(&self.combo_of, [vx, base], dim);
+                pen.line(
+                    &self.combo_of,
+                    [vx, base - Pen::baseline(&self.combo_of)],
+                    dim,
+                );
             }
         }
         y += tile_h + 22.0 * s;
@@ -1301,18 +1332,11 @@ impl BoardView {
                 height: 52.0 * s,
             };
             pen.rect(&tile, t.bg[2], 10.0);
-            pen.line(
-                &row.label,
-                [tile.x + 11.0 * s, tile.y + 7.0 * s],
-                faded(t.text, 0.68),
-            );
-            pen.line(
-                &row.value,
-                [
-                    tile.x + 11.0 * s,
-                    tile.y + 9.0 * s + row.label.layout.height(),
-                ],
-                t.text,
+            pen.pair(
+                &tile,
+                tile.x + 11.0 * s,
+                (&row.label, faded(t.text, 0.68)),
+                (&row.value, t.text),
             );
         }
     }

@@ -303,6 +303,8 @@ pub struct PlayerLoader {
     direct: bool,
     /// How much darker the scene gets, 0 to 1 ([`PlayerLoader::direct`]).
     dim: f32,
+    /// How dark the scene goes going to play: black (1) unless the play starts lighter.
+    out_dim: f32,
 }
 
 impl PlayerLoader {
@@ -326,6 +328,7 @@ impl PlayerLoader {
             leaving_since: None,
             direct: false,
             dim: 0.0,
+            out_dim: 1.0,
         }
     }
 
@@ -336,6 +339,20 @@ impl PlayerLoader {
             direct: true,
             dim: dim.clamp(0.0, 1.0),
             ..PlayerLoader::new(&[], [false; 3], now_ns)
+        }
+    }
+
+    /// How dark the scene goes going to play, 0 to 1 over it: a play that starts in its
+    /// intro, a break, shows its background lighter than its dim, so the screen does not
+    /// go to black only for the background to come back (ADR-0191, ADR-0249). Without
+    /// the card the scene's own darkening goes to it.
+    pub fn set_out_dim(&mut self, dim: f32) {
+        let dim = dim.clamp(0.0, 1.0);
+        if self.direct {
+            self.dim = dim;
+            self.out_dim = 0.0;
+        } else {
+            self.out_dim = dim;
         }
     }
 
@@ -460,6 +477,7 @@ impl PlayerLoader {
             collapsed: self.collapsed,
             direct: self.direct,
             dim: self.dim,
+            out_dim: self.out_dim,
             rows,
             count,
         }
@@ -610,6 +628,8 @@ pub struct LoaderFrame {
     pub direct: bool,
     /// How much darker the scene gets.
     pub dim: f32,
+    /// How dark it goes going to play ([`PlayerLoader::set_out_dim`]).
+    pub out_dim: f32,
     pub rows: [QuickRow; MAX_QUICK_ROWS],
     pub count: usize,
 }
@@ -932,10 +952,11 @@ impl PlayerLoaderView {
                 text.transform_from(first.1, &map, [1.0, 1.0, 1.0, alpha]);
             }
         }
-        // Going to play, everything goes to black: the play comes in from it (ADR-0191).
-        if out > 0.0 {
+        // Going to play, everything goes to black, or to the play's first dim: the play
+        // comes in from it (ADR-0191).
+        if out > 0.0 && frame.out_dim > 0.0 {
             let black = slam_render::Color {
-                a: (out * opacity).clamp(0.0, 1.0),
+                a: (out * frame.out_dim * opacity).clamp(0.0, 1.0),
                 ..slam_render::Color::rgb(0.0, 0.0, 0.0)
             };
             crate::widgets::fill(shapes, white, &all, black);
