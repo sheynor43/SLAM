@@ -282,10 +282,10 @@ pub(crate) fn draw_clipped_layers(
     size: Extent,
     layers: &[PanelLayer],
 ) -> Result<(), String> {
-    draw_clipped_layers_with(device, gpu, shapes, text, size, layers, None)
+    draw_clipped_layers_with(device, gpu, shapes, text, size, layers, &[])
 }
 
-/// [`draw_clipped_layers`] with `extra`, a texture outside the atlas the shapes may name
+/// [`draw_clipped_layers`] with `extra`, textures outside the atlas the shapes may name
 /// (the miss preview's picture, ADR-0249).
 pub(crate) fn draw_clipped_layers_with(
     device: &mut Gl,
@@ -294,16 +294,16 @@ pub(crate) fn draw_clipped_layers_with(
     text: &SpriteBatch,
     size: Extent,
     layers: &[PanelLayer],
-    extra: Option<(slam_render::textures::TextureId, &<Gl as Device>::Texture)>,
+    extra: &[(slam_render::textures::TextureId, &<Gl as Device>::Texture)],
 ) -> Result<(), String> {
     for renderer in [&mut gpu.shapes, &mut gpu.text, &mut gpu.outlines] {
         renderer.begin_frame();
     }
     let projection = Projection::pixels(size);
     let textures = &gpu.textures;
-    let texture = |id| match extra {
-        Some((extra, picture)) if extra == id => Some(picture),
-        _ => textures.get(id),
+    let texture = |id| match extra.iter().find(|(extra, _)| *extra == id) {
+        Some((_, picture)) => Some(*picture),
+        None => textures.get(id),
     };
     let err = |e: slam_render::sprite::SpriteError| e.to_string();
     let uploaded = gpu

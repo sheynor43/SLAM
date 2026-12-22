@@ -4,15 +4,21 @@
 use std::sync::Arc;
 
 use slam_ui::hud_layout::Builtin;
-use slam_ui::hud_layouts_screen::{LayoutRow, LayoutsEvent, LayoutsScreen, Message};
+use slam_ui::hud_screen::{
+    Badge, HudMeasure, HudScreen, HudScreenLabels, LayoutRow, Message, Picture, ScreenEvent,
+    ScreenLayout,
+};
 use slam_ui::i18n::FluentArgs;
 use slam_ui::results::ResultsPlacement;
 use slam_ui::screen::Nav;
 use slam_ui::settings_screen::SettingsInput;
 
 use super::{AppScreen, ScreenInput, ShellState, rows, settings_input};
+use crate::hud_layouts::sprites::SkinRef;
 use crate::hud_layouts::worker::{Reply, Request};
 use crate::hud_layouts::{LayoutEntry, LayoutId, unique_copy_name};
+use crate::hud_preview::{Job, PreviewLink, Shown, Stand};
+use crate::loader::PlayOptions;
 
 /// The layout the settings fall back to when the active one goes.
 const FALLBACK: &str = "builtin:stable";
@@ -32,6 +38,26 @@ pub struct LayoutsSide {
     results_for: Option<String>,
     /// Where the active layout puts the results screen's parts.
     pub(super) results_placement: ResultsPlacement,
+    /// Lays the screen's texts out, in the language it was opened in.
+    measure: Option<Box<HudMeasure>>,
+    /// The open screen's layout. Boxed: the shell's state is moved about as it is built.
+    layout: Option<Box<ScreenLayout>>,
+    /// The elements of the lazer layout of the skin shown; `None` when it has none.
+    skin_elements: Option<usize>,
+    /// The skin the layouts are shown with, by its folder's name (`None`: the default one),
+    /// while it is another than the settings'.
+    shown_skin: Option<Option<String>>,
+    pub(super) preview: PreviewLink,
+    /// The beatmap of the picture and where it starts: the one heard as the screen opened.
+    preview_map: Option<(std::path::PathBuf, f64)>,
+    /// The list asked for as the screen opened has not come: the pictures wait for it.
+    awaiting_list: bool,
+    /// Goes up when the layouts' files may have changed.
+    revision: u64,
+    /// What the last job was made of besides the lists: the skin's files and the scales.
+    preview_of: Option<(u64, u32, u32)>,
+    /// Asks the player for a `.slamhud` file; `None` without a window.
+    pick_file: Option<Box<dyn Fn() + Send>>,
 }
 
 impl ShellState {
@@ -42,6 +68,19 @@ impl ShellState {
     ) -> ShellState {
         self.layouts_link = link;
         self.layouts_link.send(Request::List);
+        self
+    }
+
+    /// A shell that shows the layouts with the pictures of `link` (ADR-0252).
+    pub fn with_hud_preview(mut self, link: PreviewLink) -> ShellState {
+        self.layouts.preview = link;
+        self
+    }
+
+    /// A shell whose Import button on the layouts screen calls `pick`, which asks for a file
+    /// and imports it as if dropped on the window.
+    pub fn with_layout_picker(mut self, pick: Box<dyn Fn() + Send>) -> ShellState {
+        self.layouts.pick_file = Some(pick);
         self
     }
 
@@ -64,6 +103,12 @@ impl ShellState {
             .iter()
             .map(|e| LayoutRow {
                 name: self.layout_title(e),
+                note: self.layout_note(e),
+                badge: match (e.builtin, e.independent) {
+                    (true, _) => Badge::FollowsSkin,
+                    (false, true) => Badge::Independent,
+                    (false, false) => Badge::SkinSprites,
+                },
                 builtin: e.builtin,
             })
             .collect();
@@ -76,6 +121,172 @@ impl ShellState {
         (rows, active)
     }
 
+    /// What a card says of its layout.
+    fn layout_note(&self, entry: &LayoutEntry) -> String {
+        let Some(l) = &self.localizer else {
+            return String::new();
+        };
+        let key = match (Builtin::from_id(entry.id.as_str()), entry.independent) {
+            (Some(Builtin::Stable), _) => "hud-layouts-about-stable",
+            (Some(Builtin::Skin), _) => match self.layouts.skin_elements {
+                Some(count) => {
+                    let mut args = FluentArgs::new();
+                    args.set("skin", self.shown_skin_title());
+                    args.set("count", count);
+                    return l.format("hud-layouts-about-skin", Some(&args)).into_owned();
+                }
+                None => "hud-layouts-about-skin-none",
+            },
+            (None, true) => "hud-layouts-about-independent",
+            (None, false) => "hud-layouts-about-skin-sprites",
+        };
+        l.format(key, None).into_owned()
+    }
+
+    /// The folder name of the skin the layouts are shown with; `None`: the default skin.
+    fn shown_skin(&self) -> Option<&str> {
+        match &self.layouts.shown_skin {
+            Some(skin) => skin.as_deref(),
+            None => self.settings.skin.name.as_deref(),
+        }
+    }
+
+    fn default_skin_title(&self) -> String {
+        self.localizer.as_ref().map_or_else(String::new, |l| {
+            l.format("settings-option-default-skin", None).into_owned()
+        })
+    }
+
+    fn shown_skin_title(&self) -> String {
+        self.shown_skin()
+            .map_or_else(|| self.default_skin_title(), str::to_owned)
+    }
+
+    /// The names in the screen's skin list, the default skin first, and the one shown.
+    fn skin_choices(&self) -> (Arc<[Box<str>]>, usize) {
+        let skins = self.rows.skins();
+        let shown = self
+            .shown_skin()
+            .and_then(|name| skins.iter().position(|s| s == name));
+        let names = std::iter::once(self.default_skin_title())
+            .chain(skins.iter().cloned())
+            .map(String::into_boxed_str)
+            .collect();
+        (names, shown.map_or(0, |i| i + 1))
+    }
+
+    /// The settings of a play with the skin the layouts are shown with.
+    fn shown_options(&self) -> PlayOptions {
+        let mut options = self.play_options();
+        if let Some(skin) = &self.layouts.shown_skin {
+            options.skin = crate::settings::skins::skin_path(
+                self.settings.paths.songs.as_deref(),
+                skin.as_deref(),
+            );
+            options.skin_profile = None;
+        }
+        options
+    }
+
+    /// Lays the open screen out for the window. Allocates: after new rows, a resize or
+    /// another theme or language.
+    pub(super) fn lay_out_layouts(&mut self, fresh_texts: bool) {
+        let AppScreen::HudLayouts(screen) = self.stack.top() else {
+            self.layouts.layout = None;
+            return;
+        };
+        if fresh_texts || self.layouts.measure.is_none() {
+            let Some(l) = &self.localizer else { return };
+            let fonts = self
+                .fonts
+                .clone()
+                .unwrap_or_else(|| Arc::new(slam_text::FontRegistry::with_builtin()));
+            let labels = HudScreenLabels::from_localizer(l);
+            self.layouts.measure = Some(Box::new(HudMeasure::new(fonts, &self.theme, &labels)));
+        }
+        let Some(measure) = &mut self.layouts.measure else {
+            return;
+        };
+        let [width, height] = self.size;
+        let layout = ScreenLayout::new(width, height, &self.theme, measure, screen.rows());
+        self.layouts.layout = Some(Box::new(layout));
+    }
+
+    /// Puts the last list on the open screen, with row `selected`, or the one selected now.
+    fn show_layout_rows(&mut self, selected: Option<usize>, now_ns: u64) {
+        let (rows, active) = self.layout_rows();
+        let AppScreen::HudLayouts(screen) = self.stack.top_mut() else {
+            return;
+        };
+        let selected = selected.unwrap_or(screen.selected());
+        screen.set_rows(rows, active, selected);
+        self.lay_out_layouts(false);
+        if let (AppScreen::HudLayouts(screen), Some(layout)) =
+            (self.stack.top_mut(), &self.layouts.layout)
+        {
+            screen.reveal_selected(layout, now_ns);
+        }
+    }
+
+    /// Keeps the pictures on what the screen shows and tells it how far they are. Allocates
+    /// only when something they are made of changed.
+    fn follow_pictures(&mut self, now_ns: u64) {
+        if !matches!(self.stack.top(), AppScreen::HudLayouts(_)) {
+            self.layouts.preview.clear();
+            self.layouts.preview_map = None;
+            self.layouts.preview_of = None;
+            return;
+        }
+        if self.layouts.preview_map.is_none() {
+            self.layouts.preview_map = self
+                .menu_track
+                .or_else(|| self.selected())
+                .and_then(|(set, difficulty)| self.files.get(set)?.get(difficulty))
+                .map(|file| (file.path.clone(), f64::from(file.preview_ms)));
+        }
+        let live = self.live_settings();
+        let of = (
+            self.skin_generation,
+            live.general.game_scale.to_bits(),
+            live.hud.meter_scale().to_bits(),
+        );
+        if self.layouts.preview_of != Some(of)
+            && !self.layouts.awaiting_list
+            && let Some((map, start_ms)) = self.layouts.preview_map.clone()
+            && !self.layouts.entries.is_empty()
+        {
+            self.layouts.preview_of = Some(of);
+            let job = Job {
+                map,
+                start_ms,
+                options: PlayOptions {
+                    // The pictures do not depend on the active layout.
+                    hud_layout: FALLBACK.to_owned(),
+                    ..self.shown_options()
+                },
+                sample_rate: slam_audio::DEFAULT_SAMPLE_RATE,
+                layouts: self
+                    .layouts
+                    .entries
+                    .iter()
+                    .map(|e| Shown::Stored(e.id.clone()))
+                    .collect(),
+                revision: self.layouts.revision,
+            };
+            self.layouts.preview.show(job);
+        }
+        let stand = self.layouts.preview.stand();
+        if let AppScreen::HudLayouts(screen) = self.stack.top_mut() {
+            let (picture, thumbs) = match stand {
+                Stand::Nothing => (Picture::None, 0),
+                Stand::Working => (Picture::Loading, 0),
+                Stand::Ready(thumbs) => (Picture::Ready, thumbs),
+            };
+            screen.set_picture(picture, now_ns);
+            screen.set_thumbs(thumbs);
+        }
+    }
+
     /// Opens the HUD layouts screen over the screen shown. Not over a play: its layout row
     /// applies there. Allocates, as a navigation.
     pub(super) fn open_hud_layouts(&mut self, now_ns: u64) {
@@ -83,15 +294,27 @@ impl ShellState {
             return;
         }
         self.close_settings(now_ns);
-        let mut screen = LayoutsScreen::new();
+        let mut screen = HudScreen::new(now_ns);
         screen.set_hold_ns((self.settings.gameplay.hold_to_confirm_ms * 1e6) as u64);
         let (rows, active) = self.layout_rows();
         let selected = active.unwrap_or(0);
         screen.set_rows(rows, active, selected);
+        self.layouts.shown_skin = None;
+        self.layouts.awaiting_list = self.layouts_link.is_running();
+        let (skins, shown) = self.skin_choices();
+        screen.set_skins(skins, shown);
         // The disk may have changed since the last list.
         self.layouts_link.send(Request::List);
+        self.describe_skin();
         self.stack
             .navigate(Nav::Push(AppScreen::HudLayouts(Box::new(screen))), now_ns);
+        self.lay_out_layouts(true);
+    }
+
+    /// Asks for the lazer layout of the skin shown, for its card.
+    fn describe_skin(&self) {
+        let dir = self.shown_options().skin;
+        self.layouts_link.send(Request::Describe(dir));
     }
 
     /// The screen's input; the navigation it asks for.
@@ -106,22 +329,26 @@ impl ShellState {
             return None;
         }
         let input = settings_input(input)?;
-        let layout = self.layouts_layout;
-        let AppScreen::HudLayouts(screen) = self.stack.top_mut() else {
+        let (AppScreen::HudLayouts(screen), Some(layout)) =
+            (self.stack.top_mut(), &self.layouts.layout)
+        else {
             return None;
         };
-        let event = screen.input(input, &layout, now_ns)?;
+        let event = screen.input(input, layout, now_ns)?;
         self.layouts_event(event)
     }
 
-    /// Text typed while the screen renames a layout.
+    /// Typed text: a layout's new name, or the screen's letter keys.
     pub(super) fn layouts_type(&mut self, text: &str, now_ns: u64) {
-        let layout = self.layouts_layout;
-        let AppScreen::HudLayouts(screen) = self.stack.top_mut() else {
-            return;
-        };
         for c in text.chars() {
-            let _ = screen.input(SettingsInput::Type(c), &layout, now_ns);
+            let (AppScreen::HudLayouts(screen), Some(layout)) =
+                (self.stack.top_mut(), &self.layouts.layout)
+            else {
+                return;
+            };
+            if let Some(event) = screen.input(SettingsInput::Type(c), layout, now_ns) {
+                let _ = self.layouts_event(event);
+            }
         }
     }
 
@@ -151,10 +378,57 @@ impl ShellState {
         })
     }
 
-    fn layouts_event(&mut self, event: LayoutsEvent) -> Option<Nav<AppScreen>> {
+    fn layouts_event(&mut self, event: ScreenEvent) -> Option<Nav<AppScreen>> {
         match event {
-            LayoutsEvent::Back => return Some(Nav::Pop),
-            LayoutsEvent::Activate(i) => {
+            ScreenEvent::Selected(_) => {}
+            ScreenEvent::New => {
+                let name = match &self.localizer {
+                    Some(l) => l.format("hud-layouts-new-name", None).into_owned(),
+                    None => "New layout".to_owned(),
+                };
+                let taken: Vec<String> = self
+                    .layouts
+                    .entries
+                    .iter()
+                    .map(|e| self.layout_title(e).to_lowercase())
+                    .collect();
+                let name = if taken.contains(&name.to_lowercase()) {
+                    self.copy_name(&name, &taken)
+                } else {
+                    name
+                };
+                self.layouts_link.send(Request::Duplicate {
+                    from: LayoutId::parse(FALLBACK)?,
+                    name,
+                    skin: self.skin_ref(),
+                    sprites: false,
+                });
+            }
+            ScreenEvent::Import => {
+                if let Some(pick) = &self.layouts.pick_file {
+                    pick();
+                }
+            }
+            ScreenEvent::PreviewSkin(i) => {
+                let name = i.checked_sub(1).and_then(|i| self.rows.skins().get(i));
+                // The settings' own skin comes back with its profile.
+                self.layouts.shown_skin =
+                    (name != self.settings.skin.name.as_ref()).then(|| name.cloned());
+                self.layouts.preview_of = None;
+                self.describe_skin();
+                let (skins, shown) = self.skin_choices();
+                if let AppScreen::HudLayouts(screen) = self.stack.top_mut() {
+                    screen.set_skins(skins, shown);
+                }
+            }
+            // A built-in layout is edited in a copy.
+            ScreenEvent::Edit(i) => {
+                if self.layouts.entries.get(i)?.builtin {
+                    return self.layouts_event(ScreenEvent::Duplicate(i));
+                }
+            }
+            ScreenEvent::Back => return Some(Nav::Pop),
+            ScreenEvent::Activate(i) => {
                 let id = self.layouts.entries.get(i)?.id.as_str().to_owned();
                 self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
                 self.set_active_layout(id);
@@ -163,7 +437,7 @@ impl ShellState {
                     screen.set_active(active);
                 }
             }
-            LayoutsEvent::Duplicate(i) => {
+            ScreenEvent::Duplicate(i) => {
                 let from = self.layouts.entries.get(i)?.id.clone();
                 let AppScreen::HudLayouts(screen) = self.stack.top() else {
                     return None;
@@ -172,27 +446,40 @@ impl ShellState {
                 let name = rows.get(i)?.name.clone();
                 let taken: Vec<String> = rows.iter().map(|r| r.name.to_lowercase()).collect();
                 let name = self.copy_name(&name, &taken);
-                let skin = self.layout_skin().map(|(dir, _)| dir);
-                self.layouts_link
-                    .send(Request::Duplicate { from, name, skin });
+                let skin = self.skin_ref();
+                self.layouts_link.send(Request::Duplicate {
+                    from,
+                    name,
+                    skin,
+                    sprites: true,
+                });
             }
-            LayoutsEvent::Rename(i, name) => {
+            ScreenEvent::Rename(i, name) => {
                 let id = self.layouts.entries.get(i)?.id.clone();
                 self.layouts_link.send(Request::Rename { id, name });
             }
-            LayoutsEvent::Export(i) => {
+            ScreenEvent::Export(i) => {
                 let entry = self.layouts.entries.get(i)?;
                 let (id, title) = (entry.id.clone(), self.layout_title(entry));
-                let skin = self.layout_skin().map(|(dir, _)| dir);
+                let skin = self.skin_ref();
                 self.layouts_link.send(Request::Export { id, title, skin });
             }
-            LayoutsEvent::Delete(i) => {
+            ScreenEvent::Delete(i) => {
                 let id = self.layouts.entries.get(i)?.id.clone();
                 self.layouts.deleting = Some(id.clone());
                 self.layouts_link.send(Request::Delete(id));
             }
         }
         None
+    }
+
+    /// The skin a play would take now, for a copy or a package of a built-in layout.
+    fn skin_ref(&self) -> SkinRef {
+        let options = self.shown_options();
+        SkinRef {
+            dir: options.skin,
+            profile: options.skin_profile,
+        }
     }
 
     /// The folder and name of the skin the settings choose, the open panel's draft first.
@@ -282,7 +569,7 @@ impl ShellState {
                         now_ns,
                     );
                 }
-                Reply::Listed { entries, select } => self.take_layout_list(entries, select),
+                Reply::Listed { entries, select } => self.take_layout_list(entries, select, now_ns),
                 // Offered only while the skin is still the one chosen (ADR-0198).
                 Reply::LazerOffer { skin } => {
                     if self.can_offer_layout_of(&skin) {
@@ -291,6 +578,10 @@ impl ShellState {
                     }
                 }
                 Reply::NoLazerLayout => {}
+                Reply::SkinLayout(elements) => {
+                    self.layouts.skin_elements = elements;
+                    self.show_layout_rows(None, now_ns);
+                }
                 Reply::NameTaken => {
                     if let AppScreen::HudLayouts(screen) = self.stack.top_mut() {
                         screen.set_message(Some(Message::NameTaken));
@@ -304,6 +595,7 @@ impl ShellState {
                 }
             }
         }
+        self.follow_pictures(now_ns);
         let event = match self.stack.top_mut() {
             AppScreen::HudLayouts(screen) => screen.poll(now_ns),
             _ => None,
@@ -351,7 +643,12 @@ impl ShellState {
         }
     }
 
-    fn take_layout_list(&mut self, entries: Vec<LayoutEntry>, select: Option<LayoutId>) {
+    fn take_layout_list(
+        &mut self,
+        entries: Vec<LayoutEntry>,
+        select: Option<LayoutId>,
+        now_ns: u64,
+    ) {
         // A deleted layout in use is replaced by the stable one (ADR-0195).
         if let Some(gone) = self.layouts.deleting.take()
             && !entries.iter().any(|e| e.id == gone)
@@ -368,16 +665,11 @@ impl ShellState {
         self.rows.set_layouts(own);
         self.measure_pin_menu();
         self.show_active_layout();
-        let (rows, active) = self.layout_rows();
-        let selected = select
-            .and_then(|id| self.layouts.entries.iter().position(|e| e.id == id))
-            .or_else(|| match self.stack.top() {
-                AppScreen::HudLayouts(screen) => Some(screen.selected()),
-                _ => None,
-            });
-        if let AppScreen::HudLayouts(screen) = self.stack.top_mut() {
-            screen.set_rows(rows, active, selected.unwrap_or(0));
-        }
+        self.layouts.awaiting_list = false;
+        self.layouts.revision += 1;
+        self.layouts.preview_of = None;
+        let selected = select.and_then(|id| self.layouts.entries.iter().position(|e| e.id == id));
+        self.show_layout_rows(selected, now_ns);
     }
 }
 

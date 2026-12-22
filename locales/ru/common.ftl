@@ -785,6 +785,47 @@ hud-layouts-copy-numbered = { $name } (копия { $number })
 hud-layouts-name-taken = Это имя занято
 hud-layouts-name-empty = Имя не может быть пустым
 hud-layouts-failed = Не удалось выполнить действие
+hud-layouts-new = Новая
+hud-layouts-new-name = Новая раскладка
+hud-layouts-about-stable = Расположение stable, цифры и полосы из текущего скина
+hud-layouts-about-skin =
+    { $count ->
+        [one] Раскладка, сохранённая в скине: { $skin }, { $count } элемент
+        [few] Раскладка, сохранённая в скине: { $skin }, { $count } элемента
+       *[many] Раскладка, сохранённая в скине: { $skin }, { $count } элементов
+    }
+hud-layouts-about-skin-none = В скине нет своей раскладки: показывается как в stable
+hud-layouts-about-independent = Спрайты лежат внутри раскладки
+hud-layouts-about-skin-sprites = Цифры берутся из текущего скина
+hud-layouts-import = Импорт
+hud-layouts-edit = Изменить
+hud-layouts-edit-copy = Изменить копию
+hud-layouts-section-skin = Из скина
+hud-layouts-section-own = Свои
+hud-layouts-count =
+    { $count ->
+        [one] { $count } раскладка
+        [few] { $count } раскладки
+       *[many] { $count } раскладок
+    }
+hud-layouts-empty = Здесь появятся созданные и импортированные раскладки
+hud-layouts-badge-follows-skin = меняется со скином
+hud-layouts-badge-independent = не зависит от скина
+hud-layouts-badge-skin-sprites = места свои, спрайты из скина
+hud-layouts-preview-autoplay = Превью на автоигре
+hud-layouts-preview-none = Добавьте карту, чтобы увидеть превью
+hud-layouts-show-with-skin = Показать со скином
+hud-layouts-note-skin = Раскладку скина правят в копии или сохраняют обратно в скин
+hud-layouts-note-stable = Раскладку stable правят в копии
+hud-layouts-note-own = Изменения сохраняются в эту раскладку
+hud-layouts-key-arrows = ↑↓
+hud-layouts-key-enter = Enter
+hud-layouts-key-edit = E
+hud-layouts-key-esc = Esc
+hud-layouts-hint-select = выбор
+hud-layouts-hint-activate = сделать активной
+hud-layouts-hint-edit = изменить
+hud-layouts-hint-back = назад
 settings-library-songs-folder = Папка с песнями
 settings-library-songs-folder-none = Не выбрана
 settings-feedback-home = Страница проекта

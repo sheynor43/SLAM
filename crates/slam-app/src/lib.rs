@@ -13,6 +13,7 @@ pub mod feedback;
 pub mod file_assoc;
 pub mod gpu;
 pub mod hud_layouts;
+pub mod hud_preview;
 pub mod i18n;
 pub mod import;
 pub mod instance;

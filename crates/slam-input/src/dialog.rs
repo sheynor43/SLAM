@@ -1,4 +1,4 @@
-//! The OS folder picker (ADR-0064). SDL shows it only from the main thread, so a
+//! The OS folder and file pickers (ADR-0064). SDL shows it only from the main thread, so a
 //! [`FolderDialog`] handle queues a request as an SDL user event and
 //! [`crate::InputWindow::run`] opens the dialog when it gets there. SDL answers on any
 //! thread; the answer goes to the request's callback, not through the event ring: a path
@@ -12,7 +12,7 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use sdl3_sys::dialog::SDL_ShowOpenFolderDialog;
+use sdl3_sys::dialog::{SDL_DialogFileFilter, SDL_ShowOpenFileDialog, SDL_ShowOpenFolderDialog};
 use sdl3_sys::events::{SDL_Event, SDL_GETEVENT, SDL_PeepEvents, SDL_PushEvent, SDL_UserEvent};
 use sdl3_sys::hints::{SDL_HINT_FILE_DIALOG_DRIVER, SDL_SetHint};
 use sdl3_sys::video::SDL_Window;
@@ -40,7 +40,15 @@ const PORTAL_OR_ZENITY: bool = cfg!(all(unix, not(target_os = "macos")));
 /// What a queued user event carries to the main thread.
 struct Request {
     start: Option<CString>,
+    /// Picks a file with this extension; `None` picks a folder.
+    extension: Option<&'static CStr>,
     done: FolderCallback,
+}
+
+/// What SDL hands back to [`answer`]; it reads the filter until then.
+struct Asked {
+    done: FolderCallback,
+    filter: SDL_DialogFileFilter,
 }
 
 /// Opens the OS folder picker from any thread. Outliving the window is harmless: requests
@@ -64,9 +72,27 @@ impl FolderDialog {
     /// several dialogs. Allocates and takes a lock: not for hot paths. If the window
     /// closes before the request is shown, `done` gets [`FolderPick::Failed`] then.
     pub fn open(&self, start: Option<&Path>, done: FolderCallback) {
+        self.request(start, None, done);
+    }
+
+    /// [`FolderDialog::open`], for one file with `extension` (no dot).
+    pub fn open_file(&self, start: Option<&Path>, extension: &'static CStr, done: FolderCallback) {
+        self.request(start, Some(extension), done);
+    }
+
+    fn request(
+        &self,
+        start: Option<&Path>,
+        extension: Option<&'static CStr>,
+        done: FolderCallback,
+    ) {
         // A start with a NUL byte cannot be passed to SDL: start at the OS default.
         let start = start.and_then(|path| CString::new(path_bytes(path)).ok());
-        let request = Box::into_raw(Box::new(Request { start, done }));
+        let request = Box::into_raw(Box::new(Request {
+            start,
+            extension,
+            done,
+        }));
         let alive = self.alive.lock().unwrap_or_else(PoisonError::into_inner);
         let queued = *alive && self.event_type != 0 && {
             let mut event = SDL_Event {
@@ -111,13 +137,31 @@ pub(crate) unsafe fn show(window: *mut SDL_Window, event: &SDL_Event) {
     }
     // SAFETY: by the contract, `data1` is the `Request` that `open` leaked for this event.
     let request = unsafe { Box::from_raw(event.user.data1.cast::<Request>()) };
-    let Request { start, done } = *request;
+    let Request {
+        start,
+        extension,
+        done,
+    } = *request;
     let start = start.as_ref().map_or(std::ptr::null(), |s| s.as_ptr());
-    let userdata = Box::into_raw(Box::new(done));
+    let pattern = extension.unwrap_or(c"*").as_ptr();
+    let asked = Box::into_raw(Box::new(Asked {
+        done,
+        filter: SDL_DialogFileFilter {
+            name: pattern,
+            pattern,
+        },
+    }));
     // SAFETY: main thread with SDL video initialised and a valid window (the contract).
-    // SDL copies `start` before returning and calls `answer` exactly once with
-    // `userdata`, which `answer` frees.
-    unsafe { SDL_ShowOpenFolderDialog(Some(answer), userdata.cast(), window, start, false) };
+    // SDL copies `start` before returning and calls `answer` exactly once with `asked`,
+    // which `answer` frees; the filter in it and its static strings live until then.
+    unsafe {
+        if extension.is_some() {
+            let filter = &raw const (*asked).filter;
+            SDL_ShowOpenFileDialog(Some(answer), asked.cast(), window, filter, 1, start, false);
+        } else {
+            SDL_ShowOpenFolderDialog(Some(answer), asked.cast(), window, start, false);
+        }
+    }
 }
 
 /// Whether an executable `name` is in one of the directories of `path` (a `PATH` value).
@@ -142,8 +186,8 @@ pub(crate) unsafe fn fail_queued(event_type: u32) {
 
 /// SDL's callback: hands the pick to the request's callback and frees it.
 unsafe extern "C" fn answer(userdata: *mut c_void, filelist: *const *const c_char, _: c_int) {
-    // SAFETY: `userdata` is the boxed callback `show` leaked; SDL calls this once.
-    let done = unsafe { Box::from_raw(userdata.cast::<FolderCallback>()) };
+    // SAFETY: `userdata` is the box `show` leaked; SDL calls this once.
+    let done = unsafe { Box::from_raw(userdata.cast::<Asked>()) }.done;
     // SAFETY: SDL passes NULL or a NULL-terminated list of NUL-terminated strings, valid
     // during this call.
     let pick = unsafe { folder_pick(filelist) }.unwrap_or_else(|| FolderPick::Failed(sdl_error()));

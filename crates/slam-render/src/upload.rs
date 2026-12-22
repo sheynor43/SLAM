@@ -743,6 +743,25 @@ impl TextureUploads {
         })
     }
 
+    /// Destroys everything uploaded so far, for a loader that goes before the rest of
+    /// `textures`. Do not [`TextureUploads::process`] after it.
+    pub fn destroy<D: Device>(&self, device: &mut D, textures: &mut Textures<D::Texture>) {
+        let owned = self.slots.iter().filter_map(|slot| slot.owned);
+        for id in self.pages().chain(owned) {
+            if let Some(texture) = textures.remove(id) {
+                device.destroy_texture(texture);
+            }
+        }
+        // Still being filled: neither a page nor a slot's own yet.
+        if let Some(texture) = self
+            .current
+            .as_ref()
+            .and_then(|c| textures.remove(c.texture))
+        {
+            device.destroy_texture(texture);
+        }
+    }
+
     /// Uploads queued images, at most the budget of bytes but at least one row if
     /// anything is queued. Call once per frame, before recording sprites.
     ///

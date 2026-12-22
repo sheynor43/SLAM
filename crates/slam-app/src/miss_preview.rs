@@ -122,22 +122,38 @@ pub fn capture(
 ) -> PreviewFrames {
     let layout = PlayfieldLayout::new(1024.0, 768.0);
     let mut play = OfflinePlay::replay(beatmap, mods, profile, sounds, layout, frames);
-    let from = miss_ms - slam_ui::results::preview::WINDOW_MS;
-    let to = miss_ms + slam_ui::results::preview::WINDOW_MS;
-    let rate = mods.true_gameplay_rate().max(0.05);
-    let needed_ms = (to - play.snapshot().time).max(0.0) / rate;
-    let deadline = play.now_ns() + (needed_ms * 1e6) as u64 + SLACK_NS;
-    let empty = |miss_ms| PreviewFrames {
-        frames: Vec::new(),
+    let window = slam_ui::results::preview::WINDOW_MS;
+    record(
+        &mut play,
+        [miss_ms - window, miss_ms + window],
         miss_ms,
+        mods.true_gameplay_rate(),
+        &|| wanted.load(Ordering::Relaxed) != id,
+    )
+}
+
+/// Runs `play`, whose track goes at `rate`, up to `span` (gameplay ms) and keeps its
+/// snapshots, their times told from `origin`. Stops early, with nothing kept, once `stale`.
+pub(crate) fn record(
+    play: &mut OfflinePlay,
+    span: [f64; 2],
+    origin: f64,
+    rate: f64,
+    stale: &dyn Fn() -> bool,
+) -> PreviewFrames {
+    let [from, to] = span;
+    let needed_ms = (to - play.snapshot().time).max(0.0) / rate.max(0.05);
+    let deadline = play.now_ns() + (needed_ms * 1e6) as u64 + SLACK_NS;
+    let nothing = || PreviewFrames {
+        frames: Vec::new(),
+        miss_ms: origin,
     };
-    let stale = || wanted.load(Ordering::Relaxed) != id;
     // Up to just before the window in coarse ticks.
     let mut ticks = 0u32;
     while play.snapshot().time < from - 2.0 * COARSE_MS as f64 && play.now_ns() < deadline {
         ticks = ticks.wrapping_add(1);
         if ticks.is_multiple_of(1024) && stale() {
-            return empty(miss_ms);
+            return nothing();
         }
         if over(play.snapshot().state) {
             break;
@@ -146,7 +162,7 @@ pub fn capture(
         play.run_coarse_to(next, COARSE_MS);
     }
     let step = 1000.0 / FRAMES_PER_SECOND;
-    let count = (2.0 * slam_ui::results::preview::WINDOW_MS / step).ceil() as usize + 2;
+    let count = ((to - from).max(0.0) / step).ceil() as usize + 2;
     let mut kept = Vec::with_capacity(count);
     let mut next_kept = from;
     let mut last_time = play.snapshot().time;
@@ -169,14 +185,14 @@ pub fn capture(
             break;
         }
         if kept.len().is_multiple_of(32) && stale() {
-            return empty(miss_ms);
+            return nothing();
         }
         let next = play.now_ns() + FINE_MS * 1_000_000;
         play.run_coarse_to(next, FINE_MS);
     }
     PreviewFrames {
         frames: kept,
-        miss_ms,
+        miss_ms: origin,
     }
 }
 

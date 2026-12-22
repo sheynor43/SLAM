@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use slam_text::FontRegistry;
-use slam_ui::hud_layouts_screen::Message;
+use slam_ui::hud_screen::Message;
 use slam_ui::screen::Nav;
 use slam_ui::theme::Theme;
 use slam_ui::widgets::DropdownView;
@@ -41,7 +41,7 @@ fn pump(s: &mut ShellState, done: impl Fn(&ShellState) -> bool) {
     }
 }
 
-fn screen(s: &ShellState) -> &LayoutsScreen {
+fn screen(s: &ShellState) -> &HudScreen {
     match s.stack.top() {
         AppScreen::HudLayouts(screen) => screen,
         _ => panic!("the HUD layouts screen is not shown"),
@@ -78,7 +78,7 @@ fn an_unknown_active_id_shows_the_stable_layout_as_active() {
 fn a_duplicate_is_selected_and_listed_in_the_settings_but_not_made_active() {
     let (mut s, root) = shell("dup", "builtin:stable");
     s.open_hud_layouts(0);
-    s.layouts_event(LayoutsEvent::Duplicate(0));
+    s.layouts_event(ScreenEvent::Duplicate(0));
     pump(&mut s, |s| s.layouts.entries.len() == 3);
     assert_eq!(names(&s), ["stable", "skin", "stable (copy)"]);
     assert_eq!(screen(&s).selected(), 2);
@@ -89,7 +89,7 @@ fn a_duplicate_is_selected_and_listed_in_the_settings_but_not_made_active() {
         [("stable-copy".to_owned(), "stable (copy)".to_owned())]
     );
     // The name is numbered when taken.
-    s.layouts_event(LayoutsEvent::Duplicate(0));
+    s.layouts_event(ScreenEvent::Duplicate(0));
     pump(&mut s, |s| s.layouts.entries.len() == 4);
     assert!(names(&s).contains(&"stable (copy 2)".to_owned()));
     let _ = std::fs::remove_dir_all(&root);
@@ -99,7 +99,7 @@ fn a_duplicate_is_selected_and_listed_in_the_settings_but_not_made_active() {
 fn activating_saves_the_setting() {
     let (mut s, root) = shell("activate", "builtin:stable");
     s.open_hud_layouts(0);
-    s.layouts_event(LayoutsEvent::Activate(1));
+    s.layouts_event(ScreenEvent::Activate(1));
     assert_eq!(s.settings.hud.layout, "builtin:skin");
     assert_eq!(screen(&s).active(), Some(1));
     assert_eq!(
@@ -113,14 +113,14 @@ fn activating_saves_the_setting() {
 fn rename_changes_the_name_and_a_taken_name_is_refused() {
     let (mut s, root) = shell("rename", "builtin:stable");
     s.open_hud_layouts(0);
-    s.layouts_event(LayoutsEvent::Duplicate(0));
+    s.layouts_event(ScreenEvent::Duplicate(0));
     pump(&mut s, |s| s.layouts.entries.len() == 3);
-    s.layouts_event(LayoutsEvent::Rename(2, "Mine".into()));
+    s.layouts_event(ScreenEvent::Rename(2, "Mine".into()));
     pump(&mut s, |s| s.layouts.entries[2].name == "Mine");
     assert_eq!(names(&s)[2], "Mine");
     assert_eq!(s.rows.layouts()[0].1, "Mine");
     // The store refuses a name the screen did not catch.
-    s.layouts_event(LayoutsEvent::Rename(2, "SKIN".into()));
+    s.layouts_event(ScreenEvent::Rename(2, "SKIN".into()));
     pump(&mut s, |s| screen(s).message() == Some(Message::NameTaken));
     assert_eq!(names(&s)[2], "Mine");
     let _ = std::fs::remove_dir_all(&root);
@@ -130,12 +130,12 @@ fn rename_changes_the_name_and_a_taken_name_is_refused() {
 fn deleting_the_active_layout_falls_back_to_stable() {
     let (mut s, root) = shell("delete", "builtin:stable");
     s.open_hud_layouts(0);
-    s.layouts_event(LayoutsEvent::Duplicate(0));
+    s.layouts_event(ScreenEvent::Duplicate(0));
     pump(&mut s, |s| s.layouts.entries.len() == 3);
-    s.layouts_event(LayoutsEvent::Activate(2));
+    s.layouts_event(ScreenEvent::Activate(2));
     assert_eq!(s.settings.hud.layout, "stable-copy");
     s.save_request = None;
-    s.layouts_event(LayoutsEvent::Delete(2));
+    s.layouts_event(ScreenEvent::Delete(2));
     pump(&mut s, |s| s.layouts.entries.len() == 2);
     assert_eq!(s.settings.hud.layout, "builtin:stable");
     assert_eq!(
@@ -151,9 +151,9 @@ fn deleting_the_active_layout_falls_back_to_stable() {
 fn deleting_another_layout_keeps_the_setting() {
     let (mut s, root) = shell("delete-other", "builtin:skin");
     s.open_hud_layouts(0);
-    s.layouts_event(LayoutsEvent::Duplicate(0));
+    s.layouts_event(ScreenEvent::Duplicate(0));
     pump(&mut s, |s| s.layouts.entries.len() == 3);
-    s.layouts_event(LayoutsEvent::Delete(2));
+    s.layouts_event(ScreenEvent::Delete(2));
     pump(&mut s, |s| s.layouts.entries.len() == 2);
     assert_eq!(s.settings.hud.layout, "builtin:skin");
     assert!(s.save_request.is_none());
@@ -165,13 +165,10 @@ fn a_refused_action_shows_a_message_and_back_pops() {
     let (mut s, root) = shell("failed", "builtin:stable");
     s.open_hud_layouts(0);
     // A built-in cannot be deleted; the screen would not ask, the store says no anyway.
-    s.layouts_event(LayoutsEvent::Delete(0));
+    s.layouts_event(ScreenEvent::Delete(0));
     pump(&mut s, |s| screen(s).message() == Some(Message::Failed));
     assert!(s.layouts.deleting.is_none());
-    assert!(matches!(
-        s.layouts_event(LayoutsEvent::Back),
-        Some(Nav::Pop)
-    ));
+    assert!(matches!(s.layouts_event(ScreenEvent::Back), Some(Nav::Pop)));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -250,5 +247,46 @@ fn a_skin_without_a_lazer_layout_or_one_changed_since_is_not_offered() {
     pump(&mut s, |s| s.layouts.entries.len() == before);
     assert!(s.layouts.lazer_offer.is_none());
     assert_ne!(s.toast.frame().variant, crate::import::TOAST_LAYOUT_OFFER);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_new_layout_draws_the_skin_and_a_copy_takes_its_sprites() {
+    let (mut s, root) = shell("new", "builtin:stable");
+    s.open_hud_layouts(0);
+    s.layouts_event(ScreenEvent::New);
+    pump(&mut s, |s| s.layouts.entries.len() == 3);
+    assert_eq!(names(&s)[2], "New layout");
+    assert_eq!(screen(&s).rows()[2].badge, Badge::SkinSprites);
+    // The next one's name is numbered; editing a built-in layout makes a copy.
+    s.layouts_event(ScreenEvent::New);
+    pump(&mut s, |s| s.layouts.entries.len() == 4);
+    s.layouts_event(ScreenEvent::Edit(0));
+    pump(&mut s, |s| s.layouts.entries.len() == 5);
+    let copy = screen(&s).selected();
+    assert_eq!(names(&s)[copy], "stable (copy)");
+    assert_eq!(screen(&s).rows()[copy].badge, Badge::Independent);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn showing_another_skin_leaves_the_settings_alone() {
+    let (mut s, root) = shell_with_lazer_skin("shown");
+    s.rows
+        .swap_skins(&mut vec!["Cool".to_owned(), "Plain".to_owned()]);
+    s.open_hud_layouts(0);
+    // The default skin comes first in the list.
+    s.layouts_event(ScreenEvent::PreviewSkin(1));
+    pump(&mut s, |s| s.layouts.skin_elements.is_some());
+    assert_eq!(s.shown_skin(), Some("Cool"));
+    assert!(s.shown_options().skin.unwrap().ends_with("Skins/Cool"));
+    assert_eq!(s.settings.skin.name, None);
+    s.layouts_event(ScreenEvent::PreviewSkin(2));
+    pump(&mut s, |s| s.layouts.skin_elements.is_none());
+    // Opened again, the screen shows the settings' skin.
+    s.stack.navigate(Nav::Pop, 0);
+    s.stack.tick(10_000_000_000);
+    s.open_hud_layouts(10_000_000_000);
+    assert_eq!(s.shown_skin(), None);
     let _ = std::fs::remove_dir_all(&root);
 }

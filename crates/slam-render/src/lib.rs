@@ -4,8 +4,8 @@ pub mod atlas;
 pub mod blur;
 #[cfg(windows)]
 pub mod d3d11;
-#[cfg(test)]
-mod fake_device;
+#[cfg(any(test, feature = "fake-device"))]
+pub mod fake_device;
 pub mod gl;
 pub mod hal;
 pub mod image;

@@ -94,7 +94,8 @@ use crate::songs::{FolderChange, SkinViews, SongFiles, SongsLink};
 
 mod draw_rate;
 mod intro_sound;
-mod live;
+pub(crate) mod live;
+pub use live::play_options;
 
 use language::{LanguageSwap, LanguageViews};
 use live::{AppliedUpdateRate, AppliedVolumes, Volumes};
@@ -334,7 +335,7 @@ pub enum AppScreen {
     /// The skin builder (ADR-0193).
     SkinBuilder(Box<slam_ui::skin_builder::SkinBuilder>),
     /// The HUD layouts (ADR-0195).
-    HudLayouts(Box<slam_ui::hud_layouts_screen::LayoutsScreen>),
+    HudLayouts(Box<slam_ui::hud_screen::HudScreen>),
 }
 
 /// What the draw thread needs to draw a screen.
@@ -356,7 +357,7 @@ pub enum ScreenView {
         seq: u32,
     },
     /// The HUD layouts (ADR-0195).
-    HudLayouts(slam_ui::hud_layouts_screen::LayoutsFrame),
+    HudLayouts(slam_ui::hud_screen::HudFrame),
 }
 
 /// The settings panel as drawn (ADR-0095). Its snapshot is large (roughly 1 KB), but it is
@@ -532,8 +533,7 @@ pub struct ShellState {
     /// The skin builder's thread and what it last answered (ADR-0193).
     builder_link: crate::skin_builder::BuilderLink,
     builder: skin_builder::BuilderSide,
-    /// The HUD layouts' layout, thread and last list (ADR-0195).
-    layouts_layout: slam_ui::hud_layouts_screen::LayoutsLayout,
+    /// The HUD layouts' thread, last list and pictures (ADR-0195).
     layouts_link: crate::hud_layouts::worker::LayoutsLink,
     layouts: hud_layouts::LayoutsSide,
     /// The settings' HUD layouts button was pressed: the screen opens after the input.
@@ -872,7 +872,6 @@ impl ShellState {
             builder_layout: slam_ui::skin_builder::BuilderLayout::new(width, height, &theme),
             builder_link: crate::skin_builder::BuilderLink::none(),
             builder: skin_builder::BuilderSide::default(),
-            layouts_layout: slam_ui::hud_layouts_screen::LayoutsLayout::new(width, height, &theme),
             layouts_link: crate::hud_layouts::worker::LayoutsLink::none(),
             layouts: hud_layouts::LayoutsSide::default(),
             layouts_request: false,
@@ -2451,6 +2450,7 @@ impl ShellState {
         // The playlists' detail texts are in the language in force.
         self.player_revision = u64::MAX;
         self.measure_pin_menu();
+        self.lay_out_layouts(true);
     }
 
     /// Whether the settings panel is open or opening, and so takes the input.
@@ -3043,8 +3043,7 @@ impl ShellState {
         self.lay_out_results();
         self.settings_layout = panel_layout(width, height, &self.theme);
         self.builder_layout = slam_ui::skin_builder::BuilderLayout::new(width, height, &self.theme);
-        self.layouts_layout =
-            slam_ui::hud_layouts_screen::LayoutsLayout::new(width, height, &self.theme);
+        self.lay_out_layouts(false);
     }
 
     /// The beatmap whose music plays in the menus, as set and difficulty (ADR-0119).
@@ -7234,7 +7233,9 @@ struct View<B: render::Backend> {
     /// The skin builder (ADR-0193), its previews' textures and the profile row's dropdowns.
     builder: slam_ui::skin_builder::SkinBuilderView,
     /// The HUD layouts screen (ADR-0195) and the layout row's dropdowns.
-    hud_layouts: slam_ui::hud_layouts_screen::LayoutsView,
+    hud_layouts: slam_ui::hud_screen::HudScreenView,
+    /// The layouts' pictures (ADR-0252); `None` when their thread did not start.
+    hud_pictures: Option<crate::hud_preview::Pictures<B::Device>>,
     layout_views: Option<crate::hud_layouts::worker::LayoutViews>,
     builder_textures: crate::skin_builder::BuilderTextures,
     profile_views: Option<crate::skin_builder::ProfileViews>,
@@ -7674,6 +7675,29 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 );
                 held.drawn = true;
             }
+        }
+        if let Some(pictures) = &mut self.hud_pictures {
+            let frame = snapshot
+                .layers
+                .iter()
+                .flatten()
+                .find_map(|layer| match &layer.view {
+                    ScreenView::HudLayouts(frame) => Some(frame),
+                    _ => None,
+                });
+            let wanted = frame.map(|frame| {
+                let (width, height) = (size.width as f32, size.height as f32);
+                let whole = |[w, h]: [f32; 2]| {
+                    Extent::new(w.round().max(0.0) as u32, h.round().max(0.0) as u32)
+                };
+                let picture = self.hud_layouts.picture_rect();
+                crate::hud_preview::Wanted {
+                    selected: frame.selected(),
+                    picture: whole(picture.map_or([0.0; 2], |r| [r.width, r.height])),
+                    thumb: whole(slam_ui::hud_screen::thumb_size(width, height, &self.theme)),
+                }
+            });
+            pictures.frame(&mut r.device, wanted, info.wait.woke_ns);
         }
         self.surface_size
             .store(pack_size(size.width, size.height), Ordering::Relaxed);
@@ -8336,18 +8360,49 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     );
                 }
                 ScreenView::HudLayouts(frame) => {
-                    let layout =
-                        slam_ui::hud_layouts_screen::LayoutsLayout::new(width, height, &self.theme);
-                    self.hud_layouts.push(
+                    // The beatmap's background, as under the results screen B.
+                    if let Some((uploads, fade)) = &self.backgrounds {
+                        let from = self.shapes.len();
+                        let shown = layer.pose.opacity;
+                        fade.push(
+                            &mut self.shapes,
+                            width,
+                            height,
+                            info.wait.woke_ns,
+                            shown,
+                            1.0,
+                            |h| match uploads.get(h) {
+                                TextureState::Ready(region) => Some(in_place(region, h)),
+                                _ => None,
+                            },
+                        );
+                        self.shapes.transform_from(from, &background_map, [1.0; 4]);
+                        self.shapes.push_shape(&slam_render::shape::Shape::new(
+                            r.white.texture,
+                            r.white.uv,
+                            [0.0, 0.0],
+                            [width, height],
+                            Color {
+                                a: RESULTS_B_DIM * shown,
+                                ..self.theme.background
+                            },
+                        ));
+                        layer_from = (self.shapes.len(), self.text.len());
+                    }
+                    if let Some((shapes_at, text_at)) = self.hud_layouts.push(
                         &mut self.shapes,
                         &mut self.text,
                         &mut self.glyphs,
                         frame,
-                        &layout,
+                        width,
+                        height,
                         layer.pose.opacity,
                         r.white,
                         info.wait.woke_ns,
-                    );
+                    ) {
+                        ends[layers] = (shapes_at as u32, text_at as u32, false);
+                        layers += 1;
+                    }
                 }
                 // Drawn whole, without the transition's slide. Out of the screen before
                 // play in its intro, its background stands in until the scene is in
@@ -8674,6 +8729,10 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             .or(self.preview_still.as_ref())
             .or(self.preview.as_ref().and_then(|held| held.target.as_ref()))
             .map(|(target, _)| r.device.render_target_texture(target));
+        let hud_pictures = self.hud_pictures.as_ref();
+        let hud_picture = hud_pictures.and_then(|p| p.picture(&r.device));
+        let hud_thumbs: [_; crate::hud_preview::MAX_THUMBS] =
+            std::array::from_fn(|i| hud_pictures.and_then(|p| p.thumb(&r.device, i)));
         let texture = |id: TextureId| {
             if let Some(slot) = BLUR_TEXTURES.iter().position(|b| *b == id) {
                 blur_results[slot]
@@ -8683,6 +8742,10 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 loader_results[slot]
             } else if id == slam_ui::results::misses_view::PREVIEW_TEXTURE {
                 preview_picture
+            } else if id == slam_ui::hud_screen::PREVIEW_TEXTURE {
+                hud_picture
+            } else if let Some(slot) = slam_ui::hud_screen::thumb_slot(id) {
+                hud_thumbs[slot]
             } else {
                 gpu_textures.get(id)
             }
@@ -8831,6 +8894,9 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         );
         if let Some((still, _)) = self.preview_still.take() {
             device.destroy_render_target(still);
+        }
+        if let Some(pictures) = &mut self.hud_pictures {
+            pictures.clear(&mut device);
         }
         renderer.destroy(&mut device);
         text_renderer.destroy(&mut device);
@@ -9646,11 +9712,30 @@ fn run_with<B: render::Backend>(
             // Files that a second launch hands over join the drops (the update thread polls
             // them every tick), and the window comes to the front.
             let raise = window.raise_handle();
+            let picked = sender.clone();
             _instance_listener = Dirs::detect().and_then(|dirs| {
                 crate::instance::Listener::start(&dirs.data, sender, move || {
                     raise.request();
                 })
             });
+            // The layouts screen's Import picks a file, which joins the drops too.
+            let picker = window.folder_dialog();
+            state = state.with_layout_picker(Box::new(move || {
+                let picked = picked.clone();
+                picker.open_file(
+                    None,
+                    c"slamhud",
+                    Box::new(move |pick| match pick {
+                        slam_input::FolderPick::Chosen(path) => {
+                            let _ = picked.send(path);
+                        }
+                        slam_input::FolderPick::Cancelled => {}
+                        slam_input::FolderPick::Failed(e) => {
+                            tracing::warn!("HUD layouts: no file dialog: {e}");
+                        }
+                    }),
+                );
+            }));
             // Files from the command line wait in the queue as dropped ones (ADR-0197).
             for path in open {
                 callback(path);
@@ -9708,7 +9793,7 @@ fn run_with<B: render::Backend>(
         }
     };
     // The play: a loader thread, scenes for the draw thread, the audio output.
-    let (loader, scene_trash, _loader) = crate::loader::spawn(LoaderConfig {
+    let play_loader = LoaderConfig {
         // The skin travels with each request; this is what the first one starts from.
         settings: {
             let options = live::play_options(&settings);
@@ -9743,8 +9828,27 @@ fn run_with<B: render::Backend>(
         hud_layouts: Dirs::detect().map(|dirs| crate::hud_layouts::LayoutStore::in_data_dir(&dirs)),
         details: Some(state.details_sender()),
         previews: Some(state.previews_sender()),
-    })
-    .map_err(|e| e.to_string())?;
+    };
+    // The layouts screen's pictures (ADR-0252); its thread ends once the update side drops
+    // its link.
+    let hud_pictures = match crate::hud_preview::spawn(LoaderConfig {
+        replays: None,
+        scores: None,
+        details: None,
+        previews: None,
+        ..play_loader.clone()
+    }) {
+        Ok((link, pictures)) => {
+            state = state.with_hud_preview(link);
+            Some(crate::hud_preview::Pictures::new(pictures))
+        }
+        Err(e) => {
+            tracing::warn!("HUD previews: cannot start the thread: {e}");
+            None
+        }
+    };
+    let (loader, scene_trash, _loader) =
+        crate::loader::spawn(play_loader).map_err(|e| e.to_string())?;
     let (scene_tx, scene_rx) = rtrb::RingBuffer::<(u64, PlayScene)>::new(2);
     let (preview_tx, preview_rx) = rtrb::RingBuffer::<MissPreview>::new(2);
     // Without an output the window still opens; the song select does not play.
@@ -9937,6 +10041,7 @@ fn run_with<B: render::Backend>(
         loader: loader_view,
         builder: builder_view,
         hud_layouts: hud_layouts_view,
+        hud_pictures,
         layout_views,
         builder_textures: crate::skin_builder::BuilderTextures::new(builder_uploads, builder_shown),
         profile_views,

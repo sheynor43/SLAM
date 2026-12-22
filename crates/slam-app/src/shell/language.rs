@@ -45,7 +45,7 @@ pub struct InterfaceViews {
     /// The skin builder (ADR-0193).
     pub builder: slam_ui::skin_builder::SkinBuilderView,
     /// The HUD layouts screen (ADR-0195).
-    pub hud_layouts: slam_ui::hud_layouts_screen::LayoutsView,
+    pub hud_layouts: slam_ui::hud_screen::HudScreenView,
     /// The theme they were laid out with: the draw side's from the swap on.
     pub theme: Theme,
     /// The switch ([`AppliedLanguage::switches`]) they were laid out for.
@@ -320,10 +320,10 @@ pub fn interface_views(
             theme,
             &slam_ui::skin_builder::BuilderLabels::from_localizer(localizer),
         ),
-        hud_layouts: slam_ui::hud_layouts_screen::LayoutsView::new(
+        hud_layouts: slam_ui::hud_screen::HudScreenView::new(
             Arc::clone(registry),
             theme,
-            &slam_ui::hud_layouts_screen::LayoutsLabels::from_localizer(localizer),
+            &slam_ui::hud_screen::HudScreenLabels::from_localizer(localizer),
         ),
         theme,
         switch: 0,

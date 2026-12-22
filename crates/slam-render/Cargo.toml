@@ -6,6 +6,10 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# The recording device of the unit tests, for the tests of other crates.
+fake-device = []
+
 [dependencies]
 glow.workspace = true
 png.workspace = true

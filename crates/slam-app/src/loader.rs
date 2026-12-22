@@ -230,6 +230,7 @@ fn log_hit_errors(session: &PlaySession) {
 }
 
 /// What the loader needs to prepare a play.
+#[derive(Clone)]
 pub struct LoaderConfig {
     /// Each request's [`PlayOptions`] replace the fields they name.
     pub settings: PlaySettings,
@@ -357,7 +358,7 @@ impl Drop for LoaderThread {
 
 /// Sets the loader's play settings from `options` and `sample_rate`, as a play of them is
 /// prepared.
-fn apply_options(config: &mut LoaderConfig, options: PlayOptions, sample_rate: u32) {
+pub(crate) fn apply_options(config: &mut LoaderConfig, options: PlayOptions, sample_rate: u32) {
     config.settings.sample_rate = sample_rate;
     config.settings.dim = options.dim;
     config.settings.gamma = options.gamma;

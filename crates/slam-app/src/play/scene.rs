@@ -248,7 +248,7 @@ fn beatmap_attributes(
     ]
 }
 
-pub(crate) fn load(map: &Path, settings: &PlaySettings) -> Result<Loaded, String> {
+pub(crate) fn load(map: &Path, settings: &PlaySettings, rating: bool) -> Result<Loaded, String> {
     let bytes = std::fs::read(map).map_err(|e| format!("{}: {e}", map.display()))?;
     let file = slam_formats::osu::decode(&bytes)
         .map_err(|e| format!("{}: {e}", map.display()))?
@@ -283,7 +283,7 @@ pub(crate) fn load(map: &Path, settings: &PlaySettings) -> Result<Loaded, String
         &beatmap,
         &mods,
         &bytes,
-        slam_play::hud_info::needs_rating(&settings.hud_layout),
+        rating || slam_play::hud_info::needs_rating(&settings.hud_layout),
     );
     let beatmap_skin = Skin::load_beatmap(dir, &bytes).map_err(|e| format!("beatmap skin: {e}"))?;
     let default_dir = crate::default_skin::dir()?;
@@ -443,6 +443,125 @@ fn hud_layers(
     layers
 }
 
+/// The HUD of one layout for a play's scene: [`PlayScene::swap_hud`] puts it in place of
+/// another, so a preview changes layouts without a new scene (ADR-0252).
+pub struct HudPart {
+    hud: HudView,
+    /// The layout's skip button as drawn, for clicks on the update side (ADR-0141).
+    skip_element: Option<LayoutElement>,
+    /// The layout's own sprites with their loader; `None` draws the scene's skin.
+    sprites: Option<OwnSprites>,
+}
+
+struct OwnSprites {
+    requests: TextureRequests,
+    uploads: TextureUploads,
+    sprites: slam_play::session::HudSprites,
+}
+
+impl HudPart {
+    /// Destroys the textures its own sprites took in `gpu`, the resources of the scene it
+    /// was drawn on. Before it is dropped, off the scene.
+    pub fn release<D: Device>(&self, gpu: &mut SceneGpu<D>, device: &mut D) {
+        if let Some(own) = &self.sprites {
+            own.uploads.destroy(device, &mut gpu.textures);
+        }
+    }
+}
+
+/// Makes the [`HudPart`]s of a beatmap and skin, off the hot paths.
+pub struct HudMaker {
+    registry: Arc<FontRegistry>,
+    skins: SkinChain,
+    windows: slam_osu::hit_windows::HitWindows,
+    meter_hiding: slam_play::hit_error::SpinnerHiding,
+    song_progress: slam_play::song_progress::SongProgress,
+    beatmap: BeatmapTexts,
+    key_overlay: Option<slam_play::key_overlay::KeyStyle>,
+    interface_scale: f32,
+    animations: bool,
+    config: TextureLoaderConfig,
+}
+
+impl HudMaker {
+    /// The view of `layout`, and its skip button.
+    fn view(
+        &self,
+        layout: &[LayoutElement],
+        labels: &HudLabels,
+    ) -> (HudView, Option<LayoutElement>) {
+        // Each element grows about its anchor (ADR-0118).
+        let layout: Vec<LayoutElement> = layout
+            .iter()
+            .map(|element| element.scaled_by(self.interface_scale))
+            .collect();
+        let hud = HudView::new(
+            Arc::clone(&self.registry),
+            labels,
+            HudSetup {
+                layout: &layout,
+                windows: &self.windows,
+                meter_hiding: &self.meter_hiding,
+                song_progress: self.song_progress,
+                key_overlay: self.key_overlay,
+                beatmap: &self.beatmap,
+                interface_scale: self.interface_scale,
+                animations: self.animations,
+            },
+        );
+        let skip = layout
+            .into_iter()
+            .find(|e| e.component == ComponentKind::SkipButton);
+        (hud, skip)
+    }
+
+    /// The HUD of `layout`, whose own sprites are in `sprites` (ADR-0196). A layout whose
+    /// sprites cannot be requested draws from the skin.
+    pub fn part(
+        &self,
+        layout: &[LayoutElement],
+        sprites: Option<&Path>,
+        labels: &HudLabels,
+    ) -> HudPart {
+        let (hud, skip_element) = self.view(layout, labels);
+        let sprites = layout
+            .iter()
+            .any(|e| e.sprite.is_some())
+            .then(|| self.own_sprites(layout, sprites))
+            .and_then(|own| {
+                own.inspect_err(|e| tracing::warn!("hud: own sprites: {e}"))
+                    .ok()
+            });
+        HudPart {
+            hud,
+            skip_element,
+            sprites,
+        }
+    }
+
+    fn own_sprites(
+        &self,
+        layout: &[LayoutElement],
+        sprites: Option<&Path>,
+    ) -> Result<OwnSprites, String> {
+        let limits = self.config.image_limits();
+        let layers = hud_layers(
+            layout,
+            sprites,
+            slam_play::session::skin_image_check(limits),
+        );
+        let (mut requests, uploads) = texture_loader(&self.config).map_err(|e| e.to_string())?;
+        let sprites =
+            slam_play::session::HudSprites::request(&self.skins, &layers, &mut requests, limits)
+                .map_err(|e| e.to_string())?;
+        Ok(OwnSprites {
+            requests,
+            uploads,
+            sprites,
+        })
+    }
+}
+
 /// Reads and builds a play of `map`: beatmap, skins, hitsounds, visuals, slider meshes, and
 /// a texture loader of its own that starts loading the play's images. Call it off the hot
 /// paths; `limits` are the draw device's.
@@ -453,11 +572,24 @@ pub fn prepare(
     registry: Arc<FontRegistry>,
     labels: &HudLabels,
 ) -> Result<Prepared, String> {
+    prepare_with_huds(map, settings, limits, registry, labels, false).map(|(play, _)| play)
+}
+
+/// [`prepare`], with the maker of other layouts' HUDs for its scene. `rating` calculates
+/// the star rating even when the settings' layout does not show it.
+pub fn prepare_with_huds(
+    map: &Path,
+    settings: &PlaySettings,
+    limits: Limits,
+    registry: Arc<FontRegistry>,
+    labels: &HudLabels,
+    rating: bool,
+) -> Result<(Prepared, HudMaker), String> {
     let config = TextureLoaderConfig {
         request_capacity: TEXTURE_REQUEST_CAPACITY,
         ..TextureLoaderConfig::new(limits)
     };
-    let mut loaded = load(map, settings)?;
+    let mut loaded = load(map, settings, rating)?;
     // Images that do not decode are missing to every lookup below (ADR-0110).
     // `beatmap_skin` itself only gives combo colours and samples.
     loaded
@@ -599,33 +731,26 @@ pub fn prepare(
     let mut menu = MenuView::new(Arc::clone(&registry), &labels.menu);
     menu.set_song_details(&loaded.song_details);
     let menu_glyphs = menu.max_glyphs();
-    // Each element grows about its anchor (ADR-0118).
-    let hud_layout: Vec<LayoutElement> = settings
-        .hud_layout
-        .iter()
-        .map(|element| element.scaled_by(settings.game_scale))
-        .collect();
     let break_countdown =
         slam_play::break_countdown::BreakCountdownView::new(Arc::clone(&registry));
-    let hud = HudView::new(
+    let maker = HudMaker {
         registry,
-        labels,
-        HudSetup {
-            layout: &hud_layout,
-            windows: &windows,
-            meter_hiding: &slam_play::hit_error::SpinnerHiding::new(beatmap),
-            song_progress: slam_play::song_progress::SongProgress::new(beatmap),
-            key_overlay: settings.key_overlay,
-            beatmap: &BeatmapTexts {
-                labels: labels.attributes.clone(),
-                values: loaded.attributes,
-            },
-            interface_scale: settings.game_scale,
-            animations: settings.hud_animations,
+        windows,
+        meter_hiding: slam_play::hit_error::SpinnerHiding::new(beatmap),
+        song_progress: slam_play::song_progress::SongProgress::new(beatmap),
+        beatmap: BeatmapTexts {
+            labels: labels.attributes.clone(),
+            values: loaded.attributes,
         },
-    );
+        key_overlay: settings.key_overlay,
+        interface_scale: settings.game_scale,
+        animations: settings.hud_animations,
+        skins: loaded.skins,
+        config,
+    };
+    let (hud, skip_element) = maker.view(&settings.hud_layout, labels);
     // The layout decides how much text the HUD draws.
-    let text = SpriteBatch::with_capacity(MAX_GLYPH_SPRITES.max(hud.max_glyphs()));
+    let text_room = MAX_GLYPH_SPRITES.max(hud.max_glyphs());
     let scene = PlayScene {
         requests,
         uploads,
@@ -647,7 +772,8 @@ pub fn prepare(
         bodies: SliderBodies::new(),
         meshes: SliderVisuals::meshes(beatmap),
         objects: beatmap.hit_objects.len(),
-        text,
+        text: SpriteBatch::with_capacity(text_room),
+        text_room,
         cursor: SpriteBatch::with_capacity(
             MAX_CURSOR_SPRITES
                 + MAX_TARGET_SPRITES
@@ -676,16 +802,14 @@ pub fn prepare(
         gamma: settings.gamma as f32,
         reveal: (1.0, 1.0),
         exit: 0.0,
-        skip_element: hud_layout
-            .iter()
-            .find(|e| e.component == ComponentKind::SkipButton)
-            .cloned(),
+        skip_element,
+        own_sprites: None,
         skip_style: settings.skip_style,
         menu_placement: slam_play::menu_overlay::MenuPlacement::from_section(
             &settings.pause_layout,
         ),
     };
-    Ok(Prepared {
+    let prepared = Prepared {
         audio: loaded.audio,
         sounds,
         scene,
@@ -699,7 +823,8 @@ pub fn prepare(
             .iter()
             .any(|e| e.component == ComponentKind::PpCounter),
         live_pp: None,
-    })
+    };
+    Ok((prepared, maker))
 }
 
 /// The SLAM overlay blurs the actual composed gameplay scene, including slider bodies
@@ -792,9 +917,16 @@ impl<D: Device> PauseBackdrop<D> {
         }
     }
 
-    /// Draws the target's picture on the surface, blurred by `radius` crossfaded by
+    /// Draws the target's picture on `surface` (`None`: the window's), blurred by `radius` crossfaded by
     /// `amount`, at `gamma` (ADR-0246).
-    fn composite(&mut self, device: &mut D, radius: f32, amount: f32, gamma: f32) {
+    fn composite(
+        &mut self,
+        device: &mut D,
+        surface: Option<&D::RenderTarget>,
+        radius: f32,
+        amount: f32,
+        gamma: f32,
+    ) {
         let Some(target) = &self.target else { return };
         let source = device.render_target_texture(target);
         let blurred = radius > 0.0
@@ -808,7 +940,7 @@ impl<D: Device> PauseBackdrop<D> {
                     radius / 4.0,
                 )
                 .is_ok();
-        device.begin_pass(None, None);
+        device.begin_pass(surface, None);
         let softened = blurred
             .then(|| self.blur.result(device))
             .flatten()
@@ -889,6 +1021,8 @@ pub struct PlayScene {
     objects: usize,
     /// The HUD's text.
     text: SpriteBatch,
+    /// The quads `text` has room for.
+    text_room: usize,
     /// The cursor, on top of the HUD.
     cursor: SpriteBatch,
     /// SLAM's cursors, drawn over `cursor` with the cursor style `slam` (ADR-0124).
@@ -909,6 +1043,8 @@ pub struct PlayScene {
     stats: PlayfieldStats,
     /// The layout's skip button as drawn, for clicks on the update side (ADR-0141).
     skip_element: Option<LayoutElement>,
+    /// The sprites of a layout put in by [`PlayScene::swap_hud`]; `None`: `textures`' own.
+    own_sprites: Option<OwnSprites>,
     /// How the skip button looks, as set (ADR-0160).
     skip_style: slam_play::skip::SkipStyle,
     /// Where the layout puts the pause and fail menus' parts (ADR-0199).
@@ -938,6 +1074,25 @@ impl PlayScene {
     /// The background starts at its dim, without the fade from white (ADR-0191).
     pub(crate) fn settle_background(&mut self) {
         self.background_view.settle();
+    }
+
+    /// The background shows whole at any time, without fades: the scene is drawn at times
+    /// that jump.
+    pub(crate) fn hold_background(&mut self) {
+        self.background_view.hold();
+    }
+
+    /// Swaps the HUD with `part`'s: the scene shows it from the next draw, and `part` keeps
+    /// the one before. Navigation: may grow the text batch.
+    pub fn swap_hud(&mut self, part: &mut HudPart) {
+        std::mem::swap(&mut self.hud, &mut part.hud);
+        std::mem::swap(&mut self.skip_element, &mut part.skip_element);
+        std::mem::swap(&mut self.own_sprites, &mut part.sprites);
+        self.hud.settle();
+        if self.hud.max_glyphs() > self.text_room {
+            self.text_room = self.hud.max_glyphs();
+            self.text = SpriteBatch::with_capacity(self.text_room);
+        }
     }
 
     /// The HUD goes on from the play's state instead of animating in (ADR-0202).
@@ -1044,9 +1199,59 @@ impl PlayScene {
         fps: Option<&FpsView>,
         over_layer: bool,
     ) {
+        self.draw_on(
+            r, device, None, size, now_ns, snapshot, pointer, fps, over_layer,
+        );
+    }
+
+    /// Draws the whole play, HUD included, into `target` of `size` pixels as it would fill
+    /// a window of that size, and targets the surface again: the HUD layouts' pictures
+    /// (ADR-0252).
+    pub fn draw_into<D: Device>(
+        &mut self,
+        r: &mut SceneGpu<D>,
+        device: &mut D,
+        target: &D::RenderTarget,
+        size: Extent,
+        now_ns: u64,
+        snapshot: &PlaySnapshot,
+    ) {
+        device.begin_pass(Some(target), Some(Color::BLACK));
+        self.draw_on(
+            r,
+            device,
+            Some(target),
+            size,
+            now_ns,
+            snapshot,
+            None,
+            None,
+            false,
+        );
+        device.begin_pass(None, None);
+    }
+
+    /// [`PlayScene::draw`] on `surface`: a target whose pass has begun, or the window's.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_on<D: Device>(
+        &mut self,
+        r: &mut SceneGpu<D>,
+        device: &mut D,
+        surface: Option<&D::RenderTarget>,
+        size: Extent,
+        now_ns: u64,
+        snapshot: &PlaySnapshot,
+        pointer: Option<[f32; 2]>,
+        fps: Option<&FpsView>,
+        over_layer: bool,
+    ) {
         self.uploads.process(device, &mut r.textures);
         self.glyphs.process(device, &mut r.textures);
-        let textures = self.textures.resolve(&self.uploads);
+        let mut textures = self.textures.resolve(&self.uploads);
+        if let Some(own) = &mut self.own_sprites {
+            own.uploads.process(device, &mut r.textures);
+            own.sprites.resolve_into(&own.uploads, &mut textures);
+        }
         let (width, height) = (size.width as f32, size.height as f32);
         let layout = PlayfieldLayout::new(width, height);
         // Resolve before any HUD drawing, including the first frame after a reskin.
@@ -1282,12 +1487,19 @@ impl PlayScene {
         } else {
             0.0
         };
-        if let Some(backdrop) = &mut r.pause_backdrop {
-            backdrop.resize(device, size);
-        }
         // The play's picture goes through the backdrop's target when the pause blurs it or
         // when it takes a gamma (ADR-0246): the composite raises the finished picture.
         let graded = self.gamma != 1.0;
+        // Another target's size stays out of the backdrop unless it needs it: a resize
+        // makes targets again, and begins passes.
+        if let Some(backdrop) = &mut r.pause_backdrop
+            && (surface.is_none() || radius > 0.0 || graded)
+        {
+            backdrop.resize(device, size);
+            if surface.is_some() {
+                device.begin_pass(surface, None);
+            }
+        }
         let target = r.pause_backdrop.as_ref().and_then(|backdrop| {
             if radius > 0.0 || graded {
                 backdrop.target.as_ref()
@@ -1298,6 +1510,8 @@ impl PlayScene {
         if let Some(target) = target {
             device.begin_pass(Some(target), Some(Color::BLACK));
         }
+        let through = target.is_some();
+        let target = target.or(surface);
         self.stats = PlayfieldStats::default();
         // The playfield's sprites in parts, with the slider bodies between them.
         if let Ok(uploaded) = r.renderer.upload(device, &self.batch, &projection, texture) {
@@ -1367,10 +1581,8 @@ impl PlayScene {
                 .shape_renderer
                 .draw(device, &self.cursor_shapes, &projection, texture);
         }
-        if target.is_some()
-            && let Some(backdrop) = &mut r.pause_backdrop
-        {
-            backdrop.composite(device, radius, amount, self.gamma);
+        if through && let Some(backdrop) = &mut r.pause_backdrop {
+            backdrop.composite(device, surface, radius, amount, self.gamma);
         }
         if !self.menu_shapes.is_empty() {
             let _ = r
@@ -1511,7 +1723,7 @@ impl PlayScene {
     /// `play-skip` is lazer's.
     pub fn skip_style(&self) -> slam_play::skip::SkipStyle {
         use slam_play::skip::SkipStyle;
-        match (self.skip_style, self.textures.skip_size()) {
+        match (self.skip_style, self.skip_button().1) {
             (SkipStyle::Skin, None) => SkipStyle::Lazer,
             (style, _) => style,
         }
@@ -1520,7 +1732,11 @@ impl PlayScene {
     /// The skip button's layout element (with the game scale) and `play-skip` frame size,
     /// for [`slam_play::session::PlaySession::set_skip_button`] (ADR-0141).
     pub fn skip_button(&self) -> (Option<&LayoutElement>, Option<[f32; 2]>) {
-        (self.skip_element.as_ref(), self.textures.skip_size())
+        let size = match &self.own_sprites {
+            Some(own) => own.sprites.skip_size(),
+            None => self.textures.skip_size(),
+        };
+        (self.skip_element.as_ref(), size)
     }
 
     /// Uploads what has been decoded and asks for the HUD's and menu's glyphs, without
@@ -1528,6 +1744,9 @@ impl PlayScene {
     /// ([`PlayScene::loaded`], ADR-0202). Allocates only as uploads and glyphs come in.
     pub fn load<D: Device>(&mut self, r: &mut SceneGpu<D>, device: &mut D) {
         self.uploads.process(device, &mut r.textures);
+        if let Some(own) = &mut self.own_sprites {
+            own.uploads.process(device, &mut r.textures);
+        }
         self.hud.request_glyphs(&mut self.glyphs);
         self.menu.request_glyphs(&mut self.glyphs);
         self.glyphs.process(device, &mut r.textures);
@@ -1537,7 +1756,12 @@ impl PlayScene {
     /// is ready: the next frame draws everything the scene has. For screenshots; walks the
     /// handles and glyphs.
     pub fn loaded(&self) -> bool {
-        self.requests.all_finished(&self.uploads) && self.glyphs.all_ready()
+        self.requests.all_finished(&self.uploads)
+            && self
+                .own_sprites
+                .as_ref()
+                .is_none_or(|own| own.requests.all_finished(&own.uploads))
+            && self.glyphs.all_ready()
     }
 
     /// What the last [`PlayScene::draw`] drew of the playfield batch.

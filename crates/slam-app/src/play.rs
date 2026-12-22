@@ -938,7 +938,7 @@ mod tests {
             let mut args = vec![map.as_str()];
             args.extend_from_slice(mods);
             let options = parse(&args).unwrap();
-            let loaded = scene::load(&options.map, &options.settings()).unwrap();
+            let loaded = scene::load(&options.map, &options.settings(), false).unwrap();
             assert_eq!(loaded.mods, options.mods);
             loaded
         };

@@ -674,11 +674,15 @@ pub enum Icon {
     Handle,
     /// Speaker with a cross, for muted audio output.
     AudioMuted,
+    /// Two overlapping sheets (duplicate).
+    Copy,
+    /// Closed padlock.
+    Lock,
 }
 
 impl Icon {
     /// Every icon, by glyph id.
-    pub const ALL: [Icon; 59] = [
+    pub const ALL: [Icon; 61] = [
         Icon::Audio,
         Icon::Offset,
         Icon::Keys,
@@ -738,6 +742,8 @@ impl Icon {
         Icon::Playlist,
         Icon::Handle,
         Icon::AudioMuted,
+        Icon::Copy,
+        Icon::Lock,
     ];
 
     /// The glyph id of this icon.
@@ -845,6 +851,14 @@ impl Icon {
             Icon::AudioMuted => {
                 c.path("M4 9v6h4l5 4V5L8 9z");
                 c.path("M16.5 9.5l5 5M21.5 9.5l-5 5");
+            }
+            Icon::Copy => {
+                c.path("M10 8h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z");
+                c.path("M4 16V4h12");
+            }
+            Icon::Lock => {
+                c.path("M7 11h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2Z");
+                c.path("M8 11V8a4 4 0 0 1 8 0v3");
             }
         }
         c

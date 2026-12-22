@@ -3326,6 +3326,43 @@ struct HudRequests {
     health: HealthRequests,
 }
 
+/// The `skin.ini` key of a layout's sprite folder that holds all its element had when it was
+/// copied from a skin: what it lacks is not looked for in another skin (ADR-0252).
+pub const WHOLE_KEY: &str = "SlamWhole";
+
+/// The HUD's skin textures requested apart from a play's others: a layout with sprites of
+/// its own takes them along when it replaces another on a scene (ADR-0252).
+#[derive(Debug, Clone)]
+pub struct HudSprites(HudRequests);
+
+impl HudSprites {
+    /// As [`PlayTextures::request`], for the HUD's textures only. Does file I/O.
+    pub fn request(
+        skins: &SkinChain,
+        layers: &HudLayers,
+        requests: &mut TextureRequests,
+        limits: ImageLimits,
+    ) -> Result<HudSprites, RequestError> {
+        HudRequests::request(skins, layers, requests, limits).map(HudSprites)
+    }
+
+    /// Puts the textures uploaded so far in place of the HUD's in `frame`; the images every
+    /// HUD shares stay.
+    pub fn resolve_into(&self, uploads: &TextureUploads, frame: &mut FrameTextures) {
+        frame.hud = HudTextures {
+            disc: frame.hud.disc,
+            ring: frame.hud.ring,
+            ..self.0.resolve(uploads)
+        };
+        frame.spinners.score_digits = frame.hud.score.digits;
+    }
+
+    /// The display size of the first `play-skip` frame, if it decodes.
+    pub fn skip_size(&self) -> Option<[f32; 2]> {
+        self.0.skip_size
+    }
+}
+
 /// The own sprite folders of a HUD layout's elements, loaded as skins (ADR-0196): each is
 /// looked up before the skin chain for the textures and configuration of its kind of element.
 #[derive(Debug, Clone, Default)]
@@ -3344,6 +3381,7 @@ impl HudLayers {
         matches!(
             kind,
             ComponentKind::Score
+                | ComponentKind::PpCounter
                 | ComponentKind::Accuracy
                 | ComponentKind::Combo
                 | ComponentKind::Health
@@ -3356,7 +3394,8 @@ impl HudLayers {
     /// whether it was taken ([`HudLayers::takes`] and the first for its kind).
     pub fn set(&mut self, kind: &ComponentKind, skin: Skin) -> bool {
         let slot = match kind {
-            ComponentKind::Score => &mut self.score,
+            // The pp counter draws in the score font.
+            ComponentKind::Score | ComponentKind::PpCounter => &mut self.score,
             ComponentKind::Accuracy => &mut self.accuracy,
             ComponentKind::Combo => &mut self.combo,
             ComponentKind::Health => &mut self.health,
@@ -3378,7 +3417,7 @@ impl HudLayers {
 
     fn get(&self, kind: &ComponentKind) -> Option<&Skin> {
         match kind {
-            ComponentKind::Score => self.score.as_ref(),
+            ComponentKind::Score | ComponentKind::PpCounter => self.score.as_ref(),
             ComponentKind::Accuracy => self.accuracy.as_ref(),
             ComponentKind::Combo => self.combo.as_ref(),
             ComponentKind::Health => self.health.as_ref(),
@@ -3480,7 +3519,13 @@ impl HudRequests {
         let skip_animation = skins
             .for_texture("play-skip")
             .with_layer(layer(ComponentKind::SkipButton))
-            .animation("play-skip", skip_options);
+            .animation("play-skip", skip_options)
+            // A folder that says it is whole has no skip button of its own to show.
+            .filter(|found| {
+                found.source == slam_skin::SkinSource::Layout
+                    || layer(ComponentKind::SkipButton)
+                        .is_none_or(|own| own.setting_bool(WHOLE_KEY) != Some(true))
+            });
         let skip_frame_length = skip_animation
             .as_ref()
             .map_or(SIXTY_FRAME_TIME, |a| a.value.frame_length_ms);

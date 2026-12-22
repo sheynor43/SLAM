@@ -7,6 +7,7 @@
 pub mod lazer;
 pub mod migrate;
 pub mod package;
+pub mod sprites;
 pub mod worker;
 
 use std::fmt;
@@ -116,6 +117,8 @@ pub struct LayoutEntry {
     pub id: LayoutId,
     pub name: String,
     pub builtin: bool,
+    /// Its elements draw sprites of its own: it looks the same with any skin.
+    pub independent: bool,
 }
 
 /// The layouts folder.
@@ -124,6 +127,8 @@ pub struct LayoutStore {
     root: PathBuf,
     /// The skin folder [`Builtin::Skin`] reads its layout from.
     skin: Option<PathBuf>,
+    /// The skin whose sprites a copy of a built-in layout takes along.
+    sprites_from: Option<sprites::SkinRef>,
 }
 
 /// The built-in layout `builtin`; [`Builtin::Skin`] is read from the skin folder `skin`, and
@@ -157,7 +162,11 @@ fn slug(name: &str) -> String {
 
 impl LayoutStore {
     pub fn new(root: PathBuf) -> Self {
-        Self { root, skin: None }
+        Self {
+            root,
+            skin: None,
+            sprites_from: None,
+        }
     }
 
     /// The same store with [`Builtin::Skin`] read from the skin in `skin` (ADR-0252).
@@ -165,6 +174,16 @@ impl LayoutStore {
         Self {
             root: self.root.clone(),
             skin,
+            sprites_from: None,
+        }
+    }
+
+    /// [`LayoutStore::with_skin`], where a copy or a package of a built-in layout also takes
+    /// the skin's sprites along (ADR-0252).
+    pub fn with_sprites_of(&self, skin: sprites::SkinRef) -> Self {
+        Self {
+            sprites_from: Some(skin.clone()),
+            ..self.with_skin(skin.dir)
         }
     }
 
@@ -188,6 +207,7 @@ impl LayoutStore {
                 id: LayoutId(b.id().to_owned()),
                 name: b.layout().name,
                 builtin: true,
+                independent: false,
             })
             .collect();
         let Ok(read) = std::fs::read_dir(&self.root) else {
@@ -217,6 +237,7 @@ impl LayoutStore {
             match self.read_user(&id) {
                 Ok(layout) => users.push(LayoutEntry {
                     id,
+                    independent: sprites::independent(&layout.gameplay),
                     name: layout.name,
                     builtin: false,
                 }),
@@ -282,19 +303,21 @@ impl LayoutStore {
             })
             .expect("an unbounded range always yields")?;
         let new_id = LayoutId(new_id);
-        let result = self.fill_copy(id, &dir, &layout);
+        let result = self.fill_copy(id, &dir, &mut layout);
         if result.is_err() {
             let _ = std::fs::remove_dir_all(&dir);
         }
         result.map(|()| new_id)
     }
 
-    fn fill_copy(&self, from: &LayoutId, dir: &Path, layout: &HudLayout) -> Result<()> {
-        let sprites = dir.join(SPRITES_DIR);
-        io(&sprites, std::fs::create_dir(&sprites))?;
+    fn fill_copy(&self, from: &LayoutId, dir: &Path, layout: &mut HudLayout) -> Result<()> {
+        let own = dir.join(SPRITES_DIR);
+        io(&own, std::fs::create_dir(&own))?;
         // The elements' sprite folders (ADR-0196) come along whole.
         if let Some(src) = self.sprites_dir(from) {
-            copy_tree(&src, &sprites)?;
+            copy_tree(&src, &own)?;
+        } else if let Some(skin) = &self.sprites_from {
+            sprites::copy(&mut layout.gameplay, skin, &own)?;
         }
         write_atomic(
             &dir.join(LAYOUT_FILE),

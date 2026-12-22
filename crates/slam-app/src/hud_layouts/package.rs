@@ -127,6 +127,25 @@ pub fn file_stem(name: &str) -> String {
     out
 }
 
+/// A new folder in the system's temporary one, removed on drop.
+struct Temporary(PathBuf);
+
+impl Temporary {
+    fn new() -> Result<Temporary> {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("slam-hud-{}-{n}", std::process::id()));
+        io(&dir, fs::create_dir(&dir))?;
+        Ok(Temporary(dir))
+    }
+}
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 /// The files of `dir` and its subfolders as `(name relative to base, path)`, sorted by name.
 /// Symbolic links are left out, as when a layout is duplicated.
 fn collect_files(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) -> Result<()> {
@@ -160,14 +179,24 @@ fn collect_files(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) -> 
 
 impl LayoutStore {
     /// The `.slamhud` bytes of a layout: its `layout.json` at the current version and its
-    /// `sprites/` (none for a built-in).
+    /// `sprites/`; a built-in's are the skin's of [`LayoutStore::with_sprites_of`], if any.
     pub fn package(&self, id: &LayoutId) -> Result<Vec<u8>> {
         let mut layout = self.load(id)?;
         layout.version = LAYOUT_VERSION;
         let mut files = Vec::new();
-        if let Some(sprites) = self.sprites_dir(id) {
-            collect_files(&sprites, SPRITES_DIR, &mut files)?;
-        }
+        let copied = match (self.sprites_dir(id), &self.sprites_from) {
+            (Some(sprites), _) => {
+                collect_files(&sprites, SPRITES_DIR, &mut files)?;
+                None
+            }
+            (None, Some(skin)) => {
+                let dir = Temporary::new()?;
+                super::sprites::copy(&mut layout.gameplay, skin, &dir.0)?;
+                collect_files(&dir.0, SPRITES_DIR, &mut files)?;
+                Some(dir)
+            }
+            (None, None) => None,
+        };
         files.sort_by(|a, b| a.0.cmp(&b.0));
         let mut writer = ArchiveWriter::new(Cursor::new(Vec::new()));
         writer.add_file(LAYOUT_FILE, hud_layout::to_json(&layout).as_bytes())?;
@@ -175,6 +204,7 @@ impl LayoutStore {
             let data = io(path, fs::read(path))?;
             writer.add_file(name, &data)?;
         }
+        drop(copied);
         Ok(writer.finish()?.into_inner())
     }
 

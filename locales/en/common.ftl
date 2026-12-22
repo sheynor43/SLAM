@@ -777,6 +777,45 @@ hud-layouts-copy-numbered = { $name } (copy { $number })
 hud-layouts-name-taken = This name is taken
 hud-layouts-name-empty = The name cannot be empty
 hud-layouts-failed = The action failed
+hud-layouts-new = New
+hud-layouts-new-name = New layout
+hud-layouts-about-stable = Stable's arrangement, digits and bars from the current skin
+hud-layouts-about-skin =
+    { $count ->
+        [one] The layout saved in the skin: { $skin }, { $count } element
+       *[other] The layout saved in the skin: { $skin }, { $count } elements
+    }
+hud-layouts-about-skin-none = This skin has no layout of its own: it shows as in stable
+hud-layouts-about-independent = The sprites are inside the layout
+hud-layouts-about-skin-sprites = The digits come from the current skin
+hud-layouts-import = Import
+hud-layouts-edit = Edit
+hud-layouts-edit-copy = Edit a copy
+hud-layouts-section-skin = From the skin
+hud-layouts-section-own = Own
+hud-layouts-count =
+    { $count ->
+        [one] { $count } layout
+       *[other] { $count } layouts
+    }
+hud-layouts-empty = Layouts you create or import appear here
+hud-layouts-badge-follows-skin = changes with the skin
+hud-layouts-badge-independent = independent of the skin
+hud-layouts-badge-skin-sprites = own places, sprites from the skin
+hud-layouts-preview-autoplay = Autoplay preview
+hud-layouts-preview-none = Add a beatmap to see the preview
+hud-layouts-show-with-skin = Show with skin
+hud-layouts-note-skin = A skin's layout is edited in a copy, or saved back to the skin
+hud-layouts-note-stable = The stable layout is edited in a copy
+hud-layouts-note-own = Changes are saved to this layout
+hud-layouts-key-arrows = ↑↓
+hud-layouts-key-enter = Enter
+hud-layouts-key-edit = E
+hud-layouts-key-esc = Esc
+hud-layouts-hint-select = select
+hud-layouts-hint-activate = make active
+hud-layouts-hint-edit = edit
+hud-layouts-hint-back = back
 settings-library-songs-folder = Songs folder
 settings-library-songs-folder-none = Not selected
 settings-feedback-home = Project page

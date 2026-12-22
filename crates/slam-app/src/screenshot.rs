@@ -7,6 +7,7 @@
 pub mod check;
 pub mod compare;
 pub mod corpus;
+mod hud_layouts;
 mod intro;
 mod loader;
 
@@ -36,7 +37,7 @@ pub use settings::{render_player, render_settings};
 pub use song_select::{render_song_select, render_song_select_variants};
 
 pub const USAGE: &str = "usage: slam-app screenshot MAP.osu --time MS [--time MS ...] \
-                         [--skin DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--skip slam|lazer|skin] [--hud BUILTIN_ID] [--game-scale FACTOR] [--fail] [--language LANG] [--out DIR] [--any-renderer]";
+                         [--skin DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--skip slam|lazer|skin] [--hud BUILTIN_ID] [--game-scale FACTOR] [--layouts] [--fail] [--language LANG] [--out DIR] [--any-renderer]";
 
 /// The renderer the references are drawn with.
 pub const REFERENCE_RENDERER: &str = "llvmpipe";
@@ -378,6 +379,8 @@ fn check(shots: &Shots) -> Result<(), String> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Options {
     pub shots: Shots,
+    /// Draw the HUD layouts screen on the beatmap instead of the play.
+    pub layouts: bool,
     /// Folder the PNGs go to, named `<map>-<time>.png`.
     pub out: PathBuf,
 }
@@ -393,6 +396,7 @@ impl Options {
         let mut any_renderer = false;
         let mut pause = None;
         let mut fail = false;
+        let mut layouts = false;
         let mut language = slam_ui::i18n::FALLBACK_LANGUAGE.to_owned();
         let mut hud = None;
         let mut args = args.into_iter();
@@ -420,6 +424,7 @@ impl Options {
                 "--out" => out = value()?.into(),
                 "--any-renderer" => any_renderer = true,
                 "--fail" => fail = true,
+                "--layouts" => layouts = true,
                 "--language" => language = value()?,
                 "--game-scale" => {
                     let v = value()?;
@@ -465,6 +470,9 @@ impl Options {
             settings.hud_layout = layout.gameplay;
             settings.pause_layout = layout.pause;
         }
+        if layouts && times.is_empty() {
+            times.push(-1.0);
+        }
         if times.is_empty() {
             return Err("no --time given".to_owned());
         }
@@ -484,7 +492,11 @@ impl Options {
             language,
         };
         check(&shots)?;
-        Ok(Self { shots, out })
+        Ok(Self {
+            shots,
+            layouts,
+            out,
+        })
     }
 }
 
@@ -500,6 +512,16 @@ pub(crate) fn parse_size(v: &str) -> Result<(u32, u32), String> {
 
 /// Draws the screenshots and writes them to `options.out`.
 pub fn run(options: &Options) -> Result<(), String> {
+    if options.layouts {
+        std::fs::create_dir_all(&options.out)
+            .map_err(|e| format!("{}: {e}", options.out.display()))?;
+        for (name, frame) in hud_layouts::render(&options.shots)? {
+            let path = options.out.join(format!("{name}.png"));
+            frame.write_png(&path)?;
+            println!("{}", path.display());
+        }
+        return Ok(());
+    }
     let frames = render(&options.shots)?;
     let stem = options
         .shots

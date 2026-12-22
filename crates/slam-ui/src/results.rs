@@ -17,7 +17,7 @@ pub mod board;
 pub mod board_view;
 pub mod misses;
 pub mod misses_view;
-mod pen;
+pub(crate) mod pen;
 #[doc(hidden)]
 pub use pen::audit;
 mod placement;

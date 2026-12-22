@@ -34,7 +34,8 @@ fn a_duplicate_is_listed_and_selected() {
         Request::Duplicate {
             from: id("builtin:stable"),
             name: "Mine".into(),
-            skin: None,
+            skin: SkinRef::default(),
+            sprites: false,
         },
     );
     assert_eq!(names(&reply), ["stable", "skin", "Mine"]);
@@ -92,7 +93,8 @@ fn the_thread_answers_in_order() {
     link.send(Request::Duplicate {
         from: id("builtin:stable"),
         name: "Copy".into(),
-        skin: None,
+        skin: SkinRef::default(),
+        sprites: false,
     });
     let mut replies = Vec::new();
     let start = Instant::now();
@@ -134,7 +136,7 @@ fn export_answers_with_the_file() {
         Request::Export {
             id: id("builtin:stable"),
             title: "SLAM".into(),
-            skin: None,
+            skin: SkinRef::default(),
         },
     );
     assert_eq!(reply, Reply::Exported(root.join("exports/SLAM.slamhud")));
@@ -144,7 +146,7 @@ fn export_answers_with_the_file() {
         Request::Export {
             id: id("gone"),
             title: "gone".into(),
-            skin: None,
+            skin: SkinRef::default(),
         },
     );
     assert_eq!(missing, Reply::Failed);
@@ -178,7 +180,11 @@ fn a_skin_with_a_lazer_layout_is_offered_and_copied() {
         Request::Duplicate {
             from: id("builtin:skin"),
             name: "Cool".into(),
-            skin: Some(skin.clone()),
+            skin: SkinRef {
+                dir: Some(skin.clone()),
+                profile: None,
+            },
+            sprites: false,
         },
     ) else {
         panic!("not duplicated");
@@ -202,7 +208,8 @@ fn the_results_section_of_a_layout_is_read() {
         Request::Duplicate {
             from: id("builtin:stable"),
             name: "Mine".into(),
-            skin: None,
+            skin: SkinRef::default(),
+            sprites: false,
         },
     ) else {
         panic!("not duplicated")

@@ -259,7 +259,7 @@ impl Run {
     fn number(size: f32, colour: Color) -> Run {
         Run {
             fixed: true,
-            ..Run::new(Face::Venera, BOLD, size, colour)
+            ..Run::new(Face::Venera, LAZER_BOLD, size, colour)
         }
     }
 
@@ -340,7 +340,8 @@ impl Run {
 }
 
 const REGULAR: u16 = 400;
-const BOLD: u16 = 700;
+/// The weight of lazer's bold texts, whatever the interface's theme.
+const LAZER_BOLD: u16 = 700;
 
 const fn hex(rgb: u32) -> Color {
     Color::rgb(
@@ -530,7 +531,7 @@ impl InfoElement {
         registry: &FontRegistry,
     ) -> Option<InfoElement> {
         let chosen = HudFont::from_family(string(e, FONT_PROPERTY, ""));
-        let mut asked = BOLD;
+        let mut asked = LAZER_BOLD;
         let mut runs = Vec::new();
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/FontAdjustableSkinComponent.cs
         let mut text = |mut text: String| {
@@ -546,7 +547,8 @@ impl InfoElement {
                 text,
             )
         };
-        let unit = |size: f32, name: &str| Run::label(Face::Venera, BOLD, size, BLUE_LIGHTER, name);
+        let unit =
+            |size: f32, name: &str| Run::label(Face::Venera, LAZER_BOLD, size, BLUE_LIGHTER, name);
         let kind = match (&e.component, short_name(&e.component)) {
             (_, Some("TextElement")) => {
                 runs.push(text(string(e, "text", "Circles!").to_owned()));
@@ -572,7 +574,7 @@ impl InfoElement {
                     let colour = colour_for(result);
                     runs.push(Run::number(16.0, colour));
                     if names {
-                        runs.push(Run::label(Face::Venera, BOLD, 8.0, colour, name));
+                        runs.push(Run::label(Face::Venera, LAZER_BOLD, 8.0, colour, name));
                     }
                 }
                 Kind::Judgements {
@@ -582,7 +584,7 @@ impl InfoElement {
                 }
             }
             (_, Some("DefaultRankDisplay")) => {
-                runs.push(Run::new(Face::Venera, BOLD, 25.0, Color::WHITE));
+                runs.push(Run::new(Face::Venera, LAZER_BOLD, 25.0, Color::WHITE));
                 Kind::Rank {
                     size: stored_size(e, [70.0, 35.0]),
                     shown: None,
@@ -628,7 +630,12 @@ impl InfoElement {
                 let colour = colour(e, "accent_colour");
                 // Hidden without `times`, they still take their room.
                 for _ in 0..2 {
-                    runs.push(Run::new(Face::Torus, BOLD, PROGRESS_TIME_SIZE, colour));
+                    runs.push(Run::new(
+                        Face::Torus,
+                        LAZER_BOLD,
+                        PROGRESS_TIME_SIZE,
+                        colour,
+                    ));
                 }
                 let relative = flag(e, "use_relative_size", true);
                 Kind::Progress {

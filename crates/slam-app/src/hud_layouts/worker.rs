@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use slam_ui::hud_layout::LayoutElement;
 use slam_ui::widgets::DropdownView;
 
+use super::sprites::SkinRef;
 use super::{LayoutEntry, LayoutId, LayoutStore, StoreError};
 
 /// What the update thread asks for.
@@ -18,8 +19,10 @@ pub enum Request {
     Duplicate {
         from: LayoutId,
         name: String,
-        /// The skin folder the skin's own layout is read from (ADR-0252).
-        skin: Option<PathBuf>,
+        /// The skin the skin's own layout is read from (ADR-0252).
+        skin: SkinRef,
+        /// Takes the skin's sprites along, so the copy does not change with the skin.
+        sprites: bool,
     },
     Rename {
         id: LayoutId,
@@ -30,9 +33,11 @@ pub enum Request {
     Export {
         id: LayoutId,
         title: String,
-        /// As in [`Request::Duplicate`].
-        skin: Option<PathBuf>,
+        /// As in [`Request::Duplicate`]; its sprites go in the file.
+        skin: SkinRef,
     },
+    /// Asks what the lazer layout of the skin in this folder is.
+    Describe(Option<PathBuf>),
     /// Asks whether the skin `skin` in `dir` has a lazer HUD layout (ADR-0198).
     OfferLazer {
         dir: PathBuf,
@@ -61,6 +66,9 @@ pub enum Reply {
     LazerOffer { skin: String },
     /// The skin has no lazer HUD layout.
     NoLazerLayout,
+    /// What [`Request::Describe`] asked: the number of elements of the skin's own layout,
+    /// `None` when it has none.
+    SkinLayout(Option<usize>),
     /// The results section of layout `id`; stable's when it cannot be read (ADR-0199).
     Results {
         id: LayoutId,
@@ -72,11 +80,25 @@ pub enum Reply {
 pub fn handle(store: &LayoutStore, request: Request) -> Reply {
     let select = match request {
         Request::List => None,
-        Request::Duplicate { from, name, skin } => {
-            match store.with_skin(skin).duplicate(&from, &name) {
+        Request::Duplicate {
+            from,
+            name,
+            skin,
+            sprites,
+        } => {
+            let store = if sprites {
+                store.with_sprites_of(skin)
+            } else {
+                store.with_skin(skin.dir)
+            };
+            match store.duplicate(&from, &name) {
                 Ok(id) => Some(id),
                 Err(e) => return failed(&e),
             }
+        }
+        Request::Describe(dir) => {
+            let layout = dir.and_then(|dir| super::lazer::of_skin(&dir));
+            return Reply::SkinLayout(layout.map(|l| l.gameplay.len()));
         }
         Request::Rename { id, name } => match store.rename(&id, &name) {
             Ok(()) => Some(id),
@@ -89,7 +111,7 @@ pub fn handle(store: &LayoutStore, request: Request) -> Reply {
         },
         Request::Export { id, title, skin } => {
             return match store
-                .with_skin(skin)
+                .with_sprites_of(skin)
                 .export(&id, &title, &store.exports_dir())
             {
                 Ok(path) => {
