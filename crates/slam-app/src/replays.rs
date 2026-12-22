@@ -36,6 +36,8 @@ pub struct ReplayJob {
     pub beatmap: Arc<ReplayBeatmap>,
     /// When the attempt was taken.
     pub ended: SystemTime,
+    /// The play it was taken in: its results screen's data id (ADR-0248).
+    pub play_id: u64,
 }
 
 /// The `.osr` file of `job`'s attempt: its name and contents. `None` if its recording is

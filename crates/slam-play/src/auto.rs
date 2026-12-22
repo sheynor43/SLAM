@@ -84,6 +84,28 @@ impl AutoInput {
         })
     }
 
+    /// Autoplay of recorded frames: a saved replay plays back as lazer's replay player
+    /// plays it, for the results screen's miss preview (ADR-0249). Allocates nothing more
+    /// than `frames` holds.
+    pub fn replay(frames: ReplayInput) -> AutoInput {
+        let position = frames.frames().first().map_or(Vec2::ZERO, |f| f.position);
+        let no_event = ActionEvent {
+            time: 0.0,
+            position,
+            action: Actions::NONE,
+            pressed: false,
+        };
+        AutoInput {
+            mode: AutoMode::Autoplay,
+            frames,
+            cursor: ReplayCursor::new(),
+            events: [no_event; MAX_LIVE_STEP_EVENTS],
+            position,
+            path: CursorPath::default(),
+            relax: RelaxState::default(),
+        }
+    }
+
     pub fn mode(&self) -> AutoMode {
         self.mode
     }

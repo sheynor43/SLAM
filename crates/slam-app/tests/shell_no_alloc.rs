@@ -299,6 +299,7 @@ fn results_data(id: u64) -> slam_ui::results::ResultsData {
         average_hit_error_text: Some("1.50 ms early".to_owned()),
         unstable_rate: Some(90.25),
         extra: slam_ui::results::ResultsExtra::default(),
+        header: Default::default(),
     }
 }
 
@@ -363,7 +364,10 @@ fn on_results() -> (
     for now in (t + 2..t + 2 + 2 * TRANSITION_NS).step_by(1_000_000) {
         state.tick(now, &[], &mut snapshot);
     }
-    (state, snapshot, producer, t + 3 * TRANSITION_NS)
+    // Past the screen B's entrance: a press during it only skips it (ADR-0248).
+    let settled = t + 3 * TRANSITION_NS + 3_000_000_000;
+    state.tick(settled - 1, &[], &mut snapshot);
+    (state, snapshot, producer, settled)
 }
 
 #[test]

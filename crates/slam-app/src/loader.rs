@@ -3,6 +3,9 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::Sender;
+
+use crate::results_detail::DetailMessage;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -132,27 +135,42 @@ pub enum Trash {
 }
 
 /// Logs and frees `trash`, saving a finished play's replay and score; returns the path of a
-/// replay it saved.
-fn log(trash: Trash, replays: Option<&Path>, scores: Option<&Path>) -> Option<PathBuf> {
+/// replay it saved. A passed attempt's results detail goes to `details` (ADR-0248), also
+/// for Autoplay, which keeps neither a replay nor a score (ADR-0153).
+fn log(
+    trash: Trash,
+    replays: Option<&Path>,
+    scores: Option<&Path>,
+    details: Option<&Sender<DetailMessage>>,
+) -> Option<PathBuf> {
     match trash {
         Trash::Session(session, _beatmap) => log_hit_errors(&session),
-        // Autoplay keeps neither a replay nor a score, as in lazer (ADR-0153).
-        Trash::Replay(job) if !crate::scores::is_kept_play(job.attempt.mods()) => {}
         Trash::Replay(job) => {
-            let replay = match replays {
-                Some(dir) => crate::replays::save(&job, dir),
-                None => {
-                    tracing::warn!("replay not saved: no data folder");
-                    None
+            let kept = crate::scores::is_kept_play(job.attempt.mods());
+            let passed = crate::scores::is_kept(job.attempt.rank());
+            // Only a passed attempt keeps a score or shows the results (ADR-0247, ADR-0248).
+            let analysis = passed.then(|| crate::scores::analysis::Analysis::of(&job));
+            let mut saved = None;
+            let mut recorded = false;
+            if kept {
+                let replay = match replays {
+                    Some(dir) => crate::replays::save(&job, dir),
+                    None => {
+                        tracing::warn!("replay not saved: no data folder");
+                        None
+                    }
+                };
+                saved = replay
+                    .as_ref()
+                    .zip(replays)
+                    .map(|(name, dir)| dir.join(name));
+                // The score of a passed attempt follows its replay (ADR-0125).
+                if let Some(dir) = scores {
+                    recorded = crate::scores::save_passed(&job, replay, dir, analysis.clone());
                 }
-            };
-            let saved = replay
-                .as_ref()
-                .zip(replays)
-                .map(|(name, dir)| dir.join(name));
-            // The score of a passed attempt follows its replay (ADR-0125).
-            if let Some(dir) = scores {
-                crate::scores::save_passed(&job, replay, dir);
+            }
+            if passed && let Some(to) = details {
+                send_detail(&job, analysis.as_ref(), scores, recorded, saved.clone(), to);
             }
             return saved;
         }
@@ -166,6 +184,37 @@ fn log(trash: Trash, replays: Option<&Path>, scores: Option<&Path>) -> Option<Pa
         _ => {}
     }
     None
+}
+
+/// Builds the results detail of `job`'s passed attempt and sends it (ADR-0248).
+fn send_detail(
+    job: &crate::replays::ReplayJob,
+    analysis: Option<&crate::scores::analysis::Analysis>,
+    scores: Option<&Path>,
+    recorded: bool,
+    replay: Option<PathBuf>,
+    to: &Sender<DetailMessage>,
+) {
+    use slam_osu::judgement::HitResult;
+    let attempt = &job.attempt;
+    let records = scores.map_or_else(Vec::new, |dir| {
+        crate::scores::load_top(dir, &job.beatmap.hash, usize::MAX, attempt.profile())
+    });
+    let statistics = attempt.statistics();
+    let detail = crate::results_detail::build(&crate::results_detail::Sources {
+        analysis,
+        map: Some(&job.beatmap.map),
+        slider_breaks: statistics.count(HitResult::LargeTickMiss),
+        miss_count: statistics.count(HitResult::Miss),
+        records: &records,
+        current: recorded.then(|| (crate::scores::date_of(job), attempt.score())),
+        replay_saved: replay.is_some(),
+    });
+    let _ = to.send(DetailMessage {
+        id: job.play_id,
+        detail: Arc::new(detail),
+        replay,
+    });
 }
 
 /// The results screen shows the average and the unstable rate; the median is only here
@@ -188,6 +237,10 @@ pub struct LoaderConfig {
     pub scores: Option<PathBuf>,
     /// Where user HUD layouts live; `None` knows only the built-in ones.
     pub hud_layouts: Option<LayoutStore>,
+    /// Where passed attempts' results details go (ADR-0248); `None` builds none.
+    pub details: Option<Sender<DetailMessage>>,
+    /// Where the miss browser's previews go (ADR-0249); `None` makes none.
+    pub previews: Option<Sender<crate::miss_preview::PreviewMessage>>,
 }
 
 /// The update thread's end.
@@ -197,6 +250,10 @@ pub struct LoaderLink {
     trash: rtrb::Producer<Trash>,
     /// The paths of replays the loader saved (ADR-0154).
     saved: rtrb::Consumer<PathBuf>,
+    /// The miss browser's preview requests (ADR-0249).
+    previews: rtrb::Producer<(crate::miss_preview::PreviewRequest, PlayOptions, u32)>,
+    /// The preview wanted now: older ones are dropped or stop where they are.
+    wanted_preview: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl LoaderLink {
@@ -224,6 +281,20 @@ impl LoaderLink {
             .is_ok()
     }
 
+    /// Asks for the preview of a miss (ADR-0249), in the play settings of `options` (the
+    /// mods are the play's own); `false` if too many requests wait. The answer comes on the
+    /// configured channel.
+    pub fn request_preview(
+        &mut self,
+        request: crate::miss_preview::PreviewRequest,
+        options: PlayOptions,
+        sample_rate: u32,
+    ) -> bool {
+        // First: the loader drops what it holds of older ones as soon as it looks.
+        self.wanted_preview.store(request.id, Ordering::Relaxed);
+        self.previews.push((request, options, sample_rate)).is_ok()
+    }
+
     /// A finished preparation, if any.
     pub fn poll(&mut self) -> Option<LoadResult> {
         self.results.pop().ok()
@@ -246,12 +317,20 @@ impl LoaderLink {
 /// The draw thread's end: scenes it no longer shows.
 pub struct SceneTrash {
     trash: rtrb::Producer<PlayScene>,
+    /// The miss previews' snapshots (ADR-0249).
+    frames: rtrb::Producer<crate::miss_preview::PreviewFrames>,
 }
 
 impl SceneTrash {
     /// Hands `scene` (stopped) to the loader to free; frees it here if the loader is behind.
     pub fn free(&mut self, scene: PlayScene) {
         let _ = self.trash.push(scene);
+    }
+
+    /// Hands a miss preview's snapshots to the loader to free; frees them here if the
+    /// loader is behind.
+    pub fn free_frames(&mut self, frames: crate::miss_preview::PreviewFrames) {
+        let _ = self.frames.push(frames);
     }
 }
 
@@ -270,6 +349,114 @@ impl Drop for LoaderThread {
     }
 }
 
+/// Sets the loader's play settings from `options` and `sample_rate`, as a play of them is
+/// prepared.
+fn apply_options(config: &mut LoaderConfig, options: PlayOptions, sample_rate: u32) {
+    config.settings.sample_rate = sample_rate;
+    config.settings.dim = options.dim;
+    config.settings.gamma = options.gamma;
+    config.settings.beatmap_skins = options.beatmap_skins;
+    config.settings.beatmap_colours = options.beatmap_colours;
+    config.settings.beatmap_hitsounds = options.beatmap_hitsounds;
+    config.settings.always_play_first_combo_break = options.always_play_first_combo_break;
+    config.settings.service = options.service;
+    let layout = resolve(config.hud_layouts.as_ref(), &options.hud_layout);
+    config.settings.hud_layout = layout.gameplay;
+    config.settings.pause_layout = layout.pause;
+    config.settings.hud_sprites = config
+        .hud_layouts
+        .as_ref()
+        .and_then(|store| store.sprites_dir(&LayoutId::parse(&options.hud_layout)?));
+    config.settings.game_scale = options.game_scale;
+    config.settings.snaking = options.snaking();
+    config.settings.hit_lighting = options.hit_lighting;
+    config.settings.key_overlay = options.key_overlay;
+    config.settings.hud_animations = options.hud_animations;
+    config.settings.cursor_trail = options.cursor_trail;
+    config.settings.cursor_ripple = options.cursor_ripple;
+    config.settings.skip_style = options.skip_style;
+    config.settings.cursor_size = options.cursor_size as f32;
+    config.settings.auto_cursor_size = options.auto_cursor_size;
+    config.settings.cursor_style = options.cursor_style;
+    config.settings.cursor_scheme = options.cursor_scheme;
+    config.settings.positional_hitsounds_level = options.positional_hitsounds_level;
+    config.settings.skin = options.skin;
+    config.settings.skin_profile = options.skin_profile;
+    config.settings.mods = options.mods;
+}
+
+/// Prepares the scene of a miss preview (ADR-0249) in the settings of `options` with the
+/// play's mods and hands it to a thread that plays the replay up to the miss; failures are
+/// answered at once.
+fn prepare_preview(
+    config: &mut LoaderConfig,
+    request: crate::miss_preview::PreviewRequest,
+    options: PlayOptions,
+    sample_rate: u32,
+    hud_labels: &slam_play::hud::HudLabels,
+    wanted: &Arc<std::sync::atomic::AtomicU64>,
+) {
+    use crate::miss_preview::{PreviewMessage, mods_of, read_replay, spawn_capture};
+    let Some(to) = config.previews.clone() else {
+        return;
+    };
+    let id = request.id;
+    let fail = |error: String| {
+        tracing::warn!("miss preview {id}: {error}");
+        let _ = to.send(PreviewMessage {
+            id,
+            result: Err(error),
+        });
+    };
+    let replay = match request.replay.as_deref().map(read_replay).transpose() {
+        Ok(replay) => replay,
+        Err(e) => return fail(e),
+    };
+    let mods = match mods_of(replay.as_ref(), &request.mods) {
+        Ok(mods) => mods,
+        Err(e) => return fail(e),
+    };
+    if !mods.is_supported() {
+        return fail("unsupported mods".to_owned());
+    }
+    // Without a replay only Autoplay plays by itself.
+    if replay.is_none() && mods.get("AT").is_none() {
+        return fail("no replay".to_owned());
+    }
+    apply_options(config, options, sample_rate);
+    config.settings.mods = mods;
+    match prepare(
+        &request.map,
+        &config.settings,
+        config.limits,
+        Arc::clone(&config.registry),
+        hud_labels,
+    ) {
+        Ok(prepared) => {
+            let Prepared {
+                beatmap,
+                mods,
+                sounds,
+                scene,
+                ..
+            } = prepared;
+            spawn_capture(
+                id,
+                scene,
+                beatmap,
+                mods,
+                request.profile,
+                sounds,
+                replay,
+                request.miss_ms,
+                to.clone(),
+                Arc::clone(wanted),
+            );
+        }
+        Err(e) => fail(e),
+    }
+}
+
 /// Starts the loader on a thread named `slam-play-loader`.
 pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTrash, LoaderThread)> {
     let (requests, mut request_rx) = rtrb::RingBuffer::new(RING);
@@ -277,6 +464,12 @@ pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTras
     let (trash, mut trash_rx) = rtrb::RingBuffer::<Trash>::new(TRASH);
     let (mut saved_tx, saved) = rtrb::RingBuffer::<PathBuf>::new(RING);
     let (scene_trash, mut scene_rx) = rtrb::RingBuffer::<PlayScene>::new(TRASH);
+    let (frames_trash, mut frames_rx) =
+        rtrb::RingBuffer::<crate::miss_preview::PreviewFrames>::new(TRASH);
+    let (previews, mut preview_rx) =
+        rtrb::RingBuffer::<(crate::miss_preview::PreviewRequest, PlayOptions, u32)>::new(RING);
+    let wanted_preview = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let wanted = Arc::clone(&wanted_preview);
     let stop = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&stop);
     let thread = std::thread::Builder::new()
@@ -287,15 +480,21 @@ pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTras
             while !flag.load(Ordering::Relaxed) {
                 let mut idle = true;
                 while let Ok(trash) = trash_rx.pop() {
-                    if let Some(path) =
-                        log(trash, config.replays.as_deref(), config.scores.as_deref())
-                    {
+                    if let Some(path) = log(
+                        trash,
+                        config.replays.as_deref(),
+                        config.scores.as_deref(),
+                        config.details.as_ref(),
+                    ) {
                         // Full: the update thread is gone or far behind; no toast then.
                         let _ = saved_tx.push(path);
                     }
                     idle = false;
                 }
                 while scene_rx.pop().is_ok() {
+                    idle = false;
+                }
+                while frames_rx.pop().is_ok() {
                     idle = false;
                 }
                 if result_tx.slots() > 0
@@ -307,37 +506,7 @@ pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTras
                     }) = request_rx.pop()
                 {
                     idle = false;
-                    config.settings.sample_rate = sample_rate;
-                    config.settings.dim = options.dim;
-                    config.settings.gamma = options.gamma;
-                    config.settings.beatmap_skins = options.beatmap_skins;
-                    config.settings.beatmap_colours = options.beatmap_colours;
-                    config.settings.beatmap_hitsounds = options.beatmap_hitsounds;
-                    config.settings.always_play_first_combo_break =
-                        options.always_play_first_combo_break;
-                    config.settings.service = options.service;
-                    let layout = resolve(config.hud_layouts.as_ref(), &options.hud_layout);
-                    config.settings.hud_layout = layout.gameplay;
-                    config.settings.pause_layout = layout.pause;
-                    config.settings.hud_sprites = config.hud_layouts.as_ref().and_then(|store| {
-                        store.sprites_dir(&LayoutId::parse(&options.hud_layout)?)
-                    });
-                    config.settings.game_scale = options.game_scale;
-                    config.settings.snaking = options.snaking();
-                    config.settings.hit_lighting = options.hit_lighting;
-                    config.settings.key_overlay = options.key_overlay;
-                    config.settings.hud_animations = options.hud_animations;
-                    config.settings.cursor_trail = options.cursor_trail;
-                    config.settings.cursor_ripple = options.cursor_ripple;
-                    config.settings.skip_style = options.skip_style;
-                    config.settings.cursor_size = options.cursor_size as f32;
-                    config.settings.auto_cursor_size = options.auto_cursor_size;
-                    config.settings.cursor_style = options.cursor_style;
-                    config.settings.cursor_scheme = options.cursor_scheme;
-                    config.settings.positional_hitsounds_level = options.positional_hitsounds_level;
-                    config.settings.skin = options.skin;
-                    config.settings.skin_profile = options.skin_profile;
-                    config.settings.mods = options.mods;
+                    apply_options(&mut config, options, sample_rate);
                     // The generation first: a switch while laying out shows next time.
                     let current = config.localizer.generation();
                     if current != generation {
@@ -356,13 +525,41 @@ pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTras
                     // A slot was free and this thread is the only producer.
                     let _ = result_tx.push(LoadResult { id, result });
                 }
+                // Only the newest request: the browser moved on from the others.
+                let mut newest = None;
+                while let Ok(request) = preview_rx.pop() {
+                    newest = Some(request);
+                }
+                if let Some((request, options, sample_rate)) = newest
+                    && request.id == wanted.load(Ordering::Relaxed)
+                {
+                    idle = false;
+                    let current = config.localizer.generation();
+                    if current != generation {
+                        generation = current;
+                        hud_labels = crate::play::scene::hud_labels(&config.localizer);
+                    }
+                    prepare_preview(
+                        &mut config,
+                        request,
+                        options,
+                        sample_rate,
+                        &hud_labels,
+                        &wanted,
+                    );
+                }
                 if idle {
                     std::thread::sleep(POLL);
                 }
             }
             // Replays of the last plays are still saved when the game closes.
             while let Ok(trash) = trash_rx.pop() {
-                log(trash, config.replays.as_deref(), config.scores.as_deref());
+                log(
+                    trash,
+                    config.replays.as_deref(),
+                    config.scores.as_deref(),
+                    None,
+                );
             }
         })?;
     Ok((
@@ -371,8 +568,13 @@ pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTras
             results,
             trash,
             saved,
+            previews,
+            wanted_preview,
         },
-        SceneTrash { trash: scene_trash },
+        SceneTrash {
+            trash: scene_trash,
+            frames: frames_trash,
+        },
         LoaderThread {
             stop,
             thread: Some(thread),
@@ -435,6 +637,8 @@ mod tests {
             replays: None,
             scores: None,
             hud_layouts: None,
+            details: None,
+            previews: None,
         }
     }
 
@@ -471,6 +675,40 @@ mod tests {
         let result = wait(&mut link);
         assert_eq!(result.id, 8);
         assert!(result.result.is_err());
+        drop(thread);
+    }
+
+    #[test]
+    fn a_miss_preview_is_prepared_and_played_up_to_the_miss() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (mut link, _scenes, thread) = spawn(LoaderConfig {
+            previews: Some(tx),
+            ..config()
+        })
+        .unwrap();
+        let map =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../slam-osu/tests/data/slider-samples.osu");
+        let request = |id| crate::miss_preview::PreviewRequest {
+            id,
+            map: map.clone(),
+            replay: None,
+            mods: vec!["AT".to_owned()],
+            profile: slam_osu::RulesProfile::Lazer,
+            miss_ms: 33_696.0,
+        };
+        assert!(link.request_preview(request(4), options(), slam_audio::DEFAULT_SAMPLE_RATE));
+        let message = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert_eq!(message.id, 4);
+        let ready = message.result.unwrap();
+        assert!(ready.frames.len() > 100);
+        // Without a replay nothing but Autoplay plays.
+        let mut plain = request(5);
+        plain.mods.clear();
+        assert!(link.request_preview(plain, options(), slam_audio::DEFAULT_SAMPLE_RATE));
+        let message = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert_eq!(message.id, 5);
+        assert!(message.result.is_err());
+        drop(ready);
         drop(thread);
     }
 
@@ -653,11 +891,14 @@ mod tests {
         let (_result_tx, results) = rtrb::RingBuffer::new(RING);
         let (trash, _trash_rx) = rtrb::RingBuffer::<Trash>::new(TRASH);
         let (mut saved_tx, saved) = rtrb::RingBuffer::<PathBuf>::new(RING);
+        let (previews, _preview_rx) = rtrb::RingBuffer::new(RING);
         let mut link = LoaderLink {
             requests,
             results,
             trash,
             saved,
+            previews,
+            wanted_preview: Arc::default(),
         };
         assert_eq!(link.saved_replay(), None);
         for name in ["a.osr", "b.osr", "c.osr"] {

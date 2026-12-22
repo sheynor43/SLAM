@@ -5,6 +5,7 @@ use slam_osu::mods::{GameplayMod as _, ModSet};
 use slam_osu::scoring::ScoreRank;
 use slam_play::PlayResults;
 use slam_ui::i18n::{FluentArgs, Localizer};
+use slam_ui::results::board::ResultsHeader;
 use slam_ui::results::{
     Rank, ResultsData, ResultsExtra, ResultsMods, ResultsStat, StatKind, is_early, write_fixed2,
 };
@@ -65,6 +66,28 @@ pub fn average_hit_error_text(localizer: &Localizer, offset: f64) -> String {
     localizer.format(key, Some(&args)).into_owned()
 }
 
+/// The screen B's header of a play of `info` by `player` on `date` with `mods`
+/// (ADR-0248): the mods take their columns' colours, as on the screen before play.
+pub fn header(info: &PlayInfo, player: &str, date: &str, mods: &ResultsMods) -> ResultsHeader {
+    let columns = crate::shell::mod_columns(info.rules);
+    let mut mod_kinds = [u8::MAX; slam_ui::results::MAX_MODS];
+    for (kind, acronym) in mod_kinds.iter_mut().zip(mods.iter()) {
+        if let Some(column) = columns.iter().position(|c| c.contains(&acronym.as_str())) {
+            *kind = column as u8;
+        }
+    }
+    ResultsHeader {
+        title: info.title.clone(),
+        artist: info.artist.clone(),
+        version: info.version.clone(),
+        mapper: info.creator.clone(),
+        player: player.to_owned(),
+        date: date.to_owned(),
+        stars: info.stars,
+        mod_kinds,
+    }
+}
+
 /// The results of play `id`.
 pub fn results_data(
     id: u64,
@@ -73,6 +96,7 @@ pub fn results_data(
     r: &PlayResults,
     localizer: &Localizer,
     extra: ResultsExtra,
+    header: ResultsHeader,
 ) -> ResultsData {
     ResultsData {
         id,
@@ -97,6 +121,7 @@ pub fn results_data(
             .map(|offset| average_hit_error_text(localizer, offset)),
         unstable_rate: r.hit_errors.unstable_rate,
         extra,
+        header,
     }
 }
 
@@ -155,6 +180,7 @@ pub fn score_data(
             &[("stars", format!("{stars:.2}"))],
         ));
     }
+    let header = header(info, row.player.as_str(), date, &mods);
     // The mods are in the details' table.
     ResultsData {
         id,
@@ -182,6 +208,7 @@ pub fn score_data(
             health: Vec::new(),
             details,
         },
+        header,
     }
 }
 
@@ -196,6 +223,13 @@ fn format_text(localizer: &Localizer, key: &str, args: &[(&str, String)]) -> Str
 /// What a play's results say of its beatmap besides the title, known when it starts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayInfo {
+    /// The beatmap's title, artist and difficulty name, for the screen B's header
+    /// (ADR-0248).
+    pub title: String,
+    pub artist: String,
+    pub version: String,
+    /// The rules profile, whose mod columns colour the mods.
+    pub rules: slam_osu::RulesProfile,
     /// The mapper; empty when not known.
     pub creator: String,
     /// The star rating with the mods, when the song select had it.
@@ -209,6 +243,10 @@ pub struct PlayInfo {
 impl Default for PlayInfo {
     fn default() -> Self {
         PlayInfo {
+            title: String::new(),
+            artist: String::new(),
+            version: String::new(),
+            rules: slam_osu::RulesProfile::default(),
             creator: String::new(),
             stars: None,
             difficulty: None,
@@ -365,6 +403,7 @@ mod tests {
             &results,
             &localizer(),
             ResultsExtra::default(),
+            ResultsHeader::default(),
         );
         assert_eq!((data.id, data.score, data.rank), (7, 123_456, Rank::SH));
         assert_eq!(
@@ -446,6 +485,7 @@ mod tests {
             &results,
             &localizer(),
             ResultsExtra::default(),
+            ResultsHeader::default(),
         );
         assert_eq!(data.average_hit_error, Some(-1.234));
         assert_eq!(data.unstable_rate, Some(123.456));
@@ -506,6 +546,7 @@ mod tests {
                 slider_tick_rate: 1.0,
             }),
             rate: 1.5,
+            ..PlayInfo::default()
         };
         let got = extra(
             &info,

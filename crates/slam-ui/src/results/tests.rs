@@ -1,3 +1,4 @@
+use super::board;
 use super::*;
 
 fn text(f: impl FnOnce(&mut String) -> fmt::Result) -> String {
@@ -138,6 +139,7 @@ fn data(stats: [ResultsStat; StatKind::COUNT]) -> ResultsData {
         average_hit_error_text: None,
         unstable_rate: None,
         extra: crate::results::ResultsExtra::default(),
+        header: Default::default(),
     }
 }
 
@@ -233,29 +235,37 @@ fn keys_and_buttons_ask_for_their_action() {
         screen.input(ResultsInput::Back, &layout, 0),
         Some(ResultsAction::Back)
     );
+    // The screen B's bar (ADR-0248).
+    let board = layout.board.expect("the slam look has the screen B");
     for (button, action) in [
-        (ResultsButton::Retry, ResultsAction::Retry),
-        (ResultsButton::Back, ResultsAction::Back),
+        (board::BarButton::Retry, Some(ResultsAction::Retry)),
+        (board::BarButton::Back, Some(ResultsAction::Back)),
+        // No replay viewer yet: a note, no action; nothing to export without a file.
+        (board::BarButton::Replay, None),
+        (board::BarButton::Export, None),
     ] {
-        let [x, y] = layout.buttons[ResultsButton::ALL
-            .iter()
-            .position(|b| *b == button)
-            .unwrap()]
-        .centre();
+        let [x, y] = board.buttons[button as usize].centre();
         assert_eq!(
             screen.input(ResultsInput::PointerMove { x, y }, &layout, 0),
             None
         );
-        assert_eq!(screen.snapshot().hovered, Some(button));
+        assert!(screen.snapshot().bar_hover(10_000_000_000)[button as usize] > 0.99);
         assert_eq!(
             screen.input(ResultsInput::PointerPress { x, y }, &layout, 0),
-            Some(action)
+            action
         );
     }
+    assert!(screen.snapshot().notice(1) > 0.0);
     // Off the buttons: no hover, no action.
     let miss = ResultsInput::PointerPress { x: 1.0, y: 1.0 };
     assert_eq!(screen.input(miss, &layout, 0), None);
-    assert_eq!(screen.snapshot().hovered, None);
+    assert!(
+        screen
+            .snapshot()
+            .bar_hover(10_000_000_000)
+            .iter()
+            .all(|h| *h == 0.0)
+    );
 }
 
 #[test]
@@ -648,4 +658,9 @@ fn the_stats_column_scales_about_its_slot() {
     assert!(((b.y - a.y) - (b0.y - a0.y) * 2.0).abs() < 1e-3);
     // Scaled about the column's centre: the first row moves up and left.
     assert!(a.x < a0.x && a.y < a0.y);
+}
+
+/// A play for other test modules.
+pub(super) fn sample_data() -> ResultsData {
+    data([ResultsStat::default(); StatKind::COUNT])
 }

@@ -60,6 +60,7 @@ fn data() -> ResultsData {
         average_hit_error_text: None,
         unstable_rate: None,
         extra: crate::results::ResultsExtra::default(),
+        header: Default::default(),
     }
 }
 

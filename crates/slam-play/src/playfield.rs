@@ -65,6 +65,17 @@ impl PlayfieldLayout {
         }
     }
 
+    /// A layout of `scale` window units per osu!pixel with osu!pixel (0, 0) at `origin`, in
+    /// a window of `window`: the results screen's miss preview fits the playfield into its
+    /// frame with it (ADR-0249).
+    pub fn at(origin: Vec2, scale: f32, window: [f32; 2]) -> PlayfieldLayout {
+        PlayfieldLayout {
+            origin,
+            scale,
+            window,
+        }
+    }
+
     /// Window units per osu!pixel.
     pub fn scale(&self) -> f32 {
         self.scale

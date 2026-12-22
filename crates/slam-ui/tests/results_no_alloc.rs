@@ -56,6 +56,8 @@ fn labels() -> ResultsLabels {
         back: "Back".into(),
         hint: "hint".into(),
         details_title: "Details".into(),
+        board: Default::default(),
+        browser: Default::default(),
     }
 }
 
@@ -84,6 +86,7 @@ fn data(id: u64) -> ResultsData {
                 .collect(),
             details: (0..6).map(|i| format!("Detail line {i}")).collect(),
         },
+        header: Default::default(),
     }
 }
 
@@ -140,6 +143,7 @@ fn view_pushes_without_allocating_once_warm() {
             snapshot,
             pose,
             white(),
+            0,
         );
     };
     frame(&snapshot);
@@ -274,29 +278,22 @@ fn view_sprites(placement: ResultsPlacement) -> usize {
             &snapshot,
             Pose::SHOWN,
             white(),
+            0,
         );
     }
     shapes.len()
 }
 
+/// The layout's `results` section moves the stable look's parts only: the screen B keeps
+/// its panels (ADR-0248).
 #[test]
-fn hidden_parts_draw_nothing() {
+fn the_screen_b_ignores_the_layouts_placement() {
     let all = view_sprites(ResultsPlacement::default());
-    for part in 0..3 {
-        let mut placement = ResultsPlacement::default();
-        let slot = match part {
-            0 => &mut placement.info,
-            1 => &mut placement.stats,
-            _ => &mut placement.buttons,
-        };
-        slot.visible = false;
-        assert!(view_sprites(placement) < all, "part {part} still drawn");
-    }
     let mut none = ResultsPlacement::default();
     for slot in [&mut none.info, &mut none.stats, &mut none.buttons] {
         slot.visible = false;
     }
-    assert_eq!(view_sprites(none), 0);
+    assert_eq!(view_sprites(none), all);
 }
 
 #[test]
@@ -325,6 +322,7 @@ fn a_placed_view_pushes_without_allocating_once_warm() {
             &snapshot,
             Pose::SHOWN,
             white(),
+            0,
         );
     };
     frame();
@@ -334,4 +332,195 @@ fn a_placed_view_pushes_without_allocating_once_warm() {
             frame();
         }
     });
+}
+
+/// A detail with every chart filled and misses with trails and frames (ADR-0248).
+fn detail() -> slam_ui::results::board::ResultsDetail {
+    use slam_ui::results::board::{LocalScore, Performance, ResultsDetail};
+    use slam_ui::results::misses::{CursorPoint, FrameObject, MissEntry, MissKind};
+    let misses = (0..7)
+        .map(|i| MissEntry {
+            kind: if i % 3 == 0 {
+                MissKind::SliderTick
+            } else {
+                MissKind::Circle
+            },
+            object: i * 10,
+            target_ms: 10_000.0 + f64::from(i) * 9_000.0,
+            judgement_ms: 10_137.0 + f64::from(i) * 9_000.0,
+            position: [200.0, 180.0],
+            radius: 32.0,
+            offset: Some(137.0),
+            trajectory: (0..60)
+                .map(|k| CursorPoint {
+                    time: 9_700.0 + f64::from(i) * 9_000.0 + f64::from(k) * 10.0,
+                    position: [100.0 + k as f32 * 3.0, 190.0],
+                    held: k == 31,
+                    pressed: k == 31,
+                })
+                .collect(),
+            neighbours: vec![
+                FrameObject {
+                    time: 9_600.0,
+                    position: [120.0, 220.0],
+                    radius: 32.0,
+                    number: 2,
+                    spinner: false,
+                },
+                FrameObject {
+                    time: 10_000.0 + f64::from(i) * 9_000.0,
+                    position: [200.0, 180.0],
+                    radius: 32.0,
+                    number: 3,
+                    spinner: false,
+                },
+            ],
+        })
+        .collect();
+    ResultsDetail {
+        hit_windows: [42.0, 90.0, 137.0],
+        timings: (0..400)
+            .map(|i| [5_000.0 + f64::from(i) * 250.0, f64::from(i % 41) - 20.0])
+            .collect(),
+        playable: [5_000.0, 105_000.0],
+        average_error: Some(4.2),
+        unstable_rate: Some(128.9),
+        health: (0..256)
+            .map(|i| 0.5 + 0.4 * (i as f32 / 9.0).sin())
+            .collect(),
+        miss_progress: vec![5, 14, 22, 31, 40, 48, 57],
+        slider_break_progress: vec![10, 30],
+        combo_breaks: 7,
+        slider_breaks: 1,
+        slider_ends_missed: 1,
+        keys: [142, 131],
+        aim_error: Some(0.21),
+        spinner_rpm: Some(311.0),
+        performance: Some(Performance {
+            total: 19.0,
+            aim: 9.8,
+            speed: 5.1,
+            accuracy: 3.6,
+            full_combo: 27.0,
+        }),
+        misses,
+        miss_count: 7,
+        local: (0..5)
+            .map(|i| LocalScore {
+                rank: Rank::A,
+                score: 900_000 - i * 50_000,
+                accuracy: 0.95,
+                mods: "HD HR".into(),
+                current: i == 1,
+            })
+            .collect(),
+        personal_best: Some((861_958, Rank::S)),
+        replay_saved: true,
+        ..ResultsDetail::default()
+    }
+}
+
+#[test]
+fn the_screen_b_and_its_miss_browser_push_without_allocating_once_warm() {
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
+    let mut view = ResultsView::new(registry, Theme::default(), &labels());
+    let mut shapes = ShapeBatch::with_capacity(256);
+    let mut text = SpriteBatch::with_capacity(8192);
+    let mut snapshot = Results::new(data(1))
+        .snapshot()
+        .settled(Some(Arc::new(detail())));
+    snapshot.browser = Some(slam_ui::results::misses::MissBrowser::open(2, 0));
+    let pose = Pose {
+        opacity: 1.0,
+        offset: 0.0,
+        scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
+    };
+    let mut frame = |snapshot: &_, now: u64| {
+        shapes.clear();
+        text.clear();
+        view.push(
+            &mut shapes,
+            &mut text,
+            &mut glyphs,
+            1920.0,
+            1080.0,
+            snapshot,
+            pose,
+            white(),
+            now,
+        );
+        shapes.len()
+    };
+    frame(&snapshot, 1_000_000_000);
+    frame(&snapshot, 1_000_000_001);
+    let mut drawn = 0;
+    assert_no_alloc(|| {
+        for i in 0..10 {
+            drawn = frame(&snapshot, 1_000_000_002 + i);
+        }
+    });
+    assert!(drawn > 500);
+    // The preview playing (ADR-0249): its time changes the text every frame, the picture
+    // and then the saved cursor.
+    use slam_ui::results::preview::PreviewSource;
+    for source in [
+        PreviewSource::Ready {
+            id: 1,
+            span: [-2000.0, 2000.0],
+        },
+        PreviewSource::Cursor {
+            span: [-400.0, 400.0],
+        },
+    ] {
+        if let Some(browser) = &mut snapshot.browser {
+            browser.set_source(source, 0);
+            // Zoomed and faster: the chip and the slider's number show.
+            browser.zoom.zoom = 2.0;
+            browser.playback.speed = 1.35;
+        }
+        frame(&snapshot, 2_000_000_000);
+        frame(&snapshot, 2_016_000_000);
+        assert_no_alloc(|| {
+            for i in 0..30 {
+                frame(&snapshot, 2_032_000_000 + i * 16_000_000);
+            }
+        });
+    }
+}
+
+/// The screen B's entrance runs on the time each frame gives it: nothing else sets it.
+#[test]
+fn the_entrance_runs_on_the_frame_time() {
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
+    let mut view = ResultsView::new(registry, Theme::default(), &labels());
+    let mut shapes = ShapeBatch::with_capacity(256);
+    let mut text = SpriteBatch::with_capacity(8192);
+    let mut screen = Results::new(data(1));
+    let start = 5_000_000_000;
+    screen.start(start);
+    screen.set_detail(Arc::new(detail()), start);
+    let snapshot = screen.snapshot();
+    let mut frame = |now: u64| {
+        shapes.clear();
+        text.clear();
+        view.push(
+            &mut shapes,
+            &mut text,
+            &mut glyphs,
+            1920.0,
+            1080.0,
+            &snapshot,
+            Pose::SHOWN,
+            white(),
+            now,
+        );
+        (shapes.len(), text.len())
+    };
+    let first = frame(start);
+    let later = frame(start + 3_000_000_000);
+    // The cards have come in.
+    assert!(later.0 > first.0 + 100, "{first:?} -> {later:?}");
 }

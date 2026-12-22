@@ -728,8 +728,9 @@ pub struct SettingsLayout {
     scroll: f32,
 }
 
-/// The share of a stacked row its name and value's line takes (ADR-0246).
-const STACKED_LINE: f32 = 0.5;
+/// The share of a stacked row its name's line takes (ADR-0246); the track and the value's
+/// chip share the rest.
+pub(crate) const STACKED_LINE: f32 = 0.4;
 
 /// A layout for inputs that do not look at it.
 fn layout_none() -> SliderLayout {
@@ -855,8 +856,9 @@ impl SettingsLayout {
         }
     }
 
-    /// [`SettingsLayout::single`] for a slider whose name and value share the top line,
-    /// the track under them across the whole row (ADR-0246). Other widgets lay out as in
+    /// [`SettingsLayout::single`] for a slider whose name is on the top line, the track
+    /// under it and the value's chip at the track's right, as in the settings list
+    /// (ADR-0246). Other widgets lay out as in
     /// a single row.
     /// The row draws no name: its owner writes it on the top line (the line's width is
     /// 0 in [`SettingsLayout::label`]).
@@ -868,7 +870,7 @@ impl SettingsLayout {
         }
     }
 
-    /// The top line of a stacked row: its name and value.
+    /// The top line of a stacked row: its name.
     fn stacked_line(&self, slot: usize) -> Rect {
         let row = self.row(slot);
         Rect {
@@ -1433,23 +1435,15 @@ impl SettingsLayout {
     /// Slider geometry shared by drawing, hit-testing and pointer-to-value mapping.
     pub fn slider(&self, slot: usize, grow: Grow) -> SliderLayout {
         if self.stacked {
-            // The track takes the whole width; the value sits at the end of the name's line.
-            let bounds = self.widget_g(slot, grow);
-            let mut layout = SliderLayout::with_value_width(bounds, &self.theme, self.scale, 0.0);
-            // No value beside it: the track runs to the row's end, in by the knob's room.
-            let inset = layout.track.x - bounds.x;
-            layout.track.width = (bounds.width - 2.0 * inset).max(0.0);
-            layout.hit.width = bounds.width;
-            // The value's chip ends over the track's end.
-            let line = self.stacked_line(slot);
-            let width = (self.theme.widget_value_width * self.scale * 0.6).min(line.width);
-            let right = layout.track.x + layout.track.width + inset;
-            layout.value = Rect {
-                x: right - width,
-                width,
-                ..line
-            };
-            return layout;
+            // As in the settings list: the track under the name, the value's chip to its
+            // right.
+            let value_width = self.theme.widget_value_width * self.scale;
+            return SliderLayout::with_value_width(
+                self.widget_g(slot, grow),
+                &self.theme,
+                self.scale,
+                value_width,
+            );
         }
         let value_width =
             self.theme.widget_value_width * self.scale + f32::from(grow.value_width) * self.cell;

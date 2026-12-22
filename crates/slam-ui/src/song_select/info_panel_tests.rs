@@ -226,8 +226,9 @@ fn the_empty_state_draws_its_line_and_rows_draw_boxes() {
     let listed = details(Some(scores));
     rig.show(listed);
     let (rects, _) = rig.drawn(listed);
-    // The best row is filled; each row has its rank's tile and, with mods, their badge.
-    assert_eq!(rects, 2 + 1 + 8 + 5 + 2 + 1 + 2 + 2);
+    // No row is filled at rest (ADR-0249); each row has its rank's tile and, with mods,
+    // their badge.
+    assert_eq!(rects, 2 + 1 + 8 + 5 + 2 + 2 + 2);
 }
 
 #[test]
@@ -607,14 +608,14 @@ fn the_hovered_score_row_takes_the_hover_fill() {
         1.0,
         20_000_000_000,
         &mut |r, colour, look| {
-            // The rows' fills: the best row's and the hovered one's.
+            // The rows' fills: only the hovered one's (ADR-0249).
             if matches!(look, Look::Radius(_)) && r.height > layout.scale * 30.0 {
                 fills.push(colour);
             }
         },
         &mut |_, _, _, _| {},
     );
-    assert_eq!(fills, [rig.theme.bg[2], rig.theme.button_hover_fill]);
+    assert_eq!(fills, [rig.theme.button_hover_fill]);
 }
 
 #[test]

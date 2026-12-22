@@ -193,6 +193,11 @@ impl<S> ScreenStack<S> {
         self.screens.last_mut().expect("the stack is never empty")
     }
 
+    /// Every screen, the root first.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut S> {
+        self.screens.iter_mut()
+    }
+
     /// The screen under the top one, if any.
     pub fn below_top(&self) -> Option<&S> {
         self.screens.len().checked_sub(2).map(|i| &self.screens[i])

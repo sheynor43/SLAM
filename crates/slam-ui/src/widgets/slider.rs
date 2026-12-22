@@ -762,6 +762,10 @@ pub struct SliderView {
     was_dragging: bool,
     /// When the knob was last let go, if it was: the value chip pops after it.
     released_ns: Option<u64>,
+    /// Where the fill was last frame and when, and how fast it moves (track widths a
+    /// second, smoothed): a dragged knob stretches along its motion (ADR-0249).
+    last_fill: Option<(f32, u64)>,
+    speed: f32,
     /// The rates named under a rate slider's track and its lines.
     rate: Option<RateLines>,
 }
@@ -804,6 +808,8 @@ impl SliderView {
             edit_type: crate::typing::TypeFeedback::new(),
             editing: false,
             grab: Towards::default(),
+            last_fill: None,
+            speed: 0.0,
             was_dragging: false,
             released_ns: None,
             rate: None,
@@ -1183,18 +1189,9 @@ impl SliderView {
         };
         let accent = faded(theme.primary, opacity);
         draw(shapes, white, &filled, accent, Look::Pill, theme, s);
-        let knob = (
-            theme.widget_knob_width * layout.scale,
-            theme.widget_knob_height * layout.scale,
-        );
-        let knob = Rect {
-            x: filled.x + filled.width - knob.0 / 2.0,
-            y: layout.bounds.y + (layout.bounds.height - knob.1) / 2.0,
-            width: knob.0,
-            height: knob.1,
-        };
-        // Grabbed: a ring grows around the knob. On release the value chip pops,
-        // lights up in the accent, then settles (ADR-0210).
+        // Grabbed: the knob grows a little and a ring grows around it; dragged, it stretches
+        // along its motion and settles back as it stops (ADR-0249). On release the value
+        // chip pops, lights up in the accent, then settles (ADR-0210).
         let grab_ns = Theme::ns(theme.slider_grab_ms);
         let dragging = slider.is_dragging();
         self.grab.aim(
@@ -1208,6 +1205,32 @@ impl SliderView {
         }
         self.was_dragging = dragging;
         let grab = self.grab.at(now_ns, grab_ns, ease_out_cubic);
+        if let Some((was, at)) = self.last_fill
+            && now_ns > at
+        {
+            let dt = (now_ns - at) as f32 / 1e9;
+            let moving = (fraction - was) / dt;
+            // Eased towards the motion over about 60 ms, so a frame's jitter does not show.
+            let k = (dt / 0.06).min(1.0);
+            self.speed += (moving - self.speed) * k;
+        }
+        self.last_fill = Some((fraction, now_ns));
+        let stretch = if dragging {
+            (self.speed.abs() * 0.12).min(0.45)
+        } else {
+            0.0
+        };
+        let grow = 1.0 + 0.2 * grab;
+        let knob = (
+            theme.widget_knob_width * layout.scale * grow * (1.0 + stretch),
+            theme.widget_knob_height * layout.scale * grow * (1.0 - 0.35 * stretch),
+        );
+        let knob = Rect {
+            x: filled.x + filled.width - knob.0 / 2.0,
+            y: layout.bounds.y + (layout.bounds.height - knob.1) / 2.0,
+            width: knob.0,
+            height: knob.1,
+        };
         if grab > 0.0 {
             let grow = knob.height * 0.5 * grab;
             let ring = Rect {
