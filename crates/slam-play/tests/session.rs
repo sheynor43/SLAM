@@ -2797,7 +2797,8 @@ fn a_skinned_hud_animates_and_draws_without_allocating() {
         "BoxElement",
     ]
     .map(|class| ComponentKind::Unknown(format!("osu.Game.{class}")));
-    for kind in lazer.into_iter().chain([ComponentKind::UnstableRate]) {
+    let own = [ComponentKind::UnstableRate, ComponentKind::PpCounter];
+    for kind in lazer.into_iter().chain(own) {
         layout.push(LayoutElement::new(kind, Anchor::TopLeft, [0.0, 0.0]));
     }
     let mut bar = LayoutElement::new(ComponentKind::SongProgress, Anchor::TopLeft, [0.0, 0.0]);
@@ -2834,6 +2835,7 @@ fn a_skinned_hud_animates_and_draws_without_allocating() {
                 bpm: 120.0 + f64::from(frame / 40),
                 clicks_per_second: frame % 13,
                 completed: frame > 390,
+                pp: (frame > 10).then_some(frame * 3),
             };
             snapshot.health = (f64::from(frame % 100) / 100.0).max(0.1);
             snapshot.keys.presses[frame as usize % 4] += u32::from(frame % 3 == 0);
@@ -5145,4 +5147,47 @@ fn a_restart_marks_its_cover_only_with_the_animation_on() {
     assert_eq!(d.snapshot.restarts, 2);
     assert_eq!(d.snapshot.restart_ns, None);
     assert_eq!(slam_play::restart::cover_alpha(&d.snapshot, at), 0.0);
+}
+
+/// A calculator that keeps what it is told.
+#[derive(Debug, Default, Clone)]
+struct Told(std::sync::Arc<std::sync::Mutex<Vec<(u32, u32, u32)>>>);
+
+impl slam_play::LivePp for Told {
+    fn judged(&mut self, attempt: u32, object: u32, statistics: &slam_osu::judgement::Statistics) {
+        let judged = statistics.count(HitResult::Great) + statistics.count(HitResult::Miss);
+        self.0.lock().unwrap().push((attempt, object, judged));
+    }
+
+    fn shown(&self, attempt: u32) -> Option<u32> {
+        (attempt == 0).then_some(77)
+    }
+}
+
+#[test]
+fn the_pp_calculator_hears_every_judgement_and_the_hud_shows_its_answer() {
+    let map = beatmap();
+    let mut d = Driver::new(&map, ModSet::default());
+    let told = Told::default();
+    d.session.set_live_pp(Some(Box::new(told.clone())));
+    assert!(d.session.has_live_pp());
+    d.run_to(2500.0);
+    assert_eq!(d.snapshot.hud.pp, Some(77));
+    let heard = told.0.lock().unwrap().clone();
+    assert!(!heard.is_empty());
+    // Forward through the beatmap, all of the first attempt.
+    assert!(
+        heard
+            .windows(2)
+            .all(|w| w[0].1 <= w[1].1 && w[0].2 <= w[1].2)
+    );
+    assert!(heard.iter().all(|h| h.0 == 0));
+    // One that comes later starts from what is judged already.
+    let late = Told::default();
+    d.session.set_live_pp(Some(Box::new(late.clone())));
+    assert_eq!(late.0.lock().unwrap().last(), heard.last());
+    // A new attempt has no answer yet.
+    d.hold(None, GRAVE, 300);
+    assert_eq!(d.snapshot.restarts, 1);
+    assert_eq!(d.snapshot.hud.pp, None);
 }

@@ -147,10 +147,20 @@ impl HitErrorMeter {
     /// Writes the meter at game `time` in its box ([`HitErrorMeter::size`]) with the top-left
     /// corner at (0, 0), at `scale` window pixels per lazer HUD pixel. Allocation-free once
     /// `batch` has room for [`MAX_HIT_ERROR_SPRITES`].
-    pub fn push(&self, batch: &mut SpriteBatch, scale: f32, time: f64, textures: &MeterTextures) {
+    ///
+    /// `pixel` is the size of a window pixel in the batch's units: the element's own scale
+    /// comes after.
+    pub fn push(
+        &self,
+        batch: &mut SpriteBatch,
+        scale: f32,
+        pixel: f32,
+        time: f64,
+        textures: &MeterTextures,
+    ) {
         match self {
             HitErrorMeter::Legacy(view) => view.push(batch, scale, time, textures),
-            HitErrorMeter::Bar(view) => view.push(batch, scale, time, textures),
+            HitErrorMeter::Bar(view) => view.push(batch, scale, pixel, time, textures),
         }
     }
 }
@@ -623,9 +633,16 @@ impl HitErrorView {
     /// corner at (0, 0), at `scale` window pixels per lazer HUD pixel. Allocation-free once
     /// `batch` has room for [`MAX_METER_SPRITES`].
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/HitErrorMeters/BarHitErrorMeter.cs (load, createColourBars, recreateCentreMarker)
-    pub fn push(&self, batch: &mut SpriteBatch, scale: f32, time: f64, textures: &MeterTextures) {
+    pub fn push(
+        &self,
+        batch: &mut SpriteBatch,
+        scale: f32,
+        pixel: f32,
+        time: f64,
+        textures: &MeterTextures,
+    ) {
         let first = batch.len();
-        self.push_turned(batch, Placement { scale }, time, textures);
+        self.push_turned(batch, Placement { scale }, pixel, time, textures);
         // Drawn with the bar running left to right (the gradient image fades along u);
         // swapping the axes stands it up as lazer's.
         let transpose = Affine {
@@ -643,12 +660,14 @@ impl HitErrorView {
         &self,
         batch: &mut SpriteBatch,
         place: Placement,
+        pixel: f32,
         time: f64,
         textures: &MeterTextures,
     ) {
         let mut draw = Draw {
             batch,
             place,
+            pixel,
             textures,
         };
         // The colour axis' centre line, in the meter's (vertical) units.
@@ -731,7 +750,7 @@ impl HitErrorView {
 }
 
 /// The most sprites [`HitErrorView::push`] writes.
-pub const MAX_METER_SPRITES: usize = 2 + 2 * 4 + 3 * MAX_LINES + 2;
+pub const MAX_METER_SPRITES: usize = 2 + 2 * 4 + 5 * MAX_LINES + 2;
 
 /// How the meter's own units (lazer's vertical meter: x across, y along the bar from the
 /// early end) land in pixels before [`HitErrorView::push`] stands them up: turned so that y
@@ -758,6 +777,7 @@ impl Placement {
 struct Draw<'a> {
     batch: &'a mut SpriteBatch,
     place: Placement,
+    pixel: f32,
     textures: &'a MeterTextures,
 }
 
@@ -835,50 +855,54 @@ impl Draw<'_> {
     }
 
     /// A rectangle with fully rounded ends (osu-framework's `Circle`), drawn additively as
-    /// the judgement lines are: two half discs and the straight part between them.
+    /// the judgement lines are: two half discs and the straight part between them, whose long
+    /// edges fade over a window pixel as those of a masked container do
+    /// (`MaskingSmoothness`), so that a line looks a pixel thinner than it is.
     fn capsule(&mut self, centre: [f32; 2], size: [f32; 2], colour: Color) {
-        let disc = self.textures.disc;
-        let white = self.textures.white;
+        let (disc, white, gradient) = (
+            self.textures.disc,
+            self.textures.white,
+            self.textures.gradient,
+        );
         let (centre, size) = (self.place.point(centre), self.place.size(size));
         let blend = Blend::Additive;
-        let uv = disc.uv;
-        // Along the long side: `along` is 0 for x, 1 for y.
-        let along = usize::from(size[1] > size[0]);
-        let radius = size[1 - along] / 2.0;
-        let straight = size[along] - 2.0 * radius;
-        let mut offset = [0.0; 2];
-        let mut cap = [0.0; 2];
-        cap[along] = radius;
-        cap[1 - along] = size[1 - along];
-        offset[along] = straight / 2.0 + radius / 2.0;
-        let (first, second) = if along == 0 {
-            let mid = (uv.u0 + uv.u1) / 2.0;
-            (UvRect { u1: mid, ..uv }, UvRect { u0: mid, ..uv })
-        } else {
-            let mid = (uv.v0 + uv.v1) / 2.0;
-            (UvRect { v1: mid, ..uv }, UvRect { v0: mid, ..uv })
+        // Along the bar the line is thin: x. Its length runs across: y.
+        let [thick, long] = size;
+        let edge = self.pixel.min(thick / 2.0);
+        // Under two pixels the two edges overlap in lazer: brighter than one after another.
+        let colour = Color {
+            a: colour.a * (2.0 - thick / (2.0 * self.pixel)).max(1.0),
+            ..colour
         };
-        self.sprite(
-            &disc,
-            first,
-            [centre[0] - offset[0], centre[1] - offset[1]],
-            cap,
-            colour,
-            blend,
-        );
-        if straight > 0.0 {
-            let mut middle = size;
-            middle[along] = straight;
-            self.sprite(&white, white.uv, centre, middle, colour, blend);
+        let cap = (thick - edge).min(long);
+        let uv = disc.uv;
+        let mid = (uv.v0 + uv.v1) / 2.0;
+        let straight = long - cap;
+        for (side, half) in [
+            (-1.0, UvRect { v1: mid, ..uv }),
+            (1.0, UvRect { v0: mid, ..uv }),
+        ] {
+            let at = [centre[0], centre[1] + side * (straight / 2.0 + cap / 4.0)];
+            self.sprite(&disc, half, at, [cap, cap / 2.0], colour, blend);
         }
-        self.sprite(
-            &disc,
-            second,
-            [centre[0] + offset[0], centre[1] + offset[1]],
-            cap,
-            colour,
-            blend,
-        );
+        if straight <= 0.0 {
+            return;
+        }
+        let core = thick - 2.0 * edge;
+        if core > 0.0 {
+            self.sprite(&white, white.uv, centre, [core, straight], colour, blend);
+        }
+        // The gradient is opaque at `u0`.
+        let out = gradient.uv;
+        let back = UvRect {
+            u0: out.u1,
+            u1: out.u0,
+            ..out
+        };
+        for (side, uv) in [(-1.0, back), (1.0, out)] {
+            let at = [centre[0] + side * (core + edge) / 2.0, centre[1]];
+            self.sprite(&gradient, uv, at, [edge, straight], colour, blend);
+        }
     }
 
     /// The average arrow: a chevron `CHEVRON_SIZE` across centred on `centre`, pointing at the

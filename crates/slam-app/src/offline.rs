@@ -202,6 +202,11 @@ pub struct OfflinePlay {
 }
 
 impl OfflinePlay {
+    /// Has the pp of the HUD calculated by `pp`.
+    pub fn set_live_pp(&mut self, pp: Option<Box<dyn slam_play::LivePp>>) {
+        self.session.set_live_pp(pp);
+    }
+
     /// A play of `beatmap` with `mods` on a window of `layout`, with a scripted player
     /// that hits every object on time.
     pub fn new(

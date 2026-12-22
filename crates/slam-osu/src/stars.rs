@@ -321,6 +321,92 @@ pub fn performance_from_bytes(
     Ok(result)
 }
 
+/// The performance of a score at every object of a play: lazer's `TimedDifficultyAttributes`
+/// with its calculator. Building one goes through the whole beatmap: on a worker only.
+#[derive(Debug, Clone)]
+pub struct TimedPerformance {
+    /// The difficulty of the beatmap up to and with each object.
+    attributes: Vec<rosu_pp::osu::OsuDifficultyAttributes>,
+    difficulty: rosu_pp::Difficulty,
+    lazer: bool,
+}
+
+impl TimedPerformance {
+    /// The performance of plays of the original `.osu` `bytes`; `None` once `cancelled` says
+    /// that nobody waits for it.
+    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Difficulty/DifficultyCalculator.cs (CalculateTimed)
+    pub fn new(
+        bytes: &[u8],
+        mods: &ModSet,
+        profile: RulesProfile,
+        cancelled: &dyn Fn() -> bool,
+    ) -> io::Result<Option<TimedPerformance>> {
+        if bytes.len() as u64 > MAX_FILE_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "beatmap file too large",
+            ));
+        }
+        let map = checked_map(bytes)?;
+        let lazer = profile == RulesProfile::Lazer;
+        let difficulty = rating_difficulty(&RatingMods::of(mods), lazer);
+        let gradual = rosu_pp::osu::OsuGradualDifficulty::new(difficulty.clone(), &map)
+            .map_err(io::Error::other)?;
+        let mut attributes = Vec::with_capacity(map.hit_objects.len());
+        for a in gradual {
+            if cancelled() {
+                return Ok(None);
+            }
+            attributes.push(a);
+        }
+        Ok(Some(TimedPerformance {
+            attributes,
+            difficulty,
+            lazer,
+        }))
+    }
+
+    /// The pp of the score `statistics` once the object at `index` has ended; `None` without
+    /// objects or for a value that is not finite.
+    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/PerformancePointsCounter.cs (onJudgementChanged)
+    pub fn at(&self, index: usize, statistics: &Statistics) -> Option<f64> {
+        let index = index.min(self.attributes.len().checked_sub(1)?);
+        let count = |result| statistics.count(result);
+        let judged = [
+            HitResult::Great,
+            HitResult::Ok,
+            HitResult::Meh,
+            HitResult::Miss,
+        ]
+        .map(count)
+        .iter()
+        .sum();
+        let mut attributes = self.attributes[index].clone();
+        // The calculator takes ticks that are not hit yet for missed ones; lazer has the count
+        // of the missed.
+        if self.lazer {
+            attributes.n_large_ticks =
+                count(HitResult::LargeTickHit) + count(HitResult::LargeTickMiss);
+        }
+        let pp = rosu_pp::osu::OsuPerformance::new(attributes)
+            .difficulty(self.difficulty.clone())
+            // And objects without a judgement for 300s: after a fail none count.
+            .passed_objects(judged)
+            .combo(statistics.max_combo)
+            .n300(statistics.count(HitResult::Great))
+            .n100(statistics.count(HitResult::Ok))
+            .n50(statistics.count(HitResult::Meh))
+            .misses(statistics.count(HitResult::Miss))
+            .large_tick_hits(statistics.count(HitResult::LargeTickHit))
+            .small_tick_hits(statistics.count(HitResult::SmallTickHit))
+            .slider_end_hits(statistics.count(HitResult::SliderTailHit))
+            .calculate()
+            .ok()?
+            .pp;
+        pp.is_finite().then_some(pp)
+    }
+}
+
 /// The largest `.osu` file rated; a bigger one counts as not computable (ADR-0135).
 pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -355,6 +441,39 @@ pub fn rating_from_path(path: &Path, mods: &RatingMods) -> io::Result<Rating> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_timed_performance_holds_through_a_slider_and_after_a_fail() {
+        let map: &[u8] = include_bytes!("../tests/data/slider-samples.osu");
+        let timed = TimedPerformance::new(map, &ModSet::default(), RulesProfile::Lazer, &|| false)
+            .unwrap()
+            .unwrap();
+        let mut statistics = Statistics::default();
+        for _ in 0..3 {
+            statistics.apply(HitResult::Great);
+        }
+        let before = timed.at(2, &statistics).unwrap();
+        // The head and a tick of the next slider: nothing is missed, so nothing is lost.
+        let mut inside = statistics;
+        inside.apply(HitResult::LargeTickHit);
+        inside.apply(HitResult::LargeTickHit);
+        assert!(timed.at(2, &inside).unwrap() >= before - 1e-9);
+        let mut missed = statistics;
+        missed.apply(HitResult::LargeTickMiss);
+        assert!(timed.at(2, &missed).unwrap() <= before);
+        // Objects that pass without counting are not taken for hits: more of them than
+        // judgements give no more than as many hits would.
+        let last = timed.attributes.len() - 1;
+        let mut hit = statistics;
+        for _ in 3..=last {
+            hit.apply(HitResult::Great);
+        }
+        assert!(timed.at(last, &statistics).unwrap() <= timed.at(last, &hit).unwrap());
+        // Nobody waits: nothing is calculated.
+        let cancelled =
+            TimedPerformance::new(map, &ModSet::default(), RulesProfile::Lazer, &|| true);
+        assert!(cancelled.unwrap().is_none());
+    }
 
     const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/");
 

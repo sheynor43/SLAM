@@ -10,6 +10,12 @@ fn element(class: &str, properties: Value) -> LayoutElement {
     e
 }
 
+const FRAME: InfoFrame = InfoFrame {
+    scale: 1.5,
+    own_scale: 1.0,
+    screen: 1366.0,
+};
+
 struct Bench {
     context: LayoutContext,
     registry: FontRegistry,
@@ -39,8 +45,7 @@ impl Bench {
             &self.registry,
             values,
             time,
-            1.5,
-            1366.0,
+            FRAME,
             (0.25, [61_000.0, 5_000.0]),
         );
     }
@@ -86,7 +91,7 @@ fn a_text_has_lazers_line_height_and_letters() {
     // The baseline sits where lazer's does whatever the stand-in's line is.
     let run = &info.runs[0];
     let baseline = run.position()[1] + run.layout.lines()[0].baseline;
-    assert!((baseline - 0.837 * 40.0 * 1.5).abs() < 1e-3, "{baseline}");
+    assert!((baseline - 0.84 * 40.0 * 1.5).abs() < 1e-3, "{baseline}");
 }
 
 #[test]
@@ -186,8 +191,12 @@ fn argons_progress_is_a_bar_of_the_screens_width() {
         .clone();
     let mut info = bench.info(&e);
     bench.update(&mut info, &HudValues::default(), 0.0);
-    assert_eq!(info.size(), [683.0, 20.0]);
+    // The times' room is there although they are hidden: at a scale of 1.5 around them they
+    // take 1.25 of it.
+    let times = 18.0 * 1.25 / 1.5;
+    assert_eq!(info.size(), [683.0, 20.0 + times]);
     assert_eq!(info.progress, 0.25);
+    assert_eq!(info.texts().count(), 0);
     e.properties.insert("show_time".into(), true.into());
     let mut info = bench.info(&e);
     bench.update(&mut info, &HudValues::default(), 0.0);
@@ -257,14 +266,58 @@ fn wild_properties_stay_finite_and_short() {
     let mut info = bench.info(&element("BPMCounter", json!({})));
     let (context, registry) = (&mut bench.context, &bench.registry);
     let still = (0.0, [0.0, 0.0]);
+    let nothing = InfoFrame {
+        scale: 0.0,
+        own_scale: 1.0,
+        screen: f32::NAN,
+    };
     info.update(
         context,
         registry,
         &HudValues::default(),
         0.0,
-        0.0,
-        f32::NAN,
+        nothing,
         still,
     );
     assert_eq!(info.size(), [0.0, 0.0]);
+}
+
+#[test]
+fn argons_bar_lies_where_lazers_picture_shows_it() {
+    // A skin's bar 14.8582 above the top at a scale of 0.73176277, on lazer's own picture at
+    // 1080p and an interface scale of 0.8: 8 to 16 pixels from the top.
+    let mut bench = Bench::new();
+    let mut e = LayoutElement::new(ComponentKind::SongProgress, Anchor::TopCentre, [0.0, 0.0]);
+    e.properties = json!({"style": "argon", "show_time": false})
+        .as_object()
+        .unwrap()
+        .clone();
+    let mut info = bench.info(&e);
+    let frame = InfoFrame {
+        scale: 1.125,
+        own_scale: 0.731_762_77,
+        screen: 1706.7,
+    };
+    let still = (0.0, [0.0, 0.0]);
+    let (context, registry) = (&mut bench.context, &bench.registry);
+    info.update(context, registry, &HudValues::default(), 0.0, frame, still);
+    let bottom = (-14.858_2 + info.size()[1] * frame.own_scale) * frame.scale;
+    assert!((bottom - 16.1).abs() < 0.2, "{bottom}");
+}
+
+#[test]
+fn the_players_font_takes_the_place_of_the_stand_in_at_the_same_height() {
+    let mut bench = Bench::new();
+    let own = bench.info(&element("BPMCounter", json!({})));
+    let chosen = bench.info(&element("BPMCounter", json!({"font_family": "Exo 2"})));
+    let unknown = bench.info(&element("BPMCounter", json!({"font_family": "Mine"})));
+    assert_eq!(unknown.runs[0].font, HudFont::Michroma);
+    assert_eq!(own.runs[0].font, HudFont::Michroma);
+    assert_eq!(chosen.runs[0].font, HudFont::Exo2);
+    for info in [own, chosen] {
+        let run = &info.runs[0];
+        let family = bench.registry.family(run.font.family()).unwrap();
+        let capitals = bench.registry.cap_height(family).unwrap() * run.em;
+        assert!((capitals - 0.69).abs() < 1e-4, "{capitals}");
+    }
 }

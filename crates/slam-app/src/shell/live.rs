@@ -229,6 +229,7 @@ pub fn play_options(settings: &Settings) -> PlayOptions {
         positional_hitsounds_level: settings.audio.positional_hitsounds_level,
         hud_layout: settings.hud.layout.clone(),
         meter_scale: settings.hud.meter_scale(),
+        rules: settings.gameplay.rules,
         game_scale: settings.general.game_scale,
         skin: skins::skin_path(
             settings.paths.songs.as_deref(),
@@ -475,6 +476,7 @@ mod tests {
                 positional_hitsounds_level: 0.65,
                 hud_layout: "my-hud".into(),
                 meter_scale: 1.0,
+                rules: slam_osu::RulesProfile::default(),
                 game_scale: 1.0,
                 skin: None,
                 skin_profile: None,

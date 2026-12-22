@@ -384,7 +384,7 @@ fn push_at_bottom(
     time: f64,
     textures: &MeterTextures,
 ) {
-    view.push(batch, scale, time, textures);
+    view.push(batch, scale, 1.0, time, textures);
     let [across, along] = HitErrorView::size(scale);
     let lay_down = Affine {
         a: 0.0,
@@ -404,7 +404,7 @@ fn the_meter_box_is_lazers_vertical_meter() {
     // Lazer's 22 × 200 with a margin of 2 around.
     assert_eq!(HitErrorView::size(1.0), [26.0, 204.0]);
     let mut batch = SpriteBatch::with_capacity(MAX_METER_SPRITES);
-    view.push(&mut batch, 2.0, 0.0, &textures());
+    view.push(&mut batch, 2.0, 1.0, 0.0, &textures());
     let quads = quads(&batch);
     let min = quads.iter().fold([f32::MAX; 2], |m, q| {
         [m[0].min(q.min[0]), m[1].min(q.min[1])]
@@ -425,7 +425,7 @@ fn early_hits_show_in_the_top_half_with_the_arrow_on_the_left() {
     ring.push(hit(1000.0, -100.0, HitResult::Ok));
     view.update(&ring, 0, 1100.0);
     let mut batch = SpriteBatch::with_capacity(MAX_METER_SPRITES);
-    view.push(&mut batch, 1.0, 1100.0, &textures());
+    view.push(&mut batch, 1.0, 1.0, 1100.0, &textures());
     let quads = quads(&batch);
     let line: Vec<_> = quads
         .iter()
@@ -450,9 +450,9 @@ fn the_meter_is_a_bar_at_the_bottom_centre_with_zones_lines_and_arrow() {
     // 1024 × 768: one virtual unit per pixel.
     push_at_bottom(&view, &mut batch, [1024.0, 768.0], 1.0, 1100.0, &textures());
     let quads = quads(&batch);
-    // The centre marker behind, two Meh parts, Ok and Great each side, a line (two caps and
-    // the straight part), the marker in front and the chevron's two strokes.
-    assert_eq!(quads.len(), 1 + 2 * 4 + 3 + 1 + 2);
+    // The centre marker behind, two Meh parts, Ok and Great each side, a line (two caps, the
+    // straight part and its two soft edges), the marker in front and the chevron's two strokes.
+    assert_eq!(quads.len(), 1 + 2 * 4 + 5 + 1 + 2);
     let (meh, ok, great) = (
         colour_for(HitResult::Meh),
         colour_for(HitResult::Ok),
@@ -483,17 +483,27 @@ fn the_meter_is_a_bar_at_the_bottom_centre_with_zones_lines_and_arrow() {
     assert_close!(bars[4].min[0], 512.0);
     assert_close!(bars[5].max[0], 512.0 + 100.0);
     // The line at the early end: 4 wide, 14 tall, additive, Meh's colour at 0.6.
-    let line = &quads[9..12];
+    let line = &quads[9..14];
     assert!(
         line.iter()
             .all(|q| q.blend == Blend::Additive && same_colour(q, meh))
     );
     assert_close!(line[0].colour[3], 0.6);
-    assert_close!(line[0].min[0], left - 2.0);
-    assert_close!(line[2].max[0] - line[0].min[0], 4.0);
-    assert_close!(line[2].max[1] - line[0].min[1], 14.0);
+    let min = |axis: usize| line.iter().map(|q| q.min[axis]).fold(f32::MAX, f32::min);
+    let max = |axis: usize| line.iter().map(|q| q.max[axis]).fold(f32::MIN, f32::max);
+    assert_close!(min(0), left - 2.0);
+    assert_close!(max(0) - min(0), 4.0);
+    assert_close!(max(1) - min(1), 14.0);
+    // Full colour only between the pixels at its edges, as a masked container of lazer's.
+    let core = &line[2];
+    assert!(core.texture == WHITE);
+    assert_close!(core.max[0] - core.min[0], 2.0);
+    for edge in &line[3..] {
+        assert!(edge.texture == GRADIENT);
+        assert_close!(edge.max[0] - edge.min[0], 1.0);
+    }
     // The arrow sits above the bars, still near the middle (it moves for 800 ms).
-    let arrow = &quads[13..];
+    let arrow = &quads[15..];
     for stroke in arrow {
         assert!(stroke.max[1] < axis - 7.0 + 0.5, "{stroke:?}");
         assert!(stroke.min[0] > 400.0 && stroke.max[0] < 520.0, "{stroke:?}");
@@ -526,7 +536,7 @@ fn drawing_the_most_lines_does_not_allocate() {
     let mut batch = SpriteBatch::with_capacity(MAX_METER_SPRITES);
     slam_testkit::assert_no_alloc(|| {
         view.update(&ring, 0, 1050.0);
-        view.push(&mut batch, 1080.0 / 768.0, 1050.0, &textures);
+        view.push(&mut batch, 1080.0 / 768.0, 1.0, 1050.0, &textures);
     });
     assert_eq!(view.lines().len(), MAX_LINES);
     assert!(batch.len() <= MAX_METER_SPRITES);

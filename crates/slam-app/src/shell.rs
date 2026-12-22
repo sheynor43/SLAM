@@ -6072,7 +6072,14 @@ impl PlayHost {
             background_name,
             beatmap_hash,
             beatmap_bytes,
+            live_pp,
+            ..
         } = *prepared;
+        // A calculator that runs already has the play's judgements.
+        let mut live_pp = live_pp;
+        if !game.session.has_live_pp() {
+            game.session.set_live_pp(live_pp.take());
+        }
         // A full mixer queue leaves a looping voice to the next update's retried stops.
         let _ = game
             .session
@@ -6103,6 +6110,7 @@ impl PlayHost {
             background_name,
             beatmap_hash,
             beatmap_bytes,
+            live_pp,
         ))));
     }
 
@@ -6574,6 +6582,7 @@ impl PlayHost {
             scene,
             beatmap_hash,
             beatmap_bytes,
+            live_pp,
             ..
         } = prepared;
         let shown_mods = results::mods(&mods);
@@ -6614,6 +6623,7 @@ impl PlayHost {
             },
         ));
         let mut session = session;
+        session.set_live_pp(live_pp);
         let stable_pause = scene.stable_pause_sizes();
         style_menu(&mut session, self.pause_menu, stable_pause);
         session.set_menu_placement(scene.menu_placement());

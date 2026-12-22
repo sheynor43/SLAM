@@ -31,6 +31,7 @@ use crate::backend::{self as render, Opened, Renderer, WindowKind, WithBackend};
 use crate::bench::number;
 
 pub mod fps;
+pub mod live_pp;
 mod perf;
 pub mod scene;
 use perf::{DrawFigures, FramePerf, ReportSources, SharedFrameTimes};

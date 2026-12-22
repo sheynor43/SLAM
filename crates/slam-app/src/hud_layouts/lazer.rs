@@ -89,7 +89,7 @@ fn component(short_name: &str) -> Option<(ComponentKind, Option<&'static str>, f
             (K::KeyCounter, None, 1.0)
         }
         "TrianglesPerformancePointsCounter" | "ArgonPerformancePointsCounter" => {
-            (K::PpCounter, None, 1.0)
+            (K::PpCounter, Some("text"), 1.0)
         }
         "LegacyPerformancePointsCounter" => (K::PpCounter, None, 0.96),
         "SkinnableModDisplay" => (K::ModDisplay, None, 1.0),

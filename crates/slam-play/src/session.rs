@@ -179,6 +179,20 @@ pub struct HudValues {
     pub clicks_per_second: u32,
     /// Whether every object is judged (`HasCompleted`).
     pub completed: bool,
+    /// The pp so far; `None` until it is known.
+    pub pp: Option<u32>,
+}
+
+/// Where the pp of a play is calculated: off the update thread ([`PlaySession::set_live_pp`]).
+/// Neither call may block or allocate.
+pub trait LivePp: Send + std::fmt::Debug {
+    /// Something was judged in the attempt `attempt`, with `statistics` after it; `object` is
+    /// the last object that has ended by then.
+    fn judged(&mut self, attempt: u32, object: u32, statistics: &Statistics);
+    /// Called every step: what could not be sent before goes now.
+    fn retry(&mut self) {}
+    /// The last pp known of the attempt `attempt`.
+    fn shown(&self, attempt: u32) -> Option<u32>;
 }
 
 impl Default for HudValues {
@@ -194,6 +208,7 @@ impl Default for HudValues {
             bpm: 0.0,
             clicks_per_second: 0,
             completed: false,
+            pp: None,
         }
     }
 }
@@ -215,6 +230,17 @@ impl HudValues {
             .map(|r| score.statistics().count(r)),
             ..HudValues::default()
         }
+    }
+}
+
+/// The last object that has ended once `judgement` is made: its own, or the one before the
+/// slider or spinner it is a part of. The difficulty of a slider counts from its end on.
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/PerformancePointsCounter.cs (getAttributeAtTime)
+fn ended_object(judgement: &Judgement) -> u32 {
+    let object = judgement.object;
+    match object.nested {
+        Some(_) => object.index.saturating_sub(1),
+        None => object.index,
     }
 }
 
@@ -689,6 +715,7 @@ pub struct PlaySession {
     key_presses_seen: [u32; SLOTS],
     /// The last presses, for the clicks per second.
     clicks: ClickTimes,
+    live_pp: Option<Box<dyn LivePp>>,
     /// The beatmap's timing points and the play's rate, for the BPM.
     timing: Box<[TimingPoint]>,
     rate: f64,
@@ -895,6 +922,7 @@ impl PlaySession {
             key_counts: [0; SLOTS],
             key_presses_seen: [0; SLOTS],
             clicks: ClickTimes::default(),
+            live_pp: None,
             timing: beatmap.control_points.timing_points().into(),
             rate: mods.true_gameplay_rate(),
             menu: GameplayMenu::default(),
@@ -1608,6 +1636,15 @@ impl PlaySession {
                 self.failed_at = Some(index + 1);
             }
         }
+        if let Some(pp) = &mut self.live_pp {
+            match self.log.events().last() {
+                Some(last) if self.applied < self.log.events().len() => {
+                    let object = ended_object(last);
+                    pp.judged(self.restarts, object, self.score.statistics());
+                }
+                _ => pp.retry(),
+            }
+        }
         self.applied = self.log.events().len();
         if self.health.has_failed() {
             self.score.fail();
@@ -2168,6 +2205,19 @@ impl PlaySession {
         snapshot.buttons = self.expand.buttons();
     }
 
+    /// Has the pp of the HUD calculated by `pp`; without it the HUD shows none.
+    pub fn set_live_pp(&mut self, mut pp: Option<Box<dyn LivePp>>) {
+        // One that comes in the middle of a play starts from what is judged already.
+        if let (Some(pp), Some(last)) = (&mut pp, self.log.events().last()) {
+            pp.judged(self.restarts, ended_object(last), self.score.statistics());
+        }
+        self.live_pp = pp;
+    }
+
+    pub fn has_live_pp(&self) -> bool {
+        self.live_pp.is_some()
+    }
+
     /// The HUD's numbers now. Allocation-free.
     fn hud_values(&self) -> HudValues {
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/BPMCounter.cs (Update)
@@ -2179,6 +2229,7 @@ impl PlaySession {
             bpm: 60_000.0 / beat_length * self.rate,
             clicks_per_second: self.clicks.count(self.last_time, self.rate),
             completed: self.score.has_completed(self.last_time),
+            pp: self.live_pp.as_ref().and_then(|pp| pp.shown(self.restarts)),
             ..HudValues::of(&self.score)
         }
     }
@@ -3059,7 +3110,7 @@ impl PlayTextures {
 #[derive(Debug, Clone, Default)]
 struct FontRequests {
     /// The digits, then the characters of [`legacy_text::SYMBOLS`].
-    glyphs: [Option<Requested>; 14],
+    glyphs: [Option<Requested>; legacy_text::GLYPHS],
     overlap: f32,
 }
 
@@ -3073,7 +3124,7 @@ impl FontRequests {
         prefix: &str,
         overlap: f32,
     ) -> Result<FontRequests, RequestError> {
-        let mut glyphs = [None; 14];
+        let mut glyphs = [None; legacy_text::GLYPHS];
         for (slot, name) in glyphs.iter_mut().zip(legacy_text::glyph_names(prefix)) {
             if let Some(found) = skins.texture(&name) {
                 *slot = Some(request_file(requests, &found.value)?);

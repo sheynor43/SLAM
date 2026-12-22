@@ -327,6 +327,10 @@ pub struct Prepared {
     /// MD5 of the beatmap file, lowercase hex.
     pub beatmap_hash: String,
     pub beatmap_bytes: Vec<u8>,
+    /// Whether the HUD shows the pp of the play.
+    pub shows_pp: bool,
+    /// Its calculator ([`super::live_pp`]), which the loader starts.
+    pub live_pp: Option<Box<dyn slam_play::LivePp>>,
 }
 
 /// The HUD's texts in the language of `localizer`.
@@ -690,6 +694,11 @@ pub fn prepare(
         mods: loaded.mods,
         beatmap_hash: loaded.beatmap_hash,
         beatmap_bytes: loaded.beatmap_bytes,
+        shows_pp: settings
+            .hud_layout
+            .iter()
+            .any(|e| e.component == ComponentKind::PpCounter),
+        live_pp: None,
     })
 }
 

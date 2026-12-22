@@ -85,6 +85,8 @@ pub struct PlayOptions {
     pub hud_layout: String,
     /// The factor of the hit error meters' size ([`crate::settings::HudSettings`]).
     pub meter_scale: f32,
+    /// The rules the play's pp goes by.
+    pub rules: slam_osu::RulesProfile,
     /// The in-game interface scale of the HUD (ADR-0118).
     pub game_scale: f32,
     /// The chosen skin's folder (ADR-0051); `None` plays on the default skin.
@@ -516,6 +518,7 @@ pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTras
                     }) = request_rx.pop()
                 {
                     idle = false;
+                    let rules = options.rules;
                     apply_options(&mut config, options, sample_rate);
                     // The generation first: a switch while laying out shows next time.
                     let current = config.localizer.generation();
@@ -530,7 +533,16 @@ pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTras
                         Arc::clone(&config.registry),
                         &hud_labels,
                     )
-                    .map(Box::new)
+                    .map(|mut prepared| {
+                        if prepared.shows_pp {
+                            prepared.live_pp = crate::play::live_pp::spawn(
+                                prepared.beatmap_bytes.clone(),
+                                prepared.mods.clone(),
+                                rules,
+                            );
+                        }
+                        Box::new(prepared)
+                    })
                     .inspect_err(|e| tracing::warn!("{e}"));
                     // A slot was free and this thread is the only producer.
                     let _ = result_tx.push(LoadResult { id, result });
@@ -627,6 +639,7 @@ mod tests {
             positional_hitsounds_level: 0.2,
             hud_layout: "builtin:stable".into(),
             meter_scale: 1.0,
+            rules: slam_osu::RulesProfile::Lazer,
             game_scale: 1.0,
             skin: None,
             skin_profile: None,

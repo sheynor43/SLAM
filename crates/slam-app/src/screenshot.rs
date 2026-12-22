@@ -36,7 +36,7 @@ pub use settings::{render_player, render_settings};
 pub use song_select::{render_song_select, render_song_select_variants};
 
 pub const USAGE: &str = "usage: slam-app screenshot MAP.osu --time MS [--time MS ...] \
-                         [--skin DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--skip slam|lazer|skin] [--hud BUILTIN_ID] [--fail] [--language LANG] [--out DIR] [--any-renderer]";
+                         [--skin DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--skip slam|lazer|skin] [--hud BUILTIN_ID] [--game-scale FACTOR] [--fail] [--language LANG] [--out DIR] [--any-renderer]";
 
 /// The renderer the references are drawn with.
 pub const REFERENCE_RENDERER: &str = "llvmpipe";
@@ -184,6 +184,8 @@ fn draw_on(device: &mut GlDevice<SdlGlSurface>, shots: &Shots) -> Result<Vec<Fra
         mods,
         sounds,
         mut scene,
+        beatmap_bytes,
+        shows_pp,
         ..
     } = scene::prepare(
         &shots.map,
@@ -195,6 +197,9 @@ fn draw_on(device: &mut GlDevice<SdlGlSurface>, shots: &Shots) -> Result<Vec<Fra
     // The offscreen driver has one pixel per point.
     let layout = PlayfieldLayout::new(size.width as f32, size.height as f32);
     let mut play = OfflinePlay::new(&beatmap, &mods, sounds, layout);
+    if shows_pp {
+        play.set_live_pp(crate::play::live_pp::at_once(&beatmap_bytes, &mods));
+    }
     let mut gpu = scene.start(device, GLYPH_WARM_TIMEOUT, None);
     if let Some(style) = shots.pause {
         let stable = scene.stable_pause_sizes();
@@ -416,6 +421,14 @@ impl Options {
                 "--any-renderer" => any_renderer = true,
                 "--fail" => fail = true,
                 "--language" => language = value()?,
+                "--game-scale" => {
+                    let v = value()?;
+                    settings.game_scale = v
+                        .parse()
+                        .ok()
+                        .filter(|s| (0.5..=2.0).contains(s))
+                        .ok_or_else(|| format!("bad --game-scale {v}"))?;
+                }
                 "--hud" => {
                     let id = value()?;
                     hud = Some(

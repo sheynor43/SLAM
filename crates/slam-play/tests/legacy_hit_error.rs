@@ -329,7 +329,7 @@ fn drawing_the_most_ticks_does_not_allocate() {
     let mut batch = SpriteBatch::with_capacity(MAX_HIT_ERROR_SPRITES);
     slam_testkit::assert_no_alloc(|| {
         meter.update(&ring, 0, 1050.0);
-        meter.push(&mut batch, 1080.0 / 768.0, 1050.0, &textures);
+        meter.push(&mut batch, 1080.0 / 768.0, 1.0, 1050.0, &textures);
     });
     assert_eq!(batch.len(), MAX_LEGACY_METER_SPRITES);
 }
@@ -344,7 +344,7 @@ fn a_clear_empties_either_style() {
         meter.update(&ring, 0, 1000.0);
         meter.clear();
         let mut batch = SpriteBatch::with_capacity(MAX_HIT_ERROR_SPRITES);
-        meter.push(&mut batch, 1.0, 1000.0, &textures());
+        meter.push(&mut batch, 1.0, 1.0, 1000.0, &textures());
         // No additive sprites: the ticks and lines are the only ones.
         assert!(
             quads(&batch).iter().all(|q| q.blend != Blend::Additive),

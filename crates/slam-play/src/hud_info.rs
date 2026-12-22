@@ -3,8 +3,9 @@
 //! second, a box and Argon's song progress (ADR-0252).
 //!
 //! Draw side. An element lays its texts out in its own box in lazer's HUD pixels, so that it
-//! takes the room it has in lazer. Lazer's fonts cannot be shipped: a text stands in for one of
-//! theirs at the same letter height and baseline ([`Face`]), numbers in cells of their width.
+//! takes the room it has in lazer. Lazer's fonts cannot be shipped: an open font stands in
+//! for each at the same letter height, baseline and width ([`Face`]), numbers in cells of
+//! theirs.
 //! Allocation-free once warm ([`InfoElement::new`]).
 
 use std::fmt::Write as _;
@@ -111,7 +112,50 @@ fn fill_template(template: &str, attribute: usize, texts: &BeatmapTexts) -> Stri
     out
 }
 
-/// A font of lazer's and what stands in for it.
+/// A font of HUD texts. Further ones, the player's own files among them, may come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HudFont {
+    Comfortaa,
+    Nunito,
+    Inter,
+    Michroma,
+    Onest,
+    Exo2,
+}
+
+impl HudFont {
+    pub const ALL: [HudFont; 6] = [
+        HudFont::Comfortaa,
+        HudFont::Nunito,
+        HudFont::Inter,
+        HudFont::Michroma,
+        HudFont::Onest,
+        HudFont::Exo2,
+    ];
+
+    /// The family: the font's name, and its id in the settings.
+    pub fn family(self) -> &'static str {
+        match self {
+            HudFont::Comfortaa => slam_text::COMFORTAA_FAMILY,
+            HudFont::Nunito => slam_text::NUNITO_FAMILY,
+            HudFont::Inter => slam_text::INTER_FAMILY,
+            HudFont::Michroma => slam_text::MICHROMA_FAMILY,
+            HudFont::Onest => slam_text::UI_FAMILY,
+            HudFont::Exo2 => slam_text::HEADING_FAMILY,
+        }
+    }
+
+    pub fn from_family(name: &str) -> Option<HudFont> {
+        Self::ALL.into_iter().find(|f| f.family() == name)
+    }
+}
+
+/// The property with the font the player chose for an element's texts: a family's name
+/// ([`HudFont::family`]). Without it, or with a name not known, the stand-in for lazer's font
+/// plays.
+pub const FONT_PROPERTY: &str = "font_family";
+
+/// A font of lazer's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Face {
     /// Torus and its alternate.
@@ -121,7 +165,12 @@ enum Face {
     Venera,
 }
 
+/// What stands in for a font of lazer's: the font, its weight and the spacing that makes a
+/// text as wide as lazer's, as a fraction of the text's size.
+type StandIn = (HudFont, u16, f32);
+
 impl Face {
+    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/OsuFont.cs (Typeface)
     fn from_typeface(index: usize) -> Face {
         match index {
             0 => Face::Venera,
@@ -130,52 +179,46 @@ impl Face {
         }
     }
 
-    fn family(self) -> &'static str {
-        match self {
-            Face::Torus => slam_text::FALLBACK_FAMILY,
-            Face::Inter => slam_text::UI_FAMILY,
-            Face::Venera => slam_text::HEADING_FAMILY,
-        }
-    }
-
     /// The top of the capitals and the baseline in lazer's line, as fractions of the text's
-    /// size (the height of its line). Measured on lazer's own picture; Inter is taken as Torus.
+    /// size (the height of its line): of `H` in the font files of osu-resources 2026.918.0.
     fn line(self) -> [f32; 2] {
         match self {
-            Face::Torus | Face::Inter => [0.296, 0.837],
-            Face::Venera => [0.043, 0.754],
+            Face::Torus => [0.28, 0.84],
+            Face::Inter => [0.2, 0.8],
+            Face::Venera => [0.06, 0.75],
         }
     }
 
-    /// The height of the capitals of [`Face::family`] in ems (`OS/2.sCapHeight`).
-    fn cap_height(self) -> f32 {
+    /// The stand-in for a text of `weight` (lazer's): the closest open font by eye, at the
+    /// weight that looks like lazer's.
+    fn stand_in(self, weight: u16) -> StandIn {
         match self {
-            Face::Torus => 0.705,
-            Face::Inter => 0.707,
-            Face::Venera => 0.69,
+            // Comfortaa has the letters but no real bold.
+            Face::Torus if weight >= 600 => (HudFont::Nunito, (weight + 150).min(900), 0.012),
+            Face::Torus => (HudFont::Comfortaa, (weight + 200).min(700), 0.022),
+            Face::Inter => (HudFont::Inter, weight, 0.0),
+            Face::Venera => (HudFont::Michroma, weight, 0.0),
         }
-    }
-
-    /// The font size at which the stand-in's capitals are as tall as lazer's.
-    fn em(self, size: f32) -> f32 {
-        let [top, baseline] = self.line();
-        size * (baseline - top) / self.cap_height()
     }
 }
 
-/// The advance of a digit of Venera at a fixed width, as a fraction of the text's size.
-/// Measured on lazer's own picture.
+/// The advance of a digit of Venera at a fixed width, as a fraction of the text's size: its
+/// widest digit's in the font file, and what lazer's own picture shows.
 const DIGIT_CELL: f32 = 1.02;
 
 /// One text of an element.
 #[derive(Debug, Clone)]
 struct Run {
     face: Face,
+    font: HudFont,
     weight: u16,
+    tracking: f32,
+    /// The font size in ems of the text's size at which the capitals are as tall as lazer's.
+    em: f32,
     /// The text's size in lazer's pixels: the height of its line.
     size: f32,
     colour: Color,
-    /// Digits in cells of a fixed width, centred in them as a whole.
+    /// Digits in cells of a fixed width, each centred in its own.
     fixed: bool,
     text: NumberText,
     /// A text that never changes, instead of `text`.
@@ -194,9 +237,13 @@ const WARM_NUMBER: &str = "0123456789:-";
 
 impl Run {
     fn new(face: Face, weight: u16, size: f32, colour: Color) -> Run {
+        let (font, weight, tracking) = face.stand_in(weight);
         Run {
             face,
+            font,
             weight,
+            tracking,
+            em: 1.0,
             size,
             colour,
             fixed: false,
@@ -212,7 +259,7 @@ impl Run {
     fn number(size: f32, colour: Color) -> Run {
         Run {
             fixed: true,
-            ..Run::new(Face::Venera, NUMERIC, size, colour)
+            ..Run::new(Face::Venera, BOLD, size, colour)
         }
     }
 
@@ -221,6 +268,21 @@ impl Run {
             fixed_text: Some(text.into()),
             ..Run::new(face, weight, size, colour)
         }
+    }
+
+    /// Takes the font chosen for the element, if there is one, and the size that fits the font.
+    fn choose_font(&mut self, chosen: Option<HudFont>, asked: u16, registry: &FontRegistry) {
+        if let Some(font) = chosen
+            && font != self.font
+        {
+            (self.font, self.weight, self.tracking) = (font, asked, 0.0);
+        }
+        let [top, baseline] = self.face.line();
+        let capitals = registry
+            .family(self.font.family())
+            .and_then(|family| registry.cap_height(family))
+            .unwrap_or(0.7);
+        self.em = (baseline - top) / capitals;
     }
 
     fn set(&mut self, text: NumberText) {
@@ -232,9 +294,9 @@ impl Run {
 
     fn style(&self, registry: &FontRegistry, scale: f32) -> TextStyle {
         let family = registry
-            .family(self.face.family())
+            .family(self.font.family())
             .unwrap_or(slam_text::FamilyId(u32::MAX));
-        TextStyle::new(family, self.weight, self.face.em(self.size) * scale)
+        TextStyle::new(family, self.weight, self.em * self.size * scale)
     }
 
     fn lay_out(&mut self, context: &mut LayoutContext, registry: &FontRegistry, scale: f32) {
@@ -247,6 +309,12 @@ impl Run {
             .as_deref()
             .unwrap_or_else(|| self.text.as_str());
         context.layout_into(registry, text, &style, &mut self.layout);
+        if self.fixed {
+            self.layout.to_cells(DIGIT_CELL * self.size * scale);
+        } else if self.tracking > 0.0 {
+            self.layout
+                .track_heading(text, self.tracking * self.size * scale);
+        }
         self.scale = scale;
     }
 
@@ -263,10 +331,9 @@ impl Run {
 
     /// Where the layout's top left goes, in window pixels from the element's.
     fn position(&self) -> [f32; 2] {
-        let spare = (self.width() * self.scale - self.layout.width()) / 2.0;
         let baseline = self.layout.lines().first().map_or(0.0, |l| l.baseline);
         [
-            self.at[0] * self.scale + spare,
+            self.at[0] * self.scale,
             (self.at[1] + self.face.line()[1] * self.size) * self.scale - baseline,
         ]
     }
@@ -274,8 +341,6 @@ impl Run {
 
 const REGULAR: u16 = 400;
 const BOLD: u16 = 700;
-/// Lazer's numbers are bold Venera, whose strokes are as thin as this of the stand-in.
-const NUMERIC: u16 = 500;
 
 const fn hex(rgb: u32) -> Color {
     Color::rgb(
@@ -339,6 +404,7 @@ enum Kind {
         since: f64,
     },
     UnstableRate,
+    Pp,
     Bpm,
     Clicks,
     Box {
@@ -360,6 +426,17 @@ enum Kind {
 pub const MAX_INFO_SHAPES: usize = 2 * ROUNDED_SPRITES;
 const ROUNDED_SPRITES: usize = 7;
 
+/// The window an element is laid out for.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct InfoFrame {
+    /// Window pixels per lazer pixel.
+    pub scale: f32,
+    /// The element's own vertical scale, which comes on top.
+    pub own_scale: f32,
+    /// The screen's width in lazer's pixels.
+    pub screen: f32,
+}
+
 /// An element of the kinds above.
 #[derive(Debug, Clone)]
 pub(crate) struct InfoElement {
@@ -369,6 +446,8 @@ pub(crate) struct InfoElement {
     size: [f32; 2],
     /// How full the song progress is.
     progress: f32,
+    /// The size of its times beside their nominal one.
+    times_scale: f32,
 }
 
 /// The class of an element kept under its lazer name.
@@ -450,22 +529,24 @@ impl InfoElement {
         context: &mut LayoutContext,
         registry: &FontRegistry,
     ) -> Option<InfoElement> {
+        let chosen = HudFont::from_family(string(e, FONT_PROPERTY, ""));
+        let mut asked = BOLD;
         let mut runs = Vec::new();
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/FontAdjustableSkinComponent.cs
-        let text = |mut text: String| {
+        let mut text = |mut text: String| {
+            asked = integer(e, "text_weight", REGULAR.into()).clamp(100, 900) as u16;
             if let Some((end, _)) = text.char_indices().nth(MAX_TEXT) {
                 text.truncate(end);
             }
             Run::label(
                 Face::from_typeface(integer(e, "font", 1)),
-                integer(e, "text_weight", REGULAR.into()).clamp(100, 900) as u16,
+                asked,
                 40.0,
                 colour(e, "text_colour"),
                 text,
             )
         };
-        let unit =
-            |size: f32, name: &str| Run::label(Face::Venera, NUMERIC, size, BLUE_LIGHTER, name);
+        let unit = |size: f32, name: &str| Run::label(Face::Venera, BOLD, size, BLUE_LIGHTER, name);
         let kind = match (&e.component, short_name(&e.component)) {
             (_, Some("TextElement")) => {
                 runs.push(text(string(e, "text", "Circles!").to_owned()));
@@ -491,7 +572,7 @@ impl InfoElement {
                     let colour = colour_for(result);
                     runs.push(Run::number(16.0, colour));
                     if names {
-                        runs.push(Run::label(Face::Venera, NUMERIC, 8.0, colour, name));
+                        runs.push(Run::label(Face::Venera, BOLD, 8.0, colour, name));
                     }
                 }
                 Kind::Judgements {
@@ -501,7 +582,7 @@ impl InfoElement {
                 }
             }
             (_, Some("DefaultRankDisplay")) => {
-                runs.push(Run::new(Face::Venera, NUMERIC, 25.0, Color::WHITE));
+                runs.push(Run::new(Face::Venera, BOLD, 25.0, Color::WHITE));
                 Kind::Rank {
                     size: stored_size(e, [70.0, 35.0]),
                     shown: None,
@@ -513,6 +594,13 @@ impl InfoElement {
                 runs.push(Run::number(16.0, BLUE_LIGHTER));
                 runs.push(unit(8.0, "UR"));
                 Kind::UnstableRate
+            }
+            // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/Triangles/TrianglesPerformancePointsCounter.cs
+            // Without its style it is the skin's ([`crate::hud`]).
+            (ComponentKind::PpCounter, _) if string(e, PROGRESS_STYLE_PROPERTY, "") == "text" => {
+                runs.push(Run::number(16.0, BLUE_LIGHTER));
+                runs.push(unit(8.0, "pp"));
+                Kind::Pp
             }
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/BPMCounter.cs
             (_, Some("BPMCounter")) => {
@@ -538,10 +626,9 @@ impl InfoElement {
             {
                 let times = flag(e, "show_time", true);
                 let colour = colour(e, "accent_colour");
-                if times {
-                    for _ in 0..2 {
-                        runs.push(Run::new(Face::Torus, BOLD, PROGRESS_TIME_SIZE, colour));
-                    }
+                // Hidden without `times`, they still take their room.
+                for _ in 0..2 {
+                    runs.push(Run::new(Face::Torus, BOLD, PROGRESS_TIME_SIZE, colour));
                 }
                 let relative = flag(e, "use_relative_size", true);
                 Kind::Progress {
@@ -554,6 +641,7 @@ impl InfoElement {
             _ => return None,
         };
         for run in &mut runs {
+            run.choose_font(chosen, asked, registry);
             let style = run.style(registry, 1.0);
             let ranks = matches!(kind, Kind::Rank { .. });
             let warm = match &run.fixed_text {
@@ -575,24 +663,27 @@ impl InfoElement {
             runs,
             size: [0.0, 0.0],
             progress: 0.0,
+            times_scale: 1.0,
         })
     }
 
-    /// Lays out what `values` changed. `time` is the HUD's clock in milliseconds, `scale`
-    /// window pixels per lazer pixel, `screen` the screen's width in lazer's pixels and
-    /// `progress` the song's (0 in the intro) with the seconds since its first object and to its
-    /// last. Allocation-free once warm.
-    #[allow(clippy::too_many_arguments)]
+    /// Lays out what `values` changed. `time` is the HUD's clock in milliseconds and
+    /// `progress` the song's (0 in the intro) with the milliseconds since its first object and
+    /// to its last. Allocation-free once warm.
     pub fn update(
         &mut self,
         context: &mut LayoutContext,
         registry: &FontRegistry,
         values: &HudValues,
         time: f64,
-        scale: f32,
-        screen: f32,
+        frame: InfoFrame,
         progress: (f64, [f64; 2]),
     ) {
+        let InfoFrame {
+            scale,
+            own_scale,
+            screen,
+        } = frame;
         if scale <= 0.0 {
             return;
         }
@@ -622,20 +713,32 @@ impl InfoElement {
             Kind::UnstableRate => {
                 let rate = values.unstable_rate;
                 self.runs[0].set(whole(rate.unwrap_or(0.0).round_ties_even() as i64));
-                // Lazer fades it in over a second; dim until there is a rate.
-                let alpha = if rate.is_some() { 1.0 } else { 0.3 };
-                for run in &mut self.runs {
-                    run.colour.a = alpha;
-                }
+                dim(&mut self.runs, rate.is_none());
+            }
+            Kind::Pp => {
+                self.runs[0].set(whole(i64::from(values.pp.unwrap_or(0))));
+                dim(&mut self.runs, values.pp.is_none());
             }
             Kind::Bpm => self.runs[0].set(whole(round_shown(values.bpm) as i64)),
             Kind::Clicks => self.runs[0].set(whole(i64::from(values.clicks_per_second))),
-            Kind::Progress { times, .. } => {
+            Kind::Progress { .. } => {
                 self.progress = progress.0.clamp(0.0, 1.0) as f32;
-                if *times {
-                    let [passed, left] = progress.1;
-                    self.runs[0].set(clock_text(passed));
-                    self.runs[1].set(clock_text(left));
+                let [passed, left] = progress.1;
+                self.runs[0].set(clock_text(passed));
+                self.runs[1].set(clock_text(left));
+                // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/Containers/UprightAspectMaintainingContainer.cs (keepUprightAndUnstretched)
+                // The times take half of the scale around them (`ScalingFactor = 0.5`).
+                let around = scale * own_scale;
+                let kept = 1.0 + (around - 1.0) * 0.5;
+                if around > 0.0 && kept > 0.0 {
+                    self.times_scale = kept / around;
+                    for run in &mut self.runs {
+                        let size = PROGRESS_TIME_SIZE * self.times_scale;
+                        if run.size != size {
+                            run.size = size;
+                            run.scale = 0.0;
+                        }
+                    }
                 }
             }
         }
@@ -696,7 +799,7 @@ impl InfoElement {
                 }
             }
             Kind::Rank { size, .. } => *size,
-            Kind::UnstableRate => {
+            Kind::UnstableRate | Kind::Pp => {
                 let size = line(&mut self.runs);
                 self.runs[1].at[1] -= 1.5;
                 size
@@ -717,19 +820,15 @@ impl InfoElement {
             }
             Kind::Box { size, .. } => *size,
             Kind::Progress {
-                width,
-                relative,
-                times,
-                ..
+                width, relative, ..
             } => {
                 let width = if *relative { width * screen } else { *width };
-                // Without the times lazer's box has no room for them: seen on its picture.
-                let mut height = 2.0 * PROGRESS_BAR;
-                if *times {
-                    height += PROGRESS_TIME_SIZE;
-                    self.runs[0].at = [0.0, 0.0];
-                    self.runs[1].at = [width - self.runs[1].width(), 0.0];
-                }
+                // `bar.Height + bar_height + info.Height`: the times' room is there even
+                // without them.
+                let times = PROGRESS_TIME_SIZE * self.times_scale;
+                let height = 2.0 * PROGRESS_BAR + times;
+                self.runs[0].at = [0.0, 0.0];
+                self.runs[1].at = [width - self.runs[1].width(), 0.0];
                 [width, height]
             }
         };
@@ -821,6 +920,7 @@ impl InfoElement {
     pub fn texts(&self) -> impl Iterator<Item = (&Layout, Affine, Color)> {
         let shown = |i: usize| match &self.kind {
             Kind::Judgements { shown, names, .. } => shown[if *names { i / 2 } else { i }],
+            Kind::Progress { times, .. } => *times,
             _ => true,
         };
         self.runs
@@ -844,6 +944,13 @@ impl InfoElement {
                 };
                 (&run.layout, map, run.colour)
             })
+    }
+}
+
+/// A value not known yet shows dim; lazer fades between the two over a second.
+fn dim(runs: &mut [Run], dim: bool) {
+    for run in runs {
+        run.colour.a = if dim { 0.3 } else { 1.0 };
     }
 }
 

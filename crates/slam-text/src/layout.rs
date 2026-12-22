@@ -153,6 +153,21 @@ impl Layout {
         }
     }
 
+    /// Gives every glyph of a one-line text a cell `cell` wide and centres it there: digits
+    /// that stand still while the number changes. Apply once after layout.
+    pub fn to_cells(&mut self, cell: f32) {
+        let mut end = self.width;
+        for (i, glyph) in self.glyphs.iter_mut().enumerate().rev() {
+            let advance = end - glyph.x;
+            end = glyph.x;
+            glyph.x = i as f32 * cell + (cell - advance) / 2.0;
+        }
+        self.width = self.glyphs.len() as f32 * cell;
+        if let Some(line) = self.lines.first_mut() {
+            line.width = self.width;
+        }
+    }
+
     /// Empty layout.
     pub fn new() -> Self {
         Self::default()

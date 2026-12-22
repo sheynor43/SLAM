@@ -39,7 +39,7 @@ use crate::hit_error::{
     BarLook, CentreMarker, HitErrorMeter, HitErrorStyle, HitErrorView, LAZER_PIXELS_PER_UNIT,
     MAX_HIT_ERROR_SPRITES, MeterTextures, SpinnerHiding,
 };
-use crate::hud_info::{ATTRIBUTES, BeatmapTexts, InfoElement, MAX_INFO_SHAPES};
+use crate::hud_info::{ATTRIBUTES, BeatmapTexts, InfoElement, InfoFrame, MAX_INFO_SHAPES};
 use crate::key_overlay::{self, KEYS, KeyOverlay, KeyOverlayTextures, KeyStyle};
 use crate::legacy_text::{FontSprites, LegacyFont};
 use crate::menu_overlay::MenuLabels;
@@ -267,6 +267,12 @@ const SCORE_ROLLING_DURATION: f64 = 1000.0;
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/UserInterface/PercentageCounter.cs (RollingDuration)
 const ACCURACY_ROLLING_DURATION: f64 = 375.0;
 
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacyPerformancePointsCounter.cs
+const PP_ROLLING_DURATION: f64 = 1000.0;
+const SKIN_PP_SCALE: f32 = 0.96;
+/// How a pp that is not known yet shows.
+const INVALID_ALPHA: f32 = 0.3;
+
 /// A counter's shown value rolling to the latest one (`RollingCounter.TransformCount`): from
 /// what it shows, over a fixed time, `Easing.Out` (quadratic).
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/UserInterface/RollingCounter.cs (TransformCount)
@@ -349,6 +355,8 @@ enum Part {
     Score,
     Accuracy,
     Combo,
+    /// The pp in the skin's score font.
+    Pp,
     Health,
     SongProgress,
     KeyCounter,
@@ -491,6 +499,7 @@ impl HudTextures {
         let (sprites, fixed) = match part {
             Part::Score => (&self.score, true),
             Part::Accuracy => (&self.accuracy, true),
+            Part::Pp => (&self.score, false),
             Part::Combo => (&self.combo, false),
             _ => return None,
         };
@@ -541,6 +550,7 @@ pub struct HudView {
     /// `None` until the first values: the counters start at them.
     score_roll: Option<Roll>,
     accuracy_roll: Option<Roll>,
+    pp_roll: Option<Roll>,
     key_overlay: KeyOverlay,
     /// The keys' captions or counts, laid out when they change.
     key_texts: [Counter; KEYS],
@@ -633,6 +643,7 @@ impl HudView {
                 ComponentKind::Score => Part::Score,
                 ComponentKind::Accuracy => Part::Accuracy,
                 ComponentKind::Combo => Part::Combo,
+                ComponentKind::PpCounter => Part::Pp,
                 ComponentKind::Health => Part::Health,
                 ComponentKind::SongProgress => Part::SongProgress,
                 ComponentKind::KeyCounter => Part::KeyCounter,
@@ -698,6 +709,7 @@ impl HudView {
             values: HudValues::default(),
             score_roll: None,
             accuracy_roll: None,
+            pp_roll: None,
             key_overlay: KeyOverlay::new(setup.key_overlay.unwrap_or_default()),
             key_texts: std::array::from_fn(|_| Counter::new(KEY_TEXT_SIZE)),
             combo_counter: None,
@@ -845,6 +857,16 @@ impl HudView {
         (score, accuracy)
     }
 
+    /// The pp as it rolls, with the skin's suffix.
+    fn pp_text(&self) -> NumberText {
+        let value = f64::from(self.values.pp.unwrap_or(0));
+        let shown = match &self.pp_roll {
+            Some(roll) if self.animations => roll.at(self.time),
+            _ => value,
+        };
+        number_text(format_args!("{}p", shown.round_ties_even() as u32))
+    }
+
     /// Lays out the counters' texts that changed. Allocation-free.
     fn lay_out_counters(&mut self) {
         let (score, accuracy) = self.shown_values();
@@ -904,6 +926,7 @@ impl HudView {
             // A new attempt's counters start at its values.
             self.score_roll = None;
             self.accuracy_roll = None;
+            self.pp_roll = None;
             for info in &mut self.infos {
                 info.restart();
             }
@@ -920,14 +943,18 @@ impl HudView {
             .update(snapshot.health, snapshot.hud.hits, self.time);
         self.key_overlay.update(&snapshot.keys, self.time);
         let scale = self.frame.scale;
-        for info in &mut self.infos {
-            info.update(
+        for placed in &self.elements {
+            let Part::Info(i) = placed.part else { continue };
+            self.infos[i].update(
                 &mut self.context,
                 &self.registry,
                 &snapshot.hud,
                 self.time,
-                scale,
-                self.frame.width / scale / self.interface_scale,
+                InfoFrame {
+                    scale,
+                    own_scale: placed.element.scale[1].abs(),
+                    screen: self.frame.width / scale / self.interface_scale,
+                },
                 (progress, times),
             );
         }
@@ -950,6 +977,12 @@ impl HudView {
             snapshot.hud.accuracy,
             ACCURACY_ROLLING_DURATION,
             false,
+        );
+        roll(
+            &mut self.pp_roll,
+            f64::from(snapshot.hud.pp.unwrap_or(0)),
+            PP_ROLLING_DURATION,
+            true,
         );
         self.lay_out_counters();
         // Captions until the first press, then the counts (McOsu `drawInputOverlay`).
@@ -1003,7 +1036,7 @@ impl HudView {
                 Part::SkipButton => 0,
                 Part::KeyCounter => KEYS * NUMBER_TEXT_LEN,
                 Part::Info(i) => self.infos[i].max_glyphs(),
-                Part::Health | Part::SongProgress | Part::Meter(_) => 0,
+                Part::Pp | Part::Health | Part::SongProgress | Part::Meter(_) => 0,
             })
             .sum();
         let skip = self
@@ -1047,6 +1080,10 @@ impl HudView {
                     font.measure(self.accuracy.text.as_str().as_bytes()),
                     SKIN_ACCURACY_SCALE,
                 ),
+                Part::Pp => (
+                    font.measure(self.pp_text().as_str().as_bytes()),
+                    SKIN_PP_SCALE,
+                ),
                 // The counter is as big as its own text (`counterContainer.Size`).
                 _ => {
                     let shown = self.combo_pose().map_or(0, |p| p.shown);
@@ -1073,6 +1110,8 @@ impl HudView {
             Part::Score => text(&self.score.layout),
             Part::Accuracy => text(&self.accuracy.layout),
             Part::Combo => text(&self.combo.layout),
+            // Only in the skin's font.
+            Part::Pp => [0.0, 0.0],
             Part::Health => [HEALTH_BAR[0] * scale, HEALTH_BAR[1] * scale],
             Part::SongProgress => {
                 let side = crate::song_progress::SIZE * scale;
@@ -1347,7 +1386,11 @@ impl HudView {
                     if alpha <= 0.0 {
                         continue;
                     }
-                    self.meters[i].push(batch, scale, time, textures);
+                    // The map to the window only turns and scales.
+                    // Lazer's edges take the mean of the two axes (`sh_Masking.h`).
+                    let shrunk = |x: f32, y: f32| x.hypot(y).max(1e-3).recip();
+                    let pixel = (shrunk(map.a, map.b) + shrunk(map.c, map.d)) / 2.0;
+                    self.meters[i].push(batch, scale, pixel, time, textures);
                 }
                 _ => continue,
             }
@@ -1387,6 +1430,21 @@ impl HudView {
                 top_left,
                 SKIN_ACCURACY_SCALE * scale,
                 TEXT,
+                Blend::Alpha,
+            ),
+            Part::Pp => at_top_left(
+                batch,
+                self.pp_text().as_str(),
+                top_left,
+                SKIN_PP_SCALE * scale,
+                Color {
+                    a: if self.values.pp.is_some() {
+                        1.0
+                    } else {
+                        INVALID_ALPHA
+                    },
+                    ..TEXT
+                },
                 Blend::Alpha,
             ),
             Part::Combo => {
@@ -1503,7 +1561,7 @@ impl HudView {
                 }
                 // The skin's image draws itself; the two fixed styles are drawn below.
                 Part::SkipButton => continue,
-                Part::Health | Part::SongProgress | Part::Meter(_) => continue,
+                Part::Pp | Part::Health | Part::SongProgress | Part::Meter(_) => continue,
             }
             batch.transform_from(first, &map, [1.0, 1.0, 1.0, alpha]);
         }
@@ -1872,7 +1930,7 @@ mod tests {
                 Anchor::TopLeft,
                 [0.0, 0.0],
             ),
-            element(ComponentKind::PpCounter, Anchor::TopLeft, [0.0, 0.0]),
+            element(ComponentKind::ModDisplay, Anchor::TopLeft, [0.0, 0.0]),
         ];
         let mut hud = hud(&layout);
         assert_eq!(hud.elements.len(), 2);
@@ -1970,7 +2028,7 @@ mod tests {
             &HudTextures::default(),
         );
         let mut one = SpriteBatch::with_capacity(MAX_HIT_ERROR_SPRITES);
-        hud.meters()[0].push(&mut one, hud.frame.scale, 0.0, &textures);
+        hud.meters()[0].push(&mut one, hud.frame.scale, 1.0, 0.0, &textures);
         let per_bar = one.len();
         assert!(batch.len() > 2 * per_bar);
         let (left_min, left_max) = bounds(&batch, 0, per_bar);
@@ -2028,6 +2086,7 @@ mod tests {
                 skin_sprite(111, 8.0, 40.0),
                 skin_sprite(112, 30.0, 40.0),
                 skin_sprite(113, 24.0, 40.0),
+                None,
             ],
             overlap: 0.0,
             loaded: true,
