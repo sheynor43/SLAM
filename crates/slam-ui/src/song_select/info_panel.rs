@@ -1360,7 +1360,7 @@ impl InfoPanel {
         let offset = theme.song_score_enter_offset * scale;
         let sizes = ScoreSizes::new(theme, scale);
         // A row: the rank tile, the name with its mods over the figures, the points over the
-        // performance (ADR-0237); the best row is filled.
+        // performance (ADR-0237); only the hovered row is filled (ADR-0249).
         let row_pad = m.score_pad * scale;
         for (i, ((area, row), lines)) in parts
             .rows
@@ -1385,8 +1385,6 @@ impl InfoPanel {
                     fade(theme.button_hover_fill),
                     Look::Radius(m.score_radius),
                 );
-            } else if i == 0 {
-                rect(&area, fade(theme.bg[2]), Look::Radius(m.score_radius));
             }
             // The rank on a tile in its colour.
             let side = sizes.rank;

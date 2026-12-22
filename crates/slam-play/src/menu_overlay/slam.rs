@@ -680,7 +680,9 @@ impl SlamView {
                     });
                 }
             }
-            let press = if menu.pressed == Some(button) {
+            // Continue goes as Retry and Quit do, with the menu, without its fill running
+            // across (ADR-0249): the play comes back at once.
+            let press = if menu.pressed == Some(button) && button != MenuButton::Continue {
                 menu.press_fill.value_at(now)
             } else {
                 0.0

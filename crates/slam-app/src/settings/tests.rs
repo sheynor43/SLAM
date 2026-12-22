@@ -483,7 +483,16 @@ fn gamma_reads_within_its_range() {
     assert_eq!(Settings::default().gameplay.gamma, 1.0);
     let loaded = file::from_toml_str("[gameplay]\ngamma = 1.5\n");
     assert_eq!(loaded.settings.gameplay.gamma, 1.5);
+    // Past the usual range: only with the extended gamma on (ADR-0249).
     let loaded = file::from_toml_str("[gameplay]\ngamma = 7.0\n");
+    assert_eq!(
+        loaded.settings.gameplay.gamma, 2.0,
+        "held to the usual range"
+    );
+    let loaded = file::from_toml_str("[gameplay]\ngamma = 7.0\nextended_gamma = true\n");
+    assert_eq!(loaded.settings.gameplay.gamma, 7.0);
+    assert!(loaded.settings.gameplay.extended_gamma);
+    let loaded = file::from_toml_str("[gameplay]\ngamma = 12.0\nextended_gamma = true\n");
     assert_eq!(
         loaded.settings.gameplay.gamma, 1.0,
         "out of range: the default"

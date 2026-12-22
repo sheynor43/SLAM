@@ -233,9 +233,27 @@ impl ShellState {
         self.commit_loader();
     }
 
-    /// The window's play host has the play prepared: the screen before play may go.
-    pub fn set_play_prepared(&mut self, now_ns: u64) {
+    /// The window's play host has the play prepared: the screen before play may go. A
+    /// play that `starts_in_break` (its intro) shows its background lighter than its dim:
+    /// the screen goes to that rather than to black (ADR-0249).
+    pub fn set_play_prepared(&mut self, now_ns: u64, starts_in_break: bool) {
+        let intro = (self.settings.gameplay.dim as f32
+            - slam_play::background::BREAK_LIGHTEN_AMOUNT)
+            .max(0.0);
+        self.soft_start = starts_in_break.then_some(intro);
+        let target = starts_in_break.then(|| {
+            let song = self.settings.song_select.background_dim as f32;
+            let play = intro;
+            if song >= 1.0 {
+                0.0
+            } else {
+                (1.0 - (1.0 - play) / (1.0 - song)).clamp(0.0, 1.0)
+            }
+        });
         if let AppScreen::Loader(loader) = self.stack.top_mut() {
+            if let Some(target) = target {
+                loader.set_out_dim(target);
+            }
             loader.set_prepared(true, now_ns);
             // Without the card nothing holds the play: the logo goes at once (ADR-0246).
             if loader.is_direct() {

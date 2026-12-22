@@ -57,7 +57,7 @@ fn the_column_is_at_the_top_right_with_groups_in_order_and_empty_ones_skipped() 
 }
 
 #[test]
-fn a_slider_shows_its_value_on_its_names_line_over_the_whole_width_track() {
+fn a_slider_shows_its_value_beside_its_track_under_its_name() {
     let l = layout();
     let row = l.row(0);
     let slider = row.slider(0, crate::settings_screen::Grow::default());
@@ -66,11 +66,16 @@ fn a_slider_shows_its_value_on_its_names_line_over_the_whole_width_track() {
         slider.track.y > name.y + name.height - 1e-3,
         "the track is under the name"
     );
+    // As in the settings list: the value's chip right of the track, on its line.
     assert!(
-        (slider.value.y - name.y).abs() < 1e-3,
-        "the value is on the name's line"
+        slider.value.x > slider.track.x + slider.track.width,
+        "{slider:?}"
     );
-    assert!(slider.track.width > l.slots[0].width * 0.8, "{slider:?}");
+    let track_middle = slider.track.y + slider.track.height / 2.0;
+    let value_middle = slider.value.y + slider.value.height / 2.0;
+    assert!((track_middle - value_middle).abs() < 1e-3, "{slider:?}");
+    assert!(slider.value.x + slider.value.width <= l.slots[0].x + l.slots[0].width + 1e-3);
+    assert!(slider.track.width > l.slots[0].width * 0.5, "{slider:?}");
     // A toggle's row is a single line: name left, switch right.
     let toggle = l.row(1);
     assert!(toggle.label(0).width < l.slots[1].width);

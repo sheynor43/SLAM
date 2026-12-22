@@ -529,8 +529,17 @@ fn the_play_screen_comes_in_ignores_screen_input_and_leaves() {
 
     s.leave_play(start + 2 * SETTLE_NS, None);
     assert_eq!(*s.stack().top(), AppScreen::SongSelect);
-    // The play going out leaves the layers at once: its snapshot is stale.
+    // The play left from its menu stays up for a moment, its last picture frozen and
+    // darkening (ADR-0249).
     s.tick(start + 2 * SETTLE_NS + 1, &[], &mut snap);
+    let views: Vec<_> = snap.layers.iter().flatten().map(|l| &l.view).collect();
+    assert_eq!(views.len(), 2);
+    // Under the song select, which comes in over its last picture.
+    assert!(matches!(views[0], ScreenView::Play(1)));
+    assert!(matches!(views[1], ScreenView::SongSelect(_)));
+    assert!(snap.play_exit < 0.1);
+    // Gone to black, it leaves the layers; the song select comes in alone.
+    s.tick(start + 2 * SETTLE_NS + 3 * SETTLE_NS / 4, &[], &mut snap);
     let views: Vec<_> = snap.layers.iter().flatten().map(|l| &l.view).collect();
     assert_eq!(views.len(), 1);
     assert!(matches!(views[0], ScreenView::SongSelect(_)));
@@ -587,6 +596,7 @@ fn results_data(id: u64) -> ResultsData {
         average_hit_error_text: None,
         unstable_rate: None,
         extra: slam_ui::results::ResultsExtra::default(),
+        header: Default::default(),
     }
 }
 
@@ -606,8 +616,10 @@ fn in_results() -> (
     s.finish_loading(start, Some(1));
     let end = start + 2 * SETTLE_NS;
     s.leave_play(end, Some(results_data(1)));
-    s.tick(end + SETTLE_NS, &[], &mut snap);
-    (s, snap, producer, end + SETTLE_NS)
+    // Past the screen B's entrance: a press during it only skips it (ADR-0248).
+    let settled = end + SETTLE_NS + 3_000_000_000;
+    s.tick(settled, &[], &mut snap);
+    (s, snap, producer, settled)
 }
 
 #[test]
@@ -679,25 +691,124 @@ fn back_while_the_retry_loads_cancels_it_and_stays_on_the_results() {
 }
 
 #[test]
+fn the_miss_browser_asks_for_a_preview_and_shows_it() {
+    use slam_ui::results::misses::{MissEntry, MissKind};
+    use slam_ui::results::preview::PreviewSource;
+    let (mut s, mut snap, _producer, now) = in_results();
+    let miss = MissEntry {
+        kind: MissKind::Circle,
+        object: 4,
+        target_ms: 5_000.0,
+        judgement_ms: 5_137.0,
+        position: [256.0, 192.0],
+        radius: 32.0,
+        offset: Some(137.0),
+        trajectory: vec![
+            slam_ui::results::misses::CursorPoint {
+                time: 4_600.0,
+                position: [200.0, 192.0],
+                held: false,
+                pressed: false,
+            },
+            slam_ui::results::misses::CursorPoint {
+                time: 5_400.0,
+                position: [300.0, 192.0],
+                held: false,
+                pressed: false,
+            },
+        ],
+        neighbours: Vec::new(),
+    };
+    let detail = Arc::new(slam_ui::results::board::ResultsDetail {
+        misses: vec![miss.clone(), miss],
+        miss_count: 2,
+        replay_saved: true,
+        ..Default::default()
+    });
+    s.details_tx
+        .send(crate::results_detail::DetailMessage {
+            id: 1,
+            detail,
+            replay: Some(PathBuf::from("play.osr")),
+        })
+        .unwrap();
+    s.take_results_details(now + 1);
+    // Opens the browser from the misses card.
+    let board = s.results_layout.board.expect("the screen B");
+    let [x, y] = board.browse.centre();
+    let click = mouse(InputKind::MouseButton {
+        button: MouseButton::Left,
+        down: true,
+    });
+    s.tick(
+        now + 1,
+        &[mouse(InputKind::MouseMove { x, y }), click],
+        &mut snap,
+    );
+    s.want_preview(now + 2);
+    let request = s
+        .take_preview_request()
+        .expect("a preview of the first miss");
+    assert_eq!(request.map, PathBuf::from("a").join("Hard.osu"));
+    assert_eq!(request.replay, Some(PathBuf::from("play.osr")));
+    assert_eq!(request.miss_ms, 5_000.0);
+    // Asked once for the shown miss.
+    s.want_preview(now + 3);
+    assert!(s.take_preview_request().is_none());
+    let source = |s: &ShellState| match s.stack().top() {
+        AppScreen::Results(r) => r.browser().map(|b| b.source),
+        _ => None,
+    };
+    assert_eq!(source(&s), Some(PreviewSource::Loading));
+    // A stale answer changes nothing; the wanted one shows.
+    s.preview_ready(request.id + 7, [-2000.0, 2000.0], now + 4);
+    assert_eq!(source(&s), Some(PreviewSource::Loading));
+    s.preview_ready(request.id, [-2000.0, 1500.0], now + 4);
+    assert_eq!(
+        source(&s),
+        Some(PreviewSource::Ready {
+            id: request.id,
+            span: [-2000.0, 1500.0]
+        })
+    );
+    // The next miss asks again, and a failure lets its saved cursor play.
+    s.tick(now + 5, &[key(KEY_DOWN)], &mut snap);
+    s.want_preview(now + 6);
+    let next = s
+        .take_preview_request()
+        .expect("a preview of the second miss");
+    assert_ne!(next.id, request.id);
+    s.preview_failed(next.id, now + 7);
+    assert_eq!(
+        source(&s),
+        Some(PreviewSource::Cursor {
+            span: [-400.0, 400.0]
+        })
+    );
+}
+
+#[test]
 fn the_results_buttons_are_clickable() {
     let (mut s, mut snap, _producer, now) = in_results();
     let click = mouse(InputKind::MouseButton {
         button: MouseButton::Left,
         down: true,
     });
-    let [x, y] = s.results_layout.buttons[0].centre();
+    let board = s.results_layout.board.expect("the screen B");
+    let retry = slam_ui::results::board::BarButton::Retry;
+    let [x, y] = board.buttons[retry as usize].centre();
     s.tick(now + 1, &[mouse(InputKind::MouseMove { x, y })], &mut snap);
     let hovered = snap.layers.iter().flatten().find_map(|l| match &l.view {
-        ScreenView::Results(r) => r.hovered,
+        ScreenView::Results(r) => Some(r.bar_hover(u64::MAX)[retry as usize]),
         _ => None,
     });
-    assert_eq!(hovered, Some(slam_ui::results::ResultsButton::Retry));
+    assert_eq!(hovered, Some(1.0));
     s.tick(now + 2, &[click], &mut snap);
     assert!(s.is_loading());
     assert!(s.take_retry_request());
     s.tick(now + 3, &[key(KEY_ESCAPE)], &mut snap);
 
-    let [x, y] = s.results_layout.buttons[1].centre();
+    let [x, y] = board.buttons[slam_ui::results::board::BarButton::Back as usize].centre();
     s.tick(
         now + 4,
         &[mouse(InputKind::MouseMove { x, y }), click],
@@ -803,10 +914,13 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         replays: Some(dir.join("replays")),
         scores: Some(dir.join("scores")),
         hud_layouts: None,
+        details: None,
+        previews: None,
     })
     .unwrap();
     let (audio, mixer) = detached_audio();
     let (scene_tx, scenes) = rtrb::RingBuffer::new(2);
+    let (preview_tx, _previews) = rtrb::RingBuffer::new(2);
     let host = PlayHost {
         audio_feed: AudioFeed::new(Arc::default()),
         audio,
@@ -825,6 +939,7 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         ui_sounds: ui_sounds::UiSoundPlayer::new(SAMPLE_RATE),
         loader,
         scenes: scene_tx,
+        previews: preview_tx,
         win_key: WinKeyBlock::default(),
         menu_shown: false,
         pending: Pending::Idle,
@@ -3307,7 +3422,7 @@ fn a_listed_score_opens_its_results_and_back_returns_to_the_song_select() {
         player: ScorePlayer::new("Guest"),
     };
     s.tick(SETTLE_NS + 1, &[key(KEY_DOWN)], &mut snap);
-    let nav = s.open_score(&row);
+    let nav = s.open_score(&row, 0);
     assert!(matches!(nav, Some(Nav::Push(AppScreen::Results(_)))));
     let Some(Nav::Push(AppScreen::Results(results))) = nav else {
         unreachable!()
@@ -3338,7 +3453,7 @@ fn an_opened_score_goes_back_and_retries_like_the_results_of_a_play() {
     ));
     s.tick(SETTLE_NS + 1, &[key(KEY_DOWN)], &mut snap);
     let row = slam_ui::song_select::ScoreRow::default();
-    let nav = s.open_score(&row).unwrap();
+    let nav = s.open_score(&row, 0).unwrap();
     s.stack.navigate(nav, SETTLE_NS + 2);
     let now = 3 * SETTLE_NS;
     s.tick(now, &[], &mut snap);
@@ -3870,8 +3985,19 @@ fn random_mods_pick_one_to_three_that_go_together() {
 }
 
 #[test]
+fn the_toolbar_stays_on_the_results_by_default() {
+    let (mut s, mut snap, _producer, now) = in_results();
+    let ms = (s.theme.toolbar_slide_ms * 1e6) as u64;
+    s.tick(now + 1, &[], &mut snap);
+    s.tick(now + 1 + ms, &[], &mut snap);
+    assert!(snap.toolbar.visible);
+}
+
+#[test]
 fn the_toolbar_is_hidden_on_the_results_and_slides_back_on_the_song_select() {
     let (mut s, mut snap, _producer, now) = in_results();
+    // The setting hides it there (ADR-0249).
+    s.settings.general.results_toolbar = crate::settings::ResultsToolbar::Hidden;
     // The slide out takes its time; after it nothing of the bar shows.
     let ms = (s.theme.toolbar_slide_ms * 1e6) as u64;
     s.tick(now + 1, &[], &mut snap);
@@ -4265,4 +4391,12 @@ fn a_new_play_that_loads_slowly_shows_after_the_longest_wait() {
     assert_eq!(reveal.alphas(SCENE_MAX_WAIT_NS - 1), None);
     reveal.settle(false, SCENE_MAX_WAIT_NS);
     assert_eq!(reveal.alphas(SCENE_MAX_WAIT_NS), Some((0.0, 0.0)));
+}
+
+#[test]
+fn the_left_button_coming_up_ends_a_drag_on_the_results() {
+    assert_eq!(
+        results_input(ScreenInput::Release),
+        Some(ResultsInput::PointerRelease)
+    );
 }

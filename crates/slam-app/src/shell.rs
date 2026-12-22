@@ -382,6 +382,12 @@ pub struct ShellSnapshot {
     pub layers: [Option<LayerSnapshot>; MAX_LAYERS],
     /// The play, while its screen is shown; too large for a layer (ADR-0044).
     pub play: PlaySnapshot,
+    /// How far the play has gone out after the player left it, 0 to 1 (ADR-0249): its
+    /// last picture stays up for the first part of the storyboard and goes to black.
+    pub play_exit: f32,
+    /// The play came out of the screen before play in its intro: its background's dim
+    /// there (ADR-0249), shown before its scene is in.
+    pub play_soft_start: Option<f32>,
     /// The FPS counter's settings, in force or being edited (ADR-0060).
     pub fps: FpsDisplay,
     /// The song select's background (ADR-0066).
@@ -561,6 +567,25 @@ pub struct ShellState {
     play_request: Option<(usize, usize)>,
     /// The `.osu` file of the last play asked for from the song select: what Retry plays.
     last_file: Option<PathBuf>,
+    /// Where the results details come back to (ADR-0248): the loader's for plays, the
+    /// threads' for saved scores.
+    details_tx: std::sync::mpsc::Sender<crate::results_detail::DetailMessage>,
+    details_rx: std::sync::mpsc::Receiver<crate::results_detail::DetailMessage>,
+    /// A play's detail that came before its results screen.
+    pending_detail: Option<(u64, Arc<slam_ui::results::board::ResultsDetail>)>,
+    /// The replay files of the last results screens, by their data's id.
+    results_replays: Vec<(u64, PathBuf)>,
+    /// The beatmaps of the last results screens, by their data's id (ADR-0249).
+    results_maps: Vec<(u64, PathBuf)>,
+    /// Where the loader sends the miss browser's previews (ADR-0249).
+    previews_tx: std::sync::mpsc::Sender<crate::miss_preview::PreviewMessage>,
+    previews_rx: std::sync::mpsc::Receiver<crate::miss_preview::PreviewMessage>,
+    /// The preview shown or asked for last: its request id (0: none asked, the saved
+    /// cursor plays), the results' id and the miss.
+    preview_asked: Option<(u64, u64, usize)>,
+    preview_next: u64,
+    /// A preview request the play host has not sent yet.
+    preview_request: Option<crate::miss_preview::PreviewRequest>,
     /// Every results screen's data stays here until a navigation finds this the last
     /// reference: the update tick and the snapshot buffers only change counts, never free.
     held_results: Vec<Arc<ResultsData>>,
@@ -654,6 +679,10 @@ pub struct ShellState {
     loader_collapsed: [bool; 3],
     /// The difficulty last played from the song select.
     last_play: Option<(usize, usize)>,
+    /// The play about to start, or started, out of the screen before play in its intro:
+    /// its background's dim there (ADR-0249). The draw side shows that background until
+    /// the play's scene is in, rather than black.
+    soft_start: Option<f32>,
     clock: u16,
     clock_at_ns: u64,
     /// How far the toolbar is in (ADR-0178), and the music player's state: what plays, the
@@ -820,6 +849,8 @@ pub struct IntroEvents {
 
 impl ShellState {
     pub fn new(theme: Theme, width: f32, height: f32, pixels_per_point: f32) -> ShellState {
+        let (details_tx, details_rx) = std::sync::mpsc::channel();
+        let (previews_tx, previews_rx) = std::sync::mpsc::channel();
         let empty: (Arc<SongList>, Arc<SongFiles>, Arc<str>) =
             (Arc::default(), Arc::from([]), Arc::from(""));
         let mut song_select = SongSelect::new();
@@ -862,6 +893,16 @@ impl ShellState {
             last_title: String::new(),
             last_info: results::PlayInfo::default(),
             held_results: Vec::new(),
+            details_tx,
+            details_rx,
+            pending_detail: None,
+            results_replays: Vec::with_capacity(8),
+            results_maps: Vec::with_capacity(8),
+            previews_tx,
+            previews_rx,
+            preview_asked: None,
+            preview_next: 0,
+            preview_request: None,
             retry_request: false,
             viewed_id: u64::MAX,
             track_stop: false,
@@ -907,6 +948,7 @@ impl ShellState {
             loader_key: 0,
             loader_collapsed: slam_ui::player_loader::DEFAULT_COLLAPSED,
             last_play: None,
+            soft_start: None,
             clock: slam_ui::toolbar::NO_CLOCK,
             clock_at_ns: 0,
             toolbar_slide: slam_ui::toolbar::Slide::default(),
@@ -1739,7 +1781,7 @@ impl ShellState {
 
     /// The results of the saved score `row` of the selected difficulty, over the song select.
     /// Back returns to it; Retry plays that difficulty, as the results of a play do. Navigation.
-    fn open_score(&mut self, row: &ScoreRow) -> Option<Nav<AppScreen>> {
+    fn open_score(&mut self, row: &ScoreRow, now_ns: u64) -> Option<Nav<AppScreen>> {
         let (set, difficulty) = self.song_select.selected()?;
         let file = self.file(set, difficulty)?.clone();
         let localizer = self.localizer.clone()?;
@@ -1756,20 +1798,229 @@ impl ShellState {
             &crate::local_time::text_at(row.date_ms.div_euclid(1000)),
             &localizer,
         );
-        let screen = Results::new(data);
+        let mut screen = Results::new(data);
+        screen.start(now_ns);
+        screen.view_saved();
+        self.remember_results_map(self.viewed_id);
+        self.request_score_detail(self.viewed_id, row, set, difficulty);
         self.held_results.retain(|data| Arc::strong_count(data) > 1);
         self.held_results.push(screen.share());
         Some(Nav::Push(AppScreen::Results(screen)))
     }
 
+    /// Asks for the results detail of the saved score `row` of `set`, `difficulty`
+    /// (ADR-0248): a thread reads its record and the beatmap and sends it back.
+    fn request_score_detail(&mut self, id: u64, row: &ScoreRow, set: usize, difficulty: usize) {
+        let Some(dirs) = Dirs::detect() else {
+            return;
+        };
+        let Some(map) = self.file(set, difficulty).cloned() else {
+            return;
+        };
+        let request = crate::results_detail::ScoreRequest {
+            id,
+            scores: dirs.scores(),
+            replays: Some(dirs.replays()),
+            profile: self.rules,
+            date_ms: row.date_ms,
+            total_score: i64::try_from(row.total_score).unwrap_or(i64::MAX),
+            map,
+        };
+        crate::results_detail::spawn_for_score(request, self.details_tx.clone());
+    }
+
+    /// Keeps the beatmap of the results `id` (the last one asked for) for its miss
+    /// previews (ADR-0249). Navigation.
+    fn remember_results_map(&mut self, id: u64) {
+        let Some(map) = self.last_file.clone() else {
+            return;
+        };
+        if self.results_maps.len() >= 8 {
+            self.results_maps.remove(0);
+        }
+        self.results_maps.push((id, map));
+    }
+
+    /// Where the loader sends the miss browser's previews (ADR-0249).
+    pub fn previews_sender(&self) -> std::sync::mpsc::Sender<crate::miss_preview::PreviewMessage> {
+        self.previews_tx.clone()
+    }
+
+    /// Follows the miss the open browser shows (ADR-0249): asks for its preview when it
+    /// changes, or lets the saved cursor play when its play has no replay to play again.
+    pub fn want_preview(&mut self, now_ns: u64) {
+        let AppScreen::Results(results) = self.stack.top_mut() else {
+            self.preview_asked = None;
+            self.preview_request = None;
+            return;
+        };
+        let Some(browser) = results.browser() else {
+            self.preview_asked = None;
+            self.preview_request = None;
+            return;
+        };
+        let id = results.data().id;
+        let selected = browser.selected;
+        if self
+            .preview_asked
+            .is_some_and(|(_, of, miss)| of == id && miss == selected)
+        {
+            return;
+        }
+        let Some(miss) = results.detail().and_then(|d| d.misses.get(selected)) else {
+            return;
+        };
+        let miss_ms = miss.target_ms;
+        let cursor = slam_ui::results::preview::PreviewSource::Cursor {
+            span: match (miss.trajectory.first(), miss.trajectory.last()) {
+                (Some(a), Some(b)) => [a.time - miss_ms, b.time - miss_ms],
+                _ => [0.0, 0.0],
+            },
+        };
+        let mods: Vec<String> = results
+            .data()
+            .mods
+            .iter()
+            .map(|m| m.as_str().to_owned())
+            .collect();
+        let replay = self
+            .results_replays
+            .iter()
+            .find(|(of, _)| *of == id)
+            .map(|(_, path)| path.clone());
+        let map = self
+            .results_maps
+            .iter()
+            .find(|(of, _)| *of == id)
+            .map(|(_, path)| path.clone());
+        let autoplay = mods.iter().any(|m| m == "AT");
+        match map.filter(|_| replay.is_some() || autoplay) {
+            Some(map) => {
+                self.preview_next += 1;
+                self.preview_asked = Some((self.preview_next, id, selected));
+                self.preview_request = Some(crate::miss_preview::PreviewRequest {
+                    id: self.preview_next,
+                    map,
+                    replay,
+                    mods,
+                    profile: self.rules,
+                    miss_ms,
+                });
+                results
+                    .set_preview_source(slam_ui::results::preview::PreviewSource::Loading, now_ns);
+            }
+            None => {
+                self.preview_asked = Some((0, id, selected));
+                self.preview_request = None;
+                results.set_preview_source(cursor, now_ns);
+            }
+        }
+    }
+
+    /// The preview request to send, if any.
+    pub fn take_preview_request(&mut self) -> Option<crate::miss_preview::PreviewRequest> {
+        self.preview_request.take()
+    }
+
+    /// Puts back a request the loader had no room for: sent on the next tick.
+    pub fn return_preview_request(&mut self, request: crate::miss_preview::PreviewRequest) {
+        if self.preview_asked.is_some_and(|(id, ..)| id == request.id) {
+            self.preview_request = Some(request);
+        }
+    }
+
+    /// The next preview the loader sent, if any.
+    pub fn poll_preview(&mut self) -> Option<crate::miss_preview::PreviewMessage> {
+        self.previews_rx.try_recv().ok()
+    }
+
+    /// Whether preview `id` is the one the browser waits for.
+    pub fn preview_wanted(&self, id: u64) -> bool {
+        id != 0 && self.preview_asked.is_some_and(|(asked, ..)| asked == id)
+    }
+
+    /// Preview `id`, covering `span` (ms from the miss), went to the draw thread: the
+    /// browser shows it.
+    pub fn preview_ready(&mut self, id: u64, span: [f64; 2], now_ns: u64) {
+        if self.preview_wanted(id)
+            && let AppScreen::Results(results) = self.stack.top_mut()
+        {
+            results.set_preview_source(
+                slam_ui::results::preview::PreviewSource::Ready { id, span },
+                now_ns,
+            );
+        }
+    }
+
+    /// Preview `id` could not be made: the saved cursor plays instead.
+    pub fn preview_failed(&mut self, id: u64, now_ns: u64) {
+        if !self.preview_wanted(id) {
+            return;
+        }
+        let AppScreen::Results(results) = self.stack.top_mut() else {
+            return;
+        };
+        let Some(browser) = results.browser() else {
+            return;
+        };
+        let Some(miss) = results
+            .detail()
+            .and_then(|d| d.misses.get(browser.selected))
+        else {
+            return;
+        };
+        let span = match (miss.trajectory.first(), miss.trajectory.last()) {
+            (Some(a), Some(b)) => [a.time - miss.target_ms, b.time - miss.target_ms],
+            _ => [0.0, 0.0],
+        };
+        results.set_preview_source(
+            slam_ui::results::preview::PreviewSource::Cursor { span },
+            now_ns,
+        );
+    }
+
+    /// Where the loader sends the results details of passed plays (ADR-0248).
+    pub fn details_sender(&self) -> std::sync::mpsc::Sender<crate::results_detail::DetailMessage> {
+        self.details_tx.clone()
+    }
+
+    /// Takes the results details built off the update thread (ADR-0248): a screen showing
+    /// their play gets its own; a play's that comes before its screen waits for it.
+    pub fn take_results_details(&mut self, now_ns: u64) {
+        while let Ok(message) = self.details_rx.try_recv() {
+            let crate::results_detail::DetailMessage { id, detail, replay } = message;
+            if let Some(path) = replay {
+                if self.results_replays.len() >= 8 {
+                    self.results_replays.remove(0);
+                }
+                self.results_replays.push((id, path));
+            }
+            let mut shown = false;
+            for screen in self.stack.iter_mut() {
+                if let AppScreen::Results(results) = screen
+                    && results.data().id == id
+                {
+                    results.set_detail(Arc::clone(&detail), now_ns);
+                    shown = true;
+                }
+            }
+            if !shown {
+                self.pending_detail = Some((id, detail));
+            }
+        }
+    }
+
     /// The mapper and the star rating of a difficulty of the song select's list.
     fn play_info(&self, set: usize, difficulty: usize) -> results::PlayInfo {
         let row = self.song_select.list().sets.get(set);
+        let diff = row.and_then(|r| r.difficulties.get(difficulty));
         results::PlayInfo {
+            title: row.map(|r| r.title.clone()).unwrap_or_default(),
+            artist: row.map(|r| r.artist.clone()).unwrap_or_default(),
+            version: diff.map(|d| d.version.clone()).unwrap_or_default(),
+            rules: self.rules,
             creator: row.map(|r| r.creator.clone()).unwrap_or_default(),
-            stars: row
-                .and_then(|r| r.difficulties.get(difficulty))
-                .and_then(|d| d.stars),
+            stars: diff.and_then(|d| d.stars),
             difficulty: None,
             rate: 1.0,
         }
@@ -1973,6 +2224,7 @@ impl ShellState {
                 self.replace_loader(play, now_ns);
                 return;
             }
+            self.soft_start = None;
             let nav = if matches!(self.stack.top(), AppScreen::Results(_)) {
                 Nav::Replace(play)
             } else {
@@ -2135,7 +2387,18 @@ impl ShellState {
             // Navigation: the data nobody else holds goes now.
             self.held_results.retain(|data| Arc::strong_count(data) > 1);
             self.navigate_screens(after_play(results), now_ns);
+            let pending = self.pending_detail.take();
             if let AppScreen::Results(results) = self.stack.top() {
+                let id = results.data().id;
+                self.remember_results_map(id);
+            }
+            if let AppScreen::Results(results) = self.stack.top_mut() {
+                results.start(now_ns);
+                if let Some((id, detail)) = pending
+                    && id == results.data().id
+                {
+                    results.set_detail(detail, now_ns);
+                }
                 self.held_results.push(results.share());
             }
         }
@@ -4135,7 +4398,7 @@ impl ShellState {
                             self.save_filters();
                             None
                         }
-                        Some(SongSelectAction::OpenScore { row }) => self.open_score(&row),
+                        Some(SongSelectAction::OpenScore { row }) => self.open_score(&row, now_ns),
                         Some(SongSelectAction::Play { set, difficulty }) => {
                             if let Some(file) = self.file(set, difficulty) {
                                 self.last_file = Some(file.clone());
@@ -4163,13 +4426,25 @@ impl ShellState {
                             None
                         }
                         Some(ResultsAction::Back) => {
-                            self.track_stop = true;
+                            // After a play its track stops; a saved score opened from the
+                            // song select goes back to its music playing on (ADR-0249).
+                            self.track_stop = !results.viewed();
                             Some(Nav::Pop)
                         }
                         Some(ResultsAction::Retry) => {
                             if !self.loading && self.last_file.is_some() {
                                 self.retry_request = true;
                                 self.set_loading(true);
+                            }
+                            None
+                        }
+                        // The replay file in the file manager (ADR-0248).
+                        Some(ResultsAction::Export) => {
+                            let id = results.data().id;
+                            if let Some((_, path)) =
+                                self.results_replays.iter().find(|(of, _)| *of == id)
+                            {
+                                crate::reveal::reveal(path.clone());
                             }
                             None
                         }
@@ -4516,9 +4791,22 @@ impl ShellState {
         });
         let top: *const AppScreen = self.stack.top();
         let storyboard_ms = self.storyboard_ms;
+        snapshot.play_exit = 0.0;
+        let mut play_exit = 0.0;
+        let mut play_exiting = false;
         for (slot, layer) in snapshot.layers.iter_mut().zip(self.stack.layers(now_ns)) {
             *slot = layer.and_then(|(screen, mut pose)| {
                 pose.offset += aside;
+                // A play the player left goes out over the first part of its storyboard
+                // (ADR-0249); the screen it uncovers comes in after.
+                let exiting = match (screen, pose.stage) {
+                    (AppScreen::Play(_), Stage::Leave { t, back: true }) if t < PLAY_SHOWN => {
+                        play_exit = t / PLAY_SHOWN;
+                        play_exiting = true;
+                        true
+                    }
+                    _ => false,
+                };
                 if !choreographs(screen) {
                     // A screen without a storyboard part of its own fades (ADR-0210).
                     pose.opacity *= unchoreographed_fade(pose.stage, storyboard_ms);
@@ -4535,12 +4823,23 @@ impl ShellState {
                         seq: self.builder_seq,
                     },
                     AppScreen::HudLayouts(screen) => ScreenView::HudLayouts(screen.frame()),
-                    AppScreen::Play(id) if std::ptr::eq(screen, top) => ScreenView::Play(*id),
+                    AppScreen::Play(id) if std::ptr::eq(screen, top) || exiting => {
+                        ScreenView::Play(*id)
+                    }
                     AppScreen::Play(_) => return None,
                 };
                 Some(LayerSnapshot { view, pose })
             });
         }
+        snapshot.play_exit = play_exit;
+        // The play the player left is drawn under the song select coming back, which fades
+        // in over its last picture (ADR-0249): no black between them.
+        if play_exiting {
+            snapshot.layers.swap(0, 1);
+        }
+        snapshot.play_soft_start = self
+            .soft_start
+            .filter(|_| matches!(self.stack.top(), AppScreen::Play(_) | AppScreen::Loader(_)));
         if self
             .panel
             .as_ref()
@@ -4861,6 +5160,10 @@ fn unchoreographed_fade(stage: Stage, storyboard_ms: f32) -> f32 {
     }
 }
 
+/// The part of the storyboard out of a play the player left over which its picture stays
+/// up and goes to black (ADR-0249).
+const PLAY_SHOWN: f32 = 0.55;
+
 /// How long a screen without a storyboard part fades (ADR-0210).
 const UNCHOREOGRAPHED_FADE_MS: f32 = 300.0;
 
@@ -4893,13 +5196,19 @@ impl ScreenKind {
 fn storyboard(from: ScreenKind, to: ScreenKind) -> Option<f32> {
     use ScreenKind::*;
     use slam_ui::choreography::{
-        MENU_TO_SONG_SELECT_MS, PLAY_TO_RESULTS_MS, SONG_SELECT_TO_MENU_MS, SONG_SELECT_TO_PLAY_MS,
+        MENU_TO_SONG_SELECT_MS, PLAY_AWAY_MS, PLAY_TO_RESULTS_MS, RESULTS_AWAY_MS,
+        SONG_SELECT_TO_MENU_MS, SONG_SELECT_TO_PLAY_MS, SONG_SELECT_TO_RESULTS_MS,
     };
     match (from, to) {
         (Menu, SongSelect) => Some(MENU_TO_SONG_SELECT_MS),
         (SongSelect, Menu) => Some(SONG_SELECT_TO_MENU_MS),
         (SongSelect, Loader | Play) => Some(SONG_SELECT_TO_PLAY_MS),
         (Play, Results) => Some(PLAY_TO_RESULTS_MS),
+        // A local score opens and closes with the results' own storyboard (ADR-0249).
+        (SongSelect, Results) => Some(SONG_SELECT_TO_RESULTS_MS),
+        (Results, SongSelect | Loader | Play) => Some(RESULTS_AWAY_MS),
+        // The player left the play: it goes to black, the song select comes in after.
+        (Play, SongSelect) => Some(PLAY_AWAY_MS),
         _ => None,
     }
 }
@@ -4915,7 +5224,6 @@ fn after_play(results: Option<ResultsData>) -> Nav<AppScreen> {
 fn results_input(input: ScreenInput) -> Option<ResultsInput> {
     Some(match input {
         ScreenInput::Tab
-        | ScreenInput::Release
         | ScreenInput::ActivateRelease
         | ScreenInput::ResetRow
         | ScreenInput::ResetRowRelease
@@ -4949,8 +5257,8 @@ fn results_input(input: ScreenInput) -> Option<ResultsInput> {
             ) =>
         {
             match scroll {
-                SongSelectInput::Up => ResultsInput::Scroll { delta: -1.0 },
-                SongSelectInput::Down => ResultsInput::Scroll { delta: 1.0 },
+                SongSelectInput::Up => ResultsInput::Step { forward: false },
+                SongSelectInput::Down => ResultsInput::Step { forward: true },
                 SongSelectInput::PageUp => ResultsInput::Page { delta: -1.0 },
                 SongSelectInput::PageDown => ResultsInput::Page { delta: 1.0 },
                 SongSelectInput::Home => ResultsInput::Edge { bottom: false },
@@ -4961,6 +5269,18 @@ fn results_input(input: ScreenInput) -> Option<ResultsInput> {
         }
         ScreenInput::Retry => ResultsInput::Retry,
         ScreenInput::Common(SongSelectInput::Back) => ResultsInput::Back,
+        // The miss browser's preview (ADR-0249).
+        ScreenInput::Common(SongSelectInput::Space) => ResultsInput::Toggle,
+        ScreenInput::Common(SongSelectInput::Left) | ScreenInput::Repeat(SongSelectInput::Left) => {
+            ResultsInput::Nudge { forward: false }
+        }
+        ScreenInput::Common(SongSelectInput::Right)
+        | ScreenInput::Repeat(SongSelectInput::Right) => ResultsInput::Nudge { forward: true },
+        // The left button comes up as its own input: it ends a drag of the preview or of
+        // the speed slider.
+        ScreenInput::Release | ScreenInput::Common(SongSelectInput::PointerRelease) => {
+            ResultsInput::PointerRelease
+        }
         ScreenInput::Common(SongSelectInput::PointerMove { x, y }) => {
             ResultsInput::PointerMove { x, y }
         }
@@ -5045,6 +5365,23 @@ enum Ending {
     Playing,
     /// The player quit: its looping sounds are stopping.
     Sounds,
+}
+
+/// Whether a play of `beatmap` starts in its intro, which counts as a break: its
+/// background is lighter then (ADR-0249). Allocates the break periods (a play's start).
+fn starts_in_break(beatmap: &slam_osu::Beatmap) -> bool {
+    let start = slam_osu::lead_in::earliest_start_time(beatmap, None);
+    let gameplay = slam_osu::lead_in::gameplay_start_time(beatmap);
+    slam_osu::breaks::BreakTracker::new(&beatmap.breaks, gameplay)
+        .update(start, false)
+        .is_break_time
+}
+
+/// A miss preview on its way to the draw thread (ADR-0249).
+struct MissPreview {
+    id: u64,
+    scene: PlayScene,
+    frames: crate::miss_preview::PreviewFrames,
 }
 
 /// A play on the stack.
@@ -5164,6 +5501,8 @@ struct PlayHost {
     loader: LoaderLink,
     /// Scenes for the draw thread, one per play, named by the play's id.
     scenes: rtrb::Producer<(u64, PlayScene)>,
+    /// The miss browser's previews for the draw thread (ADR-0249).
+    previews: rtrb::Producer<MissPreview>,
     /// Blocks the Windows key while playing (ADR-0094).
     win_key: WinKeyBlock,
     /// The play showed its pause or fail menu at its last tick (ADR-0095).
@@ -5314,6 +5653,7 @@ impl PlayHost {
                 attempt,
                 beatmap: Arc::clone(&game.beatmap),
                 ended: SystemTime::now(),
+                play_id: game.id,
             }));
         }
         if play_over(snapshot.state) {
@@ -5381,6 +5721,39 @@ impl PlayHost {
         self.input.disable_win_key = settings.gameplay.disable_win_key;
     }
 
+    /// Sends the miss browser's preview requests to the loader and passes the previews it
+    /// makes to the draw thread (ADR-0249). Navigation: allocates when a miss is picked.
+    fn miss_previews(&mut self, now_ns: u64, state: &mut ShellState) {
+        state.want_preview(now_ns);
+        if let Some(request) = state.take_preview_request() {
+            let options = state.play_options();
+            if !self
+                .loader
+                .request_preview(request.clone(), options, self.audio.sample_rate)
+            {
+                state.return_preview_request(request);
+            }
+        }
+        while let Some(message) = state.poll_preview() {
+            let crate::miss_preview::PreviewMessage { id, result } = message;
+            match result {
+                Ok(ready) if state.preview_wanted(id) => {
+                    let crate::miss_preview::PreviewReady { scene, frames } = *ready;
+                    let span = frames.span();
+                    match self.previews.push(MissPreview { id, scene, frames }) {
+                        Ok(()) => state.preview_ready(id, span, now_ns),
+                        Err(rtrb::PushError::Full(preview)) => {
+                            self.loader.free(Trash::Other(Box::new(preview)));
+                            state.preview_failed(id, now_ns);
+                        }
+                    }
+                }
+                Ok(ready) => self.loader.free(Trash::Other(ready)),
+                Err(_) => state.preview_failed(id, now_ns),
+            }
+        }
+    }
+
     /// Takes requests, prepared plays and track events; ends a quit play. Allocates only
     /// when a play is asked for, starts or ends; logs and frees on the loader thread.
     fn advance(&mut self, now_ns: u64, state: &mut ShellState) {
@@ -5390,6 +5763,8 @@ impl PlayHost {
                 self.loader.free(Trash::Path(older));
             }
         }
+        state.take_results_details(now_ns);
+        self.miss_previews(now_ns, state);
         self.switch_output();
         let live = !(self.switching || self.no_output);
         self.audio_feed.follow(live.then(|| self.audio.reading()));
@@ -5553,7 +5928,11 @@ impl PlayHost {
                         *opened = true;
                     }
                     // The screen before play may go now (ADR-0190).
-                    state.set_play_prepared(now_ns);
+                    let starts_in_break = match &self.pending {
+                        Pending::Track { prepared, .. } => starts_in_break(&prepared.beatmap),
+                        _ => false,
+                    };
+                    state.set_play_prepared(now_ns, starts_in_break);
                     self.start_when_allowed(state, id, now_ns);
                 }
                 None if opened => self.start_when_allowed(state, id, now_ns),
@@ -5741,6 +6120,7 @@ impl PlayHost {
             self.win_key.set_blocked(false);
             // The results come from the session before it retires.
             let results = game.session.results().map(|r| {
+                let date = crate::local_time::now_text();
                 results::results_data(
                     game.id,
                     std::mem::take(&mut game.title),
@@ -5750,11 +6130,12 @@ impl PlayHost {
                     results::extra(
                         &game.info,
                         crate::replays::PLAYER_NAME,
-                        &crate::local_time::now_text(),
+                        &date,
                         game.session.health_curve(),
                         game.session.hit_offsets(),
                         &self.localizer,
                     ),
+                    results::header(&game.info, crate::replays::PLAYER_NAME, &date, &game.mods),
                 )
             });
             // The track plays on under the results, as in lazer; a failed command leaves it
@@ -5929,6 +6310,8 @@ impl PlayHost {
             Want::Silence
         } else {
             match state.stack().top() {
+                // A saved score opened from the song select keeps its music (ADR-0249).
+                AppScreen::Results(results) if results.viewed() => Want::Keep,
                 AppScreen::Play(_) | AppScreen::Results(_) | AppScreen::Loader(_) => Want::Silence,
                 AppScreen::SongSelect => selected
                     .filter(|_| settled)
@@ -6602,6 +6985,13 @@ impl Update for Shell {
                 // The queue and the playlists need no output: they are managed, and a play
                 // asked for does nothing (they are saved when an output exists).
                 self.state.update_player(now);
+                // Saved scores' details come from their own threads (ADR-0248).
+                self.state.take_results_details(now);
+                // No loader either: the miss browser's saved cursor plays (ADR-0249).
+                self.state.want_preview(now);
+                if let Some(request) = self.state.take_preview_request() {
+                    self.state.preview_failed(request.id, now);
+                }
                 if self.state.take_play_request().is_some() {
                     tracing::warn!("play: not started, the audio output failed to open");
                     self.state.set_no_audio(true);
@@ -6801,6 +7191,11 @@ struct View<B: render::Backend> {
     /// Scenes of plays the update thread starts, and the one shown with its GPU resources.
     scenes: Option<rtrb::Consumer<(u64, PlayScene)>>,
     scene: Option<(u64, PlayScene, SceneGpu<B::Device>)>,
+    /// The miss browser's previews the update thread passes on, and the one held
+    /// (ADR-0249).
+    previews: Option<rtrb::Consumer<MissPreview>>,
+    preview: Option<HeldPreview<B::Device>>,
+    preview_still: StillPicture<B::Device>,
     /// A shown play's new look (ADR-0202) loading behind `scene`, with when it came: it
     /// takes over once its images and glyphs are in, so the play never shows a scene
     /// without textures.
@@ -6864,6 +7259,9 @@ fn scene_on_layers(snapshot: &ShellSnapshot, id: u64) -> bool {
         .flatten()
         .any(|layer| matches!(layer.view, ScreenView::Play(shown) if shown == id))
 }
+
+/// How much of the theme's background covers the beatmap's under the results screen B.
+const RESULTS_B_DIM: f32 = 0.72;
 
 /// The longest a shown play's new look loads behind its old one before it takes over
 /// whatever is missing (ADR-0202).
@@ -6936,6 +7334,91 @@ fn retire<D: Device>(
             trash.free(old);
         }
     }
+}
+
+/// The miss preview the draw thread holds (ADR-0249): its scene with its GPU resources,
+/// the window's snapshots, the picture it draws into and the snapshot it draws.
+struct HeldPreview<D: Device> {
+    id: u64,
+    scene: PlayScene,
+    gpu: SceneGpu<D>,
+    frames: crate::miss_preview::PreviewFrames,
+    target: Option<(D::RenderTarget, Extent)>,
+    snapshot: Box<slam_play::PlaySnapshot>,
+    /// When it came, and whether its images are in: until then (or
+    /// [`SCENE_MAX_WAIT_NS`]) the picture stays empty, as a play's scene loads unseen.
+    arrived_ns: u64,
+    loaded: bool,
+    /// A snapshot has shown it: from then on a snapshot without it means it went. Until
+    /// then the snapshot that shows it may still be on its way (it comes a tick after).
+    shown: bool,
+    /// Where it was drawn last (ms from the miss) and how often it went back: each time
+    /// counts as a restart, so the cursor's trail starts over (ADR-0249).
+    last_at: f64,
+    rewinds: u32,
+    /// A frame was drawn into `target`: the picture is this preview's from then on, the
+    /// last one's until then.
+    drawn: bool,
+}
+
+/// The last preview's picture, kept while the next one is made (ADR-0249).
+type StillPicture<D> = Option<(<D as Device>::RenderTarget, Extent)>;
+
+/// Destroys the held preview's GPU resources and hands its scene and snapshots to the
+/// loader. Navigation. A drawn picture goes to `still` (whose old one goes) when `keep`.
+fn retire_preview<D: Device>(
+    preview: &mut Option<HeldPreview<D>>,
+    still: &mut StillPicture<D>,
+    keep: bool,
+    trash: &mut Option<SceneTrash>,
+    device: &mut D,
+) {
+    if let Some(held) = preview.take() {
+        held.gpu.destroy(device);
+        if let Some((target, extent)) = held.target {
+            if keep && held.drawn {
+                if let Some((old, _)) = still.replace((target, extent)) {
+                    device.destroy_render_target(old);
+                }
+            } else {
+                device.destroy_render_target(target);
+            }
+        }
+        if let Some(trash) = trash {
+            trash.free(held.scene);
+            trash.free_frames(held.frames);
+        }
+    }
+}
+
+/// Whether the results on a layer of `snapshot` have their miss browser open.
+fn browser_open(snapshot: &ShellSnapshot) -> bool {
+    snapshot.layers.iter().flatten().any(
+        |layer| matches!(&layer.view, ScreenView::Results(results) if results.browser.is_some()),
+    )
+}
+
+/// The miss preview the results on a layer of `snapshot` show, where it is at `now_ns`
+/// (ms from the miss) and how close (ADR-0249).
+fn shown_preview(
+    snapshot: &ShellSnapshot,
+    now_ns: u64,
+) -> Option<(u64, f64, slam_ui::results::preview::Zoom)> {
+    snapshot
+        .layers
+        .iter()
+        .flatten()
+        .find_map(|layer| match &layer.view {
+            ScreenView::Results(results) => {
+                let browser = results.browser.as_ref()?;
+                Some((
+                    browser.source.ready()?,
+                    browser.preview_at(now_ns)?,
+                    browser.zoom,
+                ))
+            }
+            _ => None,
+        })
 }
 
 impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
@@ -7066,6 +7549,120 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     self.scene_shown = false;
                 }
                 (false, false) => {}
+            }
+        }
+        if let Some(previews) = &mut self.previews
+            && let Ok(MissPreview {
+                id,
+                mut scene,
+                frames,
+            }) = previews.pop()
+        {
+            retire_preview(
+                &mut self.preview,
+                &mut self.preview_still,
+                true,
+                &mut self.scene_trash,
+                &mut r.device,
+            );
+            let gpu = scene.start(&mut r.device, Duration::ZERO, None);
+            self.preview = Some(HeldPreview {
+                id,
+                scene,
+                gpu,
+                frames,
+                target: None,
+                snapshot: Box::default(),
+                arrived_ns: info.wait.woke_ns,
+                loaded: false,
+                shown: false,
+                last_at: f64::NEG_INFINITY,
+                rewinds: 0,
+                drawn: false,
+            });
+        }
+        let shown = shown_preview(snapshot, info.wait.woke_ns);
+        if let Some(held) = &mut self.preview {
+            let on_show = shown.is_some_and(|(id, ..)| id == held.id);
+            held.shown |= on_show;
+            // Another preview shows, or this one showed and went, or it never came to show.
+            let other = shown.is_some_and(|(id, ..)| id != held.id);
+            let gone = held.shown && !on_show;
+            let unwanted = !held.shown
+                && info.wait.woke_ns.saturating_sub(held.arrived_ns) >= 2 * SCENE_MAX_WAIT_NS;
+            if other || gone || unwanted {
+                retire_preview(
+                    &mut self.preview,
+                    &mut self.preview_still,
+                    true,
+                    &mut self.scene_trash,
+                    &mut r.device,
+                );
+            }
+        }
+        // The browser closed: the last picture is not wanted any more.
+        if !browser_open(snapshot)
+            && let Some((still, _)) = self.preview_still.take()
+        {
+            r.device.destroy_render_target(still);
+        }
+        if let (Some(held), Some((id, at, zoom))) = (&mut self.preview, shown)
+            && held.id == id
+        {
+            let field = self
+                .results
+                .preview_frame(size.width as f32, size.height as f32);
+            let want = Extent::new(
+                field.width.round().max(0.0) as u32,
+                field.height.round().max(0.0) as u32,
+            );
+            if held.target.as_ref().is_none_or(|(_, has)| *has != want) {
+                if let Some((target, _)) = held.target.take() {
+                    r.device.destroy_render_target(target);
+                }
+                if !want.is_empty()
+                    && let Ok(target) =
+                        r.device
+                            .create_render_target(&slam_render::RenderTargetDesc {
+                                size: want,
+                                format: TextureFormat::Rgba8,
+                            })
+                {
+                    held.target = Some((target, want));
+                }
+            }
+            if !held.loaded {
+                held.scene.load(&mut held.gpu, &mut r.device);
+                held.loaded = held.scene.loaded()
+                    || info.wait.woke_ns.saturating_sub(held.arrived_ns) >= SCENE_MAX_WAIT_NS;
+            }
+            let background = Color::rgb(0.047, 0.035, 0.063);
+            if let Some((target, _)) = &held.target
+                && !held.loaded
+            {
+                r.device.begin_pass(Some(target), Some(background));
+                r.device.begin_pass(None, None);
+            } else if let Some((target, extent)) = &held.target
+                && let Some(now_ns) = held.frames.write(at, &mut held.snapshot)
+            {
+                if at < held.last_at {
+                    held.rewinds = held.rewinds.wrapping_add(1);
+                }
+                held.last_at = at;
+                held.snapshot.restarts = held.snapshot.restarts.wrapping_add(held.rewinds);
+                let (origin, scale) = zoom.fit(extent.width as f32, extent.height as f32);
+                held.scene.draw_preview(
+                    &mut held.gpu,
+                    &mut r.device,
+                    target,
+                    *extent,
+                    origin,
+                    scale,
+                    now_ns,
+                    &held.snapshot,
+                    background,
+                );
+                held.drawn = true;
             }
         }
         self.surface_size
@@ -7356,6 +7953,12 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 ScreenView::Menu(menu) if menu.exit_hold.is_some() => Some(menu),
                 _ => None,
             });
+        let over_play_exit = snapshot.play_exit > 0.0
+            || snapshot
+                .layers
+                .iter()
+                .flatten()
+                .any(|layer| matches!(layer.view, ScreenView::Play(_)));
         for layer in snapshot.layers.iter().flatten() {
             // Where the screen's own quads start: its background is not scaled.
             let mut layer_from = (self.shapes.len(), self.text.len());
@@ -7372,6 +7975,11 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             // unless the two share it.
             let stage_background = if shared.is_some() {
                 1.0
+            } else if matches!(layer.view, ScreenView::SongSelect(_)) && over_play_exit {
+                // Back from a play that went to black: out of its black (ADR-0249). Back
+                // from the results it keeps the background they shared.
+                slam_ui::choreography::background_fade(layer.pose.stage)
+                    * slam_ui::choreography::song_select_back_background(layer.pose.stage)
             } else {
                 slam_ui::choreography::background_fade(layer.pose.stage)
             };
@@ -7529,8 +8137,43 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                             );
                         }
                         None => {
+                            // The beatmap's background under the screen B, dimmed so that
+                            // its cards read (`results-b.png`); it rises with the results.
+                            // Drawn as the song select draws it, with its parallax, so the
+                            // two screens show one background across their transition
+                            // (ADR-0249).
+                            if let Some((uploads, fade)) = &self.backgrounds {
+                                let shown = layer.pose.opacity
+                                    * slam_ui::choreography::results_rise(layer.pose.stage).0;
+                                let from = self.shapes.len();
+                                fade.push(
+                                    &mut self.shapes,
+                                    width,
+                                    height,
+                                    info.wait.woke_ns,
+                                    shown,
+                                    1.0,
+                                    |h| match uploads.get(h) {
+                                        TextureState::Ready(region) => Some(in_place(region, h)),
+                                        _ => None,
+                                    },
+                                );
+                                self.shapes.transform_from(from, &background_map, [1.0; 4]);
+                                self.shapes.push_shape(&slam_render::shape::Shape::new(
+                                    r.white.texture,
+                                    r.white.uv,
+                                    [0.0, 0.0],
+                                    [width, height],
+                                    Color {
+                                        a: RESULTS_B_DIM * shown,
+                                        ..self.theme.background
+                                    },
+                                ));
+                                layer_from = (self.shapes.len(), self.text.len());
+                            }
                             self.results.set_placement(snapshot.results_placement);
-                            self.results.push(
+                            // The miss browser over the screen's texts (ADR-0248).
+                            if let Some((shapes_at, text_at)) = self.results.push(
                                 &mut self.shapes,
                                 &mut self.text,
                                 &mut self.glyphs,
@@ -7539,7 +8182,11 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                 results,
                                 layer.pose,
                                 r.white,
-                            );
+                                info.wait.woke_ns,
+                            ) {
+                                ends[layers] = (shapes_at as u32, text_at as u32, false);
+                                layers += 1;
+                            }
                         }
                     }
                 }
@@ -7547,18 +8194,30 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     // The song select's background stays under it, without the slide, and
                     // blurs harder as the screen comes in (ADR-0246). Going to play it goes
                     // with the screen's black: the play comes in out of black alone, with
-                    // no glimpse of the background as the screen fades (ADR-0191).
+                    // no glimpse of the background as the screen fades (ADR-0191). A play
+                    // that starts in its intro shows its background lighter: the background
+                    // goes only as dark as the play's (ADR-0249).
                     let now = info.wait.woke_ns;
-                    let shown = layer.pose.opacity * (1.0 - frame.out(now, &self.theme));
-                    let soft = if self.theme.effects {
-                        slam_ui::anim::ease_out_cubic(slam_ui::anim::progress(
-                            frame.since_ns,
-                            now,
-                            Theme::ns(self.theme.loader_fade_ms),
-                        ))
-                    } else {
-                        1.0
-                    };
+                    let out = frame.out(now, &self.theme);
+                    let shown = layer.pose.opacity * (1.0 - out * frame.out_dim);
+                    // Into a play in its intro, the background clears and lightens to the
+                    // play's own as the screen goes (ADR-0249).
+                    let intro = snapshot.play_soft_start.filter(|_| out > 0.0);
+                    let song_dim = self.backgrounds.as_ref().map_or(0.0, |(_, f)| f.dim());
+                    if let (Some(intro), Some((_, fade))) = (intro, &mut self.backgrounds) {
+                        fade.set_dim(song_dim + (intro - song_dim) * out);
+                    }
+                    let clear = if intro.is_some() { 1.0 - out } else { 1.0 };
+                    let soft = clear
+                        * if self.theme.effects {
+                            slam_ui::anim::ease_out_cubic(slam_ui::anim::progress(
+                                frame.since_ns,
+                                now,
+                                Theme::ns(self.theme.loader_fade_ms),
+                            ))
+                        } else {
+                            1.0
+                        };
                     if let Some((uploads, fade)) = &self.backgrounds
                         && shown > 0.0
                     {
@@ -7590,7 +8249,26 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                 },
                             );
                         }
-                        self.shapes.transform_from(from, &background_map, [1.0; 4]);
+                        // Into a play in its intro the parallax settles to the middle as
+                        // the screen goes: the play's background does not move (ADR-0249).
+                        let map = if intro.is_some() {
+                            crate::parallax::aside_map(snapshot.aside * width, [width, height])
+                                .then_after(&crate::parallax::layer_map(
+                                    pointer,
+                                    [width, height],
+                                    self.theme.parallax_background,
+                                    strength * (1.0 - out),
+                                    true,
+                                ))
+                        } else {
+                            background_map
+                        };
+                        self.shapes.transform_from(from, &map, [1.0; 4]);
+                    }
+                    if intro.is_some()
+                        && let Some((_, fade)) = &mut self.backgrounds
+                    {
+                        fade.set_dim(song_dim);
                     }
                     layer_from = (self.shapes.len(), self.text.len());
                     self.loader.push(
@@ -7661,8 +8339,37 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         info.wait.woke_ns,
                     );
                 }
-                // Drawn whole, without the transition's slide.
-                ScreenView::Play(_) => {}
+                // Drawn whole, without the transition's slide. Out of the screen before
+                // play in its intro, its background stands in until the scene is in
+                // (ADR-0249): the play does not open out of black then.
+                ScreenView::Play(id) => {
+                    let revealed = self.scene.as_ref().is_some_and(|(shown, ..)| shown == id)
+                        && self.scene_reveal.shown_ns.is_some();
+                    if let Some(dim) = snapshot.play_soft_start
+                        && !revealed
+                        && let Some((uploads, fade)) = &mut self.backgrounds
+                    {
+                        // At the play's own dim in its intro, sharp, as it will show.
+                        let now = info.wait.woke_ns;
+                        let song = fade.dim();
+                        fade.set_dim(dim);
+                        fade.push(
+                            &mut self.shapes,
+                            width,
+                            height,
+                            now,
+                            1.0,
+                            1.0,
+                            |h| match uploads.get(h) {
+                                TextureState::Ready(region) => Some(in_place(region, h)),
+                                _ => None,
+                            },
+                        );
+                        fade.set_dim(song);
+                        ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);
+                        layers += 1;
+                    }
+                }
             }
             // The transition's scale, about the window's centre, for all the layer's quads
             // (ADR-0126).
@@ -7947,6 +8654,16 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             r.loader_blurs[0].blur.result(&r.device),
             r.loader_blurs[1].blur.result(&r.device),
         ];
+        // The held preview's picture once drawn; until then the last one, if any.
+        let drawn = self
+            .preview
+            .as_ref()
+            .filter(|held| held.drawn)
+            .and_then(|held| held.target.as_ref());
+        let preview_picture = drawn
+            .or(self.preview_still.as_ref())
+            .or(self.preview.as_ref().and_then(|held| held.target.as_ref()))
+            .map(|(target, _)| r.device.render_target_texture(target));
         let texture = |id: TextureId| {
             if let Some(slot) = BLUR_TEXTURES.iter().position(|b| *b == id) {
                 blur_results[slot]
@@ -7954,6 +8671,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 glass_results[slot]
             } else if let Some(slot) = LOADER_BLUR_TEXTURES.iter().position(|b| *b == id) {
                 loader_results[slot]
+            } else if id == slam_ui::results::misses_view::PREVIEW_TEXTURE {
+                preview_picture
             } else {
                 gpu_textures.get(id)
             }
@@ -7975,7 +8694,15 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     && scene_on_layers(snapshot, *id)
                     && let Some((shown, hud)) = self.scene_reveal.alphas(info.wait.woke_ns)
                 {
+                    // Out of the screen before play in its intro it does not rise from
+                    // black: its background stood in for it (ADR-0249).
+                    let shown = if snapshot.play_soft_start.is_some() {
+                        1.0
+                    } else {
+                        shown
+                    };
                     scene.set_reveal(shown, hud);
+                    scene.set_exit(snapshot.play_exit);
                     // Over the screen it enters from (a 200 ms transition), the background
                     // must hide that screen even when fully dimmed.
                     let over_layer = i > 0;
@@ -8085,6 +8812,16 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         }
         retire(&mut self.scene, &mut self.scene_trash, &mut device);
         retire_incoming(&mut self.incoming, &mut self.scene_trash, &mut device);
+        retire_preview(
+            &mut self.preview,
+            &mut self.preview_still,
+            false,
+            &mut self.scene_trash,
+            &mut device,
+        );
+        if let Some((still, _)) = self.preview_still.take() {
+            device.destroy_render_target(still);
+        }
         renderer.destroy(&mut device);
         text_renderer.destroy(&mut device);
         outline_renderer.destroy(&mut device);
@@ -8540,6 +9277,8 @@ pub fn interface_theme(live: &Settings, ui_scale: f32) -> Theme {
     theme.toolbar_fade_length =
         (general.toolbar_fade_length as f32).clamp(0.0, slam_ui::toolbar::MAX_FADE_LENGTH);
     theme.toolbar_visibility = general.toolbar_visibility;
+    // SLAM's results screen keeps clear of the bar when it stays over it (ADR-0249).
+    theme.results_toolbar = general.results_toolbar.shown(false);
     theme.pinned_style = general.pinned_style;
     theme.toolbar_player = general.toolbar_player;
     theme.toolbar_player_scale = general.toolbar_player_scale as f32;
@@ -8992,9 +9731,12 @@ fn run_with<B: render::Backend>(
         replays: Dirs::detect().map(|dirs| dirs.replays()),
         scores: Dirs::detect().map(|dirs| dirs.scores()),
         hud_layouts: Dirs::detect().map(|dirs| crate::hud_layouts::LayoutStore::in_data_dir(&dirs)),
+        details: Some(state.details_sender()),
+        previews: Some(state.previews_sender()),
     })
     .map_err(|e| e.to_string())?;
     let (scene_tx, scene_rx) = rtrb::RingBuffer::<(u64, PlayScene)>::new(2);
+    let (preview_tx, preview_rx) = rtrb::RingBuffer::<MissPreview>::new(2);
     // Without an output the window still opens; the song select does not play.
     // The output thread owns the output from here on and closes it when it is dropped,
     // after the engine (ADR-0089). Without the thread there is no output.
@@ -9040,6 +9782,7 @@ fn run_with<B: render::Backend>(
             ui_sounds: ui_sounds::UiSoundPlayer::new(audio_rate),
             loader,
             scenes: scene_tx,
+            previews: preview_tx,
             win_key: window.win_key_block(),
             menu_shown: false,
             pending: Pending::Idle,
@@ -9160,6 +9903,9 @@ fn run_with<B: render::Backend>(
         shown,
         scenes: Some(scene_rx),
         scene: None,
+        previews: Some(preview_rx),
+        preview: None,
+        preview_still: None,
         incoming: None,
         scene_shown: false,
         scene_reveal: SceneReveal::default(),

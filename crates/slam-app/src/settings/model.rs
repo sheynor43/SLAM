@@ -174,6 +174,8 @@ pub struct General {
     pub menu_cursor: CursorStyle,
     /// Which look the results screen takes (ADR-0163). Applies live.
     pub results_style: ResultsStyle,
+    /// Whether the top bar stays over the results screen (ADR-0249). Applies live.
+    pub results_toolbar: ResultsToolbar,
     /// How the main menu's buttons come out of the logo (ADR-0186). Applies live.
     pub menu_style: MenuStyle,
     /// Whether the Discord status shows what the player does (ADR-0170). Applies live.
@@ -300,6 +302,7 @@ impl Default for General {
             menu_background: MenuBackground::default(),
             menu_cursor: CursorStyle::Slam,
             results_style: ResultsStyle::default(),
+            results_toolbar: ResultsToolbar::default(),
             menu_style: MenuStyle::default(),
             discord_presence: true,
             file_associations: false,
@@ -1362,6 +1365,9 @@ pub struct Gameplay {
     /// Gamma of the play's picture (ADR-0246): its colours are raised to 1 / gamma, so
     /// over 1 brightens. [`Gameplay::GAMMA_RANGE`]; 1 draws them as they are.
     pub gamma: f64,
+    /// Whether [`Gameplay::gamma`] may go up to [`Gameplay::GAMMA_EXTENDED_RANGE`]
+    /// (ADR-0249); off keeps it in [`Gameplay::GAMMA_RANGE`].
+    pub extended_gamma: bool,
     /// Beatmap skin textures and configuration (lazer's `BeatmapSkins`): skin elements from the
     /// beatmap's folder. Colours stay under `beatmap_colours`, samples under `beatmap_hitsounds`.
     pub beatmap_skins: bool,
@@ -1444,8 +1450,29 @@ impl Gameplay {
     pub const HOLD_TO_CONFIRM_RANGE: std::ops::RangeInclusive<f64> = 0.0..=500.0;
     /// Where [`Gameplay::gamma`] may be (ADR-0246).
     pub const GAMMA_RANGE: std::ops::RangeInclusive<f64> = 0.5..=2.0;
+    /// Where [`Gameplay::gamma`] may be with [`Gameplay::extended_gamma`] on (ADR-0249).
+    pub const GAMMA_EXTENDED_RANGE: std::ops::RangeInclusive<f64> = 0.5..=10.0;
     /// Step of `hold_to_confirm_ms` on the settings screen.
     pub const HOLD_TO_CONFIRM_STEP: f64 = 50.0;
+}
+
+impl Gameplay {
+    /// Where [`Gameplay::gamma`] may be now: wider with [`Gameplay::extended_gamma`] on.
+    pub fn gamma_range(&self) -> std::ops::RangeInclusive<f64> {
+        if self.extended_gamma {
+            Gameplay::GAMMA_EXTENDED_RANGE
+        } else {
+            Gameplay::GAMMA_RANGE
+        }
+    }
+
+    /// Switches the extended gamma; switched off, a gamma past the usual range comes back
+    /// to its end.
+    pub fn set_extended_gamma(&mut self, on: bool) {
+        self.extended_gamma = on;
+        let range = self.gamma_range();
+        self.gamma = self.gamma.clamp(*range.start(), *range.end());
+    }
 }
 
 impl Default for Gameplay {
@@ -1454,6 +1481,7 @@ impl Default for Gameplay {
             rules: slam_osu::RulesProfile::default(),
             dim: BackgroundSettings::default().dim_level,
             gamma: 1.0,
+            extended_gamma: false,
             beatmap_skins: true,
             beatmap_skin_over_profile: false,
             player_loader: true,
@@ -1547,6 +1575,50 @@ impl ResultsStyle {
     /// The value called `name`.
     pub fn from_name(name: &str) -> Option<ResultsStyle> {
         ResultsStyle::ALL.into_iter().find(|s| s.name() == name)
+    }
+}
+
+/// Whether the top bar stays over the results screen (ADR-0249).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResultsToolbar {
+    /// By the look: over SLAM's screen it stays, over stable's it hides.
+    #[default]
+    Auto,
+    /// It stays over either look.
+    Shown,
+    /// It hides over either look.
+    Hidden,
+}
+
+impl ResultsToolbar {
+    pub const ALL: [ResultsToolbar; 3] = [
+        ResultsToolbar::Auto,
+        ResultsToolbar::Shown,
+        ResultsToolbar::Hidden,
+    ];
+
+    /// The name in the settings file.
+    pub fn name(self) -> &'static str {
+        match self {
+            ResultsToolbar::Auto => "auto",
+            ResultsToolbar::Shown => "shown",
+            ResultsToolbar::Hidden => "hidden",
+        }
+    }
+
+    /// The value called `name`.
+    pub fn from_name(name: &str) -> Option<ResultsToolbar> {
+        ResultsToolbar::ALL.into_iter().find(|s| s.name() == name)
+    }
+
+    /// Whether the bar stays over the results in stable's look (`stable`) or SLAM's.
+    pub fn shown(self, stable: bool) -> bool {
+        match self {
+            ResultsToolbar::Auto => !stable,
+            ResultsToolbar::Shown => true,
+            ResultsToolbar::Hidden => false,
+        }
     }
 }
 

@@ -265,6 +265,21 @@ fn from_table(mut table: Table) -> Loaded {
             )),
         }
     }
+    let mut results_toolbar: Option<String> = None;
+    cx.opt(
+        &mut general,
+        "general",
+        "results_toolbar",
+        &mut results_toolbar,
+    );
+    if let Some(name) = results_toolbar {
+        match crate::settings::ResultsToolbar::from_name(&name) {
+            Some(mode) => settings.general.results_toolbar = mode,
+            None => cx.warn(format!(
+                "general.results_toolbar: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
     let mut format: Option<String> = None;
     cx.opt(&mut general, "general", "screenshot_format", &mut format);
     if let Some(name) = format {
@@ -1045,8 +1060,18 @@ fn from_table(mut table: Table) -> Loaded {
         "gameplay",
         "gamma",
         &mut settings.gameplay.gamma,
-        crate::settings::model::Gameplay::GAMMA_RANGE,
+        crate::settings::model::Gameplay::GAMMA_EXTENDED_RANGE,
     );
+    cx.field(
+        &mut gameplay,
+        "gameplay",
+        "extended_gamma",
+        &mut settings.gameplay.extended_gamma,
+        |_| Ok(()),
+    );
+    // A gamma past the usual range counts only with the extended gamma on (ADR-0249).
+    let extended = settings.gameplay.extended_gamma;
+    settings.gameplay.set_extended_gamma(extended);
     cx.field(
         &mut gameplay,
         "gameplay",

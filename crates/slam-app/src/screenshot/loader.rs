@@ -325,7 +325,7 @@ impl State {
 }
 
 /// A warm, soft picture that stands in for a beatmap's background.
-fn backdrop_image(width: u32, height: u32) -> Image {
+pub(super) fn backdrop_image(width: u32, height: u32) -> Image {
     let mut pixels = Vec::with_capacity((width * height * 4) as usize);
     for y in 0..height {
         for x in 0..width {

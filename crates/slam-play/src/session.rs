@@ -16,7 +16,9 @@ use slam_osu::hit_events::{HitErrorSummary, HitEvents};
 use slam_osu::hit_windows::HitWindows;
 use slam_osu::judgement::{HitResult, Judgement, JudgementLog, Statistics};
 use slam_osu::lead_in::{IntroSkip, earliest_start_time, gameplay_start_time};
-use slam_osu::replay::{ActionEvent, Actions, InputFrame, ReplayRecorder, Rules, StepInput};
+use slam_osu::replay::{
+    ActionEvent, Actions, InputFrame, ReplayInput, ReplayRecorder, Rules, StepInput,
+};
 use slam_osu::rules::{OsuRules, RulesOptions};
 use slam_osu::scoring::{ScoreProcessor, ScoreRank};
 use slam_osu::{Beatmap, HealthProcessor, ModSet, RulesProfile, Vec2};
@@ -841,6 +843,13 @@ impl PlaySession {
             failed_replay_saved: false,
             recorder,
         }
+    }
+
+    /// Plays `frames` back instead of the player's input: the session becomes a replay of
+    /// the play they recorded, for the results screen's miss preview (ADR-0249). Call it
+    /// before the first tick, off the hot paths.
+    pub fn play_replay(&mut self, frames: ReplayInput) {
+        self.auto = Some(Box::new(AutoInput::replay(frames)));
     }
 
     /// Lays the pause and fail menus out at the pause menu's scale (ADR-0122).
