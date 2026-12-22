@@ -2441,7 +2441,7 @@ impl Theme {
             loader_header: 32.0,
             loader_title_size: 31.0,
             loader_artist_size: 15.5,
-            loader_slider_row: 38.0,
+            loader_slider_row: 46.0,
             loader_toggle_row: 30.0,
             loader_logo_size: 97.0,
             loader_logo_rise: 187.0,

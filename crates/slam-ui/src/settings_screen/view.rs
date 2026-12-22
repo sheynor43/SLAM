@@ -2092,7 +2092,6 @@ impl SettingsView {
                 ToggleView::new(theme).push_at(shapes, toggle, &bounds, opacity, white, now_ns);
             }
             (RowView::Slider(view), RowWidget::Slider(slider)) => {
-                // As the input sees it: a stacked row's value is on the name's line.
                 let bounds = layout.slider(0, Grow::default());
                 view.push_themed(
                     shapes, text, glyphs, slider, &bounds, opacity, white, now_ns, &theme, false,

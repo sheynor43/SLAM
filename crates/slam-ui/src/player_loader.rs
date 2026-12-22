@@ -35,7 +35,7 @@ use crate::settings_screen::{
     RowValue, RowWidget, SettingsInput, SettingsLayout, SettingsView, route_value,
 };
 use crate::song_select::ScoreMods;
-use crate::theme::{Theme, faded};
+use crate::theme::{SETTINGS_SCALE, Theme, faded};
 use crate::widgets::{Look, draw, push_left};
 
 /// The most quick settings the column holds.
@@ -64,6 +64,9 @@ impl QuickGroup {
 /// The quick settings' controls as a part of the settings screen's: the same size, as the
 /// rest of the interface (the user found them too small at 0.75).
 const CONTROL_SCALE: f32 = 1.0;
+
+/// How far the quick settings move in from the right as they fade in, in points.
+const COLUMN_SLIDE: f32 = 40.0;
 
 /// Which groups are folded to their headers: «Ввод» by default (ADR-0246).
 pub const DEFAULT_COLLAPSED: [bool; 3] = [false, false, true];
@@ -101,7 +104,7 @@ pub struct LoaderLayout {
     direct: bool,
     /// Each row's place, in the order of the screen's rows; empty in a folded group.
     slots: [Rect; MAX_QUICK_ROWS],
-    /// Whether each row is a slider: its name and value over its track. The screen writes
+    /// Whether each row is a slider: its name over its track and value. The screen writes
     /// every row's name itself ([`SettingsLayout::stacked`]).
     stacked: [bool; MAX_QUICK_ROWS],
     /// Each group's plate and header; empty when the group has no rows. A folded group's
@@ -234,6 +237,19 @@ impl LoaderLayout {
         // writes the names itself.
         let mut theme = self.theme;
         theme.ui_scale *= CONTROL_SCALE;
+        // The controls look as in the settings panel: its fills, corners and the slider's
+        // value chip, knob and track at the panel's size.
+        let panel = theme.settings();
+        theme.bg = panel.bg;
+        theme.button_fill = panel.button_fill;
+        theme.button_hover_fill = panel.button_hover_fill;
+        theme.control_accent = panel.control_accent;
+        theme.button_radius = panel.button_radius;
+        theme.widget_value_width = panel.widget_value_width * SETTINGS_SCALE;
+        theme.widget_value_gap = panel.widget_value_gap * SETTINGS_SCALE;
+        theme.widget_knob_width = panel.widget_knob_width * SETTINGS_SCALE;
+        theme.widget_knob_height = panel.widget_knob_height * SETTINGS_SCALE;
+        theme.widget_track_height = panel.widget_track_height * SETTINGS_SCALE;
         SettingsLayout::stacked(slot, self.window[1], &theme)
     }
 
@@ -950,13 +966,13 @@ impl PlayerLoaderView {
             let alpha = (fade * (1.0 - out) * opacity).clamp(0.0, 1.0);
             shapes.transform_from(first.0, &Affine::IDENTITY, [1.0, 1.0, 1.0, alpha]);
             text.transform_from(first.1, &Affine::IDENTITY, [1.0, 1.0, 1.0, alpha]);
-            // The quick settings slide in from the right edge, and away going to play.
+            // The quick settings fade in moving a little from the right, and away going to
+            // play.
             let shown = slide * (1.0 - away);
             if shown > 0.0 {
                 let first = (shapes.len(), text.len());
                 self.push_column(shapes, text, glyphs, rows, &layout, frame, now_ns, white);
-                let margin = width - layout.column.x;
-                let dx = margin * (1.0 - shown);
+                let dx = COLUMN_SLIDE * scale * (1.0 - shown);
                 let alpha = (shown * (1.0 - out) * opacity).clamp(0.0, 1.0);
                 let map = Affine::about([0.0, 0.0], 1.0, 0.0, [dx, 0.0]);
                 shapes.transform_from(first.0, &map, [1.0, 1.0, 1.0, alpha]);
@@ -1406,8 +1422,8 @@ impl PlayerLoaderView {
                 continue;
             }
             {
-                // The name on a slider's top line, the value at its end (drawn by the
-                // row); on any other row, left of its control.
+                // The name on a slider's top line, the track and the value's chip under
+                // it (drawn by the row); on any other row, left of its control.
                 let name = rows
                     .shown_label(usize::from(row.row))
                     .map_or("", |(t, _)| t);
@@ -1423,7 +1439,7 @@ impl PlayerLoaderView {
                 let slot = layout.slots[i];
                 let top = if layout.stacked[i] {
                     Rect {
-                        height: slot.height * 0.5,
+                        height: slot.height * crate::settings_screen::STACKED_LINE,
                         ..slot
                     }
                 } else {
