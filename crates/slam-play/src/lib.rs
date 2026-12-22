@@ -6,6 +6,7 @@ pub mod auto;
 pub mod background;
 pub mod break_countdown;
 pub mod circles;
+pub mod combo_burst;
 pub mod combo_counter;
 pub mod cursor;
 pub mod fail;

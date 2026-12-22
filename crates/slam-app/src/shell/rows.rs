@@ -562,6 +562,7 @@ pub enum Row {
     /// The gameplay cursor sends a ring out at each press (ADR-0159).
     CursorRipple,
     HitLighting,
+    ComboBursts,
     /// Where the menu sounds come from (ADR-0120).
     MenuSounds,
     /// What the main menu shows behind its content (ADR-0119).
@@ -662,7 +663,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 174] = [
+    pub const ALL: [Row; 175] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -781,6 +782,7 @@ impl Row {
         Row::CursorTrail,
         Row::CursorRipple,
         Row::HitLighting,
+        Row::ComboBursts,
         Row::MenuSounds,
         Row::MenuBackground,
         Row::PauseMenuStyle,
@@ -1012,6 +1014,7 @@ impl Row {
             Row::SnakingIn => Some("settings-gameplay-snaking-in-hint"),
             Row::SnakingOut => Some("settings-gameplay-snaking-out-hint"),
             Row::HitLighting => Some("settings-gameplay-hit-lighting-hint"),
+            Row::ComboBursts => Some("settings-gameplay-combo-bursts-hint"),
             Row::HudAnimations => Some("settings-gameplay-hud-animations-hint"),
             Row::HoldToConfirm => Some("settings-gameplay-hold-to-confirm-hint"),
             Row::Gamma => Some("settings-gameplay-gamma-hint"),
@@ -1209,6 +1212,7 @@ impl Row {
             | Row::CursorTrail
             | Row::CursorRipple => "settings-group-cursor",
             Row::HitLighting
+            | Row::ComboBursts
             | Row::MenuSounds
             | Row::MenuBackground
             | Row::PauseMenuStyle
@@ -1392,6 +1396,7 @@ impl Row {
             | Row::CursorTrail
             | Row::CursorRipple
             | Row::HitLighting
+            | Row::ComboBursts
             | Row::MenuSounds
             | Row::SkipButton => section::SKIN,
             Row::UpdateHz
@@ -1572,6 +1577,7 @@ impl Row {
             Row::SnakingIn => "settings-gameplay-snaking-in",
             Row::SnakingOut => "settings-gameplay-snaking-out",
             Row::HitLighting => "settings-gameplay-hit-lighting",
+            Row::ComboBursts => "settings-gameplay-combo-bursts",
             Row::KeyOverlay => "settings-gameplay-key-overlay",
             Row::KeyOverlayAnimation => "settings-gameplay-key-overlay-animation",
             Row::HudAnimations => "settings-gameplay-hud-animations",
@@ -2914,6 +2920,9 @@ impl Rows {
             Row::HitLighting => RowKind::Toggle {
                 value: s.gameplay.hit_lighting,
             },
+            Row::ComboBursts => RowKind::Toggle {
+                value: s.gameplay.combo_bursts,
+            },
             Row::KeyOverlay => RowKind::Toggle {
                 value: s.gameplay.key_overlay,
             },
@@ -3113,6 +3122,7 @@ impl Rows {
             (Row::SnakingIn, RowValue::Toggle(v)) => settings.gameplay.snaking_in = v,
             (Row::SnakingOut, RowValue::Toggle(v)) => settings.gameplay.snaking_out = v,
             (Row::HitLighting, RowValue::Toggle(v)) => settings.gameplay.hit_lighting = v,
+            (Row::ComboBursts, RowValue::Toggle(v)) => settings.gameplay.combo_bursts = v,
             (Row::KeyOverlay, RowValue::Toggle(v)) => settings.gameplay.key_overlay = v,
             (Row::HudAnimations, RowValue::Toggle(v)) => settings.gameplay.hud_animations = v,
             (Row::RestartAnimation, RowValue::Toggle(v)) => settings.gameplay.restart_animation = v,
@@ -4612,6 +4622,7 @@ mod tests {
             (Row::SnakingIn, false),
             (Row::SnakingOut, false),
             (Row::HitLighting, true),
+            (Row::ComboBursts, true),
             (Row::KeyOverlay, false),
             (Row::HudAnimations, true),
             (Row::RestartAnimation, true),
@@ -4961,6 +4972,7 @@ mod tests {
         rows.apply(&mut s, index(Row::SnakingIn), RowValue::Toggle(true));
         rows.apply(&mut s, index(Row::SnakingOut), RowValue::Toggle(true));
         rows.apply(&mut s, index(Row::HitLighting), RowValue::Toggle(false));
+        rows.apply(&mut s, index(Row::ComboBursts), RowValue::Toggle(false));
         rows.apply(&mut s, index(Row::KeyOverlay), RowValue::Toggle(true));
         rows.apply(&mut s, index(Row::KeyOverlayAnimation), RowValue::Choice(3));
         rows.apply(&mut s, index(Row::HudAnimations), RowValue::Toggle(false));

@@ -65,7 +65,10 @@ impl<'a> SampleSkins<'a> {
     /// suffixes (`UseCustomSampleBanks`: only the beatmap's skin). The user layer is the
     /// source of the element that owns `name` (ADR-0192); with a skin profile the beatmap's
     /// samples come after it unless the chain puts the beatmap's skin first.
-    fn sources(self, name: &str) -> impl Iterator<Item = (SampleSource, &'a Skin, bool)> {
+    pub(crate) fn sources(
+        self,
+        name: &str,
+    ) -> impl Iterator<Item = (SampleSource, &'a Skin, bool)> {
         let view = self.chain.for_sample(name);
         // The chain's beatmap layer is gated by `BeatmapSkins`; samples by `beatmap`. With a
         // profile it sits between the element's source and the default skin.

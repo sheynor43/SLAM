@@ -38,6 +38,7 @@ use slam_osu::objects::{OsuHitObject, OsuHitObjectKind, Slider, curve_position_a
 use slam_osu::rules::OsuRules;
 use slam_osu::{Beatmap, Mod, ModSet, SliderPath, Vec2};
 
+use crate::combo_burst::{ComboBurstSamples, ComboBursts};
 use crate::hitsounds::{Hitsounds, Sound};
 use crate::pause_loop::PauseLoop;
 use crate::service::{COUNTDOWN_STEPS, ServiceSound};
@@ -327,6 +328,8 @@ pub struct GameplaySounds {
     restart: Option<Arc<Sample>>,
     /// The skin's `combobreak`, if it has one.
     combo_break: Option<Arc<Sample>>,
+    combo_burst_samples: ComboBurstSamples,
+    combo_bursts: ComboBursts,
     /// The skin's countdown and section sounds (ADR-0140).
     service: ServiceSamples,
     /// Gameplay time of the first combo break that sounded or would have (lazer's
@@ -433,6 +436,8 @@ impl GameplaySounds {
             fail_voice: VoiceId::NONE,
             restart: None,
             combo_break: None,
+            combo_burst_samples: ComboBurstSamples::default(),
+            combo_bursts: ComboBursts::default(),
             service: ServiceSamples::default(),
             first_break_time: None,
             pause: PauseLoop::new(None),
@@ -457,6 +462,15 @@ impl GameplaySounds {
     pub fn with_combo_break_sound(mut self, sample: Option<Arc<Sample>>) -> Self {
         self.combo_break = sample;
         self
+    }
+
+    pub fn with_combo_burst_samples(mut self, samples: ComboBurstSamples) -> Self {
+        self.combo_burst_samples = samples;
+        self
+    }
+
+    pub(crate) fn combo_bursts(&self) -> ComboBursts {
+        self.combo_bursts
     }
 
     /// Plays `samples` for the countdown and the section pass or fail (ADR-0140); missing
@@ -528,6 +542,13 @@ impl GameplaySounds {
         std::mem::swap(&mut self.settings, &mut other.settings);
         std::mem::swap(&mut self.fail, &mut other.fail);
         std::mem::swap(&mut self.combo_break, &mut other.combo_break);
+        std::mem::swap(
+            &mut self.combo_burst_samples,
+            &mut other.combo_burst_samples,
+        );
+        if !self.combo_burst_samples.enabled() {
+            self.combo_bursts.clear_visible();
+        }
         std::mem::swap(&mut self.service, &mut other.service);
         stopped && pause_stopped
     }
@@ -545,6 +566,14 @@ impl GameplaySounds {
         // even as the first break.
         if old == new {
             return;
+        }
+        if new > old && self.combo_burst_samples.enabled() {
+            let sequence = self.combo_bursts.changed(old, new, time);
+            if let Some(sample) = self.combo_burst_samples.sample(new, sequence)
+                && sink.play_voice(sample, EFFECT).is_err()
+            {
+                self.failed += 1;
+            }
         }
         if new == 0
             && (old > COMBO_BREAK_MIN_COMBO
@@ -657,6 +686,7 @@ impl GameplaySounds {
         self.previous_time = f64::NEG_INFINITY;
         // Lazer's restart makes a new `ComboEffects`.
         self.first_break_time = None;
+        self.combo_bursts = ComboBursts::default();
         stopped
     }
 

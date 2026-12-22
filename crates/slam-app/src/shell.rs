@@ -8972,6 +8972,7 @@ fn run_with<B: render::Backend>(
                 dim: options.dim,
                 snaking: options.snaking(),
                 hit_lighting: options.hit_lighting,
+                combo_bursts: options.combo_bursts,
                 key_overlay: options.key_overlay,
                 hud_animations: options.hud_animations,
                 cursor_trail: options.cursor_trail,

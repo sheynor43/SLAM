@@ -4,10 +4,15 @@ mod common;
 
 use std::sync::Arc;
 
+use common::skin::SampleDir;
 use common::skin::hitsounds;
 use slam_audio::{PlayError, Sample, VoiceGroup, VoiceId, VoiceParams};
 use slam_osu::{Beatmap, ModSet};
 use slam_play::gameplay_sounds::{GameplaySounds, SoundSettings, VoiceSink};
+use slam_play::{SampleCache, SampleSkins, combo_burst::ComboBurstSamples};
+use slam_skin::{Skin, SkinChain};
+
+slam_testkit::install_counting_allocator!();
 
 const MAP: &str = "osu file format v14
 
@@ -26,10 +31,15 @@ OverallDifficulty:5
 struct Sink {
     plays: u64,
     full: bool,
+    last_sample: Option<Arc<Sample>>,
 }
 
 impl VoiceSink for Sink {
-    fn play_voice(&mut self, _: &Arc<Sample>, params: VoiceParams) -> Result<VoiceId, PlayError> {
+    fn play_voice(
+        &mut self,
+        sample: &Arc<Sample>,
+        params: VoiceParams,
+    ) -> Result<VoiceId, PlayError> {
         if self.full {
             return Err(PlayError::QueueFull);
         }
@@ -38,6 +48,7 @@ impl VoiceSink for Sink {
         assert_eq!((params.gain, params.balance, params.rate), (1.0, 0.0, 1.0));
         assert!(!params.looping);
         self.plays += 1;
+        self.last_sample = Some(sample.clone());
         Ok(VoiceId::from_play(self.plays))
     }
 
@@ -56,6 +67,110 @@ impl VoiceSink for Sink {
     fn set_voice_rate(&mut self, _: VoiceId, _: f64) -> Result<(), PlayError> {
         unreachable!()
     }
+}
+
+#[test]
+fn combo_burst_sounds_follow_milestones_and_the_setting() {
+    let dir = SampleDir::new(&["comboburst.wav"]);
+    let chain = SkinChain::new(None, Skin::load(&dir.0).unwrap());
+    let skins = SampleSkins {
+        beatmap: None,
+        chain: &chain,
+    };
+    let mut cache = SampleCache::new(48_000, 2);
+    let mut sound = sounds(false, false)
+        .with_combo_burst_samples(ComboBurstSamples::load(skins, &mut cache, true));
+    let mut sink = Sink::default();
+    slam_testkit::assert_no_alloc(|| {
+        for (old, new) in [(29, 30), (30, 30), (30, 31), (59, 60), (60, 0), (29, 30)] {
+            sound.combo_changed(old, new, 100.0, &mut sink);
+        }
+    });
+    assert_eq!(sink.plays, 3);
+    let mut disabled = sounds(false, false)
+        .with_combo_burst_samples(ComboBurstSamples::load(skins, &mut cache, false));
+    assert!(sound.replace_samples(&mut disabled, &mut sink));
+    sound.combo_changed(59, 60, 200.0, &mut sink);
+    assert_eq!(sink.plays, 3);
+}
+
+#[test]
+fn combo_burst_custom_sound_counts_are_independent_of_image_milestones() {
+    let dir = SampleDir::new(&["comboburst-0.wav", "comboburst-1.wav", "comboburst.wav"]);
+    std::fs::write(
+        dir.0.join("skin.ini"),
+        "[General]\nCustomComboBurstSounds: 50,175\n",
+    )
+    .unwrap();
+    let chain = SkinChain::new(None, Skin::load(&dir.0).unwrap());
+    let skins = SampleSkins {
+        beatmap: None,
+        chain: &chain,
+    };
+    let mut cache = SampleCache::new(48_000, 2);
+    let samples = ComboBurstSamples::load(skins, &mut cache, true);
+    let first = cache.get(&dir.0.join("comboburst-0.wav")).unwrap();
+    let second = cache.get(&dir.0.join("comboburst-1.wav")).unwrap();
+    let mut sound = sounds(false, false).with_combo_burst_samples(samples);
+    let mut sink = Sink::default();
+    sound.combo_changed(29, 30, 100.0, &mut sink);
+    assert_eq!(sink.plays, 0);
+    sound.combo_changed(49, 50, 200.0, &mut sink);
+    assert!(Arc::ptr_eq(sink.last_sample.as_ref().unwrap(), &first));
+    sound.combo_changed(174, 175, 300.0, &mut sink);
+    assert!(Arc::ptr_eq(sink.last_sample.as_ref().unwrap(), &second));
+    sound.combo_changed(175, 0, 400.0, &mut sink);
+    sound.combo_changed(49, 50, 500.0, &mut sink);
+    assert_eq!(sink.plays, 3);
+    assert!(Arc::ptr_eq(sink.last_sample.as_ref().unwrap(), &first));
+}
+
+#[test]
+fn combo_burst_sound_provider_respects_the_beatmap_hitsounds_setting() {
+    let user = SampleDir::new(&["comboburst.wav"]);
+    let builtin = SampleDir::new(&["comboburst-0.wav"]);
+    let beatmap = SampleDir::new(&["comboburst-0.wav"]);
+    std::fs::write(
+        beatmap.0.join("skin.ini"),
+        "[General]\nCustomComboBurstSounds:50\n",
+    )
+    .unwrap();
+    let beatmap_skin = Skin::load(&beatmap.0).unwrap();
+    let chain = SkinChain::new(
+        Some(Skin::load(&user.0).unwrap()),
+        Skin::load(&builtin.0).unwrap(),
+    )
+    .with_beatmap(Some(Skin::load(&beatmap.0).unwrap()));
+    let mut cache = SampleCache::new(48_000, 2);
+    let user_sample = cache.get(&user.0.join("comboburst.wav")).unwrap();
+    let map_sample = cache.get(&beatmap.0.join("comboburst-0.wav")).unwrap();
+    let skins = SampleSkins {
+        beatmap: None,
+        chain: &chain,
+    };
+    let mut sound = sounds(false, false)
+        .with_combo_burst_samples(ComboBurstSamples::load(skins, &mut cache, true));
+    let mut sink = Sink::default();
+    sound.combo_changed(29, 30, 100.0, &mut sink);
+    assert!(Arc::ptr_eq(
+        sink.last_sample.as_ref().unwrap(),
+        &user_sample
+    ));
+    sound.combo_changed(49, 50, 200.0, &mut sink);
+    assert_eq!(sink.plays, 1);
+    let mut reskin = sounds(false, false).with_combo_burst_samples(ComboBurstSamples::load(
+        SampleSkins {
+            beatmap: Some(&beatmap_skin),
+            chain: &chain,
+        },
+        &mut cache,
+        true,
+    ));
+    assert!(sound.replace_samples(&mut reskin, &mut sink));
+    sound.combo_changed(29, 30, 300.0, &mut sink);
+    assert_eq!(sink.plays, 1);
+    sound.combo_changed(49, 50, 400.0, &mut sink);
+    assert!(Arc::ptr_eq(sink.last_sample.as_ref().unwrap(), &map_sample));
 }
 
 fn sounds(always_play_first: bool, sample: bool) -> GameplaySounds {

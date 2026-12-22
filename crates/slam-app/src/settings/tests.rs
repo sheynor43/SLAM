@@ -91,6 +91,7 @@ fn round_trip_non_default() {
     s.gameplay.snaking_in = true;
     s.gameplay.snaking_out = true;
     s.gameplay.hit_lighting = false;
+    s.gameplay.combo_bursts = false;
     s.gameplay.key_overlay = true;
     s.gameplay.key_overlay_animation = KeyOverlayAnimation::Lazer;
     s.gameplay.hud_animations = false;
@@ -230,6 +231,7 @@ fn view_settings_default_to_no_snaking_with_lighting_and_trail() {
     assert!(!s.gameplay.snaking_in);
     assert!(!s.gameplay.snaking_out);
     assert!(s.gameplay.hit_lighting);
+    assert!(s.gameplay.combo_bursts);
     assert!(s.gameplay.cursor_trail);
     assert!(!s.gameplay.cursor_ripple);
     let missing = file::from_toml_str("[gameplay]\ndim = 0.2\n");
@@ -237,6 +239,7 @@ fn view_settings_default_to_no_snaking_with_lighting_and_trail() {
     assert!(!missing.settings.gameplay.snaking_in);
     assert!(!missing.settings.gameplay.snaking_out);
     assert!(missing.settings.gameplay.hit_lighting);
+    assert!(missing.settings.gameplay.combo_bursts);
     assert!(missing.settings.gameplay.cursor_trail);
     assert!(!missing.settings.gameplay.cursor_ripple);
     assert!(!s.gameplay.key_overlay);

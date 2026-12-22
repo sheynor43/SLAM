@@ -712,13 +712,14 @@ pub const ELEMENTS: &[ElementDef] = &[
         depends_on: &[],
     },
     // --- Effects ----------------------------------------------------------------------
-    // The classic skin ships `comboburst`; `comboburst-{n}` frames count as the animation.
+    // Combo burst images are alternatives, not animation frames. The sound can have numbered
+    // variants selected by the skin's `CustomComboBurstSounds` setting.
     ElementDef {
         id: "combo-burst",
         category: Category::Effects,
         textures: &[anim("comboburst")],
-        samples: &[],
-        ini_keys: &[],
+        samples: &[s("comboburst").missing_in_default()],
+        ini_keys: &["ComboBurstRandom", "CustomComboBurstSounds"],
         depends_on: &[],
     },
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/SkinnableLighting.cs
@@ -991,7 +992,19 @@ pub fn sample_element(name: &str) -> Option<&'static ElementDef> {
             .iter()
             .find(|e| e.samples.iter().any(|s| s.name.eq_ignore_ascii_case(stem)))
     };
-    owns(stem).or_else(|| strip_digits(stem).and_then(owns))
+    owns(stem)
+        .or_else(|| strip_numbered_sample(stem).and_then(owns))
+        .or_else(|| strip_digits(stem).and_then(owns))
+}
+
+/// A custom combo burst sample uses a dash and a zero-based variant index, unlike numbered
+/// custom sample banks whose digits directly follow the sample name.
+fn strip_numbered_sample(stem: &str) -> Option<&str> {
+    let (base, number) = stem.rsplit_once('-')?;
+    (base.eq_ignore_ascii_case("comboburst")
+        && !number.is_empty()
+        && number.bytes().all(|b| b.is_ascii_digit()))
+    .then_some(base)
 }
 
 /// The element that owns texture `name`: an image name as a skin is asked for it, with or
@@ -1098,9 +1111,12 @@ impl KnownFiles {
                             .is_some_and(|b| self.animations.get(b) == Some(&"-"))
                 })
         };
+        let burst = stem.strip_prefix("gameplay/").unwrap_or(stem);
         image
             || (check_sample
                 && (self.samples.contains(stem)
+                    || (self.samples.contains("comboburst")
+                        && (burst == "comboburst" || strip_numbered_sample(burst).is_some()))
                     || strip_digits(stem).is_some_and(|s| self.samples.contains(s))))
     }
 }
@@ -1109,4 +1125,45 @@ impl KnownFiles {
 /// the skin's font prefixes. Builds a [`KnownFiles`]; to check many files, build it once.
 pub fn is_known_file(key: &str, prefixes: &FontPrefixes) -> bool {
     KnownFiles::new(prefixes).contains(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn combo_burst_owns_its_numbered_images_and_sounds() {
+        let element = element("combo-burst").unwrap();
+        let known = KnownFiles::new(&FontPrefixes::default());
+
+        for name in ["comboburst.png", "comboburst-0.png", "comboburst-3@2x.png"] {
+            assert_eq!(texture_element(name).unwrap().id, element.id, "{name}");
+        }
+        for name in [
+            "comboburst.wav",
+            "comboburst-0.wav",
+            "Gameplay/comboburst-12.mp3",
+        ] {
+            assert_eq!(sample_element(name).unwrap().id, element.id, "{name}");
+            assert!(known.contains(&name.to_ascii_lowercase()), "{name}");
+        }
+        assert!(sample_element("combobreak-1.wav").is_none());
+        assert!(!known.contains("combobreak-1.wav"));
+        assert!(element.ini_keys.contains(&"ComboBurstRandom"));
+        assert!(element.ini_keys.contains(&"CustomComboBurstSounds"));
+    }
+
+    #[test]
+    fn dropped_numbered_combo_burst_files_keep_their_variant() {
+        let element = element("combo-burst").unwrap();
+
+        assert_eq!(
+            own_file_name(element, "custom/comboburst-2.wav").as_deref(),
+            Some("comboburst-2.wav")
+        );
+        assert_eq!(
+            own_file_name(element, "custom/comboburst-2.png").as_deref(),
+            Some("comboburst-2.png")
+        );
+    }
 }

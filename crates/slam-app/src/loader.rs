@@ -55,6 +55,8 @@ pub struct PlayOptions {
     pub snaking_out: bool,
     /// Hit lighting on hits.
     pub hit_lighting: bool,
+    /// Combo burst images and sounds at milestones.
+    pub combo_bursts: bool,
     /// The key overlay and its animation; `None` is off (ADR-0113).
     pub key_overlay: Option<slam_play::key_overlay::KeyStyle>,
     /// Animates the HUD counters and the health bar.
@@ -325,6 +327,7 @@ pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTras
                     config.settings.game_scale = options.game_scale;
                     config.settings.snaking = options.snaking();
                     config.settings.hit_lighting = options.hit_lighting;
+                    config.settings.combo_bursts = options.combo_bursts;
                     config.settings.key_overlay = options.key_overlay;
                     config.settings.hud_animations = options.hud_animations;
                     config.settings.cursor_trail = options.cursor_trail;
@@ -402,6 +405,7 @@ mod tests {
             snaking_in: false,
             snaking_out: false,
             hit_lighting: true,
+            combo_bursts: true,
             key_overlay: None,
             hud_animations: true,
             cursor_trail: true,
@@ -573,6 +577,7 @@ mod tests {
                 snaking_in: on,
                 snaking_out: !on,
                 hit_lighting: on,
+                combo_bursts: on,
                 key_overlay: on.then_some(slam_play::key_overlay::KeyAnimation::Lazer.into()),
                 cursor_trail: on,
                 ..options()

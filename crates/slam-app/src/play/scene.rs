@@ -64,7 +64,7 @@ const _: () = assert!(slam_play::hud::MAX_HUD_SHAPES < MAX_SPRITES / 4);
 const TEXTURE_REQUEST_CAPACITY: usize = 1024;
 /// Textures of a play: atlas pages of the skin and the glyphs, and images too large for a
 /// page.
-const MAX_TEXTURES: usize = 64;
+const MAX_TEXTURES: usize = 64 + slam_play::sliders::MAX_ANIMATION_FRAMES;
 /// Glyph sprites of one frame: the HUD's numbers and the skip button.
 const MAX_GLYPH_SPRITES: usize = 256;
 /// Gameplay menu and the FPS counter's backing.
@@ -107,6 +107,8 @@ pub struct PlaySettings {
     pub snaking: Snaking,
     /// Lazer's `HitLighting`.
     pub hit_lighting: bool,
+    /// Combo burst images and sounds at milestones.
+    pub combo_bursts: bool,
     /// Lazer's `ShowCursorTrail`.
     pub cursor_trail: bool,
     /// Whether presses leave ripples (ADR-0159).
@@ -151,6 +153,7 @@ impl Default for PlaySettings {
             game_scale: 1.0,
             snaking: Snaking::default(),
             hit_lighting: true,
+            combo_bursts: true,
             cursor_trail: true,
             cursor_ripple: false,
             skip_style: slam_play::skip::SkipStyle::Skin,
@@ -396,6 +399,11 @@ pub fn prepare(
     .find_map(|name| slam_play::hitsounds::effect(name, sample_skins, &mut cache));
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/ComboEffects.cs (load)
     let combo_break = slam_play::hitsounds::effect("Gameplay/combobreak", sample_skins, &mut cache);
+    let combo_burst_samples = slam_play::combo_burst::ComboBurstSamples::load(
+        sample_skins,
+        &mut cache,
+        settings.combo_bursts,
+    );
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/GameplayMenuOverlay.cs (load)
     let pause_loop = slam_play::hitsounds::effect("Gameplay/pause-loop", sample_skins, &mut cache);
     let sounds = GameplaySounds::new(
@@ -410,6 +418,7 @@ pub fn prepare(
     .with_fail_sound(fail_sound)
     .with_restart_sound(restart_sound)
     .with_combo_break_sound(combo_break)
+    .with_combo_burst_samples(combo_burst_samples)
     .with_pause_loop(pause_loop)
     .with_service_sounds(service_samples(sample_skins, &mut cache));
     let circle_mods = CircleMods::new(mods);
@@ -536,7 +545,11 @@ pub fn prepare(
             dim_level: settings.dim,
             ..BackgroundSettings::default()
         }),
-        batch: SpriteBatch::with_capacity(MAX_SPRITES + slam_play::smoke::MAX_SMOKE_POINTS),
+        batch: SpriteBatch::with_capacity(
+            MAX_SPRITES
+                + slam_play::smoke::MAX_SMOKE_POINTS
+                + slam_play::combo_burst::MAX_BURST_SPRITES,
+        ),
         bodies: SliderBodies::new(),
         meshes: SliderVisuals::meshes(beatmap),
         objects: beatmap.hit_objects.len(),
