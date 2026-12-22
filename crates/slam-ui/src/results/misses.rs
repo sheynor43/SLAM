@@ -305,14 +305,14 @@ pub enum BrowserControl {
     WatchFrom = 4,
     /// The preview's play and pause (ADR-0249).
     PlayPause = 5,
-    /// The preview's speeds, [`preview::SPEEDS`] in order.
-    Slow = 6,
-    Half = 7,
-    Full = 8,
+    /// The preview's speed slider.
+    Speed = 6,
+    /// The zoom's chip in the frame's corner: a press shows the whole playfield again.
+    Zoom = 7,
 }
 
 impl BrowserControl {
-    pub const COUNT: usize = 9;
+    pub const COUNT: usize = 8;
     pub const ALL: [BrowserControl; BrowserControl::COUNT] = [
         BrowserControl::Filter,
         BrowserControl::Previous,
@@ -320,20 +320,18 @@ impl BrowserControl {
         BrowserControl::Close,
         BrowserControl::WatchFrom,
         BrowserControl::PlayPause,
-        BrowserControl::Slow,
-        BrowserControl::Half,
-        BrowserControl::Full,
+        BrowserControl::Speed,
+        BrowserControl::Zoom,
     ];
-    pub const SPEEDS: [BrowserControl; 3] = [
-        BrowserControl::Slow,
-        BrowserControl::Half,
-        BrowserControl::Full,
-    ];
+}
 
-    /// The speed this control sets, an index into [`preview::SPEEDS`].
-    pub fn speed(self) -> Option<usize> {
-        BrowserControl::SPEEDS.iter().position(|c| *c == self)
-    }
+/// What the pointer drags in the browser.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Drag {
+    /// The speed slider.
+    Speed,
+    /// The zoomed picture, from where the press was with the middle it had.
+    Pan { from: [f32; 2], centre: [f32; 2] },
 }
 
 /// Rows the list shows at once at most.
@@ -409,7 +407,8 @@ impl BrowserLayout {
             height: field_h,
         };
         y += field_h + 10.0 * s;
-        // The preview's bar: play, three speeds, the scrub line and its time.
+        // The preview's bar: play, the speed slider with its number, the scrub line and
+        // its time.
         let bar_h = 36.0 * s;
         let play = Rect {
             x: pane_x,
@@ -417,14 +416,13 @@ impl BrowserLayout {
             width: bar_h,
             height: bar_h,
         };
-        let speed_w = 58.0 * s;
-        let speeds: [Rect; 3] = std::array::from_fn(|i| Rect {
-            x: play.x + bar_h + 10.0 * s + i as f32 * (speed_w + 4.0 * s),
+        let speed = Rect {
+            x: play.x + bar_h + 14.0 * s,
             y,
-            width: speed_w,
+            width: 150.0 * s,
             height: bar_h,
-        });
-        let scrub_x = speeds[2].x + speed_w + 18.0 * s;
+        };
+        let scrub_x = speed.x + speed.width + 86.0 * s;
         let scrub = Rect {
             x: scrub_x,
             y,
@@ -474,9 +472,13 @@ impl BrowserLayout {
         controls[BrowserControl::Close as usize] = close;
         controls[BrowserControl::WatchFrom as usize] = watch;
         controls[BrowserControl::PlayPause as usize] = play;
-        for (control, rect) in BrowserControl::SPEEDS.into_iter().zip(speeds) {
-            controls[control as usize] = rect;
-        }
+        controls[BrowserControl::Speed as usize] = speed;
+        controls[BrowserControl::Zoom as usize] = Rect {
+            x: field.x + field.width - 14.0 * s - 72.0 * s,
+            y: field.y + 12.0 * s,
+            width: 72.0 * s,
+            height: 26.0 * s,
+        };
         BrowserLayout {
             scale: s,
             window,
@@ -544,6 +546,12 @@ pub struct MissBrowser {
     scroll_since: u64,
     /// When the filter last changed: the list fades in.
     pub filter_since: u64,
+    /// How close the preview's picture is (ADR-0249).
+    pub zoom: preview::Zoom,
+    /// Where the pointer is, for the wheel over the picture.
+    pub pointer: [f32; 2],
+    /// What the pointer drags, while its button is down.
+    pub drag: Option<Drag>,
 }
 
 impl MissBrowser {
@@ -565,6 +573,9 @@ impl MissBrowser {
             scroll_from: 0.0,
             scroll_since: now_ns,
             filter_since: 0,
+            zoom: preview::Zoom::default(),
+            pointer: [-1.0; 2],
+            drag: None,
         }
     }
 
@@ -694,9 +705,32 @@ impl MissBrowser {
         motion: &super::ResultsMotion,
         now_ns: u64,
     ) -> Option<BrowserAction> {
+        let before = self.selected;
+        let action = self.take(input, misses, playable, layout, motion, now_ns);
+        // A zoomed picture follows the miss shown.
+        if self.selected != before
+            && self.zoom.zoom > preview::ZOOM_RANGE[0]
+            && let Some(miss) = misses.get(self.selected)
+        {
+            self.zoom.centre_on(miss.position);
+        }
+        action
+    }
+
+    fn take(
+        &mut self,
+        input: BrowserInput,
+        misses: &[MissEntry],
+        playable: [f64; 2],
+        layout: &BrowserLayout,
+        motion: &super::ResultsMotion,
+        now_ns: u64,
+    ) -> Option<BrowserAction> {
         if self.closing_since.is_some() {
             return None;
         }
+        let field = layout.field;
+        let zoomable = self.source.ready().is_some();
         match input {
             BrowserInput::Previous => self.step(misses, false, now_ns, motion),
             BrowserInput::Next => self.step(misses, true, now_ns, motion),
@@ -720,6 +754,7 @@ impl MissBrowser {
                     self.playback.scrubbing = false;
                     self.playback.anchor_ns = now_ns;
                 }
+                self.drag = None;
             }
             BrowserInput::Close => {
                 self.closing_since = Some(now_ns);
@@ -738,6 +773,13 @@ impl MissBrowser {
                     self.select(first, now_ns);
                 }
             }
+            // The wheel over the picture zooms about the pointer.
+            BrowserInput::Scroll(delta)
+                if zoomable && field.contains(self.pointer[0], self.pointer[1]) =>
+            {
+                let at = [self.pointer[0] - field.x, self.pointer[1] - field.y];
+                self.zoom.wheel(-delta, at, field.width, field.height);
+            }
             BrowserInput::Scroll(delta) => {
                 let count = self.listed(misses).count();
                 let most = count.saturating_sub(LIST_ROWS) as f32;
@@ -745,6 +787,24 @@ impl MissBrowser {
                 self.scroll_to(to, now_ns, motion);
             }
             BrowserInput::PointerMove { x, y } => {
+                self.pointer = [x, y];
+                match self.drag {
+                    Some(Drag::Speed) => {
+                        if let Some(span) = self.source.span() {
+                            let speed = preview::speed_at(layout.control(BrowserControl::Speed), x);
+                            self.playback.set_speed(speed, now_ns, span);
+                        }
+                    }
+                    Some(Drag::Pan { from, centre }) => {
+                        self.zoom.pan(
+                            centre,
+                            [x - from[0], y - from[1]],
+                            field.width,
+                            field.height,
+                        );
+                    }
+                    None => {}
+                }
                 self.hovered = BrowserControl::ALL
                     .into_iter()
                     .find(|c| layout.control(*c).contains(x, y));
@@ -776,6 +836,7 @@ impl MissBrowser {
                 }
             }
             BrowserInput::PointerPress { x, y } => {
+                self.pointer = [x, y];
                 if !layout.window.contains(x, y) {
                     self.closing_since = Some(now_ns);
                     return Some(BrowserAction::Closed);
@@ -791,15 +852,29 @@ impl MissBrowser {
                         BrowserControl::Close => BrowserInput::Close,
                         BrowserControl::WatchFrom => return Some(BrowserAction::WatchUnavailable),
                         BrowserControl::PlayPause => BrowserInput::Toggle,
-                        BrowserControl::Slow | BrowserControl::Half | BrowserControl::Full => {
-                            if let (Some(speed), Some(span)) = (control.speed(), self.source.span())
-                            {
+                        BrowserControl::Speed => {
+                            if let Some(span) = self.source.span() {
+                                let speed =
+                                    preview::speed_at(layout.control(BrowserControl::Speed), x);
                                 self.playback.set_speed(speed, now_ns, span);
+                                self.drag = Some(Drag::Speed);
                             }
                             return None;
                         }
+                        BrowserControl::Zoom => {
+                            self.zoom = preview::Zoom::default();
+                            return None;
+                        }
                     };
-                    return self.input(input, misses, playable, layout, motion, now_ns);
+                    return self.take(input, misses, playable, layout, motion, now_ns);
+                }
+                // A press on the zoomed picture drags it.
+                if zoomable && self.zoom.zoom > preview::ZOOM_RANGE[0] && field.contains(x, y) {
+                    self.drag = Some(Drag::Pan {
+                        from: [x, y],
+                        centre: self.zoom.centre,
+                    });
+                    return None;
                 }
                 if layout.scrub.contains(x, y)
                     && let Some(span) = self.source.span()

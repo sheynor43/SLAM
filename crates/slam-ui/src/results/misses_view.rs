@@ -62,8 +62,8 @@ pub struct BrowserLabels {
     pub ms: String,
     pub radii: String,
     pub px: String,
-    /// The preview's speeds, in [`preview::SPEEDS`] order (ADR-0249).
-    pub speeds: [String; 3],
+    /// A speed or a zoom: "{ARG1}.{ARG2}×", the whole part and the fraction (ADR-0249).
+    pub factor: String,
     /// Seconds from the miss: "{ARG1} s".
     pub seconds: String,
     /// While the preview is made.
@@ -129,7 +129,11 @@ pub struct BrowserView {
     windows: [Line; 7],
     watch: Line,
     notice: Line,
-    speeds: [Line; 3],
+    /// The speed's and the zoom's numbers, and the hundredth and tenth they show.
+    speed: Line,
+    speed_for: Option<(i64, u32)>,
+    zoom: Line,
+    zoom_for: Option<(i64, u32)>,
     status: [Line; 2],
     /// The preview's time, and the tenth of a second it shows.
     clock: Line,
@@ -169,7 +173,10 @@ impl BrowserView {
             windows: std::array::from_fn(|_| line()),
             watch: line(),
             notice: line(),
-            speeds: std::array::from_fn(|_| line()),
+            speed: line(),
+            speed_for: None,
+            zoom: line(),
+            zoom_for: None,
             status: std::array::from_fn(|_| line()),
             clock: line(),
             clock_for: None,
@@ -205,7 +212,7 @@ impl BrowserView {
             &self.clock,
         ]
         .into_iter()
-        .chain(&self.speeds)
+        .chain([&self.speed, &self.zoom])
         .chain(&self.status)
         .chain(&self.numbers)
         .chain(&self.fact_names)
@@ -256,11 +263,8 @@ impl BrowserView {
         self.notice.text.clear();
         self.notice.text.push_str(&l.unavailable);
         ts.lay_out_face(&mut self.notice, face(super::board::text(13.5) * s, semi));
-        for (line, label) in self.speeds.iter_mut().zip(&l.speeds) {
-            line.text.clear();
-            line.text.push_str(label);
-            ts.lay_out_face(line, face(super::board::text(13.5) * s, semi));
-        }
+        self.speed_for = None;
+        self.zoom_for = None;
         for (line, label) in self.status.iter_mut().zip([&l.loading, &l.cursor_only]) {
             line.text.clear();
             line.text.push_str(label);
@@ -479,6 +483,37 @@ impl BrowserView {
             .lay_out_face(&mut self.clock, face(super::board::text(14.0) * s, 650));
     }
 
+    /// Lays out the speed and the zoom when the hundredth or tenth they show changes.
+    fn lay_out_factors(&mut self, speed: f64, zoom: f32, s: f32) {
+        let hundredths = (speed * 100.0).round() as i64;
+        if self.speed_for != Some((hundredths, s.to_bits())) {
+            self.speed_for = Some((hundredths, s.to_bits()));
+            let (first, second) = &mut self.clock_parts;
+            first.clear();
+            second.clear();
+            let _ = write!(first, "{}", hundredths / 100);
+            let _ = write!(second, "{:02}", hundredths % 100);
+            fill_template(&mut self.speed.text, &self.labels.factor, first, second);
+            self.ts
+                .lay_out_face(&mut self.speed, face(super::board::text(14.0) * s, 650));
+            // The clock shares the parts: lay it out again.
+            self.clock_for = None;
+        }
+        let tenths = (zoom * 10.0).round() as i64;
+        if self.zoom_for != Some((tenths, s.to_bits())) {
+            self.zoom_for = Some((tenths, s.to_bits()));
+            let (first, second) = &mut self.clock_parts;
+            first.clear();
+            second.clear();
+            let _ = write!(first, "{}", tenths / 10);
+            let _ = write!(second, "{}", tenths % 10);
+            fill_template(&mut self.zoom.text, &self.labels.factor, first, second);
+            self.ts
+                .lay_out_face(&mut self.zoom, face(super::board::text(13.0) * s, 700));
+            self.clock_for = None;
+        }
+    }
+
     /// Writes the browser over the screen.
     #[allow(clippy::too_many_arguments)]
     pub fn push(
@@ -505,6 +540,7 @@ impl BrowserView {
         self.lay_out_list(detail, browser.filter, s);
         self.lay_out_shown(detail, browser.selected, s);
         let at = browser.preview_at(now_ns);
+        self.lay_out_factors(browser.playback.speed, browser.zoom.zoom, s);
         self.lay_out_clock(at, s);
         let mut pen = Pen {
             shapes,
@@ -784,7 +820,7 @@ impl BrowserView {
         ));
         pen.alpha = alpha * fresh;
         if browser.source.ready().is_some() {
-            self.push_preview(pen, layout, miss, at);
+            self.push_preview(pen, layout, browser, miss, at, now_ns);
         } else {
             self.push_diagram(pen, layout, browser, miss, detail, at, now_ns);
         }
@@ -797,8 +833,10 @@ impl BrowserView {
         &self,
         pen: &mut Pen<'_>,
         layout: &BrowserLayout,
+        browser: &MissBrowser,
         miss: &MissEntry,
         at: Option<f64>,
+        now_ns: u64,
     ) {
         let s = pen.s;
         let t = *pen.theme;
@@ -810,7 +848,7 @@ impl BrowserView {
             Color::WHITE,
             14.0,
         );
-        let (origin, scale) = preview::fit(field.width, field.height);
+        let (origin, scale) = browser.zoom.fit(field.width, field.height);
         let centre = [
             field.x + origin[0] + miss.position[0] * scale,
             field.y + origin[1] + miss.position[1] * scale,
@@ -839,6 +877,23 @@ impl BrowserView {
             };
             pen.rect(&r, faded(t.bg[2], 0.9), 6.0);
             pen.centred(&self.clock, r.centre(), faded(t.text, 0.9));
+        }
+        // Zoomed: the zoom in the corner; a press on it shows the whole playfield again.
+        if browser.zoom.zoom > preview::ZOOM_RANGE[0] {
+            let chip = layout.control(BrowserControl::Zoom);
+            let lit = browser.hover_amounts(now_ns, Theme::ns(t.results_hover_ms))
+                [BrowserControl::Zoom as usize];
+            pen.rect(&chip, mix(faded(t.bg[2], 0.9), t.bg[3], lit), 6.0);
+            let total = 14.0 * s + 6.0 * s + self.zoom.layout.width();
+            let x = chip.x + (chip.width - total) / 2.0;
+            let cy = chip.y + chip.height / 2.0;
+            pen.icon(
+                Icon::Search,
+                [x + 7.0 * s, cy],
+                14.0 * s,
+                faded(t.text, 0.85),
+            );
+            pen.left(&self.zoom, x + 20.0 * s, cy, faded(t.text, 0.9));
         }
     }
 
@@ -1108,22 +1163,37 @@ impl BrowserView {
             Icon::Play
         };
         pen.icon(icon, play.centre(), 16.0 * s, ink);
-        for (i, (control, label)) in BrowserControl::SPEEDS
-            .into_iter()
-            .zip(&self.speeds)
-            .enumerate()
-        {
-            let r = layout.control(control);
-            let chosen = browser.playback.speed == i;
-            let fill = if chosen {
-                faded(t.primary, 0.22)
-            } else {
-                mix(t.bg[2], t.bg[3], hover(control))
-            };
-            pen.rect(&r, fill, 10.0);
-            let colour = if chosen { t.primary } else { faded(ink, 0.75) };
-            pen.centred(label, r.centre(), colour);
-        }
+        // The speed slider with its number at its right.
+        let speed = layout.control(BrowserControl::Speed);
+        let scy = speed.y + speed.height / 2.0;
+        let fraction = preview::speed_fraction(browser.playback.speed);
+        let track = Rect {
+            x: speed.x,
+            y: scy - 2.0 * s,
+            width: speed.width,
+            height: 4.0 * s,
+        };
+        pen.rect(
+            &track,
+            mix(t.bg[2], t.bg[3], hover(BrowserControl::Speed)),
+            2.0,
+        );
+        pen.rect(
+            &Rect {
+                width: track.width * fraction,
+                ..track
+            },
+            faded(t.primary, if span.is_some() { 0.8 } else { 0.35 }),
+            2.0,
+        );
+        let knob = [speed.x + speed.width * fraction, scy];
+        let grow = if browser.drag == Some(super::misses::Drag::Speed) {
+            1.25
+        } else {
+            1.0 + 0.15 * hover(BrowserControl::Speed)
+        };
+        pen.dot(knob, 6.5 * s * grow, ink);
+        pen.left(&self.speed, speed.x + speed.width + 14.0 * s, scy, ink);
         let bar = layout.scrub;
         let cy = bar.y + bar.height / 2.0;
         let x_of = |ms: f64| bar.x + preview::bar_fraction(ms) * bar.width;

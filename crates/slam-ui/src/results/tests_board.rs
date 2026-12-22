@@ -403,3 +403,62 @@ fn the_screen_skips_its_entrance_on_a_press_then_opens_the_browser() {
         Some(super::ResultsAction::Back)
     );
 }
+
+#[test]
+fn the_preview_zooms_under_the_wheel_pans_and_takes_its_speed_from_the_slider() {
+    use super::preview::{PreviewSource, ZOOM_RANGE};
+    let theme = Theme::default();
+    let layout = BrowserLayout::new(1920.0, 1080.0, &theme);
+    let motion = super::ResultsMotion::from_theme(&theme);
+    let misses = kinds();
+    let playable = [0.0, 5000.0];
+    let mut browser = MissBrowser::open(0, 0);
+    browser.set_source(
+        PreviewSource::Ready {
+            id: 1,
+            span: [-2000.0, 2000.0],
+        },
+        0,
+    );
+    let input = |b: &mut MissBrowser, i| b.input(i, &misses, playable, &layout, &motion, 1);
+    // The wheel over the picture zooms in.
+    let [cx, cy] = layout.field.centre();
+    input(&mut browser, BrowserInput::PointerMove { x: cx, y: cy });
+    input(&mut browser, BrowserInput::Scroll(-2.0));
+    assert!(browser.zoom.zoom > ZOOM_RANGE[0]);
+    assert_eq!(browser.scroll, 0.0);
+    // A drag moves the zoomed picture.
+    let centre = browser.zoom.centre;
+    input(&mut browser, BrowserInput::PointerPress { x: cx, y: cy });
+    input(
+        &mut browser,
+        BrowserInput::PointerMove {
+            x: cx + 40.0,
+            y: cy,
+        },
+    );
+    input(&mut browser, BrowserInput::PointerRelease);
+    assert!(browser.zoom.centre[0] < centre[0]);
+    assert!(browser.drag.is_none());
+    // The chip shows the whole playfield again.
+    let chip = layout.control(BrowserControl::Zoom).centre();
+    input(
+        &mut browser,
+        BrowserInput::PointerPress {
+            x: chip[0],
+            y: chip[1],
+        },
+    );
+    assert_eq!(browser.zoom.zoom, ZOOM_RANGE[0]);
+    // The speed slider's right end is 2x.
+    let speed = layout.control(BrowserControl::Speed);
+    input(
+        &mut browser,
+        BrowserInput::PointerPress {
+            x: speed.x + speed.width - 0.5,
+            y: speed.y + speed.height / 2.0,
+        },
+    );
+    assert_eq!(browser.playback.speed, 2.0);
+    input(&mut browser, BrowserInput::PointerRelease);
+}

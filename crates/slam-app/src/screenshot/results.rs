@@ -49,6 +49,8 @@ struct Variant {
     /// The browser's preview drawn by the gameplay renderer from an Autoplay of a test
     /// beatmap (ADR-0249), at this many ms from its miss; `None`: the saved cursor plays.
     preview: Option<f64>,
+    /// The preview zoomed this much onto the miss.
+    zoom: f32,
 }
 
 const fn variant(name: &'static str, language: &'static str) -> Variant {
@@ -60,10 +62,11 @@ const fn variant(name: &'static str, language: &'static str) -> Variant {
         entrance_ms: None,
         notice: false,
         preview: None,
+        zoom: 1.0,
     }
 }
 
-const VARIANTS: [Variant; 8] = [
+const VARIANTS: [Variant; 9] = [
     variant("results", "en"),
     variant("results-ru", "ru"),
     Variant {
@@ -90,6 +93,12 @@ const VARIANTS: [Variant; 8] = [
         browser: Some(2),
         preview: Some(-180.0),
         ..variant("misses-preview", "ru")
+    },
+    Variant {
+        browser: Some(2),
+        preview: Some(-180.0),
+        zoom: 2.5,
+        ..variant("misses-zoom", "en")
     },
 ];
 
@@ -366,6 +375,7 @@ struct ShotPreview {
     extent: Extent,
     snapshot: Box<slam_play::PlaySnapshot>,
     now_ns: u64,
+    zoom: slam_ui::results::preview::Zoom,
 }
 
 /// The preview of `variant` at `at` ms from its miss: an Autoplay of a test beatmap from
@@ -444,6 +454,7 @@ fn shot_preview(
             extent,
             snapshot,
             now_ns,
+            zoom: slam_ui::results::preview::Zoom::default(),
         },
         span,
     ))
@@ -476,8 +487,15 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
     let mut detail = detail(variant.old);
     let mut preview = None;
     let mut source = None;
+    let mut zoom = slam_ui::results::preview::Zoom::default();
     if let (Some(selected), Some(at)) = (variant.browser, variant.preview) {
         let (shot, span) = shot_preview(device, size, &theme, selected, at, &mut detail)?;
+        let mut shot = shot;
+        if variant.zoom > 1.0 {
+            zoom.zoom = variant.zoom;
+            zoom.centre_on(detail.misses[selected].position);
+            shot.zoom = zoom;
+        }
         preview = Some(shot);
         source = Some((span, at));
     }
@@ -500,6 +518,7 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
                 );
                 browser.playback.playing = false;
                 browser.playback.anchor_ms = at;
+                browser.zoom = zoom;
             }
             None => {
                 // The saved cursor plays, stopped a little before the target.
@@ -576,8 +595,7 @@ impl State {
     fn draw(&mut self, device: &mut Gl, gpu: &mut Gpu, size: Extent) -> Result<(), String> {
         let (width, height) = (size.width as f32, size.height as f32);
         if let Some(p) = &mut self.preview {
-            let (origin, scale) =
-                slam_ui::results::preview::fit(p.extent.width as f32, p.extent.height as f32);
+            let (origin, scale) = p.zoom.fit(p.extent.width as f32, p.extent.height as f32);
             p.scene.draw_preview(
                 &mut p.gpu,
                 device,

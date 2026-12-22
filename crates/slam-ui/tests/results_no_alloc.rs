@@ -473,6 +473,9 @@ fn the_screen_b_and_its_miss_browser_push_without_allocating_once_warm() {
     ] {
         if let Some(browser) = &mut snapshot.browser {
             browser.set_source(source, 0);
+            // Zoomed and faster: the chip and the slider's number show.
+            browser.zoom.zoom = 2.0;
+            browser.playback.speed = 1.35;
         }
         frame(&snapshot, 2_000_000_000);
         frame(&snapshot, 2_016_000_000);

@@ -7303,9 +7303,12 @@ fn retire_preview<D: Device>(
     }
 }
 
-/// The miss preview the results on a layer of `snapshot` show, and where it is at
-/// `now_ns` (ms from the miss) (ADR-0249).
-fn shown_preview(snapshot: &ShellSnapshot, now_ns: u64) -> Option<(u64, f64)> {
+/// The miss preview the results on a layer of `snapshot` show, where it is at `now_ns`
+/// (ms from the miss) and how close (ADR-0249).
+fn shown_preview(
+    snapshot: &ShellSnapshot,
+    now_ns: u64,
+) -> Option<(u64, f64, slam_ui::results::preview::Zoom)> {
     snapshot
         .layers
         .iter()
@@ -7313,7 +7316,11 @@ fn shown_preview(snapshot: &ShellSnapshot, now_ns: u64) -> Option<(u64, f64)> {
         .find_map(|layer| match &layer.view {
             ScreenView::Results(results) => {
                 let browser = results.browser.as_ref()?;
-                Some((browser.source.ready()?, browser.preview_at(now_ns)?))
+                Some((
+                    browser.source.ready()?,
+                    browser.preview_at(now_ns)?,
+                    browser.zoom,
+                ))
             }
             _ => None,
         })
@@ -7474,10 +7481,10 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         }
         let shown = shown_preview(snapshot, info.wait.woke_ns);
         if let Some(held) = &mut self.preview {
-            let on_show = shown.is_some_and(|(id, _)| id == held.id);
+            let on_show = shown.is_some_and(|(id, ..)| id == held.id);
             held.shown |= on_show;
             // Another preview shows, or this one showed and went, or it never came to show.
-            let other = shown.is_some_and(|(id, _)| id != held.id);
+            let other = shown.is_some_and(|(id, ..)| id != held.id);
             let gone = held.shown && !on_show;
             let unwanted = !held.shown
                 && info.wait.woke_ns.saturating_sub(held.arrived_ns) >= 2 * SCENE_MAX_WAIT_NS;
@@ -7485,7 +7492,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 retire_preview(&mut self.preview, &mut self.scene_trash, &mut r.device);
             }
         }
-        if let (Some(held), Some((id, at))) = (&mut self.preview, shown)
+        if let (Some(held), Some((id, at, zoom))) = (&mut self.preview, shown)
             && held.id == id
         {
             let field = self
@@ -7529,8 +7536,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 }
                 held.last_at = at;
                 held.snapshot.restarts = held.snapshot.restarts.wrapping_add(held.rewinds);
-                let (origin, scale) =
-                    slam_ui::results::preview::fit(extent.width as f32, extent.height as f32);
+                let (origin, scale) = zoom.fit(extent.width as f32, extent.height as f32);
                 held.scene.draw_preview(
                     &mut held.gpu,
                     &mut r.device,
