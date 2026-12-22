@@ -113,9 +113,9 @@ fn the_skip_button_is_added_once() {
 fn unknown_components_are_kept_with_their_type_name() {
     let layout = converted_on(SkinBase::Argon, ARGON);
     // 12 global drawables (taiko's section is skipped) and the skip button; the file has no
-    // `osu` section, so Argon's combo and two meters come with it, as in lazer beside the
-    // two meters of its own.
-    assert_eq!(layout.gameplay.len(), 16);
+    // `osu` section, so Argon's leaderboard, combo, spectators and two meters come with it, as in lazer
+    // beside the two meters of its own.
+    assert_eq!(layout.gameplay.len(), 18);
     let meters = layout
         .gameplay
         .iter()
@@ -193,7 +193,7 @@ fn a_section_the_file_leaves_out_has_the_defaults() {
     // Lazer's migration of version 0 makes the ruleset's section from the global one.
     assert_eq!(kinds("[]"), all(&[]));
 
-    // Triangles has the combo in the global section: only its two meters are missing.
+    // Triangles has the combo in the global section: its leaderboard and two meters are missing.
     let only_global = r#"{"Version":1,"DrawableInfo":{"global":[]}}"#;
     let layout = converted_on(SkinBase::Triangles, only_global);
     let found: Vec<_> = layout
@@ -201,7 +201,41 @@ fn a_section_the_file_leaves_out_has_the_defaults() {
         .iter()
         .map(|e| e.component.clone())
         .collect();
-    assert_eq!(found, [K::HitErrorMeter, K::HitErrorMeter, K::SkipButton]);
+    let board = K::Unknown("osu.Game.Screens.Play.HUD.DrawableGameplayLeaderboard".into());
+    let spectators = K::Unknown("osu.Game.Screens.Play.HUD.SpectatorList".into());
+    let wanted = [
+        board,
+        spectators,
+        K::HitErrorMeter,
+        K::HitErrorMeter,
+        K::SkipButton,
+    ];
+    assert_eq!(found, wanted);
+}
+
+#[test]
+fn the_defaults_of_argon_and_triangles_have_their_own_looks() {
+    for (base, style) in [
+        (SkinBase::Argon, "argon"),
+        (SkinBase::Triangles, "triangles"),
+    ] {
+        let layout = converted_on(base, r#"{"Version":1,"DrawableInfo":{}}"#);
+        for kind in [
+            ComponentKind::Score,
+            ComponentKind::Accuracy,
+            ComponentKind::Combo,
+            ComponentKind::Health,
+            ComponentKind::KeyCounter,
+            ComponentKind::SongProgress,
+        ] {
+            let e = first(&layout, &kind);
+            assert_eq!(e.properties[STYLE], style, "{kind:?}");
+            // Its class is what lazer would write, and no place in a file is claimed.
+            let class = source_of(&e).unwrap();
+            assert_eq!(class.2, None);
+            assert_eq!(class_of(&e).unwrap().0, class.0);
+        }
+    }
 }
 
 #[test]

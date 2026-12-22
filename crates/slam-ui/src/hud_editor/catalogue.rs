@@ -20,16 +20,18 @@ pub enum Group {
     Counters,
     Scales,
     Shapes,
+    Player,
 }
 
 impl Group {
-    pub const ALL: [Group; 3] = [Group::Counters, Group::Scales, Group::Shapes];
+    pub const ALL: [Group; 4] = [Group::Counters, Group::Scales, Group::Shapes, Group::Player];
 
     pub(crate) fn key(self) -> &'static str {
         match self {
             Group::Counters => "hud-editor-group-counters",
             Group::Scales => "hud-editor-group-scales",
             Group::Shapes => "hud-editor-group-shapes",
+            Group::Player => "hud-editor-group-player",
         }
     }
 }
@@ -44,6 +46,8 @@ pub(crate) enum Sample {
     Meter,
     /// A disc with a cross.
     Aim,
+    /// A picture with a hill.
+    Image,
     Box,
 }
 
@@ -81,7 +85,7 @@ macro_rules! component {
 
 /// Every component that can be added, in the list's order. A kind with styles has its plain
 /// one before the styled.
-pub const CATALOGUE: [Component; 21] = [
+pub const CATALOGUE: [Component; 43] = [
     component!(
         Is::Kind("score"),
         Counters,
@@ -166,6 +170,97 @@ pub const CATALOGUE: [Component; 21] = [
         "text",
         Sample::Text("SS")
     ),
+    component!(
+        Is::Styled("score", "argon"),
+        Counters,
+        "score",
+        "argon",
+        Sample::Text("861958")
+    ),
+    component!(
+        Is::Styled("accuracy", "argon"),
+        Counters,
+        "accuracy",
+        "argon",
+        Sample::Text("95.14%")
+    ),
+    component!(
+        Is::Styled("combo", "argon"),
+        Counters,
+        "combo",
+        "argon",
+        Sample::Text("432x")
+    ),
+    component!(
+        Is::Styled("score", "triangles"),
+        Counters,
+        "score",
+        "triangles",
+        Sample::Text("861958")
+    ),
+    component!(
+        Is::Styled("accuracy", "triangles"),
+        Counters,
+        "accuracy",
+        "triangles",
+        Sample::Text("95.14%")
+    ),
+    component!(
+        Is::Styled("combo", "triangles"),
+        Counters,
+        "combo",
+        "triangles",
+        Sample::Text("432x")
+    ),
+    component!(
+        Is::Styled("pp_counter", "argon"),
+        Counters,
+        "pp",
+        "argon",
+        Sample::Text("312")
+    ),
+    component!(
+        Is::Styled("unstable_rate", "argon"),
+        Counters,
+        "unstable-rate",
+        "argon",
+        Sample::Text("112")
+    ),
+    component!(
+        Is::Styled("key_counter", "argon"),
+        Counters,
+        "keys",
+        "argon",
+        Sample::Text("K1 K2")
+    ),
+    component!(
+        Is::Styled("key_counter", "triangles"),
+        Counters,
+        "keys",
+        "triangles",
+        Sample::Text("K1 K2")
+    ),
+    component!(
+        Is::Class("osu.Game.Skinning.Components.ArgonJudgementCounterDisplay"),
+        Counters,
+        "judgements",
+        "argon",
+        Sample::Text("300 100 50")
+    ),
+    component!(
+        Is::Class("osu.Game.Skinning.LegacyRankDisplay"),
+        Counters,
+        "rank",
+        "skin",
+        Sample::Text("S")
+    ),
+    component!(
+        Is::Kind("mod_display"),
+        Counters,
+        "mods",
+        "icons",
+        Sample::Text("HD DT")
+    ),
     component!(Is::Kind("health"), Scales, "health", "skin", Sample::Bar),
     component!(
         Is::Kind("song_progress"),
@@ -179,6 +274,27 @@ pub const CATALOGUE: [Component; 21] = [
         Scales,
         "progress",
         "bar",
+        Sample::Bar
+    ),
+    component!(
+        Is::Styled("health", "argon"),
+        Scales,
+        "health",
+        "argon",
+        Sample::Bar
+    ),
+    component!(
+        Is::Styled("health", "triangles"),
+        Scales,
+        "health",
+        "triangles",
+        Sample::Bar
+    ),
+    component!(
+        Is::Styled("song_progress", "triangles"),
+        Scales,
+        "progress",
+        "triangles",
         Sample::Bar
     ),
     component!(
@@ -217,11 +333,53 @@ pub const CATALOGUE: [Component; 21] = [
         Sample::Box
     ),
     component!(
+        Is::Class("osu.Game.Skinning.SkinnableSprite"),
+        Shapes,
+        "sprite",
+        "file",
+        Sample::Image
+    ),
+    component!(
         Is::Kind("skip_button"),
         Shapes,
         "skip",
         "skin",
         Sample::Text(">>")
+    ),
+    component!(
+        Is::Class("osu.Game.Screens.Play.HUD.ArgonWedgePiece"),
+        Shapes,
+        "wedge",
+        "colour",
+        Sample::Box
+    ),
+    component!(
+        Is::Class("osu.Game.Skinning.Components.BigBlackBox"),
+        Shapes,
+        "black-box",
+        "test",
+        Sample::Box
+    ),
+    component!(
+        Is::Class("osu.Game.Skinning.Components.PlayerName"),
+        Player,
+        "player-name",
+        "text",
+        Sample::Text("Guest")
+    ),
+    component!(
+        Is::Class("osu.Game.Screens.Play.HUD.PlayerAvatar"),
+        Player,
+        "avatar",
+        "no-account",
+        Sample::Box
+    ),
+    component!(
+        Is::Class("osu.Game.Screens.Play.HUD.PlayerFlag"),
+        Player,
+        "flag",
+        "no-account",
+        Sample::Text("?")
     ),
 ];
 
@@ -266,10 +424,7 @@ fn undrawn_name_key(element: &LayoutElement) -> &'static str {
     match short(element.component.as_str()) {
         "DrawableGameplayLeaderboard" => "hud-editor-component-leaderboard",
         "SpectatorList" => "hud-editor-component-spectators",
-        "mod_display" => "hud-editor-component-mods",
-        "SkinnableSprite" => "hud-editor-component-sprite",
-        "ArgonWedgePiece" => "hud-editor-component-wedge",
-        "LegacyRankDisplay" => "hud-editor-component-legacy-rank",
+        "PlayerTeamFlag" => "hud-editor-component-team-flag",
         _ => "hud-editor-component-unknown",
     }
 }
@@ -311,17 +466,29 @@ fn kind_of(name: &str) -> ComponentKind {
         "unstable_rate" => K::UnstableRate,
         "key_counter" => K::KeyCounter,
         "pp_counter" => K::PpCounter,
+        "mod_display" => K::ModDisplay,
         _ => K::Unknown(name.to_owned()),
     }
+}
+
+/// The property of lazer's `SkinnableSprite` with the name of its image.
+pub const SPRITE_NAME: &str = "sprite_name";
+
+/// Whether `element` is an image: lazer's `SkinnableSprite`.
+pub fn is_image(element: &LayoutElement) -> bool {
+    short(element.component.as_str()) == "SkinnableSprite"
 }
 
 /// Whether `element` draws with sprites of the skin, which a layout can carry itself.
 pub fn has_skin_sprites(element: &LayoutElement) -> bool {
     use ComponentKind as K;
     match element.component {
-        K::Score | K::Accuracy | K::Combo | K::Health | K::KeyCounter | K::SkipButton => true,
-        K::PpCounter => style(element) != "text",
-        _ => false,
+        K::SkipButton => true,
+        // Lazer's own looks take nothing of the skin.
+        K::Score | K::Accuracy | K::Combo | K::Health | K::KeyCounter | K::PpCounter => {
+            style(element).is_empty()
+        }
+        _ => is_image(element),
     }
 }
 
@@ -369,6 +536,8 @@ pub(crate) enum Control {
     Flag(bool),
     Text(&'static str),
     Colour,
+    /// An image of the skin or a file of the player's.
+    Image,
 }
 
 /// One setting of a component.
@@ -454,9 +623,10 @@ const FLOWS: [Choice; 2] = [
     (Key("hud-editor-flow-horizontal"), Int(0)),
     (Key("hud-editor-flow-vertical"), Int(1)),
 ];
-const METER_STYLES: [Choice; 2] = [
+const METER_STYLES: [Choice; 3] = [
     (Key("hud-editor-meter-legacy"), Str("legacy")),
     (Key("hud-editor-meter-bar"), Str("bar")),
+    (Key("hud-editor-meter-colour"), Str("colour")),
 ];
 const MARKERS: [Choice; 3] = [
     (Key("hud-editor-marker-none"), Int(0)),
@@ -602,6 +772,124 @@ const AIM_METER: [Setting; 5] = [
         choice(&CROSSES, 1),
     ),
 ];
+const SHAPES: [Choice; 2] = [
+    (Key("hud-editor-shape-circle"), Int(0)),
+    (Key("hud-editor-shape-square"), Int(1)),
+];
+const COLOUR_METER: [Setting; 4] = [
+    METER[0],
+    setting(
+        "judgement_count",
+        "hud-editor-setting-count",
+        Control::Number {
+            min: 1.0,
+            max: 50.0,
+            step: 1.0,
+            default: 20.0,
+        },
+    ),
+    setting(
+        "judgement_spacing",
+        "hud-editor-setting-spacing",
+        Control::Number {
+            min: 0.0,
+            max: 10.0,
+            step: 0.1,
+            default: 2.0,
+        },
+    ),
+    setting(
+        "judgement_shape",
+        "hud-editor-setting-shape",
+        choice(&SHAPES, 0),
+    ),
+];
+const WIREFRAME: Setting = setting(
+    "wireframe_opacity",
+    "hud-editor-setting-wireframe",
+    Control::Number {
+        min: 0.0,
+        max: 1.0,
+        step: 0.01,
+        default: 0.25,
+    },
+);
+const SHOW_LABEL: Setting = setting(
+    "show_label",
+    "hud-editor-setting-label",
+    Control::Flag(true),
+);
+const ARGON: [Setting; 2] = [SHOW_LABEL, WIREFRAME];
+const ARGON_JUDGEMENTS: [Setting; 5] = [
+    SHOW_LABEL,
+    WIREFRAME,
+    JUDGEMENTS[0],
+    JUDGEMENTS[1],
+    JUDGEMENTS[3],
+];
+const RELATIVE: Setting = setting(
+    "use_relative_size",
+    "hud-editor-setting-relative",
+    Control::Flag(true),
+);
+const ARGON_HEALTH: [Setting; 2] = [
+    setting(
+        "bar_height",
+        "hud-editor-setting-bend",
+        Control::Number {
+            min: 0.0,
+            max: 64.0,
+            step: 1.0,
+            default: 20.0,
+        },
+    ),
+    RELATIVE,
+];
+const EXPANSIONS: [Choice; 3] = [
+    (Key("hud-editor-expand-hover"), Int(0)),
+    (Key("hud-editor-expand-always"), Int(1)),
+    (Key("hud-editor-expand-never"), Int(2)),
+];
+const MODS: [Setting; 3] = [
+    setting(
+        "show_extended_information",
+        "hud-editor-setting-extended",
+        Control::Flag(true),
+    ),
+    setting(
+        "expansion_mode_setting",
+        "hud-editor-setting-expansion",
+        choice(&EXPANSIONS, 0),
+    ),
+    setting("direction", "hud-editor-setting-flow", choice(&FLOWS, 0)),
+];
+const WEDGE: [Setting; 2] = [
+    setting(
+        "invert_shear",
+        "hud-editor-setting-invert",
+        Control::Flag(false),
+    ),
+    ACCENT,
+];
+const BLACK_BOX: [Setting; 2] = [
+    setting("text_spin", "hud-editor-setting-spin", Control::Flag(false)),
+    setting(
+        "box_alpha",
+        "hud-editor-opacity",
+        Control::Number {
+            min: 0.0,
+            max: 1.0,
+            step: 0.01,
+            default: 1.0,
+        },
+    ),
+];
+const NAME: [Setting; 4] = [FONT, TYPEFACE, WEIGHT, TEXT_COLOUR];
+const SPRITE: [Setting; 1] = [setting(
+    SPRITE_NAME,
+    "hud-editor-component-sprite",
+    Control::Image,
+)];
 const PROGRESS: [Setting; 3] = [
     setting("show_time", "hud-editor-setting-time", Control::Flag(true)),
     ACCENT,
@@ -632,10 +920,23 @@ pub(crate) fn settings_of(element: &LayoutElement) -> &'static [Setting] {
         (_, "BeatmapAttributeText") => &ATTRIBUTE,
         (_, "JudgementCounterDisplay") => &JUDGEMENTS,
         (_, "BoxElement") => &BOX,
+        (_, "SkinnableSprite") => &SPRITE,
         (_, "AimErrorMeter") => &AIM_METER,
         (_, "hit_error_meter") if style(element) == "bar" => &BAR_METER,
+        (_, "hit_error_meter") if style(element) == "colour" => &COLOUR_METER,
+        (_, "ArgonJudgementCounterDisplay") => &ARGON_JUDGEMENTS,
+        (_, "ArgonWedgePiece") => &WEDGE,
+        (_, "BigBlackBox") => &BLACK_BOX,
+        (_, "PlayerName") => &NAME,
+        (_, "PlayerAvatar") => &BOX[..1],
+        (_, "mod_display") => &MODS,
+        (Is::Styled("health", "argon"), _) => &ARGON_HEALTH,
+        (
+            Is::Styled("score" | "accuracy" | "combo" | "pp_counter" | "unstable_rate", "argon"),
+            _,
+        ) => &ARGON,
         (_, "hit_error_meter") => &METER,
-        (Is::Styled("song_progress", "argon"), _) => &PROGRESS,
+        (Is::Styled("song_progress", _), _) => &PROGRESS,
         (Is::Styled("pp_counter", "text"), _)
         | (
             _,

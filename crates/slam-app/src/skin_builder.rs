@@ -28,11 +28,25 @@ use crate::menu_cursor::{CursorShown, SkinImage, reached};
 use crate::skin_profiles;
 
 /// Previews the loader holds at most: the shown one and the candidate, each with one more
-/// on its way out.
-pub const MAX_BUILDER_TEXTURES: u32 = 8;
+/// on its way out, and the small pictures of the lists, twice as they change.
+pub const MAX_BUILDER_TEXTURES: u32 = 8 + 2 * MAX_THUMBS as u32;
 
-const RING: usize = 32;
+/// The most small pictures at once.
+pub const MAX_THUMBS: usize = 48;
+/// The most pixels of a side of one.
+const THUMB_SIDE: u32 = 128;
+
+const RING: usize = 128;
 const PARK: Duration = Duration::from_millis(100);
+
+/// What a small picture is of: `element` from `source` (`None` the base skin), as the open
+/// profile was at `epoch`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThumbKey {
+    pub element: &'static str,
+    pub source: Option<ElementSource>,
+    pub epoch: u32,
+}
 
 /// What the update thread asks for. Each carries what it needs, so the thread keeps no
 /// state the update thread does not know about besides its skin cache.
@@ -79,6 +93,8 @@ pub enum Request {
         element: &'static str,
         source: Option<Option<ElementSource>>,
     },
+    /// Small pictures; each is answered by a [`Reply::Thumb`].
+    Thumbs(Vec<ThumbKey>),
     /// The screen left: the skin cache goes.
     Close,
     /// A preview the draw thread no longer shows.
@@ -124,6 +140,8 @@ pub enum Reply {
     Saved(Option<String>),
     Now(Preview),
     Candidate(Preview),
+    /// A small picture, and the files its source itself has for the element.
+    Thumb(Box<(ThumbKey, Preview, Arc<str>)>),
     Failed(Failure),
 }
 
@@ -357,6 +375,37 @@ impl Worker {
         }
     }
 
+    /// The small picture of `key` and the source's own files for it.
+    fn thumb(&mut self, requests: &mut TextureRequests, key: &ThumbKey) -> (Preview, Arc<str>) {
+        let nothing = || (Preview::None, Arc::from(""));
+        let Some(def) = registry::element(key.element) else {
+            return nothing();
+        };
+        let mut files = String::new();
+        if let Some(source) = &key.source {
+            let skin = match self.source_skin(source) {
+                Some(None) => self.default_skin(),
+                Some(skin) => skin,
+                None => None,
+            };
+            files = skin.map_or_else(String::new, |skin| own_files(&skin, def));
+            if files.is_empty() {
+                return nothing();
+            }
+        }
+        let Some(chain) = self.chain(key.element, Some(key.source.clone())) else {
+            return nothing();
+        };
+        let preview = match preview_file(&chain, def) {
+            Some(PreviewFile::Image(path, scale)) => {
+                small_image(requests, &path, scale).map_or(Preview::None, Preview::Image)
+            }
+            Some(PreviewFile::Sample(path)) => Preview::Sample(path),
+            None => Preview::None,
+        };
+        (preview, files.into())
+    }
+
     fn files_available(&self) -> bool {
         match (&self.state.open, self.shown.and_then(registry::element)) {
             (Some((name, _)), Some(def)) => {
@@ -516,6 +565,8 @@ impl Worker {
                 };
                 return Some(Reply::Candidate(preview));
             }
+            // Answered one by one in [`run`].
+            Request::Thumbs(_) => return None,
             Request::Close => {
                 self.skins.clear();
                 self.files = None;
@@ -530,6 +581,72 @@ impl Worker {
         }
         Some(Reply::State(Box::new(self.state.clone())))
     }
+}
+
+/// The most file names told of an element.
+const MAX_FILES: usize = 4;
+
+/// The names of the files `skin` itself has for `element`, and whether any is `@2x`.
+fn own_files(skin: &Skin, element: &ElementDef) -> String {
+    let mut names: Vec<String> = Vec::new();
+    let mut dense = false;
+    for texture in element.textures {
+        let name = match texture.glyphs {
+            Some(_) => match texture.expand(&skin.font_prefixes()).into_iter().next() {
+                Some(name) => name,
+                None => continue,
+            },
+            None => texture.name.to_owned(),
+        };
+        let options = AnimationOptions {
+            animatable: texture.animation.is_some(),
+            separator: texture.animation.unwrap_or(""),
+            ..AnimationOptions::default()
+        };
+        let first = skin
+            .animation(&name, options)
+            .and_then(|a| a.frames.into_iter().next());
+        if let Some(file) = first {
+            dense |= file.scale == 2.0;
+            names.push(name);
+        }
+    }
+    for sample in element.samples {
+        if skin.sample(sample.name).is_some() {
+            names.push(sample.name.to_owned());
+        }
+    }
+    let more = names.len().saturating_sub(MAX_FILES);
+    names.truncate(MAX_FILES);
+    let mut text = names.join(", ");
+    if more > 0 {
+        text.push_str(&format!(" +{more}"));
+    }
+    if dense {
+        text.push_str(" · @2x");
+    }
+    text
+}
+
+/// The image at `path` made small enough for a list.
+fn small_image(requests: &mut TextureRequests, path: &Path, scale: f32) -> Option<SkinImage> {
+    let bytes = std::fs::read(path).ok()?;
+    let limits = slam_render::image::ImageLimits::default();
+    let image = slam_render::image::decode_image(&bytes, limits).ok()?;
+    let (w, h) = (image.size.width, image.size.height);
+    let most = w.max(h).max(1);
+    let (image, scale) = if most > THUMB_SIDE {
+        let side = |v: u32| (v * THUMB_SIDE / most).max(1);
+        let small = crate::thumbnails::make::downscale(&image, (0, 0, w, h), side(w), side(h));
+        (small, 1.0)
+    } else {
+        (image, scale)
+    };
+    let handle = requests
+        .load_pixels(image, TextureKind::Standalone)
+        .inspect_err(|e| tracing::warn!("skin builder: {}: {}", path.display(), e.reason))
+        .ok()?;
+    Some(SkinImage { handle, scale })
 }
 
 fn read_image(requests: &mut TextureRequests, path: &Path, scale: f32) -> Option<SkinImage> {
@@ -552,6 +669,19 @@ fn run(
     let mut worker = Worker::new();
     loop {
         while let Ok(request) = commands.pop() {
+            if let Request::Thumbs(keys) = request {
+                for key in keys {
+                    let (preview, files) = worker.thumb(&mut requests, &key);
+                    let handle = preview.handle();
+                    let reply = Reply::Thumb(Box::new((key, preview, files)));
+                    if replies.push(reply).is_err()
+                        && let Some(handle) = handle
+                    {
+                        let _ = requests.release(handle);
+                    }
+                }
+                continue;
+            }
             let reply = worker.handle(&mut requests, request);
             dropdowns.follow(&worker.state.profiles);
             let Some(reply) = reply else {

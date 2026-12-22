@@ -72,6 +72,10 @@ pub(crate) enum Command {
     Aspect(Aspect),
     Skin(usize),
     Option(u8, u8),
+    /// The image at this place of the skin's.
+    Image(u16),
+    /// A file of the player's.
+    PickImage,
     Sub(SubKind),
 }
 
@@ -239,6 +243,22 @@ pub(crate) fn entries(snapshot: &Snapshot, kind: MenuKind) -> Vec<Entry> {
             let Some(setting) = settings_of(element).get(usize::from(at)) else {
                 return Vec::new();
             };
+            if let Control::Image = setting.control {
+                let chosen = element
+                    .properties
+                    .get(setting.key)
+                    .and_then(|v| v.as_str())
+                    .filter(|_| element.sprite.is_none());
+                let mut out = vec![entry("hud-editor-image-pick", C::PickImage)];
+                out.extend(snapshot.images.iter().enumerate().map(|(i, name)| {
+                    let mut e = entry("hud-editor-image-pick", C::Image(i as u16))
+                        .marked(chosen == Some(&**name));
+                    e.text = Text::Name(name.clone());
+                    e.separated = i == 0;
+                    e
+                }));
+                return out;
+            }
             let Control::Choice { options, .. } = setting.control else {
                 return Vec::new();
             };

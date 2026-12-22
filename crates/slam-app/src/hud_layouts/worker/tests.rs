@@ -264,6 +264,7 @@ fn the_editor_saves_over_its_layout_in_a_new_one_and_in_a_new_skin() {
             name: name.into(),
             elements: elements.clone(),
             skin: from.clone(),
+            folders: Vec::new(),
         })
     };
     let Reply::Saved(Saved::Layout { id: made, .. }) = handle(&store, new("Edited")) else {
@@ -294,10 +295,12 @@ fn the_editor_saves_over_its_layout_in_a_new_one_and_in_a_new_skin() {
     assert_eq!(handle(&store, over), Reply::SaveFailed);
     // A new skin has everything of the old one, which stays as it was.
     let copy = Request::Save(Save::NewSkin {
+        id: id("builtin:stable"),
         dir: Some(skin.clone()),
         root: root.join("Skins"),
         name: "Mine 2".into(),
         elements,
+        folders: Vec::new(),
     });
     let reply = handle(&store, copy.clone());
     assert!(matches!(&reply, Reply::Saved(Saved::NewSkin { name, .. }) if name == "Mine 2"));

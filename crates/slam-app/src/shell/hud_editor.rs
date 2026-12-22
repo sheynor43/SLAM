@@ -66,6 +66,8 @@ pub struct EditorSide {
     /// What was copied, with the layout and the skin it is of: it outlives the editor, so
     /// that elements can be taken to another layout or skin, as in lazer.
     clipboard: Option<Clipboard>,
+    /// The element the player is choosing a file for.
+    picking: Option<u32>,
 }
 
 #[derive(Debug)]
@@ -73,6 +75,15 @@ struct Clipboard {
     id: LayoutId,
     skin: SkinRef,
     elements: Vec<LayoutElement>,
+}
+
+/// Whether the file at `path` is an image the editor takes.
+fn is_image_file(path: &std::path::Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["png", "jpg", "jpeg"]
+            .iter()
+            .any(|i| e.eq_ignore_ascii_case(i))
+    })
 }
 
 /// `elements` for another layout: without the sprites and the places of their own.
@@ -266,6 +277,73 @@ impl ShellState {
         };
         self.navigate_screens(Nav::Push(AppScreen::HudEditor(Box::new(screen))), now_ns);
         self.lay_out_editor();
+        self.ask_images();
+    }
+
+    /// Asks for the images of the shown skin.
+    fn ask_images(&self) {
+        self.layouts_link.send(Request::Images(self.skin_ref()));
+    }
+
+    /// The layouts thread listed the images of `skin`.
+    pub(super) fn editor_images(&mut self, skin: &SkinRef, names: Vec<String>) {
+        if *skin != self.skin_ref() {
+            return;
+        }
+        if let AppScreen::HudEditor(screen) = self.stack.top_mut() {
+            screen.set_images(names.into_iter().map(String::into_boxed_str).collect());
+        }
+    }
+
+    /// The layouts thread copied the player's image into `folder` of layout `id`.
+    pub(super) fn editor_image_added(
+        &mut self,
+        id: &LayoutId,
+        number: Option<u32>,
+        at: Option<[f32; 2]>,
+        folder: String,
+        name: &str,
+    ) {
+        if self.editor.id.as_ref() == Some(id)
+            && let AppScreen::HudEditor(screen) = self.stack.top_mut()
+        {
+            screen.show_image(number, at, folder, name);
+        }
+    }
+
+    /// An image dropped on the open editor becomes a new element under the pointer; whether
+    /// the editor took the file.
+    pub(super) fn editor_drop(&mut self, path: &std::path::Path) -> bool {
+        let (AppScreen::HudEditor(screen), true) = (self.stack.top(), is_image_file(path)) else {
+            return false;
+        };
+        if let Some(id) = &self.editor.id {
+            let layout = self.editor.layout.as_ref();
+            self.layouts_link.send(Request::AddImage {
+                id: id.clone(),
+                file: path.to_path_buf(),
+                number: None,
+                at: layout.and_then(|layout| screen.pointer_on_canvas(layout)),
+            });
+        }
+        true
+    }
+
+    /// Takes the file chosen for an image.
+    fn take_picked_image(&mut self) {
+        let Some((_, picked)) = &self.layouts.pick_image else {
+            return;
+        };
+        while let Ok(file) = picked.try_recv() {
+            if let (Some(id), Some(number)) = (&self.editor.id, self.editor.picking.take()) {
+                self.layouts_link.send(Request::AddImage {
+                    id: id.clone(),
+                    file,
+                    number: Some(number),
+                    at: None,
+                });
+            }
+        }
     }
 
     /// Lays the editor out when what it shows, the window or the theme changed. Allocates
@@ -406,6 +484,23 @@ impl ShellState {
                     screen.set_skins(skins, shown);
                 }
                 self.editor.of = None;
+                self.ask_images();
+            }
+            EditorEvent::PickImage => {
+                let AppScreen::HudEditor(screen) = self.stack.top() else {
+                    return;
+                };
+                let doc = screen.document();
+                self.editor.picking = doc.selected().first().map(|&i| doc.id(i));
+                if let Some((pick, _)) = &self.layouts.pick_image {
+                    pick();
+                }
+            }
+            // An own layout keeps its images itself.
+            EditorEvent::ImageChosen => {
+                if self.editor.id.as_ref().is_some_and(|id| !id.is_builtin()) {
+                    self.editor_event(EditorEvent::Sprites { own: true }, now_ns);
+                }
             }
             EditorEvent::Seek(ms) => {
                 self.editor.held_ms = Some(ms);
@@ -470,19 +565,28 @@ impl ShellState {
     }
 
     /// Copies the own sprites of the elements just pasted from another layout into this one.
-    /// A built-in layout has no place for them: the skin's show there.
     fn bring_sprites(&mut self) {
         let (AppScreen::HudEditor(screen), Some(id), Some(clipboard)) =
             (self.stack.top(), &self.editor.id, &self.editor.clipboard)
         else {
             return;
         };
-        if id.is_builtin() {
-            return;
-        }
         let doc = screen.document();
         for (&index, element) in doc.selected().iter().zip(&clipboard.elements) {
-            if let Some(folder) = &element.sprite {
+            let image = slam_play::hud::is_sprite(&element.component);
+            // A built-in layout has no place for other sprites: the skin's show there.
+            if id.is_builtin() && !image {
+                continue;
+            }
+            if element.sprite.is_none() && image {
+                // The other skin may not have it.
+                self.layouts_link.send(Request::BringImage {
+                    id: id.clone(),
+                    number: doc.id(index),
+                    element: Box::new(element.clone()),
+                    skin: clipboard.skin.clone(),
+                });
+            } else if let Some(folder) = &element.sprite {
                 self.layouts_link.send(Request::CopySprites {
                     id: id.clone(),
                     number: doc.id(index),
@@ -503,10 +607,10 @@ impl ShellState {
         }
     }
 
-    /// The folder of the edited layout's own sprites; `None` for a built-in one.
+    /// The folder of the edited layout's own sprites.
     fn edited_sprites(&self) -> Option<PathBuf> {
         let store = self.layouts_store.as_ref()?;
-        store.sprites_dir(self.editor.id.as_ref()?)
+        Some(store.edit_dir(self.editor.id.as_ref()?))
     }
 
     fn save_edited(&mut self, to: SaveTo) {
@@ -520,6 +624,7 @@ impl ShellState {
             self.editor_refused(SaveProblem::NotDrawn);
             return;
         }
+        let folders = screen.document().sprite_folders();
         let skin = self.edited_skin();
         let skins = self
             .settings
@@ -534,16 +639,20 @@ impl ShellState {
                 name,
                 elements,
                 skin,
+                folders,
             }),
             SaveTo::Skin => skin.dir.map(|dir| Save::Skin {
+                id,
                 dir,
                 elements: detached(screen),
             }),
             SaveTo::NewSkin(name) => skins.map(|root| Save::NewSkin {
+                id,
                 dir: skin.dir,
                 root,
                 name,
                 elements: detached(screen),
+                folders,
             }),
         };
         match save {
@@ -630,6 +739,7 @@ impl ShellState {
         if let Some(event) = event {
             self.editor_event(event, now_ns);
         }
+        self.take_picked_image();
         self.follow_edited(now_ns);
         self.lay_out_editor();
     }
@@ -683,7 +793,7 @@ impl ShellState {
             let store = self.layouts_store.as_ref();
             let sprites = store
                 .zip(editor.id.as_ref())
-                .and_then(|(store, id)| store.sprites_dir(id));
+                .map(|(store, id)| store.edit_dir(id));
             let options = options.unwrap_or_else(|| match self.layouts.preview.asked() {
                 Some(job) => job.options.clone(),
                 None => crate::shell::play_options(&self.settings),

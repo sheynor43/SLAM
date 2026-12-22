@@ -10,6 +10,7 @@
 use serde_json::Value;
 use slam_render::sprite::Affine;
 
+use super::catalogue::{SPRITE_NAME, is_image};
 use crate::hud_layout::{Anchor, LayoutElement, unit_scale};
 use crate::menu::Rect;
 
@@ -522,6 +523,34 @@ impl Document {
         }
     }
 
+    /// Shows the skin's image `name` in the selected images, as one step of undo.
+    pub fn set_image(&mut self, name: &str) {
+        self.each(|doc, i| {
+            let element = &mut doc.elements[i];
+            if is_image(element) {
+                element.sprite = None;
+                element
+                    .properties
+                    .insert(SPRITE_NAME.to_owned(), name.into());
+            }
+        });
+    }
+
+    /// Shows the image `name` of the layout's `folder` in the element with this
+    /// [`Self::id`].
+    pub fn set_own_image(&mut self, id: u32, folder: String, name: &str) {
+        let Some(index) = self.ids.iter().position(|&i| i == id) else {
+            return;
+        };
+        self.end_drag();
+        let element = &mut self.elements[index];
+        element.sprite = Some(folder);
+        element
+            .properties
+            .insert(SPRITE_NAME.to_owned(), name.into());
+        self.commit();
+    }
+
     /// Every element's [`Self::id`], in order.
     pub fn ids(&self) -> &[u32] {
         &self.ids
@@ -551,6 +580,12 @@ impl Document {
                 // Only a folder the save made: one the player chose or took away stays so.
                 if new.sprite != sent.sprite && element.sprite == sent.sprite {
                     element.sprite.clone_from(&new.sprite);
+                    // An image has the name it got in the skin.
+                    if let Some(name) = new.properties.get(SPRITE_NAME) {
+                        element
+                            .properties
+                            .insert(SPRITE_NAME.to_owned(), name.clone());
+                    }
                 }
                 element.extra.clone_from(&new.extra);
             }
@@ -644,19 +679,7 @@ impl Document {
     /// Lazer's closest anchor: the third of the canvas the origin is in, and the point of
     /// the element nearest to that corner of its upright box.
     fn apply_closest(&mut self, index: usize) {
-        let at = self.origin(index);
-        let third = |v: f32| {
-            if v >= 2.0 / 3.0 {
-                2
-            } else if v >= 1.0 / 3.0 {
-                1
-            } else {
-                0
-            }
-        };
-        let x = third(at[0] / self.canvas.width);
-        let y = third(at[1] / self.canvas.height);
-        let closest = ANCHORS[3 * y + x];
+        let closest = self.closest_anchor(index);
         if self.elements[index].anchor != closest {
             self.change_anchor(index, closest);
         }
@@ -680,6 +703,23 @@ impl Document {
         if self.elements[index].origin != best {
             self.change_origin(index, best);
         }
+    }
+
+    /// The anchor of the third of the canvas the element's origin is in.
+    fn closest_anchor(&self, index: usize) -> Anchor {
+        let at = self.origin(index);
+        let third = |v: f32| {
+            if v >= 2.0 / 3.0 {
+                2
+            } else if v >= 1.0 / 3.0 {
+                1
+            } else {
+                0
+            }
+        };
+        let x = third(at[0] / self.canvas.width);
+        let y = third(at[1] / self.canvas.height);
+        ANCHORS[3 * y + x]
     }
 
     // ---- Dragging: begin, any number of steps from where it began, end. ----
@@ -1048,6 +1088,23 @@ impl Document {
         }
     }
 
+    /// Every sprite folder that undo, redo or a paste may bring back.
+    pub fn sprite_folders(&self) -> Vec<String> {
+        let clipboard: &[LayoutElement] = match self.clipboard_foreign {
+            true => &[],
+            false => &self.clipboard,
+        };
+        let states = self.states.iter().flatten();
+        let mut folders: Vec<String> = states
+            .chain(&self.elements)
+            .chain(clipboard)
+            .filter_map(|e| e.sprite.clone())
+            .collect();
+        folders.sort_unstable();
+        folders.dedup();
+        folders
+    }
+
     /// What was copied, and whether it came from another layout.
     pub fn clipboard(&self) -> (&[LayoutElement], bool) {
         (&self.clipboard, self.clipboard_foreign)
@@ -1090,6 +1147,28 @@ impl Document {
             self.copy();
             self.paste();
         }
+    }
+
+    /// Adds `element` with its middle at `at`, or in the middle of the canvas, following the
+    /// closest anchor, and selects it.
+    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Overlays/SkinEditor/SkinEditor.cs (Import)
+    pub fn add_at(&mut self, mut element: LayoutElement, at: Option<[f32; 2]>) {
+        self.end_drag();
+        element.anchor = Anchor::TopLeft;
+        element.origin = Anchor::Centre;
+        element.attach = None;
+        self.push(element);
+        let index = self.elements.len() - 1;
+        self.selected = vec![index];
+        let middle = [self.canvas.width / 2.0, self.canvas.height / 2.0];
+        self.place(index, at.unwrap_or(middle));
+        // Its size is not known yet: the origin stays in its middle.
+        let closest = self.closest_anchor(index);
+        self.change_anchor(index, closest);
+        self.elements[index]
+            .properties
+            .insert(FIXED_ANCHOR.to_owned(), Value::Bool(false));
+        self.commit();
     }
 
     /// Adds `element` where lazer's editor puts a new component, the middle of the canvas,

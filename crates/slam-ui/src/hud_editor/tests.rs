@@ -745,3 +745,26 @@ fn an_attached_element_that_was_moved_goes_back_on_undo() {
     assert!(bed.screen.structure() > moved);
     assert_eq!(bed.selected(), [1]);
 }
+
+#[test]
+fn an_image_of_the_skin_is_chosen_from_a_long_list() {
+    let mut elements = three();
+    elements.push(element(find("-sprite"), [500.0, 100.0]));
+    let mut bed = Bed::new(Source::Own);
+    bed = Bed::at(Source::Own, elements, bed.size, Theme::default(), "en");
+    let names: Vec<Box<str>> = (0..600)
+        .map(|i| format!("image-{i:03}.png").into())
+        .collect();
+    bed.screen.set_images(names.into());
+    let at = bed.middle(3);
+    bed.down(at, PointerButton::Left);
+    bed.up();
+    bed.click(Id::Choice(0));
+    assert_eq!(bed.click(Id::Entry(0)), Some(EditorEvent::PickImage));
+    bed.click(Id::Choice(0));
+    // Past the end of a short list's numbers too.
+    let (theme, now) = (bed.theme, bed.now);
+    let event = bed.screen.click(Id::Entry(600), &theme, now);
+    assert_eq!(event, Some(EditorEvent::ImageChosen));
+    assert_eq!(bed.elements()[3].properties["sprite_name"], "image-599.png");
+}

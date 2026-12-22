@@ -27,6 +27,12 @@ const FALLBACK: &str = "builtin:stable";
 /// The layout that follows the skin's own one (ADR-0252).
 const FROM_SKIN: &str = "builtin:skin";
 
+/// What asks for an image file, and where the file chosen comes.
+type ImagePicker = (
+    Box<dyn Fn() + Send>,
+    std::sync::mpsc::Receiver<std::path::PathBuf>,
+);
+
 /// The update side's view of the layouts: the last list from the thread.
 #[derive(Default)]
 pub struct LayoutsSide {
@@ -58,6 +64,8 @@ pub struct LayoutsSide {
     /// What the last job was made of besides the lists: the skin's files and the scales.
     preview_of: Option<(u64, u32, u32)>,
     /// Asks the player for a `.slamhud` file; `None` without a window.
+    /// Asks for an image file for the editor; what was chosen.
+    pub(super) pick_image: Option<ImagePicker>,
     pick_file: Option<Box<dyn Fn() + Send>>,
 }
 
@@ -88,6 +96,17 @@ impl ShellState {
     /// and imports it as if dropped on the window.
     pub fn with_layout_picker(mut self, pick: Box<dyn Fn() + Send>) -> ShellState {
         self.layouts.pick_file = Some(pick);
+        self
+    }
+
+    /// A shell whose layout editor calls `pick` to ask for an image; the file chosen comes
+    /// through `picked`.
+    pub fn with_image_picker(
+        mut self,
+        pick: Box<dyn Fn() + Send>,
+        picked: std::sync::mpsc::Receiver<std::path::PathBuf>,
+    ) -> ShellState {
+        self.layouts.pick_image = Some((pick, picked));
         self
     }
 
@@ -241,6 +260,11 @@ impl ShellState {
         if matches!(self.stack.top(), AppScreen::HudEditor(_)) {
             // The editor has the picture now; back here it is asked for anew.
             self.layouts.preview_of = None;
+            return;
+        }
+        if matches!(self.stack.top(), AppScreen::SkinBuilder(_)) {
+            self.layouts.preview_of = None;
+            self.follow_builder_picture();
             return;
         }
         if !matches!(self.stack.top(), AppScreen::HudLayouts(_)) {
@@ -626,6 +650,14 @@ impl ShellState {
                         screen.action_failed();
                     }
                 }
+                Reply::Images { skin, names } => self.editor_images(&skin, names),
+                Reply::ImageAdded {
+                    id,
+                    number,
+                    at,
+                    folder,
+                    name,
+                } => self.editor_image_added(&id, number, at, folder, &name),
                 Reply::Brought { id, number, folder } => {
                     self.editor_brought(&id, number, folder);
                 }

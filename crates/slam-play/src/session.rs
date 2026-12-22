@@ -41,6 +41,7 @@ use crate::auto::{AutoInput, AutoMode};
 use crate::circles::{
     CircleTextures, HitCircles, LiveCircles, OBJECT_SIZE, PieceTextures, SkinSprite,
 };
+use crate::colour_hit_error::{Judged, JudgedRing};
 use crate::combo_burst::{ComboBurstTextures, ComboBursts};
 use crate::cursor::{
     CursorFrame, CursorPath, CursorSkinConfig, CursorSources, CursorTextures, CursorView,
@@ -52,7 +53,9 @@ use crate::gameplay_sounds::{GameplaySounds, VoiceSink};
 use crate::health_bar::{HealthTextures, MAX_FILL_FRAMES, MarkerTextures};
 use crate::hit_error::{HitErrorRing, HitErrorTargets, MeterTextures, disc_image, gradient_image};
 use crate::hotkeys::{GlobalAction, Hotkeys};
-use crate::hud::{HudTextures, MAX_SKIP_FRAMES, SkipTextures};
+use crate::hud::{
+    HudTextures, MAX_HUD_SPRITES, MAX_SKIP_FRAMES, RANK_NAMES, RANKS, SkipTextures, is_sprite,
+};
 use crate::input::{ClockTime, GameTime, Input, LiveInput, MAX_LIVE_STEP_EVENTS};
 use crate::judgements::{
     JudgementRing, JudgementTextures, JudgementView, MAX_JUDGEMENT_FRAMES, PIECE_SLOTS, PieceKind,
@@ -482,6 +485,8 @@ pub struct PlaySnapshot {
     pub hit_errors: HitErrorRing,
     /// Where the circles were hit, for the aim meter.
     pub aim_errors: AimErrorRing,
+    /// The scored judgements, for the colour meter.
+    pub judged: JudgedRing,
     /// Whether the intro can be skipped now.
     pub skip_available: bool,
     /// Engine time the player's skip was pressed while its dip runs (ADR-0160).
@@ -554,6 +559,7 @@ impl Default for PlaySnapshot {
             judgements: JudgementRing::default(),
             hit_errors: HitErrorRing::default(),
             aim_errors: AimErrorRing::default(),
+            judged: JudgedRing::default(),
             skip_available: false,
             skip_dip_ns: None,
             skip_progress: 0.0,
@@ -694,6 +700,7 @@ pub struct PlaySession {
     /// The judgements the meter showed, for the draw side; kept across restarts.
     hit_errors: HitErrorRing,
     aim_targets: AimErrorTargets,
+    judged: JudgedRing,
     aim_errors: AimErrorRing,
     /// The hit errors the play counts, for the results (ADR-0074).
     hit_events: HitEvents,
@@ -916,6 +923,7 @@ impl PlaySession {
             aim_targets: AimErrorTargets::new(beatmap),
             hit_errors: HitErrorRing::default(),
             aim_errors: AimErrorRing::default(),
+            judged: JudgedRing::default(),
             hit_events: HitEvents::new(beatmap, mods.true_gameplay_rate()),
             attempt_trace,
             health,
@@ -1616,6 +1624,9 @@ impl PlaySession {
             if let Some(error) = self.hit_error_targets.error(judgement) {
                 self.hit_errors.push(error);
             }
+            if let Some(judged) = Judged::of(judgement) {
+                self.judged.push(judged);
+            }
             let press = self.rules.closest_press(judgement.object.index);
             if let Some(error) = self
                 .aim_targets
@@ -2107,6 +2118,7 @@ impl PlaySession {
         self.shakes.clear();
         self.hit_errors.restart();
         self.aim_errors.restart();
+        self.judged.restart();
         self.aim_targets.restart();
         self.hit_events.restart();
         self.failed_at = None;
@@ -2224,6 +2236,7 @@ impl PlaySession {
         snapshot.combo_bursts = self.sounds.combo_bursts();
         snapshot.hit_errors.clone_from(&self.hit_errors);
         snapshot.aim_errors.clone_from(&self.aim_errors);
+        snapshot.judged.clone_from(&self.judged);
         snapshot.circles.clear();
         snapshot.sliders.clear();
         snapshot.spinners.clear();
@@ -2292,6 +2305,7 @@ impl PlaySession {
         snapshot.combo_bursts = self.sounds.combo_bursts();
         snapshot.hit_errors.clone_from(&self.hit_errors);
         snapshot.aim_errors.clone_from(&self.aim_errors);
+        snapshot.judged.clone_from(&self.judged);
         snapshot.circles.capture(&self.rules);
         snapshot.sliders.capture(&self.rules);
         snapshot.spinners.capture(&self.rules, &self.spm);
@@ -3358,6 +3372,9 @@ struct HudRequests {
     combo: Option<FontRequests>,
     combo_overlap: f32,
     health: HealthRequests,
+    sprites: Vec<Option<Requested>>,
+    /// `ranking-X-small` and the others, by [`ScoreRank`].
+    ranks: [Option<Requested>; RANKS],
 }
 
 /// The `skin.ini` key of a layout's sprite folder that holds all its element had when it was
@@ -3407,9 +3424,16 @@ pub struct HudLayers {
     health: Option<Skin>,
     keys: Option<Skin>,
     skip: Option<Skin>,
+    /// The names of the layout's images ([`is_sprite`]), each with its own folder, if any.
+    sprites: Vec<(String, Option<Skin>)>,
 }
 
 impl HudLayers {
+    /// Adds the next image of the layout: `name` in the folder `own`, or in the skin.
+    pub fn add_sprite(&mut self, name: String, own: Option<Skin>) {
+        self.sprites.push((name, own));
+    }
+
     /// Whether elements of `kind` draw skin textures that a sprite folder can replace.
     pub fn takes(kind: &ComponentKind) -> bool {
         matches!(
@@ -3421,7 +3445,7 @@ impl HudLayers {
                 | ComponentKind::Health
                 | ComponentKind::KeyCounter
                 | ComponentKind::SkipButton
-        )
+        ) || is_sprite(kind)
     }
 
     /// Gives elements of `kind` the folder `skin` unless they already have one; returns
@@ -3571,7 +3595,30 @@ impl HudRequests {
             .take(MAX_SKIP_FRAMES)
             .map(|f| request_file(requests, f))
             .collect::<Result<Vec<_>, _>>()?;
+        let sprites = layers
+            .sprites
+            .iter()
+            .take(MAX_HUD_SPRITES)
+            .map(|(name, own)| {
+                skins
+                    .for_texture(name)
+                    .with_layer(own.as_ref())
+                    .texture(name)
+                    .map(|found| request_file(requests, &found.value))
+                    .transpose()
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacyRankDisplay.cs (updateRank)
+        let mut ranks = [None; RANKS];
+        for (out, name) in ranks.iter_mut().zip(RANK_NAMES) {
+            let name = format!("ranking-{name}-small");
+            if let Some(found) = skins.texture(&name) {
+                *out = Some(request_file(requests, &found.value)?);
+            }
+        }
         Ok(HudRequests {
+            sprites,
+            ranks,
             key_background,
             key,
             key_text,
@@ -3622,6 +3669,10 @@ impl HudRequests {
             ready &= out.is_some();
         }
         skip.count = if ready { self.skip.len() } else { 0 };
+        let mut sprites = [None; MAX_HUD_SPRITES];
+        for (out, r) in sprites.iter_mut().zip(&self.sprites) {
+            *out = sprite(r);
+        }
         HudTextures {
             score,
             accuracy,
@@ -3633,6 +3684,8 @@ impl HudRequests {
             },
             key_text: self.key_text,
             skip,
+            sprites,
+            ranks: self.ranks.map(|r| sprite(&r)),
             ..HudTextures::default()
         }
     }

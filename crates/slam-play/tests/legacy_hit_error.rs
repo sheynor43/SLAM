@@ -325,12 +325,24 @@ fn drawing_the_most_ticks_does_not_allocate() {
     let mut ring = HitErrorRing::default();
     for i in 0..MAX_TICKS as u32 {
         ring.push(hit(1000.0, f64::from(i) - 128.0, HitResult::Great));
-        meter.update(&ring, &AimErrorRing::default(), 0, 1000.0);
+        meter.update(
+            &ring,
+            &AimErrorRing::default(),
+            &Default::default(),
+            0,
+            1000.0,
+        );
     }
     let textures = textures();
     let mut batch = SpriteBatch::with_capacity(MAX_HIT_ERROR_SPRITES);
     slam_testkit::assert_no_alloc(|| {
-        meter.update(&ring, &AimErrorRing::default(), 0, 1050.0);
+        meter.update(
+            &ring,
+            &AimErrorRing::default(),
+            &Default::default(),
+            0,
+            1050.0,
+        );
         meter.push(
             &mut batch,
             1080.0 / 768.0,
@@ -349,7 +361,13 @@ fn a_clear_empties_either_style() {
     ring.push(hit(1000.0, 10.0, HitResult::Great));
     for style in [HitErrorStyle::Legacy, HitErrorStyle::Bar] {
         let mut meter = HitErrorMeter::new(style, &windows);
-        meter.update(&ring, &AimErrorRing::default(), 0, 1000.0);
+        meter.update(
+            &ring,
+            &AimErrorRing::default(),
+            &Default::default(),
+            0,
+            1000.0,
+        );
         meter.clear();
         let mut batch = SpriteBatch::with_capacity(MAX_HIT_ERROR_SPRITES);
         meter.push(&mut batch, 1.0, &Affine::IDENTITY, 1000.0, &textures());

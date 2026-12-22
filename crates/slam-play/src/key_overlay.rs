@@ -349,6 +349,11 @@ impl KeyOverlay {
         }
     }
 
+    /// Which keys are down.
+    pub fn held(&self) -> [bool; KEYS] {
+        self.keys.map(|key| key.held)
+    }
+
     /// The presses counted per key.
     pub fn counts(&self) -> [u32; KEYS] {
         self.counts

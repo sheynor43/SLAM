@@ -31,7 +31,7 @@ pub use labels::EditorLabels;
 pub use layout::{EditorLayout, EditorMeasure};
 pub use view::EditorView;
 
-use catalogue::{Control, settings_of};
+use catalogue::{Control, SPRITE_NAME, settings_of};
 use menus::{Dialog, Menu};
 
 /// Where the layout being edited comes from, which decides what Save does.
@@ -145,6 +145,10 @@ pub enum EditorEvent {
         own: bool,
     },
     OpenSprites,
+    /// The selected images show another one of the skin now.
+    ImageChosen,
+    /// Ask for a file for the selected image; answer with [`EditorScreen::show_image`].
+    PickImage,
     /// Elements of another layout were pasted and are selected, in the clipboard's order.
     PastedForeign,
 }
@@ -323,8 +327,8 @@ pub(crate) enum Id {
     Clone,
     Delete,
     /// An entry of the menu, or of its submenu.
-    Entry(u8),
-    SubEntry(u8),
+    Entry(u16),
+    SubEntry(u16),
     /// A menu's or the dialog's ground: presses on it do nothing.
     Ground,
     /// A card of the save dialog.
@@ -393,6 +397,8 @@ pub(crate) struct State {
     pub empty: u64,
     pub skins: Arc<[Box<str>]>,
     pub skin: usize,
+    /// The images of the shown skin.
+    pub images: Arc<[Box<str>]>,
     pub layers_tab: bool,
     pub search: String,
     pub snapping: bool,
@@ -450,6 +456,8 @@ pub(crate) struct Snapshot {
     pub drop_at: Option<usize>,
     pub skins: Arc<[Box<str>]>,
     pub skin: usize,
+    /// The images of the shown skin.
+    pub images: Arc<[Box<str>]>,
 }
 
 #[derive(Clone, Debug)]
@@ -601,6 +609,7 @@ impl EditorScreen {
             empty: 0,
             skins: Arc::from(Vec::new()),
             skin: 0,
+            images: Arc::from(Vec::new()),
             layers_tab: false,
             search: String::new(),
             snapping: true,
@@ -789,6 +798,48 @@ impl EditorScreen {
         self.publish();
     }
 
+    /// The images of the shown skin that can be chosen.
+    pub fn set_images(&mut self, names: Arc<[Box<str>]>) {
+        self.state.images = names;
+        self.publish();
+    }
+
+    /// The application copied the image `name` into `folder` of the layout: for the element
+    /// with this [`Document::id`], or a new one about `at` (the middle without).
+    pub fn show_image(
+        &mut self,
+        id: Option<u32>,
+        at: Option<[f32; 2]>,
+        folder: String,
+        name: &str,
+    ) {
+        self.edit(|doc| match id {
+            Some(id) => doc.set_own_image(id, folder, name),
+            None => {
+                let image = CATALOGUE
+                    .iter()
+                    .find(|c| c.sample == catalogue::Sample::Image);
+                let Some(mut element) = image.map(|c| c.element()) else {
+                    return;
+                };
+                element.sprite = Some(folder);
+                element
+                    .properties
+                    .insert(SPRITE_NAME.to_owned(), name.into());
+                doc.add_at(element, at);
+            }
+        });
+        self.publish();
+    }
+
+    /// Where the pointer is on the canvas, in its pixels.
+    pub fn pointer_on_canvas(&self, layout: &EditorLayout) -> Option<[f32; 2]> {
+        let [x, y] = self.on_canvas(layout, self.pointer);
+        let canvas = self.state.doc.canvas();
+        let inside = (0.0..=canvas.width).contains(&x) && (0.0..=canvas.height).contains(&y);
+        inside.then_some([x, y])
+    }
+
     /// The application copied the own sprites of the pasted element with this
     /// [`Document::id`] into `folder` of the layout.
     pub fn bring_sprites(&mut self, id: u32, folder: &str) {
@@ -896,6 +947,7 @@ fn snapshot(state: &State) -> Snapshot {
         drop_at: state.drop_at,
         skins: Arc::clone(&state.skins),
         skin: state.skin,
+        images: Arc::clone(&state.images),
     }
 }
 

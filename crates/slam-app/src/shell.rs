@@ -357,6 +357,7 @@ pub enum ScreenView {
     SkinBuilder {
         frame: slam_ui::skin_builder::BuilderFrame,
         images: skin_builder::PreviewImages,
+        thumbs: std::sync::Arc<[crate::menu_cursor::SkinImage]>,
         seq: u32,
     },
     /// The HUD layouts (ADR-0195).
@@ -3815,7 +3816,7 @@ impl ShellState {
                 .and_then(|imports| imports.drops.poll())
         {
             // Over the skin builder, images and sounds go to the profile (ADR-0193).
-            if self.builder_drop(&path) {
+            if self.builder_drop(&path) || self.editor_drop(&path) {
                 continue;
             }
             let Some(imports) = &self.imports else {
@@ -4837,7 +4838,10 @@ impl ShellState {
         let layers = self.stack.layers(now_ns);
         // Under the layouts screen the other one only fades: their storyboard is not its own.
         let over = layers.iter().flatten().any(|(screen, _)| {
-            matches!(screen, AppScreen::HudLayouts(_) | AppScreen::HudEditor(_))
+            matches!(
+                screen,
+                AppScreen::HudLayouts(_) | AppScreen::HudEditor(_) | AppScreen::SkinBuilder(_)
+            )
         });
         // Of the two of them the editor has the storyboard.
         let editor = layers
@@ -4859,7 +4863,7 @@ impl ShellState {
                 };
                 let its_own = match screen {
                     AppScreen::HudEditor(_) => true,
-                    AppScreen::HudLayouts(_) => !editor,
+                    AppScreen::HudLayouts(_) | AppScreen::SkinBuilder(_) => !editor,
                     _ => !over,
                 };
                 if !choreographs(screen) || !its_own {
@@ -4875,6 +4879,7 @@ impl ShellState {
                     AppScreen::SkinBuilder(builder) => ScreenView::SkinBuilder {
                         frame: builder.frame(),
                         images: self.builder_images(),
+                        thumbs: std::sync::Arc::clone(&self.builder.images),
                         seq: self.builder_seq,
                     },
                     AppScreen::HudLayouts(screen) => ScreenView::HudLayouts(screen.frame()),
@@ -5208,6 +5213,7 @@ fn choreographs(screen: &AppScreen) -> bool {
             | AppScreen::Results(_)
             | AppScreen::HudLayouts(_)
             | AppScreen::HudEditor(_)
+            | AppScreen::SkinBuilder(_)
     )
 }
 
@@ -5254,7 +5260,8 @@ impl ScreenKind {
             AppScreen::Results(_) => ScreenKind::Results,
             AppScreen::HudLayouts(_) => ScreenKind::HudLayouts,
             AppScreen::HudEditor(_) => ScreenKind::HudEditor,
-            AppScreen::SkinBuilder(_) => ScreenKind::Other,
+            // It comes in as the layouts screen does.
+            AppScreen::SkinBuilder(_) => ScreenKind::HudLayouts,
         }
     }
 }
@@ -7015,6 +7022,9 @@ impl Update for Shell {
                 if step.layouts {
                     self.state.layouts_request = true;
                 }
+                if step.builder {
+                    self.state.builder_request = true;
+                }
                 if step.exit {
                     self.exited.store(true, Ordering::Relaxed);
                 }
@@ -7794,7 +7804,28 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     thumb: whole(slam_ui::hud_screen::thumb_size(width, height, &self.theme)),
                 }
             });
-            pictures.frame(&mut r.device, edited.or(wanted), info.wait.woke_ns);
+            let built = views().find_map(|view| match view {
+                ScreenView::SkinBuilder { frame, .. } => Some(frame),
+                _ => None,
+            });
+            let built = built.map(|frame| {
+                let picture = slam_ui::skin_builder::SkinBuilderView::picture_rect(
+                    width,
+                    height,
+                    &self.theme,
+                );
+                let whole_skin = frame.mode == slam_ui::skin_builder::PreviewMode::Whole;
+                crate::hud_preview::Wanted {
+                    selected: usize::from(whole_skin),
+                    instead: 0,
+                    at_ms: None,
+                    places: None,
+                    picture: whole([picture.width, picture.height]),
+                    thumb: Extent::new(16, 9),
+                }
+            });
+            let wanted = edited.or(wanted).or(built);
+            pictures.frame(&mut r.device, wanted, info.wait.woke_ns);
         }
         self.surface_size
             .store(pack_size(size.width, size.height), Ordering::Relaxed);
@@ -8418,45 +8449,81 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         r.white,
                     );
                 }
-                ScreenView::SkinBuilder { frame, images, seq } => {
+                ScreenView::SkinBuilder {
+                    frame,
+                    images,
+                    thumbs,
+                    seq,
+                } => {
+                    // The beatmap's background, as under the results screen B.
+                    if let Some((uploads, fade)) = &self.backgrounds {
+                        let from = self.shapes.len();
+                        let shown = layer.pose.opacity * layer.pose.stage.fade();
+                        fade.push(
+                            &mut self.shapes,
+                            width,
+                            height,
+                            info.wait.woke_ns,
+                            shown,
+                            1.0,
+                            |h| match uploads.get(h) {
+                                TextureState::Ready(region) => Some(in_place(region, h)),
+                                _ => None,
+                            },
+                        );
+                        self.shapes.transform_from(from, &background_map, [1.0; 4]);
+                        self.shapes.push_shape(&slam_render::shape::Shape::new(
+                            r.white.texture,
+                            r.white.uv,
+                            [0.0, 0.0],
+                            [width, height],
+                            Color {
+                                a: RESULTS_B_DIM * shown,
+                                ..self.theme.background
+                            },
+                        ));
+                        layer_from = (self.shapes.len(), self.text.len());
+                    }
                     self.builder_textures.acknowledge(*seq);
                     // The previews' textures are put in once uploaded; the clone shares
                     // the frame's lists.
                     let mut frame = frame.clone();
-                    let sprite = |image: &Option<crate::menu_cursor::SkinImage>| {
-                        let image = (*image)?;
-                        match self.builder_textures.get(image)? {
-                            TextureState::Ready(region) => {
-                                Some(slam_ui::skin_builder::Preview::Image(
-                                    slam_ui::skin_builder::PreviewSprite {
-                                        texture: region.texture,
-                                        uv: region.uv,
-                                        size: [region.size.width as f32, region.size.height as f32],
-                                        density: image.scale,
-                                    },
-                                ))
-                            }
-                            TextureState::Pending | TextureState::Failed(_) => None,
-                        }
+                    let sprite = |image: crate::menu_cursor::SkinImage| match self
+                        .builder_textures
+                        .get(image)?
+                    {
+                        TextureState::Ready(region) => Some(slam_ui::skin_builder::PreviewSprite {
+                            texture: region.texture,
+                            uv: region.uv,
+                            size: [region.size.width as f32, region.size.height as f32],
+                            density: image.scale,
+                        }),
+                        TextureState::Pending | TextureState::Failed(_) => None,
                     };
-                    if let Some(now) = sprite(&images[0]) {
-                        frame.now = now;
+                    use slam_ui::skin_builder::Preview;
+                    if let Some(now) = images[0].and_then(sprite) {
+                        frame.now = Preview::Image(now);
                     }
-                    if let Some(selected) = sprite(&images[1]) {
-                        frame.selected = selected;
+                    if let Some(selected) = images[1].and_then(sprite) {
+                        frame.selected = Preview::Image(selected);
                     }
                     let layout =
                         slam_ui::skin_builder::BuilderLayout::new(width, height, &self.theme);
-                    self.builder.push(
+                    if let Some((shapes_at, text_at)) = self.builder.push(
                         &mut self.shapes,
                         &mut self.text,
                         &mut self.glyphs,
                         &frame,
                         &layout,
                         layer.pose.opacity,
+                        layer.pose.stage,
                         r.white,
                         info.wait.woke_ns,
-                    );
+                        &|n| thumbs.get(n).copied().and_then(sprite),
+                    ) {
+                        ends[layers] = (shapes_at as u32, text_at as u32, false);
+                        layers += 1;
+                    }
                 }
                 ScreenView::HudLayouts(frame) => {
                     // The beatmap's background, as under the results screen B.
@@ -9858,6 +9925,27 @@ fn run_with<B: render::Backend>(
                     }),
                 );
             }));
+            let (chosen, images) = std::sync::mpsc::channel();
+            let picker = window.folder_dialog();
+            state = state.with_image_picker(
+                Box::new(move || {
+                    let chosen = chosen.clone();
+                    picker.open_file(
+                        None,
+                        c"png;jpg;jpeg",
+                        Box::new(move |pick| match pick {
+                            slam_input::FolderPick::Chosen(path) => {
+                                let _ = chosen.send(path);
+                            }
+                            slam_input::FolderPick::Cancelled => {}
+                            slam_input::FolderPick::Failed(e) => {
+                                tracing::warn!("HUD editor: no file dialog: {e}");
+                            }
+                        }),
+                    );
+                }),
+                images,
+            );
             // Files from the command line wait in the queue as dropped ones (ADR-0197).
             for path in open {
                 callback(path);

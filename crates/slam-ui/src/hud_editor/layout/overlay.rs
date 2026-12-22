@@ -114,7 +114,7 @@ fn panel(
             y += 9.0 * s;
         }
         let r = rect(area.x + 6.0 * s, y, area.width - 12.0 * s, row.height);
-        let at = i as u8;
+        let at = i as u16;
         let id = if !row.entry.enabled {
             Id::Ground
         } else if sub {

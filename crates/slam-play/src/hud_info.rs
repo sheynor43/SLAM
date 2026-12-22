@@ -20,6 +20,7 @@ use slam_ui::hud_layout::{ComponentKind, LayoutElement};
 
 use crate::hit_error::colour_for;
 use crate::hud::{NumberText, number_text};
+use crate::key_overlay::KEYS;
 use crate::session::HudValues;
 
 /// The property a song progress element has its look in: `"argon"` is lazer's bar, anything
@@ -52,9 +53,18 @@ pub const ATTRIBUTE_NAMES: [&str; ATTRIBUTES] = [
 const STAR_RATING: usize = 4;
 const MAX_PP: usize = 13;
 
+mod more;
+pub use more::HudMod;
+use more::More;
+pub(crate) use more::{KeyNow, MAX_ARGON_BAR};
+
 /// What a beatmap text shows: the localised label and the value of each attribute.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BeatmapTexts {
+    /// The mods of the play, in the order shown.
+    pub mods: Vec<HudMod>,
+    /// The player's name.
+    pub player: String,
     pub labels: [String; ATTRIBUTES],
     pub values: [String; ATTRIBUTES],
 }
@@ -220,6 +230,8 @@ struct Run {
     colour: Color,
     /// Digits in cells of a fixed width, each centred in its own.
     fixed: bool,
+    /// The width of a cell, in lazer's pixels.
+    cell: f32,
     text: NumberText,
     /// A text that never changes, instead of `text`.
     fixed_text: Option<String>,
@@ -247,6 +259,7 @@ impl Run {
             size,
             colour,
             fixed: false,
+            cell: DIGIT_CELL * size,
             text: NumberText::default(),
             fixed_text: None,
             layout: Layout::new(),
@@ -310,7 +323,7 @@ impl Run {
             .unwrap_or_else(|| self.text.as_str());
         context.layout_into(registry, text, &style, &mut self.layout);
         if self.fixed {
-            self.layout.to_cells(DIGIT_CELL * self.size * scale);
+            self.layout.to_cells(self.cell * scale);
         } else if self.tracking > 0.0 {
             self.layout
                 .track_heading(text, self.tracking * self.size * scale);
@@ -321,7 +334,7 @@ impl Run {
     /// The width in lazer's pixels.
     fn width(&self) -> f32 {
         if self.fixed {
-            self.text.as_str().len() as f32 * DIGIT_CELL * self.size
+            self.text.as_str().len() as f32 * self.cell
         } else if self.scale > 0.0 {
             self.layout.width() / self.scale
         } else {
@@ -410,6 +423,7 @@ enum Kind {
     Bpm,
     Clicks,
     LongestCombo,
+    More(More),
     Box {
         size: [f32; 2],
         /// Of the shorter side.
@@ -426,8 +440,7 @@ enum Kind {
 }
 
 /// The most sprites [`InfoElement::push_shapes`] writes.
-pub const MAX_INFO_SHAPES: usize = 2 * ROUNDED_SPRITES;
-const ROUNDED_SPRITES: usize = 7;
+pub const MAX_INFO_SHAPES: usize = 6 * 10;
 
 /// The window an element is laid out for.
 #[derive(Debug, Clone, Copy)]
@@ -438,6 +451,16 @@ pub(crate) struct InfoFrame {
     pub own_scale: f32,
     /// The screen's width in lazer's pixels.
     pub screen: f32,
+    /// How far down the box the element's origin is.
+    pub pivot: f32,
+    pub health: f64,
+    pub keys: [KeyNow; KEYS],
+    pub key_count: usize,
+    /// The score and the accuracy as the skin's counters show them.
+    pub rolled: (i64, f64),
+    pub animations: bool,
+    /// The HUD's clock a frame ago.
+    pub last: f64,
 }
 
 /// An element of the kinds above.
@@ -535,6 +558,7 @@ impl InfoElement {
         let chosen = HudFont::from_family(string(e, FONT_PROPERTY, ""));
         let mut asked = LAZER_BOLD;
         let mut runs = Vec::new();
+        let mut more_runs = Vec::new();
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/FontAdjustableSkinComponent.cs
         let mut text = |mut text: String| {
             asked = integer(e, "text_weight", REGULAR.into()).clamp(100, 900) as u16;
@@ -551,7 +575,9 @@ impl InfoElement {
         };
         let unit =
             |size: f32, name: &str| Run::label(Face::Venera, LAZER_BOLD, size, BLUE_LIGHTER, name);
+        let more = More::new(e, texts, &mut more_runs);
         let kind = match (&e.component, short_name(&e.component)) {
+            _ if more.is_some() => more.map(Kind::More)?,
             (_, Some("TextElement")) => {
                 runs.push(text(string(e, "text", "Circles!").to_owned()));
                 Kind::Text
@@ -638,7 +664,10 @@ impl InfoElement {
                 colour: colour(e, "accent_colour"),
             },
             (ComponentKind::SongProgress, _)
-                if string(e, PROGRESS_STYLE_PROPERTY, "") == "argon" =>
+                if matches!(
+                    string(e, PROGRESS_STYLE_PROPERTY, ""),
+                    "argon" | "triangles"
+                ) =>
             {
                 let times = flag(e, "show_time", true);
                 let colour = colour(e, "accent_colour");
@@ -661,15 +690,21 @@ impl InfoElement {
             }
             _ => return None,
         };
-        for run in &mut runs {
+        runs.append(&mut more_runs);
+        for (i, run) in runs.iter_mut().enumerate() {
             run.choose_font(chosen, asked, registry);
             let style = run.style(registry, 1.0);
             let ranks = matches!(kind, Kind::Rank { .. });
             let combo = matches!(kind, Kind::LongestCombo);
+            let own = match &kind {
+                Kind::More(more) => more.warm(i),
+                _ => None,
+            };
             let warm = match &run.fixed_text {
                 Some(text) => text.as_str(),
                 // With a letter, the digits are of another script than alone.
                 None if combo => "0123456789x",
+                None if own.is_some() => own.map_or("", |[warm, _]| warm),
                 None if ranks => "SSABCDF",
                 None => WARM_NUMBER,
             };
@@ -679,6 +714,8 @@ impl InfoElement {
                 warm
             } else if combo {
                 "01234567890123456789x"
+            } else if let Some([_, long]) = own {
+                long
             } else {
                 "0123456789:-0123456789"
             };
@@ -709,6 +746,7 @@ impl InfoElement {
             scale,
             own_scale,
             screen,
+            ..
         } = frame;
         if scale <= 0.0 {
             return;
@@ -716,6 +754,7 @@ impl InfoElement {
         let whole = |n: i64| number_text(format_args!("{n}"));
         match &mut self.kind {
             Kind::Text | Kind::Box { .. } => {}
+            Kind::More(more) => more.update(&mut self.runs, values, time, &frame),
             Kind::Judgements { names, .. } => {
                 let step = if *names { 2 } else { 1 };
                 for (i, count) in values.counts.iter().enumerate() {
@@ -791,6 +830,7 @@ impl InfoElement {
         };
         self.size = match &self.kind {
             Kind::Text => [self.runs[0].width(), self.runs[0].size],
+            Kind::More(more) => more.arrange(&mut self.runs),
             Kind::Judgements {
                 shown,
                 vertical,
@@ -874,8 +914,10 @@ impl InfoElement {
 
     /// A new attempt: the rank shows at once.
     pub fn restart(&mut self) {
-        if let Kind::Rank { shown, .. } = &mut self.kind {
-            *shown = None;
+        match &mut self.kind {
+            Kind::Rank { shown, .. } => *shown = None,
+            Kind::More(more) => more.restart(),
+            _ => {}
         }
     }
 
@@ -905,6 +947,10 @@ impl InfoElement {
         disc: AtlasRegion,
         white: AtlasRegion,
     ) {
+        if let Kind::More(more) = &self.kind {
+            more.push_shapes(batch, scale, disc, white);
+            return;
+        }
         let mut rounded = |at: [f32; 2], size: [f32; 2], radius: f32, colour: Color| {
             push_rounded(
                 batch,
@@ -959,13 +1005,25 @@ impl InfoElement {
         let shown = |i: usize| match &self.kind {
             Kind::Judgements { shown, names, .. } => shown[if *names { i / 2 } else { i }],
             Kind::Progress { times, .. } => *times,
+            Kind::More(more) => more.look(i, 1.0).is_some(),
             _ => true,
         };
         self.runs
             .iter()
             .enumerate()
             .filter(move |(i, _)| shown(*i))
-            .map(|(_, run)| {
+            .map(|(i, run)| {
+                if let Kind::More(more) = &self.kind
+                    && let Some((map, red)) = more.look(i, run.scale)
+                {
+                    let place = Affine::about([0.0, 0.0], 1.0, 0.0, run.position());
+                    let colour = Color {
+                        g: run.colour.g * (1.0 - red),
+                        b: run.colour.b * (1.0 - red),
+                        ..run.colour
+                    };
+                    return (&run.layout, map.then_after(&place), colour);
+                }
                 let map = if let Kind::Rank { .. } = self.kind {
                     let ([x, y], k) = self.pill();
                     // Centred in the pill with 5 above the line (`Padding`).

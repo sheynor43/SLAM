@@ -13,7 +13,7 @@ use slam_render::sprite::{Affine, Sprite, SpriteBatch};
 use slam_ui::hud_layout::LayoutElement;
 
 use crate::circles::{Easing, value_at};
-use crate::hit_error::{HIT_ERROR_RING_CAPACITY, HitErrorTargets, MeterTextures, hex};
+use crate::hit_error::{HitErrorTargets, MeterTextures, hex};
 use crate::ring::EventRing;
 
 /// A judged circle and where it was pressed. The places are in circle radii from its centre.
@@ -27,8 +27,11 @@ pub struct AimError {
     pub normalised: [f32; 2],
 }
 
+/// How many a snapshot keeps between two frames: it is copied every tick.
+const AIM_RING_CAPACITY: usize = 32;
+
 /// The hits the meter shows, newest last.
-pub type AimErrorRing = EventRing<AimError, HIT_ERROR_RING_CAPACITY>;
+pub type AimErrorRing = EventRing<AimError, AIM_RING_CAPACITY>;
 
 /// Which judgements of a play the meter shows. Built at load.
 #[derive(Debug, Clone)]

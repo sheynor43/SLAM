@@ -70,29 +70,31 @@ fn component(short_name: &str) -> Option<(ComponentKind, Option<&'static str>, f
     use ComponentKind as K;
     Some(match short_name {
         "LegacyScoreCounter" => (K::Score, None, 0.96),
-        "DefaultScoreCounter" | "ArgonScoreCounter" => (K::Score, None, 1.0),
+        "DefaultScoreCounter" => (K::Score, Some("triangles"), 1.0),
+        "ArgonScoreCounter" => (K::Score, Some("argon"), 1.0),
         "LegacyAccuracyCounter" => (K::Accuracy, None, 0.6 * 0.96),
-        "DefaultAccuracyCounter" | "ArgonAccuracyCounter" => (K::Accuracy, None, 1.0),
+        "DefaultAccuracyCounter" => (K::Accuracy, Some("triangles"), 1.0),
+        "ArgonAccuracyCounter" => (K::Accuracy, Some("argon"), 1.0),
         "LegacyDefaultComboCounter" => (K::Combo, None, 1.28),
-        "DefaultComboCounter" | "ArgonComboCounter" => (K::Combo, None, 1.0),
-        "LegacyHealthDisplay" | "DefaultHealthDisplay" | "ArgonHealthDisplay" => {
-            (K::Health, None, 1.0)
-        }
+        "DefaultComboCounter" => (K::Combo, Some("triangles"), 1.0),
+        "ArgonComboCounter" => (K::Combo, Some("argon"), 1.0),
+        "LegacyHealthDisplay" => (K::Health, None, 1.0),
+        "DefaultHealthDisplay" => (K::Health, Some("triangles"), 1.0),
+        "ArgonHealthDisplay" => (K::Health, Some("argon"), 1.0),
         "LegacySongProgress" => (K::SongProgress, None, 1.0),
         // Both are bars along the screen.
-        "DefaultSongProgress" | "ArgonSongProgress" => (K::SongProgress, Some("argon"), 1.0),
+        "DefaultSongProgress" => (K::SongProgress, Some("triangles"), 1.0),
+        "ArgonSongProgress" => (K::SongProgress, Some("argon"), 1.0),
         "LegacyBarHitErrorMeter" => (K::HitErrorMeter, Some("legacy"), 1.0),
         "BarHitErrorMeter" => (K::HitErrorMeter, Some("bar"), 1.0),
         "ColourHitErrorMeter" => (K::HitErrorMeter, Some("colour"), 1.0),
-        "UnstableRateCounter" | "TrianglesUnstableRateCounter" | "ArgonUnstableRateCounter" => {
-            (K::UnstableRate, None, 1.0)
-        }
-        "LegacyKeyCounterDisplay" | "DefaultKeyCounterDisplay" | "ArgonKeyCounterDisplay" => {
-            (K::KeyCounter, None, 1.0)
-        }
-        "TrianglesPerformancePointsCounter" | "ArgonPerformancePointsCounter" => {
-            (K::PpCounter, Some("text"), 1.0)
-        }
+        "UnstableRateCounter" | "TrianglesUnstableRateCounter" => (K::UnstableRate, None, 1.0),
+        "ArgonUnstableRateCounter" => (K::UnstableRate, Some("argon"), 1.0),
+        "LegacyKeyCounterDisplay" => (K::KeyCounter, None, 1.0),
+        "DefaultKeyCounterDisplay" => (K::KeyCounter, Some("triangles"), 1.0),
+        "ArgonKeyCounterDisplay" => (K::KeyCounter, Some("argon"), 1.0),
+        "TrianglesPerformancePointsCounter" => (K::PpCounter, Some("text"), 1.0),
+        "ArgonPerformancePointsCounter" => (K::PpCounter, Some("argon"), 1.0),
         "LegacyPerformancePointsCounter" => (K::PpCounter, None, 0.96),
         "SkinnableModDisplay" => (K::ModDisplay, None, 1.0),
         _ => return None,
@@ -120,6 +122,32 @@ fn class_of(e: &LayoutElement) -> Option<(&str, LazerSection)> {
     use LazerSection::{Global, Osu};
     let style = e.properties.get(STYLE).and_then(Value::as_str);
     Some(match (&e.component, style) {
+        (K::Score, Some("argon")) => ("osu.Game.Screens.Play.HUD.ArgonScoreCounter", Global),
+        (K::Score, Some("triangles")) => ("osu.Game.Screens.Play.HUD.DefaultScoreCounter", Global),
+        (K::Accuracy, Some("argon")) => ("osu.Game.Screens.Play.HUD.ArgonAccuracyCounter", Global),
+        (K::Accuracy, Some("triangles")) => {
+            ("osu.Game.Screens.Play.HUD.DefaultAccuracyCounter", Global)
+        }
+        (K::Combo, Some("argon")) => ("osu.Game.Screens.Play.HUD.ArgonComboCounter", Osu),
+        (K::Combo, Some("triangles")) => ("osu.Game.Screens.Play.HUD.DefaultComboCounter", Global),
+        (K::Health, Some("argon")) => ("osu.Game.Screens.Play.HUD.ArgonHealthDisplay", Global),
+        (K::Health, Some("triangles")) => {
+            ("osu.Game.Screens.Play.HUD.DefaultHealthDisplay", Global)
+        }
+        (K::SongProgress, Some("triangles")) => {
+            ("osu.Game.Screens.Play.HUD.DefaultSongProgress", Global)
+        }
+        (K::KeyCounter, Some("argon")) => ("osu.Game.Screens.Play.ArgonKeyCounterDisplay", Global),
+        (K::KeyCounter, Some("triangles")) => {
+            ("osu.Game.Screens.Play.HUD.DefaultKeyCounterDisplay", Global)
+        }
+        (K::PpCounter, Some("argon")) => (
+            "osu.Game.Screens.Play.HUD.ArgonPerformancePointsCounter",
+            Global,
+        ),
+        (K::UnstableRate, Some("argon")) => {
+            ("osu.Game.Screens.Play.HUD.ArgonUnstableRateCounter", Osu)
+        }
         (K::Score, _) => ("osu.Game.Skinning.LegacyScoreCounter", Global),
         (K::Accuracy, _) => ("osu.Game.Skinning.LegacyAccuracyCounter", Global),
         (K::Combo, _) => ("osu.Game.Skinning.LegacyDefaultComboCounter", Osu),
@@ -138,10 +166,13 @@ fn class_of(e: &LayoutElement) -> Option<(&str, LazerSection)> {
             "osu.Game.Screens.Play.HUD.HitErrorMeters.LegacyBarHitErrorMeter",
             Osu,
         ),
-        (K::UnstableRate, _) => ("osu.Game.Screens.Play.HUD.ArgonUnstableRateCounter", Osu),
+        (K::UnstableRate, _) => (
+            "osu.Game.Skinning.Triangles.TrianglesUnstableRateCounter",
+            Osu,
+        ),
         (K::KeyCounter, _) => ("osu.Game.Skinning.LegacyKeyCounterDisplay", Osu),
         (K::PpCounter, Some("text")) => (
-            "osu.Game.Screens.Play.HUD.ArgonPerformancePointsCounter",
+            "osu.Game.Skinning.Triangles.TrianglesPerformancePointsCounter",
             Global,
         ),
         (K::PpCounter, _) => ("osu.Game.Skinning.LegacyPerformancePointsCounter", Global),
@@ -390,25 +421,40 @@ impl SkinBase {
             .unwrap_or_default()
     }
 
-    /// The default elements of the `global` and the `osu` section. Triangles has no preset
-    /// of its own: Argon's stands in, with the combo in the `global` section.
+    /// The default elements of the `global` and the `osu` section.
     // From osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/{LegacySkin,ArgonSkin,TrianglesSkin}.cs
     // (GetDrawableComponent), osu.Game.Rulesets.Osu/Skinning/Legacy/OsuLegacySkinTransformer.cs.
     fn defaults(self) -> (Vec<LayoutElement>, Vec<LayoutElement>) {
         use ComponentKind as K;
-        let layout = match self {
-            SkinBase::Legacy => Builtin::Stable.layout(),
-            SkinBase::Argon | SkinBase::Triangles => argon_defaults(),
+        let file = match self {
+            SkinBase::Legacy => {
+                return Builtin::Stable
+                    .layout()
+                    .gameplay
+                    .into_iter()
+                    .filter(|e| e.component != K::SkipButton)
+                    .partition(|e| {
+                        matches!(
+                            e.component,
+                            K::Score | K::Accuracy | K::SongProgress | K::Health
+                        )
+                    });
+            }
+            SkinBase::Argon => include_str!("argon.json"),
+            SkinBase::Triangles => include_str!("triangles.json"),
         };
-        layout
-            .gameplay
-            .into_iter()
-            .filter(|e| e.component != K::SkipButton)
-            .partition(|e| match e.component {
-                K::Score | K::Accuracy | K::SongProgress | K::Health => true,
-                K::Combo => self == SkinBase::Triangles,
-                _ => false,
-            })
+        let layout = lazer_hud::parse(file).expect("an embedded layout reads");
+        let (global, osu): (Vec<_>, Vec<_>) = layout
+            .drawables
+            .iter()
+            .partition(|d| d.section == LazerSection::Global);
+        let elements = |drawables: Vec<&LazerDrawable>| {
+            let mut elements: Vec<LayoutElement> = drawables.into_iter().map(element).collect();
+            // They are of no file of the skin.
+            elements.iter_mut().for_each(forget_place);
+            elements
+        };
+        (elements(global), elements(osu))
     }
 }
 

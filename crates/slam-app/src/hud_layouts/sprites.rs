@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use slam_play::hud::{SPRITE_NAME, is_sprite};
 use slam_play::legacy_text::glyph_names;
 use slam_play::session::{HudLayers, WHOLE_KEY};
 use slam_skin::{AnimationOptions, Skin, SkinChain, SkinView, TextureFile};
@@ -32,16 +33,26 @@ impl SkinRef {
     }
 }
 
+/// Whether `e` draws something of the skin: lazer's own looks do not, nor does an image not
+/// chosen yet.
+fn draws_skin(e: &LayoutElement) -> bool {
+    let text = |key: &str| e.properties.get(key).and_then(|v| v.as_str());
+    if is_sprite(&e.component) {
+        return text(SPRITE_NAME).is_some_and(|name| !name.is_empty());
+    }
+    let own_look = matches!(text("style"), Some("argon" | "triangles" | "text"));
+    HudLayers::takes(&e.component) && !own_look
+}
+
 /// Whether nothing of `layout` changes with the skin.
 pub fn independent(layout: &[LayoutElement]) -> bool {
-    layout
-        .iter()
-        .all(|e| e.sprite.is_some() || !HudLayers::takes(&e.component))
+    layout.iter().all(|e| e.sprite.is_some() || !draws_skin(e))
 }
 
 /// The name of the folder for the sprites of `kind`; `None` for kinds without any.
 fn folder(kind: &ComponentKind) -> Option<&'static str> {
     Some(match kind {
+        kind if is_sprite(kind) => IMAGE_FOLDER,
         ComponentKind::Score | ComponentKind::PpCounter => "score",
         ComponentKind::Accuracy => "accuracy",
         ComponentKind::Combo => "combo",
@@ -50,6 +61,150 @@ fn folder(kind: &ComponentKind) -> Option<&'static str> {
         ComponentKind::SkipButton => "skip",
         _ => return None,
     })
+}
+
+/// The name of the folder of an image ([`is_sprite`]).
+pub(super) const IMAGE_FOLDER: &str = "image";
+
+/// Makes a folder for one image in `sprites`: a name no other layout has either, so that it
+/// goes from one to another with it.
+pub(super) fn image_folder(sprites: &Path) -> Result<(String, PathBuf)> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let ms = now.map_or(0, |t| t.as_millis());
+    new_folder(sprites, &format!("{IMAGE_FOLDER}-{ms:x}"))
+}
+
+/// The folder of a skin for the images the editor puts there: the game looks for none of its
+/// own in it, so none of them takes an element's place.
+const SKIN_IMAGES: &str = "slam-hud";
+
+/// Whether a file of this name is an image lazer and SLAM look for.
+pub(super) fn is_image_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [".png", ".jpg", ".jpeg"]
+        .iter()
+        .any(|end| lower.len() > end.len() && lower.ends_with(end))
+}
+
+/// The images of `skin` that an element can show, as its files are named: folders with `/`,
+/// without `@2x`. The default skin's for no folder.
+pub fn images(skin: &SkinRef) -> Vec<String> {
+    let dir = match &skin.dir {
+        Some(dir) => dir.clone(),
+        None => match crate::default_skin::dir() {
+            Ok(dir) => dir,
+            Err(_) => return Vec::new(),
+        },
+    };
+    let mut names: Vec<String> = crate::skin_export::files_of(&dir)
+        .into_iter()
+        .filter(|name| is_image_name(name))
+        .map(|name| name.replace("@2x", ""))
+        .collect();
+    names.sort_by_cached_key(|name| name.to_lowercase());
+    names.dedup();
+    names
+}
+
+/// `name` as a path under a folder; `None` when it leads out of one.
+fn inside(name: &str) -> Option<PathBuf> {
+    let path = Path::new(name);
+    let plain = path
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)));
+    (plain && !name.is_empty()).then(|| path.to_path_buf())
+}
+
+/// `name` with `density` before its extension.
+fn with_density(name: &Path, density: &str) -> PathBuf {
+    let stem = name.file_stem().unwrap_or_default().to_string_lossy();
+    let end = name
+        .extension()
+        .map_or_else(String::new, |e| format!(".{}", e.to_string_lossy()));
+    name.with_file_name(format!("{stem}{density}{end}"))
+}
+
+/// Copies the image `name` of the folder `from` into the [`SKIN_IMAGES`] of the skin `skin`,
+/// under its name or `name_2`, ..., unless the skin has the same image already; the name it
+/// has there. The files written join `written`.
+pub(super) fn to_skin(
+    from: &Path,
+    name: &str,
+    skin: &Path,
+    written: &mut Vec<PathBuf>,
+) -> Result<Option<String>> {
+    if !from.is_dir() {
+        tracing::warn!("HUD layout: the image `{name}` is gone: {}", from.display());
+        return Ok(None);
+    }
+    let load = |dir: &Path| Skin::load(dir).map_err(|e| super::StoreError::Skin(e.to_string()));
+    let (Some(file), Some(base)) = (load(from)?.texture(name), inside(name)) else {
+        return Ok(None);
+    };
+    let there = load(skin)?;
+    let bytes = io(&file.path, std::fs::read(&file.path))?;
+    let density = if file.scale == 2.0 { "@2x" } else { "" };
+    let own = Path::new(SKIN_IMAGES).join(base.file_name().unwrap_or_default());
+    for n in 0u32.. {
+        let candidate = match n {
+            // Its own name, only to find the same image there.
+            0 => base.clone(),
+            1 => own.clone(),
+            n => with_density(&own, &format!("_{n}")),
+        };
+        let shown = candidate.to_string_lossy().replace('\\', "/");
+        if let Some(old) = there.texture(&shown) {
+            if old.scale == file.scale && std::fs::read(&old.path).is_ok_and(|b| b == bytes) {
+                return Ok(Some(shown));
+            }
+            continue;
+        }
+        if n == 0 {
+            continue;
+        }
+        let to = skin.join(with_density(&candidate, density));
+        // Zero-length files are not images of the skin, but they are the player's.
+        if to.exists() {
+            continue;
+        }
+        if let Some(parent) = to.parent() {
+            io(parent, std::fs::create_dir_all(parent))?;
+        }
+        write_atomic(&to, &bytes)?;
+        written.push(to);
+        return Ok(Some(shown));
+    }
+    unreachable!("an unbounded range always has a free name")
+}
+
+/// Copies the image `element` names into the new folder it gets in `sprites`.
+fn copy_image(
+    element: &LayoutElement,
+    chain: &SkinChain,
+    sprites: &Path,
+) -> Result<Option<String>> {
+    let name = element.properties.get(SPRITE_NAME).and_then(|v| v.as_str());
+    let Some((name, base)) = name.and_then(|name| Some((name, inside(name)?))) else {
+        return Ok(None);
+    };
+    let Some(file) = chain.for_texture(name).texture(name) else {
+        return Ok(None);
+    };
+    let (folder, dir) = image_folder(sprites)?;
+    let density = if file.value.scale == 2.0 { "@2x" } else { "" };
+    let plain = with_density(
+        Path::new(&base.to_string_lossy().replace("@2x", "")),
+        density,
+    );
+    let to = dir.join(plain);
+    let copied = to
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::copy(&file.value.path, &to));
+    if copied.is_err() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    io(&to, copied).map(|_| Some(folder))
 }
 
 const ANIMATED: AnimationOptions<'static> = AnimationOptions {
@@ -73,7 +228,11 @@ pub(super) fn copy(layout: &mut [LayoutElement], skin: &SkinRef, sprites: &Path)
     };
     let mut copied: Vec<(&str, String)> = Vec::new();
     for element in layout {
-        if element.sprite.is_some() {
+        if element.sprite.is_some() || !draws_skin(element) {
+            continue;
+        }
+        if is_sprite(&element.component) {
+            element.sprite = copy_image(element, &chain, sprites)?;
             continue;
         }
         let Some(name) = folder(&element.component) else {

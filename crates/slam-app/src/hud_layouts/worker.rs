@@ -53,6 +53,24 @@ pub enum Request {
     },
     /// Saves the elements edited in the editor.
     Save(Save),
+    /// The images of the skin the editor offers.
+    Images(SkinRef),
+    /// Copies the image `element` shows with `skin` into layout `id` for the element
+    /// `number` in the editor, pasted there.
+    BringImage {
+        id: LayoutId,
+        number: u32,
+        element: Box<LayoutElement>,
+        skin: SkinRef,
+    },
+    /// Copies the player's image into layout `id`: for the element `number` in the editor,
+    /// or a new one at `at` of the canvas.
+    AddImage {
+        id: LayoutId,
+        file: PathBuf,
+        number: Option<u32>,
+        at: Option<[f32; 2]>,
+    },
     /// Copies the sprite folder `folder` of layout `from` into layout `id` for the element
     /// `number` in the editor.
     CopySprites {
@@ -85,18 +103,24 @@ pub enum Save {
         name: String,
         elements: Vec<LayoutElement>,
         skin: SkinRef,
+        /// The sprite folders the editor's undo and clipboard name.
+        folders: Vec<String>,
     },
     /// In the lazer layout file of the skin in `dir`.
     Skin {
+        /// The layout edited, whose images go along.
+        id: LayoutId,
         dir: PathBuf,
         elements: Vec<LayoutElement>,
     },
     /// In a copy of the skin in `dir` (`None`: the default one) named `name` in `root`.
     NewSkin {
+        id: LayoutId,
         dir: Option<PathBuf>,
         root: PathBuf,
         name: String,
         elements: Vec<LayoutElement>,
+        folders: Vec<String>,
     },
 }
 
@@ -164,6 +188,19 @@ pub enum Reply {
     SaveFailed,
     /// The disk refused the sprites.
     SpritesFailed,
+    /// The images of the skin of [`Request::Images`].
+    Images {
+        skin: SkinRef,
+        names: Vec<String>,
+    },
+    /// The image of [`Request::AddImage`] is `name` in `folder` of layout `id`.
+    ImageAdded {
+        id: LayoutId,
+        number: Option<u32>,
+        at: Option<[f32; 2]>,
+        folder: String,
+        name: String,
+    },
     /// The folder of layout `id` that [`Request::CopySprites`] made for element `number`.
     Brought {
         id: LayoutId,
@@ -252,6 +289,44 @@ pub fn handle(store: &LayoutStore, request: Request) -> Reply {
                 }
             };
         }
+        Request::Images(skin) => {
+            let names = super::sprites::images(&skin);
+            return Reply::Images { skin, names };
+        }
+        Request::BringImage {
+            id,
+            number,
+            element,
+            skin,
+        } => {
+            return match store.take_sprites(&id, &element, &skin) {
+                Ok(folder) => Reply::Brought { id, number, folder },
+                Err(e) => {
+                    failed(&e);
+                    Reply::SpritesFailed
+                }
+            };
+        }
+        Request::AddImage {
+            id,
+            file,
+            number,
+            at,
+        } => {
+            return match store.add_image(&id, &file) {
+                Ok((folder, name)) => Reply::ImageAdded {
+                    id,
+                    number,
+                    at,
+                    folder,
+                    name,
+                },
+                Err(e) => {
+                    failed(&e);
+                    Reply::SpritesFailed
+                }
+            };
+        }
         Request::CopySprites {
             id,
             number,
@@ -312,6 +387,7 @@ fn save(store: &LayoutStore, to: Save) -> Result<Saved, StoreError> {
             name,
             elements,
             skin,
+            folders,
         } => {
             if store.name_taken(&name, None) {
                 return Err(StoreError::NameTaken);
@@ -319,19 +395,32 @@ fn save(store: &LayoutStore, to: Save) -> Result<Saved, StoreError> {
             let store = store.with_sprites_of(skin);
             let mut layout = store.load(&from)?;
             layout.gameplay = elements;
-            let id = store.create(layout, &from, &name)?;
+            let id = store.create(layout, &from, &name, &folders)?;
             let elements = store.load(&id)?.gameplay;
             Ok(Saved::Layout { id, name, elements })
         }
-        Save::Skin { dir, elements } => {
-            let elements = super::lazer::save(&dir, &elements, true).map_err(skin_error)?;
+        Save::Skin {
+            id,
+            dir,
+            mut elements,
+        } => {
+            let written = store.images_to_skin(&id, &mut elements, &dir)?;
+            let saved = super::lazer::save(&dir, &elements, true).map_err(skin_error);
+            let elements = saved.inspect_err(|_| {
+                // Nothing names the images just put there.
+                for file in written {
+                    let _ = std::fs::remove_file(file);
+                }
+            })?;
             Ok(Saved::Skin { elements })
         }
         Save::NewSkin {
+            id,
             dir,
             root,
             name,
-            elements,
+            mut elements,
+            folders,
         } => {
             let from = match dir {
                 Some(dir) => dir,
@@ -348,10 +437,13 @@ fn save(store: &LayoutStore, to: Save) -> Result<Saved, StoreError> {
                         },
                     },
                 )?;
-            let elements = super::lazer::save(&copy, &elements, false).map_err(|e| {
+            let saved = store
+                .images_to_skin(&id, &mut elements, &copy)
+                .and_then(|_| super::lazer::save(&copy, &elements, false).map_err(skin_error));
+            let elements = saved.inspect_err(|_| {
                 let _ = std::fs::remove_dir_all(&copy);
-                skin_error(e)
             })?;
+            store.stage(&id, &folders)?;
             Ok(Saved::NewSkin {
                 name: folder,
                 elements,
@@ -458,6 +550,7 @@ impl LayoutsLink {
         std::thread::Builder::new()
             .name("slam-hud-layouts".into())
             .spawn(move || {
+                store.clear_staged();
                 while let Ok(request) = request_rx.recv() {
                     let reply = handle(&store, request);
                     dropdowns.follow(&reply);
@@ -465,6 +558,7 @@ impl LayoutsLink {
                         break;
                     }
                 }
+                store.clear_staged();
             })?;
         Ok((
             LayoutsLink {

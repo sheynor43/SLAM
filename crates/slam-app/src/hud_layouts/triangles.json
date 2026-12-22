@@ -1,0 +1,221 @@
+{
+  "Version": 1,
+  "DrawableInfo": {
+    "global": [
+      {
+        "Type": "osu.Game.Screens.Play.HUD.DefaultComboCounter, osu.Game",
+        "Position": {
+          "x": 142.4,
+          "y": 35
+        },
+        "Rotation": 0.0,
+        "Scale": {
+          "x": 1,
+          "y": 1
+        },
+        "Width": null,
+        "Height": null,
+        "Anchor": 17,
+        "Origin": 9,
+        "UsesFixedAnchor": true,
+        "Settings": {},
+        "Children": []
+      },
+      {
+        "Type": "osu.Game.Screens.Play.HUD.DefaultScoreCounter, osu.Game",
+        "Position": {
+          "x": 0,
+          "y": 30
+        },
+        "Rotation": 0.0,
+        "Scale": {
+          "x": 1,
+          "y": 1
+        },
+        "Width": null,
+        "Height": null,
+        "Anchor": 17,
+        "Origin": 17,
+        "UsesFixedAnchor": true,
+        "Settings": {},
+        "Children": []
+      },
+      {
+        "Type": "osu.Game.Screens.Play.HUD.DefaultAccuracyCounter, osu.Game",
+        "Position": {
+          "x": -142.4,
+          "y": 35
+        },
+        "Rotation": 0.0,
+        "Scale": {
+          "x": 1,
+          "y": 1
+        },
+        "Width": null,
+        "Height": null,
+        "Anchor": 17,
+        "Origin": 33,
+        "UsesFixedAnchor": true,
+        "Settings": {},
+        "Children": []
+      },
+      {
+        "Type": "osu.Game.Screens.Play.HUD.DefaultHealthDisplay, osu.Game",
+        "Position": {
+          "x": 0,
+          "y": 0
+        },
+        "Rotation": 0.0,
+        "Scale": {
+          "x": 1,
+          "y": 1
+        },
+        "Width": null,
+        "Height": null,
+        "Anchor": 9,
+        "Origin": 9,
+        "UsesFixedAnchor": true,
+        "Settings": {},
+        "Children": []
+      },
+      {
+        "Type": "osu.Game.Screens.Play.HUD.DefaultSongProgress, osu.Game",
+        "Position": {
+          "x": 0,
+          "y": 0
+        },
+        "Rotation": 0.0,
+        "Scale": {
+          "x": 1,
+          "y": 1
+        },
+        "Width": null,
+        "Height": null,
+        "Anchor": 36,
+        "Origin": 36,
+        "UsesFixedAnchor": true,
+        "Settings": {},
+        "Children": []
+      },
+      {
+        "Type": "osu.Game.Screens.Play.HUD.DefaultKeyCounterDisplay, osu.Game",
+        "Position": {
+          "x": -10,
+          "y": -83
+        },
+        "Rotation": 0.0,
+        "Scale": {
+          "x": 1,
+          "y": 1
+        },
+        "Width": null,
+        "Height": null,
+        "Anchor": 36,
+        "Origin": 36,
+        "UsesFixedAnchor": true,
+        "Settings": {},
+        "Children": []
+      },
+      {
+        "Type": "osu.Game.Skinning.Triangles.TrianglesPerformancePointsCounter, osu.Game",
+        "Position": {
+          "x": 0,
+          "y": 66
+        },
+        "Rotation": 0.0,
+        "Scale": {
+          "x": 1,
+          "y": 1
+        },
+        "Width": null,
+        "Height": null,
+        "Anchor": 17,
+        "Origin": 17,
+        "UsesFixedAnchor": true,
+        "Settings": {},
+        "Children": []
+      }
+    ],
+    "osu": [
+      {
+        "Type": "osu.Game.Screens.Play.HUD.DrawableGameplayLeaderboard, osu.Game",
+        "Position": {
+          "x": 40,
+          "y": 60
+        },
+        "Rotation": 0.0,
+        "Scale": {
+          "x": 1,
+          "y": 1
+        },
+        "Width": null,
+        "Height": null,
+        "Anchor": 9,
+        "Origin": 9,
+        "UsesFixedAnchor": true,
+        "Settings": {},
+        "Children": []
+      },
+      {
+        "Type": "osu.Game.Screens.Play.HUD.SpectatorList, osu.Game",
+        "Position": {
+          "x": 10,
+          "y": -83
+        },
+        "Rotation": 0.0,
+        "Scale": {
+          "x": 1,
+          "y": 1
+        },
+        "Width": null,
+        "Height": null,
+        "Anchor": 12,
+        "Origin": 12,
+        "UsesFixedAnchor": true,
+        "Settings": {
+          "header_font": 0,
+          "header_colour": "#DDFFFF"
+        },
+        "Children": []
+      },
+      {
+        "Type": "osu.Game.Screens.Play.HUD.HitErrorMeters.BarHitErrorMeter, osu.Game",
+        "Position": {
+          "x": 0,
+          "y": 0
+        },
+        "Rotation": 0.0,
+        "Scale": {
+          "x": 1,
+          "y": 1
+        },
+        "Width": null,
+        "Height": null,
+        "Anchor": 10,
+        "Origin": 10,
+        "UsesFixedAnchor": true,
+        "Settings": {},
+        "Children": []
+      },
+      {
+        "Type": "osu.Game.Screens.Play.HUD.HitErrorMeters.BarHitErrorMeter, osu.Game",
+        "Position": {
+          "x": 0,
+          "y": 0
+        },
+        "Rotation": 0.0,
+        "Scale": {
+          "x": -1,
+          "y": 1
+        },
+        "Width": null,
+        "Height": null,
+        "Anchor": 34,
+        "Origin": 10,
+        "UsesFixedAnchor": true,
+        "Settings": {},
+        "Children": []
+      }
+    ]
+  }
+}

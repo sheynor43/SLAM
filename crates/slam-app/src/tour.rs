@@ -27,6 +27,8 @@ pub enum Step {
     Button(MouseButton, bool),
     /// Opens the HUD layouts screen, as its button in the settings does.
     Layouts,
+    /// Opens the skin builder, as its button does.
+    Builder,
     /// Saves the frame as `<name>.png`.
     Capture(&'static str),
     /// Closes the game.
@@ -92,6 +94,44 @@ pub const LAYOUTS: &[(u64, Step)] = &[
     (17_240, Step::Capture("e-out-240")),
     (18_500, Step::Capture("f-back")),
     (19_000, Step::Exit),
+];
+
+/// The skin builder (`SLAM_TOUR_SCRIPT=builder`), in a window 1920 points wide and with a
+/// data folder of its own: a preset made, a source chosen, the modes, the searches.
+pub const BUILDER: &[(u64, Step)] = &[
+    (5_000, Step::Builder),
+    (5_140, Step::Capture("a-in-140")),
+    (5_300, Step::Capture("a-in-300")),
+    (6_500, Step::Capture("b-empty")),
+    (6_600, Step::Keys(&[KEY_ENTER])),
+    (13_000, Step::Capture("c-new")),
+    (13_100, Step::Move(900.0, 288.0)),
+    (13_150, Step::Button(MouseButton::Left, true)),
+    (13_190, Step::Capture("d-press")),
+    (13_200, Step::Button(MouseButton::Left, false)),
+    (19_000, Step::Capture("e-chosen")),
+    (19_100, Step::Move(1_770.0, 521.0)),
+    (19_150, Step::Button(MouseButton::Left, true)),
+    (19_200, Step::Button(MouseButton::Left, false)),
+    (20_500, Step::Capture("f-whole")),
+    (20_600, Step::Move(1_570.0, 521.0)),
+    (20_650, Step::Button(MouseButton::Left, true)),
+    (20_700, Step::Button(MouseButton::Left, false)),
+    (21_300, Step::Capture("g-element")),
+    (21_400, Step::Move(440.0, 158.0)),
+    (21_450, Step::Button(MouseButton::Left, true)),
+    (21_500, Step::Button(MouseButton::Left, false)),
+    (21_600, Step::Text("c")),
+    (22_600, Step::Capture("h-search")),
+    (22_700, Step::Keys(&[KEY_ESCAPE])),
+    (22_800, Step::Move(400.0, 75.0)),
+    (22_850, Step::Button(MouseButton::Left, true)),
+    (22_900, Step::Button(MouseButton::Left, false)),
+    (23_300, Step::Capture("i-presets")),
+    (23_400, Step::Keys(&[KEY_ESCAPE])),
+    (23_600, Step::Keys(&[KEY_ESCAPE])),
+    (23_740, Step::Capture("j-out")),
+    (25_000, Step::Exit),
 ];
 
 /// The HUD layout editor (`SLAM_TOUR_SCRIPT=editor`), in a window 1920 points wide: the way
@@ -162,6 +202,8 @@ pub struct TourTick<'a> {
     pub select_mod: Option<&'static str>,
     /// Open the HUD layouts screen.
     pub layouts: bool,
+    /// Open the skin builder.
+    pub builder: bool,
     /// Close the game.
     pub exit: bool,
 }
@@ -181,6 +223,7 @@ impl Tour {
                 script: match std::env::var("SLAM_TOUR_SCRIPT").as_deref() {
                     Ok("layouts") => LAYOUTS,
                     Ok("editor") => EDITOR,
+                    Ok("builder") => BUILDER,
                     _ => SCRIPT,
                 },
                 start_ns: None,
@@ -212,6 +255,7 @@ impl Tour {
         self.events.clear();
         let mut select_mod = None;
         let mut layouts = false;
+        let mut builder = false;
         let mut exit = false;
         while let Some(&(at, step)) = self.script.get(self.next) {
             if at > elapsed_ms {
@@ -229,6 +273,7 @@ impl Tour {
                         .extend(keys.iter().rev().map(|&k| key(k, false)));
                 }
                 Step::Layouts => layouts = true,
+                Step::Builder => builder = true,
                 Step::Text(text) => {
                     let chunks = TextChunk::split(text).map(InputKind::Text);
                     let event = |kind| InputEvent {
@@ -257,6 +302,7 @@ impl Tour {
             events: &self.events,
             select_mod,
             layouts,
+            builder,
             exit,
         }
     }

@@ -13,12 +13,15 @@ pub mod worker;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use slam_play::hud::{SPRITE_NAME, is_sprite};
 use slam_ui::hud_layout::{self, Builtin, HudLayout, LAYOUT_VERSION, LayoutElement, LayoutError};
 
 use crate::settings::Dirs;
 
 const LAYOUT_FILE: &str = "layout.json";
 const SPRITES_DIR: &str = "sprites";
+/// What starts the name of the folder of the layouts folder, one per process, for the images added to a built-in layout in the editor.
+const STAGED_DIR: &str = ".edited-";
 const MAX_ID_LEN: usize = 64;
 const MAX_SLUG_LEN: usize = 48;
 
@@ -225,7 +228,7 @@ impl LayoutStore {
             // An import still unpacking (ADR-0197).
             if file_name
                 .to_str()
-                .is_some_and(|n| n.starts_with(package::IMPORT_PREFIX))
+                .is_some_and(|n| n.starts_with(package::IMPORT_PREFIX) || n.starts_with(STAGED_DIR))
             {
                 continue;
             }
@@ -284,12 +287,18 @@ impl LayoutStore {
 
     /// Copies any layout, built-in included, into a new user layout named `new_name`.
     pub fn duplicate(&self, id: &LayoutId, new_name: &str) -> Result<LayoutId> {
-        self.create(self.load(id)?, id, new_name)
+        self.create(self.load(id)?, id, new_name, &[])
     }
 
     /// Makes a new user layout named `new_name` of `layout`, an edited `id`, with the
-    /// sprites a copy of `id` takes along.
-    pub fn create(&self, mut layout: HudLayout, id: &LayoutId, new_name: &str) -> Result<LayoutId> {
+    /// sprites a copy of `id` takes along; of a built-in one the editor's `folders` too.
+    pub fn create(
+        &self,
+        mut layout: HudLayout,
+        id: &LayoutId,
+        new_name: &str,
+        folders: &[String],
+    ) -> Result<LayoutId> {
         layout.name = new_name.to_owned();
         layout.version = LAYOUT_VERSION;
         let base = slug(new_name);
@@ -311,20 +320,41 @@ impl LayoutStore {
             })
             .expect("an unbounded range always yields")?;
         let new_id = LayoutId(new_id);
-        let result = self.fill_copy(id, &dir, &mut layout);
+        let result = self.fill_copy(id, &dir, &mut layout, folders);
         if result.is_err() {
             let _ = std::fs::remove_dir_all(&dir);
         }
         result.map(|()| new_id)
     }
 
-    fn fill_copy(&self, from: &LayoutId, dir: &Path, layout: &mut HudLayout) -> Result<()> {
+    fn fill_copy(
+        &self,
+        from: &LayoutId,
+        dir: &Path,
+        layout: &mut HudLayout,
+        folders: &[String],
+    ) -> Result<()> {
         let own = dir.join(SPRITES_DIR);
         io(&own, std::fs::create_dir(&own))?;
         // The elements' sprite folders (ADR-0196) come along whole.
         if let Some(src) = self.sprites_dir(from) {
             copy_tree(&src, &own)?;
-        } else if let Some(skin) = &self.sprites_from {
+        } else {
+            // The names stay: undo and the clipboard hold them too.
+            Self::copy_folders(&self.staged_dir(), &own, folders)?;
+            for element in &mut layout.gameplay {
+                if element
+                    .sprite
+                    .as_ref()
+                    .is_some_and(|f| !own.join(f).is_dir())
+                {
+                    element.sprite = None;
+                }
+            }
+        }
+        if from.is_builtin()
+            && let Some(skin) = &self.sprites_from
+        {
             sprites::copy(&mut layout.gameplay, skin, &own)?;
         }
         write_atomic(
@@ -341,9 +371,11 @@ impl LayoutStore {
         element: &LayoutElement,
         skin: &sprites::SkinRef,
     ) -> Result<Option<String>> {
-        let dir = self
-            .sprites_dir(id)
-            .ok_or_else(|| StoreError::ReadOnly(id.clone()))?;
+        // A built-in layout keeps none but its images, until it is saved somewhere.
+        if id.is_builtin() && !is_sprite(&element.component) {
+            return Ok(None);
+        }
+        let dir = self.edit_dir(id);
         let mut alone = [LayoutElement {
             sprite: None,
             ..element.clone()
@@ -361,10 +393,8 @@ impl LayoutStore {
         folder: &str,
         id: &LayoutId,
     ) -> Result<Option<String>> {
-        let to = self
-            .sprites_dir(id)
-            .ok_or_else(|| StoreError::ReadOnly(id.clone()))?;
-        let source = self.sprites_dir(from).map(|dir| dir.join(folder));
+        let to = self.edit_dir(id);
+        let source = Some(self.edit_dir(from).join(folder));
         // A name with a path in it is not one of a layout's folders.
         let plain = Path::new(folder).file_name() == Some(folder.as_ref());
         let Some(source) = source.filter(|dir| {
@@ -422,6 +452,122 @@ impl LayoutStore {
     /// The sprites folder of a user layout; `None` for built-ins.
     pub fn sprites_dir(&self, id: &LayoutId) -> Option<PathBuf> {
         (!id.is_builtin()).then(|| self.dir(id).join(SPRITES_DIR))
+    }
+}
+
+impl LayoutStore {
+    /// Where the editor keeps the sprite folders of layout `id`: its own, or for a built-in
+    /// one a folder of this session, whose images go where the layout is saved.
+    pub fn edit_dir(&self, id: &LayoutId) -> PathBuf {
+        self.sprites_dir(id).unwrap_or_else(|| self.staged_dir())
+    }
+
+    fn staged_dir(&self) -> PathBuf {
+        self.root
+            .join(format!("{STAGED_DIR}{}", std::process::id()))
+    }
+
+    /// Drops what the editor kept for the built-in layouts: this process's, and what a
+    /// crashed one left more than a day ago.
+    pub fn clear_staged(&self) {
+        let _ = std::fs::remove_dir_all(self.staged_dir());
+        let Ok(read) = std::fs::read_dir(&self.root) else {
+            return;
+        };
+        for entry in read.flatten() {
+            let staged = entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with(STAGED_DIR));
+            let old = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|at| at.elapsed().ok())
+                .is_some_and(|age| age.as_secs() > 24 * 3600);
+            if staged && old {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+
+    /// Copies the sprite folders `names` from `from` into `to` under their names; those not
+    /// there, or there already, are left out.
+    fn copy_folders(from: &Path, to: &Path, names: &[String]) -> Result<()> {
+        for name in names {
+            let plain = Path::new(name).file_name() == Some(name.as_ref());
+            let (source, target) = (from.join(name), to.join(name));
+            let there = std::fs::symlink_metadata(&source).is_ok_and(|m| m.is_dir());
+            if plain && there && !target.exists() {
+                io(&target, std::fs::create_dir_all(&target))?;
+                copy_tree(&source, &target)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The editor goes on from layout `id` with a skin's: the sprite folders `names`, which
+    /// undo may bring back, come along.
+    pub fn stage(&self, id: &LayoutId, names: &[String]) -> Result<()> {
+        match self.sprites_dir(id) {
+            Some(own) => Self::copy_folders(&own, &self.staged_dir(), names),
+            None => Ok(()),
+        }
+    }
+
+    /// Copies the player's image `file` into a new folder of layout `id`; the folder and the
+    /// image's name in it. Fails for a file that is not an image the game reads.
+    pub fn add_image(&self, id: &LayoutId, file: &Path) -> Result<(String, String)> {
+        let name = file.file_name().and_then(|n| n.to_str());
+        let bad = || StoreError::Skin(format!("{}: not an image", file.display()));
+        let name = name.filter(|n| sprites::is_image_name(n)).ok_or_else(bad)?;
+        let bytes = io(file, std::fs::read(file))?;
+        let limits = slam_render::image::ImageLimits::default();
+        slam_render::image::decode_image(&bytes, limits).map_err(|_| bad())?;
+        let (folder, dir) = sprites::image_folder(&self.edit_dir(id))?;
+        // Only before the extension is `@2x` the density: elsewhere the lookup drops it.
+        let (stem, end) = name.rsplit_once('.').unwrap_or((name, "png"));
+        let (stem, density) = match stem.strip_suffix("@2x") {
+            Some(stem) => (stem, "@2x"),
+            None => (stem, ""),
+        };
+        let stem = stem.replace("@2x", "");
+        let to = dir.join(format!("{stem}{density}.{end}"));
+        if let Err(e) = io(&to, std::fs::write(&to, bytes)) {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
+        Ok((folder, format!("{stem}.{end}")))
+    }
+
+    /// Puts the images `elements` have in folders of the editor into the skin `skin`, under
+    /// names free there, and names them in the elements; the files written.
+    fn images_to_skin(
+        &self,
+        id: &LayoutId,
+        elements: &mut [LayoutElement],
+        skin: &Path,
+    ) -> Result<Vec<PathBuf>> {
+        let mut written = Vec::new();
+        // A hidden element is not written: its image stays out too.
+        for element in elements
+            .iter_mut()
+            .filter(|e| e.visible && is_sprite(&e.component))
+        {
+            let Some(folder) = element.sprite.take() else {
+                continue;
+            };
+            let name = element.properties.get(SPRITE_NAME).and_then(|v| v.as_str());
+            let name = name.unwrap_or_default().to_owned();
+            if let Some(name) =
+                sprites::to_skin(&self.edit_dir(id).join(folder), &name, skin, &mut written)?
+            {
+                element
+                    .properties
+                    .insert(SPRITE_NAME.to_owned(), name.into());
+            }
+        }
+        Ok(written)
     }
 }
 

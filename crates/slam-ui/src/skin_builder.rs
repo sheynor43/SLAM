@@ -14,13 +14,14 @@ use slam_render::textures::TextureId;
 use slam_skin::registry::{self, BUILDER_CATEGORIES, ELEMENTS, ElementDef};
 
 use crate::menu::Rect;
+use crate::results::board::mockup_scale;
 use crate::settings_screen::SettingsInput;
 use crate::theme::Theme;
 use crate::widgets::DropdownLayout;
 
 mod view;
 
-pub use view::{BuilderLabels, NAME_SLOT, SkinBuilderView};
+pub use view::{BuilderLabels, COUNT_SLOT, NAME_SLOT, SkinBuilderView};
 
 /// How many elements the registry has.
 pub const ELEMENT_COUNT: usize = ELEMENTS.len();
@@ -59,6 +60,57 @@ pub enum Preview {
     Image(PreviewSprite),
     /// A sound element: the box offers to play it.
     Sample,
+}
+
+/// What the big picture shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PreviewMode {
+    /// A play with the profile, without its HUD.
+    #[default]
+    Play,
+    /// The element alone.
+    Element,
+    /// The play with its HUD.
+    Whole,
+}
+
+impl PreviewMode {
+    pub const ALL: [PreviewMode; 3] = [PreviewMode::Play, PreviewMode::Element, PreviewMode::Whole];
+}
+
+/// The small pictures of the shown elements and sources, by their number in the list the
+/// application keeps for the draw side.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Thumbs {
+    /// By registry index.
+    pub elements: Vec<(usize, Thumb)>,
+    /// By source entry ([`SkinBuilder::choice_at`]).
+    pub sources: Vec<(usize, Thumb)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Thumb {
+    pub shows: ThumbShows,
+    /// The files the source itself has for the element; empty when it has none.
+    pub files: Arc<str>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThumbShows {
+    Pending,
+    Nothing,
+    Sound,
+    /// The picture of this number.
+    Image(usize),
+}
+
+/// Whether the play's picture is there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlayPicture {
+    #[default]
+    None,
+    Loading,
+    Ready,
 }
 
 /// What the screen asks the application to do.
@@ -203,8 +255,9 @@ pub struct OpenList {
 }
 
 /// What the pointer is on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Hover {
+    #[default]
     None,
     ProfileBox,
     SaveAsSkin,
@@ -219,160 +272,163 @@ pub enum Hover {
     Preview(usize),
     /// An option of the open list.
     ListOption(usize),
+    /// A mode of the big picture, in [`PreviewMode::ALL`]'s order.
+    Mode(usize),
+    /// The search over the elements or the sources.
+    Search(Column),
 }
 
-/// Where the screen's parts are in a window.
+/// Where the screen's parts are in a window: the 1920x1080 mockup at [`mockup_scale`], the
+/// columns sharing the width.
 #[derive(Clone, Copy, Debug)]
 pub struct BuilderLayout {
     window: [f32; 2],
     scale: f32,
+    pub back_button: Rect,
     pub title: Rect,
     pub profile_box: Rect,
-    /// The read-only box with the base skin's name.
-    pub base_box: Rect,
+    /// The room for the base skin's caption and name.
+    pub base: Rect,
     pub save_button: Rect,
-    /// The line of the notice under the bar.
-    pub notice: Rect,
     pub new_button: Rect,
     pub rename_button: Rect,
     pub delete_button: Rect,
-    pub back_button: Rect,
-    /// The captions over the profile and base boxes.
-    pub captions: [Rect; 2],
-    /// The viewports of the three columns.
+    /// The four panels: the columns' and the preview's.
+    pub panels: [Rect; 4],
+    /// The viewports of the three columns' lists.
     pub columns: [Rect; 3],
-    pub row_height: f32,
-    /// The "Now" and "Selected" boxes, and the captions over them.
+    /// The search fields of the elements and the sources.
+    pub searches: [Rect; 2],
+    pub row_heights: [f32; 3],
+    /// The note about dropped files, under the sources.
+    pub drop_hint: Rect,
+    /// The big picture and the switch of what it shows.
+    pub picture: Rect,
+    pub modes: [Rect; 3],
+    /// The "Now" and "Selected" cards, and the pictures in them.
+    pub cards: [Rect; 2],
     pub previews: [Rect; 2],
-    pub preview_captions: [Rect; 2],
-    pub hint: Rect,
+    /// The line of the keys' hints and of the notice.
+    pub hints: Rect,
     /// The room for the no-profile note.
     pub body: Rect,
 }
 
+const MARGIN: f32 = 40.0;
+const GAP: f32 = 16.0;
+/// The panels' widths in the mockup.
+const PANELS: [f32; 4] = [230.0, 320.0, 622.0, 620.0];
+const HEAD: f32 = 38.0;
+const ROWS: [f32; 3] = [40.0, 68.0, 88.0];
+/// The air under a row, in it.
+const ROW_GAPS: [f32; 3] = [4.0, 4.0, 6.0];
+
 impl BuilderLayout {
     pub fn new(width: f32, height: f32, theme: &Theme) -> BuilderLayout {
-        let scale = theme.scale(height);
-        let m = theme.widget_pad * scale * 3.0;
-        let gap = theme.widget_pad * scale;
-        let row = theme.widget_height * scale;
-        let caption = row * 0.6;
-        let avail = (width - 2.0 * m).max(0.0);
-        let title = Rect {
-            x: m,
-            y: m.max(theme.toolbar_extent() * scale + gap),
-            width: avail,
-            height: row,
+        let s = mockup_scale(width, height, theme);
+        let rect = |x: f32, y: f32, width: f32, height: f32| Rect {
+            x,
+            y,
+            width: width.max(0.0),
+            height: height.max(0.0),
         };
-        let bar_y = title.y + title.height + gap + caption;
-        let weights = [2.4, 2.4, 1.1, 1.3, 1.7, 1.6, 1.0];
-        let unit = ((avail - gap * 6.0) / weights.iter().sum::<f32>()).max(0.0);
-        let mut x = m;
-        let mut next = |i: usize| {
-            let r = Rect {
-                x,
-                y: bar_y,
-                width: unit * weights[i],
-                height: row,
-            };
-            x += r.width + gap;
+        let m = MARGIN * s;
+        let bar = (theme.toolbar_extent() * theme.scale(height)).max(44.0 * s);
+        let top = bar + 20.0 * s;
+        let tall = 42.0 * s;
+        let back_button = rect(m, top, 36.0 * s, tall);
+        let title = rect(m + 46.0 * s, top, 224.0 * s, tall);
+        let profile_box = rect(title.x + title.width + 10.0 * s, top, 270.0 * s, tall);
+        let mut right = width - m;
+        let mut button = |w: f32| {
+            right -= w * s;
+            let r = rect(right, top, w * s, tall);
+            right -= 12.0 * s;
             r
         };
-        let [
-            profile_box,
-            base_box,
-            new_button,
-            rename_button,
-            save_button,
-            delete_button,
-            back_button,
-        ] = [0, 1, 2, 3, 4, 5, 6].map(&mut next);
-        let notice = Rect {
-            x: m,
-            y: bar_y + row + gap / 2.0,
-            width: avail,
-            height: caption,
-        };
-        let top = notice.y + caption + gap;
-        let body = Rect {
-            x: m,
-            y: top,
-            width: avail,
-            height: (height - m - top).max(0.0),
-        };
-        let left = avail * 0.64;
-        let col_gap = gap;
-        let widths = [0.26, 0.37, 0.37].map(|w| ((left - 2.0 * col_gap) * w).max(0.0));
-        let mut cx = m;
-        let columns = widths.map(|w| {
-            let r = Rect {
-                x: cx,
-                y: top,
-                width: w,
-                height: body.height,
-            };
-            cx += w + col_gap;
+        let [delete_button, save_button, rename_button, new_button] =
+            [250.0, 244.0, 208.0, 130.0].map(&mut button);
+        let base_x = profile_box.x + profile_box.width + 24.0 * s;
+        let base = rect(base_x, top, new_button.x - 16.0 * s - base_x, tall);
+        let y = top + tall + 24.0 * s;
+        let hints = rect(m, height - 50.0 * s, width - 2.0 * m, 26.0 * s);
+        let body = rect(m, y, width - 2.0 * m, hints.y - 24.0 * s - y);
+        let room = (body.width - 3.0 * GAP * s).max(0.0);
+        let total: f32 = PANELS.iter().sum();
+        let mut x = m;
+        let panels = PANELS.map(|w| {
+            let r = rect(x, y, room * w / total, body.height);
+            x += r.width + GAP * s;
             r
         });
-        let px = m + left + gap * 2.0;
-        let pw = (avail - left - gap * 2.0).max(0.0);
-        let hint_h = row * 3.0;
-        let box_h =
-            (pw * 0.6).min(((body.height - hint_h - 2.0 * caption - gap * 3.0) / 2.0).max(0.0));
-        let mut py = top;
-        let mut previews = [Rect::default(); 2];
-        let mut preview_captions = [Rect::default(); 2];
-        for i in 0..2 {
-            preview_captions[i] = Rect {
-                x: px,
-                y: py,
-                width: pw,
-                height: caption,
+        let head = HEAD * s;
+        let search = |p: &Rect| rect(p.x + 10.0 * s, y + head, p.width - 20.0 * s, 40.0 * s);
+        let searches = [search(&panels[1]), search(&panels[2])];
+        let hint_h = 62.0 * s;
+        let list = |i: usize| {
+            let p = panels[i];
+            let from = if i == 0 {
+                y + head
+            } else {
+                y + head + 48.0 * s
             };
-            py += caption;
-            previews[i] = Rect {
-                x: px,
-                y: py,
-                width: pw,
-                height: box_h,
-            };
-            py += box_h + gap;
-        }
-        let hint = Rect {
-            x: px,
-            y: py,
-            width: pw,
-            height: hint_h,
+            let low = y + p.height - 8.0 * s - if i == 2 { hint_h } else { 0.0 };
+            rect(p.x + 8.0 * s, from, p.width - 16.0 * s, low - from)
         };
+        let columns = [list(0), list(1), list(2)];
+        let drop_hint = rect(
+            columns[2].x,
+            columns[2].y + columns[2].height + 6.0 * s,
+            columns[2].width,
+            hint_h - 10.0 * s,
+        );
+        let p = panels[3];
+        let cards_h = (258.0 * s).min(p.height * 0.32);
+        let modes_h = 38.0 * s;
+        let picture_h = (p.width * 9.0 / 16.0).min(p.height - head - modes_h - cards_h - 38.0 * s);
+        let picture = rect(p.x, y + head, p.width, picture_h);
+        let my = picture.y + picture.height + 12.0 * s;
+        let mode_w = (p.width - 24.0 * s) / 3.0;
+        let modes = [0.0, 1.0, 2.0].map(|i| rect(p.x + 12.0 * s + i * mode_w, my, mode_w, modes_h));
+        let cy = my + modes_h + 14.0 * s;
+        let card_w = (p.width - 36.0 * s) / 2.0;
+        let cards = [0.0, 1.0].map(|i| {
+            rect(
+                p.x + 12.0 * s + i * (card_w + 12.0 * s),
+                cy,
+                card_w,
+                cards_h,
+            )
+        });
+        let previews = cards.map(|c| {
+            rect(
+                c.x + 12.0 * s,
+                c.y + 56.0 * s,
+                c.width - 24.0 * s,
+                c.height - 68.0 * s,
+            )
+        });
         BuilderLayout {
             window: [width, height],
-            scale,
+            scale: s,
+            back_button,
             title,
             profile_box,
-            base_box,
+            base,
             save_button,
-            notice,
             new_button,
             rename_button,
             delete_button,
-            back_button,
-            captions: [
-                Rect {
-                    y: bar_y - caption,
-                    height: caption,
-                    ..profile_box
-                },
-                Rect {
-                    y: bar_y - caption,
-                    height: caption,
-                    ..base_box
-                },
-            ],
+            panels,
             columns,
-            row_height: row,
+            searches,
+            row_heights: ROWS.map(|h| h * s),
+            drop_hint,
+            picture,
+            modes,
+            cards,
             previews,
-            preview_captions,
-            hint,
+            hints,
             body,
         }
     }
@@ -386,19 +442,20 @@ impl BuilderLayout {
     }
 
     /// How many whole rows a column shows.
-    pub fn visible_rows(&self) -> usize {
-        if self.row_height <= 0.0 {
+    pub fn visible_rows(&self, column: usize) -> usize {
+        if self.row_heights[column] <= 0.0 {
             return 0;
         }
-        ((self.columns[0].height / self.row_height).floor() as usize).max(1)
+        ((self.columns[column].height / self.row_heights[column]).floor() as usize).max(1)
     }
 
-    /// The place of row `row` of column `column` when it is scrolled to `scroll`.
+    /// The place of row `row` of column `column` when it is scrolled to `scroll`, with the
+    /// air under it left out.
     pub fn row_rect(&self, column: usize, row: usize, scroll: usize) -> Rect {
         let c = self.columns[column];
         Rect {
-            y: c.y + self.row_height * (row as f32 - scroll as f32),
-            height: self.row_height,
+            y: c.y + self.row_heights[column] * (row as f32 - scroll as f32),
+            height: self.row_heights[column] - ROW_GAPS[column] * self.scale,
             ..c
         }
     }
@@ -406,10 +463,11 @@ impl BuilderLayout {
     /// The row of `column` under the point, whatever the column holds.
     pub fn row_at(&self, column: usize, scroll: usize, x: f32, y: f32) -> Option<usize> {
         let c = self.columns[column];
-        if !c.contains(x, y) || self.row_height <= 0.0 {
+        let tall = self.row_heights[column];
+        if !c.contains(x, y) || tall <= 0.0 {
             return None;
         }
-        Some(((y - c.y) / self.row_height) as usize + scroll)
+        Some(((y - c.y) / tall) as usize + scroll)
     }
 
     fn column_at(&self, x: f32, y: f32) -> Option<usize> {
@@ -453,12 +511,33 @@ pub struct BuilderFrame {
     pub name_taken: bool,
     pub hold_since: Option<u64>,
     pub hold_ns: u64,
+    pub mode: PreviewMode,
+    /// What is typed over the elements and the sources.
+    pub queries: [NameBuf; 2],
+    /// The elements' names in the screen's language, by registry index.
+    pub element_names: Arc<[String]>,
+    pub thumbs: Arc<Thumbs>,
+    pub picture: PlayPicture,
+    /// What the pointer pressed last, how many presses there were, and whether it still
+    /// holds.
+    pub pressed: (Hover, u32, bool),
 }
 
 impl BuilderFrame {
-    /// The elements of the shown category.
-    pub fn element_count(&self) -> usize {
-        registry::elements_in(BUILDER_CATEGORIES[self.category]).count()
+    /// The registry indices of the listed elements: the category's, or all that match the
+    /// search.
+    pub fn listed_elements(&self) -> impl Iterator<Item = usize> + '_ {
+        listed_elements(self.category, &self.queries[0], &self.element_names)
+    }
+
+    /// The listed source entries.
+    pub fn listed_sources(&self) -> impl Iterator<Item = usize> + '_ {
+        listed_sources(&self.skins, &self.queries[1])
+    }
+
+    /// The registry index of the shown element.
+    pub fn shown_index(&self) -> Option<usize> {
+        element_of(self.category, self.element).map(|(i, _)| i)
     }
 
     /// The registry index and definition of the shown category's element `i`.
@@ -476,6 +555,52 @@ impl BuilderFrame {
             None => 0.0,
         }
     }
+}
+
+/// Whether `text` has `query` in it, whatever their case. Does not allocate.
+fn matches_query(text: &str, query: &str) -> bool {
+    let mut rest = text.chars();
+    loop {
+        let mut here = rest.clone().flat_map(char::to_lowercase);
+        if query
+            .trim()
+            .chars()
+            .flat_map(char::to_lowercase)
+            .all(|c| here.next() == Some(c))
+        {
+            return true;
+        }
+        if rest.next().is_none() {
+            return false;
+        }
+    }
+}
+
+fn listed_elements<'a>(
+    category: usize,
+    query: &'a NameBuf,
+    names: &'a [String],
+) -> impl Iterator<Item = usize> + 'a {
+    let shown = BUILDER_CATEGORIES.get(category).copied();
+    ELEMENTS.iter().enumerate().filter_map(move |(i, e)| {
+        let listed = if query.is_blank() {
+            Some(e.category) == shown
+        } else {
+            BUILDER_CATEGORIES.contains(&e.category)
+                && names
+                    .get(i)
+                    .is_some_and(|name| matches_query(name, query.as_str()))
+        };
+        listed.then_some(i)
+    })
+}
+
+/// "As in base", built-in, the skins and "Own files"; with a search the skins that match.
+fn listed_sources<'a>(skins: &'a [String], query: &'a NameBuf) -> impl Iterator<Item = usize> + 'a {
+    (0..3 + skins.len()).filter(move |&i| {
+        query.is_blank()
+            || (2..2 + skins.len()).contains(&i) && matches_query(&skins[i - 2], query.as_str())
+    })
 }
 
 fn element_of(category: usize, i: usize) -> Option<(usize, &'static ElementDef)> {
@@ -517,6 +642,12 @@ pub struct SkinBuilder {
     hold_since: Option<u64>,
     hold_ns: u64,
     shown_pending: bool,
+    mode: PreviewMode,
+    queries: [NameBuf; 2],
+    element_names: Arc<[String]>,
+    thumbs: Arc<Thumbs>,
+    picture: PlayPicture,
+    pressed: (Hover, u32, bool),
 }
 
 impl Default for SkinBuilder {
@@ -550,6 +681,12 @@ impl SkinBuilder {
             hold_since: None,
             hold_ns: 1_000_000_000,
             shown_pending: false,
+            mode: PreviewMode::Play,
+            queries: [NameBuf::new(); 2],
+            element_names: Arc::from(Vec::new()),
+            thumbs: Arc::default(),
+            picture: PlayPicture::None,
+            pressed: (Hover::None, 0, false),
         }
     }
 
@@ -619,6 +756,20 @@ impl SkinBuilder {
         self.name_taken = taken;
     }
 
+    /// The names the search over the elements looks in, by registry index.
+    pub fn set_element_names(&mut self, names: Arc<[String]>) {
+        self.element_names = names;
+    }
+
+    pub fn set_thumbs(&mut self, thumbs: Arc<Thumbs>) {
+        self.thumbs = thumbs;
+    }
+
+    /// Whether the picture of the play is there.
+    pub fn set_picture(&mut self, picture: PlayPicture) {
+        self.picture = picture;
+    }
+
     /// How long the delete button must be held.
     pub fn set_hold_ns(&mut self, ns: u64) {
         self.hold_ns = ns;
@@ -648,6 +799,34 @@ impl SkinBuilder {
 
     pub fn cursor(&self) -> usize {
         self.cursor
+    }
+
+    pub fn mode(&self) -> PreviewMode {
+        self.mode
+    }
+
+    /// The registry indices of the elements in view, and the source entries in view.
+    pub fn in_view(
+        &self,
+        layout: &BuilderLayout,
+    ) -> (
+        impl Iterator<Item = usize> + '_,
+        impl Iterator<Item = usize> + '_,
+    ) {
+        // One more than fits whole: the next is cut by the edge.
+        let [elements, sources] = [1, 2].map(|c| layout.visible_rows(c) + 1);
+        (
+            self.listed_elements().skip(self.scroll[1]).take(elements),
+            self.listed_sources().skip(self.scroll[2]).take(sources),
+        )
+    }
+
+    fn listed_elements(&self) -> impl Iterator<Item = usize> + '_ {
+        listed_elements(self.category, &self.queries[0], &self.element_names)
+    }
+
+    fn listed_sources(&self) -> impl Iterator<Item = usize> + '_ {
+        listed_sources(&self.skins, &self.queries[1])
     }
 
     pub fn open_list(&self) -> Option<OpenList> {
@@ -717,6 +896,12 @@ impl SkinBuilder {
             name_taken: self.name_taken,
             hold_since: self.hold_since,
             hold_ns: self.hold_ns,
+            mode: self.mode,
+            queries: self.queries,
+            element_names: Arc::clone(&self.element_names),
+            thumbs: Arc::clone(&self.thumbs),
+            picture: self.picture,
+            pressed: self.pressed,
         }
     }
 
@@ -756,6 +941,17 @@ impl SkinBuilder {
         layout: &BuilderLayout,
         now_ns: u64,
     ) -> Option<BuilderEvent> {
+        match input {
+            SettingsInput::PointerRelease => self.pressed.2 = false,
+            SettingsInput::PointerPress { x, y } => {
+                let on = match (self.rename, self.open) {
+                    (None, None) => self.hit(x, y, layout),
+                    _ => Hover::None,
+                };
+                self.pressed = (on, self.pressed.1.wrapping_add(1), true);
+            }
+            _ => {}
+        }
         let event = self.handle(input, layout, now_ns);
         if event.is_some() && event != Some(BuilderEvent::SaveAsSkin) {
             self.notice = None;
@@ -786,6 +982,13 @@ impl SkinBuilder {
                 self.scroll_wheel(lines, layout);
                 None
             }
+            // A search goes first.
+            SettingsInput::Back if self.queries.iter().any(|q| !q.is_blank()) => {
+                self.queries = [NameBuf::new(); 2];
+                self.scroll[1] = 0;
+                self.scroll[2] = 0;
+                None
+            }
             SettingsInput::Back => Some(BuilderEvent::Back),
             SettingsInput::Clear => {
                 self.hold_delete(true, now_ns);
@@ -795,6 +998,20 @@ impl SkinBuilder {
                 SettingsInput::Activate => Some(BuilderEvent::NewProfile),
                 _ => None,
             },
+            SettingsInput::Type(c) => {
+                self.search(|query| {
+                    query.push(c);
+                });
+                None
+            }
+            SettingsInput::Erase => {
+                self.search(NameBuf::pop);
+                None
+            }
+            SettingsInput::EraseWord => {
+                self.search(NameBuf::pop_word);
+                None
+            }
             SettingsInput::Up => self.step(false, layout),
             SettingsInput::Down => self.step(true, layout),
             SettingsInput::Left => {
@@ -825,6 +1042,16 @@ impl SkinBuilder {
                 Column::Source => self.pick_source(self.cursor),
             },
             _ => None,
+        }
+    }
+
+    /// Changes what is typed over the focused column: the elements' from the categories too.
+    fn search(&mut self, change: impl FnOnce(&mut NameBuf)) {
+        let i = usize::from(self.column == Column::Source);
+        change(&mut self.queries[i]);
+        self.scroll[1 + i] = 0;
+        if i == 0 {
+            self.column = Column::Element;
         }
     }
 
@@ -964,16 +1191,24 @@ impl SkinBuilder {
                 self.select_category(to)
             }
             Column::Element => {
-                let count = self.element_count();
-                let to = advance(self.element, count);
+                let count = self.listed_elements().count();
+                let shown = self.shown_index();
+                let to = match self.listed_elements().position(|i| Some(i) == shown) {
+                    Some(at) => advance(at, count),
+                    None => 0,
+                };
                 self.follow(1, to, layout);
-                self.select_element(to)
+                self.show_listed(to)
             }
             Column::Source => {
-                let count = self.source_count();
+                let count = self.listed_sources().count();
+                let at = self.listed_sources().position(|i| i == self.cursor);
+                // From outside the list, its first is the next.
+                let mut row = at.unwrap_or(if forward { count.saturating_sub(1) } else { 0 });
                 let mut to = self.cursor;
                 for _ in 0..count {
-                    to = advance(to, count);
+                    row = advance(row, count);
+                    to = self.listed_sources().nth(row)?;
                     if self.selectable(to) {
                         break;
                     }
@@ -981,20 +1216,16 @@ impl SkinBuilder {
                 if to == self.cursor || !self.selectable(to) {
                     return None;
                 }
-                self.follow(2, to, layout);
+                self.follow(2, row, layout);
                 self.cursor = to;
                 Some(BuilderEvent::Candidate(self.choice_at(to)))
             }
         }
     }
 
-    fn element_count(&self) -> usize {
-        registry::elements_in(BUILDER_CATEGORIES[self.category]).count()
-    }
-
     /// Scrolls column `column` so `row` is in view.
     fn follow(&mut self, column: usize, row: usize, layout: &BuilderLayout) {
-        let visible = layout.visible_rows();
+        let visible = layout.visible_rows(column);
         let scroll = &mut self.scroll[column];
         if row < *scroll {
             *scroll = row;
@@ -1004,6 +1235,8 @@ impl SkinBuilder {
     }
 
     fn select_category(&mut self, i: usize) -> Option<BuilderEvent> {
+        // The category's own elements again.
+        self.queries[0] = NameBuf::new();
         if i >= BUILDER_CATEGORIES.len() || i == self.category {
             return None;
         }
@@ -1013,11 +1246,15 @@ impl SkinBuilder {
         self.element_changed()
     }
 
-    fn select_element(&mut self, i: usize) -> Option<BuilderEvent> {
-        if i >= self.element_count() || i == self.element {
+    /// Shows the element in row `row` of the list, with its category.
+    fn show_listed(&mut self, row: usize) -> Option<BuilderEvent> {
+        let index = self.listed_elements().nth(row)?;
+        if self.shown_index() == Some(index) {
             return None;
         }
-        self.element = i;
+        let own = ELEMENTS[index].category;
+        self.category = BUILDER_CATEGORIES.iter().position(|c| *c == own)?;
+        self.element = registry::elements_in(own).position(|e| e.id == ELEMENTS[index].id)?;
         self.element_changed()
     }
 
@@ -1069,8 +1306,20 @@ impl SkinBuilder {
         if !has {
             return Hover::None;
         }
-        if let Some(i) = (0..2).find(|&i| layout.previews[i].contains(x, y)) {
+        if let Some(i) = (0..2).find(|&i| layout.cards[i].contains(x, y)) {
             return Hover::Preview(i);
+        }
+        if let Some(i) = (0..3).find(|&i| layout.modes[i].contains(x, y)) {
+            return Hover::Mode(i);
+        }
+        for (r, column) in layout
+            .searches
+            .iter()
+            .zip([Column::Element, Column::Source])
+        {
+            if r.contains(x, y) {
+                return Hover::Search(column);
+            }
         }
         let Some(column) = layout.column_at(x, y) else {
             return Hover::None;
@@ -1080,8 +1329,11 @@ impl SkinBuilder {
         };
         match column {
             0 if row < BUILDER_CATEGORIES.len() => Hover::Category(row),
-            1 if row < self.element_count() => Hover::Element(row),
-            2 if row < self.source_count() => Hover::Source(row),
+            1 if row < self.listed_elements().count() => Hover::Element(row),
+            2 => self
+                .listed_sources()
+                .nth(row)
+                .map_or(Hover::None, Hover::Source),
             _ => Hover::None,
         }
     }
@@ -1135,7 +1387,7 @@ impl SkinBuilder {
             }
             Hover::Element(i) => {
                 self.column = Column::Element;
-                self.select_element(i)
+                self.show_listed(i)
             }
             Hover::Source(i) => {
                 self.column = Column::Source;
@@ -1145,6 +1397,14 @@ impl SkinBuilder {
                 let shown = self.shown()?;
                 let preview = if i == 0 { self.now } else { self.selected };
                 (preview == Preview::Sample).then_some(BuilderEvent::PlaySample(shown.id))
+            }
+            Hover::Mode(i) => {
+                self.mode = PreviewMode::ALL[i];
+                None
+            }
+            Hover::Search(column) => {
+                self.column = column;
+                None
             }
             Hover::ListOption(_) | Hover::None => None,
         }
@@ -1156,8 +1416,8 @@ impl SkinBuilder {
         };
         let count = match column {
             0 => BUILDER_CATEGORIES.len(),
-            1 => self.element_count(),
-            _ => self.source_count(),
+            1 => self.listed_elements().count(),
+            _ => self.listed_sources().count(),
         };
         let step = lines.round() as isize;
         let step = if step == 0 {
@@ -1165,7 +1425,7 @@ impl SkinBuilder {
         } else {
             step
         };
-        let max = count.saturating_sub(layout.visible_rows());
+        let max = count.saturating_sub(layout.visible_rows(column));
         self.scroll[column] = self.scroll[column].saturating_add_signed(step).min(max);
     }
 }

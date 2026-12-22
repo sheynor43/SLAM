@@ -178,6 +178,12 @@ impl EditorScreen {
                 return Some(EditorEvent::PreviewSkin(skin));
             }
             Command::Option(at, option) => self.pick(at, option),
+            Command::Image(at) => {
+                let name = self.state.images.get(usize::from(at)).cloned()?;
+                self.edit(|doc| doc.set_image(&name));
+                return Some(EditorEvent::ImageChosen);
+            }
+            Command::PickImage => return Some(EditorEvent::PickImage),
             Command::Sub(_) => {}
         }
         None

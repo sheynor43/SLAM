@@ -359,3 +359,151 @@ fn copied_elements_go_to_another_skin_and_layout() {
     assert_eq!(copied.unwrap(), "mine");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Writes an image `side` pixels wide; its bytes.
+fn picture(path: &std::path::Path, side: u32) -> Vec<u8> {
+    crate::screenshot::Frame {
+        width: side,
+        height: side,
+        pixels: vec![200; (side * side * 4) as usize],
+    }
+    .write_png(path)
+    .unwrap();
+    std::fs::read(path).unwrap()
+}
+
+#[test]
+fn a_dropped_image_waits_for_the_save_to_go_into_the_skin() {
+    let (mut s, root) = shell("image");
+    let skin = root.join("Skins/Cool");
+    let theirs = picture(&skin.join("cat.png"), 2);
+    let file = root.join("cat.png");
+    let dropped = picture(&file, 5);
+    open(&mut s, "builtin:skin");
+    let count = editor(&s).document().elements().len();
+    // Other files are the importer's.
+    assert!(!s.editor_drop(&root.join("map.osz")));
+    assert!(s.editor_drop(&file));
+    pump(&mut s, |s| {
+        editor(s).document().elements().len() == count + 1
+    });
+    let new = editor(&s).document().elements()[count].clone();
+    assert!(slam_play::hud::is_sprite(&new.component) && new.sprite.is_some());
+    assert_eq!(new.origin, slam_ui::hud_layout::Anchor::Centre);
+    // Nothing is in the skin before the save.
+    assert_eq!(std::fs::read_dir(&skin).unwrap().count(), 2);
+    save(&mut s, SaveTo::Skin);
+    pump(&mut s, |s| !editor(s).is_changed());
+    assert_eq!(std::fs::read(skin.join("cat.png")).unwrap(), theirs);
+    assert_eq!(
+        std::fs::read(skin.join("slam-hud/cat.png")).unwrap(),
+        dropped
+    );
+    let saved = editor(&s).document().elements()[count].clone();
+    assert_eq!(saved.sprite, None);
+    assert_eq!(saved.properties["sprite_name"], "slam-hud/cat.png");
+    let read = crate::hud_layouts::lazer::of_skin(&skin).unwrap();
+    let names = |elements: &[LayoutElement]| -> Vec<serde_json::Value> {
+        let named = elements
+            .iter()
+            .filter_map(|e| e.properties.get("sprite_name"));
+        named.cloned().collect()
+    };
+    assert_eq!(names(&read.gameplay), ["slam-hud/cat.png"]);
+    // Copied to another skin, the image comes along.
+    std::fs::create_dir_all(root.join("Skins/Other")).unwrap();
+    s.give_editor(EditorInput::Key(EditorKey::Copy), 0);
+    s.editor_event(EditorEvent::Leave, 0);
+    s.layouts.shown_skin = Some(Some("Other".into()));
+    open(&mut s, "builtin:skin");
+    let count = editor(&s).document().elements().len();
+    s.give_editor(EditorInput::Key(EditorKey::Paste), 0);
+    pump(&mut s, |s| {
+        let elements = editor(s).document().elements();
+        elements.len() == count + 1 && elements[count].sprite.is_some()
+    });
+    save(&mut s, SaveTo::NewLayout("Mine".into()));
+    pump(&mut s, |s| editor(s).title() == "Mine");
+    let element = editor(&s).document().elements()[count].clone();
+    let own = s.edited_sprites().unwrap().join(element.sprite.unwrap());
+    assert_eq!(
+        std::fs::read(own.join("slam-hud/cat.png")).unwrap(),
+        dropped
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_image_is_chosen_from_the_skin_or_from_a_file() {
+    let (mut s, root) = shell("choose");
+    let skin = root.join("Skins/Cool");
+    picture(&skin.join("dog.png"), 3);
+    let (send, picked) = std::sync::mpsc::channel();
+    let file = root.join("bird.png");
+    let bird = picture(&file, 4);
+    s = s.with_image_picker(
+        Box::new(move || {
+            let _ = send.send(file.clone());
+        }),
+        picked,
+    );
+    s.open_hud_layouts(0);
+    open(&mut s, "builtin:stable");
+    save(&mut s, SaveTo::NewLayout("Mine".into()));
+    pump(&mut s, |s| editor(s).title() == "Mine");
+    let count = editor(&s).document().elements().len();
+    assert!(s.editor_drop(&skin.join("dog.png")));
+    pump(&mut s, |s| {
+        editor(s).document().elements().len() == count + 1
+    });
+    s.editor_event(EditorEvent::PickImage, 0);
+    pump(&mut s, |s| {
+        editor(s).document().elements()[count].properties["sprite_name"] == "bird.png"
+    });
+    let folder = editor(&s).document().elements()[count]
+        .sprite
+        .clone()
+        .unwrap();
+    let own = s.edited_sprites().unwrap().join(folder);
+    assert_eq!(std::fs::read(own.join("bird.png")).unwrap(), bird);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_image_deleted_before_a_save_comes_back_with_undo() {
+    let (mut s, root) = shell("undone");
+    let file = root.join("cat.png");
+    let bytes = picture(&file, 5);
+    let folder_of = |s: &ShellState| {
+        let elements = editor(s).document().elements();
+        elements.last().unwrap().sprite.clone()
+    };
+    let shown = |s: &ShellState| {
+        let folder = s.edited_sprites().unwrap().join(folder_of(s).unwrap());
+        std::fs::read(folder.join("cat.png")).unwrap()
+    };
+    open(&mut s, "builtin:skin");
+    let count = editor(&s).document().elements().len();
+    assert!(s.editor_drop(&file));
+    pump(&mut s, |s| {
+        editor(s).document().elements().len() == count + 1
+    });
+    s.give_editor(EditorInput::Key(EditorKey::Delete), 0);
+    save(&mut s, SaveTo::NewLayout("Mine".into()));
+    pump(&mut s, |s| editor(s).title() == "Mine");
+    s.give_editor(EditorInput::Key(EditorKey::Undo), 0);
+    assert_eq!(editor(&s).document().elements().len(), count + 1);
+    assert_eq!(shown(&s), bytes);
+    // From the own layout on to a skin: the same.
+    s.give_editor(EditorInput::Key(EditorKey::SelectAll), 0);
+    s.give_editor(EditorInput::Key(EditorKey::Delete), 0);
+    save(&mut s, SaveTo::NewSkin("Cool 3".into()));
+    pump(&mut s, |s| !editor(s).is_changed());
+    s.give_editor(EditorInput::Key(EditorKey::Undo), 0);
+    assert_eq!(shown(&s), bytes);
+    save(&mut s, SaveTo::Skin);
+    pump(&mut s, |s| !editor(s).is_changed());
+    let there = root.join("Skins/Cool 3/slam-hud/cat.png");
+    assert_eq!(std::fs::read(there).unwrap(), bytes);
+    let _ = std::fs::remove_dir_all(&root);
+}

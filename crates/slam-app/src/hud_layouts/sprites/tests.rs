@@ -150,3 +150,87 @@ fn sprites_taken_again_never_touch_the_players_own() {
     }
     assert_eq!(std::fs::read_to_string(&own).unwrap(), "mine");
 }
+
+fn image(name: &str, folder: Option<&str>) -> LayoutElement {
+    let kind = ComponentKind::Unknown("osu.Game.Skinning.SkinnableSprite".into());
+    let mut e = LayoutElement::new(kind, slam_ui::hud_layout::Anchor::Centre, [0.0, 0.0]);
+    e.properties.insert(SPRITE_NAME.into(), name.into());
+    e.sprite = folder.map(str::to_owned);
+    e
+}
+
+#[test]
+fn images_go_into_a_skin_without_touching_its_files() {
+    let root = Root::new("images");
+    let old = root.image("cat.png", 3);
+    let staged = root.0.join("staged");
+    std::fs::create_dir_all(&staged).unwrap();
+    let skin = root.0.join("skin");
+    let mut written = Vec::new();
+    let mut put = |name: &str| to_skin(&staged, name, &skin, &mut written).unwrap();
+    // The same image is not written twice.
+    std::fs::write(staged.join("cat.png"), &old).unwrap();
+    assert_eq!(put("cat.png").unwrap(), "cat.png");
+    // Another of that name goes where the game looks for no element, with its density.
+    let new = root.image("new.png", 8);
+    std::fs::remove_file(staged.join("cat.png")).unwrap();
+    std::fs::write(staged.join("cat@2x.png"), &new).unwrap();
+    assert_eq!(put("cat.png").unwrap(), "slam-hud/cat.png");
+    assert_eq!(std::fs::read(skin.join("cat.png")).unwrap(), old);
+    let there = skin.join("slam-hud/cat@2x.png");
+    assert_eq!(std::fs::read(&there).unwrap(), new);
+    assert_eq!(put("cat.png").unwrap(), "slam-hud/cat.png");
+    // A third one is numbered as no frame of an animation is.
+    let third = root.image("third.png", 9);
+    std::fs::write(staged.join("cat@2x.png"), third).unwrap();
+    assert_eq!(put("cat.png").unwrap(), "slam-hud/cat_2.png");
+    // No name leads out of the skin, and a folder that is gone fails nothing.
+    assert_eq!(inside("../cat.png"), None);
+    assert_eq!(inside("/cat.png"), None);
+    assert_eq!(put("../cat.png"), None);
+    let gone = to_skin(&root.0.join("gone"), "cat.png", &skin, &mut Vec::new());
+    assert_eq!(gone.unwrap(), None);
+    assert_eq!(written.len(), 2);
+    // The list for the editor has each once, and only images.
+    root.file("readme.txt", b"x");
+    let listed = images(&root.skin());
+    assert_eq!(listed.len(), 5, "{listed:?}");
+    assert!(listed.contains(&"slam-hud/cat.png".to_owned()));
+}
+
+#[test]
+fn every_image_of_a_copied_layout_has_a_folder_of_its_own() {
+    let root = Root::new("image-copy");
+    std::fs::create_dir_all(root.0.join("skin/sub")).unwrap();
+    let a = root.image("a.png", 3);
+    let b = root.image("sub/b@2x.png", 4);
+    let mut layout = [
+        image("a.png", None),
+        image("sub/b.png", None),
+        image("gone.png", None),
+        image("../a.png", None),
+    ];
+    let own = root.0.join("own");
+    copy(&mut layout, &root.skin(), &own).unwrap();
+    let folder = |i: usize| layout[i].sprite.clone();
+    assert_eq!(
+        std::fs::read(own.join(folder(0).unwrap()).join("a.png")).unwrap(),
+        a
+    );
+    let second = Skin::load(own.join(folder(1).unwrap())).unwrap();
+    let file = second.texture("sub/b.png").unwrap();
+    assert_eq!((std::fs::read(file.path).unwrap(), file.scale), (b, 2.0));
+    assert_eq!([folder(2), folder(3)], [None, None]);
+}
+
+#[test]
+fn lazers_own_looks_take_nothing_of_the_skin() {
+    let mut argon = LayoutElement::new(
+        ComponentKind::Score,
+        slam_ui::hud_layout::Anchor::Centre,
+        [0.0, 0.0],
+    );
+    assert!(!independent(std::slice::from_ref(&argon)));
+    argon.properties.insert("style".into(), "argon".into());
+    assert!(independent(&[argon, image("", None)]));
+}

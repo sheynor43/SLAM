@@ -210,6 +210,7 @@ impl EditorScreen {
             }
             Control::Flag(on) => Some(on.into()),
             Control::Text(text) => Some(text.into()),
+            Control::Image => None,
             Control::Colour => Some("#FFFFFF".into()),
         };
         let doc = &self.state.doc;
@@ -271,7 +272,7 @@ impl EditorScreen {
     }
 
     /// The pointer in canvas pixels.
-    fn on_canvas(&self, layout: &EditorLayout, point: [f32; 2]) -> [f32; 2] {
+    pub(super) fn on_canvas(&self, layout: &EditorLayout, point: [f32; 2]) -> [f32; 2] {
         let canvas = layout.canvas_settled();
         [point[0] - canvas.x, point[1] - canvas.y]
     }

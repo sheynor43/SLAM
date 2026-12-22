@@ -425,6 +425,26 @@ fn control(
                 y += h;
             }
         }
+        Control::Image => {
+            let none = b.l.t("hud-editor-image-none");
+            let name = stored.filter(|name| !name.is_empty()).unwrap_or(none);
+            let line = b.line(name, 14.0, 500, inner - 44.0 * s);
+            let h = (36.0 * s).max(line.layout.height() + 10.0 * s);
+            b.button(rect(left, y, inner, h), Id::Choice(at), t.bg[2], 9.0);
+            let ly = y + (h - line.layout.height()) / 2.0;
+            b.put(line, [left + 12.0 * s, ly], t.text);
+            let chevron = [left + inner - 18.0 * s, y + h / 2.0];
+            b.icon(Icon::Chevron, chevron, 14.0 * s, t.text);
+            y += h + 6.0 * s;
+            let faint = faded(t.text, 0.48);
+            y += b.text(
+                b.l.t("hud-editor-image-hint"),
+                [left, y],
+                inner,
+                (12.0, 500),
+                faint,
+            );
+        }
         Control::Text(default) => {
             let r = rect(left, y, inner, 36.0 * s);
             let shown = stored.unwrap_or(default);

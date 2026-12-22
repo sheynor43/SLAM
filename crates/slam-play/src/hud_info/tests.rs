@@ -14,6 +14,17 @@ const FRAME: InfoFrame = InfoFrame {
     scale: 1.5,
     own_scale: 1.0,
     screen: 1366.0,
+    pivot: 0.0,
+    health: 1.0,
+    keys: [KeyNow {
+        label: "",
+        count: 0,
+        held: false,
+    }; KEYS],
+    key_count: 3,
+    rolled: (0, 1.0),
+    animations: true,
+    last: 0.0,
 };
 
 struct Bench {
@@ -270,6 +281,7 @@ fn wild_properties_stay_finite_and_short() {
         scale: 0.0,
         own_scale: 1.0,
         screen: f32::NAN,
+        ..FRAME
     };
     info.update(
         context,
@@ -297,6 +309,7 @@ fn argons_bar_lies_where_lazers_picture_shows_it() {
         scale: 1.125,
         own_scale: 0.731_762_77,
         screen: 1706.7,
+        ..FRAME
     };
     let still = (0.0, [0.0, 0.0]);
     let (context, registry) = (&mut bench.context, &bench.registry);

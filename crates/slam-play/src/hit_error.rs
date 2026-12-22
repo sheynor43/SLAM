@@ -27,6 +27,7 @@ use slam_render::{Blend, Color};
 
 use crate::aim_error::{AimErrorRing, AimErrorView, AimLook, MAX_AIM_METER_SPRITES};
 use crate::circles::{Easing, value_at};
+use crate::colour_hit_error::{ColourErrorView, ColourLook, JudgedRing, MAX_DOTS};
 use crate::legacy_hit_error::{LegacyHitErrorView, MAX_LEGACY_METER_SPRITES};
 use crate::ring::EventRing;
 
@@ -101,6 +102,8 @@ pub enum HitErrorStyle {
     Bar,
     /// Lazer's `AimErrorMeter`: [`AimErrorView`].
     Aim,
+    /// Lazer's `ColourHitErrorMeter`: [`ColourErrorView`].
+    Colour,
 }
 
 /// The meter of a play in its style.
@@ -109,6 +112,7 @@ pub enum HitErrorMeter {
     Legacy(Box<LegacyHitErrorView>),
     Bar(Box<HitErrorView>),
     Aim(Box<AimErrorView>),
+    Colour(Box<ColourErrorView>),
 }
 
 impl HitErrorMeter {
@@ -122,6 +126,9 @@ impl HitErrorMeter {
             HitErrorStyle::Aim => {
                 HitErrorMeter::Aim(Box::new(AimErrorView::new(AimLook::default())))
             }
+            HitErrorStyle::Colour => {
+                HitErrorMeter::Colour(Box::new(ColourErrorView::new(ColourLook::default())))
+            }
         }
     }
 
@@ -131,6 +138,7 @@ impl HitErrorMeter {
             HitErrorMeter::Legacy(view) => view.size(scale),
             HitErrorMeter::Bar(_) => HitErrorView::size(scale),
             HitErrorMeter::Aim(_) => AimErrorView::size(scale),
+            HitErrorMeter::Colour(view) => view.size(scale),
         }
     }
 
@@ -139,6 +147,7 @@ impl HitErrorMeter {
             HitErrorMeter::Legacy(_) => HitErrorStyle::Legacy,
             HitErrorMeter::Bar(_) => HitErrorStyle::Bar,
             HitErrorMeter::Aim(_) => HitErrorStyle::Aim,
+            HitErrorMeter::Colour(_) => HitErrorStyle::Colour,
         }
     }
 
@@ -148,15 +157,24 @@ impl HitErrorMeter {
             HitErrorMeter::Legacy(view) => view.clear(),
             HitErrorMeter::Bar(view) => view.clear(),
             HitErrorMeter::Aim(view) => view.clear(),
+            HitErrorMeter::Colour(view) => view.clear(),
         }
     }
 
-    /// Takes the new judgements of `ring`, or of `aim`, and drops what expired by game `time`.
-    pub fn update(&mut self, ring: &HitErrorRing, aim: &AimErrorRing, restarts: u32, time: f64) {
+    /// Takes the new judgements of `ring`, `aim` or `judged`, whichever it shows, and drops what expired by game `time`.
+    pub fn update(
+        &mut self,
+        ring: &HitErrorRing,
+        aim: &AimErrorRing,
+        judged: &JudgedRing,
+        restarts: u32,
+        time: f64,
+    ) {
         match self {
             HitErrorMeter::Legacy(view) => view.update(ring, restarts, time),
             HitErrorMeter::Bar(view) => view.update(ring, restarts, time),
             HitErrorMeter::Aim(view) => view.update(aim, restarts, time),
+            HitErrorMeter::Colour(view) => view.update(judged, restarts, time),
         }
     }
 
@@ -183,6 +201,7 @@ impl HitErrorMeter {
                 view.push(batch, scale, pixel, time, textures);
             }
             HitErrorMeter::Aim(view) => view.push(batch, scale, map, time, textures),
+            HitErrorMeter::Colour(view) => view.push(batch, scale, time, textures),
         }
     }
 }
@@ -266,6 +285,7 @@ pub const MAX_HIT_ERROR_SPRITES: usize = if MAX_METER_SPRITES > MAX_LEGACY_METER
     MAX_LEGACY_METER_SPRITES
 };
 const _: () = assert!(MAX_AIM_METER_SPRITES <= MAX_HIT_ERROR_SPRITES);
+const _: () = assert!(MAX_DOTS <= MAX_HIT_ERROR_SPRITES);
 
 /// The most judgement lines alive at once; beyond it the oldest goes.
 pub const MAX_LINES: usize = 128;

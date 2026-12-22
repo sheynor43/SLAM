@@ -201,9 +201,18 @@ fn the_editor_moves_elements_reads_their_boxes_and_seeks() {
         pictures.frame(&mut device, Some(wanted), now_ns);
         link.drawn()
     };
-    let before = frame(&mut link, &places, None, 0).expect("boxes");
-    // Told once, not every frame the same.
-    assert!(frame(&mut link, &places, None, 0).is_none());
+    let mut before = frame(&mut link, &places, None, 0).expect("boxes");
+    // Told once, not every frame the same: only a texture that comes late changes them.
+    let mut same = 0;
+    let start = Instant::now();
+    while same < 20 {
+        assert!(start.elapsed() < Duration::from_secs(60), "never the same");
+        match frame(&mut link, &places, None, 0) {
+            Some(drawn) => (before, same) = (drawn, 0),
+            None => same += 1,
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
     places = Places {
         revision: 2,
         elements: moved.into(),

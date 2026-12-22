@@ -413,6 +413,23 @@ fn hud_layers(
     let mut layers = slam_play::session::HudLayers::default();
     let mut tried: Vec<&ComponentKind> = Vec::new();
     for element in layout {
+        if slam_play::hud::is_sprite(&element.component) {
+            let name = element.properties.get(slam_play::hud::SPRITE_NAME);
+            let name = name.and_then(|v| v.as_str()).unwrap_or_default();
+            let own = element
+                .sprite
+                .as_ref()
+                .zip(sprites)
+                .and_then(|(folder, root)| {
+                    let dir = root.join(folder);
+                    slam_skin::Skin::load(&dir)
+                        .inspect_err(|e| tracing::warn!("hud: image folder {}: {e}", dir.display()))
+                        .ok()
+                });
+            let own = own.map(|skin| skin.with_image_check(check.clone()));
+            layers.add_sprite(name.to_owned(), own);
+            continue;
+        }
         let Some(name) = &element.sprite else {
             continue;
         };
@@ -441,6 +458,54 @@ fn hud_layers(
         }
     }
     layers
+}
+
+/// `mods` as the HUD shows them.
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/OsuColour.cs (ForModType)
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModRateAdjust.cs (ExtendedIconInformation)
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDifficultyAdjust.cs (ExtendedIconInformation)
+fn hud_mods(mods: &ModSet) -> Vec<slam_play::hud_info::HudMod> {
+    use slam_osu::mods::{GameplayMod, Mod, ModType};
+    mods.ordered()
+        .map(|m| {
+            let [r, g, b] = match m.mod_type() {
+                ModType::DifficultyReduction => [0xb2, 0xff, 0x66],
+                ModType::DifficultyIncrease => [0xff, 0x66, 0x66],
+                ModType::Conversion => [0x8c, 0x66, 0xff],
+                ModType::Automation => [0x66, 0xcc, 0xff],
+                ModType::Fun => [0xff, 0x66, 0xab],
+                ModType::System => [0xff, 0xcc, 0x22],
+            }
+            .map(|c: u8| f32::from(c) / 255.0);
+            let extended = match m {
+                Mod::DifficultyAdjust(d) => {
+                    let mut set = [
+                        ("CS", d.circle_size),
+                        ("AR", d.approach_rate),
+                        ("OD", d.overall_difficulty),
+                        ("HP", d.drain_rate),
+                    ]
+                    .into_iter()
+                    .filter_map(|(name, value)| Some((name, value?)));
+                    match (set.next(), set.next()) {
+                        (Some((name, value)), None) => format!("{name}{value}"),
+                        _ => String::new(),
+                    }
+                }
+                _ => match (m.rate(), Mod::from_acronym(m.acronym()).rate()) {
+                    (Some(rate), default) if default.map(|d| d.rate) != Some(rate.rate) => {
+                        format!("{:.2}x", rate.rate)
+                    }
+                    _ => String::new(),
+                },
+            };
+            slam_play::hud_info::HudMod {
+                acronym: m.acronym().to_owned(),
+                colour: Color::rgb(r, g, b),
+                extended,
+            }
+        })
+        .collect()
 }
 
 /// The HUD of one layout for a play's scene: [`PlayScene::swap_hud`] puts it in place of
@@ -526,7 +591,7 @@ impl HudMaker {
         let (hud, skip_element) = self.view(layout, labels);
         let sprites = layout
             .iter()
-            .any(|e| e.sprite.is_some())
+            .any(|e| e.sprite.is_some() || slam_play::hud::is_sprite(&e.component))
             .then(|| self.own_sprites(layout, sprites))
             .and_then(|own| {
                 own.inspect_err(|e| tracing::warn!("hud: own sprites: {e}"))
@@ -741,6 +806,8 @@ pub fn prepare_with_huds(
         beatmap: BeatmapTexts {
             labels: labels.attributes.clone(),
             values: loaded.attributes,
+            mods: hud_mods(&loaded.mods),
+            player: crate::replays::PLAYER_NAME.to_owned(),
         },
         key_overlay: settings.key_overlay,
         interface_scale: settings.game_scale,

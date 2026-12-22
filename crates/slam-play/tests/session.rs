@@ -973,7 +973,15 @@ fn hud_view(registry: Arc<FontRegistry>, map: &Beatmap, layout: &[LayoutElement]
             meter_hiding: &slam_play::hit_error::SpinnerHiding::new(map),
             song_progress: slam_play::song_progress::SongProgress::new(map),
             key_overlay: Some(slam_play::key_overlay::KeyAnimation::Stable.into()),
-            beatmap: &slam_play::hud_info::BeatmapTexts::default(),
+            beatmap: &slam_play::hud_info::BeatmapTexts {
+                mods: vec![slam_play::hud_info::HudMod {
+                    acronym: "DT".into(),
+                    colour: slam_render::Color::WHITE,
+                    extended: "1.30x".into(),
+                }],
+                player: "Guest".into(),
+                ..Default::default()
+            },
             interface_scale: 1.0,
             animations: true,
         },
@@ -2786,35 +2794,80 @@ fn skinned_hud() -> HudTextures {
             skip.count = 2;
             skip
         },
+        ranks: std::array::from_fn(|i| sprite(40 + i as u32, 34.0, 40.0)),
+        sprites: std::array::from_fn(|i| sprite(20 + i as u32, 64.0, 32.0)),
     }
+}
+
+/// A layout of `kinds` in a corner, each with its look.
+fn of_kinds(kinds: &[(ComponentKind, &str)]) -> Vec<LayoutElement> {
+    kinds
+        .iter()
+        .map(|(kind, style)| {
+            let mut e = LayoutElement::new(kind.clone(), Anchor::TopLeft, [0.0, 0.0]);
+            if !style.is_empty() {
+                e.properties.insert("style".into(), (*style).into());
+            }
+            e
+        })
+        .collect()
 }
 
 #[test]
 fn a_skinned_hud_animates_and_draws_without_allocating() {
-    let registry = Arc::new(FontRegistry::with_builtin());
-    let mut layout = Builtin::Stable.layout().gameplay;
+    use ComponentKind as K;
+    let class = |name: &str| (K::Unknown(format!("osu.Game.{name}")), "");
+    let mut stable = Builtin::Stable.layout().gameplay;
     // Lazer's text elements beside them (ADR-0252).
-    let lazer = [
-        "TextElement",
-        "BeatmapAttributeText",
-        "JudgementCounterDisplay",
-        "DefaultRankDisplay",
-        "BPMCounter",
-        "ClicksPerSecondCounter",
-        "LongestComboCounter",
-        "AimErrorMeter",
-        "BoxElement",
-    ]
-    .map(|class| ComponentKind::Unknown(format!("osu.Game.{class}")));
-    let own = [ComponentKind::UnstableRate, ComponentKind::PpCounter];
-    for kind in lazer.into_iter().chain(own) {
-        layout.push(LayoutElement::new(kind, Anchor::TopLeft, [0.0, 0.0]));
-    }
-    let mut bar = LayoutElement::new(ComponentKind::SongProgress, Anchor::TopLeft, [0.0, 0.0]);
-    bar.properties.insert("style".into(), "argon".into());
-    layout.push(bar);
+    stable.extend(of_kinds(&[
+        class("TextElement"),
+        class("BeatmapAttributeText"),
+        class("JudgementCounterDisplay"),
+        class("DefaultRankDisplay"),
+        class("BPMCounter"),
+        class("ClicksPerSecondCounter"),
+        class("BoxElement"),
+        class("LongestComboCounter"),
+        class("AimErrorMeter"),
+        class("SkinnableSprite"),
+        class("LegacyRankDisplay"),
+        (K::UnstableRate, ""),
+        (K::PpCounter, ""),
+        (K::SongProgress, "argon"),
+    ]));
+    draws_without_allocating(&stable);
+    draws_without_allocating(&of_kinds(&[
+        (K::Score, "argon"),
+        (K::Accuracy, "argon"),
+        (K::Combo, "argon"),
+        (K::PpCounter, "argon"),
+        (K::UnstableRate, "argon"),
+        (K::Health, "argon"),
+        (K::KeyCounter, "argon"),
+        class("ArgonJudgementCounterDisplay"),
+        class("ArgonWedgePiece"),
+        (K::ModDisplay, ""),
+        class("PlayerName"),
+    ]));
+    draws_without_allocating(&of_kinds(&[
+        (K::Score, "triangles"),
+        (K::Accuracy, "triangles"),
+        (K::Combo, "triangles"),
+        (K::Health, "triangles"),
+        (K::KeyCounter, "triangles"),
+        (K::SongProgress, "triangles"),
+        (K::PpCounter, "text"),
+        (K::HitErrorMeter, "colour"),
+        class("BigBlackBox"),
+        class("PlayerAvatar"),
+        class("PlayerFlag"),
+    ]));
+}
+
+fn draws_without_allocating(layout: &[LayoutElement]) {
+    let registry = Arc::new(FontRegistry::with_builtin());
     let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
-    let mut hud = hud_view(registry, &beatmap(), &layout);
+    let mut hud = hud_view(registry, &beatmap(), layout);
     hud.request_glyphs(&mut glyphs);
     let meter = slam_play::hit_error::MeterTextures {
         white: WHITE,
@@ -2824,6 +2877,8 @@ fn a_skinned_hud_animates_and_draws_without_allocating() {
         outline: WHITE,
     };
     let textures = skinned_hud();
+    // Every one of them is drawn, not left out by a limit.
+    assert_eq!(hud.drawn(&textures).count(), layout.len());
     let mut batch = SpriteBatch::with_capacity(MAX_HUD_SHAPES);
     let mut text = SpriteBatch::with_capacity(hud.max_glyphs());
     let mut snapshot = PlaySnapshot::default();
@@ -2875,6 +2930,10 @@ fn a_skinned_hud_animates_and_draws_without_allocating() {
                 time: snapshot.time,
                 absolute: [0.1, 0.2],
                 normalised: [0.2, 0.1],
+            });
+            snapshot.judged.push(slam_play::colour_hit_error::Judged {
+                time: snapshot.time,
+                result: HitResult::Great,
             });
             hud.update(1280.0, 720.0, &snapshot.hud, 0.0);
             hud.animate(&snapshot, now);

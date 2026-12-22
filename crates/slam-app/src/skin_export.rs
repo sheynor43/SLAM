@@ -149,7 +149,7 @@ fn free_name(root: &Path, name: &str) -> String {
 }
 
 /// The files under `dir`, as paths relative to it with `/` between folders.
-fn files_of(dir: &Path) -> Vec<String> {
+pub(crate) fn files_of(dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![PathBuf::new()];
     while let Some(rel) = stack.pop() {

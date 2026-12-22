@@ -445,6 +445,16 @@ fn sample(b: &mut Build<'_>, sample: Sample, r: Rect) {
             let line = b.line("×", 15.0, 700, r.width);
             b.centred(line, r, t.info);
         }
+        Sample::Image => {
+            let frame = rect(cx - 17.0 * s, cy - 13.0 * s, 34.0 * s, 26.0 * s);
+            b.fill(frame, t.bg[4], 5.0);
+            b.circle([cx - 8.0 * s, cy - 5.0 * s], 3.0 * s, t.warning, 0.0);
+            b.fill(
+                rect(cx - 12.0 * s, cy + 3.0 * s, 24.0 * s, 5.0 * s),
+                t.info,
+                2.5,
+            );
+        }
         Sample::Meter => {
             let parts = [t.warning, t.success, t.info, t.success, t.warning];
             for (i, colour) in parts.into_iter().enumerate() {

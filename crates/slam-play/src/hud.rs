@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 use slam_osu::Vec2;
 use slam_osu::hit_windows::HitWindows;
+use slam_osu::scoring::ScoreRank;
 use slam_render::atlas::AtlasRegion;
 use slam_render::shape::ShapeBatch;
 use slam_render::sprite::{Affine, Sprite, SpriteBatch};
@@ -32,7 +33,8 @@ use slam_text::{
 use slam_ui::hud_layout::{ComponentKind, LayoutElement, unit_scale};
 
 use crate::aim_error::{AimErrorView, AimLook};
-use crate::circles::SkinSprite;
+use crate::circles::{Easing, SkinSprite, value_at};
+use crate::colour_hit_error::{ColourErrorView, ColourLook};
 use crate::combo_counter::ComboCounter;
 use crate::fps_counter::FpsLabels;
 use crate::health_bar::{HealthBar, HealthTextures};
@@ -40,7 +42,9 @@ use crate::hit_error::{
     BarLook, CentreMarker, HitErrorMeter, HitErrorStyle, HitErrorView, LAZER_PIXELS_PER_UNIT,
     MAX_HIT_ERROR_SPRITES, MeterTextures, SpinnerHiding,
 };
-use crate::hud_info::{ATTRIBUTES, BeatmapTexts, InfoElement, InfoFrame, MAX_INFO_SHAPES};
+use crate::hud_info::{
+    ATTRIBUTES, BeatmapTexts, InfoElement, InfoFrame, KeyNow, MAX_ARGON_BAR, MAX_INFO_SHAPES,
+};
 use crate::key_overlay::{self, KEYS, KeyOverlay, KeyOverlayTextures, KeyStyle};
 use crate::legacy_text::{FontSprites, LegacyFont};
 use crate::menu_overlay::MenuLabels;
@@ -99,7 +103,15 @@ pub const MAX_HUD_SHAPES: usize = MAX_HUD_ELEMENTS
     }
     + 1
     + MAX_HIT_ERROR_METERS * MAX_HIT_ERROR_SPRITES
+    + MAX_ARGON_BARS * MAX_ARGON_BAR
     + MAX_HUD_TEXT_ELEMENTS * 2 * NUMBER_TEXT_LEN;
+
+/// The most of lazer's Argon health bars; further ones are the skin's.
+const MAX_ARGON_BARS: usize = 2;
+
+/// The ranks a skin has a small picture of, and their names in its files, by [`ScoreRank`].
+pub const RANKS: usize = 8;
+pub(crate) const RANK_NAMES: [&str; RANKS] = ["D", "C", "B", "A", "S", "SH", "X", "XH"];
 
 /// The property of a hit error meter element with its style: `"legacy"` (the default) or
 /// `"bar"` (ADR-0050).
@@ -278,7 +290,7 @@ const INVALID_ALPHA: f32 = 0.3;
 /// what it shows, over a fixed time, `Easing.Out` (quadratic).
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/UserInterface/RollingCounter.cs (TransformCount)
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Roll {
+pub(crate) struct Roll {
     from: f64,
     to: f64,
     start: f64,
@@ -288,7 +300,7 @@ struct Roll {
 impl Roll {
     /// Showing `value` already: a new counter, as lazer's rolls from its own value to it
     /// on load without moving.
-    fn at_rest(value: f64) -> Roll {
+    pub(crate) fn at_rest(value: f64) -> Roll {
         Roll {
             from: value,
             to: value,
@@ -297,7 +309,7 @@ impl Roll {
         }
     }
 
-    fn at(&self, time: f64) -> f64 {
+    pub(crate) fn at(&self, time: f64) -> f64 {
         if self.duration <= 0.0 || time >= self.start + self.duration {
             return self.to;
         }
@@ -307,7 +319,7 @@ impl Roll {
 
     /// Rolls to `value` from `start` on, if it is a new one, from what showed at `shown`
     /// (the frame before: lazer's `DisplayedCount`, a whole number for the score).
-    fn set(&mut self, value: f64, shown: f64, start: f64, duration: f64, whole: bool) {
+    pub(crate) fn set(&mut self, value: f64, shown: f64, start: f64, duration: f64, whole: bool) {
         if value != self.to {
             let from = self.at(shown);
             *self = Roll {
@@ -364,6 +376,10 @@ enum Part {
     SkipButton,
     /// The meter at this index of [`HudView::meters`].
     Meter(usize),
+    /// The image at this index of [`HudTextures::sprites`].
+    Sprite(usize),
+    /// The skin's picture of the rank.
+    Rank,
     /// The element at this index of [`HudView::infos`].
     Info(usize),
 }
@@ -401,6 +417,85 @@ fn is_aim_meter(kind: &ComponentKind) -> bool {
     matches!(kind, ComponentKind::Unknown(name) if name.rsplit('.').next() == Some("AimErrorMeter"))
 }
 
+/// Whether `kind` is lazer's `LegacyRankDisplay`.
+fn is_rank(kind: &ComponentKind) -> bool {
+    matches!(kind, ComponentKind::Unknown(name) if name.rsplit('.').next() == Some("LegacyRankDisplay"))
+}
+
+/// Lazer's `LegacyRankDisplay`: the skin's small rank, which flies out as it changes.
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacyRankDisplay.cs
+#[derive(Debug, Clone, Copy, Default)]
+struct LegacyRank {
+    shown: Option<ScoreRank>,
+    since: f64,
+    /// When it last changed from another one.
+    changed: Option<f64>,
+}
+
+impl LegacyRank {
+    const BETWEEN_CHANGES: f64 = 1500.0;
+    const FLIGHT: f64 = 500.0;
+
+    fn update(&mut self, values: &HudValues, time: f64) {
+        let rank = values.rank;
+        let due =
+            time - self.since >= Self::BETWEEN_CHANGES || values.completed || rank == ScoreRank::F;
+        if self.shown != Some(rank) && (self.shown.is_none() || due) {
+            self.changed = self.shown.map(|_| time);
+            self.shown = Some(rank);
+            self.since = time;
+        }
+    }
+
+    fn picture(&self, textures: &HudTextures) -> Option<SkinSprite> {
+        let name = match self.shown? {
+            ScoreRank::F => return None,
+            ScoreRank::D => "D",
+            ScoreRank::C => "C",
+            ScoreRank::B => "B",
+            ScoreRank::A => "A",
+            ScoreRank::S => "S",
+            ScoreRank::SH => "SH",
+            ScoreRank::X => "X",
+            ScoreRank::XH => "XH",
+        };
+        let at = RANK_NAMES.iter().position(|n| *n == name)?;
+        textures.ranks[at]
+    }
+
+    fn push(&self, batch: &mut SpriteBatch, textures: &HudTextures, scale: f32, time: f64) {
+        let Some(image) = self.picture(textures) else {
+            return;
+        };
+        let size = [image.size.x * scale, image.size.y * scale];
+        batch.push(&Sprite::new(image.texture, image.uv, [0.0; 2], size));
+        let Some(age) = self.changed.map(|at| time - at) else {
+            return;
+        };
+        if (0.0..Self::FLIGHT).contains(&age) {
+            let at = |from, to| value_at(age, from, to, 0.0, Self::FLIGHT, Easing::Out);
+            let grown = at(1.0, 1.625);
+            let corner = size.map(|side| side * (1.0 - grown) / 2.0);
+            let size = size.map(|side| side * grown);
+            let mut sprite = Sprite::new(image.texture, image.uv, corner, size);
+            sprite.blend = Blend::Additive;
+            sprite.colour.a = at(1.0, 0.0);
+            batch.push(&sprite);
+        }
+    }
+}
+
+/// The property of lazer's `SkinnableSprite` with the name of its image in the skin.
+pub const SPRITE_NAME: &str = "sprite_name";
+
+/// The most images of their own ([`is_sprite`]) a HUD draws.
+pub const MAX_HUD_SPRITES: usize = 16;
+
+/// Whether `kind` is lazer's `SkinnableSprite`: an image of the skin, kept under its class.
+pub fn is_sprite(kind: &ComponentKind) -> bool {
+    matches!(kind, ComponentKind::Unknown(name) if name.rsplit('.').next() == Some("SkinnableSprite"))
+}
+
 /// The style a hit error meter element asks for; unknown values give the default.
 fn meter_style(element: &LayoutElement) -> HitErrorStyle {
     if is_aim_meter(&element.component) {
@@ -412,6 +507,7 @@ fn meter_style(element: &LayoutElement) -> HitErrorStyle {
         .and_then(|v| v.as_str())
     {
         Some("bar") => HitErrorStyle::Bar,
+        Some("colour") => HitErrorStyle::Colour,
         _ => HitErrorStyle::Legacy,
     }
 }
@@ -455,6 +551,10 @@ pub struct HudTextures {
     pub key_text: Option<Color>,
     /// The skip button's frames (`play-skip`).
     pub skip: SkipTextures,
+    /// The images of the layout's [`is_sprite`] elements, in its order.
+    pub sprites: [Option<SkinSprite>; MAX_HUD_SPRITES],
+    /// The skin's small ranks, by [`RANK_NAMES`].
+    pub ranks: [Option<SkinSprite>; RANKS],
 }
 
 /// The window box of the skip button `element` places on a window of `width` × `height`
@@ -569,6 +669,7 @@ pub struct HudView {
     elements: Vec<Placed>,
     meters: Vec<HitErrorMeter>,
     infos: Vec<InfoElement>,
+    rank: LegacyRank,
     interface_scale: f32,
     meter_hiding: SpinnerHiding,
     song_progress: SongProgress,
@@ -635,6 +736,8 @@ impl HudView {
         let mut elements = Vec::new();
         let mut meters = Vec::new();
         let mut infos = Vec::new();
+        let mut sprites = 0;
+        let mut argon_bars = 0;
         let mut context = LayoutContext::new();
         let mut texts = 0;
         for (index, element) in setup.layout.iter().enumerate() {
@@ -662,7 +765,16 @@ impl HudView {
                 continue;
             }
             texts += usize::from(text);
-            let info = InfoElement::new(element, setup.beatmap, &mut context, &registry);
+            let argon_bar = element.component == ComponentKind::Health
+                && element
+                    .properties
+                    .get(METER_STYLE_PROPERTY)
+                    .and_then(|v| v.as_str())
+                    == Some("argon");
+            argon_bars += usize::from(argon_bar);
+            let info = (!argon_bar || argon_bars <= MAX_ARGON_BARS)
+                .then(|| InfoElement::new(element, setup.beatmap, &mut context, &registry))
+                .flatten();
             let part = match element.component {
                 _ if info.is_some() => {
                     infos.extend(info);
@@ -687,6 +799,9 @@ impl HudView {
                         HitErrorStyle::Aim => {
                             HitErrorMeter::Aim(Box::new(AimErrorView::new(AimLook::of(element))))
                         }
+                        HitErrorStyle::Colour => HitErrorMeter::Colour(Box::new(
+                            ColourErrorView::new(ColourLook::of(element)),
+                        )),
                         style => HitErrorMeter::new(style, setup.windows),
                     });
                     Part::Meter(meters.len() - 1)
@@ -697,6 +812,11 @@ impl HudView {
                     );
                     continue;
                 }
+                ref kind if is_sprite(kind) && sprites < MAX_HUD_SPRITES => {
+                    sprites += 1;
+                    Part::Sprite(sprites - 1)
+                }
+                ref kind if is_rank(kind) => Part::Rank,
                 // Not drawn yet.
                 _ => continue,
             };
@@ -737,6 +857,7 @@ impl HudView {
             elements,
             meters,
             infos,
+            rank: LegacyRank::default(),
             interface_scale: setup.interface_scale,
             meter_hiding: setup.meter_hiding.clone(),
             song_progress: setup.song_progress,
@@ -949,6 +1070,7 @@ impl HudView {
             meter.update(
                 &snapshot.hit_errors,
                 &snapshot.aim_errors,
+                &snapshot.judged,
                 snapshot.restarts,
                 time,
             );
@@ -970,6 +1092,7 @@ impl HudView {
             for info in &mut self.infos {
                 info.restart();
             }
+            self.rank = LegacyRank::default();
         }
         if std::mem::take(&mut self.settle) {
             self.health_bar.settle();
@@ -982,22 +1105,6 @@ impl HudView {
         self.health_bar
             .update(snapshot.health, snapshot.hud.hits, self.time);
         self.key_overlay.update(&snapshot.keys, self.time);
-        let scale = self.frame.scale;
-        for placed in &self.elements {
-            let Part::Info(i) = placed.part else { continue };
-            self.infos[i].update(
-                &mut self.context,
-                &self.registry,
-                &snapshot.hud,
-                self.time,
-                InfoFrame {
-                    scale,
-                    own_scale: placed.element.scale[1].abs(),
-                    screen: self.frame.width / scale / self.interface_scale,
-                },
-                (progress, times),
-            );
-        }
         self.skip_anim
             .update(snapshot.skip_available, snapshot.skip_hover, self.time);
         // `TransformCount` at the frame's time, from what the last frame showed.
@@ -1025,6 +1132,38 @@ impl HudView {
             true,
         );
         self.lay_out_counters();
+        let rolled = self.shown_values();
+        let (labels, counts) = (self.key_overlay.labels(), self.key_overlay.counts());
+        let held = self.key_overlay.held();
+        let keys = std::array::from_fn(|i| KeyNow {
+            label: labels[i],
+            count: counts[i],
+            held: held[i],
+        });
+        self.rank.update(&snapshot.hud, self.time);
+        let scale = self.frame.scale;
+        for placed in &self.elements {
+            let Part::Info(i) = placed.part else { continue };
+            self.infos[i].update(
+                &mut self.context,
+                &self.registry,
+                &snapshot.hud,
+                self.time,
+                InfoFrame {
+                    scale,
+                    own_scale: placed.element.scale[1].abs(),
+                    screen: self.frame.width / scale / self.interface_scale,
+                    pivot: placed.element.origin.fraction()[1],
+                    health: snapshot.health,
+                    keys,
+                    key_count: self.key_overlay.key_count(),
+                    rolled,
+                    animations: self.animations,
+                    last: shown,
+                },
+                (progress, times),
+            );
+        }
         // Captions until the first press, then the counts (McOsu `drawInputOverlay`).
         let size = KEY_TEXT_SIZE * self.frame.scale;
         for (i, (counter, &count)) in self
@@ -1076,7 +1215,12 @@ impl HudView {
                 Part::SkipButton => 0,
                 Part::KeyCounter => KEYS * NUMBER_TEXT_LEN,
                 Part::Info(i) => self.infos[i].max_glyphs(),
-                Part::Pp | Part::Health | Part::SongProgress | Part::Meter(_) => 0,
+                Part::Pp
+                | Part::Health
+                | Part::SongProgress
+                | Part::Meter(_)
+                | Part::Rank
+                | Part::Sprite(_) => 0,
             })
             .sum();
         let skip = self
@@ -1163,6 +1307,13 @@ impl HudView {
             }
             Part::SkipButton => [SKIP_BUTTON[0] * scale, SKIP_BUTTON[1] * scale],
             Part::Meter(i) => self.meters[i].size(scale),
+            Part::Rank => self
+                .rank
+                .picture(textures)
+                .map_or([0.0; 2], |s| [s.size.x * scale, s.size.y * scale]),
+            Part::Sprite(i) => {
+                textures.sprites[i].map_or([0.0; 2], |s| [s.size.x * scale, s.size.y * scale])
+            }
             Part::Info(i) => self.infos[i].size().map(|side| side * scale),
         }
     }
@@ -1445,6 +1596,19 @@ impl HudView {
                         [frame.size.x * scale, frame.size.y * scale],
                     ));
                 }
+                (Part::Rank, _) => self.rank.push(batch, textures, scale, self.time),
+                // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/SkinnableSprite.cs
+                (Part::Sprite(i), _) => {
+                    let Some(image) = textures.sprites[i] else {
+                        continue;
+                    };
+                    batch.push(&Sprite::new(
+                        image.texture,
+                        image.uv,
+                        [0.0, 0.0],
+                        [image.size.x * scale, image.size.y * scale],
+                    ));
+                }
                 (Part::SongProgress, _) => {
                     let (Some(disc), Some(ring)) = (textures.disc, textures.ring) else {
                         continue;
@@ -1646,7 +1810,14 @@ impl HudView {
                 }
                 // The skin's image draws itself; the two fixed styles are drawn below.
                 Part::SkipButton => continue,
-                Part::Pp | Part::Health | Part::SongProgress | Part::Meter(_) => continue,
+                Part::Pp
+                | Part::Health
+                | Part::SongProgress
+                | Part::Meter(_)
+                | Part::Rank
+                | Part::Sprite(_) => {
+                    continue;
+                }
             }
             batch.transform_from(first, &map, [1.0, 1.0, 1.0, alpha]);
         }
@@ -2016,7 +2187,11 @@ mod tests {
                 Anchor::TopLeft,
                 [0.0, 0.0],
             ),
-            element(ComponentKind::ModDisplay, Anchor::TopLeft, [0.0, 0.0]),
+            element(
+                ComponentKind::Unknown("osu.Game.Screens.Play.HUD.SpectatorList".into()),
+                Anchor::TopLeft,
+                [0.0, 0.0],
+            ),
         ];
         let mut hud = hud(&layout);
         assert_eq!(hud.elements.len(), 2);
@@ -2510,14 +2685,18 @@ mod tests {
     #[test]
     fn the_editor_moves_elements_in_place_and_reads_their_boxes() {
         let layout = [
-            element(ComponentKind::ModDisplay, Anchor::TopLeft, [0.0, 0.0]),
+            element(
+                ComponentKind::Unknown("osu.Game.Screens.Play.HUD.SpectatorList".into()),
+                Anchor::TopLeft,
+                [0.0, 0.0],
+            ),
             element(ComponentKind::Score, Anchor::TopRight, [0.0, 0.0]),
             element(ComponentKind::Accuracy, Anchor::TopRight, [0.0, 40.0]),
         ];
         let mut hud = hud(&layout);
         hud.update(1280.0, 960.0, &HudValues::default(), 0.0);
         let textures = skin_textures();
-        // The mods are not drawn: the others keep their places in the layout.
+        // The spectators are not drawn: the others keep their places in the layout.
         let drawn: Vec<_> = hud.drawn(&textures).collect();
         assert_eq!([drawn[0].index, drawn[1].index], [1, 2]);
         assert!(drawn[0].shows && drawn[0].size[0] > 0.0);
