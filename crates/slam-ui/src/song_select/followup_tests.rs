@@ -138,7 +138,7 @@ fn the_selected_glow_is_off_with_the_effects() {
 }
 
 #[test]
-fn the_left_column_is_closer_to_the_edge_and_the_cards_have_the_toolbars_gap() {
+fn the_left_column_is_closer_to_the_edge_and_its_cards_stand_apart_like_set_cards() {
     let theme = Theme::default();
     let song = theme.song_select();
     let l = SongSelectLayout::new(1920.0, 1080.0, &theme);
@@ -146,13 +146,15 @@ fn the_left_column_is_closer_to_the_edge_and_the_cards_have_the_toolbars_gap() {
     let m = &song.song_mock;
     assert!((l.info.x - m.info_left * 0.5 * scale).abs() < 1e-3);
     assert!(l.info.x < m.info_left * scale);
-    // The gap under the toolbar, and the gap between the beatmap card and the scores card.
+    // The gap between the beatmap card and the scores card: the one under the toolbar, and
+    // never less than the one between two set cards.
     let toolbar_gap = l.info.y - song.toolbar_extent() * scale;
     let parts = l.info_parts;
     let beatmap_bottom =
         parts.bars[3].label.y + parts.bars[3].label.height + m.info_pad_bottom * scale;
     let scores_top = parts.scores_title.y - m.scores_pad_top * scale;
-    assert!((scores_top - beatmap_bottom - toolbar_gap).abs() < 1e-3);
+    let gap = toolbar_gap.max(m.set_gap * scale);
+    assert!((scores_top - beatmap_bottom - gap).abs() < 1e-3);
 }
 
 #[test]
