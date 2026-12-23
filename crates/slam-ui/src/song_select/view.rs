@@ -2447,6 +2447,34 @@ impl SongSelectView {
                 rect: &mut rect,
                 text: &mut left,
                 icon: &mut icon,
+                edit: &mut |field: &crate::widgets::edit_line::EditLineView,
+                            window: &Rect,
+                            y: f32,
+                            scroll: f32,
+                            selection: &crate::widgets::Selection,
+                            ink: Color,
+                            caret: Option<f32>| {
+                    let window = Rect {
+                        x: window.x + shift,
+                        ..*window
+                    };
+                    let (text, glyphs) = &mut *target.borrow_mut();
+                    field.push(
+                        &mut shape_target.borrow_mut(),
+                        text,
+                        glyphs,
+                        white,
+                        theme,
+                        &window,
+                        y,
+                        scroll,
+                        selection,
+                        ink,
+                        caret,
+                        opacity * row_alpha.get() * layer.get(),
+                        scale,
+                    );
+                },
                 mark: &|| (shape_target.borrow().len(), target.borrow().0.len()),
                 clip: &mut |from: (usize, usize), top: f32, bottom: f32| {
                     shape_target.borrow_mut().clip_y_from(from.0, top, bottom);

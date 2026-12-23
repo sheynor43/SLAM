@@ -18,15 +18,17 @@ use slam_text::FontRegistry;
 
 use super::mod_select::{
     Flow, HOTKEY_COLUMNS, MAX_COLUMN_MODS, MAX_COLUMNS, MAX_PRESETS, MAX_SETTING_ROWS, ModEffect,
-    ModHover, ModSelectLayout, ModSelectSnapshot, PRESETS_COLUMN, PresetEntry, SettingRowKind,
-    TileBlockers, TileFlags, TileMeasure, TileMultipliers, push_multiplier,
+    ModHover, ModSelectLayout, ModSelectSnapshot, PRESETS_COLUMN, PresetEntry, SEARCH_ICON,
+    SettingRowKind, TileBlockers, TileFlags, TileMeasure, TileMultipliers, push_multiplier,
 };
 use super::{ModColumns, SearchQuery};
 use crate::menu::Rect;
 use crate::menu::view::{Face, Line, Typesetter};
 use crate::settings_screen::icons::Icon;
 use crate::theme::{Theme, faded};
-use crate::widgets::Look;
+use crate::typing::TypeFeedback;
+use crate::widgets::edit_line::EditLineView;
+use crate::widgets::{Look, Selection};
 
 /// The panel's own texts, localised (ADR-0242).
 #[derive(Clone, Debug, Default)]
@@ -158,7 +160,8 @@ pub(super) struct ModPanelView {
     labels: ModPanelLabels,
     mod_columns: ModColumns,
     title: Line,
-    search: Line,
+    search: EditLineView,
+    search_type: TypeFeedback,
     search_for: Option<SearchQuery>,
     placeholder: Line,
     effect: [EffectChip; 5],
@@ -259,7 +262,8 @@ impl ModPanelView {
             labels: panel.clone(),
             mod_columns: labels.mod_columns,
             title: line(&labels.mods_title),
-            search: line(""),
+            search: EditLineView::new(),
+            search_type: TypeFeedback::new(),
             search_for: None,
             placeholder: line(&panel.search_placeholder),
             effect: std::array::from_fn(|i| EffectChip {
@@ -338,7 +342,7 @@ impl ModPanelView {
     pub(super) fn lines(&self) -> impl Iterator<Item = &Line> {
         [
             &self.title,
-            &self.search,
+            &self.search.line,
             &self.placeholder,
             &self.presets_title,
             &self.save,
@@ -575,9 +579,8 @@ impl ModPanelView {
         }
         if self.search_for != Some(snapshot.search) {
             self.search_for = Some(snapshot.search);
-            self.search.text.clear();
-            self.search.text.push_str(snapshot.search.as_str());
-            ts.lay_out_face(&mut self.search, faces.search);
+            self.search_type.observe(snapshot.search.as_str(), now_ns);
+            self.search.sync(ts, faces.search, snapshot.search.as_str());
         }
         // The numbers count towards what the selection makes of them.
         let (shown, multiplier) = self.roll.update(
@@ -798,7 +801,7 @@ impl ModPanelView {
         // The title row: the title, the search box, the effect chips.
         let title_y = layout.title.y + layout.title.height / 2.0;
         (p.text)(&self.title, layout.title.x, title_y, theme.text);
-        self.draw_search(p, snapshot, layout, theme, dim);
+        self.draw_search(p, snapshot, layout, theme, dim, now_ns);
         self.draw_effect(p, snapshot, layout, theme, dim, now_ns);
         // The columns; their blocks rise in as the settings' groups do (ADR-0242): the
         // first block of a column one step after the column on its left.
@@ -925,6 +928,7 @@ impl ModPanelView {
         layout: &ModSelectLayout,
         theme: &Theme,
         dim: Color,
+        now_ns: u64,
     ) {
         let m = &theme.mod_mock;
         let s = layout.scale;
@@ -951,7 +955,7 @@ impl ModPanelView {
         let fill = mix(theme.bg[3], theme.bg[2], hover);
         (p.rect)(&area, fill, Look::Radius(m.search_radius));
         let pad = m.bar_pad * s * 0.9;
-        let icon = area.height * 0.42;
+        let icon = area.height * SEARCH_ICON;
         (p.icon)(
             &Rect {
                 x: area.x + pad,
@@ -962,28 +966,31 @@ impl ModPanelView {
             dim,
             Icon::Search,
         );
-        let x = area.x + pad + icon + pad * 0.7;
+        let window = layout.search_text();
         let y = area.y + area.height / 2.0;
         if snapshot.search.is_empty() {
-            (p.text)(&self.placeholder, x, y, faded(theme.text, 0.42));
-        } else {
-            (p.text)(&self.search, x, y, theme.text);
+            (p.text)(&self.placeholder, window.x, y, faded(theme.text, 0.42));
         }
+        // The text with its selection and caret, as the song search draws them; a box
+        // without the keys shows the text alone.
         if snapshot.search_focus {
-            let caret_x = if snapshot.search.is_empty() {
-                x
-            } else {
-                x + self.search.layout.width() + 1.0 * s
-            };
-            (p.rect)(
-                &Rect {
-                    x: caret_x,
-                    y: y - area.height * 0.25,
-                    width: 2.0 * s,
-                    height: area.height * 0.5,
-                },
+            // A focused box counts as in use, so its caret blinks even when empty.
+            let caret = self.search_type.caret_alpha(now_ns, theme, true);
+            (p.edit)(
+                &self.search,
+                &window,
+                y - self.search.line.layout.height() / 2.0,
+                snapshot.search_scroll,
+                &snapshot.search_sel,
                 theme.text,
-                Look::Plain,
+                Some(caret),
+            );
+        } else if !snapshot.search.is_empty() {
+            (p.text)(
+                &self.search.line,
+                window.x - snapshot.search_scroll,
+                y,
+                theme.text,
             );
         }
     }
@@ -2129,11 +2136,18 @@ fn mix(a: Color, b: Color, amount: f32) -> Color {
 /// What [`Painter::transform`] calls: the mark, the map and the opacity.
 pub(super) type Transform<'a> = dyn FnMut((usize, usize), &Affine, f32) + 'a;
 
+/// What [`Painter::edit`] calls: the field, its window, the line's top, the scroll, the
+/// selection, the ink and the caret's opacity.
+pub(super) type EditField<'a> =
+    dyn FnMut(&EditLineView, &Rect, f32, f32, &Selection, Color, Option<f32>) + 'a;
+
 pub(super) struct Painter<'a> {
     pub rect: &'a mut dyn FnMut(&Rect, Color, Look),
     /// A line at `x`, centred on `y`.
     pub text: &'a mut dyn FnMut(&Line, f32, f32, Color),
     pub icon: &'a mut dyn FnMut(&Rect, Color, Icon),
+    /// A text field's selection, text and caret.
+    pub edit: &'a mut EditField<'a>,
     /// Where the shapes and the texts end now.
     pub mark: &'a dyn Fn() -> (usize, usize),
     /// Cuts what was drawn since a mark to the band `top..bottom`.
