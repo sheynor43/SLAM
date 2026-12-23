@@ -735,6 +735,16 @@ pub trait Device {
 
     fn set_pipeline(&mut self, pipeline: &Self::Pipeline);
 
+    /// Draws to the window go into `area` of it from now on, as if the window were that
+    /// part (screen scaling, ADR-0261); the whole window with `None`. Takes effect at once
+    /// when the window is the target, and at every later [`Device::begin_pass`] to it,
+    /// which then returns the area's size and does not clear what is around it.
+    /// [`Device::begin_frame`] always covers, clears and returns the whole window. Only test
+    /// devices may keep this default, which ignores it.
+    fn set_surface_area(&mut self, area: Option<ScissorRect>) {
+        let _ = area;
+    }
+
     /// Restricts drawing to `rect` of the current target, or lifts the restriction with
     /// `None` (ADR-0211). The rectangle holds until the next `set_scissor` or
     /// [`Device::begin_pass`], which lifts it; the part outside the target is ignored and

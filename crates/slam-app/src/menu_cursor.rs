@@ -468,6 +468,8 @@ pub struct MenuCursorView {
     motion: MenuCursorMotion,
     expand: ExpandTimes,
     trail: MenuTrail,
+    /// The corner of the area of the window drawn into, window pixels.
+    origin: [f32; 2],
 }
 
 /// The skin's cursor trail in the menus: lazer's [`CursorTrail`] fed with the pointer, in a
@@ -567,6 +569,7 @@ impl MenuCursorView {
             motion: MenuCursorMotion::default(),
             expand: ExpandTimes::default(),
             trail: MenuTrail::new(),
+            origin: [0.0; 2],
         }
     }
 
@@ -588,7 +591,16 @@ impl MenuCursorView {
     /// while it is outside the window; gameplay draws its cursor there (ADR-0162).
     pub fn pointer_pixels(&self) -> Option<[f32; 2]> {
         let ppp = self.scale.pixels_per_point();
-        self.pointer.position().map(|[x, y]| [x * ppp, y * ppp])
+        let [left, top] = self.origin;
+        self.pointer
+            .position()
+            .map(|[x, y]| [x * ppp - left, y * ppp - top])
+    }
+
+    /// Sets the corner of the window's area drawn into, window pixels (ADR-0261): the
+    /// pointer is told and drawn from there.
+    pub fn set_origin(&mut self, origin: [f32; 2]) {
+        self.origin = origin;
     }
 
     /// Uploads the skin's cursor images that came in; once per frame before drawing.
@@ -631,12 +643,11 @@ impl MenuCursorView {
             shown.set(frame.seq);
         }
         let now_ms = now_ns as f64 / 1e6;
-        let ppp = self.scale.pixels_per_point();
         let ui = theme.scale(size[1]);
         // The animations follow the buttons even when nothing is drawn, so that a cursor
         // coming back does not start mid-press.
         let was_held = self.motion.held();
-        let pointer = self.pointer.position().map(|[x, y]| [x * ppp, y * ppp]);
+        let pointer = self.pointer_pixels();
         let held = self.pointer.pressed();
         self.motion.update(theme, ui, pointer, held, now_ns);
         if held != was_held {

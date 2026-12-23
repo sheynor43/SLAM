@@ -17,10 +17,10 @@ pub use model::{
     Audio, BINDING_SLOTS, BindingEntry, BreakDisplay, Combo, DEFAULT_SCREENSHOT_QUALITY, DrawRate,
     FpsScreens, Frame, Gameplay, HitsoundDelay, Hotkeys, HudSettings, InputSettings,
     KeyOverlayAnimation, KeySlot, MIN_FRAME_HZ, MIN_UPDATE_HZ, MenuBackground, MenuSounds,
-    MenuStyle, Mods, Paths, PauseMenuStyle, RendererChoice, ResultsStyle, ResultsToolbar,
-    STABLE_HITSOUND_DELAY_MS, ScreenshotFormat, Settings, SkinSettings, SkipButtonStyle,
-    SoundSettings, SoundSource, ThumbnailStyle, Thumbnails, Timing, Updates, corner_from_name,
-    corner_name,
+    MenuStyle, Mods, Paths, PauseMenuStyle, PlayfieldBorder, RendererChoice, ResultsStyle,
+    ResultsToolbar, STABLE_HITSOUND_DELAY_MS, Scaling, ScalingMode, ScreenshotFormat, Settings,
+    SkinSettings, SkipButtonStyle, SoundSettings, SoundSource, ThumbnailStyle, Thumbnails, Timing,
+    Updates, corner_from_name, corner_name,
 };
 
 /// File name of the settings file inside the config directory.
