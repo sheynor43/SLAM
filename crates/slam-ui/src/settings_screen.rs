@@ -4701,6 +4701,13 @@ impl SettingsScreen {
         }
     }
 
+    /// Whether a slider of the list is dragged.
+    pub fn is_dragging(&self) -> bool {
+        self.widgets[..self.len]
+            .iter()
+            .any(|w| matches!(w, RowWidget::Slider(s) if s.is_dragging()))
+    }
+
     /// The slider row whose value is being typed (ADR-0173).
     pub fn editing_row(&self) -> Option<usize> {
         (0..self.len).find(|row| {

@@ -1515,6 +1515,7 @@ pub struct Gameplay {
     pub warning_arrows: bool,
     /// The skip keys and button skip breaks too.
     pub skip_breaks: bool,
+    pub playfield_border: PlayfieldBorder,
     /// Shows the skin's countdown before the first object, with its sounds (ADR-0142).
     pub countdown: bool,
     /// Plays the countdown's and the sections' sounds (ADR-0142).
@@ -1620,6 +1621,7 @@ impl Default for Gameplay {
             always_play_first_combo_break: true,
             warning_arrows: true,
             skip_breaks: false,
+            playfield_border: PlayfieldBorder::default(),
             countdown: true,
             service_sounds: true,
             break_display: BreakDisplay::default(),
@@ -2309,6 +2311,100 @@ pub struct Settings {
     pub input: InputSettings,
     pub hotkeys: Hotkeys,
     pub updates: Updates,
+    pub scaling: Scaling,
+}
+
+/// What is drawn into a part of the window (ADR-0261).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScalingMode {
+    #[default]
+    Off,
+    /// The play with its menus and HUD.
+    Gameplay,
+    Everything,
+}
+
+impl ScalingMode {
+    pub const ALL: [ScalingMode; 3] = [
+        ScalingMode::Off,
+        ScalingMode::Gameplay,
+        ScalingMode::Everything,
+    ];
+
+    /// The name in settings files.
+    pub fn name(self) -> &'static str {
+        match self {
+            ScalingMode::Off => "off",
+            ScalingMode::Gameplay => "gameplay",
+            ScalingMode::Everything => "everything",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<ScalingMode> {
+        ScalingMode::ALL.into_iter().find(|m| m.name() == name)
+    }
+}
+
+/// Screen scaling (ADR-0261); the defaults and ranges are lazer's.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Scaling {
+    pub mode: ScalingMode,
+    /// The area's size, 0.2 to 1 of the window's.
+    pub width: f32,
+    pub height: f32,
+    /// Its place, 0 to 1: 0 at the left or top edge, 1 at the right or bottom one.
+    pub x: f32,
+    pub y: f32,
+    /// The beatmap's blurred background around it instead of black, and how dark, 0 to 1.
+    pub background: bool,
+    pub dim: f32,
+}
+
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Configuration/OsuConfigManager.cs (InitialiseDefaults)
+impl Default for Scaling {
+    fn default() -> Self {
+        Scaling {
+            mode: ScalingMode::Off,
+            width: 0.8,
+            height: 0.8,
+            x: 0.5,
+            y: 0.5,
+            background: true,
+            dim: 0.9,
+        }
+    }
+}
+
+/// The line round the playfield (lazer's `PlayfieldBorderStyle`, ADR-0261).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayfieldBorder {
+    #[default]
+    None,
+    Corners,
+    Full,
+}
+
+impl PlayfieldBorder {
+    pub const ALL: [PlayfieldBorder; 3] = [
+        PlayfieldBorder::None,
+        PlayfieldBorder::Corners,
+        PlayfieldBorder::Full,
+    ];
+
+    /// The name in settings files.
+    pub fn name(self) -> &'static str {
+        match self {
+            PlayfieldBorder::None => "none",
+            PlayfieldBorder::Corners => "corners",
+            PlayfieldBorder::Full => "full",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<PlayfieldBorder> {
+        PlayfieldBorder::ALL.into_iter().find(|b| b.name() == name)
+    }
 }
 
 /// Self-update (ADR-0185).
