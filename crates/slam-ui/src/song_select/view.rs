@@ -2738,9 +2738,8 @@ impl PanelSlide {
                 (elapsed / duration).clamp(0.0, 1.0)
             }
         };
-        // The settings panel's motion (`PanelMotion`): eased out over its time, the rest of
-        // the way taking its share of it.
-        let ms = theme.settings_panel_ms;
+        // Eased out over its time, the rest of the way taking its share of it.
+        let ms = theme.mod_panel_out_ms;
         if self.open {
             let t = crate::anim::ease_out_cubic(part(ms * (1.0 - self.from)));
             self.from + (1.0 - self.from) * t
