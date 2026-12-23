@@ -883,8 +883,8 @@ fn labels() -> HudLabels {
             retry_count: format!("Перезапусков: {OFFSET_PLACEHOLDER}"),
             song_progress: format!("Прогресс песни: {OFFSET_PLACEHOLDER}"),
             accuracy: format!("Точность: {OFFSET_PLACEHOLDER}"),
-            watch_replay: "Смотреть реплей".into(),
-            watch_unavailable: "Просмотр пока недоступен".into(),
+            practice_button: "Смотреть реплей".into(),
+            practice_hint: "Просмотр пока недоступен".into(),
             combo: format!("Комбо: {OFFSET_PLACEHOLDER}"),
             max_combo: format!("Макс. комбо: {OFFSET_PLACEHOLDER}"),
             misses: format!("Промахи: {OFFSET_PLACEHOLDER}"),
@@ -3331,6 +3331,86 @@ fn the_menu_stays_in_the_last_snapshot_after_quitting_from_it() {
     assert_eq!(d.state(), PlayState::Exited);
     assert!(d.snapshot.menu.visible);
     assert!(d.snapshot.menu.alpha.value_at(d.now + 5_000 * MS) > 0.9);
+}
+
+/// A practice of `map` from `at`, its seek done.
+fn practising(map: &Beatmap, at: f64) -> Driver {
+    let mut d = Driver::new(map, ModSet::default());
+    d.session.set_practice_allowed(true);
+    d.run_to(at);
+    let now = d.now;
+    d.session.toggle_practice(now);
+    d.run(50);
+    assert!(d.snapshot.practice.on);
+    d
+}
+
+/// Seeks judge nothing they pass, back or ahead, and nobody fails however much is missed.
+#[test]
+fn practice_seeks_without_judging_and_does_not_fail() {
+    let map = delayed(20_000.0);
+    let mut d = practising(&map, 2_000.0);
+    // Ahead by five seconds, over whatever is there.
+    for _ in 0..5 {
+        d.tap(79);
+        d.run(50);
+    }
+    assert!(d.snapshot.time > 25_000.0, "{}", d.snapshot.time);
+    assert_eq!(d.snapshot.hud.counts, [0; 4]);
+    assert_eq!(d.state(), PlayState::Playing);
+    // Back again: the objects are there to be played anew.
+    for _ in 0..3 {
+        d.tap(80);
+        d.run(50);
+    }
+    let from = d.snapshot.time;
+    assert!(from < 16_000.0, "{from}");
+    d.run_until(30_000, |s| s.time > from + 12_000.0);
+    assert!(d.snapshot.hud.counts[3] > 0);
+    assert_eq!((d.state(), d.snapshot.health), (PlayState::Playing, 1.0));
+    assert!(d.session.take_finished_attempt().is_none());
+}
+
+/// The end of the beatmap goes back to where the practice started, and its key ends it with a
+/// new attempt from the start.
+#[test]
+fn practice_goes_round_and_ends_with_a_new_attempt() {
+    let map = beatmap();
+    let mut d = practising(&map, 2_000.0);
+    let from = d.snapshot.time;
+    let mut last = from;
+    let mut went_back = false;
+    for _ in 0..60_000 {
+        d.tick(&[]);
+        assert_ne!(d.state(), PlayState::Passed);
+        if d.snapshot.time < last - 500.0 {
+            went_back = true;
+            break;
+        }
+        last = d.snapshot.time;
+    }
+    assert!(went_back);
+    let now = d.now;
+    d.session.toggle_practice(now);
+    d.run(50);
+    assert!(!d.snapshot.practice.on);
+    assert!(d.snapshot.time < 0.0 || d.snapshot.time < from);
+}
+
+/// At half speed twice as much time passes for the same part.
+#[test]
+fn practice_changes_the_speed_live() {
+    let map = delayed(20_000.0);
+    let mut d = practising(&map, 2_000.0);
+    for _ in 0..10 {
+        d.tap(78);
+    }
+    d.run(100);
+    assert!((d.snapshot.practice.speed - 0.5).abs() < 1e-9);
+    let from = d.snapshot.time;
+    d.run(1_000);
+    let passed = d.snapshot.time - from;
+    assert!((passed - 500.0).abs() < 60.0, "{passed}");
 }
 
 /// With `gameplay.skip_breaks` the skip works in a break as in the intro, to a second before
