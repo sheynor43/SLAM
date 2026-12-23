@@ -493,7 +493,7 @@ impl SkinBuilderView {
             self.fixed = Some(Fixed {
                 title: line(&l.title, (28.0, 600), layout.title.width),
                 profile: line(&l.profile, (13.5, 500), 90.0 * s),
-                base: line(&l.base, (13.5, 500), 110.0 * s),
+                base: line(&l.base, (13.5, 500), 150.0 * s),
                 buttons: [
                     line(&l.new, TITLE, button(&layout.new_button)),
                     line(&l.rename, TITLE, button(&layout.rename_button)),
@@ -610,7 +610,8 @@ impl SkinBuilderView {
         }
         let base: &str = frame.base.as_deref().unwrap_or(&l.default_skin);
         if self.base[0].text != base {
-            let widths = [layout.base.width - 60.0 * s, source_w, card_w];
+            let label = self.fixed.as_ref().map_or(0.0, |f| f.base.layout.width());
+            let widths = [layout.base.width - label - 10.0 * s, source_w, card_w];
             for ((line, width), look) in self.base.iter_mut().zip(widths).zip([TITLE, NOTE, TITLE])
             {
                 line.text.clear();

@@ -2312,6 +2312,16 @@ fn detail(snap: &ShellSnapshot, column: usize, index: usize) -> TileDetail {
 }
 
 #[test]
+fn the_multipliers_show_before_a_mod_is_picked() {
+    let s = state();
+    let mods = s.song_select().mods().snapshot();
+    let (ez, dt) = (tile_of(&s, "EZ"), tile_of(&s, "DT"));
+    assert!(mods.multipliers[ez.0][ez.1] < 1.0);
+    assert!(mods.multipliers[dt.0][dt.1] > 1.0);
+    assert_eq!(mods.total_multiplier, 1.0);
+}
+
+#[test]
 fn ctrl_up_and_down_change_the_mod_speed() {
     let (mut s, mut snap, _producer) = in_song_select();
     s.tick(at(1), &[key(KEY_LEFT_CTRL), key(KEY_UP)], &mut snap);

@@ -1599,6 +1599,8 @@ impl ShellState {
         self.sync_presets();
         self.song_select
             .set_filter_choice(&self.settings.song_select.filter_choice());
+        // The mod panel's multipliers, before a mod is first picked.
+        self.sync_mod_flags();
         self
     }
 
