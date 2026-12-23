@@ -35,7 +35,7 @@ use crate::settings_screen::{
     RowValue, RowWidget, SettingsInput, SettingsLayout, SettingsView, route_value,
 };
 use crate::song_select::ScoreMods;
-use crate::theme::{Theme, faded};
+use crate::theme::{SETTINGS_SCALE, Theme, faded};
 use crate::widgets::{Look, draw, push_left};
 
 /// The most quick settings the column holds.
@@ -234,11 +234,17 @@ impl LoaderLayout {
     /// writes the names itself.
     pub fn row(&self, i: usize) -> SettingsLayout {
         let slot = self.slots.get(i).copied().unwrap_or_default();
-        // The controls are the settings panel's, at its size: fills, corners, toggles, the
-        // slider's knob, track and value chip, the value's text.
+        SettingsLayout::stacked(slot, self.window[1], &self.row_theme())
+    }
+
+    /// The theme of the rows' controls: the settings panel's, at its size (fills, corners,
+    /// toggles, the slider's knob, track and value chip), except that the value's text is
+    /// a step under the row's name, not the panel's larger one.
+    fn row_theme(&self) -> Theme {
         let mut theme = self.theme.settings();
+        theme.value_text_size = self.theme.value_text_size / SETTINGS_SCALE;
         theme.ui_scale *= CONTROL_SCALE;
-        SettingsLayout::stacked(slot, self.window[1], &theme)
+        theme
     }
 
     /// All the quick settings: the pointer on it holds play back.
@@ -1376,7 +1382,6 @@ impl PlayerLoaderView {
             );
             // The fold button: up while the group is open, down while it is folded.
             let fold = layout.folds[i];
-            shadow(shapes, white, &fold, &theme, scale);
             draw(
                 shapes,
                 white,

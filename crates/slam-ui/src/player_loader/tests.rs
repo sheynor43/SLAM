@@ -332,3 +332,14 @@ fn going_to_play_the_logo_fades_and_shrinks_with_the_card() {
     assert_eq!(alpha, 0.0);
     assert!(size < 1.0 && size > 0.5);
 }
+
+#[test]
+fn the_value_is_a_step_under_the_rows_name() {
+    let theme = Theme::default();
+    let l = layout();
+    let scale = theme.scale(1080.0);
+    // In pixels: the settings theme's scale is the menu's times its own share.
+    let value = l.row_theme().value_text_size * scale * SETTINGS_SCALE;
+    assert!((value - theme.value_text_size * scale).abs() < 1e-3);
+    assert!(value < theme.caption_size * scale);
+}
