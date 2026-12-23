@@ -1045,6 +1045,7 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         play_requested: None,
         reskin: Reskin::Idle,
         points: [1280.0, 720.0],
+        play_origin: [0.0; 2],
         input: PlayInput::new(&Settings::default()),
         beatmap_offsets: HashMap::new(),
         localizer: Arc::new(Localizer::builtin().unwrap()),

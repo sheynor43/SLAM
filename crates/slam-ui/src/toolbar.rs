@@ -1475,6 +1475,7 @@ impl Toolbar {
                 SettingsInput::EraseWord => {
                     self.panel_erase(true).then_some(ToolbarEvent::Absorbed)
                 }
+                SettingsInput::Edit(key) => self.panel_edit(key).then_some(ToolbarEvent::Absorbed),
                 SettingsInput::Activate => self.panel_commit(),
                 _ => Some(ToolbarEvent::Absorbed),
             };

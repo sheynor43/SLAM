@@ -118,7 +118,6 @@ pub enum MenuButton {
     Quit,
     /// Save a failed replay. A row in the SLAM style, a footer elsewhere.
     SaveReplay,
-    /// Watch the failed attempt in the SLAM menu.
     /// Goes on from the fail in practice (ADR-0262).
     Practice,
 }
@@ -721,7 +720,7 @@ impl Default for MenuSnapshot {
             pressed: None,
             press_fill: Tween::at(0.0),
             replay_save: ReplaySave::Available,
-            practice_allowed: true,
+            practice_allowed: false,
             save_hovered: false,
             ui_scale: 1.0,
             style: MenuStyle::default(),
@@ -2097,6 +2096,7 @@ pub(crate) mod tests {
     fn slam_fail_rows_keep_the_saved_action_and_skip_unavailable_actions() {
         let mut menu = GameplayMenu::default();
         menu.set_style(MenuStyle::Slam, ColourScheme::Slam, [[0.0; 2]; 3]);
+        menu.set_practice_allowed(true);
         menu.show(MenuKind::Fail, info(), 0, SIZE);
         assert_eq!(
             menu.snapshot().buttons(),

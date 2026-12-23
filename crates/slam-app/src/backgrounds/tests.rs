@@ -108,7 +108,11 @@ impl Rig {
 
     fn reply(&mut self, generation: u32, handle: Option<TextureHandle>) {
         self.replies
-            .push(BackgroundReply { generation, handle })
+            .push(BackgroundReply {
+                generation,
+                handle,
+                busy: false,
+            })
             .unwrap();
     }
 }
@@ -355,11 +359,32 @@ fn the_loader_reads_only_the_newest_request_and_finds_the_file_without_case() {
         replies.pop().unwrap(),
         BackgroundReply {
             generation: 3,
-            handle: None
+            handle: None,
+            busy: false,
         }
     );
     // Its `Arc` was the loader's to drop.
     assert_eq!(Arc::strong_count(&files), 1);
+}
+
+#[test]
+fn a_background_the_loader_had_no_room_for_is_asked_again() {
+    let mut rig = Rig::new();
+    rig.tick(0, Some((0, 0)));
+    rig.tick(200 * MS, Some((0, 0)));
+    assert_eq!(rig.sent().0, [(1, 0, 0)]);
+    rig.replies
+        .push(BackgroundReply {
+            generation: 1,
+            handle: None,
+            busy: true,
+        })
+        .unwrap();
+    let before = rig.tick(210 * MS, Some((0, 0)));
+    assert_eq!(rig.sent().0, [], "not at once");
+    let after = rig.tick(400 * MS, Some((0, 0)));
+    assert_eq!(rig.sent().0, [(2, 0, 0)]);
+    assert_eq!(before, after, "what shows stays meanwhile");
 }
 
 #[test]
