@@ -256,12 +256,17 @@ impl Overlay {
         }
     }
 
-    /// The window is shown: it takes the keyboard.
-    pub(crate) fn window_shown(&self) {
+    /// Never takes the keyboard, or gives it back.
+    pub(crate) fn leave_keyboard(&self) {
         #[cfg(target_os = "linux")]
         if let Some(layer) = &self.layer {
             layer.release_keyboard();
         }
+    }
+
+    /// The window is shown: it takes the keyboard.
+    pub(crate) fn window_shown(&self) {
+        self.leave_keyboard();
         self.link.set(Stage::WindowShown);
     }
 

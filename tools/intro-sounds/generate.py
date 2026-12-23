@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Makes the startup intro's sound and voice (ADR-0256) into assets/intro/*.ogg.
+"""Makes the startup intro's sound and voice (ADR-0256) and the goodbye (ADR-0257) into
+assets/intro/*.ogg.
 
 Both files cover the whole intro, so the game starts them together and they stay in step.
 The cuts and the impact are built from the parts of the interface sounds
 (tools/ui-sounds/generate.py); the voice is espeak-ng's speech, slowed down, ring modulated
 and driven. The times below are those of crates/slam-ui/src/intro.rs.
 
-    python3 tools/intro-sounds/generate.py
+    python3 tools/intro-sounds/generate.py [effects] [voice] [goodbye]
 
-Needs numpy, espeak-ng and ffmpeg (libvorbis).
+Without names it makes all three. espeak-ng does not always speak alike to the last bit, so
+make only the file that changes. Needs numpy, espeak-ng and ffmpeg (libvorbis).
 """
-import pathlib, subprocess, tempfile
+import pathlib, subprocess, sys, tempfile
 import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -94,9 +96,11 @@ def track(parts):
 
 effects = track([(at, .7, cut(i, note)) for i, (at, note) in enumerate(zip(CUTS, (1, 1.5, 2, 3)))] + [(IMPACT - LEAD, 1.1, impact())])
 voice = track([(at, 1.3, titan(w, f)) for at, w, f in zip(CUTS, WORDS, FIT)])
-level = .95 / max(np.abs(effects).max(), np.abs(voice).max())  # one level, so their balance stays
-for name, y in (("effects", effects), ("voice", voice)):
-    pcm = (y * level * 32767).astype("<i2").tobytes()
+LEVEL = .769  # one for all, so that their balance stays
+goodbye = track([(0, 1.3, titan("See you next time", 1.3))])
+for name, y in (("effects", effects), ("voice", voice), ("goodbye", goodbye)):
+    if sys.argv[1:] and name not in sys.argv[1:]: continue
+    pcm = (y * LEVEL * 32767).astype("<i2").tobytes()
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ar", str(R), "-ac", "2", "-i", "-", "-map_metadata", "-1", "-fflags", "+bitexact",
                     "-flags:a", "+bitexact", "-c:a", "libvorbis", "-q:a", "6", str(ROOT / f"assets/intro/{name}.ogg")], input=pcm, check=True)
-    print(f"{name}: {len(y)/R:.2f} s, peak {np.abs(y).max()*level:.2f}")
+    print(f"{name}: {len(y)/R:.2f} s, peak {np.abs(y).max()*LEVEL:.2f}")

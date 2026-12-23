@@ -103,5 +103,32 @@ fn run_delivers_events_and_stops_on_quit() {
     drop(window);
     // SDL can be brought up again after the window is gone. SDL_Quit resets hints.
     use_offscreen_driver();
-    drop(InputWindow::new("again", 1, 1).expect("re-init"));
+    let mut window = InputWindow::new("again", 1, 1).expect("re-init");
+
+    // A deferred close (ADR-0257): the first request only shows, the program then quits.
+    let quit_event = || SDL_Event {
+        quit: SDL_QuitEvent {
+            r#type: SDL_EVENT_QUIT,
+            ..Default::default()
+        },
+    };
+    let close = window.defer_close();
+    let quit = window.quit_handle();
+    push(quit_event());
+    let program = std::thread::spawn({
+        let close = close.clone();
+        move || {
+            while !close.is_asked() {
+                std::thread::yield_now();
+            }
+            assert!(quit.request());
+        }
+    });
+    window.run(&mut sink, &mut mapper).expect("event loop");
+    program.join().expect("asked before the loop ended");
+    assert!(!window.closed_at_once());
+    // Asked again, it does not wait.
+    push(quit_event());
+    window.run(&mut sink, &mut mapper).expect("event loop");
+    assert!(window.closed_at_once());
 }

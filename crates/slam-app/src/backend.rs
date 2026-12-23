@@ -4,6 +4,8 @@
 //! device or swapchain cannot be made. Scenes are generic over [`Backend`], so
 //! a frame runs one backend's code without a `match` or dynamic dispatch.
 
+use std::time::{Duration, Instant};
+
 use slam_engine::gl::SdlGlSurface;
 use slam_input::{InputWindow, PriorityOutcome, PriorityRequest};
 use slam_render::gl::{GlDebug, GlDevice};
@@ -83,6 +85,12 @@ pub trait Backend: Send + Sized + 'static {
         false
     }
 
+    /// The black the game ended in dissolves over the desktop, where the window's system can
+    /// show that (ADR-0257). On the window thread, after the draw thread; waits it out.
+    fn farewell(self, window: &mut InputWindow) {
+        let _ = window;
+    }
+
     /// Adapter and API version for reports. Allocates.
     fn driver_info(device: &Self::Device) -> String;
 
@@ -141,6 +149,14 @@ impl Backend for SdlGlSurface {
         device.into_surface().map(Some)
     }
 
+    fn farewell(self, window: &mut InputWindow) {
+        if let Err(e) = dissolve(self, window) {
+            tracing::warn!("exit: the black does not dissolve: {e}");
+        }
+        // Whatever happened, nothing stays over the desktop.
+        window.end_farewell();
+    }
+
     fn cover(device: &mut Self::Device, opaque: bool, now_ns: u64) -> bool {
         device.surface_mut().0.cover(opaque, now_ns)
     }
@@ -156,6 +172,45 @@ impl Backend for SdlGlSurface {
     fn read_frame(device: &mut Self::Device, size: Extent) -> Option<Vec<u8>> {
         Some(device.read_frame(size))
     }
+}
+
+/// The window goes behind the black this long after the black has come, before it starts to
+/// dissolve: compositors animate a window closing.
+const FAREWELL_HOLD: Duration = Duration::from_millis(250);
+/// How long the black dissolves.
+const FAREWELL_FADE: Duration = Duration::from_millis(500);
+
+fn dissolve(mut surface: SdlGlSurface, window: &mut InputWindow) -> Result<(), DeviceError> {
+    if !window.cover_for_farewell(&mut surface.0) {
+        return Ok(());
+    }
+    let mut device = GlDevice::new(surface, GlDebug::for_build())?;
+    let mut frame = |window: &mut InputWindow, black: f32| {
+        window.pump_events();
+        device.begin_frame(slam_render::Color {
+            a: black,
+            ..slam_render::Color::BLACK
+        });
+        let shown = device.present();
+        std::thread::sleep(Duration::from_millis(4));
+        shown
+    };
+    // The window must not go before the black is there: a few frames until it is shown.
+    for _ in 0..8 {
+        frame(window, 1.0)?;
+    }
+    window.hide();
+    let from = Instant::now() + FAREWELL_HOLD;
+    loop {
+        let gone = Instant::now().saturating_duration_since(from).as_secs_f32()
+            / FAREWELL_FADE.as_secs_f32();
+        // The same curve as the start's fade out of black.
+        frame(window, slam_ui::intro::fade_in_black(gone))?;
+        if gone >= 1.0 {
+            break;
+        }
+    }
+    device.into_surface().map(drop)
 }
 
 /// Makes the context current on another thread and releases it there, as the draw

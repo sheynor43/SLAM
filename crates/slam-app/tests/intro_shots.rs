@@ -1,10 +1,10 @@
-//! The startup intro on screens of different shapes and in another colour scheme, written to
+//! The exit, and the startup intro on screens of different shapes and in another colour scheme, written to
 //! `target/tmp/intro-shots` to be looked at (`just intro-shots`). Nothing is compared. Its own
 //! test binary: SDL allows one window per process. Needs Mesa with llvmpipe.
 
 use std::path::Path;
 
-use slam_app::screenshot::render_intro;
+use slam_app::screenshot::{render_intro, render_outro};
 use slam_ui::theme::ColourScheme;
 
 #[test]
@@ -14,6 +14,13 @@ fn intro_frames() {
     std::fs::create_dir_all(&out).unwrap();
     let times = [420, 560, 1_040, 1_540, 2_020, 2_460, 2_640, 3_100];
     let slam = ColourScheme::default();
+    let leaving = [0, 60, 130, 250, 400, 800, 1_150, 1_400];
+    let frames = render_outro(&leaving, (1280, 720)).unwrap_or_else(|e| panic!("exit: {e}"));
+    for (frame, ms) in frames.iter().zip(leaving) {
+        frame
+            .write_png(&out.join(format!("exit-{ms:04}.png")))
+            .unwrap();
+    }
     for (name, size, scheme) in [
         ("16x9", (1280, 720), slam),
         ("16x9-green", (1280, 720), ColourScheme::Green),

@@ -36,7 +36,17 @@ pub fn render_intro(
     let times = times_ms.to_vec();
     let extent = Extent::new(size.0, size.1);
     with_headless_gl(size, move |device| {
-        draw_on(device, &times, extent, scheme, any_renderer)
+        draw_on(device, &times, extent, scheme, any_renderer, false)
+    })
+}
+
+/// [`render_intro`] for the exit from the menu (ADR-0257).
+pub fn render_outro(times_ms: &[u64], size: (u32, u32)) -> Result<Vec<Frame>, String> {
+    let times = times_ms.to_vec();
+    let extent = Extent::new(size.0, size.1);
+    let scheme = ColourScheme::default();
+    with_headless_gl(size, move |device| {
+        draw_on(device, &times, extent, scheme, false, true)
     })
 }
 
@@ -144,6 +154,7 @@ fn draw_on(
     size: Extent,
     scheme: ColourScheme,
     any_renderer: bool,
+    leaving: bool,
 ) -> Result<Vec<Frame>, String> {
     let driver = device.driver_info();
     if !any_renderer && !driver.contains(REFERENCE_RENDERER) {
@@ -196,7 +207,7 @@ fn draw_on(
                 |views| &mut views.glyphs,
                 theme.background,
                 size,
-                |device, gpu, views| draw_frame(device, gpu, views, &snapshot, size),
+                |device, gpu, views| draw_frame(device, gpu, views, &snapshot, size, leaving),
             )
             .map_err(|e| format!("{ms} ms: {e}"))
         })
@@ -349,12 +360,15 @@ fn draw_frame(
     views: &mut Views,
     snapshot: &IntroSnapshot,
     size: Extent,
+    leaving: bool,
 ) -> Result<(), String> {
     let (width, height) = (size.width as f32, size.height as f32);
     views.shapes.clear();
     views.text.clear();
     views.outlines.clear();
-    views.menu.set_logo_hidden(snapshot.hides_menu_logo());
+    views
+        .menu
+        .set_logo_hidden(!leaving && snapshot.hides_menu_logo());
     let layout = MenuLayout::new(width, height, &Theme::default());
     views.menu.push(
         &mut views.shapes,
@@ -368,20 +382,35 @@ fn draw_frame(
         gpu.logo.as_ref(),
     );
     let menu = (views.shapes.len() as u32, views.text.len() as u32);
-    views.intro.push(
-        &mut views.shapes,
-        &mut views.text,
-        &mut views.glyphs,
-        snapshot,
-        &IntroFrame {
+    if leaving {
+        let theme = Theme::default();
+        let logo = Some(MenuLayout::new(width, height, &theme).logo_alone());
+        slam_ui::outro::push_outro(
+            &mut views.shapes,
+            &theme,
+            gpu.white,
+            gpu.logo.as_ref(),
+            logo,
             width,
             height,
-            white: gpu.white,
-            art: gpu.logo.as_ref(),
-            logo: None,
-            over_desktop: false,
-        },
-    );
+            snapshot.elapsed_ns,
+        );
+    } else {
+        views.intro.push(
+            &mut views.shapes,
+            &mut views.text,
+            &mut views.glyphs,
+            snapshot,
+            &IntroFrame {
+                width,
+                height,
+                white: gpu.white,
+                art: gpu.logo.as_ref(),
+                logo: None,
+                over_desktop: false,
+            },
+        );
+    }
     for renderer in [&mut gpu.shapes, &mut gpu.text, &mut gpu.outlines] {
         renderer.begin_frame();
     }

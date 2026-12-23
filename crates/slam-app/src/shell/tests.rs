@@ -1039,6 +1039,7 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         intro_sounds: [None, None],
         intro_voices: [VoiceId::NONE; 2],
         first_track: None,
+        goodbye: None,
         pause_menu: (
             crate::settings::PauseMenuStyle::Slam,
             1.0,

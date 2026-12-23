@@ -6,12 +6,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use sdl3_sys::events::{
     SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED, SDL_EVENT_DISPLAY_FIRST, SDL_EVENT_DISPLAY_LAST,
     SDL_EVENT_DROP_FILE, SDL_EVENT_KEY_DOWN, SDL_EVENT_MOUSE_MOTION, SDL_EVENT_QUIT,
-    SDL_EVENT_WINDOW_DISPLAY_CHANGED, SDL_EVENT_WINDOW_ENTER_FULLSCREEN, SDL_EVENT_WINDOW_FIRST,
-    SDL_EVENT_WINDOW_FOCUS_GAINED, SDL_EVENT_WINDOW_FOCUS_LOST, SDL_EVENT_WINDOW_LAST,
-    SDL_EVENT_WINDOW_LEAVE_FULLSCREEN, SDL_EVENT_WINDOW_MOUSE_ENTER, SDL_EVENT_WINDOW_MOUSE_LEAVE,
-    SDL_EVENT_WINDOW_MOVED, SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, SDL_EVENT_WINDOW_RESIZED,
-    SDL_Event, SDL_EventType, SDL_HasEvents, SDL_PushEvent, SDL_QuitEvent, SDL_RegisterEvents,
-    SDL_UserEvent, SDL_WaitEvent, SDL_WaitEventTimeout,
+    SDL_EVENT_WINDOW_CLOSE_REQUESTED, SDL_EVENT_WINDOW_DISPLAY_CHANGED,
+    SDL_EVENT_WINDOW_ENTER_FULLSCREEN, SDL_EVENT_WINDOW_FIRST, SDL_EVENT_WINDOW_FOCUS_GAINED,
+    SDL_EVENT_WINDOW_FOCUS_LOST, SDL_EVENT_WINDOW_LAST, SDL_EVENT_WINDOW_LEAVE_FULLSCREEN,
+    SDL_EVENT_WINDOW_MOUSE_ENTER, SDL_EVENT_WINDOW_MOUSE_LEAVE, SDL_EVENT_WINDOW_MOVED,
+    SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, SDL_EVENT_WINDOW_RESIZED, SDL_Event, SDL_EventType,
+    SDL_HasEvents, SDL_PumpEvents, SDL_PushEvent, SDL_QuitEvent, SDL_RegisterEvents, SDL_UserEvent,
+    SDL_WaitEvent, SDL_WaitEventTimeout,
 };
 use sdl3_sys::hints::{
     SDL_HINT_INVALID_PARAM_CHECKS, SDL_HINT_MOUSE_AUTO_CAPTURE, SDL_HINT_OVERRIDE,
@@ -27,11 +28,11 @@ use sdl3_sys::timer::SDL_GetTicksNS;
 use sdl3_sys::video::{
     SDL_CreateWindow, SDL_DestroyWindow, SDL_DisplayID, SDL_GetCurrentVideoDriver,
     SDL_GetDisplayForWindow, SDL_GetWindowBordersSize, SDL_GetWindowFlags, SDL_GetWindowID,
-    SDL_GetWindowPosition, SDL_GetWindowSize, SDL_GetWindowSizeInPixels, SDL_RaiseWindow,
-    SDL_RestoreWindow, SDL_SetWindowFullscreen, SDL_ShowWindow, SDL_WINDOW_FULLSCREEN,
-    SDL_WINDOW_HIDDEN, SDL_WINDOW_HIGH_PIXEL_DENSITY, SDL_WINDOW_INPUT_FOCUS, SDL_WINDOW_MAXIMIZED,
-    SDL_WINDOW_MINIMIZED, SDL_WINDOW_MOUSE_FOCUS, SDL_WINDOW_OPENGL, SDL_WINDOW_RESIZABLE,
-    SDL_Window, SDL_WindowFlags,
+    SDL_GetWindowPosition, SDL_GetWindowSize, SDL_GetWindowSizeInPixels, SDL_HideWindow,
+    SDL_RaiseWindow, SDL_RestoreWindow, SDL_SetWindowFullscreen, SDL_ShowWindow,
+    SDL_WINDOW_FULLSCREEN, SDL_WINDOW_HIDDEN, SDL_WINDOW_HIGH_PIXEL_DENSITY,
+    SDL_WINDOW_INPUT_FOCUS, SDL_WINDOW_MAXIMIZED, SDL_WINDOW_MINIMIZED, SDL_WINDOW_MOUSE_FOCUS,
+    SDL_WINDOW_OCCLUDED, SDL_WINDOW_OPENGL, SDL_WINDOW_RESIZABLE, SDL_Window, SDL_WindowFlags,
 };
 
 use crate::clipboard::{CLIPBOARD_CODE, Clipboard, Shared as ClipboardShared};
@@ -57,7 +58,9 @@ use crate::{
 /// and the hand-over take under 6 s. It covers everything and holds the keyboard, so a
 /// stalled thread must not keep it there (ADR-0256).
 const OVERLAY_MAX_NS: u64 = 12_000_000_000;
-/// How often the window's thread looks after it without events.
+/// How long a deferred close waits for the program to quit (ADR-0257).
+const CLOSE_MAX_NS: u64 = 3_000_000_000;
+/// How often the window's thread looks after either without events.
 const OVERLAY_POLL_MS: i32 = 100;
 
 /// SDL supports a single initialisation per process at a time.
@@ -106,6 +109,10 @@ pub struct InputWindow {
     overlay: Option<Overlay>,
     /// The overlay left the screen before the draw thread was done with it.
     overlay_gave_up: bool,
+    /// The first request to close goes here instead of ending the loop.
+    close: Option<CloseRequest>,
+    /// The window was closed without waiting for the program.
+    closed_at_once: bool,
     /// Whether [`QuitHandle`]s may push events; cleared when the window is dropped,
     /// before `SDL_Quit`.
     alive: Arc<Mutex<bool>>,
@@ -214,11 +221,28 @@ impl TextInput {
     }
 }
 
+/// The `code` of a wake event that ends [`InputWindow::run`] ([`QuitHandle`]).
+const QUIT_CODE: i32 = 4;
+
+/// Whether the player or the system asked to close the window: see
+/// [`InputWindow::defer_close`].
+#[derive(Clone, Default)]
+pub struct CloseRequest {
+    asked: Arc<AtomicBool>,
+}
+
+impl CloseRequest {
+    pub fn is_asked(&self) -> bool {
+        self.asked.load(Ordering::Relaxed)
+    }
+}
+
 /// Asks [`InputWindow::run`] to return, from any thread. Outliving the window is
 /// harmless: requests after the window is dropped do nothing.
 #[derive(Clone)]
 pub struct QuitHandle {
     alive: Arc<Mutex<bool>>,
+    wake_event: u32,
 }
 
 impl QuitHandle {
@@ -229,11 +253,22 @@ impl QuitHandle {
         if !*alive {
             return false;
         }
-        let mut event = SDL_Event {
-            quit: SDL_QuitEvent {
-                r#type: SDL_EVENT_QUIT,
-                ..Default::default()
-            },
+        // Told apart from the system's own request, which may be deferred.
+        let mut event = if self.wake_event != 0 {
+            SDL_Event {
+                user: SDL_UserEvent {
+                    r#type: self.wake_event,
+                    code: QUIT_CODE,
+                    ..Default::default()
+                },
+            }
+        } else {
+            SDL_Event {
+                quit: SDL_QuitEvent {
+                    r#type: SDL_EVENT_QUIT,
+                    ..Default::default()
+                },
+            }
         };
         // SAFETY: SDL is initialised while `alive` is set, and the window's drop
         // waits for this lock before shutting SDL down. SDL_PushEvent is thread-safe.
@@ -367,6 +402,80 @@ impl InputWindow {
         }
     }
 
+    /// From now on the first request of the player or the system to close the window only
+    /// shows in the returned handle, so that the program can take its leave (ADR-0257): it
+    /// then quits through [`QuitHandle`]. A second request, or 3 s without an answer, ends
+    /// [`InputWindow::run`].
+    pub fn defer_close(&mut self) -> CloseRequest {
+        self.close.get_or_insert_default().clone()
+    }
+
+    /// Covers the display with a see-through surface that `context` draws into from now on,
+    /// for the picture to dissolve over the desktop once the window is gone (ADR-0257).
+    /// After [`InputWindow::run`]; the context is current on no thread. Returns whether
+    /// there is one: not for a windowed window, nor when closed in haste.
+    pub fn cover_for_farewell(&mut self, context: &mut GlContext) -> bool {
+        let mode = WindowState::unpack(self.state_applied).mode;
+        if !self.wayland
+            || mode == WindowMode::Windowed
+            || self.overlay.is_some()
+            || self.closed_at_once
+        {
+            return false;
+        }
+        // SAFETY: `window` is valid and this is the thread that initialised SDL.
+        let (display, flags) = unsafe {
+            (
+                SDL_GetDisplayForWindow(self.window),
+                SDL_GetWindowFlags(self.window),
+            )
+        };
+        // Minimised, or on another workspace: nobody looks.
+        if flags.0 & (SDL_WINDOW_MINIMIZED.0 | SDL_WINDOW_OCCLUDED.0) != 0 {
+            return false;
+        }
+        let display = (display.0 != 0).then_some(display);
+        let opened =
+            Overlay::open(display, Arc::clone(&self.alive), self.wake_event).and_then(|overlay| {
+                overlay.leave_keyboard();
+                context.start_in(overlay.cover())?;
+                Ok(overlay)
+            });
+        match opened {
+            Ok(overlay) => self.overlay = Some(overlay),
+            Err(e) => tracing::info!("exit: no surface over the desktop: {e}"),
+        }
+        self.overlay.is_some()
+    }
+
+    /// Closes the surface of [`InputWindow::cover_for_farewell`], once its context is gone.
+    pub fn end_farewell(&mut self) {
+        self.overlay = None;
+    }
+
+    /// Whether [`InputWindow::run`] ended without waiting for the program: a second request
+    /// to close, or no answer to the first.
+    pub fn closed_at_once(&self) -> bool {
+        self.closed_at_once
+    }
+
+    /// Takes the window off the screen for good: before the program has ended.
+    pub fn hide(&mut self) {
+        // SAFETY: `window` is valid and this is the thread that initialised SDL.
+        if !unsafe { SDL_HideWindow(self.window) } {
+            tracing::warn!("hiding the window failed: {}", sdl_error());
+        }
+    }
+
+    /// Lets SDL and the surface see their events, outside [`InputWindow::run`].
+    pub fn pump_events(&mut self) {
+        // SAFETY: SDL is initialised on this thread.
+        unsafe { SDL_PumpEvents() };
+        if let Some(overlay) = &mut self.overlay {
+            overlay.poll();
+        }
+    }
+
     /// Does what the draw thread waits for to hand over from the overlay to the window. Past
     /// `deadline_ns` (SDL ticks), or once the compositor has closed it, the overlay leaves
     /// the screen and the keyboard whatever the other threads do.
@@ -410,7 +519,8 @@ impl InputWindow {
         }
         // SAFETY: the event type says this is a window event; `window` is valid.
         let (id, own) = unsafe { (event.window.windowID, SDL_GetWindowID(self.window)) };
-        if id == own {
+        // SDL names the window in all of its events; only made-up ones have none.
+        if id == own || id.0 == 0 {
             return false;
         }
         if kind == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED.0
@@ -551,6 +661,8 @@ impl InputWindow {
             size,
             overlay: None,
             overlay_gave_up: false,
+            close: None,
+            closed_at_once: false,
             counters: Arc::default(),
             alive,
             cursor_hidden: Arc::default(),
@@ -1129,6 +1241,7 @@ impl InputWindow {
     pub fn quit_handle(&self) -> QuitHandle {
         QuitHandle {
             alive: Arc::clone(&self.alive),
+            wake_event: self.wake_event,
         }
     }
 
@@ -1169,6 +1282,11 @@ impl InputWindow {
         S: FnMut() -> u64,
     {
         let result = self.pump(sink, mapper);
+        // Nobody looks after it from here on, and a stalled draw thread would keep it over
+        // the desktop with the keyboard.
+        if let Some(overlay) = &mut self.overlay {
+            overlay.take_off();
+        }
         // Nothing runs the hook once the loop is left: a global hook that stays until the
         // window drops would stall every key press of the system while the program shuts
         // down (ADR-0094).
@@ -1191,6 +1309,7 @@ impl InputWindow {
             self.publish_origin();
         }
         let mut event = SDL_Event::default();
+        let mut close_deadline_ns: Option<u64> = None;
         // SAFETY: SDL is initialised.
         let overlay_deadline_ns = unsafe { SDL_GetTicksNS() }.saturating_add(OVERLAY_MAX_NS);
         loop {
@@ -1211,8 +1330,14 @@ impl InputWindow {
                 // the window to another display or sending a window event.
                 self.publish_origin();
             }
-            if self.overlay.is_some() {
-                // Looks at the overlay now and then, whatever the OS sends.
+            // SAFETY: SDL is initialised.
+            if close_deadline_ns.is_some_and(|at| unsafe { SDL_GetTicksNS() } >= at) {
+                tracing::warn!("closing: the game did not answer in time");
+                self.closed_at_once = true;
+                return Ok(());
+            }
+            if self.overlay.is_some() || close_deadline_ns.is_some() {
+                // Looks at the overlay and the time now and then, whatever the OS sends.
                 // SAFETY: as below.
                 if !unsafe { SDL_WaitEventTimeout(&mut event, OVERLAY_POLL_MS) } {
                     continue;
@@ -1234,6 +1359,10 @@ impl InputWindow {
                 // A WindowSettings wake-up (its new state is applied at the loop's top) or a
                 // RaiseHandle request.
                 // SAFETY: events of this registered type are pushed only as `user` events.
+                if unsafe { event.user.code } == QUIT_CODE {
+                    return Ok(());
+                }
+                // SAFETY: as above.
                 if unsafe { event.user.code } == CLIPBOARD_CODE {
                     self.clipboard.serve();
                 } else if unsafe { event.user.code } == RAISE_CODE {
@@ -1254,7 +1383,25 @@ impl InputWindow {
             }
             // SAFETY: `type` is the common prefix of every SDL_Event variant.
             match SDL_EventType(unsafe { event.r#type }) {
-                SDL_EVENT_QUIT => return Ok(()),
+                // SDL makes a quit of it only for the last window, and the overlay is one.
+                kind if kind == SDL_EVENT_QUIT
+                    || (kind == SDL_EVENT_WINDOW_CLOSE_REQUESTED && self.overlay.is_some()) =>
+                {
+                    match &self.close {
+                        // The first request is the program's to answer, within a time.
+                        Some(close) if self.wake_event != 0 && !close.is_asked() => {
+                            close.asked.store(true, Ordering::Relaxed);
+                            // SAFETY: SDL is initialised.
+                            let now = unsafe { SDL_GetTicksNS() };
+                            close_deadline_ns = Some(now.saturating_add(CLOSE_MAX_NS));
+                        }
+                        Some(_) => {
+                            self.closed_at_once = true;
+                            return Ok(());
+                        }
+                        None => return Ok(()),
+                    }
+                }
                 SDL_EVENT_DROP_FILE => {
                     // SAFETY: the event type says this is a drop event; its data is a
                     // NUL-terminated string valid until the next poll, copied here.

@@ -30,7 +30,7 @@ use slam_ui::i18n::Localizer;
 
 use crate::offline::OfflinePlay;
 use crate::play::scene::{self, PlaySettings, Prepared};
-pub use intro::render_intro;
+pub use intro::{render_intro, render_outro};
 pub use loader::render_loader;
 pub use results::render_results;
 pub use settings::{render_player, render_settings};

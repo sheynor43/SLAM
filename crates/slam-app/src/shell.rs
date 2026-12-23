@@ -184,6 +184,8 @@ const MAX_SHAPES: usize = 1024
     + 256;
 /// Outlined glyphs of the startup intro's title (ADR-0114).
 const MAX_INTRO_OUTLINES: usize = 64;
+/// How long the music fades at the exit (ADR-0257).
+const LEAVE_MUSIC_MS: f64 = 1_200.0;
 /// The longest the startup intro waits for the menu's background (ADR-0256).
 const INTRO_MAX_WAIT_NS: u64 = 1_500_000_000;
 /// Glyph sprites of one frame: the texts of up to two layers and the FPS counter.
@@ -444,6 +446,8 @@ pub struct ShellSnapshot {
     pub panel: Option<PanelView>,
     /// The startup intro over everything, while it shows (ADR-0114).
     pub intro: Option<IntroSnapshot>,
+    /// How long the exit has been playing (ADR-0257).
+    pub leaving_ns: Option<u64>,
     /// The menu cursor drawn over everything (ADR-0124).
     pub menu_cursor: crate::menu_cursor::MenuCursorFrame,
     /// The menu skin's results screen images (ADR-0158) and the tick that made them.
@@ -5705,6 +5709,8 @@ struct PlayHost {
     intro_voices: [VoiceId; 2],
     /// The menu's first track, picked while the intro still holds the music (ADR-0256).
     first_track: Option<Picked>,
+    /// What the voice says at the exit; `None` with it off (ADR-0257). Kept for good.
+    goodbye: Option<Arc<Sample>>,
     /// The pause and fail menus' style, scale and colour scheme (ADR-0122).
     pause_menu: (
         crate::settings::PauseMenuStyle,
@@ -6452,6 +6458,28 @@ impl PlayHost {
         }
     }
 
+    /// Fades every track out and says goodbye (ADR-0257). Returns how long the voice speaks.
+    fn say_goodbye(&mut self) -> Duration {
+        if self.no_output {
+            return Duration::ZERO;
+        }
+        for player in std::iter::once(&mut self.audio.player).chain(&mut self.audio.previews) {
+            menu_music::Deck::fade(player, 0.0, 0.0, LEAVE_MUSIC_MS, slam_audio::Easing::Out);
+        }
+        let Some(sample) = &self.goodbye else {
+            return Duration::ZERO;
+        };
+        let params = VoiceParams {
+            group: VoiceGroup::Effects,
+            ..VoiceParams::default()
+        };
+        if self.audio.mixer.play_voice(sample, params).is_err() {
+            return Duration::ZERO;
+        }
+        let frames = sample.data().len() / usize::from(CHANNELS);
+        Duration::from_secs_f64(frames as f64 / f64::from(self.audio.sample_rate))
+    }
+
     /// Plays the menus' music the screens call for (ADR-0090). Allocates only when another
     /// track starts; frees failed tracks' messages on the loader thread.
     fn menu_music(
@@ -6894,6 +6922,12 @@ struct Shell {
     pixels_per_point: f32,
     /// Set when the menu quits; the window closes then.
     exited: Arc<AtomicBool>,
+    /// The window was asked to close (ADR-0257).
+    close: slam_input::CloseRequest,
+    /// When the game began to go black.
+    leaving_since: Option<u64>,
+    /// When the goodbye has been said.
+    goodbye_until: Option<Instant>,
     /// Hides the OS cursor while a cursor of our own is shown (ADR-0124).
     os_cursor: CursorVisibility,
     /// Changes the draw thread's rate (ADR-0047).
@@ -7116,6 +7150,27 @@ fn without_side_buttons<'a>(
     scratch
 }
 
+impl Shell {
+    /// Begins to leave: the logo takes its leave, the music fades and the voice says goodbye
+    /// (ADR-0257). At once without animations, and while the intro is over the desktop.
+    fn leave(&mut self, now_ns: u64) {
+        if self.leaving_since.is_some() || self.exited.load(Ordering::Relaxed) {
+            return;
+        }
+        let animated =
+            self.state.live_settings().general.animations != slam_ui::theme::Animations::Off;
+        if !animated || self.state.intro.is_some() {
+            self.exited.store(true, Ordering::Relaxed);
+            return;
+        }
+        self.leaving_since = Some(now_ns);
+        self.os_cursor.set_hidden(true);
+        if let Some(host) = &mut self.host {
+            self.goodbye_until = Some(Instant::now() + host.say_goodbye());
+        }
+    }
+}
+
 impl Update for Shell {
     type Snapshot = ShellSnapshot;
 
@@ -7124,13 +7179,30 @@ impl Update for Shell {
         // later this tick shows on the next.
         snapshot.language_switch = self.language.switches();
         self.follow_surface();
-        // Between the exit and the window closing, input no longer navigates.
-        if self.exited.load(Ordering::Relaxed) {
+        let now = info.now_ns;
+        if self.close.is_asked() {
+            self.leave(now);
+        }
+        snapshot.leaving_ns = self.leaving_since.map(|since| now.saturating_sub(since));
+        if snapshot
+            .leaving_ns
+            .is_some_and(|ns| ns >= slam_ui::outro::LENGTH_NS)
+        {
+            self.exited.store(true, Ordering::Relaxed);
+        }
+        // From the exit on input no longer navigates: the picture goes black as it is.
+        if self.leaving_since.is_some() || self.exited.load(Ordering::Relaxed) {
+            // Asked again until the mixer has taken every stop.
+            if let Some(host) = &mut self.host
+                && let Some(game) = &mut host.game
+            {
+                game.session.stop_sounds(&mut host.audio.mixer);
+            }
             return;
         }
-        let now = info.now_ns;
         // The tour's keys join the player's (a developer tool: it allocates).
         let toured;
+        let mut leave = false;
         let events: &[InputEvent] = match &mut self.tour {
             Some(tour) if self.state.intro_began() => {
                 let step = tour.tick(now);
@@ -7148,7 +7220,7 @@ impl Update for Shell {
                     self.state.builder_request = true;
                 }
                 if step.exit {
-                    self.exited.store(true, Ordering::Relaxed);
+                    leave = true;
                 }
                 snapshot.tour = tour.capture();
                 toured = joined;
@@ -7196,14 +7268,16 @@ impl Update for Shell {
             }
             _ => self.state.tick(now, events, snapshot),
         };
-        if navigated == Navigated::Exit || self.state.take_quit_request() {
-            self.exited.store(true, Ordering::Relaxed);
+        if navigated == Navigated::Exit || self.state.take_quit_request() || leave {
+            self.leave(now);
             return;
         }
         match &mut self.host {
             Some(host) => host.advance(now, &mut self.state),
             // Nothing plays without an audio output: the song select says so (#317).
             None => {
+                // The menu has no track to wait for (ADR-0256).
+                self.state.first_track_known = true;
                 // The queue and the playlists need no output: they are managed, and a play
                 // asked for does nothing (they are saved when an output exists).
                 self.state.update_player(now);
@@ -8945,6 +9019,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             layers += 1;
         }
         let overlay_from = (self.shapes.len() as u32, self.text.len() as u32);
+        // Where the exit's black is: over the texts too.
+        let mut leaving_from = None;
         // Over every screen and the panel, under the FPS counter.
         if let Some(intro) = &snapshot.intro {
             // Settling on the menu's logo, whichever its style (ADR-0186).
@@ -9024,6 +9100,27 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             info.wait.woke_ns,
             &cursor,
         );
+        if let Some(elapsed_ns) = snapshot.leaving_ns {
+            leaving_from = Some(self.shapes.len() as u32);
+            let logo = snapshot
+                .layers
+                .iter()
+                .flatten()
+                .find_map(|layer| match &layer.view {
+                    ScreenView::Menu(menu) => Some((menu.logo_centre, menu.logo_size)),
+                    _ => None,
+                });
+            slam_ui::outro::push_outro(
+                &mut self.shapes,
+                &self.theme,
+                r.white,
+                r.logo.as_ref(),
+                logo,
+                width,
+                height,
+                elapsed_ns,
+            );
+        }
         if let Some((start, length)) = self.text_refresh {
             let shown = slam_ui::anim::progress(start, info.wait.woke_ns, length);
             if shown >= 1.0 {
@@ -9161,7 +9258,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 &mut r.device,
                 uploaded,
                 &self.shapes,
-                overlay_from.0..self.shapes.len() as u32,
+                overlay_from.0..leaving_from.unwrap_or(self.shapes.len() as u32),
                 texture,
             );
         }
@@ -9171,6 +9268,15 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 uploaded,
                 &self.text,
                 overlay_from.1..self.text.len() as u32,
+                texture,
+            );
+        }
+        if let (Some(from), Ok(uploaded)) = (leaving_from, &shapes) {
+            let _ = r.renderer.draw_range(
+                &mut r.device,
+                uploaded,
+                &self.shapes,
+                from..self.shapes.len() as u32,
                 texture,
             );
         }
@@ -10313,6 +10419,16 @@ fn run_with<B: render::Backend>(
             },
             intro_voices: [VoiceId::NONE; 2],
             first_track: None,
+            goodbye: settings
+                .general
+                .intro_voice
+                .then(|| crate::menu_sounds::load_goodbye(audio_rate))
+                .and_then(|sample| {
+                    sample
+                        .inspect_err(|e| tracing::warn!("exit: no voice: {e}"))
+                        .ok()
+                })
+                .map(Arc::new),
             pause_menu: (
                 settings.gameplay.pause_menu_style,
                 settings.gameplay.pause_menu_scale,
@@ -10358,6 +10474,9 @@ fn run_with<B: render::Backend>(
         scale,
         pixels_per_point,
         exited: Arc::clone(&exited),
+        close: window.defer_close(),
+        leaving_since: None,
+        goodbye_until: None,
         text_input: window.text_input(),
         side_filtered: Vec::with_capacity(SIDE_FILTER_CAPACITY),
         mouse: {
@@ -10502,30 +10621,17 @@ fn run_with<B: render::Backend>(
     let ran = window.run(&mut sink, &mut mapper);
     closed.store(true, Ordering::Relaxed);
     let _ = watcher.join();
+    // Not kept waiting by a thread that may not answer.
+    if window.closed_at_once() {
+        window.hide();
+    }
 
     let slam_engine::Stopped {
         update: mut shell,
         draw,
         ..
     } = engine.shutdown();
-    // The surface goes before the window.
-    drop(draw);
-    // The grabber went with the view: the saver finishes the PNG it writes and ends.
-    if let Some(thread) = screenshot_saver {
-        let _ = thread.join();
-    }
-    // A play still on: its sounds stop before the output closes.
-    if let Some(host) = &mut shell.host
-        && let Some(game) = &mut host.game
-    {
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while !game.session.stop_sounds(&mut host.audio.mixer) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-    drop(output_thread);
-    // After the engine: the update thread no longer asks it for anything.
-    drop(thumb_worker);
+    // First of all: nothing that comes after may cost the player their changes.
     // A place the window was given just before closing waits no longer.
     if shell.window_save_at.take().is_some() {
         shell.state.save_settings();
@@ -10552,6 +10658,46 @@ fn run_with<B: render::Backend>(
     // revisions finish on the saver first, so an older write cannot replace this one.
     shell.state.finish_notification_removals(0, true);
     let notification_save = shell.state.notifications.history.take_save();
+    if let Some(thread) = saver_thread {
+        thread.finish();
+    }
+    if let Some((path, bytes)) = notification_save
+        && let Err(e) = crate::atomic_file::write(&path, &bytes)
+    {
+        tracing::warn!("{}: not saved: {e}", path.display());
+    }
+    // The surface goes before the window; what it ended in dissolves over the desktop.
+    let mut draw = draw;
+    if let Some(surface) = draw.surface.take()
+        && shell.leaving_since.is_some()
+    {
+        surface.farewell(&mut window);
+    }
+    drop(draw);
+    // Gone while the voice finishes and the threads end.
+    window.hide();
+    // The grabber went with the view: the saver finishes the PNG it writes and ends.
+    if let Some(thread) = screenshot_saver {
+        let _ = thread.join();
+    }
+    // A play still on: its sounds stop before the output closes.
+    if let Some(host) = &mut shell.host
+        && let Some(game) = &mut host.game
+    {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !game.session.stop_sounds(&mut host.audio.mixer) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    // The voice finishes its sentence.
+    if let Some(until) = shell.goodbye_until
+        && !window.closed_at_once()
+    {
+        std::thread::sleep(until.saturating_duration_since(Instant::now()));
+    }
+    drop(output_thread);
+    // After the engine: the update thread no longer asks it for anything.
+    drop(thumb_worker);
     // Dropping the update state dropped the cursor link, which ends the loader thread.
     drop(shell);
     if let Some(thread) = cursor_thread {
@@ -10565,14 +10711,6 @@ fn run_with<B: render::Backend>(
     }
     if let Some(thread) = builder_thread {
         let _ = thread.join();
-    }
-    if let Some(thread) = saver_thread {
-        thread.finish();
-    }
-    if let Some((path, bytes)) = notification_save
-        && let Err(e) = crate::atomic_file::write(&path, &bytes)
-    {
-        tracing::warn!("{}: not saved: {e}", path.display());
     }
     drop(window);
     // An install asked for the new build to start.
