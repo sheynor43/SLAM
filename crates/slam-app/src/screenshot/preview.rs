@@ -529,7 +529,7 @@ struct State {
     notifications_empty: slam_ui::notifications::NotificationContent,
     notifications_long: slam_ui::notifications::NotificationContent,
     toast_long: slam_ui::toast::ToastText,
-    toast_long_height: u16,
+    toast_long_geometry: slam_ui::toast::ToastGeometry,
 }
 
 impl State {
@@ -571,11 +571,12 @@ impl State {
                 "slam-screenshot-with-a-very-long-beatmap-name-and-difficulty-2026-12-18_09-45-20.jpg",
             ),
         };
-        let toast_long_height = slam_ui::toast::content_height(
+        let toast_long_geometry = slam_ui::toast::geometry(
             Arc::clone(&registry),
             &theme,
             &localizer.format("toast-screenshot-saved", None),
             &toast_long.text,
+            Some(&localizer.format("toast-show-in-folder", None)),
         );
         let glyphs = glyph_atlas(registry, &GlyphAtlasConfig::new(device.limits()))
             .map_err(|e| e.to_string())?;
@@ -597,7 +598,7 @@ impl State {
             notifications_empty,
             notifications_long,
             toast_long,
-            toast_long_height,
+            toast_long_geometry,
         })
     }
 
@@ -769,7 +770,16 @@ impl State {
                     dynamic: long,
                     action: long,
                     success: true,
-                    content_height: if long { self.toast_long_height } else { 0 },
+                    content_height: if long {
+                        self.toast_long_geometry.height
+                    } else {
+                        0
+                    },
+                    action_size: if long {
+                        self.toast_long_geometry.action
+                    } else {
+                        [0, 0]
+                    },
                     icon: long.then_some(slam_text::Icon::Monitor),
                     ..Default::default()
                 };

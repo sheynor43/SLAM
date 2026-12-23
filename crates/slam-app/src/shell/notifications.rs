@@ -186,13 +186,16 @@ impl ShellState {
             hint.map(|key| localizer.format(key, None))
                 .unwrap_or_default()
         };
-        self.toast
-            .set_content_height(slam_ui::toast::content_height(
-                Arc::clone(fonts),
-                &self.theme,
-                &title,
-                &hint,
-            ));
+        let action = frame
+            .action
+            .then(|| localizer.format("toast-show-in-folder", None));
+        self.toast.set_geometry(slam_ui::toast::geometry(
+            Arc::clone(fonts),
+            &self.theme,
+            &title,
+            &hint,
+            action.as_deref(),
+        ));
     }
 
     /// Only the latest offer of a given type can still be actionable. File actions retain
