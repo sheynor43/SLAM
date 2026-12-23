@@ -176,3 +176,84 @@ fn the_break_countdown_does_not_allocate() {
     });
     assert!(drawn > 0);
 }
+
+#[test]
+fn the_practice_bar_does_not_allocate() {
+    use slam_play::practice::PracticeState;
+    use slam_play::practice_view::{
+        MAX_PRACTICE_GLYPHS, MAX_PRACTICE_SHAPES, PracticeLabels, PracticeStrip, PracticeView,
+    };
+    use std::sync::Arc;
+
+    let registry = Arc::new(slam_text::FontRegistry::with_builtin());
+    let limits = slam_render::Limits {
+        max_texture_size: 4096,
+        max_uniform_block_size: 16384,
+        max_uniform_buffer_slots: 8,
+        max_texture_slots: 8,
+    };
+    let mut glyphs = slam_text::glyph_atlas(
+        Arc::clone(&registry),
+        &slam_text::GlyphAtlasConfig::new(limits),
+    )
+    .unwrap();
+    let labels = PracticeLabels {
+        title: "Практика".into(),
+        note: "реплей не сохранится".into(),
+        back: "5 с".into(),
+        repeat: "Повтор A–B".into(),
+        speed: "Скорость".into(),
+        reset: "Сброс".into(),
+    };
+    let mut view = PracticeView::new(registry, &labels, PracticeStrip::new(&beatmap()));
+    view.request_glyphs(&mut glyphs, 1920.0, 1080.0);
+    let white = slam_render::atlas::AtlasRegion {
+        texture: slam_render::textures::TextureId(1),
+        origin: slam_render::Origin { x: 0, y: 0 },
+        size: slam_render::Extent {
+            width: 4,
+            height: 4,
+        },
+        uv: slam_render::atlas::UvRect::FULL,
+    };
+    let mut shapes = slam_render::shape::ShapeBatch::with_capacity(MAX_PRACTICE_SHAPES);
+    let mut text = slam_render::sprite::SpriteBatch::with_capacity(MAX_PRACTICE_GLYPHS);
+    let state = |open, speed, since| PracticeState {
+        on: true,
+        speed,
+        part: Some((2_000.0, 30_000.0)),
+        looping: true,
+        range: (1_000.0, 700_000.0),
+        open,
+        open_since_ns: since,
+        ..PracticeState::default()
+    };
+    // The first frame lays the texts out for the window.
+    view.update(
+        1920.0,
+        1080.0,
+        &state(true, 1.0, 0),
+        1_000.0,
+        0,
+        220_000_000,
+    );
+    let mut drawn = 0;
+    assert_no_alloc(|| {
+        for i in 0..600_u64 {
+            let now = i * 7_000_000;
+            let state = state(
+                i % 200 < 100,
+                0.25 + (i % 30) as f64 * 0.05,
+                i / 100 * 700_000_000,
+            );
+            let time = i as f64 * 1_100.0;
+            shapes.clear();
+            text.clear();
+            view.update(1920.0, 1080.0, &state, time, now, 220_000_000);
+            view.push_shapes(&mut shapes, &state, time, white, Default::default(), true);
+            view.push_text(&mut text, &state, &mut glyphs, Default::default(), true);
+            drawn |= shapes.len();
+        }
+    });
+    assert!(drawn > 0);
+}

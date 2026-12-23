@@ -702,6 +702,8 @@ pub struct ShellState {
     /// The toast of the last saved replay and its file (ADR-0154).
     toast: slam_ui::toast::Toast,
     toast_path: Option<PathBuf>,
+    /// The practice key was pressed over the play (ADR-0262).
+    practice_toggle: bool,
     notifications: notifications::NotificationSide,
     /// What the skin toast says, and the xorshift that picks the random skin (ADR-0201).
     toast_text: slam_ui::toast::ToastText,
@@ -985,6 +987,7 @@ impl ShellState {
             volume: VolumeMixer::new(),
             toast: slam_ui::toast::Toast::new(&theme),
             toast_path: None,
+            practice_toggle: false,
             notifications: notifications::NotificationSide::default(),
             toast_text: slam_ui::toast::ToastText::default(),
             skin_rng: now_ns() | 1,
@@ -2565,6 +2568,8 @@ impl ShellState {
                 Some(KeySlot::ToggleFps) => self.toggle_fps(),
                 Some(KeySlot::Screenshot) => self.request_screenshot(),
                 Some(KeySlot::ToggleLeaderboard) => self.toggle_leaderboard(),
+                // The play is the host's: it asks for this after its tick.
+                Some(KeySlot::Practice) => self.practice_toggle = true,
                 // Not while a key row listens: the open panel takes the input then, and
                 // this is only called over the play itself.
                 Some(slot) => {
@@ -2575,6 +2580,11 @@ impl ShellState {
                 None => {}
             }
         }
+    }
+
+    /// Whether the practice key was pressed over the play since the last call.
+    pub fn take_practice_toggle(&mut self) -> bool {
+        std::mem::take(&mut self.practice_toggle)
     }
 
     /// Sets whether the play shows its pause or fail menu, over which the settings panel
@@ -5612,6 +5622,8 @@ struct Game {
     /// The display sizes of the play's skin's stable pause buttons, if it has them all
     /// (ADR-0122).
     stable_pause: Option<[[f32; 2]; 3]>,
+    /// Autoplay: nothing to practise.
+    watched: bool,
 }
 
 /// Lays the pause and fail menus of `session` out as `(style, scale, scheme)` say
@@ -5766,6 +5778,8 @@ struct PlayHost {
     /// (`gameplay.hold_to_confirm_ms`). Applies live.
     hold_ns: u64,
     /// `gameplay.restart_animation` (ADR-0164).
+    /// Practice mode may start (`gameplay.practice`, ADR-0262).
+    practice: bool,
     restart_animation: bool,
     /// A running play takes a look prepared again at once, not in its menu
     /// (`skin.apply_in_play`, ADR-0202). Applies live.
@@ -5898,6 +5912,17 @@ impl PlayHost {
         snapshot.menu_cues
     }
 
+    /// The practice key over the play (ADR-0262).
+    fn toggle_practice(&mut self, now_ns: u64) {
+        if let Some(game) = self
+            .game
+            .as_mut()
+            .filter(|game| game.ending == Ending::Playing)
+        {
+            game.session.toggle_practice(now_ns);
+        }
+    }
+
     /// The window is `width` × `height` points.
     fn set_size(&mut self, width: f32, height: f32) {
         self.points = [width, height];
@@ -5917,12 +5942,15 @@ impl PlayHost {
         self.effects = settings.general.effects;
         self.hold_ns = hold_ns(settings);
         self.restart_animation = settings.gameplay.restart_animation;
+        self.practice = settings.gameplay.practice;
         self.reskin_now = settings.skin.apply_in_play == crate::settings::model::ReskinTiming::Now;
         if let Some(game) = &mut self.game {
             style_menu(&mut game.session, self.pause_menu, game.stable_pause);
             game.session.set_menu_effects(self.effects);
             game.session.set_hold_ns(self.hold_ns);
             game.session.set_restart_animation(self.restart_animation);
+            game.session
+                .set_practice_allowed(self.practice && !game.watched);
         }
         let audio = &mut self.audio;
         audio.volumes.sync(
@@ -6943,6 +6971,9 @@ impl PlayHost {
         session.set_pointer(slam_osu::Vec2::new(pointer[0], pointer[1]));
         session.set_menu_effects(self.effects);
         session.set_restart_animation(self.restart_animation);
+        // Autoplay is watched, not practised.
+        let watched = mods.get("AT").is_some();
+        session.set_practice_allowed(self.practice && !watched);
         let replay_beatmap = Arc::new(ReplayBeatmap {
             hash: beatmap_hash,
             map: beatmap,
@@ -6966,6 +6997,7 @@ impl PlayHost {
             map,
             beatmap: replay_beatmap,
             stable_pause,
+            watched,
             options: self
                 .play_requested
                 .take()
@@ -7329,6 +7361,9 @@ impl Update for Shell {
                 self.state.note_menu_cues(cues);
                 self.state.follow_pointer(events);
                 self.state.watch_hotkeys(events, now);
+                if self.state.take_practice_toggle() {
+                    host.toggle_practice(now);
+                }
                 self.state.watch_volume(events, now);
                 self.state.tick(now, &[], snapshot)
             }
@@ -10635,6 +10670,7 @@ fn run_with<B: render::Backend>(
             reskin_now: settings.skin.apply_in_play == crate::settings::model::ReskinTiming::Now,
             hold_ns: hold_ns(&settings),
             restart_animation: settings.gameplay.restart_animation,
+            practice: settings.gameplay.practice,
         }
     });
 

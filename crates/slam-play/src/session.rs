@@ -1523,6 +1523,7 @@ impl PlaySession {
             let standing = matches!(self.phase, Phase::Paused);
             practice.follow(self.pointer, size, standing, now_ns);
         }
+        self.menu.set_practising(self.practice.is_some());
         snapshot.practice = self
             .practice
             .as_ref()
@@ -2211,6 +2212,11 @@ impl PlaySession {
     pub fn set_practice_allowed(&mut self, allowed: bool) {
         self.practice_allowed = allowed;
         self.menu.set_practice_allowed(allowed);
+    }
+
+    /// Whether practice is under way.
+    pub fn is_practising(&self) -> bool {
+        self.practice.is_some()
     }
 
     /// The practice key: starts practising from where the play is; in practice, ends it and

@@ -33,6 +33,7 @@ use slam_ui::widgets::{Look, draw};
 
 use crate::hotkeys::MenuKey;
 use crate::hud::{NumberText, Template, format_accuracy, number_text};
+use crate::practice::BarLayout;
 use crate::session::PauseTextures;
 
 const NS_PER_MS: f64 = 1_000_000.0;
@@ -331,6 +332,9 @@ fn part_alpha(part: &SlotPlacement, alpha: f32) -> f32 {
 }
 
 /// Where the menu's parts are on a window: lazer's grid of the title, the buttons, the
+/// The least room between the menu's buttons and the practice bar, in the bar's units.
+const BAR_GAP: f32 = 24.0;
+
 /// information and the footer, in the interface scaled to fit 1024×768.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MenuLayout {
@@ -494,7 +498,32 @@ impl MenuLayout {
     /// buttons are narrower and centred, the rest as lazer's.
     /// The layout's `pause` section then places the parts (ADR-0199).
     pub fn of(width: f32, height: f32, menu: &MenuSnapshot) -> MenuLayout {
-        Self::styled(width, height, menu).placed(menu.placement)
+        let mut layout = Self::styled(width, height, menu);
+        if menu.practising {
+            layout = layout.above_practice_bar();
+        }
+        layout.placed(menu.placement)
+    }
+
+    /// This layout moved up, if it has to be, for its buttons to end above the practice
+    /// bar.
+    fn above_practice_bar(self) -> MenuLayout {
+        let bar = BarLayout::new(self.window[0], self.window[1]);
+        let count = self.buttons.max(1) as f32;
+        let bottom = self.buttons_top + self.button_step * (count - 1.0) + self.button_height;
+        let over = (bottom + BAR_GAP * bar.unit - bar.plate[1]).max(0.0);
+        let up = over.min(self.buttons_top);
+        // Already at the top, the buttons come closer together.
+        let closer = (over - up) / (count - 1.0).max(1.0);
+        let ([save_x, save_y], save_size) = self.slam_save;
+        MenuLayout {
+            buttons_top: self.buttons_top - up,
+            button_step: self.button_step - closer,
+            title_y: self.title_y - up,
+            info_y: self.info_y - up,
+            slam_save: ([save_x, save_y - up], save_size),
+            ..self
+        }
     }
 
     /// [`MenuLayout::of`] before the layout's placement.
@@ -656,6 +685,11 @@ pub struct MenuSnapshot {
     pub replay_save: ReplaySave,
     /// The fail menu offers practice (`gameplay.practice`).
     pub practice_allowed: bool,
+    /// How long the practice bar takes to open or close.
+    pub practice_ns: u64,
+    /// Practice is under way: its bar has the window's bottom, so the menu leaves out its
+    /// progress line and key hints and keeps above the bar.
+    pub practising: bool,
     /// The mouse is over the save button.
     pub save_hovered: bool,
     /// Multiplies the scale the menu fits the window with: the pause menu scale setting
@@ -722,6 +756,8 @@ impl Default for MenuSnapshot {
             press_fill: Tween::at(0.0),
             replay_save: ReplaySave::Available,
             practice_allowed: true,
+            practice_ns: 220_000_000,
+            practising: false,
             save_hovered: false,
             ui_scale: 1.0,
             style: MenuStyle::default(),
@@ -827,6 +863,10 @@ impl GameplayMenu {
         self.state.hotkey_hints = theme.hotkey_hints;
         self.state.background_blur = theme.background_blur;
         self.state.full_motion = theme.animations == slam_ui::theme::Animations::Full;
+        self.state.practice_ns = match theme.animations {
+            slam_ui::theme::Animations::Off => 0,
+            _ => Theme::ns(theme.practice_bar_ms),
+        };
     }
 
     fn transition_duration(&self) -> u64 {
@@ -949,6 +989,7 @@ impl GameplayMenu {
             hotkey_hints: self.state.hotkey_hints,
             full_motion: self.state.full_motion,
             practice_allowed: self.state.practice_allowed,
+            practice_ns: self.state.practice_ns,
             ..Default::default()
         };
         *self = GameplayMenu {
@@ -959,6 +1000,11 @@ impl GameplayMenu {
             state,
             ..GameplayMenu::default()
         };
+    }
+
+    /// Whether practice is under way.
+    pub fn set_practising(&mut self, practising: bool) {
+        self.state.practising = practising;
     }
 
     /// Whether the fail menu offers practice.
@@ -2432,5 +2478,45 @@ pub(crate) mod tests {
             layout.place_text(&double, [500.0, 300.0], [200.0, 80.0]),
             Some([400.0, 260.0])
         );
+    }
+}
+
+#[cfg(test)]
+mod practice_tests {
+    use super::*;
+
+    #[test]
+    fn the_pause_buttons_keep_above_the_practice_bar() {
+        for [width, height] in [
+            [1920.0, 1080.0],
+            [1280.0, 720.0],
+            [1024.0, 768.0],
+            [800.0, 600.0],
+            [2560.0, 1080.0],
+        ] {
+            for style in [MenuStyle::Slam, MenuStyle::Lazer, MenuStyle::Stable] {
+                for ui_scale in [1.0, 1.5] {
+                    let menu = MenuSnapshot {
+                        kind: MenuKind::Pause,
+                        style,
+                        ui_scale,
+                        practising: true,
+                        stable_sizes: [[300.0, 130.0]; 3],
+                        ..Default::default()
+                    };
+                    let layout = MenuLayout::of(width, height, &menu);
+                    let bar = BarLayout::new(width, height);
+                    for index in 0..menu.buttons().len() {
+                        let ([_, y], [_, h]) = layout.button(index);
+                        assert!(
+                            y >= 0.0 && y + h <= bar.plate[1] + 0.5,
+                            "{style:?} {width}x{height} {ui_scale}: {} > {}",
+                            y + h,
+                            bar.plate[1]
+                        );
+                    }
+                }
+            }
+        }
     }
 }

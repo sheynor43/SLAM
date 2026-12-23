@@ -348,6 +348,14 @@ pub fn hud_labels(localizer: &Localizer) -> HudLabels {
         localizer.format(key, Some(&args)).into_owned()
     };
     HudLabels {
+        practice: slam_play::practice_view::PracticeLabels {
+            title: text("play-practice-title"),
+            note: text("play-practice-note"),
+            back: text("play-practice-back"),
+            repeat: text("play-practice-repeat"),
+            speed: text("play-practice-speed"),
+            reset: text("play-practice-reset"),
+        },
         skip: text("play-skip-button"),
         skip_hint: text("key-space"),
         offset_zero: text("play-offset"),
@@ -828,6 +836,11 @@ pub fn prepare_with_huds(
     let menu_glyphs = menu.max_glyphs();
     let break_countdown =
         slam_play::break_countdown::BreakCountdownView::new(Arc::clone(&registry));
+    let practice = slam_play::practice_view::PracticeView::new(
+        Arc::clone(&registry),
+        &labels.practice,
+        slam_play::practice_view::PracticeStrip::new(beatmap),
+    );
     let maker = HudMaker {
         registry,
         windows,
@@ -888,15 +901,19 @@ pub fn prepare_with_huds(
         cursor_theme: Theme::new(settings.cursor_scheme, 1.0),
         menu,
         menu_shapes: ShapeBatch::with_capacity(
-            MAX_MENU_SPRITES + slam_play::break_countdown::MAX_BREAK_SHAPES,
+            MAX_MENU_SPRITES
+                + slam_play::break_countdown::MAX_BREAK_SHAPES
+                + slam_play::practice_view::MAX_PRACTICE_SHAPES,
         ),
         menu_text: SpriteBatch::with_capacity(
             menu_glyphs.max(MAX_GLYPH_SPRITES)
                 + MAX_FPS_GLYPHS
-                + slam_play::break_countdown::MAX_BREAK_GLYPHS,
+                + slam_play::break_countdown::MAX_BREAK_GLYPHS
+                + slam_play::practice_view::MAX_PRACTICE_GLYPHS,
         ),
         stats: PlayfieldStats::default(),
         break_countdown,
+        practice,
         hud_textures: slam_play::hud::HudTextures::default(),
         service: settings.service,
         gamma: settings.gamma as f32,
@@ -1151,6 +1168,8 @@ pub struct PlayScene {
     menu_placement: slam_play::menu_overlay::MenuPlacement,
     /// The time left in a break (ADR-0142).
     break_countdown: slam_play::break_countdown::BreakCountdownView,
+    /// The practice bar (ADR-0262).
+    practice: slam_play::practice_view::PracticeView,
     /// The HUD's textures of the last draw, for [`PlayScene::drawn_hud`].
     hud_textures: slam_play::hud::HudTextures,
     /// Which service elements the play shows (ADR-0142).
@@ -1290,6 +1309,11 @@ impl PlayScene {
                 window.height as f32,
             )
             + fps.map_or(0, |overlay| overlay.request_glyphs(&mut self.glyphs))
+            + self.practice.request_glyphs(
+                &mut self.glyphs,
+                window.width as f32,
+                window.height as f32,
+            )
             > 0
             && Instant::now() < deadline
         {
@@ -1695,6 +1719,43 @@ impl PlayScene {
             now_ns,
             &mut self.glyphs,
         );
+        // The practice bar, over the play and the pause menu (ADR-0262); it goes with the
+        // HUD when the player leaves.
+        let practice = &snapshot.practice;
+        let moves = snapshot.menu.full_motion;
+        self.practice.update(
+            width,
+            height,
+            practice,
+            time,
+            now_ns,
+            snapshot.menu.practice_ns,
+        );
+        let under = (self.menu_shapes.len(), self.menu_text.len());
+        if let Some(white) = textures.white {
+            self.practice.push_shapes(
+                &mut self.menu_shapes,
+                practice,
+                time,
+                white,
+                snapshot.menu.scheme,
+                moves,
+            );
+        }
+        self.practice.push_text(
+            &mut self.menu_text,
+            practice,
+            &mut self.glyphs,
+            snapshot.menu.scheme,
+            moves,
+        );
+        if exit > 0.0 {
+            let tint = [1.0, 1.0, 1.0, 1.0 - (exit * 3.0).min(1.0)];
+            self.menu_shapes
+                .transform_from(under.0, &Affine::IDENTITY, tint);
+            self.menu_text
+                .transform_from(under.1, &Affine::IDENTITY, tint);
+        }
         // What the exit fades as a whole: all of the menu, but for the one that flies apart.
         let faded = if scatters {
             (self.menu_shapes.len(), self.menu_text.len())

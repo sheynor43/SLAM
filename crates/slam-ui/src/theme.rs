@@ -1986,6 +1986,8 @@ pub struct Theme {
     pub notice_card_shadow: Shadow,
     pub notice_panel_shadow: Shadow,
     pub notification_switch_ms: f32,
+    /// The practice bar's way between its line and the whole bar (ADR-0262).
+    pub practice_bar_ms: f32,
 }
 
 /// The extras of SLAM's menu cursor, each switched in the settings (ADR-0136).
@@ -2466,6 +2468,7 @@ impl Theme {
             notice_card_shadow: Shadow::px(14.0, 4.0, 0.35),
             notice_panel_shadow: Shadow::px(60.0, 0.0, 0.5),
             notification_switch_ms: 220.0,
+            practice_bar_ms: 220.0,
             slider_grab_ms: 120.0,
             slider_chip_delay_ms: 80.0,
             slider_chip_ms: 250.0,
@@ -2945,6 +2948,7 @@ impl Theme {
             settings_badge_ms,
             notification_badge_pulse_ms,
             notification_switch_ms,
+            practice_bar_ms,
             slider_grab_ms,
             slider_chip_delay_ms,
             slider_chip_ms,

@@ -1154,6 +1154,13 @@ fn from_table(mut table: Table) -> Loaded {
     cx.field(
         &mut gameplay,
         "gameplay",
+        "practice",
+        &mut settings.gameplay.practice,
+        |_| Ok(()),
+    );
+    cx.field(
+        &mut gameplay,
+        "gameplay",
         "countdown",
         &mut settings.gameplay.countdown,
         |_| Ok(()),
@@ -1688,7 +1695,10 @@ fn from_table(mut table: Table) -> Loaded {
     // put there wins, and the new one stays unbound, silently.
     for (i, slot) in KeySlot::HOTKEYS.into_iter().enumerate() {
         if !set[i]
-            && matches!(slot, KeySlot::Screenshot | KeySlot::ToggleLeaderboard)
+            && matches!(
+                slot,
+                KeySlot::Screenshot | KeySlot::ToggleLeaderboard | KeySlot::Practice
+            )
             && let Some(combo) = settings.key(slot)
             && settings.key_conflict(slot, combo).is_some()
         {

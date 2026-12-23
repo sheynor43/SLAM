@@ -170,6 +170,8 @@ pub struct HudLabels {
     pub menu: MenuLabels,
     /// The FPS counter's texts.
     pub fps: FpsLabels,
+    /// The practice bar's texts.
+    pub practice: crate::practice_view::PracticeLabels,
 }
 
 /// A localised text around a number.
@@ -2159,6 +2161,7 @@ mod tests {
 
     fn labels() -> HudLabels {
         HudLabels {
+            practice: Default::default(),
             skip: "Skip".to_owned(),
             skip_hint: "Space".to_owned(),
             offset_zero: format!("{OFFSET_PLACEHOLDER} ms"),

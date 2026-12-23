@@ -1515,6 +1515,8 @@ pub struct Gameplay {
     pub warning_arrows: bool,
     /// The skip keys and button skip breaks too.
     pub skip_breaks: bool,
+    /// Practice mode may start: its key and the fail menu's button (ADR-0262).
+    pub practice: bool,
     /// Shows the skin's countdown before the first object, with its sounds (ADR-0142).
     pub countdown: bool,
     /// Plays the countdown's and the sections' sounds (ADR-0142).
@@ -1620,6 +1622,7 @@ impl Default for Gameplay {
             always_play_first_combo_break: true,
             warning_arrows: true,
             skip_breaks: false,
+            practice: true,
             countdown: true,
             service_sounds: true,
             break_display: BreakDisplay::default(),
@@ -2169,6 +2172,10 @@ pub struct Hotkeys {
     /// Tab). Always written, an empty name when unbound: left out it would come back as Tab.
     #[serde(serialize_with = "serialize_combo")]
     pub toggle_leaderboard: Option<Combo>,
+    /// Starts or ends practice in a play (ADR-0262), F6. Always written, an empty name when
+    /// unbound: left out it would come back as F6.
+    #[serde(serialize_with = "serialize_combo")]
+    pub practice: Option<Combo>,
 }
 
 impl Default for Hotkeys {
@@ -2213,6 +2220,7 @@ impl Default for Hotkeys {
             }),
             screenshot: Some(Combo::plain(Input::Key(KEY_F12))),
             toggle_leaderboard: Some(Combo::plain(Input::Key(KEY_TAB))),
+            practice: Some(Combo::plain(Input::Key(KEY_F6))),
         }
     }
 }
@@ -2234,6 +2242,8 @@ const KEY_DELETE: u16 = 76;
 const KEY_F11: u16 = 68;
 /// The default of the screenshot hotkey (ADR-0206).
 const KEY_F12: u16 = 69;
+/// The default of the practice key.
+const KEY_F6: u16 = 63;
 
 /// A key the settings screen edits: a gameplay binding slot or a hotkey.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2252,11 +2262,12 @@ pub enum KeySlot {
     RandomSkin,
     Screenshot,
     ToggleLeaderboard,
+    Practice,
 }
 
 impl KeySlot {
     /// The hotkey slots.
-    pub const HOTKEYS: [KeySlot; 12] = [
+    pub const HOTKEYS: [KeySlot; 13] = [
         KeySlot::ToggleFps,
         KeySlot::ToggleSettings,
         KeySlot::VolumeUp,
@@ -2269,10 +2280,11 @@ impl KeySlot {
         KeySlot::RandomSkin,
         KeySlot::Screenshot,
         KeySlot::ToggleLeaderboard,
+        KeySlot::Practice,
     ];
 
     /// The hotkeys with their names in settings files, in [`KeySlot::HOTKEYS`] order.
-    pub const HOTKEY_NAMES: [(&'static str, KeySlot); 12] = [
+    pub const HOTKEY_NAMES: [(&'static str, KeySlot); 13] = [
         ("toggle_fps", KeySlot::ToggleFps),
         ("toggle_settings", KeySlot::ToggleSettings),
         ("volume_up", KeySlot::VolumeUp),
@@ -2285,6 +2297,7 @@ impl KeySlot {
         ("random_skin", KeySlot::RandomSkin),
         ("screenshot", KeySlot::Screenshot),
         ("toggle_leaderboard", KeySlot::ToggleLeaderboard),
+        ("practice", KeySlot::Practice),
     ];
 
     /// Whether it is a hotkey, which takes modifiers.
@@ -2351,6 +2364,7 @@ impl Settings {
             KeySlot::RandomSkin => self.hotkeys.random_skin,
             KeySlot::Screenshot => self.hotkeys.screenshot,
             KeySlot::ToggleLeaderboard => self.hotkeys.toggle_leaderboard,
+            KeySlot::Practice => self.hotkeys.practice,
         }
     }
 
@@ -2369,6 +2383,7 @@ impl Settings {
             KeySlot::RandomSkin => Some(&mut self.hotkeys.random_skin),
             KeySlot::Screenshot => Some(&mut self.hotkeys.screenshot),
             KeySlot::ToggleLeaderboard => Some(&mut self.hotkeys.toggle_leaderboard),
+            KeySlot::Practice => Some(&mut self.hotkeys.practice),
         }
     }
 

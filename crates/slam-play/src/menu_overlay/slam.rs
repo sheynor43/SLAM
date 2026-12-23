@@ -47,7 +47,7 @@ fn icon(button: MenuButton) -> Icon {
         MenuButton::Retry => Icon::Reset,
         MenuButton::Quit => Icon::External,
         MenuButton::SaveReplay => Icon::Save,
-        MenuButton::Practice => Icon::Play,
+        MenuButton::Practice => Icon::Gameplay,
     }
 }
 
@@ -142,6 +142,7 @@ struct ViewKey {
     save_scale: u32,
     button_width: u32,
     save_width: u32,
+    practising: bool,
 }
 
 impl SlamView {
@@ -371,6 +372,7 @@ impl SlamView {
             save_scale: text_scale(&p.save).to_bits(),
             button_width: layout.button_width.to_bits(),
             save_width: layout.save_button(width).1[0].to_bits(),
+            practising: menu.practising,
         };
         if self.key == Some(key) {
             return;
@@ -683,49 +685,54 @@ impl SlamView {
                     batch.transform_from(first, &map, tint);
                 }
             }
-            let (at, size) = Self::progress_rect(layout);
-            let first = batch.len();
-            let track = Shape {
-                radius: size[1] / 2.0,
-                ..Shape::new(
-                    white.texture,
-                    white.uv,
-                    at,
-                    size,
-                    at_alpha(theme.bg[4], info_alpha),
-                )
-            };
-            let colour = if menu.kind == MenuKind::Fail {
-                theme.error
-            } else {
-                theme.accent
-            };
-            batch.push_shape_with_left_fill(
-                &track,
-                size[0] * f32::from(menu.info.progress) / 100.0,
-                at_alpha(colour, info_alpha),
-            );
-            // The pause keeps to how far the play is; where it went wrong is for its end.
-            let marks = if menu.kind == MenuKind::Fail {
-                0..101
-            } else {
-                0..0
-            };
-            for progress in marks {
-                if menu.slam_info.miss_progress[progress / 64] & (1u64 << (progress % 64)) == 0 {
-                    continue;
+            // In practice the bar at the bottom shows where the play is.
+            if !menu.practising {
+                let (at, size) = Self::progress_rect(layout);
+                let first = batch.len();
+                let track = Shape {
+                    radius: size[1] / 2.0,
+                    ..Shape::new(
+                        white.texture,
+                        white.uv,
+                        at,
+                        size,
+                        at_alpha(theme.bg[4], info_alpha),
+                    )
+                };
+                let colour = if menu.kind == MenuKind::Fail {
+                    theme.error
+                } else {
+                    theme.accent
+                };
+                batch.push_shape_with_left_fill(
+                    &track,
+                    size[0] * f32::from(menu.info.progress) / 100.0,
+                    at_alpha(colour, info_alpha),
+                );
+                // The pause keeps to how far the play is; where it went wrong is for its end.
+                let marks = if menu.kind == MenuKind::Fail {
+                    0..101
+                } else {
+                    0..0
+                };
+                for progress in marks {
+                    if menu.slam_info.miss_progress[progress / 64] & (1u64 << (progress % 64)) == 0
+                    {
+                        continue;
+                    }
+                    let left = at[0] + size[0] * progress as f32 / 100.0;
+                    batch.push_shape(&Shape::new(
+                        white.texture,
+                        white.uv,
+                        [left - s * 0.6, at[1] - s * 2.0],
+                        [1.2 * s, size[1] + s * 4.0],
+                        at_alpha(theme.error, info_alpha),
+                    ));
                 }
-                let left = at[0] + size[0] * progress as f32 / 100.0;
-                batch.push_shape(&Shape::new(
-                    white.texture,
-                    white.uv,
-                    [left - s * 0.6, at[1] - s * 2.0],
-                    [1.2 * s, size[1] + s * 4.0],
-                    at_alpha(theme.error, info_alpha),
-                ));
-            }
-            if let Some((map, tint)) = self.leaving(Leaving::Progress, middle(at, size), height) {
-                batch.transform_from(first, &map, tint);
+                if let Some((map, tint)) = self.leaving(Leaving::Progress, middle(at, size), height)
+                {
+                    batch.transform_from(first, &map, tint);
+                }
             }
         }
         for (index, &button) in menu.buttons().iter().enumerate() {
@@ -924,18 +931,21 @@ impl SlamView {
                     batch.transform_from(first, &map, tint);
                 }
             }
-            let (at, size) = Self::progress_rect(layout);
-            let y = at[1] + size[1] + 4.0 * s;
-            let first = batch.len();
-            text(
-                &self.time.layout,
-                [at[0], y],
-                at_alpha(muted, info_alpha),
-                glyphs,
-                batch,
-            );
-            if let Some((map, tint)) = self.leaving(Leaving::Progress, middle(at, size), height) {
-                batch.transform_from(first, &map, tint);
+            if !menu.practising {
+                let (at, size) = Self::progress_rect(layout);
+                let y = at[1] + size[1] + 4.0 * s;
+                let first = batch.len();
+                text(
+                    &self.time.layout,
+                    [at[0], y],
+                    at_alpha(muted, info_alpha),
+                    glyphs,
+                    batch,
+                );
+                if let Some((map, tint)) = self.leaving(Leaving::Progress, middle(at, size), height)
+                {
+                    batch.transform_from(first, &map, tint);
+                }
             }
         }
         for (index, &button) in menu.buttons().iter().enumerate() {
@@ -990,7 +1000,7 @@ impl SlamView {
                 batch.transform_from(first, &map, tint);
             }
         }
-        if menu.hotkey_hints {
+        if menu.hotkey_hints && !menu.practising {
             let hint = &self.hints[usize::from(menu.kind == MenuKind::Fail)].layout;
             let first = batch.len();
             text(
