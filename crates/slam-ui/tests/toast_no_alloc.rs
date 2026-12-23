@@ -46,7 +46,7 @@ fn a_toast_with_a_button_pushes_and_follows_the_pointer_without_allocating() {
             title: "Skin exported".into(),
             hint: String::new(),
         }],
-        action: "Show in folder".into(),
+        action: "Open folder".into(),
     };
     let mut view = ToastView::new(registry, theme, &labels);
     let words = ToastText {
@@ -95,26 +95,31 @@ fn a_toast_with_a_button_pushes_and_follows_the_pointer_without_allocating() {
 #[test]
 fn prepared_notification_cards_draw_and_scroll_without_allocating() {
     use slam_ui::notifications::{
-        NotificationContent, NotificationGroup, NotificationItem, NotificationKind,
-        NotificationLabels, NotificationPanel, NotificationView,
+        NotificationContent, NotificationFilter, NotificationGroup, NotificationItem,
+        NotificationKind, NotificationLabels, NotificationPanel, NotificationView,
     };
     let theme = Theme::default();
     let registry = Arc::new(FontRegistry::with_builtin());
     let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
     let labels = NotificationLabels {
         title: "Notifications".into(),
-        clear: "Clear all".into(),
+        clear: "Clear".into(),
         empty: "Nothing here".into(),
-        groups: ["In progress".into(), "Today".into(), "Earlier".into()],
+        groups: ["Now", "Screenshots", "Import", "System"].map(String::from),
+        filters: ["All", "Downloads", "Screenshots", "System"].map(String::from),
     };
     let items = (0..20)
         .map(|id| NotificationItem {
             id,
-            group: NotificationGroup::Today,
+            group: if id < 10 {
+                NotificationGroup::Screenshots
+            } else {
+                NotificationGroup::Import
+            },
             title: "Screenshot saved".into(),
             body: "An exceptionally long file name that wraps over several lines".into(),
             time: "12:45".into(),
-            action: Some("Show in folder".into()),
+            action: Some("Open folder".into()),
             read: false,
             kind: NotificationKind::Success,
             icon: None,
@@ -129,7 +134,7 @@ fn prepared_notification_cards_draw_and_scroll_without_allocating() {
     let view = NotificationView::new(theme);
     let mut shapes = ShapeBatch::with_capacity(256);
     let mut text = SpriteBatch::with_capacity(4096);
-    let mut frame = |now_ns| {
+    let mut frame = |panel: &mut NotificationPanel, now_ns| {
         shapes.clear();
         text.clear();
         panel.wheel(-80.0, &content, now_ns, &theme);
@@ -144,11 +149,22 @@ fn prepared_notification_cards_draw_and_scroll_without_allocating() {
             white(),
         );
     };
-    frame(1_000_000_000);
-    frame(2_000_000_000);
+    frame(&mut panel, 1_000_000_000);
+    frame(&mut panel, 2_000_000_000);
+    // Both lists of a change of category are warm.
+    for filter in NotificationFilter::ALL {
+        panel.set_filter(filter, 2_000_000_000, &theme);
+        frame(&mut panel, 2_050_000_000);
+        frame(&mut panel, 2_500_000_000);
+    }
     assert_no_alloc(|| {
         for i in 0..10 {
-            frame(3_000_000_000 + i * 100_000_000);
+            frame(&mut panel, 3_000_000_000 + i * 100_000_000);
+        }
+        for (i, filter) in NotificationFilter::ALL.into_iter().enumerate() {
+            let now = 4_000_000_000 + i as u64 * 1_000_000_000;
+            panel.set_filter(filter, now, &theme);
+            frame(&mut panel, now + 100_000_000);
         }
     });
 }
