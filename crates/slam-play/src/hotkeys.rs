@@ -145,6 +145,8 @@ impl Hold {
 pub struct Hotkeys {
     /// Modifier keys held, a bit per scancode from left control.
     modifiers: u8,
+    /// A Shift held does not count: it holds the practice bar out.
+    shift_free: bool,
     retry: Hold,
     exit: Hold,
     /// How long quick retry and quick exit are held to fire.
@@ -155,6 +157,7 @@ impl Default for Hotkeys {
     fn default() -> Self {
         Hotkeys {
             modifiers: 0,
+            shift_free: false,
             retry: Hold::default(),
             exit: Hold::default(),
             hold_ns: HOLD_NS,
@@ -163,6 +166,12 @@ impl Default for Hotkeys {
 }
 
 impl Hotkeys {
+    /// Whether a Shift held leaves the other keys as they are (Escape pauses, Space skips):
+    /// while it holds the practice bar out.
+    pub fn set_shift_free(&mut self, free: bool) {
+        self.shift_free = free;
+    }
+
     /// Sets how long quick retry and quick exit are held to fire (lazer's
     /// `UIHoldActivationDelay`); 0 fires them in the tick of the press.
     pub fn set_hold_ns(&mut self, hold_ns: u64) {
@@ -321,6 +330,10 @@ impl Hotkeys {
                 kinds |= kind;
             }
         }
+        // With another modifier it is a combination again (Ctrl+Shift+R is a skin's).
+        if self.shift_free && kinds == SHIFT {
+            return 0;
+        }
         kinds
     }
 }
@@ -461,6 +474,25 @@ mod tests {
         assert_eq!(h.menu_key(&key(0, SCANCODE_ESCAPE, true)), None);
         h.on_event(&key(1, SCANCODE_LCTRL + 1, true));
         assert_eq!(h.menu_key(&key(1, SCANCODE_RETURN, true)), None);
+    }
+
+    #[test]
+    fn a_shift_that_holds_the_bar_counts_only_with_another_modifier() {
+        let mut h = Hotkeys::default();
+        h.set_shift_free(true);
+        h.on_event(&key(0, SCANCODE_LCTRL + 1, true));
+        assert_eq!(
+            h.on_event(&key(1, SCANCODE_ESCAPE, true)),
+            Some(GlobalAction::Back)
+        );
+        // Shift, Ctrl, R: a skin's keys, not the quick retry.
+        h.on_event(&key(2, SCANCODE_LCTRL, true));
+        h.on_event(&key(3, SCANCODE_R, true));
+        assert_eq!(h.fire(5_000 * MS), None);
+        h.on_event(&key(5_001, SCANCODE_R, false));
+        h.on_event(&key(5_002, SCANCODE_LCTRL, false));
+        h.on_event(&key(5_003, SCANCODE_GRAVE, true));
+        assert_eq!(h.fire(9_000 * MS), Some(GlobalAction::QuickRetry));
     }
 
     #[test]

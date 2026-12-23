@@ -24,6 +24,7 @@ use slam_ui::song_select::{
     SongSelectInput, SongSelectLabels, SongSelectLayout, SongSelectStatus, SongSelectView, Thumbs,
 };
 use slam_ui::theme::Theme;
+use slam_ui::widgets::EditKey;
 
 slam_testkit::install_counting_allocator!();
 
@@ -247,6 +248,18 @@ fn labels() -> SongSelectLabels {
             no_scores: "Рекордов нет".into(),
             accuracy: "ACCURACY".into(),
             combo: "MAX COMBO".into(),
+            unstable_rate: "UR".into(),
+            misses: "Miss".into(),
+            speed: "speed".into(),
+            use_mods: "Use mods".into(),
+            show_file: "Show file".into(),
+            pp_suffix: "pp".into(),
+            months: [
+                "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+            ]
+            .map(str::to_owned),
+            months_long: std::array::from_fn(|i| format!("Month {i}")),
+            current_year: 2026,
         },
     }
 }
@@ -419,8 +432,9 @@ fn mod_panel_input_does_not_allocate() {
     put(&mut screen, list_of(10));
     *screen.mods_mut() = slam_ui::song_select::ModSelect::new(MOD_COLUMNS);
     let flow = slam_ui::song_select::Flow::default();
-    let [x, y] = layout.mods.tile_rect(1, 1, &flow).unwrap().centre();
-    let [sx, sy] = layout.mods.search.centre();
+    let at = layout.mods.arranged(&flow);
+    let [x, y] = at.tile_rect(1, 1, &flow).unwrap().centre();
+    let [sx, sy] = at.search.centre();
     assert_no_alloc(|| {
         for input in [
             SongSelectInput::ToggleMods,
@@ -458,6 +472,51 @@ fn mod_panel_input_does_not_allocate() {
             std::hint::black_box(screen.snapshot());
         }
     });
+}
+
+#[test]
+fn counting_effects_and_an_edited_mod_search_do_not_allocate() {
+    let mut rig = Rig::new();
+    let mut screen = SongSelect::new();
+    put(&mut screen, list_of(10));
+    screen.set_status(SongSelectStatus::Ready);
+    let layout = SongSelectLayout::new(1280.0, 720.0, &Theme::default());
+    *screen.mods_mut() = slam_ui::song_select::ModSelect::new(MOD_COLUMNS);
+    screen.input(SongSelectInput::ToggleMods, &layout);
+    screen.input(SongSelectInput::Find, &layout);
+    for c in "hard".chars() {
+        screen.input(SongSelectInput::Type(c), &layout);
+    }
+    screen.input(SongSelectInput::Edit(EditKey::SelectAll), &layout);
+    let effect = |stars: f64| slam_ui::song_select::ModEffect {
+        shown: true,
+        stars: [5.0, stars],
+        approach_rate: [9.0, stars],
+        overall_difficulty: [8.0, stars],
+        circle_size: [4.0, 4.0],
+        drain_rate: [5.0, 5.0],
+        bpm: [180.0, 270.0],
+        length_ms: [90_000.0, 60_000.0],
+    };
+    let states: Vec<_> = [7.25, 3.5, 10.0]
+        .into_iter()
+        .map(|stars| {
+            screen.mods_mut().set_effect(effect(stars));
+            screen.mods_mut().set_total_multiplier(stars / 5.0);
+            screen.snapshot()
+        })
+        .collect();
+    let run = |rig: &mut Rig| {
+        for snapshot in &states {
+            for _ in 0..8 {
+                rig.now_ns += 40_000_000;
+                rig.frame(snapshot);
+            }
+        }
+    };
+    run(&mut rig);
+    run(&mut rig);
+    assert_no_alloc(|| run(&mut rig));
 }
 
 #[test]
@@ -555,10 +614,12 @@ fn settings_panel_input_does_not_allocate() {
     screen.mods_mut().set_active(1, 1, true);
     screen.mods_mut().set_setting_rows(&rows);
     screen.mods_mut().open_settings(1, 1);
-    let settings = layout.mods.settings_layout(screen.mods().flow()).unwrap();
+    let at = layout.mods.arranged(screen.mods().flow());
+    let settings = at.settings_layout(screen.mods().flow()).unwrap();
     let track = settings.slider(&settings.row_rect(&rows, 1)).hit;
     let [tx, ty] = layout
         .mods
+        .arranged(screen.mods().flow())
         .tile_rect(1, 1, screen.mods().flow())
         .unwrap()
         .centre();
@@ -774,6 +835,10 @@ fn changing_details_push_without_allocating_once_warm() {
                 date_ms: 1_700_000_000_000 + i64::from(i) * 86_400_000,
                 ..Default::default()
             })
+        }),
+        extra: std::array::from_fn(|n| slam_ui::song_select::ScoreExtra {
+            pp: Some(100.0 + n as f32 + i as f32),
+            ..Default::default()
         }),
     };
     assert_eq!(scores(0).rows.len(), MAX_LOCAL_SCORES);
@@ -1555,4 +1620,111 @@ fn a_closing_sets_rows_fade_out_and_are_gone_after_the_duration() {
     rig.frame(&again);
     rig.frame(&again);
     assert_no_alloc(|| rig.frame(&again));
+}
+
+/// A slider that changes the interface has the views made again at each step: the new view
+/// goes on from what the old one showed instead of playing the cards' entrance again.
+#[test]
+fn a_view_that_takes_the_place_of_another_shows_the_same_at_once() {
+    let mut rig = Rig::new();
+    let mut screen = SongSelect::new();
+    put(&mut screen, list_of(5));
+    let snapshot = screen.snapshot();
+    for _ in 0..200 {
+        rig.now_ns += 16_000_000;
+        rig.frame(&snapshot);
+    }
+    let settled = format!("{:?}", rig.shapes);
+    let made = || {
+        SongSelectView::new(
+            Arc::new(FontRegistry::with_builtin()),
+            Theme {
+                song_difficulty_info: slam_ui::song_select::DifficultyInfo::StarsAndPp,
+                ..Theme::default()
+            },
+            &labels(),
+        )
+    };
+    let mut old = std::mem::replace(&mut rig.view, made());
+    rig.view.carry_motion(&mut old);
+    rig.frame(&snapshot);
+    assert!(
+        settled == format!("{:?}", rig.shapes),
+        "the cards moved or faded"
+    );
+    // Without it they come in anew, which is what this guards against.
+    rig.view = made();
+    rig.frame(&snapshot);
+    assert!(settled != format!("{:?}", rig.shapes));
+}
+
+#[test]
+fn deselect_all_is_sized_by_what_it_shows() {
+    let width = |hints: bool| {
+        let theme = Theme::default().with_hotkey_hints(hints);
+        let layout = SongSelectLayout::new(1920.0, 1080.0, &theme);
+        let fonts = Arc::new(FontRegistry::with_builtin());
+        slam_ui::song_select::measure_mod_select(fonts, &theme, &labels(), &layout.mods).buttons[0]
+    };
+    // The key's chip takes its room only while it is shown.
+    assert!(width(true) > width(false) + 30.0, "{}", width(true));
+}
+
+#[test]
+fn a_scores_card_and_menu_do_not_allocate_once_warm() {
+    use slam_ui::song_select::{BeatmapDetails, LocalScores, ScoreExtra, ScoreMods, ScoreRow};
+    let mut rig = Rig::new();
+    let mut screen = SongSelect::new();
+    put(&mut screen, list_of(10));
+    screen.set_status(SongSelectStatus::Ready);
+    let mut scores = LocalScores::default();
+    for i in 0..3 {
+        scores.rows[i] = Some(ScoreRow {
+            total_score: 900_000 - i as u64,
+            accuracy: 0.98,
+            max_combo: 300,
+            rank: *b"A\0",
+            mods: ScoreMods::from_acronyms(["HD", "DT"]),
+            date_ms: 1_700_000_000_000,
+            ..Default::default()
+        });
+        scores.extra[i] = ScoreExtra {
+            pp: Some(200.0),
+            unstable_rate: Some(101.5),
+            rate: Some(1.25),
+            replay: true,
+            ..Default::default()
+        };
+    }
+    screen.set_details(Some(BeatmapDetails {
+        circle_size: 4.0,
+        approach_rate: 9.0,
+        overall_difficulty: 8.0,
+        drain_rate: 5.0,
+        stats: None,
+        scores: Some(scores),
+    }));
+    let layout = SongSelectLayout::new(1280.0, 720.0, &Theme::default());
+    let states: Vec<_> = (0..3)
+        .map(|i| {
+            let [x, y] = layout.info_parts.rows[i % 2].centre();
+            screen.input(SongSelectInput::PointerMove { x, y }, &layout);
+            if i == 2 {
+                screen.input(SongSelectInput::SecondaryPress { x, y }, &layout);
+                assert!(screen.score_menu().is_some());
+            }
+            screen.snapshot()
+        })
+        .collect();
+    let run = |rig: &mut Rig| {
+        for snapshot in &states {
+            for _ in 0..8 {
+                rig.now_ns += 60_000_000;
+                rig.frame(snapshot);
+            }
+        }
+    };
+    run(&mut rig);
+    run(&mut rig);
+    assert_no_alloc(|| run(&mut rig));
 }

@@ -38,6 +38,10 @@ pub struct InterfaceViews {
     pub volume: VolumeView,
     /// The replay toast (ADR-0154).
     pub toast: slam_ui::toast::ToastView,
+    /// The window of a skin change.
+    pub skin_osd: slam_ui::skin_osd::SkinOsdView,
+    /// The line of key hints.
+    pub key_hints: slam_ui::key_hints::KeyHintsView,
     /// The menus' toolbar (ADR-0168).
     pub toolbar: slam_ui::toolbar::ToolbarView,
     /// The screen before play (ADR-0190).
@@ -54,6 +58,20 @@ pub struct InterfaceViews {
     /// The language they were laid out in: a swap in another one fades the texts in again
     /// (ADR-0210).
     pub language: String,
+}
+
+/// The local year now.
+fn current_year() -> i64 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let day = crate::local_time::day_at(now);
+    // Close enough for choosing whether a date shows its year.
+    crate::local_time::format_seconds(day * 86_400)
+        .split('-')
+        .next()
+        .and_then(|year| year.parse().ok())
+        .unwrap_or(1970)
 }
 
 /// The beatmap card's texts in `localizer`'s language: the draw side lays them out and the
@@ -77,6 +95,15 @@ pub fn detail_labels(localizer: &Localizer) -> DetailLabels {
         no_scores: text("song-select-no-scores"),
         accuracy: text("song-select-score-accuracy"),
         combo: text("song-select-score-combo"),
+        unstable_rate: text("song-select-score-unstable-rate"),
+        misses: text("song-select-score-misses"),
+        speed: text("song-select-score-speed"),
+        use_mods: text("song-select-score-use-mods"),
+        show_file: text("song-select-score-show-file"),
+        pp_suffix: text("song-select-pp-suffix"),
+        months: std::array::from_fn(|i| text(&format!("month-short-{}", i + 1))),
+        months_long: std::array::from_fn(|i| text(&format!("month-long-{}", i + 1))),
+        current_year: current_year(),
     }
 }
 
@@ -221,6 +248,16 @@ pub fn interface_views(
     let menu = MenuLabels {
         title: text("menu-title"),
         idle_hint: text("menu-idle-hint"),
+        links: [
+            (
+                text("menu-links-site"),
+                shown_address(crate::feedback::SITE_URL),
+            ),
+            (
+                text("menu-links-github"),
+                shown_address(crate::feedback::REPO_URL),
+            ),
+        ],
         exit_hold: text("menu-exit-hold"),
         exit_release: text("menu-exit-release"),
         buttons: [
@@ -294,6 +331,12 @@ pub fn interface_views(
                 panel: slam_ui::toolbar::PanelLabels::from_localizer(localizer),
             },
         ),
+        skin_osd: slam_ui::skin_osd::SkinOsdView::new(Arc::clone(registry), theme),
+        key_hints: slam_ui::key_hints::KeyHintsView::new(
+            Arc::clone(registry),
+            theme,
+            &slam_ui::key_hints::HintLabel::ALL.map(|label| text(label.key())),
+        ),
         loader: slam_ui::player_loader::PlayerLoaderView::new(
             Arc::clone(registry),
             theme,
@@ -301,6 +344,7 @@ pub fn interface_views(
                 groups: [
                     text("player-loader-group-visual"),
                     text("player-loader-group-audio"),
+                    text("player-loader-group-offset"),
                     text("player-loader-group-input"),
                 ],
                 hint_before: text("player-loader-hint-before"),
@@ -308,6 +352,8 @@ pub fn interface_views(
                 hint_after: text("player-loader-hint-after"),
                 held: text("player-loader-held"),
                 back: text("player-loader-back"),
+                beatmap_offset: text("player-loader-beatmap-offset"),
+                offset_unit: text("settings-unit-ms"),
                 stats: [
                     text("song-select-details-circle-size"),
                     text("song-select-details-approach-rate"),
@@ -668,6 +714,13 @@ impl AppliedLanguage {
         }
         switched
     }
+}
+
+/// A URL as the menu's tile shows it: without the scheme and the last slash.
+fn shown_address(url: &str) -> String {
+    url.trim_start_matches("https://")
+        .trim_end_matches('/')
+        .to_owned()
 }
 
 #[cfg(test)]

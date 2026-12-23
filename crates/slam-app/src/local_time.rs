@@ -92,28 +92,36 @@ fn utc_offset(seconds: i64) -> Option<i64> {
     }
 }
 
-/// The local zone's offset from UTC now, in seconds.
+/// The local zone's offset from UTC at `seconds`, in seconds.
 #[cfg(windows)]
-fn utc_offset(_seconds: i64) -> Option<i64> {
+fn utc_offset(seconds: i64) -> Option<i64> {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
     use windows_sys::Win32::System::Time::{
-        GetTimeZoneInformation, TIME_ZONE_ID_INVALID, TIME_ZONE_INFORMATION,
+        FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime,
     };
-    /// `TIME_ZONE_ID_DAYLIGHT` of `winnt.h`: daylight saving time is in effect.
-    const TIME_ZONE_ID_DAYLIGHT: u32 = 2;
-    // SAFETY: `info` is plain data that the call fills; the pointer is valid for it.
-    unsafe {
-        let mut info: TIME_ZONE_INFORMATION = std::mem::zeroed();
-        let id = GetTimeZoneInformation(&mut info);
-        if id == TIME_ZONE_ID_INVALID {
+    /// Seconds from 1601, the file time's epoch, to 1970.
+    const TO_1970: i64 = 11_644_473_600;
+    const TICKS: i64 = 10_000_000;
+    let ticks = u64::try_from((seconds + TO_1970).checked_mul(TICKS)?).ok()?;
+    let utc = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    // SAFETY: the structures are plain data that the calls read and fill; every pointer is
+    // valid for its call, and no zone given means the one in force.
+    let local = unsafe {
+        let mut utc_time: SYSTEMTIME = std::mem::zeroed();
+        let mut local_time: SYSTEMTIME = std::mem::zeroed();
+        let mut local: FILETIME = std::mem::zeroed();
+        if FileTimeToSystemTime(&utc, &mut utc_time) == 0
+            || SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc_time, &mut local_time) == 0
+            || SystemTimeToFileTime(&local_time, &mut local) == 0
+        {
             return None;
         }
-        let mut bias = info.Bias;
-        if id == TIME_ZONE_ID_DAYLIGHT {
-            bias += info.DaylightBias;
-        }
-        // The bias is UTC minus local, in minutes.
-        Some(-i64::from(bias) * 60)
-    }
+        u64::from(local.dwHighDateTime) << 32 | u64::from(local.dwLowDateTime)
+    };
+    Some(i64::try_from(local).ok()? / TICKS - TO_1970 - seconds)
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]

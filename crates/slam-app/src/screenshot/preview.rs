@@ -38,7 +38,7 @@ use crate::shell::language::{InterfaceViews, interface_views};
 use crate::shell::{Rows, SECTIONS};
 use slam_osu::RulesProfile;
 
-pub const USAGE: &str = "usage: slam-app ui-preview --out DIR [--size WxH] [--any-renderer] [--skin DIR] [--language LANG] [--prefix NAME]";
+pub const USAGE: &str = "usage: slam-app ui-preview --out DIR [--size WxH] [--any-renderer] [--skin DIR] [--language LANG] [--ui-scale N] [--prefix NAME]";
 
 /// Size of the previews unless given.
 pub const DEFAULT_SIZE: (u32, u32) = (1280, 720);
@@ -57,6 +57,8 @@ pub struct Options {
     /// A skin folder: the `results-stable` scenes are drawn with its ranking images.
     pub skin: Option<PathBuf>,
     pub language: String,
+    /// The menu scale the interface is drawn at.
+    pub ui_scale: f32,
     pub prefixes: Vec<String>,
 }
 
@@ -66,6 +68,7 @@ impl Options {
         let mut args = args.into_iter();
         let mut language = slam_ui::i18n::FALLBACK_LANGUAGE.to_owned();
         let mut prefixes = Vec::new();
+        let mut ui_scale = 1.0;
         let (mut out, mut size, mut any_renderer, mut skin) = (None, DEFAULT_SIZE, false, None);
         while let Some(arg) = args.next() {
             let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -76,6 +79,9 @@ impl Options {
                 "--language" => language = value()?,
                 "--skin" => skin = Some(PathBuf::from(value()?)),
                 "--prefix" => prefixes.push(value()?),
+                "--ui-scale" => {
+                    ui_scale = value()?.parse().map_err(|e| format!("--ui-scale: {e}"))?;
+                }
                 other => return Err(format!("unknown argument {other}")),
             }
         }
@@ -85,6 +91,7 @@ impl Options {
             any_renderer,
             skin,
             language,
+            ui_scale,
             prefixes,
         })
     }
@@ -99,6 +106,7 @@ pub fn run(options: &Options) -> Result<(), String> {
         options.skin.as_deref(),
         &options.language,
         &options.prefixes,
+        options.ui_scale,
     )?;
     if frames.is_empty() {
         return Err("no matching preview scenes".into());
@@ -169,6 +177,13 @@ enum Scene {
         /// Scrolled to the details page (ADR-0161).
         scrolled: bool,
     },
+    /// The window of a skin change with the default skin's circle, `at_ms` after a press
+    /// that stepped `step` from another skin.
+    SkinOsd {
+        step: i8,
+        at_ms: u64,
+        long: bool,
+    },
 }
 
 impl Scene {
@@ -179,6 +194,30 @@ impl Scene {
 
 /// The names of the PNGs and what they show, in the order they are drawn.
 const SCENES: &[(&str, Scene)] = &[
+    (
+        "skin-osd",
+        Scene::SkinOsd {
+            step: 1,
+            at_ms: 1000,
+            long: false,
+        },
+    ),
+    (
+        "skin-osd-stepping",
+        Scene::SkinOsd {
+            step: 1,
+            at_ms: 90,
+            long: false,
+        },
+    ),
+    (
+        "skin-osd-long",
+        Scene::SkinOsd {
+            step: -1,
+            at_ms: 1000,
+            long: true,
+        },
+    ),
     (
         "menu-logo",
         Scene::Menu {
@@ -428,6 +467,7 @@ pub fn render_with(
         skin,
         slam_ui::i18n::FALLBACK_LANGUAGE,
         &[],
+        1.0,
     )
 }
 
@@ -437,6 +477,7 @@ fn render_language(
     skin: Option<&Path>,
     language: &str,
     prefixes: &[String],
+    ui_scale: f32,
 ) -> Result<Vec<(&'static str, Frame)>, String> {
     let localizer = Localizer::builtin().map_err(|e| e.to_string())?;
     localizer
@@ -460,6 +501,7 @@ fn render_language(
             skin.as_deref(),
             &localizer,
             &prefixes,
+            ui_scale,
         );
         gpu.destroy(device);
         frames
@@ -473,8 +515,9 @@ fn draw_scenes(
     skin: Option<&Path>,
     localizer: &Localizer,
     prefixes: &[String],
+    ui_scale: f32,
 ) -> Result<Vec<(&'static str, Frame)>, String> {
-    let mut state = State::new(device, size, localizer)?;
+    let mut state = State::new(device, size, localizer, ui_scale)?;
     if let Some(dir) = skin {
         state.stable = Some(load_ranking_skin(device, gpu, dir)?);
     }
@@ -529,16 +572,29 @@ struct State {
     notifications_empty: slam_ui::notifications::NotificationContent,
     notifications_long: slam_ui::notifications::NotificationContent,
     toast_long: slam_ui::toast::ToastText,
-    toast_long_height: u16,
+    toast_long_geometry: slam_ui::toast::ToastGeometry,
+    skin_words: [String; 2],
+    /// The default skin's images for the window of a skin change, once asked for.
+    skin_circle: Option<(
+        crate::skin_preview::PreviewView,
+        crate::skin_preview::PreviewSkin,
+        TextureRequests,
+    )>,
 }
 
 impl State {
-    fn new(device: &mut Gl, size: Extent, localizer: &Localizer) -> Result<State, String> {
+    fn new(
+        device: &mut Gl,
+        size: Extent,
+        localizer: &Localizer,
+        ui_scale: f32,
+    ) -> Result<State, String> {
         // Every text a difficulty row can show (ADR-0151).
         let theme = Theme {
             song_difficulty_info: slam_ui::song_select::DifficultyInfo::StarsAndPp,
             ..Theme::default()
-        };
+        }
+        .with_ui_scale(ui_scale);
         let registry = Arc::new(FontRegistry::with_builtin());
         let settings = Settings::default();
         let rows = Rows::new(&settings);
@@ -571,11 +627,12 @@ impl State {
                 "slam-screenshot-with-a-very-long-beatmap-name-and-difficulty-2026-12-18_09-45-20.jpg",
             ),
         };
-        let toast_long_height = slam_ui::toast::content_height(
+        let toast_long_geometry = slam_ui::toast::geometry(
             Arc::clone(&registry),
             &theme,
             &localizer.format("toast-screenshot-saved", None),
             &toast_long.text,
+            Some(&localizer.format("toast-show-in-folder", None)),
         );
         let glyphs = glyph_atlas(registry, &GlyphAtlasConfig::new(device.limits()))
             .map_err(|e| e.to_string())?;
@@ -597,8 +654,149 @@ impl State {
             notifications_empty,
             notifications_long,
             toast_long,
-            toast_long_height,
+            toast_long_geometry,
+            skin_words: {
+                let mut place = slam_ui::i18n::FluentArgs::new();
+                place.set("number", 4);
+                place.set("count", 48);
+                let mut around = slam_ui::i18n::FluentArgs::new();
+                around.set("previous", "Whitecat");
+                around.set("next", "Aristia");
+                [
+                    localizer
+                        .format("skin-osd-title", Some(&place))
+                        .into_owned(),
+                    localizer
+                        .format("skin-osd-neighbours", Some(&around))
+                        .into_owned(),
+                ]
+            },
+            skin_circle: None,
         })
+    }
+
+    /// The window of a skin change over what is drawn, `at_ns` after its press.
+    fn skin_osd(
+        &mut self,
+        device: &mut Gl,
+        gpu: &mut Gpu,
+        (step, at_ns, long): (i8, u64, bool),
+        [width, height]: [f32; 2],
+    ) -> Result<(), String> {
+        let theme = self.views.theme;
+        if self.skin_circle.is_none() {
+            let config = TextureLoaderConfig {
+                max_textures: crate::skin_preview::MAX_PREVIEW_TEXTURES,
+                request_capacity: 4 * crate::skin_preview::IMAGES,
+                ..TextureLoaderConfig::new(device.limits())
+            };
+            let (mut requests, uploads) = texture_loader(&config).map_err(|e| e.to_string())?;
+            let default = crate::default_skin::dir()
+                .and_then(|dir| Skin::load_default(&dir).map_err(|e| e.to_string()))?;
+            let chain = crate::skin_profiles::user_chain(None, None, default);
+            let skin = crate::skin_preview::load_chain(&mut requests, &chain);
+            let view = crate::skin_preview::PreviewView::new(Some(uploads), None);
+            self.skin_circle = Some((view, skin, requests));
+        }
+        let Some((view, skin, _)) = &mut self.skin_circle else {
+            return Ok(());
+        };
+        let deadline = Instant::now() + super::LOAD_TIMEOUT;
+        loop {
+            view.process(device, &mut gpu.textures);
+            if view.uploads_ready(skin) {
+                break;
+            }
+            if Instant::now() > deadline {
+                return Err("the skin's images did not load".to_owned());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        view.advance(0, 1, *skin, &theme);
+        view.advance(NOW_NS, 1, *skin, &theme);
+        let words = |name: &str| slam_ui::skin_osd::SkinOsdWords {
+            title: Arc::from(self.skin_words[0].as_str()),
+            name: Arc::from(name),
+            neighbours: Arc::from(self.skin_words[1].as_str()),
+        };
+        let name = if long {
+            "Seoul v11 — a very long skin folder name that has to wrap onto more lines"
+        } else {
+            "monkvax 2026"
+        };
+        let mut osd = slam_ui::skin_osd::SkinOsd::default();
+        let pressed = NOW_NS - at_ns;
+        osd.show(words("Whitecat"), 1, pressed - 500_000_000, &theme);
+        osd.show(words(name), step, pressed, &theme);
+        slam_ui::skin_osd::SkinOsdView::new(Arc::new(FontRegistry::with_builtin()), theme).push(
+            &mut self.shapes,
+            &mut self.text,
+            &mut self.glyphs,
+            &osd.frame(),
+            width,
+            height,
+            NOW_NS,
+            gpu.white,
+            &mut |shapes, at| view.push_circle(shapes, &at),
+        );
+        Ok(())
+    }
+
+    /// The key hints the shell would draw over `scene`'s screen.
+    fn key_hints(
+        &mut self,
+        scene: Scene,
+        [width, height]: [f32; 2],
+        white: slam_render::atlas::AtlasRegion,
+    ) {
+        use slam_ui::key_hints::HintContext;
+        let theme = self.views.theme;
+        let (context, room, centred) = match scene {
+            Scene::Menu { style, state } => {
+                let context = match state {
+                    MenuPreview::Idle => HintContext::MenuClosed {
+                        hold: style == MenuStyle::Slam,
+                    },
+                    MenuPreview::Open | MenuPreview::Pressed => HintContext::MenuOpen,
+                    MenuPreview::HeldExit { .. } => return,
+                };
+                let layout = MenuLayout::new(width, height, &theme);
+                (context, layout.hint_room(true), true)
+            }
+            Scene::SongSelect { .. } => {
+                let room = self
+                    .song_select
+                    .snapshot()
+                    .footer_room(width, height, &theme);
+                (HintContext::SongSelect, room, false)
+            }
+            Scene::Results { .. } => {
+                let board = slam_ui::results::board::BoardLayout::new(width, height, &theme);
+                (HintContext::Results, board.bar_room(), false)
+            }
+            _ => return,
+        };
+        let frame = slam_ui::key_hints::HintsFrame {
+            context: Some(context),
+            settings_key: Arc::from("Ctrl+O"),
+        };
+        // Twice: the line fades in from when it is first drawn.
+        for now_ns in [0, NOW_NS] {
+            let mut shapes = ShapeBatch::with_capacity(16);
+            let mut text = SpriteBatch::with_capacity(256);
+            let last = now_ns == NOW_NS;
+            self.views.key_hints.push(
+                if last { &mut self.shapes } else { &mut shapes },
+                if last { &mut self.text } else { &mut text },
+                &mut self.glyphs,
+                &frame,
+                room,
+                centred,
+                height,
+                now_ns,
+                white,
+            );
+        }
     }
 
     fn draw(
@@ -615,6 +813,29 @@ impl State {
         let mut split = None;
         let white = gpu.white;
         match scene {
+            Scene::SkinOsd { step, at_ms, long } => {
+                self.views.song_select.push(
+                    &mut self.shapes,
+                    &mut self.text,
+                    &mut self.glyphs,
+                    width,
+                    height,
+                    &self.song_select.snapshot(),
+                    Pose::SHOWN,
+                    white,
+                    Thumbs {
+                        logo: gpu.logo.as_ref(),
+                        ..Thumbs::OFF
+                    },
+                );
+                split = Some((self.shapes.len() as u32, self.text.len() as u32));
+                self.skin_osd(
+                    device,
+                    gpu,
+                    (step, at_ms * 1_000_000, long),
+                    [width, height],
+                )?;
+            }
             Scene::Menu { style, state } => {
                 let snapshot = sample_menu(style, state, width, height, &self.views.theme);
                 self.views.menu.push(
@@ -769,7 +990,16 @@ impl State {
                     dynamic: long,
                     action: long,
                     success: true,
-                    content_height: if long { self.toast_long_height } else { 0 },
+                    content_height: if long {
+                        self.toast_long_geometry.height
+                    } else {
+                        0
+                    },
+                    action_size: if long {
+                        self.toast_long_geometry.action
+                    } else {
+                        [0, 0]
+                    },
                     icon: long.then_some(slam_text::Icon::Monitor),
                     ..Default::default()
                 };
@@ -1055,6 +1285,7 @@ impl State {
                 }
             }
         }
+        self.key_hints(scene, [width, height], white);
         draw_layers(device, gpu, &self.shapes, &self.text, size, split)
     }
 }
@@ -1078,17 +1309,27 @@ fn sample_notifications(
         empty: t("notification-empty"),
         groups: [
             t("notification-in-progress"),
-            t("notification-today"),
-            t("notification-earlier"),
+            t("notification-screenshots"),
+            t("notification-import"),
+            t("notification-system"),
+        ],
+        filters: [
+            t("notification-filter-all"),
+            t("notification-filter-downloads"),
+            t("notification-screenshots"),
+            t("notification-system"),
         ],
     };
+    let yesterday = t("notification-yesterday");
+    let count = "812 / 1284";
     let examples = [
-        (Group::InProgress, Kind::Info, "notification-importing", "812 / 1284".to_owned(), "", None, true, Some(0.64)),
-        (Group::Today, Kind::Success, "toast-screenshot-saved", "slam-2026-12-06_12-51-11.jpg".into(), "12:51", Some("toast-show-in-folder"), false, None),
-        (Group::Today, Kind::Warning, "update-toast-ready", t("update-toast-ready-hint"), "12:40", Some("settings-updates-restart-button"), false, None),
-        (Group::Today, Kind::Error, "skin-action-failed", "An extremely long file name — my favourite skin with an extended edition and all the variations.osk".into(), "12:12", None, false, None),
-        (Group::Earlier, Kind::Success, "import-skin-imported", "Rafis 2024".into(), "2026-12-05", None, true, None),
-        (Group::Earlier, Kind::Success, "toast-replay-saved", "Akina — Cat Loving [Normal] · S 95.14%".into(), "2026-12-04", Some("toast-show-in-folder"), true, None),
+        (Group::InProgress, Kind::Info, "notification-importing", String::new(), count, None, true, Some(0.64)),
+        (Group::Screenshots, Kind::Success, "toast-screenshot-saved", "slam-2026-12-23_09-21-33.jpg".into(), "09:21", Some("toast-show-in-folder"), false, None),
+        (Group::Screenshots, Kind::Success, "toast-screenshot-saved", "slam-2026-12-23_09-14-02.jpg".into(), "09:14", Some("toast-show-in-folder"), true, None),
+        (Group::Screenshots, Kind::Success, "toast-screenshot-saved", "slam-2026-12-22_23-40-11.jpg".into(), yesterday.as_str(), Some("toast-show-in-folder"), true, None),
+        (Group::Import, Kind::Success, "import-beatmap-imported", "Akina — Cat Loving".into(), "08:55", None, true, None),
+        (Group::Import, Kind::Error, "import-failed", "An extremely long file name — my favourite skin with an extended edition and all the variations.osk".into(), "08:54", None, true, None),
+        (Group::System, Kind::Warning, "update-toast-ready", t("update-toast-ready-hint"), "08:40", Some("settings-updates-restart-button"), true, None),
     ];
     let mut items: Vec<_> = if empty {
         Vec::new()
@@ -1120,15 +1361,7 @@ fn sample_notifications(
         }));
     }
     let height = size.height as f32;
-    NotificationContent::prepare(
-        items,
-        labels,
-        registry,
-        theme,
-        size.width as f32,
-        height,
-        theme.toolbar_height * theme.scale(height),
-    )
+    NotificationContent::prepare(items, labels, registry, theme, size.width as f32, height)
 }
 
 /// The skin's ranking images of the folder `dir` over the default skin, uploaded: blocks
@@ -1465,7 +1698,10 @@ fn sample_details() -> BeatmapDetails {
             sliders: 300,
             spinners: 2,
         }),
-        scores: Some(LocalScores { rows }),
+        scores: Some(LocalScores {
+            rows,
+            ..Default::default()
+        }),
     }
 }
 

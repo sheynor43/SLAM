@@ -20,9 +20,9 @@ use crate::displays::{DisplayLists, DisplayViews};
 use crate::settings::model::{ModHotkeyStyle, ReskinTiming, SkinHotkeyScope};
 use crate::settings::{
     BreakDisplay, DrawRate, FpsScreens, HitsoundDelay, InputSettings, KeyOverlayAnimation, KeySlot,
-    MenuBackground, MenuSounds, MenuStyle, PauseMenuStyle, RendererChoice, ResultsStyle,
-    ResultsToolbar, ScreenshotFormat, Settings, SkipButtonStyle, ThumbnailStyle, Thumbnails,
-    Timing, skins,
+    MenuBackground, MenuSounds, MenuStyle, PauseMenuStyle, PlayfieldBorder, RendererChoice,
+    ResultsStyle, ResultsToolbar, ScalingMode, ScreenshotFormat, Settings, SkipButtonStyle,
+    ThumbnailStyle, Thumbnails, Timing, skins,
 };
 use crate::update::Channel;
 use slam_osu::RulesProfile;
@@ -433,6 +433,7 @@ pub enum Row {
     ToggleSettingsKey,
     ScreenshotKey,
     ToggleLeaderboardKey,
+    PracticeKey,
     VolumeUpKey,
     VolumeDownKey,
     VolumePreviousKey,
@@ -452,6 +453,14 @@ pub enum Row {
     WindowedSize,
     /// Shown in fullscreen only, as lazer (ADR-0073).
     MinimiseOnFocusLoss,
+    /// Screen scaling: what is scaled, the area and what is around it (ADR-0261).
+    ScalingMode,
+    ScalingWidth,
+    ScalingHeight,
+    ScalingX,
+    ScalingY,
+    ScalingBackground,
+    ScalingDim,
     /// The video driver SDL starts with on Linux, applied after a restart (ADR-0097).
     VideoDriver,
     /// The renderer on Windows, applied after a restart (ADR-0104).
@@ -464,6 +473,7 @@ pub enum Row {
     Design,
     /// How the main menu's buttons come out (ADR-0186).
     MenuStyle,
+    MenuLinks,
     /// The interface colour scheme (ADR-0117).
     ColourScheme,
     /// The volume overlay layout (ADR-0210).
@@ -634,6 +644,12 @@ pub enum Row {
     AlwaysPlayFirstComboBreak,
     /// Shows the skin's warning arrows before a break ends (ADR-0142).
     WarningArrows,
+    /// Breaks can be skipped as the intro can.
+    SkipBreaks,
+    /// Practice mode may start (ADR-0262).
+    Practice,
+    /// The line round the playfield (ADR-0261).
+    PlayfieldBorder,
     /// Shows the skin's countdown before the first object (ADR-0142).
     Countdown,
     /// Plays the countdown's and the sections' sounds (ADR-0142).
@@ -688,7 +704,7 @@ const _: () = assert!(
 );
 
 impl Row {
-    pub const ALL: [Row; 183] = [
+    pub const ALL: [Row; 195] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -725,6 +741,7 @@ impl Row {
         Row::ToggleSettingsKey,
         Row::ScreenshotKey,
         Row::ToggleLeaderboardKey,
+        Row::PracticeKey,
         Row::VolumeUpKey,
         Row::VolumeDownKey,
         Row::VolumePreviousKey,
@@ -741,12 +758,20 @@ impl Row {
         Row::FullscreenSize,
         Row::WindowedSize,
         Row::MinimiseOnFocusLoss,
+        Row::ScalingMode,
+        Row::ScalingWidth,
+        Row::ScalingHeight,
+        Row::ScalingX,
+        Row::ScalingY,
+        Row::ScalingBackground,
+        Row::ScalingDim,
         Row::VideoDriver,
         Row::Renderer,
         Row::Intro,
         Row::IntroVoice,
         Row::Design,
         Row::MenuStyle,
+        Row::MenuLinks,
         Row::ColourScheme,
         Row::VolumeOverlay,
         Row::ToolbarEditorHelp,
@@ -846,6 +871,9 @@ impl Row {
         Row::SongSelectSelectedPattern,
         Row::AlwaysPlayFirstComboBreak,
         Row::WarningArrows,
+        Row::SkipBreaks,
+        Row::Practice,
+        Row::PlayfieldBorder,
         Row::Countdown,
         Row::ServiceSounds,
         Row::BreakDisplay,
@@ -916,6 +944,7 @@ impl Row {
             Row::RandomSkinKey => KeySlot::RandomSkin,
             Row::ScreenshotKey => KeySlot::Screenshot,
             Row::ToggleLeaderboardKey => KeySlot::ToggleLeaderboard,
+            Row::PracticeKey => KeySlot::Practice,
             _ => return None,
         })
     }
@@ -1031,6 +1060,7 @@ impl Row {
             Row::GameScale => Some("settings-general-game-scale-hint"),
             Row::MenuBackground => Some("settings-general-menu-background-hint"),
             Row::MenuStyle => Some("settings-general-menu-style-hint"),
+            Row::MenuLinks => Some("settings-general-menu-links-hint"),
             Row::ScreenMode => Some("settings-layout-screen-mode-hint"),
             Row::VideoDriver => Some("settings-layout-video-driver-hint"),
             Row::Renderer => Some("settings-layout-renderer-hint"),
@@ -1043,6 +1073,9 @@ impl Row {
             Row::SongSelectInfoAutoWidth => Some("settings-song-select-info-auto-width-hint"),
             Row::SongSelectModHotkeys => Some("settings-song-select-mod-hotkeys-hint"),
             Row::BreakDisplay => Some("settings-gameplay-break-display-hint"),
+            Row::SkipBreaks => Some("settings-gameplay-skip-breaks-hint"),
+            Row::Practice => Some("settings-gameplay-practice-hint"),
+            Row::ScalingMode => Some("settings-scaling-mode-hint"),
             Row::AlwaysPlayFirstComboBreak => {
                 Some("settings-gameplay-always-play-first-combo-break-hint")
             }
@@ -1089,7 +1122,7 @@ impl Row {
             Row::UpdatesStatus => Icon::Reset,
             Row::UpdatesInstall => Icon::Plus,
             Row::UpdatesRestart => Icon::Power,
-            Row::UpdatesPage => Icon::Feedback,
+            Row::UpdatesPage => Icon::External,
             Row::ResetKeys | Row::ResetAll | Row::ToolbarResetLayout | Row::MenuSoundsReset => {
                 Icon::Reset
             }
@@ -1132,7 +1165,6 @@ impl Row {
                 | Row::MenuBackground
                 | Row::PauseMenuStyle
                 | Row::FpsMode
-                | Row::BreakDisplay
                 | Row::KeyOverlayAnimation
                 | Row::UpdatesChannel
                 | Row::SongSelectDifficultyInfo
@@ -1178,7 +1210,8 @@ impl Row {
             Row::ToggleFpsKey
             | Row::ToggleSettingsKey
             | Row::ScreenshotKey
-            | Row::ToggleLeaderboardKey => "settings-group-bind-interface",
+            | Row::ToggleLeaderboardKey
+            | Row::PracticeKey => "settings-group-bind-interface",
             Row::VolumeUpKey
             | Row::VolumeDownKey
             | Row::VolumePreviousKey
@@ -1195,10 +1228,18 @@ impl Row {
             | Row::FullscreenSize
             | Row::WindowedSize
             | Row::MinimiseOnFocusLoss => "settings-group-window",
+            Row::ScalingMode
+            | Row::ScalingWidth
+            | Row::ScalingHeight
+            | Row::ScalingX
+            | Row::ScalingY
+            | Row::ScalingBackground
+            | Row::ScalingDim => "settings-group-scaling",
             Row::VideoDriver | Row::Renderer => "settings-group-renderer",
             Row::Intro
             | Row::IntroVoice
             | Row::MenuStyle
+            | Row::MenuLinks
             | Row::ColourScheme
             | Row::VolumeOverlay => "settings-group-menu",
             Row::ToolbarEditorHelp
@@ -1287,6 +1328,9 @@ impl Row {
             | Row::SongSelectSelectedPattern => "settings-group-song-select",
             Row::AlwaysPlayFirstComboBreak
             | Row::WarningArrows
+            | Row::SkipBreaks
+            | Row::Practice
+            | Row::PlayfieldBorder
             | Row::Countdown
             | Row::ServiceSounds
             | Row::BreakDisplay
@@ -1347,6 +1391,7 @@ impl Row {
             | Row::ToggleSettingsKey
             | Row::ScreenshotKey
             | Row::ToggleLeaderboardKey
+            | Row::PracticeKey
             | Row::VolumeUpKey
             | Row::VolumeDownKey
             | Row::VolumePreviousKey
@@ -1363,6 +1408,13 @@ impl Row {
             | Row::FullscreenSize
             | Row::WindowedSize
             | Row::MinimiseOnFocusLoss
+            | Row::ScalingMode
+            | Row::ScalingWidth
+            | Row::ScalingHeight
+            | Row::ScalingX
+            | Row::ScalingY
+            | Row::ScalingBackground
+            | Row::ScalingDim
             | Row::VideoDriver
             | Row::Renderer
             | Row::Intro
@@ -1370,6 +1422,7 @@ impl Row {
             | Row::Design
             | Row::GameScale => section::LAYOUT,
             Row::MenuStyle
+            | Row::MenuLinks
             | Row::ToolbarStyle
             | Row::ToolbarVisibility
             | Row::PinnedStyle
@@ -1469,6 +1522,9 @@ impl Row {
             | Row::PlayerLoader
             | Row::AlwaysPlayFirstComboBreak
             | Row::WarningArrows
+            | Row::SkipBreaks
+            | Row::Practice
+            | Row::PlayfieldBorder
             | Row::Countdown
             | Row::ServiceSounds
             | Row::BreakDisplay
@@ -1541,6 +1597,7 @@ impl Row {
             Row::RandomSkinKey => "settings-keys-random-skin",
             Row::ScreenshotKey => "settings-keys-screenshot",
             Row::ToggleLeaderboardKey => "settings-keys-toggle-leaderboard",
+            Row::PracticeKey => "settings-keys-practice",
             Row::ScreenshotFormat => "settings-general-screenshot-format",
             Row::ScreenshotQuality => "settings-general-screenshot-quality",
             Row::ResetKeys => "settings-keys-reset",
@@ -1601,6 +1658,13 @@ impl Row {
             Row::Display => "settings-layout-display",
             Row::FullscreenSize | Row::WindowedSize => "settings-layout-resolution",
             Row::MinimiseOnFocusLoss => "settings-layout-minimise-on-focus-loss",
+            Row::ScalingMode => "settings-scaling-mode",
+            Row::ScalingWidth => "settings-scaling-width",
+            Row::ScalingHeight => "settings-scaling-height",
+            Row::ScalingX => "settings-scaling-x",
+            Row::ScalingY => "settings-scaling-y",
+            Row::ScalingBackground => "settings-scaling-background",
+            Row::ScalingDim => "settings-scaling-dim",
             Row::VideoDriver => "settings-layout-video-driver",
             Row::Renderer => "settings-layout-renderer",
             Row::UpdateHz => "settings-frame-update-rate",
@@ -1632,6 +1696,9 @@ impl Row {
             Row::BeatmapHitsounds => "settings-gameplay-beatmap-hitsounds",
             Row::AlwaysPlayFirstComboBreak => "settings-gameplay-always-play-first-combo-break",
             Row::WarningArrows => "settings-gameplay-warning-arrows",
+            Row::SkipBreaks => "settings-gameplay-skip-breaks",
+            Row::Practice => "settings-gameplay-practice",
+            Row::PlayfieldBorder => "settings-gameplay-playfield-border",
             Row::Countdown => "settings-gameplay-countdown",
             Row::ServiceSounds => "settings-gameplay-service-sounds",
             Row::BreakDisplay => "settings-gameplay-break-display",
@@ -1653,6 +1720,7 @@ impl Row {
             Row::ResultsStyle => "settings-general-results-style",
             Row::ResultsToolbar => "settings-general-results-toolbar",
             Row::MenuStyle => "settings-general-menu-style",
+            Row::MenuLinks => "settings-general-menu-links",
             Row::PauseMenuScale => "settings-gameplay-pause-menu-scale",
             Row::HoldToConfirm => "settings-gameplay-hold-to-confirm",
             Row::RestartAnimation => "settings-gameplay-restart-animation",
@@ -1900,12 +1968,26 @@ fn pause_menu_style_key(style: PauseMenuStyle) -> &'static str {
 }
 
 /// The Fluent key of a break display option.
+fn scaling_mode_key(mode: ScalingMode) -> &'static str {
+    match mode {
+        ScalingMode::Off => "settings-option-scaling-off",
+        ScalingMode::Gameplay => "settings-option-scaling-gameplay",
+        ScalingMode::Everything => "settings-option-scaling-everything",
+    }
+}
+
+fn playfield_border_key(border: PlayfieldBorder) -> &'static str {
+    match border {
+        PlayfieldBorder::None => "settings-option-playfield-border-none",
+        PlayfieldBorder::Corners => "settings-option-playfield-border-corners",
+        PlayfieldBorder::Full => "settings-option-playfield-border-full",
+    }
+}
+
 fn break_display_key(display: BreakDisplay) -> &'static str {
     match display {
         BreakDisplay::Section => "settings-option-break-display-section",
-        BreakDisplay::Lazer => "settings-option-break-display-lazer",
         BreakDisplay::Slam => "settings-option-break-display-slam",
-        BreakDisplay::Off => "settings-option-break-display-off",
     }
 }
 
@@ -2801,6 +2883,9 @@ impl Rows {
                     .iter()
                     .position(|p| *p == s.gameplay.skip_button),
             ),
+            Row::MenuLinks => RowKind::Toggle {
+                value: s.general.menu_links,
+            },
             Row::MenuStyle => choice(
                 MenuStyle::ALL.len(),
                 MenuStyle::ALL
@@ -2933,6 +3018,18 @@ impl Rows {
             Row::MouseSideButtons => RowKind::Toggle {
                 value: s.input.mouse_side_buttons,
             },
+            Row::ScalingMode => choice(
+                ScalingMode::ALL.len(),
+                ScalingMode::ALL.iter().position(|m| *m == s.scaling.mode),
+            ),
+            Row::ScalingWidth => share_slider(s.scaling.width, 20.0),
+            Row::ScalingHeight => share_slider(s.scaling.height, 20.0),
+            Row::ScalingX => share_slider(s.scaling.x, 0.0),
+            Row::ScalingY => share_slider(s.scaling.y, 0.0),
+            Row::ScalingDim => share_slider(s.scaling.dim, 0.0),
+            Row::ScalingBackground => RowKind::Toggle {
+                value: s.scaling.background,
+            },
             Row::MinimiseOnFocusLoss => RowKind::Toggle {
                 value: s.window.minimise_on_focus_loss,
             },
@@ -2996,6 +3093,18 @@ impl Rows {
             },
             Row::WarningArrows => RowKind::Toggle {
                 value: s.gameplay.warning_arrows,
+            },
+            Row::PlayfieldBorder => choice(
+                PlayfieldBorder::ALL.len(),
+                PlayfieldBorder::ALL
+                    .iter()
+                    .position(|b| *b == s.gameplay.playfield_border),
+            ),
+            Row::SkipBreaks => RowKind::Toggle {
+                value: s.gameplay.skip_breaks,
+            },
+            Row::Practice => RowKind::Toggle {
+                value: s.gameplay.practice,
             },
             Row::Countdown => RowKind::Toggle {
                 value: s.gameplay.countdown,
@@ -3107,7 +3216,8 @@ impl Rows {
             | Row::NextSkinKey
             | Row::RandomSkinKey
             | Row::ScreenshotKey
-            | Row::ToggleLeaderboardKey => RowKind::Button,
+            | Row::ToggleLeaderboardKey
+            | Row::PracticeKey => RowKind::Button,
         }
     }
 
@@ -3199,6 +3309,17 @@ impl Rows {
             (Row::Sensitivity, RowValue::Slider(v)) => {
                 settings.input.sensitivity = InputSettings::clean_sensitivity(v);
             }
+            (Row::ScalingMode, RowValue::Choice(i)) => {
+                if let Some(mode) = ScalingMode::ALL.get(i) {
+                    settings.scaling.mode = *mode;
+                }
+            }
+            (Row::ScalingWidth, RowValue::Slider(v)) => settings.scaling.width = share(v, 0.2),
+            (Row::ScalingHeight, RowValue::Slider(v)) => settings.scaling.height = share(v, 0.2),
+            (Row::ScalingX, RowValue::Slider(v)) => settings.scaling.x = share(v, 0.0),
+            (Row::ScalingY, RowValue::Slider(v)) => settings.scaling.y = share(v, 0.0),
+            (Row::ScalingDim, RowValue::Slider(v)) => settings.scaling.dim = share(v, 0.0),
+            (Row::ScalingBackground, RowValue::Toggle(v)) => settings.scaling.background = v,
             (Row::MinimiseOnFocusLoss, RowValue::Toggle(v)) => {
                 settings.window.minimise_on_focus_loss = v;
             }
@@ -3214,6 +3335,13 @@ impl Rows {
                 settings.gameplay.always_play_first_combo_break = v
             }
             (Row::WarningArrows, RowValue::Toggle(v)) => settings.gameplay.warning_arrows = v,
+            (Row::PlayfieldBorder, RowValue::Choice(i)) => {
+                if let Some(border) = PlayfieldBorder::ALL.get(i) {
+                    settings.gameplay.playfield_border = *border;
+                }
+            }
+            (Row::SkipBreaks, RowValue::Toggle(v)) => settings.gameplay.skip_breaks = v,
+            (Row::Practice, RowValue::Toggle(v)) => settings.gameplay.practice = v,
             (Row::Countdown, RowValue::Toggle(v)) => settings.gameplay.countdown = v,
             (Row::ServiceSounds, RowValue::Toggle(v)) => settings.gameplay.service_sounds = v,
             (Row::BreakDisplay, RowValue::Choice(i)) => {
@@ -3239,6 +3367,7 @@ impl Rows {
                     settings.gameplay.skip_button = *style;
                 }
             }
+            (Row::MenuLinks, RowValue::Toggle(v)) => settings.general.menu_links = v,
             (Row::MenuStyle, RowValue::Choice(i)) => {
                 if let Some(style) = MenuStyle::ALL.get(i) {
                     settings.general.menu_style = *style;
@@ -3617,6 +3746,17 @@ impl Rows {
                 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Overlays/Settings/Sections/Graphics/LayoutSettings.cs (updateDisplaySettingsVisibility, updateScreenModeWarning)
                 Row::NotFullscreenNote => screen.set_hidden(i, mode == WindowMode::Fullscreen),
                 Row::MinimiseOnFocusLoss => screen.set_hidden(i, mode != WindowMode::Fullscreen),
+                Row::ScalingWidth
+                | Row::ScalingHeight
+                | Row::ScalingX
+                | Row::ScalingY
+                | Row::ScalingBackground => {
+                    screen.set_hidden(i, settings.scaling.mode == ScalingMode::Off)
+                }
+                Row::ScalingDim => screen.set_hidden(
+                    i,
+                    settings.scaling.mode == ScalingMode::Off || !settings.scaling.background,
+                ),
                 // The slider follows the device that plays and the flag (ADR-0231); a drag's
                 // fractions are the same whole millisecond.
                 Row::GlobalOffset => {
@@ -3804,6 +3944,14 @@ impl Rows {
                         .iter()
                         .map(|style| text(pause_menu_style_key(*style)))
                         .collect(),
+                    Row::ScalingMode => ScalingMode::ALL
+                        .iter()
+                        .map(|mode| text(scaling_mode_key(*mode)))
+                        .collect(),
+                    Row::PlayfieldBorder => PlayfieldBorder::ALL
+                        .iter()
+                        .map(|border| text(playfield_border_key(*border)))
+                        .collect(),
                     Row::BreakDisplay => BreakDisplay::ALL
                         .iter()
                         .map(|display| text(break_display_key(*display)))
@@ -3939,6 +4087,11 @@ impl Rows {
                     | Row::GameScale
                     | Row::HudMeterScale
                     | Row::PauseMenuScale
+                    | Row::ScalingWidth
+                    | Row::ScalingHeight
+                    | Row::ScalingX
+                    | Row::ScalingY
+                    | Row::ScalingDim
                     | Row::PositionalHitsoundsLevel => text("settings-unit-percent"),
                     Row::ToolbarHeight
                     | Row::ToolbarMarginTop
@@ -4184,6 +4337,21 @@ fn normalized_percent_from_slider(value: f64) -> f64 {
 }
 
 /// A percent slider from `min` percent to 200, in steps of 5 %.
+/// A percent slider of a share from `least` % to all of it.
+fn share_slider(share: f32, least: f64) -> RowKind {
+    RowKind::Slider {
+        min: least,
+        max: 100.0,
+        step: 1.0,
+        value: (f64::from(share) * 100.0).round(),
+    }
+}
+
+/// The share a percent slider's value stands for.
+fn share(value: f64, least: f64) -> f32 {
+    round_to(value.round() / 100.0, 2).clamp(least, 1.0) as f32
+}
+
 fn percent_slider_between(strength: f64, min: f64) -> RowKind {
     RowKind::Slider {
         min,
@@ -4774,6 +4942,8 @@ mod tests {
             (Row::Effects, true),
             (Row::AlwaysPlayFirstComboBreak, true),
             (Row::WarningArrows, true),
+            (Row::SkipBreaks, false),
+            (Row::Practice, true),
             (Row::Countdown, true),
             (Row::ServiceSounds, true),
             (Row::DisableWinKey, true),
@@ -5007,13 +5177,13 @@ mod tests {
         assert_eq!(
             choice_kind(specs[index(Row::ColourScheme)].kind),
             RowKind::Dropdown {
-                options: 6,
+                options: ColourScheme::ALL.len(),
                 selected: 0
             }
         );
         rows.apply(&mut s, index(Row::ColourScheme), RowValue::Choice(5));
         assert_eq!(s.general.colour_scheme, ColourScheme::Mono);
-        rows.apply(&mut s, index(Row::ColourScheme), RowValue::Choice(9));
+        rows.apply(&mut s, index(Row::ColourScheme), RowValue::Choice(99));
         assert_eq!(s.general.colour_scheme, ColourScheme::Mono);
         assert_eq!(
             choice_kind(rows.specs(&s)[index(Row::VolumeOverlay)].kind),
@@ -5030,7 +5200,7 @@ mod tests {
         rows.apply(&mut s, index(Row::GameScale), RowValue::Slider(10.0));
         assert_eq!(s.general.menu_scale, 1.25);
         assert_eq!(s.general.game_scale, 0.75);
-        rows.apply(&mut s, index(Row::BreakDisplay), RowValue::Choice(2));
+        rows.apply(&mut s, index(Row::BreakDisplay), RowValue::Choice(1));
         assert_eq!(s.gameplay.break_display, BreakDisplay::Slam);
         rows.apply(&mut s, index(Row::Rules), RowValue::Choice(1));
         assert_eq!(s.gameplay.rules, RulesProfile::Stable);

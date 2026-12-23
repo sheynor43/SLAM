@@ -33,7 +33,6 @@ struct PreparedFor {
     revision: u64,
     language: u64,
     size: [f32; 2],
-    top: f32,
     theme: Theme,
     layout_offer: bool,
     assoc_offer: bool,
@@ -70,14 +69,26 @@ fn kind(variant: u8) -> NotificationKind {
         | import::TOAST_PRESET_EXISTS
         | import::TOAST_SOUND_REFUSED
         | import::TOAST_SCREENSHOT_UNSUPPORTED
-        | import::TOAST_ASSOC_OFFER
-        | updates::TOAST_READY => NotificationKind::Warning,
+        | import::TOAST_ASSOC_OFFER => NotificationKind::Warning,
         updates::TOAST_AVAILABLE
+        | updates::TOAST_READY
         | import::TOAST_LAYOUT_OFFER
         | import::TOAST_SKIN
         | import::TOAST_PINNED
         | import::TOAST_UNPINNED => NotificationKind::Info,
         _ => NotificationKind::Success,
+    }
+}
+
+/// The card a notice of `variant` is listed in.
+fn group(variant: u8) -> NotificationGroup {
+    match variant {
+        import::TOAST_SCREENSHOT_SAVED
+        | import::TOAST_SCREENSHOT_FAILED
+        | import::TOAST_SCREENSHOT_UNSUPPORTED => NotificationGroup::Screenshots,
+        // A dropped file's outcome: a map, a skin, a replay, a layout, or why not.
+        1..=5 | import::TOAST_LAYOUT_IMPORTED => NotificationGroup::Import,
+        _ => NotificationGroup::System,
     }
 }
 
@@ -186,13 +197,16 @@ impl ShellState {
             hint.map(|key| localizer.format(key, None))
                 .unwrap_or_default()
         };
-        self.toast
-            .set_content_height(slam_ui::toast::content_height(
-                Arc::clone(fonts),
-                &self.theme,
-                &title,
-                &hint,
-            ));
+        let action = frame
+            .action
+            .then(|| localizer.format("toast-show-in-folder", None));
+        self.toast.set_geometry(slam_ui::toast::geometry(
+            Arc::clone(fonts),
+            &self.theme,
+            &title,
+            &hint,
+            action.as_deref(),
+        ));
     }
 
     /// Only the latest offer of a given type can still be actionable. File actions retain
@@ -298,12 +312,10 @@ impl ShellState {
             }
             self.notifications.clock_at_ns = now_ns.saturating_add(1_000_000_000);
         }
-        let top = self.toolbar_layout().height();
         let key = PreparedFor {
             revision: self.notifications.history.revision(),
             language: localizer.generation(),
             size: self.size,
-            top,
             theme: self.theme,
             layout_offer: self.notification_layout_offer(),
             assoc_offer: self.notification_assoc_offer(),
@@ -318,8 +330,15 @@ impl ShellState {
             empty: text("notification-empty"),
             groups: [
                 text("notification-in-progress"),
-                text("notification-today"),
-                text("notification-earlier"),
+                text("notification-screenshots"),
+                text("notification-import"),
+                text("notification-system"),
+            ],
+            filters: [
+                text("notification-filter-all"),
+                text("notification-filter-downloads"),
+                text("notification-screenshots"),
+                text("notification-system"),
             ],
         };
         let day = self.notifications.local_day;
@@ -329,14 +348,15 @@ impl ShellState {
             let mut args = FluentArgs::new();
             args.set("finished", finished);
             args.set("total", submitted);
+            // The count stands where the other rows have their time.
             items.push(NotificationItem {
                 id: 0,
                 group: NotificationGroup::InProgress,
                 title: text("notification-importing"),
-                body: localizer
+                body: String::new(),
+                time: localizer
                     .format("notification-importing-count", Some(&args))
                     .into_owned(),
-                time: String::new(),
                 action: None,
                 kind: NotificationKind::Info,
                 icon: None,
@@ -345,12 +365,16 @@ impl ShellState {
             });
         }
         if let Some(progress) = self.updates.notification_progress() {
+            let mut args = FluentArgs::new();
+            args.set("percent", (progress * 100.0).round() as i64);
             items.push(NotificationItem {
                 id: u64::MAX,
                 group: NotificationGroup::InProgress,
                 title: text("notification-downloading"),
-                body: self.updates.status_text(localizer),
-                time: String::new(),
+                body: String::new(),
+                time: localizer
+                    .format("notification-percent", Some(&args))
+                    .into_owned(),
                 action: None,
                 kind: NotificationKind::Info,
                 icon: None,
@@ -363,18 +387,14 @@ impl ShellState {
                 continue;
             };
             let stamp = local_time::text_at(record.seconds);
-            let today = Some(local_time::day_at(record.seconds)) == day;
-            let group = if today {
-                NotificationGroup::Today
+            let record_day = local_time::day_at(record.seconds);
+            let time = if Some(record_day) == day {
+                stamp.get(11..16).unwrap_or_default().to_owned()
+            } else if Some(record_day + 1) == day {
+                text("notification-yesterday")
             } else {
-                NotificationGroup::Earlier
+                stamp.get(..10).unwrap_or_default().to_owned()
             };
-            let time = if today {
-                stamp.get(11..16).unwrap_or_default()
-            } else {
-                stamp.get(..10).unwrap_or_default()
-            }
-            .to_owned();
             let body = record
                 .detail
                 .clone()
@@ -388,7 +408,7 @@ impl ShellState {
                 .unwrap_or_else(|| hint.map(text).unwrap_or_default());
             items.push(NotificationItem {
                 id: record.id,
-                group,
+                group: group(record.variant),
                 title: text(title),
                 body,
                 time,
@@ -400,12 +420,6 @@ impl ShellState {
                 progress: None,
             });
         }
-        // Keep the relative newest-first order inside each group even if the wall clock moved.
-        items.sort_by_key(|r| match r.group {
-            NotificationGroup::InProgress => 0,
-            NotificationGroup::Today => 1,
-            NotificationGroup::Earlier => 2,
-        });
         let fonts = self
             .fonts
             .clone()
@@ -417,7 +431,6 @@ impl ShellState {
             &self.theme,
             self.size[0],
             self.size[1],
-            top,
         ));
         self.notifications.panel.replace_content(
             self.notifications.content.as_deref(),
@@ -443,6 +456,19 @@ impl ShellState {
                 scancode: KEY_ESCAPE,
                 down: true,
             } => self.close_notifications(now_ns),
+            InputKind::Key {
+                scancode: scancode @ (KEY_LEFT | KEY_RIGHT),
+                down: true,
+            } => {
+                let step = if scancode == KEY_LEFT { -1 } else { 1 };
+                if self
+                    .notifications
+                    .panel
+                    .step_filter(step, now_ns, &self.theme)
+                {
+                    self.ui_sounds.push(MenuSound::ClickSoft);
+                }
+            }
             InputKind::MouseButton {
                 button: MouseButton::Left,
                 down: true,
@@ -515,6 +541,15 @@ impl ShellState {
             NotificationAction::Action(id) => {
                 self.ui_sounds.push(MenuSound::Click);
                 self.answer_notice(id, true);
+            }
+            NotificationAction::Filter(filter) => {
+                if self
+                    .notifications
+                    .panel
+                    .set_filter(filter, now_ns, &self.theme)
+                {
+                    self.ui_sounds.push(MenuSound::ClickSoft);
+                }
             }
             NotificationAction::None | NotificationAction::ClearAll => {}
         }
@@ -639,6 +674,49 @@ mod tests {
         assert!(!snapshot.toolbar.notifications_open);
         assert_eq!(snapshot.toolbar.unread_notifications, 0);
         assert!(matches!(state.stack().top(), AppScreen::Menu(_)));
+    }
+
+    #[test]
+    fn notices_fall_into_the_categories_the_chips_show() {
+        use NotificationGroup as G;
+        assert_eq!(group(import::TOAST_SCREENSHOT_SAVED), G::Screenshots);
+        assert_eq!(group(import::TOAST_SCREENSHOT_FAILED), G::Screenshots);
+        assert_eq!(group(import::TOAST_IMPORT_FAILED), G::Import);
+        assert_eq!(group(1), G::Import);
+        assert_eq!(group(import::TOAST_LAYOUT_IMPORTED), G::Import);
+        assert_eq!(group(slam_ui::toast::REPLAY_SAVED), G::System);
+        assert_eq!(group(import::TOAST_SKIN), G::System);
+        assert_eq!(group(updates::TOAST_AVAILABLE), G::System);
+    }
+
+    #[test]
+    fn arrows_and_chips_change_the_category_of_the_open_centre() {
+        use slam_ui::notifications::NotificationFilter;
+        let mut state = ShellState::new(Theme::default(), 1280.0, 720.0, 1.0);
+        let mut snapshot = ShellSnapshot::default();
+        state.show_notice(import::TOAST_PINNED, 1);
+        state.toggle_notifications(100_000_000);
+        let key = |scancode| InputEvent {
+            time_ns: 0,
+            kind: InputKind::Key {
+                scancode,
+                down: true,
+            },
+        };
+        state.tick(
+            200_000_000,
+            &[key(KEY_RIGHT), key(KEY_RIGHT)],
+            &mut snapshot,
+        );
+        assert_eq!(
+            snapshot.notifications_frame.filter,
+            NotificationFilter::Screenshots
+        );
+        state.tick(900_000_000, &[key(KEY_LEFT)], &mut snapshot);
+        assert_eq!(
+            snapshot.notifications_frame.filter,
+            NotificationFilter::Downloads
+        );
     }
 
     #[test]

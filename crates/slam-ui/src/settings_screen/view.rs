@@ -22,8 +22,10 @@ use super::{
     SettingsScreen, SettingsSnapshot, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS,
     TOGGLE_SHORT_HINT_CELLS, UNBIND_CELLS, icons,
 };
-use super::{SKIN_ACTIONS_CELLS, rename_cells};
-use crate::anim::{Towards, ease_out_back, ease_out_cubic, linear, progress};
+use super::{DIALOG_CARD_GAP, DIALOG_CARD_PAD, DIALOG_GAP, SKIN_ACTIONS_CELLS, rename_cells};
+use crate::anim::{
+    Towards, ease_in_out_cubic, ease_out_back, ease_out_cubic, ease_swift, linear, progress,
+};
 
 /// Quintic ease-out: fast at first, long and soft at the end (the reset pill's slide).
 fn ease_out_quint(t: f32) -> f32 {
@@ -450,7 +452,7 @@ pub(super) const SEARCH_GAP: f32 = 10.0;
 /// counter (reference pixels): text never runs under it.
 pub(super) const SEARCH_COUNTER_ROOM: f32 = 86.0;
 /// Lines a toggle's hint wraps to before it is cut.
-const TOGGLE_HINT_LINES: u32 = 2;
+const TOGGLE_HINT_LINES: u32 = 3;
 /// Lines a slider's description wraps to below its track.
 const SLIDER_HINT_LINES: u32 = 2;
 /// How long without a frame makes the next one an opening panel's (the list rises again).
@@ -526,6 +528,9 @@ pub(super) fn push_row_state(
         );
     }
 }
+
+/// The room between a toggle's name and the hint under it, in cells.
+const HINT_GAP: f32 = 0.35;
 
 /// The pinned row's give (ADR-0233): everything the row drew since `first` (its shapes and
 /// its texts: the focus band, the label, the control) moves as one about the row's centre.
@@ -767,6 +772,86 @@ struct ValueButton {
 const VALUE_CAPACITY: usize = 512;
 const ELLIPSIS: char = '\u{2026}';
 
+/// The badge of a status row. A new status takes the old one's place: the old badge leaves
+/// upwards, the new one comes from below, each fading.
+struct StatusView {
+    badges: Vec<BadgeView>,
+    /// The status shown and the one before it, and since when.
+    shown: Option<usize>,
+    before: Option<usize>,
+    since_ns: u64,
+}
+
+/// How far a badge moves as it comes or goes, in its heights.
+const STATUS_SHIFT: f32 = 0.55;
+
+impl StatusView {
+    fn new(badges: Vec<BadgeView>) -> StatusView {
+        StatusView {
+            badges,
+            shown: None,
+            before: None,
+            since_ns: 0,
+        }
+    }
+
+    /// Draws the badge of status `shown` at the right end of `row`.
+    #[allow(clippy::too_many_arguments)]
+    fn push(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        row: &Rect,
+        shown: usize,
+        theme: &Theme,
+        scale: f32,
+        opacity: f32,
+        white: AtlasRegion,
+        now_ns: u64,
+    ) {
+        if self.shown != Some(shown) {
+            // The first one shown is there at once.
+            self.before = self.shown;
+            self.shown = Some(shown);
+            self.since_ns = now_ns;
+        }
+        let t = if self.before.is_none() {
+            1.0
+        } else {
+            ease_in_out_cubic(progress(
+                self.since_ns,
+                now_ns,
+                Theme::ns(theme.status_change_ms),
+            ))
+        };
+        if t >= 1.0 {
+            self.before = None;
+        }
+        let shift = if theme.animations == Animations::Full {
+            STATUS_SHIFT
+        } else {
+            0.0
+        };
+        for (at, alpha, dy) in [(self.before, 1.0 - t, -t), (self.shown, t, 1.0 - t)] {
+            let Some(badge) = at.and_then(|at| self.badges.get_mut(at)) else {
+                continue;
+            };
+            let [width, height] = badge.size(scale);
+            badge.push(
+                shapes,
+                text,
+                glyphs,
+                row.x + row.width - width,
+                row.y + (row.height - height) / 2.0 + dy * shift * height,
+                scale,
+                opacity * alpha,
+                white,
+            );
+        }
+    }
+}
+
 // The views are built once and live in a `Vec`; boxing them would only add a hop per frame.
 #[allow(clippy::large_enum_variant)]
 enum RowView {
@@ -780,7 +865,7 @@ enum RowView {
     /// the danger colour.
     Nav(NavLines),
     /// The badges of a status row, one per option.
-    Status(Vec<BadgeView>),
+    Status(StatusView),
     Toggle(ToggleView),
     Slider(SliderView),
     Dropdown(DropdownView),
@@ -808,6 +893,17 @@ fn rate_extra(snapshot: &SettingsSnapshot, row: usize) -> u16 {
     match &snapshot.widgets[row] {
         RowWidget::Slider(slider) => slider.rate_extra_cells(),
         _ => 0,
+    }
+}
+
+/// Where a binding row's name goes, `room` wide: flush with its group's title, as every
+/// row's name.
+pub(super) fn bind_name(layout: &SettingsLayout, slot: usize, room: f32) -> Rect {
+    let inner = layout.inner(slot, TOGGLE_CELLS);
+    Rect {
+        width: room,
+        height: layout.row_cells(slot, TOGGLE_CELLS).height,
+        ..inner
     }
 }
 
@@ -1551,7 +1647,7 @@ impl SettingsView {
                             line
                         },
                     }),
-                    RowKind::Status { tones, .. } => RowView::Status(
+                    RowKind::Status { tones, .. } => RowView::Status(StatusView::new(
                         tones
                             .iter()
                             .zip(&row.options)
@@ -1559,7 +1655,7 @@ impl SettingsView {
                                 BadgeView::new(Arc::clone(&registry), theme, *kind, text)
                             })
                             .collect(),
-                    ),
+                    )),
                     RowKind::Toggle { .. } => RowView::Toggle(ToggleView::new(theme)),
                     RowKind::Rate { scale, .. } => {
                         let view =
@@ -2043,6 +2139,38 @@ impl SettingsView {
         self.tab_lit = old.tab_lit;
         self.tab_bar = old.tab_bar;
         self.tab_marker = old.tab_marker;
+        self.badge_show = old.badge_show;
+        self.badge_count = old.badge_count;
+        self.badge_bump_ns = old.badge_bump_ns;
+        self.indicator = old.indicator;
+        self.indicator_drawn = old.indicator_drawn;
+        self.band_fade = old.band_fade;
+        self.band_keys = old.band_keys;
+        self.seen_hidden = old.seen_hidden;
+        self.row_in_ns = old.row_in_ns;
+        self.seen_searching = old.seen_searching;
+        self.bar_look = old.bar_look;
+        self.reset_fade = old.reset_fade;
+        self.reset_last = old.reset_last;
+        // The rows are the same ones: the views are made for the same screen.
+        for (dot, old) in self.dots.iter_mut().zip(&old.dots) {
+            *dot = *old;
+        }
+        for (flash, old) in self.flash.iter_mut().zip(&old.flash) {
+            *flash = *old;
+        }
+        for (view, old) in self.views.iter_mut().zip(&old.views) {
+            match (view, old) {
+                (RowView::Action(view), RowView::Action(old)) => view.carry_motion(old),
+                (RowView::Status(view), RowView::Status(old)) => {
+                    view.shown = old.shown;
+                    view.before = old.before;
+                    view.since_ns = old.since_ns;
+                }
+                (RowView::Slider(view), RowView::Slider(old)) => view.carry_motion(old),
+                _ => {}
+            }
+        }
         self.toolbar_editor.carry_motion(&old.toolbar_editor);
         std::mem::swap(&mut self.prev, &mut old.prev);
         std::mem::swap(&mut self.ghost, &mut old.ghost);
@@ -2199,8 +2327,14 @@ impl SettingsView {
         let toggle = matches!(view, Some(RowView::Toggle(_)));
         let area = if toggle {
             let track = (self.theme.widget_toggle_width + self.theme.widget_pad) * scale;
+            // The name and the hint under it are one block in the middle of the row, as the
+            // track is.
             let (y, height) = if hinted {
-                (inner.y + cell, (3.0 + f32::from(grow.label)) * cell)
+                let name = self.labels.get(row).map_or(0.0, |l| l.layout.height());
+                let hint = self.hints.get(row).map_or(0.0, |lines| {
+                    lines.iter().map(|l| l.layout.height()).sum::<f32>() + HINT_GAP * cell
+                });
+                (inner.y + (inner.height - name - hint) / 2.0, name)
             } else {
                 (inner.y, inner.height)
             };
@@ -2263,7 +2397,7 @@ impl SettingsView {
         let mut hints = [Rect::default(); MAX_HINT_LINES];
         if let Some(lines) = self.hints.get(row) {
             if toggle {
-                let mut y = inner.y + (4.0 + f32::from(grow.label)) * cell;
+                let mut y = area.y + area.height + HINT_GAP * cell;
                 for (slot, line) in hints.iter_mut().zip(lines) {
                     let height = line.layout.height();
                     *slot = Rect {
@@ -2576,19 +2710,15 @@ impl SettingsView {
             }
         }
         let dialog_scale = self.layout.dialog_scale();
-        let dialog_body = self
-            .theme
-            .regular_face(crate::theme::typography::BASE * dialog_scale);
-        let dialog_caption = self
-            .theme
-            .regular_face(crate::theme::typography::SM * dialog_scale);
+        // The cards speak as the rows do: the name as a row's, its caption as a hint.
+        let dialog_body = self.theme.caption_face(dialog_scale);
+        let dialog_caption = self.theme.note_face(dialog_scale);
         let dialog_heading = self
             .theme
             .semibold_face(crate::theme::typography::XL * dialog_scale);
-        let dialog_button = self
-            .theme
-            .semibold_face(crate::theme::typography::BASE * dialog_scale);
-        let room = self.layout.dialog_row(2).width - 18.0 * dialog_scale;
+        let dialog_button = self.theme.semibold_face(dialog_body.size);
+        let room =
+            self.layout.dialog_row(2).width - 2.0 * self.theme.settings_card_pad * dialog_scale;
         self.type_setter.lay_out_wrapped(
             &mut self.keys.title,
             dialog_heading,
@@ -2637,10 +2767,9 @@ impl SettingsView {
             let cells = view_cells(view, false, false);
             let inner = self.layout.inner(0, cells).width;
             // The name stands left of the first plate of its line, a gap short of it
-            // (the name starts a pad into the row; the plates are a pad apart).
+            // (the plates are a pad apart).
             let count = f32::from(self.plate_count.get(i).copied().unwrap_or(1));
-            let plates =
-                count * super::PLATE_CELLS as f32 * self.layout.cell() + (count + 1.0) * pad;
+            let plates = count * super::PLATE_CELLS as f32 * self.layout.cell() + count * pad;
             let nav = (NAV_CELLS as f32 + 6.0) * self.layout.cell();
             let mut room = match view {
                 RowView::Toggle(_) => inner - toggle_room,
@@ -2843,8 +2972,8 @@ impl SettingsView {
                         .flat_map(|line| line.layout.glyphs())
                         .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
                         .count(),
-                    RowView::Status(badges) => {
-                        badges.iter().map(|b| b.request_glyphs(glyphs)).sum()
+                    RowView::Status(status) => {
+                        status.badges.iter().map(|b| b.request_glyphs(glyphs)).sum()
                     }
                     RowView::Segmented(v) => v.request_glyphs(glyphs),
                     RowView::Action(v) => v.request_glyphs(glyphs),
@@ -3052,11 +3181,27 @@ impl SettingsView {
         };
         self.search
             .sync(&mut self.type_setter, search_face, snapshot.search.as_str());
-        let layout = self
+        let mut layout = self
             .layout
             .shifted(pose.offset * width)
             .scrolled(snapshot.scroll);
         let (theme, opacity) = (self.theme, pose.opacity);
+        // As the panel comes in its head and the section icons trail it, one after another.
+        if self.wave_on && theme.settings_trail > 0.0 {
+            let trail = |n: usize| {
+                let start =
+                    self.wave_start_ns + n as u64 * Theme::ns(theme.settings_trail_stagger_ms);
+                let t = progress(start, now_ns, Theme::ns(theme.settings_panel_ms));
+                (1.0 - ease_swift(t)) * theme.settings_trail * layout.scale
+            };
+            let head = [trail(1), trail(3), trail(5)];
+            for (n, tab) in layout.tabs.iter_mut().enumerate() {
+                tab.x -= trail(n);
+            }
+            layout.title.x -= head[0];
+            layout.subtitle.x -= head[1];
+            layout.search_box.x -= head[2];
+        }
         let scale = layout.scale;
         let pad = theme.widget_pad * scale;
 
@@ -3705,7 +3850,8 @@ impl SettingsView {
         let pointer = snapshot.pointer;
         // The groups rise into place and fade in one after another as the panel opens
         // ([`Theme::settings_wave_ms`]); a live list only.
-        let wave_start = self.wave_start_ns;
+        // The panel brings the list in first: the wave starts once a good part of it shows.
+        let wave_start = self.wave_start_ns + Theme::ns(theme.settings_panel_ms) / 4;
         let wave_on = self.wave_on && theme.animations != Animations::Off;
         let wave_ns = Theme::ns(theme.settings_wave_ms);
         let stagger = Theme::ns(theme.settings_wave_stagger_ms);
@@ -4146,7 +4292,7 @@ impl SettingsView {
                 );
                 continue;
             }
-            if let RowView::Status(badges) = &mut self.views[i] {
+            if let RowView::Status(status) = &mut self.views[i] {
                 // The line at the left, the badge at the right end, centred on the line.
                 push_left(
                     text,
@@ -4160,19 +4306,18 @@ impl SettingsView {
                 let RowWidget::Status(shown) = snapshot.widgets[i] else {
                     continue;
                 };
-                if let Some(badge) = badges.get_mut(shown) {
-                    let [width, height] = badge.size(scale);
-                    badge.push(
-                        shapes,
-                        text,
-                        glyphs,
-                        boxes.inner.x + boxes.inner.width - width,
-                        boxes.inner.y + (boxes.inner.height - height) / 2.0,
-                        scale,
-                        opacity,
-                        white,
-                    );
-                }
+                status.push(
+                    shapes,
+                    text,
+                    glyphs,
+                    &boxes.inner,
+                    shown,
+                    &theme,
+                    scale,
+                    opacity,
+                    white,
+                    now_ns,
+                );
                 continue;
             }
             if matches!(self.views[i], RowView::Bind) {
@@ -4213,6 +4358,7 @@ impl SettingsView {
                     }
                     state.set_focused(focused);
                     view.set_theme(&self.theme);
+                    view.set_busy(snapshot.busy.contains(&Some(i as u16)), now_ns);
                     view.push(
                         shapes, text, glyphs, &state, &bounds, opacity, white, now_ns,
                     );
@@ -4985,7 +5131,6 @@ impl SettingsView {
         let column = snapshot.columns[i];
         let pad = theme.widget_pad * scale;
         let pointer = snapshot.pointer;
-        let row = layout.row_cells(slot, TOGGLE_CELLS);
         if column != 1 {
             if let Some(fill) = mark {
                 push_row_state(
@@ -5000,13 +5145,7 @@ impl SettingsView {
                     scale,
                 );
             }
-            let inner = layout.inner(slot, TOGGLE_CELLS);
-            let name = Rect {
-                x: inner.x + pad,
-                width: self.label_room[i],
-                height: row.height,
-                ..inner
-            };
+            let name = bind_name(layout, slot, self.label_room[i]);
             push_marks(
                 shapes,
                 white,
@@ -5125,8 +5264,8 @@ impl SettingsView {
             .any(|r| matches!(&snapshot.widgets[*r], RowWidget::Key(k) if k.is_listening()));
         let line = layout.key_hint_line(slot);
         let indent = Rect {
-            x: line.x + pad * 2.0,
-            width: (line.width - pad * 2.0).max(0.0),
+            x: line.x + pad,
+            width: (line.width - pad).max(0.0),
             ..line
         };
         let note_colour = faded(theme.disabled_text, opacity);
@@ -5344,11 +5483,17 @@ impl SettingsView {
             theme,
         );
         if !nav.danger.text.is_empty() {
+            // The layout drops the trailing space: put its width back.
+            let space = if summary.text.ends_with(' ') {
+                0.26 * theme.caption_size * scale
+            } else {
+                0.0
+            };
             push_left(
                 text,
                 &nav.danger,
                 &sub,
-                summary.layout.width(),
+                summary.layout.width() + space,
                 faded(theme.error, opacity),
                 glyphs,
                 theme,
@@ -5388,7 +5533,7 @@ impl SettingsView {
     ) {
         let theme = &self.theme;
         let scale = layout.dialog_scale();
-        let pad = 9.0 * scale;
+        let pad = DIALOG_GAP * scale;
         let colour = faded(theme.text, opacity);
         let muted = faded(theme.text, opacity * 0.70);
         // The panel remains visible under the darkened modal surface.
@@ -5406,16 +5551,42 @@ impl SettingsView {
             theme,
             scale,
         );
+        // The cards are as high as their text. What they differ by from the layout's
+        // height moves the parts above them, so the buttons stay where input expects them.
+        let cards = [
+            (2, conflict.other, &self.keys.current),
+            (3, Some(conflict.row), &self.keys.new),
+        ]
+        .map(|(index, target, caption)| {
+            let name = target.and_then(|row| self.dialog_targets.get(row));
+            let nominal = layout.dialog_row(index).height;
+            let height = name.map_or(-DIALOG_GAP * scale, |name| {
+                caption.layout.height()
+                    + name.layout.height()
+                    + (2.0 * DIALOG_CARD_PAD + DIALOG_CARD_GAP) * scale
+            });
+            (name, caption, height, height - nominal)
+        });
+        let cards_grown = cards[1].3;
+        let grown = cards[0].3 + cards_grown;
+        let lifted = |rect: Rect, by: f32| Rect {
+            y: rect.y - by,
+            ..rect
+        };
+        let frame = lifted(layout.dialog(), grown);
         draw(
             shapes,
             white,
-            &layout.dialog(),
+            &Rect {
+                height: frame.height + grown,
+                ..frame
+            },
             faded(theme.bg[0], opacity),
             Look::Panel,
             theme,
             scale,
         );
-        let heading = layout.dialog_row(0);
+        let heading = lifted(layout.dialog_row(0), grown);
         let icon = Rect {
             x: heading.x,
             y: heading.y + (heading.height - 36.0 * scale) / 2.0,
@@ -5449,7 +5620,7 @@ impl SettingsView {
             glyphs,
             theme,
         );
-        let key = layout.dialog_row(1);
+        let key = lifted(layout.dialog_row(1), grown);
         draw(
             shapes,
             white,
@@ -5468,16 +5639,18 @@ impl SettingsView {
             glyphs,
             theme,
         );
-        // Show the existing binding (if the conflicting action is exposed in the menu),
-        // followed by the binding receiving this key. Names are wrapped at the card width.
-        for (index, target, caption) in [
-            (2, conflict.other, &self.keys.current),
-            (3, Some(conflict.row), &self.keys.new),
-        ] {
-            let Some(name) = target.and_then(|row| self.dialog_targets.get(row)) else {
+        // The existing binding (if the conflicting action is exposed in the menu),
+        // followed by the binding receiving this key. Names wrap at the card width.
+        let inset = theme.settings_card_pad * scale;
+        for (i, (name, caption, height, _)) in cards.into_iter().enumerate() {
+            let Some(name) = name else {
                 continue;
             };
-            let rect = layout.dialog_row(index);
+            let up = if i == 0 { grown } else { cards_grown };
+            let rect = Rect {
+                height,
+                ..lifted(layout.dialog_row(2 + i), up)
+            };
             draw(
                 shapes,
                 white,
@@ -5487,36 +5660,18 @@ impl SettingsView {
                 theme,
                 scale,
             );
-            let title_height = caption.layout.height();
-            let name_height = name.layout.height();
-            let gap = 4.0 * scale;
-            let top = rect.y + (rect.height - title_height - name_height - gap) / 2.0;
-            push_left(
-                text,
-                caption,
-                &Rect {
-                    y: top,
-                    height: title_height,
-                    ..rect
-                },
-                pad,
-                muted,
-                glyphs,
-                theme,
-            );
-            push_left(
-                text,
-                name,
-                &Rect {
-                    y: top + title_height + gap,
-                    height: name_height,
-                    ..rect
-                },
-                pad,
-                colour,
-                glyphs,
-                theme,
-            );
+            let title = Rect {
+                y: rect.y + DIALOG_CARD_PAD * scale,
+                height: caption.layout.height(),
+                ..rect
+            };
+            push_left(text, caption, &title, inset, muted, glyphs, theme);
+            let below = Rect {
+                y: title.y + title.height + DIALOG_CARD_GAP * scale,
+                height: name.layout.height(),
+                ..rect
+            };
+            push_left(text, name, &below, inset, colour, glyphs, theme);
         }
         let [keep, apply] = layout.conflict_buttons();
         for (rect, line, chosen, primary) in [

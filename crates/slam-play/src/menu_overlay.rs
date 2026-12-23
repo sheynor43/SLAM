@@ -33,6 +33,7 @@ use slam_ui::widgets::{Look, draw};
 
 use crate::hotkeys::MenuKey;
 use crate::hud::{NumberText, Template, format_accuracy, number_text};
+use crate::practice::BarLayout;
 use crate::session::PauseTextures;
 
 const NS_PER_MS: f64 = 1_000_000.0;
@@ -84,7 +85,7 @@ const TARGET_SIZE: [f32; 2] = [1024.0, 768.0];
 /// Most buttons a menu has.
 pub const MAX_BUTTONS: usize = 4;
 
-/// The SLAM menu reserves up to 101 miss ticks and the remaining cards, outlines, and glows.
+/// Room for the shapes of any menu: the SLAM one has the most, cards with outlines and glows.
 pub const MAX_MENU_SHAPES: usize = 160;
 
 mod slam;
@@ -118,8 +119,8 @@ pub enum MenuButton {
     Quit,
     /// Save a failed replay. A row in the SLAM style, a footer elsewhere.
     SaveReplay,
-    /// Watch the failed attempt in the SLAM menu.
-    WatchReplay,
+    /// Goes on from the fail in practice (ADR-0262).
+    Practice,
 }
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/SaveFailedScoreButton.cs (load)
@@ -175,7 +176,7 @@ impl MenuButton {
             MenuButton::Continue => GREEN,
             MenuButton::Retry => YELLOW_DARK,
             MenuButton::Quit => QUIT_RED,
-            MenuButton::SaveReplay | MenuButton::WatchReplay => GRAY4,
+            MenuButton::SaveReplay | MenuButton::Practice => GRAY4,
         }
     }
 }
@@ -278,8 +279,6 @@ pub struct SlamMenuInfo {
     pub combo: u32,
     pub max_combo: u32,
     pub misses: u32,
-    /// One bit per integer percentage of the playable map, including the endpoints.
-    pub miss_progress: [u64; 2],
 }
 
 /// Where the menus' parts go relative to the slots their style lays out: the active HUD
@@ -328,6 +327,9 @@ fn part_alpha(part: &SlotPlacement, alpha: f32) -> f32 {
         0.0
     }
 }
+
+/// The least room between the menu's buttons and the practice bar, in the bar's units.
+const BAR_GAP: f32 = 24.0;
 
 /// Where the menu's parts are on a window: lazer's grid of the title, the buttons, the
 /// information and the footer, in the interface scaled to fit 1024×768.
@@ -493,7 +495,32 @@ impl MenuLayout {
     /// buttons are narrower and centred, the rest as lazer's.
     /// The layout's `pause` section then places the parts (ADR-0199).
     pub fn of(width: f32, height: f32, menu: &MenuSnapshot) -> MenuLayout {
-        Self::styled(width, height, menu).placed(menu.placement)
+        let mut layout = Self::styled(width, height, menu);
+        if menu.practising {
+            layout = layout.above_practice_bar();
+        }
+        layout.placed(menu.placement)
+    }
+
+    /// This layout moved up, if it has to be, for its buttons to end above the practice
+    /// bar.
+    fn above_practice_bar(self) -> MenuLayout {
+        let bar = BarLayout::new(self.window[0], self.window[1]);
+        let count = self.buttons.max(1) as f32;
+        let bottom = self.buttons_top + self.button_step * (count - 1.0) + self.button_height;
+        let over = (bottom + BAR_GAP * bar.unit - bar.plate[1]).max(0.0);
+        let up = over.min(self.buttons_top);
+        // Already at the top, the buttons come closer together.
+        let closer = (over - up) / (count - 1.0).max(1.0);
+        let ([save_x, save_y], save_size) = self.slam_save;
+        MenuLayout {
+            buttons_top: self.buttons_top - up,
+            button_step: self.button_step - closer,
+            title_y: self.title_y - up,
+            info_y: self.info_y - up,
+            slam_save: ([save_x, save_y - up], save_size),
+            ..self
+        }
     }
 
     /// [`MenuLayout::of`] before the layout's placement.
@@ -653,6 +680,13 @@ pub struct MenuSnapshot {
     pub press_fill: Tween,
     /// The fail menu's save button.
     pub replay_save: ReplaySave,
+    /// The fail menu offers practice (`gameplay.practice`).
+    pub practice_allowed: bool,
+    /// How long the practice bar takes to open or close.
+    pub practice_ns: u64,
+    /// Practice is under way: its bar has the window's bottom, so the menu leaves out its
+    /// progress line and key hints and keeps above the bar.
+    pub practising: bool,
     /// The mouse is over the save button.
     pub save_hovered: bool,
     /// Multiplies the scale the menu fits the window with: the pause menu scale setting
@@ -676,12 +710,16 @@ pub struct MenuSnapshot {
 impl MenuSnapshot {
     fn buttons(&self) -> &'static [MenuButton] {
         if self.style == MenuStyle::Slam && self.kind == MenuKind::Fail {
-            &[
-                MenuButton::Retry,
-                MenuButton::WatchReplay,
-                MenuButton::SaveReplay,
-                MenuButton::Quit,
-            ]
+            if self.practice_allowed {
+                &[
+                    MenuButton::Retry,
+                    MenuButton::Practice,
+                    MenuButton::SaveReplay,
+                    MenuButton::Quit,
+                ]
+            } else {
+                &[MenuButton::Retry, MenuButton::SaveReplay, MenuButton::Quit]
+            }
         } else {
             self.kind.buttons()
         }
@@ -689,7 +727,7 @@ impl MenuSnapshot {
 
     fn enabled(&self, button: MenuButton) -> bool {
         match button {
-            MenuButton::WatchReplay => false,
+            MenuButton::Practice => self.practice_allowed,
             MenuButton::SaveReplay => self.replay_save == ReplaySave::Available,
             _ => true,
         }
@@ -714,6 +752,9 @@ impl Default for MenuSnapshot {
             pressed: None,
             press_fill: Tween::at(0.0),
             replay_save: ReplaySave::Available,
+            practice_allowed: false,
+            practice_ns: 220_000_000,
+            practising: false,
             save_hovered: false,
             ui_scale: 1.0,
             style: MenuStyle::default(),
@@ -743,10 +784,8 @@ impl MenuCues {
     /// Notes the press of `button`.
     pub fn press(&mut self, button: MenuButton) {
         match button {
-            MenuButton::Continue | MenuButton::Retry => self.confirm = true,
-            MenuButton::Quit | MenuButton::SaveReplay | MenuButton::WatchReplay => {
-                self.click = true
-            }
+            MenuButton::Continue | MenuButton::Retry | MenuButton::Practice => self.confirm = true,
+            MenuButton::Quit | MenuButton::SaveReplay => self.click = true,
         }
     }
 }
@@ -787,16 +826,21 @@ impl GameplayMenu {
     /// skin's buttons stable's style lays out (ADR-0122).
     pub fn set_style(&mut self, style: MenuStyle, scheme: ColourScheme, stable: [[f32; 2]; 3]) {
         if self.state.style != style {
-            self.selected = None;
-            self.hovered = None;
-            self.pressed = None;
-            self.save_pressed = false;
-            self.state.save_hovered = false;
-            self.state.widths = [Tween::at(IDLE_WIDTH); MAX_BUTTONS];
+            self.forget_buttons();
         }
         self.state.style = style;
         self.state.scheme = scheme;
         self.state.stable_sizes = stable;
+    }
+
+    /// Drops the selection, the hover and a press under way: the buttons are others.
+    fn forget_buttons(&mut self) {
+        self.selected = None;
+        self.hovered = None;
+        self.pressed = None;
+        self.save_pressed = false;
+        self.state.save_hovered = false;
+        self.state.widths = [Tween::at(IDLE_WIDTH); MAX_BUTTONS];
     }
 
     /// Places the parts as the active HUD layout's `pause` section says (ADR-0199).
@@ -821,6 +865,10 @@ impl GameplayMenu {
         self.state.hotkey_hints = theme.hotkey_hints;
         self.state.background_blur = theme.background_blur;
         self.state.full_motion = theme.animations == slam_ui::theme::Animations::Full;
+        self.state.practice_ns = match theme.animations {
+            slam_ui::theme::Animations::Off => 0,
+            _ => Theme::ns(theme.practice_bar_ms),
+        };
     }
 
     fn transition_duration(&self) -> u64 {
@@ -942,6 +990,8 @@ impl GameplayMenu {
             placement: self.state.placement,
             hotkey_hints: self.state.hotkey_hints,
             full_motion: self.state.full_motion,
+            practice_allowed: self.state.practice_allowed,
+            practice_ns: self.state.practice_ns,
             ..Default::default()
         };
         *self = GameplayMenu {
@@ -952,6 +1002,20 @@ impl GameplayMenu {
             state,
             ..GameplayMenu::default()
         };
+    }
+
+    /// Whether practice is under way.
+    pub fn set_practising(&mut self, practising: bool) {
+        self.state.practising = practising;
+    }
+
+    /// Whether the fail menu offers practice.
+    pub fn set_practice_allowed(&mut self, allowed: bool) {
+        if self.state.practice_allowed != allowed {
+            // The fail menu has another list of buttons: none of them is picked.
+            self.forget_buttons();
+        }
+        self.state.practice_allowed = allowed;
     }
 
     /// Notes the press of `button`: the session acts on it, the host sounds it.
@@ -1135,14 +1199,15 @@ pub struct MenuLabels {
     pub song_progress: String,
     /// The accuracy, with the placeholder for the percentage.
     pub accuracy: String,
-    pub watch_replay: String,
-    pub watch_unavailable: String,
+    pub practice_button: String,
+    pub practice_hint: String,
     pub combo: String,
     pub max_combo: String,
     pub misses: String,
     pub fail_progress: String,
-    pub pause_hint: String,
-    pub fail_hint: String,
+    /// The line of key hints of the SLAM look: each key and what it does.
+    pub pause_keys: Vec<(String, String)>,
+    pub fail_keys: Vec<(String, String)>,
 }
 
 /// Every character a number below the buttons has, as long as the longest.
@@ -1274,6 +1339,12 @@ impl MenuView {
                 .iter()
                 .map(|line| line.template.len() + WARM_NUMBER.len())
                 .sum::<usize>()
+    }
+
+    /// How far SLAM's menu has gone after the player left the play, 0 to 1: each of its parts
+    /// leaves its own way. The other styles are faded by the scene.
+    pub fn set_exit(&mut self, exit: f32) {
+        self.slam.set_exit(exit);
     }
 
     /// Sets the localized beatmap title, difficulty and mod summary off the hot path.
@@ -1549,7 +1620,8 @@ impl MenuView {
                 },
             );
         }
-        if stable {
+        // In practice the bar is there, with the progress on it.
+        if stable || menu.practising {
             return stats;
         }
         let total: f32 = self.info.iter().map(InfoLine::height).sum();
@@ -1765,14 +1837,14 @@ pub(crate) mod tests {
             retry_count: format!("Retry count: {placeholder}"),
             song_progress: format!("Song progress: {placeholder}"),
             accuracy: format!("Accuracy: {placeholder}"),
-            watch_replay: "Watch replay".into(),
-            watch_unavailable: "Replay viewing unavailable".into(),
+            practice_button: "Practise from here".into(),
+            practice_hint: "Nothing is saved".into(),
             combo: format!("Combo {placeholder}"),
             max_combo: format!("Max combo {placeholder}"),
             misses: format!("Misses {placeholder}"),
             fail_progress: format!("{placeholder} of the map"),
-            pause_hint: "↑↓ choose · Enter confirm · Esc continue".into(),
-            fail_hint: "↑↓ choose · Enter confirm · Esc quit".into(),
+            pause_keys: vec![("Esc".into(), "continue".into())],
+            fail_keys: vec![("Esc".into(), "quit".into())],
         }
     }
 
@@ -2079,17 +2151,20 @@ pub(crate) mod tests {
     fn slam_fail_rows_keep_the_saved_action_and_skip_unavailable_actions() {
         let mut menu = GameplayMenu::default();
         menu.set_style(MenuStyle::Slam, ColourScheme::Slam, [[0.0; 2]; 3]);
+        menu.set_practice_allowed(true);
         menu.show(MenuKind::Fail, info(), 0, SIZE);
         assert_eq!(
             menu.snapshot().buttons(),
             &[
                 MenuButton::Retry,
-                MenuButton::WatchReplay,
+                MenuButton::Practice,
                 MenuButton::SaveReplay,
                 MenuButton::Quit
             ]
         );
         assert_eq!(menu.selected(), Some(0));
+        key(&mut menu, MenuKey::SelectNext, 1);
+        assert_eq!(menu.selected(), Some(1));
         key(&mut menu, MenuKey::SelectNext, 1);
         assert_eq!(menu.selected(), Some(2));
         assert_eq!(
@@ -2100,16 +2175,25 @@ pub(crate) mod tests {
         assert_eq!(key(&mut menu, MenuKey::SaveReplay, 3), (None, true));
         key(&mut menu, MenuKey::SelectNext, 4);
         key(&mut menu, MenuKey::SelectNext, 5);
+        key(&mut menu, MenuKey::SelectNext, 5);
         assert_eq!(menu.selected(), Some(3));
         assert_eq!(
             key(&mut menu, MenuKey::Select, 6),
             (Some(MenuButton::Quit), true)
         );
+        // The saved replay's button takes no more presses.
         let layout = MenuLayout::of(SIZE[0], SIZE[1], &menu.snapshot());
-        let (at, size) = layout.button(1);
+        let (at, size) = layout.button(2);
         move_to(&mut menu, [at[0] + size[0] / 2.0, at[1] + size[1] / 2.0], 7);
         assert_eq!(mouse(&mut menu, button(true), 8), (None, true));
         assert_eq!(mouse(&mut menu, button(false), 9), (None, true));
+        // Without practice (`gameplay.practice` off) its button is not there, and the last
+        // button, picked before, is not pressed past the end of the shorter list.
+        assert_eq!(menu.selected(), Some(3));
+        menu.set_practice_allowed(false);
+        assert!(!menu.snapshot().buttons().contains(&MenuButton::Practice));
+        assert_eq!(menu.selected(), None);
+        assert_eq!(key(&mut menu, MenuKey::Select, 10).0, None);
     }
 
     #[test]
@@ -2414,5 +2498,45 @@ pub(crate) mod tests {
             layout.place_text(&double, [500.0, 300.0], [200.0, 80.0]),
             Some([400.0, 260.0])
         );
+    }
+}
+
+#[cfg(test)]
+mod practice_tests {
+    use super::*;
+
+    #[test]
+    fn the_pause_buttons_keep_above_the_practice_bar() {
+        for [width, height] in [
+            [1920.0, 1080.0],
+            [1280.0, 720.0],
+            [1024.0, 768.0],
+            [800.0, 600.0],
+            [2560.0, 1080.0],
+        ] {
+            for style in [MenuStyle::Slam, MenuStyle::Lazer, MenuStyle::Stable] {
+                for ui_scale in [1.0, 1.5] {
+                    let menu = MenuSnapshot {
+                        kind: MenuKind::Pause,
+                        style,
+                        ui_scale,
+                        practising: true,
+                        stable_sizes: [[300.0, 130.0]; 3],
+                        ..Default::default()
+                    };
+                    let layout = MenuLayout::of(width, height, &menu);
+                    let bar = BarLayout::new(width, height);
+                    for index in 0..menu.buttons().len() {
+                        let ([_, y], [_, h]) = layout.button(index);
+                        assert!(
+                            y >= 0.0 && y + h <= bar.plate[1] + 0.5,
+                            "{style:?} {width}x{height} {ui_scale}: {} > {}",
+                            y + h,
+                            bar.plate[1]
+                        );
+                    }
+                }
+            }
+        }
     }
 }

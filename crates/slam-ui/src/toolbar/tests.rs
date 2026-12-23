@@ -954,3 +954,10 @@ fn after_a_followed_transition_the_bar_slides_the_rest_of_the_way() {
         0.0
     );
 }
+
+#[test]
+fn a_pins_value_is_smaller_than_its_label() {
+    let theme = pin_theme(&Theme::default());
+    assert!(theme.value_text_size < pins::CARD_LABEL);
+    assert!(theme.value_text_size < theme.caption_size);
+}

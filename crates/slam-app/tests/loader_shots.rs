@@ -12,10 +12,10 @@ use slam_app::screenshot::render_loader;
 fn loader_frames() {
     let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("loader-shots");
     std::fs::create_dir_all(&out).unwrap();
-    for (width, height) in [(1920, 1080), (1280, 720)] {
+    for (width, height) in [(1920, 1080), (1280, 720), (1024, 768)] {
         let frames =
             render_loader((width, height), false).unwrap_or_else(|e| panic!("loader: {e}"));
-        assert_eq!(frames.len(), 7);
+        assert_eq!(frames.len(), 8);
         for (name, frame) in &frames {
             frame
                 .write_png(&out.join(format!("{name}-{width}x{height}.png")))

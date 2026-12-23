@@ -15,7 +15,7 @@ use crate::menu::Rect;
 use crate::menu::view::{Face, Line, Typesetter};
 use crate::theme::Theme;
 use crate::widgets::edit_line::{self, Stops, follow};
-use crate::widgets::{EditKey, Move};
+use crate::widgets::{EditKey, Move, Selection};
 
 /// How long a second press counts as a double click, nanoseconds.
 const DOUBLE_CLICK_NS: u64 = 450_000_000;
@@ -52,32 +52,116 @@ impl Measured {
     }
 }
 
+/// What an edited search field keeps besides its text: the song search's and the mod
+/// search's alike.
+#[derive(Clone, Debug, Default)]
+pub(super) struct FieldState {
+    pub(super) sel: Selection,
+    pub(super) m: Measured,
+    /// How far the text is scrolled in its window, pixels.
+    pub(super) scroll: f32,
+    /// The last press that was not the second of a double click: when and where.
+    last_press: Option<(u64, [f32; 2])>,
+    /// The pointer went down in the field and selects as it moves.
+    pub(super) drag: bool,
+}
+
+impl FieldState {
+    /// The byte offset of the boundary of `text` nearest to pixel `x`, the text window
+    /// starting at `left`.
+    pub(super) fn offset_at(&self, text: &SearchQuery, left: f32, x: f32) -> usize {
+        self.m
+            .stops
+            .offset_at(text.as_str(), x - left + self.scroll)
+    }
+
+    /// The key a press at `(x, y)` in the field is: a double click selects the word, a
+    /// single one places the caret (extending with `shift`) and starts a drag.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn press(
+        &mut self,
+        text: &SearchQuery,
+        x: f32,
+        y: f32,
+        left: f32,
+        scale: f32,
+        shift: bool,
+        now_ns: u64,
+    ) -> EditKey {
+        let at = self.offset_at(text, left, x);
+        let double = self.last_press.is_some_and(|(ns, p)| {
+            now_ns.saturating_sub(ns) <= DOUBLE_CLICK_NS
+                && (p[0] - x).abs() <= DOUBLE_CLICK_PX * scale
+                && (p[1] - y).abs() <= DOUBLE_CLICK_PX * scale
+        });
+        self.last_press = if double { None } else { Some((now_ns, [x, y])) };
+        if double {
+            EditKey::SelectWord { at }
+        } else {
+            self.drag = true;
+            EditKey::Place { at, extend: shift }
+        }
+    }
+
+    /// Keeps the fallback measure and the scroll current for a window `width` pixels wide;
+    /// does nothing while nothing changed.
+    pub(super) fn sync(&mut self, text: &SearchQuery, width: f32, scale: f32) {
+        self.m.set_fallback(text, scale);
+        if !self.m.real || self.m.current(text, scale) {
+            self.sel.clamp(text.as_str());
+            self.scroll = follow(
+                self.scroll,
+                self.m.stops.x(self.sel.head()),
+                self.m.stops.width(),
+                width,
+                CARET_MARGIN * scale,
+            );
+        }
+    }
+}
+
+/// `text` as a clipboard text; `None` when there is nothing to copy.
+pub(super) fn clip_of(text: &str) -> Option<SearchQuery> {
+    let mut clip = SearchQuery::default();
+    for c in text.chars() {
+        if !clip.push(c) {
+            break;
+        }
+    }
+    (!text.is_empty()).then_some(clip)
+}
+
 impl SongSelect {
     /// Whether a caret is being edited where Home, End, Delete and the arrows move it: the
     /// search has the keys (typed in or clicked) and holds text. Else they walk the list.
     pub fn has_caret(&self) -> bool {
+        // The open mod panel has the keys.
+        if self.mods.is_open() {
+            return self.mods.has_caret();
+        }
         self.filters.is_editing() || (self.search_focus && !self.query.is_empty())
     }
 
     /// The caret and selection of the search.
-    pub fn search_selection(&self) -> &crate::widgets::Selection {
-        &self.search_sel
+    pub fn search_selection(&self) -> &Selection {
+        &self.search_field.sel
     }
 
     /// How far the search text is scrolled in its box, pixels.
     pub fn search_scroll(&self) -> f32 {
-        self.search_scroll
+        self.search_field.scroll
     }
 
     /// Takes the text a copy or cut left for the clipboard.
     pub fn take_clip(&mut self) -> Option<SearchQuery> {
-        self.clip_out.take()
+        self.clip_out.take().or_else(|| self.mods.take_clip())
     }
 
     /// Whether the player holds Shift: a press then extends the selection, and the arrows
     /// select. Set by the application with each modifier change.
     pub fn set_shift(&mut self, held: bool) {
         self.shift_held = held;
+        self.mods.set_shift(held);
     }
 
     /// Puts `text` in place of the selection of the search (a paste). Does not allocate.
@@ -88,7 +172,7 @@ impl SongSelect {
     /// Applies an editing key to the search; whether the text changed.
     pub(super) fn search_edit(&mut self, key: EditKey) -> bool {
         self.search_focus = true;
-        let did = key.apply(&mut self.search_sel, &mut self.query);
+        let did = key.apply(&mut self.search_field.sel, &mut self.query);
         if did {
             self.refilter();
         }
@@ -119,14 +203,7 @@ impl SongSelect {
                 return Some(None);
             }
             if matches!(input, I::Copy | I::Cut) {
-                let text = self.filters.edit_selected();
-                if !text.is_empty() {
-                    let mut clip = SearchQuery::default();
-                    for c in text.chars() {
-                        if !clip.push(c) {
-                            break;
-                        }
-                    }
+                if let Some(clip) = clip_of(self.filters.edit_selected()) {
                     self.clip_out = Some(clip);
                     if input == I::Cut {
                         self.filters.edit_key(EditKey::Delete { word: false });
@@ -137,14 +214,8 @@ impl SongSelect {
         }
         match input {
             I::Copy | I::Cut => {
-                let text = self.search_sel.selected(self.query.as_str());
-                if !text.is_empty() {
-                    let mut clip = SearchQuery::default();
-                    for c in text.chars() {
-                        if !clip.push(c) {
-                            break;
-                        }
-                    }
+                let text = self.search_field.sel.selected(self.query.as_str());
+                if let Some(clip) = clip_of(text) {
                     self.clip_out = Some(clip);
                     if input == I::Cut {
                         self.search_edit(EditKey::Delete { word: false });
@@ -190,63 +261,36 @@ impl SongSelect {
                     return None;
                 }
                 self.search_focus = true;
-                let at = self.search_offset_at(x, layout);
-                let double = self.last_press.is_some_and(|(ns, p)| {
-                    self.shown_ns.saturating_sub(ns) <= DOUBLE_CLICK_NS
-                        && (p[0] - x).abs() <= DOUBLE_CLICK_PX * layout.scale
-                        && (p[1] - y).abs() <= DOUBLE_CLICK_PX * layout.scale
-                });
-                self.last_press = if double {
-                    None
-                } else {
-                    Some((self.shown_ns, [x, y]))
-                };
-                let key = if double {
-                    EditKey::SelectWord { at }
-                } else {
-                    self.edit_drag = true;
-                    EditKey::Place {
-                        at,
-                        extend: self.shift_held,
-                    }
-                };
+                let key = self.search_field.press(
+                    &self.query,
+                    x,
+                    y,
+                    layout.search_text.x,
+                    layout.scale,
+                    self.shift_held,
+                    self.shown_ns,
+                );
                 self.search_edit(key);
                 Some(None)
             }
-            I::PointerMove { x, .. } if self.edit_drag => {
-                let at = self.search_offset_at(x, layout);
+            I::PointerMove { x, .. } if self.search_field.drag => {
+                let at = self
+                    .search_field
+                    .offset_at(&self.query, layout.search_text.x, x);
                 self.search_edit(EditKey::Place { at, extend: true });
                 Some(None)
             }
-            I::PointerRelease if std::mem::take(&mut self.edit_drag) => Some(None),
+            I::PointerRelease if std::mem::take(&mut self.search_field.drag) => Some(None),
             _ => None,
         }
     }
 
-    /// The byte offset of the boundary of the search text nearest to pixel `x`.
-    fn search_offset_at(&self, x: f32, layout: &SongSelectLayout) -> usize {
-        self.search_m.stops.offset_at(
-            self.query.as_str(),
-            x - layout.search_text.x + self.search_scroll,
-        )
-    }
-
-    /// Keeps the fallback measure and the scroll of the search current. Called after every
-    /// input and tick; does nothing while nothing changed.
+    /// Keeps the fallback measure and the scroll of the searches current. Called after
+    /// every input and tick; does nothing while nothing changed.
     pub(super) fn sync_search(&mut self, layout: &SongSelectLayout) {
-        let scale = layout.scale;
-        let query = self.query;
-        self.search_m.set_fallback(&query, scale);
-        if !self.search_m.real || self.search_m.current(&query, scale) {
-            self.search_sel.clamp(query.as_str());
-            self.search_scroll = follow(
-                self.search_scroll,
-                self.search_m.stops.x(self.search_sel.head()),
-                self.search_m.stops.width(),
-                layout.search_text.width,
-                CARET_MARGIN * scale,
-            );
-        }
+        self.search_field
+            .sync(&self.query, layout.search_text.width, layout.scale);
+        self.mods.sync_search(&layout.mods);
     }
 }
 
@@ -284,25 +328,46 @@ impl SearchMeasure {
     pub fn sync(&mut self, screen: &mut SongSelect, layout: &SongSelectLayout, theme: &Theme) {
         let theme = theme.song_select();
         screen.sync_search(layout);
-        let face = Face {
-            size: theme.song_mock.search_font * layout.scale,
-            weight: self.type_setter.weight(),
+        let weight = self.type_setter.weight();
+        let face = |size: f32| Face {
+            size,
+            weight,
             width: slam_text::NORMAL_WIDTH,
         };
         let query = screen.query;
-        if !screen.search_m.real || !screen.search_m.current(&query, layout.scale) {
-            edit_line::measure(
-                &mut self.type_setter,
-                &mut self.probe,
-                face,
-                query.as_str(),
-                &mut screen.search_m.stops,
+        self.measure(
+            &mut screen.search_field.m,
+            &query,
+            face(theme.song_mock.search_font * layout.scale),
+            layout.scale,
+        );
+        if screen.mods.is_open() {
+            let query = *screen.mods.search();
+            let scale = layout.mods.scale;
+            self.measure(
+                screen.mods.search_measured(),
+                &query,
+                face(theme.mod_mock.bar_font * scale),
+                scale,
             );
-            screen.search_m.text = query;
-            screen.search_m.scale = layout.scale;
-            screen.search_m.real = true;
         }
         screen.sync_search(layout);
+    }
+
+    fn measure(&mut self, m: &mut Measured, query: &SearchQuery, face: Face, scale: f32) {
+        if m.real && m.current(query, scale) {
+            return;
+        }
+        edit_line::measure(
+            &mut self.type_setter,
+            &mut self.probe,
+            face,
+            query.as_str(),
+            &mut m.stops,
+        );
+        m.text = *query;
+        m.scale = scale;
+        m.real = true;
     }
 }
 

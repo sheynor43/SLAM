@@ -202,6 +202,14 @@ use slam_ui::settings_screen::RowKind;
 
 pub(super) fn shell_with(link: crate::settings::saver::SaveLink) -> Shell {
     Shell {
+        scaling: Default::default(),
+        pointer: None,
+        origins_moved: [false; 2],
+        area_events: Vec::new(),
+        play_events: Vec::new(),
+        area_origin: [0.0; 2],
+        play_origin: [0.0; 2],
+        laid_out_for: None,
         tour: None,
         tour_events: Vec::new(),
         discord: crate::discord::Discord::disabled(),
@@ -235,6 +243,50 @@ pub(super) fn shell_with(link: crate::settings::saver::SaveLink) -> Shell {
             Theme::default(),
             slam_osu::RulesProfile::default(),
         ),
+    }
+}
+
+/// The screens are laid out for their area of the window and the play for its own, and the
+/// pointer is counted from there (ADR-0261).
+#[test]
+fn the_layouts_follow_the_scaled_area() {
+    use crate::settings::{Scaling, ScalingMode};
+    let size = |width: u64, height: u64| width << 32 | height;
+    for (mode, screens, area, play) in [
+        (ScalingMode::Off, [1920.0, 1080.0], [0.0; 2], [0.0; 2]),
+        (
+            ScalingMode::Everything,
+            [960.0, 540.0],
+            [480.0, 270.0],
+            [0.0; 2],
+        ),
+        (
+            ScalingMode::Gameplay,
+            [1920.0, 1080.0],
+            [0.0; 2],
+            [480.0, 270.0],
+        ),
+    ] {
+        let (link, _taken) = crate::settings::saver::detached(1);
+        let mut shell = shell_with(link);
+        let mut settings = shell.state.settings().clone();
+        settings.scaling = Scaling {
+            mode,
+            width: 0.5,
+            height: 0.5,
+            x: 0.5,
+            y: 0.5,
+            ..Scaling::default()
+        };
+        shell.scaling.follow(&settings.scaling, false, 0, 100);
+        shell.surface.store(size(1920, 1080), Ordering::Relaxed);
+        shell.follow_surface();
+        assert_eq!(shell.state.size, screens, "{mode:?}");
+        assert_eq!((shell.area_origin, shell.play_origin), (area, play));
+        // Minimised, the last layout stays.
+        shell.surface.store(0, Ordering::Relaxed);
+        shell.follow_surface();
+        assert_eq!(shell.state.size, screens);
     }
 }
 
@@ -1732,22 +1784,31 @@ fn the_skin_keys_do_nothing_with_one_skin() {
 }
 
 #[test]
-fn the_skin_toast_names_the_skin_and_follows_its_setting() {
+fn the_window_of_a_skin_change_names_the_skin_and_follows_its_setting() {
     let (mut s, mut snap) = with_skins(&["A", "B"]);
+    s.localizer = Some(Arc::new(slam_ui::i18n::Localizer::builtin().unwrap()));
     skin_key(&mut s, &mut snap, KEY_RIGHT, LATER);
-    assert!(snap.toast.visible && snap.toast.dynamic);
-    assert_eq!(snap.toast.variant, crate::import::TOAST_SKIN);
-    assert_eq!(&*snap.toast_text.text, "A");
-    let key = snap.toast_text.key;
+    assert!(!snap.toast.visible, "no notification");
+    assert_eq!(&*snap.skin_osd.words.name, "A");
+    let title = snap
+        .skin_osd
+        .words
+        .title
+        .replace(['\u{2068}', '\u{2069}'], "");
+    assert_eq!(title, "SKIN · 2 OF 3");
+    assert!(snap.skin_osd.words.neighbours.contains('B'));
+    // Several presses: only the last one shows.
     skin_key(&mut s, &mut snap, KEY_RIGHT, LATER + 1);
-    assert_eq!(&*snap.toast_text.text, "B");
-    assert_ne!(snap.toast_text.key, key);
+    skin_key(&mut s, &mut snap, KEY_RIGHT, LATER + 2);
+    skin_key(&mut s, &mut snap, KEY_LEFT, LATER + 3);
+    assert_eq!(&*snap.skin_osd.words.name, "B");
+    assert_eq!(snap.skin_osd.step, -1);
 
     let (mut s, mut snap) = with_skins(&["A", "B"]);
     s.settings.skin.hotkey_toast = false;
     skin_key(&mut s, &mut snap, KEY_RIGHT, LATER);
     assert_eq!(s.settings().skin.name.as_deref(), Some("A"));
-    assert!(!snap.toast.visible);
+    assert_eq!(snap.skin_osd.pressed_ns, None);
 }
 
 #[test]
@@ -2089,7 +2150,7 @@ fn the_list_has_the_button_and_the_page_has_the_bindings() {
     assert!(on_page.contains(&Row::ScreenshotKey) && on_page.contains(&Row::ResetKeys));
     // The summary counts the actions (a line of two plates is one).
     let labels = settings_screen(&s).dynamic_labels();
-    assert_eq!(&*labels[Row::KeyBindings as usize], "15 actions");
+    assert_eq!(&*labels[Row::KeyBindings as usize], "16 actions");
 }
 
 #[test]
@@ -2132,7 +2193,7 @@ fn a_shared_key_is_marked_and_unbinding_there_takes_it_from_the_other_action() {
     let labels = settings_screen(&s).dynamic_labels();
     assert_eq!(
         &*labels[Row::KeyBindings as usize],
-        "15 actions \u{b7} \n1 conflict"
+        "16 actions \u{b7} \n1 conflict"
     );
     s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
     focus_page_row(&mut s, &mut snap, Row::ToggleFpsKey);
@@ -2168,7 +2229,7 @@ fn a_shared_key_is_marked_and_unbinding_there_takes_it_from_the_other_action() {
     assert!(screen.key_conflict(Row::ToggleFpsKey as usize).is_empty());
     assert_eq!(
         &*screen.dynamic_labels()[Row::KeyBindings as usize],
-        "15 actions"
+        "16 actions"
     );
 }
 
@@ -2583,4 +2644,37 @@ fn the_list_stays_where_it_was_as_the_panel_closes() {
     assert!(!s.settings_open());
     s.tick(2 * LATER + PANEL_NS / 2, &[], &mut snap);
     assert_eq!(snap.panel.as_ref().unwrap().settings.scroll, scroll);
+}
+
+#[test]
+fn the_key_hints_follow_the_screen_and_the_bound_key() {
+    use slam_ui::key_hints::HintContext;
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    s.tick(LATER, &[], &mut snap);
+    assert_eq!(
+        snap.hints.context,
+        Some(HintContext::MenuClosed { hold: true })
+    );
+    assert_eq!(&*snap.hints.settings_key, "Ctrl+O");
+    s.settings.hotkeys.toggle_settings = None;
+    s.tick(LATER + 1, &[], &mut snap);
+    assert!(snap.hints.settings_key.is_empty());
+    s.open_settings(LATER + 2);
+    s.tick(LATER + 3, &[], &mut snap);
+    assert_eq!(snap.hints.context, None, "the panel lies over the menu");
+}
+
+#[test]
+fn shift_and_tab_walk_the_sections_back() {
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    opened(&mut s, &mut snap);
+    let section = |s: &ShellState| settings_screen(s).section();
+    let start = section(&s);
+    s.tick(LATER, &[key(KEY_TAB), key(KEY_TAB)], &mut snap);
+    let ahead = section(&s);
+    assert!(ahead > start);
+    s.tick(LATER + 1, &[key(KEY_LSHIFT), key(KEY_TAB)], &mut snap);
+    assert_eq!(section(&s), ahead - 1);
 }

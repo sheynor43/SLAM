@@ -18,16 +18,31 @@ pub enum ColourScheme {
     /// SLAM's violet (ADR-0210); the default for new profiles.
     #[default]
     Slam,
+    // The palettes known from editors and desktops, with their own text colour.
+    Gruvbox,
+    TokyoNight,
+    Catppuccin,
+    Nord,
+    Dracula,
+    RosePine,
+    Everforest,
 }
 
 impl ColourScheme {
-    pub const ALL: [ColourScheme; 6] = [
+    pub const ALL: [ColourScheme; 13] = [
         ColourScheme::Slam,
         ColourScheme::Pink,
         ColourScheme::Blue,
         ColourScheme::Green,
         ColourScheme::Orange,
         ColourScheme::Mono,
+        ColourScheme::Gruvbox,
+        ColourScheme::TokyoNight,
+        ColourScheme::Catppuccin,
+        ColourScheme::Nord,
+        ColourScheme::Dracula,
+        ColourScheme::RosePine,
+        ColourScheme::Everforest,
     ];
 
     /// The name in settings files.
@@ -39,6 +54,13 @@ impl ColourScheme {
             ColourScheme::Orange => "orange",
             ColourScheme::Mono => "mono",
             ColourScheme::Slam => "slam",
+            ColourScheme::Gruvbox => "gruvbox",
+            ColourScheme::TokyoNight => "tokyo_night",
+            ColourScheme::Catppuccin => "catppuccin",
+            ColourScheme::Nord => "nord",
+            ColourScheme::Dracula => "dracula",
+            ColourScheme::RosePine => "rose_pine",
+            ColourScheme::Everforest => "everforest",
         }
     }
 
@@ -55,6 +77,13 @@ impl ColourScheme {
             ColourScheme::Orange => "settings-general-colour-scheme-orange",
             ColourScheme::Mono => "settings-general-colour-scheme-mono",
             ColourScheme::Slam => "settings-general-colour-scheme-slam",
+            ColourScheme::Gruvbox => "settings-general-colour-scheme-gruvbox",
+            ColourScheme::TokyoNight => "settings-general-colour-scheme-tokyo-night",
+            ColourScheme::Catppuccin => "settings-general-colour-scheme-catppuccin",
+            ColourScheme::Nord => "settings-general-colour-scheme-nord",
+            ColourScheme::Dracula => "settings-general-colour-scheme-dracula",
+            ColourScheme::RosePine => "settings-general-colour-scheme-rose-pine",
+            ColourScheme::Everforest => "settings-general-colour-scheme-everforest",
         }
     }
 
@@ -127,6 +156,97 @@ impl ColourScheme {
                 control_accent: hex(0xffffff),
                 highlight: hex(0xff9a5c),
             },
+            ColourScheme::Gruvbox => Palette {
+                bg: [
+                    hex(0x1d2021),
+                    hex(0x242423),
+                    hex(0x2e2c2a),
+                    hex(0x3c3836),
+                    hex(0x504945),
+                ],
+                primary: hex(0xfe8019),
+                primary_light: hex(0xffc48a),
+                control_accent: hex(0x8ec07c),
+                highlight: hex(0xfabd2f),
+            },
+            ColourScheme::TokyoNight => Palette {
+                bg: [
+                    hex(0x16161e),
+                    hex(0x1a1b26),
+                    hex(0x1f2335),
+                    hex(0x292e42),
+                    hex(0x3b4261),
+                ],
+                primary: hex(0x7aa2f7),
+                primary_light: hex(0xbccffb),
+                control_accent: hex(0xbb9af7),
+                highlight: hex(0xff9e64),
+            },
+            ColourScheme::Catppuccin => Palette {
+                bg: [
+                    hex(0x11111b),
+                    hex(0x181825),
+                    hex(0x1e1e2e),
+                    hex(0x313244),
+                    hex(0x45475a),
+                ],
+                primary: hex(0xcba6f7),
+                primary_light: hex(0xe5d3fb),
+                control_accent: hex(0xf5c2e7),
+                highlight: hex(0xfab387),
+            },
+            ColourScheme::Nord => Palette {
+                bg: [
+                    hex(0x242933),
+                    hex(0x2a2f3a),
+                    hex(0x323846),
+                    hex(0x3b4252),
+                    hex(0x4c566a),
+                ],
+                primary: hex(0x88c0d0),
+                primary_light: hex(0xc4e0e8),
+                control_accent: hex(0xb48ead),
+                highlight: hex(0xebcb8b),
+            },
+            ColourScheme::Dracula => Palette {
+                bg: [
+                    hex(0x191a21),
+                    hex(0x21222c),
+                    hex(0x282a36),
+                    hex(0x343746),
+                    hex(0x44475a),
+                ],
+                primary: hex(0xbd93f9),
+                primary_light: hex(0xdec9fc),
+                control_accent: hex(0xff79c6),
+                highlight: hex(0xffb86c),
+            },
+            ColourScheme::RosePine => Palette {
+                bg: [
+                    hex(0x191724),
+                    hex(0x1f1d2e),
+                    hex(0x26233a),
+                    hex(0x322e49),
+                    hex(0x403d52),
+                ],
+                primary: hex(0xc4a7e7),
+                primary_light: hex(0xe1d3f3),
+                control_accent: hex(0xebbcba),
+                highlight: hex(0xf6c177),
+            },
+            ColourScheme::Everforest => Palette {
+                bg: [
+                    hex(0x232a2e),
+                    hex(0x272e33),
+                    hex(0x2e383c),
+                    hex(0x374145),
+                    hex(0x465258),
+                ],
+                primary: hex(0xa7c080),
+                primary_light: hex(0xd3dfbf),
+                control_accent: hex(0x7fbbb3),
+                highlight: hex(0xe69875),
+            },
             // ADR-0210: violet with its light shade, pink for the controls, coral for matches.
             ColourScheme::Slam => Palette {
                 bg: [
@@ -142,6 +262,20 @@ impl ColourScheme {
                 highlight: hex(0xff9a5c),
             },
         }
+    }
+
+    /// The colour of the texts: white in SLAM's own schemes, the palette's in the known ones.
+    fn text(self) -> Option<Color> {
+        Some(match self {
+            ColourScheme::Gruvbox => hex(0xfbf1c7),
+            ColourScheme::TokyoNight => hex(0xd3daf8),
+            ColourScheme::Catppuccin => hex(0xcdd6f4),
+            ColourScheme::Nord => hex(0xeceff4),
+            ColourScheme::Dracula => hex(0xf8f8f2),
+            ColourScheme::RosePine => hex(0xe0def4),
+            ColourScheme::Everforest => hex(0xe6dcc2),
+            _ => return None,
+        })
     }
 
     /// The main menu's buttons (play, settings, exit), after lazer's purple, grey and pink
@@ -505,7 +639,6 @@ pub struct SongMock {
     pub difficulty_name_top: f32,
     pub difficulty_stars_left: f32,
     pub difficulty_stars_top: f32,
-    pub difficulty_pp_top: f32,
     pub difficulty_pp_right: f32,
     pub difficulty_pill_top: f32,
     pub difficulty_pill_right: f32,
@@ -519,8 +652,6 @@ pub struct SongMock {
     pub chip_pad_y: f32,
     pub tab_gap: f32,
     pub tab_pad: f32,
-    pub tab_inset: f32,
-    pub tab_radius: f32,
     pub tab_item_radius: f32,
     /// A score row: its padding, radius, the gap after the tile, the mods badge's gap,
     /// padding and radius, the gap between the figures and the gap before the words.
@@ -531,8 +662,6 @@ pub struct SongMock {
     pub score_badge_pad: f32,
     pub score_badge_pad_y: f32,
     pub score_badge_radius: f32,
-    pub score_figures_gap: f32,
-    pub score_words_gap: f32,
     /// The footer's key chips' radius and the Mods count badge's.
     pub chip_radius: f32,
     pub count_radius: f32,
@@ -565,6 +694,54 @@ pub struct SongMock {
     pub footer_back_width: f32,
     pub footer_action_width: f32,
     pub footer_mods_width: f32,
+    /// A score card (ADR-0237): the padding before the place number, the number's column
+    /// and size, the rank letter's size and its tile's radius, and the gap between the tabs
+    /// and the first card.
+    pub score_pad_left: f32,
+    pub score_place: f32,
+    pub score_place_font: f32,
+    pub score_rank_font: f32,
+    pub score_tile_radius: f32,
+    pub scores_list_gap: f32,
+    /// The shadow of a score card under the pointer.
+    pub shadow_row: Shadow,
+    /// An open filter list: a row's height, the gap under its box, the padding round the
+    /// rows, the card's and a row's radius, a row's side padding, the icon, the gap after
+    /// it, the check mark, the text size and the card's shadow.
+    pub list_pitch: f32,
+    pub list_gap: f32,
+    pub list_pad: f32,
+    pub list_radius: f32,
+    pub list_row_radius: f32,
+    pub list_row_pad: f32,
+    pub list_icon: f32,
+    pub list_icon_gap: f32,
+    pub list_check: f32,
+    pub list_font: f32,
+    pub shadow_list: Shadow,
+    /// The menu of a listed score: its width (its rows are the filter lists').
+    pub score_menu_width: f32,
+    /// The card that comes up beside a listed score: the wait before it (a delay, not
+    /// motion), its width, padding, radius and gap from the row, the rank's tile, the gap
+    /// under the header, between boxes and above the mods' line, that line's height, a
+    /// box's padding, the text sizes and the shadow.
+    pub score_card_delay_ms: f32,
+    pub score_card_width: f32,
+    pub score_card_pad: f32,
+    pub score_card_radius: f32,
+    pub score_card_gap: f32,
+    pub score_card_tile: f32,
+    pub score_card_head_gap: f32,
+    pub score_card_box_gap: f32,
+    pub score_card_mods_gap: f32,
+    pub score_card_mods_height: f32,
+    pub score_card_box_pad_x: f32,
+    pub score_card_box_pad_y: f32,
+    pub score_card_score_font: f32,
+    pub score_card_pp_font: f32,
+    pub score_card_caption_font: f32,
+    pub score_card_value_font: f32,
+    pub shadow_card_hover: Shadow,
 }
 
 impl SongMock {
@@ -676,16 +853,16 @@ impl SongMock {
         info_diff_font: typography::BASE,
         info_mapper_font: typography::SM,
         scores_gap: units(16.0),
-        scores_pad_x: units(16.0),
+        scores_pad_x: units(14.0),
         scores_pad_top: units(14.0),
-        scores_pad_bottom: units(10.0),
-        scores_tab_height: units(34.0),
-        score_row: units(64.0),
-        score_row_gap: units(8.0),
+        scores_pad_bottom: units(14.0),
+        scores_tab_height: units(31.5),
+        score_row: units(58.0),
+        score_row_gap: units(6.0),
         score_rank: units(40.0),
         score_name_font: typography::BASE,
         score_sub_font: typography::SM,
-        score_points_font: typography::LG,
+        score_points_font: units(17.0),
         score_pp_font: typography::SM,
         mod_badge_font: typography::XS,
         shadow_card: Shadow::px(22.0, 8.0, 0.45),
@@ -717,7 +894,6 @@ impl SongMock {
         difficulty_name_top: units(7.0),
         difficulty_stars_left: units(32.0),
         difficulty_stars_top: units(33.0),
-        difficulty_pp_top: units(17.0),
         difficulty_pp_right: units(230.0),
         difficulty_pill_top: units(15.0),
         difficulty_pill_right: units(150.0),
@@ -727,19 +903,15 @@ impl SongMock {
         chip_label_gap: units(6.0),
         chip_pad_y: units(10.0),
         tab_gap: units(4.0),
-        tab_pad: units(14.0),
-        tab_inset: units(3.0),
-        tab_radius: units(9.0),
-        tab_item_radius: units(7.0),
-        score_pad: units(8.0),
-        score_radius: units(10.0),
-        score_gap: units(12.0),
+        tab_pad: units(13.0),
+        tab_item_radius: units(8.0),
+        score_pad: units(14.0),
+        score_radius: units(11.0),
+        score_gap: units(13.0),
         score_badge_gap: units(6.0),
         score_badge_pad: units(5.0),
         score_badge_pad_y: units(1.0),
         score_badge_radius: units(4.0),
-        score_figures_gap: units(10.0),
-        score_words_gap: units(4.0),
         chip_radius: units(4.0),
         count_radius: units(6.0),
         range_gap: units(4.0),
@@ -763,6 +935,42 @@ impl SongMock {
         footer_back_width: units(72.0),
         footer_action_width: units(130.0),
         footer_mods_width: units(138.0),
+        score_pad_left: units(9.0),
+        score_place: units(16.0),
+        score_place_font: units(13.0),
+        score_rank_font: units(17.6),
+        score_tile_radius: units(9.0),
+        scores_list_gap: units(10.0),
+        shadow_row: Shadow::px(18.0, 6.0, 0.45),
+        list_pitch: units(38.0),
+        list_gap: units(8.0),
+        list_pad: units(6.0),
+        list_radius: units(12.0),
+        list_row_radius: units(8.0),
+        list_row_pad: units(12.0),
+        list_icon: units(17.0),
+        list_icon_gap: units(11.0),
+        list_check: units(16.0),
+        list_font: units(14.5),
+        shadow_list: Shadow::px(36.0, 14.0, 0.6),
+        score_menu_width: units(270.0),
+        score_card_delay_ms: 200.0,
+        score_card_width: units(400.0),
+        score_card_pad: units(16.0),
+        score_card_radius: units(16.0),
+        score_card_gap: units(14.0),
+        score_card_tile: units(52.0),
+        score_card_head_gap: units(14.0),
+        score_card_box_gap: units(7.0),
+        score_card_mods_gap: units(13.0),
+        score_card_mods_height: units(19.0),
+        score_card_box_pad_x: units(10.0),
+        score_card_box_pad_y: units(8.0),
+        score_card_score_font: units(18.0),
+        score_card_pp_font: units(20.0),
+        score_card_caption_font: units(11.5),
+        score_card_value_font: units(16.0),
+        shadow_card_hover: Shadow::px(50.0, 20.0, 0.65),
     };
 }
 
@@ -814,11 +1022,9 @@ pub struct ModMock {
     /// sizes of the acronym, name, description, multiplier and reason.
     pub tile_radius: f32,
     pub tile_pad_x: f32,
-    pub tile_pad_y: f32,
     pub tile_square: f32,
     pub tile_square_radius: f32,
     pub tile_text_gap: f32,
-    pub tile_row_gap: f32,
     pub tile_gap: f32,
     pub tile_acronym_font: f32,
     pub tile_name_font: f32,
@@ -827,16 +1033,11 @@ pub struct ModMock {
     pub tile_reason_font: f32,
     /// The room the multiplier takes right of the name, and most lines a description
     /// wraps to.
-    pub tile_multiplier_room: f32,
-    pub tile_desc_lines: usize,
     /// The hotkey badge in the tile's corner: font, its inset from the corner, and the room
     /// it takes from the description's last line.
     pub hotkey_font: f32,
-    pub hotkey_inset: f32,
-    pub hotkey_room: f32,
     /// The gear of a mod with settings, in the tile's top right corner.
     pub gear_size: f32,
-    pub gear_inset: f32,
     /// A preset row: height, the gap between rows, the name's and the chips' sizes; the
     /// "save" row's height.
     pub preset_height: f32,
@@ -875,63 +1076,76 @@ pub struct ModMock {
     pub bar_gap: f32,
     pub bar_font: f32,
     pub bar_key_font: f32,
+    /// A tile's height, one line, and the height of its acronym square.
+    pub tile_height: f32,
+    pub tile_square_height: f32,
+    /// A column of more than [`ModMock::WIDE_ABOVE`] mods: its width with its tiles two
+    /// side by side, and the gap between them.
+    pub column_wide: f32,
+    pub cell_gap: f32,
+    /// The room left of the gear for the multiplier and the hotkey badge.
+    pub tile_multiplier_width: f32,
+    pub tile_key_width: f32,
+    /// The panel's top corners.
+    pub panel_radius: f32,
+    /// The tooltip of a tile: width, padding, gap between its texts and the gap from the
+    /// tile.
+    pub tip_width: f32,
+    pub tip_pad: f32,
+    pub tip_gap: f32,
 }
 
 impl ModMock {
+    /// A column of more mods than this is laid out two tiles wide, where there is room.
+    pub const WIDE_ABOVE: usize = 4;
+
     pub const DEFAULT: ModMock = ModMock {
         top: units(150.0),
-        margin: units(40.0),
-        bottom: units(20.0),
-        title_top: units(22.0),
-        title_height: units(60.0),
-        title_font: units(30.0),
-        title_gap: units(18.0),
-        search_width: units(360.0),
-        search_height: units(44.0),
-        search_radius: units(11.0),
-        effect_height: units(54.0),
-        effect_radius: units(11.0),
-        effect_pad: units(12.0),
-        effect_gap: units(10.0),
-        effect_caption_font: units(13.0),
-        effect_value_font: units(17.0),
-        columns_top: units(104.0),
-        preset_width: units(230.0),
-        column_max: units(420.0),
+        margin: units(34.0),
+        bottom: units(16.0),
+        title_top: units(20.0),
+        title_height: units(40.0),
+        title_font: units(24.0),
+        title_gap: units(12.0),
+        search_width: units(300.0),
+        search_height: units(40.0),
+        search_radius: units(10.0),
+        effect_height: units(46.0),
+        effect_radius: units(9.0),
+        effect_pad: units(13.0),
+        effect_gap: units(7.0),
+        effect_caption_font: units(11.5),
+        effect_value_font: units(15.5),
+        columns_top: units(76.0),
+        preset_width: units(210.0),
+        column_max: units(330.0),
         column_min: units(240.0),
-        column_gap: units(16.0),
-        column_radius: units(16.0),
-        column_bar: units(4.0),
-        column_header: units(48.0),
-        column_font: units(15.0),
-        column_pad: units(8.0),
-        column_pad_top: units(4.0),
-        column_pad_bottom: units(10.0),
-        tile_radius: units(12.0),
-        tile_pad_x: units(12.0),
-        tile_pad_y: units(10.0),
-        tile_square: units(46.0),
-        tile_square_radius: units(11.0),
-        tile_text_gap: units(12.0),
-        tile_row_gap: units(4.0),
+        column_gap: units(14.0),
+        column_radius: units(10.0),
+        column_bar: units(3.0),
+        column_header: units(35.0),
+        column_font: units(14.0),
+        column_pad: units(0.0),
+        column_pad_top: units(0.0),
+        column_pad_bottom: units(0.0),
+        tile_radius: units(10.0),
+        tile_pad_x: units(8.0),
+        tile_square: units(36.0),
+        tile_square_radius: units(8.0),
+        tile_text_gap: units(11.0),
         tile_gap: units(6.0),
-        tile_acronym_font: units(16.0),
-        tile_name_font: units(15.5),
+        tile_acronym_font: units(13.5),
+        tile_name_font: units(14.5),
         tile_desc_font: units(12.5),
         tile_multiplier_font: units(12.5),
         tile_reason_font: units(11.5),
-        tile_multiplier_room: units(48.0),
-        tile_desc_lines: 3,
         hotkey_font: units(11.0),
-        hotkey_inset: units(9.0),
-        hotkey_room: units(22.0),
-        gear_size: units(28.0),
-        gear_inset: units(8.0),
+        gear_size: units(24.0),
         preset_height: units(44.0),
         preset_gap: units(6.0),
         preset_font: units(14.5),
         preset_chip_font: units(10.5),
-        preset_save_height: units(38.0),
+        preset_save_height: units(50.0),
         preset_skin_line: units(18.0),
         preset_skin_font: units(12.5),
         form_pad: units(10.0),
@@ -950,11 +1164,21 @@ impl ModMock {
         setting_line_height: units(36.0),
         setting_font: units(13.5),
         setting_toggle: [units(40.0), units(22.0)],
-        bar_height: units(48.0),
+        bar_height: units(37.0),
         bar_pad: units(16.0),
-        bar_gap: units(10.0),
-        bar_font: units(15.5),
+        bar_gap: units(9.0),
+        bar_font: units(14.0),
         bar_key_font: units(11.0),
+        tile_height: units(50.0),
+        tile_square_height: units(34.0),
+        column_wide: units(560.0),
+        cell_gap: units(8.0),
+        tile_multiplier_width: units(36.0),
+        tile_key_width: units(18.0),
+        panel_radius: units(22.0),
+        tip_width: units(300.0),
+        tip_pad: units(12.0),
+        tip_gap: units(6.0),
     };
 }
 
@@ -1346,6 +1570,10 @@ pub struct Theme {
     pub toggle_stretch: f32,
     pub row_fade_ms: f32,
     pub changed_dot_ms: f32,
+    /// A status badge or a button's text giving way to a new one, and one turn of the icon of
+    /// a button whose work is under way.
+    pub status_change_ms: f32,
+    pub busy_turn_ms: f32,
     /// The result counts on the settings strip's icons: they pop in over `settings_badge_ms`
     /// from `settings_badge_from` of their size (1 when reduced: a fade only), bump by
     /// `settings_badge_bump` of it when the count changes, and fade out when the search ends.
@@ -1454,6 +1682,12 @@ pub struct Theme {
     pub settings_dim_fill: Color,
     /// How long the settings panel slides in or out, in milliseconds.
     pub settings_panel_ms: f32,
+    /// How far the head's lines and the section icons trail the panel as it opens, each a
+    /// little after the one before it, in reference pixels, and that delay, ms.
+    pub settings_trail: f32,
+    pub settings_trail_stagger_ms: f32,
+    /// How long the exit hold's window fades in, ms (ADR-0245).
+    pub exit_fade_ms: f32,
     /// The song select's footer bar (ADR-0175): its height, fill, the buttons' height share
     /// (of the bar), their widths (back and reset, mods, a preset, the pin), the gap between
     /// them, and how long the bar takes to slide in.
@@ -1818,6 +2052,72 @@ pub struct Theme {
     pub volume_spark_speed: f32,
     pub volume_spark_size: f32,
     pub volume_sparks: u32,
+    /// The quick settings of the screen before play. A card folds and unfolds over
+    /// `loader_fold_ms`, each of its rows fading in `loader_fold_stagger` of the way after
+    /// the one above. A card not pointed at is `loader_card_idle`, and turns into its full
+    /// fill over `loader_card_fade_ms`. The line saying that the start is paused fades
+    /// over `loader_held_fade_ms`; after what held the start is left, play waits
+    /// `loader_resume_ms` more (lazer's 500 ms before it pushes the player).
+    pub loader_fold_ms: f32,
+    pub loader_fold_stagger: f32,
+    pub loader_card_idle: Color,
+    pub loader_card_fade_ms: f32,
+    pub loader_held_fade_ms: f32,
+    pub loader_resume_ms: f32,
+    /// The offset card's button under the beatmap offset, `loader_offset_gap` below the
+    /// slider and `loader_offset_button` tall, its line `loader_offset_line` a line; the
+    /// wheel scrolls a column that does not fit by `loader_scroll_step`. Points.
+    pub loader_offset_gap: f32,
+    pub loader_offset_button: f32,
+    pub loader_offset_line: f32,
+    pub loader_scroll_step: f32,
+    /// The window of a skin change ([`crate::skin_osd`]): it fades in over
+    /// `skin_osd_in_ms` rising `skin_osd_rise`, stays `skin_osd_hold_ms` from the last
+    /// press and goes over `skin_osd_out_ms`; a new name takes the old one's place over
+    /// `skin_osd_slide_ms`, and the approach circle closes once per
+    /// `skin_osd_approach_ms`. `skin_osd_width` by `skin_osd_height` points, more when its
+    /// names wrap, corners `skin_osd_radius`, filled with the card's background at
+    /// `skin_osd_alpha`.
+    pub skin_osd_in_ms: f32,
+    pub skin_osd_hold_ms: f32,
+    pub skin_osd_out_ms: f32,
+    pub skin_osd_slide_ms: f32,
+    pub skin_osd_approach_ms: f32,
+    pub skin_osd_rise: f32,
+    pub skin_osd_width: f32,
+    pub skin_osd_height: f32,
+    pub skin_osd_radius: f32,
+    pub skin_osd_alpha: f32,
+    pub skin_osd_name_size: f32,
+    /// The main menu's tile of links: a link has `menu_links_period_ms`, the next takes
+    /// its place over `menu_links_slide_ms`; under the pointer the tile lifts
+    /// `menu_links_lift` over `menu_links_hover_ms`, and its faint logo goes round once
+    /// per `menu_links_drift_ms`.
+    pub menu_links_period_ms: f32,
+    pub menu_links_slide_ms: f32,
+    pub menu_links_hover_ms: f32,
+    pub menu_links_drift_ms: f32,
+    pub menu_links_lift: f32,
+    /// The line of key hints fades in over this when what it says changes.
+    pub key_hints_fade_ms: f32,
+    /// The mod panel's motion: the effect chips' numbers counting to new values and their
+    /// pulse, and the settings under a tile opening and closing.
+    pub mod_effect_ms: f32,
+    pub mod_effect_pulse_ms: f32,
+    pub mod_settings_ms: f32,
+    /// How far below its place a block of the mod panel starts its rise, reference units.
+    pub mod_wave_rise: f32,
+    /// The notices (the toast and the notification centre): the detail and the faint inks,
+    /// the soft shadows of the toast, the centre's cards and its panel, and the change of
+    /// category.
+    pub notice_detail: Color,
+    pub notice_faint: Color,
+    pub notice_toast_shadow: Shadow,
+    pub notice_card_shadow: Shadow,
+    pub notice_panel_shadow: Shadow,
+    pub notification_switch_ms: f32,
+    /// The practice bar's way between its line and the whole bar (ADR-0262).
+    pub practice_bar_ms: f32,
 }
 
 /// The extras of SLAM's menu cursor, each switched in the settings (ADR-0136).
@@ -2057,13 +2357,8 @@ impl Theme {
             // A step lighter than the idle fill, not the accent: the accent is the selected
             // button's wash and outline (ADR-0136).
             button_hover_fill: alpha(lighter(p.raised(), 0.10), 0.85),
-            text: Color::WHITE,
-            disabled_text: Color {
-                r: 1.0,
-                g: 1.0,
-                b: 1.0,
-                a: 0.35,
-            },
+            text: scheme.text().unwrap_or(Color::WHITE),
+            disabled_text: alpha(scheme.text().unwrap_or(Color::WHITE), 0.35),
             reference_height: REFERENCE_HEIGHT,
             font_weight: typography::BODY,
             heading_weight: typography::STRONG,
@@ -2074,7 +2369,7 @@ impl Theme {
             erase_pop: 3.0,
             caret: Color {
                 a: 0.6,
-                ..Color::WHITE
+                ..scheme.text().unwrap_or(Color::WHITE)
             },
             caret_width: 1.25,
             caret_height: 0.8,
@@ -2225,27 +2520,27 @@ impl Theme {
             results_hover_ms: 100.0,
             results_scroll_ms: 200.0,
             song_footer_away_ms: 250.0,
-            toast_width: 300.0,
-            toast_height: 84.0,
-            toast_pad: 18.0,
+            toast_width: typography::units(372.0 * typography::NOTICE_SCALE),
+            toast_height: typography::units(56.0 * typography::NOTICE_SCALE),
+            toast_pad: typography::units(14.0 * typography::NOTICE_SCALE),
             toast_transition_distance: 34.0 * 768.0 / 1080.0,
-            toast_strip: 4.0 * 768.0 / 1080.0,
+            toast_strip: typography::units(3.0 * typography::NOTICE_SCALE),
             toast_in_ms: 280.0,
             toast_out_ms: 220.0,
             toast_return_ms: 180.0,
             toast_show_ms: 5000.0,
-            toast_action_width: 144.0,
-            toast_action_height: 42.0,
-            toast_action_gap: 16.0,
-            toast_icon: 24.0,
+            toast_action_width: typography::units(110.0 * typography::NOTICE_SCALE),
+            toast_action_height: typography::units(30.0 * typography::NOTICE_SCALE),
+            toast_action_gap: typography::units(12.0 * typography::NOTICE_SCALE),
+            toast_icon: typography::units(20.0 * typography::NOTICE_SCALE),
             toast_action_fill: alpha(p.bg[3], 1.0),
             toast_action_hover_fill: alpha(lighter(p.bg[3], 0.12), 1.0),
             mod_tile_active_darken: 1.2,
             mod_panel_in_ms: 400.0,
             mod_panel_out_ms: 200.0,
             mod_column_stagger_ms: 30.0,
-            mod_wave_ms: 180.0,
-            mod_wave_stagger_ms: 18.0,
+            mod_wave_ms: 320.0,
+            mod_wave_stagger_ms: 40.0,
             mod_panel_distance: 700.0,
             results_margin: 24.0,
             results_title_size: typography::XXXL,
@@ -2290,11 +2585,20 @@ impl Theme {
             toggle_stretch: 0.35,
             row_fade_ms: 120.0,
             changed_dot_ms: 150.0,
+            status_change_ms: 320.0,
+            busy_turn_ms: 850.0,
             settings_badge_ms: 220.0,
             settings_badge_from: 0.6,
             settings_badge_bump: 0.25,
             notification_badge_pulse_ms: 1600.0,
             notification_badge_pulse_depth: 0.32,
+            notice_detail: hex(0xa79db3),
+            notice_faint: hex(0x756b82),
+            notice_toast_shadow: Shadow::px(28.0, 10.0, 0.5),
+            notice_card_shadow: Shadow::px(14.0, 4.0, 0.35),
+            notice_panel_shadow: Shadow::px(60.0, 0.0, 0.5),
+            notification_switch_ms: 220.0,
+            practice_bar_ms: 220.0,
             slider_grab_ms: 120.0,
             slider_chip_delay_ms: 80.0,
             slider_chip_ms: 250.0,
@@ -2339,7 +2643,8 @@ impl Theme {
             settings_subtitle_size: typography::BASE,
             settings_search_size: typography::BASE,
             settings_section_icon: 32.0,
-            settings_button_height: 54.0,
+            // 50 px at 1080p in the settings panel; its fields are 46.
+            settings_button_height: 43.3,
             settings_panel_width: 560.0,
             settings_screen_shift: 0.05,
             settings_panel_fill: alpha(p.background(), 0.9),
@@ -2349,7 +2654,10 @@ impl Theme {
                 b: 0.0,
                 a: 0.5,
             },
-            settings_panel_ms: 250.0,
+            settings_panel_ms: 420.0,
+            settings_trail: 44.0,
+            settings_trail_stagger_ms: 28.0,
+            exit_fade_ms: 250.0,
             footer_height: 50.0,
             footer_fill: Color {
                 r: 0.04,
@@ -2598,6 +2906,40 @@ impl Theme {
             volume_spark_speed: 150.0,
             volume_spark_size: 4.0,
             volume_sparks: 12,
+            loader_fold_ms: 250.0,
+            loader_fold_stagger: 0.1,
+            loader_card_idle: Color {
+                a: 0.45,
+                ..Color::rgb(0.0, 0.0, 0.0)
+            },
+            loader_card_fade_ms: 300.0,
+            loader_held_fade_ms: 200.0,
+            loader_resume_ms: 500.0,
+            loader_offset_gap: 4.0,
+            loader_offset_button: 26.0,
+            loader_offset_line: 17.0,
+            loader_scroll_step: 48.0,
+            skin_osd_in_ms: 300.0,
+            skin_osd_hold_ms: 1500.0,
+            skin_osd_out_ms: 700.0,
+            skin_osd_slide_ms: 250.0,
+            skin_osd_approach_ms: 900.0,
+            skin_osd_rise: typography::units(14.0),
+            skin_osd_width: typography::units(460.0),
+            skin_osd_height: typography::units(150.0),
+            skin_osd_radius: typography::units(20.0),
+            skin_osd_alpha: 1.0,
+            skin_osd_name_size: typography::units(24.0),
+            menu_links_period_ms: 8000.0,
+            menu_links_slide_ms: 500.0,
+            menu_links_hover_ms: 220.0,
+            menu_links_drift_ms: 14_000.0,
+            menu_links_lift: typography::units(5.0),
+            key_hints_fade_ms: 200.0,
+            mod_effect_ms: 420.0,
+            mod_effect_pulse_ms: 420.0,
+            mod_settings_ms: 240.0,
+            mod_wave_rise: 40.0,
         }
     }
 
@@ -2686,6 +3028,8 @@ impl Theme {
             mod_panel_out_ms,
             mod_column_stagger_ms,
             settings_panel_ms,
+            settings_trail_stagger_ms,
+            exit_fade_ms,
             footer_slide_ms,
             footer_hover_ms,
             footer_press_ms,
@@ -2720,6 +3064,15 @@ impl Theme {
             loader_column_ms,
             loader_out_ms,
             loader_arc_fade_ms,
+            loader_fold_ms,
+            loader_card_fade_ms,
+            loader_held_fade_ms,
+            skin_osd_in_ms,
+            skin_osd_out_ms,
+            skin_osd_slide_ms,
+            menu_links_slide_ms,
+            menu_links_hover_ms,
+            key_hints_fade_ms,
             volume_in_ms,
             volume_out_ms,
             volume_value_ms,
@@ -2749,8 +3102,12 @@ impl Theme {
             toggle_ms,
             row_fade_ms,
             changed_dot_ms,
+            status_change_ms,
+            busy_turn_ms,
             settings_badge_ms,
             notification_badge_pulse_ms,
+            notification_switch_ms,
+            practice_bar_ms,
             slider_grab_ms,
             slider_chip_delay_ms,
             slider_chip_ms,
@@ -2764,6 +3121,9 @@ impl Theme {
             hold_cancel_ms,
             tooltip_fade_ms,
             ui_scale_ms,
+            mod_effect_ms,
+            mod_effect_pulse_ms,
+            mod_settings_ms,
         );
         if mode != Animations::Full {
             t.type_slide = 0.0;
@@ -2780,6 +3140,8 @@ impl Theme {
             t.settings_badge_from = 1.0;
             t.settings_badge_bump = 0.0;
             t.settings_wave_rise = 0.0;
+            t.mod_wave_rise = 0.0;
+            t.settings_trail = 0.0;
             t.settings_results_rise = 0.0;
             t.loader_card_from = 1.0;
             t.volume_select_scale = 1.0;
@@ -2954,6 +3316,18 @@ mod tests {
                 luma(theme.primary) < luma(theme.primary_light),
                 "{scheme:?}"
             );
+            // The texts read on every step (WCAG's 4.5 with its rough linear luminance).
+            let linear = |c: Color| {
+                luma(Color {
+                    r: c.r.powf(2.2),
+                    g: c.g.powf(2.2),
+                    b: c.b.powf(2.2),
+                    a: 1.0,
+                })
+            };
+            let contrast = (linear(theme.text) + 0.05) / (linear(theme.bg[4]) + 0.05);
+            assert!(contrast > 4.5, "{scheme:?} {contrast}");
+            assert_eq!(ColourScheme::from_name(scheme.name()), Some(scheme));
             assert_eq!(
                 [theme.success, theme.warning, theme.error, theme.info],
                 [slam.success, slam.warning, slam.error, slam.info]

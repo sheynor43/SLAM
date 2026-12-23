@@ -123,6 +123,8 @@ pub struct PanelGeom {
     /// How many options the open list shows at once: what the window has room for.
     pub options_visible: usize,
     pub scale: f32,
+    /// The remaining space of a departing row, before the next live row.
+    removal_gap: Option<(usize, f32)>,
     /// The active tab, and whether the playlist rows have the "+": what the rows' text
     /// widths depend on.
     pub tab: PanelTab,
@@ -195,6 +197,7 @@ impl PanelGeom {
             options: nothing,
             options_visible: 0,
             scale,
+            removal_gap: None,
             tab: shape.tab,
             add_slot: shape.add_slot,
             detail: shape.detail.map(|(index, _)| index),
@@ -432,6 +435,7 @@ impl PanelGeom {
             detail: self.detail,
             scale: u,
             row_h: self.row_h,
+            removal_gap: self.removal_gap,
             queue_w: (queue.add.x - 4.0 * u - left).max(0.0),
             detail_w: (detail.close.x - 4.0 * u - left).max(0.0),
             length_w: design::LEN_W * u,
@@ -556,6 +560,37 @@ impl PanelGeom {
             close,
             add,
             length,
+        }
+    }
+
+    /// The playing row has a "+" in the cross's place and no remove button.
+    pub fn playing_row(&self, add: bool) -> QueueRowParts {
+        let u = self.scale;
+        let row = self.now_row;
+        let parts = self.queue_row(row);
+        QueueRowParts {
+            close: Rect {
+                x: row.x + row.width - 4.0 * u,
+                width: 0.0,
+                ..parts.close
+            },
+            add: if add {
+                parts.close
+            } else {
+                Rect {
+                    width: 0.0,
+                    ..parts.close
+                }
+            },
+            length: Rect {
+                x: if add {
+                    parts.close.x - design::LEN_W * u - 2.0 * u
+                } else {
+                    row.x + row.width - design::LEN_W * u - 8.0 * u
+                },
+                ..parts.length
+            },
+            ..parts
         }
     }
 
@@ -707,6 +742,7 @@ pub struct RowSizes<'a> {
     detail: Option<u16>,
     scale: f32,
     row_h: f32,
+    removal_gap: Option<(usize, f32)>,
     /// The width of a queue row's texts without a length, and what a length takes.
     queue_w: f32,
     /// The width of a card's track row's texts.
@@ -845,7 +881,19 @@ impl RowSizes<'_> {
 
     /// The offset of the top of row `i` from the top of the list.
     pub fn top(&self, i: usize) -> f32 {
-        (0..i.min(self.rows())).map(|row| self.height(row)).sum()
+        let gap = self
+            .removal_gap
+            .filter(|(row, _)| i >= *row)
+            .map_or(0.0, |(_, height)| height);
+        (0..i.min(self.rows()))
+            .map(|row| self.height(row))
+            .sum::<f32>()
+            + gap
+    }
+
+    /// The top of the departing row, before its shrinking gap.
+    pub(super) fn gap_top(&self, row: usize) -> f32 {
+        (0..row.min(self.rows())).map(|i| self.height(i)).sum()
     }
 
     /// The height of all the rows.
@@ -858,21 +906,30 @@ impl RowSizes<'_> {
         (self.total() - self.rows() as f32 * self.row_h).max(0.0)
     }
 
-    /// The offset of the list's top edge at `scroll`.
+    /// The offset of the list's top edge at `scroll`. If the first visible row
+    /// leaves, its gap remains in view and scrolls with the row after it.
     pub fn offset(&self, scroll: f32) -> f32 {
         let scroll = scroll.max(0.0);
         let row = scroll.floor() as usize;
         if row >= self.rows() {
-            return self.total();
+            return if row == 0 { 0.0 } else { self.total() };
         }
-        self.top(row) + scroll.fract() * self.height(row)
+        let gap = self
+            .removal_gap
+            .filter(|(index, _)| *index == row)
+            .map_or(0.0, |(_, height)| height);
+        self.top(row) - gap + scroll.fract() * (self.height(row) + gap)
     }
 
     /// The scroll whose offset is `offset`.
     pub fn scroll_of(&self, offset: f32) -> f32 {
         let mut top = 0.0;
         for row in 0..self.rows() {
-            let height = self.height(row);
+            let gap = self
+                .removal_gap
+                .filter(|(index, _)| *index == row)
+                .map_or(0.0, |(_, height)| height);
+            let height = self.height(row) + gap;
             if offset < top + height {
                 return row as f32 + ((offset - top) / height).max(0.0);
             }
@@ -888,6 +945,14 @@ impl RowSizes<'_> {
         }
         let mut top = 0.0;
         for row in 0..self.rows() {
+            if let Some((index, gap)) = self.removal_gap
+                && index == row
+            {
+                top += gap;
+                if offset < top {
+                    return None;
+                }
+            }
             top += self.height(row);
             if offset < top {
                 return Some(row);
@@ -898,10 +963,8 @@ impl RowSizes<'_> {
 
     /// The row at `offset`, the first or the last when it is outside the rows.
     pub fn row_at_clamped(&self, offset: f32) -> usize {
-        self.row_at(offset).unwrap_or(if offset < 0.0 {
-            0
-        } else {
-            self.rows().saturating_sub(1)
+        self.row_at(offset).unwrap_or_else(|| {
+            (self.scroll_of(offset).floor().max(0.0) as usize).min(self.rows().saturating_sub(1))
         })
     }
 }
@@ -1026,16 +1089,31 @@ impl ToolbarLayout {
     /// [`ToolbarLayout::panel_geom`] for the rows of `model`: the list's window is as tall
     /// as its rows are, which wrap to more lines when their texts are long (ADR-0233).
     pub fn panel_geom_for(&self, shape: &PanelShape, model: &PlayerSnapshot) -> PanelGeom {
+        self.panel_geom_for_gap(shape, model, None)
+    }
+
+    /// Geometry of a list while the space of the removed row closes. Both input and draw
+    /// use this geometry, so the gap cannot be hit as if it were the next track.
+    pub(super) fn panel_geom_for_gap(
+        &self,
+        shape: &PanelShape,
+        model: &PlayerSnapshot,
+        gap: Option<(usize, f32)>,
+    ) -> PanelGeom {
         let base = self.panel_geom(&PanelShape {
             extra: 0.0,
             ..*shape
         });
-        let extra = base.sizes(model).extra();
-        if extra > 0.0 {
+        let sizes = base.sizes(model);
+        let total = sizes.total() + gap.map_or(0.0, |(_, height)| height);
+        let extra = (total - shape.rows().max(1) as f32 * base.row_h).max(0.0);
+        let mut geom = if extra > 0.0 {
             self.panel_geom(&PanelShape { extra, ..*shape })
         } else {
             base
-        }
+        };
+        geom.removal_gap = gap;
+        geom
     }
 }
 

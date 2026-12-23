@@ -330,6 +330,30 @@ impl OfflinePlay {
         }
     }
 
+    /// Which service elements the play shows (ADR-0142).
+    pub fn set_service_options(&mut self, options: slam_play::service::ServiceOptions) {
+        self.session.set_service_options(options);
+    }
+
+    /// Brings the practice bar out from the start (ADR-0265).
+    pub fn show_practice(&mut self) {
+        self.session.set_practice_allowed(true);
+        self.session.hold_practice(true, 0);
+    }
+
+    /// Practises from the game time `time`.
+    #[cfg(test)]
+    pub fn practise_from(&mut self, time: f64) {
+        self.show_practice();
+        self.session.seek_practice(time);
+    }
+
+    /// The attempt that passed, once.
+    #[cfg(test)]
+    pub fn take_finished_attempt(&mut self) -> Option<Box<slam_play::session::FinishedAttempt>> {
+        self.session.take_finished_attempt()
+    }
+
     /// Engine time of the last tick.
     pub fn now_ns(&self) -> u64 {
         self.now_ns

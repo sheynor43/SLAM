@@ -854,6 +854,7 @@ fn open_mod_panel(
             let flow = *screen.mods().flow();
             let row = layout
                 .mods
+                .arranged(&flow)
                 .preset_rect(flow.presets, &flow)
                 .expect("the save row is shown");
             let [x, y] = row.centre();
@@ -867,6 +868,7 @@ fn open_mod_panel(
             let flow = *screen.mods().flow();
             let row = layout
                 .mods
+                .arranged(&flow)
                 .preset_rect(0, &flow)
                 .expect("the first preset is shown");
             let [x, y] = row.centre();
@@ -874,6 +876,7 @@ fn open_mod_panel(
             let menu = screen.mods().snapshot().menu.expect("the menu is open");
             let edit = layout
                 .mods
+                .arranged(&flow)
                 .menu_row(menu.at, slam_ui::song_select::MenuItem::Edit);
             let [x, y] = edit.centre();
             screen.input(SongSelectInput::PointerMove { x, y }, &layout);
@@ -1132,6 +1135,22 @@ fn sample_details() -> BeatmapDetails {
             sliders: 145,
             spinners: 0,
         }),
-        scores: Some(LocalScores { rows }),
+        scores: Some(LocalScores {
+            rows,
+            extra: std::array::from_fn(|i| {
+                let (pp, unstable_rate, rate) =
+                    [(312.0, 98.2, 1.0), (244.0, 128.4, 1.0), (188.0, 141.0, 1.5)]
+                        .get(i)
+                        .copied()
+                        .unwrap_or((0.0, 0.0, 1.0));
+                slam_ui::song_select::ScoreExtra {
+                    local: Some((20_780 + 2 * i as i64, 14 * 60 + 5)),
+                    pp: (i < 3).then_some(pp),
+                    unstable_rate: (i < 3).then_some(unstable_rate),
+                    rate: (i < 3).then_some(rate),
+                    replay: i == 1,
+                }
+            }),
+        }),
     }
 }

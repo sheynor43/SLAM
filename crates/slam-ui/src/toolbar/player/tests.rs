@@ -934,3 +934,40 @@ fn a_long_title_and_subtitle_grow_the_popup_down_instead_of_out_of_its_top() {
         assert!(b.title.y + b.title.height - 3.0 * title_h >= top - 0.5 * title_h);
     }
 }
+
+#[test]
+fn the_title_wraps_before_the_header_add_button_in_both_views() {
+    use crate::toolbar::ToolbarPlayer;
+    for player in [ToolbarPlayer::Button, ToolbarPlayer::Pill] {
+        let theme = view_theme(player);
+        for (w, h) in [(1920.0, 1080.0), (960.0, 540.0)] {
+            let layout = ToolbarLayout::new(w, h, &theme, 2).with_player_text([380.0, 80.0]);
+            let title = layout.player_rects(0.0).title;
+            let plus = layout.header_add();
+            assert!(title.x + title.width + layout.scale <= plus.x);
+        }
+    }
+}
+
+#[test]
+fn the_cards_artist_sits_under_the_title_and_clear_of_the_bar() {
+    use crate::toolbar::ToolbarPlayer;
+    let theme = view_theme(ToolbarPlayer::Button);
+    // One, two and three lines of title.
+    for width in [100.0, 450.0, 2400.0] {
+        let layout = ToolbarLayout::new(W, H, &theme, 2).with_player_text([width, 60.0]);
+        let r = layout.player_rects(0.0);
+        let scale = layout.scale;
+        assert!(
+            (r.title.y + r.title.height - r.artist.y).abs() < 0.01,
+            "{width}"
+        );
+        assert!(r.bar.y - (r.artist.y + r.artist.height) >= 5.0 * scale - 0.01);
+        assert!(r.title.y >= r.popup.y, "{width}");
+    }
+    // With room to spare the bar stands further off and the card is no taller.
+    let layout = ToolbarLayout::new(W, H, &theme, 2).with_player_text([100.0, 60.0]);
+    let r = layout.player_rects(0.0);
+    assert!(r.bar.y - (r.artist.y + r.artist.height) > 7.0 * layout.scale);
+    assert_eq!(r.popup.height, theme.player_height * layout.scale);
+}

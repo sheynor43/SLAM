@@ -176,12 +176,8 @@ pub enum BreakDisplay {
     /// The skin's `section-pass` or `section-fail` (stable).
     #[default]
     Section,
-    /// The time left, as lazer's break overlay shows it.
-    Lazer,
-    /// The time left, on a panel of SLAM's theme.
+    /// SLAM's ring with the time left.
     Slam,
-    /// Nothing.
-    Off,
 }
 
 /// Which service elements are on (ADR-0142).
@@ -193,6 +189,8 @@ pub struct ServiceOptions {
     /// The sounds of the countdown and the sections.
     pub sounds: bool,
     pub break_display: BreakDisplay,
+    /// The skip keys and button skip breaks too, not only the intro.
+    pub skip_breaks: bool,
 }
 
 impl Default for ServiceOptions {
@@ -202,6 +200,7 @@ impl Default for ServiceOptions {
             countdown: true,
             sounds: true,
             break_display: BreakDisplay::Section,
+            skip_breaks: false,
         }
     }
 }
@@ -341,12 +340,7 @@ impl ServiceTracker {
         let break_period = self
             .last_period
             .filter(|p| time <= p.end + BREAK_FADE_DURATION && time >= p.start)
-            .filter(|_| {
-                matches!(
-                    self.options.break_display,
-                    BreakDisplay::Lazer | BreakDisplay::Slam
-                )
-            });
+            .filter(|_| self.options.break_display == BreakDisplay::Slam);
         if !self.options.sounds {
             sounds = [None, None];
         }

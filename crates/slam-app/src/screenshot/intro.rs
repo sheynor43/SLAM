@@ -167,6 +167,7 @@ fn draw_on(
     let localizer = Localizer::builtin().map_err(|e| e.to_string())?;
     let text = |key: &str| localizer.format(key, None).into_owned();
     let labels = MenuLabels {
+        links: Default::default(),
         title: text("menu-title"),
         idle_hint: text("menu-idle-hint"),
         exit_hold: text("menu-exit-hold"),

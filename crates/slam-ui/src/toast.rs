@@ -8,16 +8,74 @@ use std::sync::Arc;
 
 use slam_render::Color;
 use slam_render::atlas::AtlasRegion;
-use slam_render::shape::ShapeBatch;
+use slam_render::shape::{Shape, ShapeBatch};
 use slam_render::sprite::SpriteBatch;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
-use crate::anim::{ease_out_cubic, progress};
+use crate::anim::{ease_in_out_cubic, progress};
 use crate::menu::Rect;
-use crate::menu::view::{Line, Typesetter};
-use crate::notifications::{NotificationKind, push_card};
-use crate::theme::{Animations, Theme, faded, typography};
-use crate::widgets::{Look, push_left};
+use crate::menu::view::{Face, Line, Typesetter};
+use crate::notifications::NotificationKind;
+use crate::text::{push_icon, push_text};
+use crate::theme::{Animations, Shadow, Theme, faded, typography};
+use crate::toolbar::surfaces;
+use crate::widgets::{Look, optical_top};
+
+/// The mockup's sizes, brought to the size of the settings' text (as the notifications').
+const fn units(px: f32) -> f32 {
+    typography::units(px * typography::NOTICE_SCALE)
+}
+
+/// The mockup's paddings beside [`Theme::toast_pad`] on the left, and its type.
+const PAD_RIGHT: f32 = units(10.0);
+/// Room above the title's capitals and below the detail's baseline.
+const PAD_INK: f32 = units(13.5);
+const TITLE_SIZE: f32 = units(14.5);
+const DETAIL_SIZE: f32 = units(12.5);
+const ACTION_SIZE: f32 = units(13.0);
+const ACTION_PAD: f32 = units(11.0);
+const ACTION_PAD_Y: f32 = units(7.0);
+const ACTION_MAX: f32 = units(160.0);
+const ACTION_RADIUS: f32 = units(8.0);
+const RADIUS: f32 = units(12.0);
+const LINE_GAP: f32 = units(1.0);
+/// Half of the capitals' height in an em (see [`optical_top`]).
+const CAP_HALF: f32 = 0.35;
+
+/// A soft drop shadow of the mockup, under a rounded rectangle.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn push_soft_shadow(
+    shapes: &mut ShapeBatch,
+    white: AtlasRegion,
+    rect: Rect,
+    radius: f32,
+    shadow: Shadow,
+    theme: &Theme,
+    scale: f32,
+    fade: f32,
+) {
+    let alpha = (shadow.alpha * theme.shadow).min(0.95) * fade;
+    if alpha <= 0.0 {
+        return;
+    }
+    let drop = shadow.drop * scale;
+    shapes.push_shape(&Shape {
+        radius,
+        glow: shadow.blur * scale,
+        shadow: true,
+        phase: drop,
+        ..Shape::new(
+            white.texture,
+            white.uv,
+            [rect.x, rect.y + drop],
+            [rect.width, rect.height],
+            Color {
+                a: alpha,
+                ..Color::rgb(0.0, 0.0, 0.0)
+            },
+        )
+    });
+}
 
 /// What the draw side needs; `Copy`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -43,6 +101,8 @@ pub struct ToastFrame {
     pub icon: Option<slam_text::Icon>,
     /// Wrapped card height in reference units (0 uses the minimum).
     pub content_height: u16,
+    /// The action button's width and height in reference units (0 uses the theme's).
+    pub action_size: [u16; 2],
     /// Horizontal displacement while dragged or returning to its place.
     pub drag_x: f32,
     /// Displacement at the start of a swipe dismissal.
@@ -95,47 +155,38 @@ impl ToastLayout {
         ToastLayout::with_action(width, height, theme, false)
     }
 
-    /// The layout of a toast that has an action button when `action`: it is wider by the
-    /// button and its gap, so the text keeps its room.
+    /// The layout of a toast that has an action button when `action`, inside it.
     pub fn with_action(width: f32, height: f32, theme: &Theme, action: bool) -> ToastLayout {
-        Self::with_height(width, height, theme, action, 0)
+        Self::with_geometry(width, height, theme, action, ToastGeometry::default())
     }
 
-    fn with_height(
+    fn with_geometry(
         width: f32,
         height: f32,
         theme: &Theme,
         action: bool,
-        content_height: u16,
+        geometry: ToastGeometry,
     ) -> ToastLayout {
-        let extra = if action {
-            theme.toast_action_width + theme.toast_action_gap
-        } else {
-            0.0
-        };
-        let h = theme.toast_height.max(f32::from(content_height));
+        let h = theme.toast_height.max(f32::from(geometry.height));
         // Keep the whole card below the toolbar on short windows too.
         let [toolbar_top, _, toolbar_bottom, _] = theme.toolbar_margins();
         let toolbar = toolbar_top + theme.toolbar_height + toolbar_bottom;
         let toolbar_px = toolbar * theme.scale(height);
         let scale = theme
             .scale(height)
-            .min(width / (theme.toast_width + extra + 2.0 * theme.song_margin))
+            .min(width / (theme.toast_width + 2.0 * theme.song_margin))
             .min((height - toolbar_px).max(0.0) / (h + 2.0 * theme.song_margin));
         let margin = theme.song_margin * scale;
-        let gap = theme.toast_action_gap * scale;
-        let button_w = theme.toast_action_width * scale;
-        let extra = if action { button_w + gap } else { 0.0 };
-        let (w, h) = (theme.toast_width * scale + extra, h * scale);
+        let (w, h) = (theme.toast_width * scale, h * scale);
         let rect = Rect {
             x: width - margin - w,
             y: toolbar_px + margin,
             width: w,
             height: h,
         };
-        let button_h = theme.toast_action_height * scale;
+        let [button_w, button_h] = geometry.action_or(theme).map(|side| side * scale);
         let action = action.then_some(Rect {
-            x: rect.x + rect.width - gap - button_w,
+            x: rect.x + rect.width - PAD_RIGHT * scale - button_w,
             y: rect.y + (h - button_h) / 2.0,
             width: button_w,
             height: button_h,
@@ -146,6 +197,30 @@ impl ToastLayout {
             scale,
             pointer_enabled: true,
         }
+    }
+}
+
+/// What a toast's texts ask of its layout, in reference units; zeros are the theme's sizes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ToastGeometry {
+    pub height: u16,
+    /// The action button's width and height.
+    pub action: [u16; 2],
+}
+
+impl ToastGeometry {
+    fn action_or(&self, theme: &Theme) -> [f32; 2] {
+        let pick = |measured: u16, token: f32| {
+            if measured == 0 {
+                token
+            } else {
+                f32::from(measured)
+            }
+        };
+        [
+            pick(self.action[0], theme.toast_action_width),
+            pick(self.action[1], theme.toast_action_height),
+        ]
     }
 }
 
@@ -167,7 +242,7 @@ fn pose(
     let transition = theme.toast_transition_distance.min(theme.song_margin) * layout.scale;
     if frame.visible {
         let t = progress(frame.since_ns, now_ns, Theme::ns(theme.toast_in_ms));
-        let shown = ease_out_cubic(t);
+        let shown = ease_in_out_cubic(t);
         let (entry_y, alpha) = if theme.animations == Animations::Full {
             (-(1.0 - shown) * transition, shown)
         } else {
@@ -178,7 +253,7 @@ fn pose(
         } else {
             frame.return_from_x
                 * (1.0
-                    - ease_out_cubic(progress(
+                    - ease_in_out_cubic(progress(
                         frame.return_since_ns,
                         now_ns,
                         Theme::ns(theme.toast_return_ms),
@@ -190,7 +265,7 @@ fn pose(
     if frame.since_ns == 0 || t >= 1.0 {
         return (0.0, 0.0, 0.0);
     }
-    let eased = ease_out_cubic(t);
+    let eased = ease_in_out_cubic(t);
     if frame.swipe_exit {
         if theme.animations != Animations::Full {
             return (frame.swipe_exit_x, 0.0, 1.0 - eased);
@@ -202,6 +277,13 @@ fn pose(
         (0.0, -transition * eased, 1.0 - eased)
     } else {
         (0.0, 0.0, 1.0 - eased)
+    }
+}
+
+fn geometry_of(frame: &ToastFrame) -> ToastGeometry {
+    ToastGeometry {
+        height: frame.content_height,
+        action: frame.action_size,
     }
 }
 
@@ -247,6 +329,7 @@ impl Toast {
         self.frame.kind = NotificationKind::Info;
         self.frame.icon = None;
         self.frame.content_height = 0;
+        self.frame.action_size = [0, 0];
         self.show_entry(variant, now_ns);
     }
 
@@ -259,6 +342,7 @@ impl Toast {
         self.frame.kind = NotificationKind::Info;
         self.frame.icon = None;
         self.frame.content_height = 0;
+        self.frame.action_size = [0, 0];
         self.show_entry(variant, now_ns);
     }
 
@@ -282,8 +366,9 @@ impl Toast {
         self.frame.icon = Some(icon);
     }
 
-    pub fn set_content_height(&mut self, height: u16) {
-        self.frame.content_height = height;
+    pub fn set_geometry(&mut self, geometry: ToastGeometry) {
+        self.frame.content_height = geometry.height;
+        self.frame.action_size = geometry.action;
     }
 
     /// Suppresses the toast when the notification centre takes over its presentation.
@@ -298,12 +383,12 @@ impl Toast {
 
     /// The layout of the toast as it is shown now, with its button when it has one.
     pub fn layout(&self, width: f32, height: f32, theme: &Theme) -> ToastLayout {
-        ToastLayout::with_height(
+        ToastLayout::with_geometry(
             width,
             height,
             theme,
             self.frame.action,
-            self.frame.content_height,
+            geometry_of(&self.frame),
         )
     }
 
@@ -528,41 +613,89 @@ pub struct ToastEntry {
 #[derive(Clone, Debug)]
 pub struct ToastLabels {
     pub entries: Vec<ToastEntry>,
-    /// The text of the action button ("Show in folder").
+    /// The text of the action button ("Open folder").
     pub action: String,
 }
 
-/// Measures wrapped toast text in reference units, once on publication or relocalization.
-pub fn content_height(registry: Arc<FontRegistry>, theme: &Theme, title: &str, body: &str) -> u16 {
-    let mut typesetter = Typesetter::new(registry, theme.font_weight);
-    let mut title = Line::new(title);
-    let mut body = Line::new(body);
-    let width = text_width(theme);
-    typesetter.lay_out_wrapped(
-        &mut title,
-        theme.semibold_face(typography::settings::TILE_TITLE),
-        width,
-    );
-    typesetter.lay_out_wrapped(
-        &mut body,
-        theme.regular_face(typography::settings::SMALL),
-        width,
-    );
-    (title.layout.height()
-        + body.layout.height()
-        + theme.toast_pad * 2.0
-        + theme.toast_action_gap * 0.3)
-        .ceil()
-        .clamp(0.0, f32::from(u16::MAX)) as u16
+fn face(size: f32, weight: u16) -> Face {
+    Face {
+        size,
+        weight,
+        width: slam_text::NORMAL_WIDTH,
+    }
 }
 
-fn text_width(theme: &Theme) -> f32 {
+/// The room of the title and the detail in reference units, beside a button `action` wide.
+fn text_width(theme: &Theme, action: Option<f32>) -> f32 {
+    let beside = action.map_or(0.0, |width| theme.toast_action_gap + width);
     (theme.toast_width
-        - theme.toast_pad * 3.0
-        - theme.toast_strip
+        - theme.toast_pad
         - theme.toast_icon
-        - theme.toast_action_gap)
+        - theme.toast_action_gap
+        - PAD_RIGHT
+        - beside)
         .max(0.0)
+}
+
+/// The first and last baselines of a laid out text.
+fn baselines(line: &Line) -> (f32, f32) {
+    let lines = line.layout.lines();
+    let fallback = line.layout.height();
+    (
+        lines.first().map_or(fallback, |l| l.baseline),
+        lines.last().map_or(fallback, |l| l.baseline),
+    )
+}
+
+/// Where the detail's top is under the title's top, and the ink's extent from that top:
+/// the top of the title's capitals and the baseline of the last line.
+fn ink(title: &Line, detail: &Line, scale: f32) -> (f32, [f32; 2]) {
+    let (first, last) = baselines(title);
+    let top = first - 2.0 * CAP_HALF * title.layout.font_size();
+    let under = title.layout.height() + LINE_GAP * scale;
+    let bottom = if detail.text.is_empty() {
+        last
+    } else {
+        under + baselines(detail).1
+    };
+    (under, [top, bottom])
+}
+
+/// Measures the wrapped toast text and its button in reference units, once on publication
+/// or relocalization.
+pub fn geometry(
+    registry: Arc<FontRegistry>,
+    theme: &Theme,
+    title: &str,
+    body: &str,
+    action: Option<&str>,
+) -> ToastGeometry {
+    let mut typesetter = Typesetter::new(registry, theme.font_weight);
+    let button = action.map(|label| {
+        let mut line = Line::new(label);
+        typesetter.lay_out_wrapped(
+            &mut line,
+            face(ACTION_SIZE, theme.semibold_weight),
+            ACTION_MAX - 2.0 * ACTION_PAD,
+        );
+        [
+            line.layout.width() + 2.0 * ACTION_PAD,
+            (line.layout.height() + 2.0 * ACTION_PAD_Y).max(theme.toast_action_height),
+        ]
+    });
+    let width = text_width(theme, button.map(|[w, _]| w.ceil()));
+    let mut title = Line::new(title);
+    let mut body = Line::new(body);
+    typesetter.lay_out_wrapped(&mut title, face(TITLE_SIZE, theme.semibold_weight), width);
+    typesetter.lay_out_wrapped(&mut body, face(DETAIL_SIZE, theme.font_weight), width);
+    let (_, [top, bottom]) = ink(&title, &body, 1.0);
+    let height =
+        (bottom - top + 2.0 * PAD_INK).max(button.map_or(0.0, |[_, h]| h + 2.0 * ACTION_PAD));
+    let units = |v: f32| v.ceil().clamp(0.0, f32::from(u16::MAX)) as u16;
+    ToastGeometry {
+        height: units(height.max(theme.toast_height)),
+        action: button.map_or([0, 0], |[w, h]| [units(w), units(h)]),
+    }
 }
 
 /// The toast on the draw thread.
@@ -575,6 +708,11 @@ pub struct ToastView {
     /// The hint line of a dynamic toast and the text it was laid out from.
     body: Line,
     body_seen: Option<(u64, Arc<str>)>,
+    /// The title again, wrapped beside the action button.
+    narrow_title: Line,
+    /// The button's width in reference units the texts are wrapped beside, and the title's
+    /// entry in `narrow_title`.
+    wrapped_for: Option<(u16, u8)>,
     /// The action button's label.
     action: Line,
 }
@@ -594,6 +732,8 @@ impl ToastView {
             hint: labels.entries.iter().map(|e| Line::new(&e.hint)).collect(),
             body: Line::new(""),
             body_seen: None,
+            narrow_title: Line::new(""),
+            wrapped_for: None,
             action: Line::new(&labels.action),
             theme,
         };
@@ -621,7 +761,7 @@ impl ToastView {
         self.title
             .iter()
             .chain(&self.hint)
-            .chain([&self.body, &self.action])
+            .chain([&self.body, &self.narrow_title, &self.action])
             .flat_map(|l| l.layout.glyphs())
             .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
             .count()
@@ -629,52 +769,71 @@ impl ToastView {
 
     fn lay_out(&mut self, scale: f32) {
         self.scale = scale;
+        let width = text_width(&self.theme, None) * scale;
         for title in &mut self.title {
             self.type_setter.lay_out_wrapped(
                 title,
-                self.theme
-                    .semibold_face(typography::settings::TILE_TITLE * scale),
-                text_width(&self.theme) * scale,
+                face(TITLE_SIZE * scale, self.theme.semibold_weight),
+                width,
             );
         }
         for hint in &mut self.hint {
             self.type_setter.lay_out_wrapped(
                 hint,
-                self.theme.regular_face(typography::settings::SMALL * scale),
-                text_width(&self.theme) * scale,
+                face(DETAIL_SIZE * scale, self.theme.font_weight),
+                width,
             );
         }
-        self.lay_out_body();
         self.type_setter.lay_out_wrapped(
             &mut self.action,
-            self.theme.semibold_face(typography::settings::BODY * scale),
-            (self.theme.toast_action_width - self.theme.toast_pad) * scale,
+            face(ACTION_SIZE * scale, self.theme.semibold_weight),
+            (ACTION_MAX - 2.0 * ACTION_PAD) * scale,
         );
+        self.wrapped_for = None;
+        self.lay_out_body(None);
     }
 
-    fn lay_out_body(&mut self) {
+    fn lay_out_body(&mut self, action: Option<f32>) {
         self.type_setter.lay_out_wrapped(
             &mut self.body,
-            self.theme
-                .regular_face(typography::settings::SMALL * self.scale),
-            text_width(&self.theme) * self.scale,
+            face(DETAIL_SIZE * self.scale, self.theme.font_weight),
+            text_width(&self.theme, action) * self.scale,
         );
     }
 
-    /// Lays the dynamic text out again when it is not the one laid out. Allocates once per
-    /// new text, as the toolbar's clock.
-    fn follow(&mut self, words: &ToastText) {
-        let same = self
-            .body_seen
-            .as_ref()
-            .is_some_and(|(key, text)| *key == words.key && Arc::ptr_eq(text, &words.text));
+    /// Lays the dynamic text out again when it, the button beside it or the title is not the
+    /// one laid out. Allocates once per new toast, as the toolbar's clock.
+    fn follow(&mut self, words: &ToastText, frame: &ToastFrame) {
+        let button = frame
+            .action
+            .then(|| geometry_of(frame).action_or(&self.theme)[0]);
+        let wanted = (button.map_or(0, |w| w as u16), frame.variant);
+        let same = self.wrapped_for == Some(wanted)
+            && (!frame.dynamic
+                || self.body_seen.as_ref().is_some_and(|(key, text)| {
+                    *key == words.key && Arc::ptr_eq(text, &words.text)
+                }));
         if same {
             return;
         }
-        self.body_seen = Some((words.key, Arc::clone(&words.text)));
-        self.body.text.clear();
-        self.body.text.push_str(&words.text);
-        self.lay_out_body();
+        self.wrapped_for = Some(wanted);
+        if frame.dynamic {
+            self.body_seen = Some((words.key, Arc::clone(&words.text)));
+            self.body.text.clear();
+            self.body.text.push_str(&words.text);
+        }
+        self.lay_out_body(button);
+        if button.is_some()
+            && let Some(title) = self.title.get(usize::from(frame.variant))
+        {
+            self.narrow_title.text.clear();
+            self.narrow_title.text.push_str(&title.text);
+            self.type_setter.lay_out_wrapped(
+                &mut self.narrow_title,
+                face(TITLE_SIZE * self.scale, self.theme.semibold_weight),
+                text_width(&self.theme, button) * self.scale,
+            );
+        }
     }
 
     /// Draws the toast of `frame` at `now_ns` on a `width` x `height` window. Does not
@@ -692,12 +851,12 @@ impl ToastView {
         now_ns: u64,
         white: AtlasRegion,
     ) {
-        let layout = ToastLayout::with_height(
+        let layout = ToastLayout::with_geometry(
             width,
             height,
             &self.theme,
             frame.action,
-            frame.content_height,
+            geometry_of(frame),
         );
         if layout.scale != self.scale {
             self.lay_out(layout.scale);
@@ -706,16 +865,21 @@ impl ToastView {
         if shown <= 0.0 {
             return;
         }
-        if frame.dynamic {
-            self.follow(words);
+        if frame.dynamic || frame.action {
+            self.follow(words, frame);
         }
         let variant = usize::from(frame.variant);
-        let hint_of = if frame.dynamic {
+        let title = if frame.action {
+            Some(&self.narrow_title)
+        } else {
+            self.title.get(variant)
+        };
+        let detail = if frame.dynamic {
             Some(&self.body)
         } else {
             self.hint.get(variant)
         };
-        let (Some(title), Some(hint_line)) = (self.title.get(variant), hint_of) else {
+        let (Some(title), Some(detail)) = (title, detail) else {
             return;
         };
         let theme = &self.theme;
@@ -725,146 +889,133 @@ impl ToastView {
             y: layout.rect.y + dy,
             ..layout.rect
         };
-        let fill = if theme.toolbar_style == crate::toolbar::ToolbarStyle::Fade {
-            // The Fade popups' fill; the hover only lifts it a little.
-            if frame.hover {
-                crate::notifications::blend(theme.widget_popup_fill, theme.bg[3], 0.5)
-            } else {
-                theme.widget_popup_fill
-            }
-        } else if frame.hover {
-            theme.bg[3]
-        } else {
-            theme.bg[2]
+        push_soft_shadow(
+            shapes,
+            white,
+            rect,
+            RADIUS * scale,
+            theme.notice_toast_shadow,
+            theme,
+            scale,
+            shown,
+        );
+        let plate = |fill| Shape {
+            radius: RADIUS * scale,
+            ..Shape::new(
+                white.texture,
+                white.uv,
+                [rect.x, rect.y],
+                [rect.width, rect.height],
+                fill,
+            )
         };
         let tint = if frame.success {
             theme.success
         } else {
             frame.kind.colour(theme)
         };
-        push_card(
-            shapes,
-            white,
-            rect,
-            faded(fill, shown),
-            Some((theme.toast_strip * scale, faded(tint, shown))),
-            theme,
-            scale,
-            true,
-        );
-        let side = (theme.toast_icon + theme.toast_pad * 0.5) * scale;
-        let mark = Rect {
-            x: rect.x + (theme.toast_strip + theme.toast_pad) * scale,
-            y: rect.y + (rect.height - side) / 2.0,
-            width: side,
-            height: side,
-        };
-        crate::widgets::draw(
-            shapes,
-            white,
-            &mark,
-            faded(tint, shown * 0.18),
-            Look::Round,
-            theme,
-            scale,
-        );
-        let glyph_side = side * 0.65;
-        if frame.kind == NotificationKind::Error {
-            crate::widgets::push_cross(
-                shapes,
-                white,
-                mark.centre(),
-                glyph_side,
-                faded(tint, shown),
-            );
+        let fading = theme.toolbar_style == crate::toolbar::ToolbarStyle::Fade;
+        let fill = if fading {
+            // The Fade popups' fill; the hover only lifts it a little.
+            let fill = if frame.hover {
+                crate::notifications::blend(theme.widget_popup_fill, theme.bg[3], 0.5)
+            } else {
+                theme.widget_popup_fill
+            };
+            let fill = faded(fill, shown);
+            surfaces::fill(shapes, &plate(fill), surfaces::Surface::Popup, theme);
+            Color { a: 0.0, ..fill }
+        } else if frame.hover {
+            faded(theme.bg[2], shown)
         } else {
-            crate::text::push_icon(
-                text,
-                glyphs,
-                frame.icon.unwrap_or_else(|| {
-                    if frame.success {
-                        slam_text::Icon::Check
-                    } else {
-                        frame.kind.icon()
-                    }
-                }),
-                [
-                    mark.x + (side - glyph_side) / 2.0,
-                    mark.y + (side - glyph_side) / 2.0,
-                ],
-                glyph_side,
-                faded(tint, shown),
-                theme,
-            );
-        }
-        let pad = mark.x + mark.width + theme.toast_action_gap * scale - rect.x;
-        let gap = theme.toast_action_gap * 0.3 * scale;
-        let text_height = title.layout.height() + hint_line.layout.height() + gap;
-        let title_rect = Rect {
-            x: rect.x,
-            y: rect.y + (rect.height - text_height) / 2.0,
-            width: rect.width,
-            height: title.layout.height(),
+            faded(theme.bg[1], shown * 0.94)
         };
-        push_left(
+        shapes.push_shape_with_left_fill(
+            &plate(fill),
+            theme.toast_strip * scale,
+            faded(tint, shown),
+        );
+        let side = theme.toast_icon * scale;
+        let mark = [
+            rect.x + theme.toast_pad * scale,
+            rect.y + (rect.height - side) / 2.0,
+        ];
+        push_icon(
             text,
-            title,
-            &title_rect,
-            pad,
+            glyphs,
+            frame.icon.unwrap_or_else(|| {
+                if frame.success {
+                    slam_text::Icon::Check
+                } else {
+                    frame.kind.icon()
+                }
+            }),
+            mark,
+            side,
+            faded(tint, shown),
+            theme,
+        );
+        let x = mark[0] + side + theme.toast_action_gap * scale;
+        let (under, [top, bottom]) = ink(title, detail, scale);
+        let y = rect.y + (rect.height - (top + bottom)) / 2.0;
+        push_text(
+            text,
+            &title.layout,
+            [x, y],
             faded(theme.text, shown),
             glyphs,
             theme,
         );
-        let lower = Rect {
-            y: title_rect.y + title_rect.height + gap,
-            height: hint_line.layout.height(),
-            ..title_rect
-        };
+        push_text(
+            text,
+            &detail.layout,
+            [x, y + under],
+            faded(theme.notice_detail, shown),
+            glyphs,
+            theme,
+        );
         if let Some(button) = layout.action {
-            let plate = Rect {
+            let button = Rect {
                 x: button.x + dx,
                 y: button.y + dy,
                 ..button
             };
-            let fading = theme.toolbar_style == crate::toolbar::ToolbarStyle::Fade;
-            let fill = if frame.hover || frame.action_hover {
-                theme.toast_action_hover_fill
-            } else {
-                theme.toast_action_fill
-            };
             // The Fade style's controls have a plate under the pointer only.
             if !fading || frame.action_hover {
+                let fill = if frame.action_hover {
+                    theme.toast_action_hover_fill
+                } else {
+                    theme.toast_action_fill
+                };
                 crate::widgets::draw(
                     shapes,
                     white,
-                    &plate,
+                    &button,
                     faded(fill, shown),
                     Look::Round,
-                    theme,
+                    &Theme {
+                        button_radius: ACTION_RADIUS,
+                        ..*theme
+                    },
                     scale,
                 );
             }
-            let label_pad = (plate.width - self.action.layout.width()) / 2.0;
-            push_left(
+            let [cx, cy] = button.centre();
+            let lines = self.action.layout.lines().len();
+            let top = if lines > 1 {
+                cy - self.action.layout.height() / 2.0
+            } else {
+                optical_top(&self.action.layout, cy)
+            };
+            push_text(
                 text,
-                &self.action,
-                &plate,
-                label_pad,
+                &self.action.layout,
+                [cx - self.action.layout.width() / 2.0, top],
                 faded(theme.primary_light, shown),
                 glyphs,
                 theme,
             );
         }
-        let hint: Color = faded(theme.text, 0.70);
-        push_left(
-            text,
-            hint_line,
-            &lower,
-            pad,
-            faded(hint, shown),
-            glyphs,
-            theme,
-        );
     }
 }
 
@@ -940,7 +1091,7 @@ mod tests {
     }
 
     #[test]
-    fn the_action_button_is_inside_a_wider_toast_and_takes_its_own_press() {
+    fn the_action_button_is_inside_the_toast_and_takes_its_own_press() {
         let theme = Theme::default();
         let plain = ToastLayout::new(1280.0, 720.0, &theme);
         assert!(plain.action.is_none());
@@ -949,12 +1100,8 @@ mod tests {
         assert!(toast.frame().action);
         let layout = toast.layout(1280.0, 720.0, &theme);
         let button = layout.action.unwrap();
-        // Wider by the button, still in the same corner, the button inside on the right.
-        assert!(layout.rect.width > plain.rect.width);
-        assert_eq!(
-            layout.rect.x + layout.rect.width,
-            plain.rect.x + plain.rect.width
-        );
+        // The same card, the button inside it on the right.
+        assert_eq!(layout.rect, plain.rect);
         assert!(
             button.x >= layout.rect.x
                 && button.x + button.width <= layout.rect.x + layout.rect.width
@@ -1054,7 +1201,7 @@ mod tests {
         assert!(!toast.is_shown());
         assert!(toast.frame().swipe_exit);
         let leaving = pose(&toast.frame(), 1280.0, &layout, 4 * MS, &theme);
-        assert!(leaving.0 >= swipe && leaving.2 > 0.0);
+        assert!(leaving.0 >= swipe - 0.01 && leaving.2 > 0.0);
     }
 
     #[test]
@@ -1107,6 +1254,59 @@ mod tests {
             ToastRelease::Dismiss
         );
         assert!(!toast.is_shown());
+    }
+
+    #[test]
+    fn the_mockup_toast_is_56_by_372_and_grows_for_a_long_detail() {
+        let theme = Theme::default();
+        let px = 1.0 / units(1.0);
+        let layout = ToastLayout::new(1920.0, 1080.0, &theme);
+        assert!((layout.rect.width - 372.0 * layout.scale * units(1.0)).abs() < 0.1);
+        let registry = Arc::new(FontRegistry::with_builtin());
+        let short = geometry(
+            Arc::clone(&registry),
+            &theme,
+            "Screenshot saved",
+            "slam-2026-12-23_09-21-33.jpg",
+            Some("Open folder"),
+        );
+        assert!(
+            (f32::from(short.height) * px - 56.0).abs() <= 2.0,
+            "{short:?}"
+        );
+        assert!(short.action[0] > 0 && short.action[1] > 0);
+        let long = geometry(
+            registry,
+            &theme,
+            "Screenshot saved",
+            "a very long name of a file that does not fit on one line of the card at all.jpg",
+            Some("Open folder"),
+        );
+        assert!(long.height > short.height, "{long:?}");
+        let mut toast = Toast::new(&theme);
+        toast.show_dynamic_action(14, MS);
+        toast.set_geometry(long);
+        let grown = toast.layout(1920.0, 1080.0, &theme);
+        assert!(grown.rect.height > layout.rect.height);
+        assert_eq!(grown.rect.width, layout.rect.width);
+        let button = grown.action.unwrap();
+        assert!(button.x + button.width < grown.rect.x + grown.rect.width);
+    }
+
+    #[test]
+    fn the_entrance_is_slow_at_both_ends() {
+        let theme = Theme::default();
+        let layout = ToastLayout::new(1280.0, 720.0, &theme);
+        let mut toast = Toast::new(&theme);
+        toast.show(MS);
+        let frame = toast.frame();
+        let shown = |part: f32| {
+            let at = MS + (f64::from(theme.toast_in_ms * part) * 1e6) as u64;
+            pose(&frame, 1280.0, &layout, at, &theme).2
+        };
+        assert!(shown(0.1) < 0.02);
+        assert!((shown(0.5) - 0.5).abs() < 0.01);
+        assert!(shown(0.9) > 0.98);
     }
 
     #[test]

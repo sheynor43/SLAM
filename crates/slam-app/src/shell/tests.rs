@@ -1014,6 +1014,8 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
     let (scene_tx, scenes) = rtrb::RingBuffer::new(2);
     let (preview_tx, _previews) = rtrb::RingBuffer::new(2);
     let host = PlayHost {
+        last_play: Box::default(),
+        last_until_ns: 0,
         audio_feed: AudioFeed::new(Arc::default()),
         audio,
         output: None,
@@ -1043,8 +1045,8 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         play_requested: None,
         reskin: Reskin::Idle,
         points: [1280.0, 720.0],
+        play_origin: [0.0; 2],
         input: PlayInput::new(&Settings::default()),
-        beatmap_offsets: HashMap::new(),
         localizer: Arc::new(Localizer::builtin().unwrap()),
         intro_sounds: [None, None],
         intro_voices: [VoiceId::NONE; 2],
@@ -1057,6 +1059,7 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         ),
         effects: true,
         hold_ns: slam_play::hotkeys::HOLD_NS,
+        practice: true,
         restart_animation: true,
         // The reskin tests wait for the menu (ADR-0096); a play that takes it at once sets
         // this (ADR-0202).
@@ -1180,19 +1183,21 @@ fn a_play_that_ends_resets_the_track_once_its_queue_takes_it() {
 fn a_play_takes_its_beatmap_offset_and_keeps_it_when_it_ends() {
     let mut fixture = host("beatmap-offset", true);
     let map = fixture.dir.join("map.osu");
-    fixture.host.beatmap_offsets.insert(map.clone(), -7.0);
     let (mut s, mut snap) = listing(&fixture);
+    s.beatmap_offsets.insert(map.clone(), -7.0);
     s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
     let now = advance_until(&mut fixture, &mut s, SETTLE_NS + 1, |_, s| s.playing());
     let game = fixture.host.game.as_mut().unwrap();
     assert_eq!(game.session.beatmap_offset(), -7.0);
 
     // The play's offset goes back when it ends.
-    fixture.host.beatmap_offsets.clear();
+    s.beatmap_offsets.clear();
     fixture.host.game.as_mut().unwrap().ending = Ending::Sounds;
     fixture.host.advance(now + 1, &mut s);
     assert!(fixture.host.game.is_none());
-    assert_eq!(fixture.host.beatmap_offsets.get(&map), Some(&-7.0));
+    assert_eq!(s.beatmap_offsets.get(&map), Some(&-7.0));
+    // Too short a play to match the offset to.
+    assert!(s.last_plays.is_empty());
 }
 
 #[test]
@@ -2305,6 +2310,16 @@ fn key_up(scancode: u16) -> InputEvent {
 /// The mods line's detail of the tile `index` of `column`.
 fn detail(snap: &ShellSnapshot, column: usize, index: usize) -> TileDetail {
     song_view(snap).mods.details[column][index]
+}
+
+#[test]
+fn the_multipliers_show_before_a_mod_is_picked() {
+    let s = state();
+    let mods = s.song_select().mods().snapshot();
+    let (ez, dt) = (tile_of(&s, "EZ"), tile_of(&s, "DT"));
+    assert!(mods.multipliers[ez.0][ez.1] < 1.0);
+    assert!(mods.multipliers[dt.0][dt.1] > 1.0);
+    assert_eq!(mods.total_multiplier, 1.0);
 }
 
 #[test]
@@ -3665,6 +3680,7 @@ fn presets_of(s: &ShellState) -> Vec<&str> {
 fn tile_centre(s: &ShellState, column: usize, index: usize) -> [f32; 2] {
     s.song_layout
         .mods
+        .arranged(s.song_select.mods().flow())
         .tile_rect(column, index, s.song_select.mods().flow())
         .expect("the tile is shown")
         .centre()
@@ -3693,6 +3709,7 @@ fn preset_click(
     let [x, y] = s
         .song_layout
         .mods
+        .arranged(s.song_select.mods().flow())
         .preset_rect(row, s.song_select.mods().flow())
         .expect("the row is shown")
         .centre();
@@ -3781,7 +3798,8 @@ fn the_preset_menu_edits_drops_the_skin_and_updates_the_mods() {
     let pick = |s: &mut ShellState, snap: &mut ShellSnapshot, n: u64, item: MenuItem| {
         preset_click(s, snap, n, 0, MouseButton::Right);
         let menu = song_view(snap).mods.menu.expect("the menu is open");
-        let [x, y] = s.song_layout.mods.menu_row(menu.at, item).centre();
+        let at_flow = s.song_layout.mods.arranged(s.song_select.mods().flow());
+        let [x, y] = at_flow.menu_row(menu.at, item).centre();
         s.tick(
             at(n),
             &[
@@ -3860,7 +3878,7 @@ fn the_current_preset_follows_the_mods_and_the_skin() {
     // A preset with another skin switches to it and says so.
     preset_click(&mut s, &mut snap, 2, 0, MouseButton::Left);
     assert_eq!(s.settings.skin.name.as_deref(), Some("Rafis"));
-    assert_eq!(snap.toast.variant, crate::import::TOAST_SKIN);
+    assert_eq!(&*snap.skin_osd.words.name, "Rafis");
     assert_eq!(song_view(&snap).mods.current_preset, Some(0));
     // Another mod: no preset is current.
     s.tick(at(3), &[key(KEY_A)], &mut snap);
@@ -4495,4 +4513,84 @@ fn the_left_button_coming_up_ends_a_drag_on_the_results() {
         results_input(ScreenInput::Release),
         Some(ResultsInput::PointerRelease)
     );
+}
+
+#[test]
+fn a_scores_mods_are_taken_with_the_speed_it_was_played_at() {
+    use slam_ui::song_select::ScoreMods;
+    let (mut s, mut snap, _producer) = in_song_select();
+    s.use_score_mods(ScoreMods::from_acronyms(["HD", "DT"]), Some(1.25));
+    s.tick(at(1), &[], &mut snap);
+    let mods = s.selected_mods.to_api();
+    let acronyms: Vec<_> = mods.iter().map(|m| m.acronym.as_str()).collect();
+    assert_eq!(acronyms, ["HD", "DT"]);
+    assert_eq!(
+        mods.iter()
+            .find(|m| m.acronym == "DT")
+            .map(|m| m.settings.len()),
+        Some(1)
+    );
+    // A score without mods clears the selection.
+    s.use_score_mods(ScoreMods::default(), Some(1.0));
+    assert!(s.selected_mods.to_api().is_empty());
+}
+
+#[test]
+fn the_practice_key_and_setting_reach_the_running_play() {
+    let mut fixture = host("practice", true);
+    let (mut s, mut snap) = listing(&fixture);
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    let now = advance_until(&mut fixture, &mut s, SETTLE_NS + 1, |_, s| s.playing());
+    let practising =
+        |fixture: &HostFixture| fixture.host.game.as_ref().unwrap().session.is_practising();
+    let at = |scancode, down, ms: u64| InputEvent {
+        time_ns: now + ms * 1_000_000,
+        kind: InputKind::Key { scancode, down },
+    };
+    let held = |s: &mut ShellState, events: &[InputEvent]| {
+        for event in events {
+            s.follow_pointer(std::slice::from_ref(event));
+            s.watch_hotkeys(std::slice::from_ref(event), now);
+        }
+        s.practice_held()
+    };
+
+    // Held from the moment Shift goes down, the right one too, until it goes up.
+    for shift in [KEY_LEFT_SHIFT, KEY_RIGHT_SHIFT] {
+        assert!(held(&mut s, &[at(shift, true, 0)]));
+        assert!(held(&mut s, &[at(29, true, 20), at(29, false, 90)]));
+        assert!(!held(&mut s, &[at(shift, false, 900)]));
+    }
+    // The right one hits: it is no hotkey, the left one still is.
+    let bindings = s.settings.input.bindings;
+    let mut hits = bindings.as_slice().to_vec();
+    hits[0].input = Input::Key(KEY_RIGHT_SHIFT);
+    s.settings.input.bindings = slam_play::Bindings::new(&hits);
+    let (ctrl, shift) = (KEY_LEFT_CTRL, KEY_LEFT_SHIFT);
+    assert!(!held(&mut s, &[at(KEY_RIGHT_SHIFT, true, 0)]));
+    assert!(!held(&mut s, &[at(KEY_RIGHT_SHIFT, false, 5)]));
+    assert!(held(&mut s, &[at(shift, true, 0)]));
+    assert!(!held(&mut s, &[at(shift, false, 5)]));
+    s.settings.input.bindings = bindings;
+    // Not in a combination.
+    assert!(!held(&mut s, &[at(ctrl, true, 0), at(shift, true, 10)]));
+    assert!(!held(&mut s, &[at(shift, false, 50), at(ctrl, false, 60)]));
+
+    // The bar alone is no practice; going somewhere with it is.
+    let seek = |fixture: &mut HostFixture| {
+        let session = &mut fixture.host.game.as_mut().unwrap().session;
+        session.seek_practice(0.0);
+    };
+    let mut settings = Settings::default();
+    settings.gameplay.practice = false;
+    fixture.host.apply_settings(&settings, false);
+    fixture.host.hold_practice(true, now);
+    seek(&mut fixture);
+    assert!(!practising(&fixture), "switched off in the settings");
+    settings.gameplay.practice = true;
+    fixture.host.apply_settings(&settings, false);
+    fixture.host.hold_practice(true, now);
+    assert!(!practising(&fixture));
+    seek(&mut fixture);
+    assert!(practising(&fixture));
 }

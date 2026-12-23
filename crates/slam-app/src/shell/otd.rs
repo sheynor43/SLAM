@@ -538,6 +538,8 @@ pub struct OtdSection {
     enabled: bool,
     /// The daemon was asked since the panel opened.
     asked: bool,
+    /// The [`UNTITLED_GROUPS`] as the screen indexes them.
+    untitled: [u16; UNTITLED_GROUPS.len()],
     /// When the update thread first saw the worker busy with the commands in flight.
     busy_since: Option<u64>,
     service: Option<OtdService>,
@@ -587,6 +589,8 @@ impl Default for OtdSection {
         Self {
             enabled: !cfg!(test),
             asked: false,
+            untitled: UNTITLED_GROUPS
+                .map(|key| super::rows::group_index(&super::rows::group_keys(), key)),
             busy_since: None,
             service: None,
             status: Status::Unknown,
@@ -1102,6 +1106,8 @@ impl OtdSection {
         let editing = ready && profile.is_some();
         let no_daemon = matches!(self.status, Status::NotRunning | Status::Unsupported);
         let busy = self.busy();
+        screen.set_untitled(self.untitled);
+        screen.set_busy(OtdRow::Refresh.index(), busy);
         let absolute = profile
             .as_ref()
             .is_some_and(|(_, p)| p.absolute.is_some() && p.is_absolute());

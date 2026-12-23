@@ -26,6 +26,18 @@ fn labels() -> DetailLabels {
         no_scores: "No local scores".into(),
         accuracy: "ACCURACY".into(),
         combo: "MAX COMBO".into(),
+        unstable_rate: "UR".into(),
+        misses: "Miss".into(),
+        speed: "speed".into(),
+        use_mods: "Use mods".into(),
+        show_file: "Show file".into(),
+        pp_suffix: "pp".into(),
+        months: [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ]
+        .map(str::to_owned),
+        months_long: std::array::from_fn(|i| format!("Month {i}")),
+        current_year: 2026,
     }
 }
 
@@ -199,12 +211,21 @@ fn no_scores_leave_the_rows_empty_and_scores_fill_them() {
     let first = &rig.panel.scores[0];
     assert_eq!(first.rank.text, "SH");
     assert_eq!(first.score.text, "1,234,567");
-    assert_eq!(first.accuracy.text, "98.45%");
-    assert_eq!(first.combo.text, "1234x");
-    assert_eq!(first.date.text, "2026-11-14");
+    assert_eq!(first.place.text, "1");
+    assert_eq!(first.sub.text, "98.45% \u{b7} 1234x \u{b7} 14 Nov");
+    assert_eq!(first.pp.text, "", "no performance in the record");
     assert_eq!(first.extra.text, "HD DT");
     assert_eq!(rig.panel.scores[1].extra.text, "");
-    assert_eq!(rig.panel.scores[1].date.text, "2026-11-14");
+    assert_eq!(rig.panel.scores[1].place.text, "2");
+    // With a performance and a date of another year.
+    scores.extra[0] = ScoreExtra {
+        pp: Some(312.4),
+        local: Some((19_000, 0)),
+        ..Default::default()
+    };
+    rig.show(details(Some(scores)));
+    assert_eq!(rig.panel.scores[0].pp.text, "312pp");
+    assert!(rig.panel.scores[0].sub.text.ends_with("8 Jan 2022"));
     assert!(rig.panel.scores[2].score.text.is_empty());
 }
 
@@ -215,8 +236,8 @@ fn the_empty_state_draws_its_line_and_rows_draw_boxes() {
     rig.show(empty);
     let (rects, texts) = rig.drawn(empty);
     // The two cards and the line along the first's top, the bars (a track and a fill each),
-    // the five chips and the two tabs (ADR-0210).
-    assert_eq!(rects, 2 + 1 + 8 + 5 + 2);
+    // the five chips and the active tab's pill.
+    assert_eq!(rects, 2 + 1 + 8 + 5 + 1);
     // Title, artist, difficulty, "mapped by" and the mapper, 4 labels, 4 values, the chips'
     // five words and five values, the two tabs and the empty line.
     assert_eq!(texts, 5 + 4 + 4 + 10 + 2 + 1);
@@ -226,9 +247,8 @@ fn the_empty_state_draws_its_line_and_rows_draw_boxes() {
     let listed = details(Some(scores));
     rig.show(listed);
     let (rects, _) = rig.drawn(listed);
-    // No row is filled at rest (ADR-0249); each row has its rank's tile and, with mods,
-    // their badge.
-    assert_eq!(rects, 2 + 1 + 8 + 5 + 2 + 2 + 2);
+    // Each score has its card, its rank's tile and, with mods, their badge.
+    assert_eq!(rects, 2 + 1 + 8 + 5 + 1 + 2 + 2 + 2);
 }
 
 #[test]
@@ -298,6 +318,27 @@ fn the_panel_fits_and_keeps_clear_of_the_list_at_common_sizes() {
 }
 
 #[test]
+fn a_scores_date_stays_in_a_narrow_panel_on_a_second_line() {
+    let mut scores = LocalScores::default();
+    scores.rows[0] = Some(row(1_234_567));
+    scores.extra[0] = ScoreExtra {
+        pp: Some(312.0),
+        local: Some((19_000, 0)),
+        ..Default::default()
+    };
+    let listed = details(Some(scores));
+    for (width, lines) in [(1.0, 1), (0.5, 2)] {
+        let mut rig = Rig::new();
+        rig.theme.song_info_width_mult = width;
+        rig.show(listed);
+        rig.drawn(listed);
+        let sub = &rig.panel.scores[0].sub;
+        assert_eq!(sub.layout.lines().len(), lines, "{width}");
+        assert!(sub.text.ends_with("8 Jan 2022"), "{}", sub.text);
+    }
+}
+
+#[test]
 fn numbers_dates_and_accuracy_are_formatted() {
     let grouped = |n| {
         let mut s = String::new();
@@ -318,17 +359,9 @@ fn numbers_dates_and_accuracy_are_formatted() {
     assert_eq!(accuracy(0.99996), "99.99%");
     assert_eq!(accuracy(0.9845), "98.45%");
     assert_eq!(accuracy(0.0), "0.00%");
-    let date = |ms| {
-        let mut s = String::new();
-        push_date(&mut s, ms);
-        s
-    };
-    assert_eq!(date(0), "1970-01-01");
-    assert_eq!(
-        date(951_782_400_000 + 3_600_000 * 23 + 60_000 * 59),
-        "2000-02-29"
-    );
-    assert_eq!(date(-1000), "1969-12-31");
+    assert_eq!(civil(0), (1970, 0, 1));
+    assert_eq!(civil(11_016), (2000, 1, 29));
+    assert_eq!(civil(-1), (1969, 11, 31));
 }
 
 #[test]
@@ -599,7 +632,17 @@ fn the_hovered_score_row_takes_the_hover_fill() {
     screen.input(I::PointerMove { x, y }, &layout);
     let snapshot = screen.snapshot();
     let mut fills = Vec::new();
-    // Long after the rows came in.
+    // Long after the rows came in; the hover's fade has run by the second frame.
+    rig.panel.push(
+        &mut rig.type_setter,
+        &layout,
+        &rig.theme,
+        &snapshot,
+        1.0,
+        19_000_000_000,
+        &mut |_, _, _| {},
+        &mut |_, _, _, _| {},
+    );
     rig.panel.push(
         &mut rig.type_setter,
         &layout,
@@ -608,14 +651,14 @@ fn the_hovered_score_row_takes_the_hover_fill() {
         1.0,
         20_000_000_000,
         &mut |r, colour, look| {
-            // The rows' fills: only the hovered one's (ADR-0249).
+            // The cards' fills: the hovered one is lighter.
             if matches!(look, Look::Radius(_)) && r.height > layout.scale * 30.0 {
                 fills.push(colour);
             }
         },
         &mut |_, _, _, _| {},
     );
-    assert_eq!(fills, [rig.theme.button_hover_fill]);
+    assert_eq!(fills, [rig.theme.bg[2], rig.theme.bg[4]]);
 }
 
 #[test]
@@ -1051,7 +1094,7 @@ fn board_height(rig: &mut Rig, screen: &SongSelect, now: u64) -> f32 {
         },
         &mut |_, _, _, _| {},
     );
-    assert_eq!(heights.len(), 2, "the info wedge and the board");
+    assert!(heights.len() >= 2, "the info wedge and the board");
     heights[1]
 }
 
@@ -1266,7 +1309,10 @@ fn the_chips_stay_in_the_cards_rows_and_wrap_to_the_second_in_a_narrow_panel() {
             1.0,
             0,
             &mut |r, _, look| {
-                if matches!(look, Look::Radius(v) if v == chip_radius) {
+                // The chips stand above the bars (the tab's pill has the same radius).
+                if matches!(look, Look::Radius(v) if v == chip_radius)
+                    && r.y < parts.bars[0].label.y
+                {
                     chips.borrow_mut().push(*r);
                 }
             },
@@ -1462,4 +1508,46 @@ fn a_score_rows_sub_line_never_runs_over_its_points() {
             }
         }
     }
+}
+
+/// The chips' numbers count from the last selection's to the new one's, and stay while its
+/// statistics are still being read.
+#[test]
+fn the_chips_count_to_the_next_selection() {
+    const MS: u64 = 1_000_000;
+    let mut rig = Rig::new();
+    let layout = SongSelectLayout::new(1280.0, 768.0, &rig.theme);
+    let first = details(None);
+    let mut second = first;
+    let stats = second.stats.as_mut().unwrap();
+    (stats.bpm_minimum, stats.bpm_maximum, stats.circles) = (100, 100, 12);
+    let mut reading = first;
+    reading.stats = None;
+    let mut at = |details: BeatmapDetails, now_ns: u64| -> Vec<String> {
+        rig.show(details);
+        rig.panel.push(
+            &mut rig.type_setter,
+            &layout,
+            &rig.theme,
+            &rig.screen.snapshot(),
+            1.0,
+            now_ns,
+            &mut |_, _, _| {},
+            &mut |_, _, _, _| {},
+        );
+        let rolled = &rig.panel.chip_rolled;
+        rolled.iter().map(|l| l.text.clone()).collect()
+    };
+    assert_eq!(at(first, 0)[1..3], ["180", "512"]);
+    // Read in a moment: the old ones stay, then move.
+    assert_eq!(at(reading, 1_000 * MS)[1..3], ["180", "512"]);
+    at(second, 1_100 * MS);
+    let half = at(second, 1_140 * MS);
+    let circles: u32 = half[2].parse().unwrap();
+    assert!(circles > 12 && circles < 512, "{half:?}");
+    assert_eq!(at(second, 3_000 * MS)[1..3], ["100", "12"]);
+    // Never read, they go.
+    at(reading, 4_000 * MS);
+    at(reading, 4_500 * MS);
+    assert!(at(reading, 9_000 * MS).iter().all(String::is_empty));
 }

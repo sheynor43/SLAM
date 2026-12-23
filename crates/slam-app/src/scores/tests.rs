@@ -272,3 +272,30 @@ fn the_top_scores_are_kept_apart_by_rules_profile() {
     assert_eq!(lazer, [5, 3]);
     assert_eq!(stable, [7, 1]);
 }
+
+#[test]
+fn a_rows_card_shows_only_what_its_record_has() {
+    let extra = rows_of(&[record(5)]).extra[0];
+    assert!(extra.pp.is_none() && extra.unstable_rate.is_none() && extra.rate.is_none());
+    assert!(extra.replay);
+    assert!(extra.local.is_some());
+    let none = Record {
+        replay: None,
+        ..record(5)
+    };
+    assert!(!rows_of(&[none]).extra[0].replay);
+}
+
+#[test]
+fn a_scores_replay_is_found_by_its_beatmap_date_and_total() {
+    let t = TempDir::new("replay-of");
+    std::fs::create_dir_all(&t.0).unwrap();
+    let map = t.0.join("map.osu");
+    std::fs::write(&map, b"map").unwrap();
+    let hash = crate::replays::md5_hex(b"map");
+    let scores = t.0.join("scores");
+    append(&scores, &hash, record(5)).unwrap();
+    let find = |total| replay_of(&scores, &map, RulesProfile::Lazer, record(5).date, total);
+    assert_eq!(find(5).as_deref(), Some("map (1).osr"));
+    assert_eq!(find(6), None);
+}

@@ -91,6 +91,9 @@ pub struct PillParts {
     pub buttons: [Rect; 4],
 }
 
+/// The most the card adds between the artist and the progress bar, reference units.
+const BAR_ROOM: f32 = 5.0;
+
 impl ToolbarLayout {
     /// Whether the player is the pill in the middle of the bar.
     pub fn is_pill(&self) -> bool {
@@ -421,11 +424,15 @@ impl ToolbarLayout {
         } else {
             width - 2.0 * pad
         };
-        let lines = |natural: f32, size: f32, design: f32, slack: f32| -> f32 {
-            if natural <= 0.0 || col_w <= 0.0 {
+        // The header can acquire its add button when the song select opens.
+        // Leave its slot clear in both views, including during a track cross-fade.
+        let add_slot = super::panel_geom::design::ICON_BTN * scale * 1.1 + 4.0 * scale;
+        let title_w = (col_w - add_slot).max(0.0);
+        let lines = |natural: f32, size: f32, design: f32, slack: f32, avail: f32| -> f32 {
+            if natural <= 0.0 || avail <= 0.0 {
                 return 1.0;
             }
-            (natural * size / design * slack / col_w)
+            (natural * size / design * slack / avail)
                 .ceil()
                 .clamp(1.0, 3.0)
         };
@@ -434,12 +441,14 @@ impl ToolbarLayout {
             theme.player_title_size * scale,
             design::TITLE,
             1.1,
+            title_w,
         );
         let artist_lines = lines(
             self.player_text[1],
             theme.player_artist_size * scale,
             design::ARTIST,
             1.3,
+            col_w,
         );
         let block = title_h * title_lines
             + artist_h * artist_lines
@@ -447,6 +456,14 @@ impl ToolbarLayout {
             + bar_h
             + 4.0 * scale
             + times_h;
+        // The card opens up the room under the artist where it has some to spare, without
+        // growing for it.
+        let bar_room = if pill {
+            0.0
+        } else {
+            let room = height - 2.0 * pad - side - pad * 0.35;
+            (room - block).clamp(0.0, BAR_ROOM * scale)
+        };
         // The pill's text is centred on the disc while it fits beside it; a taller block is
         // top-aligned and the window grows downward under it (ADR-0233). The card's text
         // sits above its buttons: the window grows when it would reach the top padding.
@@ -545,10 +562,10 @@ impl ToolbarLayout {
             height: bar_h,
         };
         let (title_rows, artist_rows) = (title_lines.max(2.0), artist_lines);
-        // Room for two lines of the artist and the source, the last on the bar's.
+        // Room for two lines of the artist and the source, over the bar.
         let artist = Rect {
             x: column_x,
-            y: bar.y - 5.0 * scale - artist_rows * artist_h,
+            y: bar.y - 5.0 * scale - bar_room - artist_rows * artist_h,
             width: column_w,
             height: artist_rows * artist_h,
         };
@@ -556,7 +573,7 @@ impl ToolbarLayout {
         let title = Rect {
             x: column_x,
             y: artist.y - title_rows * title_h,
-            width: column_w,
+            width: title_w,
             height: title_rows * title_h,
         };
         PlayerRects {

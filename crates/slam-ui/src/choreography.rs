@@ -30,9 +30,12 @@ pub const PLAY_TO_RESULTS_MS: f32 = 600.0;
 /// select or to the next play (ADR-0249).
 pub const SONG_SELECT_TO_RESULTS_MS: f32 = 420.0;
 pub const RESULTS_AWAY_MS: f32 = 380.0;
-/// The player left a play from its menu: the play goes to black, then the song select
-/// comes back in (ADR-0249).
+/// The player left a play: its picture darkens and the song select comes back in over it
+/// (ADR-0249).
 pub const PLAY_AWAY_MS: f32 = 500.0;
+/// The same from SLAM's own pause or fail menu, whose parts fly apart over the picture first
+/// (ADR-0260).
+pub const PLAY_SCATTER_MS: f32 = 900.0;
 
 /// The HUD layouts screen coming in, and going out (ADR-0252).
 pub const LAYOUTS_IN_MS: f32 = 480.0;
@@ -420,9 +423,11 @@ const BACK_START: f32 = 0.3;
 /// (ADR-0249): it fades in over the play's last picture as its panels come in.
 pub fn song_select_back_background(stage: crate::screen::Stage) -> f32 {
     match stage {
-        // Over the play's last picture, from the start: the play fades under it, never
-        // through black.
-        crate::screen::Stage::Enter { t, back: true } => ease_out_cubic(part_t(t, 0.0, 0.5)),
+        // Over the play's last picture, never through black, and late enough for the
+        // menu's parts to be seen leaving.
+        crate::screen::Stage::Enter { t, back: true } => {
+            crate::anim::ease_in_out_cubic(part_t(t, 0.12, 0.45))
+        }
         _ => 1.0,
     }
 }

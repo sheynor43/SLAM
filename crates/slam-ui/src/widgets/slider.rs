@@ -179,6 +179,9 @@ pub enum SliderInput {
     Back,
     /// An arrow, Delete, selecting or placing the caret while typing.
     Edit(EditKey),
+    /// One step up or down while typing (the Up and Down arrows and the wheel): takes the
+    /// number typed so far, steps from it and applies the result at once.
+    EditStep { up: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -191,7 +194,8 @@ pub enum SliderAction {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SliderLayout {
     pub bounds: Rect,
-    /// The visible track.
+    /// Where the knob's centre travels: the values map onto its width. The line itself is
+    /// drawn wider ([`SliderLayout::groove`]).
     pub track: Rect,
     /// The area that starts a drag: the track's width, the whole height of `bounds`.
     pub hit: Rect,
@@ -209,6 +213,15 @@ impl SliderLayout {
         Self::with_value_width(bounds, theme, scale, theme.widget_value_width * scale)
     }
 
+    /// The line as drawn: the track's height over the whole width of `hit`.
+    pub fn groove(&self) -> Rect {
+        Rect {
+            x: self.hit.x,
+            width: self.hit.width,
+            ..self.track
+        }
+    }
+
     pub(crate) fn with_value_width(
         bounds: Rect,
         theme: &Theme,
@@ -218,8 +231,8 @@ impl SliderLayout {
         let value_width = value_width.min(bounds.width.max(0.0));
         let gap = theme.widget_value_gap * scale;
         let reach = (bounds.width - value_width - gap).max(0.0);
-        // The track stands in from both ends by the knob's radius and a little more, so
-        // that the knob at the minimum or the maximum is wholly inside the row's box.
+        // The knob travels in from both ends by its radius and a little more, so that at
+        // the minimum or the maximum it is wholly inside the row's box.
         let inset = (theme.widget_knob_width * 0.5 + KNOB_MARGIN) * scale;
         let track_width = (reach - 2.0 * inset).max(0.0);
         let thickness = theme.widget_track_height * scale;
@@ -394,6 +407,7 @@ impl Slider {
                 | SliderInput::IncreaseCoarse
                 | SliderInput::DecreaseUnit
                 | SliderInput::IncreaseUnit
+                | SliderInput::EditStep { .. }
                 | SliderInput::Activate
         );
         self.fill = Towards::rest(from, now_ns);
@@ -574,6 +588,27 @@ impl Slider {
         self.change(typed)
     }
 
+    /// Steps the value being typed; the new one stands in the field, still being typed. A
+    /// text that is no number, or one out of range, steps from the slider's value.
+    fn step_edit(&mut self, up: bool) -> Option<SliderAction> {
+        let before = self.value;
+        let typed = self.edit.as_ref().and_then(ValueEdit::parse);
+        self.edit = None;
+        self.invalid = false;
+        if let Some(typed) = typed.filter(|v| (self.min..=self.max).contains(v)) {
+            self.set(typed);
+        }
+        let none = SliderLayout::new(Rect::default(), &Theme::default(), 1.0);
+        let step = if up {
+            SliderInput::Increase
+        } else {
+            SliderInput::Decrease
+        };
+        self.input(step, &none);
+        self.edit = Some(ValueEdit::of_value(self.value, self.decimals()));
+        (self.value != before).then_some(SliderAction::Changed(self.value))
+    }
+
     /// Applies `input`; `layout` places the track for pointer input. Does not allocate.
     pub fn input(&mut self, input: SliderInput, layout: &SliderLayout) -> Option<SliderAction> {
         if let Some(edit) = &mut self.edit {
@@ -604,6 +639,7 @@ impl Slider {
                     return None;
                 }
                 SliderInput::Activate => return self.commit_edit(),
+                SliderInput::EditStep { up } => return self.step_edit(up),
                 // A press on the value text keeps typing; elsewhere it ends the typing and
                 // goes on as a press.
                 SliderInput::PointerPress { x, y } => {
@@ -636,6 +672,7 @@ impl Slider {
             | SliderInput::Erase
             | SliderInput::EraseWord
             | SliderInput::Edit(_)
+            | SliderInput::EditStep { .. }
             | SliderInput::Back => None,
             // A rate slider's arrows go from notch to notch, Shift by one hertz.
             SliderInput::Decrease | SliderInput::Increase if self.rate.is_some() => {
@@ -778,7 +815,19 @@ impl std::fmt::Debug for SliderView {
     }
 }
 
+/// The least room between two rates named under the track.
+const RATE_LABEL_GAP: f32 = 12.0;
+
 impl SliderView {
+    /// Goes on with the motion of the view this one takes the place of.
+    pub(crate) fn carry_motion(&mut self, old: &SliderView) {
+        self.grab = old.grab;
+        self.released_ns = old.released_ns;
+        self.last_fill = old.last_fill;
+        self.speed = old.speed;
+        self.was_dragging = old.was_dragging;
+    }
+
     /// `decimals` digits after the point and `unit` (localised, may be empty; shown after
     /// the number as given, so include a leading space if wanted). Lays the texts out once:
     /// call it off the hot paths.
@@ -1001,7 +1050,7 @@ impl SliderView {
                 let centre = layout.track.x + layout.track.width * scale.fraction_of(*hz) as f32;
                 (centre - w / 2.0).clamp(layout.bounds.x, layout.bounds.x + layout.bounds.width - w)
             };
-            if x + w + 4.0 * s > next_left {
+            if x + w + RATE_LABEL_GAP * s > next_left {
                 continue;
             }
             next_left = x;
@@ -1143,8 +1192,9 @@ impl SliderView {
         theme: &Theme,
         rate_captions: bool,
     ) {
-        if layout.scale != self.scale {
-            self.scale = layout.scale;
+        let text_scale = value_scale(layout.scale, theme, &self.theme);
+        if text_scale != self.scale {
+            self.scale = text_scale;
             self.shown = None;
             self.lay_out_charset();
         }
@@ -1152,8 +1202,11 @@ impl SliderView {
         let s = layout.scale;
         let knob_opacity = opacity;
         let opacity = opacity * self.dim;
+        // The line is drawn across the whole reach, so it starts where the name does; the
+        // knob travels within `layout.track`, so that it does not stick out.
+        let groove = layout.groove();
         let track = faded(theme.bg[3], opacity);
-        draw(shapes, white, &layout.track, track, Look::Pill, theme, s);
+        draw(shapes, white, &groove, track, Look::Pill, theme, s);
         if let Some(scale) = slider.rate_scale() {
             // The notches: thin marks across the track.
             let tick_w = (1.5 * s).max(1.0);
@@ -1183,9 +1236,10 @@ impl SliderView {
             }
         }
         let fraction = slider.fill_at(now_ns, Theme::ns(theme.control_slide_ms));
+        let knob_x = layout.track.x + layout.track.width * fraction;
         let filled = Rect {
-            width: layout.track.width * fraction,
-            ..layout.track
+            width: (knob_x - groove.x).max(0.0),
+            ..groove
         };
         let accent = faded(theme.primary, opacity);
         draw(shapes, white, &filled, accent, Look::Pill, theme, s);
@@ -1226,7 +1280,7 @@ impl SliderView {
             theme.widget_knob_height * layout.scale * grow * (1.0 - 0.35 * stretch),
         );
         let knob = Rect {
-            x: filled.x + filled.width - knob.0 / 2.0,
+            x: knob_x - knob.0 / 2.0,
             y: layout.bounds.y + (layout.bounds.height - knob.1) / 2.0,
             width: knob.0,
             height: knob.1,
@@ -1319,7 +1373,6 @@ impl SliderView {
         let Some(typed) = typed else {
             self.editing = false;
             let room = (chip.width - self.value_line.layout.width()) / 2.0;
-            let first = text.len();
             push_left(
                 text,
                 &self.value_line,
@@ -1329,11 +1382,6 @@ impl SliderView {
                 glyphs,
                 theme,
             );
-            let size = theme.value_text_size / self.theme.value_text_size;
-            if (size - 1.0).abs() > f32::EPSILON {
-                let map = slam_render::sprite::Affine::about(chip.centre(), size, 0.0, [0.0; 2]);
-                text.transform_from(first, &map, [1.0; 4]);
-            }
             return;
         };
         // Typing the value: the typed text in the chip with its selection and caret.
@@ -1389,6 +1437,12 @@ impl SliderView {
     }
 }
 
+/// The scale a view made with `own` lays its value out at, to draw it in `caller`'s size:
+/// laid out at that size rather than resampled.
+fn value_scale(layout_scale: f32, caller: &Theme, own: &Theme) -> f32 {
+    layout_scale * caller.value_text_size / own.value_text_size
+}
+
 #[cfg(test)]
 mod view_tests {
     use super::*;
@@ -1396,6 +1450,17 @@ mod view_tests {
     fn shown(view: &mut SliderView, value: f64) -> String {
         view.update_text(value);
         view.value_line.text.clone()
+    }
+
+    #[test]
+    fn the_value_is_laid_out_at_the_callers_size() {
+        let own = Theme::default();
+        let smaller = Theme {
+            value_text_size: own.value_text_size * 0.75,
+            ..own
+        };
+        assert_eq!(value_scale(2.0, &own, &own), 2.0);
+        assert_eq!(value_scale(2.0, &smaller, &own), 1.5);
     }
 
     #[test]

@@ -5,11 +5,13 @@
 
 use std::sync::Arc;
 
+use super::anim::{ease_in_out, fade_ms};
 use super::panel_geom::{ListKind, PanelGeom, PanelShape, PanelTab, first_row};
 use super::snapshot::PlayerSnapshot;
 use super::{PlayerAction, ToolbarEvent, ToolbarLayout};
 use crate::menu::Rect;
 use crate::toolbar::Toolbar;
+use crate::widgets::edit::{EditBuffer, EditKey, Selection};
 use crate::widgets::hold::{HoldAction, HoldConfirm, HoldInput, HoldLayout};
 
 /// The longest playlist name the field takes, in bytes.
@@ -24,8 +26,8 @@ const EDGE_ROWS_PER_SECOND: f32 = 6.0;
 pub struct EditBuf {
     len: u8,
     bytes: [u8; EDIT_MAX],
-    /// The text is all selected: the first character typed replaces it.
-    pub fresh: bool,
+    /// The caret and the selection (typing replaces it).
+    sel: Selection,
 }
 
 impl Default for EditBuf {
@@ -33,7 +35,7 @@ impl Default for EditBuf {
         EditBuf {
             len: 0,
             bytes: [0; EDIT_MAX],
-            fresh: false,
+            sel: Selection::default(),
         }
     }
 }
@@ -41,6 +43,24 @@ impl Default for EditBuf {
 impl std::fmt::Debug for EditBuf {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("EditBuf").field(&self.as_str()).finish()
+    }
+}
+
+impl EditBuffer for EditBuf {
+    fn text(&self) -> &str {
+        self.as_str()
+    }
+
+    fn replace(&mut self, from: usize, to: usize, with: &str) -> bool {
+        let len = usize::from(self.len);
+        let new = len - (to - from) + with.len();
+        if new > EDIT_MAX {
+            return false;
+        }
+        self.bytes.copy_within(to..len, from + with.len());
+        self.bytes[from..from + with.len()].copy_from_slice(with.as_bytes());
+        self.len = new as u8;
+        true
     }
 }
 
@@ -54,7 +74,7 @@ impl EditBuf {
         }
         buf.bytes[..end].copy_from_slice(&text.as_bytes()[..end]);
         buf.len = end as u8;
-        buf.fresh = true;
+        buf.key(EditKey::SelectAll);
         buf
     }
 
@@ -66,48 +86,35 @@ impl EditBuf {
         self.len == 0
     }
 
-    /// Types `c`; the first character replaces a selected text. Whether it fitted.
+    pub fn selection(&self) -> &Selection {
+        &self.sel
+    }
+
+    /// Types `c` over the selection. Whether it fitted.
     pub fn push(&mut self, c: char) -> bool {
         if c.is_control() {
             return false;
         }
-        if self.fresh {
-            self.len = 0;
-            self.fresh = false;
-        }
         let mut utf8 = [0u8; 4];
-        let bytes = c.encode_utf8(&mut utf8).as_bytes();
-        let at = usize::from(self.len);
-        if at + bytes.len() > EDIT_MAX {
-            return false;
-        }
-        self.bytes[at..at + bytes.len()].copy_from_slice(bytes);
-        self.len += bytes.len() as u8;
-        true
+        let mut sel = self.sel;
+        let did = sel.insert(self, c.encode_utf8(&mut utf8));
+        self.sel = sel;
+        did
     }
 
-    /// Backspace: the last character, or everything while selected.
-    pub fn erase(&mut self) {
-        if self.fresh {
-            self.len = 0;
-            self.fresh = false;
-            return;
-        }
-        let text = self.as_str();
-        if let Some((at, _)) = text.char_indices().next_back() {
-            self.len = at as u8;
-        }
+    /// Backspace: the selection, or the character (`word` for Ctrl: the word) before the
+    /// caret.
+    pub fn erase(&mut self, word: bool) {
+        let mut sel = self.sel;
+        sel.erase(self, true, word);
+        self.sel = sel;
     }
 
-    /// Ctrl+Backspace: the last word.
-    pub fn erase_word(&mut self) {
-        if self.fresh {
-            self.erase();
-            return;
-        }
-        let text = self.as_str().trim_end();
-        let end = text.rfind(char::is_whitespace).map_or(0, |at| at + 1);
-        self.len = end as u8;
+    /// A key that moves the caret, selects or deletes.
+    pub fn key(&mut self, key: EditKey) {
+        let mut sel = self.sel;
+        key.apply(&mut sel, self);
+        self.sel = sel;
     }
 }
 
@@ -226,6 +233,9 @@ pub struct PanelFrame {
     pub drag: Option<Drag>,
     /// The "Up next" row taken out, and when: it goes on drawing while it leaves.
     pub removed: Option<Removal>,
+    /// The departing row's height at design scale and the count before the change.
+    pub(super) removed_height: f32,
+    pub(super) removed_count: usize,
     /// The playlist whose delete is held.
     pub hold: Option<(u16, HoldConfirm)>,
     /// The playlist being renamed and its text.
@@ -256,6 +266,66 @@ impl PanelFrame {
                 .map(|index| (index, usize::from(self.detail_len))),
             extra: 0.0,
         }
+    }
+
+    pub(super) fn removal_in(&self, shape: &PanelShape) -> Option<Removal> {
+        let kind = if shape.detail.is_some() {
+            ListKind::Detail
+        } else if shape.tab == PanelTab::Queue {
+            ListKind::Queue
+        } else {
+            ListKind::Playlists
+        };
+        self.removed
+            .filter(|r| r.list == kind && shape.rows() + 1 == self.removed_count)
+    }
+
+    pub(super) fn geom_for(
+        &self,
+        layout: &ToolbarLayout,
+        shape: &PanelShape,
+        model: &PlayerSnapshot,
+        now_ns: u64,
+    ) -> PanelGeom {
+        let gap = self.removal_in(shape).and_then(|r| {
+            let ms = fade_ms(&layout.theme, layout.theme.player_remove_ms);
+            let progress = crate::anim::progress(
+                r.since_ns,
+                now_ns,
+                if ms > 0.0 {
+                    crate::theme::Theme::ns(ms)
+                } else {
+                    0
+                },
+            );
+            let remaining = match layout.theme.animations {
+                crate::theme::Animations::Full => {
+                    // Let the row start leaving before the others close its space.
+                    let part = layout.theme.player_part_ms.min(ms);
+                    let delay = ms - part;
+                    let since = r.since_ns.saturating_add(if delay > 0.0 {
+                        crate::theme::Theme::ns(delay)
+                    } else {
+                        0
+                    });
+                    let collapse = crate::anim::progress(
+                        since,
+                        now_ns,
+                        if part > 0.0 {
+                            crate::theme::Theme::ns(part)
+                        } else {
+                            0
+                        },
+                    );
+                    1.0 - ease_in_out(collapse)
+                }
+                crate::theme::Animations::Reduced => f32::from(progress < 1.0),
+                crate::theme::Animations::Off => 0.0,
+            };
+            let height = self.removed_height * layout.scale * remaining;
+            (height > 0.0).then_some((usize::from(r.row), height))
+        });
+        layout.panel_geom_for_gap(shape, model, gap)
     }
 
     /// The list on show: the queue's (0), the playlists' (1) or the open card's (2).
@@ -340,9 +410,23 @@ impl Toolbar {
             state.frame.detail = None;
             state.frame.hold = None;
             state.frame.drag = None;
+            state.frame.source_open = false;
+            state.frame.removed = None;
         }
         if !popup_open {
             state.frame.menu = None;
+            state.frame.hover = None;
+            state.frame.pressed = None;
+        } else if !panel_open
+            && !matches!(
+                state.frame.hover,
+                Some(PanelHit::AddHeader | PanelHit::MenuItem(_))
+            )
+        {
+            state.frame.hover = None;
+        }
+        if !on_song_select && state.frame.hover == Some(PanelHit::AddHeader) {
+            state.frame.hover = None;
         }
         if !Arc::ptr_eq(&state.model, model) {
             state.model = Arc::clone(model);
@@ -386,6 +470,9 @@ impl Toolbar {
         }
         if state.generation != model.generation {
             state.generation = model.generation;
+            if frame.hover.is_some_and(|hit| hit.row().is_some()) {
+                frame.hover = None;
+            }
             // The queue moved under a drag (a track ended and left it): its row index is
             // stale, so the drag is let go without a move.
             if frame.drag.is_some_and(|d| d.generation != model.generation) {
@@ -408,7 +495,12 @@ impl Toolbar {
 
     /// The panel's parts, open or not, for the rows of the model in hand.
     fn geom_of(&self, layout: &ToolbarLayout) -> PanelGeom {
-        layout.panel_geom_for(&self.panel.frame.shape(), &self.panel.model)
+        self.panel.frame.geom_for(
+            layout,
+            &self.panel.frame.shape(),
+            &self.panel.model,
+            self.panel.clock_ns,
+        )
     }
 
     /// Clamps the scroll of the active tab to what its geometry allows.
@@ -446,6 +538,7 @@ impl Toolbar {
         });
         self.panel.frame.menu_first = 0;
         self.panel.frame.source_open = false;
+        self.panel.frame.hover = None;
     }
 
     /// Whether the menu's playlist `k` already has the track.
@@ -473,6 +566,7 @@ impl Toolbar {
         let menu = self.panel.frame.menu?;
         let item = self.menu_item_at(x, y, layout);
         self.panel.frame.menu = None;
+        self.panel.frame.hover = None;
         if matches!(menu.track, TrackRef::Queue(_))
             && menu.generation != self.panel.model.generation
         {
@@ -537,7 +631,7 @@ impl Toolbar {
                 if geom.save.contains(x, y) {
                     return Some(PanelHit::Save);
                 }
-                if self.panel.model.playing && geom.queue_row(geom.now_row).add.contains(x, y) {
+                if self.panel.model.playing && geom.playing_row(true).add.contains(x, y) {
                     return Some(PanelHit::AddNow);
                 }
                 let at = geom.row_at_in(&sizes, x, y, scroll)?;
@@ -618,14 +712,16 @@ impl Toolbar {
     /// The pointer moved: the panel's hover, a drag in progress, a hold's leaving.
     pub(in crate::toolbar) fn panel_pointer(&mut self, x: f32, y: f32, layout: &ToolbarLayout) {
         let menu_item = self.menu_item_at(x, y, layout).map(PanelHit::MenuItem);
+        if self.panel.frame.menu.is_some() {
+            self.panel.frame.hover = menu_item;
+            return;
+        }
         let header = self.header_hit(x, y, layout).then_some(PanelHit::AddHeader);
         let Some(geom) = self.panel_geom(layout) else {
-            if menu_item.is_some() || header.is_some() || self.panel.frame.menu.is_some() {
-                self.panel.frame.hover = menu_item.or(header);
-            }
+            self.panel.frame.hover = header;
             return;
         };
-        let hit = menu_item.or_else(|| self.hit_at(&geom, x, y)).or(header);
+        let hit = self.hit_at(&geom, x, y).or(header);
         let now = self.panel.clock_ns;
         let sizes = geom.sizes(&self.panel.model);
         let frame = &mut self.panel.frame;
@@ -660,6 +756,19 @@ impl Toolbar {
         self.player.is_some()
             && self.panel.frame.on_song_select
             && layout.header_add().contains(x, y)
+    }
+
+    fn begin_removal(&mut self, geom: &PanelGeom, row: u16) {
+        let sizes = geom.sizes(&self.panel.model);
+        let frame = &mut self.panel.frame;
+        frame.removed_height = sizes.height(usize::from(row)) / geom.scale;
+        frame.removed_count = sizes.rows();
+        frame.removed = Some(Removal {
+            list: sizes.kind(),
+            row,
+            since_ns: self.panel.clock_ns,
+        });
+        frame.hover = None;
     }
 
     /// A press on the panel: the event when it is on it, `None` outside.
@@ -703,11 +812,7 @@ impl Toolbar {
             PanelHit::Shuffle => player(PlayerAction::QueueShuffle),
             PanelHit::Clear => player(PlayerAction::QueueClear),
             PanelHit::Remove(index) => {
-                self.panel.frame.removed = Some(Removal {
-                    list: ListKind::Queue,
-                    row: index,
-                    since_ns: now,
-                });
+                self.begin_removal(&geom, index);
                 player(PlayerAction::QueueRemove(index))
             }
             PanelHit::Handle(index) => {
@@ -808,11 +913,7 @@ impl Toolbar {
                 .and_then(|index| player(PlayerAction::PlayPlaylist(index))),
             PanelHit::DetailRemove(index) => {
                 let playlist = self.panel.frame.detail?;
-                self.panel.frame.removed = Some(Removal {
-                    list: ListKind::Detail,
-                    row: index,
-                    since_ns: now,
-                });
+                self.begin_removal(&geom, index);
                 player(PlayerAction::PlaylistRemoveTrack { playlist, index })
             }
             PanelHit::DetailHandle(index) => {
@@ -853,7 +954,7 @@ impl Toolbar {
                 player(PlayerAction::PanelClick)
             }
             PanelHit::AddNow => {
-                self.open_menu(TrackRef::Playing, geom.queue_row(geom.now_row).add);
+                self.open_menu(TrackRef::Playing, geom.playing_row(true).add);
                 player(PlayerAction::PanelClick)
             }
             PanelHit::AddHeader => {
@@ -866,6 +967,7 @@ impl Toolbar {
     /// Opens the card of playlist `index` (ADR-0234).
     fn open_detail(&mut self, index: u16) {
         let frame = &mut self.panel.frame;
+        frame.removed = None;
         frame.detail = Some(index);
         frame.detail_len = self.panel.model.open_tracks(index).len() as u16;
         frame.scroll[2] = 0.0;
@@ -881,6 +983,9 @@ impl Toolbar {
     /// Back to the tabs.
     fn close_detail(&mut self) {
         let frame = &mut self.panel.frame;
+        if frame.removed.is_some_and(|r| r.list == ListKind::Detail) {
+            frame.removed = None;
+        }
         frame.detail = None;
         frame.rename = None;
         frame.hold = None;
@@ -917,7 +1022,12 @@ impl Toolbar {
             );
         }
         let drag = frame.drag.take()?;
-        let geom = layout.panel_geom_for(&frame.shape(), &self.panel.model);
+        let geom = frame.geom_for(
+            layout,
+            &frame.shape(),
+            &self.panel.model,
+            self.panel.clock_ns,
+        );
         let to = geom.drop_slot_in(
             &geom.sizes(&self.panel.model),
             drag.y,
@@ -945,7 +1055,12 @@ impl Toolbar {
     pub fn drag_slot(&self, layout: &ToolbarLayout) -> Option<(u16, u16)> {
         let frame = &self.panel.frame;
         let drag = frame.drag?;
-        let geom = layout.panel_geom_for(&frame.shape(), &self.panel.model);
+        let geom = frame.geom_for(
+            layout,
+            &frame.shape(),
+            &self.panel.model,
+            self.panel.clock_ns,
+        );
         let to = geom.drop_slot_in(
             &geom.sizes(&self.panel.model),
             drag.y,
@@ -993,6 +1108,7 @@ impl Toolbar {
             frame.scroll[at] = (frame.scroll[at] + lines).clamp(0.0, max);
             // The menu hangs on a row that moved.
             frame.menu = None;
+            frame.hover = None;
         }
         true
     }
@@ -1012,11 +1128,18 @@ impl Toolbar {
     pub(in crate::toolbar) fn panel_erase(&mut self, word: bool) -> bool {
         match &mut self.panel.frame.rename {
             Some((_, buf)) => {
-                if word {
-                    buf.erase_word();
-                } else {
-                    buf.erase();
-                }
+                buf.erase(word);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// A key that moves the caret or selects while a playlist is renamed.
+    pub(in crate::toolbar) fn panel_edit(&mut self, key: EditKey) -> bool {
+        match &mut self.panel.frame.rename {
+            Some((_, buf)) => {
+                buf.key(key);
                 true
             }
             None => false,
@@ -1051,10 +1174,17 @@ impl Toolbar {
         self.panel_open() && self.panel.frame.rename.is_some()
     }
 
-    /// Drops a rename in progress and one about to start: the panel is closing.
-    pub(in crate::toolbar) fn clear_rename(&mut self) {
+    /// Drops the transient input state when the panel or its popup closes.
+    pub(in crate::toolbar) fn clear_panel_interaction(&mut self) {
         self.panel.frame.rename = None;
         self.panel.pending_rename = None;
+        self.panel.frame.hover = None;
+        self.panel.frame.pressed = None;
+        self.panel.frame.menu = None;
+        self.panel.frame.source_open = false;
+        self.panel.frame.hold = None;
+        self.panel.frame.drag = None;
+        self.panel.frame.removed = None;
     }
 
     /// Escape in the panel: drops a rename or closes the source list. Whether it did.
@@ -1064,6 +1194,7 @@ impl Toolbar {
             return true;
         }
         if frame.menu.take().is_some() {
+            frame.hover = None;
             return true;
         }
         if std::mem::take(&mut frame.source_open) {
@@ -1100,20 +1231,22 @@ impl Toolbar {
             state.frame.pressed = None;
             return None;
         }
-        let ms = layout.theme.player_remove_ms.max(1.0) as u64 * 2;
+        let ms = fade_ms(&layout.theme, layout.theme.player_remove_ms);
         if let Some(removal) = self.panel.frame.removed
-            && now_ns.saturating_sub(removal.since_ns) > ms * 1_000_000
+            && (ms <= 0.0 || now_ns.saturating_sub(removal.since_ns) >= crate::theme::Theme::ns(ms))
         {
             self.panel.frame.removed = None;
         }
         let geom = self.geom_of(layout);
-        let off = layout.theme.animations == crate::theme::Animations::Off;
+        let off = layout.theme.animations != crate::theme::Animations::Full;
         let frame = &mut self.panel.frame;
         for (shown, to) in frame.shown.iter_mut().zip(frame.scroll) {
             if off || (*shown - to).abs() < 0.002 {
                 *shown = to;
             } else {
-                *shown = to + (*shown - to) * (-dt / 0.08).exp();
+                *shown = to
+                    + (*shown - to)
+                        * (-dt / (layout.theme.player_part_ms.max(1.0) / 1000.0 / 4.6)).exp();
             }
         }
         if let Some(drag) = self.panel.frame.drag {
@@ -1131,14 +1264,11 @@ impl Toolbar {
             if hold.update(now_ns) == Some(HoldAction::Confirmed) {
                 self.panel.frame.hold = None;
                 // The playlist leaves its row in the list; a card of it closes.
-                self.panel.frame.removed = Some(Removal {
-                    list: ListKind::Playlists,
-                    row: index,
-                    since_ns: now_ns,
-                });
                 if self.panel.frame.detail.is_some() {
                     self.close_detail();
                 }
+                let geom = self.geom_of(layout);
+                self.begin_removal(&geom, index);
                 return Some(ToolbarEvent::Player(PlayerAction::PlaylistDelete(index)));
             }
             self.panel.frame.hold = if !hold.is_held() && hold.progress(now_ns) <= 0.0 {

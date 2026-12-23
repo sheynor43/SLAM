@@ -33,6 +33,7 @@ mod mod_anim;
 pub mod mod_select;
 mod mod_view;
 pub mod query;
+mod score_card;
 mod search_edit;
 pub mod view;
 
@@ -51,6 +52,7 @@ const LIST_LEFT_LIMIT: f32 = 0.38;
 
 /// The corner logo's size in reference pixels: lazer's song select shows its logo at 0.4
 /// (ADR-0186).
+pub use filter_bar::FilterWidths;
 pub use filter_view::{COUNT_MARK, FilterLabels, measure_filter_boxes};
 pub use info_panel::measure_chip_rows;
 pub use mod_select::{
@@ -62,6 +64,7 @@ pub use mod_select::{
     push_multiplier,
 };
 pub use mod_view::{ModPanelLabels, measure_mod_select};
+pub use score_card::{ScoreItem, ScoreMenu};
 pub use search_edit::SearchMeasure;
 pub use view::{DetailLabels, SongSelectLabels, SongSelectView};
 
@@ -249,6 +252,8 @@ pub enum SongSelectInput {
         x: f32,
         y: f32,
     },
+    /// The menu key or Shift+F10: the menu of the score the pointer rests on.
+    ScoreMenu,
     /// The primary button went down: starts a click or a drag of the list.
     PointerPress {
         x: f32,
@@ -317,6 +322,15 @@ pub enum SongSelectAction {
     ChooseFolder,
     /// A listed local score was clicked: the application shows its results.
     OpenScore {
+        row: ScoreRow,
+    },
+    /// A score's menu: select its mods, at the speed it was played where the record says.
+    UseScoreMods {
+        mods: ScoreMods,
+        rate: Option<f32>,
+    },
+    /// A score's menu: show its replay's file.
+    ShowScoreReplay {
         row: ScoreRow,
     },
     /// The filter row's sort, group, collection or star range changed: the application saves
@@ -824,6 +838,8 @@ pub struct SongSelectSnapshot {
     pub folder_hovered: bool,
     /// The pointer is over this listed local score.
     pub score_hovered: Option<usize>,
+    /// The open menu of a listed score.
+    pub score_menu: Option<ScoreMenu>,
     pub status: SongSelectStatus,
     /// The localised "scanning" message, made by the application; the view re-lays it
     /// out when the `Arc` changes (by identity).
@@ -920,6 +936,29 @@ pub(crate) fn push_pp(text: &mut String, pp: f32, suffix: &str) {
 }
 
 impl SongSelectSnapshot {
+    /// The free part of the footer in a `width` × `height` window: from its last button to
+    /// the corner logo. The key hints go there.
+    pub fn footer_room(&self, width: f32, height: f32, theme: &Theme) -> Rect {
+        let theme = theme.song_select();
+        let layout = SongSelectLayout::new(width, height, &theme);
+        let b = layout.footer.buttons(self.footer);
+        let end = [b.back, b.mods, b.random, b.options]
+            .into_iter()
+            .chain(b.presets.into_iter().take(b.preset_count))
+            .chain(b.pin)
+            .chain(b.reset)
+            .map(|r| r.x + r.width)
+            .fold(0.0, f32::max);
+        let gap = b.back.height / 2.0;
+        let logo = layout.logo_centre[0] - layout.logo_size / 2.0;
+        Rect {
+            x: end + gap,
+            y: b.back.y,
+            width: (logo - end - 2.0 * gap).max(0.0),
+            height: b.back.height,
+        }
+    }
+
     /// The star rating of the selected difficulty, if calculated (ADR-0134).
     pub fn selected_stars(&self) -> Option<f32> {
         let (set, difficulty) = self.selected?;
@@ -1041,10 +1080,26 @@ pub struct ScoreRow {
     pub player: ScorePlayer,
 }
 
+/// What a listed score's card shows beyond the score itself; a value the record does not
+/// have is `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScoreExtra {
+    /// The local calendar day (days from 1970-01-01) and minute of the day of the play.
+    pub local: Option<(i64, u16)>,
+    pub pp: Option<f32>,
+    pub unstable_rate: Option<f32>,
+    /// The speed the play ran at, 1 for normal.
+    pub rate: Option<f32>,
+    /// The record names a replay file.
+    pub replay: bool,
+}
+
 /// The best local scores of a beatmap, best first; `None` rows come last.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LocalScores {
     pub rows: [Option<ScoreRow>; MAX_LOCAL_SCORES],
+    /// What the cards show of each row, by the same position.
+    pub extra: [ScoreExtra; MAX_LOCAL_SCORES],
 }
 
 /// The read part of [`BeatmapDetails`], at the mods' rate.
@@ -1086,17 +1141,13 @@ pub struct SongSelect {
     list: Arc<SongList>,
     filter: SongFilter,
     query: SearchQuery,
-    /// The caret and selection of the search, how far its text is scrolled, whether it has
-    /// the keys (the arrows, Home and End), as measured, what a copy left for the clipboard,
-    /// whether Shift is held, the last press (for a double click) and a drag selecting.
-    search_sel: Selection,
-    search_scroll: f32,
+    /// The caret, selection, measure, scroll and pointer of the search, whether it has the
+    /// keys (the arrows, Home and End), what a copy left for the clipboard and whether
+    /// Shift is held.
+    search_field: search_edit::FieldState,
     search_focus: bool,
-    search_m: search_edit::Measured,
     clip_out: Option<SearchQuery>,
     shift_held: bool,
-    last_press: Option<(u64, [f32; 2])>,
-    edit_drag: bool,
     /// Positions among the visible sets, and among the visible difficulties of that set.
     set: usize,
     difficulty: usize,
@@ -1114,6 +1165,10 @@ pub struct SongSelect {
     folder_hovered: bool,
     /// The listed local score under the pointer.
     score_hovered: Option<usize>,
+    /// The open menu of a listed score.
+    score_menu: Option<ScoreMenu>,
+    /// The keys of the last selection there was, to go back to after an empty list.
+    kept_selection: Option<(u64, u64)>,
     /// The list dragged with the primary button and flung (ADR-0093).
     drag: ListDrag,
     /// What the held press went down on: the row, or the "choose folder" button.
@@ -1174,14 +1229,10 @@ impl SongSelect {
             list: Arc::default(),
             filter: SongFilter::default(),
             query: SearchQuery::default(),
-            search_sel: Selection::default(),
-            search_scroll: 0.0,
+            search_field: search_edit::FieldState::default(),
             search_focus: false,
-            search_m: search_edit::Measured::default(),
             clip_out: None,
             shift_held: false,
-            last_press: None,
-            edit_drag: false,
             set: 0,
             difficulty: 0,
             scroll: 0.0,
@@ -1192,6 +1243,8 @@ impl SongSelect {
             rehover: false,
             folder_hovered: false,
             score_hovered: None,
+            score_menu: None,
+            kept_selection: None,
             drag: ListDrag::default(),
             pressed: None,
             status: SongSelectStatus::default(),
@@ -1353,6 +1406,7 @@ impl SongSelect {
     /// Sets the selected difficulty's details for the next snapshots.
     pub fn set_details(&mut self, details: Option<BeatmapDetails>) {
         self.details = details;
+        self.check_score_menu();
     }
 
     /// The selected difficulty's statistics, if known.
@@ -1592,7 +1646,13 @@ impl SongSelect {
     /// difficulty if that is still visible, else moves to the first visible difficulty of
     /// its set, else to the first visible set.
     fn refilter(&mut self) {
-        let before = self.selected();
+        // The last real selection outlives a query that lists nothing.
+        if let Some(keys) = self.selected_keys() {
+            self.kept_selection = Some(keys);
+        }
+        let before = self
+            .selected()
+            .or_else(|| self.kept_selection.and_then(|keys| self.locate(keys)));
         self.filter
             .apply_with(&self.list, &self.query, &self.filters.rules());
         let (set, difficulty) = before
@@ -1607,6 +1667,21 @@ impl SongSelect {
         self.hovered = None;
         self.clamp_scroll();
         self.centre_selection();
+    }
+
+    /// Where the set and difficulty of [`SongSelect::selected_keys`] are in the list.
+    fn locate(&self, (set_key, difficulty_key): (u64, u64)) -> Option<(usize, usize)> {
+        let set = self.list.sets.iter().position(|s| s.key == set_key)?;
+        let difficulties = &self.list.sets.get(set)?.difficulties;
+        let difficulty = if difficulty_key >> 63 == 1 {
+            (difficulty_key & !(1 << 63)) as usize
+        } else {
+            difficulties
+                .iter()
+                .position(|d| d.key == difficulty_key)
+                .unwrap_or(0)
+        };
+        Some((set, difficulty))
     }
 
     /// Appends a typed character to the query.
@@ -1627,9 +1702,10 @@ impl SongSelect {
             return false;
         }
         self.search_focus = true;
-        self.search_sel.clamp(self.query.as_str());
+        self.search_field.sel.clamp(self.query.as_str());
         let mut utf8 = [0u8; 4];
-        self.search_sel
+        self.search_field
+            .sel
             .insert(&mut self.query, c.encode_utf8(&mut utf8))
     }
 
@@ -1664,8 +1740,8 @@ impl SongSelect {
 
     /// Erases the last character of the query; returns whether there was one.
     fn erase(&mut self) -> bool {
-        self.search_sel.clamp(self.query.as_str());
-        let erased = self.search_sel.erase(&mut self.query, true, false);
+        self.search_field.sel.clamp(self.query.as_str());
+        let erased = self.search_field.sel.erase(&mut self.query, true, false);
         if erased {
             self.refilter();
         }
@@ -1674,8 +1750,8 @@ impl SongSelect {
 
     /// Erases the last word of the query; returns whether there was one.
     fn erase_word(&mut self) -> bool {
-        self.search_sel.clamp(self.query.as_str());
-        let erased = self.search_sel.erase(&mut self.query, true, true);
+        self.search_field.sel.clamp(self.query.as_str());
+        let erased = self.search_field.sel.erase(&mut self.query, true, true);
         if erased {
             self.refilter();
         }
@@ -1708,8 +1784,8 @@ impl SongSelect {
             list: Arc::clone(&self.list),
             selected: self.selected(),
             query: self.query,
-            search_sel: self.search_sel,
-            search_scroll: self.search_scroll,
+            search_sel: self.search_field.sel,
+            search_scroll: self.search_field.scroll,
             row_count,
             first_row,
             window_start,
@@ -1719,7 +1795,8 @@ impl SongSelect {
             geometry: self.geometry(),
             hovered: self.hovered,
             folder_hovered: self.folder_hovered,
-            score_hovered: self.score_hovered,
+            score_hovered: self.score_menu.map(|m| m.row).or(self.score_hovered),
+            score_menu: self.score_menu,
             status: self.status,
             scanning_text: Arc::clone(&self.scanning_text),
             generation: self.generation,
@@ -1930,13 +2007,17 @@ impl SongSelect {
             });
         }
         let loading = self.status == SongSelectStatus::Loading;
+        if !loading && let Some(done) = self.score_menu_input(input, layout, &Theme::default()) {
+            self.update_hover(layout);
+            return done;
+        }
         if input == I::Back {
             if self.filters.back() {
                 return None;
             }
             if !loading && !self.query.is_empty() {
                 self.query.clear();
-                self.search_sel = Selection::default();
+                self.search_field.sel = Selection::default();
                 self.refilter();
                 return None;
             }
@@ -1993,7 +2074,8 @@ impl SongSelect {
             | I::Edit(_)
             | I::Copy
             | I::Cut
-            | I::SecondaryPress { .. } => moved = false,
+            | I::SecondaryPress { .. }
+            | I::ScoreMenu => moved = false,
             I::Type(c) => {
                 self.type_char(c);
                 moved = false;

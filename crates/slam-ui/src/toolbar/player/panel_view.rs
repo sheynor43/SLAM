@@ -13,7 +13,8 @@ use slam_render::shape::{Shape, ShapeBatch};
 use slam_render::sprite::{Affine, SpriteBatch};
 use slam_text::{Clip, GlyphCache};
 
-use super::panel::{AddMenu, EditBuf, PanelHit, Removal, TrackRef};
+use super::anim::{approach, ease_in_out, fade_ms, motion_ms, popup_pose, popup_shown, popup_step};
+use super::panel::{AddMenu, EditBuf, PanelFrame, PanelHit, Removal, TrackRef};
 use super::panel_geom::{
     ListKind, PanelGeom, PanelShape, PanelTab, QueueRowParts, RowSizes, design, first_row,
 };
@@ -26,8 +27,13 @@ use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::settings_screen::icons::{self, Icon};
 use crate::theme::{Animations, Theme, faded, typography};
+use crate::typing::TypeFeedback;
+use crate::widgets::edit_line::EditLineView;
 use crate::widgets::hold::{HoldShape, HoldView};
-use crate::widgets::{push_left, push_right, push_shadow, rounded};
+use crate::widgets::{Selection, follow, push_left, push_right, push_shadow, rounded};
+
+/// A name not drawn for this long was put away: the next one drawn starts anew.
+const EDIT_GONE_NS: u64 = 100_000_000;
 
 /// The panel's own texts, localised.
 #[derive(Clone, Debug, Default)]
@@ -313,7 +319,12 @@ pub(in crate::toolbar) struct PanelView {
     source_library: Line,
     source_value: Line,
     queue_empty: Line,
-    edit: Line,
+    /// The name being typed: its text, how far it is scrolled, the caret's blink, and what
+    /// was drawn last and when.
+    edit: EditLineView,
+    edit_scroll: f32,
+    edit_feedback: TypeFeedback,
+    edit_seen: (u64, Selection),
     /// The playlist card's texts (ADR-0234).
     delete_label: Line,
     add_selected: Line,
@@ -331,6 +342,8 @@ pub(in crate::toolbar) struct PanelView {
     detail_level: f32,
     detail_opening: bool,
     detail_index: u16,
+    /// The open playlist's last model, kept while its card slides out.
+    detail_model: Arc<PlayerSnapshot>,
     /// A row that came into each list (queue, playlists, card): its index and when.
     grow: [Option<(u16, u64)>; 3],
     /// The add menu's level, and the menu while it fades out.
@@ -339,20 +352,25 @@ pub(in crate::toolbar) struct PanelView {
     overlay_ns: Option<u64>,
     /// What the pointer rests on, since when, and where that part was drawn this frame.
     tip: (u32, u64),
+    tip_shown: Option<(usize, Rect)>,
+    tip_alpha: f32,
     tip_rect: std::cell::Cell<Option<(u32, Rect)>>,
     scale: f32,
     /// What the texts of the rows follow, and the model before it (for a row that leaves).
     model: Arc<PlayerSnapshot>,
     previous: Arc<PlayerSnapshot>,
+    leaving: Option<Removal>,
+    last_art: PlayerArt,
+    last_thumb_first: usize,
+    ghost_thumb: Option<AtlasRegion>,
     /// 0 closed, 1 open, linear in time; `opening` is where it heads.
     open: f32,
-    opening: bool,
     opened_ns: Option<u64>,
+    detail_opened_ns: Option<u64>,
     last_ns: Option<u64>,
     /// The source list's own level: 0 shut, 1 open, linear in time, and where it heads. The
     /// panel's plate grows and shrinks with it on the toolbar's one popup curve.
     source: f32,
-    source_opening: bool,
     tab: PanelTab,
     tab_mix: f32,
     shift: [f32; SHIFT_ROWS],
@@ -389,7 +407,10 @@ impl PanelView {
             source_library: Line::new(&labels.source_library),
             source_value: Line::new(&labels.source_library),
             queue_empty: Line::new(&labels.queue_empty),
-            edit: Line::new(""),
+            edit: EditLineView::new(),
+            edit_scroll: 0.0,
+            edit_feedback: TypeFeedback::new(),
+            edit_seen: (0, Selection::default()),
             delete_label: Line::new(&labels.delete_playlist),
             add_selected: Line::new(&labels.add_selected_map),
             detail_empty: Line::new(&labels.detail_empty),
@@ -404,26 +425,32 @@ impl PanelView {
             queue: Vec::new(),
             detail_rows: Vec::new(),
             lists: Vec::new(),
-            ghost: RowText::new(),
-            list_ghost: ListText::new(),
+            ghost: RowText::reserved(),
+            list_ghost: ListText::reserved(),
             detail_level: 0.0,
             detail_opening: false,
             detail_index: 0,
+            detail_model: Arc::default(),
             grow: [None; 3],
             menu_level: 0.0,
             menu_last: None,
             overlay_ns: None,
             tip: (0, 0),
+            tip_shown: None,
+            tip_alpha: 0.0,
             tip_rect: std::cell::Cell::new(None),
             scale: 0.0,
             model: Arc::default(),
             previous: Arc::default(),
+            leaving: None,
+            last_art: PlayerArt::default(),
+            last_thumb_first: 0,
+            ghost_thumb: None,
             open: 0.0,
-            opening: false,
             opened_ns: None,
+            detail_opened_ns: None,
             last_ns: None,
             source: 0.0,
-            source_opening: false,
             tab: PanelTab::Queue,
             tab_mix: 0.0,
             shift: [0.0; SHIFT_ROWS],
@@ -451,7 +478,7 @@ impl PanelView {
                 &self.source_library,
                 &self.source_value,
                 &self.queue_empty,
-                &self.edit,
+                &self.edit.line,
                 &self.delete_label,
                 &self.add_selected,
                 &self.detail_empty,
@@ -512,7 +539,6 @@ impl PanelView {
         type_setter.lay_out_face(&mut self.queue_empty, regular);
         type_setter.lay_out_face(&mut self.source_library, semibold);
         type_setter.lay_out_face(&mut self.source_value, semibold);
-        type_setter.lay_out_face(&mut self.edit, semibold);
         type_setter.lay_out_face(&mut self.detail_empty, regular);
         for line in &mut self.tips {
             type_setter.lay_out_face(line, theme.regular_face(typography::SM * scale));
@@ -527,7 +553,8 @@ impl PanelView {
 
     /// Wraps a button's label to `width` when it does not fit in one line. `fit` is the
     /// label's width in one line and the width it is wrapped to now (0 for none): it
-    /// is laid out again only when that changes.
+    /// is laid out again only when that changes. Each line is in the middle of
+    /// the width, for [`centre_fitted`].
     fn fit_button(
         type_setter: &mut Typesetter,
         theme: &Theme,
@@ -539,7 +566,7 @@ impl PanelView {
         let face = theme.semibold_face(typography::MD * scale);
         if fit[0] > width + 0.5 {
             if (fit[1] - width).abs() > 0.01 {
-                type_setter.lay_out_wrapped(line, face, width);
+                type_setter.lay_out_centred(line, face, width, u32::MAX);
                 fit[1] = width;
             }
         } else if fit[1] != 0.0 {
@@ -550,7 +577,20 @@ impl PanelView {
 
     /// The card's eased level: 0 the tabs, 1 a playlist's card.
     pub(in crate::toolbar) fn detail_mix(&self) -> f32 {
-        crate::popup_motion::shown(self.detail_level, self.detail_opening)
+        popup_shown(self.detail_level)
+    }
+
+    /// The panel height at the time of the next draw, before pushing its contents.
+    pub(super) fn open_at(&self, showing: bool, now_ns: u64, theme: &Theme) -> f32 {
+        let dt = self
+            .last_ns
+            .map_or(0, |last| now_ns.saturating_sub(last).min(100_000_000));
+        let level = popup_step(self.open, showing, dt, theme);
+        if theme.animations == Animations::Reduced {
+            f32::from(level > 0.0)
+        } else {
+            popup_shown(level)
+        }
     }
 
     /// How tall the panel's plate is as drawn: the shut panel's, grown by the source list as
@@ -559,48 +599,86 @@ impl PanelView {
     pub(in crate::toolbar) fn plate_height(
         &self,
         layout: &ToolbarLayout,
-        shape: &PanelShape,
+        panel: &PanelFrame,
         model: &PlayerSnapshot,
+        now_ns: u64,
     ) -> f32 {
         let shape = PanelShape {
             detail: None,
-            ..*shape
+            ..panel.shape()
         };
-        let closed = layout
-            .panel_geom_for(
+        let closed = panel
+            .geom_for(
+                layout,
                 &PanelShape {
                     source_open: false,
                     ..shape
                 },
                 model,
+                now_ns,
             )
             .plate
             .height;
+        let dt = self
+            .last_ns
+            .map_or(0, |last| now_ns.saturating_sub(last).min(100_000_000));
+        let theme = &layout.theme;
+        let source = popup_step(
+            self.source,
+            panel.source_open && panel.tab == PanelTab::Playlists,
+            dt,
+            theme,
+        );
         let mut tabs = closed;
-        if shape.tab == PanelTab::Playlists && self.source > 0.0 {
-            let open = layout
-                .panel_geom_for(
+        if shape.tab == PanelTab::Playlists && source > 0.0 {
+            let open = panel
+                .geom_for(
+                    layout,
                     &PanelShape {
                         source_open: true,
                         ..shape
                     },
                     model,
+                    now_ns,
                 )
                 .plate
                 .height;
-            tabs = closed
-                + (open - closed).max(0.0)
-                    * crate::popup_motion::shown(self.source, self.source_opening);
+            let mix = if theme.animations == Animations::Reduced {
+                1.0
+            } else {
+                popup_shown(source)
+            };
+            tabs = closed + (open - closed).max(0.0) * mix;
         }
-        let mix = self.detail_mix();
+        let level = if self.open <= 0.0 {
+            f32::from(panel.detail.is_some())
+        } else {
+            popup_step(self.detail_level, panel.detail.is_some(), dt, theme)
+        };
+        let mix = popup_shown(level);
         if mix <= 0.0 {
             return tabs;
         }
-        let card = layout
-            .panel_geom_for(&self.detail_shape(&shape, model), model)
+        let detail = panel.detail.unwrap_or(self.detail_index);
+        let model = if panel.detail.is_some() {
+            model
+        } else {
+            &self.detail_model
+        };
+        let card_shape = PanelShape {
+            detail: Some((detail, model.open_tracks(detail).len())),
+            source_open: false,
+            ..shape
+        };
+        let card = panel
+            .geom_for(layout, &card_shape, model, now_ns)
             .plate
             .height;
-        tabs + (card - tabs) * mix
+        if theme.animations == Animations::Reduced && mix < 1.0 {
+            tabs.max(card)
+        } else {
+            tabs + (card - tabs) * mix
+        }
     }
 
     /// The row that came into the queue (0), the playlists (1) or the card (2) last, while
@@ -624,16 +702,39 @@ impl PanelView {
 
     /// How open the panel was drawn last, 0 to 1 eased.
     pub(in crate::toolbar) fn eased_open(&self) -> f32 {
-        crate::popup_motion::shown(self.open, self.opening)
+        popup_shown(self.open)
     }
 
     /// Follows the model: keeps the one before it for rows that leave, and notes a row that
     /// came in (ADR-0234). Allocates nothing.
-    fn follow_model(&mut self, words: &NowPlayingText, now_ns: u64) {
+    fn follow_model(&mut self, words: &NowPlayingText, panel: &PanelFrame, now_ns: u64) {
+        // Keep the model which actually contained the removed row, even if an unrelated
+        // change (source, selection, shuffle) publishes another snapshot during its exit.
+        if self.leaving != panel.removed {
+            self.leaving = None;
+        }
         if Arc::ptr_eq(&self.model, &words.model) {
             return;
         }
-        self.previous = std::mem::replace(&mut self.model, Arc::clone(&words.model));
+        let old_model = std::mem::replace(&mut self.model, Arc::clone(&words.model));
+        if let Some(removal) = panel
+            .removal_in(&panel.shape())
+            .filter(|r| self.leaving != Some(*r))
+        {
+            let old_count = match removal.list {
+                ListKind::Queue => old_model.queue.len(),
+                ListKind::Playlists => old_model.playlists.len() + 1,
+                ListKind::Detail => panel
+                    .detail
+                    .map_or(0, |index| old_model.open_tracks(index).len()),
+            };
+            if old_count == panel.removed_count {
+                self.previous = Arc::clone(&old_model);
+                self.leaving = Some(removal);
+                self.ghost_thumb = queue_slot(usize::from(removal.row), self.last_thumb_first)
+                    .and_then(|slot| self.last_art.thumbs[slot]);
+            }
+        }
         self.shift = [0.0; SHIFT_ROWS];
         // Text storage for every row of the model, made now and not when a row first
         // scrolls into view: scrolling never allocates. The caches only grow.
@@ -649,7 +750,7 @@ impl PanelView {
             self.lists
                 .resize_with(new.playlists.len(), ListText::reserved);
         }
-        let (old, new) = (&self.previous, &self.model);
+        let (old, new) = (&old_model, &self.model);
         let grown = [
             inserted_at(&old.queue, &new.queue, |a, b| {
                 a.set == b.set && a.title == b.title
@@ -665,9 +766,21 @@ impl PanelView {
                 _ => None,
             },
         ];
-        for (slot, at) in self.grow.iter_mut().zip(grown) {
+        let counts = [
+            (old.queue.len(), new.queue.len()),
+            (old.playlists.len(), new.playlists.len()),
+            (
+                old.open.as_ref().map_or(0, |o| o.tracks.len()),
+                new.open.as_ref().map_or(0, |o| o.tracks.len()),
+            ),
+        ];
+        for ((slot, at), (before, after)) in self.grow.iter_mut().zip(grown).zip(counts) {
             if let Some(at) = at {
                 *slot = Some((at as u16, now_ns));
+            } else if before != after
+                || old.open.as_ref().map(|o| o.index) != new.open.as_ref().map(|o| o.index)
+            {
+                *slot = None;
             }
         }
     }
@@ -697,33 +810,50 @@ impl PanelView {
             .last_ns
             .map_or(0, |last| now_ns.saturating_sub(last).min(100_000_000));
         self.last_ns = Some(now_ns);
-        let off = theme.animations == Animations::Off;
+        let off = theme.animations != Animations::Full;
         let was_closed = self.open <= 0.0;
-        self.opening = showing;
         // The toolbar's one popup motion (ADR-0233).
-        self.open = crate::popup_motion::step(self.open, showing, dt, &theme);
-        self.follow_model(words, now_ns);
+        self.open = popup_step(self.open, showing, dt, &theme);
+        self.follow_model(words, &frame.panel, now_ns);
+        self.last_art = *art;
+        self.last_thumb_first = first_row(frame.panel.scroll_now());
         let scale = layout.scale;
         if scale != self.scale {
             self.lay_out(type_setter, &theme, scale);
         }
         // The parts that float over the player (the header's "+", the menu) light up with
         // the panel shut, too.
-        self.hover
-            .step(hit_key(frame.panel.hover), dt, theme.player_hover_ms);
-        self.pressed
-            .step(hit_key(frame.panel.pressed), dt, theme.player_press_ms);
+        self.hover.step(
+            hit_key(frame.panel.hover),
+            dt,
+            fade_ms(&theme, theme.player_hover_ms),
+        );
+        self.pressed.step(
+            hit_key(frame.panel.pressed),
+            dt,
+            fade_ms(&theme, theme.player_press_ms),
+        );
         if self.open <= 0.0 {
             self.opened_ns = None;
+            self.detail_opened_ns = None;
             return 0.0;
         }
         let panel = &frame.panel;
         let card = panel.detail;
         if let Some(index) = card {
             self.detail_index = index;
+            if self
+                .model
+                .open
+                .as_ref()
+                .is_some_and(|open| open.index == index)
+            {
+                self.detail_model = Arc::clone(&self.model);
+            }
         }
         if was_closed || self.opened_ns.is_none() {
             self.opened_ns = Some(now_ns);
+            self.detail_opened_ns = Some(now_ns);
             self.tab = panel.tab;
             self.tab_mix = f32::from(panel.tab == PanelTab::Playlists);
             self.detail_level = f32::from(card.is_some());
@@ -733,12 +863,13 @@ impl PanelView {
             self.tab = panel.tab;
             self.opened_ns = Some(now_ns);
         }
-        if card.is_some() != self.detail_opening {
-            self.opened_ns = Some(now_ns);
+        if card.is_some() && !self.detail_opening {
+            // The outgoing tabs keep their settled rows. The incoming card has its
+            // own wave, starting with the elapsed part of this frame's transition.
+            self.detail_opened_ns = Some(now_ns.saturating_sub(dt));
         }
         self.detail_opening = card.is_some();
-        self.detail_level =
-            crate::popup_motion::step(self.detail_level, card.is_some(), dt, &theme);
+        self.detail_level = popup_step(self.detail_level, card.is_some(), dt, &theme);
         let to_tab = f32::from(panel.tab == PanelTab::Playlists);
         let tab_step = (dt as f64 / (f64::from(theme.player_part_ms.max(0.001)) * 1e6)) as f32;
         self.tab_mix = if off {
@@ -760,13 +891,13 @@ impl PanelView {
         });
         // Nothing lights under a drag but the row that is carried.
         let row_key = if panel.drag.is_some() { 0 } else { row_key };
-        self.row_hover.step(row_key, dt, theme.player_hover_ms);
+        self.row_hover
+            .step(row_key, dt, fade_ms(&theme, theme.player_hover_ms));
         let model = Arc::clone(&self.model);
         // The source list opens and closes on the one popup motion; its card is drawn while
         // it is on its way out, though the update side has shut it.
         let sourcing = panel.source_open && panel.tab == PanelTab::Playlists;
-        self.source_opening = sourcing;
-        self.source = crate::popup_motion::step(self.source, sourcing, dt, &theme);
+        self.source = popup_step(self.source, sourcing, dt, &theme);
         let tabs_shape = PanelShape {
             source_open: sourcing || self.source > 0.0,
             detail: None,
@@ -774,9 +905,15 @@ impl PanelView {
         };
         let first = (shapes.len(), text.len());
         let open = self.eased_open();
+        let opacity = ease_out_cubic(self.open);
         let mix = self.detail_mix();
+        let card_alpha = ease_out_cubic(self.detail_level);
         // The tabs slide out to the left while the card comes in from the right, and back.
-        let travel = 0.45 * layout.panel_geom(&tabs_shape).plate.width;
+        let travel = if theme.animations == Animations::Full {
+            layout.panel_geom(&tabs_shape).plate.width
+        } else {
+            0.0
+        };
         let ctx = |geom: PanelGeom| Ctx {
             theme,
             scale,
@@ -787,7 +924,7 @@ impl PanelView {
             dt_ns: dt,
         };
         if mix < 1.0 {
-            let c = ctx(layout.panel_geom_for(&tabs_shape, &model));
+            let c = ctx(panel.geom_for(layout, &tabs_shape, &model, now_ns));
             let from = (shapes.len(), text.len());
             self.push_tabs(shapes, text, glyphs, &c);
             match panel.tab {
@@ -810,19 +947,24 @@ impl PanelView {
             }
             if mix > 0.0 {
                 let map = Affine::about([0.0, 0.0], 1.0, 0.0, [-mix * travel, 0.0]);
-                shapes.transform_from(from.0, &map, [1.0, 1.0, 1.0, 1.0 - mix]);
-                text.transform_from(from.1, &map, [1.0, 1.0, 1.0, 1.0 - mix]);
+                shapes.transform_from(from.0, &map, [1.0, 1.0, 1.0, 1.0 - card_alpha]);
+                text.transform_from(from.1, &map, [1.0, 1.0, 1.0, 1.0 - card_alpha]);
             }
         }
         if mix > 0.0 {
-            let shape = self.detail_shape(&tabs_shape, &model);
-            let c = ctx(layout.panel_geom_for(&shape, &model));
+            let detail_model = if card.is_some() {
+                Arc::clone(&model)
+            } else {
+                Arc::clone(&self.detail_model)
+            };
+            let shape = self.detail_shape(&tabs_shape, &detail_model);
+            let c = ctx(panel.geom_for(layout, &shape, &detail_model, now_ns));
             let from = (shapes.len(), text.len());
-            self.push_detail(type_setter, shapes, text, glyphs, &c, &model, art);
+            self.push_detail(type_setter, shapes, text, glyphs, &c, &detail_model, art);
             if mix < 1.0 {
                 let map = Affine::about([0.0, 0.0], 1.0, 0.0, [(1.0 - mix) * travel, 0.0]);
-                shapes.transform_from(from.0, &map, [1.0, 1.0, 1.0, mix]);
-                text.transform_from(from.1, &map, [1.0, 1.0, 1.0, mix]);
+                shapes.transform_from(from.0, &map, [1.0, 1.0, 1.0, card_alpha]);
+                text.transform_from(from.1, &map, [1.0, 1.0, 1.0, card_alpha]);
             }
         }
         // Whatever slid sideways stays inside the card's plate.
@@ -833,8 +975,8 @@ impl PanelView {
         }
         // The window grows with the panel; what is in it fades in with it.
         let map = Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, 0.0]);
-        shapes.transform_from(first.0, &map, [1.0, 1.0, 1.0, open]);
-        text.transform_from(first.1, &map, [1.0, 1.0, 1.0, open]);
+        shapes.transform_from(first.0, &map, [1.0, 1.0, 1.0, opacity]);
+        text.transform_from(first.1, &map, [1.0, 1.0, 1.0, opacity]);
         open
     }
 
@@ -849,27 +991,42 @@ impl PanelView {
         mark: (usize, usize),
         rect: &Rect,
     ) {
-        if c.frame.panel.hover == Some(hit) {
+        if c.frame.panel.hover == Some(hit) && (hit == PanelHit::AddHeader || c.frame.queue_open) {
             self.tip_rect.set(Some((hit_key(Some(hit)), *rect)));
         }
         let level = self.pressed.of(hit_key(Some(hit)));
         if level <= 0.0 {
             return;
         }
-        let size = 1.0 - (1.0 - c.theme.player_press_scale) * level;
+        let size = if c.theme.animations == Animations::Full {
+            1.0 - (1.0 - c.theme.player_press_scale) * level
+        } else {
+            1.0
+        };
         let map = Affine::about(rect.centre(), size, 0.0, [0.0, 0.0]);
         shapes.transform_from(mark.0, &map, [1.0; 4]);
         text.transform_from(mark.1, &map, [1.0; 4]);
     }
 
     /// How far the row `k` of the visible ones has faded in since the panel opened.
-    fn row_alpha(&self, k: usize, theme: &Theme, now_ns: u64) -> f32 {
-        let Some(since) = self.opened_ns else {
+    pub(super) fn row_alpha(&self, k: usize, theme: &Theme, now_ns: u64, detail: bool) -> f32 {
+        if theme.animations == Animations::Off {
+            return 1.0;
+        }
+        let Some(since) = (if detail {
+            self.detail_opened_ns
+        } else {
+            self.opened_ns
+        }) else {
             return 1.0;
         };
         let elapsed = now_ns.saturating_sub(since) as f32 / 1e6;
-        let delay = k as f32 * theme.player_queue_stagger_ms;
-        let span = theme.player_queue_ms.max(0.001);
+        let delay = if theme.animations == Animations::Full {
+            k as f32 * theme.player_queue_stagger_ms
+        } else {
+            0.0
+        };
+        let span = fade_ms(theme, theme.player_queue_ms).max(0.001);
         ease_out_cubic(((elapsed - delay) / span).clamp(0.0, 1.0))
     }
 
@@ -892,7 +1049,7 @@ impl PanelView {
         );
         let (a, b) = (g.tabs[0], g.tabs[1]);
         let lit = Rect {
-            x: a.x + (b.x - a.x) * ease_out_cubic(self.tab_mix),
+            x: a.x + (b.x - a.x) * ease_in_out(self.tab_mix),
             ..a
         };
         rounded(shapes, c.white, &lit, 7.0 * u, theme.bg[3]);
@@ -963,7 +1120,7 @@ impl PanelView {
         let u = c.scale;
         let dim = faded(theme.text, 0.5);
         // "Now playing".
-        let a0 = self.row_alpha(0, theme, c.now_ns);
+        let a0 = self.row_alpha(0, theme, c.now_ns, c.geom.detail.is_some());
         left_middle(
             text,
             glyphs,
@@ -1007,37 +1164,14 @@ impl PanelView {
             );
             // The playing row has no handle and no "x": the "+" takes the cross's place.
             let adds = model.playing;
-            let parts = QueueRowParts {
-                close: Rect {
-                    x: np.x + np.width - 4.0 * u,
-                    width: 0.0,
-                    ..parts.close
-                },
-                add: if adds {
-                    parts.close
-                } else {
-                    Rect {
-                        width: 0.0,
-                        ..parts.close
-                    }
-                },
-                length: Rect {
-                    x: if adds {
-                        parts.close.x - design::LEN_W * u - 2.0 * u
-                    } else {
-                        np.x + np.width - design::LEN_W * u - 8.0 * u
-                    },
-                    ..parts.length
-                },
-                ..parts
-            };
+            let parts = g.playing_row(adds);
             if adds {
                 self.push_add_button(shapes, text, glyphs, c, &parts.add, PanelHit::AddNow, a0);
             }
             push_row_texts(text, glyphs, theme, &self.now, &parts, &np, a0, u, true);
         }
         // "Up next" and its links.
-        let a1 = self.row_alpha(1, theme, c.now_ns);
+        let a1 = self.row_alpha(1, theme, c.now_ns, c.geom.detail.is_some());
         left_middle(
             text,
             glyphs,
@@ -1089,7 +1223,7 @@ impl PanelView {
             ListKind::Queue,
         );
         // The footer.
-        let a2 = self.row_alpha(g.visible + 2, theme, c.now_ns);
+        let a2 = self.row_alpha(g.visible + 2, theme, c.now_ns, c.geom.detail.is_some());
         shapes.push_shape(&Shape::new(
             c.white.texture,
             c.white.uv,
@@ -1120,7 +1254,7 @@ impl PanelView {
                 (&mut self.save, &mut self.fit[1])
             };
             Self::fit_button(type_setter, theme, u, line, fit, rect.width - 12.0 * u);
-            centre(text, glyphs, theme, line, &rect, ink);
+            centre_fitted(text, glyphs, theme, line, *fit, &rect, ink);
             self.press(c, hit, shapes, text, mark, &rect);
         }
     }
@@ -1160,8 +1294,20 @@ impl PanelView {
         let panel = &c.frame.panel;
         let list_at = if kind == ListKind::Detail { 2 } else { 0 };
         let rows = self.tracks(model, kind).0.len();
+        let leaving = self.leaving.filter(|r| {
+            r.list == kind
+                && panel.removed == Some(*r)
+                && self.tracks(model, kind).1.len() == rows + 1
+        });
+        let leave = leaving
+            .map(|Removal { row, since_ns, .. }| {
+                let p = progress(theme, c.now_ns, since_ns, theme.player_remove_ms);
+                (usize::from(row), p)
+            })
+            .filter(|(_, p)| *p < 1.0);
         if rows == 0 {
-            let a = self.row_alpha(2, theme, c.now_ns);
+            let a = self.row_alpha(2, theme, c.now_ns, c.geom.detail.is_some())
+                * leave.map_or(1.0, |(_, p)| p);
             let line = if kind == ListKind::Detail {
                 &self.detail_empty
             } else {
@@ -1175,7 +1321,6 @@ impl PanelView {
                 &g.list,
                 faded(theme.text, 0.45 * a),
             );
-            return;
         }
         let scroll = panel.shown[list_at];
         let first = first_row(scroll);
@@ -1185,7 +1330,7 @@ impl PanelView {
         // Where the dragged row would land, and the rows that part for it.
         let drag = panel.drag;
         let slot = drag.map(|d| g.drop_slot_in(&sizes, d.y, d.grab, scroll, usize::from(d.from)));
-        let part_ms = theme.player_part_ms;
+        let part_ms = motion_ms(theme, theme.player_part_ms);
         let part_step = if part_ms <= 0.0 || theme.animations == Animations::Off {
             1.0
         } else {
@@ -1213,25 +1358,6 @@ impl PanelView {
         }
         // The rows part by the height of the one carried.
         let part_h = drag.map_or(0.0, |d| sizes.height(usize::from(d.from)));
-        // A row taken out slides away and fades while the ones below move up.
-        let leaving = panel.removed.filter(|r| {
-            r.list == kind
-                && self.tracks(model, kind).1.len() == rows + 1
-                && usize::from(r.row) <= rows
-        });
-        let leave = leaving.map(|Removal { row, since_ns, .. }| {
-            let away = progress(theme, c.now_ns, since_ns, theme.player_remove_ms);
-            let rise = progress(theme, c.now_ns, since_ns, theme.player_part_ms);
-            (usize::from(row), away, rise)
-        });
-        // The row that left was this tall (the previous model's), what the ones below
-        // are still moving up by.
-        let left_h = leave.map_or(0.0, |(index, ..)| {
-            self.tracks(model, kind)
-                .1
-                .get(index)
-                .map_or(g.row_h, |old| sizes.track_row_height(old, kind))
-        });
         // A row that came in grows to its height while it fades in.
         let came = self.grow[list_at].map(|(row, since)| {
             (
@@ -1246,30 +1372,30 @@ impl PanelView {
                 continue;
             }
             let smooth = self.shift.get(i).copied().unwrap_or(0.0);
-            let moved = leave.map_or(
-                0.0,
-                |(index, _, rise)| {
-                    if i >= index { 1.0 - rise } else { 0.0 }
-                },
-            );
             let mut rect = g.row_in(&sizes, i, scroll);
             if rect.y >= list_end {
                 break;
             }
-            rect.y += smooth * part_h + moved * left_h;
+            rect.y += ease_in_out(smooth.abs()) * smooth.signum() * part_h;
             let mut grow_alpha = 1.0;
             if let Some((row, p)) = came {
                 if i > row {
-                    rect.y -= (1.0 - p) * sizes.height(row);
+                    if theme.animations == Animations::Full {
+                        rect.y -= (1.0 - ease_in_out(p)) * sizes.height(row);
+                    }
                 } else if i == row {
-                    grow_alpha = p;
+                    grow_alpha = ease_out_cubic(p);
                 }
+            }
+            let wave = self.row_alpha(i - first, theme, c.now_ns, c.geom.detail.is_some());
+            if theme.animations == Animations::Full {
+                rect.y += (1.0 - wave) * theme.toolbar_popup_slide * u * 0.4;
             }
             let frac = visible_share(&rect, &g.list);
             if frac <= 0.0 {
                 continue;
             }
-            let alpha = self.row_alpha(i - first, theme, c.now_ns) * frac * grow_alpha;
+            let alpha = wave * frac * grow_alpha;
             let thumb = queue_slot(i, thumb_first).and_then(|s| art.thumbs[s]);
             self.push_track_row(
                 type_setter,
@@ -1287,12 +1413,17 @@ impl PanelView {
                 kind,
             );
         }
-        if let Some((index, away, _)) = leave
+        if let Some((index, away)) = leave
             && let Some(old) = self.tracks(model, kind).1.get(index).cloned()
         {
-            let mut rect = g.row_in(&sizes, index, scroll);
-            rect.height = left_h;
-            rect.x += away * design::AWAY * u;
+            let mut rect = Rect {
+                y: g.list.y + sizes.gap_top(index) - sizes.offset(scroll),
+                height: sizes.track_row_height(&old, kind),
+                ..g.list
+            };
+            if theme.animations == Animations::Full {
+                rect.x += ease_in_out(away) * design::AWAY * u;
+            }
             let frac = visible_share(&rect, &g.list);
             if frac > 0.0 {
                 let stamp = (panel.removed.map_or(0, |r| r.since_ns) << 8) ^ index as u64;
@@ -1306,13 +1437,40 @@ impl PanelView {
                     &old.artist,
                     old.length_ms,
                 );
-                let alpha = (1.0 - away) * frac;
+                let alpha = (1.0 - ease_in_out(away)) * frac;
                 let parts = if kind == ListKind::Detail {
                     g.detail_row(rect)
                 } else {
                     g.queue_row(rect)
                 };
-                Self::push_thumb(shapes, c, &parts.thumb, 5.0 * u, None, alpha);
+                Self::push_thumb(shapes, c, &parts.thumb, 5.0 * u, self.ghost_thumb, alpha);
+                icons::push_icon(
+                    text,
+                    glyphs,
+                    &parts.handle,
+                    0.8,
+                    faded(theme.text, 0.45 * alpha),
+                    Icon::Handle,
+                    theme,
+                );
+                push_cross(
+                    text,
+                    glyphs,
+                    theme,
+                    &parts.close,
+                    faded(theme.text, 0.4 * alpha),
+                );
+                if kind == ListKind::Queue {
+                    icons::push_icon(
+                        text,
+                        glyphs,
+                        &parts.add,
+                        0.55,
+                        faded(theme.text, 0.6 * alpha),
+                        Icon::Plus,
+                        theme,
+                    );
+                }
                 push_row_texts(
                     text,
                     glyphs,
@@ -1331,6 +1489,8 @@ impl PanelView {
         // scissor would.
         text.clip_y_from(rows_first, g.list.y, g.list.y + g.list.height);
         shapes.clip_y_from(shapes_first, g.list.y, g.list.y + g.list.height);
+        shapes.clip_x_from(shapes_first, g.list.x, g.list.x + g.list.width);
+        text.clip_x_from(rows_first, g.list.x, g.list.x + g.list.width);
         // The dragged row, lifted, on top and following the pointer.
         let lifted_first = (shapes.len(), text.len());
         if let Some(d) = drag {
@@ -1619,7 +1779,7 @@ impl PanelView {
         if model.playlists.get(usize::from(index)).is_none() {
             return;
         }
-        let a0 = self.row_alpha(0, theme, c.now_ns);
+        let a0 = self.row_alpha(0, theme, c.now_ns, c.geom.detail.is_some());
         // The back arrow.
         let hot = self.hover.of(hit_key(Some(PanelHit::Back)));
         let mark = (shapes.len(), text.len());
@@ -1724,7 +1884,7 @@ impl PanelView {
             ListKind::Detail,
         );
         // The footer: the delete that is held, and the selected map's "+".
-        let a2 = self.row_alpha(g.visible + 2, theme, c.now_ns);
+        let a2 = self.row_alpha(g.visible + 2, theme, c.now_ns, c.geom.detail.is_some());
         let rule_y = g.foot_delete.y - 3.0 * u;
         shapes.push_shape(&Shape::new(
             c.white.texture,
@@ -1782,11 +1942,12 @@ impl PanelView {
             &mut self.fit[2],
             label.width,
         );
-        centre(
+        centre_fitted(
             text,
             glyphs,
             theme,
             &self.delete_label,
+            self.fit[2],
             &label,
             faded(ink, a2),
         );
@@ -1814,11 +1975,12 @@ impl PanelView {
                 &mut self.fit[3],
                 rect.width - 12.0 * u,
             );
-            centre(
+            centre_fitted(
                 text,
                 glyphs,
                 theme,
                 &self.add_selected,
+                self.fit[3],
                 &rect,
                 faded(Color::rgb(1.0, 1.0, 1.0), a2),
             );
@@ -1884,17 +2046,15 @@ impl PanelView {
         if let Some(menu) = panel.menu {
             self.menu_last = Some(menu);
         }
-        self.menu_level =
-            crate::popup_motion::step(self.menu_level, panel.menu.is_some(), dt, &theme);
-        let mut layered = false;
+        self.menu_level = popup_step(self.menu_level, panel.menu.is_some(), dt, &theme);
+        let mut layered = self.push_tip(shapes, text, glyphs, &c, layout);
         if self.menu_level <= 0.0 {
             self.menu_last = None;
         } else if let Some(menu) = self.menu_last {
             layered = true;
             let mark = (shapes.len(), text.len());
             self.push_menu(type_setter, shapes, text, glyphs, &c, layout, &menu);
-            let shown = crate::popup_motion::shown(self.menu_level, panel.menu.is_some());
-            crate::popup_motion::Pose::at(&theme, shown, u).apply(
+            popup_pose(&theme, self.menu_level, u).apply(
                 shapes,
                 text,
                 mark,
@@ -1904,7 +2064,28 @@ impl PanelView {
                 ],
             );
         }
-        layered | self.push_tip(shapes, text, glyphs, &c, layout)
+        layered
+    }
+
+    pub(super) fn clear_overlays(&mut self) {
+        self.tip = (0, 0);
+        self.leaving = None;
+        self.tip_rect.set(None);
+        self.tip_shown = None;
+        self.tip_alpha = 0.0;
+        self.menu_last = None;
+        self.menu_level = 0.0;
+        self.overlay_ns = None;
+    }
+
+    #[cfg(test)]
+    pub(super) fn tooltip_opacity(&self) -> f32 {
+        self.tip_alpha
+    }
+
+    #[cfg(test)]
+    pub(super) fn leaving_row(&self) -> Option<Removal> {
+        self.leaving
     }
 
     /// The tooltip of the part the pointer rests on.
@@ -1918,7 +2099,10 @@ impl PanelView {
     ) -> bool {
         let theme = &c.theme;
         let u = c.scale;
-        let hover = c.frame.panel.hover;
+        let panel = &c.frame.panel;
+        let hover = panel
+            .hover
+            .filter(|_| panel.drag.is_none() && panel.menu.is_none() && panel.pressed.is_none());
         let which = match hover {
             Some(PanelHit::Rename(_) | PanelHit::HeadRename) => Some(0),
             Some(PanelHit::Delete(_)) => Some(1),
@@ -1928,31 +2112,46 @@ impl PanelView {
             _ => None,
         };
         let key = hit_key(hover);
-        let Some(which) = which.filter(|_| c.frame.panel.drag.is_none()) else {
+        let candidate = which.zip(self.tip_rect.get().filter(|(k, _)| *k == key));
+        if let Some((which, (_, anchor))) = candidate {
+            if self.tip.0 != key {
+                self.tip = (key, c.now_ns);
+            }
+            let delay = if theme.animations == Animations::Off {
+                0.0
+            } else {
+                theme.tooltip_delay_ms
+            };
+            if c.now_ns.saturating_sub(self.tip.1) >= Theme::ns(delay) || delay == 0.0 {
+                self.tip_shown = Some((which, anchor));
+                self.tip_alpha = approach(
+                    self.tip_alpha,
+                    1.0,
+                    c.dt_ns,
+                    fade_ms(theme, theme.tooltip_fade_ms),
+                );
+            } else {
+                self.tip_alpha = approach(
+                    self.tip_alpha,
+                    0.0,
+                    c.dt_ns,
+                    fade_ms(theme, theme.tooltip_fade_ms),
+                );
+            }
+        } else {
             self.tip = (0, c.now_ns);
-            return false;
-        };
-        if self.tip.0 != key {
-            self.tip = (key, c.now_ns);
+            self.tip_alpha = approach(
+                self.tip_alpha,
+                0.0,
+                c.dt_ns,
+                fade_ms(theme, theme.tooltip_fade_ms),
+            );
         }
-        let Some((_, anchor)) = self.tip_rect.get().filter(|(k, _)| *k == key) else {
+        let Some((which, anchor)) = self.tip_shown.filter(|_| self.tip_alpha > 0.0) else {
+            self.tip_shown = None;
             return false;
         };
-        let delay = if theme.animations == Animations::Off {
-            0.0
-        } else {
-            theme.tooltip_delay_ms
-        };
-        let shown_ms = c.now_ns.saturating_sub(self.tip.1) as f32 / 1e6 - delay;
-        if shown_ms < 0.0 {
-            return false;
-        }
-        let fade = theme.tooltip_fade_ms.max(0.001);
-        let alpha = if theme.animations == Animations::Off {
-            1.0
-        } else {
-            (shown_ms / fade).clamp(0.0, 1.0)
-        };
+        let alpha = ease_out_cubic(self.tip_alpha);
         let line = &self.tips[which];
         let pad = [8.0 * u, 5.0 * u];
         let size = [
@@ -2124,27 +2323,21 @@ impl PanelView {
         let list_end = g.list.y + g.list.height;
         // A playlist taken out slides away while the rows below move up; one that came in
         // grows to its height (ADR-0234).
-        let leave = panel
-            .removed
+        let leave = self
+            .leaving
             .filter(|r| {
                 r.list == ListKind::Playlists
+                    && panel.removed == Some(*r)
                     && self.previous.playlists.len() == count + 1
-                    && usize::from(r.row) <= count
             })
             .map(|r| {
                 (
                     usize::from(r.row),
                     r.since_ns,
                     progress(theme, c.now_ns, r.since_ns, theme.player_remove_ms),
-                    progress(theme, c.now_ns, r.since_ns, theme.player_part_ms),
                 )
-            });
-        let left_h = leave.map_or(0.0, |(index, ..)| {
-            self.previous
-                .playlists
-                .get(index)
-                .map_or(g.row_h, |old| sizes.playlist_row_height(old))
-        });
+            })
+            .filter(|(_, _, p)| *p < 1.0);
         let came = self.grow[1].map(|(row, since)| {
             (
                 usize::from(row),
@@ -2158,24 +2351,25 @@ impl PanelView {
             if rect.y >= list_end {
                 break;
             }
-            if let Some((index, _, _, rise)) = leave
-                && i >= index
-            {
-                rect.y += (1.0 - rise) * left_h;
-            }
             let mut grow_alpha = 1.0;
             if let Some((row, p)) = came {
                 if i > row {
-                    rect.y -= (1.0 - p) * sizes.height(row);
+                    if theme.animations == Animations::Full {
+                        rect.y -= (1.0 - ease_in_out(p)) * sizes.height(row);
+                    }
                 } else if i == row {
-                    grow_alpha = p;
+                    grow_alpha = ease_out_cubic(p);
                 }
+            }
+            let wave = self.row_alpha(i - first, theme, c.now_ns, c.geom.detail.is_some());
+            if theme.animations == Animations::Full {
+                rect.y += (1.0 - wave) * theme.toolbar_popup_slide * u * 0.4;
             }
             let frac = visible_share(&rect, &g.list);
             if frac <= 0.0 {
                 continue;
             }
-            let alpha = self.row_alpha(i - first, theme, c.now_ns) * frac * grow_alpha;
+            let alpha = wave * frac * grow_alpha;
             let hot = self.row_hover.of(i as u32 + 1);
             if i == count {
                 self.push_new_row(shapes, text, glyphs, c, &rect, alpha);
@@ -2346,15 +2540,20 @@ impl PanelView {
             );
             self.press(c, PanelHit::Play(i as u16), shapes, text, mark, &play);
         }
-        if let Some((index, since, away, _)) = leave
+        if let Some((index, since, away)) = leave
             && let Some(old) = self.previous.playlists.get(index).cloned()
         {
-            let mut rect = g.row_in(&sizes, index, scroll);
-            rect.height = left_h;
-            rect.x += away * design::AWAY * u;
+            let mut rect = Rect {
+                y: g.list.y + sizes.gap_top(index) - sizes.offset(scroll),
+                height: sizes.playlist_row_height(&old),
+                ..g.list
+            };
+            if theme.animations == Animations::Full {
+                rect.x += ease_in_out(away) * design::AWAY * u;
+            }
             let frac = visible_share(&rect, &g.list);
             if frac > 0.0 {
-                let alpha = (1.0 - away) * frac;
+                let alpha = (1.0 - ease_in_out(away)) * frac;
                 Self::lay_list(
                     &mut self.list_ghost,
                     type_setter,
@@ -2403,8 +2602,10 @@ impl PanelView {
         }
         text.clip_y_from(rows_first, g.list.y, g.list.y + g.list.height);
         shapes.clip_y_from(shapes_first, g.list.y, g.list.y + g.list.height);
+        shapes.clip_x_from(shapes_first, g.list.x, g.list.x + g.list.width);
+        text.clip_x_from(rows_first, g.list.x, g.list.x + g.list.width);
         // The footer: where the menu music plays from.
-        let a = self.row_alpha(g.visible + 2, theme, c.now_ns);
+        let a = self.row_alpha(g.visible + 2, theme, c.now_ns, c.geom.detail.is_some());
         left_middle(
             text,
             glyphs,
@@ -2468,8 +2669,7 @@ impl PanelView {
             let mark = (shapes.len(), text.len());
             self.push_options(type_setter, shapes, text, glyphs, c, model);
             // It fades with its own level, and grows from the source button.
-            let shown = crate::popup_motion::shown(self.source, self.source_opening);
-            let pose = crate::popup_motion::Pose::at(theme, shown, u);
+            let pose = popup_pose(theme, self.source, u);
             pose.apply(
                 shapes,
                 text,
@@ -2569,11 +2769,21 @@ impl PanelView {
     ) {
         let theme = &c.theme;
         let u = c.scale;
-        if self.edit.text != buf.as_str() {
-            self.edit.text.clear();
-            self.edit.text.push_str(buf.as_str());
-            type_setter.lay_out_face(&mut self.edit, theme.semibold_face(typography::MD * u));
+        let face = theme.semibold_face(typography::MD * u);
+        self.edit.sync(type_setter, face, buf.as_str());
+        let (drawn_ns, selection) = self.edit_seen;
+        if c.now_ns.saturating_sub(drawn_ns) > EDIT_GONE_NS {
+            // Another name than the last one drawn.
+            self.edit_feedback.reset(c.now_ns);
+            self.edit_scroll = 0.0;
         }
+        self.edit_feedback.observe(buf.as_str(), c.now_ns);
+        if selection != *buf.selection() {
+            // The caret shows where it went.
+            self.edit_feedback.reset(c.now_ns);
+            self.edit_feedback.observe(buf.as_str(), c.now_ns);
+        }
+        self.edit_seen = (c.now_ns, *buf.selection());
         let field = Rect {
             x: area.x - 4.0 * u,
             y: area.y + area.height / 2.0 - 13.0 * u,
@@ -2597,49 +2807,30 @@ impl PanelView {
             width: (field.width - 12.0 * u).max(0.0),
             ..field
         };
-        let width = self.edit.layout.width().min(inner.width);
-        let y = field.y + (field.height - self.edit.layout.height()) / 2.0;
-        if buf.fresh && !buf.is_empty() {
-            rounded(
-                shapes,
-                c.white,
-                &Rect {
-                    x: inner.x,
-                    y,
-                    width,
-                    height: self.edit.layout.height(),
-                },
-                2.0 * u,
-                faded(theme.accent, 0.35 * alpha),
-            );
-        }
-        // Long names scroll to show their end.
-        let overflow = (self.edit.layout.width() - inner.width).max(0.0);
-        put_clipped(
+        let y = field.y + (field.height - self.edit.line.layout.height()) / 2.0;
+        let stops = self.edit.stops();
+        self.edit_scroll = follow(
+            self.edit_scroll,
+            stops.x(buf.selection().head()),
+            stops.width(),
+            inner.width,
+            2.0 * u,
+        );
+        self.edit.push(
+            shapes,
             text,
             glyphs,
+            c.white,
             theme,
-            &self.edit,
-            [inner.x - overflow, y],
             &inner,
+            y,
+            self.edit_scroll,
+            buf.selection(),
             faded(theme.text, alpha),
+            Some(self.edit_feedback.caret_alpha(c.now_ns, theme, true)),
+            alpha,
             u,
         );
-        let blink = (c.now_ns / 530_000_000).is_multiple_of(2);
-        if blink && !buf.fresh {
-            rounded(
-                shapes,
-                c.white,
-                &Rect {
-                    x: inner.x + width,
-                    y,
-                    width: (1.5 * u).max(1.0),
-                    height: self.edit.layout.height(),
-                },
-                0.5 * u,
-                faded(theme.text, alpha),
-            );
-        }
     }
 
     /// The open list of sources over the panel: the library, then the playlists.
@@ -2729,13 +2920,10 @@ fn inserted_at<T>(old: &[T], new: &[T], same: impl Fn(&T, &T) -> bool) -> Option
     )
 }
 
-/// How far a motion that began at `since_ns` and takes `ms` has got, 0 to 1 eased; 1 when
-/// the animations are off.
+/// Linear progress of a list change, using the same duration as its disappearing gap.
 fn progress(theme: &Theme, now_ns: u64, since_ns: u64, ms: f32) -> f32 {
-    if theme.animations == Animations::Off || ms <= 0.0 {
-        return 1.0;
-    }
-    ease_out_cubic((now_ns.saturating_sub(since_ns) as f32 / 1e6 / ms).clamp(0.0, 1.0))
+    let ms = fade_ms(theme, ms);
+    crate::anim::progress(since_ns, now_ns, if ms > 0.0 { Theme::ns(ms) } else { 0 })
 }
 
 fn mix(a: Color, b: Color, t: f32) -> Color {
@@ -2769,6 +2957,27 @@ fn visible_share(rect: &Rect, window: &Rect) -> f32 {
 }
 
 /// `line` centred in `rect`.
+/// [`centre`] for a label that `fit_button` may have wrapped: its lines are in the middle of
+/// the wrapped width already.
+fn centre_fitted(
+    text: &mut SpriteBatch,
+    glyphs: &mut GlyphCache,
+    theme: &Theme,
+    line: &Line,
+    fit: [f32; 2],
+    rect: &Rect,
+    colour: Color,
+) {
+    if fit[1] == 0.0 {
+        return centre(text, glyphs, theme, line, rect, colour);
+    }
+    let position = [
+        rect.x + (rect.width - fit[1]) / 2.0,
+        rect.y + (rect.height - line.layout.height()) / 2.0,
+    ];
+    crate::text::push_text(text, &line.layout, position, colour, glyphs, theme);
+}
+
 fn centre(
     text: &mut SpriteBatch,
     glyphs: &mut GlyphCache,

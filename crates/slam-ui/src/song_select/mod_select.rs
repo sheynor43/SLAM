@@ -9,9 +9,11 @@
 
 use std::sync::Arc;
 
+use super::search_edit::{FieldState, Measured, clip_of};
 use super::{SearchQuery, SongSelectInput};
 use crate::menu::Rect;
 use crate::theme::{ModMock, Theme};
+use crate::widgets::{EditKey, Move, Selection};
 
 mod settings;
 
@@ -86,10 +88,6 @@ pub enum ModSelectAction {
 /// that hit testing and drawing agree.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TileMeasure {
-    /// Height of each tile's name and wrapped description, in pixels.
-    pub text: [[f32; MAX_COLUMN_MODS]; MAX_COLUMNS],
-    /// Height of the line that names what a tile is incompatible with.
-    pub reason: f32,
     /// Width of the title, which the search box follows.
     pub title: f32,
     /// Widths of the bottom row's buttons: "deselect all" (with its key) and "random mods".
@@ -99,8 +97,6 @@ pub struct TileMeasure {
 impl Default for TileMeasure {
     fn default() -> TileMeasure {
         TileMeasure {
-            text: [[0.0; MAX_COLUMN_MODS]; MAX_COLUMNS],
-            reason: 0.0,
             title: 0.0,
             buttons: [0.0; 2],
         }
@@ -115,6 +111,9 @@ pub struct Flow {
     pub blocked: TileFlags,
     /// The tile the settings hang under, and their height in [`ModMock`] units.
     pub settings: Option<(usize, usize, f32)>,
+    /// The settings still closing under another tile, and their height; only the drawn
+    /// flow has them.
+    pub closing: Option<(usize, usize, f32)>,
     /// Pixels each column is scrolled by: the mod columns, then the presets
     /// ([`PRESETS_COLUMN`]).
     pub scroll: [f32; MAX_COLUMNS + 1],
@@ -132,6 +131,7 @@ impl Default for Flow {
             visible: [u16::MAX; MAX_COLUMNS],
             blocked: [0; MAX_COLUMNS],
             settings: None,
+            closing: None,
             scroll: [0.0; MAX_COLUMNS + 1],
             presets: 0,
             preset_skins: 0,
@@ -139,6 +139,21 @@ impl Default for Flow {
         }
     }
 }
+
+impl Flow {
+    /// The height, in [`ModMock`] units, of the settings open or closing under a tile.
+    fn under(&self, column: usize, index: usize) -> f32 {
+        [self.settings, self.closing]
+            .into_iter()
+            .flatten()
+            .filter(|&(c, i, _)| (c, i) == (column, index))
+            .map(|(_, _, height)| height)
+            .sum()
+    }
+}
+
+/// The narrowest a column of two tiles is drawn, as a part of its widest.
+const WIDE_LEAST: f32 = 0.85;
 
 /// Where the panel's parts are: a function of the window size, the theme, which columns have
 /// mods ([`ModSelectLayout::place`]) and the texts' measures ([`ModSelectLayout::fit`]),
@@ -158,8 +173,11 @@ pub struct ModSelectLayout {
     pub hint: Rect,
     /// The presets column's plate, header to the bottom of the room the columns have.
     pub presets: Rect,
-    /// The mod columns' left edges and width, which show.
+    /// The mod columns' left edges, widths and tiles side by side, which show; and the
+    /// width of a column of one tile.
     column_x: [f32; MAX_COLUMNS],
+    widths: [f32; MAX_COLUMNS],
+    cells: [usize; MAX_COLUMNS],
     pub column_width: f32,
     shown: [bool; MAX_COLUMNS],
     counts: [usize; MAX_COLUMNS],
@@ -219,6 +237,8 @@ impl ModSelectLayout {
             },
             presets: Rect::default(),
             column_x: [0.0; MAX_COLUMNS],
+            widths: [0.0; MAX_COLUMNS],
+            cells: [1; MAX_COLUMNS],
             column_width: 0.0,
             shown: [true; MAX_COLUMNS],
             counts: [1; MAX_COLUMNS],
@@ -237,7 +257,7 @@ impl ModSelectLayout {
     }
 
     /// Takes the measures of the texts: the search box follows the title, the buttons are as
-    /// wide as their texts, the tiles as tall as theirs.
+    /// wide as their texts.
     pub fn fit(&mut self, measure: &TileMeasure) {
         let s = self.scale;
         let m = self.mock;
@@ -245,29 +265,24 @@ impl ModSelectLayout {
         self.title.width = measure.title;
         let search_height = m.search_height * s;
         self.search = Rect {
-            x: self.title.x + measure.title + m.title_gap * s,
+            x: 0.0,
             y: self.title.y + (self.title.height - search_height) / 2.0,
             width: m.search_width * s,
             height: search_height,
         };
-        let effect_x = self.search.x + self.search.width + m.title_gap * s;
-        self.effect = Rect {
-            x: effect_x,
-            y: self.title.y,
-            width: (self.width - self.margin - effect_x).max(0.0),
-            height: self.title.height,
-        };
         let button = |text: f32| text + 2.0 * m.bar_pad * s;
         self.deselect.width = button(measure.buttons[0]);
         self.random = Rect {
-            x: self.deselect.x + self.deselect.width + m.bar_gap * s,
             width: button(measure.buttons[1]),
             ..self.deselect
         };
+        self.align();
     }
 
-    /// Shows the columns with tiles (`counts` per column) right of the presets, as wide as
-    /// the window lets them, the group centred. Does not allocate.
+    /// Shows the columns with tiles (`counts` per column) right of the presets, the group
+    /// centred. A column of many mods is two tiles wide while the window has the room for
+    /// it (a little narrower than at its widest at least); else every column is one tile
+    /// wide and as wide as the window lets it. Does not allocate.
     pub fn place(&mut self, counts: [usize; MAX_COLUMNS]) {
         let s = self.scale;
         let m = self.mock;
@@ -276,12 +291,35 @@ impl ModSelectLayout {
         let gap = m.column_gap * s;
         let preset_width = m.preset_width * s;
         let room = (self.width - 2.0 * self.margin - preset_width - gap * shown as f32).max(0.0);
-        self.column_width = if shown == 0 {
+        let wide = |count: usize| count > ModMock::WIDE_ABOVE;
+        let wanted: f32 = counts
+            .iter()
+            .filter(|&&n| n > 0)
+            .map(|&n| if wide(n) { m.column_wide } else { m.column_max } * s)
+            .sum();
+        let squeeze = if wanted > 0.0 { room / wanted } else { 1.0 };
+        let two = squeeze >= WIDE_LEAST;
+        self.column_width = if two {
+            m.column_max * s * squeeze.min(1.0)
+        } else if shown == 0 {
             m.column_max * s
         } else {
             (room / shown as f32).min(m.column_max * s)
         };
-        let total = preset_width + shown as f32 * (self.column_width + gap);
+        for (column, &count) in counts.iter().enumerate() {
+            self.shown[column] = count > 0;
+            self.cells[column] = if two && wide(count) { 2 } else { 1 };
+            self.widths[column] = if self.cells[column] == 2 {
+                m.column_wide * s * squeeze.min(1.0)
+            } else {
+                self.column_width
+            };
+        }
+        let total = preset_width
+            + (0..MAX_COLUMNS)
+                .filter(|&c| self.shown[c])
+                .map(|c| self.widths[c] + gap)
+                .sum::<f32>();
         let left = ((self.width - total) / 2.0).max(self.margin.min(self.width - total));
         self.presets = Rect {
             x: left,
@@ -290,15 +328,94 @@ impl ModSelectLayout {
             height: self.columns_bottom - self.columns_top,
         };
         let mut x = left + preset_width + gap;
-        for (column, &count) in counts.iter().enumerate() {
-            self.shown[column] = count > 0;
-            if count == 0 {
+        for column in 0..MAX_COLUMNS {
+            if !self.shown[column] {
                 self.column_x[column] = 0.0;
                 continue;
             }
             self.column_x[column] = x;
-            x += self.column_width + gap;
+            x += self.widths[column] + gap;
         }
+        self.align();
+    }
+
+    /// Puts the title row and the bottom row over and under the columns' edges.
+    fn align(&mut self) {
+        let s = self.scale;
+        let m = self.mock;
+        let left = self.presets.x.max(self.margin.min(self.presets.x));
+        let right = (0..MAX_COLUMNS)
+            .filter(|&c| self.shown[c])
+            .map(|c| self.column_x[c] + self.widths[c])
+            .fold(0.0_f32, f32::max)
+            .max(self.width - left);
+        let left = if self.presets.width > 0.0 {
+            left
+        } else {
+            self.margin
+        };
+        self.title.x = left;
+        self.search.x = left + self.title.width + m.title_gap * s;
+        let effect_x = self.search.x + self.search.width + m.title_gap * s;
+        self.effect = Rect {
+            x: effect_x,
+            y: self.title.y,
+            width: (right - effect_x).max(0.0),
+            height: self.title.height,
+        };
+        self.deselect.x = left;
+        self.random.x = left + self.deselect.width + m.bar_gap * s;
+        self.hint.x = left;
+        self.hint.width = (right - left).max(0.0);
+    }
+
+    /// How far below its highest place the panel's top stands: it is as high as its
+    /// content, all the mods (searched or not), the open settings and the presets.
+    pub fn lift(&self, flow: &Flow) -> f32 {
+        let all = Flow {
+            visible: [u16::MAX; MAX_COLUMNS],
+            ..*flow
+        };
+        let content = (0..MAX_COLUMNS)
+            .filter(|&c| self.is_shown(c))
+            .chain([PRESETS_COLUMN])
+            .map(|c| self.content_height(c, &all))
+            .fold(0.0_f32, f32::max);
+        let needed = self.px(self.mock.column_header) + content;
+        (self.columns_bottom - self.columns_top - needed).max(0.0)
+    }
+
+    /// The layout with the panel's top `dy` lower: the title row and the columns move, the
+    /// bottom row stays.
+    pub fn lifted(&self, dy: f32) -> ModSelectLayout {
+        let down = |r: Rect| Rect { y: r.y + dy, ..r };
+        ModSelectLayout {
+            panel: Rect {
+                y: self.panel.y + dy,
+                height: (self.panel.height - dy).max(0.0),
+                ..self.panel
+            },
+            title: down(self.title),
+            search: down(self.search),
+            effect: down(self.effect),
+            presets: Rect {
+                y: self.presets.y + dy,
+                height: (self.presets.height - dy).max(0.0),
+                ..self.presets
+            },
+            columns_top: self.columns_top + dy,
+            ..*self
+        }
+    }
+
+    /// The layout as `flow` has it: what hit testing and drawing place things by.
+    pub fn arranged(&self, flow: &Flow) -> ModSelectLayout {
+        self.lifted(self.lift(flow))
+    }
+
+    /// How many tiles stand side by side in `column`.
+    pub fn cells(&self, column: usize) -> usize {
+        self.cells.get(column).copied().unwrap_or(1)
     }
 
     /// Whether `column` is shown.
@@ -323,7 +440,7 @@ impl ModSelectLayout {
         Rect {
             x: self.column_x[column.min(MAX_COLUMNS - 1)],
             y: self.columns_top,
-            width: self.column_width,
+            width: self.widths[column.min(MAX_COLUMNS - 1)],
             height: self.columns_bottom - self.columns_top,
         }
     }
@@ -337,6 +454,19 @@ impl ModSelectLayout {
     }
 
     /// Where the column's tiles scroll: under its header, above its bottom padding.
+    /// The window the search text shows in, inside the search box.
+    pub fn search_text(&self) -> Rect {
+        let area = self.search;
+        let pad = self.mock.bar_pad * self.scale * 0.9;
+        let lead = pad + area.height * SEARCH_ICON + pad * 0.7;
+        Rect {
+            x: area.x + lead,
+            y: area.y,
+            width: (area.width - lead - pad).max(0.0),
+            height: area.height,
+        }
+    }
+
     pub fn column_clip(&self, column: usize) -> Rect {
         let room = self.column_room(column);
         let top = self.px(self.mock.column_header);
@@ -347,22 +477,40 @@ impl ModSelectLayout {
         }
     }
 
-    /// The height of the tile `index` of `column`, with the incompatibility line or not.
-    pub fn tile_height(&self, column: usize, index: usize, blocked: bool) -> f32 {
-        let m = &self.mock;
-        let text = self
-            .measure
-            .text
-            .get(column)
-            .and_then(|c| c.get(index))
-            .copied()
-            .unwrap_or(0.0);
-        let reason = if blocked {
-            self.px(m.tile_row_gap) + self.measure.reason
-        } else {
-            0.0
-        };
-        self.px(2.0 * m.tile_pad_y) + (text + reason).max(self.px(m.tile_square))
+    /// A tile's height: one line.
+    pub fn tile_height(&self) -> f32 {
+        self.px(self.mock.tile_height)
+    }
+
+    /// The tiles the flow shows in `column`, in order.
+    fn visible_tiles<'a>(&'a self, column: usize, flow: &'a Flow) -> impl Iterator<Item = usize> {
+        (0..self.count(column)).filter(move |&i| flow.visible[column] >> i & 1 != 0)
+    }
+
+    /// Where each row of the column's tiles starts below the first and how tall it is with
+    /// the settings under one of its tiles: `(row, top, height)` in order.
+    fn rows_of<'a>(
+        &'a self,
+        column: usize,
+        flow: &'a Flow,
+    ) -> impl Iterator<Item = (usize, f32, f32)> {
+        let cells = self.cells(column);
+        let mut tiles = self.visible_tiles(column, flow).peekable();
+        let mut top = 0.0;
+        let mut row = 0;
+        std::iter::from_fn(move || {
+            tiles.peek()?;
+            let under = tiles
+                .by_ref()
+                .take(cells)
+                .map(|i| flow.under(column, i))
+                .fold(0.0_f32, f32::max);
+            let height = self.tile_height() + self.px(under);
+            let found = (row, top, height);
+            top += height + self.px(self.mock.tile_gap);
+            row += 1;
+            Some(found)
+        })
     }
 
     /// The height of the column's content as the flow stands: its tiles, their gaps, the
@@ -375,24 +523,11 @@ impl ModSelectLayout {
                 + self.save_row_height(flow)
                 + self.px(m.column_pad_bottom);
         }
-        let mut height = self.px(m.column_pad_top + m.column_pad_bottom);
-        let mut any = false;
-        for index in 0..self.count(column) {
-            if flow.visible[column] >> index & 1 == 0 {
-                continue;
-            }
-            if any {
-                height += self.px(m.tile_gap);
-            }
-            any = true;
-            height += self.tile_height(column, index, flow.blocked[column] >> index & 1 != 0);
-            if let Some((c, i, settings)) = flow.settings
-                && (c, i) == (column, index)
-            {
-                height += self.px(settings);
-            }
-        }
-        height
+        let rows = self
+            .rows_of(column, flow)
+            .last()
+            .map_or(0.0, |(_, top, height)| top + height);
+        self.px(m.column_pad_top + m.column_pad_bottom) + rows
     }
 
     /// The farthest the column scrolls: its content past its room.
@@ -429,25 +564,20 @@ impl ModSelectLayout {
         }
         let m = &self.mock;
         let clip = self.column_clip(column);
-        let mut y = clip.y + self.px(m.column_pad_top) - flow.scroll[column];
-        for i in 0..index {
-            if flow.visible[column] >> i & 1 == 0 {
-                continue;
-            }
-            y += self.tile_height(column, i, flow.blocked[column] >> i & 1 != 0)
-                + self.px(m.tile_gap);
-            if let Some((c, at, settings)) = flow.settings
-                && (c, at) == (column, i)
-            {
-                y += self.px(settings);
-            }
-        }
         let pad = self.px(m.column_pad);
+        let cells = self.cells(column);
+        let at = self
+            .visible_tiles(column, flow)
+            .take_while(|&i| i < index)
+            .count();
+        let (_, top, _) = self.rows_of(column, flow).nth(at / cells)?;
+        let gap = self.px(m.cell_gap);
+        let width = ((clip.width - 2.0 * pad - (cells - 1) as f32 * gap) / cells as f32).max(0.0);
         Some(Rect {
-            x: clip.x + pad,
-            y,
-            width: (clip.width - 2.0 * pad).max(0.0),
-            height: self.tile_height(column, index, flow.blocked[column] >> index & 1 != 0),
+            x: clip.x + pad + (at % cells) as f32 * (width + gap),
+            y: clip.y + self.px(m.column_pad_top) - flow.scroll[column] + top,
+            width,
+            height: self.tile_height(),
         })
     }
 
@@ -462,19 +592,32 @@ impl ModSelectLayout {
         })
     }
 
+    /// The area under tile `index` of `column` that open or closing settings take.
+    pub fn under_rect(&self, column: usize, index: usize, flow: &Flow) -> Option<Rect> {
+        let height = flow.under(column, index);
+        if height <= 0.0 {
+            return None;
+        }
+        let tile = self.tile_rect(column, index, flow)?;
+        Some(Rect {
+            y: tile.y + tile.height,
+            height: self.px(height),
+            ..tile
+        })
+    }
+
     /// The open settings' layout.
     pub fn settings_layout(&self, flow: &Flow) -> Option<CustomisationLayout> {
         self.settings_rect(flow)
             .map(|area| CustomisationLayout::new(area, &self.mock, self.scale))
     }
 
-    /// The gear of a tile with settings, in its top right corner.
+    /// The gear of a tile with settings, at its right end.
     pub fn gear_rect(&self, tile: &Rect) -> Rect {
         let size = self.px(self.mock.gear_size);
-        let inset = self.px(self.mock.gear_inset);
         Rect {
-            x: tile.x + tile.width - inset - size,
-            y: tile.y + inset,
+            x: tile.x + tile.width - self.px(self.mock.tile_pad_x) * 0.5 - size,
+            y: tile.y + (tile.height - size) / 2.0,
             width: size,
             height: size,
         }
@@ -483,20 +626,35 @@ impl ModSelectLayout {
     /// The acronym square of a tile.
     pub fn square_rect(&self, tile: &Rect) -> Rect {
         let m = &self.mock;
+        let height = self.px(m.tile_square_height);
         Rect {
             x: tile.x + self.px(m.tile_pad_x),
-            y: tile.y + self.px(m.tile_pad_y),
+            y: tile.y + (tile.height - height) / 2.0,
             width: self.px(m.tile_square),
-            height: self.px(m.tile_square),
+            height,
         }
     }
 
-    /// The width a tile's description wraps at: right of the square, less the hotkey's room.
-    pub fn text_width(&self, hotkey: bool) -> f32 {
+    /// The width a tile's name has, between the square and the multiplier (with the hotkey's
+    /// badge where `hotkey`).
+    pub fn name_width(&self, column: usize, hotkey: bool) -> f32 {
         let m = &self.mock;
-        let inner = self.column_width - 2.0 * self.px(m.column_pad);
-        let room = if hotkey { self.px(m.hotkey_room) } else { 0.0 };
-        (inner - self.px(2.0 * m.tile_pad_x + m.tile_square + m.tile_text_gap) - room).max(0.0)
+        let cells = self.cells(column);
+        let cell = (self.column_room(column).width - (cells - 1) as f32 * self.px(m.cell_gap))
+            / cells as f32;
+        let key = if hotkey {
+            m.tile_key_width + m.tile_pad_x
+        } else {
+            0.0
+        };
+        (cell
+            - self.px(2.0 * m.tile_pad_x
+                + m.tile_square
+                + m.tile_text_gap
+                + m.tile_multiplier_width
+                + m.gear_size
+                + key))
+        .max(0.0)
     }
 
     /// The height of preset row `index`: two lines when it keeps a skin.
@@ -685,6 +843,9 @@ pub struct SaveFormParts {
 
 /// The longest name a preset takes, in characters.
 pub const MAX_PRESET_NAME: usize = 32;
+
+/// The search box's magnifier, as a part of the box's height.
+pub(super) const SEARCH_ICON: f32 = 0.42;
 
 /// What a new preset does with the skin.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -885,6 +1046,9 @@ pub struct ModSelectSnapshot {
     pub hover: ModHover,
     pub search: SearchQuery,
     pub search_focus: bool,
+    /// The caret and selection of the search, and how far its text is scrolled, pixels.
+    pub search_sel: Selection,
+    pub search_scroll: f32,
     pub flow: Flow,
     pub current_preset: Option<usize>,
     pub effect: ModEffect,
@@ -919,8 +1083,16 @@ pub struct ModSelect {
     hotkeys: [[u8; MAX_COLUMN_MODS]; MAX_COLUMNS],
     hover: ModHover,
     pointer: Option<(f32, f32)>,
+    /// Where the open settings were asked for, and whether with the right button. The panel
+    /// grows and takes the tile from under the pointer: the same press again closes them.
+    asked_at: Option<(f32, f32, bool)>,
     search: SearchQuery,
     search_focus: bool,
+    /// The search box as an edited field, what a copy left for the clipboard, and whether
+    /// Shift is held.
+    field: FieldState,
+    clip_out: Option<SearchQuery>,
+    shift_held: bool,
     /// The names the search matches, by column and tile ([`ModSelect::set_names`]).
     names: Arc<[Vec<String>]>,
     flow: Flow,
@@ -960,8 +1132,12 @@ impl ModSelect {
             hotkeys: [[0; MAX_COLUMN_MODS]; MAX_COLUMNS],
             hover: ModHover::None,
             pointer: None,
+            asked_at: None,
             search: SearchQuery::default(),
             search_focus: false,
+            field: FieldState::default(),
+            clip_out: None,
+            shift_held: false,
             names: Arc::from([]),
             flow: Flow::default(),
             current_preset: None,
@@ -1004,6 +1180,7 @@ impl ModSelect {
         self.customise.collapse();
         self.search_focus = false;
         self.search.clear();
+        self.field = FieldState::default();
         self.refilter();
         self.refresh_settings_height();
         self.close_save_form();
@@ -1024,6 +1201,39 @@ impl ModSelect {
 
     pub fn search(&self) -> &SearchQuery {
         &self.search
+    }
+
+    /// Whether a caret is edited in the search, so that Home, End, Delete and the arrows
+    /// move it.
+    pub fn has_caret(&self) -> bool {
+        self.open && self.search_focus && !self.search.is_empty()
+    }
+
+    /// The caret and selection of the search.
+    pub fn search_selection(&self) -> &Selection {
+        &self.field.sel
+    }
+
+    /// Takes the text a copy or cut left for the clipboard.
+    pub(super) fn take_clip(&mut self) -> Option<SearchQuery> {
+        self.clip_out.take()
+    }
+
+    /// Whether the player holds Shift: a press then extends the selection, and the arrows
+    /// select.
+    pub(super) fn set_shift(&mut self, held: bool) {
+        self.shift_held = held;
+    }
+
+    /// The measure of the search text, for the update thread to fill.
+    pub(super) fn search_measured(&mut self) -> &mut Measured {
+        &mut self.field.m
+    }
+
+    /// Keeps the measure and the scroll of the search current.
+    pub(super) fn sync_search(&mut self, layout: &ModSelectLayout) {
+        self.field
+            .sync(&self.search, layout.search_text().width, layout.scale);
     }
 
     /// Gives the names the search matches, by column and tile (the localized names; the
@@ -1210,6 +1420,8 @@ impl ModSelect {
             hover: self.hover,
             search: self.search,
             search_focus: self.search_focus,
+            search_sel: self.field.sel,
+            search_scroll: self.field.scroll,
             flow: self.flow,
             current_preset: self.current_preset,
             effect: self.effect,
@@ -1530,6 +1742,16 @@ impl ModSelect {
         ModHover::None
     }
 
+    /// A press at `x`, `y` where one with the same button opened the settings: they close,
+    /// whatever is there now. Whether they did.
+    fn closes_settings(&mut self, x: f32, y: f32, right: bool) -> bool {
+        if self.asked_at.take() != Some((x, y, right)) || self.customise.open_tile().is_none() {
+            return false;
+        }
+        self.collapse_customisation();
+        true
+    }
+
     /// Opens or closes the settings of a tile: closes them if they hang under it, asks for
     /// them otherwise.
     fn settings_of(&mut self, column: usize, index: usize) -> Option<ModSelectAction> {
@@ -1556,37 +1778,119 @@ impl ModSelect {
             .map(|(c, i, _, _)| (c, i))
     }
 
-    /// Types into the search box while it has the focus. Returns whether the key was taken.
+    /// Applies an editing key to the search and filters by the new text.
+    fn edit(&mut self, key: EditKey) {
+        if key.apply(&mut self.field.sel, &mut self.search) {
+            self.refilter();
+        }
+    }
+
+    fn erase(&mut self, word: bool) {
+        if self.field.sel.erase(&mut self.search, true, word) {
+            self.refilter();
+        }
+    }
+
+    fn clear_search(&mut self) {
+        self.search.clear();
+        self.field.sel = Selection::default();
+        self.refilter();
+    }
+
+    /// The pointer in the search box: it takes the keys, places the caret, selects by
+    /// dragging and by a double click.
+    fn search_pointer(
+        &mut self,
+        input: SongSelectInput,
+        layout: &ModSelectLayout,
+    ) -> Option<Option<ModSelectAction>> {
+        use SongSelectInput as I;
+        let left = layout.search_text().x;
+        match input {
+            I::PointerPress { x, y } if layout.search.contains(x, y) => {
+                self.pointer = Some((x, y));
+                self.hover = ModHover::Search;
+                self.pressed = ModHover::Search;
+                self.search_focus = true;
+                let key = self.field.press(
+                    &self.search,
+                    x,
+                    y,
+                    left,
+                    layout.scale,
+                    self.shift_held,
+                    self.now_ns,
+                );
+                self.edit(key);
+            }
+            I::PointerMove { x, y } if self.field.drag => {
+                self.pointer = Some((x, y));
+                let at = self.field.offset_at(&self.search, left, x);
+                self.edit(EditKey::Place { at, extend: true });
+            }
+            I::PointerRelease if self.field.drag => {
+                self.field.drag = false;
+                self.pressed = ModHover::None;
+            }
+            _ => return None,
+        }
+        Some(None)
+    }
+
+    /// Types into the search box and edits it while it has the focus. Returns whether the
+    /// key was taken.
     fn search_key(&mut self, input: SongSelectInput) -> Option<Option<ModSelectAction>> {
         use SongSelectInput as I;
         if !self.search_focus {
             return None;
         }
+        let extend = self.shift_held;
         match input {
             I::Type(c) => {
-                if !c.is_control() && !(c == ' ' && self.search.is_empty()) && self.search.push(c) {
-                    self.refilter();
+                if !c.is_control() && !(c == ' ' && self.search.is_empty()) {
+                    let mut utf8 = [0u8; 4];
+                    self.field.sel.clamp(self.search.as_str());
+                    if self
+                        .field
+                        .sel
+                        .insert(&mut self.search, c.encode_utf8(&mut utf8))
+                    {
+                        self.refilter();
+                    }
                 }
             }
-            I::Erase | I::DeselectMods => {
-                if self.search.pop() {
-                    self.refilter();
+            I::Erase | I::DeselectMods => self.erase(false),
+            I::EraseWord => self.erase(true),
+            I::Copy | I::Cut => {
+                let text = self.field.sel.selected(self.search.as_str());
+                if let Some(clip) = clip_of(text) {
+                    self.clip_out = Some(clip);
+                    if input == I::Cut {
+                        self.edit(EditKey::Delete { word: false });
+                    }
                 }
             }
-            I::EraseWord => {
-                while self.search.as_str().ends_with(' ') && self.search.pop() {}
-                while !self.search.as_str().is_empty() && !self.search.as_str().ends_with(' ') {
-                    self.search.pop();
+            // Selecting and moving act on text; an empty search has none.
+            I::Edit(key) => {
+                if !self.search.is_empty() {
+                    self.edit(key);
                 }
-                self.refilter();
+            }
+            I::Left | I::Right | I::Home | I::End if !self.search.is_empty() => {
+                let by = match input {
+                    I::Left => Move::Left,
+                    I::Right => Move::Right,
+                    I::Home => Move::Home,
+                    _ => Move::End,
+                };
+                self.edit(EditKey::Move { by, extend });
             }
             // Esc clears the query, then leaves the box; Enter leaves it with the query.
             I::Back => {
                 if self.search.is_empty() {
                     self.search_focus = false;
                 } else {
-                    self.search.clear();
-                    self.refilter();
+                    self.clear_search();
                 }
             }
             I::Activate => self.search_focus = false,
@@ -1605,12 +1909,27 @@ impl ModSelect {
         input: SongSelectInput,
         layout: &ModSelectLayout,
     ) -> Option<ModSelectAction> {
+        let action = self.take_input(input, layout);
+        self.sync_search(layout);
+        action
+    }
+
+    fn take_input(
+        &mut self,
+        input: SongSelectInput,
+        layout: &ModSelectLayout,
+    ) -> Option<ModSelectAction> {
         use SongSelectInput as I;
+        // The panel is as high as its content.
+        let layout = &layout.arranged(&self.flow);
         // An open preset menu takes the keys first: only Esc acts while it is open.
         if let Some(taken) = self.menu_key(input) {
             return taken;
         }
         if let Some(taken) = self.menu_pointer(input, layout) {
+            return taken;
+        }
+        if let Some(taken) = self.search_pointer(input, layout) {
             return taken;
         }
         if let Some(taken) = self.search_key(input) {
@@ -1627,6 +1946,7 @@ impl ModSelect {
         let action = match input {
             I::Find => {
                 self.search_focus = true;
+                self.field.sel.to_end(self.search.as_str());
                 None
             }
             // The open settings close first, then the panel (ADR-0242).
@@ -1635,8 +1955,7 @@ impl ModSelect {
                 None
             }
             I::Back if !self.search.is_empty() => {
-                self.search.clear();
-                self.refilter();
+                self.clear_search();
                 None
             }
             I::Back | I::Activate | I::ToggleMods => {
@@ -1661,7 +1980,7 @@ impl ModSelect {
                 if let Some((x, y)) = self.pointer
                     && let Some(column) = layout.column_at(x, y, &self.flow)
                 {
-                    let step = layout.px(self.mock.tile_square + self.mock.tile_gap);
+                    let step = layout.px(self.mock.tile_height + self.mock.tile_gap);
                     self.flow.scroll[column] += lines * step;
                 }
                 None
@@ -1678,6 +1997,9 @@ impl ModSelect {
             }
             I::PointerPress { x, y } => {
                 self.pointer = Some((x, y));
+                if self.closes_settings(x, y, false) {
+                    return None;
+                }
                 self.hover = self.hover_at(x, y, layout);
                 self.pressed = self.hover;
                 self.search_focus = self.hover == ModHover::Search;
@@ -1693,7 +2015,11 @@ impl ModSelect {
                     ModHover::Tile(column, index) => {
                         Some(ModSelectAction::Toggle { column, index })
                     }
-                    ModHover::Gear(column, index) => self.settings_of(column, index),
+                    ModHover::Gear(column, index) => {
+                        let action = self.settings_of(column, index);
+                        self.asked_at = action.map(|_| (x, y, false));
+                        action
+                    }
                     ModHover::Preset(row) => Some(ModSelectAction::ApplyPreset(row)),
                     // The "save" row opens the form; the form's button keeps the preset.
                     ModHover::SavePreset => {
@@ -1736,9 +2062,14 @@ impl ModSelect {
             }
             I::SecondaryPress { x, y } => {
                 self.pointer = Some((x, y));
+                if self.closes_settings(x, y, true) {
+                    return None;
+                }
                 match self.hover_at(x, y, layout) {
                     ModHover::Tile(column, index) | ModHover::Gear(column, index) => {
-                        self.settings_of(column, index)
+                        let action = self.settings_of(column, index);
+                        self.asked_at = action.map(|_| (x, y, true));
+                        action
                     }
                     // Not while the form is open: it may be editing a preset.
                     ModHover::Preset(row) if self.save.is_none() => {

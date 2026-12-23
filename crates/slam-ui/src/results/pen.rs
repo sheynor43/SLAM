@@ -386,17 +386,27 @@ impl Pen<'_> {
         &mut self,
         tile: &Rect,
         x: f32,
+        label: (&Line, Color),
+        value: (&Line, Color),
+    ) -> f32 {
+        self.pair_spaced(tile, x, label, value, 0.5)
+    }
+
+    /// [`Pen::pair`] with `gap` label sizes between the label and the value.
+    pub fn pair_spaced(
+        &mut self,
+        tile: &Rect,
+        x: f32,
         (label, label_colour): (&Line, Color),
         (value, value_colour): (&Line, Color),
+        gap: f32,
     ) -> f32 {
-        const CAP: f32 = 0.72;
-        let label_cap = CAP * label.layout.font_size();
-        let value_cap = CAP * value.layout.font_size();
-        let gap = 0.5 * label.layout.font_size();
-        let block = label_cap + gap + value_cap;
-        let top = tile.y + (tile.height - block) / 2.0;
-        let label_base = top + label_cap;
-        let value_base = top + block;
+        let [label_base, value_base] = pair_baselines(
+            tile,
+            label.layout.font_size(),
+            value.layout.font_size(),
+            gap,
+        );
         self.line(label, [x, label_base - Self::baseline(label)], label_colour);
         self.line(value, [x, value_base - Self::baseline(value)], value_colour);
         value_base
@@ -475,4 +485,13 @@ impl Pen<'_> {
             self.theme,
         );
     }
+}
+
+/// The baselines of [`Pen::pair_spaced`]: the block from the label's cap height to the
+/// value's baseline has the same room over and under it.
+pub(crate) fn pair_baselines(tile: &Rect, label: f32, value: f32, gap: f32) -> [f32; 2] {
+    const CAP: f32 = 0.72;
+    let block = CAP * label + gap * label + CAP * value;
+    let top = tile.y + (tile.height - block) / 2.0;
+    [top + CAP * label, top + block]
 }

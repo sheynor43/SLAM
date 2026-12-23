@@ -95,6 +95,9 @@ pub struct BackgroundReply {
     pub generation: u32,
     /// `None` when the file is missing or unreadable or the loader refused it.
     pub handle: Option<TextureHandle>,
+    /// The loader had no room for it just now (its queue or handles were all taken): worth
+    /// asking again.
+    pub busy: bool,
 }
 
 /// Connects the three ends; `requests` is the menu's texture loader, whose uploads the
@@ -217,6 +220,8 @@ pub struct BackgroundPicker {
     seen_ns: u64,
     /// The selection the newest generation is for.
     asked: Option<Selected>,
+    /// The loader had no room for it: it is asked for again.
+    refused: bool,
     /// When the selection first moved away from the one asked for: the longest wait runs
     /// from there, so one change after a long rest still waits the debounce.
     unsettled_ns: Option<u64>,
@@ -241,6 +246,7 @@ impl BackgroundPicker {
             seen: None,
             seen_ns: 0,
             asked: None,
+            refused: false,
             unsettled_ns: None,
             hurried: false,
         }
@@ -278,7 +284,12 @@ impl BackgroundPicker {
     /// source's path is shared, not copied.
     pub fn tick_source(&mut self, now_ns: u64, source: BackgroundSource<'_>) -> BackgroundTarget {
         while let Ok(reply) = self.replies.pop() {
-            if reply.generation == self.generation {
+            if reply.generation == self.generation && reply.busy {
+                // What shows stays; asked again after the wait a new selection has.
+                self.refused = true;
+                self.seen_ns = now_ns;
+                self.unsettled_ns = None;
+            } else if reply.generation == self.generation {
                 self.replace_target(BackgroundTarget {
                     generation: reply.generation,
                     handle: reply.handle,
@@ -332,7 +343,7 @@ impl BackgroundPicker {
         // Never asked counts as asked for none: the first target is the default background.
         let asked_at = self.asked.as_ref().and_then(Selected::background);
         let seen_at = self.seen.as_ref().and_then(Selected::background);
-        if asked_at == seen_at {
+        if asked_at == seen_at && !self.refused {
             // Back on the background asked for: nothing waits.
             self.unsettled_ns = None;
             return;
@@ -372,6 +383,7 @@ impl BackgroundPicker {
             });
         }
         self.asked = self.seen.clone();
+        self.refused = false;
         // Asked for what is selected: a new series of changes starts the wait anew.
         self.unsettled_ns = None;
     }
@@ -468,6 +480,7 @@ impl BackgroundLoader {
                 .map(|path| (path.display().to_string(), std::fs::read(&path).ok())),
             BackgroundCommand::Release(_) => None,
         };
+        let mut busy = false;
         let handle = read.and_then(|(name, bytes)| {
             let Some(bytes) = bytes else {
                 tracing::warn!("background {name}: not found or unreadable");
@@ -475,10 +488,18 @@ impl BackgroundLoader {
             };
             self.requests
                 .load(bytes, TextureKind::Standalone)
-                .inspect_err(|e| tracing::warn!("background {name}: {}", e.reason))
+                .inspect_err(|e| {
+                    // The loader refuses only for want of room.
+                    busy = true;
+                    tracing::warn!("background {name}: {}, asked again", e.reason);
+                })
                 .ok()
         });
-        let reply = BackgroundReply { generation, handle };
+        let reply = BackgroundReply {
+            generation,
+            handle,
+            busy,
+        };
         if let Err(rtrb::PushError::Full(reply)) = self.replies.push(reply) {
             self.unsent = Some(reply);
         }

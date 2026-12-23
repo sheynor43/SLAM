@@ -102,7 +102,7 @@ pub const TOGGLE_HINT_CELLS: u16 = 9;
 /// Cells of a toggle row whose hint is a single line.
 pub const TOGGLE_SHORT_HINT_CELLS: u16 = 7;
 /// Cells of a big button (a button row: no name above it, ADR-0210) and of a row of link tiles.
-pub const BUTTON_CELLS: u16 = 8;
+pub const BUTTON_CELLS: u16 = 7;
 /// Cells of a slider row: the name, a small gap and the track with its value, the padding of
 /// a toggle's row above and below (ADR-0210).
 pub const SLIDER_CELLS: u16 = 8;
@@ -111,7 +111,7 @@ pub const SLIDER_HINT_CELLS: u16 = 10;
 /// Cells of a segmented control with no name above it.
 pub const SEGMENT_BARE_CELLS: u16 = 6;
 /// Cells a row of the skin's action buttons takes: the buttons and the line under them.
-pub const SKIN_ACTIONS_CELLS: u16 = BUTTON_CELLS + 4;
+pub const SKIN_ACTIONS_CELLS: u16 = BUTTON_CELLS + 6;
 /// Cells a dropdown row grows by while its text is renamed: a gap and the line of key hints
 /// under the field.
 pub const RENAME_CELLS: u16 = 5;
@@ -126,6 +126,13 @@ pub const fn rename_cells(error: bool) -> u16 {
 pub const TILE_CELLS: u16 = 9;
 /// Space between the subtitle and search, and between search and the list.
 const SEARCH_GAP_CELLS: f32 = 1.5;
+/// Rows whose buttons can show at once that their work is under way.
+pub const MAX_BUSY: usize = 2;
+/// How long a button shows it after the answer came: longer than a frame, so that the draw
+/// side always sees it start. It ends the turn of its icon by itself.
+const BUSY_SHOWN_NS: u64 = 50_000_000;
+/// Groups without a title at most ([`SettingsScreen::set_untitled`]).
+pub const MAX_UNTITLED: usize = 3;
 /// Cells one wheel line scrolls the list.
 pub const WHEEL_CELLS: f32 = 6.0;
 
@@ -187,6 +194,15 @@ const LAZER_PANEL_UNITS: f32 = 460.0;
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Overlays/Settings/SettingsDropdown.cs
 /// The most an open dropdown list is high, in lazer units (`DropdownControl`'s `MaxHeight`).
 const DROPDOWN_MAX_UNITS: f32 = 200.0;
+
+/// The conflict dialog's padding on all four sides and the gap between its parts.
+pub(crate) const DIALOG_PAD: f32 = 17.0;
+pub(crate) const DIALOG_GAP: f32 = 8.0;
+/// The room over and under the text of a binding card, and between its two lines.
+pub(crate) const DIALOG_CARD_PAD: f32 = 8.0;
+pub(crate) const DIALOG_CARD_GAP: f32 = 4.0;
+/// A text line's height over its size.
+const DIALOG_LINE: f32 = 1.27;
 
 /// Cells one more line of wrapped text takes.
 pub const LINE_CELLS: u8 = 2;
@@ -742,6 +758,9 @@ pub struct SettingsLayout {
 /// The share of a stacked row its name's line takes (ADR-0246); the track and the value's
 /// chip share the rest.
 pub(crate) const STACKED_LINE: f32 = 0.4;
+/// Where the control of a stacked row starts, as a share of the row: it reaches up under
+/// the name's line, so that a track is nearer its own name than the next row's.
+const STACKED_CONTROL_TOP: f32 = 0.307;
 
 /// A layout for inputs that do not look at it.
 fn layout_none() -> SliderLayout {
@@ -1242,7 +1261,8 @@ impl SettingsLayout {
         let pad = self.card_pad();
         Rect {
             x: self.content.x + pad,
-            y: self.top(first.saturating_sub(usize::from(GROUP_HEAD_CELLS))) + self.cell,
+            // The room over the title is about that between it and the first row's text.
+            y: self.top(first.saturating_sub(usize::from(GROUP_HEAD_CELLS))) + 1.5 * self.cell,
             width: (self.content.width - 2.0 * pad).max(0.0),
             height: 2.0 * self.cell,
         }
@@ -1279,22 +1299,19 @@ impl SettingsLayout {
         let inner = self.inner(slot, FIELD_CELLS);
         if grow.tight {
             return Rect {
-                y: inner.y + 0.5 * self.cell,
+                // The name is nearer its own track (3.25 cells) than the track above it.
+                y: inner.y + 0.75 * self.cell,
                 height: (2.5 + f32::from(grow.label)) * self.cell,
                 ..inner
             };
         }
+        // What is seen of the row, the name's capitals to the widget's bottom, has the same
+        // room above and below.
         Rect {
-            y: inner.y + self.cell,
+            y: inner.y + 0.75 * self.cell,
             height: (3.0 + f32::from(grow.label)) * self.cell,
             ..inner
         }
-    }
-
-    /// Where the reset button of the row at `slot` of `cells` cells is: at the right end of
-    /// the name's line, left of the track on a toggle's row (`toggle`).
-    pub fn reset_button(&self, slot: usize, cells: u16, toggle: bool) -> Rect {
-        self.reset_button_for(slot, cells, toggle, cells != TOGGLE_CELLS)
     }
 
     /// The room the reset button takes off the width of the name of a row, counted from the
@@ -1303,32 +1320,6 @@ impl SettingsLayout {
     pub fn reset_reserve(&self, _toggle: bool) -> f32 {
         // The reset pill stands outside the card: the name keeps the whole line.
         0.0
-    }
-
-    /// [`SettingsLayout::reset_button`] of a row whose hint shows when `hinted`: on a toggle's
-    /// row without one the button is centred on the name, however many lines it wraps to.
-    pub fn reset_button_for(&self, slot: usize, cells: u16, toggle: bool, hinted: bool) -> Rect {
-        if self.single {
-            return Rect::default();
-        }
-        let inner = self.inner(slot, cells);
-        let side = 3.0 * self.cell;
-        let track = if toggle {
-            (self.theme.widget_toggle_width + 1.5 * self.theme.widget_pad) * self.scale
-        } else {
-            0.0
-        };
-        let y = if toggle && !hinted {
-            inner.y + (inner.height - side) / 2.0
-        } else {
-            inner.y + self.cell
-        };
-        Rect {
-            x: inner.x + inner.width - track - side,
-            y,
-            width: side,
-            height: side,
-        }
     }
 
     /// The reset pill of the row at `slot` of `cells` cells: as high as the row's band, flush
@@ -1361,7 +1352,7 @@ impl SettingsLayout {
             let row = self.row(slot);
             let line = self.stacked_line(slot);
             return Rect {
-                y: line.y + line.height,
+                y: row.y + row.height * STACKED_CONTROL_TOP,
                 height: (row.height - line.height).max(0.0),
                 ..row
             };
@@ -1392,7 +1383,7 @@ impl SettingsLayout {
         let height = (self.theme.widget_height * self.scale).min(5.0 * self.cell)
             + f32::from(grow.value) * self.cell;
         Rect {
-            y: inner.y + (5.0 + f32::from(grow.label)) * self.cell,
+            y: inner.y + (4.5 + f32::from(grow.label)) * self.cell,
             height,
             ..inner
         }
@@ -1418,7 +1409,8 @@ impl SettingsLayout {
     pub fn dialog(&self) -> Rect {
         let scale = self.dialog_scale();
         let width = (400.0 * scale).min((self.width - 24.0 * scale).max(0.0));
-        let height = 374.0 * scale;
+        let rows: f32 = self.dialog_heights().iter().sum();
+        let height = (rows + 5.0 * DIALOG_GAP + 2.0 * DIALOG_PAD) * scale;
         Rect {
             x: (self.width - width) / 2.0,
             y: (self.window_height - height) / 2.0,
@@ -1427,17 +1419,26 @@ impl SettingsLayout {
         }
     }
 
+    /// The heights of the dialog's parts, in its reference units. The two binding cards
+    /// are as high as a caption line and a name line with their padding; a name that
+    /// wraps grows the dialog upwards (the view's doing), so the buttons stay put.
+    fn dialog_heights(&self) -> [f32; 6] {
+        let lines = (self.theme.note_size + self.theme.caption_size) * DIALOG_LINE;
+        let card = 2.0 * DIALOG_CARD_PAD + lines + DIALOG_CARD_GAP;
+        [36.0, 40.0, card, card, 38.0, 38.0]
+    }
+
     /// Title, key, current binding, new binding, keep and apply, top to bottom.
     pub fn dialog_row(&self, i: usize) -> Rect {
         let scale = self.dialog_scale();
         let frame = self.dialog();
-        let heights = [52.0, 40.0, 66.0, 66.0, 38.0, 38.0];
+        let heights = self.dialog_heights();
         let i = i.min(heights.len() - 1);
-        let y = heights[..i].iter().sum::<f32>() + i as f32 * 8.0;
+        let y = heights[..i].iter().sum::<f32>() + i as f32 * DIALOG_GAP;
         Rect {
-            x: frame.x + 17.0 * scale,
-            y: frame.y + (17.0 + y) * scale,
-            width: (frame.width - 34.0 * scale).max(0.0),
+            x: frame.x + DIALOG_PAD * scale,
+            y: frame.y + (DIALOG_PAD + y) * scale,
+            width: (frame.width - 2.0 * DIALOG_PAD * scale).max(0.0),
             height: heights[i] * scale,
         }
     }
@@ -1645,6 +1646,8 @@ pub struct SettingsSnapshot {
     pub guests: (u16, u16),
     /// Per chip row: where it is in its line and how wide, in cells.
     pub chip_box: [[f32; 2]; MAX_ROWS],
+    /// The rows whose button turns its icon: what they started is under way.
+    pub busy: [Option<u16>; MAX_BUSY],
     /// Per row that starts a group: the cells above it (its title's room).
     pub heads: [u16; MAX_ROWS],
     /// Per key row of the page: the text of its conflict ("D is also Right hit"), empty
@@ -1789,6 +1792,9 @@ pub struct SettingsScreen {
     /// The width of a card's inside in cells, which the chips wrap at.
     chip_room: f32,
     /// Per row that starts a group: the cells above it.
+    /// The rows whose work is under way, each until when it shows (`u64::MAX`: until told).
+    busy: [(u16, u64); MAX_BUSY],
+    untitled: [u16; MAX_UNTITLED],
     heads: [u16; MAX_ROWS],
     /// Per row: the lowercased names of its key, which the page's search looks in as well
     /// ([`SettingsScreen::set_key_texts`]).
@@ -1964,6 +1970,12 @@ pub(crate) fn route_slider(
         SettingsInput::EraseWord => SliderInput::EraseWord,
         SettingsInput::Back => SliderInput::Back,
         SettingsInput::Edit(key) => SliderInput::Edit(key),
+        // Only while a value is typed; the wheel's lines count downwards.
+        SettingsInput::Up => SliderInput::EditStep { up: true },
+        SettingsInput::Down => SliderInput::EditStep { up: false },
+        SettingsInput::Scroll { lines } | SettingsInput::FineScroll { lines } if lines != 0.0 => {
+            SliderInput::EditStep { up: lines < 0.0 }
+        }
         SettingsInput::PointerPress { x, y } => SliderInput::PointerPress { x, y },
         SettingsInput::PointerMove { x, y } => SliderInput::PointerMove { x, y },
         SettingsInput::PointerRelease => SliderInput::PointerRelease,
@@ -2141,6 +2153,8 @@ impl SettingsScreen {
             chip_w: [0.0; MAX_ROWS],
             chip_box: [[0.0; 2]; MAX_ROWS],
             chip_room: tablet::panel_inner_cells(),
+            busy: [(0, 0); MAX_BUSY],
+            untitled: [u16::MAX; MAX_UNTITLED],
             heads: [GROUP_HEAD_CELLS; MAX_ROWS],
             key_texts: Arc::from([]),
             key_conflicts: Arc::from([]),
@@ -2350,6 +2364,9 @@ impl SettingsScreen {
             order: self.order,
             guests: self.guests,
             chip_box: self.chip_box,
+            busy: self
+                .busy
+                .map(|(row, until)| (until > self.now_ns).then_some(row)),
             heads: self.heads,
             key_conflicts: Arc::clone(&self.key_conflicts),
             scroll: self.shown,
@@ -3027,6 +3044,38 @@ impl SettingsScreen {
         }
     }
 
+    /// Tells which groups have no title: their cards leave no room for one.
+    pub fn set_untitled(&mut self, groups: [u16; MAX_UNTITLED]) {
+        if self.untitled != groups {
+            self.untitled = groups;
+            self.recompute_slots();
+        }
+    }
+
+    /// What the button of row `row` started is under way (or over): its icon turns
+    /// meanwhile, for one turn at least, so that a quick answer is seen too. More than
+    /// [`MAX_BUSY`] rows at once are not shown.
+    pub fn set_busy(&mut self, row: usize, busy: bool) {
+        let now = self.now_ns;
+        let row = row as u16;
+        let place = self
+            .busy
+            .iter()
+            .position(|(r, until)| *r == row && *until > now);
+        match (place, busy) {
+            (Some(at), true) => self.busy[at].1 = u64::MAX,
+            (Some(at), false) if self.busy[at].1 == u64::MAX => {
+                self.busy[at].1 = now + BUSY_SHOWN_NS;
+            }
+            (None, true) => {
+                if let Some(free) = self.busy.iter_mut().find(|(_, until)| *until <= now) {
+                    *free = (row, u64::MAX);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Marks row `row` as differing from its default (or not): the draw side shows a dot by
     /// its name, and a reset button while it holds the focus.
     pub fn set_changed(&mut self, row: usize, changed: bool) {
@@ -3219,6 +3268,7 @@ impl SettingsScreen {
                     ..set
                 },
                 RowWidget::Key(key) if key.compact => Grow::default(),
+                RowWidget::SkinActions(_) => set,
                 RowWidget::Dropdown(d) => Grow {
                     hint: 0,
                     // The box is as tall as the option it shows needs.
@@ -3274,6 +3324,7 @@ impl SettingsScreen {
                         RowWidget::Slots(s) if s.kind == SlotKind::Unsaved => 0,
                         RowWidget::Slots(s) if s.kind == SlotKind::Device => 1,
                         RowWidget::Hero => 1,
+                        _ if self.untitled.contains(&self.group_of(row)) => 1,
                         _ => GROUP_HEAD_CELLS,
                     };
                     self.heads[row] = head;
@@ -4674,6 +4725,13 @@ impl SettingsScreen {
         }
     }
 
+    /// Whether a slider of the list is dragged.
+    pub fn is_dragging(&self) -> bool {
+        self.widgets[..self.len]
+            .iter()
+            .any(|w| matches!(w, RowWidget::Slider(s) if s.is_dragging()))
+    }
+
     /// The slider row whose value is being typed (ADR-0173).
     pub fn editing_row(&self) -> Option<usize> {
         (0..self.len).find(|row| {
@@ -4684,8 +4742,9 @@ impl SettingsScreen {
 
     /// Input while the value of slider row `row` is typed: keys type, Enter commits, Escape
     /// drops the text (it does not close the screen), a press outside the value commits (a
-    /// commit that changed the value takes the press; otherwise the press goes on), the
-    /// wheel scrolls. The rest waits.
+    /// commit that changed the value takes the press; otherwise the press goes on). Up, Down
+    /// and the wheel over a slider's row step its value; elsewhere the wheel scrolls. The
+    /// rest waits.
     fn edit_value(
         &mut self,
         row: usize,
@@ -4726,6 +4785,18 @@ impl SettingsScreen {
                     return committed;
                 }
                 self.input_scrolled(input, layout)
+            }
+            // The arrows and the wheel over the row step a slider's value being typed.
+            SettingsInput::Up | SettingsInput::Down
+                if matches!(self.widgets[row], RowWidget::Slider(_)) =>
+            {
+                self.route_widget(row, input, layout)
+            }
+            SettingsInput::Scroll { .. } | SettingsInput::FineScroll { .. }
+                if matches!(self.widgets[row], RowWidget::Slider(_))
+                    && self.row_at(layout, self.pointer[0], self.pointer[1]) == Some(row) =>
+            {
+                self.route_widget(row, input, layout)
             }
             SettingsInput::Scroll { lines } => {
                 self.scroll += lines * WHEEL_CELLS;

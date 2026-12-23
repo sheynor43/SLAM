@@ -20,6 +20,7 @@ use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
 use super::info_panel::InfoPanel;
 use super::mod_select::{MAX_COLUMNS, TileDetail, TileDetails, push_multiplier};
+use super::score_card::{CardPainter, ScoreOverlay};
 use super::{
     FooterButton, FooterState, MAX_VISIBLE_ROWS, ModColumns, ModSelectSnapshot, Row, SearchQuery,
     SongList, SongSelectLayout, SongSelectSnapshot, SongSelectStatus, Thumbs, can_choose_folder,
@@ -28,7 +29,7 @@ use crate::menu::Rect;
 use crate::menu::view::{Face, Frame, Line, Typesetter};
 use crate::screen::Pose;
 use crate::settings_screen::icons::Icon;
-use crate::theme::{Theme, faded};
+use crate::theme::{SongMock, Theme, faded};
 use crate::widgets::Look;
 
 pub(super) const ELLIPSIS: char = '\u{2026}';
@@ -153,9 +154,23 @@ pub struct DetailLabels {
     /// The title of the local scores list, and the line shown when there are none.
     pub scores: String,
     pub no_scores: String,
-    /// The labels before a score row's accuracy and max combo.
+    /// The labels before a score's accuracy and max combo, its unstable rate, misses and
+    /// speed.
     pub accuracy: String,
     pub combo: String,
+    pub unstable_rate: String,
+    pub misses: String,
+    pub speed: String,
+    /// The items of a score's menu.
+    pub use_mods: String,
+    pub show_file: String,
+    /// Follows a score's performance: "pp" in "312pp".
+    pub pp_suffix: String,
+    /// The months' names as a date writes them, short ("Dec") and in a full date
+    /// ("December"), January first, and the year now: a score of another year shows it.
+    pub months: [String; 12],
+    pub months_long: [String; 12],
+    pub current_year: i64,
 }
 
 impl std::fmt::Debug for SongSelectLabels {
@@ -361,6 +376,7 @@ pub struct SongSelectView {
     ellipsis: [f32; 4],
     /// The statistics and local scores on the left.
     info: InfoPanel,
+    score_overlay: ScoreOverlay,
     /// When each thumbnail seen was first drawn; replaced round-robin.
     fades: [Option<(TextureHandle, u64)>; FADES],
     fade_next: usize,
@@ -396,6 +412,37 @@ pub struct SongSelectView {
     list_hl: f32,
     /// The typed search with its selection and caret (the settings' edited line).
     search_edit: crate::widgets::edit_line::EditLineView,
+}
+
+impl SongSelectView {
+    /// Goes on with the motion of `old`, the view this one takes the place of (a new colour
+    /// scheme, card height or toolbar): without it every step of a slider that changes the
+    /// interface would play the cards' and texts' entrance again (ADR-0230). Does not
+    /// allocate.
+    pub fn carry_motion(&mut self, old: &mut SongSelectView) {
+        self.footer_since = old.footer_since;
+        self.footer_anim = old.footer_anim;
+        self.last_push = old.last_push;
+        self.fades = old.fades;
+        self.fade_next = old.fade_next;
+        self.expansion = old.expansion;
+        std::mem::swap(&mut self.row_motion, &mut old.row_motion);
+        std::mem::swap(&mut self.height_motion, &mut old.height_motion);
+        std::mem::swap(&mut self.presence_motion, &mut old.presence_motion);
+        std::mem::swap(&mut self.star_motion, &mut old.star_motion);
+        std::mem::swap(&mut self.lit_motion, &mut old.lit_motion);
+        std::mem::swap(&mut self.pp_motion, &mut old.pp_motion);
+        std::mem::swap(&mut self.shift, &mut old.shift);
+        self.mods_slide = old.mods_slide;
+        self.mod_panel.carry_motion(&old.mod_panel);
+        self.thumbs_on = old.thumbs_on;
+        self.bar_look = old.bar_look;
+        self.list_open = old.list_open;
+        self.list_level = old.list_level;
+        self.list_clock = old.list_clock;
+        self.list_hl = old.list_hl;
+        self.info.carry_motion(&old.info);
+    }
 }
 
 impl std::fmt::Debug for SongSelectView {
@@ -640,6 +687,7 @@ impl SongSelectView {
             slots: Vec::new(),
             ellipsis: [0.0; 4],
             info: InfoPanel::new(&labels.details),
+            score_overlay: ScoreOverlay::new(&labels.details),
             fades: [None; FADES],
             expansion: Expansion::default(),
             row_motion: RowMotion::default(),
@@ -841,7 +889,8 @@ impl SongSelectView {
             .chain(&self.rank_lines)
             .chain(&self.plus_lines)
             .chain(&self.presets)
-            .chain(self.info.lines());
+            .chain(self.info.lines())
+            .chain(self.score_overlay.lines());
         let rows = self
             .slots
             .iter()
@@ -1100,6 +1149,8 @@ impl SongSelectView {
             &snapshot.presets,
             snapshot.skin_in_use.as_ref(),
             &self.layout.mods,
+            &self.theme,
+            thumbs.now_ns,
         );
         if self.filters.refresh(
             &mut self.type_setter,
@@ -1114,7 +1165,13 @@ impl SongSelectView {
         let fitted = self
             .filters
             .fitted(&self.theme, self.layout.scale, &snapshot.filters);
-        self.layout.filters.fit(fitted);
+        let lists = self
+            .filters
+            .list_widths(&self.theme, self.layout.scale, &snapshot.filters);
+        self.layout.filters.fit(super::filter_bar::FilterWidths {
+            boxes: fitted,
+            lists,
+        });
         self.refresh_search(&snapshot.query, thumbs.now_ns);
         // The mod select panel's slide (ADR-0152): the backdrop without delay, the last
         // shown column with the most.
@@ -1242,7 +1299,8 @@ impl SongSelectView {
             };
             // The selected difficulty's statistics and local scores, on the left; they give
             // way to the mod panel, whose multiplier stands over them (ADR-0152).
-            layer.set(1.0 - panel_back);
+            // They stay seen above the mod panel, dimmed by its backdrop.
+            layer.set(1.0);
             let panel_from = mark();
             self.info.push_shapes(
                 &mut self.type_setter,
@@ -1363,6 +1421,7 @@ impl SongSelectView {
                     rect(&caret, colour, Look::Pill);
                 }
             }
+            let mut chevrons = [None; 3];
             self.filters.push_row(
                 &layout.filters,
                 theme,
@@ -1371,7 +1430,29 @@ impl SongSelectView {
                 &mut rect,
                 &mut left,
                 &mut icon,
+                &mut |menu: super::filter_bar::Menu, area: &Rect, colour: Color| {
+                    chevrons[menu as usize] = Some((menu, *area, colour));
+                },
             );
+            // A box's arrow turns over as its list opens.
+            for (menu, area, colour) in chevrons.into_iter().flatten() {
+                let from = mark();
+                icon(&area, colour, Icon::Chevron);
+                let open = self
+                    .list_open
+                    .filter(|&(open, ..)| open == menu)
+                    .map_or(0.0, |_| crate::anim::ease_in_out_cubic(self.list_level));
+                if open > 0.0 {
+                    let [cx, cy] = area.centre();
+                    let map = Affine::about(
+                        [cx + shift, cy],
+                        1.0,
+                        std::f32::consts::PI * open,
+                        [0.0, 0.0],
+                    );
+                    target.borrow_mut().0.transform_from(from.1, &map, [1.0; 4]);
+                }
+            }
             place(search_from, frame_parts[1]);
             if list.sets.is_empty() {
                 if snapshot.status == SongSelectStatus::Ready {
@@ -1943,8 +2024,8 @@ impl SongSelectView {
                         let overhang = (m.card_width - m.arc_reach).max(0.0) * scale;
                         let right = (area.x + area.width).min(layout.window_right + overhang);
                         if !pp_line.text.is_empty() {
-                            let pp_y =
-                                y + m.difficulty_pp_top * scale + pp_line.layout.height() / 2.0;
+                            // On the pill's line: the same size, so the same baseline.
+                            let pp_y = difficulty_line_y(y, m, scale, pp_line.layout.height());
                             left(
                                 pp_line,
                                 right - m.difficulty_pp_right * scale - pp_line.layout.width()
@@ -1963,7 +2044,7 @@ impl SongSelectView {
                                 + icon_size
                                 + m.pill_icon_gap * scale;
                             let pill_h = line.layout.height() + 2.0 * m.pill_pad_y * scale;
-                            let pill_y = y + m.difficulty_pill_top * scale + pill_h / 2.0;
+                            let pill_y = difficulty_line_y(y, m, scale, line.layout.height());
                             let pill_x =
                                 right - m.difficulty_pill_right * scale - width + lean_at(pill_y);
                             rect(
@@ -2411,8 +2492,10 @@ impl SongSelectView {
         // The open list opens and closes with the toolbar popups' motion (ADR-0233).
         let list_wanted = snapshot.filters.open.is_some() && !panel;
         if let Some(open) = snapshot.filters.open {
-            if self.list_open.is_none() {
+            if self.list_open.is_none_or(|(menu, ..)| menu != open.0) {
+                // Another box's list opens from the start.
                 self.list_hl = open.2 as f32;
+                self.list_level = 0.0;
             }
             self.list_open = Some(open);
         }
@@ -2429,8 +2512,7 @@ impl SongSelectView {
             };
             self.list_hl = target as f32 + (self.list_hl - target as f32) * keep;
         }
-        let list_shown = crate::popup_motion::shown(self.list_level, list_wanted);
-        let list_open = list_shown > 0.0 && !panel;
+        let list_open = self.list_level > 0.0 && !panel;
         let mut popup_split = None;
         let split = (panel || list_open).then(|| {
             (
@@ -2445,6 +2527,34 @@ impl SongSelectView {
                 rect: &mut rect,
                 text: &mut left,
                 icon: &mut icon,
+                edit: &mut |field: &crate::widgets::edit_line::EditLineView,
+                            window: &Rect,
+                            y: f32,
+                            scroll: f32,
+                            selection: &crate::widgets::Selection,
+                            ink: Color,
+                            caret: Option<f32>| {
+                    let window = Rect {
+                        x: window.x + shift,
+                        ..*window
+                    };
+                    let (text, glyphs) = &mut *target.borrow_mut();
+                    field.push(
+                        &mut shape_target.borrow_mut(),
+                        text,
+                        glyphs,
+                        white,
+                        theme,
+                        &window,
+                        y,
+                        scroll,
+                        selection,
+                        ink,
+                        caret,
+                        opacity * row_alpha.get() * layer.get(),
+                        scale,
+                    );
+                },
                 mark: &|| (shape_target.borrow().len(), target.borrow().0.len()),
                 clip: &mut |from: (usize, usize), top: f32, bottom: f32| {
                     shape_target.borrow_mut().clip_y_from(from.0, top, bottom);
@@ -2468,10 +2578,19 @@ impl SongSelectView {
                 panel_back,
                 now_ns,
             );
-            // A preset's menu over the panel, in a layer of its own (ADR-0242).
-            if snapshot.mods.menu.is_some() {
+            // A tile's tooltip or a preset's menu over the panel, in a layer of its own
+            // (ADR-0242).
+            if snapshot.mods.menu.is_some() || self.mod_panel.has_tooltip(now_ns, theme) {
                 let (shapes, texts) = (painter.mark)();
                 popup_split = Some((shapes as u32, texts as u32));
+                self.mod_panel.draw_tooltip(
+                    &mut painter,
+                    &snapshot.mods,
+                    &layout.mods,
+                    theme,
+                    panel_back,
+                    now_ns,
+                );
                 self.mod_panel.draw_menu_layer(
                     &mut painter,
                     &snapshot.mods,
@@ -2486,26 +2605,60 @@ impl SongSelectView {
         }
         if list_open && let Some((menu, scroll, _)) = self.list_open {
             layer.set(1.0);
-            let from = mark();
-            self.filters.push_list(
+            let level = super::filter_view::ListLevel::new(
+                self.list_level,
+                theme.animations != crate::theme::Animations::Full,
+            );
+            let rows = std::cell::Cell::new((0, 0));
+            let (top, bottom) = self.filters.push_list(
                 &layout.filters,
                 theme,
                 &snapshot.filters,
                 (menu, scroll, self.list_hl),
+                level,
+                &mut |area: &Rect, radius: f32, fill: Color, shadows: &[crate::theme::Shadow]| {
+                    super::card::push_panel(&mut skewed, white, area, radius, fill, shadows, scale);
+                },
                 &mut rect,
                 &mut left,
+                &mut icon,
+                &layer,
+                &mut || rows.set(mark()),
             );
-            // It grows from its box, fading, as the toolbar's popups do.
-            let anchor = layout.filters.menu_box(menu);
-            crate::popup_motion::Pose::at(theme, list_shown, layout.scale).apply(
-                &mut shape_target.borrow_mut(),
-                target.borrow_mut().0,
-                from,
-                [
-                    anchor.x + anchor.width / 2.0 + shift,
-                    anchor.y + anchor.height,
-                ],
-            );
+            // The rows keep inside the card while it grows.
+            let from = rows.get();
+            shape_target.borrow_mut().clip_y_from(from.0, top, bottom);
+            target.borrow_mut().0.clip_y_from(from.1, top, bottom);
+        }
+        // A listed score's card and menu, over everything but the panel and the lists
+        // (ADR-0237).
+        let scores = snapshot.details.and_then(|d| d.scores);
+        let free = !panel && !list_open;
+        if self.score_overlay.update(
+            &mut self.type_setter,
+            theme,
+            &self.layout,
+            snapshot.score_hovered.filter(|_| free),
+            snapshot.score_menu.filter(|_| free),
+            scores.as_ref(),
+            now_ns,
+        ) && free
+        {
+            layer.set(1.0);
+            popup_split = Some((
+                shape_target.borrow().len() as u32,
+                target.borrow().0.len() as u32,
+            ));
+            let mut painter = CardPainter {
+                panel: |area: &Rect, radius: f32, fill: Color, shadows: &[crate::theme::Shadow]| {
+                    super::card::push_panel(&mut skewed, white, area, radius, fill, shadows, scale);
+                },
+                rect: &mut rect,
+                text: &mut left,
+                icon: &mut icon,
+                layer: &layer,
+            };
+            self.score_overlay.push(&mut painter, layout, theme, now_ns);
         }
         Splits {
             logo: logo_split,
@@ -2677,16 +2830,33 @@ impl PanelSlide {
                 (elapsed / duration).clamp(0.0, 1.0)
             }
         };
-        // The settings panel's motion (`PanelMotion`): eased out over its time, the rest of
-        // the way taking its share of it.
-        let ms = theme.settings_panel_ms;
+        // Slow, fast, slow, the rest of the way taking its share of the time; leaving is
+        // quicker than coming. Without full animations both take the short time.
+        let full = theme.animations == crate::theme::Animations::Full;
+        let (open_ms, close_ms) = if full {
+            (
+                theme.mod_panel_in_ms,
+                theme.mod_panel_in_ms * PANEL_CLOSE_PART,
+            )
+        } else {
+            (theme.mod_panel_out_ms, theme.mod_panel_out_ms)
+        };
         if self.open {
-            let t = crate::anim::ease_out_cubic(part(ms * (1.0 - self.from)));
+            let t = crate::anim::ease_swift(part(open_ms * (1.0 - self.from)));
             self.from + (1.0 - self.from) * t
         } else {
-            self.from * (1.0 - crate::anim::ease_out_cubic(part(ms * self.from)))
+            self.from * (1.0 - crate::anim::ease_swift(part(close_ms * self.from)))
         }
     }
+}
+
+/// The time the mod panel takes to leave, as a part of the time it takes to come.
+const PANEL_CLOSE_PART: f32 = 0.7;
+
+/// The centre line of a difficulty card's performance and star pill, for a card at `y` and
+/// a text `line_height` tall.
+fn difficulty_line_y(y: f32, mock: &SongMock, scale: f32, line_height: f32) -> f32 {
+    y + (mock.difficulty_pill_top + mock.pill_pad_y) * scale + line_height / 2.0
 }
 
 /// How far a difficulty card's name and star row sit lower than the mockup's, in its
@@ -3451,6 +3621,24 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_difficulty_cards_performance_stands_on_the_baseline_of_its_star_pill() {
+        let (mut ts, theme, layout, mut slot) = roll_rig();
+        fill_slot(&mut slot, &rated(7.83, 667.0));
+        let m = &theme.song_mock;
+        ts.lay_out_face(
+            &mut slot.secondary,
+            theme.heading_face(m.pill_font * layout.scale),
+        );
+        ts.lay_out_face(&mut slot.pp, theme.semibold_face(m.pp_font * layout.scale));
+        // One centre line and one baseline in it, so the digits stand on one line.
+        let centre = |line: &Line| difficulty_line_y(100.0, m, layout.scale, line.layout.height());
+        let baseline =
+            |line: &Line| centre(line) - line.layout.height() / 2.0 + line.layout.glyphs()[0].y;
+        assert!((baseline(&slot.pp) - baseline(&slot.secondary)).abs() < 0.01);
+        assert!((centre(&slot.pp) - centre(&slot.secondary)).abs() < 0.01);
+    }
+
+    #[test]
     fn a_new_rating_rolls_the_rows_stars_and_pp_and_a_first_row_does_not() {
         let (mut ts, theme, layout, mut slot) = roll_rig();
         let (mut stars, mut pp) = (StarMotion::default(), StarMotion::default());
@@ -3705,9 +3893,12 @@ pub(super) mod tests {
         slide.follow(true, 1000 * ms, &theme);
         let at = |slide: &PanelSlide, t: u64, delay: f32| slide.visibility(t * ms, delay, &theme);
         assert_eq!(at(&slide, 1000, 0.0), 0.0);
-        // OutQuint: most of the way early; a later column lags behind.
+        // Slow at first, fast in the middle, slow at the end; a later column lags behind.
         let early = at(&slide, 1100, 0.0);
-        assert!(early > 0.7 && early < 1.0, "{early}");
+        let middle = at(&slide, 1200, 0.0);
+        assert!(early > 0.1 && early < 0.3, "{early}");
+        assert!(middle - early > early, "{early} {middle}");
+        assert!(at(&slide, 1360, 0.0) > 0.98);
         assert!(at(&slide, 1100, 30.0) < early);
         assert_eq!(at(&slide, 1000 + theme.mod_panel_in_ms as u64, 0.0), 1.0);
         assert_eq!(
@@ -3717,10 +3908,18 @@ pub(super) mod tests {
         // Closing half way through opening goes on from where the panel is.
         let mut turn = slide;
         let now = at(&turn, 1050, 0.0);
+        let close = (theme.mod_panel_in_ms * PANEL_CLOSE_PART) as u64;
         turn.follow(false, 1050 * ms, &theme);
         assert!((at(&turn, 1050, 0.0) - now).abs() < 1e-6);
         assert!(at(&turn, 1100, 0.0) < now);
-        assert_eq!(at(&turn, 1050 + theme.mod_panel_out_ms as u64, 0.0), 0.0);
+        assert_eq!(at(&turn, 1050 + close, 0.0), 0.0);
+        // With reduced animations both ways take the short time.
+        let reduced = theme.with_animations(crate::theme::Animations::Reduced, 1.0);
+        let mut short = PanelSlide::default();
+        short.follow(false, 0, &reduced);
+        short.follow(true, 1000 * ms, &reduced);
+        let done = 1000 * ms + reduced.mod_panel_out_ms as u64 * ms;
+        assert_eq!(short.visibility(done, 0.0, &reduced), 1.0);
         // Following the same state again changes nothing.
         let before = at(&slide, 1200, 0.0);
         slide.follow(true, 1200 * ms, &theme);

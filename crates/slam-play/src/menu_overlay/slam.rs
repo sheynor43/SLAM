@@ -4,7 +4,10 @@ use std::fmt::Write;
 
 use super::*;
 use slam_render::shape::Shape;
+use slam_render::sprite::Affine;
 use slam_text::{Align, Icon, push_icon};
+use slam_ui::anim::ease_in_cubic;
+use slam_ui::key_hints::{self, HintPlace, MAX_HINTS};
 use slam_ui::theme::typography as type_scale;
 
 const BUTTON_RADIUS: f32 = 11.0;
@@ -19,13 +22,33 @@ const SLAM_DIM_ALPHA: f32 = 0.84;
 /// The SLAM menu uses a larger display title than regular screen headings.
 const DISPLAY_TITLE: f32 = type_scale::XXXL * 1.45;
 
+/// How long the menu takes to go when the player leaves the play, in its own ms.
+const EXIT_MS: f32 = 400.0;
+
+/// The menu's parts, each leaving its own way ([`SlamView::leaving`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Leaving {
+    Title,
+    Subtitle,
+    Chips,
+    Progress,
+    Hints,
+    /// A button and its place in the column.
+    Button(MenuButton, usize),
+}
+
+/// The middle of a box.
+fn middle(at: [f32; 2], size: [f32; 2]) -> [f32; 2] {
+    [at[0] + size[0] / 2.0, at[1] + size[1] / 2.0]
+}
+
 fn icon(button: MenuButton) -> Icon {
     match button {
         MenuButton::Continue => Icon::Play,
         MenuButton::Retry => Icon::Reset,
         MenuButton::Quit => Icon::External,
         MenuButton::SaveReplay => Icon::Save,
-        MenuButton::WatchReplay => Icon::Play,
+        MenuButton::Practice => Icon::Gameplay,
     }
 }
 
@@ -34,7 +57,7 @@ fn button_colour(theme: &Theme, button: MenuButton) -> Color {
         MenuButton::Continue | MenuButton::SaveReplay => theme.accent,
         MenuButton::Retry => theme.warning,
         MenuButton::Quit => theme.error,
-        MenuButton::WatchReplay => theme.info,
+        MenuButton::Practice => theme.info,
     }
 }
 
@@ -89,7 +112,8 @@ pub(super) struct SlamView {
     buttons: [Text; 5],
     save: [Text; 3],
     unavailable: Text,
-    hints: [Text; 2],
+    /// The line of key hints of the pause and of the fail menu: each key and its label.
+    hints: [Vec<(Text, Text)>; 2],
     details: Text,
     key_hints: [Text; 5],
     /// Pause: retries, accuracy, current combo and misses. Fail: accuracy, max combo and misses.
@@ -102,6 +126,8 @@ pub(super) struct SlamView {
     title_width: f32,
     details_width: f32,
     key: Option<ViewKey>,
+    /// How far the menu has gone after the player left, 0 to 1.
+    exit: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +144,7 @@ struct ViewKey {
     save_scale: u32,
     button_width: u32,
     save_width: u32,
+    practising: bool,
 }
 
 impl SlamView {
@@ -139,15 +166,19 @@ impl SlamView {
                 Text::new(&labels.retry_button),
                 Text::new(&labels.quit_button),
                 Text::new(&labels.save_replay),
-                Text::new(&labels.watch_replay),
+                Text::new(&labels.practice_button),
             ],
             save: [
                 Text::new(&labels.save_replay),
                 Text::new(&labels.replay_saved),
                 Text::new(&labels.replay_unavailable),
             ],
-            unavailable: Text::new(&labels.watch_unavailable),
-            hints: [Text::new(&labels.pause_hint), Text::new(&labels.fail_hint)],
+            unavailable: Text::new(&labels.practice_hint),
+            hints: [&labels.pause_keys, &labels.fail_keys].map(|line| {
+                line.iter()
+                    .map(|(key, label)| (Text::new(key), Text::new(label)))
+                    .collect()
+            }),
             details: Text::new(""),
             key_hints: [
                 Text::new("Esc"),
@@ -171,6 +202,7 @@ impl SlamView {
             title_width: 0.0,
             details_width: 0.0,
             key: None,
+            exit: 0.0,
         };
         // Pre-shape static strings, all numeric glyphs, and both title styles off the hot path.
         for kind in [MenuKind::Pause, MenuKind::Fail] {
@@ -188,7 +220,6 @@ impl SlamView {
                     combo: u32::MAX,
                     max_combo: u32::MAX,
                     misses: u32::MAX,
-                    miss_progress: [0; 2],
                 },
                 ..Default::default()
             };
@@ -218,6 +249,48 @@ impl SlamView {
         view
     }
 
+    /// How far the menu has gone after the player left the play, 0 to 1.
+    pub(super) fn set_exit(&mut self, exit: f32) {
+        self.exit = exit.clamp(0.0, 1.0);
+    }
+
+    /// Where `part` is on its way out, `None` while the menu stays: the headings fly up, the
+    /// buttons to the sides in turn, the pressed one swells and melts, what is under them
+    /// falls (`docs/design/mockups/polish/exit.html`, C). `centre` is the part's own.
+    fn leaving(&self, part: Leaving, centre: [f32; 2], height: f32) -> Option<(Affine, [f32; 4])> {
+        if self.exit <= 0.0 {
+            return None;
+        }
+        let ms = self.exit * EXIT_MS;
+        let gone = |start: f32, length: f32| ease_in_cubic((ms - start) / length);
+        let unit = height / 1080.0;
+        let moved = |x: f32, y: f32, p: f32| {
+            (
+                Affine::about(centre, 1.0, 0.0, [x * unit * p, y * unit * p]),
+                [1.0, 1.0, 1.0, 1.0 - p],
+            )
+        };
+        Some(match part {
+            Leaving::Chips => moved(0.0, -300.0, gone(0.0, 340.0)),
+            Leaving::Subtitle => moved(0.0, -360.0, gone(20.0, 340.0)),
+            Leaving::Title => moved(0.0, -420.0, gone(40.0, 340.0)),
+            Leaving::Progress => moved(0.0, 320.0, gone(20.0, 320.0)),
+            Leaving::Hints => moved(0.0, 140.0, gone(0.0, 280.0)),
+            Leaving::Button(MenuButton::Quit, _) => {
+                let p = gone(0.0, 360.0);
+                let alpha = 1.0 - ((p - 0.3) / 0.7).max(0.0);
+                (
+                    Affine::about(centre, 1.0 + 0.35 * p, 0.0, [0.0; 2]),
+                    [1.0, 1.0, 1.0, alpha],
+                )
+            }
+            Leaving::Button(_, index) => {
+                let side = if index % 2 == 0 { -1100.0 } else { 1100.0 };
+                moved(side, 0.0, gone(35.0 * index as f32, 320.0))
+            }
+        })
+    }
+
     pub(super) fn set_song_details(&mut self, text: &str) {
         self.details = Text::new(text);
         // Warm both wrapped and unwrapped shaping before the view reaches a frame.
@@ -236,7 +309,7 @@ impl SlamView {
             .iter()
             .chain(&self.buttons)
             .chain(&self.save)
-            .chain(&self.hints)
+            .chain(self.hints.iter().flatten().flat_map(|(k, l)| [k, l]))
             .chain(&self.key_hints)
             .chain([&self.unavailable, &self.details])
             .map(|text| text.source.len())
@@ -256,7 +329,7 @@ impl SlamView {
             .iter()
             .chain(&self.buttons)
             .chain(&self.save)
-            .chain(&self.hints)
+            .chain(self.hints.iter().flatten().flat_map(|(k, l)| [k, l]))
             .chain(&self.key_hints)
             .chain([&self.unavailable, &self.details, &self.subtitle, &self.time]);
         let missing = texts
@@ -270,11 +343,17 @@ impl SlamView {
             .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), slam_text::Glyph::Pending))
             .count();
         missing
-            + [Icon::Play, Icon::Reset, Icon::External, Icon::Save]
-                .into_iter()
-                .flat_map(|icon| [GlyphKey::icon(icon, false), GlyphKey::icon(icon, true)])
-                .filter(|key| matches!(glyphs.glyph(*key), slam_text::Glyph::Pending))
-                .count()
+            + [
+                Icon::Play,
+                Icon::Reset,
+                Icon::External,
+                Icon::Save,
+                Icon::Gameplay,
+            ]
+            .into_iter()
+            .flat_map(|icon| [GlyphKey::icon(icon, false), GlyphKey::icon(icon, true)])
+            .filter(|key| matches!(glyphs.glyph(*key), slam_text::Glyph::Pending))
+            .count()
     }
 
     fn chip_indices(kind: MenuKind) -> &'static [usize] {
@@ -304,6 +383,7 @@ impl SlamView {
             save_scale: text_scale(&p.save).to_bits(),
             button_width: layout.button_width.to_bits(),
             save_width: layout.save_button(width).1[0].to_bits(),
+            practising: menu.practising,
         };
         if self.key == Some(key) {
             return;
@@ -391,11 +471,11 @@ impl SlamView {
         for hint in &mut self.key_hints {
             hint.shape(&mut self.context, &self.registry, &small);
         }
-        let mut hint_style = TextStyle::new(self.family, INFO_WEIGHT, type_scale::BASE * scale);
-        hint_style.max_width = Some(width * 0.9);
-        hint_style.align = Align::Center;
-        for hint in &mut self.hints {
-            hint.shape(&mut self.context, &self.registry, &hint_style);
+        let key = TextStyle::new(self.family, BOLD, key_hints::KEY_SIZE * scale);
+        let label = TextStyle::new(self.family, INFO_WEIGHT, key_hints::LABEL_SIZE * scale);
+        for (name, what) in self.hints.iter_mut().flatten() {
+            name.shape(&mut self.context, &self.registry, &key);
+            what.shape(&mut self.context, &self.registry, &label);
         }
     }
 
@@ -575,6 +655,7 @@ impl SlamView {
         if s <= 0.0 {
             return;
         }
+        let height = layout.window[1];
         let background = part_alpha(&layout.placement.background, alpha);
         if background > 0.0 {
             let dim = mix(Color::BLACK, theme.bg[0], 0.5);
@@ -600,6 +681,7 @@ impl SlamView {
         if info_alpha > 0.0 {
             for (index, &chip) in Self::chip_indices(menu.kind).iter().enumerate() {
                 let (at, size) = self.chip_rect(layout, index, chip);
+                let first = batch.len();
                 batch.push_shape(&Shape {
                     radius: 7.0 * s,
                     ..Shape::new(
@@ -610,40 +692,38 @@ impl SlamView {
                         at_alpha(theme.bg[2], 0.94 * info_alpha),
                     )
                 });
-            }
-            let (at, size) = Self::progress_rect(layout);
-            let track = Shape {
-                radius: size[1] / 2.0,
-                ..Shape::new(
-                    white.texture,
-                    white.uv,
-                    at,
-                    size,
-                    at_alpha(theme.bg[4], info_alpha),
-                )
-            };
-            let colour = if menu.kind == MenuKind::Fail {
-                theme.error
-            } else {
-                theme.accent
-            };
-            batch.push_shape_with_left_fill(
-                &track,
-                size[0] * f32::from(menu.info.progress) / 100.0,
-                at_alpha(colour, info_alpha),
-            );
-            for progress in 0..=100 {
-                if menu.slam_info.miss_progress[progress / 64] & (1u64 << (progress % 64)) == 0 {
-                    continue;
+                if let Some((map, tint)) = self.leaving(Leaving::Chips, middle(at, size), height) {
+                    batch.transform_from(first, &map, tint);
                 }
-                let left = at[0] + size[0] * progress as f32 / 100.0;
-                batch.push_shape(&Shape::new(
-                    white.texture,
-                    white.uv,
-                    [left - s * 0.6, at[1] - s * 2.0],
-                    [1.2 * s, size[1] + s * 4.0],
-                    at_alpha(theme.error, info_alpha),
-                ));
+            }
+            // In practice the bar at the bottom shows where the play is.
+            if !menu.practising {
+                let (at, size) = Self::progress_rect(layout);
+                let first = batch.len();
+                let track = Shape {
+                    radius: size[1] / 2.0,
+                    ..Shape::new(
+                        white.texture,
+                        white.uv,
+                        at,
+                        size,
+                        at_alpha(theme.bg[4], info_alpha),
+                    )
+                };
+                let colour = if menu.kind == MenuKind::Fail {
+                    theme.error
+                } else {
+                    theme.accent
+                };
+                batch.push_shape_with_left_fill(
+                    &track,
+                    size[0] * f32::from(menu.info.progress) / 100.0,
+                    at_alpha(colour, info_alpha),
+                );
+                if let Some((map, tint)) = self.leaving(Leaving::Progress, middle(at, size), height)
+                {
+                    batch.transform_from(first, &map, tint);
+                }
             }
         }
         for (index, &button) in menu.buttons().iter().enumerate() {
@@ -651,6 +731,8 @@ impl SlamView {
             if opacity <= 0.0 {
                 continue;
             }
+            let first = batch.len();
+            let place = at;
             let colour = button_colour(&theme, button);
             let t = selection(menu, index, now);
             let fill = mix(theme.bg[1], colour, t * 0.4);
@@ -717,7 +799,56 @@ impl SlamView {
                     )
                 });
             }
+            let part = Leaving::Button(button, index);
+            if let Some((map, tint)) = self.leaving(part, middle(place, size), height) {
+                batch.transform_from(first, &map, tint);
+            }
         }
+        if menu.hotkey_hints && !menu.practising {
+            let (places, count, [left, mid]) = self.hint_line(menu.kind, layout);
+            let first = batch.len();
+            for place in &places[..count] {
+                batch.push_shape(&Shape {
+                    radius: key_hints::PLATE_RADIUS * s,
+                    ..Shape::new(
+                        white.texture,
+                        white.uv,
+                        [
+                            left + place.plate_x,
+                            mid - key_hints::PLATE_HEIGHT * s / 2.0,
+                        ],
+                        [place.plate_width, key_hints::PLATE_HEIGHT * s],
+                        at_alpha(theme.bg[3], alpha),
+                    )
+                });
+            }
+            if let Some((map, tint)) = self.leaving(Leaving::Hints, [0.0; 2], height) {
+                batch.transform_from(first, &map, tint);
+            }
+        }
+    }
+
+    /// The line of key hints of `kind`: each hint's place, how many fit, the line's left
+    /// edge and its middle.
+    fn hint_line(
+        &self,
+        kind: MenuKind,
+        layout: &MenuLayout,
+    ) -> ([HintPlace; MAX_HINTS], usize, [f32; 2]) {
+        let s = layout.scale;
+        let line = &self.hints[usize::from(kind == MenuKind::Fail)];
+        let mut widths = [[0.0; 2]; MAX_HINTS];
+        for (slot, (key, label)) in widths.iter_mut().zip(line) {
+            *slot = [key.layout.width(), label.layout.width()];
+        }
+        let n = line.len().min(MAX_HINTS);
+        let mut places = [HintPlace::default(); MAX_HINTS];
+        let (count, width) = key_hints::place(&widths[..n], s, layout.window[0] * 0.9, &mut places);
+        let at = [
+            (layout.window[0] - width) / 2.0,
+            layout.window[1] - 24.0 * s - key_hints::PLATE_HEIGHT * s / 2.0,
+        ];
+        (places, count, at)
     }
 
     fn key_hint(&self, kind: MenuKind, button: MenuButton) -> Option<&Layout> {
@@ -732,7 +863,7 @@ impl SlamView {
                 }
             }
             MenuButton::SaveReplay => 3,
-            MenuButton::WatchReplay => return None,
+            MenuButton::Practice => return None,
         };
         Some(&self.key_hints[index].layout)
     }
@@ -753,6 +884,7 @@ impl SlamView {
         if s <= 0.0 {
             return stats;
         }
+        let height = layout.window[1];
         let mut text = |layout: &Layout,
                         position: [f32; 2],
                         colour: Color,
@@ -783,14 +915,22 @@ impl SlamView {
                 } else {
                     theme.text
                 };
+                let first = batch.len();
                 text(title, at, at_alpha(colour, title_alpha), glyphs, batch);
+                if let Some((map, tint)) = self.leaving(Leaving::Title, at, height) {
+                    batch.transform_from(first, &map, tint);
+                }
             }
             if let Some(at) = layout.place_text(
                 &layout.placement.title,
                 [layout.window[0] / 2.0, subtitle_y],
                 [self.details_width, subtitle.height()],
             ) {
+                let first = batch.len();
                 text(subtitle, at, at_alpha(muted, title_alpha), glyphs, batch);
+                if let Some((map, tint)) = self.leaving(Leaving::Subtitle, at, height) {
+                    batch.transform_from(first, &map, tint);
+                }
             }
         }
         let info_alpha = part_alpha(&layout.placement.info, alpha);
@@ -798,6 +938,7 @@ impl SlamView {
             for (index, &chip) in Self::chip_indices(menu.kind).iter().enumerate() {
                 let line = &self.chips[chip];
                 let (at, size) = self.chip_rect(layout, index, chip);
+                let first = batch.len();
                 let chip_scale = s * text_scale(&layout.placement.info);
                 let mut x = at[0] + (size[0] - self.chip_width(chip, chip_scale)) / 2.0;
                 for (part_index, (part, colour)) in [
@@ -822,28 +963,39 @@ impl SlamView {
                     );
                     x += part.width();
                 }
+                if let Some((map, tint)) = self.leaving(Leaving::Chips, middle(at, size), height) {
+                    batch.transform_from(first, &map, tint);
+                }
             }
-            let (at, size) = Self::progress_rect(layout);
-            let y = at[1] + size[1] + 4.0 * s;
-            text(
-                &self.time.layout,
-                [at[0], y],
-                at_alpha(muted, info_alpha),
-                glyphs,
-                batch,
-            );
+            if !menu.practising {
+                let (at, size) = Self::progress_rect(layout);
+                let y = at[1] + size[1] + 4.0 * s;
+                let first = batch.len();
+                text(
+                    &self.time.layout,
+                    [at[0], y],
+                    at_alpha(muted, info_alpha),
+                    glyphs,
+                    batch,
+                );
+                if let Some((map, tint)) = self.leaving(Leaving::Progress, middle(at, size), height)
+                {
+                    batch.transform_from(first, &map, tint);
+                }
+            }
         }
         for (index, &button) in menu.buttons().iter().enumerate() {
             let (at, size, opacity) = Self::button_area(menu, layout, index, now, alpha);
             if opacity <= 0.0 {
                 continue;
             }
+            let first = batch.len();
             let label = if button == MenuButton::SaveReplay {
                 &self.save[menu.replay_save.index()].layout
             } else {
                 &self.buttons[button as usize].layout
             };
-            let sub = (button == MenuButton::WatchReplay).then_some(&self.unavailable.layout);
+            let sub = (button == MenuButton::Practice).then_some(&self.unavailable.layout);
             let label_height = label.height() + sub.map_or(0.0, |sub| sub.height());
             let label_at = [
                 at[0] + (SIDE_PAD + ICON_SIDE + 12.0) * s,
@@ -879,19 +1031,39 @@ impl SlamView {
                     batch,
                 );
             }
+            let part = Leaving::Button(button, index);
+            if let Some((map, tint)) = self.leaving(part, middle(at, size), height) {
+                batch.transform_from(first, &map, tint);
+            }
         }
-        if menu.hotkey_hints {
-            let hint = &self.hints[usize::from(menu.kind == MenuKind::Fail)].layout;
-            text(
-                hint,
-                [
-                    layout.window[0] * 0.05,
-                    layout.window[1] - 24.0 * s - hint.height(),
-                ],
-                at_alpha(muted, alpha),
-                glyphs,
-                batch,
-            );
+        if menu.hotkey_hints && !menu.practising {
+            let (places, count, [left, mid]) = self.hint_line(menu.kind, layout);
+            let line = &self.hints[usize::from(menu.kind == MenuKind::Fail)];
+            let first = batch.len();
+            for (place, (key, label)) in places[..count].iter().zip(line) {
+                let key = &key.layout;
+                text(
+                    key,
+                    [
+                        left + place.plate_x + (place.plate_width - key.width()) / 2.0,
+                        mid - key.height() / 2.0,
+                    ],
+                    at_alpha(theme.text, alpha),
+                    glyphs,
+                    batch,
+                );
+                let label = &label.layout;
+                text(
+                    label,
+                    [left + place.label_x, mid - label.height() / 2.0],
+                    at_alpha(theme.text, key_hints::LABEL_ALPHA * alpha),
+                    glyphs,
+                    batch,
+                );
+            }
+            if let Some((map, tint)) = self.leaving(Leaving::Hints, [0.0; 2], height) {
+                batch.transform_from(first, &map, tint);
+            }
         }
         // Icons use the same atlas and batch as the labels.
         for (index, &button) in menu.buttons().iter().enumerate() {
@@ -904,6 +1076,7 @@ impl SlamView {
                 theme.text,
                 selection(menu, index, now),
             );
+            let first = batch.len();
             let result = push_icon(
                 batch,
                 glyphs,
@@ -915,9 +1088,57 @@ impl SlamView {
                 ICON_SIDE * s,
                 at_alpha(colour, opacity),
             );
+            let part = Leaving::Button(button, index);
+            if let Some((map, tint)) = self.leaving(part, middle(at, size), height) {
+                batch.transform_from(first, &map, tint);
+            }
             stats.drawn += result.drawn;
             stats.pending += result.pending;
         }
         stats
+    }
+}
+
+#[cfg(test)]
+mod exit_tests {
+    use super::*;
+
+    fn view() -> SlamView {
+        SlamView::new(
+            Arc::new(FontRegistry::with_builtin()),
+            &crate::menu_overlay::tests::labels(),
+        )
+    }
+
+    #[test]
+    fn the_parts_fly_their_own_ways_and_are_gone_at_the_end() {
+        let mut view = view();
+        let centre = [960.0, 540.0];
+        let parts = [
+            Leaving::Title,
+            Leaving::Subtitle,
+            Leaving::Chips,
+            Leaving::Progress,
+            Leaving::Hints,
+            Leaving::Button(MenuButton::Continue, 0),
+            Leaving::Button(MenuButton::Retry, 1),
+            Leaving::Button(MenuButton::Quit, 2),
+        ];
+        for part in parts {
+            assert!(view.leaving(part, centre, 1080.0).is_none(), "{part:?}");
+        }
+        view.set_exit(1.0);
+        for part in parts {
+            let (_, tint) = view.leaving(part, centre, 1080.0).unwrap();
+            assert!(tint[3] < 1e-3, "{part:?} stays at {}", tint[3]);
+        }
+        view.set_exit(0.6);
+        let at = |part| view.leaving(part, centre, 1080.0).unwrap().0.apply(centre);
+        assert!(at(Leaving::Title)[1] < centre[1]);
+        assert!(at(Leaving::Progress)[1] > centre[1]);
+        assert!(at(Leaving::Button(MenuButton::Continue, 0))[0] < centre[0]);
+        assert!(at(Leaving::Button(MenuButton::Retry, 1))[0] > centre[0]);
+        // The pressed one stays where it is.
+        assert_eq!(at(Leaving::Button(MenuButton::Quit, 2)), centre);
     }
 }

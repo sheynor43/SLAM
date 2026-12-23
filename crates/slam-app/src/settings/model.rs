@@ -157,6 +157,8 @@ pub struct General {
     pub animation_speed: f64,
     /// Whether the keys' hints are shown next to the controls (ADR-0210). Applies live.
     pub show_hotkey_hints: bool,
+    /// The main menu's tile of the project's links.
+    pub menu_links: bool,
     /// The interface colour scheme (ADR-0117).
     #[serde(serialize_with = "serialize_colour_scheme")]
     pub colour_scheme: ColourScheme,
@@ -299,6 +301,7 @@ impl Default for General {
             animations: Animations::Full,
             animation_speed: 1.0,
             show_hotkey_hints: true,
+            menu_links: true,
             colour_scheme: ColourScheme::default(),
             volume_overlay: OverlayStyle::Rings,
             menu_scale: 1.0,
@@ -1513,6 +1516,11 @@ pub struct Gameplay {
     pub always_play_first_combo_break: bool,
     /// Shows the skin's warning arrows before a break ends (ADR-0142).
     pub warning_arrows: bool,
+    /// The skip keys and button skip breaks too.
+    pub skip_breaks: bool,
+    /// Practice mode may start: its key and the fail menu's button (ADR-0262).
+    pub practice: bool,
+    pub playfield_border: PlayfieldBorder,
     /// Shows the skin's countdown before the first object, with its sounds (ADR-0142).
     pub countdown: bool,
     /// Plays the countdown's and the sections' sounds (ADR-0142).
@@ -1617,6 +1625,9 @@ impl Default for Gameplay {
             beatmap_hitsounds: true,
             always_play_first_combo_break: true,
             warning_arrows: true,
+            skip_breaks: false,
+            practice: true,
+            playfield_border: PlayfieldBorder::default(),
             countdown: true,
             service_sounds: true,
             break_display: BreakDisplay::default(),
@@ -1841,34 +1852,27 @@ pub enum BreakDisplay {
     /// The skin's section pass or fail (stable), the default.
     #[default]
     Section,
-    /// The time left, as lazer's break overlay shows it.
-    Lazer,
-    /// The time left, on a panel of SLAM's theme.
+    /// SLAM's ring with the time left.
     Slam,
-    /// Nothing.
-    Off,
 }
 
 impl BreakDisplay {
-    pub const ALL: [BreakDisplay; 4] = [
-        BreakDisplay::Section,
-        BreakDisplay::Lazer,
-        BreakDisplay::Slam,
-        BreakDisplay::Off,
-    ];
+    pub const ALL: [BreakDisplay; 2] = [BreakDisplay::Section, BreakDisplay::Slam];
 
     /// The name in the settings file.
     pub fn name(self) -> &'static str {
         match self {
             BreakDisplay::Section => "section",
-            BreakDisplay::Lazer => "lazer",
             BreakDisplay::Slam => "slam",
-            BreakDisplay::Off => "off",
         }
     }
 
     /// The value called `name`.
     pub fn from_name(name: &str) -> Option<BreakDisplay> {
+        // Files from before 0.2.0: lazer's countdown and nothing are gone.
+        if matches!(name, "lazer" | "off") {
+            return Some(BreakDisplay::Slam);
+        }
         BreakDisplay::ALL.into_iter().find(|d| d.name() == name)
     }
 }
@@ -2173,6 +2177,11 @@ pub struct Hotkeys {
     /// Tab). Always written, an empty name when unbound: left out it would come back as Tab.
     #[serde(serialize_with = "serialize_combo")]
     pub toggle_leaderboard: Option<Combo>,
+    /// Brings the practice bar out in a play or puts it away (ADR-0265), Shift: a modifier
+    /// alone counts as it goes down with no other held. Always written, an empty name when unbound: left out it
+    /// would come back as Shift.
+    #[serde(rename = "practice_bar", serialize_with = "serialize_combo")]
+    pub practice: Option<Combo>,
 }
 
 impl Default for Hotkeys {
@@ -2217,6 +2226,7 @@ impl Default for Hotkeys {
             }),
             screenshot: Some(Combo::plain(Input::Key(KEY_F12))),
             toggle_leaderboard: Some(Combo::plain(Input::Key(KEY_TAB))),
+            practice: Some(Combo::plain(Input::Key(KEY_LEFT_SHIFT))),
         }
     }
 }
@@ -2238,6 +2248,8 @@ const KEY_DELETE: u16 = 76;
 const KEY_F11: u16 = 68;
 /// The default of the screenshot hotkey (ADR-0206).
 const KEY_F12: u16 = 69;
+/// The default of the practice key.
+const KEY_LEFT_SHIFT: u16 = 225;
 
 /// A key the settings screen edits: a gameplay binding slot or a hotkey.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2256,11 +2268,12 @@ pub enum KeySlot {
     RandomSkin,
     Screenshot,
     ToggleLeaderboard,
+    Practice,
 }
 
 impl KeySlot {
     /// The hotkey slots.
-    pub const HOTKEYS: [KeySlot; 12] = [
+    pub const HOTKEYS: [KeySlot; 13] = [
         KeySlot::ToggleFps,
         KeySlot::ToggleSettings,
         KeySlot::VolumeUp,
@@ -2273,10 +2286,11 @@ impl KeySlot {
         KeySlot::RandomSkin,
         KeySlot::Screenshot,
         KeySlot::ToggleLeaderboard,
+        KeySlot::Practice,
     ];
 
     /// The hotkeys with their names in settings files, in [`KeySlot::HOTKEYS`] order.
-    pub const HOTKEY_NAMES: [(&'static str, KeySlot); 12] = [
+    pub const HOTKEY_NAMES: [(&'static str, KeySlot); 13] = [
         ("toggle_fps", KeySlot::ToggleFps),
         ("toggle_settings", KeySlot::ToggleSettings),
         ("volume_up", KeySlot::VolumeUp),
@@ -2289,6 +2303,7 @@ impl KeySlot {
         ("random_skin", KeySlot::RandomSkin),
         ("screenshot", KeySlot::Screenshot),
         ("toggle_leaderboard", KeySlot::ToggleLeaderboard),
+        ("practice_bar", KeySlot::Practice),
     ];
 
     /// Whether it is a hotkey, which takes modifiers.
@@ -2313,6 +2328,100 @@ pub struct Settings {
     pub input: InputSettings,
     pub hotkeys: Hotkeys,
     pub updates: Updates,
+    pub scaling: Scaling,
+}
+
+/// What is drawn into a part of the window (ADR-0261).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScalingMode {
+    #[default]
+    Off,
+    /// The play with its menus and HUD.
+    Gameplay,
+    Everything,
+}
+
+impl ScalingMode {
+    pub const ALL: [ScalingMode; 3] = [
+        ScalingMode::Off,
+        ScalingMode::Gameplay,
+        ScalingMode::Everything,
+    ];
+
+    /// The name in settings files.
+    pub fn name(self) -> &'static str {
+        match self {
+            ScalingMode::Off => "off",
+            ScalingMode::Gameplay => "gameplay",
+            ScalingMode::Everything => "everything",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<ScalingMode> {
+        ScalingMode::ALL.into_iter().find(|m| m.name() == name)
+    }
+}
+
+/// Screen scaling (ADR-0261); the defaults and ranges are lazer's.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Scaling {
+    pub mode: ScalingMode,
+    /// The area's size, 0.2 to 1 of the window's.
+    pub width: f32,
+    pub height: f32,
+    /// Its place, 0 to 1: 0 at the left or top edge, 1 at the right or bottom one.
+    pub x: f32,
+    pub y: f32,
+    /// The beatmap's blurred background around it instead of black, and how dark, 0 to 1.
+    pub background: bool,
+    pub dim: f32,
+}
+
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Configuration/OsuConfigManager.cs (InitialiseDefaults)
+impl Default for Scaling {
+    fn default() -> Self {
+        Scaling {
+            mode: ScalingMode::Off,
+            width: 0.8,
+            height: 0.8,
+            x: 0.5,
+            y: 0.5,
+            background: true,
+            dim: 0.9,
+        }
+    }
+}
+
+/// The line round the playfield (lazer's `PlayfieldBorderStyle`, ADR-0261).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayfieldBorder {
+    #[default]
+    None,
+    Corners,
+    Full,
+}
+
+impl PlayfieldBorder {
+    pub const ALL: [PlayfieldBorder; 3] = [
+        PlayfieldBorder::None,
+        PlayfieldBorder::Corners,
+        PlayfieldBorder::Full,
+    ];
+
+    /// The name in settings files.
+    pub fn name(self) -> &'static str {
+        match self {
+            PlayfieldBorder::None => "none",
+            PlayfieldBorder::Corners => "corners",
+            PlayfieldBorder::Full => "full",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<PlayfieldBorder> {
+        PlayfieldBorder::ALL.into_iter().find(|b| b.name() == name)
+    }
 }
 
 /// Self-update (ADR-0185).
@@ -2355,6 +2464,7 @@ impl Settings {
             KeySlot::RandomSkin => self.hotkeys.random_skin,
             KeySlot::Screenshot => self.hotkeys.screenshot,
             KeySlot::ToggleLeaderboard => self.hotkeys.toggle_leaderboard,
+            KeySlot::Practice => self.hotkeys.practice,
         }
     }
 
@@ -2373,6 +2483,7 @@ impl Settings {
             KeySlot::RandomSkin => Some(&mut self.hotkeys.random_skin),
             KeySlot::Screenshot => Some(&mut self.hotkeys.screenshot),
             KeySlot::ToggleLeaderboard => Some(&mut self.hotkeys.toggle_leaderboard),
+            KeySlot::Practice => Some(&mut self.hotkeys.practice),
         }
     }
 

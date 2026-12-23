@@ -34,7 +34,7 @@ fn type_in(s: &mut SongSelect, l: &SongSelectLayout, text: &str) {
 /// The x of the boundary after `chars` characters, with the fallback measure.
 fn x_after(s: &mut SongSelect, l: &SongSelectLayout, chars: usize) -> f32 {
     s.sync_search(l);
-    l.search_text.x + s.search_m.stops.x(chars) - s.search_scroll
+    l.search_text.x + s.search_field.m.stops.x(chars) - s.search_scroll()
 }
 
 fn text(s: &SongSelect) -> String {
@@ -219,4 +219,41 @@ fn a_star_number_is_edited_with_the_same_keys() {
     s.paste("4.5", &l);
     s.input(I::Activate, &l);
     assert_eq!(s.filter_choice().star_min, 4.5);
+}
+
+#[test]
+fn the_open_mod_panel_has_the_caret_and_the_clipboard() {
+    let (mut s, l) = screen();
+    type_in(&mut s, &l, "xx");
+    s.input(I::ToggleMods, &l);
+    // The panel has the keys: the song search's caret is out of reach.
+    assert!(!s.has_caret());
+    s.input(I::Find, &l);
+    type_in(&mut s, &l, "hr");
+    assert!(s.has_caret());
+    s.input(I::Edit(EditKey::SelectAll), &l);
+    s.input(I::Cut, &l);
+    assert_eq!(
+        s.take_clip().map(|c| c.as_str().to_owned()),
+        Some("hr".into())
+    );
+    s.paste("dt", &l);
+    assert_eq!(s.mods().search().as_str(), "dt");
+    assert_eq!(text(&s), "xx");
+}
+
+#[test]
+fn a_query_without_matches_keeps_the_selection_for_when_it_is_listed_again() {
+    let (mut s, l) = screen();
+    s.input(I::Down, &l);
+    s.input(I::Down, &l);
+    let chosen = s.selected().expect("a set is selected");
+    assert_ne!(chosen.0, 0);
+    type_in(&mut s, &l, "zzz");
+    assert_eq!(s.selected(), None);
+    // Changing the empty query keeps it, too.
+    s.input(I::Erase, &l);
+    s.input(I::Edit(EditKey::SelectAll), &l);
+    s.input(I::Edit(EditKey::Delete { word: false }), &l);
+    assert_eq!(s.selected(), Some(chosen));
 }

@@ -10,8 +10,8 @@ use slam_render::shape::Shape;
 
 use super::view::{DetailLabels, TEXT_CAPACITY};
 use super::{
-    BeatmapDetails, DetailStats, LocalScores, MAX_LOCAL_SCORES, ScoreRow, SongSelectLayout,
-    SongSelectSnapshot,
+    BeatmapDetails, DetailStats, LocalScores, MAX_LOCAL_SCORES, ScoreExtra, ScoreRow,
+    SongSelectLayout, SongSelectSnapshot,
 };
 use crate::anim::{Towards, ease_out_quint, progress};
 use crate::menu::Rect;
@@ -163,7 +163,7 @@ impl InfoLayout {
             height: m.scores_tab_height * scale,
         };
         let pitch = (m.score_row + m.score_row_gap) * scale * k;
-        let top = scores_title.y + scores_title.height + m.score_row_gap * scale;
+        let top = scores_title.y + scores_title.height + m.scores_list_gap * scale;
         let rows = std::array::from_fn(|i| Rect {
             x: scores_x,
             y: top + i as f32 * pitch,
@@ -194,12 +194,13 @@ impl InfoLayout {
 }
 
 /// The gap between the beatmap card and the scores card: the one between the toolbar and the
-/// top of the beatmap card (the mockup's `content_top` less the toolbar), in pixels. Falls
-/// back to the mockup's own gap when `info` does not stand under a toolbar.
+/// top of the beatmap card (the mockup's `content_top` less the toolbar), never narrower than
+/// the gap between two set cards, in pixels. Falls back to the mockup's own gap when `info`
+/// does not stand under a toolbar.
 pub(super) fn cards_gap(info: &Rect, theme: &Theme, scale: f32) -> f32 {
     let under_toolbar = info.y - theme.toolbar_extent() * scale;
     if under_toolbar > 0.0 {
-        under_toolbar
+        under_toolbar.max(theme.song_mock.set_gap * scale)
     } else {
         theme.song_mock.scores_gap * scale
     }
@@ -209,11 +210,13 @@ pub(super) fn cards_gap(info: &Rect, theme: &Theme, scale: f32) -> f32 {
 const TITLE_LINE: f32 = 1.1;
 const ARTIST_LINE: f32 = 1.3;
 
-/// Sizes of a score row's parts at one scale.
+/// Sizes of a score card's parts at one scale.
 struct ScoreSizes {
     score: f32,
     caption: f32,
     value: f32,
+    place: f32,
+    letter: f32,
     /// Width of the rank badge's column, and the gap between neighbouring texts.
     rank: f32,
     gap: f32,
@@ -226,25 +229,28 @@ impl ScoreSizes {
             score: m.score_points_font * scale,
             caption: m.score_sub_font * scale,
             value: m.score_name_font * scale,
+            place: m.score_place_font * scale,
+            letter: m.score_rank_font * scale,
             rank: m.score_rank * scale,
-            gap: m.info_chip_gap * scale * 1.25,
+            gap: m.score_gap * scale,
         }
     }
 }
 
-/// The texts of one score row.
+/// The texts of one score card.
 struct ScoreLines {
+    /// Its place in the list.
+    place: Line,
     rank: Line,
-    /// The player's name, at the top left of the row (ADR-0210).
+    /// The player's name, at the top left of the card (ADR-0210).
     name: Line,
-    /// The total score, big, at the row's right.
+    /// The total score at the card's right, and the performance under it.
     score: Line,
-    /// The date, a dim caption above the values.
-    date: Line,
-    /// The accuracy and max combo values; their labels are the panel's.
-    accuracy: Line,
-    combo: Line,
-    /// Mods and the multiplier, one compact line.
+    pp: Line,
+    /// "Accuracy · combo · date" under the name, and the width it is laid out in.
+    sub: Line,
+    sub_room: f32,
+    /// The mods, a badge after the name.
     extra: Line,
 }
 
@@ -256,28 +262,39 @@ impl ScoreLines {
             line
         };
         ScoreLines {
+            place: line(),
             rank: line(),
             name: line(),
             score: line(),
-            date: line(),
-            accuracy: line(),
-            combo: line(),
+            pp: line(),
+            sub: line(),
+            sub_room: f32::INFINITY,
             extra: line(),
         }
     }
 
     fn lines(&self) -> [&Line; 7] {
         [
+            &self.place,
             &self.rank,
             &self.name,
             &self.score,
-            &self.date,
-            &self.accuracy,
-            &self.combo,
+            &self.pp,
+            &self.sub,
             &self.extra,
         ]
     }
 }
+
+/// The middle of a score card's two lines, as parts of its height.
+const SCORE_TOP_LINE: f32 = 0.34;
+const SCORE_BOTTOM_LINE: f32 = 0.69;
+/// The name's middle and the middle of the figures' two lines where they wrap.
+const SCORE_TOP_LINE_WRAPPED: f32 = 0.22;
+const SCORE_BOTTOM_LINE_WRAPPED: f32 = 0.65;
+
+/// Between the figures of a score's second line.
+const DOT: &str = " \u{b7} ";
 
 /// How much bigger than the token the set's title and artist are on the panel (ADR-0210).
 const TITLE_GROW: f32 = 1.0;
@@ -379,8 +396,6 @@ pub(super) struct InfoPanel {
     scores_title: Line,
     no_scores: Line,
     /// The labels before a score row's accuracy and max combo.
-    accuracy_label: Line,
-    combo_label: Line,
     charset: Line,
     name: Line,
     /// The difficulty's star rating, drawn in a pill of its colour after the name.
@@ -393,6 +408,12 @@ pub(super) struct InfoPanel {
     /// The chips' words and values: length, BPM, circles, sliders, spinners.
     chip_labels: [Line; CHIPS],
     chip_values: [Line; CHIPS],
+    /// The values on their way to those, as drawn, and the numbers they are laid out for.
+    chip_rolled: [Line; CHIPS],
+    chip_numbers: Option<DetailStats>,
+    /// The statistics the chips go to; those of the last selection until the next ones are
+    /// read.
+    chip_stats: Option<DetailStats>,
     /// The scores card's tabs.
     tab_local: Line,
     tab_replays: Line,
@@ -422,6 +443,24 @@ pub(super) struct InfoPanel {
     motion: InfoMotion,
 }
 
+/// The numbers of the chips: the length in seconds, the BPM's least, most and most common,
+/// the circles, sliders and spinners.
+const CHIP_NUMBERS: usize = 7;
+/// How long the last selection's chips stay while the next one's statistics are read.
+const CHIPS_WAIT_NS: u64 = 400_000_000;
+
+fn chip_numbers(s: &DetailStats) -> [f32; CHIP_NUMBERS] {
+    [
+        (s.length_ms / 1000) as f32,
+        s.bpm_minimum as f32,
+        s.bpm_maximum as f32,
+        s.bpm_most_common as f32,
+        s.circles as f32,
+        s.sliders as f32,
+        s.spinners as f32,
+    ]
+}
+
 /// The info panel's animation state, kept by the draw side with the frame's time.
 #[derive(Clone, Copy, Debug, Default)]
 struct InfoMotion {
@@ -444,6 +483,13 @@ struct InfoMotion {
     width: Towards,
     /// Whether the width had a value to start from.
     sized: bool,
+    /// The chips' numbers and widths on their way to the selection's, whether they had some
+    /// to start from, how far the chips are in, and since when there is nothing to show.
+    chips: [Towards; CHIP_NUMBERS],
+    chip_widths: [Towards; CHIPS],
+    chips_started: bool,
+    chips_in: Towards,
+    chips_unknown: Option<u64>,
     /// How many rows of chips the card makes room for, easing between one and two so the
     /// card (and the scores card under it) grows and shrinks smoothly; whether it had a
     /// value to start from.
@@ -459,9 +505,16 @@ struct InfoMotion {
     scores_rows: Option<usize>,
     /// When each row's entrance starts; in the future while it waits its turn.
     row_since: [u64; MAX_LOCAL_SCORES],
+    /// How far each card is lit by the pointer.
+    hover: [Towards; MAX_LOCAL_SCORES],
 }
 
 impl InfoPanel {
+    /// Goes on with the motion of the panel this one takes the place of.
+    pub(super) fn carry_motion(&mut self, old: &InfoPanel) {
+        self.motion = old.motion;
+    }
+
     /// How many rows the chips laid out now take in `layout`'s card, counted as
     /// [`measure_chip_rows`] counts them. Does not allocate.
     pub(super) fn chip_rows(&self, theme: &Theme, layout: &SongSelectLayout) -> usize {
@@ -493,8 +546,6 @@ impl InfoPanel {
             ],
             scores_title: Line::new(&labels.scores),
             no_scores: Line::new(&labels.no_scores),
-            accuracy_label: Line::new(&labels.accuracy),
-            combo_label: Line::new(&labels.combo.to_lowercase()),
             charset: Line::new(CHARSET),
             name: line(),
             stars: line(),
@@ -510,6 +561,9 @@ impl InfoPanel {
                 Line::new(&labels.spinners),
             ],
             chip_values: std::array::from_fn(|_| line()),
+            chip_rolled: std::array::from_fn(|_| line()),
+            chip_numbers: None,
+            chip_stats: None,
             tab_local: Line::new(&labels.tab_local),
             tab_replays: Line::new(&labels.tab_replays),
             name_for: None,
@@ -552,11 +606,9 @@ impl InfoPanel {
         );
         type_setter.lay_out_face(&mut self.tab_local, theme.semibold_face(detail));
         type_setter.lay_out(&mut self.tab_replays, detail);
-        for line in [&mut self.accuracy_label, &mut self.combo_label] {
-            type_setter.lay_out(line, theme.song_mock.score_sub_font * scale);
-        }
         self.name_for = None;
         self.details_for = None;
+        self.chip_numbers = None;
         self.scores_for = None;
     }
 
@@ -568,8 +620,6 @@ impl InfoPanel {
             .chain([
                 &self.scores_title,
                 &self.no_scores,
-                &self.accuracy_label,
-                &self.combo_label,
                 &self.charset,
                 &self.name,
                 &self.stars,
@@ -584,6 +634,7 @@ impl InfoPanel {
             ])
             .chain(&self.chip_labels)
             .chain(&self.chip_values)
+            .chain(&self.chip_rolled)
             .chain(self.scores.iter().flat_map(ScoreLines::lines))
     }
 
@@ -672,26 +723,33 @@ impl InfoPanel {
         if self.scores_for != Some(scores) {
             self.scores_for = Some(scores);
             let rows = scores.map(|s| s.rows).unwrap_or_default();
+            let extras = scores.map(|s| s.extra).unwrap_or_default();
             let parts = InfoLayout::new(&layout.info, theme, scale, layout.chip_rows);
             let sizes = ScoreSizes::new(theme, scale);
             let gap = sizes.gap;
-            for (lines, row) in self.scores.iter_mut().zip(rows) {
-                write_score(lines, row.as_ref());
-                type_setter.lay_out_face(&mut lines.rank, theme.heading_face(sizes.score));
+            let m = &theme.song_mock;
+            for (i, (lines, row)) in self.scores.iter_mut().zip(rows).enumerate() {
+                write_score(lines, i, row.as_ref(), &extras[i], &self.labels);
+                type_setter.lay_out_face(&mut lines.place, theme.semibold_face(sizes.place));
+                type_setter.lay_out_face(&mut lines.rank, theme.heading_face(sizes.letter));
                 type_setter.lay_out_face(&mut lines.name, theme.semibold_face(sizes.value));
-                type_setter.lay_out_face(&mut lines.score, theme.heading_face(sizes.score));
-                type_setter.lay_out(&mut lines.date, sizes.caption);
-                type_setter.lay_out_face(&mut lines.accuracy, theme.semibold_face(sizes.caption));
-                type_setter.lay_out_face(&mut lines.combo, theme.semibold_face(sizes.caption));
-                let column =
-                    (parts.rows[0].width - sizes.rank - lines.score.layout.width() - 2.0 * gap)
-                        .max(0.0);
-                // The mods follow the date on the top line.
-                let used = lines.name.layout.width() + 2.0 * gap;
+                type_setter.lay_out_face(&mut lines.score, theme.semibold_face(sizes.score));
+                type_setter.lay_out(&mut lines.pp, sizes.caption);
+                type_setter.lay_out(&mut lines.sub, sizes.caption);
+                lines.sub_room = f32::INFINITY;
+                // The mods take what the name leaves before the score.
+                let lead = (m.score_pad_left + m.score_place + m.score_pad) * scale;
+                let column = (parts.rows[0].width
+                    - lead
+                    - sizes.rank
+                    - lines.score.layout.width()
+                    - 3.0 * gap)
+                    .max(0.0);
+                let used = lines.name.layout.width() + m.score_badge_gap * scale;
                 super::view::fit_face(
                     type_setter,
                     &mut lines.extra,
-                    theme.heading_face(theme.song_mock.mod_badge_font * scale),
+                    theme.heading_face(m.mod_badge_font * scale),
                     (column - used).max(0.0),
                     ellipsis,
                 );
@@ -705,11 +763,12 @@ impl InfoPanel {
         for line in &mut self.values {
             line.text.clear();
         }
-        for line in &mut self.chip_values {
-            line.text.clear();
-        }
         let Some(d) = details else { return };
         if let Some(s) = d.stats {
+            for line in &mut self.chip_values {
+                line.text.clear();
+            }
+            self.chip_stats = Some(s);
             write_length_bpm(&mut self.stats.text, &self.labels, &s);
             write_counts(&mut self.counts.text, &self.labels, &s);
             let [length, bpm, circles, sliders, spinners] = &mut self.chip_values;
@@ -782,6 +841,89 @@ impl InfoPanel {
                 }
             }
         }
+    }
+
+    /// Moves the chips' numbers and widths to the selection's statistics `stats`, as the bars
+    /// move, and lays out the values that changed. The last selection's stay for
+    /// [`CHIPS_WAIT_NS`] while the next one's are read, then the chips fade. Returns each
+    /// chip's width of its value, and how far the chips are in. Does not allocate once the
+    /// texts have their room.
+    fn roll_chips(
+        &mut self,
+        type_setter: &mut Typesetter,
+        theme: &Theme,
+        scale: f32,
+        stats: Option<DetailStats>,
+        now_ns: u64,
+        (move_ns, fade_ns): (u64, u64),
+    ) -> ([f32; CHIPS], f32) {
+        let motion = &mut self.motion;
+        let widths: [f32; CHIPS] = std::array::from_fn(|i| self.chip_values[i].layout.width());
+        let shown = |motion: &InfoMotion| {
+            motion
+                .chips
+                .map(|n| n.at(now_ns, move_ns, ease_out_quint).round().max(0.0))
+        };
+        if stats.is_some() {
+            motion.chips_unknown = None;
+        }
+        let known = stats.is_some()
+            || now_ns.saturating_sub(*motion.chips_unknown.get_or_insert(now_ns)) < CHIPS_WAIT_NS;
+        let Some(target) = self.chip_stats else {
+            return ([0.0; CHIPS], 0.0);
+        };
+        let numbers = chip_numbers(&target);
+        if motion.chips_started {
+            for (n, to) in motion.chips.iter_mut().zip(numbers) {
+                n.aim(to, now_ns, move_ns, ease_out_quint);
+            }
+            for (w, to) in motion.chip_widths.iter_mut().zip(widths) {
+                w.aim(to, now_ns, move_ns, ease_out_quint);
+            }
+            let to = f32::from(u8::from(known));
+            motion.chips_in.aim(to, now_ns, fade_ns, ease_out_quint);
+        } else {
+            motion.chips = numbers.map(|n| Towards::rest(n, now_ns));
+            motion.chip_widths = widths.map(|w| Towards::rest(w, now_ns));
+            motion.chips_in = Towards::rest(1.0, now_ns);
+            motion.chips_started = true;
+        }
+        let alpha = motion.chips_in.at(now_ns, fade_ns, ease_out_quint);
+        if !known && alpha <= 0.0 {
+            // Gone: the next ones start from themselves.
+            motion.chips_started = false;
+            self.chip_stats = None;
+            self.chip_numbers = None;
+            for line in self.chip_values.iter_mut().chain(&mut self.chip_rolled) {
+                line.text.clear();
+            }
+            return ([0.0; CHIPS], 0.0);
+        }
+        let [seconds, least, most, common, circles, sliders, spinners] = shown(motion);
+        let now = DetailStats {
+            length_ms: seconds as u64 * 1000,
+            bpm_minimum: least as i32,
+            bpm_maximum: most as i32,
+            bpm_most_common: common as i32,
+            circles: circles as u32,
+            sliders: sliders as u32,
+            spinners: spinners as u32,
+        };
+        if self.chip_numbers != Some(now) {
+            self.chip_numbers = Some(now);
+            for line in &mut self.chip_rolled {
+                line.text.clear();
+            }
+            write_chip_values(self.chip_rolled.each_mut().map(|line| &mut line.text), &now);
+            let face = theme.semibold_face(theme.song_mock.info_detail_font * scale);
+            for line in &mut self.chip_rolled {
+                type_setter.lay_out_face(line, face);
+            }
+        }
+        let widths = motion
+            .chip_widths
+            .map(|w| w.at(now_ns, move_ns, ease_out_quint));
+        (widths, alpha)
     }
 
     /// Lays the difficulty's name out cut to `room` when it does not fit there (its row
@@ -872,7 +1014,10 @@ impl InfoPanel {
             uv: slam_render::atlas::UvRect::FULL,
         };
         // The cards' shapes come back as the fills the tests count: a panel is a
-        // `Look::Panel`, the band a `Look::Plain`; shadows and glows are left out.
+        // `Look::Panel`, a score card a `Look::Radius` of its radius, the band a
+        // `Look::Plain`; shadows and glows are left out.
+        let row_radius = theme.song_mock.score_radius;
+        let row_pixels = row_radius * layout.scale;
         let rect = std::cell::RefCell::new(rect);
         let mut shapes = |s: &Shape, _band: Option<(f32, f32)>| {
             if s.shadow || s.glow > 0.0 {
@@ -886,6 +1031,8 @@ impl InfoPanel {
             };
             let look = if s.gradient.is_some() {
                 Look::Plain
+            } else if (s.radius - row_pixels).abs() < 0.01 {
+                Look::Radius(row_radius)
             } else {
                 Look::Panel
             };
@@ -1057,6 +1204,14 @@ impl InfoPanel {
             raw_values
                 .zip(fractions)
                 .map(|(raw, target)| (raw, shown_bars, target)),
+        );
+        let (chip_widths, chips_in) = self.roll_chips(
+            type_setter,
+            theme,
+            scale,
+            snapshot.details.and_then(|d| d.stats),
+            now_ns,
+            (move_ns, fade_ns),
         );
         let ink = |colour: Color| faded(colour, texts);
         // `rect` fades the fill with the layer; the outline is the look's, faded here, so it
@@ -1238,14 +1393,16 @@ impl InfoPanel {
             let rows = [&parts.stats, &parts.counts];
             let mut row = 0;
             let mut x = rows[0].x;
-            for (label, value) in self.chip_labels.iter().zip(&self.chip_values) {
+            for ((label, value), wide) in self
+                .chip_labels
+                .iter()
+                .zip(&self.chip_rolled)
+                .zip(chip_widths)
+            {
                 if value.text.is_empty() {
                     continue;
                 }
-                let width = label.layout.width()
-                    + m.chip_label_gap * scale
-                    + value.layout.width()
-                    + 2.0 * pad;
+                let width = label.layout.width() + m.chip_label_gap * scale + wide + 2.0 * pad;
                 if layout.chip_rows >= 2
                     && x + width > rows[row].x + rows[row].width
                     && x > rows[row].x
@@ -1271,10 +1428,11 @@ impl InfoPanel {
                         width,
                         height,
                     },
-                    faded(theme.bg[3], texts * row_alpha),
+                    faded(theme.bg[3], chips_in * row_alpha),
                     Look::Radius(m.info_chip_radius),
                 );
-                let chip_ink = |colour: Color| faded(ink(colour), row_alpha);
+                // The numbers move: the chips do not fade with another selection's texts.
+                let chip_ink = |colour: Color| faded(colour, chips_in * row_alpha);
                 left(label, x + pad, y, chip_ink(dim));
                 left(
                     value,
@@ -1285,46 +1443,24 @@ impl InfoPanel {
                 x += width + gap;
             }
         }
-        // The tabs of the scores card: a container with the active tab lit; the replays have
-        // no list yet.
+        // The tabs of the scores card: the active one on its own pill; the replays have no
+        // list yet.
         {
             let area = parts.scores_title;
-            let (pad, inset) = (m.tab_pad * scale, m.tab_inset * scale);
-            let widths = [
-                self.tab_local.layout.width() + 2.0 * pad,
-                self.tab_replays.layout.width() + 2.0 * pad,
-            ];
-            let height = area.height;
-            let top = centre(&area) - height / 2.0;
+            let pad = m.tab_pad * scale;
+            let local = self.tab_local.layout.width() + 2.0 * pad;
             rect(
                 &Rect {
-                    x: area.x,
-                    y: top,
-                    width: widths[0] + widths[1] + m.tab_gap * scale + 2.0 * inset,
-                    height,
-                },
-                theme.bg[2],
-                Look::Radius(m.tab_radius),
-            );
-            rect(
-                &Rect {
-                    x: area.x + inset,
-                    y: top + inset,
-                    width: widths[0],
-                    height: height - 2.0 * inset,
+                    width: local,
+                    ..area
                 },
                 theme.bg[4],
                 Look::Radius(m.tab_item_radius),
             );
-            left(
-                &self.tab_local,
-                area.x + inset + pad,
-                centre(&area),
-                theme.text,
-            );
+            left(&self.tab_local, area.x + pad, centre(&area), theme.text);
             left(
                 &self.tab_replays,
-                area.x + inset + widths[0] + m.tab_gap * scale + pad,
+                area.x + local + m.tab_gap * scale + pad,
                 centre(&area),
                 dim,
             );
@@ -1359,14 +1495,15 @@ impl InfoPanel {
         let enter_ns = ms(theme.song_score_enter_ms);
         let offset = theme.song_score_enter_offset * scale;
         let sizes = ScoreSizes::new(theme, scale);
-        // A row: the rank tile, the name with its mods over the figures, the points over the
-        // performance (ADR-0237); only the hovered row is filled (ADR-0249).
+        // A card: its place, the rank tile, the name with its mods over the figures, the
+        // score over the performance (ADR-0237); the hovered one is lighter and lifted.
         let row_pad = m.score_pad * scale;
+        let hover_ns = ms(theme.footer_hover_ms);
         for (i, ((area, row), lines)) in parts
             .rows
             .iter()
             .zip(&scores.rows)
-            .zip(&self.scores)
+            .zip(&mut self.scores)
             .take(parts.row_count)
             .enumerate()
         {
@@ -1379,18 +1516,39 @@ impl InfoPanel {
                 ..*area
             };
             let fade = |colour: Color| faded(colour, t);
-            if snapshot.score_hovered == Some(i) {
-                rect(
-                    &area,
-                    fade(theme.button_hover_fill),
-                    Look::Radius(m.score_radius),
-                );
-            }
+            let target = f32::from(u8::from(snapshot.score_hovered == Some(i)));
+            self.motion.hover[i].aim(target, now_ns, hover_ns, ease_out_quint);
+            let lit = self.motion.hover[i].at(now_ns, hover_ns, ease_out_quint);
+            let shadow = crate::theme::Shadow {
+                alpha: m.shadow_row.alpha * lit * t,
+                ..m.shadow_row
+            };
+            super::card::push_panel(
+                &mut |s| shape(s, None),
+                white,
+                &area,
+                m.score_radius * scale,
+                fade(mix(theme.bg[4], theme.bg[2], lit)),
+                if lit > 0.0 {
+                    std::slice::from_ref(&shadow)
+                } else {
+                    &[]
+                },
+                scale,
+            );
+            // The place, right-aligned in its column.
+            let place_right = area.x + (m.score_pad_left + m.score_place) * scale;
+            left(
+                &lines.place,
+                place_right - lines.place.layout.width(),
+                centre(&area),
+                fade(faded(theme.text, 0.4)),
+            );
             // The rank on a tile in its colour.
             let side = sizes.rank;
             let [r, g, b] = rank_ink(row.map_or([0; 2], |r| r.rank));
             let ink_rank = Color { r, g, b, a: 1.0 };
-            let tile_x = area.x + row_pad;
+            let tile_x = place_right + m.score_gap * scale;
             rect(
                 &Rect {
                     x: tile_x,
@@ -1398,8 +1556,8 @@ impl InfoPanel {
                     width: side,
                     height: side,
                 },
-                fade(faded(ink_rank, 0.15)),
-                Look::Radius(m.score_radius),
+                fade(faded(ink_rank, 0.2)),
+                Look::Radius(m.score_tile_radius),
             );
             left(
                 &lines.rank,
@@ -1407,17 +1565,58 @@ impl InfoPanel {
                 centre(&area),
                 fade(ink_rank),
             );
+            // Two lines, evenly about the card's middle.
+            let (top, bottom) = (
+                area.y + area.height * SCORE_TOP_LINE,
+                area.y + area.height * SCORE_BOTTOM_LINE,
+            );
             let right = area.x + area.width - row_pad;
+            let score_y = if lines.pp.text.is_empty() {
+                centre(&area)
+            } else {
+                top
+            };
             left(
                 &lines.score,
                 right - lines.score.layout.width(),
-                centre(&area),
+                score_y,
                 fade(theme.text),
             );
+            if !lines.pp.text.is_empty() {
+                left(
+                    &lines.pp,
+                    right - lines.pp.layout.width(),
+                    bottom,
+                    fade(dim),
+                );
+            }
             let x = tile_x + side + m.score_gap * scale;
-            let name_x = x;
-            let (top, bottom) = (area.y + area.height * 0.34, area.y + area.height * 0.68);
+            // The date is never dropped: where the figures do not fit left of the
+            // performance, they wrap to a second line and the name moves up.
+            let taken = match lines.pp.text.is_empty() {
+                true => 0.0,
+                false => lines.pp.layout.width() + m.score_gap * scale,
+            };
+            let room = (right - taken - x).max(0.0);
+            if (lines.sub_room - room).abs() > 0.5 {
+                lines.sub_room = room;
+                type_setter.lay_out_ellipsis(
+                    &mut lines.sub,
+                    theme.regular_face(sizes.caption),
+                    room,
+                    2,
+                );
+            }
+            let (top, bottom) = if lines.sub.layout.lines().len() > 1 {
+                (
+                    area.y + area.height * SCORE_TOP_LINE_WRAPPED,
+                    area.y + area.height * SCORE_BOTTOM_LINE_WRAPPED,
+                )
+            } else {
+                (top, bottom)
+            };
             left(&lines.name, x, top, fade(theme.text));
+            left(&lines.sub, x, bottom, fade(dim));
             if !lines.extra.text.is_empty() {
                 // The mods as one badge on the highlight's tint.
                 let badge_x = x + lines.name.layout.width() + m.score_badge_gap * scale;
@@ -1439,45 +1638,20 @@ impl InfoPanel {
                     fade(theme.highlight),
                 );
             }
-            // The figures: the accuracy and the max combo in the text colour, the words dim.
-            let gap = m.score_figures_gap * scale;
-            let mut x = x;
-            left(&lines.accuracy, x, bottom, fade(theme.text));
-            x += lines.accuracy.layout.width() + gap;
-            left(&lines.combo, x, bottom, fade(theme.text));
-            x += lines.combo.layout.width() + m.score_words_gap * scale;
-            left(&self.combo_label, x, bottom, fade(dim));
-            x += self.combo_label.layout.width() + gap;
-            // The points keep their column: the date goes where it fits left of them, on the
-            // figures' line, else after the name and mods on the top line; the sub-line is
-            // never laid over the points.
-            let limit = right - lines.score.layout.width() - m.score_gap * scale;
-            let date = lines.date.layout.width();
-            if x + date <= limit {
-                left(&lines.date, x, bottom, fade(dim));
-            } else {
-                let top_x = x_name_end(&lines.name, &lines.extra, m, scale, name_x) + gap;
-                if top_x + date <= limit {
-                    left(&lines.date, top_x, top, fade(dim));
-                }
-            }
         }
     }
 }
 
-/// Where the name and the mods badge of a score row end, from `name_x`.
-fn x_name_end(
-    name: &Line,
-    extra: &Line,
-    m: &crate::theme::SongMock,
-    scale: f32,
-    name_x: f32,
-) -> f32 {
-    let mut end = name_x + name.layout.width();
-    if !extra.text.is_empty() {
-        end += m.score_badge_gap * scale + extra.layout.width() + 2.0 * m.score_badge_pad * scale;
+/// `from` to `to` by `t`; `mix(a, b, 0.0)` is `b`.
+fn mix(to: Color, from: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    let step = |a: f32, b: f32| a + (b - a) * t;
+    Color {
+        r: step(from.r, to.r),
+        g: step(from.g, to.g),
+        b: step(from.b, to.b),
+        a: step(from.a, to.a),
     }
-    end
 }
 
 /// The colour of a rank's tile, as `[r, g, b]`: by the first letter of the rank's name.
@@ -1492,41 +1666,55 @@ pub(super) fn rank_ink(rank: [u8; 2]) -> [f32; 3] {
     }
 }
 
-/// Writes one score row's texts; empty ones for `None`.
-fn write_score(lines: &mut ScoreLines, row: Option<&ScoreRow>) {
+/// Writes one score card's texts; empty ones for `None`.
+fn write_score(
+    lines: &mut ScoreLines,
+    index: usize,
+    row: Option<&ScoreRow>,
+    extra: &ScoreExtra,
+    labels: &DetailLabels,
+) {
     for line in [
+        &mut lines.place,
         &mut lines.rank,
         &mut lines.name,
         &mut lines.score,
-        &mut lines.date,
-        &mut lines.accuracy,
-        &mut lines.combo,
+        &mut lines.pp,
+        &mut lines.sub,
         &mut lines.extra,
     ] {
         line.text.clear();
     }
     let Some(row) = row else { return };
+    let _ = write!(lines.place.text, "{}", index + 1);
     for &b in row.rank.iter().take_while(|&&b| b != 0) {
         lines.rank.text.push(char::from(b));
     }
     lines.name.text.push_str(row.player.as_str());
     push_grouped(&mut lines.score.text, row.total_score);
-    push_accuracy(&mut lines.accuracy.text, row.accuracy);
-    let _ = write!(lines.combo.text, "{}x", row.max_combo);
-    push_date(&mut lines.date.text, row.date_ms);
-    let mut mods = row.mods.iter().peekable();
-    if mods.peek().is_some() {
-        for (i, acronym) in mods.enumerate() {
-            if i > 0 {
-                lines.extra.text.push(' ');
-            }
-            lines.extra.text.push_str(acronym);
+    if let Some(pp) = extra.pp {
+        super::push_pp(&mut lines.pp.text, pp, &labels.pp_suffix);
+    }
+    push_accuracy(&mut lines.sub.text, row.accuracy);
+    let _ = write!(lines.sub.text, "{DOT}{}x{DOT}", row.max_combo);
+    push_date(&mut lines.sub.text, local_day(row, extra), labels);
+    for (i, acronym) in row.mods.iter().enumerate() {
+        if i > 0 {
+            lines.extra.text.push(' ');
         }
+        lines.extra.text.push_str(acronym);
     }
 }
 
+/// The local day of a score; the day in UTC where the zone was not read.
+pub(super) fn local_day(row: &ScoreRow, extra: &ScoreExtra) -> i64 {
+    extra
+        .local
+        .map_or(row.date_ms.div_euclid(86_400_000), |(day, _)| day)
+}
+
 /// `1,234,567`.
-fn push_grouped(text: &mut String, value: u64) {
+pub(super) fn push_grouped(text: &mut String, value: u64) {
     let mut digits = [0u8; 20];
     let mut n = 0;
     let mut rest = value;
@@ -1547,17 +1735,14 @@ fn push_grouped(text: &mut String, value: u64) {
 }
 
 /// `98.45%`: cut, not rounded, to two decimals, so that 99.996% does not read 100.00%.
-fn push_accuracy(text: &mut String, accuracy: f64) {
+pub(super) fn push_accuracy(text: &mut String, accuracy: f64) {
     let hundredths = (accuracy.clamp(0.0, 1.0) * 10_000.0 + 1e-7).floor() as u32;
     let _ = write!(text, "{}.{:02}%", hundredths / 100, hundredths % 100);
 }
 
-/// `2026-11-14` in UTC (the local time zone needs the system's database); the time of day
-/// is not shown (ADR-0237).
-fn push_date(text: &mut String, unix_ms: i64) {
-    let seconds = unix_ms.div_euclid(1000);
-    let days = seconds.div_euclid(86_400);
-    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
+/// The year, month (0 is January) and day of the month of the day `days` from 1970-01-01.
+pub(super) fn civil(days: i64) -> (i64, usize, i64) {
+    // Howard Hinnant's algorithm.
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -1565,9 +1750,18 @@ fn push_date(text: &mut String, unix_ms: i64) {
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
     let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    let _ = write!(text, "{year:04}-{month:02}-{day:02}");
+    let month = if mp < 10 { mp + 2 } else { mp - 10 };
+    let year = yoe + era * 400 + i64::from(month <= 1);
+    (year, month as usize, day)
+}
+
+/// "22 Dec", with the year for a score of another year than the current one.
+fn push_date(text: &mut String, days: i64, labels: &DetailLabels) {
+    let (year, month, day) = civil(days);
+    let _ = write!(text, "{day} {}", labels.months[month]);
+    if year != labels.current_year {
+        let _ = write!(text, " {year}");
+    }
 }
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Select/BeatmapTitleWedge.cs (updateLengthAndBpmStatistics)

@@ -390,11 +390,13 @@ fn the_groups_rise_into_place_one_after_another_as_the_panel_opens() {
     let mut view = view_of(&rows, theme(), &labels);
     let snap = s.snapshot();
     let first = push(&mut view, &snap, 1000 * MS);
-    let mid = push(&mut view, &snap, 1000 * MS + 100 * MS);
+    // The wave waits for a part of the panel to come in.
+    let lead = Theme::ns(theme().settings_panel_ms) / 4;
+    let mid = push(&mut view, &snap, 1000 * MS + lead + 100 * MS);
     let done = run(
         &mut view,
         &snap,
-        1000 * MS + 200 * MS,
+        1000 * MS + lead + 200 * MS,
         1000 * MS + 1500 * MS,
     );
     let settled = run(

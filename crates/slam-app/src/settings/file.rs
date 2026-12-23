@@ -20,9 +20,9 @@ use super::keys;
 use super::model::{
     Audio, BindingEntry, BreakDisplay, Combo, DrawRate, FpsScreens, General, HitsoundDelay,
     InputSettings, KeyOverlayAnimation, KeySlot, MenuBackground, MenuSounds, PauseMenuStyle,
-    RendererChoice, Settings, SoundSettings, SoundSource, ThumbnailStyle, Thumbnails, Timing,
-    ToolbarSlot, Window, corner_from_name, parse_size, pinned_style_from_name,
-    toolbar_style_from_name, window_mode_from_name,
+    PlayfieldBorder, RendererChoice, ScalingMode, Settings, SoundSettings, SoundSource,
+    ThumbnailStyle, Thumbnails, Timing, ToolbarSlot, Window, corner_from_name, parse_size,
+    pinned_style_from_name, toolbar_style_from_name, window_mode_from_name,
 };
 
 /// The share of the room the pill stood at when it was in the middle (before ADR-0235), and
@@ -368,6 +368,13 @@ fn from_table(mut table: Table) -> Loaded {
         "general",
         "show_hotkey_hints",
         &mut settings.general.show_hotkey_hints,
+        |_| Ok(()),
+    );
+    cx.field(
+        &mut general,
+        "general",
+        "menu_links",
+        &mut settings.general.menu_links,
         |_| Ok(()),
     );
     let mut animations: Option<String> = None;
@@ -1147,6 +1154,20 @@ fn from_table(mut table: Table) -> Loaded {
     cx.field(
         &mut gameplay,
         "gameplay",
+        "skip_breaks",
+        &mut settings.gameplay.skip_breaks,
+        |_| Ok(()),
+    );
+    cx.field(
+        &mut gameplay,
+        "gameplay",
+        "practice",
+        &mut settings.gameplay.practice,
+        |_| Ok(()),
+    );
+    cx.field(
+        &mut gameplay,
+        "gameplay",
         "countdown",
         &mut settings.gameplay.countdown,
         |_| Ok(()),
@@ -1158,6 +1179,16 @@ fn from_table(mut table: Table) -> Loaded {
         &mut settings.gameplay.service_sounds,
         |_| Ok(()),
     );
+    let mut border: Option<String> = None;
+    cx.opt(&mut gameplay, "gameplay", "playfield_border", &mut border);
+    if let Some(name) = border {
+        match PlayfieldBorder::from_name(&name) {
+            Some(border) => settings.gameplay.playfield_border = border,
+            None => cx.warn(format!(
+                "gameplay.playfield_border: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
     let mut break_display: Option<String> = None;
     cx.opt(
         &mut gameplay,
@@ -1681,7 +1712,10 @@ fn from_table(mut table: Table) -> Loaded {
     // put there wins, and the new one stays unbound, silently.
     for (i, slot) in KeySlot::HOTKEYS.into_iter().enumerate() {
         if !set[i]
-            && matches!(slot, KeySlot::Screenshot | KeySlot::ToggleLeaderboard)
+            && matches!(
+                slot,
+                KeySlot::Screenshot | KeySlot::ToggleLeaderboard | KeySlot::Practice
+            )
             && let Some(combo) = settings.key(slot)
             && settings.key_conflict(slot, combo).is_some()
         {
@@ -1722,6 +1756,37 @@ fn from_table(mut table: Table) -> Loaded {
         }
     }
     cx.unknown(&updates, "updates");
+
+    let mut scaling = cx.section(&mut table, "scaling");
+    let mut mode: Option<String> = None;
+    cx.opt(&mut scaling, "scaling", "mode", &mut mode);
+    if let Some(name) = mode {
+        match ScalingMode::from_name(&name) {
+            Some(mode) => settings.scaling.mode = mode,
+            None => cx.warn(format!(
+                "scaling.mode: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
+    for (key, slot, least) in [
+        ("width", &mut settings.scaling.width, 0.2),
+        ("height", &mut settings.scaling.height, 0.2),
+        ("x", &mut settings.scaling.x, 0.0),
+        ("y", &mut settings.scaling.y, 0.0),
+        ("dim", &mut settings.scaling.dim, 0.0),
+    ] {
+        let mut value = f64::from(*slot);
+        cx.float(&mut scaling, "scaling", key, &mut value, least..=1.0);
+        *slot = ((value * 100.0).round() / 100.0) as f32;
+    }
+    cx.field(
+        &mut scaling,
+        "scaling",
+        "background",
+        &mut settings.scaling.background,
+        |_| Ok(()),
+    );
+    cx.unknown(&scaling, "scaling");
 
     cx.unknown(&table, "");
 

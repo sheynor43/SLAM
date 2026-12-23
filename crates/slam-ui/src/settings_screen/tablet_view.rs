@@ -933,7 +933,7 @@ impl TabletView {
         let theme = *p.theme;
         let cell = layout.cell();
         let inner = layout.hero(slot);
-        let side = 11.0 * cell;
+        let side = 7.5 * cell;
         let tile = Rect {
             x: inner.x + (inner.width - side) / 2.0,
             y: inner.y + cell,
@@ -947,7 +947,7 @@ impl TabletView {
             0.5,
             theme.warning,
         );
-        let mut y = tile.y + side + 2.0 * cell;
+        let mut y = tile.y + side + 1.5 * cell;
         for (i, colour) in [(0, theme.text), (1, theme.disabled_text)] {
             let line = &self.lines[i];
             // Laid out centred in the room: drawn from its left edge.
@@ -958,7 +958,7 @@ impl TabletView {
                 height: line.layout.height(),
             };
             p.line(line, &rect, 0.0, colour);
-            y += rect.height + cell;
+            y += rect.height + 0.75 * cell;
         }
     }
 

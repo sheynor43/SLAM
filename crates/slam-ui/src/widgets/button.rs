@@ -422,6 +422,12 @@ pub struct ButtonView {
     wrap: bool,
     /// The label did not fit even shrunk and got an ellipsis.
     cut: bool,
+    /// The icon turns: when it started, and when the turn it is in ends once the work is over.
+    turn_from: Option<u64>,
+    turn_until: Option<u64>,
+    /// The label was replaced: it comes in from when it is next drawn.
+    label_new: bool,
+    label_since: Option<u64>,
 }
 
 /// The state of a label cut from its start.
@@ -477,6 +483,10 @@ impl ButtonView {
             tail: None,
             wrap: false,
             cut: false,
+            turn_from: None,
+            turn_until: None,
+            label_new: false,
+            label_since: None,
             theme,
         };
         view.lay_out();
@@ -546,10 +556,63 @@ impl ButtonView {
             return;
         }
         if self.label.text != text {
+            // A number counting on in the same text (a download) is not a new text.
+            let words = |s: &str| s.chars().filter(|c| !c.is_ascii_digit()).count();
+            let same = words(&self.label.text) == words(text)
+                && self
+                    .label
+                    .text
+                    .chars()
+                    .filter(|c| !c.is_ascii_digit())
+                    .eq(text.chars().filter(|c| !c.is_ascii_digit()));
+            self.label_new |= !same && !self.label.text.is_empty();
             self.label.text.clear();
             self.label.text.push_str(text);
             self.lay_out();
         }
+    }
+
+    /// Goes on with the motion of the view this one takes the place of.
+    pub(crate) fn carry_motion(&mut self, old: &ButtonView) {
+        self.hover = old.hover;
+        self.turn_from = old.turn_from;
+        self.turn_until = old.turn_until;
+        self.label_new = old.label_new;
+        self.label_since = old.label_since;
+    }
+
+    /// What the button started is under way: its icon turns until it is over and then to the
+    /// end of the turn. Each turn starts and ends gently.
+    pub fn set_busy(&mut self, busy: bool, now_ns: u64) {
+        let turn = Theme::ns(self.theme.busy_turn_ms);
+        if busy {
+            if self.turn_from.is_none() {
+                self.turn_from = Some(now_ns);
+            }
+            self.turn_until = None;
+        } else if let Some(from) = self.turn_from {
+            let until = *self.turn_until.get_or_insert_with(|| {
+                from + (now_ns.saturating_sub(from) / turn + 1).saturating_mul(turn)
+            });
+            if now_ns >= until {
+                self.turn_from = None;
+                self.turn_until = None;
+            }
+        }
+    }
+
+    /// The angle of the icon at `now_ns`, radians: against the clock, as the reset arrow
+    /// points.
+    fn icon_angle(&self, now_ns: u64) -> f32 {
+        let Some(from) = self.turn_from else {
+            return 0.0;
+        };
+        if self.theme.animations == crate::theme::Animations::Off {
+            return 0.0;
+        }
+        let turn = Theme::ns(self.theme.busy_turn_ms);
+        let t = (now_ns.saturating_sub(from) % turn) as f32 / turn as f32;
+        -std::f32::consts::TAU * crate::anim::ease_in_out_cubic(t)
     }
 
     /// The face of the label and the mark.
@@ -659,7 +722,10 @@ impl ButtonView {
     }
 
     fn padding(&self) -> f32 {
-        self.theme.widget_pad * self.scale * if self.wrap { 0.5 } else { 1.0 }
+        // A centred label that wraps gets more of a narrow button; one from the left edge
+        // stands where the other big buttons' do.
+        let share = if self.wrap && !self.left { 0.5 } else { 1.0 };
+        self.theme.widget_pad * self.scale * share
     }
 
     /// The width of the icon, the gap and the text at the scale last drawn (or 1): what a
@@ -850,7 +916,14 @@ impl ButtonView {
                     width: icon_side,
                     height: plate.height,
                 };
+                let from = text.len();
                 push_icon(text, glyphs, &rect, 1.0, ink, icon, theme);
+                let angle = self.icon_angle(now_ns);
+                if angle != 0.0 {
+                    let map =
+                        slam_render::sprite::Affine::about(rect.centre(), 1.0, angle, [0.0; 2]);
+                    text.transform_from(from, &map, [1.0; 4]);
+                }
             }
             Some(ButtonIcon::Char(_)) => {
                 let position = [
@@ -868,7 +941,28 @@ impl ButtonView {
             } else {
                 super::optical_top(&self.label.layout, plate.y + plate.height / 2.0)
             };
-            let position = [x, y];
+            // A new text rises into the old one's place as it fades in.
+            if std::mem::take(&mut self.label_new) {
+                self.label_since = Some(now_ns);
+            }
+            let theme = &self.theme;
+            let t = self.label_since.map_or(1.0, |since| {
+                crate::anim::ease_in_out_cubic(crate::anim::progress(
+                    since,
+                    now_ns,
+                    Theme::ns(theme.status_change_ms),
+                ))
+            });
+            if t >= 1.0 {
+                self.label_since = None;
+            }
+            let rise = if theme.animations == crate::theme::Animations::Full {
+                (1.0 - t) * 0.4 * self.label.layout.height()
+            } else {
+                0.0
+            };
+            let position = [x, y + rise];
+            let ink = faded(ink, t);
             crate::text::push_text(text, &self.label.layout, position, ink, glyphs, theme);
         }
         if self.external {
@@ -889,6 +983,38 @@ impl ButtonView {
             let map = slam_render::sprite::Affine::about(plate.centre(), shrink, 0.0, [0.0; 2]);
             text.transform_from(first, &map, [1.0; 4]);
         }
+    }
+}
+
+#[cfg(test)]
+mod busy_tests {
+    use super::*;
+
+    #[test]
+    fn the_icon_turns_while_busy_and_ends_its_turn() {
+        let theme = Theme::default();
+        let turn = Theme::ns(theme.busy_turn_ms);
+        let registry = Arc::new(FontRegistry::with_builtin());
+        let mut view = ButtonView::new(registry, theme, "Check", None);
+        assert_eq!(view.icon_angle(5), 0.0);
+        view.set_busy(true, 100);
+        assert!(view.icon_angle(100 + turn / 2) < -3.0);
+        // The answer comes at once: the turn is still made to its end.
+        view.set_busy(false, 200);
+        view.set_busy(false, 100 + turn / 2);
+        assert!(view.icon_angle(100 + turn / 2) < -3.0);
+        view.set_busy(false, 100 + turn);
+        assert_eq!(view.icon_angle(100 + turn + 7), 0.0);
+    }
+
+    #[test]
+    fn a_new_text_comes_in_but_a_number_counting_on_does_not() {
+        let registry = Arc::new(FontRegistry::with_builtin());
+        let mut view = ButtonView::new(registry, Theme::default(), "Downloading 9%", None);
+        view.set_label("Downloading 10%");
+        assert!(!view.label_new);
+        view.set_label("Restart");
+        assert!(view.label_new);
     }
 }
 

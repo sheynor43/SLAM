@@ -910,6 +910,15 @@ pub struct VolumeView {
     started: bool,
 }
 
+impl VolumeView {
+    /// Goes on with the motion of the view this one takes the place of.
+    pub fn carry_motion(&mut self, old: &VolumeView) {
+        self.level = old.level;
+        self.emphasis = old.emphasis;
+        self.started = old.started;
+    }
+}
+
 impl std::fmt::Debug for VolumeView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("VolumeView").finish_non_exhaustive()

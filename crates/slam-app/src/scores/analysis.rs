@@ -143,16 +143,21 @@ impl Analysis {
             .map(|frames| ReplayInput::new(frames.iter().copied()));
         let input = frames.as_ref().map(ReplayInput::frames);
         // Like the rating worker (ADR-0135), a bad map must not take down the loader.
-        let pp = match catch_unwind(AssertUnwindSafe(|| {
-            performance_from_bytes(
-                &job.beatmap.bytes,
-                attempt.mods(),
-                attempt.profile(),
-                attempt.statistics(),
-            )
-        })) {
-            Ok(Ok(breakdown)) => Some(breakdown.into()),
-            Ok(Err(error)) => {
+        let calculated = catch_unwind(AssertUnwindSafe(|| {
+            // Practice is a part of the beatmap: it has no performance.
+            (!attempt.practised()).then(|| {
+                performance_from_bytes(
+                    &job.beatmap.bytes,
+                    attempt.mods(),
+                    attempt.profile(),
+                    attempt.statistics(),
+                )
+            })
+        }));
+        let pp = match calculated {
+            Ok(None) => None,
+            Ok(Some(Ok(breakdown))) => Some(breakdown.into()),
+            Ok(Some(Err(error))) => {
                 tracing::warn!("attempt performance unavailable: {error}");
                 None
             }

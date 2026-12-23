@@ -11,6 +11,10 @@ pub const fn units(px: f32) -> f32 {
     px * (768.0 / 1080.0)
 }
 
+/// How much larger the notices (the toast and the notifications' list) are than their mockup:
+/// their text reads as the settings' does.
+pub const NOTICE_SCALE: f32 = 1.25;
+
 pub const XS: f32 = units(11.0);
 pub const SM: f32 = units(12.5);
 pub const MD: f32 = units(14.0);
@@ -43,6 +47,16 @@ pub(crate) mod pins {
     pub const CARD_LABEL: f32 = 14.0;
     pub const CARD_TITLE: f32 = 15.0;
     pub const CONTROL: f32 = 15.0;
+    /// The number in a value field: a step under the row's label.
+    pub const VALUE: f32 = 12.5;
+}
+
+/// The practice bar's sizes, in the pixels of its mockup: the bar scales them itself.
+pub mod practice {
+    pub const TITLE: f32 = 12.0;
+    pub const NOTE: f32 = 14.0;
+    pub const BUTTON: f32 = 14.0;
+    pub const TIME: f32 = 13.0;
 }
 
 /// Display figures have their own sizes, independent of the menu's heading steps.
