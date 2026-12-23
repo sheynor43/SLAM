@@ -116,7 +116,7 @@ fn pin_theme(theme: &Theme) -> Theme {
         widget_height: 27.0,
         widget_text_size: pins::CONTROL,
         caption_size: pins::CONTROL,
-        value_text_size: pins::CONTROL,
+        value_text_size: pins::VALUE,
         button_text_size: pins::CONTROL,
         button_radius: 8.0,
         widget_toggle_width: 37.0,

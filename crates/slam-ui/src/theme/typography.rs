@@ -43,6 +43,8 @@ pub(crate) mod pins {
     pub const CARD_LABEL: f32 = 14.0;
     pub const CARD_TITLE: f32 = 15.0;
     pub const CONTROL: f32 = 15.0;
+    /// The number in a value field: a step under the row's label.
+    pub const VALUE: f32 = 12.5;
 }
 
 /// Display figures have their own sizes, independent of the menu's heading steps.

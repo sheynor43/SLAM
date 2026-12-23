@@ -1182,8 +1182,9 @@ impl SliderView {
         theme: &Theme,
         rate_captions: bool,
     ) {
-        if layout.scale != self.scale {
-            self.scale = layout.scale;
+        let text_scale = value_scale(layout.scale, theme, &self.theme);
+        if text_scale != self.scale {
+            self.scale = text_scale;
             self.shown = None;
             self.lay_out_charset();
         }
@@ -1358,7 +1359,6 @@ impl SliderView {
         let Some(typed) = typed else {
             self.editing = false;
             let room = (chip.width - self.value_line.layout.width()) / 2.0;
-            let first = text.len();
             push_left(
                 text,
                 &self.value_line,
@@ -1368,11 +1368,6 @@ impl SliderView {
                 glyphs,
                 theme,
             );
-            let size = theme.value_text_size / self.theme.value_text_size;
-            if (size - 1.0).abs() > f32::EPSILON {
-                let map = slam_render::sprite::Affine::about(chip.centre(), size, 0.0, [0.0; 2]);
-                text.transform_from(first, &map, [1.0; 4]);
-            }
             return;
         };
         // Typing the value: the typed text in the chip with its selection and caret.
@@ -1428,6 +1423,12 @@ impl SliderView {
     }
 }
 
+/// The scale a view made with `own` lays its value out at, to draw it in `caller`'s size:
+/// laid out at that size rather than resampled.
+fn value_scale(layout_scale: f32, caller: &Theme, own: &Theme) -> f32 {
+    layout_scale * caller.value_text_size / own.value_text_size
+}
+
 #[cfg(test)]
 mod view_tests {
     use super::*;
@@ -1435,6 +1436,17 @@ mod view_tests {
     fn shown(view: &mut SliderView, value: f64) -> String {
         view.update_text(value);
         view.value_line.text.clone()
+    }
+
+    #[test]
+    fn the_value_is_laid_out_at_the_callers_size() {
+        let own = Theme::default();
+        let smaller = Theme {
+            value_text_size: own.value_text_size * 0.75,
+            ..own
+        };
+        assert_eq!(value_scale(2.0, &own, &own), 2.0);
+        assert_eq!(value_scale(2.0, &smaller, &own), 1.5);
     }
 
     #[test]

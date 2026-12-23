@@ -1123,7 +1123,7 @@ player-loader-hint-before = Загрузка… наведите на настр
 player-loader-hint-key = Esc
 player-loader-hint-after = — назад
 player-loader-back = Назад
-player-loader-held = Загрузка на паузе
+player-loader-held = Начало игры приостановлено, пока вы меняете настройки
 
 file-assoc-offer = Открывать файлы osu! в SLAM?
 file-assoc-offer-hint = Нажмите, чтобы включить

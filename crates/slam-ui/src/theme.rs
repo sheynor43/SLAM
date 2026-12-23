@@ -1962,6 +1962,18 @@ pub struct Theme {
     pub volume_spark_speed: f32,
     pub volume_spark_size: f32,
     pub volume_sparks: u32,
+    /// The quick settings of the screen before play. A card folds and unfolds over
+    /// `loader_fold_ms`, each of its rows fading in `loader_fold_stagger` of the way after
+    /// the one above. A card not pointed at is `loader_card_idle`, and turns into its full
+    /// fill over `loader_card_fade_ms`. The line saying that the start is paused fades
+    /// over `loader_held_fade_ms`; after what held the start is left, play waits
+    /// `loader_resume_ms` more (lazer's 500 ms before it pushes the player).
+    pub loader_fold_ms: f32,
+    pub loader_fold_stagger: f32,
+    pub loader_card_idle: Color,
+    pub loader_card_fade_ms: f32,
+    pub loader_held_fade_ms: f32,
+    pub loader_resume_ms: f32,
 }
 
 /// The extras of SLAM's menu cursor, each switched in the settings (ADR-0136).
@@ -2742,6 +2754,15 @@ impl Theme {
             volume_spark_speed: 150.0,
             volume_spark_size: 4.0,
             volume_sparks: 12,
+            loader_fold_ms: 250.0,
+            loader_fold_stagger: 0.1,
+            loader_card_idle: Color {
+                a: 0.45,
+                ..Color::rgb(0.0, 0.0, 0.0)
+            },
+            loader_card_fade_ms: 300.0,
+            loader_held_fade_ms: 200.0,
+            loader_resume_ms: 500.0,
         }
     }
 
@@ -2866,6 +2887,9 @@ impl Theme {
             loader_column_ms,
             loader_out_ms,
             loader_arc_fade_ms,
+            loader_fold_ms,
+            loader_card_fade_ms,
+            loader_held_fade_ms,
             volume_in_ms,
             volume_out_ms,
             volume_value_ms,
