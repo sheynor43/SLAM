@@ -3589,6 +3589,10 @@ impl ShellState {
                 KEY_TAB if song_select => SongSelectInput::ToggleCustomisation,
                 KEY_DELETE if song_select => SongSelectInput::ResetSetting,
                 KEY_SPACE if song_select => SongSelectInput::Space,
+                // Shift+Tab walks the settings' sections back.
+                KEY_TAB if self.settings_open() && self.mods().contains(Mods::SHIFT) => {
+                    SongSelectInput::PageUp
+                }
                 KEY_TAB => return Some(ScreenInput::Tab),
                 KEY_UP => SongSelectInput::Up,
                 KEY_DOWN => SongSelectInput::Down,
@@ -5745,6 +5749,8 @@ struct PlayHost {
     reskin: Reskin,
     /// The window in points, as gameplay input takes it.
     points: [f32; 2],
+    /// Where the play's own area starts, in the points of `points` (ADR-0261).
+    play_origin: [f32; 2],
     input: PlayInput,
     /// Beatmap offsets the hotkeys set, by beatmap file, until the app quits (stored
     /// with the library in #175).
@@ -6860,7 +6866,9 @@ impl PlayHost {
             let title = state.last_title().to_owned();
             let info = state.last_info().clone();
             let map = state.last_file().cloned();
-            let pointer = state.cursor_points();
+            // In the play's own area, as its events come (ADR-0261).
+            let [x, y] = state.cursor_points();
+            let pointer = [x - self.play_origin[0], y - self.play_origin[1]];
             self.start(id, *prepared, title, info, map, pointer);
             state.finish_loading(now_ns, Some(id));
         }
@@ -7073,6 +7081,9 @@ impl Shell {
             own => own,
         };
         (self.area_origin, self.play_origin) = (area_origin, play_origin);
+        if let Some(host) = &mut self.host {
+            host.play_origin = play_origin;
+        }
         let wanted = Some([window, area, play]);
         if wanted != self.laid_out_for || ppp != self.pixels_per_point {
             self.laid_out_for = wanted;
@@ -7289,8 +7300,17 @@ impl Update for Shell {
         // First: every slot published carries it, the early returns' too. A switch applied
         // later this tick shows on the next.
         snapshot.language_switch = self.language.switches();
-        self.follow_surface();
         let now = info.now_ns;
+        // Before the layout, and before an early return: every frame has its area.
+        let dragging = self
+            .state
+            .settings_screen()
+            .is_some_and(|screen| screen.is_dragging());
+        let length = self.state.theme().transition_ns(Theme::ns(SCALING_MS));
+        self.scaling
+            .follow(&self.state.live_settings().scaling, dragging, now, length);
+        snapshot.scaling = self.scaling.frame();
+        self.follow_surface();
         if self.close.is_asked() {
             self.leave(now);
         }
@@ -7411,14 +7431,6 @@ impl Update for Shell {
             }
         }
         self.apply_settings(now);
-        let dragging = self
-            .state
-            .settings_screen()
-            .is_some_and(|screen| screen.is_dragging());
-        let length = self.state.theme().transition_ns(Theme::ns(SCALING_MS));
-        self.scaling
-            .follow(&self.state.live_settings().scaling, dragging, now, length);
-        snapshot.scaling = self.scaling.frame();
         snapshot.playfield_border = self.state.live_settings().gameplay.playfield_border;
         snapshot.ui_scale = self.state.theme().ui_scale;
         self.follow_discord();
@@ -8068,6 +8080,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             scene.load(gpu, &mut r.device);
             self.scene_reveal.settle(scene.loaded(), info.wait.woke_ns);
         }
+        // How big the play shows: its pictures are as big.
+        let play_size = scaled_play.map_or(size, |area| Extent::new(area.width, area.height));
         if let Some((id, scene, gpu, since)) = &mut self.incoming {
             scene.load(gpu, &mut r.device);
             let current = self.scene.as_ref().is_some_and(|(old, ..)| old == id);
@@ -8081,11 +8095,11 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 retire_look(&mut self.leaving, &mut self.scene_trash, &mut r.device);
                 if self.theme.transition_ns(LOOK_FADE_NS) > 0
                     && snapshot.play_exit <= 0.0
-                    && !size.is_empty()
+                    && !play_size.is_empty()
                     && let Ok(target) =
                         r.device
                             .create_render_target(&slam_render::RenderTargetDesc {
-                                size,
+                                size: play_size,
                                 format: TextureFormat::Rgba8,
                             })
                     && let Some((id, scene, gpu)) = self.scene.take()
@@ -8095,7 +8109,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         scene,
                         gpu,
                         target,
-                        size,
+                        size: play_size,
                         since_ns: info.wait.woke_ns,
                     });
                 }
@@ -8122,7 +8136,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             // old look would cover.
             let gone = look.alpha(info.wait.woke_ns, &self.theme) <= 0.0
                 || snapshot.play_exit > 0.0
-                || look.size != size
+                || look.size != play_size
                 || !scene_on_layers(snapshot, look.id);
             if gone {
                 retire_look(&mut self.leaving, &mut self.scene_trash, &mut r.device);
@@ -8131,7 +8145,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     &mut look.gpu,
                     &mut r.device,
                     &look.target,
-                    size,
+                    play_size,
                     info.wait.woke_ns,
                     &snapshot.play,
                 );
@@ -8539,7 +8553,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         self.text.clear();
         self.outlines.clear();
         // What is around everything, under it: black or the background, for the whole window.
-        if everything.is_some() {
+        // Not while the intro is over the desktop: that is around it then (ADR-0256).
+        if everything.is_some() && !over_desktop {
             push_around(
                 &mut self.shapes,
                 &mut self.backgrounds,
@@ -8552,6 +8567,13 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             );
         }
         let around_end = self.shapes.len() as u32;
+        // Where the play is on the window, and how big.
+        let play_place = scaled_play.map_or(([0.0; 2], [width, height]), |area| {
+            (
+                [area.x as f32, area.y as f32],
+                [area.width as f32, area.height as f32],
+            )
+        });
         // Where the shapes around a scaled play end.
         let mut play_around: Option<u32> = None;
         // The menus' parallax: the pointer's smoothed place and the shifts it makes
@@ -9110,25 +9132,45 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         && self.scene_reveal.shown_ns.is_some();
                     if let Some(dim) = snapshot.play_soft_start
                         && !revealed
-                        && let Some((uploads, fade)) = &mut self.backgrounds
+                        && self.backgrounds.is_some()
                     {
                         // At the play's own dim in its intro, sharp, as it will show.
                         let now = info.wait.woke_ns;
+                        // In the play's area, over what is around it (ADR-0261).
+                        if scaled_play.is_some() {
+                            push_around(
+                                &mut self.shapes,
+                                &mut self.backgrounds,
+                                snapshot,
+                                r,
+                                window,
+                                window,
+                                loader_radius,
+                                now,
+                            );
+                        }
+                        let (at, [w, h]) = play_place;
+                        let first = self.shapes.len();
+                        let Some((uploads, fade)) = &mut self.backgrounds else {
+                            continue;
+                        };
                         let song = fade.dim();
                         fade.set_dim(dim);
-                        fade.push(
-                            &mut self.shapes,
-                            width,
-                            height,
-                            now,
-                            1.0,
-                            1.0,
-                            |h| match uploads.get(h) {
+                        fade.push(&mut self.shapes, w, h, now, 1.0, 1.0, |h| {
+                            match uploads.get(h) {
                                 TextureState::Ready(region) => Some(in_place(region, h)),
                                 _ => None,
-                            },
-                        );
+                            }
+                        });
                         fade.set_dim(song);
+                        if scaled_play.is_some() {
+                            let map = Affine {
+                                tx: at[0],
+                                ty: at[1],
+                                ..Affine::IDENTITY
+                            };
+                            self.shapes.transform_from(first, &map, [1.0; 4]);
+                        }
                         ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);
                         layers += 1;
                     }
@@ -9146,13 +9188,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         play_around = Some(self.shapes.len() as u32);
                     }
                     if let Some(look) = self.leaving.as_ref().filter(|look| look.id == *id) {
-                        let (at, look_size) =
-                            scaled_play.map_or(([0.0; 2], [width, height]), |area| {
-                                (
-                                    [area.x as f32, area.y as f32],
-                                    [area.width as f32, area.height as f32],
-                                )
-                            });
+                        let (at, look_size) = play_place;
                         self.shapes.push_shape(&slam_render::shape::Shape::new(
                             LOOK_TEXTURE,
                             slam_render::atlas::UvRect::FULL,
@@ -9577,8 +9613,6 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         r.device.set_surface_area(Some(area));
                     }
                     from.0 = play_from;
-                    let play_size =
-                        scaled_play.map_or(size, |area| Extent::new(area.width, area.height));
                     let pointer = pointer.map(|[x, y]| match scaled_play {
                         Some(area) => [x - area.x as f32, y - area.y as f32],
                         None => [x, y],
@@ -9656,7 +9690,20 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 texture,
             );
         }
-        if let (Some(from), Ok(uploaded)) = (leaving_from, &shapes) {
+        if let (Some(mut from), Ok(uploaded)) = (leaving_from, &shapes) {
+            if everything.is_some() {
+                // The exit's black is its first shape: over what is around the area too.
+                r.device.set_surface_area(None);
+                let _ = r.renderer.draw_range(
+                    &mut r.device,
+                    uploaded,
+                    &self.shapes,
+                    from..from + 1,
+                    texture,
+                );
+                r.device.set_surface_area(everything);
+                from += 1;
+            }
             let _ = r.renderer.draw_range(
                 &mut r.device,
                 uploaded,
@@ -9680,18 +9727,18 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         }
         if let Some(camera) = &mut self.camera
             && let Some(name) = camera.due(snapshot.tour)
-            && let Some(pixels) = B::read_frame(&mut r.device, size)
+            && let Some(pixels) = B::read_frame(&mut r.device, window)
         {
-            camera.save(name, size.width, size.height, pixels);
+            camera.save(name, window.width, window.height, pixels);
         }
         // One atomic load in a frame without a request (ADR-0206).
         // Not on a frame without a surface (minimised): the request waits for a real one.
         if let Some(grabber) = &self.screenshots
-            && size.width > 0
-            && size.height > 0
+            && !window.is_empty()
             && grabber.requested()
         {
-            grabber.grab::<B>(&mut r.device, size);
+            // The whole window, with what is around a scaled picture.
+            grabber.grab::<B>(&mut r.device, window);
         }
         let _ = r.device.present();
         self.shown.store(true, Ordering::Release);
@@ -10790,6 +10837,7 @@ fn run_with<B: render::Backend>(
                 pixels_w as f32 / pixels_per_point,
                 pixels_h as f32 / pixels_per_point,
             ],
+            play_origin: [0.0; 2],
             input: PlayInput::new(&settings),
             beatmap_offsets: HashMap::new(),
             localizer: Arc::clone(&localizer),
