@@ -1977,7 +1977,7 @@ pub struct Theme {
     /// press and goes over `skin_osd_out_ms`; a new name takes the old one's place over
     /// `skin_osd_slide_ms`, and the approach circle closes once per
     /// `skin_osd_approach_ms`. `skin_osd_width` by `skin_osd_height` points, more when its
-    /// names wrap, corners `skin_osd_radius`, filled with the lowest background at
+    /// names wrap, corners `skin_osd_radius`, filled with the card's background at
     /// `skin_osd_alpha`.
     pub skin_osd_in_ms: f32,
     pub skin_osd_hold_ms: f32,
@@ -2808,7 +2808,7 @@ impl Theme {
             skin_osd_width: typography::units(460.0),
             skin_osd_height: typography::units(150.0),
             skin_osd_radius: typography::units(20.0),
-            skin_osd_alpha: 0.92,
+            skin_osd_alpha: 1.0,
             skin_osd_name_size: typography::units(24.0),
             mod_effect_ms: 420.0,
             mod_effect_pulse_ms: 420.0,

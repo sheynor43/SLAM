@@ -20,7 +20,8 @@ use crate::anim::{ease_in_out_cubic, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::theme::{Animations, Theme, faded};
-use crate::widgets::{Look, draw, push_left, push_shadow};
+use crate::toast::push_soft_shadow;
+use crate::widgets::{Look, draw, push_left};
 
 /// The window's sizes, in the menu's points (ADR-0214): the mockup's pixels at 1080p.
 const PAD: f32 = crate::theme::typography::units(26.0);
@@ -254,23 +255,19 @@ impl SkinOsdView {
         let text_height = heights.iter().sum::<f32>() + 2.0 * gap;
         let plate = self.plate(width, height, text_height);
         let first = (shapes.len(), text.len());
+        // As opaque as a toast, and standing off the screen as it does: its soft shadow
+        // and a thin rim.
         let fill = Color {
             a: theme.skin_osd_alpha,
-            ..theme.bg[0]
+            ..theme.bg[1]
         };
         let radius = theme.skin_osd_radius;
-        push_shadow(
+        push_soft_shadow(
             shapes,
-            &Shape {
-                radius: radius * scale,
-                ..Shape::new(
-                    white.texture,
-                    white.uv,
-                    [plate.x, plate.y],
-                    [plate.width, plate.height],
-                    fill,
-                )
-            },
+            white,
+            plate,
+            radius * scale,
+            theme.notice_toast_shadow,
             &theme,
             scale,
             1.0,
@@ -284,6 +281,17 @@ impl SkinOsdView {
             &theme,
             scale,
         );
+        shapes.push_shape(&Shape {
+            radius: radius * scale,
+            outline: scale.max(1.0),
+            ..Shape::new(
+                white.texture,
+                white.uv,
+                [plate.x, plate.y],
+                [plate.width, plate.height],
+                faded(theme.text, 0.10),
+            )
+        });
         let moves = theme.animations == Animations::Full;
         let approach_ns = Theme::ns(theme.skin_osd_approach_ms);
         let phase = (now_ns.saturating_sub(pressed_ns) % approach_ns) as f32 / approach_ns as f32;
