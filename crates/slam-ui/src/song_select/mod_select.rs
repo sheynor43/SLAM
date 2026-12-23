@@ -1054,6 +1054,16 @@ impl ModSelect {
         }
     }
 
+    /// What of the panel is under the pointer.
+    pub fn hover(&self) -> ModHover {
+        self.hover
+    }
+
+    /// The menu of a preset, while it is open.
+    pub fn preset_menu(&self) -> Option<&PresetMenu> {
+        self.menu.as_ref()
+    }
+
     pub fn customisation(&self) -> &Customisation {
         &self.customise
     }

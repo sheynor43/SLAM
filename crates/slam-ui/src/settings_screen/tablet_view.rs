@@ -23,7 +23,9 @@ use crate::theme::{
     SETTINGS_CARD_RADIUS, SETTINGS_ICON_RADIUS, SETTINGS_TILE_RADIUS, Theme, faded,
 };
 use crate::widgets::edit_line::{EditLineView, follow};
-use crate::widgets::{ButtonIcon, Look, ToggleLayout, ToggleView, draw, push_left};
+use crate::widgets::{
+    ButtonIcon, Look, ToggleLayout, ToggleView, draw, push_changed_dot, push_left,
+};
 
 pub use slam_text::Icon;
 
@@ -64,6 +66,10 @@ pub(super) struct TabletView {
     /// How open a filter header is, 0 to 1.
     pub expand: Towards,
     toggle: Option<ToggleView>,
+    /// A sound's header: with a play button.
+    pub play: bool,
+    /// How much of a sound header's "changed" dot shows.
+    pub dot: f32,
     /// How lit each button or chip is by the pointer.
     hover: [Towards; 3],
     /// Steps box: per segment, its text line's index and whether it is bold.
@@ -147,6 +153,8 @@ impl TabletView {
             edit_scroll: 0.0,
             expand: Towards::default(),
             toggle: (kind == TabletKind::Filter).then(|| ToggleView::new(theme)),
+            play: false,
+            dot: 0.0,
             hover: [Towards::default(); 3],
             steps,
         }
@@ -237,11 +245,16 @@ impl TabletView {
                 ts.lay_out_face(&mut self.lines[2 * count], small);
             }
             TabletKind::Filter => {
-                let room = inner.width - layout.filter_toggle(0).width - 4.0 * cell - 2.0 * pad;
+                let mut room = inner.width - layout.filter_toggle(0).width - 4.0 * cell - 2.0 * pad;
+                let mut name_room = room;
+                if self.play {
+                    room -= layout.filter_play(0).width + pad;
+                    name_room = room - theme.changed_dot_size * scale - pad / 2.0;
+                }
                 ts.lay_out_ellipsis(
                     &mut self.lines[0],
                     theme.semibold_face(caption.size),
-                    room,
+                    name_room,
                     1,
                 );
                 ts.lay_out_ellipsis(&mut self.lines[1], note, room, 1);
@@ -484,8 +497,13 @@ enum Look2 {
 impl TabletView {
     /// How lit item `i` of the row is: the pointer's hover eased over the row-fade time.
     fn lit(&mut self, p: &Paint<'_>, i: usize, rect: &Rect) -> f32 {
+        self.light(p, i, p.hovered(rect))
+    }
+
+    /// [`Self::lit`] with the pointer's being on the item given.
+    fn light(&mut self, p: &Paint<'_>, i: usize, on: bool) -> f32 {
         let ns = Theme::ns(p.theme.row_fade_ms);
-        let on = f32::from(u8::from(p.hovered(rect)));
+        let on = f32::from(u8::from(on));
         self.hover[i].aim(on, p.now_ns, ns, ease_out_cubic);
         self.hover[i].at(p.now_ns, ns, ease_out_cubic)
     }
@@ -718,12 +736,15 @@ impl TabletView {
         // As any row: a white strip over the card's width under the pointer, the accent
         // strip and bar for the keys' focus.
         let band = layout.row_cells(slot, self.cells);
+        let play = self.play.then(|| layout.filter_play(slot));
+        let on_play = play.is_some_and(|r| p.hovered(&r));
         if p.focused {
             super::view::push_row_state(
                 p.shapes, p.white, &theme, &band, 1.0, 1.0, cell, p.opacity, p.scale,
             );
         } else {
-            let lit = self.lit(p, 0, &band);
+            // Under the play button only the button is lit.
+            let lit = self.light(p, 0, !on_play && p.hovered(&band));
             if lit > 0.0 {
                 super::view::push_row_state(
                     p.shapes, p.white, &theme, &band, 0.0, lit, cell, p.opacity, p.scale,
@@ -751,6 +772,27 @@ impl TabletView {
             ..inner
         };
         p.line(summary, &sum_rect, x, theme.disabled_text);
+        if self.dot > 0.0 {
+            let size = theme.changed_dot_size * p.scale;
+            let after = x + name.layout.width() + theme.widget_pad * p.scale / 2.0;
+            push_changed_dot(
+                p.shapes,
+                p.white,
+                [
+                    name_rect.x + after + size / 2.0,
+                    name_rect.y + name_rect.height / 2.0,
+                ],
+                &theme,
+                p.scale,
+                p.opacity * self.dot,
+            );
+        }
+        if let Some(rect) = play {
+            let lit = self.light(p, 1, on_play);
+            let fill = mix(theme.button_fill, theme.button_hover_fill, lit);
+            p.fill(&rect, fill, theme.button_radius);
+            p.icon(Icon::Play, &rect, 0.45, theme.text);
+        }
         let chev = Rect {
             x: inner.x + inner.width - 3.0 * cell,
             y: inner.y + (inner.height - 2.5 * cell) / 2.0,

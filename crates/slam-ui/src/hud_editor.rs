@@ -781,6 +781,16 @@ impl EditorScreen {
         self.structure
     }
 
+    /// Whether the pointer holds something: an element, a handle or a slider.
+    pub fn is_holding(&self) -> bool {
+        self.gesture.is_some()
+    }
+
+    /// Whether a menu or a dialog is open.
+    pub fn popup_open(&self) -> bool {
+        self.state.menu.is_some() || self.state.dialog.is_some()
+    }
+
     pub fn is_changed(&self) -> bool {
         self.state.doc.is_changed()
     }

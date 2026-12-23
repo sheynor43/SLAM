@@ -3173,3 +3173,61 @@ fn the_star_range_runs_to_ten_and_an_old_seven_means_no_limit() {
     let none = file::from_toml_str("[song_select]\nstar_max = 7\n");
     assert_eq!(none.settings.song_select.star_max, STAR_MAX);
 }
+
+#[test]
+fn a_sounds_settings_survive_the_file_and_untouched_ones_are_not_written() {
+    use super::{SoundSettings, SoundSource};
+    let mut s = Settings::default();
+    let plain = file::to_toml_string(&s).unwrap();
+    assert!(!plain.contains("audio.sounds"), "{plain}");
+    s.audio.edit_sound("click", |c| {
+        c.source = Some(SoundSource::File);
+        c.file = Some("my click.wav".to_owned());
+        c.volume = 1.5;
+        c.pitch = -2.0;
+        c.length = 0.5;
+    });
+    s.audio.edit_sound("hover", |h| h.on = false);
+    s.audio.menu_sounds_volume = 0.8;
+    // Back as it came: no entry is left.
+    s.audio.edit_sound("rank", |r| r.pitch = 3.0);
+    s.audio
+        .edit_sound("rank", |r| *r = SoundSettings::default());
+    assert_eq!(s.audio.sounds.len(), 2);
+    let text = file::to_toml_string(&s).unwrap();
+    let loaded = file::from_toml_str(&text);
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    assert_eq!(loaded.settings.audio, s.audio);
+}
+
+#[test]
+fn bad_sound_settings_warn_and_take_the_default() {
+    let loaded = file::from_toml_str(
+        r#"
+[audio.sounds]
+harp = { on = false }
+click = { source = "radio", volume = 9.0, file = "../../secret.wav" }
+erase = { file = "C:drum.wav" }
+hover = { on = false, colour = 3 }
+back = 7
+"#,
+    );
+    let audio = &loaded.settings.audio;
+    assert_eq!(audio.sounds.keys().collect::<Vec<_>>(), ["hover"]);
+    assert!(!audio.sound("hover").on);
+    for part in [
+        "harp",
+        "click.source",
+        "click.volume",
+        "click.file",
+        "erase.file",
+        "colour",
+        "back",
+    ] {
+        assert!(
+            loaded.warnings.iter().any(|w| w.contains(part)),
+            "{part}: {:?}",
+            loaded.warnings
+        );
+    }
+}

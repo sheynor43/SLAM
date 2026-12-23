@@ -456,6 +456,14 @@ impl MainMenu {
         }
     }
 
+    /// How far the exit hold is at `now_ns`, 0 to 1; 0 without one.
+    pub fn exit_progress(&self, now_ns: u64) -> f32 {
+        self.exit_hold.map_or(0.0, |(_, started)| {
+            let held = now_ns.saturating_sub(started) as f64;
+            (held / self.hold_ns.max(1) as f64).min(1.0) as f32
+        })
+    }
+
     /// Drops an exit hold when the window loses focus or another surface takes input.
     pub fn cancel_exit_hold(&mut self) {
         self.exit_hold = None;

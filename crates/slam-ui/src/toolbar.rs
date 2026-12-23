@@ -1236,6 +1236,11 @@ impl Toolbar {
         self.popup.is_some() || self.pin_menu.is_some()
     }
 
+    /// The part of the bar under the pointer.
+    pub fn hover(&self) -> Option<Target> {
+        self.hover
+    }
+
     /// Confirmed popovers and a slider in use keep an auto-hidden toolbar open.
     pub fn holds_auto_hide(&self, layout: &ToolbarLayout) -> bool {
         self.pin_menu.is_some()

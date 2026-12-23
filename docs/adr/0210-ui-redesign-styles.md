@@ -1,6 +1,6 @@
 # ADR-0210: Новый дизайн интерфейса, стили UI и задел под свой интерфейс
 
-- Статус: Принято
+- Статус: Принято; частично заменён [ADR-0254](0254-interface-sounds.md) (пак звуков Tactile)
 - Дата: 2026-12-06
 - Заменяет [ADR-0126](0126-screen-transition-styles.md), [ADR-0129](0129-transition-variety.md), [ADR-0148](0148-marquee-text.md), [ADR-0183](0183-player-popup-style.md)
 - Частично заменяет [ADR-0091](0091-live-interface-language.md) (шторка), [ADR-0116](0116-ui-shape-primitive.md) (скос), [ADR-0117](0117-colour-schemes.md) (набор токенов и схема по умолчанию), [ADR-0122](0122-pause-menu-styles.md) (вид стиля slam), [ADR-0130](0130-song-select-proportions-and-skew-setting.md) (настройка скоса), [ADR-0131](0131-hybrid-buttons-and-difficulty-glow.md) и [ADR-0136](0136-ui-refresh-3.md) (слои и узор кнопок), [ADR-0145](0145-volume-overlay.md) (вид и край экрана), [ADR-0173](0173-settings-text-icons-scrollbar.md) (вкладки настроек), [ADR-0175](0175-song-select-footer.md) (пресеты в нижней панели), [ADR-0177](0177-song-select-floating-mod-settings-caret.md) (плавающие настройки мода), [ADR-0186](0186-logo-main-menu.md) и [ADR-0187](0187-slam-scheme-themed-logo-epic-intro.md) (вид полосы меню), [ADR-0189](0189-fade-transition-length-and-player-glow.md) (переход «Затемнение» и длительность), [ADR-0190](0190-player-loader-screen.md) и [ADR-0191](0191-loader-and-fade-feedback.md) (вид экрана перед игрой)

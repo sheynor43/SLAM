@@ -1003,7 +1003,7 @@ impl OtdSection {
     }
 
     fn row_names(&self, profile: Option<&ProfileView>) -> Arc<[Box<str>]> {
-        let mut names = vec![Box::<str>::from(""); FIRST + COUNT];
+        let mut names = vec![Box::<str>::from(""); FIRST + COUNT + super::sounds_page::COUNT];
         let mut set = |row: OtdRow, text: &str| names[row.index()] = text.into();
         if let Some(t) = self
             .snapshot
@@ -1070,6 +1070,22 @@ impl OtdSection {
             None => self.extra.push((row, text.into())),
         }
         self.renew();
+    }
+
+    /// [`Self::set_extra_name`] for several rows at once.
+    pub fn set_extra_names(&mut self, names: Vec<(usize, String)>) {
+        let mut changed = false;
+        for (row, text) in names {
+            match self.extra.iter_mut().find(|(r, _)| *r == row) {
+                Some((_, t)) if **t == *text => continue,
+                Some((_, t)) => *t = text.into(),
+                None => self.extra.push((row, text.into())),
+            }
+            changed = true;
+        }
+        if changed {
+            self.renew();
+        }
     }
 
     /// Shows the state on `screen`'s rows.

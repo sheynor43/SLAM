@@ -144,6 +144,9 @@ pub fn key_labels(localizer: &Localizer) -> KeyLabels {
         design_title: text("settings-design-title"),
         design_subtitle: text("settings-design-subtitle"),
         design_placeholder: text("settings-design-search-placeholder"),
+        sounds_title: text("settings-sounds-title"),
+        sounds_subtitle: text("settings-sounds-subtitle"),
+        sounds_search_placeholder: text("settings-sounds-search-placeholder"),
     }
 }
 

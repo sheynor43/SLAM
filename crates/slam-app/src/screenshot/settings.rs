@@ -1173,6 +1173,73 @@ fn toolbar_variants(
 
 #[test]
 #[ignore = "needs headless OpenGL"]
+fn sounds_page_frames() {
+    use crate::menu_sounds::MenuSound;
+    use crate::settings::SoundSource;
+    let size = Extent::new(1920, 1080);
+    let shots = with_headless_gl((size.width, size.height), move |device| {
+        let mut gpu = Gpu::new(device)?;
+        let result = (|| {
+            let mut shots = Vec::new();
+            for language in ["ru", "en"] {
+                for step in ["button", "open", "file"] {
+                    let (mut scene, mut driver) =
+                        build_in(device, Theme::default(), size, language)?;
+                    let mut snapshot = std::mem::take(&mut scene.snapshot);
+                    driver.shell.disable_tablet_daemon();
+                    driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+                    driver.focus_row(Row::Sounds, &mut snapshot)?;
+                    if step != "button" {
+                        driver.press(&[KEY_ENTER], &mut snapshot);
+                    }
+                    match step {
+                        "open" => driver.shell.demo_sounds(MenuSound::Click, |audio| {
+                            audio.edit_sound("hover", |s| s.on = false);
+                            audio.edit_sound("click", |s| {
+                                s.volume = 1.2;
+                                s.pitch = -2.0;
+                            });
+                        }),
+                        "file" => driver.shell.demo_sounds(MenuSound::SelectCard, |audio| {
+                            audio.edit_sound("select-card", |s| {
+                                s.source = Some(SoundSource::File);
+                                s.file = Some("my-click.wav".to_owned());
+                                s.volume = 0.8;
+                            });
+                            for name in ["play", "random"] {
+                                audio.edit_sound(name, |s| s.source = Some(SoundSource::Skin));
+                            }
+                        }),
+                        _ => {}
+                    }
+                    driver.settle(&mut snapshot);
+                    if step == "file" {
+                        driver.tick(&[mouse(HOVER_AT.0, HOVER_AT.1)], &mut snapshot);
+                        driver.tick(&[wheel(-32.0)], &mut snapshot);
+                        driver.settle(&mut snapshot);
+                    }
+                    scene.snapshot = snapshot;
+                    scene.clock = driver.now;
+                    let shot = shoot_frame(device, &mut gpu, &mut scene, size)?;
+                    shots.push((format!("{language}-sounds-{step}"), shot));
+                }
+            }
+            Ok(shots)
+        })();
+        gpu.destroy(device);
+        result
+    })
+    .unwrap();
+    let out =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/settings-shots");
+    std::fs::create_dir_all(&out).unwrap();
+    for (name, shot) in shots {
+        shot.write_png(&out.join(format!("{name}.png"))).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "needs headless OpenGL"]
 fn toolbar_refinement_frames() {
     let size = Extent::new(1280, 720);
     let shots = with_headless_gl((size.width, size.height), move |device| {

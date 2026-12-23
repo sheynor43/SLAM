@@ -119,6 +119,11 @@ impl Dirs {
         self.data.join("screenshots")
     }
 
+    /// The player's own interface sounds (ADR-0255).
+    pub fn sounds(&self) -> PathBuf {
+        self.data.join("sounds")
+    }
+
     /// The user's HUD layouts (ADR-0109).
     pub fn hud_layouts(&self) -> PathBuf {
         self.data.join("hud-layouts")

@@ -777,6 +777,14 @@ impl SkinBuilder {
 
     // ---- Reading. ----
 
+    /// How far the held delete is at `now_ns`, 0 to 1.
+    pub fn delete_progress(&self, now_ns: u64) -> f32 {
+        self.hold_since.map_or(0.0, |since| {
+            let held = now_ns.saturating_sub(since) as f64;
+            (held / self.hold_ns.max(1) as f64).min(1.0) as f32
+        })
+    }
+
     pub fn has_profile(&self) -> bool {
         self.profile.is_some()
     }

@@ -1,32 +1,21 @@
-//! SLAM's own interface sounds (ADR-0120), synthesized by code: soft sine and triangle
-//! tones with a fast attack and an exponential decay, a little filtered noise on the
-//! clicks. Rendered once, off the hot paths, into short stereo samples at the mixer's
-//! rate. They repeat a lot, so they stay quiet (peak 0.25) and gentle.
+//! The interface sounds (ADR-0120, ADR-0254): which events make one and what it is called
+//! in a skin. SLAM's own are the files of `assets/sounds`, made by `tools/ui-sounds`.
 
-use std::f32::consts::TAU;
-use std::sync::Arc;
+use slam_audio::{Sample, SampleError};
 
-use slam_audio::Sample;
+/// Level of SLAM's own sounds: the one figure to turn when the set is too loud or too quiet.
+const LEVEL: f32 = 0.6;
 
-/// Interleaved channels of the samples (the mixer's).
-const CHANNELS: usize = 2;
-/// Loudest value of every sound, about -12 dBFS.
-const PEAK: f32 = 0.25;
-/// Attack time of every tone, in seconds.
-const ATTACK_S: f32 = 0.002;
-/// The last part of every sound fades to exactly zero, in seconds.
-const FADE_OUT_S: f32 = 0.006;
-/// Seed of the noise, fixed so renders are identical.
-const NOISE_SEED: u32 = 0x5EED_0120;
-
-/// Interface events that make a sound (ADR-0120).
+/// Interface events that make a sound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MenuSound {
-    /// The pointer moves onto a button or row.
+    /// The pointer or the focus moves onto a button or row.
     Hover,
     /// A button is pressed.
     Click,
-    /// A step deeper (Play).
+    /// A row, a tab or a list item is pressed.
+    ClickSoft,
+    /// A step deeper: a screen opens.
     Enter,
     /// A step back.
     Back,
@@ -34,25 +23,66 @@ pub enum MenuSound {
     ToggleOn,
     /// A switch turns off.
     ToggleOff,
-    /// A slider moves by a step.
+    /// A slider or a volume moves by a step.
     SliderStep,
-    /// A character is typed into a search (lazer's `key-press`).
+    /// A character is typed (lazer's `key-press`).
     Type,
-    /// A character or a word is erased from a search (lazer's `key-delete`).
+    /// A character or a word is erased (lazer's `key-delete`).
     Erase,
-    /// The mod select overlay slides in (lazer's `mod-select-overlay-pop-in`).
+    /// A panel slides in.
+    Open,
+    /// A panel slides out.
+    Close,
+    /// The mod select slides in.
     ModsOpen,
-    /// The mod select overlay slides out (lazer's `mod-select-overlay-pop-out`).
+    /// The mod select slides out.
     ModsClose,
-    /// The mod select's columns pop in (lazer's `mod-column-pop-in`).
+    /// The mod select's columns pop in.
     ModColumn,
+    /// A beatmap is selected in the song select.
+    SelectCard,
+    /// A beatmap is started.
+    Play,
+    /// A hold to confirm goes on.
+    HoldTick,
+    /// A hold to confirm is complete.
+    HoldDone,
+    /// A notification appears.
+    Notify,
+    /// A warning appears.
+    Warn,
+    /// An error appears.
+    Error,
+    /// The results' score counts up.
+    Tally,
+    /// The results' rank appears.
+    Rank,
+    /// A list or a section opens.
+    Expand,
+    /// A list or a section closes.
+    Collapse,
+    /// Something is picked at random.
+    Random,
+    /// An item is taken to be dragged.
+    Grab,
+    /// A dragged item is put down.
+    Drop,
+    /// A screenshot is taken.
+    Shutter,
+    /// A press on something unavailable.
+    Denied,
+    /// The main menu's logo is pressed: its buttons come out.
+    Logo,
+    /// Play in the main menu.
+    MenuPlay,
 }
 
 impl MenuSound {
-    /// Every sound, in the order of [`render_all`].
-    pub const ALL: [MenuSound; 12] = [
+    /// Every sound, in the order of the enum.
+    pub const ALL: [MenuSound; 33] = [
         MenuSound::Hover,
         MenuSound::Click,
+        MenuSound::ClickSoft,
         MenuSound::Enter,
         MenuSound::Back,
         MenuSound::ToggleOn,
@@ -60,190 +90,229 @@ impl MenuSound {
         MenuSound::SliderStep,
         MenuSound::Type,
         MenuSound::Erase,
+        MenuSound::Open,
+        MenuSound::Close,
         MenuSound::ModsOpen,
         MenuSound::ModsClose,
         MenuSound::ModColumn,
+        MenuSound::SelectCard,
+        MenuSound::Play,
+        MenuSound::HoldTick,
+        MenuSound::HoldDone,
+        MenuSound::Notify,
+        MenuSound::Warn,
+        MenuSound::Error,
+        MenuSound::Tally,
+        MenuSound::Rank,
+        MenuSound::Expand,
+        MenuSound::Collapse,
+        MenuSound::Random,
+        MenuSound::Grab,
+        MenuSound::Drop,
+        MenuSound::Shutter,
+        MenuSound::Denied,
+        MenuSound::Logo,
+        MenuSound::MenuPlay,
     ];
 
-    /// The skin sample names standing for it, in lookup order (ADR-0120).
+    /// Its place in [`MenuSound::ALL`].
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    /// Its name in the settings file (ADR-0255): never changes.
+    pub fn name(self) -> &'static str {
+        match self {
+            MenuSound::Hover => "hover",
+            MenuSound::Click => "click",
+            MenuSound::ClickSoft => "click-soft",
+            MenuSound::Enter => "enter",
+            MenuSound::Back => "back",
+            MenuSound::ToggleOn => "toggle-on",
+            MenuSound::ToggleOff => "toggle-off",
+            MenuSound::SliderStep => "slider-step",
+            MenuSound::Type => "type",
+            MenuSound::Erase => "erase",
+            MenuSound::Open => "open",
+            MenuSound::Close => "close",
+            MenuSound::ModsOpen => "mods-open",
+            MenuSound::ModsClose => "mods-close",
+            MenuSound::ModColumn => "mod-column",
+            MenuSound::SelectCard => "select-card",
+            MenuSound::Play => "play",
+            MenuSound::HoldTick => "hold-tick",
+            MenuSound::HoldDone => "hold-done",
+            MenuSound::Notify => "notify",
+            MenuSound::Warn => "warn",
+            MenuSound::Error => "error",
+            MenuSound::Tally => "tally",
+            MenuSound::Rank => "rank",
+            MenuSound::Expand => "expand",
+            MenuSound::Collapse => "collapse",
+            MenuSound::Random => "random",
+            MenuSound::Grab => "grab",
+            MenuSound::Drop => "drop",
+            MenuSound::Shutter => "shutter",
+            MenuSound::Denied => "denied",
+            MenuSound::Logo => "logo",
+            MenuSound::MenuPlay => "menu-play",
+        }
+    }
+
+    /// The file of SLAM's own sound.
+    fn file(self) -> &'static [u8] {
+        macro_rules! sound {
+            ($name:literal) => {
+                include_bytes!(concat!("../../../assets/sounds/", $name, ".ogg")).as_slice()
+            };
+        }
+        match self {
+            MenuSound::Hover => sound!("hover"),
+            MenuSound::Click => sound!("click"),
+            MenuSound::ClickSoft => sound!("click-soft"),
+            MenuSound::Enter => sound!("enter"),
+            MenuSound::Back => sound!("back"),
+            MenuSound::ToggleOn => sound!("toggle-on"),
+            MenuSound::ToggleOff => sound!("toggle-off"),
+            MenuSound::SliderStep => sound!("slider-step"),
+            MenuSound::Type => sound!("type"),
+            MenuSound::Erase => sound!("erase"),
+            MenuSound::Open => sound!("open"),
+            MenuSound::Close => sound!("close"),
+            MenuSound::ModsOpen => sound!("mods-open"),
+            MenuSound::ModsClose => sound!("mods-close"),
+            MenuSound::ModColumn => sound!("mod-column"),
+            MenuSound::SelectCard => sound!("select-card"),
+            MenuSound::Play => sound!("play"),
+            MenuSound::HoldTick => sound!("hold-tick"),
+            MenuSound::HoldDone => sound!("hold-done"),
+            MenuSound::Notify => sound!("notify"),
+            MenuSound::Warn => sound!("warn"),
+            MenuSound::Error => sound!("error"),
+            MenuSound::Tally => sound!("tally"),
+            MenuSound::Rank => sound!("rank"),
+            MenuSound::Expand => sound!("expand"),
+            MenuSound::Collapse => sound!("collapse"),
+            MenuSound::Random => sound!("random"),
+            MenuSound::Grab => sound!("grab"),
+            MenuSound::Drop => sound!("drop"),
+            MenuSound::Shutter => sound!("shutter"),
+            MenuSound::Denied => sound!("denied"),
+            MenuSound::Logo => sound!("logo"),
+            MenuSound::MenuPlay => sound!("menu-play"),
+        }
+    }
+
+    /// The sound called `name`.
+    pub fn from_name(name: &str) -> Option<MenuSound> {
+        MenuSound::ALL.into_iter().find(|s| s.name() == name)
+    }
+
+    /// The skin sample names standing for it, in lookup order; none: always SLAM's own.
     pub fn skin_names(self) -> &'static [&'static str] {
         match self {
             MenuSound::Hover | MenuSound::SliderStep => &["click-short"],
-            MenuSound::Click => &["click-short-confirm", "menuclick"],
-            MenuSound::Enter => &["menuhit"],
+            MenuSound::Click | MenuSound::ClickSoft => &["click-short-confirm", "menuclick"],
+            MenuSound::Enter | MenuSound::Play | MenuSound::Logo | MenuSound::MenuPlay => {
+                &["menuhit"]
+            }
             MenuSound::Back => &["menuback"],
             MenuSound::ToggleOn => &["check-on"],
             MenuSound::ToggleOff => &["check-off"],
             MenuSound::Type => &["key-press-1"],
             MenuSound::Erase => &["key-delete"],
+            MenuSound::Open
+            | MenuSound::Close
+            | MenuSound::HoldTick
+            | MenuSound::HoldDone
+            | MenuSound::Notify
+            | MenuSound::Warn
+            | MenuSound::Error
+            | MenuSound::Rank
+            | MenuSound::Collapse
+            | MenuSound::Grab
+            | MenuSound::Drop
+            | MenuSound::Denied => &[],
             MenuSound::ModsOpen => &["mod-select-overlay-pop-in"],
             MenuSound::ModsClose => &["mod-select-overlay-pop-out"],
             MenuSound::ModColumn => &["mod-column-pop-in"],
+            MenuSound::SelectCard => &["select-difficulty"],
+            MenuSound::Tally => &["score-tick"],
+            MenuSound::Expand => &["select-expand"],
+            MenuSound::Random => &["select-random"],
+            MenuSound::Shutter => &["shutter"],
         }
     }
 
-    /// Playback rate of the voice; `jitter` in 0 ..= 1 is a random draw. Lazer pitches the
-    /// column pop by `1.3 - progress * 0.3 + random 0.1` (here the progress is the middle).
-    pub fn voice_rate(self, jitter: f32) -> f64 {
-        match self {
-            MenuSound::ModColumn => f64::from(1.15 + 0.1 * jitter.clamp(0.0, 1.0)),
-            _ => 1.0,
-        }
-    }
-}
-
-/// SLAM's own sound for `sound` at `rate` Hz: interleaved stereo. Allocates: call it off
-/// the hot paths.
-pub fn render(sound: MenuSound, rate: u32) -> Vec<f32> {
-    let rate = rate.max(1) as f32;
-    let (length_s, mut voice): (f32, Box<dyn FnMut(f32) -> f32>) = match sound {
-        MenuSound::Hover => (0.03, click(2_200.0, 0.006, 0.5)),
-        MenuSound::SliderStep => (0.025, click(1_700.0, 0.005, 0.4)),
-        MenuSound::Click => (0.06, click(1_300.0, 0.012, 1.0)),
-        MenuSound::Type => (0.025, click(2_600.0, 0.005, 0.6)),
-        MenuSound::Erase => (0.035, click(1_500.0, 0.007, 0.6)),
-        MenuSound::Enter => (0.32, enter(rate)),
-        MenuSound::Back => (0.15, glide(520.0, 330.0, 0.15, 0.05)),
-        MenuSound::ToggleOn => (0.09, blip([660.0, 990.0])),
-        MenuSound::ToggleOff => (0.09, blip([880.0, 550.0])),
-        MenuSound::ModsOpen => (0.2, glide(380.0, 640.0, 0.2, 0.09)),
-        MenuSound::ModsClose => (0.16, glide(600.0, 380.0, 0.16, 0.06)),
-        MenuSound::ModColumn => (0.05, click(1_900.0, 0.01, 0.7)),
-    };
-    let frames = (length_s * rate) as usize;
-    let fade = ((FADE_OUT_S * rate) as usize).clamp(1, frames.max(1));
-    let mut mono: Vec<f32> = (0..frames)
-        .map(|i| {
-            let t = i as f32 / rate;
-            let tail = frames - 1 - i;
-            let fade = if tail < fade {
-                tail as f32 / fade as f32
-            } else {
-                1.0
-            };
-            voice(t) * fade
+    /// How specific an answer to an action it is: of several in one tick only the highest
+    /// is heard (ADR-0254). `None`: it answers nothing and is heard along with the rest.
+    pub const fn rank(self) -> Option<u8> {
+        Some(match self {
+            MenuSound::HoldDone => 9,
+            MenuSound::Play | MenuSound::MenuPlay | MenuSound::Logo | MenuSound::Random => 8,
+            MenuSound::Denied => 7,
+            MenuSound::ToggleOn | MenuSound::ToggleOff => 6,
+            MenuSound::ModsOpen
+            | MenuSound::ModsClose
+            | MenuSound::Enter
+            | MenuSound::Back
+            | MenuSound::Open
+            | MenuSound::Close => 5,
+            // Typing filters the list, which may move the selection too.
+            MenuSound::Click | MenuSound::Type | MenuSound::Erase => 4,
+            MenuSound::SelectCard
+            | MenuSound::Expand
+            | MenuSound::Collapse
+            | MenuSound::Grab
+            | MenuSound::Drop => 3,
+            MenuSound::SliderStep => 2,
+            MenuSound::ClickSoft => 1,
+            MenuSound::Hover => 0,
+            MenuSound::ModColumn
+            | MenuSound::HoldTick
+            | MenuSound::Notify
+            | MenuSound::Warn
+            | MenuSound::Error
+            | MenuSound::Tally
+            | MenuSound::Rank
+            | MenuSound::Shutter => return None,
         })
-        .collect();
-    // Remove any DC offset, then normalise to PEAK; the ends stay at zero.
-    if !mono.is_empty() {
-        let mean = mono.iter().sum::<f32>() / mono.len() as f32;
-        let last = mono.len() - 1;
-        for (i, v) in mono.iter_mut().enumerate() {
-            if i != 0 && i != last {
-                *v -= mean;
-            }
+    }
+
+    /// The least time between two of it: moving along a list, dragging a slider.
+    pub const fn repeat_ns(self) -> u64 {
+        match self {
+            MenuSound::Hover => 50_000_000,
+            MenuSound::SliderStep | MenuSound::Tally => 30_000_000,
+            MenuSound::Type | MenuSound::Erase => 20_000_000,
+            // Every sound needs a moment to be heard: started again each tick, it is cut
+            // off by the mixer before its attack ends and only silence is left.
+            _ => 40_000_000,
         }
     }
-    let peak = mono.iter().fold(0.0_f32, |p, v| p.max(v.abs()));
-    let gain = if peak > 0.0 { PEAK / peak } else { 0.0 };
-    let mut data = Vec::with_capacity(frames * CHANNELS);
-    for v in mono {
-        let v = v * gain;
-        data.extend([v, v]);
-    }
-    data
-}
 
-/// Every sound rendered into a [`Sample`], in [`MenuSound::ALL`] order.
-pub fn render_all(rate: u32) -> [Arc<Sample>; 12] {
-    MenuSound::ALL.map(|sound| {
-        let data = render(sound, rate);
-        Arc::new(
-            Sample::from_interleaved(data, rate, CHANNELS as u16)
-                .expect("a rendered menu sound is a valid sample"),
-        )
-    })
-}
-
-/// White noise in -1 ..= 1 (xorshift32).
-struct Noise(u32);
-
-impl Noise {
-    fn new(seed: u32) -> Noise {
-        Noise(seed | 1)
-    }
-
-    fn next(&mut self) -> f32 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.0 = x;
-        (x >> 8) as f32 / ((1 << 23) as f32) - 1.0
+    /// Playback rate of the voice: `at` in 0 ..= 1 is how far the slider or the hold is,
+    /// `jitter` in 0 ..= 1 a random draw that keeps repeats from sounding mechanical.
+    pub fn voice_rate(self, at: f32, jitter: f32) -> f64 {
+        let at = at.clamp(0.0, 1.0);
+        let spread = jitter.clamp(0.0, 1.0) * 2.0 - 1.0;
+        f64::from(match self {
+            MenuSound::SliderStep => 0.9 + 0.35 * at + 0.01 * spread,
+            MenuSound::HoldTick => 0.9 + 0.5 * at,
+            MenuSound::Hover | MenuSound::Type | MenuSound::Erase | MenuSound::Tally => {
+                1.0 + 0.02 * spread
+            }
+            MenuSound::Click | MenuSound::ClickSoft | MenuSound::SelectCard => 1.0 + 0.01 * spread,
+            _ => 1.0,
+        })
     }
 }
 
-/// Attack then exponential decay with time constant `decay_s`.
-fn envelope(t: f32, decay_s: f32) -> f32 {
-    (t / ATTACK_S).min(1.0) * (-t / decay_s).exp()
-}
-
-/// A triangle wave of phase `p` (cycles), in -1 ..= 1.
-fn triangle(p: f32) -> f32 {
-    4.0 * (p.fract() - 0.5).abs() - 1.0
-}
-
-/// A short tick: a sine with a touch of triangle at `freq` Hz plus a puff of noise
-/// (differenced, so bright and DC-free), decaying in `decay_s`; `weight` scales the noise.
-fn click(freq: f32, decay_s: f32, weight: f32) -> Box<dyn FnMut(f32) -> f32> {
-    let mut noise = Noise::new(NOISE_SEED);
-    let mut prev = 0.0_f32;
-    Box::new(move |t| {
-        let white = noise.next();
-        let hiss = white - prev;
-        prev = white;
-        let tone = 0.8 * (TAU * freq * t).sin() + 0.2 * triangle(freq * t);
-        envelope(t, decay_s) * tone + 0.12 * weight * envelope(t, decay_s * 0.4) * hiss
-    })
-}
-
-/// A tone gliding from `from` to `to` Hz over `length_s`, decaying in `decay_s`.
-fn glide(from: f32, to: f32, length_s: f32, decay_s: f32) -> Box<dyn FnMut(f32) -> f32> {
-    let mut phase = 0.0_f32;
-    let mut last_t = 0.0_f32;
-    Box::new(move |t| {
-        let p = (t / length_s).clamp(0.0, 1.0);
-        let freq = from + (to - from) * p;
-        phase = (phase + freq * (t - last_t)).fract();
-        last_t = t;
-        envelope(t, decay_s) * (0.85 * (TAU * phase).sin() + 0.15 * triangle(phase))
-    })
-}
-
-/// A two-note blip: the first note, then the second from the middle on.
-fn blip(notes: [f32; 2]) -> Box<dyn FnMut(f32) -> f32> {
-    const SECOND_AT_S: f32 = 0.042;
-    Box::new(move |t| {
-        let first = envelope(t, 0.02) * (TAU * notes[0] * t).sin();
-        let u = t - SECOND_AT_S;
-        let second = if u > 0.0 {
-            envelope(u, 0.03) * (TAU * notes[1] * u).sin()
-        } else {
-            0.0
-        };
-        first * 0.8 + second
-    })
-}
-
-/// The step deeper: a gentle rising tone with a soft swell of low-passed noise.
-fn enter(rate: f32) -> Box<dyn FnMut(f32) -> f32> {
-    const LENGTH_S: f32 = 0.32;
-    let mut noise = Noise::new(NOISE_SEED);
-    let mut low = 0.0_f32;
-    let mut phase = 0.0_f32;
-    let mut last_t = 0.0_f32;
-    Box::new(move |t| {
-        let p = (t / LENGTH_S).clamp(0.0, 1.0);
-        let freq = 330.0 * (1.5_f32).powf(p);
-        phase = (phase + freq * (t - last_t)).fract();
-        last_t = t;
-        let tone = (0.85 * (TAU * phase).sin() + 0.15 * triangle(phase)) * envelope(t, 0.12);
-        let k = 1.0 - (-TAU * 1_800.0 / rate).exp();
-        low += k * (noise.next() - low);
-        // The swell peaks around a third of the way and dies away.
-        let swell = (p / 0.35).min(1.0) * (-(t - 0.1).max(0.0) / 0.08).exp();
-        tone + 0.9 * swell * low
-    })
+/// SLAM's own sound for `sound` at `rate` Hz, in stereo. Decodes: call it off the hot paths.
+pub fn load(sound: MenuSound, rate: u32) -> Result<Sample, SampleError> {
+    let sample = Sample::load(sound.file(), Some("ogg"), rate, 2)?;
+    let data = sample.data().iter().map(|v| v * LEVEL).collect();
+    Sample::from_interleaved(data, rate, 2)
 }
 
 #[cfg(test)]
@@ -252,126 +321,57 @@ mod tests {
 
     const RATE: u32 = 48_000;
 
-    fn seconds(sound: MenuSound, rate: u32) -> f32 {
-        (render(sound, rate).len() / CHANNELS) as f32 / rate as f32
+    fn seconds(sound: MenuSound) -> f32 {
+        load(sound, RATE).unwrap().frames() as f32 / RATE as f32
+    }
+
+    fn peak(sound: MenuSound) -> f32 {
+        let sample = load(sound, RATE).unwrap();
+        sample.data().iter().fold(0.0_f32, |p, v| p.max(v.abs()))
     }
 
     #[test]
-    fn every_sound_is_non_empty_stereo_finite_and_quiet() {
+    fn all_lists_the_sounds_in_order_with_names_of_their_own() {
+        for (i, sound) in MenuSound::ALL.into_iter().enumerate() {
+            assert_eq!(sound.index(), i);
+            assert_eq!(MenuSound::from_name(sound.name()), Some(sound));
+        }
+        assert_eq!(MenuSound::from_name("harp"), None);
+    }
+
+    #[test]
+    fn every_sound_loads_at_any_rate_starts_at_once_and_ends_in_silence() {
         for rate in [44_100, 48_000] {
             for sound in MenuSound::ALL {
-                let data = render(sound, rate);
-                assert!(!data.is_empty(), "{sound:?}");
-                assert_eq!(data.len() % CHANNELS, 0);
-                assert!(data.iter().all(|v| v.is_finite()), "{sound:?}");
-                let peak = data.iter().fold(0.0_f32, |p, v| p.max(v.abs()));
-                assert!(peak <= 0.3 && peak > 0.05, "{sound:?} {peak}");
-                // Both ears carry the same signal.
-                assert!(data.chunks(2).all(|f| f[0] == f[1]));
+                let sample = load(sound, rate).unwrap();
+                let data = sample.data();
+                let top = data.iter().fold(0.0_f32, |p, v| p.max(v.abs()));
+                assert!((0.05..=0.6).contains(&top), "{sound:?} {top}");
+                // Under way within 40 ms of the press, the whooshes that swell too.
+                let early = &data[..rate as usize * 40 / 1_000 * 2];
+                assert!(early.iter().any(|v| v.abs() > 0.08 * top), "{sound:?}");
+                let end = &data[data.len() - 8..];
+                assert!(end.iter().all(|v| v.abs() < 0.02 * top), "{sound:?}");
             }
         }
     }
 
     #[test]
-    fn durations_are_in_range() {
-        let ranges = [
-            (MenuSound::Hover, 0.025, 0.040),
-            (MenuSound::SliderStep, 0.025, 0.040),
-            (MenuSound::Type, 0.02, 0.03),
-            (MenuSound::Erase, 0.03, 0.04),
-            (MenuSound::Click, 0.05, 0.07),
-            (MenuSound::Enter, 0.25, 0.40),
-            (MenuSound::Back, 0.13, 0.17),
-            (MenuSound::ToggleOn, 0.08, 0.10),
-            (MenuSound::ToggleOff, 0.08, 0.10),
-            (MenuSound::ModsOpen, 0.18, 0.22),
-            (MenuSound::ModsClose, 0.14, 0.18),
-            (MenuSound::ModColumn, 0.04, 0.06),
-        ];
-        for rate in [44_100, 48_000] {
-            for (sound, min, max) in ranges {
-                let s = seconds(sound, rate);
-                assert!(s >= min - 0.001 && s <= max + 0.001, "{sound:?} {s}");
-            }
+    fn frequent_sounds_are_short_and_quieter_than_a_press() {
+        for sound in [MenuSound::Hover, MenuSound::SliderStep, MenuSound::Tally] {
+            assert!(seconds(sound) <= 0.1, "{sound:?}");
+            assert!(peak(sound) < peak(MenuSound::ClickSoft), "{sound:?}");
         }
+        assert!(peak(MenuSound::Close) < peak(MenuSound::Open));
     }
 
     #[test]
-    fn starts_and_ends_at_zero() {
-        for sound in MenuSound::ALL {
-            let data = render(sound, RATE);
-            assert!(data[0].abs() < 1e-3 && data[1].abs() < 1e-3, "{sound:?}");
-            let n = data.len();
-            assert!(
-                data[n - 2].abs() < 1e-3 && data[n - 1].abs() < 1e-3,
-                "{sound:?}"
-            );
+    fn the_pitch_follows_the_slider_and_the_hold() {
+        for sound in [MenuSound::SliderStep, MenuSound::HoldTick] {
+            assert!(sound.voice_rate(1.0, 0.5) > sound.voice_rate(0.0, 0.5));
         }
-    }
-
-    #[test]
-    fn has_no_dc_offset() {
-        for sound in MenuSound::ALL {
-            let data = render(sound, RATE);
-            let mean = data.iter().sum::<f32>() / data.len() as f32;
-            assert!(mean.abs() < 0.01, "{sound:?} {mean}");
-        }
-    }
-
-    #[test]
-    fn is_deterministic() {
-        for sound in MenuSound::ALL {
-            assert_eq!(render(sound, RATE), render(sound, RATE), "{sound:?}");
-        }
-    }
-
-    #[test]
-    fn enter_is_longest_and_hover_shorter_than_click() {
-        let enter = seconds(MenuSound::Enter, RATE);
-        for sound in MenuSound::ALL {
-            assert!(seconds(sound, RATE) <= enter, "{sound:?}");
-        }
-        assert!(seconds(MenuSound::Hover, RATE) < seconds(MenuSound::Click, RATE));
-    }
-
-    #[test]
-    fn skin_names_follow_the_adr() {
-        assert_eq!(MenuSound::Hover.skin_names(), ["click-short"]);
-        assert_eq!(
-            MenuSound::Click.skin_names(),
-            ["click-short-confirm", "menuclick"]
-        );
-        assert_eq!(MenuSound::Enter.skin_names(), ["menuhit"]);
-        assert_eq!(MenuSound::Back.skin_names(), ["menuback"]);
-        assert_eq!(MenuSound::ToggleOn.skin_names(), ["check-on"]);
-        assert_eq!(MenuSound::ToggleOff.skin_names(), ["check-off"]);
-        assert_eq!(MenuSound::SliderStep.skin_names(), ["click-short"]);
-        assert_eq!(
-            MenuSound::ModsOpen.skin_names(),
-            ["mod-select-overlay-pop-in"]
-        );
-        assert_eq!(
-            MenuSound::ModsClose.skin_names(),
-            ["mod-select-overlay-pop-out"]
-        );
-        assert_eq!(MenuSound::ModColumn.skin_names(), ["mod-column-pop-in"]);
-    }
-
-    #[test]
-    fn the_column_pop_is_pitched_up_with_a_random_spread() {
-        let low = MenuSound::ModColumn.voice_rate(0.0);
-        let high = MenuSound::ModColumn.voice_rate(1.0);
-        assert!(low >= 1.15 - 1e-6 && high <= 1.25 + 1e-6 && high > low);
-        assert_eq!(MenuSound::Click.voice_rate(0.7), 1.0);
-    }
-
-    #[test]
-    fn render_all_builds_samples_in_order() {
-        let all = render_all(RATE);
-        for (sound, sample) in MenuSound::ALL.into_iter().zip(&all) {
-            assert_eq!(sample.data(), render(sound, RATE).as_slice());
-            assert_eq!(sample.channels(), 2);
-            assert_eq!(sample.sample_rate(), RATE);
-        }
+        assert_eq!(MenuSound::Enter.voice_rate(1.0, 1.0), 1.0);
+        let spread = MenuSound::Click.voice_rate(0.0, 1.0) - MenuSound::Click.voice_rate(0.0, 0.0);
+        assert!(spread > 0.0 && spread < 0.03);
     }
 }

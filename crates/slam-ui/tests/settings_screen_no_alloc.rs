@@ -12,8 +12,8 @@ use slam_testkit::assert_no_alloc;
 use slam_text::{FontRegistry, GlyphAtlasConfig, glyph_atlas};
 use slam_ui::screen::Pose;
 use slam_ui::settings_screen::{
-    KeyLabels, KeyValue, MAX_ROWS, MouseKey, RowKind, RowLabels, RowSpec, SettingsAction,
-    SettingsInput, SettingsLabels, SettingsLayout, SettingsScreen, SettingsView,
+    KeyLabels, KeyValue, MAX_ROWS, MouseKey, RowKind, RowLabels, RowSpec, SOUNDS_SECTION,
+    SettingsAction, SettingsInput, SettingsLabels, SettingsLayout, SettingsScreen, SettingsView,
 };
 use slam_ui::theme::Theme;
 use slam_ui::widgets::BadgeKind;
@@ -138,6 +138,9 @@ fn labels() -> SettingsLabels {
             tablet_title: "Tablet".into(),
             tablet_path: "Settings > Input".into(),
             tablet_placeholder: "Search tablet".into(),
+            sounds_title: "Sounds".into(),
+            sounds_subtitle: "Settings > Audio".into(),
+            sounds_search_placeholder: "Search sounds".into(),
             ..KeyLabels::default()
         },
     }
@@ -1555,4 +1558,107 @@ fn the_changed_dots_and_the_reset_button_run_without_allocating() {
         }
     });
     assert!(shapes.len() >= 3);
+}
+
+/// Sound headers in two cards and the guest rows under the open one: opening, switching,
+/// closing and drawing them stay off the allocator (ADR-0255).
+#[test]
+fn sound_headers_and_their_guests_run_without_allocating() {
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let limits = Limits {
+        max_texture_size: 4096,
+        max_uniform_block_size: 16384,
+        max_uniform_buffer_slots: 12,
+        max_texture_slots: 16,
+    };
+    let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(limits)).unwrap();
+    let theme = Theme::default();
+    let row = |group, kind| RowSpec {
+        section: SOUNDS_SECTION,
+        kind,
+        restart_required: false,
+        group,
+    };
+    let sound = RowKind::Sound { on: true };
+    let specs = [
+        row(0, sound),
+        row(1, sound),
+        row(2, RowKind::Toggle { value: false }),
+        row(2, RowKind::Hold),
+    ];
+    let text = |label: &str| RowLabels {
+        label: label.into(),
+        dynamic_label: true,
+        ..RowLabels::default()
+    };
+    let labels = SettingsLabels {
+        rows: ["Hover", "Press", "Volume", "Reset"].map(text).to_vec(),
+        ..labels()
+    };
+    let mut screen = SettingsScreen::new(&specs, 3);
+    screen.set_guests(2, 2);
+    screen.open_page_at(SOUNDS_SECTION);
+    screen.set_changed(0, true);
+    screen.set_dynamic_labels(Arc::from([
+        Box::from("Hover\nSLAM\n2 of 2"),
+        Box::from("Press\nSLAM"),
+    ]));
+    let mut view = SettingsView::new(registry, theme, &specs, &labels);
+    let white = AtlasRegion {
+        texture: TextureId(0),
+        origin: Origin::new(0, 0),
+        size: Extent::new(1, 1),
+        uv: UvRect {
+            u0: 0.0,
+            v0: 0.0,
+            u1: 1.0,
+            v1: 1.0,
+        },
+    };
+    let (mut shapes, mut text) = (
+        ShapeBatch::with_capacity(512),
+        SpriteBatch::with_capacity(2048),
+    );
+    let pose = Pose {
+        opacity: 1.0,
+        offset: 0.0,
+        scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
+    };
+    let layout = SettingsLayout::new(1280.0, 720.0, &theme);
+    let mut now = 0_u64;
+    let mut cycle = |screen: &mut SettingsScreen, glyphs: &mut _| {
+        for open in [Some((0, true)), Some((1, true)), Some((1, false)), None] {
+            if let Some((row, open)) = open {
+                screen.set_filter_expanded(row, open);
+            }
+            for _ in 0..3 {
+                now += 137_000_000;
+                std::hint::black_box(screen.tick(now, &layout));
+                screen.input(SettingsInput::Down, &layout);
+                screen.input(SettingsInput::PointerMove { x: 640.0, y: 300.0 }, &layout);
+                shapes.clear();
+                text.clear();
+                view.push(
+                    &mut shapes,
+                    &mut text,
+                    glyphs,
+                    1280.0,
+                    720.0,
+                    &screen.snapshot(),
+                    pose,
+                    white,
+                    now,
+                );
+            }
+        }
+    };
+    for _ in 0..2 {
+        cycle(&mut screen, &mut glyphs);
+    }
+    assert_no_alloc(|| {
+        for _ in 0..5 {
+            cycle(&mut screen, &mut glyphs);
+        }
+    });
 }

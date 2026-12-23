@@ -987,6 +987,22 @@ impl Results {
         self.detail.as_ref()
     }
 
+    /// How long the entrance runs at `now_ns`: `None` before it starts, for a saved score
+    /// (its numbers do not count up) and `u64::MAX` once a press skipped it.
+    pub fn entrance_at(&self, now_ns: u64) -> Option<u64> {
+        let since = self.since_ns.filter(|_| !self.viewed)?;
+        Some(if self.skipped {
+            u64::MAX
+        } else {
+            now_ns.saturating_sub(since)
+        })
+    }
+
+    /// When a button of the bar was last pressed.
+    pub fn bar_pressed_at(&self) -> Option<u64> {
+        self.bar_pressed.map(|(_, at)| at)
+    }
+
     /// Whether the miss browser is open.
     pub fn browsing(&self) -> bool {
         self.browser.is_some_and(|b| b.closing_since.is_none())

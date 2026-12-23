@@ -147,6 +147,7 @@ impl ShellState {
         let AppScreen::SkinBuilder(builder) = self.stack.top_mut() else {
             return;
         };
+        self.ui_sounds.push(crate::menu_sounds::MenuSound::Type);
         for c in text.chars() {
             let _ = builder.input(SettingsInput::Type(c), &layout, now_ns);
         }
@@ -160,10 +161,15 @@ impl ShellState {
                 return Some(Nav::Pop);
             }
             BuilderEvent::SelectProfile(i) => {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
                 Request::Select(self.builder.state.profiles.get(i)?.clone())
             }
-            BuilderEvent::SaveAsSkin => Request::SaveAsSkin,
+            BuilderEvent::SaveAsSkin => {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                Request::SaveAsSkin
+            }
             BuilderEvent::NewProfile => {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
                 let stem = self.localizer.as_ref().map_or_else(
                     || "Profile".to_owned(),
                     |l| l.format("skin-builder-default-name", None).into_owned(),
@@ -173,8 +179,14 @@ impl ShellState {
                     base: self.settings.skin.name.clone(),
                 }
             }
-            BuilderEvent::Rename(name) => Request::Rename(name),
-            BuilderEvent::DeleteProfile => Request::Delete,
+            BuilderEvent::Rename(name) => {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                Request::Rename(name)
+            }
+            BuilderEvent::DeleteProfile => {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::HoldDone);
+                Request::Delete
+            }
             BuilderEvent::ElementShown(id) => {
                 self.builder.shown = Some(id);
                 self.retire_previews(true, true);

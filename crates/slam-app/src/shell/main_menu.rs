@@ -8,6 +8,7 @@ impl ShellState {
     pub(super) fn act_on_main_menu(&mut self, action: MenuAction, now_ns: u64) -> Navigated {
         match action {
             MenuAction::Play => {
+                self.ui_play_pressed = true;
                 // It opens on what the menu plays, which plays on, as in lazer.
                 if let Some(playing) = self.menu_track {
                     self.song_select.select(playing);

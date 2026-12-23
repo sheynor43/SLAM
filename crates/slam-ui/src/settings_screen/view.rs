@@ -282,6 +282,10 @@ pub struct KeyLabels {
     pub design_title: String,
     pub design_subtitle: String,
     pub design_placeholder: String,
+    /// The same three texts of the sounds page.
+    pub sounds_title: String,
+    pub sounds_subtitle: String,
+    pub sounds_search_placeholder: String,
 }
 
 /// The screen's localised texts, already formatted.
@@ -316,6 +320,59 @@ pub struct SettingsLabels {
     /// "save", "Esc", "cancel").
     pub rename_hints: Vec<String>,
     pub keys: KeyLabels,
+}
+
+/// The rows below `rows` in the order they stand in the list.
+fn in_order(snapshot: &SettingsSnapshot, rows: usize) -> impl Iterator<Item = usize> + '_ {
+    snapshot.order[..snapshot.len.min(MAX_ROWS)]
+        .iter()
+        .map(|row| usize::from(*row))
+        .filter(move |row| *row < rows)
+}
+
+/// The tint under the open sound's header at `slot` and the `below` cells of its settings,
+/// with the accent line beside the settings.
+fn push_sound_plate(
+    shapes: &mut ShapeBatch,
+    white: AtlasRegion,
+    theme: &Theme,
+    layout: &SettingsLayout,
+    slot: usize,
+    below: f32,
+    opacity: f32,
+) {
+    let scale = layout.scale;
+    let row = layout.row_cells(slot, FILTER_CELLS);
+    let inset = layout.card_pad() / 2.0;
+    let head = Rect {
+        x: row.x + inset,
+        width: (row.width - 2.0 * inset).max(0.0),
+        ..row
+    };
+    let plate = Rect {
+        height: head.height + below * layout.cell(),
+        ..head
+    };
+    let mut fill = |rect: &Rect, alpha: f32, radius: f32| {
+        draw(
+            shapes,
+            white,
+            rect,
+            faded(theme.accent, alpha * opacity),
+            Look::Radius(radius),
+            theme,
+            scale,
+        );
+    };
+    fill(&plate, 0.08, SETTINGS_TILE_RADIUS);
+    fill(&head, 0.08, SETTINGS_TILE_RADIUS);
+    let bar = Rect {
+        x: plate.x,
+        y: head.y + head.height,
+        width: ROW_BAR * scale,
+        height: (plate.height - head.height - layout.cell()).max(0.0),
+    };
+    fill(&bar, 1.0, ROW_BAR / 2.0);
 }
 
 /// The boxes of the parts of one row (see [`SettingsView::row_boxes`]).
@@ -579,6 +636,12 @@ impl KeyLines {
                     &labels.design_title,
                     &labels.design_subtitle,
                     &labels.design_placeholder,
+                ]
+                .map(|text| Line::new(text)),
+                [
+                    &labels.sounds_title,
+                    &labels.sounds_subtitle,
+                    &labels.sounds_search_placeholder,
                 ]
                 .map(|text| Line::new(text)),
             ],
@@ -1427,13 +1490,12 @@ impl SettingsView {
                             &row,
                         ))
                     }
-                    RowKind::Filter { .. } => RowView::Tablet(TabletView::new(
-                        TabletKind::Filter,
-                        FILTER_CELLS,
-                        0,
-                        theme,
-                        &row,
-                    )),
+                    RowKind::Filter { .. } | RowKind::Sound { .. } => {
+                        let mut view =
+                            TabletView::new(TabletKind::Filter, FILTER_CELLS, 0, theme, &row);
+                        view.play = matches!(spec.kind, RowKind::Sound { .. });
+                        RowView::Tablet(view)
+                    }
                     RowKind::Chip { .. } => RowView::Tablet(TabletView::new(
                         TabletKind::Chip,
                         CHIP_CELLS,
@@ -3709,7 +3771,7 @@ impl SettingsView {
                 continue;
             };
             // The heading rises and fades in with the first card under it.
-            let first_card = (0..snapshot.len.min(self.meta.len()))
+            let first_card = in_order(snapshot, self.meta.len())
                 .filter(|i| !snapshot.hidden[*i] && snapshot.edges[*i] & EDGE_FIRST != 0)
                 .enumerate()
                 .filter(|(_, i)| usize::from(snapshot.slots[*i]) > slot)
@@ -3770,7 +3832,7 @@ impl SettingsView {
         let mut card_n = 0_usize;
         // The rise starts with the first group in view and goes down the list: each group's
         // place in that order, 0 for those out of view.
-        for i in 0..snapshot.len.min(self.meta.len()) {
+        for i in in_order(snapshot, self.meta.len()) {
             any |= !snapshot.hidden[i];
             if snapshot.hidden[i] {
                 continue;
@@ -3890,7 +3952,7 @@ impl SettingsView {
         let mut row_card = 0_usize;
         let press = Self::pin_press(snapshot, now_ns, &theme).filter(|_| !ghost);
         let mut pressed_text = None;
-        for i in 0..snapshot.len.min(self.meta.len()) {
+        for i in in_order(snapshot, self.meta.len()) {
             apply_pin_feedback(shapes, text, pressed_text.take());
             let slot = usize::from(snapshot.slots[i]);
             if snapshot.hidden[i] {
@@ -3903,6 +3965,30 @@ impl SettingsView {
             let (arrive_dy, arrive_alpha) = arrive(i);
             let layout = &layout.lifted(dy + arrive_dy + self.shift[i]);
             let opacity = opacity * alpha * arrive_alpha;
+            // The open sound's header and settings stand on one plate. Drawn before the
+            // header is culled: its settings may still be in view.
+            if let RowView::Tablet(t) = &self.views[i]
+                && t.play
+                && snapshot.subs[i] == 1
+                && snapshot.fold[i] > 0
+            {
+                let open = t
+                    .expand
+                    .at(now_ns, Theme::ns(theme.row_fade_ms), ease_out_cubic);
+                push_sound_plate(
+                    shapes,
+                    white,
+                    &theme,
+                    layout,
+                    slot,
+                    f32::from(snapshot.fold[i]) * open,
+                    opacity * open,
+                );
+            }
+            let (first_guest, guests) = snapshot.guests;
+            let guest = (first_guest..first_guest + guests).contains(&(i as u16));
+            let nested = guest.then(|| layout.nested());
+            let layout = nested.as_ref().unwrap_or(layout);
             let hinted = self.hint_shown(snapshot, i);
             let grow = snapshot.grow[i];
             let renaming = snapshot.rename.is_some_and(|r| r.row == i);
@@ -4007,6 +4093,15 @@ impl SettingsView {
                 opacity
             };
             if let RowView::Tablet(view) = &mut self.views[i] {
+                if view.play {
+                    let changed = f32::from(u8::from(snapshot.changed[i]));
+                    view.dot = if ghost {
+                        changed
+                    } else {
+                        self.dots[i].aim(changed, now_ns, dot_ns, ease_out_cubic);
+                        self.dots[i].at(now_ns, dot_ns, ease_out_cubic)
+                    };
+                }
                 let opacity = if view.kind == TabletKind::Unsaved {
                     opacity
                         * view
@@ -4522,7 +4617,7 @@ impl SettingsView {
         // The first slot of each group and whether it is in view.
         let mut groups = [(0_u16, false); MAX_ROWS];
         let (mut count, mut first) = (0_usize, 0_usize);
-        for i in 0..snapshot.len.min(self.meta.len()) {
+        for i in in_order(snapshot, self.meta.len()) {
             if snapshot.hidden[i] {
                 continue;
             }
@@ -4653,7 +4748,7 @@ impl SettingsView {
         let mut acc = 0.0_f32;
         let mut child_acc = 0.0_f32;
         let rows = snapshot.len.min(self.views.len()).min(self.shift.len());
-        for i in 0..rows {
+        for i in in_order(snapshot, rows) {
             let mut mine = acc;
             if let RowView::Tablet(t) = &mut self.views[i] {
                 match t.kind {
@@ -4808,9 +4903,13 @@ impl SettingsView {
     /// How open the filter whose settings row `i` is shows: 0 to 1.
     fn filter_open(&self, snapshot: &SettingsSnapshot, i: usize, now_ns: u64) -> f32 {
         let ns = Theme::ns(self.theme.row_fade_ms);
-        (0..i)
-            .rev()
-            .find(|j| snapshot.subs[*j] == 1)
+        let mut header = None;
+        for j in in_order(snapshot, self.views.len()).take_while(|j| *j != i) {
+            if snapshot.subs[j] == 1 {
+                header = Some(j);
+            }
+        }
+        header
             .and_then(|j| match &self.views[j] {
                 RowView::Tablet(t) => Some(t.expand.at(now_ns, ns, ease_out_cubic)),
                 _ => None,

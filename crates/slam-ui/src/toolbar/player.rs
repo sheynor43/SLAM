@@ -272,6 +272,19 @@ impl Toolbar {
         self.queue_open
     }
 
+    /// How far the held delete of a playlist is at `now_ns`, 0 to 1.
+    pub fn hold_progress(&self, now_ns: u64) -> f32 {
+        match &self.panel.frame.hold {
+            Some((_, hold)) if hold.is_held() => hold.progress(now_ns),
+            _ => 0.0,
+        }
+    }
+
+    /// Whether a row of the queue is being dragged.
+    pub fn dragging(&self) -> bool {
+        self.panel.frame.drag.is_some()
+    }
+
     /// Opens the player's popup; the pin popup closes.
     pub fn show_player(&mut self, now_ns: u64) {
         self.popup = None;

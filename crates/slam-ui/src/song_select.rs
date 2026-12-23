@@ -2149,6 +2149,16 @@ impl SongSelect {
     }
 
     /// The filter row's state.
+    /// The row of the list under the pointer.
+    pub fn hovered(&self) -> Option<Row> {
+        self.hovered
+    }
+
+    /// Changes with every random pick ([`FooterButton::Random`]).
+    pub fn random_state(&self) -> u64 {
+        self.random
+    }
+
     pub fn filter_bar(&self) -> &FilterBar {
         &self.filters
     }

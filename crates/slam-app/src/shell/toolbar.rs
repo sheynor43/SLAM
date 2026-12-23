@@ -4,7 +4,7 @@
 //! A popup edits a copy of the settings, as the settings panel does, and commits it when it
 //! closes: live settings follow the popup's changes, and the file is saved once.
 
-use slam_ui::settings_screen::{RowValue, route_value};
+use slam_ui::settings_screen::route_value;
 use slam_ui::toolbar::{
     MAX_PINS, NowPlayingFrame, NowPlayingText, OpenPlaylist, PinnedStyle, PlayerAction,
     PlayerSnapshot, PlaylistRow, QueueRow, Target, ToolbarEvent, ToolbarFrame, ToolbarLayout,
@@ -623,7 +623,10 @@ impl ShellState {
                 self.music_commands.play_pause = !self.music_commands.play_pause;
                 self.ui_sounds.push(MenuSound::Click);
             }
-            PlayerAction::Seek(share) => self.music_commands.seek = Some(share),
+            PlayerAction::Seek(share) => {
+                self.ui_sounds.push_at(MenuSound::SliderStep, share);
+                self.music_commands.seek = Some(share);
+            }
             PlayerAction::ToggleShuffle => {
                 let shuffle = !self.live_settings().general.player_shuffle;
                 self.edit_player_settings(|g| g.player_shuffle = shuffle);
@@ -665,6 +668,7 @@ impl ShellState {
                 }
             }
             PlayerAction::PlaylistDelete(i) => {
+                self.ui_sounds.push(MenuSound::HoldDone);
                 self.player_command(PlayerCommand::PlaylistDelete(usize::from(i)));
             }
             PlayerAction::PlaylistAddSelected(i) => {
@@ -931,7 +935,10 @@ impl ShellState {
                     self.toolbar_event(ToolbarEvent::Changed { row, value }, now_ns);
                 }
             }
-            ToolbarEvent::StepPin { pin, increase } => self.step_pin(pin, increase, now_ns),
+            ToolbarEvent::StepPin { pin, increase } => {
+                self.ui_sounds.push(MenuSound::SliderStep);
+                self.step_pin(pin, increase, now_ns);
+            }
             ToolbarEvent::ClosePopup => self.close_popup(),
             ToolbarEvent::OpenPlayer => {
                 self.close_popup();
@@ -940,12 +947,7 @@ impl ShellState {
             ToolbarEvent::ClosePlayer => {}
             ToolbarEvent::Player(action) => self.player_action(action, now_ns),
             ToolbarEvent::Changed { row, value } => {
-                self.ui_sounds.push(match value {
-                    RowValue::Toggle(true) => MenuSound::ToggleOn,
-                    RowValue::Toggle(false) => MenuSound::ToggleOff,
-                    RowValue::Slider(_) => MenuSound::SliderStep,
-                    RowValue::Choice(_) => MenuSound::Click,
-                });
+                self.ui_sounds.push(super::sound_watch::of_value(value));
                 if let Some(editing) = &mut self.editing {
                     self.rows.apply(editing, row, value);
                 }
@@ -969,6 +971,7 @@ impl ShellState {
                 Some(Row::KeyBindings) => Some(slam_ui::settings_screen::PAGE_SECTION),
                 Some(Row::ConfigureTablet) => Some(slam_ui::settings_screen::TABLET_SECTION),
                 Some(Row::Design) => Some(slam_ui::settings_screen::DESIGN_SECTION),
+                Some(Row::Sounds) => Some(slam_ui::settings_screen::SOUNDS_SECTION),
                 _ => None,
             };
             if let Some(page) = page {

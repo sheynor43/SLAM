@@ -319,6 +319,8 @@ pub struct FilterHead {
     pub expanded: bool,
     /// When it began to close (its settings fade out first), 0 while it is not closing.
     pub closing: u64,
+    /// A sound's header: it has a play button and the guest rows are its settings.
+    pub play: bool,
 }
 
 impl SettingsLayout {
@@ -470,6 +472,18 @@ impl SettingsLayout {
         Rect { width, ..inner }
     }
 
+    /// The play button of a sound's header at `slot`: a square left of the chevron.
+    pub fn filter_play(&self, slot: usize) -> Rect {
+        let inner = self.inner(slot, FILTER_CELLS);
+        let side = (4.25 * self.cell).min(inner.height);
+        Rect {
+            x: inner.x + inner.width - 4.0 * self.cell - side,
+            y: inner.y + (inner.height - side) / 2.0,
+            width: side,
+            height: side,
+        }
+    }
+
     /// The empty state's content box.
     pub fn hero(&self, slot: usize) -> Rect {
         self.inner(slot, HERO_CELLS)
@@ -477,7 +491,8 @@ impl SettingsLayout {
 }
 
 impl SettingsScreen {
-    /// Opens or closes the filter header `row`; any other open one of its group closes.
+    /// Opens or closes the filter header `row`; any other open one of its group closes, and
+    /// for a sound's header any other open sound.
     pub fn set_filter_expanded(&mut self, row: usize, open: bool) {
         if row >= self.len {
             return;
@@ -491,13 +506,26 @@ impl SettingsScreen {
         let now = self.now_ns.max(1);
         head.expanded = open;
         head.closing = if open { 0 } else { now };
-        if open {
+        let play = head.play;
+        if open && play {
+            // The guests move to the new header at once: no other one stays closing.
+            for other in 0..self.len {
+                if other != row
+                    && let RowWidget::Filter(f) = &mut self.widgets[other]
+                    && f.play
+                {
+                    f.expanded = false;
+                    f.closing = 0;
+                }
+            }
+        } else if open {
             let group = self.groups[row];
             for other in 0..self.len {
                 if other != row
                     && self.groups[other] == group
                     && self.section_of[other] == self.section_of[row]
                     && let RowWidget::Filter(f) = &mut self.widgets[other]
+                    && !f.play
                 {
                     if f.expanded {
                         f.closing = now;
@@ -506,7 +534,33 @@ impl SettingsScreen {
                 }
             }
         }
+        if play {
+            self.let_go_of_guests(now);
+        }
         self.after_filter_change(row);
+        // The guests that left from above may have taken the header out of view.
+        if play && open && self.visible(row) {
+            self.scroll = self.scroll.min(self.slot(row) as f32);
+        }
+    }
+
+    /// Ends what is in progress on the guest rows before they change hands or go.
+    fn let_go_of_guests(&mut self, now_ns: u64) {
+        self.close_dropdowns();
+        if self.active.is_some_and(|row| self.is_guest(row)) {
+            self.set_active(None);
+        }
+        if self.is_guest(self.reset_row) {
+            self.reset.set_enabled(false, now_ns);
+            self.reset.set_enabled(true, now_ns);
+        }
+        let (first, count) = self.guests;
+        for widget in &mut self.widgets[usize::from(first)..usize::from(first + count)] {
+            if let RowWidget::Hold(button) = widget {
+                button.set_enabled(false, now_ns);
+                button.set_enabled(true, now_ns);
+            }
+        }
     }
 
     /// Ends the closings that have run their time: the settings of the closed filters go.
@@ -524,14 +578,14 @@ impl SettingsScreen {
         }
         if ended {
             let focus = self.focus;
+            // Read before the guests lose their header.
+            let parent = self.parent_filter.get(focus).copied();
             self.recompute_slots();
             self.scroll = self.scroll.clamp(0.0, self.max_scroll());
             if focus < self.len && !self.visible(focus) {
-                let parent = self.parent_filter[focus];
-                self.focus = if parent == u16::MAX {
-                    self.first_shown().unwrap_or(0)
-                } else {
-                    usize::from(parent)
+                self.focus = match parent {
+                    Some(parent) if parent != u16::MAX => usize::from(parent),
+                    _ => self.first_shown().unwrap_or(0),
                 };
             }
         }
@@ -795,6 +849,9 @@ impl SettingsScreen {
                     }
                     _ => {
                         let p = press?;
+                        if head.play && layout.filter_play(slot).contains(p[0], p[1]) {
+                            return Some(Some(SettingsAction::Slot { row, slot: 0 }));
+                        }
                         if toggle.contains(p[0], p[1]) {
                             return Some(flip(
                                 head,
