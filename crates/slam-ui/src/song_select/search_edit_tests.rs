@@ -241,3 +241,19 @@ fn the_open_mod_panel_has_the_caret_and_the_clipboard() {
     assert_eq!(s.mods().search().as_str(), "dt");
     assert_eq!(text(&s), "xx");
 }
+
+#[test]
+fn a_query_without_matches_keeps_the_selection_for_when_it_is_listed_again() {
+    let (mut s, l) = screen();
+    s.input(I::Down, &l);
+    s.input(I::Down, &l);
+    let chosen = s.selected().expect("a set is selected");
+    assert_ne!(chosen.0, 0);
+    type_in(&mut s, &l, "zzz");
+    assert_eq!(s.selected(), None);
+    // Changing the empty query keeps it, too.
+    s.input(I::Erase, &l);
+    s.input(I::Edit(EditKey::SelectAll), &l);
+    s.input(I::Edit(EditKey::Delete { word: false }), &l);
+    assert_eq!(s.selected(), Some(chosen));
+}

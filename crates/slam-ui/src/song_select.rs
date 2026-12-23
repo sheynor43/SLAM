@@ -1144,6 +1144,8 @@ pub struct SongSelect {
     score_hovered: Option<usize>,
     /// The open menu of a listed score.
     score_menu: Option<ScoreMenu>,
+    /// The keys of the last selection there was, to go back to after an empty list.
+    kept_selection: Option<(u64, u64)>,
     /// The list dragged with the primary button and flung (ADR-0093).
     drag: ListDrag,
     /// What the held press went down on: the row, or the "choose folder" button.
@@ -1219,6 +1221,7 @@ impl SongSelect {
             folder_hovered: false,
             score_hovered: None,
             score_menu: None,
+            kept_selection: None,
             drag: ListDrag::default(),
             pressed: None,
             status: SongSelectStatus::default(),
@@ -1620,7 +1623,13 @@ impl SongSelect {
     /// difficulty if that is still visible, else moves to the first visible difficulty of
     /// its set, else to the first visible set.
     fn refilter(&mut self) {
-        let before = self.selected();
+        // The last real selection outlives a query that lists nothing.
+        if let Some(keys) = self.selected_keys() {
+            self.kept_selection = Some(keys);
+        }
+        let before = self
+            .selected()
+            .or_else(|| self.kept_selection.and_then(|keys| self.locate(keys)));
         self.filter
             .apply_with(&self.list, &self.query, &self.filters.rules());
         let (set, difficulty) = before
@@ -1635,6 +1644,21 @@ impl SongSelect {
         self.hovered = None;
         self.clamp_scroll();
         self.centre_selection();
+    }
+
+    /// Where the set and difficulty of [`SongSelect::selected_keys`] are in the list.
+    fn locate(&self, (set_key, difficulty_key): (u64, u64)) -> Option<(usize, usize)> {
+        let set = self.list.sets.iter().position(|s| s.key == set_key)?;
+        let difficulties = &self.list.sets.get(set)?.difficulties;
+        let difficulty = if difficulty_key >> 63 == 1 {
+            (difficulty_key & !(1 << 63)) as usize
+        } else {
+            difficulties
+                .iter()
+                .position(|d| d.key == difficulty_key)
+                .unwrap_or(0)
+        };
+        Some((set, difficulty))
     }
 
     /// Appends a typed character to the query.
