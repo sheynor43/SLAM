@@ -10,7 +10,7 @@ use slam_render::shape::{Gradient, Shape, ShapeBatch};
 use slam_render::sprite::SpriteBatch;
 use slam_text::GlyphCache;
 
-use super::anim::{PlayerAnim, Target as AnimTarget};
+use super::anim::{PlayerAnim, Target as AnimTarget, ease_in_out, popup_pose};
 use super::layout::design;
 use super::panel_view::PanelView;
 use super::snapshot::{PlayerArt, PlayerSnapshot};
@@ -109,6 +109,7 @@ pub(in crate::toolbar) struct PlayerView {
     /// How far each of the pill's buttons is held down.
     pub(super) pill_down: [f32; 4],
     pub(super) pill_ns: Option<u64>,
+    pub(super) pill_play: f32,
     /// How far the plate of the chip or the pill is held down (ADR-0233), and when it was
     /// last stepped.
     pub(super) plate_down: f32,
@@ -161,6 +162,7 @@ impl PlayerView {
             pill_lit: [0.0; 4],
             pill_down: [0.0; 4],
             pill_ns: None,
+            pill_play: 0.0,
             plate_down: 0.0,
             plate_ns: None,
             plate_lit: 0.0,
@@ -348,6 +350,8 @@ impl PlayerView {
         self.cover = cover;
         if animate {
             self.anim.cover_changed();
+        } else {
+            self.anim.cover = 1.0;
         }
     }
 
@@ -383,13 +387,21 @@ impl PlayerView {
         let scale = layout.scale;
         // Fully closed until now: the popup opens on what plays, without the cross-fades
         // of changes made while it was shut.
-        let animate = self.last.is_some();
+        let animate = self.last.is_some()
+            && theme.animations != crate::theme::Animations::Off
+            && theme.effects;
         if let Some(popup) = popup {
             self.last = Some((*popup, *now));
         }
-        let Some((shown, now)) = self.last else {
+        let Some((mut shown, now)) = self.last else {
             return;
         };
+        // A closing popup is drawn from its last contents, without live input.
+        if popup.is_none() {
+            shown.panel.hover = None;
+            shown.panel.pressed = None;
+            shown.panel.menu = None;
+        }
         let target = AnimTarget {
             open: popup.is_some(),
             hover: popup.and(shown.hover).filter(|_| now.available),
@@ -401,6 +413,7 @@ impl PlayerView {
         self.anim.step(now_ns, &target, &theme);
         if !self.anim.visible(&target) {
             self.last = None;
+            self.panel.clear_overlays();
             return;
         }
         let first = (shapes.len(), text.len());
@@ -419,11 +432,11 @@ impl PlayerView {
         self.follow_cover(art.playing(), animate);
         let showing_queue = popup.is_some() && shown.queue_open;
         // The queue and playlists panel is the card's (and the pill popup's) lower part:
-        // the window grows downward by as much as the panel is open (as drawn last frame).
-        let open = self.panel.eased_open();
+        // the window grows downward by as much as the panel is open this frame.
+        let open = self.panel.open_at(showing_queue, now_ns, &theme);
         let extension = if open > 0.0 {
             self.panel
-                .plate_height(layout, &shown.panel.shape(), &words.model)
+                .plate_height(layout, &shown.panel, &words.model, now_ns)
                 * open
         } else {
             0.0
@@ -444,8 +457,8 @@ impl PlayerView {
         if pill {
             self.disc.step(
                 now_ns,
-                now.available && !now.paused && theme.animations != crate::theme::Animations::Off,
-                theme.player_disc_turn_ms,
+                now.available && !now.paused && theme.animations == crate::theme::Animations::Full,
+                theme.player_disc_turn_ms / theme.animation_speed,
             );
             self.push_disc(
                 shapes,
@@ -461,6 +474,7 @@ impl PlayerView {
             self.push_header(shapes, &plate, &rects, &theme, white);
         }
         surfaces::rim(shapes, &plate, &theme, scale);
+        let panel_mark = (shapes.len(), text.len());
         self.panel.push(
             type_setter,
             shapes,
@@ -475,6 +489,12 @@ impl PlayerView {
             now_ns,
             white,
         );
+        // The panel's content fades ahead of its expanding plate. Reveal it within
+        // the moving bottom edge so rows never float below the player.
+        let top = rects.popup.y + rects.popup.height - theme.player_pad * scale * 0.4;
+        let bottom = rects.popup.y + rects.popup.height + extension;
+        shapes.clip_y_from(panel_mark.0, top, bottom);
+        text.clip_y_from(panel_mark.1, top, bottom);
         let swap = ease_out_cubic(self.anim.text);
         if now.available {
             if self.has_old && swap < 1.0 {
@@ -581,8 +601,7 @@ impl PlayerView {
             self.layer = Some(mark);
         }
         // The toolbar's one popup motion, from the button the popup belongs to.
-        let t = crate::popup_motion::shown(self.anim.open, popup.is_some());
-        let pose = crate::popup_motion::Pose::at(&theme, t, scale);
+        let pose = popup_pose(&theme, self.anim.open, scale);
         pose.apply(
             shapes,
             text,
@@ -666,15 +685,19 @@ impl PlayerView {
         if !theme.effects || theme.toolbar_style == crate::toolbar::ToolbarStyle::Fade {
             return;
         }
-        let strength = match now.beat.filter(|_| now.available && !now.paused) {
-            Some(beat) => {
-                theme.player_glow_rest + (1.0 - theme.player_glow_rest) * beat.clamp(0.0, 1.0)
-            }
-            None => {
-                let seconds = (now_ns as f64 / 1e9) as f32;
-                let wave =
-                    0.5 + 0.5 * (seconds * theme.player_glow_breath * std::f32::consts::TAU).sin();
-                theme.player_glow_rest * (0.75 + 0.25 * wave)
+        let strength = if theme.animations != crate::theme::Animations::Full {
+            theme.player_glow_rest
+        } else {
+            match now.beat.filter(|_| now.available && !now.paused) {
+                Some(beat) => {
+                    theme.player_glow_rest + (1.0 - theme.player_glow_rest) * beat.clamp(0.0, 1.0)
+                }
+                None => {
+                    let seconds = (now_ns as f64 / 1e9) as f32;
+                    let wave = 0.5
+                        + 0.5 * (seconds * theme.player_glow_breath * std::f32::consts::TAU).sin();
+                    theme.player_glow_rest * (0.75 + 0.25 * wave)
+                }
             }
         };
         shapes.push_shape(&Shape {
@@ -696,7 +719,7 @@ impl PlayerView {
         scale: f32,
         white: AtlasRegion,
     ) {
-        let grow = 1.0 + (theme.player_bar_hot - 1.0) * self.anim.bar;
+        let grow = 1.0 + (theme.player_bar_hot - 1.0) * ease_in_out(self.anim.bar);
         let height = rects.bar.height * grow;
         let bar = Rect {
             y: rects.bar.y + (rects.bar.height - height) / 2.0,
@@ -729,7 +752,7 @@ impl PlayerView {
         }
         if now.available {
             // The knob rides the end of the fill.
-            let side = rects.bar.height * 3.0 * (1.0 + 0.3 * self.anim.bar);
+            let side = rects.bar.height * 3.0 * (1.0 + 0.3 * ease_in_out(self.anim.bar));
             let x = (bar.x + bar.width * self.anim.fill)
                 .clamp(bar.x + side / 2.0, bar.x + bar.width - side / 2.0);
             let centre = bar.y + bar.height / 2.0;
@@ -766,8 +789,12 @@ impl PlayerView {
         let live = if now.available { 1.0 } else { 0.35 };
         let swap = ease_out_cubic(self.anim.play);
         for (i, rect) in rects.buttons.iter().enumerate() {
-            let hover = self.anim.hover[i];
-            let press = self.anim.press[i];
+            let hover = ease_out_cubic(self.anim.hover[i]);
+            let press = if theme.animations == crate::theme::Animations::Full {
+                ease_in_out(self.anim.press[i])
+            } else {
+                0.0
+            };
             // Held buttons shrink about their centre.
             let size = 1.0 - (1.0 - theme.player_press_scale) * press;
             let [cx, cy] = rect.centre();
@@ -892,5 +919,8 @@ fn push_title(
     theme: &Theme,
 ) {
     let y = rect.y + rect.height - line.layout.height();
+    let mark = text.len();
     crate::text::push_text(text, &line.layout, [rect.x, y], colour, glyphs, theme);
+    text.clip_x_from(mark, rect.x, rect.x + rect.width);
+    text.clip_y_from(mark, rect.y, rect.y + rect.height);
 }

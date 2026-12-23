@@ -2,7 +2,7 @@
 //! once per drawn frame. Pure and allocation-free; the draw side reads the levels.
 
 use super::button::COUNT;
-use crate::theme::Theme;
+use crate::theme::{Animations, Theme};
 
 /// What the levels head for.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -25,7 +25,7 @@ pub(super) struct Target {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct PlayerAnim {
     last_ns: Option<u64>,
-    /// 0 closed, 1 open, linear in time; `popup_motion::shown` eases it.
+    /// 0 closed, 1 open, linear in time; `popup_pose` eases it.
     pub open: f32,
     /// Per button: how lit.
     pub hover: [f32; COUNT],
@@ -65,11 +65,10 @@ const MAX_STEP_NS: u64 = 100_000_000;
 
 /// `level` moved towards `target` by `dt_ns` of a motion that takes `ms` end to end.
 pub(super) fn approach(level: f32, target: f32, dt_ns: u64, ms: f32) -> f32 {
-    let step = if ms <= 0.0 {
-        1.0
-    } else {
-        (dt_ns as f64 / (f64::from(ms) * 1e6)) as f32
-    };
+    if ms <= 0.0 {
+        return target;
+    }
+    let step = (dt_ns as f64 / (f64::from(ms) * 1e6)) as f32;
     if target > level {
         (level + step).min(target)
     } else {
@@ -77,8 +76,56 @@ pub(super) fn approach(level: f32, target: f32, dt_ns: u64, ms: f32) -> f32 {
     }
 }
 
+/// Cubic ease-in-out for movement and size, with a gentle start and stop.
+pub(super) fn ease_in_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - 4.0 * (1.0 - t).powi(3)
+    }
+}
+
+/// Theme durations are already scaled by animation speed. Reduced keeps short fades.
+pub(super) fn fade_ms(theme: &Theme, ms: f32) -> f32 {
+    match theme.animations {
+        Animations::Off => 0.0,
+        Animations::Reduced => ms.min(theme.player_hover_ms),
+        Animations::Full => ms,
+    }
+}
+
+pub(super) fn motion_ms(theme: &Theme, ms: f32) -> f32 {
+    if theme.animations == Animations::Full {
+        ms
+    } else {
+        0.0
+    }
+}
+
+/// The shared toolbar timings, with continuous easing when the target reverses.
+pub(super) fn popup_step(level: f32, opening: bool, dt: u64, theme: &Theme) -> f32 {
+    approach(
+        level,
+        f32::from(opening),
+        dt,
+        fade_ms(theme, crate::popup_motion::duration_ms(theme, opening)),
+    )
+}
+
+pub(super) fn popup_shown(level: f32) -> f32 {
+    ease_in_out(level)
+}
+
+/// Geometry follows a slow-fast-slow curve, while opacity appears on ease-out.
+pub(super) fn popup_pose(theme: &Theme, level: f32, scale: f32) -> crate::popup_motion::Pose {
+    let mut pose = crate::popup_motion::Pose::at(theme, popup_shown(level), scale);
+    pose.alpha = crate::anim::ease_out_cubic(level);
+    pose
+}
+
 /// The text widths the chip's and the pill's layout is given, easing to the widths of the
-/// playing track over `player_resize_ms` on `ease_out_quint` (ADR-0233): the layout, and
+/// playing track over `player_resize_ms` on cubic ease-in-out (ADR-0233): the layout, and
 /// with it hit testing and drawing, follows the width as it changes. The first widths, and
 /// all with the animations off, are taken at once.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -92,11 +139,7 @@ pub struct WidthEase {
 impl WidthEase {
     /// The widths shown at `now_ns` on the way to `target`.
     pub fn update(&mut self, target: [f32; 2], now_ns: u64, theme: &Theme) -> [f32; 2] {
-        let ms = if theme.animations == crate::theme::Animations::Off {
-            0.0
-        } else {
-            theme.player_resize_ms
-        };
+        let ms = motion_ms(theme, theme.player_resize_ms);
         let duration = if ms <= 0.0 { 0 } else { Theme::ns(ms) };
         if !self.started {
             self.started = true;
@@ -110,7 +153,7 @@ impl WidthEase {
     }
 
     fn shown(&self, now_ns: u64, duration: u64) -> [f32; 2] {
-        let t = crate::anim::ease_out_quint(crate::anim::progress(self.since_ns, now_ns, duration));
+        let t = ease_in_out(crate::anim::progress(self.since_ns, now_ns, duration));
         [0, 1].map(|i| self.from[i] + (self.target[i] - self.from[i]) * t)
     }
 }
@@ -146,10 +189,14 @@ impl PlayerAnim {
         }
         let dt = match self.last_ns {
             Some(last) => now_ns.saturating_sub(last).min(MAX_STEP_NS),
-            None => 0,
+            None => {
+                self.play = play;
+                self.fill = target.progress;
+                0
+            }
         };
         self.last_ns = Some(now_ns);
-        if !theme.effects {
+        if !theme.effects || theme.animations == Animations::Off {
             self.open = f32::from(target.open);
             for i in 0..COUNT {
                 self.hover[i] = f32::from(target.hover == Some(i as u8));
@@ -163,21 +210,40 @@ impl PlayerAnim {
             return;
         }
         // The toolbar's one popup motion (ADR-0233).
-        self.open = crate::popup_motion::step(self.open, target.open, dt, theme);
+        self.open = popup_step(self.open, target.open, dt, theme);
         for i in 0..COUNT {
             let hover = f32::from(target.hover == Some(i as u8));
-            self.hover[i] = approach(self.hover[i], hover, dt, theme.player_hover_ms);
+            self.hover[i] = approach(
+                self.hover[i],
+                hover,
+                dt,
+                fade_ms(theme, theme.player_hover_ms),
+            );
             let press = f32::from(target.pressed == Some(i as u8));
-            self.press[i] = approach(self.press[i], press, dt, theme.player_press_ms);
+            self.press[i] = approach(
+                self.press[i],
+                press,
+                dt,
+                fade_ms(theme, theme.player_press_ms),
+            );
         }
-        self.bar = approach(self.bar, f32::from(target.bar_hot), dt, theme.player_bar_ms);
+        self.bar = approach(
+            self.bar,
+            f32::from(target.bar_hot),
+            dt,
+            motion_ms(theme, theme.player_bar_ms),
+        );
         // Exponential: a share of the distance per step, 99% of it gone in `fill_ms`.
         let ms = f64::from(theme.player_fill_ms.max(1.0));
-        let keep = (-4.6 * dt as f64 / (ms * 1e6)).exp() as f32;
+        let keep = if theme.animations == Animations::Full {
+            (-4.6 * dt as f64 / (ms * 1e6)).exp() as f32
+        } else {
+            0.0
+        };
         self.fill = target.progress + (self.fill - target.progress) * keep;
-        self.play = approach(self.play, play, dt, theme.player_swap_ms);
-        self.text = approach(self.text, 1.0, dt, theme.player_swap_ms);
-        self.cover = approach(self.cover, 1.0, dt, theme.player_cover_ms);
+        self.play = approach(self.play, play, dt, fade_ms(theme, theme.player_swap_ms));
+        self.text = approach(self.text, 1.0, dt, fade_ms(theme, theme.player_swap_ms));
+        self.cover = approach(self.cover, 1.0, dt, fade_ms(theme, theme.player_cover_ms));
     }
 }
 
@@ -220,30 +286,18 @@ mod tests {
     }
 
     #[test]
-    fn the_card_and_the_pin_popup_open_on_one_curve() {
-        use crate::toolbar::{PinMotion, PinSurface, ToolbarFrame, ToolbarLayout};
+    fn popup_motion_has_slow_ends_and_continuous_reversal() {
         let theme = Theme::default();
-        let layout = ToolbarLayout::new(1280.0, 720.0, &theme, 2);
-        let frame = ToolbarFrame::default();
-        let mut pin = PinMotion::default();
+        assert!(popup_shown(0.25) < 0.25);
+        assert!(popup_shown(0.75) > 0.75);
         let mut anim = PlayerAnim::default();
-        let surface = Some(PinSurface::Card(0));
-        pin.update(surface, layout, &frame, 0, &theme);
         anim.step(0, &open(), &theme);
-        for ms in (8..=320u64).step_by(8) {
-            let a = pin.update(surface, layout, &frame, ms * MS, &theme);
-            anim.step(ms * MS, &open(), &theme);
-            let b = crate::popup_motion::shown(anim.open, true);
-            assert!((a - b).abs() < 1e-5, "{ms} ms: pin {a} card {b}");
-        }
-        assert_eq!(anim.open, 1.0);
-        // And out on one curve too.
-        for ms in (328..=520u64).step_by(8) {
-            let a = pin.update(None, layout, &frame, ms * MS, &theme);
-            anim.step(ms * MS, &Target::default(), &theme);
-            let b = crate::popup_motion::shown(anim.open, false);
-            assert!((a - b).abs() < 1e-5, "{ms} ms closing: pin {a} card {b}");
-        }
+        anim.step(96 * MS, &open(), &theme);
+        let before = popup_shown(anim.open);
+        anim.step(96 * MS, &Target::default(), &theme);
+        assert_eq!(popup_shown(anim.open), before);
+        let pose = popup_pose(&theme, anim.open, 1.0);
+        assert!(pose.alpha > anim.open);
     }
 
     #[test]
@@ -393,6 +447,23 @@ mod tests {
         let mut ease = WidthEase::default();
         ease.update([1.0, 1.0], 0, &off);
         assert_eq!(ease.update([9.0, 9.0], MS, &off), [9.0, 9.0]);
+    }
+
+    #[test]
+    fn reduced_fades_use_scaled_durations_and_geometry_is_instant() {
+        let full = Theme::default().with_animations(Animations::Full, 2.0);
+        let reduced = Theme::default().with_animations(Animations::Reduced, 2.0);
+        let off = Theme::default().with_animations(Animations::Off, 2.0);
+        assert_eq!(fade_ms(&full, full.player_cover_ms), 125.0);
+        assert_eq!(fade_ms(&reduced, reduced.player_cover_ms), 60.0);
+        assert_eq!(fade_ms(&off, off.player_cover_ms), 0.0);
+        let mut widths = WidthEase::default();
+        widths.update([20.0, 30.0], 0, &reduced);
+        assert_eq!(widths.update([90.0, 80.0], MS, &reduced), [90.0, 80.0]);
+        let pose = popup_pose(&reduced, 0.5, 1.0);
+        assert_eq!((pose.size, pose.dy), (1.0, 0.0));
+        assert_eq!(popup_step(0.0, true, 0, &off), 1.0);
+        assert_eq!(popup_step(1.0, false, 0, &off), 0.0);
     }
 
     #[test]

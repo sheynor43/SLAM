@@ -288,6 +288,7 @@ impl Toolbar {
     /// Opens the player's popup; the pin popup closes.
     pub fn show_player(&mut self, now_ns: u64) {
         self.popup = None;
+        self.clear_panel_interaction();
         self.player = Some(PlayerOpen {
             since_ns: now_ns,
             hover: None,
@@ -300,7 +301,7 @@ impl Toolbar {
     /// Closes the player's popup, if open.
     pub fn close_player(&mut self) {
         self.player = None;
-        self.clear_rename();
+        self.clear_panel_interaction();
     }
 
     /// The popup as the draw side shows it.
@@ -369,7 +370,7 @@ impl Toolbar {
             _ => {
                 self.queue_open = !self.queue_open;
                 if !self.queue_open {
-                    self.clear_rename();
+                    self.clear_panel_interaction();
                 }
                 PlayerAction::ToggleQueue
             }
@@ -412,7 +413,7 @@ impl Toolbar {
         if action == Some(PlayerAction::ToggleQueue) {
             self.queue_open = !self.queue_open;
             if !self.queue_open {
-                self.clear_rename();
+                self.clear_panel_interaction();
             }
         }
         Some(action.map_or(ToolbarEvent::Absorbed, ToolbarEvent::Player))
@@ -431,7 +432,7 @@ impl Toolbar {
     /// What a press does when the player's popup is open and the press is outside it.
     pub(super) fn player_outside(&mut self, target: Option<Target>) -> ToolbarEvent {
         self.player = None;
-        self.clear_rename();
+        self.clear_panel_interaction();
         match target {
             // The button of the open popup closes it.
             Some(Target::Player | Target::Clock) | None => ToolbarEvent::ClosePlayer,

@@ -421,11 +421,15 @@ impl ToolbarLayout {
         } else {
             width - 2.0 * pad
         };
-        let lines = |natural: f32, size: f32, design: f32, slack: f32| -> f32 {
-            if natural <= 0.0 || col_w <= 0.0 {
+        // The header can acquire its add button when the song select opens.
+        // Leave its slot clear in both views, including during a track cross-fade.
+        let add_slot = super::panel_geom::design::ICON_BTN * scale * 1.1 + 4.0 * scale;
+        let title_w = (col_w - add_slot).max(0.0);
+        let lines = |natural: f32, size: f32, design: f32, slack: f32, avail: f32| -> f32 {
+            if natural <= 0.0 || avail <= 0.0 {
                 return 1.0;
             }
-            (natural * size / design * slack / col_w)
+            (natural * size / design * slack / avail)
                 .ceil()
                 .clamp(1.0, 3.0)
         };
@@ -434,12 +438,14 @@ impl ToolbarLayout {
             theme.player_title_size * scale,
             design::TITLE,
             1.1,
+            title_w,
         );
         let artist_lines = lines(
             self.player_text[1],
             theme.player_artist_size * scale,
             design::ARTIST,
             1.3,
+            col_w,
         );
         let block = title_h * title_lines
             + artist_h * artist_lines
@@ -556,7 +562,7 @@ impl ToolbarLayout {
         let title = Rect {
             x: column_x,
             y: artist.y - title_rows * title_h,
-            width: column_w,
+            width: title_w,
             height: title_rows * title_h,
         };
         PlayerRects {

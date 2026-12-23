@@ -1319,7 +1319,7 @@ fn the_song_selects_header_button_opens_the_menu_for_the_selected_map() {
     let playing = Arc::new(playing);
     bar.sync_player(&playing, false);
     let g = geom(&bar, &layout);
-    click(&mut bar, &layout, &g.queue_row(g.now_row).add);
+    click(&mut bar, &layout, &g.playing_row(true).add);
     assert_eq!(state(&bar).menu.map(|m| m.track), Some(TrackRef::Playing));
 }
 
@@ -1493,7 +1493,7 @@ fn the_card_slides_in_and_out_on_the_popup_curve_and_the_plate_follows() {
         draw(&mut view, &mut canvas, &bar, &layout, &model, now);
     }
     assert_eq!(view.detail_mix(), 1.0);
-    let card_h = view.plate_height(&layout, &state(&bar).shape(), &model);
+    let card_h = view.plate_height(&layout, &state(&bar), &model, now);
     // Back: the card goes out in the popup motion's close time, monotonically.
     let g = geom(&bar, &layout);
     click(&mut bar, &layout, &g.back);
@@ -1507,6 +1507,16 @@ fn the_card_slides_in_and_out_on_the_popup_curve_and_the_plate_follows() {
         last = mix;
         if step == 5 {
             mid = Some(mix);
+            assert_eq!(
+                view.row_alpha(0, &theme, now, true),
+                1.0,
+                "outgoing card rows stay visible"
+            );
+            assert_eq!(
+                view.row_alpha(0, &theme, now, false),
+                1.0,
+                "the tabs retain their completed wave"
+            );
         }
     }
     assert!(
@@ -1514,7 +1524,7 @@ fn the_card_slides_in_and_out_on_the_popup_curve_and_the_plate_follows() {
         "in between at 80 ms"
     );
     assert_eq!(view.detail_mix(), 0.0, "gone after the close time");
-    let tabs_h = view.plate_height(&layout, &state(&bar).shape(), &model);
+    let tabs_h = view.plate_height(&layout, &state(&bar), &model, now);
     assert!(
         tabs_h > 0.0 && (tabs_h - card_h).abs() > 1.0,
         "the plate changed height"
@@ -1527,15 +1537,24 @@ fn the_card_slides_in_and_out_on_the_popup_curve_and_the_plate_follows() {
     click(&mut bar, &layout, &parts.collage);
     bar.sync_player(&model, false);
     let mut previous = 0.0;
-    for _ in 0..40 {
+    for step in 0..40 {
         now += ms(16);
         draw(&mut view, &mut canvas, &bar, &layout, &model, now);
+        if step == 4 {
+            assert_eq!(
+                view.row_alpha(0, &theme, now, false),
+                1.0,
+                "outgoing tab rows stay visible"
+            );
+            let incoming = view.row_alpha(0, &theme, now, true);
+            assert!(incoming > 0.0 && incoming < 1.0, "{incoming}");
+        }
         let mix = view.detail_mix();
         assert!(mix >= previous - 1e-6);
         previous = mix;
     }
     assert_eq!(view.detail_mix(), 1.0);
-    let settled = view.plate_height(&layout, &state(&bar).shape(), &model);
+    let settled = view.plate_height(&layout, &state(&bar), &model, now);
     assert!((settled - card_h).abs() < 0.5, "{settled} vs {card_h}");
 }
 
@@ -1888,4 +1907,268 @@ fn closing_the_panel_any_way_drops_a_rename() {
 
 fn state_open(bar: &Toolbar) -> Option<PanelFrame> {
     bar.frame(true, 0).player.map(|p| p.panel)
+}
+
+#[test]
+fn header_tip_fades_after_leaving_or_opening_the_add_menu() {
+    for mode in [
+        crate::theme::Animations::Full,
+        crate::theme::Animations::Reduced,
+        crate::theme::Animations::Off,
+    ] {
+        let theme = theme(ToolbarPlayer::Pill).with_animations(mode, 1.0);
+        let layout = ToolbarLayout::new(1280.0, 720.0, &theme, 1);
+        let shared = Arc::new(model(3, 3));
+        let mut bar = Toolbar::new();
+        bar.show_player(0);
+        bar.sync_player(&shared, true);
+        let mut canvas = Canvas::new(&theme);
+        let mut view = super::panel_view::PanelView::new(&PanelLabels::default(), theme);
+        let plus = layout.header_add();
+        let [x, y] = plus.centre();
+        let mut now = 1_000_000_000;
+        let mut overlays = |view: &mut super::panel_view::PanelView, bar: &Toolbar, now_ns| {
+            draw(view, &mut canvas, bar, &layout, &shared, now_ns);
+            view.push_overlays(
+                &mut canvas.type_setter,
+                &mut canvas.shapes,
+                &mut canvas.text,
+                &mut canvas.glyphs,
+                &layout,
+                &bar.player_frame().unwrap(),
+                now_ns,
+                white(),
+            );
+            view.tooltip_opacity()
+        };
+        // The panel is shut. Moving away must still clear its header hover.
+        bar.pointer(x, y, &layout);
+        assert_eq!(state(&bar).hover, Some(PanelHit::AddHeader));
+        let first = overlays(&mut view, &bar, now);
+        assert_eq!(first, f32::from(mode == crate::theme::Animations::Off));
+        for _ in 0..45 {
+            now += 16_000_000;
+            overlays(&mut view, &bar, now);
+        }
+        assert_eq!(view.tooltip_opacity(), 1.0);
+        bar.pointer(0.0, 0.0, &layout);
+        assert_eq!(state(&bar).hover, None);
+        now += 16_000_000;
+        let fade = overlays(&mut view, &bar, now);
+        if mode == crate::theme::Animations::Off {
+            assert_eq!(fade, 0.0);
+        } else {
+            assert!(fade > 0.0 && fade < 1.0, "{fade}");
+        }
+        for _ in 0..15 {
+            now += 16_000_000;
+            overlays(&mut view, &bar, now);
+        }
+        assert_eq!(view.tooltip_opacity(), 0.0);
+        bar.pointer(x, y, &layout);
+        for _ in 0..45 {
+            now += 16_000_000;
+            overlays(&mut view, &bar, now);
+        }
+        assert_eq!(view.tooltip_opacity(), 1.0);
+        click(&mut bar, &layout, &plus);
+        assert!(state(&bar).menu.is_some());
+        assert_eq!(state(&bar).hover, None);
+        for _ in 0..15 {
+            now += 16_000_000;
+            overlays(&mut view, &bar, now);
+        }
+        assert_eq!(view.tooltip_opacity(), 0.0);
+        bar.close_player();
+        bar.show_player(now);
+        assert_eq!(state(&bar).hover, None);
+        assert!(state(&bar).menu.is_none());
+    }
+}
+
+#[test]
+fn removing_a_track_preserves_its_gap_and_hits_follow_the_moving_rows() {
+    for detail in [false, true] {
+        let (mut bar, layout, shared) = if detail {
+            open_card(3, false)
+        } else {
+            let (bar, layout, model) = open_panel(ToolbarPlayer::Button, (1280.0, 720.0), 3, 3);
+            (bar, layout, Arc::new(model))
+        };
+        let start = 1_000_000_000;
+        bar.tick(start, &layout);
+        let old = bar.panel_geom(&layout).unwrap();
+        let sizes = old.sizes(&shared);
+        let row = old.row_in(&sizes, 0, 0.0);
+        let close = if detail {
+            old.detail_row(row).close
+        } else {
+            old.queue_row(row).close
+        };
+        click(&mut bar, &layout, &close);
+        let mut changed = (*shared).clone();
+        changed.generation += 1;
+        if detail {
+            changed.open.as_mut().unwrap().tracks.remove(0);
+        } else {
+            changed.queue.remove(0);
+        }
+        let changed = Arc::new(changed);
+        bar.sync_player(&changed, false);
+        let g = bar.panel_geom(&layout).unwrap();
+        let sizes = g.sizes(&changed);
+        assert!((g.list.height - old.list.height).abs() < 0.1);
+        assert!((g.row_in(&sizes, 0, 0.0).y - (row.y + row.height)).abs() < 0.1);
+        assert_eq!(
+            g.row_at_in(&sizes, row.centre()[0], row.centre()[1], 0.0),
+            None
+        );
+        let duration = Theme::ns(layout.theme.player_remove_ms);
+        bar.tick(start + duration / 2, &layout);
+        let mid = bar.panel_geom(&layout).unwrap();
+        let mid_row = mid.row_in(&mid.sizes(&changed), 0, 0.0);
+        assert!(mid_row.y > row.y && mid_row.y < row.y + row.height);
+        let [x, y] = mid_row.centre();
+        bar.pointer(x, y, &layout);
+        assert_eq!(
+            state(&bar).hover,
+            Some(if detail {
+                PanelHit::DetailRow(0)
+            } else {
+                PanelHit::Row(0)
+            })
+        );
+        bar.tick(start + duration, &layout);
+        let end = bar.panel_geom(&layout).unwrap();
+        assert_eq!(state(&bar).removed, None);
+        assert_eq!(end.row_in(&end.sizes(&changed), 0, 0.0).y, row.y);
+    }
+}
+
+#[test]
+fn the_last_track_has_a_ghost_even_after_a_second_snapshot_arrives() {
+    for detail in [false, true] {
+        let (mut bar, layout, shared) = if detail {
+            open_card(1, false)
+        } else {
+            let (bar, layout, model) = open_panel(ToolbarPlayer::Button, (1280.0, 720.0), 1, 3);
+            (bar, layout, Arc::new(model))
+        };
+        let mut canvas = Canvas::new(&layout.theme);
+        let mut view = super::panel_view::PanelView::new(&PanelLabels::default(), layout.theme);
+        let start = 2_000_000_000;
+        for n in 0..40 {
+            draw(
+                &mut view,
+                &mut canvas,
+                &bar,
+                &layout,
+                &shared,
+                start - 640_000_000 + n * 16_000_000,
+            );
+        }
+        bar.tick(start, &layout);
+        let g = bar.panel_geom(&layout).unwrap();
+        let row = g.row_in(&g.sizes(&shared), 0, 0.0);
+        let close = if detail {
+            g.detail_row(row).close
+        } else {
+            g.queue_row(row).close
+        };
+        click(&mut bar, &layout, &close);
+        let mut changed = (*shared).clone();
+        changed.generation += 1;
+        if detail {
+            changed.open.as_mut().unwrap().tracks.clear();
+        } else {
+            changed.queue.clear();
+        }
+        let changed = Arc::new(changed);
+        bar.sync_player(&changed, false);
+        draw(
+            &mut view,
+            &mut canvas,
+            &bar,
+            &layout,
+            &changed,
+            start + 16_000_000,
+        );
+        assert!(view.leaving_row().is_some());
+        let mut refreshed = (*changed).clone();
+        refreshed.generation += 1;
+        refreshed.shuffle = !refreshed.shuffle;
+        let refreshed = Arc::new(refreshed);
+        bar.sync_player(&refreshed, false);
+        let (leaving, _) = draw(
+            &mut view,
+            &mut canvas,
+            &bar,
+            &layout,
+            &refreshed,
+            start + 32_000_000,
+        );
+        assert!(view.leaving_row().is_some());
+        let end = start + Theme::ns(layout.theme.player_remove_ms) + 1;
+        bar.tick(end, &layout);
+        let (settled, _) = draw(&mut view, &mut canvas, &bar, &layout, &refreshed, end);
+        assert!(view.leaving_row().is_none());
+        assert!(
+            leaving > settled,
+            "{leaving} shapes while leaving, {settled} settled"
+        );
+    }
+}
+
+#[test]
+fn closing_the_player_fades_its_tip_even_without_another_pointer_event() {
+    let theme = theme(ToolbarPlayer::Pill);
+    let layout = ToolbarLayout::new(1280.0, 720.0, &theme, 1);
+    let shared = Arc::new(model(3, 3));
+    let mut bar = Toolbar::new();
+    bar.show_player(0);
+    bar.sync_player(&shared, true);
+    let [x, y] = layout.header_add().centre();
+    bar.pointer(x, y, &layout);
+    let mut canvas = Canvas::new(&theme);
+    let mut view = PlayerView::new("", &PanelLabels::default(), theme);
+    view.lay_out(&mut canvas.type_setter, &theme, layout.scale);
+    let words = NowPlayingText {
+        model: shared,
+        ..NowPlayingText::default()
+    };
+    let mut draw = |view: &mut PlayerView, bar: &Toolbar, now_ns| {
+        canvas.shapes.clear();
+        canvas.text.clear();
+        view.push(
+            &mut canvas.type_setter,
+            &mut canvas.shapes,
+            &mut canvas.text,
+            &mut canvas.glyphs,
+            &layout,
+            bar.player_frame().as_ref(),
+            &NowPlayingFrame::default(),
+            &words,
+            &PlayerArt::default(),
+            now_ns,
+            white(),
+        );
+        view.panel.tooltip_opacity()
+    };
+    let mut now = 1_000_000_000;
+    for _ in 0..50 {
+        now += 16_000_000;
+        draw(&mut view, &bar, now);
+    }
+    assert_eq!(view.panel.tooltip_opacity(), 1.0);
+    bar.close_player();
+    now += 16_000_000;
+    let fading = draw(&mut view, &bar, now);
+    assert!(fading > 0.0 && fading < 1.0, "{fading}");
+    for _ in 0..20 {
+        now += 16_000_000;
+        draw(&mut view, &bar, now);
+    }
+    assert_eq!(view.panel.tooltip_opacity(), 0.0);
+    bar.show_player(now);
+    assert_eq!(draw(&mut view, &bar, now + 16_000_000), 0.0);
 }

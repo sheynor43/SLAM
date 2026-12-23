@@ -3098,6 +3098,8 @@ fn player_frames(
         .add(device, &mut gpu.textures, image.size, &image.pixels)
         .map_err(|e| e.to_string())?;
     let registry = Arc::new(FontRegistry::with_builtin());
+    // Limit a local capture to named player variants when checking a small change.
+    let filter = std::env::var("SLAM_PLAYER_SHOT_FILTER").ok();
     let mut frames = Vec::new();
     for language in ["en", "ru"] {
         let localizer = Localizer::builtin().map_err(|e| e.to_string())?;
@@ -3314,6 +3316,27 @@ fn player_frames(
                 None,
                 PanelShot::Removing,
             ),
+            (
+                "pill-detail-removing",
+                ToolbarPlayer::Pill,
+                true,
+                None,
+                PanelShot::DetailRemoving,
+            ),
+            (
+                "pill-header-tip",
+                ToolbarPlayer::Pill,
+                true,
+                None,
+                PanelShot::HeaderTip,
+            ),
+            (
+                "button-header-tip",
+                ToolbarPlayer::Button,
+                true,
+                None,
+                PanelShot::HeaderTip,
+            ),
             // The card of a playlist half way in, Fade style (ADR-0241).
             (
                 "fade-detail-mid",
@@ -3324,6 +3347,12 @@ fn player_frames(
             ),
         ] {
             if source.is_some() && language == "en" {
+                continue;
+            }
+            if filter
+                .as_ref()
+                .is_some_and(|filter| !filter.split(',').any(|name| name.trim() == view_name))
+            {
                 continue;
             }
             let scale = if view_name.ends_with("scale") {
@@ -3348,6 +3377,11 @@ fn player_frames(
             let mut view = ToolbarView::new(Arc::clone(&registry), theme, &labels);
             let (width, height) = (size.width as f32, size.height as f32);
             view.lay_out_for(width, height);
+            let title = if panel == PanelShot::HeaderTip && language == "en" {
+                "Last Piece ni Shukufuku to Eikou o"
+            } else {
+                title
+            };
             let words = NowPlayingText {
                 key: 1,
                 title: title.into(),
@@ -3365,7 +3399,11 @@ fn player_frames(
             if popup {
                 bar.show_player(0);
             }
-            if panel != PanelShot::None {
+            if panel == PanelShot::HeaderTip {
+                bar.sync_player(&words.model, true);
+                let [x, y] = layout.header_add().centre();
+                bar.pointer(x, y, &layout);
+            } else if panel != PanelShot::None {
                 drive_panel(&mut bar, &layout, &words.model, panel);
             }
             let mut frame = bar.frame(true, 13 * 60 + 58);
@@ -3401,35 +3439,50 @@ fn player_frames(
             if panel == PanelShot::DetailMid {
                 shoot_frame(device, gpu, &mut scene, size)?;
                 scene.frozen = true;
-                scene.clock += 80_000_000;
+                let half = Theme::ns(theme.toolbar_popup_open_ms) / 2;
+                scene.clock += half / 2;
                 if let Some((_, frame)) = &mut scene.toolbar
                     && let Some(popup) = &mut frame.player
                 {
                     popup.panel.detail = Some(1);
-                    popup.panel.detail_len = 8;
+                    popup.panel.detail_len = 7;
                 }
+                // Two steps below the motion's maximum frame delta reach its midpoint.
+                shoot_frame(device, gpu, &mut scene, size)?;
+                scene.clock += half - half / 2;
             }
-            if panel == PanelShot::Removing {
-                // The queue settles with its seven rows; then the model has six, the
-                // third row having left 70 ms ago.
+            if matches!(panel, PanelShot::Removing | PanelShot::DetailRemoving) {
+                // Settle the list, then drive a real removal 70 ms before the captured frame.
                 shoot_frame(device, gpu, &mut scene, size)?;
                 scene.frozen = true;
                 scene.clock += FRAME_NS;
                 let since_ns = scene.clock.saturating_sub(70_000_000);
                 if let Some(player) = &mut scene.player {
+                    let state = bar.frame(true, 0).player.expect("popup open").panel;
+                    let geom = layout.panel_geom_for(&state.shape(), &player.words.model);
+                    let row = geom.row_in(&geom.sizes(&player.words.model), 2, 0.0);
+                    let detail = panel == PanelShot::DetailRemoving;
+                    let close = if detail {
+                        geom.detail_row(row).close
+                    } else {
+                        geom.queue_row(row).close
+                    };
+                    bar.set_clock(since_ns);
+                    let [x, y] = close.centre();
+                    bar.press(x, y, &layout);
+                    bar.release(&layout);
                     let mut fewer = (*player.words.model).clone();
-                    fewer.queue.remove(2);
+                    if detail {
+                        fewer.open.as_mut().expect("open playlist").tracks.remove(2);
+                    } else {
+                        fewer.queue.remove(2);
+                    }
                     fewer.generation += 1;
                     player.words.model = Arc::new(fewer);
+                    bar.sync_player(&player.words.model, false);
                 }
-                if let Some((_, frame)) = &mut scene.toolbar
-                    && let Some(popup) = &mut frame.player
-                {
-                    popup.panel.removed = Some(slam_ui::toolbar::Removal {
-                        list: slam_ui::toolbar::ListKind::Queue,
-                        row: 2,
-                        since_ns,
-                    });
+                if let Some((_, frame)) = &mut scene.toolbar {
+                    frame.player = bar.frame(true, 0).player;
                 }
             }
             frames.push((
@@ -3460,7 +3513,9 @@ enum PanelShot {
     HoverRow,
     /// A queue row on its way out, part of the way.
     Removing,
-    /// A playlist's card sliding in over the tabs, 80 ms after the click.
+    DetailRemoving,
+    HeaderTip,
+    /// The midpoint of a playlist card's slide over the tabs.
     DetailMid,
 }
 
@@ -3579,6 +3634,7 @@ fn drive_panel(
             | PanelShot::Source
             | PanelShot::Detail
             | PanelShot::DetailSelect
+            | PanelShot::DetailRemoving
             | PanelShot::DetailMid
             | PanelShot::HoverRow
     ) {
@@ -3611,7 +3667,7 @@ fn drive_panel(
             bar.press(sx, sy, layout);
             bar.release(layout);
         }
-        PanelShot::Detail | PanelShot::DetailSelect => {
+        PanelShot::Detail | PanelShot::DetailSelect | PanelShot::DetailRemoving => {
             let row = geom.row_in(&sizes, 1, 0.0);
             let (cx, cy) = centre(geom.playlist_row(row, false).collage);
             bar.press(cx, cy, layout);
