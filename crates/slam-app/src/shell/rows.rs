@@ -433,6 +433,7 @@ pub enum Row {
     ToggleSettingsKey,
     ScreenshotKey,
     ToggleLeaderboardKey,
+    PracticeKey,
     VolumeUpKey,
     VolumeDownKey,
     VolumePreviousKey,
@@ -644,6 +645,8 @@ pub enum Row {
     WarningArrows,
     /// Breaks can be skipped as the intro can.
     SkipBreaks,
+    /// Practice mode may start (ADR-0262).
+    Practice,
     /// The line round the playfield (ADR-0261).
     PlayfieldBorder,
     /// Shows the skin's countdown before the first object (ADR-0142).
@@ -700,7 +703,7 @@ const _: () = assert!(
 );
 
 impl Row {
-    pub const ALL: [Row; 192] = [
+    pub const ALL: [Row; 194] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -737,6 +740,7 @@ impl Row {
         Row::ToggleSettingsKey,
         Row::ScreenshotKey,
         Row::ToggleLeaderboardKey,
+        Row::PracticeKey,
         Row::VolumeUpKey,
         Row::VolumeDownKey,
         Row::VolumePreviousKey,
@@ -866,6 +870,7 @@ impl Row {
         Row::AlwaysPlayFirstComboBreak,
         Row::WarningArrows,
         Row::SkipBreaks,
+        Row::Practice,
         Row::PlayfieldBorder,
         Row::Countdown,
         Row::ServiceSounds,
@@ -937,6 +942,7 @@ impl Row {
             Row::RandomSkinKey => KeySlot::RandomSkin,
             Row::ScreenshotKey => KeySlot::Screenshot,
             Row::ToggleLeaderboardKey => KeySlot::ToggleLeaderboard,
+            Row::PracticeKey => KeySlot::Practice,
             _ => return None,
         })
     }
@@ -1065,6 +1071,7 @@ impl Row {
             Row::SongSelectModHotkeys => Some("settings-song-select-mod-hotkeys-hint"),
             Row::BreakDisplay => Some("settings-gameplay-break-display-hint"),
             Row::SkipBreaks => Some("settings-gameplay-skip-breaks-hint"),
+            Row::Practice => Some("settings-gameplay-practice-hint"),
             Row::ScalingMode => Some("settings-scaling-mode-hint"),
             Row::AlwaysPlayFirstComboBreak => {
                 Some("settings-gameplay-always-play-first-combo-break-hint")
@@ -1200,7 +1207,8 @@ impl Row {
             Row::ToggleFpsKey
             | Row::ToggleSettingsKey
             | Row::ScreenshotKey
-            | Row::ToggleLeaderboardKey => "settings-group-bind-interface",
+            | Row::ToggleLeaderboardKey
+            | Row::PracticeKey => "settings-group-bind-interface",
             Row::VolumeUpKey
             | Row::VolumeDownKey
             | Row::VolumePreviousKey
@@ -1317,6 +1325,7 @@ impl Row {
             Row::AlwaysPlayFirstComboBreak
             | Row::WarningArrows
             | Row::SkipBreaks
+            | Row::Practice
             | Row::PlayfieldBorder
             | Row::Countdown
             | Row::ServiceSounds
@@ -1378,6 +1387,7 @@ impl Row {
             | Row::ToggleSettingsKey
             | Row::ScreenshotKey
             | Row::ToggleLeaderboardKey
+            | Row::PracticeKey
             | Row::VolumeUpKey
             | Row::VolumeDownKey
             | Row::VolumePreviousKey
@@ -1508,6 +1518,7 @@ impl Row {
             | Row::AlwaysPlayFirstComboBreak
             | Row::WarningArrows
             | Row::SkipBreaks
+            | Row::Practice
             | Row::PlayfieldBorder
             | Row::Countdown
             | Row::ServiceSounds
@@ -1581,6 +1592,7 @@ impl Row {
             Row::RandomSkinKey => "settings-keys-random-skin",
             Row::ScreenshotKey => "settings-keys-screenshot",
             Row::ToggleLeaderboardKey => "settings-keys-toggle-leaderboard",
+            Row::PracticeKey => "settings-keys-practice",
             Row::ScreenshotFormat => "settings-general-screenshot-format",
             Row::ScreenshotQuality => "settings-general-screenshot-quality",
             Row::ResetKeys => "settings-keys-reset",
@@ -1680,6 +1692,7 @@ impl Row {
             Row::AlwaysPlayFirstComboBreak => "settings-gameplay-always-play-first-combo-break",
             Row::WarningArrows => "settings-gameplay-warning-arrows",
             Row::SkipBreaks => "settings-gameplay-skip-breaks",
+            Row::Practice => "settings-gameplay-practice",
             Row::PlayfieldBorder => "settings-gameplay-playfield-border",
             Row::Countdown => "settings-gameplay-countdown",
             Row::ServiceSounds => "settings-gameplay-service-sounds",
@@ -3081,6 +3094,9 @@ impl Rows {
             Row::SkipBreaks => RowKind::Toggle {
                 value: s.gameplay.skip_breaks,
             },
+            Row::Practice => RowKind::Toggle {
+                value: s.gameplay.practice,
+            },
             Row::Countdown => RowKind::Toggle {
                 value: s.gameplay.countdown,
             },
@@ -3191,7 +3207,8 @@ impl Rows {
             | Row::NextSkinKey
             | Row::RandomSkinKey
             | Row::ScreenshotKey
-            | Row::ToggleLeaderboardKey => RowKind::Button,
+            | Row::ToggleLeaderboardKey
+            | Row::PracticeKey => RowKind::Button,
         }
     }
 
@@ -3315,6 +3332,7 @@ impl Rows {
                 }
             }
             (Row::SkipBreaks, RowValue::Toggle(v)) => settings.gameplay.skip_breaks = v,
+            (Row::Practice, RowValue::Toggle(v)) => settings.gameplay.practice = v,
             (Row::Countdown, RowValue::Toggle(v)) => settings.gameplay.countdown = v,
             (Row::ServiceSounds, RowValue::Toggle(v)) => settings.gameplay.service_sounds = v,
             (Row::BreakDisplay, RowValue::Choice(i)) => {
@@ -4915,6 +4933,7 @@ mod tests {
             (Row::AlwaysPlayFirstComboBreak, true),
             (Row::WarningArrows, true),
             (Row::SkipBreaks, false),
+            (Row::Practice, true),
             (Row::Countdown, true),
             (Row::ServiceSounds, true),
             (Row::DisableWinKey, true),

@@ -1257,7 +1257,7 @@ impl PlaySession {
             let action = self.hotkeys.on_event(event);
             self.menu.follow_pointer(event);
             if let Some(practice) = &mut self.practice {
-                practice.follow_shift(event);
+                practice.follow_modifiers(event);
             }
             if let InputKind::MouseMove { x, y } = event.kind {
                 self.pointer = Some(Vec2::new(x, y));
@@ -1548,6 +1548,7 @@ impl PlaySession {
             let standing = matches!(self.phase, Phase::Paused);
             practice.follow(self.pointer, size, standing, now_ns);
         }
+        self.menu.set_practising(self.practice.is_some());
         snapshot.practice = self
             .practice
             .as_ref()
@@ -1599,7 +1600,7 @@ impl PlaySession {
             self.hotkeys.follow(event);
             self.menu.follow_pointer(event);
             if let Some(practice) = &mut self.practice {
-                practice.follow_shift(event);
+                practice.follow_modifiers(event);
             }
             // Hover follows the pointer, as osu-framework finds it again once the panel
             // is gone; nothing else reaches the menu.
@@ -2135,7 +2136,6 @@ impl PlaySession {
             combo: stats.combo,
             max_combo: stats.max_combo,
             misses: stats.count(HitResult::Miss),
-            miss_progress: self.menu_miss_progress,
         });
         let size = self.input.layout().window_size();
         self.menu.show(kind, info, now_ns, size);

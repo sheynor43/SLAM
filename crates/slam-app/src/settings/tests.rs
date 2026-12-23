@@ -3236,3 +3236,26 @@ back = 7
         );
     }
 }
+
+#[test]
+fn practice_and_its_key_default_on_and_round_trip() {
+    let s = Settings::default();
+    assert!(s.gameplay.practice);
+    assert_eq!(s.key(KeySlot::Practice), Some(plain("F6")));
+    let mut s = s;
+    s.gameplay.practice = false;
+    assert!(s.bind_key(KeySlot::Practice, plain("P")));
+    let loaded = file::from_toml_str(&file::to_toml_string(&s).unwrap());
+    assert_eq!(loaded.status, LoadStatus::Ok);
+    assert!(!loaded.settings.gameplay.practice);
+    assert_eq!(loaded.settings.key(KeySlot::Practice), Some(plain("P")));
+    // Unbound stays unbound.
+    s.clear_key(KeySlot::Practice);
+    let loaded = file::from_toml_str(&file::to_toml_string(&s).unwrap());
+    assert_eq!(loaded.settings.key(KeySlot::Practice), None);
+    // A file from before the key, with F6 elsewhere, keeps its own.
+    let loaded = file::from_toml_str("[hotkeys]\ntoggle_fps = \"F6\"\n");
+    assert_eq!(loaded.status, LoadStatus::Ok);
+    assert_eq!(loaded.settings.hotkeys.toggle_fps, Some(plain("F6")));
+    assert_eq!(loaded.settings.key(KeySlot::Practice), None);
+}

@@ -1083,6 +1083,9 @@ pub struct ModSelect {
     hotkeys: [[u8; MAX_COLUMN_MODS]; MAX_COLUMNS],
     hover: ModHover,
     pointer: Option<(f32, f32)>,
+    /// Where the open settings were asked for, and whether with the right button. The panel
+    /// grows and takes the tile from under the pointer: the same press again closes them.
+    asked_at: Option<(f32, f32, bool)>,
     search: SearchQuery,
     search_focus: bool,
     /// The search box as an edited field, what a copy left for the clipboard, and whether
@@ -1129,6 +1132,7 @@ impl ModSelect {
             hotkeys: [[0; MAX_COLUMN_MODS]; MAX_COLUMNS],
             hover: ModHover::None,
             pointer: None,
+            asked_at: None,
             search: SearchQuery::default(),
             search_focus: false,
             field: FieldState::default(),
@@ -1738,6 +1742,16 @@ impl ModSelect {
         ModHover::None
     }
 
+    /// A press at `x`, `y` where one with the same button opened the settings: they close,
+    /// whatever is there now. Whether they did.
+    fn closes_settings(&mut self, x: f32, y: f32, right: bool) -> bool {
+        if self.asked_at.take() != Some((x, y, right)) || self.customise.open_tile().is_none() {
+            return false;
+        }
+        self.collapse_customisation();
+        true
+    }
+
     /// Opens or closes the settings of a tile: closes them if they hang under it, asks for
     /// them otherwise.
     fn settings_of(&mut self, column: usize, index: usize) -> Option<ModSelectAction> {
@@ -1983,6 +1997,9 @@ impl ModSelect {
             }
             I::PointerPress { x, y } => {
                 self.pointer = Some((x, y));
+                if self.closes_settings(x, y, false) {
+                    return None;
+                }
                 self.hover = self.hover_at(x, y, layout);
                 self.pressed = self.hover;
                 self.search_focus = self.hover == ModHover::Search;
@@ -1998,7 +2015,11 @@ impl ModSelect {
                     ModHover::Tile(column, index) => {
                         Some(ModSelectAction::Toggle { column, index })
                     }
-                    ModHover::Gear(column, index) => self.settings_of(column, index),
+                    ModHover::Gear(column, index) => {
+                        let action = self.settings_of(column, index);
+                        self.asked_at = action.map(|_| (x, y, false));
+                        action
+                    }
                     ModHover::Preset(row) => Some(ModSelectAction::ApplyPreset(row)),
                     // The "save" row opens the form; the form's button keeps the preset.
                     ModHover::SavePreset => {
@@ -2041,9 +2062,14 @@ impl ModSelect {
             }
             I::SecondaryPress { x, y } => {
                 self.pointer = Some((x, y));
+                if self.closes_settings(x, y, true) {
+                    return None;
+                }
                 match self.hover_at(x, y, layout) {
                     ModHover::Tile(column, index) | ModHover::Gear(column, index) => {
-                        self.settings_of(column, index)
+                        let action = self.settings_of(column, index);
+                        self.asked_at = action.map(|_| (x, y, true));
+                        action
                     }
                     // Not while the form is open: it may be editing a preset.
                     ModHover::Preset(row) if self.save.is_none() => {

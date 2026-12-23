@@ -29,8 +29,12 @@ const PAGE_UP: u16 = 75;
 const PAGE_DOWN: u16 = 78;
 const RIGHT: u16 = 79;
 const LEFT: u16 = 80;
+// The modifiers: Ctrl, Shift, Alt and Super, the left ones then the right.
+const MODIFIERS: std::ops::RangeInclusive<u16> = 224..=231;
+#[cfg(test)]
 const LSHIFT: u16 = 225;
-const RSHIFT: u16 = 229;
+/// The bits of both Shifts in [`Practice::held`].
+const SHIFTS: u8 = 0b0010_0010;
 
 /// What the player asked of the practice.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -148,7 +152,8 @@ pub struct Practice {
     from: f64,
     /// The time under the pointer where a part is being marked.
     marking: Option<f64>,
-    shift: bool,
+    /// The modifiers held, a bit each from [`MODIFIERS`].
+    held: u8,
 }
 
 impl Practice {
@@ -164,7 +169,7 @@ impl Practice {
             },
             from,
             marking: None,
-            shift: false,
+            held: 0,
         };
         practice.went(from);
         practice
@@ -188,14 +193,17 @@ impl Practice {
         self.from = time.min((last - END_BACK_MS).max(first));
     }
 
-    /// Follows Shift through every event, whoever takes it.
-    pub fn follow_shift(&mut self, event: &InputEvent) {
-        if let InputKind::Key {
-            scancode: LSHIFT | RSHIFT,
-            down,
-        } = event.kind
+    /// Follows the modifiers through every event, whoever takes it.
+    pub fn follow_modifiers(&mut self, event: &InputEvent) {
+        if let InputKind::Key { scancode, down } = event.kind
+            && MODIFIERS.contains(&scancode)
         {
-            self.shift = down;
+            let bit = 1 << (scancode - MODIFIERS.start());
+            self.held = if down {
+                self.held | bit
+            } else {
+                self.held & !bit
+            };
         }
     }
 
@@ -261,6 +269,10 @@ impl Practice {
     ) -> (bool, Option<PracticeAction>) {
         let layout = BarLayout::new(size[0], size[1]);
         match event.kind {
+            // Alt with the arrows picks a volume, Ctrl and Shift with them a skin.
+            InputKind::Key { .. } | InputKind::KeyRepeat { .. } if self.held & !SHIFTS != 0 => {
+                (false, None)
+            }
             // Held, only the keys that go step by step repeat.
             InputKind::KeyRepeat {
                 scancode: LEFT_BRACKET | RIGHT_BRACKET | BACKSLASH,
@@ -316,7 +328,7 @@ impl Practice {
                 let action = match layout.part_at(at) {
                     Some(PracticePart::Strip) => {
                         let to = self.time_at(&layout, at.x);
-                        if self.shift {
+                        if self.held & SHIFTS != 0 {
                             self.marking = Some(to);
                             None
                         } else {
@@ -430,7 +442,7 @@ mod tests {
         };
         assert!((to - 31_000.0).abs() < 50.0, "{to}");
         // Shift and a drag.
-        p.follow_shift(&key(LSHIFT));
+        p.follow_modifiers(&key(LSHIFT));
         p.on_event(&button(true), Some(on_strip(0.5)), SIZE, 0.0);
         let x = on_strip(0.25).x;
         p.on_event(&event(InputKind::MouseMove { x, y: 0.0 }), None, SIZE, 0.0);
@@ -479,12 +491,27 @@ mod tests {
     }
 
     #[test]
+    fn the_keys_with_a_modifier_are_not_the_practices() {
+        let mut p = practice();
+        // Alt, Ctrl and Super, left and right.
+        for modifier in [224, 226, 227, 228, 230, 231] {
+            p.follow_modifiers(&key(modifier));
+            assert_eq!(p.on_event(&key(RIGHT), None, SIZE, 0.0), (false, None));
+            p.follow_modifiers(&event(InputKind::Key {
+                scancode: modifier,
+                down: false,
+            }));
+            assert!(p.on_event(&key(RIGHT), None, SIZE, 0.0).0);
+        }
+    }
+
+    #[test]
     fn a_part_let_go_is_not_marked_on() {
         let mut p = practice();
         let l = BarLayout::new(SIZE[0], SIZE[1]);
         let at = Vec2::new(l.strip[0] + l.strip[2] * 0.5, l.strip[1] + 5.0);
         p.follow(Some(at), SIZE, true, 1);
-        p.follow_shift(&key(LSHIFT));
+        p.follow_modifiers(&key(LSHIFT));
         p.on_event(&button(true), Some(at), SIZE, 0.0);
         p.let_go();
         let x = l.strip[0];

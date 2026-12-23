@@ -865,6 +865,7 @@ fn ticks_and_frames_do_not_allocate() {
 /// The HUD's texts in Russian: the longest.
 fn labels() -> HudLabels {
     HudLabels {
+        practice: Default::default(),
         skip: "Пропустить".to_owned(),
         skip_hint: "Пробел".to_owned(),
         offset_zero: format!("{OFFSET_PLACEHOLDER} мс"),

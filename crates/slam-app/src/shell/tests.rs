@@ -1060,6 +1060,7 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         ),
         effects: true,
         hold_ns: slam_play::hotkeys::HOLD_NS,
+        practice: true,
         restart_animation: true,
         // The reskin tests wait for the menu (ADR-0096); a play that takes it at once sets
         // this (ADR-0202).
@@ -4521,4 +4522,33 @@ fn a_scores_mods_are_taken_with_the_speed_it_was_played_at() {
     // A score without mods clears the selection.
     s.use_score_mods(ScoreMods::default(), Some(1.0));
     assert!(s.selected_mods.to_api().is_empty());
+}
+
+#[test]
+fn the_practice_key_and_setting_reach_the_running_play() {
+    const KEY_F6: u16 = 63;
+    let mut fixture = host("practice", true);
+    let (mut s, mut snap) = listing(&fixture);
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    let now = advance_until(&mut fixture, &mut s, SETTLE_NS + 1, |_, s| s.playing());
+    let practising =
+        |fixture: &HostFixture| fixture.host.game.as_ref().unwrap().session.is_practising();
+
+    // The window's keys ask the host for it, once.
+    s.watch_hotkeys(&[key(KEY_F6)], now);
+    assert!(s.take_practice_toggle());
+    assert!(!s.take_practice_toggle());
+
+    // Switched off in the settings, the key starts nothing, at once.
+    let mut settings = Settings::default();
+    settings.gameplay.practice = false;
+    fixture.host.apply_settings(&settings, false);
+    fixture.host.toggle_practice(now);
+    assert!(!practising(&fixture));
+    settings.gameplay.practice = true;
+    fixture.host.apply_settings(&settings, false);
+    fixture.host.toggle_practice(now);
+    assert!(practising(&fixture));
+    fixture.host.toggle_practice(now);
+    assert!(!practising(&fixture));
 }

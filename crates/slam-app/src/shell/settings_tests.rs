@@ -2139,7 +2139,7 @@ fn the_list_has_the_button_and_the_page_has_the_bindings() {
     assert!(on_page.contains(&Row::ScreenshotKey) && on_page.contains(&Row::ResetKeys));
     // The summary counts the actions (a line of two plates is one).
     let labels = settings_screen(&s).dynamic_labels();
-    assert_eq!(&*labels[Row::KeyBindings as usize], "15 actions");
+    assert_eq!(&*labels[Row::KeyBindings as usize], "16 actions");
 }
 
 #[test]
@@ -2182,7 +2182,7 @@ fn a_shared_key_is_marked_and_unbinding_there_takes_it_from_the_other_action() {
     let labels = settings_screen(&s).dynamic_labels();
     assert_eq!(
         &*labels[Row::KeyBindings as usize],
-        "15 actions \u{b7} \n1 conflict"
+        "16 actions \u{b7} \n1 conflict"
     );
     s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
     focus_page_row(&mut s, &mut snap, Row::ToggleFpsKey);
@@ -2218,7 +2218,7 @@ fn a_shared_key_is_marked_and_unbinding_there_takes_it_from_the_other_action() {
     assert!(screen.key_conflict(Row::ToggleFpsKey as usize).is_empty());
     assert_eq!(
         &*screen.dynamic_labels()[Row::KeyBindings as usize],
-        "15 actions"
+        "16 actions"
     );
 }
 
