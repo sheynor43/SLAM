@@ -344,6 +344,7 @@ pub fn interface_views(
                 groups: [
                     text("player-loader-group-visual"),
                     text("player-loader-group-audio"),
+                    text("player-loader-group-offset"),
                     text("player-loader-group-input"),
                 ],
                 hint_before: text("player-loader-hint-before"),
@@ -351,6 +352,8 @@ pub fn interface_views(
                 hint_after: text("player-loader-hint-after"),
                 held: text("player-loader-held"),
                 back: text("player-loader-back"),
+                beatmap_offset: text("player-loader-beatmap-offset"),
+                offset_unit: text("settings-unit-ms"),
                 stats: [
                     text("song-select-details-circle-size"),
                     text("song-select-details-approach-rate"),

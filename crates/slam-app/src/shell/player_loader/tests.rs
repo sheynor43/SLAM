@@ -3,6 +3,8 @@
 use slam_ui::screen::TRANSITION_NS;
 
 use super::super::tests::in_song_select;
+use slam_osu::hit_events::HitErrorSummary;
+
 use super::*;
 
 const MS: u64 = 1_000_000;
@@ -187,7 +189,7 @@ fn a_quick_setting_applies_and_the_play_is_prepared_again_with_it_body() {
     let AppScreen::Loader(loader) = s.stack().top() else {
         unreachable!()
     };
-    assert_eq!(loader.collapsed(), [false; 3]);
+    assert_eq!(loader.collapsed(), [false; 4]);
     // The card has unfolded.
     let fold = Theme::ns(Theme::default().loader_fold_ms);
     s.tick(now + fold, &[], &mut snap);
@@ -282,7 +284,7 @@ fn folded_groups_are_kept_for_the_next_time_body() {
     let AppScreen::Loader(loader) = s.stack().top() else {
         panic!("the screen again");
     };
-    assert_eq!(loader.collapsed(), [true, false, true]);
+    assert_eq!(loader.collapsed(), [true, false, false, true]);
 }
 
 #[test]
@@ -341,4 +343,83 @@ fn a_card_folds_and_the_play_resumes_on_the_ticks_time_body() {
     let resume = Theme::default().loader_resume_ms as u64 * MS;
     s.tick(left + resume + MS, &[], &mut snap);
     assert!(s.play_may_start(left + resume + MS + out()));
+}
+
+#[test]
+fn a_late_play_lowers_the_offset_to_whole_milliseconds_in_range() {
+    let suggested = |offset, average| LastPlay { offset, average }.suggested();
+    // Late hits: objects have to come later, a smaller offset. Early ones: a larger.
+    assert_eq!(suggested(0.0, 4.0), -4.0);
+    assert_eq!(suggested(0.0, -4.0), 4.0);
+    // Taken from the offset the play had.
+    assert_eq!(suggested(10.0, -2.4), 12.0);
+    assert_eq!(suggested(10.0, -2.6), 13.0);
+    assert_eq!(suggested(-45.0, 20.0), -50.0);
+    assert_eq!(suggested(48.0, -20.0), 50.0);
+}
+
+#[test]
+fn a_play_is_matched_only_for_its_own_beatmap_and_only_when_long_enough() {
+    on_big_stack(a_play_is_matched_only_for_its_own_beatmap_body);
+}
+
+fn a_play_is_matched_only_for_its_own_beatmap_body() {
+    let (mut s, _snap, _now) = entered();
+    let map = s.file(0, 0).cloned().unwrap();
+    let other = s.file(0, 1).cloned().unwrap();
+    let errors = |hits, average| HitErrorSummary {
+        hits,
+        average: Some(average),
+        ..HitErrorSummary::default()
+    };
+    s.note_play_end(other.clone(), 3.0, Some(errors(200, 7.0)));
+    assert_eq!(s.beatmap_offset(&other), 3.0);
+    assert!(!s.last_plays.contains_key(&map), "another beatmap's play");
+    s.note_play_end(map.clone(), 0.0, Some(errors(MATCH_HITS - 1, 9.0)));
+    assert!(!s.last_plays.contains_key(&map), "too short");
+    s.note_play_end(map.clone(), 2.0, Some(errors(MATCH_HITS, 9.0)));
+    let last = LastPlay {
+        offset: 2.0,
+        average: 9.0,
+    };
+    assert_eq!(s.last_plays.get(&map), Some(&last));
+    // A short or practised play leaves it, but keeps its offset.
+    s.note_play_end(map.clone(), 5.0, Some(errors(3, -30.0)));
+    s.note_play_end(map.clone(), 6.0, None);
+    assert_eq!(s.last_plays.get(&map), Some(&last));
+    assert_eq!(s.beatmap_offset(&map), 6.0);
+}
+
+#[test]
+fn the_screen_matches_the_offset_and_the_play_reads_it() {
+    on_big_stack(the_screen_matches_the_offset_body);
+}
+
+fn the_screen_matches_the_offset_body() {
+    let (mut s, mut snap, now) = entered();
+    let map = s.file(0, 0).cloned().unwrap();
+    // Leave, and come back with a last play to match.
+    s.tick(now + 1, &[key(KEY_ESCAPE)], &mut snap);
+    s.note_play_end(
+        map.clone(),
+        0.0,
+        Some(HitErrorSummary {
+            hits: 100,
+            average: Some(4.0),
+            ..HitErrorSummary::default()
+        }),
+    );
+    let later = now + 10 * TRANSITION_NS;
+    s.tick(later, &[], &mut snap);
+    s.tick(later + 1, &[key(KEY_ENTER)], &mut snap);
+    s.tick(later + 2, &[], &mut snap);
+    let button = s.loader_layout().unwrap().matcher();
+    assert!(button.width > 0.0);
+    s.take_play_request();
+    s.tick(later + 3, &click(button.centre()), &mut snap);
+    assert_eq!(s.beatmap_offset(&map), -4.0, "what the play reads");
+    // Nothing is prepared again for it.
+    s.set_play_prepared(0, false);
+    s.tick(later + 2 * delay(), &[at(10.0, 10.0)], &mut snap);
+    assert_eq!(s.take_play_request(), None);
 }

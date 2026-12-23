@@ -747,7 +747,13 @@ pub struct ShellState {
     loader_card: slam_ui::player_loader::LoaderCard,
     loader_key: u64,
     /// Its groups folded to their headers, kept until the game closes (ADR-0246).
-    loader_collapsed: [bool; 3],
+    loader_collapsed: [bool; slam_ui::player_loader::GROUPS],
+    /// Beatmap offsets by beatmap file, until the app quits (stored with the library in
+    /// #175), and the last play of each that its offset can be matched to.
+    beatmap_offsets: HashMap<PathBuf, f64>,
+    last_plays: HashMap<PathBuf, player_loader::LastPlay>,
+    /// The beatmap file of the screen before play.
+    loader_map: Option<PathBuf>,
     /// The difficulty last played from the song select.
     last_play: Option<(usize, usize)>,
     /// The play about to start, or started, out of the screen before play in its intro:
@@ -1023,6 +1029,9 @@ impl ShellState {
             loader_card: slam_ui::player_loader::LoaderCard::default(),
             loader_key: 0,
             loader_collapsed: slam_ui::player_loader::DEFAULT_COLLAPSED,
+            beatmap_offsets: HashMap::new(),
+            last_plays: HashMap::new(),
+            loader_map: None,
             last_play: None,
             soft_start: None,
             clock: slam_ui::toolbar::NO_CLOCK,
@@ -5894,9 +5903,6 @@ struct PlayHost {
     /// Where the play's own area starts, in the points of `points` (ADR-0261).
     play_origin: [f32; 2],
     input: PlayInput,
-    /// Beatmap offsets the hotkeys set, by beatmap file, until the app quits (stored
-    /// with the library in #175).
-    beatmap_offsets: HashMap<PathBuf, f64>,
     /// Formats the texts of a play's results, which hold numbers.
     localizer: Arc<Localizer>,
     /// The startup intro's effects and its speech (ADR-0256); `None` with either off. Kept
@@ -5947,7 +5953,7 @@ impl PlayInput {
             mouse_buttons: settings.gameplay.mouse_buttons,
             offsets: Offsets {
                 global_ms: settings.timing.global_offset_ms,
-                // Each play takes its beatmap's ([`PlayHost::beatmap_offsets`]).
+                // Each play takes its beatmap's ([`ShellState::beatmap_offset`]).
                 beatmap_ms: 0.0,
             },
             disable_win_key: settings.gameplay.disable_win_key,
@@ -6565,8 +6571,14 @@ impl PlayHost {
             // `Player.OnExiting` resets it (ADR-0055).
             self.track_reset = results.is_none();
             if let Some(map) = game.map.take() {
-                self.beatmap_offsets
-                    .insert(map, game.session.beatmap_offset());
+                let offset = game.session.beatmap_offset();
+                let judged = !game.session.practised()
+                    && !game
+                        .mods
+                        .iter()
+                        .any(|m| matches!(m.as_str(), "AT" | "AP" | "RX" | "CN"));
+                let errors = judged.then(|| game.session.hit_error_summary());
+                state.note_play_end(map, offset, errors);
             }
             state.leave_play(now_ns, results);
             // Two quits in a row on a stuck mixer: the older session goes anyway.
@@ -7027,7 +7039,8 @@ impl PlayHost {
             // In the play's own area, as its events come (ADR-0261).
             let [x, y] = state.cursor_points();
             let pointer = [x - self.play_origin[0], y - self.play_origin[1]];
-            self.start(id, *prepared, title, info, map, pointer);
+            let offset = map.as_ref().map_or(0.0, |map| state.beatmap_offset(map));
+            self.start(id, *prepared, title, info, (map, offset), pointer);
             state.finish_loading(now_ns, Some(id));
         }
     }
@@ -7050,7 +7063,7 @@ impl PlayHost {
         prepared: Prepared,
         title: String,
         info: results::PlayInfo,
-        map: Option<PathBuf>,
+        (map, beatmap_offset): (Option<PathBuf>, f64),
         pointer: [f32; 2],
     ) {
         let Prepared {
@@ -7092,11 +7105,7 @@ impl PlayHost {
             input,
             sounds,
             Offsets {
-                beatmap_ms: map
-                    .as_ref()
-                    .and_then(|map| self.beatmap_offsets.get(map))
-                    .copied()
-                    .unwrap_or(0.0),
+                beatmap_ms: beatmap_offset,
                 ..self.input.offsets
             },
         ));
@@ -11070,7 +11079,6 @@ fn run_with<B: render::Backend>(
             ],
             play_origin: [0.0; 2],
             input: PlayInput::new(&settings),
-            beatmap_offsets: HashMap::new(),
             localizer: Arc::clone(&localizer),
             intro_sounds: if intro_kind == IntroKind::Rifts {
                 crate::menu_sounds::load_intro(settings.general.intro_voice, audio_rate).map(

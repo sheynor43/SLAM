@@ -2064,6 +2064,13 @@ pub struct Theme {
     pub loader_card_fade_ms: f32,
     pub loader_held_fade_ms: f32,
     pub loader_resume_ms: f32,
+    /// The offset card's button under the beatmap offset, `loader_offset_gap` below the
+    /// slider and `loader_offset_button` tall, its line `loader_offset_line` a line; the
+    /// wheel scrolls a column that does not fit by `loader_scroll_step`. Points.
+    pub loader_offset_gap: f32,
+    pub loader_offset_button: f32,
+    pub loader_offset_line: f32,
+    pub loader_scroll_step: f32,
     /// The window of a skin change ([`crate::skin_osd`]): it fades in over
     /// `skin_osd_in_ms` rising `skin_osd_rise`, stays `skin_osd_hold_ms` from the last
     /// press and goes over `skin_osd_out_ms`; a new name takes the old one's place over
@@ -2907,6 +2914,10 @@ impl Theme {
             loader_card_fade_ms: 300.0,
             loader_held_fade_ms: 200.0,
             loader_resume_ms: 500.0,
+            loader_offset_gap: 4.0,
+            loader_offset_button: 26.0,
+            loader_offset_line: 17.0,
+            loader_scroll_step: 48.0,
             skin_osd_in_ms: 300.0,
             skin_osd_hold_ms: 1500.0,
             skin_osd_out_ms: 700.0,

@@ -8,19 +8,45 @@
 //! the copy is committed when the screen goes. A play prepared before a change is prepared
 //! again, so that the settings read at preparation count too.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use slam_osu::hit_events::HitErrorSummary;
 use slam_osu::mods::GameplayMod;
+use slam_ui::i18n::FluentArgs;
 use slam_ui::player_loader::{
-    CARD_MODS, LoaderCard, LoaderEvent, LoaderLayout, PlayerLoader, QuickGroup, QuickRow,
+    BEATMAP_OFFSET_RANGE, BEATMAP_OFFSET_ROW, CARD_MODS, LoaderCard, LoaderEvent, LoaderLayout,
+    LoaderOffset, PlayerLoader, QuickGroup, QuickRow,
 };
-use slam_ui::settings_screen::SettingsInput;
+use slam_ui::settings_screen::{RowValue, RowWidget, SettingsInput};
 use slam_ui::song_select::ScoreMods;
 use slam_ui::theme::Animations;
 
 use super::rows::Row;
 use super::*;
 use crate::menu_sounds::MenuSound;
+
+/// The timed hits a play needs for its offset to be matched, as lazer's
+/// `BeatmapOffsetControl`.
+const MATCH_HITS: usize = 50;
+
+/// The last play of a beatmap that can be matched: the offset it was played with and its
+/// average hit error, milliseconds, negative when early.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LastPlay {
+    pub(crate) offset: f64,
+    pub(crate) average: f64,
+}
+
+impl LastPlay {
+    /// The offset that would have centred the play: a late player (positive error) has a
+    /// smaller one, so that objects come later. Whole milliseconds, in the slider's range.
+    pub(crate) fn suggested(&self) -> f64 {
+        (self.offset - self.average)
+            .round()
+            .clamp(-BEATMAP_OFFSET_RANGE, BEATMAP_OFFSET_RANGE)
+    }
+}
 
 /// The quick settings, top to bottom.
 const QUICK: [(Row, QuickGroup); 10] = [
@@ -31,15 +57,16 @@ const QUICK: [(Row, QuickGroup); 10] = [
     (Row::BeatmapColours, QuickGroup::Visual),
     (Row::MusicVolume, QuickGroup::Audio),
     (Row::HitsoundVolume, QuickGroup::Audio),
-    (Row::GlobalOffset, QuickGroup::Audio),
     (Row::BeatmapHitsounds, QuickGroup::Audio),
+    (Row::GlobalOffset, QuickGroup::Offset),
     (Row::MouseButtons, QuickGroup::Input),
 ];
 
-/// The quick settings of the screen before play with their widgets at `settings`' values.
-/// Allocates (navigation).
-pub(crate) fn quick_rows(rows: &Rows, settings: &Settings) -> Vec<QuickRow> {
-    QUICK
+/// The quick settings of the screen before play with their widgets at `settings`' values,
+/// and the beatmap's offset at `beatmap_offset`, first in the offset's card. Allocates
+/// (navigation).
+pub(crate) fn quick_rows(rows: &Rows, settings: &Settings, beatmap_offset: f64) -> Vec<QuickRow> {
+    let mut quick: Vec<QuickRow> = QUICK
         .iter()
         .filter_map(|&(row, group)| {
             let widget = rows.quick_widget(row, settings)?;
@@ -50,7 +77,25 @@ pub(crate) fn quick_rows(rows: &Rows, settings: &Settings) -> Vec<QuickRow> {
                 widget,
             })
         })
-        .collect()
+        .collect();
+    let at = quick
+        .iter()
+        .position(|r| r.group == QuickGroup::Offset)
+        .unwrap_or(quick.len());
+    quick.insert(
+        at,
+        QuickRow {
+            row: BEATMAP_OFFSET_ROW,
+            group: QuickGroup::Offset,
+            widget: RowWidget::Slider(slam_ui::widgets::Slider::new(
+                -BEATMAP_OFFSET_RANGE,
+                BEATMAP_OFFSET_RANGE,
+                1.0,
+                beatmap_offset,
+            )),
+        },
+    );
+    quick
 }
 
 impl ShellState {
@@ -96,6 +141,13 @@ impl ShellState {
                 *kind = column as u8;
             }
         }
+        let map = self.file(set, difficulty).cloned();
+        let offset = map.as_ref().map_or(0.0, |map| self.beatmap_offset(map));
+        let last = map
+            .as_ref()
+            .and_then(|map| self.last_plays.get(map).copied());
+        let offset_texts = self.offset_texts(last);
+        self.loader_map = map;
         self.loader_key = self.loader_key.wrapping_add(1);
         self.loader_card = LoaderCard {
             key: self.loader_key,
@@ -111,17 +163,72 @@ impl ShellState {
             ],
             mods,
             mod_kinds,
+            offset: offset_texts,
         };
-        let quick = quick_rows(&self.rows, &self.settings);
+        let quick = quick_rows(&self.rows, &self.settings, offset);
         self.close_popup();
         self.editing = Some(self.settings.clone());
         self.loader_editing = true;
         self.loader_dirty = false;
-        Some(Nav::Push(AppScreen::Loader(PlayerLoader::new(
-            &quick,
-            self.loader_collapsed,
-            now_ns,
-        ))))
+        let mut loader = PlayerLoader::new(&quick, self.loader_collapsed, now_ns);
+        loader.set_suggestion(last.map(|last| last.suggested()));
+        Some(Nav::Push(AppScreen::Loader(loader)))
+    }
+
+    /// The offset card's texts about `last`. Allocates (navigation).
+    fn offset_texts(&self, last: Option<LastPlay>) -> LoaderOffset {
+        let format = |key: &str, ms: f64| {
+            let mut args = FluentArgs::new();
+            args.set("ms", ms as i64);
+            self.localizer
+                .as_ref()
+                .map_or_else(String::new, |l| l.format(key, Some(&args)).into_owned())
+        };
+        let Some(last) = last else {
+            return LoaderOffset {
+                note: Arc::from(format("player-loader-offset-none", 0.0)),
+                ..LoaderOffset::default()
+            };
+        };
+        let ms = last.suggested();
+        let off = last.average.round().abs();
+        let note = if off == 0.0 {
+            "player-loader-offset-on-time"
+        } else if last.average < 0.0 {
+            "player-loader-offset-early"
+        } else {
+            "player-loader-offset-late"
+        };
+        LoaderOffset {
+            button: Arc::from(format("player-loader-offset-match", ms)),
+            matched: Arc::from(format("player-loader-offset-matched", ms)),
+            note: Arc::from(format(note, off)),
+        }
+    }
+
+    /// The offset of the beatmap file `map`: as the +/- keys in play or the screen before
+    /// play left it, for the session.
+    pub(super) fn beatmap_offset(&self, map: &PathBuf) -> f64 {
+        self.beatmap_offsets.get(map).copied().unwrap_or(0.0)
+    }
+
+    /// A play of `map` left with `offset`; `errors` are its hit errors, `None` when they
+    /// tell nothing (practice, or a mod that plays for the player). Allocates (navigation).
+    pub(super) fn note_play_end(
+        &mut self,
+        map: PathBuf,
+        offset: f64,
+        errors: Option<HitErrorSummary>,
+    ) {
+        // A play too short to judge leaves the one before it, as lazer's.
+        if let Some(average) = errors
+            .filter(|e| e.hits >= MATCH_HITS)
+            .and_then(|e| e.average)
+        {
+            self.last_plays
+                .insert(map.clone(), LastPlay { offset, average });
+        }
+        self.beatmap_offsets.insert(map, offset);
     }
 
     /// The layout of the screen before play on top, if it is.
@@ -175,6 +282,14 @@ impl ShellState {
                 } else {
                     MenuSound::Expand
                 });
+                None
+            }
+            LoaderEvent::Changed { row, value } if row == usize::from(BEATMAP_OFFSET_ROW) => {
+                self.ui_sounds.push(super::sound_watch::of_value(value));
+                // The play starting reads it then: nothing is prepared again.
+                if let (Some(map), RowValue::Slider(offset)) = (&self.loader_map, value) {
+                    self.beatmap_offsets.insert(map.clone(), offset);
+                }
                 None
             }
             LoaderEvent::Changed { row, value } => {

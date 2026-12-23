@@ -810,6 +810,8 @@ pub struct PlaySession {
     speed_set: bool,
     /// Practice under way (ADR-0262), whether it may start at all, and where it is to go.
     practice: Option<Practice>,
+    /// Practice was used since the last restart: the attempt's hit errors tell nothing.
+    practised: bool,
     practice_allowed: bool,
     practice_seek: Option<f64>,
     /// Practice ends with this tick, as the play starts over: what is played until then is
@@ -951,6 +953,7 @@ impl PlaySession {
             break_skips,
             skip_breaks: false,
             practice: None,
+            practised: false,
             practice_allowed: false,
             practice_seek: None,
             practice_ending: false,
@@ -2247,6 +2250,11 @@ impl PlaySession {
         self.menu.set_practice_allowed(allowed);
     }
 
+    /// Whether practice was used in this attempt, so far.
+    pub fn practised(&self) -> bool {
+        self.practised
+    }
+
     /// Whether practice is under way, and not asked to end.
     pub fn is_practising(&self) -> bool {
         self.practice.is_some() && !self.practice_ending
@@ -2281,6 +2289,7 @@ impl PlaySession {
             return false;
         }
         self.practice = Some(Practice::new(self.playable, from, now_ns));
+        self.practised = true;
         self.practice_seek = Some(from);
         true
     }
@@ -2396,6 +2405,7 @@ impl PlaySession {
         self.judged.restart();
         self.aim_targets.restart();
         self.hit_events.restart();
+        self.practised = self.practice.is_some();
         self.failed_at = None;
         self.last_pause_time = None;
         self.last_time = self.start_time;
