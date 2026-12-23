@@ -1127,7 +1127,13 @@ impl SongSelectView {
         let fitted = self
             .filters
             .fitted(&self.theme, self.layout.scale, &snapshot.filters);
-        self.layout.filters.fit(fitted);
+        let lists = self
+            .filters
+            .list_widths(&self.theme, self.layout.scale, &snapshot.filters);
+        self.layout.filters.fit(super::filter_bar::FilterWidths {
+            boxes: fitted,
+            lists,
+        });
         self.refresh_search(&snapshot.query, thumbs.now_ns);
         // The mod select panel's slide (ADR-0152): the backdrop without delay, the last
         // shown column with the most.
@@ -1376,6 +1382,7 @@ impl SongSelectView {
                     rect(&caret, colour, Look::Pill);
                 }
             }
+            let mut chevrons = [None; 3];
             self.filters.push_row(
                 &layout.filters,
                 theme,
@@ -1384,7 +1391,29 @@ impl SongSelectView {
                 &mut rect,
                 &mut left,
                 &mut icon,
+                &mut |menu: super::filter_bar::Menu, area: &Rect, colour: Color| {
+                    chevrons[menu as usize] = Some((menu, *area, colour));
+                },
             );
+            // A box's arrow turns over as its list opens.
+            for (menu, area, colour) in chevrons.into_iter().flatten() {
+                let from = mark();
+                icon(&area, colour, Icon::Chevron);
+                let open = self
+                    .list_open
+                    .filter(|&(open, ..)| open == menu)
+                    .map_or(0.0, |_| crate::anim::ease_in_out_cubic(self.list_level));
+                if open > 0.0 {
+                    let [cx, cy] = area.centre();
+                    let map = Affine::about(
+                        [cx + shift, cy],
+                        1.0,
+                        std::f32::consts::PI * open,
+                        [0.0, 0.0],
+                    );
+                    target.borrow_mut().0.transform_from(from.1, &map, [1.0; 4]);
+                }
+            }
             place(search_from, frame_parts[1]);
             if list.sets.is_empty() {
                 if snapshot.status == SongSelectStatus::Ready {
@@ -2424,8 +2453,10 @@ impl SongSelectView {
         // The open list opens and closes with the toolbar popups' motion (ADR-0233).
         let list_wanted = snapshot.filters.open.is_some() && !panel;
         if let Some(open) = snapshot.filters.open {
-            if self.list_open.is_none() {
+            if self.list_open.is_none_or(|(menu, ..)| menu != open.0) {
+                // Another box's list opens from the start.
                 self.list_hl = open.2 as f32;
+                self.list_level = 0.0;
             }
             self.list_open = Some(open);
         }
@@ -2442,8 +2473,7 @@ impl SongSelectView {
             };
             self.list_hl = target as f32 + (self.list_hl - target as f32) * keep;
         }
-        let list_shown = crate::popup_motion::shown(self.list_level, list_wanted);
-        let list_open = list_shown > 0.0 && !panel;
+        let list_open = self.list_level > 0.0 && !panel;
         let mut popup_split = None;
         let split = (panel || list_open).then(|| {
             (
@@ -2527,26 +2557,30 @@ impl SongSelectView {
         }
         if list_open && let Some((menu, scroll, _)) = self.list_open {
             layer.set(1.0);
-            let from = mark();
-            self.filters.push_list(
+            let level = super::filter_view::ListLevel::new(
+                self.list_level,
+                theme.animations != crate::theme::Animations::Full,
+            );
+            let rows = std::cell::Cell::new((0, 0));
+            let (top, bottom) = self.filters.push_list(
                 &layout.filters,
                 theme,
                 &snapshot.filters,
                 (menu, scroll, self.list_hl),
+                level,
+                &mut |area: &Rect, radius: f32, fill: Color, shadows: &[crate::theme::Shadow]| {
+                    super::card::push_panel(&mut skewed, white, area, radius, fill, shadows, scale);
+                },
                 &mut rect,
                 &mut left,
+                &mut icon,
+                &layer,
+                &mut || rows.set(mark()),
             );
-            // It grows from its box, fading, as the toolbar's popups do.
-            let anchor = layout.filters.menu_box(menu);
-            crate::popup_motion::Pose::at(theme, list_shown, layout.scale).apply(
-                &mut shape_target.borrow_mut(),
-                target.borrow_mut().0,
-                from,
-                [
-                    anchor.x + anchor.width / 2.0 + shift,
-                    anchor.y + anchor.height,
-                ],
-            );
+            // The rows keep inside the card while it grows.
+            let from = rows.get();
+            shape_target.borrow_mut().clip_y_from(from.0, top, bottom);
+            target.borrow_mut().0.clip_y_from(from.1, top, bottom);
         }
         Splits {
             logo: logo_split,

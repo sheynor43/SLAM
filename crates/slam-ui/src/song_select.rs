@@ -51,6 +51,7 @@ const LIST_LEFT_LIMIT: f32 = 0.38;
 
 /// The corner logo's size in reference pixels: lazer's song select shows its logo at 0.4
 /// (ADR-0186).
+pub use filter_bar::FilterWidths;
 pub use filter_view::{COUNT_MARK, FilterLabels, measure_filter_boxes};
 pub use info_panel::measure_chip_rows;
 pub use mod_select::{

@@ -571,6 +571,20 @@ pub struct SongMock {
     pub scores_list_gap: f32,
     /// The shadow of a score card under the pointer.
     pub shadow_row: Shadow,
+    /// An open filter list: a row's height, the gap under its box, the padding round the
+    /// rows, the card's and a row's radius, a row's side padding, the icon, the gap after
+    /// it, the check mark, the text size and the card's shadow.
+    pub list_pitch: f32,
+    pub list_gap: f32,
+    pub list_pad: f32,
+    pub list_radius: f32,
+    pub list_row_radius: f32,
+    pub list_row_pad: f32,
+    pub list_icon: f32,
+    pub list_icon_gap: f32,
+    pub list_check: f32,
+    pub list_font: f32,
+    pub shadow_list: Shadow,
 }
 
 impl SongMock {
@@ -771,6 +785,17 @@ impl SongMock {
         score_tile_radius: units(9.0),
         scores_list_gap: units(10.0),
         shadow_row: Shadow::px(18.0, 6.0, 0.45),
+        list_pitch: units(38.0),
+        list_gap: units(8.0),
+        list_pad: units(6.0),
+        list_radius: units(12.0),
+        list_row_radius: units(8.0),
+        list_row_pad: units(12.0),
+        list_icon: units(17.0),
+        list_icon_gap: units(11.0),
+        list_check: units(16.0),
+        list_font: units(14.5),
+        shadow_list: Shadow::px(36.0, 14.0, 0.6),
     };
 }
 
