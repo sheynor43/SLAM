@@ -53,6 +53,16 @@ fn screen(rows: &[ScoreRow], replay: bool) -> (SongSelect, SongSelectLayout, [f3
 }
 
 #[test]
+fn an_open_list_keeps_the_scores_menu_shut() {
+    let (mut s, l, [x, y]) = screen(&[row(&["HD"])], true);
+    let [sx, sy] = l.filters.sort.centre();
+    s.input(SongSelectInput::PointerPress { x: sx, y: sy }, &l);
+    assert!(s.filters.is_open());
+    s.input(SongSelectInput::SecondaryPress { x, y }, &l);
+    assert!(s.score_menu().is_none());
+}
+
+#[test]
 fn a_right_click_opens_the_menu_and_use_mods_takes_the_scores_mods() {
     let score = row(&["HD", "DT"]);
     let (mut s, l, [x, y]) = screen(&[score], true);

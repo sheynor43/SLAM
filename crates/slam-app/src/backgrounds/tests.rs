@@ -388,6 +388,29 @@ fn a_background_the_loader_had_no_room_for_is_asked_again() {
 }
 
 #[test]
+fn a_beatmap_without_a_background_shows_the_default_after_a_refusal() {
+    let mut rig = Rig::new();
+    let handle = handles(&mut requests(), 1)[0];
+    rig.tick(0, Some((0, 0)));
+    rig.tick(200 * MS, Some((0, 0)));
+    rig.reply(1, Some(handle));
+    rig.tick(300 * MS, Some((0, 2)));
+    rig.tick(500 * MS, Some((0, 2)));
+    assert_eq!(rig.sent().0.len(), 2);
+    rig.replies
+        .push(BackgroundReply {
+            generation: 2,
+            handle: None,
+            busy: true,
+        })
+        .unwrap();
+    // Nothing selected has no background either.
+    rig.tick(510 * MS, None);
+    let target = rig.tick(800 * MS, None);
+    assert_eq!((target.generation, target.handle), (3, None));
+}
+
+#[test]
 fn a_skin_source_is_asked_once_settled_and_a_new_skin_asks_again() {
     let mut rig = Rig::new();
     let skin: Arc<Path> = Arc::from(Path::new("/skins/a"));

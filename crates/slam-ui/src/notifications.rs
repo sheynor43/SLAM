@@ -956,7 +956,9 @@ impl NotificationPanel {
             let visual = frame.row(index);
             let x = x - row_slide(progress, content.scale, theme) - visual.dx;
             let y = y + frame.scroll - visual.dy;
-            if progress * visual.alpha <= 0.01 || !rect.contains(x, y) {
+            // A row hardly seen yet (the list opens, or another category comes in) is not
+            // what the player pressed.
+            if progress * visual.alpha < 0.5 || !rect.contains(x, y) {
                 continue;
             }
             return if entry

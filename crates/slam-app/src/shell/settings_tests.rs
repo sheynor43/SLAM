@@ -203,6 +203,8 @@ use slam_ui::settings_screen::RowKind;
 pub(super) fn shell_with(link: crate::settings::saver::SaveLink) -> Shell {
     Shell {
         scaling: Default::default(),
+        pointer: None,
+        origins_moved: [false; 2],
         area_events: Vec::new(),
         play_events: Vec::new(),
         area_origin: [0.0; 2],

@@ -144,6 +144,17 @@ impl Carousel {
         }
     }
 
+    /// The tile standing at `tile`, lifted as it is now.
+    pub(super) fn lifted(&self, tile: Rect, now_ns: u64, times: &LinkTimes) -> Rect {
+        let lit = self
+            .lift
+            .at(now_ns, Theme::ns(times.hover_ms), ease_in_out_cubic);
+        Rect {
+            y: tile.y - times.lift * (tile.height / HEIGHT) * lit,
+            ..tile
+        }
+    }
+
     pub(super) fn snapshot(
         &self,
         tile: Rect,
@@ -161,10 +172,7 @@ impl Carousel {
         });
         let drift_ns = Theme::ns(times.drift_ms);
         Some(LinksSnapshot {
-            rect: Rect {
-                y: tile.y - times.lift * (tile.height / HEIGHT) * lit,
-                ..tile
-            },
+            rect: self.lifted(tile, now_ns, times),
             shown: self.link(),
             from: MenuLink::ALL[self.from],
             turn,

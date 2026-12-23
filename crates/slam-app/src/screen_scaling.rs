@@ -108,17 +108,30 @@ impl ScreenScaling {
 }
 
 /// `events` with the pointer moved into an area whose corner is `origin`, in window points.
-/// Copies into `scratch` only when there is a move to change.
+/// `still` is where the pointer was when the area moved from under it: a move to there comes
+/// first, no later than the first event and `now_ns`. Copies into `scratch` only when there
+/// is a move to change or to add.
 pub fn into_area<'a>(
     events: &'a [InputEvent],
     origin: [f32; 2],
+    still: Option<[f32; 2]>,
+    now_ns: u64,
     scratch: &'a mut Vec<InputEvent>,
 ) -> &'a [InputEvent] {
     let moves = |e: &InputEvent| matches!(e.kind, InputKind::MouseMove { .. });
-    if origin == [0.0, 0.0] || !events.iter().any(moves) {
+    if still.is_none() && (origin == [0.0, 0.0] || !events.iter().any(moves)) {
         return events;
     }
     scratch.clear();
+    if let Some([x, y]) = still {
+        scratch.push(InputEvent {
+            time_ns: events.first().map_or(now_ns, |e| e.time_ns),
+            kind: InputKind::MouseMove {
+                x: x - origin[0],
+                y: y - origin[1],
+            },
+        });
+    }
     scratch.extend(events.iter().map(|event| match event.kind {
         InputKind::MouseMove { x, y } => InputEvent {
             kind: InputKind::MouseMove {
@@ -215,10 +228,37 @@ mod tests {
             kind: InputKind::MouseMove { x: 500.0, y: 300.0 },
         };
         let mut scratch = Vec::with_capacity(4);
-        let moved = into_area(std::slice::from_ref(&event), [480.0, 270.0], &mut scratch);
+        let moved = into_area(
+            std::slice::from_ref(&event),
+            [480.0, 270.0],
+            None,
+            0,
+            &mut scratch,
+        );
         assert_eq!(moved[0].kind, InputKind::MouseMove { x: 20.0, y: 30.0 });
         assert_eq!(moved[0].time_ns, 7);
-        let same = into_area(std::slice::from_ref(&event), [0.0, 0.0], &mut scratch);
+        let same = into_area(
+            std::slice::from_ref(&event),
+            [0.0, 0.0],
+            None,
+            0,
+            &mut scratch,
+        );
         assert_eq!(same[0], event);
+        // The area moved from under a pointer at rest: it is somewhere else in it.
+        let still = into_area(&[], [480.0, 270.0], Some([500.0, 300.0]), 9, &mut scratch);
+        assert_eq!(still.len(), 1);
+        assert_eq!(still[0].kind, InputKind::MouseMove { x: 20.0, y: 30.0 });
+        assert_eq!(still[0].time_ns, 9);
+        // Back to the whole window, before what the player does.
+        let back = into_area(
+            std::slice::from_ref(&event),
+            [0.0, 0.0],
+            Some([1.0, 2.0]),
+            9,
+            &mut scratch,
+        );
+        assert_eq!(back[0].kind, InputKind::MouseMove { x: 1.0, y: 2.0 });
+        assert_eq!((back[0].time_ns, back[1]), (7, event));
     }
 }

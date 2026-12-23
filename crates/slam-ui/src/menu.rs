@@ -907,8 +907,10 @@ impl MainMenu {
                 }
             }
             MenuInput::PointerMove { x, y } => {
+                // Where it stands or is lifted to: at its edge it must not come and go.
+                let lifted = self.links.lifted(layout.links, now_ns, &self.motion.links);
                 self.links.hover(
-                    layout.links.contains(x, y),
+                    layout.links.contains(x, y) || lifted.contains(x, y),
                     now_ns,
                     self.motion.links.hover_ms,
                 );
@@ -918,9 +920,10 @@ impl MainMenu {
                 self.set_hovered(self.item_at(layout, now_ns, x, y), now_ns);
             }
             MenuInput::PointerPress { x, y } => {
-                if !self.links.hidden && layout.links.contains(x, y) {
+                let tile = self.links.lifted(layout.links, now_ns, &self.motion.links);
+                if !self.links.hidden && tile.contains(x, y) {
                     let dot = (0..MenuLink::ALL.len())
-                        .find(|&i| links::dot_cell(&layout.links, i).contains(x, y));
+                        .find(|&i| links::dot_cell(&tile, i).contains(x, y));
                     let Some(dot) = dot else {
                         return Some(MenuAction::Link(self.links.link()));
                     };

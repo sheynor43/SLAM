@@ -220,6 +220,8 @@ pub struct BackgroundPicker {
     seen_ns: u64,
     /// The selection the newest generation is for.
     asked: Option<Selected>,
+    /// The loader had no room for it: it is asked for again.
+    refused: bool,
     /// When the selection first moved away from the one asked for: the longest wait runs
     /// from there, so one change after a long rest still waits the debounce.
     unsettled_ns: Option<u64>,
@@ -244,6 +246,7 @@ impl BackgroundPicker {
             seen: None,
             seen_ns: 0,
             asked: None,
+            refused: false,
             unsettled_ns: None,
             hurried: false,
         }
@@ -283,7 +286,7 @@ impl BackgroundPicker {
         while let Ok(reply) = self.replies.pop() {
             if reply.generation == self.generation && reply.busy {
                 // What shows stays; asked again after the wait a new selection has.
-                self.asked = None;
+                self.refused = true;
                 self.seen_ns = now_ns;
                 self.unsettled_ns = None;
             } else if reply.generation == self.generation {
@@ -340,7 +343,7 @@ impl BackgroundPicker {
         // Never asked counts as asked for none: the first target is the default background.
         let asked_at = self.asked.as_ref().and_then(Selected::background);
         let seen_at = self.seen.as_ref().and_then(Selected::background);
-        if asked_at == seen_at {
+        if asked_at == seen_at && !self.refused {
             // Back on the background asked for: nothing waits.
             self.unsettled_ns = None;
             return;
@@ -380,6 +383,7 @@ impl BackgroundPicker {
             });
         }
         self.asked = self.seen.clone();
+        self.refused = false;
         // Asked for what is selected: a new series of changes starts the wait anew.
         self.unsettled_ns = None;
     }

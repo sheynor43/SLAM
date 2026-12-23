@@ -184,6 +184,10 @@ impl SongSelect {
     ) -> Option<Option<SongSelectAction>> {
         use SongSelectInput as I;
         let Some(mut menu) = self.score_menu else {
+            // An open list lies over the scores: the press or the key is not theirs.
+            if self.filters.open.is_some() {
+                return None;
+            }
             return match input {
                 I::SecondaryPress { x, y } => {
                     let row = self.score_at(x, y, layout)?;

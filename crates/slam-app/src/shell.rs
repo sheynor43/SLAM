@@ -7208,6 +7208,10 @@ struct Shell {
     /// Screen scaling: the area, the events moved into it and into the play's own, and the
     /// corners of the two in window points.
     scaling: crate::screen_scaling::ScreenScaling,
+    /// The pointer in the window's points, and whether the area's and the play's corner have
+    /// moved this tick.
+    pointer: Option<[f32; 2]>,
+    origins_moved: [bool; 2],
     area_events: Vec<InputEvent>,
     play_events: Vec<InputEvent>,
     area_origin: [f32; 2],
@@ -7253,17 +7257,26 @@ impl Shell {
             (_, whole) if whole == window => ([0.0; 2], area),
             own => own,
         };
+        self.origins_moved = [
+            self.area_origin != area_origin,
+            self.play_origin != play_origin,
+        ];
         (self.area_origin, self.play_origin) = (area_origin, play_origin);
         if let Some(host) = &mut self.host {
             host.play_origin = play_origin;
         }
         let wanted = Some([window, area, play]);
         if wanted != self.laid_out_for || ppp != self.pixels_per_point {
+            // The screens keep their layout while only the play's area moves.
+            let screens = self.laid_out_for.map(|[_, area, _]| area) != Some(area)
+                || ppp != self.pixels_per_point;
             self.laid_out_for = wanted;
             self.layout_size = size;
             self.pixels_per_point = ppp;
-            self.state.set_pixels_per_point(ppp);
-            self.state.set_size(area.width as f32, area.height as f32);
+            if screens {
+                self.state.set_pixels_per_point(ppp);
+                self.state.set_size(area.width as f32, area.height as f32);
+            }
             if let Some(host) = &mut self.host {
                 host.set_size(play.width as f32 / ppp, play.height as f32 / ppp);
             }
@@ -7539,10 +7552,34 @@ impl Update for Shell {
         } else {
             without_side_buttons(events, &mut self.side_filtered)
         };
-        let events =
-            crate::screen_scaling::into_area(events, self.area_origin, &mut self.area_events);
-        let play_events =
-            crate::screen_scaling::into_area(events, self.play_origin, &mut self.play_events);
+        // An area that moved from under a still pointer moves it as the player's hand would.
+        let [area_moved, play_moved] = self.origins_moved;
+        let still = |moved: bool, at: Option<[f32; 2]>| at.filter(|_| moved);
+        let area_still = still(area_moved, self.pointer);
+        let play_still = still(
+            play_moved,
+            self.pointer
+                .map(|[x, y]| [x - self.area_origin[0], y - self.area_origin[1]]),
+        );
+        for event in events {
+            if let InputKind::MouseMove { x, y } = event.kind {
+                self.pointer = Some([x, y]);
+            }
+        }
+        let events = crate::screen_scaling::into_area(
+            events,
+            self.area_origin,
+            area_still,
+            now,
+            &mut self.area_events,
+        );
+        let play_events = crate::screen_scaling::into_area(
+            events,
+            self.play_origin,
+            play_still,
+            now,
+            &mut self.play_events,
+        );
         let playing = self.state.playing();
         // The settings panel may open over the pause and fail menus, not over the play
         // itself (ADR-0095); the play's last tick tells which shows.
@@ -7587,6 +7624,9 @@ impl Update for Shell {
             Some(host) => host.advance(now, &mut self.state),
             // Nothing plays without an audio output: the song select says so (#317).
             None => {
+                if let Some(kind) = self.state.take_feedback_request() {
+                    crate::feedback::open(kind);
+                }
                 // The menu has no track to wait for (ADR-0256).
                 self.state.first_track_known = true;
                 // The queue and the playlists need no output: they are managed, and a play
@@ -11159,6 +11199,8 @@ fn run_with<B: render::Backend>(
         text_input: window.text_input(),
         side_filtered: Vec::with_capacity(SIDE_FILTER_CAPACITY),
         scaling: Default::default(),
+        pointer: None,
+        origins_moved: [false; 2],
         area_events: Vec::with_capacity(SIDE_FILTER_CAPACITY),
         play_events: Vec::with_capacity(SIDE_FILTER_CAPACITY),
         area_origin: [0.0; 2],
