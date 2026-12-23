@@ -119,17 +119,36 @@ impl Bed {
         self.send(EditorInput::Modifiers { shift, ctrl, alt });
     }
 
+    /// The middle of what `id` is, scrolled to if it is out of its panel.
     fn place(&mut self, id: Id) -> [f32; 2] {
-        let layout = self.layout();
-        layout
-            .layers
-            .iter()
-            .rev()
-            .flatten()
-            .find(|i| i.id == id)
-            .unwrap_or_else(|| panic!("no {id:?}"))
-            .rect
-            .centre()
+        for _ in 0..200 {
+            let layout = self.layout();
+            let (layer, item) = layout
+                .layers
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(l, items)| Some((l, items.iter().find(|i| i.id == id)?)))
+                .unwrap_or_else(|| panic!("no {id:?}"));
+            let layer = [Layer::Left, Layer::Right, Layer::Menu]
+                .into_iter()
+                .find(|l| *l as usize == layer);
+            let [x, mut y] = item.rect.centre();
+            let Some((layer, true)) = layer.map(|l| (l, item.scrolls)) else {
+                return [x, y];
+            };
+            let (_, scroll, view) = layout.motion(layer, &self.screen.frame(), LATE);
+            y -= scroll;
+            let view = view.unwrap();
+            let out = [view.y - y, y - view.y - view.height];
+            if out[0] < 0.0 && out[1] < 0.0 {
+                return [x, y];
+            }
+            self.to(view.centre());
+            let lines = if out[0] >= 0.0 { -1.0 } else { 1.0 };
+            self.send(EditorInput::Scroll { lines });
+        }
+        panic!("{id:?} is never in view");
     }
 
     fn down(&mut self, [x, y]: [f32; 2], button: PointerButton) -> Option<EditorEvent> {
@@ -499,15 +518,57 @@ fn numbers_and_settings_are_edited_by_their_type() {
     assert_eq!(bed.elements()[2].properties["text_colour"], "#66CCFF");
     assert_eq!(bed.elements()[2].properties["future"], 7);
     // A slider's drag is one step.
-    let layout = bed.layout();
-    let track = layout.slider_track(Num::Size).unwrap();
-    let at = [track.x + 1.0, track.y + track.height / 2.0];
+    let [_, y] = bed.place(Id::Slider(Num::Size));
+    let track = bed.layout().slider_track(Num::Size).unwrap();
+    let at = [track.x + 1.0, y];
     bed.down(at, PointerButton::Left);
     bed.to([track.x + track.width, at[1]]);
     bed.up();
     assert_eq!(bed.elements()[2].scale, [3.0, 3.0]);
     bed.key(EditorKey::Undo);
     assert_eq!(bed.elements()[2].scale, [1.0, 1.0]);
+}
+
+#[test]
+fn colours_have_sliders_and_can_be_given_back() {
+    let red = Picked::from_rgb([255, 0, 0]);
+    assert_eq!(red.hsv, [0.0, 100.0, 100.0]);
+    for rgb in [[18, 200, 77], [1, 2, 3], [255, 255, 255], [90, 0, 255]] {
+        assert_eq!(Picked::from_hsv(Picked::from_rgb(rgb).hsv).rgb, rgb);
+    }
+    let mut bed = Bed::at(
+        Source::Own,
+        vec![element(find("-unstable-rate"), [500.0, 500.0])],
+        [1920.0, 1080.0],
+        Theme::default(),
+        "en",
+    );
+    bed.key(EditorKey::SelectAll);
+    let tint = |bed: &Bed| bed.elements()[0].properties.get("tint_colour").cloned();
+    let settings = settings_of(&bed.elements()[0]);
+    let at = settings.iter().position(|s| s.key == "tint_colour");
+    let at = at.expect("a colour") as u8;
+    // Looking into the field changes nothing.
+    bed.click(Id::Field(FieldId::Setting(at)));
+    bed.key(EditorKey::Enter);
+    assert_eq!(tint(&bed), None);
+    bed.click(Id::Swatch(at, 2));
+    assert_eq!(tint(&bed), Some("#66CCFF".into()));
+    let slide = |bed: &mut Bed, channel: u8, to: f32| {
+        let num = Num::Colour(at, channel);
+        let [_, y] = bed.place(Id::Slider(num));
+        let track = bed.layout().slider_track(num).unwrap();
+        bed.down([track.x + 1.0, y], PointerButton::Left);
+        bed.to([track.x + track.width * to, y]);
+        bed.up();
+    };
+    // Through a grey the hue stays.
+    slide(&mut bed, 1, 0.0);
+    assert_eq!(tint(&bed), Some("#FFFFFF".into()));
+    slide(&mut bed, 1, 1.0);
+    assert_eq!(tint(&bed), Some("#00AAFF".into()));
+    bed.click(Id::Swatch(at, OWN_COLOUR));
+    assert_eq!(tint(&bed), None);
 }
 
 #[test]

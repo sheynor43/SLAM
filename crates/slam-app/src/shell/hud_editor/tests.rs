@@ -303,6 +303,44 @@ fn another_stretch_keeps_the_layouts_own_sprites() {
 }
 
 #[test]
+fn the_picture_goes_with_the_music_and_holds_it() {
+    let (mut s, root) = shell("music");
+    open(&mut s, "builtin:stable");
+    s.layouts.preview = crate::hud_preview::PreviewLink::recorded([1000.0, 9000.0]);
+    s.layouts.preview_map = Some((root.join("map.osu"), 1000.0));
+    let ms = |s: &ShellState, now| s.preview_music(now);
+    let tick = |s: &mut ShellState, at: f64, now: u64| {
+        s.menu_track = Some((0, 0));
+        s.menu_track_ms = Some(at);
+        s.tick_hud_layouts(now);
+    };
+    tick(&mut s, 2000.0, 1);
+    assert_eq!(ms(&s, 1), Some(2000.0));
+    // Paused by the player, the music is not followed.
+    tick(&mut s, 2000.0, 300_000_000);
+    assert_eq!(ms(&s, 300_000_000), None);
+    tick(&mut s, 2100.0, 300_000_001);
+    assert_eq!(ms(&s, 300_000_001), Some(2100.0));
+    // Held, the music stops too; let go, it plays on from there.
+    s.editor_event(EditorEvent::PlayPause, 300_000_002);
+    assert_eq!(s.take_music_commands().hold, Some(true));
+    s.editor_event(EditorEvent::Seek(5000.0), 300_000_003);
+    assert_eq!(s.take_music_commands().hold, None);
+    s.editor_event(EditorEvent::PlayPause, 300_000_004);
+    let commands = s.take_music_commands();
+    assert_eq!(
+        (commands.hold, commands.seek_ms),
+        (Some(false), Some(5000.0))
+    );
+    // Until it is there the picture goes by itself.
+    tick(&mut s, 2101.0, 300_000_005);
+    assert_eq!(ms(&s, 300_000_005), None);
+    tick(&mut s, 5500.0, 800_000_000);
+    assert_eq!(ms(&s, 800_000_000), Some(5500.0));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn copied_elements_go_to_another_skin_and_layout() {
     let (mut s, root) = shell("clipboard");
     open(&mut s, "builtin:stable");

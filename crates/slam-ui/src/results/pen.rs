@@ -157,6 +157,15 @@ impl Pen<'_> {
         self.shapes.push_shape(&shape);
     }
 
+    /// A rectangle running from `colour` at its left to `right` at its right.
+    pub fn gradient_across(&mut self, r: &Rect, colour: Color, right: Color) {
+        let shape = Shape {
+            gradient: Some(Gradient::Horizontal(faded(right, self.alpha))),
+            ..self.shape([r.x, r.y], [r.width, r.height], colour)
+        };
+        self.shapes.push_shape(&shape);
+    }
+
     /// A panel of the screen: its soft shadow and its fill, `radius` in reference units.
     pub fn panel(&mut self, r: &Rect, colour: Color, radius: f32) {
         let shape = Shape {

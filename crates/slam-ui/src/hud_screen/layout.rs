@@ -559,6 +559,7 @@ impl ScreenLayout {
             width: pw,
             height: ph,
         };
+        let picture = picture.whole_pixels();
         let strip = Rect {
             x: right_x,
             y: picture_top + ph,

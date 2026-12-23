@@ -7,7 +7,7 @@ mod overlay;
 mod panels;
 mod right;
 
-pub(crate) use panels::number_of;
+pub(crate) use panels::{colour_of, number_of};
 
 use std::sync::Arc;
 
@@ -21,6 +21,8 @@ use crate::results::board::{mockup_scale, text};
 use crate::theme::{Theme, faded};
 
 const TOP_H: f32 = 52.0;
+/// The place of a component's picture on its card.
+pub(crate) const COMPONENT: [f32; 2] = [100.0, 58.0];
 const LEFT_W: f32 = 290.0;
 const RIGHT_W: f32 = 330.0;
 const EDGE: f32 = 14.0;
@@ -58,6 +60,10 @@ pub(crate) enum Paint {
         colour: Color,
         radius: f32,
     },
+    /// A bar whose colour runs through these, evenly from left to right.
+    Spectrum(Box<[Color]>),
+    /// The picture of the component at this place of the list.
+    Component(u8),
     /// A fill with a soft shadow.
     Panel {
         colour: Color,
@@ -214,8 +220,8 @@ impl EditorLayout {
             height,
             revision: frame.revision,
             layers: std::array::from_fn(|_| Vec::new()),
-            canvas_shown: canvas_in(column[0], column[1]),
-            canvas_hidden: canvas_in(EDGE * s, width - EDGE * s),
+            canvas_shown: canvas_in(column[0], column[1]).whole_pixels(),
+            canvas_hidden: canvas_in(EDGE * s, width - EDGE * s).whole_pixels(),
             hidden: snapshot.hidden,
             left_view: Rect::default(),
             left_content: 0.0,
@@ -380,6 +386,11 @@ impl EditorLayout {
             bar.y += self.motion(Layer::Under, frame, u64::MAX).0[1];
         }
         bar
+    }
+
+    /// The size of a component's picture, pixels.
+    pub(crate) fn component_size(&self) -> [f32; 2] {
+        COMPONENT.map(|side| side * self.s)
     }
 
     pub(crate) fn slider_track(&self, num: Num) -> Option<Rect> {

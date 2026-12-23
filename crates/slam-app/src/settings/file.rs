@@ -1353,6 +1353,13 @@ fn from_table(mut table: Table) -> Loaded {
     let mut meter = f64::from(settings.hud.stable_meter_scale);
     cx.float(&mut hud, "hud", "stable_meter_scale", &mut meter, 0.5..=2.0);
     settings.hud.stable_meter_scale = ((meter * 100.0).round() / 100.0) as f32;
+    cx.field(
+        &mut hud,
+        "hud",
+        "leaderboard",
+        &mut settings.hud.leaderboard,
+        |_| Ok(()),
+    );
     cx.unknown(&hud, "hud");
 
     let mut song_select = cx.section(&mut table, "song_select");
@@ -1630,12 +1637,12 @@ fn from_table(mut table: Table) -> Loaded {
     cx.unknown(&input, "input");
 
     let mut hotkeys = cx.section(&mut table, "hotkeys");
-    let mut screenshot_set = false;
-    for (name, slot) in KeySlot::HOTKEY_NAMES {
+    let mut set = [false; KeySlot::HOTKEYS.len()];
+    for (i, (name, slot)) in KeySlot::HOTKEY_NAMES.into_iter().enumerate() {
         let mut value: Option<String> = None;
         cx.opt(&mut hotkeys, "hotkeys", name, &mut value);
         let Some(value) = value else { continue };
-        screenshot_set |= slot == KeySlot::Screenshot;
+        set[i] = true;
         let combo = if value.trim().is_empty() {
             None
         } else {
@@ -1652,15 +1659,16 @@ fn from_table(mut table: Table) -> Loaded {
         settings.set_hotkey(slot, combo);
     }
     cx.unknown(&hotkeys, "hotkeys");
-    // A file from before the screenshot key leaves it on its F12 default: a hotkey the
-    // player already put there wins, and the new one stays unbound, silently.
-    if !screenshot_set
-        && let Some(combo) = settings.key(KeySlot::Screenshot)
-        && KeySlot::HOTKEYS
-            .into_iter()
-            .any(|other| other != KeySlot::Screenshot && settings.key(other) == Some(combo))
-    {
-        settings.clear_key(KeySlot::Screenshot);
+    // A file from before one of these keys leaves it on its default: what the player already
+    // put there wins, and the new one stays unbound, silently.
+    for (i, slot) in KeySlot::HOTKEYS.into_iter().enumerate() {
+        if !set[i]
+            && matches!(slot, KeySlot::Screenshot | KeySlot::ToggleLeaderboard)
+            && let Some(combo) = settings.key(slot)
+            && settings.key_conflict(slot, combo).is_some()
+        {
+            settings.clear_key(slot);
+        }
     }
     // A hotkey on a gameplay or menu key, or on another hotkey's, would do both: the other
     // wins, as the settings screen cannot write it so.

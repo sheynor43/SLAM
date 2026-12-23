@@ -18,6 +18,7 @@ use slam_render::sprite::{Affine, Sprite, SpriteBatch};
 use slam_text::{FontRegistry, Layout, LayoutContext, TextStyle};
 use slam_ui::hud_layout::{ComponentKind, LayoutElement};
 
+use crate::circles::{Easing, value_at};
 use crate::hit_error::colour_for;
 use crate::hud::{NumberText, number_text};
 use crate::key_overlay::KEYS;
@@ -56,6 +57,7 @@ const MAX_PP: usize = 13;
 mod more;
 use more::More;
 pub use more::{BoardScore, HudMod, MAX_BOARD_SCORES};
+pub use more::{FIRST_PROPERTY, OTHERS_PROPERTY, OWN_PROPERTY, PLATE_PROPERTY};
 pub(crate) use more::{KeyNow, MAX_ARGON_BAR, MAX_BOARD_SHAPES};
 
 /// What a beatmap text shows: the localised label and the value of each attribute.
@@ -396,6 +398,8 @@ fn rank_look(rank: ScoreRank) -> (&'static str, Color, Color) {
 /// How long a rank shows at least before another takes its place, in milliseconds.
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/DefaultRankDisplay.cs
 const TIME_BETWEEN_RANKS: f64 = 1500.0;
+/// How long one rank takes to change into another (`UpdateableRank.TransformDuration`).
+const RANK_CHANGE: f64 = 600.0;
 /// The pill's own size (`DrawableRank`'s `TargetDrawSize`), which the element scales.
 const RANK_PILL: [f32; 2] = [64.0, 32.0];
 
@@ -422,6 +426,9 @@ enum Kind {
         size: [f32; 2],
         shown: Option<ScoreRank>,
         since: f64,
+        /// The rank before, on its way out, and the milliseconds since the change.
+        last: Option<ScoreRank>,
+        age: f64,
     },
     UnstableRate,
     Pp,
@@ -445,7 +452,7 @@ enum Kind {
 }
 
 /// The most sprites [`InfoElement::push_shapes`] writes.
-pub const MAX_INFO_SHAPES: usize = 6 * 10;
+pub const MAX_INFO_SHAPES: usize = more::MAX_SHAPES;
 
 /// The window an element is laid out for.
 #[derive(Debug, Clone, Copy)]
@@ -474,6 +481,7 @@ pub(crate) struct InfoFrame {
 #[derive(Debug, Clone)]
 pub(crate) struct InfoElement {
     kind: Kind,
+    outline: Option<(f32, Color)>,
     runs: Vec<Run>,
     /// The box, in lazer's pixels.
     size: [f32; 2],
@@ -519,6 +527,45 @@ fn string<'a>(e: &'a LayoutElement, key: &str, default: &'a str) -> &'a str {
         .get(key)
         .and_then(|v| v.as_str())
         .unwrap_or(default)
+}
+
+/// The properties of an element's own colours and outline (ADR-0252); lazer has none.
+pub const TINT_PROPERTY: &str = "tint_colour";
+pub const UNIT_TINT_PROPERTY: &str = "unit_colour";
+pub const OUTLINE_PROPERTY: &str = "outline_colour";
+pub const OUTLINE_WIDTH_PROPERTY: &str = "outline_width";
+
+/// Where the copies of a text that make its outline go, in its widths.
+pub(crate) const AROUND: [[f32; 2]; 8] = {
+    const D: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    [
+        [1.0, 0.0],
+        [D, D],
+        [0.0, 1.0],
+        [-D, D],
+        [-1.0, 0.0],
+        [-D, -D],
+        [0.0, -1.0],
+        [D, -D],
+    ]
+};
+
+/// The colour the player gave `e`, if any.
+pub(crate) fn tint(e: &LayoutElement) -> Option<Color> {
+    let given = e.properties.contains_key(TINT_PROPERTY);
+    given.then(|| colour(e, TINT_PROPERTY))
+}
+
+/// The width in lazer's pixels and the colour of the outline of `e`, if it has one.
+fn outline_of(e: &LayoutElement) -> Option<(f32, Color)> {
+    let width = number(e, OUTLINE_WIDTH_PROPERTY, 0.0).clamp(0.0, 8.0);
+    let given = e.properties.contains_key(OUTLINE_PROPERTY);
+    let edge = if given {
+        colour(e, OUTLINE_PROPERTY)
+    } else {
+        Color::BLACK
+    };
+    (width > 0.0).then_some((width, edge))
 }
 
 /// A `Colour4` as lazer writes it: `#RRGGBB` or `#RRGGBBAA`.
@@ -619,11 +666,15 @@ impl InfoElement {
                 }
             }
             (_, Some("DefaultRankDisplay")) => {
-                runs.push(Run::new(Face::Venera, LAZER_BOLD, 25.0, Color::WHITE));
+                for _ in 0..2 {
+                    runs.push(Run::new(Face::Venera, LAZER_BOLD, 25.0, Color::WHITE));
+                }
                 Kind::Rank {
                     size: stored_size(e, [70.0, 35.0]),
                     shown: None,
                     since: 0.0,
+                    last: None,
+                    age: f64::INFINITY,
                 }
             }
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/Triangles/TrianglesUnstableRateCounter.cs
@@ -698,6 +749,25 @@ impl InfoElement {
             _ => return None,
         };
         runs.append(&mut more_runs);
+        // Ranks and tables have colours that tell something.
+        let own = !matches!(kind, Kind::Rank { .. })
+            && !matches!(&kind, Kind::More(more) if !more.takes_colours());
+        let unit = e.properties.contains_key(UNIT_TINT_PROPERTY);
+        let unit = unit.then(|| colour(e, UNIT_TINT_PROPERTY));
+        for run in runs.iter_mut().filter(|_| own) {
+            let given = if run.fixed_text.is_some() {
+                unit
+            } else {
+                tint(e)
+            };
+            if let Some(given) = given {
+                // A part that only shows through stays so.
+                run.colour = Color {
+                    a: given.a * run.colour.a,
+                    ..given
+                };
+            }
+        }
         for run in &mut runs {
             run.choose_font(chosen, asked, registry);
         }
@@ -734,6 +804,7 @@ impl InfoElement {
             context.layout_into(registry, long, &style, &mut run.layout);
         }
         Some(InfoElement {
+            outline: outline_of(e).filter(|_| own),
             kind,
             runs,
             size: [0.0, 0.0],
@@ -773,19 +844,30 @@ impl InfoElement {
                     self.runs[i * step].set(whole(i64::from(*count)));
                 }
             }
-            Kind::Rank { shown, since, .. } => {
+            Kind::Rank {
+                shown,
+                since,
+                last,
+                age,
+                ..
+            } => {
                 let due = time - *since >= TIME_BETWEEN_RANKS
                     || values.completed
                     || values.rank == ScoreRank::F;
                 if shown.is_none() || *shown != Some(values.rank) && due {
+                    *last = shown.filter(|_| frame.animations);
                     *shown = Some(values.rank);
                     *since = time;
-                    let (letters, _, colour) = rank_look(values.rank);
-                    let mut text = NumberText::default();
-                    let _ = text.write_str(letters);
-                    self.runs[0].set(text);
-                    self.runs[0].colour = colour;
+                    for (run, rank) in self.runs.iter_mut().zip([*shown, *last]) {
+                        let Some(rank) = rank else { continue };
+                        let (letters, _, colour) = rank_look(rank);
+                        let mut text = NumberText::default();
+                        let _ = text.write_str(letters);
+                        run.set(text);
+                        run.colour = colour;
+                    }
                 }
+                *age = time - *since;
             }
             Kind::UnstableRate => {
                 let rate = values.unstable_rate;
@@ -927,10 +1009,15 @@ impl InfoElement {
     /// A new attempt: the rank shows at once.
     pub fn restart(&mut self) {
         match &mut self.kind {
-            Kind::Rank { shown, .. } => *shown = None,
+            Kind::Rank { shown, last, .. } => (*shown, *last) = (None, None),
             Kind::More(more) => more.restart(),
             _ => {}
         }
+    }
+
+    /// The width in lazer's pixels and the colour of the texts' outline.
+    pub(crate) fn outline(&self) -> Option<(f32, Color)> {
+        self.outline
     }
 
     /// The box in lazer's pixels.
@@ -948,7 +1035,12 @@ impl InfoElement {
         self.runs
             .iter()
             .map(|r| r.warm.glyphs().len().max(crate::hud::NUMBER_TEXT_LEN))
-            .sum()
+            .sum::<usize>()
+            * if self.outline.is_some() {
+                1 + AROUND.len()
+            } else {
+                1
+            }
     }
 
     /// Writes the element's shapes with its box's top left at (0, 0).
@@ -960,7 +1052,7 @@ impl InfoElement {
         white: AtlasRegion,
     ) {
         if let Kind::More(more) = &self.kind {
-            more.push_shapes(batch, scale, disc, white);
+            more.push_shapes(batch, scale, white, self.outline);
             return;
         }
         let mut rounded = |at: [f32; 2], size: [f32; 2], radius: f32, colour: Color| {
@@ -978,13 +1070,23 @@ impl InfoElement {
             Kind::Box { radius, colour, .. } => {
                 let radius = radius * self.size[0].min(self.size[1]);
                 rounded([0.0, 0.0], self.size, radius, *colour);
+                if let Some(outline) = self.outline {
+                    more::outline_box(batch, white, scale, (self.size, radius), outline);
+                }
             }
-            Kind::Rank {
-                shown: Some(rank), ..
-            } => {
+            Kind::Rank { shown, last, .. } => {
                 let (at, k) = self.pill();
                 let size = RANK_PILL.map(|v| v * k);
-                rounded(at, size, size[1] / 2.0, rank_look(*rank).1);
+                for (i, rank) in [shown, last].into_iter().enumerate() {
+                    let (Some(rank), Some((grown, alpha))) = (rank, self.rank_pose(i)) else {
+                        continue;
+                    };
+                    let at = [0, 1].map(|i| at[i] + size[i] * (1.0 - grown) / 2.0);
+                    let size = size.map(|v| v * grown);
+                    let mut colour = rank_look(*rank).1;
+                    colour.a = alpha;
+                    rounded(at, size, size[1] / 2.0, colour);
+                }
             }
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/ArgonSongProgressBar.cs
             Kind::Progress { colour, .. } => {
@@ -1004,6 +1106,24 @@ impl InfoElement {
         }
     }
 
+    /// How large and visible the rank shown (0) and the one before it (1) are.
+    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Online/Leaderboards/UpdateableRank.cs
+    // Ported from osu-framework: osu.Framework/Graphics/Containers/ModelBackedDrawable.cs (ApplyShowTransforms, ApplyHideTransforms)
+    fn rank_pose(&self, i: usize) -> Option<(f32, f32)> {
+        let Kind::Rank { last, age, .. } = &self.kind else {
+            return None;
+        };
+        let moving = last.is_some() && (0.0..RANK_CHANGE).contains(age);
+        if !moving {
+            return (i == 0).then_some((1.0, 1.0));
+        }
+        let at = |from, to, easing| value_at(*age, from, to, 0.0, RANK_CHANGE, easing);
+        Some(match i {
+            0 => (1.0, at(0.0, 1.0, Easing::OutQuint)),
+            _ => (at(1.0, 1.8, Easing::Out), at(1.0, 0.0, Easing::OutQuint)),
+        })
+    }
+
     /// The rank's pill fitted into the box: its top left and scale.
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Online/Leaderboards/DrawableRank.cs (load)
     fn pill(&self) -> ([f32; 2], f32) {
@@ -1017,6 +1137,7 @@ impl InfoElement {
         let shown = |i: usize| match &self.kind {
             Kind::Judgements { shown, names, .. } => shown[if *names { i / 2 } else { i }],
             Kind::Progress { times, .. } => *times,
+            Kind::Rank { .. } => self.rank_pose(i).is_some(),
             Kind::More(more) => more.look(i, 1.0).is_some(),
             _ => true,
         };
@@ -1036,7 +1157,7 @@ impl InfoElement {
                     };
                     return (&run.layout, map.then_after(&place), colour);
                 }
-                let map = if let Kind::Rank { .. } = self.kind {
+                if let Some((grown, alpha)) = self.rank_pose(i) {
                     let ([x, y], k) = self.pill();
                     // Centred in the pill with 5 above the line (`Padding`).
                     let left = (RANK_PILL[0] * run.scale - run.layout.width()) / 2.0;
@@ -1046,10 +1167,16 @@ impl InfoElement {
                         x * run.scale + left * k,
                         y * run.scale + (top * run.scale + line) * k,
                     ];
-                    Affine::about([0.0, 0.0], k, 0.0, at)
-                } else {
-                    Affine::about([0.0, 0.0], 1.0, 0.0, run.position())
-                };
+                    let place = Affine::about([0.0, 0.0], k, 0.0, at);
+                    let middle = self.size.map(|v| v / 2.0 * run.scale);
+                    let map = Affine::about(middle, grown, 0.0, [0.0; 2]).then_after(&place);
+                    let colour = Color {
+                        a: alpha,
+                        ..run.colour
+                    };
+                    return (&run.layout, map, colour);
+                }
+                let map = Affine::about([0.0, 0.0], 1.0, 0.0, run.position());
                 (&run.layout, map, run.colour)
             })
     }

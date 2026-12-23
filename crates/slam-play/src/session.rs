@@ -61,7 +61,7 @@ use crate::judgements::{
     JudgementRing, JudgementTextures, JudgementView, MAX_JUDGEMENT_FRAMES, PIECE_SLOTS, PieceKind,
     PieceSprites, PopupTargets, piece_sources,
 };
-use crate::key_overlay::{KeyOverlayTextures, KeyValues, SLOTS};
+use crate::key_overlay::{AutoKeys, KeyOverlayTextures, KeyValues, SLOTS};
 use crate::legacy_hit_error::triangle_image;
 use crate::legacy_text::{self, FontSprites};
 use crate::menu_overlay::{
@@ -730,6 +730,7 @@ pub struct PlaySession {
     /// The overlay keys' presses counted this attempt, and the presses of the input seen.
     key_counts: [u32; SLOTS],
     key_presses_seen: [u32; SLOTS],
+    auto_keys: AutoKeys,
     /// The last presses, for the clicks per second.
     clicks: ClickTimes,
     live_pp: Option<Box<dyn LivePp>>,
@@ -941,6 +942,7 @@ impl PlaySession {
             restarts: 0,
             key_counts: [0; SLOTS],
             key_presses_seen: [0; SLOTS],
+            auto_keys: AutoKeys::default(),
             clicks: ClickTimes::default(),
             live_pp: None,
             timing: beatmap.control_points.timing_points().into(),
@@ -1719,6 +1721,7 @@ impl PlaySession {
                         // Frame by frame up to the step's time, as lazer's frame-stable
                         // replay playback.
                         while let Some(step) = auto.next_step(step_time) {
+                            self.auto_keys.take(&step);
                             self.rules_step(&step, sink);
                         }
                     }
@@ -1728,6 +1731,7 @@ impl PlaySession {
                     }
                     AutoMode::Relax => {
                         let step = auto.relax(&live, &self.rules);
+                        self.auto_keys.take(&step);
                         self.rules_step(&step, sink);
                     }
                 }
@@ -1745,7 +1749,7 @@ impl PlaySession {
         // before the first object included) and the skippable intro (McOsu's
         // `m_bIsInSkippableSection`), to the tick: a step's presses go by the state at the
         // previous step's time, the one the break tracker was last asked about (ADR-0113).
-        let (presses, _) = self.input.keys();
+        let (presses, _) = self.keys();
         let counting = self.phase == Phase::Playing
             && !self.skip.is_available(self.last_time)
             && !self.is_break_time(self.last_time);
@@ -2132,6 +2136,7 @@ impl PlaySession {
         self.restarts += 1;
         self.key_counts = [0; SLOTS];
         self.key_presses_seen = [0; SLOTS];
+        self.auto_keys = AutoKeys::default();
         self.clicks = ClickTimes::default();
         // A new player shows no panel and no menu.
         self.offset_panel.reset();
@@ -2208,7 +2213,7 @@ impl PlaySession {
         snapshot.health = self.health.health();
         snapshot.service = ServiceState::default();
         snapshot.hud = self.hud_values();
-        let (presses, held) = self.input.keys();
+        let (presses, held) = self.keys();
         snapshot.keys = KeyValues {
             presses,
             counts: self.key_counts,
@@ -2258,6 +2263,23 @@ impl PlaySession {
         self.live_pp.is_some()
     }
 
+    /// The overlay keys' presses so far and whether each is held: the player's, or those of
+    /// the automation that presses in their place.
+    fn keys(&self) -> ([u32; SLOTS], [bool; SLOTS]) {
+        match self.auto.as_deref().map(AutoInput::mode) {
+            Some(AutoMode::Autoplay) => self.auto_keys.keys(),
+            Some(AutoMode::Relax) => {
+                // The smoke is still the player's (`AllowGameplayInputs` blocks the hits).
+                let smoke = crate::key_overlay::ACTION_SLOTS + 2;
+                let (mut presses, mut held) = self.auto_keys.keys();
+                let (own_presses, own_held) = self.input.keys();
+                (presses[smoke], held[smoke]) = (own_presses[smoke], own_held[smoke]);
+                (presses, held)
+            }
+            Some(AutoMode::Autopilot) | None => self.input.keys(),
+        }
+    }
+
     /// The HUD's numbers now. Allocation-free.
     fn hud_values(&self) -> HudValues {
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/BPMCounter.cs (Update)
@@ -2279,7 +2301,7 @@ impl PlaySession {
         snapshot.health = self.health.health();
         snapshot.service = self.service_state;
         snapshot.hud = self.hud_values();
-        let (presses, held) = self.input.keys();
+        let (presses, held) = self.keys();
         snapshot.keys = KeyValues {
             presses,
             counts: self.key_counts,
@@ -3371,6 +3393,8 @@ struct HudRequests {
     /// `None` when the combo font is the score font.
     combo: Option<FontRequests>,
     combo_overlap: f32,
+    /// The numbers of the hit circles, for the counters that take them.
+    circle: Option<FontRequests>,
     health: HealthRequests,
     sprites: Vec<Option<Requested>>,
     /// `ranking-X-small` and the others, by [`ScoreRank`].
@@ -3424,6 +3448,8 @@ pub struct HudLayers {
     health: Option<Skin>,
     keys: Option<Skin>,
     skip: Option<Skin>,
+    /// Whether an element takes the numbers of the hit circles for its digits.
+    pub circle_digits: bool,
     /// The names of the layout's images ([`is_sprite`]), each with its own folder, if any.
     sprites: Vec<(String, Option<Skin>)>,
 }
@@ -3549,6 +3575,17 @@ impl HudRequests {
                 combo_overlap,
             )?)
         };
+        let numbers = skins.element("combo-numbers");
+        let circle = layers
+            .circle_digits
+            .then(|| {
+                let prefix = setting(numbers, "HitCirclePrefix", "default");
+                let overlap = numbers
+                    .config(|s| s.setting_f32("HitCircleOverlap"))
+                    .map_or(-2.0, |f| f.value);
+                FontRequests::request(numbers, requests, &prefix, overlap)
+            })
+            .transpose()?;
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacyKeyCounterDisplay.cs (load)
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacySkin.cs (InputOverlayText)
         let keys_layer = layer(ComponentKind::KeyCounter);
@@ -3629,6 +3666,7 @@ impl HudRequests {
             accuracy,
             combo,
             combo_overlap,
+            circle,
             health: HealthRequests::request(
                 skins
                     .element("health-bar")
@@ -3651,6 +3689,8 @@ impl HudRequests {
                 ..score
             },
         };
+        let circle = self.circle.as_ref();
+        let circle = circle.map_or(score, |circle| circle.resolve(uploads));
         let sprite = |r: &Option<Requested>| {
             let r = r.as_ref()?;
             match uploads.get(r.handle) {
@@ -3677,6 +3717,7 @@ impl HudRequests {
             score,
             accuracy,
             combo,
+            circle,
             health: self.health.resolve(uploads),
             keys: KeyOverlayTextures {
                 background: sprite(&self.key_background),
@@ -3697,6 +3738,7 @@ impl HudRequests {
             + self.score.found()
             + self.accuracy.as_ref().map_or(0, FontRequests::found)
             + self.combo.as_ref().map_or(0, FontRequests::found)
+            + self.circle.as_ref().map_or(0, FontRequests::found)
             + self.health.found()
     }
 }

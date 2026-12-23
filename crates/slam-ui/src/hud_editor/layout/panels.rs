@@ -3,9 +3,11 @@
 use slam_render::Color;
 use slam_text::Icon;
 
-use super::{Build, EditorLayout, LEFT_W, Layer, PLAY_H, Paint, TOOLS_H, TOOLS_TOP, TOP_H, rect};
+use super::{
+    Build, COMPONENT, EditorLayout, LEFT_W, Layer, PLAY_H, Paint, TOOLS_H, TOOLS_TOP, TOP_H, rect,
+};
 use crate::hud_editor::catalogue::{CATALOGUE, Control, Group, Sample, Setting, settings_of};
-use crate::hud_editor::{FieldId, Id, Num, Snapshot, component_name_key};
+use crate::hud_editor::{FieldId, Id, Num, Picked, Snapshot, component_name_key};
 use crate::hud_layout::LayoutElement;
 use crate::menu::Rect;
 use crate::theme::faded;
@@ -32,8 +34,30 @@ pub(crate) fn number_of(num: Num, e: &LayoutElement) -> f64 {
                 _ => 0.0,
             };
         }
+        Num::Colour(at, channel) => {
+            let setting = settings_of(e).get(usize::from(at));
+            let picked = setting.map(|setting| colour_of(setting, Some(e), None));
+            let hsv = picked.map_or([0.0; 3], |p| p.hsv);
+            return hsv[usize::from(channel).min(2)].round();
+        }
     };
     f64::from(value)
+}
+
+/// The colour `setting` of `element` has; `last` is the one the sliders set.
+pub(crate) fn colour_of(
+    setting: &Setting,
+    element: Option<&LayoutElement>,
+    last: Option<Picked>,
+) -> Picked {
+    let stored = element
+        .and_then(|e| e.properties.get(setting.key))
+        .and_then(serde_json::Value::as_str);
+    let default = match setting.control {
+        Control::Colour(Some(default)) => default,
+        _ => "#FFFFFF",
+    };
+    Picked::of(stored.unwrap_or(default), last)
 }
 
 pub(super) fn top(b: &mut Build<'_>, layout: &mut EditorLayout, snapshot: &Snapshot) {
@@ -404,7 +428,13 @@ fn components(b: &mut Build<'_>, snapshot: &Snapshot, [x, mut y, w]: [f32; 3]) -
                 b.button(r, Id::Component(i as u8), t.bg[2], 10.0);
                 let well = rect(r.x, r.y, 100.0 * s, h);
                 b.fill(well, t.bg[0], 10.0);
-                sample(b, c.sample, well);
+                if snapshot.components & (1 << i) != 0 {
+                    let [pw, ph] = COMPONENT.map(|side| side * s);
+                    let at = rect(well.x, well.y + (h - ph) / 2.0, pw, ph);
+                    b.push(at, Id::None, Paint::Component(i as u8));
+                } else {
+                    sample(b, c.sample, well);
+                }
                 let mut ty = y + (h - block) / 2.0;
                 ty += b.put(name, [tx, ty], t.text);
                 b.put(detail, [tx, ty], faded(t.text, 0.48));

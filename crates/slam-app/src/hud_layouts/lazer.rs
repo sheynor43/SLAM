@@ -242,6 +242,15 @@ fn drawable(e: &LayoutElement) -> Option<LazerDrawable> {
         LAZER_HEIGHT,
         FIXED_ANCHOR,
         slam_play::hud_info::FONT_PROPERTY,
+        slam_play::hud_info::TINT_PROPERTY,
+        slam_play::hud_info::UNIT_TINT_PROPERTY,
+        slam_play::hud_info::OUTLINE_PROPERTY,
+        slam_play::hud_info::OUTLINE_WIDTH_PROPERTY,
+        slam_play::hud::DIGITS_PROPERTY,
+        slam_play::hud_info::FIRST_PROPERTY,
+        slam_play::hud_info::OWN_PROPERTY,
+        slam_play::hud_info::OTHERS_PROPERTY,
+        slam_play::hud_info::PLATE_PROPERTY,
     ] {
         settings.remove(ours);
     }

@@ -33,6 +33,31 @@ type ImagePicker = (
     std::sync::mpsc::Receiver<std::path::PathBuf>,
 );
 
+/// Music that has not moved for this long is not followed.
+const STILL_NS: u64 = 250_000_000;
+/// How long a seek of the music takes at most.
+const SETTLE_NS: u64 = 400_000_000;
+/// How long after its beatmap the music is followed at most, ms.
+const OVER_MS: f64 = 1_500.0;
+/// The music starts fading out this long before the picture's end, ms.
+const TURN_AHEAD_MS: f64 = 500.0;
+/// The least of a beatmap worth starting over for, ms.
+const LEAST_RUN_MS: f64 = 10_000.0;
+
+/// Where the music starts over at the end of a beatmap `length` long, whose preview is at
+/// `preview_ms` (negative: none): there, or earlier when too little would be left. `None`:
+/// the beatmap is too short to go round.
+fn turn_point(preview_ms: f64, length: f64) -> Option<f64> {
+    let far = |start: &f64| length - start >= LEAST_RUN_MS;
+    let preview = (preview_ms >= 0.0).then_some(preview_ms);
+    preview.into_iter().chain([0.4 * length, 0.0]).find(far)
+}
+
+/// The music has started over by then.
+const TURN_AGAIN_NS: u64 = 3_000_000_000;
+/// About how long a scene takes to make, ms.
+const SCENE_MS: f64 = 500.0;
+
 /// The update side's view of the layouts: the last list from the thread.
 #[derive(Default)]
 pub struct LayoutsSide {
@@ -57,6 +82,16 @@ pub struct LayoutsSide {
     pub(super) preview: PreviewLink,
     /// The beatmap of the picture and where it starts: the one heard as the screen opened.
     pub(super) preview_map: Option<(std::path::PathBuf, f64)>,
+    /// Where the music was heard last and since when it is there.
+    heard: Option<(f64, u64)>,
+    /// The pictures do not follow the music before this.
+    follow_from_ns: u64,
+    /// The music plays on long after the beatmap.
+    over: bool,
+    /// The music is not started over before this.
+    turn_from_ns: u64,
+    /// The editor stopped the music.
+    held_music: bool,
     /// The list asked for as the screen opened has not come: the pictures wait for it.
     awaiting_list: bool,
     /// Goes up when the layouts' files may have changed.
@@ -254,9 +289,122 @@ impl ShellState {
         }
     }
 
+    /// Keeps the pictures on the beatmap that is heard and on its place in it.
+    fn follow_music(&mut self, now_ns: u64) {
+        let file = self
+            .menu_track
+            .or_else(|| self.selected())
+            // No music: any beatmap shows the layouts.
+            .or(Some((0, 0)))
+            .and_then(|(set, difficulty)| self.files.get(set)?.get(difficulty));
+        if let Some(file) = file
+            && self
+                .layouts
+                .preview_map
+                .as_ref()
+                .is_none_or(|(path, _)| *path != file.path)
+        {
+            self.layouts.preview_map = Some((file.path.clone(), f64::from(file.preview_ms)));
+            self.layouts.preview_of = None;
+            self.builder.forget_picture();
+            self.editor.forget_picture();
+            self.let_music_go(None);
+        }
+        // Music that stands still, paused or over, is not followed.
+        let ms = self.menu_track.and(self.menu_track_ms);
+        match (ms, self.layouts.heard) {
+            (Some(ms), Some((last, _))) if ms == last => {}
+            (Some(ms), _) => self.layouts.heard = Some((ms, now_ns)),
+            (None, _) => self.layouts.heard = None,
+        }
+        let asked = self.layouts.preview.asked();
+        let current = asked
+            .zip(self.layouts.preview_map.as_ref())
+            .is_some_and(|(job, (map, _))| job.map == *map);
+        let length = self.layouts.preview.length().filter(|_| current);
+        let ends = length.map_or(f64::INFINITY, |length| length + crate::hud_preview::TAIL_MS);
+        // Long after the beatmap the picture goes round what it has instead of staying dark.
+        self.layouts.over = ms.is_some_and(|ms| ms > ends + OVER_MS);
+        if !current || self.editor.held_ms().is_some() {
+            return;
+        }
+        if let Some(ms) = self.preview_music(now_ns) {
+            self.layouts.preview.follow(ms);
+        }
+        // The music starts over with the beatmap, faded out as the picture gets dark.
+        let plays = self.layouts.heard.is_some_and(|(_, at)| at == now_ns);
+        let preview_ms = self.layouts.preview_map.as_ref().map_or(-1.0, |m| m.1);
+        if plays
+            && now_ns >= self.layouts.turn_from_ns
+            && let Some((ms, length)) = ms.zip(length)
+            && ms > ends - TURN_AHEAD_MS
+            && let Some(start) = turn_point(preview_ms, length)
+        {
+            self.music_commands.turn_ms = Some(start);
+            self.layouts.turn_from_ns = now_ns + TURN_AGAIN_NS;
+        }
+    }
+
+    /// Where the music is in the beatmap of the pictures, while they go with it.
+    pub(super) fn preview_music(&self, now_ns: u64) -> Option<f64> {
+        let (ms, moved_ns) = self.layouts.heard?;
+        (now_ns.saturating_sub(moved_ns) < STILL_NS
+            && now_ns >= self.layouts.follow_from_ns
+            && !self.layouts.over)
+            .then_some(ms)
+    }
+
+    /// Where in the beatmap of the pictures a job for them starts: where the last one did,
+    /// or a little ahead of the music, as the scene takes a while.
+    pub(super) fn preview_start(&self, now_ns: u64) -> Option<f64> {
+        let (map, start_ms) = self.layouts.preview_map.as_ref()?;
+        Some(match self.layouts.preview.asked() {
+            Some(asked) if asked.map == *map => asked.start_ms,
+            _ => self
+                .preview_music(now_ns)
+                .map_or(*start_ms, |ms| ms + SCENE_MS),
+        })
+    }
+
+    /// Stops the music as the editor holds its picture.
+    pub(super) fn hold_music(&mut self, now_ns: u64) {
+        // Just let go, it may not be heard yet.
+        let heard = self.layouts.heard;
+        let plays = heard.is_some_and(|(_, at)| now_ns.saturating_sub(at) < STILL_NS);
+        if plays || now_ns < self.layouts.follow_from_ns {
+            self.layouts.held_music = true;
+            self.music_commands.hold = Some(true);
+        }
+    }
+
+    /// The music the editor stopped plays on, from `at_ms` if it is told.
+    pub(super) fn let_music_go(&mut self, at: Option<(f64, u64)>) {
+        if !std::mem::take(&mut self.layouts.held_music) {
+            return;
+        }
+        self.music_commands.hold = Some(false);
+        if let Some((ms, now_ns)) = at {
+            self.music_commands.seek_ms = Some(ms);
+            // Until the music is there the picture goes by itself.
+            self.layouts.follow_from_ns = now_ns + SETTLE_NS;
+        }
+    }
+
     /// Keeps the pictures on what the screen shows and tells it how far they are. Allocates
     /// only when something they are made of changed.
     fn follow_pictures(&mut self, now_ns: u64) {
+        let editing = matches!(self.stack.top(), AppScreen::HudEditor(_));
+        if !editing {
+            self.let_music_go(None);
+        }
+        if editing
+            || matches!(
+                self.stack.top(),
+                AppScreen::SkinBuilder(_) | AppScreen::HudLayouts(_)
+            )
+        {
+            self.follow_music(now_ns);
+        }
         if matches!(self.stack.top(), AppScreen::HudEditor(_)) {
             // The editor has the picture now; back here it is asked for anew.
             self.layouts.preview_of = None;
@@ -264,7 +412,7 @@ impl ShellState {
         }
         if matches!(self.stack.top(), AppScreen::SkinBuilder(_)) {
             self.layouts.preview_of = None;
-            self.follow_builder_picture();
+            self.follow_builder_picture(now_ns);
             return;
         }
         if !matches!(self.stack.top(), AppScreen::HudLayouts(_)) {
@@ -273,25 +421,19 @@ impl ShellState {
             self.layouts.preview_of = None;
             return;
         }
-        if self.layouts.preview_map.is_none() {
-            self.layouts.preview_map = self
-                .menu_track
-                .or_else(|| self.selected())
-                // No music: any beatmap shows the layouts.
-                .or(Some((0, 0)))
-                .and_then(|(set, difficulty)| self.files.get(set)?.get(difficulty))
-                .map(|file| (file.path.clone(), f64::from(file.preview_ms)));
-        }
         let of = self.pictures_of();
         if self.layouts.preview_of != Some(of)
             && !self.layouts.awaiting_list
-            && let Some((map, start_ms)) = self.layouts.preview_map.clone()
+            && let Some(start_ms) = self.preview_start(now_ns)
+            && let Some((map, _)) = self.layouts.preview_map.clone()
             && !self.layouts.entries.is_empty()
         {
             self.layouts.preview_of = Some(of);
             let job = Job {
                 map,
                 start_ms,
+                follows: self.preview_music(now_ns).is_some(),
+                palette: Default::default(),
                 options: PlayOptions {
                     // The pictures do not depend on the active layout.
                     hud_layout: FALLBACK.to_owned(),

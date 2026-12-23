@@ -66,7 +66,12 @@ impl Bench {
 fn shown(info: &InfoElement) -> Vec<&str> {
     info.runs
         .iter()
-        .map(|r| r.fixed_text.as_deref().unwrap_or_else(|| r.text.as_str()))
+        .enumerate()
+        .filter(|(i, _)| match info.kind {
+            Kind::Rank { .. } => info.rank_pose(*i).is_some(),
+            _ => true,
+        })
+        .map(|(_, r)| r.fixed_text.as_deref().unwrap_or_else(|| r.text.as_str()))
         .collect()
 }
 
@@ -139,7 +144,7 @@ fn judgement_counts_stand_a_cell_and_a_gap_apart() {
 fn a_rank_stays_a_while_and_a_fail_shows_at_once() {
     let mut bench = Bench::new();
     let mut info = bench.info(&element("DefaultRankDisplay", json!({})));
-    assert_eq!(info.runs.len(), 1);
+    assert_eq!(info.runs.len(), 2);
     let rank = |rank| HudValues {
         rank,
         ..HudValues::default()
@@ -150,20 +155,27 @@ fn a_rank_stays_a_while_and_a_fail_shows_at_once() {
     bench.update(&mut info, &rank(ScoreRank::A), 1000.0);
     assert_eq!(shown(&info), ["SS"]);
     bench.update(&mut info, &rank(ScoreRank::A), 1500.0);
+    // The one before grows and fades over it.
+    assert_eq!(shown(&info), ["A", "SS"]);
+    bench.update(&mut info, &rank(ScoreRank::A), 1800.0);
+    let [(grown_in, alpha_in), (grown, alpha)] = [0, 1].map(|i| info.rank_pose(i).unwrap());
+    assert_eq!(grown_in, 1.0);
+    assert!(alpha_in > 0.9 && alpha < 0.1 && (1.5..1.8).contains(&grown));
+    bench.update(&mut info, &rank(ScoreRank::A), 2100.0);
     assert_eq!(shown(&info), ["A"]);
-    bench.update(&mut info, &rank(ScoreRank::F), 1600.0);
-    assert_eq!(shown(&info), ["F"]);
+    bench.update(&mut info, &rank(ScoreRank::F), 2150.0);
+    assert_eq!(shown(&info), ["F", "A"]);
     // A new attempt does not start with the last one's.
     info.restart();
-    bench.update(&mut info, &rank(ScoreRank::X), 1700.0);
+    bench.update(&mut info, &rank(ScoreRank::X), 2200.0);
     assert_eq!(shown(&info), ["SS"]);
     // The last object's rank does not wait.
     let last = HudValues {
         completed: true,
         ..rank(ScoreRank::A)
     };
-    bench.update(&mut info, &last, 1800.0);
-    assert_eq!(shown(&info), ["A"]);
+    bench.update(&mut info, &last, 2300.0);
+    assert_eq!(shown(&info), ["A", "SS"]);
 }
 
 #[test]
@@ -350,4 +362,25 @@ fn the_longest_combo_has_its_name_in_two_lines() {
     let [number, longest, combo] = [0, 1, 2].map(|i| info.runs[i].at);
     assert_eq!(longest[0], number[0] + info.runs[0].width() + UNIT_GAP);
     assert_eq!([longest[1], combo[1], info.size()[1]], [1.0, 9.0, 20.0]);
+}
+
+#[test]
+fn the_players_colours_go_on_numbers_and_units_and_make_an_outline() {
+    let mut bench = Bench::new();
+    let e = element(
+        "BPMCounter",
+        json!({
+            "tint_colour": "#102030", "unit_colour": "#FF0000",
+            "outline_width": 1.5, "outline_colour": "#00FF00",
+        }),
+    );
+    let info = bench.info(&e);
+    let colours: Vec<_> = info.runs.iter().map(|r| r.colour).collect();
+    assert_eq!(colours, [hex(0x102030), hex(0xff0000)]);
+    assert_eq!(info.outline(), Some((1.5, hex(0x00ff00))));
+    let plain = bench.info(&element("BPMCounter", json!({})));
+    assert_eq!(info.max_glyphs(), 9 * plain.max_glyphs());
+    // A rank's colours tell something.
+    let rank = element("DefaultRankDisplay", json!({"tint_colour": "#102030"}));
+    assert_ne!(bench.info(&rank).runs[0].colour, hex(0x102030));
 }

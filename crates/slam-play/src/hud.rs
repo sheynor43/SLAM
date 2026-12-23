@@ -108,6 +108,12 @@ pub const MAX_HUD_SHAPES: usize = MAX_HUD_ELEMENTS
     + MAX_BOARD_SHAPES
     + MAX_HUD_TEXT_ELEMENTS * 2 * NUMBER_TEXT_LEN;
 
+/// Texts fainter than this have no outline.
+const OUTLINED_ALPHA: f32 = 0.5;
+/// The table of scores comes and goes slower than lazer's 100 ms, which reads as a blink, and
+/// slides this far to the side, HUD pixels.
+const BOARD_FADE_MS: f64 = 320.0;
+const BOARD_SLIDE: f32 = 60.0;
 /// The most of lazer's Argon health bars; further ones are the skin's.
 const MAX_ARGON_BARS: usize = 2;
 
@@ -384,12 +390,72 @@ enum Part {
     Rank,
     /// The element at this index of [`HudView::infos`].
     Info(usize),
+    /// A number in the skin's digits instead of its own font.
+    Number(Number),
+}
+
+/// The numbers that are only texts on their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Number {
+    UnstableRate,
+    Bpm,
+    Clicks,
+    LongestCombo,
+}
+
+/// The property of a counter with the skin's font it takes its digits from (ADR-0252).
+pub const DIGITS_PROPERTY: &str = "digits";
+
+/// The digits of a skin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Digits {
+    Score,
+    Combo,
+    Circle,
+}
+
+impl Digits {
+    fn of(element: &LayoutElement) -> Option<Digits> {
+        let name = element.properties.get(DIGITS_PROPERTY)?.as_str()?;
+        match name {
+            "score" => Some(Digits::Score),
+            "combo" => Some(Digits::Combo),
+            "circle" => Some(Digits::Circle),
+            _ => None,
+        }
+    }
+}
+
+/// Whether `element` draws its number in those of the hit circles.
+pub fn takes_circle_digits(element: &LayoutElement) -> bool {
+    Digits::of(element) == Some(Digits::Circle)
+}
+
+/// What `kind` draws in the skin's digits; `None`: it has no number of its own.
+fn digits_part(kind: &ComponentKind) -> Option<Part> {
+    Some(match kind {
+        ComponentKind::Score => Part::Score,
+        ComponentKind::Accuracy => Part::Accuracy,
+        ComponentKind::Combo => Part::Combo,
+        ComponentKind::PpCounter => Part::Pp,
+        ComponentKind::UnstableRate => Part::Number(Number::UnstableRate),
+        ComponentKind::Unknown(name) => Part::Number(match name.rsplit('.').next()? {
+            "BPMCounter" => Number::Bpm,
+            "ClicksPerSecondCounter" => Number::Clicks,
+            "LongestComboCounter" => Number::LongestCombo,
+            _ => return None,
+        }),
+        _ => return None,
+    })
 }
 
 /// A layout element the HUD draws.
 #[derive(Debug, Clone)]
 struct Placed {
     part: Part,
+    digits: Option<Digits>,
+    /// What the skin's images of the element are multiplied by.
+    tint: Color,
     element: LayoutElement,
     /// The index in [`HudView::elements`] of the element it is attached to (ADR-0112).
     attached_to: Option<usize>,
@@ -550,6 +616,8 @@ pub struct HudTextures {
     pub accuracy: FontSprites,
     /// The combo font (`ComboPrefix`).
     pub combo: FontSprites,
+    /// The numbers of the hit circles (`HitCirclePrefix`).
+    pub circle: FontSprites,
     pub health: HealthTextures,
     /// A white disc and the song progress's ring ([`crate::song_progress::ring_image`]).
     pub disc: Option<AtlasRegion>,
@@ -630,14 +698,22 @@ impl SkipTextures {
 }
 
 impl HudTextures {
-    /// The font `part` draws in, if it is a counter and the font's textures are loaded.
-    fn font(&self, part: Part) -> Option<LegacyFont<'_>> {
+    /// The font `part` draws in, if it is a counter and the font's textures are loaded:
+    /// `digits` or its own.
+    fn font(&self, part: Part, digits: Option<Digits>) -> Option<LegacyFont<'_>> {
         let (sprites, fixed) = match part {
             Part::Score => (&self.score, true),
             Part::Accuracy => (&self.accuracy, true),
             Part::Pp => (&self.score, false),
             Part::Combo => (&self.combo, false),
+            Part::Number(_) => (&self.score, false),
             _ => return None,
+        };
+        let sprites = match digits {
+            None => sprites,
+            Some(Digits::Score) => &self.score,
+            Some(Digits::Combo) => &self.combo,
+            Some(Digits::Circle) => &self.circle,
         };
         sprites.loaded.then(|| sprites.font(fixed))
     }
@@ -682,6 +758,10 @@ pub struct HudView {
     meter_hiding: SpinnerHiding,
     song_progress: SongProgress,
     animations: bool,
+    /// The table of scores in `infos`.
+    board: Option<usize>,
+    /// How visible it was, what it goes to and since when; `None` until told.
+    board_fade: Option<(f32, bool, f64)>,
     /// The values last taken, and the score and accuracy as they roll to them.
     values: HudValues,
     /// `None` until the first values: the counters start at them.
@@ -746,7 +826,7 @@ impl HudView {
         let mut infos = Vec::new();
         let mut sprites = 0;
         let mut argon_bars = 0;
-        let mut board = false;
+        let mut board = None;
         let mut context = LayoutContext::new();
         let mut texts = 0;
         for (index, element) in setup.layout.iter().enumerate() {
@@ -782,15 +862,28 @@ impl HudView {
                     == Some("argon");
             argon_bars += usize::from(argon_bar);
             // One table of scores: another would show the same.
-            if is_board(&element.component) && std::mem::replace(&mut board, true) {
+            let is_board = is_board(&element.component);
+            if is_board && board.is_some() {
                 continue;
             }
-            let info = (!argon_bar || argon_bars <= MAX_ARGON_BARS)
+            let digits = Digits::of(element);
+            let number = digits.and_then(|_| digits_part(&element.component));
+            if matches!(number, Some(Part::Number(_))) {
+                if texts == MAX_HUD_TEXT_ELEMENTS {
+                    continue;
+                }
+                texts += 1;
+            }
+            let info = (number.is_none() && (!argon_bar || argon_bars <= MAX_ARGON_BARS))
                 .then(|| InfoElement::new(element, setup.beatmap, &mut context, &registry))
                 .flatten();
             let part = match element.component {
+                _ if number.is_some() => number.unwrap_or(Part::Score),
                 _ if info.is_some() => {
                     infos.extend(info);
+                    if is_board {
+                        board = Some(infos.len() - 1);
+                    }
                     Part::Info(infos.len() - 1)
                 }
                 ComponentKind::Score => Part::Score,
@@ -841,6 +934,8 @@ impl HudView {
             });
             elements.push(Placed {
                 part,
+                digits,
+                tint: crate::hud_info::tint(element).unwrap_or(Color::WHITE),
                 element: element.clone(),
                 attached_to,
                 index,
@@ -875,6 +970,8 @@ impl HudView {
             meter_hiding: setup.meter_hiding.clone(),
             song_progress: setup.song_progress,
             animations: setup.animations,
+            board,
+            board_fade: None,
             values: HudValues::default(),
             score_roll: None,
             accuracy_roll: None,
@@ -1233,6 +1330,7 @@ impl HudView {
                 Part::KeyCounter => KEYS * NUMBER_TEXT_LEN,
                 Part::Info(i) => self.infos[i].max_glyphs(),
                 Part::Pp
+                | Part::Number(_)
                 | Part::Health
                 | Part::SongProgress
                 | Part::Meter(_)
@@ -1248,9 +1346,49 @@ impl HudView {
         elements + offset + skip
     }
 
+    /// Shows or hides the table of scores; the first time it is told, at once.
+    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/DrawableGameplayLeaderboard.cs (updateState)
+    pub fn show_leaderboard(&mut self, show: bool) {
+        match self.board_fade {
+            Some((_, to, _)) if to == show => {}
+            None => self.board_fade = Some((f32::from(u8::from(show)), show, self.time)),
+            Some(_) => self.board_fade = Some((self.board_alpha(), show, self.time)),
+        }
+    }
+
+    fn board_alpha(&self) -> f32 {
+        let Some((from, show, start)) = self.board_fade else {
+            return 1.0;
+        };
+        let to = f32::from(u8::from(show));
+        let end = start + BOARD_FADE_MS;
+        if self.time >= end {
+            return to;
+        }
+        let time = self.time.max(start);
+        crate::circles::value_at(time, from, to, start, end, crate::circles::Easing::Out)
+    }
+
     /// The hit error meters, in the layout's order.
     pub fn meters(&self) -> &[HitErrorMeter] {
         &self.meters
+    }
+
+    /// The text of `number` in the skin's digits.
+    fn number(&self, number: Number) -> NumberText {
+        let v = &self.values;
+        match number {
+            Number::UnstableRate => {
+                let rate = v.unstable_rate.unwrap_or(0.0).round_ties_even();
+                number_text(format_args!("{rate}"))
+            }
+            Number::Bpm => {
+                let bpm = crate::hud_info::round_shown(v.bpm);
+                number_text(format_args!("{bpm}"))
+            }
+            Number::Clicks => number_text(format_args!("{}", v.clicks_per_second)),
+            Number::LongestCombo => format_combo(v.max_combo),
+        }
     }
 
     /// The combo counter's texts at the last [`HudView::animate`]: its own and the popped-out
@@ -1268,10 +1406,10 @@ impl HudView {
     }
 
     /// The box of `part` in window pixels as last laid out, drawn with `textures`.
-    fn part_size(&self, part: Part, textures: &HudTextures) -> [f32; 2] {
+    fn part_size(&self, part: Part, digits: Option<Digits>, textures: &HudTextures) -> [f32; 2] {
         let scale = self.frame.scale;
         let text = |layout: &Layout| [layout.width(), layout.height()];
-        if let Some(font) = textures.font(part) {
+        if let Some(font) = textures.font(part, digits) {
             let (size, counter_scale) = match part {
                 Part::Score => (
                     font.measure(self.score.text.as_str().as_bytes()),
@@ -1284,6 +1422,10 @@ impl HudView {
                 Part::Pp => (
                     font.measure(self.pp_text().as_str().as_bytes()),
                     SKIN_PP_SCALE,
+                ),
+                Part::Number(number) => (
+                    font.measure(self.number(number).as_str().as_bytes()),
+                    SKIN_ACCURACY_SCALE,
                 ),
                 // The counter is as big as its own text (`counterContainer.Size`).
                 _ => {
@@ -1312,7 +1454,7 @@ impl HudView {
             Part::Accuracy => text(&self.accuracy.layout),
             Part::Combo => text(&self.combo.layout),
             // Only in the skin's font.
-            Part::Pp => [0.0, 0.0],
+            Part::Pp | Part::Number(_) => [0.0, 0.0],
             Part::Health => [HEALTH_BAR[0] * scale, HEALTH_BAR[1] * scale],
             Part::SongProgress => {
                 let side = crate::song_progress::SIZE * scale;
@@ -1340,8 +1482,8 @@ impl HudView {
     /// the song progress once, when the counter loads at 100% (`LegacySkin`,
     /// `DefaultSkinComponentsContainer`), so it stays put as the accuracy changes its
     /// count of digits.
-    fn attach_size(&self, part: Part, textures: &HudTextures, size: [f32; 2]) -> [f32; 2] {
-        match (part, textures.font(part)) {
+    fn attach_size(&self, placed: &Placed, textures: &HudTextures, size: [f32; 2]) -> [f32; 2] {
+        match (placed.part, textures.font(placed.part, placed.digits)) {
             (Part::Accuracy, Some(font)) => {
                 let full = font.measure(ATTACH_ACCURACY_TEXT);
                 let s = SKIN_ACCURACY_SCALE * self.frame.scale;
@@ -1358,12 +1500,12 @@ impl HudView {
         &'a self,
         snapshot: &'a PlaySnapshot,
         textures: &'a HudTextures,
-    ) -> impl Iterator<Item = (Part, Affine, f32)> + 'a {
+    ) -> impl Iterator<Item = (&'a Placed, Affine, f32)> + 'a {
         let boxes = self.boxes(textures);
         self.elements
             .iter()
             .zip(boxes)
-            .filter_map(move |(placed, (map, ..))| {
+            .filter_map(move |(placed, (mut map, ..))| {
                 let element = &placed.element;
                 let mut alpha = element.alpha.min(1.0);
                 if placed.part == Part::SkipButton {
@@ -1373,8 +1515,20 @@ impl HudView {
                     }
                     alpha *= self.skip_pose(snapshot).alpha;
                 }
+                if self.board.is_some_and(|i| placed.part == Part::Info(i)) {
+                    let shown = self.board_alpha();
+                    alpha *= shown;
+                    // Out of the nearer side of the window.
+                    let side = if map.apply([0.0; 2])[0] < self.frame.width / 2.0 {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    let by = side * BOARD_SLIDE * self.frame.scale * (1.0 - shown);
+                    map = Affine::about([0.0; 2], 1.0, 0.0, [by, 0.0]).then_after(&map);
+                }
                 let shown = element.visible && alpha > 0.0;
-                shown.then_some((placed.part, map, alpha))
+                shown.then_some((placed, map, alpha))
             })
     }
 
@@ -1429,7 +1583,7 @@ impl HudView {
             [(Affine::IDENTITY, [0.0f32; 2], [0.0f32; 2], [0.0f32; 2]); MAX_HUD_ELEMENTS];
         for (i, placed) in self.elements.iter().enumerate() {
             let element = &placed.element;
-            let size = self.part_size(placed.part, textures);
+            let size = self.part_size(placed.part, placed.digits, textures);
             let map = match (placed.attached_to, &element.attach) {
                 (Some(target), Some(attach)) => {
                     let (target_map, target_size, attach_size, origin) = boxes[target];
@@ -1445,7 +1599,7 @@ impl HudView {
                 }
                 _ => element.transform(width, height, size),
             };
-            let attach_size = self.attach_size(placed.part, textures, size);
+            let attach_size = self.attach_size(placed, textures, size);
             boxes[i] = (map, size, attach_size, element.origin.fraction());
         }
         boxes
@@ -1586,12 +1740,14 @@ impl HudView {
             sprite.colour = colour;
             batch.push(&sprite);
         };
-        for (part, map, alpha) in self.placed(snapshot, textures) {
+        for (placed, map, alpha) in self.placed(snapshot, textures) {
+            let (part, digits) = (placed.part, placed.digits);
             let first = batch.len();
             let mut alpha = alpha;
-            if let Some(font) = textures.font(part) {
+            let Color { r, g, b, .. } = placed.tint;
+            if let Some(font) = textures.font(part, digits) {
                 self.push_counter(batch, part, &font);
-                batch.transform_from(first, &map, [1.0, 1.0, 1.0, alpha]);
+                batch.transform_from(first, &map, [r, g, b, alpha]);
                 continue;
             }
             match (part, white) {
@@ -1643,7 +1799,7 @@ impl HudView {
                 // The skin's bar is on its way: the plain one would flash first.
                 (Part::Health, _) if textures.health.pending => continue,
                 (Part::Health, Some(white)) => {
-                    let bar = self.part_size(part, textures);
+                    let bar = self.part_size(part, None, textures);
                     rect(batch, white, [0.0, 0.0], bar, SHADE);
                     let health = snapshot.health.clamp(0.0, 1.0) as f32;
                     rect(batch, white, [0.0, 0.0], [bar[0] * health, bar[1]], TEXT);
@@ -1660,7 +1816,12 @@ impl HudView {
                 }
                 _ => continue,
             }
-            batch.transform_from(first, &map, [1.0, 1.0, 1.0, alpha]);
+            // Those of its own look take the colour themselves.
+            let tint = match part {
+                Part::Info(_) => [1.0, 1.0, 1.0, alpha],
+                _ => [r, g, b, alpha],
+            };
+            batch.transform_from(first, &map, tint);
         }
         if let Some(white) = white
             && let Some((position, size, alpha)) = self.offset_box(&snapshot.offset_panel, now_ns)
@@ -1711,6 +1872,14 @@ impl HudView {
                     },
                     ..TEXT
                 },
+                Blend::Alpha,
+            ),
+            Part::Number(number) => at_top_left(
+                batch,
+                self.number(number).as_str(),
+                top_left,
+                SKIN_ACCURACY_SCALE * scale,
+                TEXT,
                 Blend::Alpha,
             ),
             Part::Combo => {
@@ -1785,8 +1954,9 @@ impl HudView {
             stats.drawn += s.drawn;
             stats.pending += s.pending;
         };
-        for (part, map, alpha) in self.placed(snapshot, textures) {
-            if textures.font(part).is_some() {
+        for (placed, map, alpha) in self.placed(snapshot, textures) {
+            let (part, digits) = (placed.part, placed.digits);
+            if textures.font(part, digits).is_some() {
                 continue;
             }
             let first = batch.len();
@@ -1819,7 +1989,27 @@ impl HudView {
                     }
                 }
                 Part::Info(i) => {
-                    for (layout, place, colour) in self.infos[i].texts() {
+                    let info = &self.infos[i];
+                    // The outlines go under every text.
+                    if let Some((width, edge)) = info.outline() {
+                        for (layout, place, colour) in info.texts() {
+                            // Not behind what only shows through.
+                            if colour.a < OUTLINED_ALPHA {
+                                continue;
+                            }
+                            let edge = Color {
+                                a: edge.a * colour.a,
+                                ..edge
+                            };
+                            for by in crate::hud_info::AROUND {
+                                let run_first = batch.len();
+                                let at = by.map(|v| v * width * scale);
+                                text(batch, layout, at, edge);
+                                batch.transform_from(run_first, &place, [1.0; 4]);
+                            }
+                        }
+                    }
+                    for (layout, place, colour) in info.texts() {
                         let run_first = batch.len();
                         text(batch, layout, [0.0, 0.0], colour);
                         batch.transform_from(run_first, &place, [1.0; 4]);
@@ -1828,6 +2018,7 @@ impl HudView {
                 // The skin's image draws itself; the two fixed styles are drawn below.
                 Part::SkipButton => continue,
                 Part::Pp
+                | Part::Number(_)
                 | Part::Health
                 | Part::SongProgress
                 | Part::Meter(_)
@@ -2147,17 +2338,90 @@ mod tests {
     }
 
     #[test]
+    fn numbers_take_the_skins_digits_and_the_players_colours() {
+        let class =
+            |name: &str| ComponentKind::Unknown(format!("osu.Game.Screens.Play.HUD.{name}"));
+        let with = |kind, key: &str, value: &str| {
+            let mut e = element(kind, Anchor::TopLeft, [0.0, 0.0]);
+            e.properties.insert(key.to_owned(), value.into());
+            e
+        };
+        let mut score = with(ComponentKind::Score, DIGITS_PROPERTY, "combo");
+        score
+            .properties
+            .insert("tint_colour".into(), "#FF0000".into());
+        let layout = [
+            score,
+            with(class("BPMCounter"), DIGITS_PROPERTY, "circle"),
+            with(ComponentKind::UnstableRate, "outline_width", "none"),
+        ];
+        let mut hud = hud(&layout);
+        let values = HudValues {
+            bpm: 180.0,
+            ..HudValues::default()
+        };
+        hud.update(1920.0, 1080.0, &values, 0.0);
+        assert_eq!(hud.elements[1].part, Part::Number(Number::Bpm));
+        assert_eq!(hud.number(Number::Bpm).as_str(), "180");
+        // No outline without a width.
+        assert_eq!(hud.infos.len(), 1);
+        assert!(hud.infos[0].outline().is_none());
+        let digit = SkinSprite::new(white(), 1.0, f32::MAX);
+        let font = FontSprites {
+            digits: [Some(digit); 10],
+            loaded: true,
+            ..FontSprites::default()
+        };
+        // Neither has the score font, which is not in yet.
+        let textures = HudTextures {
+            combo: font,
+            circle: font,
+            ..HudTextures::default()
+        };
+        let mut batch = SpriteBatch::with_capacity(MAX_HUD_SHAPES);
+        let snapshot = PlaySnapshot::default();
+        hud.push_shapes(&mut batch, &snapshot, 0, Some(white()), None, &textures);
+        let digits = hud.score.text.as_str().len();
+        assert_eq!(batch.len(), digits + 3);
+        let colour = |quad: usize| batch.vertices()[4 * quad].colour;
+        assert_eq!(colour(0)[..3], [1.0, 0.0, 0.0]);
+        assert_eq!(colour(digits)[..3], [1.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn the_table_of_scores_slides_out_as_it_fades() {
+        let board = "osu.Game.Screens.Play.HUD.DrawableGameplayLeaderboard";
+        let kind = ComponentKind::Unknown(board.into());
+        let mut hud = hud(&[element(kind, Anchor::TopLeft, [10.0, 100.0])]);
+        let snapshot = PlaySnapshot::default();
+        let empty = HudTextures::default();
+        let mut at = |ms: u64, show: bool| {
+            hud.show_leaderboard(show);
+            hud.update(1920.0, 1080.0, &HudValues::default(), 0.0);
+            hud.animate(&snapshot, ms * 1_000_000);
+            let placed = hud.placed(&snapshot, &empty).next();
+            placed.map(|(_, map, alpha)| (map.apply([0.0; 2])[0], alpha))
+        };
+        let (x, alpha) = at(1_000, true).unwrap();
+        assert_eq!(alpha, 1.0);
+        at(1_000, false);
+        let (out, faint) = at(1_120, false).unwrap();
+        assert!(out < x && (0.1..0.9).contains(&faint), "{out} {faint}");
+        assert_eq!(at(1_400, false), None);
+        at(1_400, true);
+        assert_eq!(at(1_800, true), Some((x, 1.0)));
+    }
+
+    #[test]
     fn counters_take_their_box_from_their_text() {
         let layout = [element(ComponentKind::Score, Anchor::TopRight, [-5.0, 2.0])];
         let mut hud = hud(&layout);
         hud.update(1920.0, 1080.0, &HudValues::default(), 0.0);
         let snapshot = PlaySnapshot::default();
-        let (part, map, alpha) = hud
-            .placed(&snapshot, &HudTextures::default())
-            .next()
-            .unwrap();
-        assert_eq!((part, alpha), (Part::Score, 1.0));
-        let [w, _] = hud.part_size(Part::Score, &HudTextures::default());
+        let empty = HudTextures::default();
+        let (placed, map, alpha) = hud.placed(&snapshot, &empty).next().unwrap();
+        assert_eq!((placed.part, alpha), (Part::Score, 1.0));
+        let [w, _] = hud.part_size(Part::Score, None, &HudTextures::default());
         assert!(w > 0.0);
         let corner = map.apply([w, 0.0]);
         assert!(close(corner[0], 1920.0 - 5.0 * 2.25) && close(corner[1], 2.0 * 2.25));
@@ -2413,7 +2677,10 @@ mod tests {
         let mut batch = SpriteBatch::with_capacity(MAX_HUD_SHAPES);
         hud.push_shapes(&mut batch, &snapshot, 0, Some(white()), None, &textures);
         // The counters in the skin font are not text.
-        assert!(textures.font(Part::Score).is_some() && textures.font(Part::Combo).is_some());
+        assert!(
+            textures.font(Part::Score, None).is_some()
+                && textures.font(Part::Combo, None).is_some()
+        );
 
         let pixel = 2.5 / 1.6;
         // "001000" at a fixed width of 20, scaled by 0.96, its right edge on the window's.
@@ -2501,8 +2768,8 @@ mod tests {
                 d.size.y = digit_height;
             }
             let boxes: Vec<_> = hud.placed(&snapshot, &textures).collect();
-            let score_size = hud.part_size(Part::Score, &textures);
-            let accuracy_size = hud.part_size(Part::Accuracy, &textures);
+            let score_size = hud.part_size(Part::Score, None, &textures);
+            let accuracy_size = hud.part_size(Part::Accuracy, None, &textures);
             let score_bottom = boxes[0].1.apply([score_size[0], score_size[1]]);
             assert!(close(score_bottom[1], digit_height * 0.96 * 2.0 / 1.6));
             // The accuracy's top right: the score's bottom right plus its offset.
@@ -2542,7 +2809,7 @@ mod tests {
             };
             hud.update(1280.0, 960.0, &values, 0.0);
             let boxes: Vec<_> = hud.placed(&snapshot, &textures).collect();
-            let width = hud.part_size(Part::Accuracy, &textures)[0];
+            let width = hud.part_size(Part::Accuracy, None, &textures)[0];
             (width, boxes[1].1.apply([side, side / 2.0]))
         };
         let (full, at_full) = placed(1.0);
@@ -2605,10 +2872,10 @@ mod tests {
         hud.push_shapes(&mut batch, &snapshot, 0, Some(white()), None, &textures);
         assert_eq!(batch.len(), 0);
         // Not text either.
-        assert!(textures.font(Part::Combo).is_some());
+        assert!(textures.font(Part::Combo, None).is_some());
         // Until the font is loaded, the counter is text.
         textures.combo.loaded = false;
-        assert!(textures.font(Part::Combo).is_none());
+        assert!(textures.font(Part::Combo, None).is_none());
     }
 
     #[test]
@@ -2625,7 +2892,7 @@ mod tests {
         let snapshot = PlaySnapshot::default();
         let textures = skin_textures();
         let (_, map, _) = hud.placed(&snapshot, &textures).next().unwrap();
-        let size = hud.part_size(Part::Accuracy, &textures);
+        let size = hud.part_size(Part::Accuracy, None, &textures);
         assert!(close(map.apply([size[0], 0.0])[1], 0.0));
         // A score after it does not count either.
         let later = [
@@ -2644,7 +2911,7 @@ mod tests {
         hud.update(1280.0, 960.0, &HudValues::default(), 0.0);
         let placed: Vec<_> = hud.placed(&snapshot, &textures).collect();
         assert_eq!(placed.len(), 1);
-        let score_height = hud.part_size(Part::Score, &textures)[1];
+        let score_height = hud.part_size(Part::Score, None, &textures)[1];
         let top_right = placed[0].1.apply([size[0], 0.0]);
         assert!(close(top_right[0], 1280.0) && close(top_right[1], 2.0 * score_height));
     }

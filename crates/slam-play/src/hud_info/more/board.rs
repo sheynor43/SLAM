@@ -8,8 +8,8 @@ use slam_render::Color;
 use slam_text::{FontRegistry, LayoutContext};
 use slam_ui::hud_layout::LayoutElement;
 
-use super::super::{BeatmapTexts, Face, InfoFrame, Run, flag, hex, stored_size};
-use super::{Strip, damp, faded, grouped};
+use super::super::{BeatmapTexts, Face, InfoFrame, Run, colour, flag, hex, stored_size};
+use super::{ROUNDED, Strip, damp, faded, fill_quads, grouped, rounded};
 use crate::circles::{Easing, value_at};
 use crate::hud::{format_accuracy, format_combo, number_text};
 use crate::session::HudValues;
@@ -23,6 +23,12 @@ pub struct BoardScore {
     pub accuracy: f64,
     pub max_combo: u32,
 }
+
+/// The colours of the table; lazer has none of these.
+pub const FIRST_PROPERTY: &str = "first_colour";
+pub const OWN_PROPERTY: &str = "own_colour";
+pub const OTHERS_PROPERTY: &str = "others_colour";
+pub const PLATE_PROPERTY: &str = "plate_colour";
 
 /// The most saved scores shown beside the play's own.
 pub const MAX_BOARD_SCORES: usize = 15;
@@ -43,6 +49,13 @@ const ACCURACY_CUTOFF: f32 = 150.0;
 const NAME_CUTOFF: f32 = 50.0;
 const PANEL_MS: f64 = 500.0;
 const TEXT_MS: f64 = 200.0;
+/// How long a panel takes to open and close. Lazer's OutQuint is most of the way there in a
+/// tenth of a second and its texts pop in at the cutoffs; here both are seen moving.
+const OPEN_MS: f64 = 700.0;
+/// How much later each next row starts.
+const ROW_LAG_MS: f64 = 45.0;
+/// The width over which a text comes in once there is room for it.
+const CUTOFF_FADE: f32 = 30.0;
 const ORDER_MS: f64 = 450.0;
 /// How often the scores are put in order.
 const SORT_MS: f64 = 1000.0;
@@ -50,13 +63,8 @@ const SORT_MS: f64 = 1000.0;
 /// Texts of a row: its place, the avatar's letter, the name, the accuracy, the score, the
 /// combo.
 pub(super) const RUNS: usize = 6;
-/// Points of a panel's outline: its four corners'.
-const ARC: usize = 4;
-const OUTLINE: usize = 4 * (ARC + 1);
-/// The most quads of a row: two halves and the avatar in [`SLICES`] strips, and the
-/// outline.
-const ROW_QUADS: usize = 3 * SLICES + OUTLINE;
-const SLICES: usize = 2 * ARC + 1;
+/// The most quads of a row: its two halves, the outline and the avatar's plate.
+const ROW_QUADS: usize = 2 * (ROUNDED / 2 - 1) + 3 * ROUNDED + fill_quads(ROUNDED);
 /// The most rows in the box at once: a tall one shows them all.
 pub(crate) const MAX_BOARD_SHAPES: usize = ROW_QUADS * (MAX_BOARD_SCORES + 1);
 
@@ -91,10 +99,15 @@ impl Move {
     }
 
     fn aim(&mut self, to: f32, time: f64) {
+        self.aim_after(to, time, 0.0);
+    }
+
+    /// Goes to `to` from where it is, after `lag`.
+    fn aim_after(&mut self, to: f32, time: f64, lag: f64) {
         if to != self.to {
             self.from = self.at(time);
             self.to = to;
-            self.start = time;
+            self.start = time + lag;
         }
     }
 }
@@ -107,6 +120,9 @@ struct Row {
     place: Move,
     /// How far it reaches out to the left: the first and the play's own do.
     wide: Move,
+    /// How open its right half is, and how visible the texts there.
+    open: Move,
+    texts: Move,
 }
 
 #[derive(Debug, Clone)]
@@ -117,8 +133,8 @@ pub(in crate::hud_info) struct Board {
     partial: bool,
     /// The saved ones, best first, then the play's own.
     rows: Vec<Row>,
-    open: Move,
-    texts: Move,
+    /// The first place's, the play's own, the others' and the avatars' plate.
+    colours: [Color; 4],
     scroll: f64,
     sorted_at: Option<f64>,
     time: f64,
@@ -130,9 +146,20 @@ impl Board {
         let [w, h] = stored_size(e, [260.0 + LEFT, 300.0]);
         // `limit leaderboard dimensions to a sane minimum`.
         let size = [w.max(LEFT + WIDE + PANEL / 2.0 + 5.0), h.max(PANEL)];
+        let ink = super::super::tint(e).unwrap_or(Color::WHITE);
+        let colours = [
+            (FIRST_PROPERTY, hex(0x99eb47)),
+            (OWN_PROPERTY, hex(0xebc247)),
+            (OTHERS_PROPERTY, hex(0x2e576b)),
+            (PLATE_PROPERTY, hex(0x3d3950)),
+        ]
+        .map(|(key, default)| match e.properties.contains_key(key) {
+            true => colour(e, key),
+            false => default,
+        });
         let mut rows = Vec::new();
         let mut add = |name: &str, score: i64, accuracy: f64, combo: u32, own: bool| {
-            let torus = |size: f32, weight: u16| Run::new(Face::Torus, weight, size, Color::WHITE);
+            let torus = |size: f32, weight: u16| Run::new(Face::Torus, weight, size, ink);
             let letter: String = name.chars().take(1).collect();
             runs.push(torus(14.0, 600));
             runs.push(Run {
@@ -162,6 +189,8 @@ impl Board {
                     PANEL_MS,
                     Easing::OutElastic,
                 ),
+                open: Move::still(0.0, OPEN_MS, Easing::InOutSine),
+                texts: Move::still(0.0, OPEN_MS, Easing::Out),
             });
         };
         for s in texts.scores.iter().take(MAX_BOARD_SCORES) {
@@ -173,8 +202,7 @@ impl Board {
             collapse: flag(e, "collapse_during_gameplay", true) && !texts.watched,
             partial: texts.scores.len() > MAX_BOARD_SCORES,
             rows,
-            open: Move::still(0.0, PANEL_MS, Easing::OutQuint),
-            texts: Move::still(0.0, PANEL_MS, Easing::OutQuint),
+            colours,
             scroll: 0.0,
             sorted_at: None,
             time: 0.0,
@@ -230,15 +258,20 @@ impl Board {
         self.time = now;
         let open = !self.collapse || !frame.playing;
         let to = if open { 1.0 } else { 0.0 };
-        if self.sorted_at.is_none() {
-            // `FinishTransforms` as it loads; a preview's clock may also have gone back.
-            self.open = Move::still(to, PANEL_MS, Easing::OutQuint);
-            self.texts = self.open;
+        let settle = self.sorted_at.is_none();
+        for i in 0..self.rows.len() {
+            let lag = self.lag(i);
+            let row = &mut self.rows[i];
+            if settle {
+                // `FinishTransforms` as it loads; a preview's clock may also have gone back.
+                row.open = Move::still(to, OPEN_MS, Easing::InOutSine);
+                row.texts = Move::still(to, OPEN_MS, Easing::Out);
+            }
+            row.open.aim_after(to, now, lag);
+            // Where they are is known by the duration they had.
+            row.texts.aim_after(to, now, lag);
+            row.texts.duration = if open { OPEN_MS } else { TEXT_MS };
         }
-        self.open.aim(to, now);
-        // Where they are is known by the duration they had.
-        self.texts.aim(to, now);
-        self.texts.duration = if open { PANEL_MS } else { TEXT_MS };
         let own = self.rows.len() - 1;
         self.rows[own].score = values.score;
         let first = self.sorted_at.is_none();
@@ -315,14 +348,30 @@ impl Board {
         ([y, x, left], shown)
     }
 
+    /// How much later row `i` opens and closes: from the top down.
+    fn lag(&self, i: usize) -> f64 {
+        let nth = self.rows[i].place.to - self.scroll as f32 / PITCH;
+        f64::from(nth.clamp(0.0, 8.0)) * ROW_LAG_MS
+    }
+
+    /// The width of the right half of row `i`.
+    fn right(&self, i: usize) -> f32 {
+        let open = self.rows[i].open.at(self.time);
+        PANEL / 2.0 + (self.right_width() - PANEL / 2.0).max(0.0) * open
+    }
+
     pub(super) fn arrange(&self, runs: &mut [Run]) {
-        let right =
-            PANEL / 2.0 + (self.right_width() - PANEL / 2.0).max(0.0) * self.open.at(self.time);
         for (i, runs) in runs.chunks_mut(RUNS).enumerate() {
             let ([y, x, left], shown) = self.row(i);
-            let texts = shown * self.texts.at(self.time);
-            let named = if right >= NAME_CUTOFF { texts } else { 0.0 };
-            let counted = if right >= ACCURACY_CUTOFF { texts } else { 0.0 };
+            let right = self.right(i);
+            let texts = shown * self.rows[i].texts.at(self.time);
+            // They come in over the width there is above the cutoff, none too little for it.
+            let room = |cutoff: f32| {
+                let over = (self.right_width() - cutoff).clamp(0.01, CUTOFF_FADE);
+                ((right - cutoff) / over).clamp(0.0, 1.0)
+            };
+            let named = texts * room(NAME_CUTOFF);
+            let counted = texts * room(ACCURACY_CUTOFF);
             let alphas = [shown, shown, named, counted, named, counted];
             for (run, alpha) in runs.iter_mut().zip(alphas) {
                 run.colour.a = alpha;
@@ -352,95 +401,55 @@ impl Board {
     }
 
     pub(super) fn push(&self, strip: &mut Strip<'_>) {
-        let right =
-            PANEL / 2.0 + (self.right_width() - PANEL / 2.0).max(0.0) * self.open.at(self.time);
         for (i, row) in self.rows.iter().enumerate() {
             let ([y, x, left], shown) = self.row(i);
             if shown <= 0.0 {
                 continue;
             }
             let base = if row.place.to == 0.0 {
-                hex(0x99eb47)
+                self.colours[0]
             } else if row.own {
-                hex(0xebc247)
+                self.colours[1]
             } else {
-                hex(0x2e576b)
+                self.colours[2]
             };
             let base = faded(base, shown);
-            let at = |dx: f32, dy: f32| [x + dx - SHEAR * dy, y + dy];
-            let width = left + right;
-            let mix = |from: f32, to: f32, dy: f32| faded(base, from + (to - from) * dy / PANEL);
-            // Both halves, cut along the corners' curves.
-            let slice = |i: usize| {
-                let (centre, k, sign) = if i <= ARC {
-                    (CORNER, 1.0 - i as f32 / ARC as f32, -1.0)
-                } else {
-                    (PANEL - CORNER, (i - ARC - 1) as f32 / ARC as f32, 1.0)
-                };
-                let (sin, cos) = (k * std::f32::consts::FRAC_PI_2).sin_cos();
-                (centre + sign * CORNER * sin, CORNER * (1.0 - cos))
+            let width = left + self.right(i);
+            let mix = |from: f32, to: f32, py: f32| {
+                faded(
+                    base,
+                    from + (to - from) * ((py - y) / PANEL).clamp(0.0, 1.0),
+                )
             };
-            for i in 0..SLICES {
-                let ((top, a), (low, b)) = (slice(i), slice(i + 1));
-                for (from, to, half) in [
-                    ([a, b], [left, left], [0.2, 0.5]),
-                    ([left, left], [width - a, width - b], [0.1, 0.3]),
-                ] {
-                    let corners = [
-                        at(from[0], top),
-                        at(to[0], top),
-                        at(to[1], low),
-                        at(from[1], low),
-                    ];
-                    let [near, far] = [top, low].map(|dy| mix(half[0], half[1], dy));
-                    strip.quad(corners, [near, near, far, far], slam_render::Blend::Alpha);
+            // A box in the slanted panel, `inset` from its left, top and bottom.
+            let slanted = |from: f32, width: f32, inset: f32, r: f32| {
+                rounded([width, PANEL - 2.0 * inset], r).map(|[px, py]| {
+                    let py = py + inset;
+                    [x + from + px - SHEAR * py, y + py]
+                })
+            };
+            // Both halves, reaching under the outline, whose edges are soft.
+            let under = BORDER / 2.0;
+            let points = slanted(under, width - BORDER, under, CORNER - under);
+            for i in 1..ROUNDED / 2 {
+                let [a, b, c, d] = [ROUNDED - i, i - 1, i, ROUNDED - 1 - i].map(|i| points[i]);
+                // Where the halves meet at these heights.
+                let [m, n] = [a[1], d[1]].map(|py| [x + left - SHEAR * (py - y), py]);
+                for (corners, [from, to]) in
+                    [([a, m, n, d], [0.2, 0.5]), ([m, b, c, n], [0.1, 0.3])]
+                {
+                    let colours = corners.map(|p| mix(from, to, p[1]));
+                    strip.quad(corners, colours, slam_render::Blend::Alpha);
                 }
             }
-            // The outline, brighter towards the foot.
-            let point = |i: usize, inset: f32| {
-                let i = i % OUTLINE;
-                let (corner, k) = (i / (ARC + 1), (i % (ARC + 1)) as f32 / ARC as f32);
-                let r = CORNER - inset;
-                let centre = [
-                    [CORNER, CORNER],
-                    [width - CORNER, CORNER],
-                    [width - CORNER, PANEL - CORNER],
-                    [CORNER, PANEL - CORNER],
-                ][corner];
-                let angle = std::f32::consts::FRAC_PI_2 * (corner as f32 + 2.0 + k);
-                let (sin, cos) = angle.sin_cos();
-                [centre[0] + r * cos, centre[1] + r * sin]
-            };
-            for i in 0..OUTLINE {
-                let points = [
-                    point(i, 0.0),
-                    point(i + 1, 0.0),
-                    point(i + 1, BORDER),
-                    point(i, BORDER),
-                ];
-                let colours = points.map(|[_, dy]| mix(0.2, 1.0, dy));
-                strip.quad(
-                    points.map(|[dx, dy]| at(dx, dy)),
-                    colours,
-                    slam_render::Blend::Alpha,
-                );
-            }
+            // The outline is brighter towards the foot.
+            let edge = slanted(0.0, width, 0.0, CORNER);
+            strip.outline(&edge, BORDER, |[_, py]| mix(0.2, 1.0, py));
             // The avatar's plate, cut as the panel is.
             let side = PANEL - 2.6;
-            let inset = (PANEL - side) / 2.0;
-            let plate = faded(hex(0x3d3950), shown);
-            for i in 0..SLICES {
-                let ((top, a), (low, b)) = (slice(i), slice(i + 1));
-                let [near, far] = [top, low].map(|dy| inset + dy * side / PANEL);
-                let (from, to) = (left - side / 2.0, left + side / 2.0);
-                let corners = [
-                    at(from + a, near),
-                    at(to - a, near),
-                    at(to - b, far),
-                    at(from + b, far),
-                ];
-                strip.quad(corners, [plate; 4], slam_render::Blend::Alpha);
-            }
+            let plate = faded(self.colours[3], shown);
+            let points = slanted(left - side / 2.0, side, (PANEL - side) / 2.0, CORNER);
+            strip.fill(&points, |_| plate);
         }
     }
 }
@@ -532,7 +541,7 @@ mod tests {
         b.arrange(&mut runs);
         assert_eq!([runs[0].colour.a, runs[2].colour.a], [1.0, 0.0]);
         b.update(&mut runs, &values(0), 100.0, &frame(false));
-        b.update(&mut runs, &values(0), 700.0, &frame(false));
+        b.update(&mut runs, &values(0), 1100.0, &frame(false));
         b.arrange(&mut runs);
         assert_eq!([runs[2].colour.a, runs[3].colour.a], [1.0, 1.0]);
         let (mut b, mut runs) = board(
@@ -575,6 +584,15 @@ mod tests {
     }
 
     #[test]
+    fn the_player_gives_the_table_its_colours() {
+        let given = serde_json::json!({"own_colour": "#102030", "tint_colour": "#405060"});
+        let (b, runs) = board(&[300], given);
+        assert_eq!(b.colours[0], hex(0x99eb47));
+        assert_eq!(b.colours[1], hex(0x102030));
+        assert_eq!(runs[0].colour, hex(0x405060));
+    }
+
+    #[test]
     fn the_right_half_is_as_wide_as_lazers() {
         let (b, _) = board(&[], serde_json::json!({}));
         assert!((b.right_width() - 181.6).abs() < 0.01);
@@ -598,11 +616,17 @@ mod tests {
     fn it_starts_settled_also_after_its_clock_went_back() {
         let (mut b, mut runs) = board(&[300], serde_json::json!({}));
         b.update(&mut runs, &values(0), 0.0, &frame(false));
-        assert_eq!((b.open.at(0.0), b.texts.at(0.0)), (1.0, 1.0));
+        assert_eq!(
+            (b.rows[0].open.at(0.0), b.rows[0].texts.at(0.0)),
+            (1.0, 1.0)
+        );
         b.update(&mut runs, &values(0), 5000.0, &frame(true));
         b.restart();
         b.update(&mut runs, &values(0), 1000.0, &frame(true));
-        assert_eq!((b.open.at(1000.0), b.texts.at(1000.0)), (0.0, 0.0));
+        assert_eq!(
+            (b.rows[0].open.at(1000.0), b.rows[0].texts.at(1000.0)),
+            (0.0, 0.0)
+        );
     }
 
     #[test]
@@ -610,9 +634,25 @@ mod tests {
         let (mut b, mut runs) = board(&[300], serde_json::json!({}));
         b.update(&mut runs, &values(0), 0.0, &frame(false));
         b.update(&mut runs, &values(0), 1000.0, &frame(true));
-        let before = b.texts.at(1100.0);
+        let before = b.rows[0].texts.at(1100.0);
         b.update(&mut runs, &values(0), 1100.0, &frame(false));
-        assert!((b.texts.at(1100.0) - before).abs() < 1e-6);
+        assert!((b.rows[0].texts.at(1100.0) - before).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_later_row_turned_half_way_does_not_jump() {
+        let (mut b, mut runs) = board(&[100; 7], serde_json::json!({}));
+        b.update(&mut runs, &values(0), 0.0, &frame(true));
+        b.update(&mut runs, &values(0), 1000.0, &frame(false));
+        for at in [1010.0, 1200.0, 1600.0] {
+            let mut b = b.clone();
+            b.time = at;
+            let before: Vec<_> = (0..8).map(|i| b.right(i)).collect();
+            b.update(&mut runs, &values(0), at, &frame(true));
+            for (i, before) in before.into_iter().enumerate() {
+                assert!((b.right(i) - before).abs() < 0.01, "row {i} at {at}");
+            }
+        }
     }
 
     #[test]

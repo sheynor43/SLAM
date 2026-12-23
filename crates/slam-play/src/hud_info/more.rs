@@ -12,8 +12,7 @@ use slam_ui::hud_layout::{ComponentKind, LayoutElement};
 
 use super::{
     BLUE_LIGHTER, BeatmapTexts, Face, InfoFrame, LAZER_BOLD, PROGRESS_STYLE_PROPERTY, REGULAR, Run,
-    SHOWN_RESULTS, colour, flag, hex, integer, number, push_rounded, short_name, stored_size,
-    string,
+    SHOWN_RESULTS, colour, flag, hex, integer, number, short_name, stored_size, string,
 };
 use crate::circles::{Easing, value_at};
 use crate::hit_error::colour_for;
@@ -23,6 +22,7 @@ use crate::session::HudValues;
 
 pub(crate) use board::MAX_BOARD_SHAPES;
 pub use board::{BoardScore, MAX_BOARD_SCORES};
+pub use board::{FIRST_PROPERTY, OTHERS_PROPERTY, OWN_PROPERTY, PLATE_PROPERTY};
 
 /// A mod as the HUD shows it.
 #[derive(Debug, Clone, PartialEq)]
@@ -542,6 +542,14 @@ impl More {
         }
     }
 
+    /// Whether the player may give its texts other colours.
+    pub(super) fn takes_colours(&self) -> bool {
+        matches!(
+            self,
+            More::Argon { .. } | More::Triangles(_) | More::Name | More::ArgonJudgements { .. }
+        )
+    }
+
     /// Makes the texts fit that cannot make their element grow. Off the hot paths.
     pub(super) fn fit(
         &self,
@@ -883,24 +891,17 @@ impl More {
         &self,
         batch: &mut SpriteBatch,
         scale: f32,
-        disc: AtlasRegion,
         white: AtlasRegion,
+        outline: Option<(f32, Color)>,
     ) {
-        let rounded = |batch: &mut SpriteBatch, at: [f32; 2], size: [f32; 2], r: f32, colour| {
-            push_rounded(
-                batch,
-                disc,
-                white,
-                at.map(|v| v * scale),
-                size.map(|v| v * scale),
-                r * scale,
-                colour,
-            );
-        };
         let mut strip = Strip {
             batch,
             white,
             scale,
+        };
+        let plate = |strip: &mut Strip<'_>, [x, y]: [f32; 2], size: [f32; 2], r: f32, colour| {
+            let points = rounded(size, r).map(|[px, py]| [x + px, y + py]);
+            strip.fill(&points, |_| colour);
         };
         match self {
             More::Wedge {
@@ -911,18 +912,25 @@ impl More {
             } => {
                 let slant = |y: f32| (pivot - y) * shear;
                 strip.wedge(*size, 10.0, slant, *colour);
+                if let Some((width, edge)) = outline {
+                    let points = rounded(*size, 10.0).map(|[x, y]| [x + slant(y), y]);
+                    strip.outline(&points, width, |_| edge);
+                }
             }
             More::BlackBox { alpha, .. } => {
                 let black = Color {
                     a: *alpha,
                     ..Color::BLACK
                 };
-                rounded(strip.batch, [0.0; 2], [250.0; 2], 20.0, black);
+                plate(&mut strip, [0.0; 2], [250.0; 2], 20.0, black);
             }
             More::Avatar { size, radius } => {
-                rounded(strip.batch, [0.0; 2], *size, *radius, hex(0x3d3950));
+                plate(&mut strip, [0.0; 2], *size, *radius, hex(0x3d3950));
+                if let Some((width, edge)) = outline {
+                    strip.outline(&rounded(*size, *radius), width, |_| edge);
+                }
             }
-            More::Flag { size } => rounded(strip.batch, [0.0; 2], *size, 3.0, hex(0x333333)),
+            More::Flag { size } => plate(&mut strip, [0.0; 2], *size, 3.0, hex(0x333333)),
             More::Mods { colours, .. } => {
                 // The first is on top.
                 for (i, (colour, long)) in colours.iter().enumerate().rev() {
@@ -950,13 +958,13 @@ impl More {
                         let [w, _] = ARGON_KEY;
                         let at = [i as f32 * (w + ARGON_KEY_GAP), ARGON_KEY_OFFSET * key.now];
                         let line = faded(Color::WHITE, 0.5 + 0.5 * key.now);
-                        rounded(strip.batch, at, [w, ARGON_KEY_LINE], 9.0, line);
+                        plate(&mut strip, at, [w, ARGON_KEY_LINE], 9.0, line);
                     } else {
                         let [w, h] = TRIANGLES_KEY;
                         let x = i as f32 * w + 6.0;
-                        let plate = mix(hex(0x2b2b33), hex(0x88ddff), key.now);
+                        let look = mix(hex(0x2b2b33), hex(0x88ddff), key.now);
                         let size = [w - 12.0, h - 40.0];
-                        rounded(strip.batch, [x, 20.0], size, 8.0, plate);
+                        plate(&mut strip, [x, 20.0], size, 8.0, look);
                     }
                 }
             }
@@ -993,37 +1001,131 @@ impl Strip<'_> {
 
     fn hexagon(&mut self, [x, y]: [f32; 2], [w, h]: [f32; 2], point: f32, colour: Color) {
         let (l, r, b, m) = (x + point, x + w - point, y + h, y + h / 2.0);
-        let c = [colour; 4];
-        self.quad([[l, y], [r, y], [r, b], [l, b]], c, Blend::Alpha);
-        self.quad([[x, m], [l, y], [l, b], [x, m]], c, Blend::Alpha);
-        self.quad([[r, y], [x + w, m], [x + w, m], [r, b]], c, Blend::Alpha);
+        let points = [[r, y], [x + w, m], [r, b], [l, b], [x, m], [l, y]];
+        self.fill(&points, |_| colour);
     }
 
     /// Argon's wedge: a rounded box slanted by `slant`, from clear at the top to a quarter
     /// of `colour` at the bottom.
     fn wedge(&mut self, [w, h]: [f32; 2], r: f32, slant: impl Fn(f32) -> f32, colour: Color) {
-        const CORNER: usize = 5;
-        let r = r.min(w / 2.0).min(h / 2.0);
-        let mut last: Option<([f32; 2], f32)> = None;
-        for i in 0..2 * CORNER + 2 {
-            // Down through the upper corners, then the lower ones.
-            let (centre, k, sign) = if i <= CORNER {
-                (r, 1.0 - i as f32 / CORNER as f32, -1.0)
-            } else {
-                (h - r, (i - CORNER - 1) as f32 / CORNER as f32, 1.0)
-            };
-            let (sin, cos) = (k * std::f32::consts::FRAC_PI_2).sin_cos();
-            let y = centre + sign * r * sin;
-            let inset = r * (1.0 - cos);
-            let row = [inset + slant(y), w - inset + slant(y)];
-            if let Some((above, top)) = last {
-                let at = |y: f32| faded(colour, 0.25 * y / h);
-                let corners = [[above[0], top], [above[1], top], [row[1], y], [row[0], y]];
-                self.quad(corners, [at(top), at(top), at(y), at(y)], Blend::Alpha);
-            }
-            last = Some((row, y));
+        let points = rounded([w, h], r).map(|[x, y]| [x + slant(y), y]);
+        self.fill(&points, |[_, y]| faded(colour, 0.25 * y / h));
+    }
+
+    /// Fills the convex shape with the corners `points`, told clockwise from the top right
+    /// so that the n-th and the n-th last are at one height. Its edge is a pixel soft.
+    fn fill(&mut self, points: &[[f32; 2]], colour: impl Fn([f32; 2]) -> Color) {
+        let half = 0.5 / self.scale.max(1e-3);
+        let count = points.len();
+        let inner = |i: usize| moved(points, i, half);
+        for i in 1..count / 2 {
+            let corners = [count - i, i - 1, i, count - 1 - i];
+            let colours = corners.map(|i| colour(points[i]));
+            self.quad(corners.map(inner), colours, Blend::Alpha);
+        }
+        self.ring(points, [-half, half], |p| {
+            (faded(colour(p), 0.0), colour(p))
+        });
+    }
+
+    /// A line `width` wide along the inside of the shape's edge, soft on both sides.
+    fn outline(&mut self, points: &[[f32; 2]], width: f32, colour: impl Fn([f32; 2]) -> Color) {
+        let half = 0.5 / self.scale.max(1e-3);
+        let (near, far) = (half.min(width / 2.0), (width - half).max(width / 2.0));
+        self.ring(points, [-half, near], |p| {
+            (faded(colour(p), 0.0), colour(p))
+        });
+        self.ring(points, [near, far], |p| (colour(p), colour(p)));
+        let end = width + half;
+        self.ring(points, [far, end], |p| (colour(p), faded(colour(p), 0.0)));
+    }
+
+    /// The band between `from` and `to` inside the shape's edge, in the colours of its two
+    /// sides.
+    fn ring(
+        &mut self,
+        points: &[[f32; 2]],
+        [from, to]: [f32; 2],
+        colours: impl Fn([f32; 2]) -> (Color, Color),
+    ) {
+        for i in 0..points.len() {
+            let j = (i + 1) % points.len();
+            let corners = [
+                moved(points, i, from),
+                moved(points, j, from),
+                moved(points, j, to),
+                moved(points, i, to),
+            ];
+            let ((a, d), (b, c)) = (colours(points[i]), colours(points[j]));
+            self.quad(corners, [a, b, c, d], Blend::Alpha);
         }
     }
+}
+
+/// Pieces of a rounded corner.
+const PIECES: usize = 6;
+/// Corners of a [`rounded`] box.
+const ROUNDED: usize = 4 * (PIECES + 1);
+/// Quads of a [`Strip::fill`] of `points` corners.
+const fn fill_quads(points: usize) -> usize {
+    points / 2 - 1 + points
+}
+
+/// Outlines a box with its radius, in lazer's pixels.
+pub(super) fn outline_box(
+    batch: &mut SpriteBatch,
+    white: AtlasRegion,
+    scale: f32,
+    (size, radius): ([f32; 2], f32),
+    (width, edge): (f32, Color),
+) {
+    let mut strip = Strip {
+        batch,
+        white,
+        scale,
+    };
+    strip.outline(&rounded(size, radius), width, |_| edge);
+}
+
+/// The most quads of an element of these: ten extended mods, or the plates of the keys.
+pub(super) const MAX_SHAPES: usize = {
+    let mods = MAX_MODS * 2 * fill_quads(6);
+    let keys = KEYS * fill_quads(ROUNDED);
+    if mods > keys { mods } else { keys }
+};
+
+/// The corners of a box with the radius `r`, as [`Strip::fill`] wants them.
+fn rounded([w, h]: [f32; 2], r: f32) -> [[f32; 2]; ROUNDED] {
+    let r = r.min(w / 2.0).min(h / 2.0).max(1e-3);
+    let centres = [[w - r, r], [w - r, h - r], [r, h - r], [r, r]];
+    std::array::from_fn(|i| {
+        let (corner, k) = (i / (PIECES + 1), (i % (PIECES + 1)) as f32 / PIECES as f32);
+        let angle = std::f32::consts::FRAC_PI_2 * (corner as f32 + k - 1.0);
+        let (sin, cos) = angle.sin_cos();
+        [centres[corner][0] + r * cos, centres[corner][1] + r * sin]
+    })
+}
+
+/// Corner `i` of the clockwise shape `points` moved `by` into it, so that both its edges
+/// move as far.
+fn moved(points: &[[f32; 2]], i: usize, by: f32) -> [f32; 2] {
+    let count = points.len();
+    let p = points[i];
+    // Which way is in from the edge with the next corner that is elsewhere.
+    let inward = |step: usize, sign: f32| {
+        (1..count)
+            .map(|n| points[(i + n * step) % count])
+            .map(|q| [q[0] - p[0], q[1] - p[1]])
+            .find(|[x, y]| x.hypot(*y) > 1e-4)
+            .map_or([0.0; 2], |[x, y]| {
+                let k = sign / x.hypot(y);
+                [-y * k, x * k]
+            })
+    };
+    let (a, b) = (inward(1, 1.0), inward(count - 1, -1.0));
+    let (x, y) = (a[0] + b[0], a[1] + b[1]);
+    let k = 2.0 / (x * x + y * y).max(0.5) * by;
+    [p[0] + x * k, p[1] + y * k]
 }
 
 /// Lazer's `DefaultHealthDisplay`: a thin bar along the top with a glow.
@@ -1139,6 +1241,9 @@ pub(super) struct ArgonBar {
     calmed: Option<(f64, f64)>,
     hits: Option<u32>,
     flash_at: f64,
+    /// The bar's colour and its glow's.
+    core: Color,
+    halo: Color,
 }
 
 /// Points of the tube: its ends and its two arcs.
@@ -1180,6 +1285,11 @@ impl ArgonBar {
             calmed: None,
             hits: None,
             flash_at: f64::NEG_INFINITY,
+            core: super::tint(e).unwrap_or(Color::WHITE),
+            halo: match e.properties.contains_key(super::UNIT_TINT_PROPERTY) {
+                true => faded(super::colour(e, super::UNIT_TINT_PROPERTY), 0.5),
+                false => GLOW,
+            },
         }
     }
 
@@ -1380,13 +1490,13 @@ impl ArgonBar {
         };
         let health = self.health.clamp(0.0, 1.0) as f32;
         if health > 0.0 {
-            let glow = |r| fading(GLOW, 4.0, TUBE, r);
+            let glow = |r| fading(self.halo, 4.0, TUBE, r);
             let bar = [
-                (0.0, white),
-                (3.0, white),
-                (4.0, GLOW),
+                (0.0, self.core),
+                (3.0, self.core),
+                (4.0, self.halo),
                 (5.5, glow(5.5)),
-                (8.0, clear(GLOW)),
+                (8.0, clear(self.halo)),
             ];
             self.tube(strip, [0.0, health], &bar, Blend::Additive);
         }
@@ -1401,7 +1511,7 @@ impl ArgonBar {
             };
             let calm = {
                 let k = out_quint((time - self.flash_at - 30.0) / 300.0);
-                (white, mix(white, GLOW, k))
+                (self.core, mix(self.core, self.halo, k))
             };
             let (core, glow) = match (self.missed_at, self.calmed) {
                 (Some(at), _) => red(time - at),

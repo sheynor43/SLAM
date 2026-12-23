@@ -83,6 +83,12 @@ impl EditorView {
         }
     }
 
+    /// The size of a component's picture in the list and what is behind it.
+    pub fn component(&self) -> Option<([f32; 2], Color)> {
+        let layout = self.layout.as_ref()?;
+        Some((layout.component_size(), self.theme.bg[0]))
+    }
+
     /// Where the picture was last drawn.
     pub fn canvas(&self) -> Option<Rect> {
         self.canvas
@@ -314,6 +320,33 @@ impl Draw<'_> {
         match &item.paint {
             Paint::Area => {}
             Paint::Fill { colour, radius } => pen.rect(&r, *colour, *radius),
+            Paint::Component(index) => {
+                let index = usize::from(*index);
+                let columns = super::COMPONENT_COLUMNS;
+                let (w, h) = (1.0 / columns as f32, 1.0 / super::component_rows() as f32);
+                let (u, v) = ((index % columns) as f32 * w, (index / columns) as f32 * h);
+                let uv = UvRect {
+                    u0: u,
+                    v0: v,
+                    u1: u + w,
+                    v1: v + h,
+                };
+                pen.image(
+                    &r.whole_pixels(),
+                    super::COMPONENTS_TEXTURE,
+                    uv,
+                    Color::WHITE,
+                    10.0,
+                );
+            }
+            Paint::Spectrum(colours) => {
+                let parts = colours.len().saturating_sub(1).max(1) as f32;
+                for (i, pair) in colours.windows(2).enumerate() {
+                    let x = r.x + r.width * i as f32 / parts;
+                    let part = rect(x, r.y, r.width / parts, r.height);
+                    pen.gradient_across(&part, pair[0], pair[1]);
+                }
+            }
             Paint::Panel { colour, radius } => pen.panel(&r, *colour, *radius),
             Paint::Button {
                 colour,

@@ -9,6 +9,7 @@
 use std::sync::Arc;
 
 use serde_json::Value;
+use slam_render::Color;
 
 use crate::anim::{Towards, ease_out_cubic};
 use crate::hud_layout::{Anchor, LayoutElement};
@@ -25,7 +26,7 @@ mod layout;
 mod menus;
 mod view;
 
-pub use catalogue::{CATALOGUE, Component, Group, component_name_key, component_of};
+pub use catalogue::{CATALOGUE, Component, Group, component_name_key, component_of, palette};
 pub use document::{Align, Canvas, Document, Drawn, Guide};
 pub use labels::EditorLabels;
 pub use layout::{EditorLayout, EditorMeasure};
@@ -224,6 +225,8 @@ pub(crate) enum Num {
     Opacity,
     /// The number setting at this place of the element's settings.
     Setting(u8),
+    /// The hue, the saturation or the brightness of the colour setting there.
+    Colour(u8, u8),
 }
 
 impl Num {
@@ -234,6 +237,8 @@ impl Num {
             Num::Size => [0.0, 3.0, 0.01],
             Num::Rotation => [-180.0, 180.0, 1.0],
             Num::Opacity => [0.0, 100.0, 1.0],
+            Num::Colour(_, 0) => [0.0, 360.0, 1.0],
+            Num::Colour(..) => [0.0, 100.0, 1.0],
             Num::Setting(k) => match element.and_then(|e| settings_of(e).get(usize::from(k))) {
                 Some(setting) => match setting.control {
                     Control::Number { min, max, step, .. } => [min, max, step],
@@ -242,6 +247,89 @@ impl Num {
                 None => [0.0, 1.0, 1.0],
             },
         }
+    }
+}
+
+/// The texture of the components' pictures, which the application draws: a grid of
+/// [`COMPONENT_COLUMNS`] in the order of [`CATALOGUE`].
+pub const COMPONENTS_TEXTURE: slam_render::textures::TextureId =
+    slam_render::textures::TextureId(u32::MAX - 9);
+pub const COMPONENT_COLUMNS: usize = 6;
+
+/// The rows of [`COMPONENTS_TEXTURE`].
+pub fn component_rows() -> usize {
+    CATALOGUE.len().div_ceil(COMPONENT_COLUMNS)
+}
+
+/// The swatch that gives the element its own colours back.
+pub(crate) const OWN_COLOUR: u8 = u8::MAX;
+
+/// A colour of the sliders: its hue in degrees, saturation and brightness in percent, and
+/// how it is written.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Picked {
+    pub hsv: [f64; 3],
+    pub rgb: [u8; 3],
+}
+
+impl Picked {
+    pub(crate) fn from_hsv(hsv: [f64; 3]) -> Picked {
+        let [h, s, v] = [
+            hsv[0].rem_euclid(360.0) / 60.0,
+            hsv[1] / 100.0,
+            hsv[2] / 100.0,
+        ];
+        let channel = |n: f64| {
+            let k = (n + h) % 6.0;
+            let c = v - v * s * k.min(4.0 - k).clamp(0.0, 1.0);
+            (c * 255.0).round() as u8
+        };
+        Picked {
+            hsv,
+            rgb: [channel(5.0), channel(3.0), channel(1.0)],
+        }
+    }
+
+    pub(crate) fn from_rgb(rgb: [u8; 3]) -> Picked {
+        let [r, g, b] = rgb.map(|c| f64::from(c) / 255.0);
+        let v = r.max(g).max(b);
+        let c = v - r.min(g).min(b);
+        let h = if c == 0.0 {
+            0.0
+        } else if v == r {
+            ((g - b) / c).rem_euclid(6.0)
+        } else if v == g {
+            (b - r) / c + 2.0
+        } else {
+            (r - g) / c + 4.0
+        };
+        let s = if v == 0.0 { 0.0 } else { c / v };
+        Picked {
+            hsv: [h * 60.0, s * 100.0, v * 100.0],
+            rgb,
+        }
+    }
+
+    /// The colour written as `hex`: `last`, if that is it.
+    pub(crate) fn of(hex: &str, last: Option<Picked>) -> Picked {
+        let channel = |i: usize| {
+            hex.get(1 + 2 * i..3 + 2 * i)
+                .and_then(|d| u8::from_str_radix(d, 16).ok())
+                .unwrap_or(255)
+        };
+        let rgb = [channel(0), channel(1), channel(2)];
+        last.filter(|last| last.rgb == rgb)
+            .unwrap_or_else(|| Picked::from_rgb(rgb))
+    }
+
+    pub(crate) fn hex(&self) -> String {
+        let [r, g, b] = self.rgb;
+        format!("#{r:02X}{g:02X}{b:02X}")
+    }
+
+    pub(crate) fn colour(&self) -> Color {
+        let [r, g, b] = self.rgb.map(|c| f32::from(c) / 255.0);
+        Color::rgb(r, g, b)
     }
 }
 
@@ -416,6 +504,10 @@ pub(crate) struct State {
     pub rubber: Option<[[f32; 2]; 2]>,
     /// Where a dragged layer would go.
     pub drop_at: Option<usize>,
+    /// The colour last set with the sliders: a grey keeps the hue it was made of.
+    pub picked: Option<Picked>,
+    /// The components with a picture, a bit each.
+    pub components: u64,
 }
 
 impl State {
@@ -454,6 +546,8 @@ pub(crate) struct Snapshot {
     pub guides: [Option<Guide>; 2],
     pub rubber: Option<[[f32; 2]; 2]>,
     pub drop_at: Option<usize>,
+    pub picked: Option<Picked>,
+    pub components: u64,
     pub skins: Arc<[Box<str>]>,
     pub skin: usize,
     /// The images of the shown skin.
@@ -624,6 +718,8 @@ impl EditorScreen {
             guides: [None; 2],
             rubber: None,
             drop_at: None,
+            picked: None,
+            components: 0,
         };
         let frame = EditorFrame {
             revision: 1,
@@ -798,6 +894,14 @@ impl EditorScreen {
         self.publish();
     }
 
+    /// Which components have their picture in [`COMPONENTS_TEXTURE`], a bit each.
+    pub fn set_components(&mut self, components: u64) {
+        if self.state.components != components {
+            self.state.components = components;
+            self.publish();
+        }
+    }
+
     /// The images of the shown skin that can be chosen.
     pub fn set_images(&mut self, names: Arc<[Box<str>]>) {
         self.state.images = names;
@@ -945,6 +1049,8 @@ fn snapshot(state: &State) -> Snapshot {
         guides: state.guides,
         rubber: state.rubber,
         drop_at: state.drop_at,
+        picked: state.picked,
+        components: state.components,
         skins: Arc::clone(&state.skins),
         skin: state.skin,
         images: Arc::clone(&state.images),

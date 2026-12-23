@@ -229,7 +229,8 @@ fn a_wedge_slants_about_its_origin() {
     let e = class("ArgonWedgePiece", json!({}));
     let top = around(&shapes(&bench.made(&e, &values, &[0.0])));
     // From its top left it leans back as it goes down.
-    assert!((top[1], top[3]) == (0.0, 100.0));
+    // Half a pixel more: the edge is soft.
+    assert!((top[1] + 0.5).abs() < 0.01 && (top[3] - 100.5).abs() < 0.01);
     assert!((top[0] - (10.0 - 0.8 * 100.0)).abs() < 6.0, "{top:?}");
     bench.frame.pivot = 1.0;
     let bottom = around(&shapes(&bench.made(&e, &values, &[0.0])));
@@ -239,8 +240,8 @@ fn a_wedge_slants_about_its_origin() {
     let inverted = shapes(&bench.made(&inverted, &values, &[0.0]));
     let alpha = |v: &slam_render::sprite::SpriteVertex| v.colour[3];
     assert_eq!(alpha(&inverted.vertices()[0]), 0.0);
-    let last = inverted.vertices().last().unwrap();
-    assert!((alpha(last) - 0.25).abs() < 1e-6);
+    let most = inverted.vertices().iter().map(alpha).fold(0.0, f32::max);
+    assert!((most - 0.25).abs() < 1e-6);
 }
 
 #[test]
@@ -291,9 +292,11 @@ fn keys_show_what_the_overlay_counts() {
     assert_eq!(info.size(), [3.0 * 54.5 - 2.0, 45.0]);
     // Three keys of a name and a count; the held one's line is down.
     assert_eq!(info.texts().count(), 6);
-    assert_eq!(around(&shapes(&info))[3], 8.5);
+    assert!((around(&shapes(&info))[3] - 9.0).abs() < 0.01);
     let e = styled(ComponentKind::KeyCounter, json!({"style": "triangles"}));
     assert_eq!(bench.made(&e, &values, &[0.0]).size(), [3.0 * 79.0, 128.0]);
+    bench.frame.key_count = 4;
+    assert!(shapes(&bench.made(&e, &values, &[0.0])).len() <= MAX_INFO_SHAPES);
 }
 
 #[test]

@@ -45,6 +45,13 @@ pub struct BuilderSide {
     picture_of: Option<u64>,
 }
 
+impl BuilderSide {
+    /// Another beatmap: the picture is asked for anew.
+    pub(super) fn forget_picture(&mut self) {
+        self.picture_of = None;
+    }
+}
+
 /// The thread's source of a screen choice; `None` when the skin is no longer listed.
 fn source_of(choice: SourceChoice, skins: &[String]) -> Option<ElementSource> {
     Some(match choice {
@@ -442,20 +449,18 @@ impl ShellState {
 
     /// Keeps the picture of a play with the open profile. The thread that draws the HUD
     /// layouts' pictures makes it (ADR-0252).
-    pub(super) fn follow_builder_picture(&mut self) {
+    pub(super) fn follow_builder_picture(&mut self, now_ns: u64) {
         use crate::hud_preview::{Job, Shown, Stand};
-        let map = self
-            .menu_track
-            .or_else(|| self.selected())
-            .or(Some((0, 0)))
-            .and_then(|(set, difficulty)| self.files.get(set)?.get(difficulty));
+        let start = self.preview_start(now_ns);
+        let follows = self.preview_music(now_ns).is_some();
         let Some((name, profile)) = &self.builder.state.open else {
             self.layouts.preview.clear();
             self.builder.picture_of = None;
             return;
         };
         if self.builder.picture_of != Some(self.builder.revision)
-            && let Some(file) = map
+            && let Some(start_ms) = start
+            && let Some((map, _)) = self.layouts.preview_map.clone()
             && let Some(dirs) = crate::settings::Dirs::detect()
         {
             self.builder.picture_of = Some(self.builder.revision);
@@ -476,8 +481,10 @@ impl ShellState {
                 ..super::play_options(&self.settings)
             };
             self.layouts.preview.show(Job {
-                map: file.path.clone(),
-                start_ms: f64::from(file.preview_ms),
+                map,
+                start_ms,
+                follows,
+                palette: Default::default(),
                 options,
                 sample_rate: slam_audio::DEFAULT_SAMPLE_RATE,
                 // In the order of the modes: without the HUD and with it.

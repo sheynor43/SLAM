@@ -25,6 +25,8 @@ pub enum Step {
     Move(f32, f32),
     /// A mouse button goes down, or up.
     Button(MouseButton, bool),
+    /// Turns the wheel by this many notches.
+    Wheel(f32),
     /// Opens the HUD layouts screen, as its button in the settings does.
     Layouts,
     /// Opens the skin builder, as its button does.
@@ -109,6 +111,7 @@ pub const BUILDER: &[(u64, Step)] = &[
     (13_150, Step::Button(MouseButton::Left, true)),
     (13_190, Step::Capture("d-press")),
     (13_200, Step::Button(MouseButton::Left, false)),
+    (13_280, Step::Capture("d-glide")),
     (19_000, Step::Capture("e-chosen")),
     (19_100, Step::Move(1_770.0, 521.0)),
     (19_150, Step::Button(MouseButton::Left, true)),
@@ -127,6 +130,7 @@ pub const BUILDER: &[(u64, Step)] = &[
     (22_800, Step::Move(400.0, 75.0)),
     (22_850, Step::Button(MouseButton::Left, true)),
     (22_900, Step::Button(MouseButton::Left, false)),
+    (22_980, Step::Capture("i-opening")),
     (23_300, Step::Capture("i-presets")),
     (23_400, Step::Keys(&[KEY_ESCAPE])),
     (23_600, Step::Keys(&[KEY_ESCAPE])),
@@ -157,10 +161,13 @@ pub const EDITOR: &[(u64, Step)] = &[
     (15_000, Step::Move(1_160.0, 440.0)),
     (15_500, Step::Capture("e-menu")),
     (15_600, Step::Keys(&[KEY_ESCAPE])),
-    (15_800, Step::Move(170.0, 66.0)),
-    (15_850, Step::Button(MouseButton::Left, true)),
-    (15_900, Step::Button(MouseButton::Left, false)),
-    (16_000, Step::Keys(&[CTRL, KEY_A])),
+    (15_650, Step::Move(110.0, 600.0)),
+    (15_660, Step::Wheel(-26.0)),
+    (16_200, Step::Capture("e-list")),
+    (16_300, Step::Move(170.0, 66.0)),
+    (16_320, Step::Button(MouseButton::Left, true)),
+    (16_340, Step::Button(MouseButton::Left, false)),
+    (16_360, Step::Keys(&[CTRL, KEY_A])),
     (16_600, Step::Capture("f-layers")),
     (16_700, Step::Keys(&[CTRL, KEY_S])),
     (17_300, Step::Capture("g-save")),
@@ -289,6 +296,10 @@ impl Tour {
                 Step::Button(button, down) => self.events.push(InputEvent {
                     time_ns: now_ns,
                     kind: InputKind::MouseButton { button, down },
+                }),
+                Step::Wheel(y) => self.events.push(InputEvent {
+                    time_ns: now_ns,
+                    kind: InputKind::MouseWheel { x: 0.0, y },
                 }),
                 Step::Mod(acronym) => select_mod = Some(acronym),
                 Step::Capture(name) => {

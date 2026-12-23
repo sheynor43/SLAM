@@ -1180,6 +1180,9 @@ pub struct HudSettings {
     /// Size of the hit error meter of the "as in stable" layout, 0.5..=2. Any other layout
     /// has the meter's size of its own (ADR-0252).
     pub stable_meter_scale: f32,
+    /// Whether plays show the table of scores of a layout that has one (lazer's
+    /// `GameplayLeaderboard`).
+    pub leaderboard: bool,
 }
 
 impl HudSettings {
@@ -1198,6 +1201,7 @@ impl Default for HudSettings {
         HudSettings {
             layout: "builtin:stable".to_owned(),
             stable_meter_scale: 1.0,
+            leaderboard: true,
         }
     }
 }
@@ -2056,6 +2060,10 @@ pub struct Hotkeys {
     /// unbound: left out it would come back as F12.
     #[serde(serialize_with = "serialize_combo")]
     pub screenshot: Option<Combo>,
+    /// Shows or hides the table of scores in a play (lazer's `ToggleInGameLeaderboard`,
+    /// Tab). Always written, an empty name when unbound: left out it would come back as Tab.
+    #[serde(serialize_with = "serialize_combo")]
+    pub toggle_leaderboard: Option<Combo>,
 }
 
 impl Default for Hotkeys {
@@ -2099,6 +2107,7 @@ impl Default for Hotkeys {
                 input: Input::Key(KEY_R),
             }),
             screenshot: Some(Combo::plain(Input::Key(KEY_F12))),
+            toggle_leaderboard: Some(Combo::plain(Input::Key(KEY_TAB))),
         }
     }
 }
@@ -2137,11 +2146,12 @@ pub enum KeySlot {
     NextSkin,
     RandomSkin,
     Screenshot,
+    ToggleLeaderboard,
 }
 
 impl KeySlot {
     /// The hotkey slots.
-    pub const HOTKEYS: [KeySlot; 11] = [
+    pub const HOTKEYS: [KeySlot; 12] = [
         KeySlot::ToggleFps,
         KeySlot::ToggleSettings,
         KeySlot::VolumeUp,
@@ -2153,10 +2163,11 @@ impl KeySlot {
         KeySlot::NextSkin,
         KeySlot::RandomSkin,
         KeySlot::Screenshot,
+        KeySlot::ToggleLeaderboard,
     ];
 
     /// The hotkeys with their names in settings files, in [`KeySlot::HOTKEYS`] order.
-    pub const HOTKEY_NAMES: [(&'static str, KeySlot); 11] = [
+    pub const HOTKEY_NAMES: [(&'static str, KeySlot); 12] = [
         ("toggle_fps", KeySlot::ToggleFps),
         ("toggle_settings", KeySlot::ToggleSettings),
         ("volume_up", KeySlot::VolumeUp),
@@ -2168,6 +2179,7 @@ impl KeySlot {
         ("next_skin", KeySlot::NextSkin),
         ("random_skin", KeySlot::RandomSkin),
         ("screenshot", KeySlot::Screenshot),
+        ("toggle_leaderboard", KeySlot::ToggleLeaderboard),
     ];
 
     /// Whether it is a hotkey, which takes modifiers.
@@ -2233,6 +2245,7 @@ impl Settings {
             KeySlot::NextSkin => self.hotkeys.next_skin,
             KeySlot::RandomSkin => self.hotkeys.random_skin,
             KeySlot::Screenshot => self.hotkeys.screenshot,
+            KeySlot::ToggleLeaderboard => self.hotkeys.toggle_leaderboard,
         }
     }
 
@@ -2250,6 +2263,7 @@ impl Settings {
             KeySlot::NextSkin => Some(&mut self.hotkeys.next_skin),
             KeySlot::RandomSkin => Some(&mut self.hotkeys.random_skin),
             KeySlot::Screenshot => Some(&mut self.hotkeys.screenshot),
+            KeySlot::ToggleLeaderboard => Some(&mut self.hotkeys.toggle_leaderboard),
         }
     }
 
@@ -2285,7 +2299,8 @@ impl Settings {
     /// Whether `combo` may go into `slot`. Gameplay slots take no modifiers. Not for a
     /// hotkey: the main mouse buttons (lazer's `AllowMainMouseButtons = false` for global
     /// bindings), and, without modifiers, the menus' keys and the gameplay screen's own keys
-    /// (ADR-0060, ADR-0095). F11 belongs to the window.
+    /// (ADR-0060, ADR-0095). F11 belongs to the window. The table of scores may take Tab: it
+    /// listens only in a play, where Tab does nothing else.
     pub fn key_allowed(slot: KeySlot, combo: Combo) -> bool {
         let input = combo.input;
         if input == Input::Key(KEY_F11) {
@@ -2298,6 +2313,7 @@ impl Settings {
             return false;
         }
         !combo.mods.is_empty()
+            || slot == KeySlot::ToggleLeaderboard && input == Input::Key(KEY_TAB)
             || !(matches!(
                 input,
                 Input::Key(MENU_KEYS_FIRST..=MENU_KEYS_LAST)

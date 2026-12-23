@@ -2824,6 +2824,24 @@ fn a_file_without_the_screenshot_key_keeps_its_own_f12_hotkey() {
 }
 
 #[test]
+fn tab_shows_the_leaderboard_unless_the_player_has_it_elsewhere() {
+    let slot = KeySlot::ToggleLeaderboard;
+    let s = Settings::default();
+    assert_eq!(s.key(slot), Some(plain("Tab")));
+    assert!(Settings::key_allowed(slot, plain("Tab")));
+    assert!(!Settings::key_allowed(KeySlot::ToggleFps, plain("Tab")));
+    let loaded = file::from_toml_str("[hud]\nleaderboard = false\n");
+    assert_eq!(loaded.status, LoadStatus::Ok);
+    assert!(!loaded.settings.hud.leaderboard);
+    assert_eq!(loaded.settings.key(slot), Some(plain("Tab")));
+    // A file from before the key, with Tab in the bindings of a play.
+    let old = "[input]\nbindings = [{ input = \"Tab\", action = \"left\" }]\n";
+    let loaded = file::from_toml_str(old);
+    assert_eq!(loaded.status, LoadStatus::Ok);
+    assert_eq!(loaded.settings.key(slot), None);
+}
+
+#[test]
 fn the_screenshot_format_and_quality_default_round_trip_and_clamp() {
     use crate::settings::ScreenshotFormat;
 

@@ -1427,6 +1427,24 @@ impl SongSelect {
         Some((set, self.filter.difficulty_index(self.set, self.difficulty)))
     }
 
+    /// Selects the difficulty at these positions in the list, shown at once, unless the
+    /// filters hide it. Whether it is selected. Does not allocate.
+    pub fn select(&mut self, (set, difficulty): (usize, usize)) -> bool {
+        let Some(at) = self.filter.set_position(set) else {
+            return false;
+        };
+        let Some(difficulty) = self.filter.difficulty_position(at, difficulty) else {
+            return false;
+        };
+        if (self.set, self.difficulty) != (at, difficulty) {
+            self.set = at;
+            self.difficulty = difficulty;
+            self.centre_selection();
+            self.shown = self.scroll;
+        }
+        true
+    }
+
     /// The selected set's key and difficulty's key, which stay with them when a published
     /// list reorders them (ADR-0135); a difficulty without a key counts by position. Does
     /// not allocate.

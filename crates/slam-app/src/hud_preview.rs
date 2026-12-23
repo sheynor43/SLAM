@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use slam_play::PlaySnapshot;
 use slam_play::hud::{DrawnElement, HudLabels, MAX_HUD_ELEMENTS};
+use slam_render::Color;
 use slam_render::{Device, Extent, RenderTargetDesc, TextureFormat};
 use slam_ui::hud_layout::{Builtin, LayoutElement};
 
@@ -26,6 +27,22 @@ use crate::play::scene::{HudMaker, HudPart, PlayScene, Prepared, SceneGpu, prepa
 
 /// Milliseconds of the beatmap the picture loops.
 const STRETCH_MS: f64 = 8_000.0;
+/// How long before the end of a stretch the next is asked for as the picture follows the
+/// music, and how much of it both have.
+const LEAD_MS: f64 = 4_000.0;
+const OVERLAP_MS: f64 = 1_000.0;
+/// Further from the music than this the picture jumps to it; nearer it is drawn to it.
+const JUMP_MS: f64 = 40.0;
+/// The picture darkens before it goes elsewhere and comes back, milliseconds.
+const DARKEN_MS: f64 = 420.0;
+const LIGHTEN_MS: f64 = 520.0;
+/// How long after its last object a beatmap is still shown.
+/// The play is over a second later, and the recording with it.
+pub const TAIL_MS: f64 = 1_000.0;
+/// The music may be missing for this long, as it is being sought.
+const GAP_NS: u64 = 400_000_000;
+/// Behind the music by less than this the picture waits for it instead of going back.
+const BACK_MS: f64 = 400.0;
 
 /// The most layouts with a thumbnail; the rest show no picture.
 pub const MAX_THUMBS: usize = 64;
@@ -54,13 +71,21 @@ pub struct Job {
     pub map: PathBuf,
     /// Where the stretch starts, gameplay ms; negative picks a place in the beatmap.
     pub start_ms: f64,
+    /// The picture goes with the music: the stretch may start before the first object.
+    pub follows: bool,
     /// The play's settings; the skin is the one to show the layouts with.
     pub options: PlayOptions,
     pub sample_rate: u32,
     pub layouts: Vec<Shown>,
+    /// The elements whose pictures the editor's list shows, in HUDs of their own; empty
+    /// without the list.
+    pub palette: Palette,
     /// Goes up when the layouts' files change.
     pub revision: u64,
 }
+
+/// The components of the editor's list, by HUD: their number in the list and the element.
+pub type Palette = Arc<[Vec<(usize, LayoutElement)>]>;
 
 impl Job {
     /// Whether the scene made for `self` serves `other` too: only the HUDs or the stretch
@@ -107,7 +132,16 @@ struct Delivery {
     id: u64,
     stage: Option<Box<Stage>>,
     stretch: Option<Stretch>,
-    huds: Vec<HudPart>,
+    /// `None`: only the stretch is another, the HUDs stay.
+    huds: Option<Vec<HudPart>>,
+    /// The HUDs of [`Job::palette`], when they are others than the held ones.
+    palette: Option<Vec<PaletteHud>>,
+}
+
+/// A HUD of a part of the list's components.
+struct PaletteHud {
+    hud: HudPart,
+    elements: Vec<(usize, LayoutElement)>,
 }
 
 /// What the draw thread gives back to be freed.
@@ -159,6 +193,8 @@ struct Progress {
     to_ms: AtomicU64,
     /// The newest job that failed.
     failed: AtomicU64,
+    /// The components of the list with a picture, a bit each.
+    components: AtomicU64,
     /// The update thread wants no pictures: the draw thread lets the scene go.
     closed: AtomicBool,
 }
@@ -181,6 +217,8 @@ pub struct PreviewLink {
     id: u64,
     /// Goes up with every job that needs another scene or stretch; `wanted` names the last.
     scene: u64,
+    /// The last job with other HUDs than the one before.
+    huds: u64,
     drawn: Option<rtrb::Consumer<Drawn>>,
 }
 
@@ -210,6 +248,7 @@ impl PreviewLink {
             asked: None,
             id: 0,
             scene: 0,
+            huds: 0,
             drawn: None,
         }
     }
@@ -237,6 +276,11 @@ impl PreviewLink {
             return;
         }
         self.id += 1;
+        if !self.asked.as_ref().is_some_and(|old| {
+            old.same_scene(&job) && old.layouts == job.layouts && old.revision == job.revision
+        }) {
+            self.huds = self.id;
+        }
         // Another stretch too: the one being recorded is not wanted any more.
         if !self
             .asked
@@ -253,6 +297,45 @@ impl PreviewLink {
             job: Some(job.clone()),
         });
         self.asked = Some(job);
+    }
+
+    /// Keeps the stretch around `ms`, where the music is, once the picture shows: the next
+    /// one is asked for before this one ends, and one there at once after a jump. Allocates
+    /// only as it asks.
+    pub fn follow(&mut self, ms: f64) {
+        let Some(asked) = &self.asked else { return };
+        let answered = self.progress.delivered.load(Ordering::Acquire) == self.id;
+        if !answered || !matches!(self.stand(), Stand::Ready(_)) {
+            return;
+        }
+        let start = asked.start_ms;
+        let near = |from: f64, to: f64| (from..to).contains(&ms);
+        let [from, to] = self.span();
+        let held = near(from, to);
+        // The next one waits for the music to get to it.
+        if held && start > ms && start < to {
+            return;
+        }
+        // The last stretch is as far as it goes.
+        let last = (self.time().1 + TAIL_MS - STRETCH_MS).max(0.0);
+        if near(from, to - LEAD_MS) || ms >= from && from >= last - 1.0 {
+            return;
+        }
+        // Just delivered, it may not be drawn yet.
+        if asked.follows && start < last && near(start, start + STRETCH_MS - LEAD_MS) {
+            return;
+        }
+        let next = if near(from, to - OVERLAP_MS) {
+            to - OVERLAP_MS
+        } else {
+            ms.max(0.0)
+        };
+        let job = Job {
+            start_ms: next.min(last),
+            follows: true,
+            ..asked.clone()
+        };
+        self.show(job);
     }
 
     /// The job asked for last.
@@ -284,6 +367,12 @@ impl PreviewLink {
         (read(&self.progress.at_ms), read(&self.progress.length_ms))
     }
 
+    /// Where the last object of the beatmap asked for ends, once its scene is there.
+    pub fn length(&self) -> Option<f64> {
+        let there = self.progress.delivered.load(Ordering::Acquire) >= self.huds;
+        (there && matches!(self.stand(), Stand::Ready(_))).then(|| self.time().1)
+    }
+
     /// The gameplay ms the picture can show without another job.
     pub fn span(&self) -> [f64; 2] {
         [&self.progress.from_ms, &self.progress.to_ms]
@@ -297,7 +386,12 @@ impl PreviewLink {
         while let Ok(drawn) = self.drawn.as_mut()?.pop() {
             newest = Some(drawn);
         }
-        newest.filter(|drawn: &Drawn| drawn.job == self.id)
+        newest.filter(|drawn: &Drawn| drawn.job >= self.huds)
+    }
+
+    /// The components of the editor's list that have a picture, a bit each.
+    pub fn components(&self) -> u64 {
+        self.progress.components.load(Ordering::Acquire)
     }
 
     pub fn stand(&self) -> Stand {
@@ -308,7 +402,8 @@ impl PreviewLink {
         if !self.progress.ready.load(Ordering::Acquire) {
             return Stand::Working;
         }
-        let current = self.progress.delivered.load(Ordering::Acquire) == self.id;
+        // Another stretch leaves the HUDs and their pictures.
+        let current = self.progress.delivered.load(Ordering::Acquire) >= self.huds;
         Stand::Ready(if current {
             self.progress.thumbs.load(Ordering::Acquire)
         } else {
@@ -347,6 +442,7 @@ pub fn spawn(config: LoaderConfig) -> std::io::Result<(PreviewLink, PicturesLink
             asked: None,
             id: 0,
             scene: 0,
+            huds: 0,
             drawn: Some(drawn),
         },
         PicturesLink {
@@ -427,25 +523,46 @@ impl Worker {
             let Some(played) = recorded(known, &job, &mut made.recorder, &stale)? else {
                 return Ok(());
             };
-            made.job.start_ms = job.start_ms;
             stretch = Some(played);
         }
-        let Some(Made { maker, .. }) = &self.made else {
+        let Some(Made {
+            maker, job: made, ..
+        }) = &mut self.made
+        else {
             return Err("no scene".to_owned());
         };
-        let huds = job
-            .layouts
-            .iter()
-            .map(|shown| {
-                let (elements, sprites) = elements(&self.config, &job.options, shown);
-                maker.part(&elements, sprites.as_deref(), &labels)
-            })
-            .collect();
+        let same_huds = stage.is_none()
+            && stretch.is_some()
+            && made.layouts == job.layouts
+            && made.revision == job.revision;
+        let huds = (!same_huds).then(|| {
+            job.layouts
+                .iter()
+                .map(|shown| {
+                    let (elements, sprites) = elements(&self.config, &job.options, shown);
+                    maker.part(&elements, sprites.as_deref(), &labels)
+                })
+                .collect()
+        });
+        let palette = (stage.is_some() || made.palette != job.palette).then(|| {
+            job.palette
+                .iter()
+                .map(|elements| {
+                    let only: Vec<_> = elements.iter().map(|(_, e)| e.clone()).collect();
+                    PaletteHud {
+                        hud: maker.part(&only, None, &labels),
+                        elements: elements.clone(),
+                    }
+                })
+                .collect()
+        });
+        *made = job;
         let mut delivery = Delivery {
             id,
             stage,
             stretch,
             huds,
+            palette,
         };
         while let Err(rtrb::PushError::Full(back)) = self.out.push(delivery) {
             if self.out.is_abandoned() {
@@ -522,7 +639,10 @@ fn recorded(
         mods,
         sounds,
     } = recorder;
-    let span = stretch(beatmap, job.start_ms);
+    let mut span = stretch(beatmap, job.start_ms);
+    if job.follows && job.start_ms < span[0] {
+        span = [job.start_ms, job.start_ms + STRETCH_MS];
+    }
     let layout = slam_play::PlayfieldLayout::new(1024.0, 768.0);
     let own = sounds.take().ok_or("no sounds")?;
     let mut play = OfflinePlay::replay(beatmap, mods, profile, own, layout, None);
@@ -537,7 +657,7 @@ fn recorded(
     }
     let stretch = Stretch {
         frames: Arc::new(frames),
-        length_ms: beatmap.hit_objects.last().map_or(0.0, |o| o.start_time),
+        length_ms: beatmap.hit_objects.last().map_or(0.0, |o| o.end_time()),
     };
     *known = Some((job.map.clone(), job.start_ms, profile, stretch.clone()));
     Ok(Some(stretch))
@@ -571,13 +691,13 @@ fn elements(
 /// way; moved back when the beatmap ends in it.
 fn stretch(beatmap: &slam_osu::Beatmap, start_ms: f64) -> [f64; 2] {
     let first = beatmap.hit_objects.first().map_or(0.0, |o| o.start_time);
-    let last = beatmap.hit_objects.last().map_or(0.0, |o| o.start_time);
+    let last = beatmap.hit_objects.last().map_or(0.0, |o| o.end_time());
     let wish = if start_ms < 0.0 {
         first + 0.4 * (last - first)
     } else {
         start_ms
     };
-    let from = wish.min(last - STRETCH_MS).max(first);
+    let from = wish.min(last + TAIL_MS - STRETCH_MS).max(first);
     [from, from + STRETCH_MS]
 }
 
@@ -600,6 +720,17 @@ struct Held<D: Device> {
     /// When the loop started, and where it was last drawn (ms of the stretch).
     started_ns: Option<u64>,
     last_at: f64,
+    /// The stretch the music goes to next: it takes over once the music is in it.
+    coming: Option<Stretch>,
+    /// The gameplay ms last drawn with the music, and when.
+    clock: Option<(f64, u64)>,
+    /// When the music was last heard.
+    heard_ns: u64,
+    /// How lit the picture is, and when it was drawn last.
+    light: f32,
+    lit_ns: u64,
+    /// The music is elsewhere: the picture goes there once it is dark.
+    leaving: bool,
     /// Each time around counts as a restart: the cursor's trail starts over.
     rewinds: u32,
     /// The images and glyphs of the HUD on the scene are waited for since then.
@@ -607,6 +738,10 @@ struct Held<D: Device> {
     loaded: bool,
     /// Layouts with a thumbnail, a bit each.
     thumbs_done: u64,
+    /// The HUDs of the list's components, and how many have their picture.
+    palette: Vec<PaletteHud>,
+    palette_done: usize,
+    palette_ns: u64,
     /// HUDs on their way in place of `huds`: they load behind them, so the picture never
     /// shows a HUD without its images.
     next: Option<Next>,
@@ -649,6 +784,12 @@ pub struct Pictures<D: Device> {
     picture: Option<Target<D>>,
     /// The size `picture` was last made for, even when making it failed.
     picture_size: Option<Extent>,
+    /// How many pixels of the picture go into one of the screen, a side.
+    sharp: u32,
+    /// The grid of the components' pictures and the size of one of them.
+    components: Option<(Target<D>, Extent)>,
+    /// The size last asked for: a grid that cannot be made is not tried every frame.
+    components_of: Option<Extent>,
     thumbs: Vec<Option<Target<D>>>,
 }
 
@@ -666,8 +807,23 @@ pub struct Wanted<'a> {
     pub thumb: Extent,
     /// The gameplay ms to hold the big picture at, in the stretch; `None` plays it round.
     pub at_ms: Option<f64>,
+    /// The size of a component's picture in the editor's list and what is behind it.
+    pub component: Option<(Extent, Color)>,
+    /// Where in the beatmap the music is, for the picture to go with; `None` lets it go
+    /// round its stretch.
+    pub music: Option<f64>,
     /// Where the selected layout's elements are now, when it is being edited.
     pub places: Option<&'a Places>,
+}
+
+/// How many times a picture `size` large on the screen is drawn larger, a side: small texts
+/// come out sharp and lines smooth. The largest are as they are.
+fn sharpness(size: Extent) -> u32 {
+    if size.width <= 1600 { 2 } else { 1 }
+}
+
+fn times(size: Extent, by: u32) -> Extent {
+    Extent::new(size.width * by, size.height * by)
 }
 
 fn target<D: Device>(device: &mut D, size: Extent) -> Option<Target<D>> {
@@ -738,16 +894,107 @@ impl<D: Device> Held<D> {
         link.progress.delivered.store(next.job, Ordering::Release);
     }
 
+    /// Draws the next HUD of the list's components into `into`, a grid of `cell`s; whether
+    /// one was drawn. Allocates: once per HUD.
+    fn draw_components(
+        &mut self,
+        device: &mut D,
+        into: &Target<D>,
+        (cell, behind): (Extent, Color),
+        progress: &Progress,
+        now_ns: u64,
+    ) -> bool {
+        use slam_ui::hud_editor::COMPONENT_COLUMNS;
+        let index = self.palette_done;
+        let Some(part) = self.palette.get_mut(index) else {
+            return false;
+        };
+        let scene = &mut self.stage.scene;
+        let warm = scene.warm_hud(&mut part.hud, &mut self.gpu, device);
+        if !warm && now_ns.saturating_sub(self.palette_ns) < MAX_WAIT_NS {
+            return false;
+        }
+        self.palette_done += 1;
+        self.palette_ns = now_ns;
+        self.take_back();
+        let part = &mut self.palette[index];
+        let scene = &mut self.stage.scene;
+        scene.swap_hud(&mut part.hud);
+        let (target, size) = into;
+        let mut elements: Vec<_> = part.elements.iter().map(|(_, e)| e.clone()).collect();
+        // Twice, so that what comes in or rolls is there; the first time also tells how
+        // large each is.
+        self.snapshot.skip_available = true;
+        scene.lay_out_hud(
+            &mut self.gpu,
+            device,
+            *size,
+            now_ns.saturating_sub(2_000_000_000),
+            &self.snapshot,
+        );
+        let mut sizes = vec![None; elements.len()];
+        for drawn in scene.drawn_hud().filter(|drawn| drawn.shows) {
+            sizes[drawn.index] = Some(drawn.size);
+        }
+        let unit = slam_ui::hud_layout::unit_scale(size.width as f32, size.height as f32);
+        let [w, h] = [cell.width as f32, cell.height as f32];
+        let mut done = 0;
+        for ((element, size), (number, _)) in elements.iter_mut().zip(&sizes).zip(&part.elements) {
+            let Some([width, height]) = size else {
+                element.visible = false;
+                continue;
+            };
+            let at = [number % COMPONENT_COLUMNS, number / COMPONENT_COLUMNS];
+            element.position = [
+                (at[0] as f32 + 0.5) * w / unit,
+                (at[1] as f32 + 0.5) * h / unit,
+            ];
+            let scale = (w * 0.92 / width)
+                .min(h * 0.66 / height)
+                .min(2.4 * w / 100.0);
+            // A long bar would be thinner than a pixel.
+            use slam_ui::hud_layout::ComponentKind as Kind;
+            let bar = matches!(element.component, Kind::Health | Kind::HitErrorMeter);
+            let thicker = if bar && *width > 6.0 * height {
+                4.0
+            } else {
+                1.0
+            };
+            element.scale = [scale, (scale * thicker).min(h * 0.66 / height)];
+            done = set_bit(done, *number);
+        }
+        scene.place_hud(&elements, 1.0);
+        let first = (index == 0).then_some(behind);
+        scene.draw_hud_alone(
+            &mut self.gpu,
+            device,
+            target,
+            first,
+            *size,
+            now_ns,
+            &self.snapshot,
+        );
+        scene.swap_hud(&mut part.hud);
+        progress.components.fetch_or(done, Ordering::AcqRel);
+        true
+    }
+
     /// Tells the update thread where the elements were drawn, when that changed. Does not
     /// allocate.
-    fn report(&mut self, to: &mut rtrb::Producer<Drawn>) {
+    fn report(&mut self, sharp: u32, to: &mut rtrb::Producer<Drawn>) {
         let mut drawn = Drawn {
             job: self.job,
             count: 0,
             elements: [DrawnElement::default(); MAX_HUD_ELEMENTS],
         };
         for (slot, element) in drawn.elements.iter_mut().zip(self.stage.scene.drawn_hud()) {
-            *slot = element;
+            // In the pixels of the screen, not of the sharper picture.
+            let k = 1.0 / sharp as f32;
+            *slot = DrawnElement {
+                size: element.size.map(|v| v * k),
+                origin: element.origin.map(|v| v * k),
+                ..element
+            };
             drawn.count += 1;
         }
         let same = self
@@ -768,12 +1015,14 @@ impl<D: Device> Held<D> {
         }
     }
 
-    fn draw(&mut self, device: &mut D, into: &Target<D>, at: f64) {
-        if at < self.last_at {
+    fn draw(&mut self, device: &mut D, into: (&D::RenderTarget, Extent), at: f64) {
+        // Another stretch counts from elsewhere.
+        let shown_ms = self.stage.stretch.frames.origin() + at;
+        if shown_ms < self.last_at {
             self.rewinds = self.rewinds.wrapping_add(1);
             self.stage.scene.settle_hud();
         }
-        self.last_at = at;
+        self.last_at = shown_ms;
         let Some(now_ns) = self.stage.stretch.frames.write(at, &mut self.snapshot) else {
             return;
         };
@@ -781,11 +1030,88 @@ impl<D: Device> Held<D> {
         self.stage.scene.draw_into(
             &mut self.gpu,
             device,
-            &into.0,
+            into.0,
             into.1,
             now_ns,
             &self.snapshot,
         );
+    }
+
+    /// The gameplay ms to draw at `now_ns` for the music heard at `music`: told once a tick
+    /// of the update thread, it would make the picture shake.
+    fn music_clock(&mut self, music: Option<f64>, now_ns: u64) -> Option<f64> {
+        self.leaving = false;
+        let since = self.clock.map(|(ms, at_ns)| {
+            let gone = now_ns.saturating_sub(at_ns) as f64 / 1e6;
+            (ms, gone)
+        });
+        let ms = match (music, since) {
+            (Some(music), None) => music,
+            (Some(music), Some((ms, gone))) => {
+                let behind = music - (ms + gone);
+                if (-JUMP_MS..JUMP_MS).contains(&behind) {
+                    ms + (gone + behind * 0.05).max(0.0)
+                } else if (-BACK_MS..0.0).contains(&behind) {
+                    // The music stopped: a step back would start the HUD over.
+                    ms
+                } else if (0.0..BACK_MS).contains(&behind) {
+                    // Told late: it catches up.
+                    ms + gone + behind.min(gone)
+                } else if self.light <= 0.0 {
+                    music
+                } else {
+                    // It goes on where it is until it is dark.
+                    self.leaving = true;
+                    ms + gone
+                }
+            }
+            // On its way elsewhere, it is not heard for a moment.
+            (None, Some((ms, gone))) if now_ns.saturating_sub(self.heard_ns) < GAP_NS => ms + gone,
+            (None, _) => {
+                self.clock = None;
+                return None;
+            }
+        };
+        if music.is_some() {
+            self.heard_ns = now_ns;
+        }
+        self.clock = Some((ms, now_ns));
+        Some(ms)
+    }
+
+    /// Moves the light towards dark or full, at once when the picture is held.
+    fn follow_light(&mut self, dark: bool, whole: bool, now_ns: u64) {
+        // After a wait it still comes in slowly.
+        let gone = (now_ns.saturating_sub(self.lit_ns) as f64 / 1e6).min(50.0);
+        self.lit_ns = now_ns;
+        let step = if dark {
+            -gone / DARKEN_MS
+        } else {
+            gone / LIGHTEN_MS
+        };
+        self.light = match whole {
+            true => 1.0,
+            false => (self.light + step as f32).clamp(0.0, 1.0),
+        };
+        let eased = self.light * self.light * (3.0 - 2.0 * self.light);
+        self.stage.scene.set_reveal(eased, 1.0);
+    }
+
+    /// Puts the coming stretch in place of the one held when `music`, the place to show (if
+    /// not just any), is in it, or is not in the one held.
+    fn take_coming(&mut self, music: Option<f64>, link: &mut PicturesLink) {
+        let covers = |stretch: &Stretch, ms: f64| {
+            let [from, to] = stretch.frames.span().map(|at| stretch.frames.origin() + at);
+            (from..=to).contains(&ms)
+        };
+        let due = |coming: &Stretch| {
+            music.is_none_or(|ms| covers(coming, ms) || !covers(&self.stage.stretch, ms))
+        };
+        if let Some(coming) = self.coming.take_if(|coming| due(coming)) {
+            let old = std::mem::replace(&mut self.stage.stretch, coming);
+            self.started_ns = None;
+            let _ = link.waste.push(Waste::Stretch(old));
+        }
     }
 
     /// Whether what was drawn last had all its images and glyphs, or waited long enough.
@@ -804,6 +1130,9 @@ impl<D: Device> Pictures<D> {
             held: None,
             picture: None,
             picture_size: None,
+            sharp: 1,
+            components: None,
+            components_of: None,
             thumbs: Vec::new(),
         }
     }
@@ -827,7 +1156,8 @@ impl<D: Device> Pictures<D> {
             if let Some((old, _)) = self.picture.take() {
                 device.destroy_render_target(old);
             }
-            self.picture = target(device, wanted.picture);
+            self.sharp = sharpness(wanted.picture);
+            self.picture = target(device, times(wanted.picture, self.sharp));
         }
         let Some(held) = &mut self.held else { return };
         // The editor has none, but the screen under it still shows its own as it goes.
@@ -861,19 +1191,23 @@ impl<D: Device> Pictures<D> {
         let ready = self.link.progress.ready.load(Ordering::Relaxed);
         let count = held.huds.len().min(MAX_THUMBS);
         // The big picture first, then the thumbnails, a layout at a time.
-        let first = ready && held.whole == Some(selected) && !edited;
+        let first = ready && held.whole == Some(selected) && !edited && held.light >= 1.0;
         let next = (0..count).find(|i| !has_bit(held.thumbs_done, *i));
         if let (true, Some(index)) = (first, next) {
             if self.thumbs.len() < count {
                 self.thumbs.resize_with(count, || None);
             }
             if self.thumbs[index].is_none() {
-                self.thumbs[index] = target(device, wanted.thumb);
+                let sharp = sharpness(wanted.thumb);
+                self.thumbs[index] = target(device, times(wanted.thumb, sharp))
+                    .map(|(made, _)| (made, wanted.thumb));
             }
             held.show(index, now_ns);
+            held.stage.scene.set_reveal(1.0, 1.0);
             let [from, to] = held.stage.stretch.frames.span();
-            if let Some(into) = &self.thumbs[index] {
-                held.draw(device, into, (from + to) / 2.0);
+            if let Some((into, size)) = &self.thumbs[index] {
+                let size = times(*size, sharpness(*size));
+                held.draw(device, (into, size), (from + to) / 2.0);
             }
             if held.settled(now_ns) {
                 held.thumbs_done = set_bit(held.thumbs_done, index);
@@ -893,9 +1227,15 @@ impl<D: Device> Pictures<D> {
             let scene = &mut held.stage.scene;
             scene.place_hud(&places.elements, places.game_scale);
         }
+        let music = wanted.music.filter(|_| wanted.at_ms.is_none());
+        if wanted.at_ms.is_some() {
+            held.clock = None;
+        }
+        let music = held.music_clock(music, now_ns);
+        held.take_coming(wanted.at_ms.or(music), &mut self.link);
         let [from, to] = held.stage.stretch.frames.span();
         let length = (to - from).max(1.0);
-        let at = match wanted.at_ms {
+        let at = match wanted.at_ms.or(music) {
             Some(at) => {
                 let at = (at - held.stage.stretch.frames.origin()).clamp(from, to);
                 // It plays on from here.
@@ -909,6 +1249,17 @@ impl<D: Device> Pictures<D> {
         };
         let origin = held.stage.stretch.frames.origin();
         let shown_ms = origin + at;
+        // Towards the end of what there is, and where nothing is recorded yet, it is dark.
+        let left = match music {
+            Some(ms) => origin + to - ms,
+            None => to - at,
+        };
+        let early = music.is_some_and(|ms| ms < origin + from);
+        let whole = wanted.at_ms.is_some();
+        // A loop too short for it does not fade.
+        let fades = music.is_some() || length > 2.0 * (DARKEN_MS + LIGHTEN_MS);
+        let dark = !whole && (held.leaving || early || fades && left < DARKEN_MS);
+        held.follow_light(dark, whole, now_ns);
         let progress = &self.link.progress;
         progress.at_ms.store(shown_ms.to_bits(), Ordering::Relaxed);
         for (slot, ms) in [(&progress.from_ms, from), (&progress.to_ms, to)] {
@@ -918,13 +1269,44 @@ impl<D: Device> Pictures<D> {
             .length_ms
             .store(held.stage.stretch.length_ms.to_bits(), Ordering::Relaxed);
         if let Some(into) = &self.picture {
-            held.draw(device, into, at);
+            held.draw(device, (&into.0, into.1), at);
         }
         if wanted.places.is_some() && held.huds.len() == 1 {
-            held.report(&mut self.link.drawn);
+            held.report(self.sharp, &mut self.link.drawn);
         }
         // The scene loads unseen, as a play's.
-        if held.settled(now_ns) {
+        let settled = held.settled(now_ns);
+        if let Some((cell, behind)) = wanted.component.filter(|(cell, _)| !cell.is_empty()) {
+            if self.components_of != Some(cell) {
+                self.components_of = Some(cell);
+                if let Some(((old, _), _)) = self.components.take() {
+                    device.destroy_render_target(old);
+                }
+                let rows = slam_ui::hud_editor::component_rows() as u32;
+                let columns = slam_ui::hud_editor::COMPONENT_COLUMNS as u32;
+                let cell_size = times(cell, sharpness(cell));
+                let grid = Extent::new(cell_size.width * columns, cell_size.height * rows);
+                self.components = target(device, grid).map(|made| (made, cell));
+                self.link.progress.components.store(0, Ordering::Release);
+                held.palette_done = 0;
+            }
+            // One a frame, after the picture.
+            if settled
+                && let Some((into, cell)) = &self.components
+                && held.draw_components(
+                    device,
+                    into,
+                    (times(*cell, sharpness(*cell)), behind),
+                    &self.link.progress,
+                    now_ns,
+                )
+            {
+                // The picture's own HUD goes back on the scene.
+                held.show(selected, now_ns);
+                held.loaded = true;
+            }
+        }
+        if settled {
             held.whole = Some(selected);
             if !ready {
                 self.link.progress.ready.store(true, Ordering::Release);
@@ -938,23 +1320,42 @@ impl<D: Device> Pictures<D> {
             stage,
             stretch,
             huds,
+            palette,
         } = delivery;
+        if palette.is_some() {
+            self.link.progress.components.store(0, Ordering::Release);
+        }
         if let Some(mut stage) = stage {
+            // Before the job is told to be there.
+            let length = stage.stretch.length_ms.to_bits();
+            self.link
+                .progress
+                .length_ms
+                .store(length, Ordering::Relaxed);
             self.retire(device);
             let gpu = stage.scene.start(device, Duration::ZERO, None);
             self.link.progress.ready.store(false, Ordering::Release);
             self.held = Some(Held {
                 stage,
                 gpu,
-                huds,
+                huds: huds.unwrap_or_default(),
                 on_scene: None,
                 snapshot: Box::default(),
                 started_ns: None,
+                coming: None,
+                clock: None,
+                heard_ns: 0,
+                light: 0.0,
+                lit_ns: now_ns,
+                leaving: false,
                 last_at: f64::NEG_INFINITY,
                 rewinds: 0,
                 waiting_ns: now_ns,
                 loaded: false,
                 thumbs_done: 0,
+                palette: palette.unwrap_or_default(),
+                palette_done: 0,
+                palette_ns: now_ns,
                 next: None,
                 job: id,
                 placed: None,
@@ -962,11 +1363,28 @@ impl<D: Device> Pictures<D> {
                 reported: None,
             });
         } else if let Some(held) = &mut self.held {
-            if let Some(stretch) = stretch {
-                let old = std::mem::replace(&mut held.stage.stretch, stretch);
-                held.started_ns = None;
-                let _ = self.link.waste.push(Waste::Stretch(old));
+            if let Some(stretch) = stretch
+                && let Some(older) = held.coming.replace(stretch)
+            {
+                let _ = self.link.waste.push(Waste::Stretch(older));
             }
+            if let Some(palette) = palette {
+                let old = std::mem::replace(&mut held.palette, palette);
+                (held.palette_done, held.palette_ns) = (0, now_ns);
+                let old = old.into_iter().map(|part| part.hud).collect();
+                free_huds(old, &mut held.gpu, device, &mut self.link.waste);
+            }
+            let Some(huds) = huds else {
+                // The HUDs held, or on their way, are this job's too.
+                match &mut held.next {
+                    Some(next) => next.job = id,
+                    None => {
+                        held.job = id;
+                        self.link.progress.delivered.store(id, Ordering::Release);
+                    }
+                }
+                return;
+            };
             let next = Next {
                 job: id,
                 huds,
@@ -978,7 +1396,12 @@ impl<D: Device> Pictures<D> {
             }
             return;
         } else {
+            let palette = palette.into_iter().flatten().map(|part| part.hud);
+            let huds = huds.into_iter().flatten().chain(palette).collect();
             let _ = self.link.waste.push(Waste::Huds(huds));
+            if let Some(stretch) = stretch {
+                let _ = self.link.waste.push(Waste::Stretch(stretch));
+            }
         }
         self.link.progress.thumbs.store(0, Ordering::Release);
         self.link.progress.delivered.store(id, Ordering::Release);
@@ -990,16 +1413,32 @@ impl<D: Device> Pictures<D> {
             if let Some(next) = held.next.take() {
                 let _ = self.link.waste.push(Waste::Huds(next.huds));
             }
+            let palette = held.palette.drain(..).map(|part| part.hud).collect();
+            let _ = self.link.waste.push(Waste::Huds(palette));
             held.gpu.destroy(device);
+            if let Some(coming) = held.coming.take() {
+                let _ = self.link.waste.push(Waste::Stretch(coming));
+            }
             let _ = self.link.waste.push(Waste::Stage(held.stage));
             let _ = self.link.waste.push(Waste::Huds(held.huds));
         }
+    }
+
+    /// The grid of the components' pictures, if there is one.
+    pub fn components<'a>(&'a self, device: &D) -> Option<&'a D::Texture> {
+        let ((target, _), _) = self.components.as_ref()?;
+        Some(device.render_target_texture(target))
     }
 
     /// Frees the scene and the pictures.
     pub fn clear(&mut self, device: &mut D) {
         self.retire(device);
         self.picture_size = None;
+        self.components_of = None;
+        self.link.progress.components.store(0, Ordering::Release);
+        if let Some(((old, _), _)) = self.components.take() {
+            device.destroy_render_target(old);
+        }
         for (old, _) in self
             .picture
             .take()

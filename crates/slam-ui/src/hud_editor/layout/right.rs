@@ -4,13 +4,15 @@ use slam_render::Color;
 use slam_text::Icon;
 
 use super::panels::{card, heading, toggle};
-use super::{Build, EditorLayout, Layer, Paint, RIGHT_W, TOP_H, number_of, rect};
+use super::{Build, EditorLayout, Layer, Paint, RIGHT_W, TOP_H, colour_of, number_of, rect};
 use crate::hud_editor::catalogue::{
     Control, OptionLabel, SWATCHES, Setting, component_of, settings_of,
 };
 use crate::hud_editor::input::number_text;
 use crate::hud_editor::menus::{ANCHOR_KEYS, chosen_option};
-use crate::hud_editor::{Align, FieldId, Id, Num, Snapshot, Source, component_name_key};
+use crate::hud_editor::{
+    Align, FieldId, Id, Num, OWN_COLOUR, Picked, Snapshot, Source, component_name_key,
+};
 use crate::theme::faded;
 
 pub(super) fn right(b: &mut Build<'_>, layout: &mut EditorLayout, snapshot: &Snapshot) {
@@ -112,7 +114,7 @@ pub(super) fn right(b: &mut Build<'_>, layout: &mut EditorLayout, snapshot: &Sna
                 b,
                 layout,
                 snapshot,
-                (num, label, value, suffix),
+                (num, label, value, suffix, None),
                 [x, y, inner],
             );
         }
@@ -287,12 +289,15 @@ fn place(b: &mut Build<'_>, snapshot: &Snapshot, [x, y, w]: [f32; 3]) -> f32 {
     })
 }
 
+/// A slider: its number, label, value, what follows the value, and the colours of its track.
+type Slider<'a> = (Num, &'a str, Option<f64>, &'a str, Option<Box<[Color]>>);
+
 /// A number with its label, its chip to type into and its slider.
 fn slider(
     b: &mut Build<'_>,
     layout: &mut EditorLayout,
     snapshot: &Snapshot,
-    (num, label, value, suffix): (Num, &str, Option<f64>, &str),
+    (num, label, value, suffix, through): Slider<'_>,
     [x, mut y, w]: [f32; 3],
 ) -> f32 {
     let t = b.theme;
@@ -314,9 +319,13 @@ fn slider(
     );
     b.push(grab, Id::Slider(num), Paint::Area);
     let line = rect(track.x, track.y + 6.0 * s, track.width, 6.0 * s);
-    b.fill(line, t.bg[4], 3.0);
-    let filled = rect(line.x, line.y, line.width * at, line.height);
-    b.fill(filled, t.primary, 3.0);
+    if let Some(colours) = through {
+        b.push(line, Id::None, Paint::Spectrum(colours));
+    } else {
+        b.fill(line, t.bg[4], 3.0);
+        let filled = rect(line.x, line.y, line.width * at, line.height);
+        b.fill(filled, t.primary, 3.0);
+    }
     let knob = [line.x + line.width * at, line.y + 3.0 * s];
     b.circle(knob, 8.0 * s, Color::WHITE, 0.0);
     layout.tracks.push((num, track));
@@ -351,7 +360,7 @@ fn control(
                 b,
                 layout,
                 snapshot,
-                (num, label, Some(value), ""),
+                (num, label, Some(value), "", None),
                 [x, y, w],
             );
         }
@@ -451,31 +460,79 @@ fn control(
             b.field(r, FieldId::Setting(at), snapshot, shown, "", 12.0 * s);
             y += r.height;
         }
-        Control::Colour => {
-            let shown = stored.unwrap_or("#FFFFFF");
+        Control::Colour(default) => {
+            let picked = colour_of(setting, Some(element), snapshot.picked);
+            let own = default.is_none() && stored.is_none();
+            // Without a default the first swatch gives the element its own colours back.
+            let first = usize::from(default.is_none());
+            let count = SWATCHES.len() + first;
             let gap = 6.0 * s;
-            let side = (inner - 5.0 * gap) / 6.0;
-            for (i, hex) in SWATCHES.iter().enumerate() {
+            let side = (inner - (count - 1) as f32 * gap) / count as f32;
+            for i in 0..count {
                 let r = rect(left + i as f32 * (side + gap), y, side, 28.0 * s);
-                if shown.eq_ignore_ascii_case(hex) {
+                let hex = i.checked_sub(first).map(|i| SWATCHES[i]);
+                let chosen = match hex {
+                    Some(hex) => !own && picked.hex().eq_ignore_ascii_case(hex),
+                    None => own,
+                };
+                if chosen {
                     let by = 2.0 * s;
                     let ring = rect(r.x - by, r.y - by, r.width + 2.0 * by, r.height + 2.0 * by);
                     b.fill(ring, t.primary, 9.0);
                 }
-                let colour = hex_colour(hex);
-                b.push(
-                    r,
-                    Id::Swatch(at, i as u8),
-                    Paint::Fill {
-                        colour,
-                        radius: 7.0,
-                    },
-                );
+                if let Some(hex) = hex {
+                    let colour = hex_colour(hex);
+                    let id = Id::Swatch(at, (i - first) as u8);
+                    b.push(
+                        r,
+                        id,
+                        Paint::Fill {
+                            colour,
+                            radius: 7.0,
+                        },
+                    );
+                } else {
+                    b.button(r, Id::Swatch(at, OWN_COLOUR), t.bg[2], 7.0);
+                    b.icon(Icon::Reset, r.centre(), 12.0 * s, faded(t.text, 0.68));
+                }
             }
             y += 28.0 * s + 8.0 * s;
-            let r = rect(left, y, inner, 36.0 * s);
-            b.field(r, FieldId::Setting(at), snapshot, shown, "", 12.0 * s);
-            y += r.height;
+            let shown = match own {
+                true => b.l.t("hud-editor-colour-own").to_owned(),
+                false => stored.map_or_else(|| picked.hex(), str::to_owned),
+            };
+            let chip = rect(left, y, 36.0 * s, 36.0 * s);
+            b.fill(chip, picked.colour(), 9.0);
+            let r = rect(left + 44.0 * s, y, inner - 44.0 * s, 36.0 * s);
+            b.field(r, FieldId::Setting(at), snapshot, &shown, "", 12.0 * s);
+            y += r.height + 8.0 * s;
+            let [h, sat, v] = picked.hsv;
+            let at_hsv = |hsv| Picked::from_hsv(hsv).colour();
+            let bars: [Box<[Color]>; 3] = [
+                (0..=12)
+                    .map(|i| at_hsv([f64::from(i) * 30.0, 100.0, 100.0]))
+                    .collect(),
+                Box::new([at_hsv([h, 0.0, v]), at_hsv([h, 100.0, v])]),
+                Box::new([Color::BLACK, at_hsv([h, sat, 100.0])]),
+            ];
+            let names = [
+                "hud-editor-hue",
+                "hud-editor-saturation",
+                "hud-editor-brightness",
+            ];
+            for (channel, (through, name)) in bars.into_iter().zip(names).enumerate() {
+                let num = Num::Colour(at, channel as u8);
+                let value = Some(picked.hsv[channel].round());
+                let suffix = if channel == 0 { "°" } else { "%" };
+                let label = b.l.t(name);
+                y = slider(
+                    b,
+                    layout,
+                    snapshot,
+                    (num, label, value, suffix, Some(through)),
+                    [x, y, w],
+                );
+            }
         }
         Control::Number { .. } | Control::Flag(_) => {}
     }

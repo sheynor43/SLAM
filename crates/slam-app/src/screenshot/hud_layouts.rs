@@ -135,6 +135,8 @@ fn shoot(
     link.show(Job {
         map: shots.map.clone(),
         start_ms: shots.times[0],
+        follows: false,
+        palette: Default::default(),
         options: crate::loader::PlayOptions {
             skin,
             game_scale: shots.settings.game_scale,
@@ -182,6 +184,8 @@ fn shoot(
         picture: Extent::new(whole(picture.width), whole(picture.height)),
         thumb: Extent::new(whole(thumb_w), whole(thumb_h)),
         at_ms: (shots.times[0] >= 0.0).then_some(shots.times[0] + 2_000.0),
+        music: None,
+        component: None,
         places: None,
     };
     let start = Instant::now();

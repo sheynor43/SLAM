@@ -27,6 +27,12 @@ pub struct MusicCommands {
     pub next: bool,
     /// Share of the track to seek to, 0 ..= 1.
     pub seek: Option<f32>,
+    /// The HUD editor holds its picture, and the music with it, or lets go.
+    pub hold: Option<bool>,
+    /// Where the editor lets the music go on, ms of the track.
+    pub seek_ms: Option<f64>,
+    /// Fades the music out and in again at this place, ms of the track.
+    pub turn_ms: Option<f64>,
 }
 
 impl ShellState {

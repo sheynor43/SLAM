@@ -56,8 +56,8 @@ pub(crate) const CHANNELS: u16 = 2;
 /// Sprites of one frame: every live circle's pieces, numbers and approach circle (a ring
 /// of `RING_QUADS` quads), slider ticks (up to `MAX_LIVE_NESTED`) and repeats, and judgement
 /// popups: up to `MAX_POPUPS`, of 150 particles and three sprites each. The worst case is
-/// about 28k with the rings; past the capacity the batch would allocate in the frame.
-const MAX_SPRITES: usize = 40960;
+/// about 28k with the rings, and the HUD's own maximum about 9k; past the capacity the batch would allocate in the frame.
+const MAX_SPRITES: usize = 49152;
 const _: () = assert!(slam_play::hud::MAX_HUD_SHAPES < MAX_SPRITES / 4);
 /// Room in the texture loader's queue for every texture of a play at once: a skin with
 /// nearly every element requests about 260, and a full queue fails the preparation if the
@@ -419,6 +419,7 @@ fn hud_layers(
     let mut layers = slam_play::session::HudLayers::default();
     let mut tried: Vec<&ComponentKind> = Vec::new();
     for element in layout {
+        layers.circle_digits |= slam_play::hud::takes_circle_digits(element);
         if slam_play::hud::is_sprite(&element.component) {
             let name = element.properties.get(slam_play::hud::SPRITE_NAME);
             let name = name.and_then(|v| v.as_str()).unwrap_or_default();
@@ -616,7 +617,11 @@ impl HudMaker {
         let (hud, skip_element) = self.view(layout, labels);
         let sprites = layout
             .iter()
-            .any(|e| e.sprite.is_some() || slam_play::hud::is_sprite(&e.component))
+            .any(|e| {
+                e.sprite.is_some()
+                    || slam_play::hud::is_sprite(&e.component)
+                    || slam_play::hud::takes_circle_digits(e)
+            })
             .then(|| self.own_sprites(layout, sprites))
             .and_then(|own| {
                 own.inspect_err(|e| tracing::warn!("hud: own sprites: {e}"))
@@ -1219,6 +1224,11 @@ impl PlayScene {
         }
     }
 
+    /// Shows or hides the table of scores.
+    pub fn show_leaderboard(&mut self, show: bool) {
+        self.hud.show_leaderboard(show);
+    }
+
     /// The HUD goes on from the play's state instead of animating in (ADR-0202).
     pub(crate) fn settle_hud(&mut self) {
         self.hud.settle();
@@ -1355,6 +1365,97 @@ impl PlayScene {
         device.begin_pass(None, None);
     }
 
+    /// Takes the textures and glyphs that came in, and lays the HUD out for a window of
+    /// `size`.
+    fn resolve_hud<D: Device>(
+        &mut self,
+        r: &mut SceneGpu<D>,
+        device: &mut D,
+        size: Extent,
+        now_ns: u64,
+        snapshot: &PlaySnapshot,
+        skip: slam_play::skip::SkipStyle,
+    ) -> slam_play::session::FrameTextures {
+        self.uploads.process(device, &mut r.textures);
+        self.glyphs.process(device, &mut r.textures);
+        let mut textures = self.textures.resolve(&self.uploads);
+        if let Some(own) = &mut self.own_sprites {
+            own.uploads.process(device, &mut r.textures);
+            own.sprites.resolve_into(&own.uploads, &mut textures);
+        }
+        self.hud_textures = textures.hud;
+        // Resolve before any HUD drawing, including the first frame after a reskin.
+        self.hud.set_skip_style(skip);
+        self.hud.update(
+            size.width as f32,
+            size.height as f32,
+            &snapshot.hud,
+            snapshot.offset_panel.offset_ms,
+        );
+        self.hud.animate(snapshot, now_ns);
+        textures
+    }
+
+    /// Lays the HUD out without drawing it, for [`PlayScene::drawn_hud`].
+    pub(crate) fn lay_out_hud<D: Device>(
+        &mut self,
+        r: &mut SceneGpu<D>,
+        device: &mut D,
+        size: Extent,
+        now_ns: u64,
+        snapshot: &PlaySnapshot,
+    ) {
+        let skip = slam_play::skip::SkipStyle::Skin;
+        self.resolve_hud(r, device, size, now_ns, snapshot, skip);
+    }
+
+    /// Draws the HUD and nothing else into `target`, over `clear` or what is there, and
+    /// targets the surface again.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_hud_alone<D: Device>(
+        &mut self,
+        r: &mut SceneGpu<D>,
+        device: &mut D,
+        target: &D::RenderTarget,
+        clear: Option<Color>,
+        size: Extent,
+        now_ns: u64,
+        snapshot: &PlaySnapshot,
+    ) {
+        // The other styles have a place of their own on the screen, whatever the element's.
+        let skip = slam_play::skip::SkipStyle::Skin;
+        let textures = self.resolve_hud(r, device, size, now_ns, snapshot, skip);
+        self.batch.clear();
+        self.text.clear();
+        self.hud.push_shapes(
+            &mut self.batch,
+            snapshot,
+            now_ns,
+            textures.white,
+            textures.meter.as_ref(),
+            &textures.hud,
+        );
+        self.hud.push_text(
+            &mut self.text,
+            snapshot,
+            now_ns,
+            &mut self.glyphs,
+            &textures.hud,
+        );
+        r.renderer.begin_frame();
+        r.text_renderer.begin_frame();
+        let gpu_textures = &r.textures;
+        let texture = |id| gpu_textures.get(id);
+        let projection = Projection::pixels(size);
+        device.begin_pass(Some(target), clear);
+        // A failed draw loses a picture of the list.
+        let _ = r.renderer.draw(device, &self.batch, &projection, texture);
+        let _ = r
+            .text_renderer
+            .draw(device, &self.text, &projection, texture);
+        device.begin_pass(None, None);
+    }
+
     /// [`PlayScene::draw`] on `surface`: a target whose pass has begun, or the window's.
     #[allow(clippy::too_many_arguments)]
     fn draw_on<D: Device>(
@@ -1369,25 +1470,9 @@ impl PlayScene {
         fps: Option<&FpsView>,
         over_layer: bool,
     ) {
-        self.uploads.process(device, &mut r.textures);
-        self.glyphs.process(device, &mut r.textures);
-        let mut textures = self.textures.resolve(&self.uploads);
-        if let Some(own) = &mut self.own_sprites {
-            own.uploads.process(device, &mut r.textures);
-            own.sprites.resolve_into(&own.uploads, &mut textures);
-        }
-        self.hud_textures = textures.hud;
+        let textures = self.resolve_hud(r, device, size, now_ns, snapshot, self.skip_style());
         let (width, height) = (size.width as f32, size.height as f32);
         let layout = PlayfieldLayout::new(width, height);
-        // Resolve before any HUD drawing, including the first frame after a reskin.
-        self.hud.set_skip_style(self.skip_style());
-        self.hud.update(
-            width,
-            height,
-            &snapshot.hud,
-            snapshot.offset_panel.offset_ms,
-        );
-        self.hud.animate(snapshot, now_ns);
         self.menu.update(width, height, &snapshot.menu);
         self.batch.clear();
         self.text.clear();

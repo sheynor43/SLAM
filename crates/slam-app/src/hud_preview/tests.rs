@@ -35,6 +35,8 @@ fn job(layouts: &[&str]) -> Job {
         map: Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../slam-osu/tests/data/slider-samples.osu"),
         start_ms: -1.0,
+        follows: false,
+        palette: Default::default(),
         options: crate::shell::live::play_options(&crate::settings::Settings::default()),
         sample_rate: slam_audio::DEFAULT_SAMPLE_RATE,
         layouts: layouts
@@ -70,13 +72,13 @@ fn only_a_new_beatmap_or_skin_makes_a_new_scene() {
         (1_000.0..STRETCH_MS).contains(&(to - from)),
         "{from} to {to}"
     );
-    assert_eq!(first.huds.len(), 1);
+    assert_eq!(first.huds.unwrap().len(), 1);
     // The same job is not asked for twice; other layouts reuse the scene.
     link.show(job(&["builtin:stable"]));
     link.show(job(&["builtin:stable", "builtin:skin"]));
     let second = next(&mut pictures);
     assert!(second.stage.is_none());
-    assert_eq!(second.huds.len(), 2);
+    assert_eq!(second.huds.unwrap().len(), 2);
     assert!(pictures.deliveries.pop().is_err());
     // Closed, the scene goes: the next one is made afresh.
     link.clear();
@@ -108,6 +110,8 @@ fn wanted(selected: usize) -> Option<Wanted<'static>> {
         picture: Extent::new(640, 360),
         thumb: Extent::new(64, 36),
         at_ms: None,
+        music: None,
+        component: None,
         places: None,
     })
 }
@@ -223,7 +227,7 @@ fn the_editor_moves_elements_reads_their_boxes_and_seeks() {
     assert!((first(&before) - first(&after) - 100.0 * 360.0 / 480.0).abs() < 0.1);
     // Held at a time, it shows that one; the beatmap's length is known.
     let (_, length) = link.time();
-    assert_eq!(length, 33_696.0);
+    assert_eq!(length, 34_475.220_779_220_78);
     frame(&mut link, &places, Some(33_000.0), 0);
     assert_eq!(link.time().0, 33_000.0);
     // Another stretch keeps the scene: the picture stays ready all the way.
@@ -235,4 +239,61 @@ fn the_editor_moves_elements_reads_their_boxes_and_seeks() {
         frame(&mut link, &places, None, start.elapsed().as_nanos() as u64);
         std::thread::sleep(Duration::from_millis(1));
     }
+}
+
+#[test]
+fn the_picture_follows_the_music_from_stretch_to_stretch() {
+    let (mut link, pictures) = spawn(config()).unwrap();
+    let mut pictures = Pictures::new(pictures);
+    let mut device = Fake::default();
+    link.show(Job {
+        start_ms: 2_000.0,
+        follows: true,
+        ..job(&["builtin:stable"])
+    });
+    let start = Instant::now();
+    let mut frame = |music: f64| {
+        assert!(start.elapsed() < Duration::from_secs(60), "at {music}");
+        device.log.clear();
+        let wanted = Wanted {
+            music: (music >= 0.0).then_some(music),
+            ..wanted(0).unwrap()
+        };
+        pictures.frame(&mut device, Some(wanted), start.elapsed().as_nanos() as u64);
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    while link.stand() != Stand::Ready(1) {
+        frame(2_500.0);
+    }
+    // Near the end the next stretch is asked for, and takes over when the music is in it.
+    link.follow(5_000.0);
+    assert_eq!(link.asked().unwrap().start_ms, 2_000.0);
+    link.follow(6_500.0);
+    let start_ms = link.asked().unwrap().start_ms;
+    assert!((9_000.0 - start_ms).abs() < 50.0, "{start_ms}");
+    // The thumbnails stay while it is recorded.
+    assert_eq!(link.stand(), Stand::Ready(1));
+    while link.progress.delivered.load(Ordering::Acquire) != link.id {
+        frame(6_500.0);
+    }
+    // It gets there in the dark: from 2.5 s it is a jump.
+    while (link.time().0 - 6_500.0).abs() >= JUMP_MS {
+        frame(6_500.0);
+    }
+    assert!(link.span()[0] < 2_100.0 && (link.time().0 - 6_500.0).abs() < JUMP_MS);
+    // Asked for once: it waits for the music.
+    link.follow(6_600.0);
+    assert_eq!(link.asked().unwrap().start_ms, start_ms);
+    // The music is elsewhere all at once, after a moment without any: the picture goes there
+    // in the dark.
+    frame(-1.0);
+    frame(9_500.0);
+    assert!((link.time().0 - 6_500.0).abs() < 200.0);
+    while (link.time().0 - 9_500.0).abs() >= JUMP_MS {
+        frame(9_500.0);
+    }
+    assert!(link.span()[0] > 8_900.0 && (link.time().0 - 9_500.0).abs() < JUMP_MS);
+    // The music jumped: the stretch there.
+    link.follow(20_000.0);
+    assert_eq!(link.asked().unwrap().start_ms, 20_000.0);
 }

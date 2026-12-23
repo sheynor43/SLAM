@@ -386,7 +386,7 @@ impl BuilderLayout {
         let cards_h = (258.0 * s).min(p.height * 0.32);
         let modes_h = 38.0 * s;
         let picture_h = (p.width * 9.0 / 16.0).min(p.height - head - modes_h - cards_h - 38.0 * s);
-        let picture = rect(p.x, y + head, p.width, picture_h);
+        let picture = rect(p.x, y + head, p.width, picture_h).whole_pixels();
         let my = picture.y + picture.height + 12.0 * s;
         let mode_w = (p.width - 24.0 * s) / 3.0;
         let modes = [0.0, 1.0, 2.0].map(|i| rect(p.x + 12.0 * s + i * mode_w, my, mode_w, modes_h));

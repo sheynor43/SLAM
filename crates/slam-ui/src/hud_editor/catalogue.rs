@@ -12,6 +12,8 @@ use crate::hud_layout::{Anchor, ComponentKind, LayoutElement};
 /// The property with a style: a meter's, a progress bar's, the pp counter's.
 const STYLE: &str = "style";
 /// The property with the chosen font's family.
+/// Lazer's width of an element, as the layouts keep it.
+const WIDTH: &str = "lazer_width";
 pub const FONT_PROPERTY: &str = "font_family";
 
 /// The group of the component list a component is in.
@@ -459,6 +461,42 @@ impl Component {
     }
 }
 
+/// The components as elements for their pictures in the list, in groups a HUD takes: their
+/// number in [`CATALOGUE`] and the element, placed by its middle.
+pub fn palette() -> Vec<Vec<(usize, LayoutElement)>> {
+    /// A HUD draws this many counters and skip buttons.
+    const COUNTERS: usize = 8;
+    /// Of the screen's width, for what is told so: the rest of it is as tall.
+    const PART: f64 = 0.25;
+    let mut groups: Vec<Vec<_>> = Vec::new();
+    let mut counters = COUNTERS;
+    for (i, component) in CATALOGUE.iter().enumerate() {
+        use ComponentKind as K;
+        let mut element = component.element();
+        element.anchor = Anchor::TopLeft;
+        element.origin = Anchor::Centre;
+        if matches!(
+            component.is,
+            Is::Styled("health" | "song_progress", "argon" | "triangles")
+        ) {
+            element.properties.insert(WIDTH.to_owned(), PART.into());
+        }
+        let counts = matches!(
+            element.component,
+            K::Score | K::Accuracy | K::Combo | K::KeyCounter | K::SkipButton
+        );
+        if counters + usize::from(counts) > COUNTERS || groups.is_empty() {
+            groups.push(Vec::new());
+            counters = 0;
+        }
+        counters += usize::from(counts);
+        if let Some(group) = groups.last_mut() {
+            group.push((i, element));
+        }
+    }
+    groups
+}
+
 fn kind_of(name: &str) -> ComponentKind {
     use ComponentKind as K;
     match name {
@@ -541,7 +579,8 @@ pub(crate) enum Control {
     },
     Flag(bool),
     Text(&'static str),
-    Colour,
+    /// The colour it has without the property; `None`: the element's own ones.
+    Colour(Option<&'static str>),
     /// An image of the skin or a file of the player's.
     Image,
 }
@@ -650,13 +689,80 @@ const WEIGHT: Setting = setting(
 const TEXT_COLOUR: Setting = setting(
     "text_colour",
     "hud-editor-setting-text-colour",
-    Control::Colour,
+    Control::Colour(Some("#FFFFFF")),
 );
 const ACCENT: Setting = setting(
     "accent_colour",
     "hud-editor-setting-colour",
-    Control::Colour,
+    Control::Colour(Some("#FFFFFF")),
 );
+
+/// The skin's digits a number is written in (ADR-0252).
+const SKIN_DIGITS: [Choice; 4] = [
+    (Key("hud-editor-digits-own"), Remove),
+    (Key("hud-editor-digits-score"), Str("score")),
+    (Key("hud-editor-digits-combo"), Str("combo")),
+    (Key("hud-editor-digits-circle"), Str("circle")),
+];
+const DIGITS: Setting = setting(
+    "digits",
+    "hud-editor-setting-digits",
+    choice(&SKIN_DIGITS, 0),
+);
+const TINT: Setting = setting(
+    "tint_colour",
+    "hud-editor-setting-colour",
+    Control::Colour(None),
+);
+const UNIT_TINT: Setting = setting(
+    "unit_colour",
+    "hud-editor-setting-unit-colour",
+    Control::Colour(None),
+);
+const GLOW_TINT: Setting = setting(
+    "unit_colour",
+    "hud-editor-setting-glow-colour",
+    Control::Colour(None),
+);
+const OUTLINE: [Setting; 2] = [
+    setting(
+        "outline_width",
+        "hud-editor-setting-outline-width",
+        Control::Number {
+            min: 0.0,
+            max: 8.0,
+            step: 0.1,
+            default: 0.0,
+        },
+    ),
+    setting(
+        "outline_colour",
+        "hud-editor-setting-outline-colour",
+        Control::Colour(Some("#000000")),
+    ),
+];
+
+/// `a`, then `b`.
+const fn with<const A: usize, const B: usize, const N: usize>(
+    a: [Setting; A],
+    b: [Setting; B],
+) -> [Setting; N] {
+    assert!(A + B == N);
+    let mut all = [DIGITS; N];
+    let mut i = 0;
+    while i < N {
+        all[i] = if i < A { a[i] } else { b[i - A] };
+        i += 1;
+    }
+    all
+}
+
+const TINT_ONLY: [Setting; 1] = [TINT];
+/// Of the counters in the skin's own font.
+const SKIN_NUMBER: [Setting; 2] = [DIGITS, TINT];
+const COLOURS: [Setting; 4] = [TINT, UNIT_TINT, OUTLINE[0], OUTLINE[1]];
+const LOOKS: [Setting; 5] = with([DIGITS], COLOURS);
+const NUMBER: [Setting; 6] = with([FONT], LOOKS);
 
 const TEXT: [Setting; 5] = [
     setting("text", "hud-editor-setting-text", Control::Text("Circles!")),
@@ -869,11 +975,38 @@ const MODS: [Setting; 3] = [
     ),
     setting("direction", "hud-editor-setting-flow", choice(&FLOWS, 0)),
 ];
-const BOARD: [Setting; 1] = [setting(
-    "collapse_during_gameplay",
-    "hud-editor-setting-collapse",
-    Control::Flag(true),
-)];
+const BOARD: [Setting; 6] = [
+    setting(
+        "collapse_during_gameplay",
+        "hud-editor-setting-collapse",
+        Control::Flag(true),
+    ),
+    setting(
+        "first_colour",
+        "hud-editor-setting-first-colour",
+        Control::Colour(Some("#99EB47")),
+    ),
+    setting(
+        "own_colour",
+        "hud-editor-setting-own-colour",
+        Control::Colour(Some("#EBC247")),
+    ),
+    setting(
+        "others_colour",
+        "hud-editor-setting-others-colour",
+        Control::Colour(Some("#2E576B")),
+    ),
+    setting(
+        "tint_colour",
+        "hud-editor-setting-text-colour",
+        Control::Colour(Some("#FFFFFF")),
+    ),
+    setting(
+        "plate_colour",
+        "hud-editor-setting-plate-colour",
+        Control::Colour(Some("#3D3950")),
+    ),
+];
 const WEDGE: [Setting; 2] = [
     setting(
         "invert_shear",
@@ -920,6 +1053,21 @@ const BOX: [Setting; 2] = [
     ACCENT,
 ];
 const FONT_ONLY: [Setting; 1] = [FONT];
+const TEXT_ALL: [Setting; 7] = with(TEXT, OUTLINE);
+const ATTRIBUTE_ALL: [Setting; 8] = with(ATTRIBUTE, OUTLINE);
+const NAME_ALL: [Setting; 6] = with(NAME, OUTLINE);
+const JUDGEMENTS_ALL: [Setting; 9] = with(JUDGEMENTS, COLOURS);
+const ARGON_ALL: [Setting; 7] = with(ARGON, LOOKS);
+const ARGON_JUDGEMENTS_ALL: [Setting; 9] = with(ARGON_JUDGEMENTS, COLOURS);
+const ARGON_HEALTH_ALL: [Setting; 4] = with(ARGON_HEALTH, [TINT, GLOW_TINT]);
+const BOX_ALL: [Setting; 4] = with(BOX, OUTLINE);
+const AVATAR: [Setting; 3] = with([BOX[0]], OUTLINE);
+const WEDGE_ALL: [Setting; 4] = with(WEDGE, OUTLINE);
+const SPRITE_ALL: [Setting; 2] = with(SPRITE, TINT_ONLY);
+const METER_ALL: [Setting; 2] = with(METER, TINT_ONLY);
+const BAR_METER_ALL: [Setting; 6] = with(BAR_METER, TINT_ONLY);
+const AIM_METER_ALL: [Setting; 6] = with(AIM_METER, TINT_ONLY);
+const COLOUR_METER_ALL: [Setting; 5] = with(COLOUR_METER, TINT_ONLY);
 
 /// The settings the game reads of `element`.
 pub(crate) fn settings_of(element: &LayoutElement) -> &'static [Setting] {
@@ -927,37 +1075,37 @@ pub(crate) fn settings_of(element: &LayoutElement) -> &'static [Setting] {
         return &[];
     };
     match (component.is, short(component.id_name())) {
-        (_, "TextElement") => &TEXT,
-        (_, "BeatmapAttributeText") => &ATTRIBUTE,
-        (_, "JudgementCounterDisplay") => &JUDGEMENTS,
-        (_, "BoxElement") => &BOX,
-        (_, "SkinnableSprite") => &SPRITE,
-        (_, "AimErrorMeter") => &AIM_METER,
-        (_, "hit_error_meter") if style(element) == "bar" => &BAR_METER,
-        (_, "hit_error_meter") if style(element) == "colour" => &COLOUR_METER,
-        (_, "ArgonJudgementCounterDisplay") => &ARGON_JUDGEMENTS,
-        (_, "ArgonWedgePiece") => &WEDGE,
+        (_, "TextElement") => &TEXT_ALL,
+        (_, "BeatmapAttributeText") => &ATTRIBUTE_ALL,
+        (_, "JudgementCounterDisplay") => &JUDGEMENTS_ALL,
+        (_, "BoxElement") => &BOX_ALL,
+        (_, "SkinnableSprite") => &SPRITE_ALL,
+        (_, "AimErrorMeter") => &AIM_METER_ALL,
+        (_, "hit_error_meter") if style(element) == "bar" => &BAR_METER_ALL,
+        (_, "hit_error_meter") if style(element) == "colour" => &COLOUR_METER_ALL,
+        (_, "ArgonJudgementCounterDisplay") => &ARGON_JUDGEMENTS_ALL,
+        (_, "ArgonWedgePiece") => &WEDGE_ALL,
         (_, "DrawableGameplayLeaderboard") => &BOARD,
         (_, "BigBlackBox") => &BLACK_BOX,
-        (_, "PlayerName") => &NAME,
-        (_, "PlayerAvatar") => &BOX[..1],
+        (_, "PlayerName") => &NAME_ALL,
+        (_, "PlayerAvatar") => &AVATAR,
         (_, "mod_display") => &MODS,
-        (Is::Styled("health", "argon"), _) => &ARGON_HEALTH,
+        (Is::Styled("health", "argon"), _) => &ARGON_HEALTH_ALL,
         (
             Is::Styled("score" | "accuracy" | "combo" | "pp_counter" | "unstable_rate", "argon"),
             _,
-        ) => &ARGON,
-        (_, "hit_error_meter") => &METER,
+        ) => &ARGON_ALL,
+        (_, "hit_error_meter") => &METER_ALL,
         (Is::Styled("song_progress", _), _) => &PROGRESS,
         (Is::Styled("pp_counter", "text"), _)
-        | (
-            _,
-            "unstable_rate"
-            | "LongestComboCounter"
-            | "BPMCounter"
-            | "ClicksPerSecondCounter"
-            | "DefaultRankDisplay",
-        ) => &FONT_ONLY,
+        | (_, "unstable_rate" | "LongestComboCounter" | "BPMCounter" | "ClicksPerSecondCounter") => {
+            &NUMBER
+        }
+        (_, "DefaultRankDisplay") => &FONT_ONLY,
+        (Is::Styled("score" | "accuracy" | "combo", "triangles"), _) => &LOOKS,
+        (Is::Kind("score" | "accuracy" | "combo" | "pp_counter"), _) => &SKIN_NUMBER,
+        (Is::Kind("health" | "key_counter" | "song_progress" | "skip_button"), _)
+        | (_, "LegacyRankDisplay") => &TINT_ONLY,
         _ => &[],
     }
 }

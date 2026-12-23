@@ -2787,6 +2787,7 @@ fn skinned_hud() -> HudTextures {
         score: font,
         accuracy: font,
         combo: font,
+        circle: font,
         health,
         disc: Some(WHITE),
         ring: Some(WHITE),
@@ -5041,9 +5042,15 @@ fn autoplay_plays_the_map_perfectly_without_input() {
         );
         let end = end_ns(&map, session.start_time());
         let mut cursors = Vec::new();
+        let (mut held, mut keys) = (false, Default::default());
         let (session, _, _) = run_events(&[], session, track, step_ns, end, |s| {
             cursors.push(s.cursor);
+            held |= s.keys.held[0];
+            keys = s.keys;
         });
+        // The key overlay shows its presses, as lazer's.
+        assert!(held);
+        assert!(keys.counts[0] > 0 && keys.counts[0] == keys.counts[4]);
         let log = session.log().events();
         assert!(!log.is_empty());
         let short: Vec<_> = log

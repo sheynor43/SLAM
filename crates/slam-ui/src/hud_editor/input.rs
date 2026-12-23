@@ -7,7 +7,7 @@ use super::document::Axis;
 use super::menus::{self, Command, Dialog, Menu, MenuKind, Way};
 use super::{
     EditorEvent, EditorInput, EditorKey, EditorLayout, EditorScreen, Field, FieldId, Gesture, Held,
-    Id, Num, PointerButton, Source, colour_text,
+    Id, Num, Picked, PointerButton, Source, colour_text,
 };
 use crate::hud_screen::{Press, Scroll};
 use crate::menu::Rect;
@@ -140,7 +140,8 @@ impl EditorScreen {
                     let setting = settings_of(e).get(usize::from(at))?;
                     let default = match setting.control {
                         Control::Text(text) => text,
-                        _ => "#FFFFFF",
+                        Control::Colour(default) => default.unwrap_or("#FFFFFF"),
+                        _ => "",
                     };
                     let value = e.properties.get(setting.key).and_then(Value::as_str);
                     Some(value.unwrap_or(default).to_owned())
@@ -176,8 +177,19 @@ impl EditorScreen {
                 let Some(setting) = self.setting(at) else {
                     return;
                 };
+                let has = self.state.doc.selected().first().is_some_and(|&i| {
+                    let element = &self.state.doc.elements()[i];
+                    element.properties.contains_key(setting.key)
+                });
+                // Left as it was, the element keeps its own colours.
+                if matches!(setting.control, Control::Colour(None))
+                    && !has
+                    && field.text == "#FFFFFF"
+                {
+                    return;
+                }
                 let value = match setting.control {
-                    Control::Colour => colour_text(&field.text),
+                    Control::Colour(_) => colour_text(&field.text),
                     _ => Some(Value::from(field.text.as_str())),
                 };
                 if let Some(value) = value {
@@ -211,7 +223,7 @@ impl EditorScreen {
             Control::Flag(on) => Some(on.into()),
             Control::Text(text) => Some(text.into()),
             Control::Image => None,
-            Control::Colour => Some("#FFFFFF".into()),
+            Control::Colour(default) => default.map(Value::from),
         };
         let doc = &self.state.doc;
         let absent = doc
@@ -250,6 +262,18 @@ impl EditorScreen {
             Num::Size => self.edit(|doc| doc.set_scale(v.clamp(0.1, 20.0))),
             Num::Rotation => self.edit(|doc| doc.set_rotation(v)),
             Num::Opacity => self.edit(|doc| doc.set_alpha(v / 100.0)),
+            Num::Colour(at, channel) => {
+                let Some(setting) = self.setting(at) else {
+                    return;
+                };
+                let first = self.state.doc.selected().first();
+                let element = first.map(|&i| &self.state.doc.elements()[i]);
+                let mut hsv = super::layout::colour_of(&setting, element, self.state.picked).hsv;
+                hsv[usize::from(channel).min(2)] = value;
+                let picked = Picked::from_hsv(hsv);
+                self.state.picked = Some(picked);
+                self.set_setting(setting.key, setting.control, Some(picked.hex().into()));
+            }
             Num::Setting(at) => {
                 let Some(setting) = self.setting(at) else {
                     return;

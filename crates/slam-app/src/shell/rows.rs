@@ -425,6 +425,7 @@ pub enum Row {
     ToggleFpsKey,
     ToggleSettingsKey,
     ScreenshotKey,
+    ToggleLeaderboardKey,
     VolumeUpKey,
     VolumeDownKey,
     VolumePreviousKey,
@@ -673,7 +674,7 @@ const _: () =
     assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
 
 impl Row {
-    pub const ALL: [Row; 178] = [
+    pub const ALL: [Row; 179] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -708,6 +709,7 @@ impl Row {
         Row::ToggleFpsKey,
         Row::ToggleSettingsKey,
         Row::ScreenshotKey,
+        Row::ToggleLeaderboardKey,
         Row::VolumeUpKey,
         Row::VolumeDownKey,
         Row::VolumePreviousKey,
@@ -895,6 +897,7 @@ impl Row {
             Row::NextSkinKey => KeySlot::NextSkin,
             Row::RandomSkinKey => KeySlot::RandomSkin,
             Row::ScreenshotKey => KeySlot::Screenshot,
+            Row::ToggleLeaderboardKey => KeySlot::ToggleLeaderboard,
             _ => return None,
         })
     }
@@ -1146,9 +1149,10 @@ impl Row {
             | Row::RightKey2
             | Row::SmokeKey1
             | Row::SmokeKey2 => "settings-group-bind-gameplay",
-            Row::ToggleFpsKey | Row::ToggleSettingsKey | Row::ScreenshotKey => {
-                "settings-group-bind-interface"
-            }
+            Row::ToggleFpsKey
+            | Row::ToggleSettingsKey
+            | Row::ScreenshotKey
+            | Row::ToggleLeaderboardKey => "settings-group-bind-interface",
             Row::VolumeUpKey
             | Row::VolumeDownKey
             | Row::VolumePreviousKey
@@ -1314,6 +1318,7 @@ impl Row {
             | Row::ToggleFpsKey
             | Row::ToggleSettingsKey
             | Row::ScreenshotKey
+            | Row::ToggleLeaderboardKey
             | Row::VolumeUpKey
             | Row::VolumeDownKey
             | Row::VolumePreviousKey
@@ -1506,6 +1511,7 @@ impl Row {
             Row::NextSkinKey => "settings-keys-next-skin",
             Row::RandomSkinKey => "settings-keys-random-skin",
             Row::ScreenshotKey => "settings-keys-screenshot",
+            Row::ToggleLeaderboardKey => "settings-keys-toggle-leaderboard",
             Row::ScreenshotFormat => "settings-general-screenshot-format",
             Row::ScreenshotQuality => "settings-general-screenshot-quality",
             Row::ResetKeys => "settings-keys-reset",
@@ -3053,7 +3059,8 @@ impl Rows {
             | Row::PreviousSkinKey
             | Row::NextSkinKey
             | Row::RandomSkinKey
-            | Row::ScreenshotKey => RowKind::Button,
+            | Row::ScreenshotKey
+            | Row::ToggleLeaderboardKey => RowKind::Button,
         }
     }
 

@@ -111,6 +111,16 @@ impl Rect {
         x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }
 
+    /// The box on whole pixels, for a picture drawn pixel to pixel: between them it blurs.
+    pub(crate) fn whole_pixels(self) -> Rect {
+        Rect {
+            x: self.x.round(),
+            y: self.y.round(),
+            width: self.width.round(),
+            height: self.height.round(),
+        }
+    }
+
     pub fn centre(&self) -> [f32; 2] {
         [self.x + self.width / 2.0, self.y + self.height / 2.0]
     }

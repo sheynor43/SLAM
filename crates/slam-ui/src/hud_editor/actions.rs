@@ -98,6 +98,11 @@ impl EditorScreen {
                 }
             }
             Id::Segment(at, option) => self.pick(at, option),
+            Id::Swatch(at, super::OWN_COLOUR) => {
+                if let Some(setting) = self.setting(at) {
+                    self.set_setting(setting.key, setting.control, None);
+                }
+            }
             Id::Swatch(at, swatch) => {
                 if let Some(setting) = self.setting(at)
                     && let Some(colour) = SWATCHES.get(usize::from(swatch))

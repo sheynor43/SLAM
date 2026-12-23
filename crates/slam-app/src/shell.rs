@@ -400,6 +400,10 @@ pub struct ShellSnapshot {
     /// The play came out of the screen before play in its intro: its background's dim
     /// there (ADR-0249), shown before its scene is in.
     pub play_soft_start: Option<f32>,
+    /// Whether plays show their table of scores.
+    pub leaderboard: bool,
+    /// Where the music is in the beatmap the HUD pictures show, while they go with it.
+    pub preview_music: Option<f64>,
     /// The FPS counter's settings, in force or being edited (ADR-0060).
     pub fps: FpsDisplay,
     /// The song select's background (ADR-0066).
@@ -2458,6 +2462,7 @@ impl ShellState {
             match self.hotkey(event.kind) {
                 Some(KeySlot::ToggleFps) => self.toggle_fps(),
                 Some(KeySlot::Screenshot) => self.request_screenshot(),
+                Some(KeySlot::ToggleLeaderboard) => self.toggle_leaderboard(),
                 // Not while a key row listens: the open panel takes the input then, and
                 // this is only called over the play itself.
                 Some(slot) => {
@@ -2678,6 +2683,17 @@ impl ShellState {
             Row::ALL.iter().position(|r| *r == Row::ShowFps),
         ) {
             panel.screen.set_toggle(row, show);
+        }
+        self.save_request = Some(Box::new(self.settings.clone()));
+    }
+
+    /// Shows or hides the table of scores and saves the settings, as lazer's
+    /// `ToggleInGameLeaderboard`. Allocates for the save, as [`ShellState::toggle_fps`].
+    fn toggle_leaderboard(&mut self) {
+        let show = !self.settings.hud.leaderboard;
+        self.settings.hud.leaderboard = show;
+        if let Some(editing) = &mut self.editing {
+            editing.hud.leaderboard = show;
         }
         self.save_request = Some(Box::new(self.settings.clone()));
     }
@@ -4600,6 +4616,8 @@ impl ShellState {
             .rows
             .display_choice(Row::Display, self.live_settings())
             .1;
+        snapshot.leaderboard = self.settings.hud.leaderboard;
+        snapshot.preview_music = self.preview_music(now_ns);
         snapshot.fps = FpsDisplay::of(&self.editing.as_ref().unwrap_or(&self.settings).frame);
         snapshot.background_dim = self
             .editing
@@ -4701,12 +4719,22 @@ impl ShellState {
             _ => None,
         };
         if let Some(backgrounds) = &mut self.backgrounds {
+            // The screens that keep the menu's music show its beatmap too.
+            let follows_music = self.menu_track.is_some()
+                && matches!(
+                    self.stack.top(),
+                    AppScreen::SkinBuilder(_) | AppScreen::HudLayouts(_) | AppScreen::HudEditor(_)
+                );
+            let selected = match follows_music {
+                true => self.menu_track,
+                false => self.song_select.selected(),
+            };
             let source = background_source(
                 on_menu,
                 menu_background,
                 &self.files,
                 self.menu_track,
-                self.song_select.selected(),
+                selected,
                 skin.as_ref().and_then(Option::as_ref),
             );
             snapshot.background = backgrounds.tick_source(now_ns, source);
@@ -6471,7 +6499,17 @@ impl PlayHost {
             self.menu_music
                 .seek_ms(f64::from(share.clamp(0.0, 1.0)) * length, decks);
         }
-        if commands.play_pause {
+        if let Some(ms) = commands.turn_ms {
+            self.menu_music.turn_to(now_ns, ms, decks);
+        }
+        if let Some(ms) = commands.seek_ms {
+            self.menu_music.seek_ms(ms, decks);
+        }
+        if commands.play_pause
+            || commands
+                .hold
+                .is_some_and(|h| h != self.menu_music.is_paused())
+        {
             self.menu_music.toggle_pause(now_ns, decks);
         }
         if commands.previous
@@ -7789,6 +7827,11 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 selected: crate::hud_preview::ONLY,
                 instead: frame.map_or(0, |frame| frame.selected()),
                 at_ms,
+                music: snapshot.preview_music,
+                component: self
+                    .hud_editor
+                    .component()
+                    .map(|(size, behind)| (whole(size), behind)),
                 places,
                 picture: whole(canvas.map_or([0.0; 2], |r| [r.width, r.height])),
                 thumb: Extent::new(0, 0),
@@ -7799,6 +7842,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     selected: frame.selected(),
                     instead: 0,
                     at_ms: None,
+                    music: snapshot.preview_music,
+                    component: None,
                     places: None,
                     picture: whole(picture.map_or([0.0; 2], |r| [r.width, r.height])),
                     thumb: whole(slam_ui::hud_screen::thumb_size(width, height, &self.theme)),
@@ -7819,6 +7864,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     selected: usize::from(whole_skin),
                     instead: 0,
                     at_ms: None,
+                    music: snapshot.preview_music,
+                    component: None,
                     places: None,
                     picture: whole([picture.width, picture.height]),
                     thumb: Extent::new(16, 9),
@@ -8918,6 +8965,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         // One missing texture loses the whole batch: a picture not there yet is plain.
         let plain = r.textures.get(r.white.texture);
         let hud_picture = hud_pictures.and_then(|p| p.picture(&r.device)).or(plain);
+        let components = hud_pictures.and_then(|p| p.components(&r.device)).or(plain);
         let hud_thumbs: [_; crate::hud_preview::MAX_THUMBS] =
             std::array::from_fn(|i| hud_pictures.and_then(|p| p.thumb(&r.device, i)).or(plain));
         let texture = |id: TextureId| {
@@ -8931,6 +8979,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 preview_picture
             } else if id == slam_ui::hud_screen::PREVIEW_TEXTURE {
                 hud_picture
+            } else if id == slam_ui::hud_editor::COMPONENTS_TEXTURE {
+                components
             } else if let Some(slot) = slam_ui::hud_screen::thumb_slot(id) {
                 hud_thumbs[slot]
             } else {
@@ -8963,6 +9013,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     };
                     scene.set_reveal(shown, hud);
                     scene.set_exit(snapshot.play_exit);
+                    scene.show_leaderboard(snapshot.leaderboard);
                     // Over the screen it enters from (a 200 ms transition), the background
                     // must hide that screen even when fully dimmed.
                     let over_layer = i > 0;

@@ -36,6 +36,8 @@ fn a_frame_of_the_loop_does_not_allocate() {
         map: Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../slam-osu/tests/data/slider-samples.osu"),
         start_ms: -1.0,
+        follows: false,
+        palette: slam_ui::hud_editor::palette().into(),
         options: play_options(&slam_app::settings::Settings::default()),
         sample_rate: 48_000,
         layouts: vec![Shown::Stored(LayoutId::parse("builtin:stable").unwrap())],
@@ -47,6 +49,8 @@ fn a_frame_of_the_loop_does_not_allocate() {
         picture: Extent::new(640, 360),
         thumb: Extent::new(64, 36),
         at_ms: None,
+        music: None,
+        component: Some((Extent::new(100, 58), slam_render::Color::BLACK)),
         places: None,
     });
     let mut device = Fake::default();
@@ -56,9 +60,11 @@ fn a_frame_of_the_loop_does_not_allocate() {
     let mut pictures = Pictures::new(pictures);
     let start = Instant::now();
     let mut now_ns = 0;
-    let mut frame = |device: &mut Fake, now_ns: &mut u64| {
+    let mut music = None;
+    let mut frame = |device: &mut Fake, now_ns: &mut u64, music: Option<f64>| {
         *now_ns += 16_666_667;
         device.log.clear();
+        let wanted = wanted.map(|wanted| Wanted { music, ..wanted });
         pictures.frame(device, wanted, *now_ns);
     };
     while link.stand() != Stand::Ready(1) {
@@ -67,20 +73,24 @@ fn a_frame_of_the_loop_does_not_allocate() {
             "{:?}",
             link.stand()
         );
-        frame(&mut device, &mut now_ns);
+        frame(&mut device, &mut now_ns, music);
         std::thread::sleep(Duration::from_millis(1));
     }
     // Two times around the stretch grow the batches to their most; the glyphs come in.
     for _ in 0..1_200 {
-        frame(&mut device, &mut now_ns);
+        frame(&mut device, &mut now_ns, music);
     }
     std::thread::sleep(Duration::from_millis(200));
     for _ in 0..600 {
-        frame(&mut device, &mut now_ns);
+        frame(&mut device, &mut now_ns, music);
     }
+    assert_ne!(link.components(), 0);
+    let [from, to] = link.span();
     let ((), allocs) = count_allocs(|| {
-        for _ in 0..600 {
-            frame(&mut device, &mut now_ns);
+        for i in 0..600 {
+            // The second half goes with the music.
+            music = (i > 300).then(|| from + (f64::from(i) * 16.7) % (to - from));
+            frame(&mut device, &mut now_ns, music);
         }
     });
     assert_eq!(allocs.total(), 0, "{allocs}");

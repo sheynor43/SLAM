@@ -364,17 +364,17 @@ mod tests {
         localizer.set_language("en").unwrap();
         let clean = page_texts(&none, &localizer);
         // The three gameplay actions with two plates each count once; no conflict part.
-        assert_eq!(clean.summary, "14 actions");
+        assert_eq!(clean.summary, "15 actions");
         assert!(clean.conflicts.iter().all(|c| c.is_empty()));
         let texts = page_texts(&with_shared_key(), &localizer);
-        assert_eq!(texts.summary, "14 actions \u{b7} \n1 conflict");
+        assert_eq!(texts.summary, "15 actions \u{b7} \n1 conflict");
         // The later row of the two carries the line, naming the earlier one.
         let fps = Row::ToggleFpsKey as usize;
         assert_eq!(&*texts.conflicts[fps], "D is also Right hit");
         assert_eq!(texts.conflicts.iter().filter(|c| !c.is_empty()).count(), 1);
         localizer.set_language("ru").unwrap();
         let ru = page_texts(&with_shared_key(), &localizer);
-        assert!(ru.summary.starts_with("14 действий") && ru.summary.contains("1 конфликт"));
+        assert!(ru.summary.starts_with("15 действий") && ru.summary.contains("1 конфликт"));
         assert!(ru.conflicts[fps].contains("Правый удар"));
         localizer.set_language("en").unwrap();
     }

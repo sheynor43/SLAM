@@ -6,7 +6,7 @@
 //! [`KeyValues`]. Draw side: [`KeyOverlay`] follows the values each frame and draws the keys.
 //! Times are the HUD's clock in milliseconds. Allocation-free.
 
-use slam_osu::replay::Actions;
+use slam_osu::replay::{ActionEvent, Actions, StepInput};
 use slam_render::sprite::{Sprite, SpriteBatch};
 use slam_render::{Blend, Color};
 
@@ -51,6 +51,33 @@ pub struct KeyValues {
     /// Presses counted: during gameplay, outside breaks and the skippable intro.
     pub counts: [u32; SLOTS],
     pub held: [bool; SLOTS],
+}
+
+/// The keys of a play that Autoplay, Relax or a replay presses, as lazer's counters see them.
+/// A frame has no devices: its left and right are stable's K1 and K2.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct AutoKeys {
+    presses: [u32; SLOTS],
+    held: [bool; SLOTS],
+}
+
+impl AutoKeys {
+    pub(crate) fn take(&mut self, step: &StepInput<'_>) {
+        let actions = [Actions::LEFT, Actions::RIGHT, Actions::SMOKE];
+        for (i, action) in actions.into_iter().enumerate() {
+            let pressed = |e: &&ActionEvent| e.pressed && e.action == action;
+            let presses = step.events.iter().filter(pressed).count() as u32;
+            let slots = [Some(ACTION_SLOTS + i), (i < 2).then_some(i)];
+            for slot in slots.into_iter().flatten() {
+                self.presses[slot] = self.presses[slot].wrapping_add(presses);
+                self.held[slot] = step.held.contains(action);
+            }
+        }
+    }
+
+    pub(crate) fn keys(&self) -> ([u32; SLOTS], [bool; SLOTS]) {
+        (self.presses, self.held)
+    }
 }
 
 impl KeyValues {

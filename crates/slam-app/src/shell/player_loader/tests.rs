@@ -58,7 +58,7 @@ fn on_big_stack(test: fn()) {
 }
 
 /// The song select with the screen before play on, Enter pressed at `TRANSITION_NS`.
-fn entered() -> (ShellState, ShellSnapshot, u64) {
+fn entered() -> (ShellState, Box<ShellSnapshot>, u64) {
     let (mut s, mut snap, producer) = in_song_select();
     // The published list must outlive the shell's first look at it.
     std::mem::forget(producer);

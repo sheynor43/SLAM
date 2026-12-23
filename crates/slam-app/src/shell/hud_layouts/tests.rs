@@ -304,3 +304,14 @@ fn closed_the_screen_gives_the_settings_back_only_when_they_opened_it() {
     assert!(!s.settings_open());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_music_starts_over_where_enough_of_the_beatmap_is_left() {
+    assert_eq!(turn_point(60_000.0, 120_000.0), Some(60_000.0));
+    assert_eq!(turn_point(-1.0, 100_000.0), Some(40_000.0));
+    // The preview is near the last object, or after it.
+    assert_eq!(turn_point(119_500.0, 120_000.0), Some(48_000.0));
+    assert_eq!(turn_point(60_000.0, 30_000.0), Some(12_000.0));
+    assert_eq!(turn_point(5_000.0, 12_000.0), Some(0.0));
+    assert_eq!(turn_point(0.0, 2_000.0), None);
+}

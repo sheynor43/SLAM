@@ -496,6 +496,24 @@ fn seek_moves_the_active_track_in_frames_clamped_to_its_length() {
 }
 
 #[test]
+fn a_track_turns_back_faded_out_unless_something_else_happens() {
+    let (mut m, mut d) = playing_a();
+    m.turn_to(0, 10_000.0, &mut d);
+    m.turn_to(0, 20_000.0, &mut d);
+    assert_eq!(take(&mut d[1]).len(), 1, "one fade out");
+    m.tick(100 * MS, Want::Keep, &mut d, none);
+    assert!(take(&mut d[1]).is_empty());
+    m.tick(600 * MS, Want::Keep, &mut d, none);
+    let log = take(&mut d[1]);
+    assert_eq!((log[0].as_str(), log.len()), ("seek 480000", 2));
+    // Paused on the way, it stays where it is.
+    m.turn_to(700 * MS, 10_000.0, &mut d);
+    m.toggle_pause(800 * MS, &mut d);
+    m.tick(1_500 * MS, Want::Keep, &mut d, none);
+    assert!(!take(&mut d[1]).iter().any(|l| l == "seek 480000"));
+}
+
+#[test]
 fn seek_before_the_track_opened_is_ignored() {
     let mut m = MenuMusic::default();
     let mut d = decks();

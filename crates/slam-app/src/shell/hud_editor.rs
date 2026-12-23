@@ -66,6 +66,8 @@ pub struct EditorSide {
     /// What was copied, with the layout and the skin it is of: it outlives the editor, so
     /// that elements can be taken to another layout or skin, as in lazer.
     clipboard: Option<Clipboard>,
+    /// The components of the list, for their pictures.
+    palette: Option<crate::hud_preview::Palette>,
     /// The element the player is choosing a file for.
     picking: Option<u32>,
 }
@@ -103,6 +105,14 @@ impl EditorSide {
 
     pub(super) fn held_ms(&self) -> Option<f64> {
         self.held_ms
+    }
+
+    /// Another beatmap: the picture is asked for anew and plays.
+    pub(super) fn forget_picture(&mut self) {
+        self.held_ms = None;
+        self.seek = None;
+        self.start_ms = None;
+        self.structure = None;
     }
 
     /// The language changed: the texts are measured anew.
@@ -503,13 +513,22 @@ impl ShellState {
                 }
             }
             EditorEvent::Seek(ms) => {
+                if self.editor.held_ms.is_none() {
+                    self.hold_music(now_ns);
+                }
                 self.editor.held_ms = Some(ms);
                 self.editor.seek = None;
             }
             EditorEvent::PlayPause => {
                 self.editor.held_ms = match self.editor.held_ms {
-                    Some(_) => None,
-                    None => Some(self.layouts.preview.time().0),
+                    Some(ms) => {
+                        self.let_music_go(Some((ms, now_ns)));
+                        None
+                    }
+                    None => {
+                        self.hold_music(now_ns);
+                        Some(self.layouts.preview.time().0)
+                    }
                 };
             }
             EditorEvent::Sprites { own } => {
@@ -753,6 +772,8 @@ impl ShellState {
             AppScreen::HudEditor(screen) => screen.structure(),
             _ => return,
         };
+        let start = self.preview_start(now_ns);
+        let follows = self.preview_music(now_ns).is_some();
         let skins = self.rows.skins().len();
         if self.editor.skins != skins {
             self.editor.skins = skins;
@@ -786,7 +807,8 @@ impl ShellState {
         let game_scale = doc.canvas().game_scale;
         let placement = screen.placement();
         if (editor.structure != Some(structure) || options.is_some())
-            && let Some((map, start_ms)) = self.layouts.preview_map.clone()
+            && let Some(start_ms) = start
+            && let Some((map, _)) = self.layouts.preview_map.clone()
         {
             editor.structure = Some(structure);
             editor.of = Some(of);
@@ -800,7 +822,8 @@ impl ShellState {
             });
             self.layouts.preview.show(Job {
                 map,
-                start_ms: editor.start_ms.unwrap_or(start_ms),
+                start_ms: editor.start_ms.take().unwrap_or(start_ms),
+                follows,
                 options: PlayOptions {
                     hud_layout: Builtin::Stable.id().to_owned(),
                     // An element to be placed shows even when plays go without it.
@@ -809,6 +832,11 @@ impl ShellState {
                 },
                 sample_rate: slam_audio::DEFAULT_SAMPLE_RATE,
                 layouts: vec![Shown::Edited(doc.elements().into(), sprites)],
+                palette: Arc::clone(
+                    editor
+                        .palette
+                        .get_or_insert_with(|| slam_ui::hud_editor::palette().into()),
+                ),
                 revision: structure,
             });
             editor.placement = None;
@@ -860,6 +888,7 @@ impl ShellState {
         });
         let ready = matches!(self.layouts.preview.stand(), Stand::Ready(_));
         screen.set_picture_ready(ready, now_ns);
+        screen.set_components(self.layouts.preview.components());
     }
 }
 
