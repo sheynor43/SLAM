@@ -1314,11 +1314,16 @@ player-playlist-add = Add to playlist
 player-playlist-add-selected = + Add selected map
 
 # Notification centre
-notification-clear-all = Clear all
+notification-clear-all = Clear
 notification-empty = No notifications
 notification-in-progress = In progress
-notification-today = Today
-notification-earlier = Earlier
+notification-screenshots = Screenshots
+notification-import = Import
+notification-system = System
+notification-filter-all = All
+notification-filter-downloads = Downloads
+notification-yesterday = yesterday
+notification-percent = { $percent }%
 notification-importing = Importing files
 notification-importing-count = { $finished } of { $total }
 notification-downloading = Downloading update

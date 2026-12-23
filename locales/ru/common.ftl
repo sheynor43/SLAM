@@ -1329,11 +1329,16 @@ player-playlist-add = В плейлист
 player-playlist-add-selected = + Добавить выбранную карту
 
 # Центр уведомлений
-notification-clear-all = Очистить всё
+notification-clear-all = Очистить
 notification-empty = Нет уведомлений
-notification-in-progress = В процессе
-notification-today = Сегодня
-notification-earlier = Раньше
+notification-in-progress = Идёт сейчас
+notification-screenshots = Снимки
+notification-import = Импорт
+notification-system = Система
+notification-filter-all = Все
+notification-filter-downloads = Загрузки
+notification-yesterday = вчера
+notification-percent = { $percent } %
 notification-importing = Импорт файлов
 notification-importing-count = { $finished } из { $total }
 notification-downloading = Скачивание обновления
