@@ -99,7 +99,7 @@ impl Screen {
 impl IntroView {
     pub fn new(registry: &Arc<FontRegistry>, theme: Theme) -> IntroView {
         let family = registry.family(MICHROMA_FAMILY).unwrap_or(FamilyId(0));
-        let style = TextStyle::new(family, 400, TEXT_SIZE);
+        let style = TextStyle::new(family, theme.font_weight, TEXT_SIZE);
         let mut context = LayoutContext::new();
         IntroView {
             theme,
