@@ -526,6 +526,24 @@ impl OsuRules {
         self.skipped
     }
 
+    /// Has rules that have not been updated yet begin at `time`: the objects that started before
+    /// it never come alive and count as skipped ([`OsuRules::skipped_objects`]), a slider or a
+    /// spinner on its way included. For practice, which starts anywhere. Does not allocate.
+    pub fn start_at(&mut self, time: f64) {
+        while let Some(o) = self.objects.get_mut(self.head)
+            && o.start_time < time
+        {
+            if !o.judged {
+                self.skipped += 1;
+                self.remaining -= 1;
+            }
+            o.lifetime_end = f64::NEG_INFINITY;
+            self.head += 1;
+        }
+        // As if updated just then: a press on the first update finds the objects alive.
+        self.time = time;
+    }
+
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRelax.cs (Update)
     /// What Relax does at `time` with the cursor at `position` (ADR-0153), by the objects
     /// alive after the last update: press anew for a hittable circle or slider head under the

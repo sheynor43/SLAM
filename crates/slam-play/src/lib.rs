@@ -36,6 +36,7 @@ pub mod particles;
 pub mod pause_loop;
 pub mod playfield;
 pub mod practice;
+pub mod practice_view;
 pub mod restart;
 pub mod resume;
 pub mod ring;

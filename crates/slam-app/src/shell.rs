@@ -236,6 +236,9 @@ const KEY_BACKSPACE: u16 = 42;
 const KEY_F1: u16 = 58;
 const KEY_F2: u16 = 59;
 const KEY_F3: u16 = 60;
+/// F10, with Shift the menu key's chord; and the menu key itself.
+const KEY_F10: u16 = 67;
+const KEY_APPLICATION: u16 = 101;
 const KEY_F4: u16 = 61;
 const KEY_F5: u16 = 62;
 const KEY_TAB: u16 = 43;
@@ -710,6 +713,8 @@ pub struct ShellState {
     /// The toast of the last saved replay and its file (ADR-0154).
     toast: slam_ui::toast::Toast,
     toast_path: Option<PathBuf>,
+    /// The practice key was pressed over the play (ADR-0262).
+    practice_toggle: bool,
     notifications: notifications::NotificationSide,
     /// What the skin toast says, and the xorshift that picks the random skin (ADR-0201).
     toast_text: slam_ui::toast::ToastText,
@@ -996,6 +1001,7 @@ impl ShellState {
             volume: VolumeMixer::new(),
             toast: slam_ui::toast::Toast::new(&theme),
             toast_path: None,
+            practice_toggle: false,
             notifications: notifications::NotificationSide::default(),
             toast_text: slam_ui::toast::ToastText::default(),
             skin_rng: now_ns() | 1,
@@ -1936,6 +1942,37 @@ impl ShellState {
         Some(Nav::Push(AppScreen::Results(screen)))
     }
 
+    /// Shows the replay file of the listed score `row` in the file manager: a thread reads
+    /// the beatmap and its scores for the file's name.
+    fn show_score_replay(&mut self, row: &ScoreRow) {
+        let Some(dirs) = Dirs::detect() else {
+            return;
+        };
+        let Some(map) = self
+            .song_select
+            .selected()
+            .and_then(|(set, difficulty)| self.file(set, difficulty).cloned())
+        else {
+            return;
+        };
+        let (scores, replays, profile) = (dirs.scores(), dirs.replays(), self.rules);
+        let (date, total) = (
+            row.date_ms,
+            i64::try_from(row.total_score).unwrap_or(i64::MAX),
+        );
+        let started = std::thread::Builder::new()
+            .name("slam-reveal-score".to_owned())
+            .spawn(
+                move || match crate::scores::replay_of(&scores, &map, profile, date, total) {
+                    Some(name) => crate::reveal::reveal(replays.join(name)),
+                    None => tracing::warn!("scores: the score's replay is not known any more"),
+                },
+            );
+        if let Err(e) = started {
+            tracing::warn!("scores: cannot start the thread: {e}");
+        }
+    }
+
     /// Asks for the results detail of the saved score `row` of `set`, `difficulty`
     /// (ADR-0248): a thread reads its record and the beatmap and sends it back.
     fn request_score_detail(&mut self, id: u64, row: &ScoreRow, set: usize, difficulty: usize) {
@@ -2578,6 +2615,8 @@ impl ShellState {
                 Some(KeySlot::ToggleFps) => self.toggle_fps(),
                 Some(KeySlot::Screenshot) => self.request_screenshot(),
                 Some(KeySlot::ToggleLeaderboard) => self.toggle_leaderboard(),
+                // The play is the host's: it asks for this after its tick.
+                Some(KeySlot::Practice) => self.practice_toggle = true,
                 // Not while a key row listens: the open panel takes the input then, and
                 // this is only called over the play itself.
                 Some(slot) => {
@@ -2588,6 +2627,11 @@ impl ShellState {
                 None => {}
             }
         }
+    }
+
+    /// Whether the practice key was pressed over the play since the last call.
+    pub fn take_practice_toggle(&mut self) -> bool {
+        std::mem::take(&mut self.practice_toggle)
     }
 
     /// Sets whether the play shows its pause or fail menu, over which the settings panel
@@ -3663,7 +3707,15 @@ impl ShellState {
                 KEY_BACKSPACE => SongSelectInput::DeselectMods,
                 KEY_TAB if song_select => SongSelectInput::ToggleCustomisation,
                 KEY_DELETE if song_select => SongSelectInput::ResetSetting,
+                KEY_APPLICATION if song_select => SongSelectInput::ScoreMenu,
+                KEY_F10 if song_select && self.mods().contains(Mods::SHIFT) => {
+                    SongSelectInput::ScoreMenu
+                }
                 KEY_SPACE if song_select => SongSelectInput::Space,
+                // Shift+Tab walks the settings' sections back.
+                KEY_TAB if self.settings_open() && self.mods().contains(Mods::SHIFT) => {
+                    SongSelectInput::PageUp
+                }
                 KEY_TAB => return Some(ScreenInput::Tab),
                 KEY_UP => SongSelectInput::Up,
                 KEY_DOWN => SongSelectInput::Down,
@@ -4631,6 +4683,17 @@ impl ShellState {
                             None
                         }
                         Some(SongSelectAction::OpenScore { row }) => self.open_score(&row, now_ns),
+                        Some(SongSelectAction::UseScoreMods { mods, rate }) => {
+                            self.ui_sounds
+                                .push(crate::menu_sounds::MenuSound::ClickSoft);
+                            self.use_score_mods(mods, rate);
+                            None
+                        }
+                        Some(SongSelectAction::ShowScoreReplay { row }) => {
+                            self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                            self.show_score_replay(&row);
+                            None
+                        }
                         Some(SongSelectAction::Play { set, difficulty }) => {
                             if let Some(file) = self.file(set, difficulty) {
                                 self.last_file = Some(file.clone());
@@ -5697,6 +5760,8 @@ struct Game {
     /// The display sizes of the play's skin's stable pause buttons, if it has them all
     /// (ADR-0122).
     stable_pause: Option<[[f32; 2]; 3]>,
+    /// Autoplay: nothing to practise.
+    watched: bool,
 }
 
 /// Lays the pause and fail menus of `session` out as `(style, scale, scheme)` say
@@ -5826,6 +5891,8 @@ struct PlayHost {
     reskin: Reskin,
     /// The window in points, as gameplay input takes it.
     points: [f32; 2],
+    /// Where the play's own area starts, in the points of `points` (ADR-0261).
+    play_origin: [f32; 2],
     input: PlayInput,
     /// Beatmap offsets the hotkeys set, by beatmap file, until the app quits (stored
     /// with the library in #175).
@@ -5850,6 +5917,8 @@ struct PlayHost {
     /// How long quick retry and quick exit are held, in nanoseconds
     /// (`gameplay.hold_to_confirm_ms`). Applies live.
     hold_ns: u64,
+    /// Practice mode may start (`gameplay.practice`, ADR-0262).
+    practice: bool,
     /// `gameplay.restart_animation` (ADR-0164).
     restart_animation: bool,
     /// A running play takes a look prepared again at once, not in its menu
@@ -5983,6 +6052,17 @@ impl PlayHost {
         snapshot.menu_cues
     }
 
+    /// The practice key over the play (ADR-0262).
+    fn toggle_practice(&mut self, now_ns: u64) {
+        if let Some(game) = self
+            .game
+            .as_mut()
+            .filter(|game| game.ending == Ending::Playing)
+        {
+            game.session.toggle_practice(now_ns);
+        }
+    }
+
     /// The window is `width` × `height` points.
     fn set_size(&mut self, width: f32, height: f32) {
         self.points = [width, height];
@@ -6002,12 +6082,15 @@ impl PlayHost {
         self.effects = settings.general.effects;
         self.hold_ns = hold_ns(settings);
         self.restart_animation = settings.gameplay.restart_animation;
+        self.practice = settings.gameplay.practice;
         self.reskin_now = settings.skin.apply_in_play == crate::settings::model::ReskinTiming::Now;
         if let Some(game) = &mut self.game {
             style_menu(&mut game.session, self.pause_menu, game.stable_pause);
             game.session.set_menu_effects(self.effects);
             game.session.set_hold_ns(self.hold_ns);
             game.session.set_restart_animation(self.restart_animation);
+            game.session
+                .set_practice_allowed(self.practice && !game.watched);
         }
         let audio = &mut self.audio;
         audio.volumes.sync(
@@ -6941,7 +7024,9 @@ impl PlayHost {
             let title = state.last_title().to_owned();
             let info = state.last_info().clone();
             let map = state.last_file().cloned();
-            let pointer = state.cursor_points();
+            // In the play's own area, as its events come (ADR-0261).
+            let [x, y] = state.cursor_points();
+            let pointer = [x - self.play_origin[0], y - self.play_origin[1]];
             self.start(id, *prepared, title, info, map, pointer);
             state.finish_loading(now_ns, Some(id));
         }
@@ -7028,6 +7113,9 @@ impl PlayHost {
         session.set_pointer(slam_osu::Vec2::new(pointer[0], pointer[1]));
         session.set_menu_effects(self.effects);
         session.set_restart_animation(self.restart_animation);
+        // Autoplay is watched, not practised.
+        let watched = mods.get("AT").is_some();
+        session.set_practice_allowed(self.practice && !watched);
         let replay_beatmap = Arc::new(ReplayBeatmap {
             hash: beatmap_hash,
             map: beatmap,
@@ -7051,6 +7139,7 @@ impl PlayHost {
             map,
             beatmap: replay_beatmap,
             stable_pause,
+            watched,
             options: self
                 .play_requested
                 .take()
@@ -7154,6 +7243,9 @@ impl Shell {
             own => own,
         };
         (self.area_origin, self.play_origin) = (area_origin, play_origin);
+        if let Some(host) = &mut self.host {
+            host.play_origin = play_origin;
+        }
         let wanted = Some([window, area, play]);
         if wanted != self.laid_out_for || ppp != self.pixels_per_point {
             self.laid_out_for = wanted;
@@ -7370,8 +7462,17 @@ impl Update for Shell {
         // First: every slot published carries it, the early returns' too. A switch applied
         // later this tick shows on the next.
         snapshot.language_switch = self.language.switches();
-        self.follow_surface();
         let now = info.now_ns;
+        // Before the layout, and before an early return: every frame has its area.
+        let dragging = self
+            .state
+            .settings_screen()
+            .is_some_and(|screen| screen.is_dragging());
+        let length = self.state.theme().transition_ns(Theme::ns(SCALING_MS));
+        self.scaling
+            .follow(&self.state.live_settings().scaling, dragging, now, length);
+        snapshot.scaling = self.scaling.frame();
+        self.follow_surface();
         if self.close.is_asked() {
             self.leave(now);
         }
@@ -7450,6 +7551,9 @@ impl Update for Shell {
                 self.state.note_menu_cues(cues);
                 self.state.follow_pointer(events);
                 self.state.watch_hotkeys(events, now);
+                if self.state.take_practice_toggle() {
+                    host.toggle_practice(now);
+                }
                 self.state.watch_volume(events, now);
                 self.state.tick(now, &[], snapshot)
             }
@@ -7492,14 +7596,6 @@ impl Update for Shell {
             }
         }
         self.apply_settings(now);
-        let dragging = self
-            .state
-            .settings_screen()
-            .is_some_and(|screen| screen.is_dragging());
-        let length = self.state.theme().transition_ns(Theme::ns(SCALING_MS));
-        self.scaling
-            .follow(&self.state.live_settings().scaling, dragging, now, length);
-        snapshot.scaling = self.scaling.frame();
         snapshot.playfield_border = self.state.live_settings().gameplay.playfield_border;
         snapshot.ui_scale = self.state.theme().ui_scale;
         self.follow_discord();
@@ -8183,6 +8279,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             scene.load(gpu, &mut r.device);
             self.scene_reveal.settle(scene.loaded(), info.wait.woke_ns);
         }
+        // How big the play shows: its pictures are as big.
+        let play_size = scaled_play.map_or(size, |area| Extent::new(area.width, area.height));
         if let Some((id, scene, gpu, since)) = &mut self.incoming {
             scene.load(gpu, &mut r.device);
             let current = self.scene.as_ref().is_some_and(|(old, ..)| old == id);
@@ -8196,11 +8294,11 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 retire_look(&mut self.leaving, &mut self.scene_trash, &mut r.device);
                 if self.theme.transition_ns(LOOK_FADE_NS) > 0
                     && snapshot.play_exit <= 0.0
-                    && !size.is_empty()
+                    && !play_size.is_empty()
                     && let Ok(target) =
                         r.device
                             .create_render_target(&slam_render::RenderTargetDesc {
-                                size,
+                                size: play_size,
                                 format: TextureFormat::Rgba8,
                             })
                     && let Some((id, scene, gpu)) = self.scene.take()
@@ -8210,7 +8308,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         scene,
                         gpu,
                         target,
-                        size,
+                        size: play_size,
                         since_ns: info.wait.woke_ns,
                     });
                 }
@@ -8237,7 +8335,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             // old look would cover.
             let gone = look.alpha(info.wait.woke_ns, &self.theme) <= 0.0
                 || snapshot.play_exit > 0.0
-                || look.size != size
+                || look.size != play_size
                 || !scene_on_layers(snapshot, look.id);
             if gone {
                 retire_look(&mut self.leaving, &mut self.scene_trash, &mut r.device);
@@ -8246,7 +8344,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     &mut look.gpu,
                     &mut r.device,
                     &look.target,
-                    size,
+                    play_size,
                     info.wait.woke_ns,
                     &snapshot.play,
                 );
@@ -8658,7 +8756,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         self.text.clear();
         self.outlines.clear();
         // What is around everything, under it: black or the background, for the whole window.
-        if everything.is_some() {
+        // Not while the intro is over the desktop: that is around it then (ADR-0256).
+        if everything.is_some() && !over_desktop {
             push_around(
                 &mut self.shapes,
                 &mut self.backgrounds,
@@ -8671,6 +8770,13 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             );
         }
         let around_end = self.shapes.len() as u32;
+        // Where the play is on the window, and how big.
+        let play_place = scaled_play.map_or(([0.0; 2], [width, height]), |area| {
+            (
+                [area.x as f32, area.y as f32],
+                [area.width as f32, area.height as f32],
+            )
+        });
         // Where the shapes around a scaled play end.
         let mut play_around: Option<u32> = None;
         // The menus' parallax: the pointer's smoothed place and the shifts it makes
@@ -9229,25 +9335,45 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         && self.scene_reveal.shown_ns.is_some();
                     if let Some(dim) = snapshot.play_soft_start
                         && !revealed
-                        && let Some((uploads, fade)) = &mut self.backgrounds
+                        && self.backgrounds.is_some()
                     {
                         // At the play's own dim in its intro, sharp, as it will show.
                         let now = info.wait.woke_ns;
+                        // In the play's area, over what is around it (ADR-0261).
+                        if scaled_play.is_some() {
+                            push_around(
+                                &mut self.shapes,
+                                &mut self.backgrounds,
+                                snapshot,
+                                r,
+                                window,
+                                window,
+                                loader_radius,
+                                now,
+                            );
+                        }
+                        let (at, [w, h]) = play_place;
+                        let first = self.shapes.len();
+                        let Some((uploads, fade)) = &mut self.backgrounds else {
+                            continue;
+                        };
                         let song = fade.dim();
                         fade.set_dim(dim);
-                        fade.push(
-                            &mut self.shapes,
-                            width,
-                            height,
-                            now,
-                            1.0,
-                            1.0,
-                            |h| match uploads.get(h) {
+                        fade.push(&mut self.shapes, w, h, now, 1.0, 1.0, |h| {
+                            match uploads.get(h) {
                                 TextureState::Ready(region) => Some(in_place(region, h)),
                                 _ => None,
-                            },
-                        );
+                            }
+                        });
                         fade.set_dim(song);
+                        if scaled_play.is_some() {
+                            let map = Affine {
+                                tx: at[0],
+                                ty: at[1],
+                                ..Affine::IDENTITY
+                            };
+                            self.shapes.transform_from(first, &map, [1.0; 4]);
+                        }
                         ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);
                         layers += 1;
                     }
@@ -9265,13 +9391,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         play_around = Some(self.shapes.len() as u32);
                     }
                     if let Some(look) = self.leaving.as_ref().filter(|look| look.id == *id) {
-                        let (at, look_size) =
-                            scaled_play.map_or(([0.0; 2], [width, height]), |area| {
-                                (
-                                    [area.x as f32, area.y as f32],
-                                    [area.width as f32, area.height as f32],
-                                )
-                            });
+                        let (at, look_size) = play_place;
                         self.shapes.push_shape(&slam_render::shape::Shape::new(
                             LOOK_TEXTURE,
                             slam_render::atlas::UvRect::FULL,
@@ -9722,8 +9842,6 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         r.device.set_surface_area(Some(area));
                     }
                     from.0 = play_from;
-                    let play_size =
-                        scaled_play.map_or(size, |area| Extent::new(area.width, area.height));
                     let pointer = pointer.map(|[x, y]| match scaled_play {
                         Some(area) => [x - area.x as f32, y - area.y as f32],
                         None => [x, y],
@@ -9801,7 +9919,20 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 texture,
             );
         }
-        if let (Some(from), Ok(uploaded)) = (leaving_from, &shapes) {
+        if let (Some(mut from), Ok(uploaded)) = (leaving_from, &shapes) {
+            if everything.is_some() {
+                // The exit's black is its first shape: over what is around the area too.
+                r.device.set_surface_area(None);
+                let _ = r.renderer.draw_range(
+                    &mut r.device,
+                    uploaded,
+                    &self.shapes,
+                    from..from + 1,
+                    texture,
+                );
+                r.device.set_surface_area(everything);
+                from += 1;
+            }
             let _ = r.renderer.draw_range(
                 &mut r.device,
                 uploaded,
@@ -9825,18 +9956,18 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         }
         if let Some(camera) = &mut self.camera
             && let Some(name) = camera.due(snapshot.tour)
-            && let Some(pixels) = B::read_frame(&mut r.device, size)
+            && let Some(pixels) = B::read_frame(&mut r.device, window)
         {
-            camera.save(name, size.width, size.height, pixels);
+            camera.save(name, window.width, window.height, pixels);
         }
         // One atomic load in a frame without a request (ADR-0206).
         // Not on a frame without a surface (minimised): the request waits for a real one.
         if let Some(grabber) = &self.screenshots
-            && size.width > 0
-            && size.height > 0
+            && !window.is_empty()
             && grabber.requested()
         {
-            grabber.grab::<B>(&mut r.device, size);
+            // The whole window, with what is around a scaled picture.
+            grabber.grab::<B>(&mut r.device, window);
         }
         let _ = r.device.present();
         self.shown.store(true, Ordering::Release);
@@ -10937,6 +11068,7 @@ fn run_with<B: render::Backend>(
                 pixels_w as f32 / pixels_per_point,
                 pixels_h as f32 / pixels_per_point,
             ],
+            play_origin: [0.0; 2],
             input: PlayInput::new(&settings),
             beatmap_offsets: HashMap::new(),
             localizer: Arc::clone(&localizer),
@@ -10974,6 +11106,7 @@ fn run_with<B: render::Backend>(
             reskin_now: settings.skin.apply_in_play == crate::settings::model::ReskinTiming::Now,
             hold_ns: hold_ns(&settings),
             restart_animation: settings.gameplay.restart_animation,
+            practice: settings.gameplay.practice,
         }
     });
 

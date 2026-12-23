@@ -4,6 +4,7 @@ use super::panel_geom::design;
 use super::*;
 use crate::theme::Theme;
 use crate::toolbar::{PinnedStyle, ToolbarPlayer};
+use crate::widgets::{EditKey, Move};
 
 fn theme(player: ToolbarPlayer) -> Theme {
     Theme {
@@ -401,7 +402,7 @@ fn a_new_playlist_asks_for_one_and_starts_renaming_it_when_it_exists() {
     let (index, buf) = state(&bar).rename.unwrap();
     assert_eq!(index, 2);
     assert_eq!(buf.as_str(), "Playlist 3");
-    assert!(buf.fresh);
+    assert_eq!(buf.selection().range(), (0, buf.as_str().len()));
 }
 
 #[test]
@@ -558,18 +559,18 @@ fn the_removed_row_is_remembered_for_its_exit_and_then_forgotten() {
 #[test]
 fn the_edit_buffer_types_erases_and_cuts_on_characters() {
     let mut buf = EditBuf::selected("Warm-up");
-    assert!(buf.fresh);
+    assert_eq!(buf.selection().range(), (0, buf.as_str().len()));
     buf.push('Я');
     assert_eq!(buf.as_str(), "Я");
     buf.push('x');
     buf.push(' ');
     buf.push('y');
-    buf.erase_word();
+    buf.erase(true);
     assert_eq!(buf.as_str(), "Яx ");
-    buf.erase();
-    buf.erase();
+    buf.erase(false);
+    buf.erase(false);
     assert_eq!(buf.as_str(), "Я");
-    buf.erase();
+    buf.erase(false);
     assert!(buf.is_empty());
     assert!(!buf.push('\n'), "control characters are not typed");
     // A long text is cut on a character boundary, and typing stops at the limit.
@@ -578,9 +579,33 @@ fn the_edit_buffer_types_erases_and_cuts_on_characters() {
     assert_eq!(buf.as_str().len(), EDIT_MAX);
     assert!(!buf.push('a') || buf.as_str().len() <= EDIT_MAX);
     let mut full = EditBuf::selected(&"a".repeat(EDIT_MAX));
-    full.fresh = false;
+    full.key(EditKey::Move {
+        by: Move::End,
+        extend: false,
+    });
     assert!(!full.push('b'));
     assert_eq!(full.as_str().len(), EDIT_MAX);
+}
+
+#[test]
+fn the_name_is_edited_at_the_caret() {
+    let mut buf = EditBuf::selected("Моя карта");
+    let step = |by, extend| EditKey::Move { by, extend };
+    buf.key(step(Move::Home, false));
+    buf.push('>');
+    assert_eq!(buf.as_str(), ">Моя карта");
+    buf.key(step(Move::Right, true));
+    buf.key(step(Move::Right, true));
+    buf.push('Т');
+    assert_eq!(buf.as_str(), ">Тя карта");
+    buf.key(EditKey::Delete { word: false });
+    assert_eq!(buf.as_str(), ">Т карта");
+    buf.key(step(Move::WordRight, false));
+    buf.erase(false);
+    assert_eq!(buf.as_str(), ">Ткарта");
+    buf.key(EditKey::SelectAll);
+    buf.erase(false);
+    assert!(buf.is_empty());
 }
 
 #[test]

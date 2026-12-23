@@ -688,11 +688,17 @@ pub enum Icon {
     Globe,
     /// GitHub's cat: the sources.
     Github,
+    /// Head and shoulders.
+    User,
+    /// A capital T: a title.
+    Title,
+    /// Five-pointed star, outlined.
+    Star,
 }
 
 impl Icon {
     /// Every icon, by glyph id.
-    pub const ALL: [Icon; 66] = [
+    pub const ALL: [Icon; 69] = [
         Icon::Audio,
         Icon::Offset,
         Icon::Keys,
@@ -759,6 +765,9 @@ impl Icon {
         Icon::ChevronRight,
         Icon::Globe,
         Icon::Github,
+        Icon::User,
+        Icon::Title,
+        Icon::Star,
     ];
 
     /// The glyph id of this icon.
@@ -809,6 +818,14 @@ impl Icon {
             Icon::Trash => trash(&mut c),
             Icon::Check => check(&mut c),
             Icon::ChevronLeft => c.path("M15 5l-7 7 7 7"),
+            Icon::User => {
+                c.ring(12.0, 8.0, 4.0);
+                c.path("M4.5 20.5C5.5 16.5 8.5 15 12 15C15.5 15 18.5 16.5 19.5 20.5");
+            }
+            Icon::Title => c.path("M5 6h14M12 6v13"),
+            Icon::Star => c.path(
+                "M12 3.5L14.6 9L20.6 9.8L16.2 14L17.3 20L12 17L6.7 20L7.8 14L3.4 9.8L9.4 9z",
+            ),
             Icon::Swap => c.path("M7 7h12l-3-3M17 17H5l3 3"),
             Icon::Save => {
                 c.path("M5 4h11l3 3v13H5z");

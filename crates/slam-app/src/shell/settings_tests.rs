@@ -244,6 +244,50 @@ pub(super) fn shell_with(link: crate::settings::saver::SaveLink) -> Shell {
     }
 }
 
+/// The screens are laid out for their area of the window and the play for its own, and the
+/// pointer is counted from there (ADR-0261).
+#[test]
+fn the_layouts_follow_the_scaled_area() {
+    use crate::settings::{Scaling, ScalingMode};
+    let size = |width: u64, height: u64| width << 32 | height;
+    for (mode, screens, area, play) in [
+        (ScalingMode::Off, [1920.0, 1080.0], [0.0; 2], [0.0; 2]),
+        (
+            ScalingMode::Everything,
+            [960.0, 540.0],
+            [480.0, 270.0],
+            [0.0; 2],
+        ),
+        (
+            ScalingMode::Gameplay,
+            [1920.0, 1080.0],
+            [0.0; 2],
+            [480.0, 270.0],
+        ),
+    ] {
+        let (link, _taken) = crate::settings::saver::detached(1);
+        let mut shell = shell_with(link);
+        let mut settings = shell.state.settings().clone();
+        settings.scaling = Scaling {
+            mode,
+            width: 0.5,
+            height: 0.5,
+            x: 0.5,
+            y: 0.5,
+            ..Scaling::default()
+        };
+        shell.scaling.follow(&settings.scaling, false, 0, 100);
+        shell.surface.store(size(1920, 1080), Ordering::Relaxed);
+        shell.follow_surface();
+        assert_eq!(shell.state.size, screens, "{mode:?}");
+        assert_eq!((shell.area_origin, shell.play_origin), (area, play));
+        // Minimised, the last layout stays.
+        shell.surface.store(0, Ordering::Relaxed);
+        shell.follow_surface();
+        assert_eq!(shell.state.size, screens);
+    }
+}
+
 /// What the window does on Alt+Enter or F11: moves its own wish to the next mode.
 fn switch_window(shell: &Shell) -> WindowState {
     let mut state = shell.window.get();
@@ -2104,7 +2148,7 @@ fn the_list_has_the_button_and_the_page_has_the_bindings() {
     assert!(on_page.contains(&Row::ScreenshotKey) && on_page.contains(&Row::ResetKeys));
     // The summary counts the actions (a line of two plates is one).
     let labels = settings_screen(&s).dynamic_labels();
-    assert_eq!(&*labels[Row::KeyBindings as usize], "15 actions");
+    assert_eq!(&*labels[Row::KeyBindings as usize], "16 actions");
 }
 
 #[test]
@@ -2147,7 +2191,7 @@ fn a_shared_key_is_marked_and_unbinding_there_takes_it_from_the_other_action() {
     let labels = settings_screen(&s).dynamic_labels();
     assert_eq!(
         &*labels[Row::KeyBindings as usize],
-        "15 actions \u{b7} \n1 conflict"
+        "16 actions \u{b7} \n1 conflict"
     );
     s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
     focus_page_row(&mut s, &mut snap, Row::ToggleFpsKey);
@@ -2183,7 +2227,7 @@ fn a_shared_key_is_marked_and_unbinding_there_takes_it_from_the_other_action() {
     assert!(screen.key_conflict(Row::ToggleFpsKey as usize).is_empty());
     assert_eq!(
         &*screen.dynamic_labels()[Row::KeyBindings as usize],
-        "15 actions"
+        "16 actions"
     );
 }
 
@@ -2617,4 +2661,18 @@ fn the_key_hints_follow_the_screen_and_the_bound_key() {
     s.open_settings(LATER + 2);
     s.tick(LATER + 3, &[], &mut snap);
     assert_eq!(snap.hints.context, None, "the panel lies over the menu");
+}
+
+#[test]
+fn shift_and_tab_walk_the_sections_back() {
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    opened(&mut s, &mut snap);
+    let section = |s: &ShellState| settings_screen(s).section();
+    let start = section(&s);
+    s.tick(LATER, &[key(KEY_TAB), key(KEY_TAB)], &mut snap);
+    let ahead = section(&s);
+    assert!(ahead > start);
+    s.tick(LATER + 1, &[key(KEY_LSHIFT), key(KEY_TAB)], &mut snap);
+    assert_eq!(section(&s), ahead - 1);
 }

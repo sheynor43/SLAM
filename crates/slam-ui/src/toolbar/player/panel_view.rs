@@ -27,8 +27,13 @@ use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::settings_screen::icons::{self, Icon};
 use crate::theme::{Animations, Theme, faded, typography};
+use crate::typing::TypeFeedback;
+use crate::widgets::edit_line::EditLineView;
 use crate::widgets::hold::{HoldShape, HoldView};
-use crate::widgets::{push_left, push_right, push_shadow, rounded};
+use crate::widgets::{Selection, follow, push_left, push_right, push_shadow, rounded};
+
+/// A name not drawn for this long was put away: the next one drawn starts anew.
+const EDIT_GONE_NS: u64 = 100_000_000;
 
 /// The panel's own texts, localised.
 #[derive(Clone, Debug, Default)]
@@ -314,7 +319,12 @@ pub(in crate::toolbar) struct PanelView {
     source_library: Line,
     source_value: Line,
     queue_empty: Line,
-    edit: Line,
+    /// The name being typed: its text, how far it is scrolled, the caret's blink, and what
+    /// was drawn last and when.
+    edit: EditLineView,
+    edit_scroll: f32,
+    edit_feedback: TypeFeedback,
+    edit_seen: (u64, Selection),
     /// The playlist card's texts (ADR-0234).
     delete_label: Line,
     add_selected: Line,
@@ -397,7 +407,10 @@ impl PanelView {
             source_library: Line::new(&labels.source_library),
             source_value: Line::new(&labels.source_library),
             queue_empty: Line::new(&labels.queue_empty),
-            edit: Line::new(""),
+            edit: EditLineView::new(),
+            edit_scroll: 0.0,
+            edit_feedback: TypeFeedback::new(),
+            edit_seen: (0, Selection::default()),
             delete_label: Line::new(&labels.delete_playlist),
             add_selected: Line::new(&labels.add_selected_map),
             detail_empty: Line::new(&labels.detail_empty),
@@ -465,7 +478,7 @@ impl PanelView {
                 &self.source_library,
                 &self.source_value,
                 &self.queue_empty,
-                &self.edit,
+                &self.edit.line,
                 &self.delete_label,
                 &self.add_selected,
                 &self.detail_empty,
@@ -526,7 +539,6 @@ impl PanelView {
         type_setter.lay_out_face(&mut self.queue_empty, regular);
         type_setter.lay_out_face(&mut self.source_library, semibold);
         type_setter.lay_out_face(&mut self.source_value, semibold);
-        type_setter.lay_out_face(&mut self.edit, semibold);
         type_setter.lay_out_face(&mut self.detail_empty, regular);
         for line in &mut self.tips {
             type_setter.lay_out_face(line, theme.regular_face(typography::SM * scale));
@@ -541,7 +553,8 @@ impl PanelView {
 
     /// Wraps a button's label to `width` when it does not fit in one line. `fit` is the
     /// label's width in one line and the width it is wrapped to now (0 for none): it
-    /// is laid out again only when that changes.
+    /// is laid out again only when that changes. Each line is in the middle of
+    /// the width, for [`centre_fitted`].
     fn fit_button(
         type_setter: &mut Typesetter,
         theme: &Theme,
@@ -553,7 +566,7 @@ impl PanelView {
         let face = theme.semibold_face(typography::MD * scale);
         if fit[0] > width + 0.5 {
             if (fit[1] - width).abs() > 0.01 {
-                type_setter.lay_out_wrapped(line, face, width);
+                type_setter.lay_out_centred(line, face, width, u32::MAX);
                 fit[1] = width;
             }
         } else if fit[1] != 0.0 {
@@ -1241,7 +1254,7 @@ impl PanelView {
                 (&mut self.save, &mut self.fit[1])
             };
             Self::fit_button(type_setter, theme, u, line, fit, rect.width - 12.0 * u);
-            centre(text, glyphs, theme, line, &rect, ink);
+            centre_fitted(text, glyphs, theme, line, *fit, &rect, ink);
             self.press(c, hit, shapes, text, mark, &rect);
         }
     }
@@ -1929,11 +1942,12 @@ impl PanelView {
             &mut self.fit[2],
             label.width,
         );
-        centre(
+        centre_fitted(
             text,
             glyphs,
             theme,
             &self.delete_label,
+            self.fit[2],
             &label,
             faded(ink, a2),
         );
@@ -1961,11 +1975,12 @@ impl PanelView {
                 &mut self.fit[3],
                 rect.width - 12.0 * u,
             );
-            centre(
+            centre_fitted(
                 text,
                 glyphs,
                 theme,
                 &self.add_selected,
+                self.fit[3],
                 &rect,
                 faded(Color::rgb(1.0, 1.0, 1.0), a2),
             );
@@ -2754,11 +2769,21 @@ impl PanelView {
     ) {
         let theme = &c.theme;
         let u = c.scale;
-        if self.edit.text != buf.as_str() {
-            self.edit.text.clear();
-            self.edit.text.push_str(buf.as_str());
-            type_setter.lay_out_face(&mut self.edit, theme.semibold_face(typography::MD * u));
+        let face = theme.semibold_face(typography::MD * u);
+        self.edit.sync(type_setter, face, buf.as_str());
+        let (drawn_ns, selection) = self.edit_seen;
+        if c.now_ns.saturating_sub(drawn_ns) > EDIT_GONE_NS {
+            // Another name than the last one drawn.
+            self.edit_feedback.reset(c.now_ns);
+            self.edit_scroll = 0.0;
         }
+        self.edit_feedback.observe(buf.as_str(), c.now_ns);
+        if selection != *buf.selection() {
+            // The caret shows where it went.
+            self.edit_feedback.reset(c.now_ns);
+            self.edit_feedback.observe(buf.as_str(), c.now_ns);
+        }
+        self.edit_seen = (c.now_ns, *buf.selection());
         let field = Rect {
             x: area.x - 4.0 * u,
             y: area.y + area.height / 2.0 - 13.0 * u,
@@ -2782,49 +2807,30 @@ impl PanelView {
             width: (field.width - 12.0 * u).max(0.0),
             ..field
         };
-        let width = self.edit.layout.width().min(inner.width);
-        let y = field.y + (field.height - self.edit.layout.height()) / 2.0;
-        if buf.fresh && !buf.is_empty() {
-            rounded(
-                shapes,
-                c.white,
-                &Rect {
-                    x: inner.x,
-                    y,
-                    width,
-                    height: self.edit.layout.height(),
-                },
-                2.0 * u,
-                faded(theme.accent, 0.35 * alpha),
-            );
-        }
-        // Long names scroll to show their end.
-        let overflow = (self.edit.layout.width() - inner.width).max(0.0);
-        put_clipped(
+        let y = field.y + (field.height - self.edit.line.layout.height()) / 2.0;
+        let stops = self.edit.stops();
+        self.edit_scroll = follow(
+            self.edit_scroll,
+            stops.x(buf.selection().head()),
+            stops.width(),
+            inner.width,
+            2.0 * u,
+        );
+        self.edit.push(
+            shapes,
             text,
             glyphs,
+            c.white,
             theme,
-            &self.edit,
-            [inner.x - overflow, y],
             &inner,
+            y,
+            self.edit_scroll,
+            buf.selection(),
             faded(theme.text, alpha),
+            Some(self.edit_feedback.caret_alpha(c.now_ns, theme, true)),
+            alpha,
             u,
         );
-        let blink = (c.now_ns / 530_000_000).is_multiple_of(2);
-        if blink && !buf.fresh {
-            rounded(
-                shapes,
-                c.white,
-                &Rect {
-                    x: inner.x + width,
-                    y,
-                    width: (1.5 * u).max(1.0),
-                    height: self.edit.layout.height(),
-                },
-                0.5 * u,
-                faded(theme.text, alpha),
-            );
-        }
     }
 
     /// The open list of sources over the panel: the library, then the playlists.
@@ -2951,6 +2957,27 @@ fn visible_share(rect: &Rect, window: &Rect) -> f32 {
 }
 
 /// `line` centred in `rect`.
+/// [`centre`] for a label that `fit_button` may have wrapped: its lines are in the middle of
+/// the wrapped width already.
+fn centre_fitted(
+    text: &mut SpriteBatch,
+    glyphs: &mut GlyphCache,
+    theme: &Theme,
+    line: &Line,
+    fit: [f32; 2],
+    rect: &Rect,
+    colour: Color,
+) {
+    if fit[1] == 0.0 {
+        return centre(text, glyphs, theme, line, rect, colour);
+    }
+    let position = [
+        rect.x + (rect.width - fit[1]) / 2.0,
+        rect.y + (rect.height - line.layout.height()) / 2.0,
+    ];
+    crate::text::push_text(text, &line.layout, position, colour, glyphs, theme);
+}
+
 fn centre(
     text: &mut SpriteBatch,
     glyphs: &mut GlyphCache,

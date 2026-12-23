@@ -8,7 +8,7 @@ use super::mod_select::{
     Flow, MAX_COLUMN_MODS, MAX_COLUMNS, MAX_PRESETS, ModEffect, ModHover, ModSelectSnapshot,
     TileFlags,
 };
-use crate::anim::{Towards, progress};
+use crate::anim::{Towards, ease_in_out_cubic, progress};
 use crate::theme::{Animations, Theme};
 
 /// The panel's buttons with a hover and a press: the search box, "deselect all", "random
@@ -97,16 +97,6 @@ pub(super) const CHIP_COUNT: usize = 5;
 const VALUES: usize = 8;
 /// The values each chip shows; the first that moves gives the pulse its direction.
 const CHIP_VALUES: [[usize; 2]; CHIP_COUNT] = [[0, 0], [1, 2], [3, 4], [5, 6], [7, 7]];
-
-/// Slow, fast, slow.
-fn ease_in_out_cubic(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    if t < 0.5 {
-        4.0 * t * t * t
-    } else {
-        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
-    }
-}
 
 fn values(effect: &ModEffect, multiplier: f64) -> [f64; VALUES] {
     [
@@ -547,8 +537,7 @@ impl ModPanelAnim {
         self.current.get(index).copied().unwrap_or(0.0)
     }
 
-    /// The `n`th block's rise as the panel opens, as the settings' groups rise but quicker
-    /// (`mod_wave_*`, the height of `settings_wave_rise`): how far below its place it is, in
+    /// The `n`th block's rise as the panel opens, one a little after another (`mod_wave_*`): how far below its place it is, in
     /// reference units, and its opacity. Blocks past [`WAVE_BLOCKS`] rise with the last.
     pub fn wave(&self, n: usize, theme: &Theme) -> (f32, f32) {
         let Some(start) = self.opened_at.filter(|_| self.waves) else {
@@ -560,10 +549,8 @@ impl ModPanelAnim {
             self.now_ns,
             Theme::ns(theme.mod_wave_ms),
         );
-        (
-            (1.0 - crate::anim::ease_out_back(t)) * theme.settings_wave_rise,
-            crate::anim::ease_out_cubic(t),
-        )
+        let eased = crate::anim::ease_swift(t);
+        ((1.0 - eased) * theme.mod_wave_rise, eased)
     }
 
     pub fn button(&self, button: Button) -> Feel {
@@ -736,7 +723,7 @@ mod tests {
         assert_eq!(anim.wave(0, &theme), (0.0, 1.0));
         snap.open = true;
         anim.update(MS, &snap, &theme);
-        anim.update(21 * MS, &snap, &theme);
+        anim.update(121 * MS, &snap, &theme);
         let (first_dy, first_alpha) = anim.wave(0, &theme);
         let (later_dy, later_alpha) = anim.wave(3, &theme);
         assert!(first_alpha > later_alpha, "{first_alpha} {later_alpha}");

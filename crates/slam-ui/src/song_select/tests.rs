@@ -456,7 +456,8 @@ fn the_panel_turns_toggles_and_deselect_into_actions() {
     assert_eq!(s.snapshot().mods.active, [0, 2, 0, 0, 0]);
     // A click on a tile toggles it.
     let l = layout().with_mod_columns(&MOD_COLUMNS);
-    let [x, y] = l.mods.tile_rect(0, 1, s.mods().flow()).unwrap().centre();
+    let at = l.mods.arranged(s.mods().flow());
+    let [x, y] = at.tile_rect(0, 1, s.mods().flow()).unwrap().centre();
     assert_eq!(
         s.input(I::PointerPress { x, y }, &l),
         Some(SongSelectAction::ToggleMod {

@@ -132,6 +132,19 @@ impl AutoInput {
         self.relax = RelaxState::default();
     }
 
+    /// Starts over from `time`: the frames before it are passed without a step, so that the
+    /// rules see none of them. A frame at `time` itself is still to come, with its press.
+    /// Does not allocate.
+    pub fn seek(&mut self, time: f64) {
+        self.reset();
+        let time = time.next_down();
+        while self.cursor.current_time() < time {
+            self.cursor.set_frame_from_time(&self.frames, time);
+        }
+        let position = self.cursor.collect(&self.frames).position;
+        self.moved_to(position);
+    }
+
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/UI/FrameStabilityContainer.cs (applyFrameStability)
     /// Autoplay: the next step towards `time`, one frame at a time as lazer's frame-stable
     /// replay playback goes, or `None` once the frames are at `time`. Does not allocate.

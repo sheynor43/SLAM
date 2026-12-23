@@ -865,6 +865,7 @@ fn ticks_and_frames_do_not_allocate() {
 /// The HUD's texts in Russian: the longest.
 fn labels() -> HudLabels {
     HudLabels {
+        practice: Default::default(),
         skip: "Пропустить".to_owned(),
         skip_hint: "Пробел".to_owned(),
         offset_zero: format!("{OFFSET_PLACEHOLDER} мс"),
@@ -1498,13 +1499,18 @@ struct Driver {
 impl Driver {
     /// A play of `map` with `mods`, ticked until the clock started.
     fn new(map: &Beatmap, mods: ModSet) -> Driver {
+        Driver::with_profile(map, mods, RulesProfile::Lazer)
+    }
+
+    /// [`Driver::new`] with the rules of `profile`.
+    fn with_profile(map: &Beatmap, mods: ModSet, profile: RulesProfile) -> Driver {
         let mut track = Track::default();
         track.reserve(256);
         let (sounds, _) = hitsounds(map, &["normal-hitnormal.wav", "soft-hitnormal.wav"]);
         let session = PlaySession::new(
             map,
             &mods,
-            RulesProfile::Lazer,
+            profile,
             &track,
             LiveInput::new(Bindings::default(), layout()),
             GameplaySounds::new(map, sounds, SoundSettings::for_mods(&mods))
@@ -3335,7 +3341,11 @@ fn the_menu_stays_in_the_last_snapshot_after_quitting_from_it() {
 
 /// A practice of `map` from `at`, its seek done.
 fn practising(map: &Beatmap, at: f64) -> Driver {
-    let mut d = Driver::new(map, ModSet::default());
+    practising_with(map, at, RulesProfile::Lazer)
+}
+
+fn practising_with(map: &Beatmap, at: f64, profile: RulesProfile) -> Driver {
+    let mut d = Driver::with_profile(map, ModSet::default(), profile);
     d.session.set_practice_allowed(true);
     d.run_to(at);
     let now = d.now;
@@ -3411,6 +3421,211 @@ fn practice_changes_the_speed_live() {
     d.run(1_000);
     let passed = d.snapshot.time - from;
     assert!((passed - 500.0).abs() < 60.0, "{passed}");
+}
+
+/// The practised attempt stays practice until the play has started over: its key pressed as
+/// the last object ends saves nothing (ADR-0262).
+#[test]
+fn practice_ended_at_the_end_of_the_beatmap_saves_nothing() {
+    let map = beatmap();
+    let end = map
+        .hit_objects
+        .iter()
+        .map(|o| o.end_time())
+        .fold(0.0, f64::max);
+    let mut d = practising(&map, -500.0);
+    d.run_to(end + 200.0);
+    let now = d.now;
+    d.session.toggle_practice(now);
+    for _ in 0..50 {
+        d.tick(&[]);
+        assert_ne!(d.state(), PlayState::Passed);
+    }
+    assert!(!d.snapshot.practice.on);
+    assert!(d.snapshot.time < 0.0, "{}", d.snapshot.time);
+    assert!(d.session.take_finished_attempt().is_none());
+    // Pressed twice between ticks, practice goes on where it was.
+    let now = d.now;
+    d.session.toggle_practice(now);
+    d.run(50);
+    let time = d.snapshot.time;
+    d.session.toggle_practice(d.now);
+    d.session.toggle_practice(d.now);
+    d.run(50);
+    assert!(d.snapshot.practice.on && d.snapshot.time > time);
+}
+
+/// Autoplay goes on from where practice seeks to, without playing what is before.
+#[test]
+fn autoplay_seeks_in_practice_without_playing_the_way() {
+    use slam_osu::judgement::HitResult;
+    let map = beatmap();
+    let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::Autoplay]));
+    d.session.set_practice_allowed(true);
+    d.run_to(100.0);
+    d.session.toggle_practice(d.now);
+    d.run(20);
+    // Into the slider at 5000, and right on its start: its press is still played.
+    for (to, first) in [(5_120.0, 6_400.0), (5_000.0, 5_000.0)] {
+        d.session.seek_practice(to);
+        d.run(20);
+        d.run_to(6_500.0);
+        let log = d.session.log().events();
+        assert!(log[0].time >= first - 1.0, "{to}: {}", log[0].time);
+        assert!(log.iter().all(|j| j.result == j.max_result), "{to}");
+        assert!(log.iter().all(|j| j.result != HitResult::Miss));
+    }
+}
+
+/// Without `gameplay.practice` the key starts nothing and the menu does not offer it.
+#[test]
+fn practice_not_allowed_does_not_start() {
+    let map = beatmap();
+    let mut d = Driver::new(&map, ModSet::default());
+    d.run_to(500.0);
+    d.session.toggle_practice(d.now);
+    d.run(20);
+    assert!(!d.snapshot.practice.on && !d.snapshot.menu.practice_allowed);
+}
+
+/// Wherever a seek lands, in a slider or just after a circle, what started before is gone and
+/// counts for nothing.
+#[test]
+fn a_seek_into_an_object_does_not_miss_it() {
+    let map = beatmap();
+    for (object, profile) in map
+        .hit_objects
+        .iter()
+        .flat_map(|o| RulesProfile::ALL.map(|profile| (o, profile)))
+    {
+        for at in [object.start_time + 20.0, object.end_time() - 5.0] {
+            if at <= object.start_time {
+                continue;
+            }
+            let mut d = practising_with(&map, -500.0, profile);
+            let next = map
+                .hit_objects
+                .iter()
+                .map(|o| o.start_time)
+                .find(|t| *t >= at);
+            d.session.seek_practice(at);
+            d.run(2);
+            // Up to when the next object could be missed.
+            d.run_to(next.map_or(at + 300.0, |t| t.min(at + 300.0)));
+            assert_eq!(d.snapshot.hud.counts, [0; 4], "{at}");
+            assert!(d.session.log().events().is_empty(), "{at}");
+        }
+    }
+}
+
+/// Ahead near the end stops at the last object, and the end goes back to before the last notes.
+#[test]
+fn practice_at_the_end_does_not_go_round_nothing() {
+    let map = delayed(20_000.0);
+    let last = map.hit_objects.last().unwrap().end_time();
+    let mut d = practising(&map, 2_000.0);
+    for _ in 0..12 {
+        d.tap(79);
+        d.run(5);
+    }
+    assert!(d.snapshot.time < last + 100.0, "{}", d.snapshot.time);
+    d.run(1_100);
+    assert!(d.snapshot.time < last - 3_000.0, "{}", d.snapshot.time);
+}
+
+/// A seek during the skip's dip drops the dip and brings the music back.
+#[test]
+fn a_seek_during_the_skips_dip_brings_the_music_back() {
+    let map = delayed(29_000.0);
+    let mut d = practising(&map, 100.0);
+    d.tap(SPACE);
+    d.run(50);
+    assert!(d.snapshot.skip_dip_ns.is_some());
+    d.tap(79);
+    d.run(300);
+    assert_eq!(d.snapshot.skip_dip_ns, None);
+    assert!(d.snapshot.time < 10_000.0, "{}", d.snapshot.time);
+    let last_fade = d.track.adjustments.iter().rev().find_map(|a| match a {
+        TrackAdjustment::Fade { volume, .. } => Some(*volume),
+        _ => None,
+    });
+    assert_eq!(last_fade, Some(1.0));
+}
+
+/// A retry held in practice waits for its release, as in a play, and is no retry in the menu.
+#[test]
+fn a_held_retry_waits_in_practice() {
+    let map = delayed(20_000.0);
+    let mut d = practising(&map, 2_000.0);
+    d.run(1_000);
+    let down = [d.key(GRAVE, true)];
+    d.tick(&down);
+    d.run(400);
+    let held = d.snapshot.time;
+    d.run(200);
+    assert_eq!(d.snapshot.time, held);
+    assert!((held - 2_000.0).abs() < 60.0, "{held}");
+    let up = [d.key(GRAVE, false)];
+    d.tick(&up);
+    d.run(200);
+    assert!(d.snapshot.time > held + 100.0);
+    assert!(d.snapshot.practice.on);
+    // A seek with the key held waits for it too, and so does the end of practice.
+    let down = [d.key(GRAVE, true)];
+    d.tick(&down);
+    d.run(400);
+    d.tap(79);
+    d.run(50);
+    let held = d.snapshot.time;
+    d.run(200);
+    assert_eq!(d.snapshot.time, held);
+    let up = [d.key(GRAVE, false)];
+    d.tick(&up);
+    d.run(200);
+    assert!(d.snapshot.time > held + 100.0);
+    d.tap(ESCAPE);
+    assert_eq!(d.snapshot.menu.info.retries, 0);
+    d.tap(ESCAPE);
+    let down = [d.key(GRAVE, true)];
+    d.tick(&down);
+    d.run(400);
+    d.session.toggle_practice(d.now);
+    d.run(50);
+    let held = d.snapshot.time;
+    d.run(200);
+    assert_eq!((d.snapshot.time, d.snapshot.practice.on), (held, false));
+}
+
+/// A seek from the pause goes there and plays: no second action to go on.
+#[test]
+fn a_seek_on_the_pause_plays_from_there() {
+    let map = delayed(20_000.0);
+    let mut d = practising(&map, 2_000.0);
+    d.tap(ESCAPE);
+    assert_eq!(d.state(), PlayState::Paused);
+    d.tap(79);
+    d.run(50);
+    assert_eq!(d.state(), PlayState::Playing);
+    assert!(d.snapshot.time > 6_900.0 && !d.snapshot.menu.visible);
+}
+
+/// The practice's speed is times the mods'.
+#[test]
+fn the_practice_speed_is_on_top_of_the_mods() {
+    let map = delayed(20_000.0);
+    let mut d = Driver::new(&map, rate_mod("DT"));
+    d.session.set_practice_allowed(true);
+    d.run_to(2_000.0);
+    d.session.toggle_practice(d.now);
+    d.run(50);
+    for _ in 0..10 {
+        d.tap(78);
+    }
+    d.run(100);
+    let from = d.snapshot.time;
+    d.run(1_000);
+    let passed = d.snapshot.time - from;
+    assert!((passed - 750.0).abs() < 60.0, "{passed}");
 }
 
 /// With `gameplay.skip_breaks` the skip works in a break as in the intro, to a second before

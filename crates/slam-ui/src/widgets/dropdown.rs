@@ -77,6 +77,17 @@ pub struct DropdownLayout {
     max_height: f32,
     list_width: f32,
     compact: bool,
+    padded: Option<PaddedList>,
+}
+
+/// A list of its own: its left edge, row height, gap under the field and the padding round
+/// the rows, pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PaddedList {
+    x: f32,
+    pitch: f32,
+    gap: f32,
+    pad: f32,
 }
 
 impl DropdownLayout {
@@ -91,6 +102,7 @@ impl DropdownLayout {
             max_height: f32::INFINITY,
             list_width: bounds.width,
             compact: false,
+            padded: None,
         }
     }
 
@@ -108,8 +120,29 @@ impl DropdownLayout {
         self
     }
 
+    /// The open list as a card of its own: `width` wide from `x`, rows `pitch` high inside
+    /// `pad` of padding, `gap` under the field.
+    pub(crate) fn padded_list(
+        mut self,
+        x: f32,
+        width: f32,
+        pitch: f32,
+        gap: f32,
+        pad: f32,
+    ) -> Self {
+        self.list_width = width;
+        self.padded = Some(PaddedList { x, pitch, gap, pad });
+        self
+    }
+
+    fn padding(&self) -> f32 {
+        self.padded.map_or(0.0, |p| p.pad)
+    }
+
     fn option_pitch(&self) -> f32 {
-        if self.compact {
+        if let Some(padded) = self.padded {
+            padded.pitch
+        } else if self.compact {
             28.0 * self.scale
         } else {
             self.bounds.height
@@ -117,7 +150,13 @@ impl DropdownLayout {
     }
 
     fn field_gap(&self) -> f32 {
-        if self.compact { 5.0 * self.scale } else { 0.0 }
+        if let Some(padded) = self.padded {
+            padded.gap
+        } else if self.compact {
+            5.0 * self.scale
+        } else {
+            0.0
+        }
     }
 
     /// The layout whose list always opens below the box, as long as the window `height`
@@ -188,10 +227,11 @@ impl DropdownLayout {
         } else {
             0.0
         };
+        let pad = self.padding();
         Rect {
-            x: list.x + inset,
-            y: list.y + pitch * (index as f32 - self.first() as f32) + inset,
-            width: list.width - 2.0 * inset,
+            x: list.x + inset + pad,
+            y: list.y + pad + pitch * (index as f32 - self.first() as f32) + inset,
+            width: list.width - 2.0 * (inset + pad),
             height: (pitch - 2.0 * inset).max(0.0),
         }
     }
@@ -199,9 +239,11 @@ impl DropdownLayout {
     /// The whole open list.
     pub fn list(&self) -> Rect {
         let (visible, above) = self.fit();
-        let height = self.option_pitch() * visible as f32;
+        let height = self.option_pitch() * visible as f32 + 2.0 * self.padding();
         Rect {
-            x: self.bounds.x + self.bounds.width - self.list_width,
+            x: self
+                .padded
+                .map_or(self.bounds.x + self.bounds.width - self.list_width, |p| p.x),
             y: if above {
                 self.bounds.y - height - self.field_gap()
             } else {
@@ -217,7 +259,11 @@ impl DropdownLayout {
         if !self.list().contains(x, y) || self.option_pitch() <= 0.0 {
             return None;
         }
-        let slot = ((y - self.list().y) / self.option_pitch()) as usize;
+        let top = self.list().y + self.padding();
+        if y < top {
+            return None;
+        }
+        let slot = ((y - top) / self.option_pitch()) as usize;
         let index = self.first() + slot;
         (slot < self.visible() && index < self.count).then_some(index)
     }

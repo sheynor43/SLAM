@@ -1045,6 +1045,7 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         play_requested: None,
         reskin: Reskin::Idle,
         points: [1280.0, 720.0],
+        play_origin: [0.0; 2],
         input: PlayInput::new(&Settings::default()),
         beatmap_offsets: HashMap::new(),
         localizer: Arc::new(Localizer::builtin().unwrap()),
@@ -1059,6 +1060,7 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         ),
         effects: true,
         hold_ns: slam_play::hotkeys::HOLD_NS,
+        practice: true,
         restart_animation: true,
         // The reskin tests wait for the menu (ADR-0096); a play that takes it at once sets
         // this (ADR-0202).
@@ -3667,6 +3669,7 @@ fn presets_of(s: &ShellState) -> Vec<&str> {
 fn tile_centre(s: &ShellState, column: usize, index: usize) -> [f32; 2] {
     s.song_layout
         .mods
+        .arranged(s.song_select.mods().flow())
         .tile_rect(column, index, s.song_select.mods().flow())
         .expect("the tile is shown")
         .centre()
@@ -3695,6 +3698,7 @@ fn preset_click(
     let [x, y] = s
         .song_layout
         .mods
+        .arranged(s.song_select.mods().flow())
         .preset_rect(row, s.song_select.mods().flow())
         .expect("the row is shown")
         .centre();
@@ -3783,7 +3787,8 @@ fn the_preset_menu_edits_drops_the_skin_and_updates_the_mods() {
     let pick = |s: &mut ShellState, snap: &mut ShellSnapshot, n: u64, item: MenuItem| {
         preset_click(s, snap, n, 0, MouseButton::Right);
         let menu = song_view(snap).mods.menu.expect("the menu is open");
-        let [x, y] = s.song_layout.mods.menu_row(menu.at, item).centre();
+        let at_flow = s.song_layout.mods.arranged(s.song_select.mods().flow());
+        let [x, y] = at_flow.menu_row(menu.at, item).centre();
         s.tick(
             at(n),
             &[
@@ -4497,4 +4502,53 @@ fn the_left_button_coming_up_ends_a_drag_on_the_results() {
         results_input(ScreenInput::Release),
         Some(ResultsInput::PointerRelease)
     );
+}
+
+#[test]
+fn a_scores_mods_are_taken_with_the_speed_it_was_played_at() {
+    use slam_ui::song_select::ScoreMods;
+    let (mut s, mut snap, _producer) = in_song_select();
+    s.use_score_mods(ScoreMods::from_acronyms(["HD", "DT"]), Some(1.25));
+    s.tick(at(1), &[], &mut snap);
+    let mods = s.selected_mods.to_api();
+    let acronyms: Vec<_> = mods.iter().map(|m| m.acronym.as_str()).collect();
+    assert_eq!(acronyms, ["HD", "DT"]);
+    assert_eq!(
+        mods.iter()
+            .find(|m| m.acronym == "DT")
+            .map(|m| m.settings.len()),
+        Some(1)
+    );
+    // A score without mods clears the selection.
+    s.use_score_mods(ScoreMods::default(), Some(1.0));
+    assert!(s.selected_mods.to_api().is_empty());
+}
+
+#[test]
+fn the_practice_key_and_setting_reach_the_running_play() {
+    const KEY_F6: u16 = 63;
+    let mut fixture = host("practice", true);
+    let (mut s, mut snap) = listing(&fixture);
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    let now = advance_until(&mut fixture, &mut s, SETTLE_NS + 1, |_, s| s.playing());
+    let practising =
+        |fixture: &HostFixture| fixture.host.game.as_ref().unwrap().session.is_practising();
+
+    // The window's keys ask the host for it, once.
+    s.watch_hotkeys(&[key(KEY_F6)], now);
+    assert!(s.take_practice_toggle());
+    assert!(!s.take_practice_toggle());
+
+    // Switched off in the settings, the key starts nothing, at once.
+    let mut settings = Settings::default();
+    settings.gameplay.practice = false;
+    fixture.host.apply_settings(&settings, false);
+    fixture.host.toggle_practice(now);
+    assert!(!practising(&fixture));
+    settings.gameplay.practice = true;
+    fixture.host.apply_settings(&settings, false);
+    fixture.host.toggle_practice(now);
+    assert!(practising(&fixture));
+    fixture.host.toggle_practice(now);
+    assert!(!practising(&fixture));
 }
