@@ -82,15 +82,12 @@ pub enum HintLabel {
     Close,
     Back,
     Clear,
-    Mods,
-    Random,
-    Options,
     Misses,
     Preview,
 }
 
 impl HintLabel {
-    pub const ALL: [HintLabel; 13] = [
+    pub const ALL: [HintLabel; 10] = [
         HintLabel::Play,
         HintLabel::Select,
         HintLabel::Settings,
@@ -99,9 +96,6 @@ impl HintLabel {
         HintLabel::Close,
         HintLabel::Back,
         HintLabel::Clear,
-        HintLabel::Mods,
-        HintLabel::Random,
-        HintLabel::Options,
         HintLabel::Misses,
         HintLabel::Preview,
     ];
@@ -117,9 +111,6 @@ impl HintLabel {
             HintLabel::Close => "key-hint-close",
             HintLabel::Back => "key-hint-back",
             HintLabel::Clear => "key-hint-clear",
-            HintLabel::Mods => "key-hint-mods",
-            HintLabel::Random => "key-hint-random",
-            HintLabel::Options => "key-hint-options",
             HintLabel::Misses => "key-hint-misses",
             HintLabel::Preview => "key-hint-preview",
         }
@@ -169,20 +160,9 @@ impl HintContext {
                 (Settings, L::Settings),
                 (Named("Esc"), L::Close),
             ],
-            HintContext::SongSelect => &[
-                (Named("Enter"), L::Play),
-                (Named("Esc"), L::Back),
-                (Named("F1"), L::Mods),
-                (Named("F2"), L::Random),
-                (Named("F3"), L::Options),
-            ],
-            HintContext::SongSearch => &[
-                (Named("Enter"), L::Play),
-                (Named("Esc"), L::Clear),
-                (Named("F1"), L::Mods),
-                (Named("F2"), L::Random),
-                (Named("F3"), L::Options),
-            ],
+            // The footer's buttons show their own keys.
+            HintContext::SongSelect => &[(Named("Enter"), L::Play), (Named("Esc"), L::Back)],
+            HintContext::SongSearch => &[(Named("Enter"), L::Play), (Named("Esc"), L::Clear)],
             // The retry button shows its own key.
             HintContext::Results => &[(Named("Esc"), L::Back)],
             HintContext::ResultsMisses => &[
