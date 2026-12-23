@@ -1474,6 +1474,7 @@ impl ShellState {
         self.refresh_updates();
         self.refresh_latency();
         self.refresh_offset_device();
+        self.refresh_sounds();
     }
 
     fn open_data_folder(&self) {
@@ -5900,7 +5901,7 @@ impl PlayHost {
         let at = state.ui_sounds.at();
         let skin = state.menu_skin().cloned();
         self.ui_sounds
-            .follow(now_ns, &state.live_settings().audio, skin.as_ref());
+            .follow(&state.live_settings().audio, skin.as_ref());
         self.ui_sounds
             .play(now_ns, noted, at, &mut self.audio.mixer);
         self.sounds_page(state);

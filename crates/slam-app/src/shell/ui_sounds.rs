@@ -5,7 +5,6 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
 
 use slam_audio::{MixerHandle, Sample, VoiceGroup, VoiceParams};
 
@@ -69,11 +68,10 @@ impl UiSoundQueue {
     }
 }
 
-/// How long a sample replaced stays alive before it goes to be freed: voices playing it
-/// end, and the mixer hands its references back, before the last reference leaves.
-const RETIRE_NS: u64 = 3_000_000_000;
-/// Replaced samples waiting for [`RETIRE_NS`].
+/// Replaced samples waiting until the voices playing them end.
 const RETIRING: usize = 4 * SOUNDS;
+/// Room for the work under way: a job and an answer a sound, files, samples to free.
+const QUEUE: usize = 4 * SOUNDS;
 /// Samples are kept this many times as loud and played at the inverse gain: the room for a
 /// volume above 100 %, as a voice's gain ends at 1 (ADR-0255).
 const HEADROOM: f32 = 2.0;
@@ -112,8 +110,9 @@ enum Done {
     Prepared {
         index: usize,
         want: Want,
-        /// `None`: the skin lacks it or the file cannot be read.
         sample: Option<Arc<Sample>>,
+        /// The skin lacks it or the file cannot be read: `sample` is SLAM's own.
+        missing: bool,
         /// Length of the whole sound before any cut, in seconds.
         seconds: f32,
     },
@@ -139,7 +138,15 @@ struct Slot {
     /// What `sample` was made for.
     made: Option<Want>,
     sample: Option<Arc<Sample>>,
+    missing: bool,
     seconds: f32,
+}
+
+impl Slot {
+    /// Whether the sample is the one the settings ask for.
+    fn is_ready(&self) -> bool {
+        self.want.is_none() || self.want == self.made
+    }
 }
 
 /// Plays the noted sounds on the mixer. The thread `slam-menu-sounds` reads, renders and
@@ -155,9 +162,11 @@ pub struct UiSoundPlayer {
     skin: Option<Arc<Path>>,
     /// Where the player's files are.
     folder: Option<PathBuf>,
-    jobs: Sender<Job>,
-    done: Receiver<Done>,
-    retiring: [Option<(u64, Arc<Sample>)>; RETIRING],
+    jobs: rtrb::Producer<Job>,
+    done: rtrb::Consumer<Done>,
+    /// Woken after a job is queued.
+    worker: Option<std::thread::Thread>,
+    retiring: [Option<Arc<Sample>>; RETIRING],
     last_ns: [Option<u64>; SOUNDS],
     /// Files copied, for the settings page to take.
     imported: Vec<(usize, Result<String, String>)>,
@@ -169,20 +178,20 @@ impl UiSoundPlayer {
     /// SLAM's own sounds at the output's `rate`; the mixer plays them at any other. The
     /// player's files are kept in `folder`.
     pub fn new(rate: u32, folder: Option<PathBuf>) -> UiSoundPlayer {
-        let (jobs, jobs_rx) = channel();
-        let (done_tx, done) = channel();
+        let (jobs, jobs_rx) = rtrb::RingBuffer::new(QUEUE);
+        let (done_tx, done) = rtrb::RingBuffer::new(QUEUE);
         let worker = Worker {
             rate,
             folder: folder.clone(),
             skin: None,
         };
         // Without its thread the sounds are SLAM's own as they come.
-        if let Err(e) = std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("slam-menu-sounds".to_owned())
-            .spawn(move || worker.run(&jobs_rx, &done_tx))
-        {
-            tracing::warn!("menu sounds: cannot start the thread: {e}");
-        }
+            .spawn(move || worker.run(jobs_rx, done_tx))
+            .inspect_err(|e| tracing::warn!("menu sounds: cannot start the thread: {e}"))
+            .ok()
+            .map(|handle| handle.thread().clone());
         let own = MenuSound::ALL.map(|sound| cut(&own_sound(sound, rate)?, 100));
         UiSoundPlayer {
             own_seconds: std::array::from_fn(|i| own[i].as_ref().map_or(0.0, |s| seconds(s))),
@@ -194,6 +203,7 @@ impl UiSoundPlayer {
             folder,
             jobs,
             done,
+            worker,
             retiring: [const { None }; RETIRING],
             last_ns: [None; SOUNDS],
             imported: Vec::new(),
@@ -203,13 +213,14 @@ impl UiSoundPlayer {
 
     /// Follows the settings `audio` and the skin folder `skin`, takes what the thread made
     /// and asks for what is missing. Allocates only when they change.
-    pub fn follow(&mut self, now_ns: u64, audio: &Audio, skin: Option<&Arc<Path>>) {
-        self.retire(now_ns);
-        while let Ok(done) = self.done.try_recv() {
+    pub fn follow(&mut self, audio: &Audio, skin: Option<&Arc<Path>>) {
+        self.retire();
+        while let Ok(done) = self.done.pop() {
             if let Done::Prepared {
                 index,
                 want,
                 sample,
+                missing,
                 seconds,
             } = done
             {
@@ -217,10 +228,23 @@ impl UiSoundPlayer {
                 slot.busy = false;
                 slot.made = Some(want);
                 slot.seconds = seconds;
+                slot.missing = missing;
                 let old = std::mem::replace(&mut slot.sample, sample);
                 self.changed = true;
-                self.put_away(now_ns, old);
+                self.put_away(old);
             } else if let Done::Imported(index, name) = done {
+                // A file that was missing may be there now, under the name it had.
+                for slot in &mut self.slots {
+                    if matches!(
+                        &slot.made,
+                        Some(Want {
+                            origin: Origin::File(_),
+                            ..
+                        })
+                    ) {
+                        slot.made = None;
+                    }
+                }
                 self.imported.push((index, name));
             }
         }
@@ -238,11 +262,17 @@ impl UiSoundPlayer {
                 self.slots[i].want = self.want(i);
             }
         }
+        let mut wake = false;
         for (i, slot) in self.slots.iter_mut().enumerate() {
             if !slot.busy && slot.want.is_some() && slot.want != slot.made {
                 let want = slot.want.clone().expect("checked above");
-                slot.busy = self.jobs.send(Job::Prepare(i, want)).is_ok();
+                // A full queue asks again on the next tick.
+                slot.busy = self.jobs.push(Job::Prepare(i, want)).is_ok();
+                wake |= slot.busy;
             }
+        }
+        if wake {
+            self.wake();
         }
     }
 
@@ -276,11 +306,10 @@ impl UiSoundPlayer {
     pub fn status(&self) -> [SoundStatus; SOUNDS] {
         std::array::from_fn(|i| {
             let slot = &self.slots[i];
-            let ready = slot.want.is_some() && slot.want == slot.made;
+            let ready = slot.want.is_some() && slot.is_ready();
             let asks_file = self.how[i].source == Some(SoundSource::File);
             SoundStatus {
-                missing: (ready && slot.sample.is_none())
-                    || (asks_file && self.how[i].file.is_none()),
+                missing: (ready && slot.missing) || (asks_file && self.how[i].file.is_none()),
                 seconds: match &slot.want {
                     None => self.own_seconds[i],
                     Some(_) if ready => slot.seconds,
@@ -293,7 +322,10 @@ impl UiSoundPlayer {
     /// Copies `path` into the sounds folder for sound `index`; the answer comes out of
     /// [`Self::take_imported`].
     pub fn import(&mut self, index: usize, path: PathBuf) {
-        let _ = self.jobs.send(Job::Import(index, path));
+        if self.jobs.push(Job::Import(index, path)).is_err() {
+            tracing::warn!("menu sound: too much work under way, the file is not taken");
+        }
+        self.wake();
     }
 
     /// The sound a file was copied for and the copy's name, or why it was not.
@@ -301,27 +333,45 @@ impl UiSoundPlayer {
         self.imported.pop()
     }
 
-    /// Keeps `old` until voices playing it have ended.
-    fn put_away(&mut self, now_ns: u64, old: Option<Arc<Sample>>) {
+    fn wake(&self) {
+        if let Some(worker) = &self.worker {
+            worker.unpark();
+        }
+    }
+
+    /// Whether sound `i` is ready to be heard as its settings say.
+    pub fn is_ready(&self, i: usize) -> bool {
+        self.slots.get(i).is_none_or(Slot::is_ready)
+    }
+
+    /// Keeps `old` until the voices playing it have ended.
+    fn put_away(&mut self, old: Option<Arc<Sample>>) {
         let Some(old) = old else {
             return;
         };
         match self.retiring.iter_mut().find(|slot| slot.is_none()) {
-            Some(slot) => *slot = Some((now_ns + RETIRE_NS, old)),
-            None => {
-                let _ = self.jobs.send(Job::Free(old));
-            }
+            Some(slot) => *slot = Some(old),
+            // Never freed on the update thread: with every place taken it is let go.
+            None => std::mem::forget(old),
         }
     }
 
-    /// Hands samples old enough to the thread to free.
-    fn retire(&mut self, now_ns: u64) {
+    /// Hands samples no voice holds any more to the thread to free.
+    fn retire(&mut self) {
+        let mut wake = false;
         for slot in &mut self.retiring {
-            if slot.as_ref().is_some_and(|(at, _)| now_ns >= *at)
-                && let Some((_, sample)) = slot.take()
+            if slot.as_ref().is_some_and(|s| Arc::strong_count(s) == 1)
+                && let Some(sample) = slot.take()
             {
-                let _ = self.jobs.send(Job::Free(sample));
+                match self.jobs.push(Job::Free(sample)) {
+                    Ok(()) => wake = true,
+                    Err(rtrb::PushError::Full(Job::Free(sample))) => *slot = Some(sample),
+                    Err(_) => {}
+                }
             }
+        }
+        if wake {
+            self.wake();
         }
     }
 
@@ -424,40 +474,52 @@ struct Worker {
 }
 
 impl Worker {
-    fn run(mut self, jobs: &Receiver<Job>, done: &Sender<Done>) {
-        while let Ok(job) = jobs.recv() {
-            let answer = match job {
+    fn run(mut self, mut jobs: rtrb::Consumer<Job>, mut done: rtrb::Producer<Done>) {
+        loop {
+            let Ok(job) = jobs.pop() else {
+                if jobs.is_abandoned() {
+                    return;
+                }
+                std::thread::park_timeout(std::time::Duration::from_millis(500));
+                continue;
+            };
+            let mut answer = match job {
                 Job::Free(sample) => {
                     drop(sample);
                     continue;
                 }
-                Job::Prepare(index, want) => {
-                    let (sample, seconds) = self.prepare(MenuSound::ALL[index], &want);
-                    Done::Prepared {
-                        index,
-                        want,
-                        sample,
-                        seconds,
-                    }
-                }
+                Job::Prepare(index, want) => self.prepare(index, want),
                 Job::Import(index, path) => Done::Imported(index, self.import(&path)),
             };
-            if done.send(answer).is_err() {
-                return;
+            while let Err(rtrb::PushError::Full(back)) = done.push(answer) {
+                if done.is_abandoned() {
+                    return;
+                }
+                answer = back;
+                std::thread::sleep(std::time::Duration::from_millis(5));
             }
         }
     }
 
-    fn prepare(&mut self, sound: MenuSound, want: &Want) -> (Option<Arc<Sample>>, f32) {
-        let whole = match &want.origin {
+    fn prepare(&mut self, index: usize, want: Want) -> Done {
+        let sound = MenuSound::ALL[index];
+        let asked = match &want.origin {
             Origin::Slam => own_sound(sound, self.rate),
             Origin::File(path) => read_sound(path, self.rate)
                 .inspect_err(|e| tracing::warn!("menu sound {}: {e}", path.display()))
                 .ok(),
             Origin::Skin(dir) => self.skin_sound(dir, sound),
         };
-        let length = whole.as_ref().map_or(0.0, seconds);
-        (whole.and_then(|s| cut(&s, want.length)), length)
+        let missing = asked.is_none();
+        // What its source lacks is SLAM's own (ADR-0120), cut as asked too.
+        let whole = asked.or_else(|| own_sound(sound, self.rate));
+        Done::Prepared {
+            index,
+            seconds: whole.as_ref().map_or(0.0, seconds),
+            sample: whole.and_then(|s| cut(&s, want.length)),
+            missing,
+            want,
+        }
     }
 
     /// The sound of the skin `dir` for `sound`, by its names in lookup order; `None` where
@@ -585,7 +647,7 @@ mod tests {
     /// Follows `audio` until the thread has answered everything.
     fn settle(player: &mut UiSoundPlayer, audio: &Audio, skin: Option<&Arc<Path>>) {
         for _ in 0..500 {
-            player.follow(0, audio, skin);
+            player.follow(audio, skin);
             if player
                 .slots
                 .iter()
@@ -601,7 +663,7 @@ mod tests {
     #[test]
     fn sounds_as_they_come_need_no_work() {
         let mut player = UiSoundPlayer::new(48_000, None);
-        player.follow(0, &Audio::default(), None);
+        player.follow(&Audio::default(), None);
         assert!(player.own.iter().all(Option::is_some));
         assert!(player.slots.iter().all(|s| s.want.is_none() && !s.busy));
         assert!(
@@ -626,9 +688,11 @@ mod tests {
         // One sound stays SLAM's own whatever the rest do.
         audio.edit_sound("slider-step", |s| s.source = Some(SoundSource::Slam));
         settle(&mut player, &audio, Some(&dir));
-        let has = |sound: MenuSound| player.slots[sound.index()].sample.is_some();
-        assert!(has(MenuSound::Back) && has(MenuSound::Hover));
-        assert!(!has(MenuSound::Enter) && !has(MenuSound::SliderStep));
+        // What the skin lacks is SLAM's own; the sound set apart needs no work at all.
+        let slot = |sound: MenuSound| &player.slots[sound.index()];
+        assert!(slot(MenuSound::Back).sample.is_some() && !slot(MenuSound::Back).missing);
+        assert!(slot(MenuSound::Enter).sample.is_some() && slot(MenuSound::Enter).missing);
+        assert!(slot(MenuSound::SliderStep).want.is_none());
         let status = player.status();
         assert!(status[MenuSound::Enter.index()].missing);
         assert!(!status[MenuSound::Back.index()].missing);
@@ -645,7 +709,7 @@ mod tests {
             std::fs::write(&path, bytes).unwrap();
             player.import(MenuSound::Click.index(), path);
             for _ in 0..500 {
-                player.follow(0, &Audio::default(), None);
+                player.follow(&Audio::default(), None);
                 if let Some((index, answer)) = player.take_imported() {
                     assert_eq!(index, MenuSound::Click.index());
                     return answer;
@@ -674,6 +738,23 @@ mod tests {
         audio.edit_sound("click", |s| s.file = Some("gone.wav".to_owned()));
         settle(&mut player, &audio, None);
         assert!(player.status()[MenuSound::Click.index()].missing);
+        let slot = &player.slots[MenuSound::Click.index()];
+        let own = player.own_seconds[MenuSound::Click.index()];
+        // Cut as asked, though the file is gone.
+        assert!((seconds(slot.sample.as_ref().unwrap()) / own - 0.5).abs() < 0.02);
+        // Chosen again, it is back under the same name.
+        let path = from.0.join("gone.wav");
+        std::fs::write(&path, wav(4_410)).unwrap();
+        player.import(MenuSound::Click.index(), path);
+        for _ in 0..500 {
+            settle(&mut player, &audio, None);
+            if player.take_imported().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        settle(&mut player, &audio, None);
+        assert!(!player.status()[MenuSound::Click.index()].missing);
     }
 
     #[test]
@@ -688,9 +769,16 @@ mod tests {
             let made = seconds(player.slots[i].sample.as_ref().unwrap());
             assert!((made / own - length as f32).abs() < 0.02, "{length} {made}");
         }
-        assert!(player.retiring.iter().any(Option::is_some));
-        player.follow(RETIRE_NS, &audio, None);
-        assert!(player.retiring.iter().all(Option::is_none));
+        // The one replaced stays while a voice holds it.
+        let held = player.slots[i].sample.clone().unwrap();
+        audio.edit_sound("enter", |s| s.length = 0.25);
+        settle(&mut player, &audio, None);
+        player.follow(&audio, None);
+        let kept = |p: &UiSoundPlayer| p.retiring.iter().flatten().count();
+        assert_eq!(kept(&player), 1);
+        drop(held);
+        player.follow(&audio, None);
+        assert_eq!(kept(&player), 0);
     }
 
     #[test]

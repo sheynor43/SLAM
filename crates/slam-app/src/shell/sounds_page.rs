@@ -316,6 +316,8 @@ pub(super) struct SoundsPage {
     /// For the host: a sound to play, a file to copy.
     preview: Option<MenuSound>,
     import: Option<(MenuSound, PathBuf)>,
+    /// The common source the summaries were written for.
+    source: MenuSounds,
     /// The last file was not taken: a notice tells it.
     refused: bool,
 }
@@ -328,6 +330,7 @@ impl Default for SoundsPage {
             picking: None,
             preview: None,
             import: None,
+            source: MenuSounds::default(),
             refused: false,
         }
     }
@@ -551,6 +554,12 @@ impl ShellState {
 
     /// Takes a file chosen in the dialog.
     pub(super) fn tick_sounds_page(&mut self, now_ns: u64) {
+        // The common source stands in every sound's summary.
+        let source = self.live_settings().audio.menu_sounds;
+        if self.sounds.source != source {
+            self.sounds.source = source;
+            self.refresh_sounds();
+        }
         if std::mem::take(&mut self.sounds.refused) {
             self.show_notice(crate::import::TOAST_SOUND_REFUSED, now_ns);
         }
@@ -624,6 +633,14 @@ fn summary(
 impl PlayHost {
     /// Hands the page what the sounds are and does what it asked for.
     pub(super) fn sounds_page(&mut self, state: &mut ShellState) {
+        // Before the files just taken, whose settings the player follows from the next tick:
+        // a sound is heard as it is now, never as it was.
+        if let Some(sound) = state.sounds.preview
+            && self.ui_sounds.is_ready(sound.index())
+        {
+            state.sounds.preview = None;
+            self.ui_sounds.preview(sound.index(), &mut self.audio.mixer);
+        }
         if let Some((sound, path)) = state.sounds.import.take() {
             self.ui_sounds.import(sound.index(), path);
         }
@@ -642,13 +659,6 @@ impl PlayHost {
                 state.sounds.status = status;
                 state.refresh_sounds();
             }
-        }
-        // A file just taken is heard once it is ready.
-        if let Some(sound) = state.sounds.preview
-            && state.sounds.status[sound.index()].seconds > 0.0
-        {
-            state.sounds.preview = None;
-            self.ui_sounds.preview(sound.index(), &mut self.audio.mixer);
         }
     }
 }

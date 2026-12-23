@@ -1944,11 +1944,11 @@ fn read_sounds(cx: &mut Ctx, value: Value, out: &mut Audio) {
             }
         }
         cx.opt(&mut table, &section, "file", &mut sound.file);
-        // A name in the sounds folder, never a path out of it.
+        // A name in the sounds folder, never a path out of it (nor `C:name` on Windows).
         if sound
             .file
             .as_ref()
-            .is_some_and(|f| f.is_empty() || f.contains(['/', '\\']) || f == "..")
+            .is_some_and(|f| f.is_empty() || f.contains(['/', '\\', ':']) || f == "..")
         {
             cx.warn(format!("{section}.file: not a file name, ignoring it"));
             sound.file = None;

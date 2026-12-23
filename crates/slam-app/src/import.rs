@@ -936,12 +936,12 @@ pub(crate) mod tests {
 
     #[test]
     fn every_variant_has_toast_keys() {
-        assert_eq!(toast_keys().len(), 27);
+        assert_eq!(toast_keys().len(), 28);
         assert_eq!(usize::from(TOAST_SKIN), 14);
         assert_eq!(usize::from(TOAST_ASSOC_FAILED), 18);
         assert_eq!(usize::from(TOAST_SKIN_FAILED), 24);
         assert_eq!(usize::from(TOAST_PRESET_SKIN), 25);
-        assert_eq!(usize::from(TOAST_PRESET_EXISTS), toast_keys().len() - 1);
+        assert_eq!(usize::from(TOAST_SOUND_REFUSED), toast_keys().len() - 1);
         assert_eq!(usize::from(TOAST_SCREENSHOT_UNSUPPORTED), 21);
         assert_eq!(
             toast_keys()[usize::from(TOAST_SKIN_EXPORTED)].0,

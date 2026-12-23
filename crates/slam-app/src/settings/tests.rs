@@ -3207,6 +3207,7 @@ fn bad_sound_settings_warn_and_take_the_default() {
 [audio.sounds]
 harp = { on = false }
 click = { source = "radio", volume = 9.0, file = "../../secret.wav" }
+erase = { file = "C:drum.wav" }
 hover = { on = false, colour = 3 }
 back = 7
 "#,
@@ -3219,6 +3220,7 @@ back = 7
         "click.source",
         "click.volume",
         "click.file",
+        "erase.file",
         "colour",
         "back",
     ] {
