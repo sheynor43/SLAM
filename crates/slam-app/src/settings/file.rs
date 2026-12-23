@@ -18,10 +18,11 @@ use toml::{Table, Value};
 
 use super::keys;
 use super::model::{
-    BindingEntry, BreakDisplay, Combo, DrawRate, FpsScreens, General, HitsoundDelay, InputSettings,
-    KeyOverlayAnimation, KeySlot, MenuBackground, MenuSounds, PauseMenuStyle, RendererChoice,
-    Settings, ThumbnailStyle, Thumbnails, Timing, ToolbarSlot, Window, corner_from_name,
-    parse_size, pinned_style_from_name, toolbar_style_from_name, window_mode_from_name,
+    Audio, BindingEntry, BreakDisplay, Combo, DrawRate, FpsScreens, General, HitsoundDelay,
+    InputSettings, KeyOverlayAnimation, KeySlot, MenuBackground, MenuSounds, PauseMenuStyle,
+    RendererChoice, Settings, SoundSettings, SoundSource, ThumbnailStyle, Thumbnails, Timing,
+    ToolbarSlot, Window, corner_from_name, parse_size, pinned_style_from_name,
+    toolbar_style_from_name, window_mode_from_name,
 };
 
 /// The share of the room the pill stood at when it was in the middle (before ADR-0235), and
@@ -961,6 +962,16 @@ fn from_table(mut table: Table) -> Loaded {
             )),
         }
     }
+    cx.float(
+        &mut audio,
+        "audio",
+        "menu_sounds_volume",
+        &mut settings.audio.menu_sounds_volume,
+        0.0..=1.0,
+    );
+    if let Some(sounds) = audio.remove("sounds") {
+        read_sounds(&mut cx, sounds, &mut settings.audio);
+    }
     cx.unknown(&audio, "audio");
 
     let mut timing = cx.section(&mut table, "timing");
@@ -1895,6 +1906,65 @@ pub fn load_or_create(path: &Path) -> Loaded {
         tracing::warn!("settings: cannot write {}: {e}", path.display());
     }
     loaded
+}
+
+/// Reads `audio.sounds`: a sound's name to how it plays (ADR-0255). Unknown sounds are
+/// skipped with a warning, bad values take the default.
+fn read_sounds(cx: &mut Ctx, value: Value, out: &mut Audio) {
+    let Value::Table(sounds) = value else {
+        cx.warn(format!(
+            "audio.sounds: expected a table, got {}",
+            value.type_str()
+        ));
+        return;
+    };
+    for (name, value) in sounds {
+        let section = format!("audio.sounds.{name}");
+        if crate::menu_sounds::MenuSound::from_name(&name).is_none() {
+            cx.warn(format!("{section}: unknown sound, skipped"));
+            continue;
+        }
+        let Value::Table(mut table) = value else {
+            cx.warn(format!(
+                "{section}: expected a table, got {}, skipped",
+                value.type_str()
+            ));
+            continue;
+        };
+        let mut sound = SoundSettings::default();
+        cx.field(&mut table, &section, "on", &mut sound.on, |_| Ok(()));
+        let mut source: Option<String> = None;
+        cx.opt(&mut table, &section, "source", &mut source);
+        if let Some(source) = source {
+            sound.source = SoundSource::from_name(&source);
+            if sound.source.is_none() {
+                cx.warn(format!(
+                    "{section}.source: unknown value \"{source}\", using the default"
+                ));
+            }
+        }
+        cx.opt(&mut table, &section, "file", &mut sound.file);
+        // A name in the sounds folder, never a path out of it.
+        if sound
+            .file
+            .as_ref()
+            .is_some_and(|f| f.is_empty() || f.contains(['/', '\\']) || f == "..")
+        {
+            cx.warn(format!("{section}.file: not a file name, ignoring it"));
+            sound.file = None;
+        }
+        for (key, value, range) in [
+            ("volume", &mut sound.volume, SoundSettings::VOLUME_RANGE),
+            ("pitch", &mut sound.pitch, SoundSettings::PITCH_RANGE),
+            ("length", &mut sound.length, SoundSettings::LENGTH_RANGE),
+        ] {
+            cx.float(&mut table, &section, key, value, range);
+        }
+        cx.unknown(&table, &section);
+        if sound != SoundSettings::default() {
+            out.sounds.insert(name, sound);
+        }
+    }
 }
 
 /// Reads `timing.device_offsets`: device key to milliseconds. An entry that is not a number

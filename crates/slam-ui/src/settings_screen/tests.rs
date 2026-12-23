@@ -1713,7 +1713,7 @@ fn the_feedback_icon_is_the_last_one() {
 
 #[test]
 fn ten_sections_have_ten_tabs_and_icons() {
-    assert_eq!((MAX_SECTIONS, icons::ICONS), (13, 10));
+    assert_eq!((MAX_SECTIONS, icons::ICONS), (14, 10));
     let rows: Vec<RowSpec> = (0..10).map(|i| toggle(i, false)).collect();
     let s = SettingsScreen::new(&rows, 10);
     assert_eq!(s.sections(), 10);

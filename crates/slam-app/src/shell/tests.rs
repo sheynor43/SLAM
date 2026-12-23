@@ -596,7 +596,7 @@ fn the_pointer_is_followed_under_the_play() {
     assert_eq!(s.cursor, [12.0, 34.0]);
 }
 
-fn results_data(id: u64) -> ResultsData {
+pub(super) fn results_data(id: u64) -> ResultsData {
     ResultsData {
         id,
         title: "artist - title [Hard]".to_owned(),
@@ -951,7 +951,7 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         music_at: None,
         player_ms: 0.0,
         preview_speed: None,
-        ui_sounds: ui_sounds::UiSoundPlayer::new(SAMPLE_RATE),
+        ui_sounds: ui_sounds::UiSoundPlayer::new(SAMPLE_RATE, None),
         loader,
         scenes: scene_tx,
         previews: preview_tx,
@@ -1214,9 +1214,11 @@ fn without_its_sound_the_intro_plays_nothing() {
     let plays = fixture.host.audio.mixer.queued_plays();
     s.tick(0, &[], &mut snap);
     fixture.host.advance(1, &mut s);
+    assert_eq!(fixture.host.audio.mixer.queued_plays(), plays);
     s.tick(2, &[key(KEY_ENTER)], &mut snap);
     fixture.host.advance(3, &mut s);
-    assert_eq!(fixture.host.audio.mixer.queued_plays(), plays);
+    // The press that skips it is heard, as any other (ADR-0254).
+    assert_eq!(fixture.host.audio.mixer.queued_plays(), plays + 1);
     assert_eq!(fixture.host.intro_voice, VoiceId::NONE);
 }
 
@@ -2899,7 +2901,7 @@ fn going_in_and_out_of_screens_and_moving_the_selection_make_sounds() {
     };
     let (mut s, mut snap, _producer) = in_song_select();
     // Coming in from the menu was noted on the way.
-    assert_eq!(s.ui_seen.0, 2);
+    assert_eq!(s.ui_seen.depth, 2);
     let _ = s.take_ui_sounds();
     let t = at_ms(1);
     s.tick(t, &[key(KEY_ESCAPE)], &mut snap);
@@ -3395,10 +3397,10 @@ fn the_play_menu_cues_become_menu_sounds() {
         confirm: true,
         click: true,
     });
+    // One action, one sound (ADR-0254).
     let noted = s.take_ui_sounds();
-    for sound in [MenuSound::Hover, MenuSound::Enter, MenuSound::Click] {
-        assert!(noted[at(sound)], "{sound:?}: {noted:?}");
-    }
+    assert_eq!(noted.iter().filter(|n| **n).count(), 1);
+    assert!(noted[at(MenuSound::Enter)]);
     // Leaving the play sounds `menuback` itself: the menu never asks for it.
     assert!(!noted[at(MenuSound::Back)]);
     s.note_menu_cues(MenuCues {

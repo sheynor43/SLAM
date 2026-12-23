@@ -111,6 +111,8 @@ pub(crate) mod mod_settings;
 pub mod next_track;
 pub mod queue;
 mod scale_motion;
+mod sound_watch;
+mod sounds_page;
 mod ui_sounds;
 use menu_music::{MenuMusic, Picked, Want};
 use next_track::{NextTrack, PlayerCommand};
@@ -819,17 +821,12 @@ pub struct ShellState {
     presets_due: bool,
     /// Interface sounds noted this tick (ADR-0120).
     ui_sounds: ui_sounds::UiSoundQueue,
-    /// Whether the mod select overlay was open at the last tick.
-    ui_mods_open: bool,
-    /// What the sounds compare with: stack depth, menu item, song select selection,
-    /// settings panel open and its focus, as of the last tick.
-    ui_seen: (
-        usize,
-        slam_ui::menu::MenuItem,
-        Option<(u64, u64)>,
-        bool,
-        usize,
-    ),
+    /// What the sounds compare with, as of the last tick.
+    ui_seen: sound_watch::Seen,
+    /// The page of the interface sounds (ADR-0255).
+    sounds: sounds_page::SoundsPage,
+    /// Play of the main menu was acted on this tick.
+    ui_play_pressed: bool,
     /// Characters in the song select's search and the settings' search at the last tick,
     /// for the typing sounds (ADR-0167).
     ui_typed: (usize, usize),
@@ -1037,8 +1034,9 @@ impl ShellState {
             skin_rename_of: None,
             presets_due: false,
             ui_sounds: ui_sounds::UiSoundQueue::default(),
-            ui_mods_open: false,
-            ui_seen: (1, slam_ui::menu::MenuItem::ALL[0], None, false, 0),
+            ui_seen: sound_watch::Seen::default(),
+            sounds: sounds_page::SoundsPage::default(),
+            ui_play_pressed: false,
             ui_typed: (0, 0),
             backgrounds: None,
             thumbnails: None,
@@ -1087,6 +1085,9 @@ impl ShellState {
         }
         if let InputKind::Key { down: true, .. } | InputKind::MouseButton { down: true, .. } = kind
         {
+            if !intro.is_skipped() {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+            }
             intro.skip(now_ns);
             self.intro_events.skipped |= intro.is_skipped();
         }
@@ -1350,7 +1351,8 @@ impl ShellState {
     }
 
     /// Asks the draw thread for a screenshot of its next frame (ADR-0206).
-    fn request_screenshot(&self) {
+    fn request_screenshot(&mut self) {
+        self.ui_sounds.push(crate::menu_sounds::MenuSound::Shutter);
         let general = &self.editing.as_ref().unwrap_or(&self.settings).general;
         let encoding = crate::screenshots::Encoding {
             format: general.screenshot_format,
@@ -2568,6 +2570,7 @@ impl ShellState {
         self.refresh_key_page();
         self.refresh_latency();
         self.refresh_offset_device();
+        self.refresh_sounds();
         self.device_list_request = true;
     }
 
@@ -2779,11 +2782,16 @@ impl ShellState {
                     .toast
                     .release_gesture(x, y, &layout, now_ns, &self.theme)
                 {
-                    ToastRelease::Click => self.answer_notice(self.notifications.toast_id, true),
-                    ToastRelease::Dismiss => self
-                        .notifications
-                        .history
-                        .remove(self.notifications.toast_id),
+                    ToastRelease::Click => {
+                        self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                        self.answer_notice(self.notifications.toast_id, true);
+                    }
+                    ToastRelease::Dismiss => {
+                        self.ui_sounds.push(crate::menu_sounds::MenuSound::Close);
+                        self.notifications
+                            .history
+                            .remove(self.notifications.toast_id);
+                    }
                     ToastRelease::Consumed => {}
                     ToastRelease::None => return false,
                 }
@@ -2907,6 +2915,12 @@ impl ShellState {
             if levels[meter] == before[meter] {
                 continue;
             }
+            if !matches!(self.stack.top(), AppScreen::Play(_)) {
+                self.ui_sounds.push_at(
+                    crate::menu_sounds::MenuSound::SliderStep,
+                    levels[meter] as f32,
+                );
+            }
             *level(&mut self.settings.audio, meter) = levels[meter];
             if let Some(editing) = &mut self.editing {
                 *level(&mut editing.audio, meter) = levels[meter];
@@ -3010,6 +3024,13 @@ impl ShellState {
                     }
                     Some(KeySlot::ToggleMute) if !repeat => {
                         self.volume.toggle_mute(now_ns);
+                        if !matches!(self.stack.top(), AppScreen::Play(_)) {
+                            self.ui_sounds.push(if self.volume.muted() {
+                                crate::menu_sounds::MenuSound::ToggleOff
+                            } else {
+                                crate::menu_sounds::MenuSound::ToggleOn
+                            });
+                        }
                         return true;
                     }
                     Some(KeySlot::VolumePrevious | KeySlot::VolumeNext) => {
@@ -3176,72 +3197,6 @@ impl ShellState {
     /// The interface sounds noted since the last call (ADR-0120).
     pub fn take_ui_sounds(&mut self) -> [bool; crate::menu_sounds::MenuSound::ALL.len()] {
         self.ui_sounds.take()
-    }
-
-    /// Notes the sounds of what changed since the last tick: screens in and out, the
-    /// hovered menu item, the selected beatmap, the settings panel and its focus.
-    fn note_ui_sounds(&mut self, events: &[InputEvent]) {
-        use crate::menu_sounds::MenuSound;
-        let depth = self.stack.depth();
-        let item = match self.stack.top() {
-            AppScreen::Menu(menu) => menu.selected(),
-            _ => self.ui_seen.1,
-        };
-        // By key: a list reordered under the selection is not the player's move.
-        let selected = self.song_select.selected_keys();
-        let open = self.settings_open();
-        let focus = self.settings_screen().map_or(0, |screen| screen.focus());
-        let (old_depth, old_item, old_selected, old_open, old_focus) = self.ui_seen;
-        let playing = matches!(self.stack.top(), AppScreen::Play(_));
-        if !playing {
-            if depth > old_depth || (open && !old_open) {
-                self.ui_sounds.push(MenuSound::Enter);
-            } else if depth < old_depth || (!open && old_open) {
-                self.ui_sounds.push(MenuSound::Back);
-            }
-            // A selection appearing with the library is not the player's move.
-            let moved = old_selected.is_some() && selected != old_selected;
-            if item != old_item || moved || (open && focus != old_focus) {
-                self.ui_sounds.push(MenuSound::Hover);
-            }
-            let clicked = events.iter().any(|e| {
-                matches!(
-                    e.kind,
-                    InputKind::MouseButton {
-                        button: MouseButton::Left,
-                        down: true
-                    }
-                )
-            });
-            if clicked {
-                self.ui_sounds.push(MenuSound::Click);
-            }
-        }
-        // The menu's buttons coming out of the logo and going back (ADR-0186).
-        if let AppScreen::Menu(menu) = self.stack.top_mut()
-            && let Some(cue) = menu.take_cue()
-            && !playing
-        {
-            self.ui_sounds.push(match cue {
-                slam_ui::menu::MenuCue::Open => MenuSound::Enter,
-                slam_ui::menu::MenuCue::Close => MenuSound::Back,
-            });
-        }
-        self.ui_seen = (depth, item, selected, open, focus);
-        // The mod select overlay's pops (lazer's `ModSelectOverlay`).
-        let mods_open = self.song_select.mods().is_open();
-        if mods_open != self.ui_mods_open && !playing {
-            self.ui_sounds.push(if mods_open {
-                MenuSound::ModsOpen
-            } else {
-                MenuSound::ModsClose
-            });
-            if mods_open {
-                self.ui_sounds.push(MenuSound::ModColumn);
-            }
-        }
-        self.ui_mods_open = mods_open;
-        self.note_typing_sounds();
     }
 
     /// Notes a key sound when the length of a search grew or shrank (ADR-0167).
@@ -3962,6 +3917,7 @@ impl ShellState {
     /// select's (ADR-0065); other screens take no text.
     fn type_text(&mut self, text: &str, now_ns: u64) {
         if self.settings_open() {
+            self.ui_sounds.push(crate::menu_sounds::MenuSound::Type);
             if let Some(panel) = &mut self.panel {
                 for c in text.chars() {
                     panel
@@ -4068,6 +4024,9 @@ impl ShellState {
 
     /// Does what the settings screen asked for: an edit, a press, the close.
     fn settings_action(&mut self, action: Option<SettingsAction>, now_ns: u64) {
+        if self.sounds_action(action.as_ref()) {
+            return;
+        }
         let Some(panel) = &mut self.panel else {
             return;
         };
@@ -4087,12 +4046,12 @@ impl ShellState {
                 if otd::OtdRow::at(row).is_some() && reset {
                     return;
                 }
-                self.ui_sounds.push(match value {
-                    slam_ui::settings_screen::RowValue::Toggle(true) => MenuSound::ToggleOn,
-                    slam_ui::settings_screen::RowValue::Toggle(false) => MenuSound::ToggleOff,
-                    slam_ui::settings_screen::RowValue::Slider(_) => MenuSound::SliderStep,
-                    slam_ui::settings_screen::RowValue::Choice(_) => MenuSound::Click,
-                });
+                if reset {
+                    self.ui_sounds.push(MenuSound::HoldDone);
+                } else {
+                    let at = screen.slider_fraction(row).unwrap_or(0.5);
+                    self.ui_sounds.push_at(sound_watch::of_value(value), at);
+                }
                 if let Some(row) = otd::OtdRow::at(row) {
                     self.otd.apply(row, value);
                     self.otd.refresh(screen);
@@ -4176,12 +4135,13 @@ impl ShellState {
                 self.reset_toolbar_layout();
             }
             Some(SettingsAction::Pressed { row }) if Row::ALL.get(row) == Some(&Row::ResetAll) => {
-                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::HoldDone);
                 self.reset_all_settings();
             }
             Some(SettingsAction::Pressed { row })
                 if Row::ALL.get(row) == Some(&Row::SongsFolder) =>
             {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
                 self.pick_folder();
             }
             Some(SettingsAction::Pressed { row })
@@ -4208,13 +4168,19 @@ impl ShellState {
                 | SettingsAction::Pressed { .. }
                 | SettingsAction::ConflictResolved { .. }),
             ) => {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
                 if let Some(editing) = &mut self.editing {
                     keybinds::apply(screen, editing, action);
                 }
                 self.refresh_key_page();
             }
             Some(SettingsAction::Skin { action, .. }) => {
-                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                self.ui_sounds.push(match action {
+                    slam_ui::settings_screen::SkinAction::Delete => {
+                        crate::menu_sounds::MenuSound::HoldDone
+                    }
+                    _ => crate::menu_sounds::MenuSound::Click,
+                });
                 self.skin_action(action, now_ns);
             }
             Some(SettingsAction::RenameSubmit { .. }) => self.skin_rename_submit(now_ns),
@@ -4400,13 +4366,23 @@ impl ShellState {
                         }
                         Some(SongSelectAction::ToggleMod { column, index }) => {
                             self.toggle_mod(column, index);
+                            let on = self.song_select.mods().is_active(column, index);
+                            self.ui_sounds.push(if on {
+                                crate::menu_sounds::MenuSound::ToggleOn
+                            } else {
+                                crate::menu_sounds::MenuSound::ToggleOff
+                            });
                             None
                         }
                         Some(SongSelectAction::DeselectMods) => {
+                            self.ui_sounds
+                                .push(crate::menu_sounds::MenuSound::ToggleOff);
                             self.deselect_mods();
                             None
                         }
                         Some(SongSelectAction::ApplyPreset(index)) => {
+                            self.ui_sounds
+                                .push(crate::menu_sounds::MenuSound::ClickSoft);
                             self.apply_preset(index, now_ns);
                             None
                         }
@@ -4415,14 +4391,19 @@ impl ShellState {
                             None
                         }
                         Some(SongSelectAction::PinPreset) => {
+                            self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
                             self.pin_preset(now_ns);
                             None
                         }
                         Some(SongSelectAction::RemovePresetSkin(index)) => {
+                            self.ui_sounds
+                                .push(crate::menu_sounds::MenuSound::ClickSoft);
                             self.remove_preset_skin(index);
                             None
                         }
                         Some(SongSelectAction::UpdatePreset(index)) => {
+                            self.ui_sounds
+                                .push(crate::menu_sounds::MenuSound::ClickSoft);
                             self.update_preset(index);
                             None
                         }
@@ -4431,22 +4412,42 @@ impl ShellState {
                             None
                         }
                         Some(SongSelectAction::RandomMods) => {
+                            self.ui_sounds.push(crate::menu_sounds::MenuSound::Random);
                             self.random_mods();
                             None
                         }
                         Some(SongSelectAction::SetModSetting { row, value }) => {
+                            self.ui_sounds.push(match value {
+                                SettingValue::Toggle(true) => {
+                                    crate::menu_sounds::MenuSound::ToggleOn
+                                }
+                                SettingValue::Toggle(false) => {
+                                    crate::menu_sounds::MenuSound::ToggleOff
+                                }
+                                _ => crate::menu_sounds::MenuSound::SliderStep,
+                            });
                             self.apply_setting(row, Some(value));
                             None
                         }
                         Some(SongSelectAction::ResetModSetting { row }) => {
+                            self.ui_sounds
+                                .push(crate::menu_sounds::MenuSound::ClickSoft);
                             self.apply_setting(row, None);
                             None
                         }
                         Some(SongSelectAction::ChooseFolder) => {
+                            self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
                             self.pick_folder();
                             None
                         }
                         Some(SongSelectAction::FiltersChanged) => {
+                            // Dragging the star range steps like any slider.
+                            self.ui_sounds
+                                .push(if self.song_select.filter_bar().is_dragging() {
+                                    crate::menu_sounds::MenuSound::SliderStep
+                                } else {
+                                    crate::menu_sounds::MenuSound::ClickSoft
+                                });
                             self.save_filters();
                             None
                         }
@@ -4458,6 +4459,7 @@ impl ShellState {
                                 self.last_info = self.play_info(set, difficulty);
                                 self.play_request = Some((set, difficulty));
                                 self.last_play = Some((set, difficulty));
+                                self.ui_sounds.push(crate::menu_sounds::MenuSound::Play);
                                 self.set_loading(true);
                                 self.enter_loader(set, difficulty, now_ns)
                             } else {
@@ -4485,6 +4487,7 @@ impl ShellState {
                         }
                         Some(ResultsAction::Retry) => {
                             if !self.loading && self.last_file.is_some() {
+                                self.ui_sounds.push(crate::menu_sounds::MenuSound::Play);
                                 self.retry_request = true;
                                 self.set_loading(true);
                             }
@@ -4571,6 +4574,7 @@ impl ShellState {
         self.tick_hud_layouts(now_ns);
         self.tick_hud_editor(now_ns);
         self.tick_file_assoc(now_ns);
+        self.tick_sounds_page(now_ns);
         self.tick_volume(now_ns, snapshot);
         self.tick_notifications(now_ns, snapshot);
         self.tick_toolbar(now_ns, snapshot);
@@ -4578,7 +4582,7 @@ impl ShellState {
         if matches!(self.stack.top(), AppScreen::Loader(_)) {
             snapshot.loader_card.clone_from(&self.loader_card);
         }
-        self.note_ui_sounds(events);
+        self.note_ui_sounds(events, now_ns);
         if self.intro.is_some_and(|intro| intro.is_done(now_ns)) {
             self.intro = None;
         }
@@ -4592,6 +4596,7 @@ impl ShellState {
         mods.set_hold_ms(hold_ms);
         if let Some(slam_ui::song_select::ModSelectAction::RemovePreset(index)) = mods.tick(now_ns)
         {
+            self.ui_sounds.push(crate::menu_sounds::MenuSound::HoldDone);
             self.remove_preset(index);
         }
         self.song_select.tick(now_ns, &self.song_layout);
@@ -5892,11 +5897,13 @@ impl PlayHost {
         state.set_menu_spectrum(heard.then_some(&spectrum));
         self.tell_player(state, track_ms);
         let noted = state.take_ui_sounds();
-        let mode = state.live_settings().audio.menu_sounds;
+        let at = state.ui_sounds.at();
         let skin = state.menu_skin().cloned();
-        self.ui_sounds.follow_skin(now_ns, mode, skin.as_ref());
         self.ui_sounds
-            .play(now_ns, noted, mode, &mut self.audio.mixer);
+            .follow(now_ns, &state.live_settings().audio, skin.as_ref());
+        self.ui_sounds
+            .play(now_ns, noted, at, &mut self.audio.mixer);
+        self.sounds_page(state);
         if let Some(kind) = state.take_feedback_request() {
             crate::feedback::open(kind);
         }
@@ -5945,6 +5952,7 @@ impl PlayHost {
                 }
                 Some(_) if self.no_output => {
                     tracing::warn!("play: not started, no audio output is open");
+                    state.ui_sounds.push(crate::menu_sounds::MenuSound::Denied);
                     state.set_no_audio(true);
                     false
                 }
@@ -9980,6 +9988,27 @@ fn run_with<B: render::Backend>(
             }));
             let (chosen, images) = std::sync::mpsc::channel();
             let picker = window.folder_dialog();
+            let (chosen_sound, sounds) = std::sync::mpsc::channel();
+            let sound_picker = window.folder_dialog();
+            state = state.with_sound_picker(
+                Box::new(move || {
+                    let chosen = chosen_sound.clone();
+                    sound_picker.open_file(
+                        None,
+                        c"wav;ogg;mp3",
+                        Box::new(move |pick| match pick {
+                            slam_input::FolderPick::Chosen(path) => {
+                                let _ = chosen.send(path);
+                            }
+                            slam_input::FolderPick::Cancelled => {}
+                            slam_input::FolderPick::Failed(e) => {
+                                tracing::warn!("menu sounds: no file dialog: {e}");
+                            }
+                        }),
+                    );
+                }),
+                sounds,
+            );
             state = state.with_image_picker(
                 Box::new(move || {
                     let chosen = chosen.clone();
@@ -10156,7 +10185,10 @@ fn run_with<B: render::Backend>(
             music_at: None,
             player_ms: 0.0,
             preview_speed: None,
-            ui_sounds: ui_sounds::UiSoundPlayer::new(audio_rate),
+            ui_sounds: ui_sounds::UiSoundPlayer::new(
+                audio_rate,
+                Dirs::detect().map(|dirs| dirs.sounds()),
+            ),
             loader,
             scenes: scene_tx,
             previews: preview_tx,

@@ -66,6 +66,8 @@ mod section {
     pub const PAGE: usize = slam_ui::settings_screen::PAGE_SECTION;
     /// The design settings page (ADR-0219).
     pub const DESIGN: usize = slam_ui::settings_screen::DESIGN_SECTION;
+    /// The page of the interface sounds (ADR-0255).
+    pub const SOUNDS: usize = slam_ui::settings_screen::SOUNDS_SECTION;
 }
 
 /// The keys of the group names, as the screen's [`RowSpec::group`] indexes them: the groups of
@@ -73,7 +75,10 @@ mod section {
 pub fn group_keys() -> Vec<&'static str> {
     let mut keys: Vec<&'static str> = Vec::new();
     let rows = Row::ALL.iter().map(|row| row.group());
-    for key in rows.chain(super::otd::OtdRow::ALL.iter().map(|row| row.group())) {
+    let rows = rows
+        .chain(super::otd::OtdRow::ALL.iter().map(|row| row.group()))
+        .chain(super::sounds_page::SoundRow::all().map(|row| row.group()));
+    for key in rows {
         if !keys.contains(&key) {
             keys.push(key);
         }
@@ -386,6 +391,8 @@ pub enum Row {
     HitsoundVolume,
     MenuMusic,
     MenuMusicVolume,
+    /// Opens the page of the interface sounds (ADR-0255).
+    Sounds,
     HitsoundDelay,
     PositionalHitsoundsLevel,
     Backend,
@@ -570,6 +577,10 @@ pub enum Row {
     ComboBursts,
     /// Where the menu sounds come from (ADR-0120).
     MenuSounds,
+    /// The volume of the interface sounds (ADR-0255).
+    MenuSoundsVolume,
+    /// Puts every interface sound back.
+    MenuSoundsReset,
     /// What the main menu shows behind its content (ADR-0119).
     MenuBackground,
     PauseMenuStyle,
@@ -670,11 +681,12 @@ pub enum Row {
 }
 
 // The screen ignores rows past its capacity.
-const _: () =
-    assert!(Row::ALL.len() + super::otd::OtdRow::ALL.len() <= slam_ui::settings_screen::MAX_ROWS);
+const _: () = assert!(
+    super::sounds_page::FIRST + super::sounds_page::COUNT <= slam_ui::settings_screen::MAX_ROWS
+);
 
 impl Row {
-    pub const ALL: [Row; 179] = [
+    pub const ALL: [Row; 182] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -683,6 +695,7 @@ impl Row {
         Row::HitsoundVolume,
         Row::MenuMusic,
         Row::MenuMusicVolume,
+        Row::Sounds,
         Row::HitsoundDelay,
         Row::PositionalHitsoundsLevel,
         Row::Backend,
@@ -797,6 +810,8 @@ impl Row {
         Row::HitLighting,
         Row::ComboBursts,
         Row::MenuSounds,
+        Row::MenuSoundsVolume,
+        Row::MenuSoundsReset,
         Row::MenuBackground,
         Row::PauseMenuStyle,
         Row::SkipButton,
@@ -941,6 +956,7 @@ impl Row {
             | Row::ToolbarEditor
             | Row::ToolbarEditorHelp
             | Row::ToolbarResetLayout
+            | Row::MenuSoundsReset
             | Row::ResetAll
             | Row::ResetKeys
             | Row::OpenDataFolder
@@ -1071,7 +1087,10 @@ impl Row {
             Row::UpdatesInstall => Icon::Plus,
             Row::UpdatesRestart => Icon::Power,
             Row::UpdatesPage => Icon::Feedback,
-            Row::ResetKeys | Row::ResetAll | Row::ToolbarResetLayout => Icon::Reset,
+            Row::ResetKeys | Row::ResetAll | Row::ToolbarResetLayout | Row::MenuSoundsReset => {
+                Icon::Reset
+            }
+            Row::Sounds => Icon::Audio,
             Row::SkinBuilder => Icon::Skin,
             Row::HudLayouts => Icon::Layout,
             Row::FeedbackBug => Icon::Bug,
@@ -1130,6 +1149,10 @@ impl Row {
                 "settings-group-volume"
             }
             Row::MenuMusic | Row::MenuMusicVolume => "settings-group-main-menu",
+            Row::Sounds => "settings-group-sounds",
+            Row::MenuSounds | Row::MenuSoundsVolume | Row::MenuSoundsReset => {
+                "settings-group-sounds-all"
+            }
             Row::HitsoundDelay | Row::PositionalHitsoundsLevel => "settings-group-hitsounds",
             Row::Backend | Row::Device | Row::BufferFrames | Row::BufferLatency => {
                 "settings-group-device"
@@ -1233,7 +1256,6 @@ impl Row {
             | Row::CursorRipple => "settings-group-cursor",
             Row::HitLighting
             | Row::ComboBursts
-            | Row::MenuSounds
             | Row::MenuBackground
             | Row::PauseMenuStyle
             | Row::SkipButton
@@ -1291,6 +1313,7 @@ impl Row {
             | Row::MusicVolume
             | Row::MenuMusic
             | Row::MenuMusicVolume
+            | Row::Sounds
             | Row::HitsoundVolume
             | Row::EffectsVolume
             | Row::HitsoundDelay
@@ -1423,8 +1446,8 @@ impl Row {
             | Row::CursorRipple
             | Row::HitLighting
             | Row::ComboBursts
-            | Row::MenuSounds
             | Row::SkipButton => section::SKIN,
+            Row::MenuSounds | Row::MenuSoundsVolume | Row::MenuSoundsReset => section::SOUNDS,
             Row::UpdateHz
             | Row::DrawHz
             | Row::MenuDrawHz
@@ -1563,6 +1586,9 @@ impl Row {
             Row::MenuCursor => "settings-general-menu-cursor",
             Row::CursorStyle => "settings-gameplay-cursor-style",
             Row::MenuSounds => "settings-audio-menu-sounds",
+            Row::MenuSoundsVolume => "settings-audio-menu-sounds-volume",
+            Row::MenuSoundsReset => "settings-audio-menu-sounds-reset",
+            Row::Sounds => "settings-audio-sounds",
             Row::ScreenMode => "settings-layout-screen-mode",
             Row::NotFullscreenNote => "settings-layout-not-fullscreen-note",
             Row::Display => "settings-layout-display",
@@ -2401,6 +2427,7 @@ impl Rows {
                 group: group_index(&groups, row.group()),
             })
             .chain(super::otd::specs(&groups))
+            .chain(super::sounds_page::specs(&groups))
             .collect()
     }
 
@@ -2500,13 +2527,18 @@ impl Rows {
         }
         match row {
             // Dangerous: a hold confirms them (ADR-0210).
-            Row::ResetKeys | Row::ResetAll | Row::ToolbarResetLayout => RowKind::Hold,
+            Row::ResetKeys | Row::ResetAll | Row::ToolbarResetLayout | Row::MenuSoundsReset => {
+                RowKind::Hold
+            }
             Row::KeyBindings => RowKind::Nav,
             Row::ConfigureTablet => RowKind::NavTo {
                 page: slam_ui::settings_screen::TABLET_SECTION,
             },
             Row::Design => RowKind::NavTo {
                 page: slam_ui::settings_screen::DESIGN_SECTION,
+            },
+            Row::Sounds => RowKind::NavTo {
+                page: slam_ui::settings_screen::SOUNDS_SECTION,
             },
             Row::FeedbackHome | Row::FeedbackBug | Row::FeedbackFeature => RowKind::Tile,
             // The main action of the updates group.
@@ -2700,12 +2732,14 @@ impl Rows {
                     .iter()
                     .position(|c| *c == s.gameplay.cursor_style),
             ),
-            Row::MenuSounds => choice(
-                MenuSounds::ALL.len(),
-                MenuSounds::ALL
+            Row::MenuSounds => RowKind::Segmented {
+                options: MenuSounds::ALL.len(),
+                selected: MenuSounds::ALL
                     .iter()
-                    .position(|m| *m == s.audio.menu_sounds),
-            ),
+                    .position(|m| *m == s.audio.menu_sounds)
+                    .unwrap_or(0),
+            },
+            Row::MenuSoundsVolume => percent(s.audio.menu_sounds_volume),
             Row::Language => choice(
                 BUILTIN_LANGUAGES.len(),
                 BUILTIN_LANGUAGES.iter().position(|l| {
@@ -3431,6 +3465,9 @@ impl Rows {
                     settings.general.menu_background = *background;
                 }
             }
+            (Row::MenuSoundsVolume, RowValue::Slider(v)) => {
+                settings.audio.menu_sounds_volume = (v / 100.0).clamp(0.0, 1.0);
+            }
             (Row::MenuSounds, RowValue::Choice(i)) => {
                 if let Some(sounds) = MenuSounds::ALL.get(i) {
                     settings.audio.menu_sounds = *sounds;
@@ -3667,6 +3704,7 @@ impl Rows {
                 None => text(&[row.label_key()]),
             })
             .chain(super::otd::search_keys().map(|key| text(&[key])))
+            .chain(super::sounds_page::search_keys().map(|key| text(&[key])))
             .collect()
     }
 
@@ -3865,6 +3903,7 @@ impl Rows {
                     Row::MasterVolume
                     | Row::MusicVolume
                     | Row::MenuMusicVolume
+                    | Row::MenuSoundsVolume
                     | Row::HitsoundVolume
                     | Row::EffectsVolume
                     | Row::Parallax
@@ -3903,6 +3942,7 @@ impl Rows {
                     Row::ResetKeys => text("settings-keys-reset-button"),
                     Row::ResetAll => text("settings-general-reset-all-button"),
                     Row::ToolbarResetLayout => text("settings-toolbar-reset-layout-button"),
+                    Row::MenuSoundsReset => text("settings-audio-menu-sounds-reset-button"),
                     Row::OpenDataFolder => text("settings-general-data-folder-button"),
                     Row::OpenLogFile => text("settings-general-log-file-button"),
                     // The placeholder of an empty folder.
@@ -3984,6 +4024,7 @@ impl Rows {
                     Row::FeedbackFeature => text("settings-feedback-feature-subtitle"),
                     Row::SkinActions => text("settings-skin-delete-caption"),
                     Row::Design => text("settings-general-design-description"),
+                    Row::Sounds => text("settings-audio-sounds-description"),
                     _ => String::new(),
                 };
                 RowLabels {
@@ -4014,6 +4055,7 @@ impl Rows {
                 }
             })
             .chain(super::otd::labels(localizer))
+            .chain(super::sounds_page::labels(localizer))
             .collect();
         let count = |n: usize| {
             let mut args = FluentArgs::new();
@@ -4689,7 +4731,7 @@ mod tests {
         let specs = rows.specs(&settings);
         assert_eq!(
             specs.len(),
-            Row::ALL.len() + super::super::otd::OtdRow::ALL.len()
+            super::super::sounds_page::FIRST + super::super::sounds_page::COUNT
         );
         assert!(matches!(
             choice_kind(specs[index(Row::MusicVolume)].kind),
@@ -4932,7 +4974,9 @@ mod tests {
                 page: slam_ui::settings_screen::DESIGN_SECTION,
             }
         );
-        assert_eq!(Row::MenuSounds.section(), section::SKIN);
+        assert_eq!(Row::MenuSounds.section(), section::SOUNDS);
+        assert!(Row::Sounds.pinnable());
+        assert!(!Row::MenuSoundsReset.pinnable());
         assert_eq!(
             choice_kind(specs[index(Row::MenuScale)].kind),
             RowKind::Slider {
@@ -5560,7 +5604,6 @@ mod tests {
             Row::CursorTrail,
             Row::CursorRipple,
             Row::HitLighting,
-            Row::MenuSounds,
             Row::SkipButton,
         ] {
             assert_eq!(row.section(), section::SKIN, "{row:?}");
@@ -6534,7 +6577,7 @@ mod tests {
         let texts = Rows::search_texts(&localizer);
         assert_eq!(
             texts.len(),
-            Row::ALL.len() + super::super::otd::OtdRow::ALL.len()
+            super::super::sounds_page::FIRST + super::super::sounds_page::COUNT
         );
         let at = |row: Row| &*texts[index(row)];
         // The name in English and in Russian, so that either word finds the row.

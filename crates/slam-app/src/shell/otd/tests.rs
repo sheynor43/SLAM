@@ -90,8 +90,12 @@ fn two_displays() -> Vec<DisplayInfo> {
 #[test]
 fn rows_stand_on_the_tablet_page_after_the_other_rows_and_fit_the_screen() {
     let specs = Rows::new(&AppSettings::default()).specs(&AppSettings::default());
-    assert_eq!(specs.len(), FIRST + OtdRow::ALL.len());
-    assert!(specs[FIRST..].iter().all(|s| s.section == TABLET_SECTION));
+    assert_eq!(
+        specs.len(),
+        FIRST + OtdRow::ALL.len() + crate::shell::sounds_page::COUNT
+    );
+    let own = &specs[FIRST..FIRST + OtdRow::ALL.len()];
+    assert!(own.iter().all(|s| s.section == TABLET_SECTION));
     assert_eq!(OtdRow::at(FIRST), Some(OtdRow::Device));
     assert_eq!(OtdRow::at(FIRST - 1), None);
     for row in OtdRow::ALL {
@@ -135,7 +139,10 @@ fn labels_cover_every_row_in_both_languages() {
         localizer.set_language(language).unwrap();
         let rows = Rows::new(&AppSettings::default());
         let labels = rows.labels(&localizer);
-        assert_eq!(labels.rows.len(), FIRST + OtdRow::ALL.len());
+        assert_eq!(
+            labels.rows.len(),
+            FIRST + OtdRow::ALL.len() + crate::shell::sounds_page::COUNT
+        );
         assert_eq!(labels.sections.len(), SECTIONS);
         for (row, label) in OtdRow::ALL.iter().zip(&labels.rows[FIRST..]) {
             assert!(
@@ -155,7 +162,7 @@ fn labels_cover_every_row_in_both_languages() {
         assert!(steps.contains("__"), "{steps}");
         assert_eq!(
             Rows::search_texts(&localizer).len(),
-            FIRST + OtdRow::ALL.len()
+            FIRST + OtdRow::ALL.len() + crate::shell::sounds_page::COUNT
         );
         // The titled groups have names, the untitled ones none.
         for (key, name) in group_keys().iter().zip(&labels.groups) {

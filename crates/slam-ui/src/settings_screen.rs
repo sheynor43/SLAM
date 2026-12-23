@@ -43,9 +43,9 @@ pub use view::{
 };
 
 /// Most rows; more are ignored.
-pub const MAX_ROWS: usize = 368;
+pub const MAX_ROWS: usize = 432;
 /// Most sections; rows of later ones go into the last.
-pub const MAX_SECTIONS: usize = 13;
+pub const MAX_SECTIONS: usize = 14;
 /// The section of the rows of the key bindings page (ADR-0210): never in the main list, they
 /// show on the page opened by the [`RowKind::Nav`] row, and in the main search's results
 /// under the nav row's section and group.
@@ -55,11 +55,16 @@ pub const PAGE_SECTION: usize = MAX_SECTIONS - 1;
 pub const TABLET_SECTION: usize = MAX_SECTIONS - 2;
 /// Detailed interface appearance, opened by the Design button (ADR-0219).
 pub const DESIGN_SECTION: usize = MAX_SECTIONS - 3;
-const PAGE_COUNT: usize = 3;
+/// The sounds of the interface, one by one, opened by the Sounds button (ADR-0255).
+pub const SOUNDS_SECTION: usize = MAX_SECTIONS - 4;
+const PAGE_COUNT: usize = 4;
 
 /// Whether `section` is a page's: its rows show on the page only.
 pub const fn is_page_section(section: usize) -> bool {
-    matches!(section, PAGE_SECTION | TABLET_SECTION | DESIGN_SECTION)
+    matches!(
+        section,
+        PAGE_SECTION | TABLET_SECTION | DESIGN_SECTION | SOUNDS_SECTION
+    )
 }
 
 /// The index of a page section in [`SettingsScreen`]'s per-page tables.
@@ -330,6 +335,12 @@ pub enum RowKind {
     /// at the title's right end). The rows that follow it in its group, up to the next
     /// header, are its settings, shown while it is open.
     Filter {
+        on: bool,
+    },
+    /// A sound's header of the sounds page: a [`RowKind::Filter`] with a play button, which
+    /// gives [`SettingsAction::Slot`] with slot 0. One is open in the whole page, and the
+    /// guest rows ([`SettingsScreen::set_guests`]) are its settings.
+    Sound {
         on: bool,
     },
     /// A preset chip, two to a line, one selected per group; gives [`SettingsAction::Pressed`].
@@ -1147,6 +1158,20 @@ impl SettingsLayout {
         }
     }
 
+    /// The layout of the settings under an open sound: clear of the accent line at their left
+    /// and of the plate's end at their right.
+    pub(crate) fn nested(&self) -> SettingsLayout {
+        let (left, right) = (self.card_pad(), self.card_pad() / 2.0);
+        SettingsLayout {
+            content: Rect {
+                x: self.content.x + left,
+                width: (self.content.width - left - right).max(0.0),
+                ..self.content
+            },
+            ..*self
+        }
+    }
+
     /// The top of the item at `slot`, pixels.
     fn top(&self, slot: usize) -> f32 {
         self.content.y + (slot as f32 - self.scroll) * self.cell
@@ -1613,6 +1638,11 @@ pub struct SettingsSnapshot {
     pub subs: [u8; MAX_ROWS],
     /// Per filter header: the cells of its settings, shown or not.
     pub fold: [u16; MAX_ROWS],
+    /// The rows in the order they stand in the list (the first `len` entries): as given,
+    /// but for the guest rows, which follow the open sound's header.
+    pub order: [u16; MAX_ROWS],
+    /// The guest rows: the first and how many.
+    pub guests: (u16, u16),
     /// Per chip row: where it is in its line and how wide, in cells.
     pub chip_box: [[f32; 2]; MAX_ROWS],
     /// Per row that starts a group: the cells above it (its title's room).
@@ -1749,6 +1779,10 @@ pub struct SettingsScreen {
     subs: [u8; MAX_ROWS],
     /// Per filter header: the cells of its settings (shown or not).
     fold: [u16; MAX_ROWS],
+    /// The guest rows ([`SettingsScreen::set_guests`]): the first and how many.
+    guests: (u16, u16),
+    /// The rows in visual order.
+    order: [u16; MAX_ROWS],
     /// Per chip row: its measured width in cells (0: not measured), and where it was put.
     chip_w: [f32; MAX_ROWS],
     chip_box: [[f32; 2]; MAX_ROWS],
@@ -1834,6 +1868,13 @@ pub fn widget_of(kind: RowKind) -> RowWidget {
             toggle: Toggle::new(on),
             expanded: false,
             closing: 0,
+            play: false,
+        }),
+        RowKind::Sound { on } => RowWidget::Filter(FilterHead {
+            toggle: Toggle::new(on),
+            expanded: false,
+            closing: 0,
+            play: true,
         }),
         RowKind::Chip { selected } => RowWidget::Chip(selected),
         RowKind::ChipAdd => RowWidget::ChipAdd,
@@ -2033,6 +2074,8 @@ impl SettingsScreen {
             // A filter's settings are the rows after its header in its group.
             if matches!(spec.kind, RowKind::Filter { .. }) {
                 header = Some(i);
+            } else if matches!(spec.kind, RowKind::Sound { .. }) {
+                header = None;
             } else if let Some(h) = header {
                 if groups[h] == spec.group && section_of[h] == section_of[i] {
                     parent_filter[i] = h as u16;
@@ -2093,6 +2136,8 @@ impl SettingsScreen {
             parent_filter,
             subs: [0; MAX_ROWS],
             fold: [0; MAX_ROWS],
+            guests: (0, 0),
+            order: [0; MAX_ROWS],
             chip_w: [0.0; MAX_ROWS],
             chip_box: [[0.0; 2]; MAX_ROWS],
             chip_room: tablet::panel_inner_cells(),
@@ -2302,6 +2347,8 @@ impl SettingsScreen {
             page_section: usize::from(self.page_at),
             subs: self.subs,
             fold: self.fold,
+            order: self.order,
+            guests: self.guests,
             chip_box: self.chip_box,
             heads: self.heads,
             key_conflicts: Arc::clone(&self.key_conflicts),
@@ -2444,7 +2491,87 @@ impl SettingsScreen {
                 RowWidget::Filter(f) if f.expanded || f.closing != 0
             )
         };
-        place && !folded && (!self.searching() || self.matched[row])
+        place && !folded && (!self.searching() || self.matched[row]) && self.guest_shows(row)
+    }
+
+    /// Whether row `row` is a guest.
+    fn is_guest(&self, row: usize) -> bool {
+        let (first, count) = self.guests;
+        row >= usize::from(first) && row < usize::from(first) + usize::from(count)
+    }
+
+    /// `layout` as row `row` stands in it.
+    fn layout_of(&self, row: usize, layout: &SettingsLayout) -> SettingsLayout {
+        if self.is_guest(row) {
+            layout.nested()
+        } else {
+            *layout
+        }
+    }
+
+    /// A guest shows under a header that is shown, never in a search; other rows pass.
+    fn guest_shows(&self, row: usize) -> bool {
+        if !self.is_guest(row) {
+            return true;
+        }
+        let owner = usize::from(self.parent_filter[row]);
+        !self.searching() && owner < self.len && !self.hidden[owner]
+    }
+
+    /// The sound header the guests are under: the open one, else the closing one.
+    fn guest_owner(&self) -> Option<usize> {
+        let head = |open: bool| {
+            (0..self.len).find(|row| {
+                matches!(self.widgets[*row], RowWidget::Filter(f)
+                    if f.play && (f.expanded || (!open && f.closing != 0)))
+            })
+        };
+        head(true).or_else(|| head(false))
+    }
+
+    /// Gives the guests their header and puts them after it in the visual order.
+    fn place_guests(&mut self) {
+        let owner = self.guest_owner();
+        let (first, count) = self.guests;
+        let guests = usize::from(first)..usize::from(first) + usize::from(count);
+        for row in guests.clone() {
+            self.parent_filter[row] = owner.map_or(u16::MAX, |o| o as u16);
+        }
+        let mut n = 0;
+        let order = &mut self.order;
+        let mut put = |row: usize| {
+            order[n] = row as u16;
+            n += 1;
+        };
+        for row in (0..self.len).filter(|row| !guests.contains(row)) {
+            put(row);
+            if owner == Some(row) {
+                guests.clone().for_each(&mut put);
+            }
+        }
+        if owner.is_none() {
+            guests.for_each(put);
+        }
+    }
+
+    /// Makes the rows `first..first + count` guests: the one set of settings that stands
+    /// under the open [`RowKind::Sound`] header, inside its card, whatever group that header
+    /// is in. They are of the headers' page section, given after all headers, in a group of
+    /// their own. With no header open they are hidden. Does not allocate.
+    pub fn set_guests(&mut self, first: usize, count: usize) {
+        let first = first.min(self.len);
+        let count = count.min(self.len - first);
+        self.guests = (first as u16, count as u16);
+        self.recompute_slots();
+        if !self.shown(self.focus) {
+            self.focus = self.first_shown().unwrap_or(0);
+        }
+    }
+
+    /// The header of the open sound.
+    pub fn open_sound(&self) -> Option<usize> {
+        (0..self.len)
+            .find(|row| matches!(self.widgets[*row], RowWidget::Filter(f) if f.play && f.expanded))
     }
 
     /// Whether row `row` belongs to the key bindings page.
@@ -2456,6 +2583,9 @@ impl SettingsScreen {
     fn group_of(&self, row: usize) -> u16 {
         if self.is_page_row(row) && !self.page {
             self.parents[page_index(usize::from(self.section_of[row]))].1
+        } else if self.is_guest(row) && usize::from(self.parent_filter[row]) < self.len {
+            // A guest is in its header's card.
+            self.groups[usize::from(self.parent_filter[row])]
         } else {
             self.groups[row]
         }
@@ -2923,7 +3053,9 @@ impl SettingsScreen {
             && self.shown(row)
             && !self.disabled[row]
             && !is_inert(&self.widgets[row])
-            && !matches!(self.widgets[row], RowWidget::Key(_)))
+            && !matches!(self.widgets[row], RowWidget::Key(_))
+            // A sound is reset by the button among its settings.
+            && !matches!(self.widgets[row], RowWidget::Filter(f) if f.play))
         .then_some(row)
     }
 
@@ -3070,6 +3202,7 @@ impl SettingsScreen {
     /// its visible rows in the order they were given, a group's rows under its title; a
     /// row's slot is the cell it starts at.
     fn recompute_slots(&mut self) {
+        self.place_guests();
         for row in 0..self.len {
             let set = self.grow_set[row];
             // Without a hint under it a toggle has no hint lines to add.
@@ -3121,7 +3254,8 @@ impl SettingsScreen {
             let mut pair_open = false;
             // Preset chips of a group in a run: the right edge of the last and its line.
             let mut chips: Option<(f32, usize)> = None;
-            for row in 0..self.len {
+            for at in 0..self.len {
+                let row = usize::from(self.order[at]);
                 if self.section_of(row) != section || !self.visible(row) {
                     continue;
                 }
@@ -3207,9 +3341,14 @@ impl SettingsScreen {
         }
         self.lines = next;
         self.fold = [0; MAX_ROWS];
+        let mut guest_cells = 0_u16;
         for row in 0..self.len {
             let parent = self.parent_filter[row];
-            if parent != u16::MAX && !self.hidden[row] {
+            if self.is_guest(row) {
+                if !self.hidden[row] {
+                    guest_cells = guest_cells.saturating_add(self.cells(row));
+                }
+            } else if parent != u16::MAX && !self.hidden[row] {
                 let at = usize::from(parent);
                 self.fold[at] = self.fold[at].saturating_add(self.cells(row));
             }
@@ -3223,6 +3362,14 @@ impl SettingsScreen {
             } else {
                 0
             };
+        }
+        // Every sound header keeps the guests' height: one they left slides shut.
+        if !self.searching() {
+            for row in 0..self.len {
+                if matches!(self.widgets[row], RowWidget::Filter(f) if f.play) {
+                    self.fold[row] = guest_cells;
+                }
+            }
         }
     }
 
@@ -3504,6 +3651,38 @@ impl SettingsScreen {
         self.rows_of(section).min_by_key(|row| self.slot(*row))
     }
 
+    /// Whether a dropdown's list is open.
+    pub fn list_open(&self) -> bool {
+        self.open_dropdown().is_some()
+    }
+
+    /// Where the slider of `row` stands, 0 to 1; `None` for another kind of row.
+    pub fn slider_fraction(&self, row: usize) -> Option<f32> {
+        match self.widgets[..self.len].get(row)? {
+            RowWidget::Slider(slider) => Some(slider.fraction()),
+            _ => None,
+        }
+    }
+
+    /// How far a held button is at `now_ns`, 0 to 1; 0 without one.
+    pub fn hold_progress(&self, now_ns: u64) -> f32 {
+        let of = |button: &Button| {
+            button
+                .hold()
+                .filter(|hold| hold.is_held())
+                .map_or(0.0, |hold| hold.progress(now_ns))
+        };
+        self.widgets[..self.len]
+            .iter()
+            .map(|widget| match widget {
+                RowWidget::Hold(button) => of(button),
+                RowWidget::SkinActions(row) => row.buttons.iter().map(of).fold(0.0, f32::max),
+                RowWidget::Slots(row) => row.hold.as_ref().map_or(0.0, of),
+                _ => 0.0,
+            })
+            .fold(0.0, f32::max)
+    }
+
     /// The row with an open dropdown.
     fn open_dropdown(&self) -> Option<usize> {
         self.shown_rows()
@@ -3596,6 +3775,7 @@ impl SettingsScreen {
         input: SettingsInput,
         layout: &SettingsLayout,
     ) -> Option<SettingsAction> {
+        let layout = &self.layout_of(row, layout);
         let slot = self.slot(row);
         let disabled = self.disabled[row];
         let value = match &mut self.widgets[row] {
@@ -4089,7 +4269,8 @@ impl SettingsScreen {
                 }
                 if matches!(self.widgets[row], RowWidget::Slider(_))
                     && !self.disabled[row]
-                    && layout
+                    && self
+                        .layout_of(row, layout)
                         .slider(self.slot(row), self.grow[row])
                         .bounds
                         .contains(x, y)
@@ -4190,6 +4371,7 @@ impl SettingsScreen {
         if self.row_at(layout, x, y)? != row {
             return None;
         }
+        let layout = self.layout_of(row, layout);
         let at = layout.slider(self.slot(row), self.grow[row]);
         (!self.disabled[row] && at.bounds.contains(x, y)).then_some(row)
     }
@@ -4681,5 +4863,7 @@ mod tests_page;
 mod tests_reset;
 #[cfg(test)]
 mod tests_skin;
+#[cfg(test)]
+mod tests_sounds;
 #[cfg(test)]
 mod tests_tablet;

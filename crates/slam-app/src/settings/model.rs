@@ -742,6 +742,109 @@ pub struct Audio {
     pub positional_hitsounds_level: f32,
     /// Where the menu sounds come from (ADR-0120).
     pub menu_sounds: MenuSounds,
+    /// Volume of the interface sounds, 0.0..=1.0, on top of the effects volume (ADR-0255).
+    pub menu_sounds_volume: f64,
+    /// Single interface sounds set apart from the rest, by the sound's name (ADR-0255).
+    /// Those as they come have no entry.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sounds: BTreeMap<String, SoundSettings>,
+}
+
+/// Where one interface sound comes from (ADR-0255).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoundSource {
+    Slam,
+    Skin,
+    /// The player's file.
+    File,
+}
+
+impl SoundSource {
+    pub const ALL: [SoundSource; 3] = [SoundSource::Slam, SoundSource::Skin, SoundSource::File];
+
+    /// The name in the settings file.
+    pub fn name(self) -> &'static str {
+        match self {
+            SoundSource::Slam => "slam",
+            SoundSource::Skin => "skin",
+            SoundSource::File => "file",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<SoundSource> {
+        SoundSource::ALL.into_iter().find(|s| s.name() == name)
+    }
+}
+
+/// How one interface sound plays (ADR-0255).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SoundSettings {
+    pub on: bool,
+    /// `None`: as [`Audio::menu_sounds`] says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<SoundSource>,
+    /// The file's name in the sounds folder of the data folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    pub volume: f64,
+    /// In semitones.
+    pub pitch: f64,
+    /// Share of the sound's own length.
+    pub length: f64,
+}
+
+impl SoundSettings {
+    pub const VOLUME_RANGE: std::ops::RangeInclusive<f64> = 0.0..=2.0;
+    pub const PITCH_RANGE: std::ops::RangeInclusive<f64> = -12.0..=12.0;
+    pub const LENGTH_RANGE: std::ops::RangeInclusive<f64> = 0.25..=1.0;
+}
+
+impl SoundSettings {
+    /// Whether it plays otherwise than it comes. A file kept for later, while another
+    /// source plays, does not count.
+    pub fn is_changed(&self) -> bool {
+        let file = self
+            .file
+            .as_ref()
+            .filter(|_| self.source == Some(SoundSource::File));
+        let heard = SoundSettings {
+            file: file.cloned(),
+            ..self.clone()
+        };
+        heard != SoundSettings::default()
+    }
+}
+
+impl Default for SoundSettings {
+    fn default() -> SoundSettings {
+        SoundSettings {
+            on: true,
+            source: None,
+            file: None,
+            volume: 1.0,
+            pitch: 0.0,
+            length: 1.0,
+        }
+    }
+}
+
+impl Audio {
+    /// How the interface sound called `name` plays.
+    pub fn sound(&self, name: &str) -> SoundSettings {
+        self.sounds.get(name).cloned().unwrap_or_default()
+    }
+
+    /// Changes the interface sound called `name`; one left as it comes loses its entry.
+    pub fn edit_sound(&mut self, name: &str, edit: impl FnOnce(&mut SoundSettings)) {
+        let mut sound = self.sound(name);
+        edit(&mut sound);
+        if sound == SoundSettings::default() {
+            self.sounds.remove(name);
+        } else {
+            self.sounds.insert(name.to_owned(), sound);
+        }
+    }
 }
 
 /// Extra delay of a stable hitsound over a SLAM one, click to sound, milliseconds
@@ -857,6 +960,8 @@ impl Default for Audio {
             hitsound_delay: HitsoundDelay::default(),
             positional_hitsounds_level: slam_play::gameplay_sounds::DEFAULT_POSITIONAL_LEVEL,
             menu_sounds: MenuSounds::default(),
+            menu_sounds_volume: 1.0,
+            sounds: BTreeMap::new(),
         }
     }
 }

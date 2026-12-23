@@ -7,6 +7,7 @@ use slam_ui::notifications::{
 };
 
 use super::*;
+use crate::menu_sounds::MenuSound;
 use crate::notifications::{History, Record, now_seconds};
 use crate::{import, local_time};
 
@@ -67,6 +68,7 @@ fn kind(variant: u8) -> NotificationKind {
         | import::TOAST_PIN_FULL
         | import::TOAST_PRESET_SKIN
         | import::TOAST_PRESET_EXISTS
+        | import::TOAST_SOUND_REFUSED
         | import::TOAST_SCREENSHOT_UNSUPPORTED
         | import::TOAST_ASSOC_OFFER
         | updates::TOAST_READY => NotificationKind::Warning,
@@ -126,6 +128,16 @@ impl ShellState {
             self.toast.show_variant(variant, now_ns);
         }
         self.toast.set_kind(kind(variant));
+        // Over a play it stays silent (ADR-0254); a screenshot has the shutter already.
+        if !matches!(self.stack.top(), AppScreen::Play(_))
+            && variant != import::TOAST_SCREENSHOT_SAVED
+        {
+            self.ui_sounds.push(match kind(variant) {
+                NotificationKind::Info | NotificationKind::Success => MenuSound::Notify,
+                NotificationKind::Warning => MenuSound::Warn,
+                NotificationKind::Error => MenuSound::Error,
+            });
+        }
         if variant == import::TOAST_SCREENSHOT_SAVED {
             self.toast.set_icon(slam_text::Icon::Monitor);
         }
@@ -486,16 +498,24 @@ impl ShellState {
         match action {
             NotificationAction::Close => self.close_notifications(now_ns),
             NotificationAction::ClearThrough(last) => {
+                self.ui_sounds.push(MenuSound::Close);
                 self.notifications.history.clear_through(last);
                 if self.notifications.toast_id <= last {
                     self.toast.dismiss(now_ns);
                 }
             }
             NotificationAction::Remove(id) => {
+                self.ui_sounds.push(MenuSound::Collapse);
                 self.notifications.history.remove(id);
             }
-            NotificationAction::Open(id) => self.answer_notice(id, false),
-            NotificationAction::Action(id) => self.answer_notice(id, true),
+            NotificationAction::Open(id) => {
+                self.ui_sounds.push(MenuSound::ClickSoft);
+                self.answer_notice(id, false);
+            }
+            NotificationAction::Action(id) => {
+                self.ui_sounds.push(MenuSound::Click);
+                self.answer_notice(id, true);
+            }
             NotificationAction::None | NotificationAction::ClearAll => {}
         }
     }

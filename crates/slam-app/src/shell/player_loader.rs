@@ -14,7 +14,7 @@ use slam_osu::mods::GameplayMod;
 use slam_ui::player_loader::{
     CARD_MODS, LoaderCard, LoaderEvent, LoaderLayout, PlayerLoader, QuickGroup, QuickRow,
 };
-use slam_ui::settings_screen::{RowValue, SettingsInput};
+use slam_ui::settings_screen::SettingsInput;
 use slam_ui::song_select::ScoreMods;
 use slam_ui::theme::Animations;
 
@@ -163,17 +163,18 @@ impl ShellState {
             LoaderEvent::Absorbed => None,
             LoaderEvent::Folded { collapsed } => {
                 // Kept for the next time the screen comes in, until the game closes.
+                let folded = collapsed.iter().filter(|c| **c).count();
+                let before = self.loader_collapsed.iter().filter(|c| **c).count();
                 self.loader_collapsed = collapsed;
-                self.ui_sounds.push(MenuSound::Click);
+                self.ui_sounds.push(if folded > before {
+                    MenuSound::Collapse
+                } else {
+                    MenuSound::Expand
+                });
                 None
             }
             LoaderEvent::Changed { row, value } => {
-                self.ui_sounds.push(match value {
-                    RowValue::Toggle(true) => MenuSound::ToggleOn,
-                    RowValue::Toggle(false) => MenuSound::ToggleOff,
-                    RowValue::Slider(_) => MenuSound::SliderStep,
-                    RowValue::Choice(_) => MenuSound::Click,
-                });
+                self.ui_sounds.push(super::sound_watch::of_value(value));
                 if let Some(editing) = &mut self.editing {
                     self.rows.apply(editing, row, value);
                 }

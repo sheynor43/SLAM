@@ -331,6 +331,11 @@ impl HudFrame {
 }
 
 impl HudScreen {
+    /// How far the held delete is at `now_ns`, 0 to 1.
+    pub fn delete_progress(&self, now_ns: u64) -> f32 {
+        self.frame.hold_progress(now_ns)
+    }
+
     pub fn new(now_ns: u64) -> HudScreen {
         HudScreen {
             frame: HudFrame {

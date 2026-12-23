@@ -416,6 +416,8 @@ pub fn toast_keys() -> &'static [(&'static str, Option<&'static str>)] {
         ("toast-preset-skin-missing", None),
         // `TOAST_PRESET_EXISTS` (ADR-0242): the hint line is that preset's name.
         ("toast-preset-exists", None),
+        // `TOAST_SOUND_REFUSED` (ADR-0255).
+        ("toast-sound-refused", Some("toast-sound-refused-hint")),
     ]
 }
 
@@ -453,6 +455,8 @@ pub const TOAST_PRESET_SKIN: u8 = 25;
 /// The toast of a preset not kept: the same mods and skin are a preset already, named in
 /// its hint line (ADR-0242).
 pub const TOAST_PRESET_EXISTS: u8 = 26;
+/// The file chosen for an interface sound cannot be taken (ADR-0255).
+pub const TOAST_SOUND_REFUSED: u8 = 27;
 /// The toast of a failed import.
 pub const TOAST_IMPORT_FAILED: u8 = 4;
 
