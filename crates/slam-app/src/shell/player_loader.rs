@@ -218,6 +218,7 @@ impl ShellState {
         let AppScreen::Loader(loader) = self.stack.top_mut() else {
             return;
         };
+        loader.advance(now_ns, &theme);
         if !loader.may_leave(now_ns, &theme) {
             return;
         }

@@ -1105,7 +1105,7 @@ player-loader-hint-before = Loading… hover the settings to pause,
 player-loader-hint-key = Esc
 player-loader-hint-after = to go back
 player-loader-back = Back
-player-loader-held = Loading paused
+player-loader-held = The start is paused while you change settings
 
 file-assoc-offer = Open osu! files with SLAM?
 file-assoc-offer-hint = Click to turn it on
