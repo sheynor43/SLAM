@@ -1655,3 +1655,15 @@ fn a_view_that_takes_the_place_of_another_shows_the_same_at_once() {
     rig.frame(&snapshot);
     assert!(settled != format!("{:?}", rig.shapes));
 }
+
+#[test]
+fn deselect_all_is_sized_by_what_it_shows() {
+    let width = |hints: bool| {
+        let theme = Theme::default().with_hotkey_hints(hints);
+        let layout = SongSelectLayout::new(1920.0, 1080.0, &theme);
+        let fonts = Arc::new(FontRegistry::with_builtin());
+        slam_ui::song_select::measure_mod_select(fonts, &theme, &labels(), &layout.mods).buttons[0]
+    };
+    // The key's chip takes its room only while it is shown.
+    assert!(width(true) > width(false) + 30.0, "{}", width(true));
+}

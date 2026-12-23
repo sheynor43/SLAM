@@ -465,8 +465,14 @@ impl ModPanelView {
             ts.lay_out_face(line, faces.search);
         }
         let key_room = (2.0 * m.bar_pad / 2.0 + m.bar_gap) * layout.scale;
+        // "Deselect all" has room for its key only while the key is shown.
+        let key = if theme.hotkey_hints {
+            key_room + self.deselect_key.layout.width()
+        } else {
+            0.0
+        };
         measure.buttons = [
-            self.deselect.layout.width() + key_room + self.deselect_key.layout.width(),
+            self.deselect.layout.width() + key,
             self.random.layout.width(),
         ];
         for (_, line) in &mut self.setting_lines {
@@ -808,9 +814,10 @@ impl ModPanelView {
                 height: layout.panel.height + radius * s * 2.0,
                 ..layout.panel
             },
-            // Nearly opaque: the cards under it do not read through.
+            // Opaque: with linear blending even a little show-through leaves the cards'
+            // white texts readable.
             Color {
-                a: PANEL_ALPHA,
+                a: 1.0,
                 ..theme.bg[0]
             },
             Look::Radius(radius),
@@ -2155,9 +2162,6 @@ const CHIPS_AFTER: usize = 2;
 
 /// Most lines a mod's description wraps to in its tooltip.
 const TIP_DESC_LINES: u32 = 8;
-
-/// How opaque the panel's plate is.
-const PANEL_ALPHA: f32 = 0.96;
 
 /// How far a column's title stands in from its bar's end, and how wide an active tile's
 /// edge is, mockup units.
