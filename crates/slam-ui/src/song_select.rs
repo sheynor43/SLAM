@@ -1086,17 +1086,13 @@ pub struct SongSelect {
     list: Arc<SongList>,
     filter: SongFilter,
     query: SearchQuery,
-    /// The caret and selection of the search, how far its text is scrolled, whether it has
-    /// the keys (the arrows, Home and End), as measured, what a copy left for the clipboard,
-    /// whether Shift is held, the last press (for a double click) and a drag selecting.
-    search_sel: Selection,
-    search_scroll: f32,
+    /// The caret, selection, measure, scroll and pointer of the search, whether it has the
+    /// keys (the arrows, Home and End), what a copy left for the clipboard and whether
+    /// Shift is held.
+    search_field: search_edit::FieldState,
     search_focus: bool,
-    search_m: search_edit::Measured,
     clip_out: Option<SearchQuery>,
     shift_held: bool,
-    last_press: Option<(u64, [f32; 2])>,
-    edit_drag: bool,
     /// Positions among the visible sets, and among the visible difficulties of that set.
     set: usize,
     difficulty: usize,
@@ -1174,14 +1170,10 @@ impl SongSelect {
             list: Arc::default(),
             filter: SongFilter::default(),
             query: SearchQuery::default(),
-            search_sel: Selection::default(),
-            search_scroll: 0.0,
+            search_field: search_edit::FieldState::default(),
             search_focus: false,
-            search_m: search_edit::Measured::default(),
             clip_out: None,
             shift_held: false,
-            last_press: None,
-            edit_drag: false,
             set: 0,
             difficulty: 0,
             scroll: 0.0,
@@ -1627,9 +1619,10 @@ impl SongSelect {
             return false;
         }
         self.search_focus = true;
-        self.search_sel.clamp(self.query.as_str());
+        self.search_field.sel.clamp(self.query.as_str());
         let mut utf8 = [0u8; 4];
-        self.search_sel
+        self.search_field
+            .sel
             .insert(&mut self.query, c.encode_utf8(&mut utf8))
     }
 
@@ -1664,8 +1657,8 @@ impl SongSelect {
 
     /// Erases the last character of the query; returns whether there was one.
     fn erase(&mut self) -> bool {
-        self.search_sel.clamp(self.query.as_str());
-        let erased = self.search_sel.erase(&mut self.query, true, false);
+        self.search_field.sel.clamp(self.query.as_str());
+        let erased = self.search_field.sel.erase(&mut self.query, true, false);
         if erased {
             self.refilter();
         }
@@ -1674,8 +1667,8 @@ impl SongSelect {
 
     /// Erases the last word of the query; returns whether there was one.
     fn erase_word(&mut self) -> bool {
-        self.search_sel.clamp(self.query.as_str());
-        let erased = self.search_sel.erase(&mut self.query, true, true);
+        self.search_field.sel.clamp(self.query.as_str());
+        let erased = self.search_field.sel.erase(&mut self.query, true, true);
         if erased {
             self.refilter();
         }
@@ -1708,8 +1701,8 @@ impl SongSelect {
             list: Arc::clone(&self.list),
             selected: self.selected(),
             query: self.query,
-            search_sel: self.search_sel,
-            search_scroll: self.search_scroll,
+            search_sel: self.search_field.sel,
+            search_scroll: self.search_field.scroll,
             row_count,
             first_row,
             window_start,
@@ -1936,7 +1929,7 @@ impl SongSelect {
             }
             if !loading && !self.query.is_empty() {
                 self.query.clear();
-                self.search_sel = Selection::default();
+                self.search_field.sel = Selection::default();
                 self.refilter();
                 return None;
             }

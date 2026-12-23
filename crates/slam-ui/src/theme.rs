@@ -639,7 +639,6 @@ pub struct SongMock {
     pub difficulty_name_top: f32,
     pub difficulty_stars_left: f32,
     pub difficulty_stars_top: f32,
-    pub difficulty_pp_top: f32,
     pub difficulty_pp_right: f32,
     pub difficulty_pill_top: f32,
     pub difficulty_pill_right: f32,
@@ -851,7 +850,6 @@ impl SongMock {
         difficulty_name_top: units(7.0),
         difficulty_stars_left: units(32.0),
         difficulty_stars_top: units(33.0),
-        difficulty_pp_top: units(17.0),
         difficulty_pp_right: units(230.0),
         difficulty_pill_top: units(15.0),
         difficulty_pill_right: units(150.0),
@@ -1974,6 +1972,11 @@ pub struct Theme {
     pub loader_card_fade_ms: f32,
     pub loader_held_fade_ms: f32,
     pub loader_resume_ms: f32,
+    /// The mod panel's motion: the effect chips' numbers counting to new values and their
+    /// pulse, and the settings under a tile opening and closing.
+    pub mod_effect_ms: f32,
+    pub mod_effect_pulse_ms: f32,
+    pub mod_settings_ms: f32,
 }
 
 /// The extras of SLAM's menu cursor, each switched in the settings (ADR-0136).
@@ -2763,6 +2766,9 @@ impl Theme {
             loader_card_fade_ms: 300.0,
             loader_held_fade_ms: 200.0,
             loader_resume_ms: 500.0,
+            mod_effect_ms: 420.0,
+            mod_effect_pulse_ms: 420.0,
+            mod_settings_ms: 240.0,
         }
     }
 
@@ -2936,6 +2942,9 @@ impl Theme {
             hold_cancel_ms,
             tooltip_fade_ms,
             ui_scale_ms,
+            mod_effect_ms,
+            mod_effect_pulse_ms,
+            mod_settings_ms,
         );
         if mode != Animations::Full {
             t.type_slide = 0.0;

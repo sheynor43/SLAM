@@ -24,6 +24,7 @@ use slam_ui::song_select::{
     SongSelectInput, SongSelectLabels, SongSelectLayout, SongSelectStatus, SongSelectView, Thumbs,
 };
 use slam_ui::theme::Theme;
+use slam_ui::widgets::EditKey;
 
 slam_testkit::install_counting_allocator!();
 
@@ -458,6 +459,51 @@ fn mod_panel_input_does_not_allocate() {
             std::hint::black_box(screen.snapshot());
         }
     });
+}
+
+#[test]
+fn counting_effects_and_an_edited_mod_search_do_not_allocate() {
+    let mut rig = Rig::new();
+    let mut screen = SongSelect::new();
+    put(&mut screen, list_of(10));
+    screen.set_status(SongSelectStatus::Ready);
+    let layout = SongSelectLayout::new(1280.0, 720.0, &Theme::default());
+    *screen.mods_mut() = slam_ui::song_select::ModSelect::new(MOD_COLUMNS);
+    screen.input(SongSelectInput::ToggleMods, &layout);
+    screen.input(SongSelectInput::Find, &layout);
+    for c in "hard".chars() {
+        screen.input(SongSelectInput::Type(c), &layout);
+    }
+    screen.input(SongSelectInput::Edit(EditKey::SelectAll), &layout);
+    let effect = |stars: f64| slam_ui::song_select::ModEffect {
+        shown: true,
+        stars: [5.0, stars],
+        approach_rate: [9.0, stars],
+        overall_difficulty: [8.0, stars],
+        circle_size: [4.0, 4.0],
+        drain_rate: [5.0, 5.0],
+        bpm: [180.0, 270.0],
+        length_ms: [90_000.0, 60_000.0],
+    };
+    let states: Vec<_> = [7.25, 3.5, 10.0]
+        .into_iter()
+        .map(|stars| {
+            screen.mods_mut().set_effect(effect(stars));
+            screen.mods_mut().set_total_multiplier(stars / 5.0);
+            screen.snapshot()
+        })
+        .collect();
+    let run = |rig: &mut Rig| {
+        for snapshot in &states {
+            for _ in 0..8 {
+                rig.now_ns += 40_000_000;
+                rig.frame(snapshot);
+            }
+        }
+    };
+    run(&mut rig);
+    run(&mut rig);
+    assert_no_alloc(|| run(&mut rig));
 }
 
 #[test]

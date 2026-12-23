@@ -150,6 +150,10 @@ impl ShellState {
                 let key = match input {
                     SongSelectInput::Left => SettingsInput::Left,
                     SongSelectInput::Right => SettingsInput::Right,
+                    // They step a value being typed.
+                    SongSelectInput::Up => SettingsInput::Up,
+                    SongSelectInput::Down => SettingsInput::Down,
+                    SongSelectInput::Scroll { lines } => SettingsInput::Scroll { lines },
                     SongSelectInput::Activate => SettingsInput::Activate,
                     SongSelectInput::Back => SettingsInput::Back,
                     SongSelectInput::DeselectMods | SongSelectInput::Erase => SettingsInput::Erase,

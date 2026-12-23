@@ -27,7 +27,7 @@ use slam_render::shape::ShapeBatch;
 use slam_render::sprite::{Affine, SpriteBatch};
 use slam_text::{FontRegistry, GlyphCache, Icon};
 
-use crate::anim::{Towards, ease_out_cubic, ease_out_quint, progress};
+use crate::anim::{Towards, ease_in_out_cubic, ease_out_cubic, ease_out_quint, progress};
 use crate::choreography::LogoPlace;
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter, push_centred};
@@ -68,16 +68,6 @@ const CONTROL_SCALE: f32 = 1.0;
 
 /// How far the quick settings move in from the right as they fade in, in points.
 const COLUMN_SLIDE: f32 = 40.0;
-
-/// Slow, fast, slow: how a card folds and lights up.
-fn ease_in_out_cubic(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    if t < 0.5 {
-        4.0 * t * t * t
-    } else {
-        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
-    }
-}
 
 /// How far open a card is at `now_ns`, 0 to 1.
 fn opened(fold: &Towards, now_ns: u64, theme: &Theme) -> f32 {

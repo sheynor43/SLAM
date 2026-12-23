@@ -9,9 +9,11 @@
 
 use std::sync::Arc;
 
+use super::search_edit::{FieldState, Measured, clip_of};
 use super::{SearchQuery, SongSelectInput};
 use crate::menu::Rect;
 use crate::theme::{ModMock, Theme};
+use crate::widgets::{EditKey, Move, Selection};
 
 mod settings;
 
@@ -115,6 +117,9 @@ pub struct Flow {
     pub blocked: TileFlags,
     /// The tile the settings hang under, and their height in [`ModMock`] units.
     pub settings: Option<(usize, usize, f32)>,
+    /// The settings still closing under another tile, and their height; only the drawn
+    /// flow has them.
+    pub closing: Option<(usize, usize, f32)>,
     /// Pixels each column is scrolled by: the mod columns, then the presets
     /// ([`PRESETS_COLUMN`]).
     pub scroll: [f32; MAX_COLUMNS + 1],
@@ -132,11 +137,24 @@ impl Default for Flow {
             visible: [u16::MAX; MAX_COLUMNS],
             blocked: [0; MAX_COLUMNS],
             settings: None,
+            closing: None,
             scroll: [0.0; MAX_COLUMNS + 1],
             presets: 0,
             preset_skins: 0,
             save_form: false,
         }
+    }
+}
+
+impl Flow {
+    /// The height, in [`ModMock`] units, of the settings open or closing under a tile.
+    fn under(&self, column: usize, index: usize) -> f32 {
+        [self.settings, self.closing]
+            .into_iter()
+            .flatten()
+            .filter(|&(c, i, _)| (c, i) == (column, index))
+            .map(|(_, _, height)| height)
+            .sum()
     }
 }
 
@@ -337,6 +355,19 @@ impl ModSelectLayout {
     }
 
     /// Where the column's tiles scroll: under its header, above its bottom padding.
+    /// The window the search text shows in, inside the search box.
+    pub fn search_text(&self) -> Rect {
+        let area = self.search;
+        let pad = self.mock.bar_pad * self.scale * 0.9;
+        let lead = pad + area.height * SEARCH_ICON + pad * 0.7;
+        Rect {
+            x: area.x + lead,
+            y: area.y,
+            width: (area.width - lead - pad).max(0.0),
+            height: area.height,
+        }
+    }
+
     pub fn column_clip(&self, column: usize) -> Rect {
         let room = self.column_room(column);
         let top = self.px(self.mock.column_header);
@@ -386,11 +417,7 @@ impl ModSelectLayout {
             }
             any = true;
             height += self.tile_height(column, index, flow.blocked[column] >> index & 1 != 0);
-            if let Some((c, i, settings)) = flow.settings
-                && (c, i) == (column, index)
-            {
-                height += self.px(settings);
-            }
+            height += self.px(flow.under(column, index));
         }
         height
     }
@@ -436,11 +463,7 @@ impl ModSelectLayout {
             }
             y += self.tile_height(column, i, flow.blocked[column] >> i & 1 != 0)
                 + self.px(m.tile_gap);
-            if let Some((c, at, settings)) = flow.settings
-                && (c, at) == (column, i)
-            {
-                y += self.px(settings);
-            }
+            y += self.px(flow.under(column, i));
         }
         let pad = self.px(m.column_pad);
         Some(Rect {
@@ -454,6 +477,20 @@ impl ModSelectLayout {
     /// The open settings' area, right under their tile.
     pub fn settings_rect(&self, flow: &Flow) -> Option<Rect> {
         let (column, index, height) = flow.settings?;
+        let tile = self.tile_rect(column, index, flow)?;
+        Some(Rect {
+            y: tile.y + tile.height,
+            height: self.px(height),
+            ..tile
+        })
+    }
+
+    /// The area under tile `index` of `column` that open or closing settings take.
+    pub fn under_rect(&self, column: usize, index: usize, flow: &Flow) -> Option<Rect> {
+        let height = flow.under(column, index);
+        if height <= 0.0 {
+            return None;
+        }
         let tile = self.tile_rect(column, index, flow)?;
         Some(Rect {
             y: tile.y + tile.height,
@@ -686,6 +723,9 @@ pub struct SaveFormParts {
 /// The longest name a preset takes, in characters.
 pub const MAX_PRESET_NAME: usize = 32;
 
+/// The search box's magnifier, as a part of the box's height.
+pub(super) const SEARCH_ICON: f32 = 0.42;
+
 /// What a new preset does with the skin.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SaveSkin {
@@ -885,6 +925,9 @@ pub struct ModSelectSnapshot {
     pub hover: ModHover,
     pub search: SearchQuery,
     pub search_focus: bool,
+    /// The caret and selection of the search, and how far its text is scrolled, pixels.
+    pub search_sel: Selection,
+    pub search_scroll: f32,
     pub flow: Flow,
     pub current_preset: Option<usize>,
     pub effect: ModEffect,
@@ -921,6 +964,11 @@ pub struct ModSelect {
     pointer: Option<(f32, f32)>,
     search: SearchQuery,
     search_focus: bool,
+    /// The search box as an edited field, what a copy left for the clipboard, and whether
+    /// Shift is held.
+    field: FieldState,
+    clip_out: Option<SearchQuery>,
+    shift_held: bool,
     /// The names the search matches, by column and tile ([`ModSelect::set_names`]).
     names: Arc<[Vec<String>]>,
     flow: Flow,
@@ -962,6 +1010,9 @@ impl ModSelect {
             pointer: None,
             search: SearchQuery::default(),
             search_focus: false,
+            field: FieldState::default(),
+            clip_out: None,
+            shift_held: false,
             names: Arc::from([]),
             flow: Flow::default(),
             current_preset: None,
@@ -1004,6 +1055,7 @@ impl ModSelect {
         self.customise.collapse();
         self.search_focus = false;
         self.search.clear();
+        self.field = FieldState::default();
         self.refilter();
         self.refresh_settings_height();
         self.close_save_form();
@@ -1024,6 +1076,39 @@ impl ModSelect {
 
     pub fn search(&self) -> &SearchQuery {
         &self.search
+    }
+
+    /// Whether a caret is edited in the search, so that Home, End, Delete and the arrows
+    /// move it.
+    pub fn has_caret(&self) -> bool {
+        self.open && self.search_focus && !self.search.is_empty()
+    }
+
+    /// The caret and selection of the search.
+    pub fn search_selection(&self) -> &Selection {
+        &self.field.sel
+    }
+
+    /// Takes the text a copy or cut left for the clipboard.
+    pub(super) fn take_clip(&mut self) -> Option<SearchQuery> {
+        self.clip_out.take()
+    }
+
+    /// Whether the player holds Shift: a press then extends the selection, and the arrows
+    /// select.
+    pub(super) fn set_shift(&mut self, held: bool) {
+        self.shift_held = held;
+    }
+
+    /// The measure of the search text, for the update thread to fill.
+    pub(super) fn search_measured(&mut self) -> &mut Measured {
+        &mut self.field.m
+    }
+
+    /// Keeps the measure and the scroll of the search current.
+    pub(super) fn sync_search(&mut self, layout: &ModSelectLayout) {
+        self.field
+            .sync(&self.search, layout.search_text().width, layout.scale);
     }
 
     /// Gives the names the search matches, by column and tile (the localized names; the
@@ -1210,6 +1295,8 @@ impl ModSelect {
             hover: self.hover,
             search: self.search,
             search_focus: self.search_focus,
+            search_sel: self.field.sel,
+            search_scroll: self.field.scroll,
             flow: self.flow,
             current_preset: self.current_preset,
             effect: self.effect,
@@ -1556,37 +1643,119 @@ impl ModSelect {
             .map(|(c, i, _, _)| (c, i))
     }
 
-    /// Types into the search box while it has the focus. Returns whether the key was taken.
+    /// Applies an editing key to the search and filters by the new text.
+    fn edit(&mut self, key: EditKey) {
+        if key.apply(&mut self.field.sel, &mut self.search) {
+            self.refilter();
+        }
+    }
+
+    fn erase(&mut self, word: bool) {
+        if self.field.sel.erase(&mut self.search, true, word) {
+            self.refilter();
+        }
+    }
+
+    fn clear_search(&mut self) {
+        self.search.clear();
+        self.field.sel = Selection::default();
+        self.refilter();
+    }
+
+    /// The pointer in the search box: it takes the keys, places the caret, selects by
+    /// dragging and by a double click.
+    fn search_pointer(
+        &mut self,
+        input: SongSelectInput,
+        layout: &ModSelectLayout,
+    ) -> Option<Option<ModSelectAction>> {
+        use SongSelectInput as I;
+        let left = layout.search_text().x;
+        match input {
+            I::PointerPress { x, y } if layout.search.contains(x, y) => {
+                self.pointer = Some((x, y));
+                self.hover = ModHover::Search;
+                self.pressed = ModHover::Search;
+                self.search_focus = true;
+                let key = self.field.press(
+                    &self.search,
+                    x,
+                    y,
+                    left,
+                    layout.scale,
+                    self.shift_held,
+                    self.now_ns,
+                );
+                self.edit(key);
+            }
+            I::PointerMove { x, y } if self.field.drag => {
+                self.pointer = Some((x, y));
+                let at = self.field.offset_at(&self.search, left, x);
+                self.edit(EditKey::Place { at, extend: true });
+            }
+            I::PointerRelease if self.field.drag => {
+                self.field.drag = false;
+                self.pressed = ModHover::None;
+            }
+            _ => return None,
+        }
+        Some(None)
+    }
+
+    /// Types into the search box and edits it while it has the focus. Returns whether the
+    /// key was taken.
     fn search_key(&mut self, input: SongSelectInput) -> Option<Option<ModSelectAction>> {
         use SongSelectInput as I;
         if !self.search_focus {
             return None;
         }
+        let extend = self.shift_held;
         match input {
             I::Type(c) => {
-                if !c.is_control() && !(c == ' ' && self.search.is_empty()) && self.search.push(c) {
-                    self.refilter();
+                if !c.is_control() && !(c == ' ' && self.search.is_empty()) {
+                    let mut utf8 = [0u8; 4];
+                    self.field.sel.clamp(self.search.as_str());
+                    if self
+                        .field
+                        .sel
+                        .insert(&mut self.search, c.encode_utf8(&mut utf8))
+                    {
+                        self.refilter();
+                    }
                 }
             }
-            I::Erase | I::DeselectMods => {
-                if self.search.pop() {
-                    self.refilter();
+            I::Erase | I::DeselectMods => self.erase(false),
+            I::EraseWord => self.erase(true),
+            I::Copy | I::Cut => {
+                let text = self.field.sel.selected(self.search.as_str());
+                if let Some(clip) = clip_of(text) {
+                    self.clip_out = Some(clip);
+                    if input == I::Cut {
+                        self.edit(EditKey::Delete { word: false });
+                    }
                 }
             }
-            I::EraseWord => {
-                while self.search.as_str().ends_with(' ') && self.search.pop() {}
-                while !self.search.as_str().is_empty() && !self.search.as_str().ends_with(' ') {
-                    self.search.pop();
+            // Selecting and moving act on text; an empty search has none.
+            I::Edit(key) => {
+                if !self.search.is_empty() {
+                    self.edit(key);
                 }
-                self.refilter();
+            }
+            I::Left | I::Right | I::Home | I::End if !self.search.is_empty() => {
+                let by = match input {
+                    I::Left => Move::Left,
+                    I::Right => Move::Right,
+                    I::Home => Move::Home,
+                    _ => Move::End,
+                };
+                self.edit(EditKey::Move { by, extend });
             }
             // Esc clears the query, then leaves the box; Enter leaves it with the query.
             I::Back => {
                 if self.search.is_empty() {
                     self.search_focus = false;
                 } else {
-                    self.search.clear();
-                    self.refilter();
+                    self.clear_search();
                 }
             }
             I::Activate => self.search_focus = false,
@@ -1605,12 +1774,25 @@ impl ModSelect {
         input: SongSelectInput,
         layout: &ModSelectLayout,
     ) -> Option<ModSelectAction> {
+        let action = self.take_input(input, layout);
+        self.sync_search(layout);
+        action
+    }
+
+    fn take_input(
+        &mut self,
+        input: SongSelectInput,
+        layout: &ModSelectLayout,
+    ) -> Option<ModSelectAction> {
         use SongSelectInput as I;
         // An open preset menu takes the keys first: only Esc acts while it is open.
         if let Some(taken) = self.menu_key(input) {
             return taken;
         }
         if let Some(taken) = self.menu_pointer(input, layout) {
+            return taken;
+        }
+        if let Some(taken) = self.search_pointer(input, layout) {
             return taken;
         }
         if let Some(taken) = self.search_key(input) {
@@ -1627,6 +1809,7 @@ impl ModSelect {
         let action = match input {
             I::Find => {
                 self.search_focus = true;
+                self.field.sel.to_end(self.search.as_str());
                 None
             }
             // The open settings close first, then the panel (ADR-0242).
@@ -1635,8 +1818,7 @@ impl ModSelect {
                 None
             }
             I::Back if !self.search.is_empty() => {
-                self.search.clear();
-                self.refilter();
+                self.clear_search();
                 None
             }
             I::Back | I::Activate | I::ToggleMods => {

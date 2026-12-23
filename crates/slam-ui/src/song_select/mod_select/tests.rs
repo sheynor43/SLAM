@@ -1,4 +1,5 @@
 use super::*;
+use crate::widgets::EditKey;
 use SongSelectInput as I;
 
 const COLUMNS: ModColumns = [
@@ -434,6 +435,115 @@ fn the_search_takes_the_keys_while_in_focus() {
     panel.input(I::Back, &l);
     assert!(panel.is_open());
     assert_eq!(panel.visible()[1], (1 << COLUMNS[1].len()) - 1);
+}
+
+/// A panel with the search focused and `text` typed into it.
+fn searching(text: &str) -> (ModSelect, ModSelectLayout) {
+    let mut panel = open_panel();
+    let l = layout();
+    panel.set_names(names());
+    panel.input(I::Find, &l);
+    for c in text.chars() {
+        panel.input(I::Type(c), &l);
+    }
+    (panel, l)
+}
+
+fn selected(panel: &ModSelect) -> &str {
+    panel.search_selection().selected(panel.search().as_str())
+}
+
+#[test]
+fn the_search_edits_like_a_text_field() {
+    let (mut panel, l) = searching("half time");
+    panel.input(I::Edit(EditKey::SelectAll), &l);
+    assert_eq!(selected(&panel), "half time");
+    panel.input(I::Type('h'), &l);
+    assert_eq!(panel.search().as_str(), "h");
+    // The arrows, Home and End move the caret and select with Shift.
+    for c in "alf time".chars() {
+        panel.input(I::Type(c), &l);
+    }
+    panel.set_shift(true);
+    panel.input(I::Left, &l);
+    panel.input(I::Left, &l);
+    assert_eq!(selected(&panel), "me");
+    panel.input(I::Home, &l);
+    assert_eq!(selected(&panel), "half time");
+    panel.set_shift(false);
+    panel.input(I::End, &l);
+    assert!(panel.search_selection().is_empty());
+    // Ctrl+Backspace erases a word, Delete the character after the caret.
+    panel.input(I::EraseWord, &l);
+    assert_eq!(panel.search().as_str(), "half ");
+    panel.input(I::Home, &l);
+    panel.input(I::Edit(EditKey::Delete { word: false }), &l);
+    assert_eq!(panel.search().as_str(), "alf ");
+    // The list follows the edited text.
+    panel.input(I::Edit(EditKey::SelectAll), &l);
+    panel.input(I::Erase, &l);
+    assert!(panel.search().is_empty());
+    assert_eq!(panel.visible()[0], 0b1111, "every tile shows again");
+}
+
+#[test]
+fn copy_and_cut_leave_the_selection_for_the_clipboard() {
+    let (mut panel, l) = searching("hard");
+    assert!(panel.has_caret());
+    panel.input(I::Copy, &l);
+    assert_eq!(panel.take_clip(), None, "nothing selected");
+    panel.input(I::Edit(EditKey::SelectAll), &l);
+    panel.input(I::Copy, &l);
+    assert_eq!(
+        panel.take_clip().map(|c| c.as_str().to_owned()),
+        Some("hard".into())
+    );
+    assert_eq!(panel.search().as_str(), "hard");
+    panel.input(I::Cut, &l);
+    assert_eq!(
+        panel.take_clip().map(|c| c.as_str().to_owned()),
+        Some("hard".into())
+    );
+    assert!(panel.search().is_empty() && !panel.has_caret());
+}
+
+#[test]
+fn the_pointer_places_the_caret_drags_and_double_clicks_in_the_search() {
+    let (mut panel, l) = searching("alpha beta");
+    let area = l.search_text();
+    let y = area.y + area.height / 2.0;
+    // The fallback measure: each character the same width.
+    let x = |chars: f32| area.x + chars * 10.0 * l.scale;
+    panel.tick(1_000_000_000);
+    panel.input(I::PointerPress { x: x(2.0), y }, &l);
+    assert_eq!(panel.search_selection().head(), 2);
+    panel.input(I::PointerMove { x: x(7.0), y }, &l);
+    assert_eq!(selected(&panel), "pha b");
+    panel.input(I::PointerRelease, &l);
+    panel.input(I::PointerMove { x: x(9.0), y }, &l);
+    assert_eq!(selected(&panel), "pha b", "the drag ended");
+    panel.tick(2_000_000_000);
+    panel.input(I::PointerPress { x: x(8.0), y }, &l);
+    panel.input(I::PointerRelease, &l);
+    panel.input(I::PointerPress { x: x(8.0), y }, &l);
+    assert_eq!(selected(&panel), "beta");
+}
+
+#[test]
+fn hotkeys_work_while_the_search_is_not_focused() {
+    let (mut panel, l) = searching("");
+    panel.input(I::Activate, &l);
+    assert!(!panel.is_searching() && !panel.has_caret());
+    assert_eq!(
+        panel.input(
+            I::ModHotkey {
+                column: 0,
+                index: 0
+            },
+            &l
+        ),
+        toggle(0, 0)
+    );
 }
 
 #[test]

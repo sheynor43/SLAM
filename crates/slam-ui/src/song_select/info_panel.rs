@@ -194,12 +194,13 @@ impl InfoLayout {
 }
 
 /// The gap between the beatmap card and the scores card: the one between the toolbar and the
-/// top of the beatmap card (the mockup's `content_top` less the toolbar), in pixels. Falls
-/// back to the mockup's own gap when `info` does not stand under a toolbar.
+/// top of the beatmap card (the mockup's `content_top` less the toolbar), never narrower than
+/// the gap between two set cards, in pixels. Falls back to the mockup's own gap when `info`
+/// does not stand under a toolbar.
 pub(super) fn cards_gap(info: &Rect, theme: &Theme, scale: f32) -> f32 {
     let under_toolbar = info.y - theme.toolbar_extent() * scale;
     if under_toolbar > 0.0 {
-        under_toolbar
+        under_toolbar.max(theme.song_mock.set_gap * scale)
     } else {
         theme.song_mock.scores_gap * scale
     }
