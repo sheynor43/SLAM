@@ -1990,6 +1990,15 @@ pub struct Theme {
     pub skin_osd_radius: f32,
     pub skin_osd_alpha: f32,
     pub skin_osd_name_size: f32,
+    /// The main menu's tile of links: a link has `menu_links_period_ms`, the next takes
+    /// its place over `menu_links_slide_ms`; under the pointer the tile lifts
+    /// `menu_links_lift` over `menu_links_hover_ms`, and its faint logo goes round once
+    /// per `menu_links_drift_ms`.
+    pub menu_links_period_ms: f32,
+    pub menu_links_slide_ms: f32,
+    pub menu_links_hover_ms: f32,
+    pub menu_links_drift_ms: f32,
+    pub menu_links_lift: f32,
     /// The mod panel's motion: the effect chips' numbers counting to new values and their
     /// pulse, and the settings under a tile opening and closing.
     pub mod_effect_ms: f32,
@@ -2810,6 +2819,11 @@ impl Theme {
             skin_osd_radius: typography::units(20.0),
             skin_osd_alpha: 1.0,
             skin_osd_name_size: typography::units(24.0),
+            menu_links_period_ms: 8000.0,
+            menu_links_slide_ms: 500.0,
+            menu_links_hover_ms: 220.0,
+            menu_links_drift_ms: 14_000.0,
+            menu_links_lift: typography::units(5.0),
             mod_effect_ms: 420.0,
             mod_effect_pulse_ms: 420.0,
             mod_settings_ms: 240.0,
@@ -2943,6 +2957,8 @@ impl Theme {
             skin_osd_in_ms,
             skin_osd_out_ms,
             skin_osd_slide_ms,
+            menu_links_slide_ms,
+            menu_links_hover_ms,
             volume_in_ms,
             volume_out_ms,
             volume_value_ms,

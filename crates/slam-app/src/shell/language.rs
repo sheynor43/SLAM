@@ -223,6 +223,16 @@ pub fn interface_views(
     let menu = MenuLabels {
         title: text("menu-title"),
         idle_hint: text("menu-idle-hint"),
+        links: [
+            (
+                text("menu-links-site"),
+                shown_address(crate::feedback::SITE_URL),
+            ),
+            (
+                text("menu-links-github"),
+                shown_address(crate::feedback::REPO_URL),
+            ),
+        ],
         exit_hold: text("menu-exit-hold"),
         exit_release: text("menu-exit-release"),
         buttons: [
@@ -671,6 +681,13 @@ impl AppliedLanguage {
         }
         switched
     }
+}
+
+/// A URL as the menu's tile shows it: without the scheme and the last slash.
+fn shown_address(url: &str) -> String {
+    url.trim_start_matches("https://")
+        .trim_end_matches('/')
+        .to_owned()
 }
 
 #[cfg(test)]

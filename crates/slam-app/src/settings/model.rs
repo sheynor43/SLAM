@@ -157,6 +157,8 @@ pub struct General {
     pub animation_speed: f64,
     /// Whether the keys' hints are shown next to the controls (ADR-0210). Applies live.
     pub show_hotkey_hints: bool,
+    /// The main menu's tile of the project's links.
+    pub menu_links: bool,
     /// The interface colour scheme (ADR-0117).
     #[serde(serialize_with = "serialize_colour_scheme")]
     pub colour_scheme: ColourScheme,
@@ -299,6 +301,7 @@ impl Default for General {
             animations: Animations::Full,
             animation_speed: 1.0,
             show_hotkey_hints: true,
+            menu_links: true,
             colour_scheme: ColourScheme::default(),
             volume_overlay: OverlayStyle::Rings,
             menu_scale: 1.0,

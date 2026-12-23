@@ -3067,6 +3067,17 @@ impl ShellState {
             }
             // A horizontal wheel has no volume to change.
             InputKind::MouseWheel { y: 0.0, .. } => false,
+            // Over the main menu's tile of links the wheel changes the link: down to the
+            // next one.
+            InputKind::MouseWheel { y, .. }
+                if !self.mods().contains(Mods::ALT) && self.on_menu_links() =>
+            {
+                let layout = self.layout;
+                if let AppScreen::Menu(menu) = self.stack.top_mut() {
+                    menu.input(MenuInput::Wheel { notches: -y }, &layout, now_ns);
+                }
+                true
+            }
             InputKind::MouseWheel { y, .. } => {
                 let amount = f64::from(y);
                 // Whole notches from a wheel, fractions from a touchpad.
@@ -3157,6 +3168,16 @@ impl ShellState {
             }
             _ => false,
         }
+    }
+
+    /// Whether the pointer is on the main menu's tile of links, with nothing over it.
+    fn on_menu_links(&self) -> bool {
+        matches!(self.stack.top(), AppScreen::Menu(menu) if menu.links_hovered())
+            && !self.settings_open()
+            && !self.notifications.panel.is_open()
+            && !self.toolbar.popup_open()
+            && !self.toolbar.pin_menu_open()
+            && !self.toolbar.player_open()
     }
 
     /// Notes a modifier key going down or up.
@@ -4768,8 +4789,10 @@ impl ShellState {
         let spectrum = self.menu_spectrum_known.then_some(&self.menu_spectrum[..]);
         let timing = self.beat_timing;
         let menu_style = self.live_settings().general.menu_style.ui();
+        let menu_links = self.live_settings().general.menu_links;
         if let AppScreen::Menu(menu) = self.stack.top_mut() {
             menu.set_style(menu_style);
+            menu.set_links(menu_links);
             menu.set_motion(&self.theme);
             menu.set_hold_ns(Theme::ns(self.theme.hold_confirm_ms));
             let audio = slam_ui::menu::LogoAudio {

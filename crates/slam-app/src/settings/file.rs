@@ -370,6 +370,13 @@ fn from_table(mut table: Table) -> Loaded {
         &mut settings.general.show_hotkey_hints,
         |_| Ok(()),
     );
+    cx.field(
+        &mut general,
+        "general",
+        "menu_links",
+        &mut settings.general.menu_links,
+        |_| Ok(()),
+    );
     let mut animations: Option<String> = None;
     cx.opt(&mut general, "general", "animations", &mut animations);
     if let Some(name) = animations {

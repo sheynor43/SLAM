@@ -8,6 +8,8 @@ use std::sync::{Mutex, PoisonError};
 
 /// The project page.
 pub const REPO_URL: &str = "https://github.com/sheynor43/SLAM";
+/// The project's site.
+pub const SITE_URL: &str = "https://sheynor-slam.pages.dev/";
 /// OpenTabletDriver's official site, its downloads for every platform.
 pub const OTD_URL: &str = "https://opentabletdriver.net/";
 
@@ -20,6 +22,8 @@ pub const MAX_URL_LEN: usize = 8000;
 pub enum Kind {
     /// The project page.
     Github,
+    /// The project's site.
+    Website,
     /// The bug report form.
     Bug,
     /// The feature request form.
@@ -111,6 +115,7 @@ pub fn encode(text: &str) -> String {
 pub fn url(kind: Kind, env: &Environment) -> String {
     let (template, fields) = match kind {
         Kind::Github => return REPO_URL.to_owned(),
+        Kind::Website => return SITE_URL.to_owned(),
         Kind::OpenTabletDriver => return OTD_URL.to_owned(),
         Kind::Releases => return format!("{REPO_URL}/releases"),
         Kind::Bug => (
