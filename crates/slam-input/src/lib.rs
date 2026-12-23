@@ -26,6 +26,8 @@ mod message_box;
 mod mode;
 #[cfg(windows)]
 mod native;
+// Only Wayland opens one so far (ADR-0256).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod overlay;
 mod pointer;
 mod relative;
