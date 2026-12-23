@@ -265,6 +265,7 @@
 | [0259](0259-known-colour-palettes.md) | Известные палитры как цветовые схемы: Gruvbox, Tokyo Night, Catppuccin, Nord, Dracula, Rosé Pine, Everforest | Принято |
 | [0260](0260-leaving-a-play-scatters-the-menu.md) | Выход из игры: меню паузы разлетается, картинка не темнеет | Принято |
 | [0261](0261-screen-scaling-and-playfield-border.md) | Масштаб экрана без промежуточного кадра и граница игрового поля | Принято |
+| [0262](0262-practice-mode.md) | Режим практики: перемотка, скорость и повтор отрезка без провала и сохранения | Принято |
 
 ## Шаблон
 

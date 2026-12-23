@@ -1,0 +1,470 @@
+//! Practice (ADR-0262): the beatmap played from any place, slower or faster, a part of it
+//! over and over. Nothing fails and nothing is saved. A bar along the bottom shows where the
+//! notes are; this module holds the state, the bar's geometry and its input, the session does
+//! the seeks.
+
+use slam_input::{InputEvent, InputKind, MouseButton};
+use slam_osu::Vec2;
+
+/// The speeds, times the play's own rate, and a step of the speed.
+pub const SPEED_RANGE: (f64, f64) = (0.25, 2.0);
+pub const SPEED_STEP: f64 = 0.05;
+/// How far the arrows and the bar's back button go, ms of the beatmap.
+pub const STEP_MS: f64 = 5_000.0;
+/// A repeated part starts this early, so that its first note can be read.
+pub const LOOP_LEAD_MS: f64 = 800.0;
+/// The shortest part repeated.
+pub const MIN_LOOP_MS: f64 = 500.0;
+/// How long after the last object the practice goes back.
+const END_MS: f64 = 1_000.0;
+
+// SDL scancodes (USB HID usage ids).
+const LEFT_BRACKET: u16 = 47;
+const RIGHT_BRACKET: u16 = 48;
+const BACKSLASH: u16 = 49;
+const PAGE_UP: u16 = 75;
+const PAGE_DOWN: u16 = 78;
+const RIGHT: u16 = 79;
+const LEFT: u16 = 80;
+const LSHIFT: u16 = 225;
+const RSHIFT: u16 = 229;
+
+/// What the player asked of the practice.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PracticeAction {
+    /// Go to this time of the beatmap.
+    Seek(f64),
+    /// Play at this many times the play's rate.
+    Speed(f64),
+}
+
+/// The bar's parts that take the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PracticePart {
+    Back,
+    Loop,
+    Speed,
+    Reset,
+    Strip,
+}
+
+/// Where the bar is on a window of `width` × `height` (in any unit).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BarLayout {
+    /// Units of the window per pixel of the 1080 high mockup (`practice-a.png`).
+    pub unit: f32,
+    /// `x, y, width, height`.
+    pub plate: [f32; 4],
+    pub strip: [f32; 4],
+    /// Back, loop, speed, reset.
+    pub buttons: [[f32; 4]; 4],
+    /// The line under the strip with the times.
+    pub times_y: f32,
+}
+
+impl BarLayout {
+    pub fn new(width: f32, height: f32) -> BarLayout {
+        // As the interface: by the height, and by the width on narrow windows.
+        let unit = (height / 1080.0).min(width / 1440.0);
+        let w = (1200.0 * unit).min(width - 40.0 * unit);
+        let h = 150.0 * unit;
+        let plate = [(width - w) / 2.0, height - 34.0 * unit - h, w, h];
+        let pad = 22.0 * unit;
+        let row = plate[1] + 16.0 * unit;
+        let mut right = plate[0] + w - pad;
+        let mut buttons = [[0.0; 4]; 4];
+        for (i, button) in [84.0, 128.0, 160.0, 92.0].into_iter().enumerate().rev() {
+            let button_w = button * unit;
+            buttons[i] = [right - button_w, row, button_w, 34.0 * unit];
+            right -= button_w + 9.0 * unit;
+        }
+        let strip = [
+            plate[0] + pad,
+            row + 54.0 * unit,
+            w - 2.0 * pad,
+            46.0 * unit,
+        ];
+        BarLayout {
+            unit,
+            plate,
+            strip,
+            buttons,
+            times_y: strip[1] + strip[3] + 8.0 * unit,
+        }
+    }
+
+    fn part_at(&self, at: Vec2) -> Option<PracticePart> {
+        const BUTTONS: [PracticePart; 4] = [
+            PracticePart::Back,
+            PracticePart::Loop,
+            PracticePart::Speed,
+            PracticePart::Reset,
+        ];
+        let inside =
+            |[x, y, w, h]: [f32; 4]| at.x >= x && at.x < x + w && at.y >= y && at.y < y + h;
+        // The strip takes the pointer a little above and below its bars.
+        let [x, y, w, h] = self.strip;
+        let room = 10.0 * self.unit;
+        if inside([x, y - room, w, h + 2.0 * room]) {
+            return Some(PracticePart::Strip);
+        }
+        (0..4)
+            .find(|i| inside(self.buttons[*i]))
+            .map(|i| BUTTONS[i])
+    }
+
+    fn holds(&self, at: Vec2) -> bool {
+        let [x, y, w, h] = self.plate;
+        at.x >= x && at.x < x + w && at.y >= y && at.y < y + h
+    }
+}
+
+/// The practice as the draw side shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PracticeState {
+    pub on: bool,
+    /// Times the play's own rate.
+    pub speed: f64,
+    /// The marked part, and whether it repeats.
+    pub part: Option<(f64, f64)>,
+    pub looping: bool,
+    /// The first and last time of the bar.
+    pub range: (f64, f64),
+    /// The whole bar shows (paused, or the pointer is at it), else only its thin line.
+    pub open: bool,
+    pub hover: Option<PracticePart>,
+    /// Since when `open` is what it is, engine time.
+    pub open_since_ns: u64,
+}
+
+/// The update side.
+#[derive(Debug, Clone, Copy)]
+pub struct Practice {
+    state: PracticeState,
+    /// Where the last seek went: what a retry and the end of the beatmap go back to.
+    from: f64,
+    /// The time under the pointer where a part is being marked.
+    marking: Option<f64>,
+    shift: bool,
+}
+
+impl Practice {
+    /// Practice of a beatmap whose objects last over `range`, starting from `from`.
+    pub fn new(range: (f64, f64), from: f64, now_ns: u64) -> Practice {
+        Practice {
+            state: PracticeState {
+                on: true,
+                speed: 1.0,
+                range,
+                open_since_ns: now_ns,
+                ..PracticeState::default()
+            },
+            from,
+            marking: None,
+            shift: false,
+        }
+    }
+
+    pub fn state(&self) -> PracticeState {
+        self.state
+    }
+
+    /// Where a retry goes: the marked part while it repeats, else where the player went last.
+    pub fn from(&self) -> f64 {
+        match self.state.part {
+            Some((start, _)) if self.state.looping => start - LOOP_LEAD_MS,
+            _ => self.from,
+        }
+    }
+
+    /// Notes that the play goes to `time`.
+    pub fn went(&mut self, time: f64) {
+        self.from = time;
+    }
+
+    /// Whether the play at `time` has to go back: past the marked part, or past the end.
+    pub fn is_over(&self, time: f64) -> bool {
+        let end = self.state.range.1 + END_MS;
+        match self.state.part {
+            Some((start, to)) if self.state.looping && self.from() < to => {
+                // Gone out of the part by a seek ahead: it repeats once the player is back.
+                time >= to && time < to + (to - start).max(END_MS) || time >= end
+            }
+            _ => time >= end,
+        }
+    }
+
+    /// Opens or closes the bar: it is open while the play stands (`standing`) and while the
+    /// pointer `at` is on it or at the window's bottom.
+    pub fn follow(&mut self, at: Option<Vec2>, size: [f32; 2], standing: bool, now_ns: u64) {
+        let layout = BarLayout::new(size[0], size[1]);
+        let near = at.is_some_and(|at| {
+            at.y >= size[1] - 40.0 * layout.unit || self.state.open && layout.holds(at)
+        });
+        let open = standing || near || self.marking.is_some();
+        if open != self.state.open {
+            self.state.open = open;
+            self.state.open_since_ns = now_ns;
+        }
+        self.state.hover = at.filter(|_| open).and_then(|at| layout.part_at(at));
+    }
+
+    fn time_at(&self, layout: &BarLayout, x: f32) -> f64 {
+        let [left, _, width, _] = layout.strip;
+        let t = ((x - left) / width.max(1.0)).clamp(0.0, 1.0);
+        let (first, last) = self.state.range;
+        first + (last - first) * f64::from(t)
+    }
+
+    fn mark(&mut self, a: f64, b: f64) {
+        let (from, to) = (a.min(b), a.max(b));
+        self.state.part = (to - from >= MIN_LOOP_MS).then_some((from, to));
+        self.state.looping = self.state.part.is_some();
+    }
+
+    fn change_speed(&mut self, steps: f64) -> PracticeAction {
+        let speed = ((self.state.speed / SPEED_STEP).round() + steps) * SPEED_STEP;
+        self.state.speed = speed.clamp(SPEED_RANGE.0, SPEED_RANGE.1);
+        PracticeAction::Speed(self.state.speed)
+    }
+
+    /// Takes `event` with the play at `time` and the pointer at `at`: whether it is the
+    /// practice's (the play must not see it), and what it asks for.
+    pub fn on_event(
+        &mut self,
+        event: &InputEvent,
+        at: Option<Vec2>,
+        size: [f32; 2],
+        time: f64,
+    ) -> (bool, Option<PracticeAction>) {
+        let layout = BarLayout::new(size[0], size[1]);
+        match event.kind {
+            InputKind::Key {
+                scancode: LSHIFT | RSHIFT,
+                down,
+            } => {
+                self.shift = down;
+                (false, None)
+            }
+            InputKind::Key {
+                scancode,
+                down: true,
+            }
+            | InputKind::KeyRepeat { scancode } => {
+                let action = match scancode {
+                    LEFT => Some(PracticeAction::Seek(time - STEP_MS)),
+                    RIGHT => Some(PracticeAction::Seek(time + STEP_MS)),
+                    PAGE_UP => Some(self.change_speed(1.0)),
+                    PAGE_DOWN => Some(self.change_speed(-1.0)),
+                    LEFT_BRACKET => {
+                        let to = self.state.part.map_or(self.state.range.1, |(_, to)| to);
+                        self.mark(time, to.max(time));
+                        None
+                    }
+                    RIGHT_BRACKET => {
+                        let from = self.state.part.map_or(self.state.range.0, |(from, _)| from);
+                        self.mark(from.min(time), time);
+                        None
+                    }
+                    BACKSLASH => {
+                        self.state.looping = !self.state.looping && self.state.part.is_some();
+                        None
+                    }
+                    _ => return (false, None),
+                };
+                (true, action)
+            }
+            InputKind::MouseMove { x, .. } if self.marking.is_some() => {
+                let start = self.marking.unwrap_or(time);
+                let to = self.time_at(&layout, x);
+                self.mark(start, to);
+                (false, None)
+            }
+            InputKind::MouseButton {
+                button: MouseButton::Left,
+                down: false,
+            } if self.marking.take().is_some() => (
+                true,
+                self.state.part.map(|_| PracticeAction::Seek(self.from())),
+            ),
+            InputKind::MouseButton {
+                button: MouseButton::Left,
+                down: true,
+            } if self.state.open => {
+                let Some(at) = at.filter(|at| layout.holds(*at)) else {
+                    return (false, None);
+                };
+                let action = match layout.part_at(at) {
+                    Some(PracticePart::Strip) => {
+                        let to = self.time_at(&layout, at.x);
+                        if self.shift {
+                            self.marking = Some(to);
+                            None
+                        } else {
+                            Some(PracticeAction::Seek(to))
+                        }
+                    }
+                    Some(PracticePart::Back) => Some(PracticeAction::Seek(time - STEP_MS)),
+                    Some(PracticePart::Loop) => {
+                        // Without a part marked it is the last few seconds.
+                        if self.state.part.is_none() {
+                            self.mark(time - STEP_MS, time);
+                        } else {
+                            self.state.looping = !self.state.looping;
+                        }
+                        self.state
+                            .looping
+                            .then(|| PracticeAction::Seek(self.from()))
+                    }
+                    Some(PracticePart::Speed) => {
+                        // Round the slower speeds, where practice is.
+                        let next = match self.state.speed {
+                            s if s > 0.95 => 0.75,
+                            s if s > 0.7 => 0.5,
+                            _ => 1.0,
+                        };
+                        self.state.speed = next;
+                        Some(PracticeAction::Speed(next))
+                    }
+                    Some(PracticePart::Reset) => {
+                        self.state.part = None;
+                        self.state.looping = false;
+                        self.state.speed = 1.0;
+                        Some(PracticeAction::Speed(1.0))
+                    }
+                    None => None,
+                };
+                (true, action)
+            }
+            InputKind::MouseWheel { y, .. }
+                if y != 0.0 && self.state.hover == Some(PracticePart::Speed) =>
+            {
+                (true, Some(self.change_speed(f64::from(y.signum()))))
+            }
+            _ => (false, None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIZE: [f32; 2] = [1920.0, 1080.0];
+
+    fn practice() -> Practice {
+        Practice::new((1_000.0, 61_000.0), 20_000.0, 0)
+    }
+
+    fn event(kind: InputKind) -> InputEvent {
+        InputEvent { time_ns: 0, kind }
+    }
+
+    fn key(scancode: u16) -> InputEvent {
+        event(InputKind::Key {
+            scancode,
+            down: true,
+        })
+    }
+
+    fn button(down: bool) -> InputEvent {
+        event(InputKind::MouseButton {
+            button: MouseButton::Left,
+            down,
+        })
+    }
+
+    #[test]
+    fn the_bar_stays_in_the_window_and_its_parts_apart() {
+        for (w, h) in [
+            (1920.0, 1080.0),
+            (1280.0, 720.0),
+            (1024.0, 768.0),
+            (800.0, 900.0),
+        ] {
+            let l = BarLayout::new(w, h);
+            let [x, y, pw, ph] = l.plate;
+            assert!(x >= 0.0 && x + pw <= w && y + ph <= h, "{w}x{h}");
+            for pair in l.buttons.windows(2) {
+                assert!(pair[0][0] + pair[0][2] < pair[1][0]);
+            }
+            assert!(l.buttons[0][0] > x);
+            assert!(l.buttons[0][1] + l.buttons[0][3] < l.strip[1]);
+            assert!(l.times_y < y + ph);
+        }
+    }
+
+    #[test]
+    fn a_press_on_the_strip_goes_there_and_shift_marks_a_part() {
+        let mut p = practice();
+        let l = BarLayout::new(SIZE[0], SIZE[1]);
+        let on_strip = |t: f32| Vec2::new(l.strip[0] + l.strip[2] * t, l.strip[1] + 5.0);
+        // Closed, the bar takes nothing: the press is the play's.
+        let (taken, _) = p.on_event(&button(true), Some(on_strip(0.5)), SIZE, 0.0);
+        assert!(!taken);
+        p.follow(Some(on_strip(0.5)), SIZE, true, 1);
+        assert_eq!(p.state().hover, Some(PracticePart::Strip));
+        let (taken, action) = p.on_event(&button(true), Some(on_strip(0.5)), SIZE, 0.0);
+        assert!(taken);
+        let Some(PracticeAction::Seek(to)) = action else {
+            panic!("{action:?}");
+        };
+        assert!((to - 31_000.0).abs() < 50.0, "{to}");
+        // Shift and a drag.
+        p.on_event(&key(LSHIFT), None, SIZE, 0.0);
+        p.on_event(&button(true), Some(on_strip(0.5)), SIZE, 0.0);
+        let x = on_strip(0.25).x;
+        p.on_event(&event(InputKind::MouseMove { x, y: 0.0 }), None, SIZE, 0.0);
+        let (taken, action) = p.on_event(&button(false), None, SIZE, 0.0);
+        assert!(taken);
+        let (from, to) = p.state().part.unwrap();
+        assert!((from - 16_000.0).abs() < 50.0 && (to - 31_000.0).abs() < 50.0);
+        assert_eq!(action, Some(PracticeAction::Seek(from - LOOP_LEAD_MS)));
+    }
+
+    #[test]
+    fn a_marked_part_repeats_and_the_end_goes_back() {
+        let mut p = practice();
+        assert!(!p.is_over(61_500.0) && p.is_over(62_000.0));
+        assert_eq!(p.from(), 20_000.0);
+        p.on_event(&key(LEFT_BRACKET), None, SIZE, 10_000.0);
+        p.on_event(&key(RIGHT_BRACKET), None, SIZE, 15_000.0);
+        assert_eq!(p.state().part, Some((10_000.0, 15_000.0)));
+        assert!(!p.is_over(14_999.0) && p.is_over(15_000.0));
+        // A seek far past the part plays on from there.
+        assert!(!p.is_over(40_000.0));
+        assert_eq!(p.from(), 10_000.0 - LOOP_LEAD_MS);
+        p.on_event(&key(BACKSLASH), None, SIZE, 12_000.0);
+        assert!(!p.is_over(15_000.0));
+        // Too short a part is none.
+        p.on_event(&key(RIGHT_BRACKET), None, SIZE, 10_100.0);
+        assert_eq!(p.state().part, None);
+    }
+
+    #[test]
+    fn the_speed_keeps_to_its_range_and_steps() {
+        let mut p = practice();
+        for _ in 0..60 {
+            p.on_event(&key(PAGE_DOWN), None, SIZE, 0.0);
+        }
+        assert_eq!(p.state().speed, SPEED_RANGE.0);
+        let (_, action) = p.on_event(&key(PAGE_UP), None, SIZE, 0.0);
+        let Some(PracticeAction::Speed(speed)) = action else {
+            panic!("{action:?}");
+        };
+        assert!((speed - 0.3).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_bar_opens_at_the_bottom_and_stays_under_the_pointer() {
+        let mut p = practice();
+        p.follow(Some(Vec2::new(900.0, 500.0)), SIZE, false, 1);
+        assert!(!p.state().open);
+        p.follow(Some(Vec2::new(900.0, 1070.0)), SIZE, false, 2);
+        assert!(p.state().open && p.state().open_since_ns == 2);
+        p.follow(Some(Vec2::new(900.0, 930.0)), SIZE, false, 3);
+        assert!(p.state().open);
+        p.follow(Some(Vec2::new(900.0, 500.0)), SIZE, false, 4);
+        assert!(!p.state().open);
+    }
+}

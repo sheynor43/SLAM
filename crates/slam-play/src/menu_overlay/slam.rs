@@ -47,7 +47,7 @@ fn icon(button: MenuButton) -> Icon {
         MenuButton::Retry => Icon::Reset,
         MenuButton::Quit => Icon::External,
         MenuButton::SaveReplay => Icon::Save,
-        MenuButton::WatchReplay => Icon::Play,
+        MenuButton::Practice => Icon::Play,
     }
 }
 
@@ -56,7 +56,7 @@ fn button_colour(theme: &Theme, button: MenuButton) -> Color {
         MenuButton::Continue | MenuButton::SaveReplay => theme.accent,
         MenuButton::Retry => theme.warning,
         MenuButton::Quit => theme.error,
-        MenuButton::WatchReplay => theme.info,
+        MenuButton::Practice => theme.info,
     }
 }
 
@@ -163,14 +163,14 @@ impl SlamView {
                 Text::new(&labels.retry_button),
                 Text::new(&labels.quit_button),
                 Text::new(&labels.save_replay),
-                Text::new(&labels.watch_replay),
+                Text::new(&labels.practice_button),
             ],
             save: [
                 Text::new(&labels.save_replay),
                 Text::new(&labels.replay_saved),
                 Text::new(&labels.replay_unavailable),
             ],
-            unavailable: Text::new(&labels.watch_unavailable),
+            unavailable: Text::new(&labels.practice_hint),
             hints: [Text::new(&labels.pause_hint), Text::new(&labels.fail_hint)],
             details: Text::new(""),
             key_hints: [
@@ -820,7 +820,7 @@ impl SlamView {
                 }
             }
             MenuButton::SaveReplay => 3,
-            MenuButton::WatchReplay => return None,
+            MenuButton::Practice => return None,
         };
         Some(&self.key_hints[index].layout)
     }
@@ -949,7 +949,7 @@ impl SlamView {
             } else {
                 &self.buttons[button as usize].layout
             };
-            let sub = (button == MenuButton::WatchReplay).then_some(&self.unavailable.layout);
+            let sub = (button == MenuButton::Practice).then_some(&self.unavailable.layout);
             let label_height = label.height() + sub.map_or(0.0, |sub| sub.height());
             let label_at = [
                 at[0] + (SIDE_PAD + ICON_SIDE + 12.0) * s,
