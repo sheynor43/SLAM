@@ -17,6 +17,9 @@ pub const LOOP_LEAD_MS: f64 = 800.0;
 pub const MIN_LOOP_MS: f64 = 500.0;
 /// How long after the last object the practice goes back.
 const END_MS: f64 = 1_000.0;
+/// The end goes back at least this far before the last object: a practice of its last moment
+/// would go round an empty second.
+const END_BACK_MS: f64 = 5_000.0;
 
 // SDL scancodes (USB HID usage ids).
 const LEFT_BRACKET: u16 = 47;
@@ -151,7 +154,7 @@ pub struct Practice {
 impl Practice {
     /// Practice of a beatmap whose objects last over `range`, starting from `from`.
     pub fn new(range: (f64, f64), from: f64, now_ns: u64) -> Practice {
-        Practice {
+        let mut practice = Practice {
             state: PracticeState {
                 on: true,
                 speed: 1.0,
@@ -162,7 +165,9 @@ impl Practice {
             from,
             marking: None,
             shift: false,
-        }
+        };
+        practice.went(from);
+        practice
     }
 
     pub fn state(&self) -> PracticeState {
@@ -179,7 +184,24 @@ impl Practice {
 
     /// Notes that the play goes to `time`.
     pub fn went(&mut self, time: f64) {
-        self.from = time;
+        let (first, last) = self.state.range;
+        self.from = time.min((last - END_BACK_MS).max(first));
+    }
+
+    /// Follows Shift through every event, whoever takes it.
+    pub fn follow_shift(&mut self, event: &InputEvent) {
+        if let InputKind::Key {
+            scancode: LSHIFT | RSHIFT,
+            down,
+        } = event.kind
+        {
+            self.shift = down;
+        }
+    }
+
+    /// Drops a part being marked: the release will not come here.
+    pub fn let_go(&mut self) {
+        self.marking = None;
     }
 
     /// Whether the play at `time` has to go back: past the marked part, or past the end.
@@ -239,13 +261,10 @@ impl Practice {
     ) -> (bool, Option<PracticeAction>) {
         let layout = BarLayout::new(size[0], size[1]);
         match event.kind {
-            InputKind::Key {
-                scancode: LSHIFT | RSHIFT,
-                down,
-            } => {
-                self.shift = down;
-                (false, None)
-            }
+            // Held, only the keys that go step by step repeat.
+            InputKind::KeyRepeat {
+                scancode: LEFT_BRACKET | RIGHT_BRACKET | BACKSLASH,
+            } => (true, None),
             InputKind::Key {
                 scancode,
                 down: true,
@@ -411,7 +430,7 @@ mod tests {
         };
         assert!((to - 31_000.0).abs() < 50.0, "{to}");
         // Shift and a drag.
-        p.on_event(&key(LSHIFT), None, SIZE, 0.0);
+        p.follow_shift(&key(LSHIFT));
         p.on_event(&button(true), Some(on_strip(0.5)), SIZE, 0.0);
         let x = on_strip(0.25).x;
         p.on_event(&event(InputKind::MouseMove { x, y: 0.0 }), None, SIZE, 0.0);
@@ -436,9 +455,42 @@ mod tests {
         assert_eq!(p.from(), 10_000.0 - LOOP_LEAD_MS);
         p.on_event(&key(BACKSLASH), None, SIZE, 12_000.0);
         assert!(!p.is_over(15_000.0));
+        // Held, the key does not turn it on and off over and over.
+        let held = event(InputKind::KeyRepeat {
+            scancode: BACKSLASH,
+        });
+        assert_eq!(p.on_event(&held, None, SIZE, 12_000.0), (true, None));
+        assert!(!p.state().looping);
         // Too short a part is none.
         p.on_event(&key(RIGHT_BRACKET), None, SIZE, 10_100.0);
         assert_eq!(p.state().part, None);
+    }
+
+    #[test]
+    fn the_end_goes_back_to_before_the_last_notes() {
+        let mut p = practice();
+        p.went(60_900.0);
+        assert_eq!(p.from(), 56_000.0);
+        // A beatmap shorter than that starts over.
+        let mut p = Practice::new((1_000.0, 3_000.0), 2_500.0, 0);
+        assert_eq!(p.from(), 1_000.0);
+        p.went(500.0);
+        assert_eq!(p.from(), 500.0);
+    }
+
+    #[test]
+    fn a_part_let_go_is_not_marked_on() {
+        let mut p = practice();
+        let l = BarLayout::new(SIZE[0], SIZE[1]);
+        let at = Vec2::new(l.strip[0] + l.strip[2] * 0.5, l.strip[1] + 5.0);
+        p.follow(Some(at), SIZE, true, 1);
+        p.follow_shift(&key(LSHIFT));
+        p.on_event(&button(true), Some(at), SIZE, 0.0);
+        p.let_go();
+        let x = l.strip[0];
+        p.on_event(&event(InputKind::MouseMove { x, y: 0.0 }), None, SIZE, 0.0);
+        assert_eq!(p.state().part, None);
+        assert!(!p.on_event(&button(false), None, SIZE, 0.0).0);
     }
 
     #[test]
