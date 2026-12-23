@@ -1041,10 +1041,26 @@ pub struct ScoreRow {
     pub player: ScorePlayer,
 }
 
+/// What a listed score's card shows beyond the score itself; a value the record does not
+/// have is `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScoreExtra {
+    /// The local calendar day (days from 1970-01-01) and minute of the day of the play.
+    pub local: Option<(i64, u16)>,
+    pub pp: Option<f32>,
+    pub unstable_rate: Option<f32>,
+    /// The speed the play ran at, 1 for normal.
+    pub rate: Option<f32>,
+    /// The record names a replay file.
+    pub replay: bool,
+}
+
 /// The best local scores of a beatmap, best first; `None` rows come last.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LocalScores {
     pub rows: [Option<ScoreRow>; MAX_LOCAL_SCORES],
+    /// What the cards show of each row, by the same position.
+    pub extra: [ScoreExtra; MAX_LOCAL_SCORES],
 }
 
 /// The read part of [`BeatmapDetails`], at the mods' rate.

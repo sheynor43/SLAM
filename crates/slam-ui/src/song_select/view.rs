@@ -153,9 +153,20 @@ pub struct DetailLabels {
     /// The title of the local scores list, and the line shown when there are none.
     pub scores: String,
     pub no_scores: String,
-    /// The labels before a score row's accuracy and max combo.
+    /// The labels before a score's accuracy and max combo, its unstable rate, misses and
+    /// speed.
     pub accuracy: String,
     pub combo: String,
+    pub unstable_rate: String,
+    pub misses: String,
+    pub speed: String,
+    /// Follows a score's performance: "pp" in "312pp".
+    pub pp_suffix: String,
+    /// The months' names as a date writes them, short ("Dec") and in a full date
+    /// ("December"), January first, and the year now: a score of another year shows it.
+    pub months: [String; 12],
+    pub months_long: [String; 12],
+    pub current_year: i64,
 }
 
 impl std::fmt::Debug for SongSelectLabels {

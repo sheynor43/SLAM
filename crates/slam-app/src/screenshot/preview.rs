@@ -1465,7 +1465,10 @@ fn sample_details() -> BeatmapDetails {
             sliders: 300,
             spinners: 2,
         }),
-        scores: Some(LocalScores { rows }),
+        scores: Some(LocalScores {
+            rows,
+            ..Default::default()
+        }),
     }
 }
 

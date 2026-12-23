@@ -442,15 +442,16 @@ fn the_score_rows_are_the_mockups_tile_text_and_points() {
     let m = mockup_theme().song_mock;
     let p = l.info_parts;
     let px = |tokens: f32| tokens * l.scale;
-    // 560 wide (and the column's wider factor), 16 padding, rows of 64 with 8 between, the tile 40.
+    // 560 wide (and the column's wider factor), 14 padding, cards of 58 with 6 between, the
+    // tile 40.
     assert!((l.info.width - 560.0 * 1.2).abs() < 0.5);
-    assert!((p.rows[0].x - (l.info.x + 16.0)).abs() < 0.01);
-    assert!((p.rows[0].width - (560.0 * 1.2 - 32.0)).abs() < 0.01);
-    assert!((p.rows[0].height - 64.0).abs() < 0.01);
-    assert!((p.rows[1].y - p.rows[0].y - 72.0).abs() < 0.01);
+    assert!((p.rows[0].x - (l.info.x + 14.0)).abs() < 0.01);
+    assert!((p.rows[0].width - (560.0 * 1.2 - 28.0)).abs() < 0.01);
+    assert!((p.rows[0].height - 58.0).abs() < 0.01);
+    assert!((p.rows[1].y - p.rows[0].y - 64.0).abs() < 0.01);
     assert!((px(m.score_rank) - 40.0).abs() < 0.01);
     // The tabs are above the rows, in the card's padding.
-    assert!((p.scores_title.height - 34.0).abs() < 0.01);
+    assert!((p.scores_title.height - 31.5).abs() < 0.01);
     assert!(p.scores_title.y + p.scores_title.height < p.rows[0].y);
 }
 

@@ -272,3 +272,16 @@ fn the_top_scores_are_kept_apart_by_rules_profile() {
     assert_eq!(lazer, [5, 3]);
     assert_eq!(stable, [7, 1]);
 }
+
+#[test]
+fn a_rows_card_shows_only_what_its_record_has() {
+    let extra = rows_of(&[record(5)]).extra[0];
+    assert!(extra.pp.is_none() && extra.unstable_rate.is_none() && extra.rate.is_none());
+    assert!(extra.replay);
+    assert!(extra.local.is_some());
+    let none = Record {
+        replay: None,
+        ..record(5)
+    };
+    assert!(!rows_of(&[none]).extra[0].replay);
+}

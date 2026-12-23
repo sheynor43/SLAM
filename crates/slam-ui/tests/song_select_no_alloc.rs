@@ -248,6 +248,16 @@ fn labels() -> SongSelectLabels {
             no_scores: "Рекордов нет".into(),
             accuracy: "ACCURACY".into(),
             combo: "MAX COMBO".into(),
+            unstable_rate: "UR".into(),
+            misses: "Miss".into(),
+            speed: "speed".into(),
+            pp_suffix: "pp".into(),
+            months: [
+                "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+            ]
+            .map(str::to_owned),
+            months_long: std::array::from_fn(|i| format!("Month {i}")),
+            current_year: 2026,
         },
     }
 }
@@ -820,6 +830,10 @@ fn changing_details_push_without_allocating_once_warm() {
                 date_ms: 1_700_000_000_000 + i64::from(i) * 86_400_000,
                 ..Default::default()
             })
+        }),
+        extra: std::array::from_fn(|n| slam_ui::song_select::ScoreExtra {
+            pp: Some(100.0 + n as f32 + i as f32),
+            ..Default::default()
         }),
     };
     assert_eq!(scores(0).rows.len(), MAX_LOCAL_SCORES);

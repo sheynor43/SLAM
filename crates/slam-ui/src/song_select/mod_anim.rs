@@ -8,7 +8,7 @@ use super::mod_select::{
     Flow, MAX_COLUMN_MODS, MAX_COLUMNS, MAX_PRESETS, ModEffect, ModHover, ModSelectSnapshot,
     TileFlags,
 };
-use crate::anim::{Towards, progress};
+use crate::anim::{Towards, ease_in_out_cubic, progress};
 use crate::theme::{Animations, Theme};
 
 /// The panel's buttons with a hover and a press: the search box, "deselect all", "random
@@ -97,16 +97,6 @@ pub(super) const CHIP_COUNT: usize = 5;
 const VALUES: usize = 8;
 /// The values each chip shows; the first that moves gives the pulse its direction.
 const CHIP_VALUES: [[usize; 2]; CHIP_COUNT] = [[0, 0], [1, 2], [3, 4], [5, 6], [7, 7]];
-
-/// Slow, fast, slow.
-fn ease_in_out_cubic(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    if t < 0.5 {
-        4.0 * t * t * t
-    } else {
-        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
-    }
-}
 
 fn values(effect: &ModEffect, multiplier: f64) -> [f64; VALUES] {
     [
