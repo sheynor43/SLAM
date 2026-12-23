@@ -13,11 +13,11 @@ use std::sync::Arc;
 use slam_render::Color;
 use slam_render::sprite::Affine;
 
-use super::mod_anim::{Button, ModPanelAnim};
+use super::mod_anim::{Accordion, Button, CHIP_COUNT, ChipShapes, EffectRoll, ModPanelAnim};
 use slam_text::FontRegistry;
 
 use super::mod_select::{
-    HOTKEY_COLUMNS, MAX_COLUMN_MODS, MAX_COLUMNS, MAX_PRESETS, MAX_SETTING_ROWS, ModEffect,
+    Flow, HOTKEY_COLUMNS, MAX_COLUMN_MODS, MAX_COLUMNS, MAX_PRESETS, MAX_SETTING_ROWS, ModEffect,
     ModHover, ModSelectLayout, ModSelectSnapshot, PRESETS_COLUMN, PresetEntry, SettingRowKind,
     TileBlockers, TileFlags, TileMeasure, TileMultipliers, push_multiplier,
 };
@@ -162,7 +162,12 @@ pub(super) struct ModPanelView {
     search_for: Option<SearchQuery>,
     placeholder: Line,
     effect: [EffectChip; 5],
-    effect_for: Option<(ModEffect, u64)>,
+    effect_for: Option<[u64; 16]>,
+    /// Whether each chip shows its value before the mods.
+    changed: [bool; CHIP_COUNT],
+    roll: EffectRoll,
+    chips: ChipShapes,
+    accordion: Accordion,
     column_titles: [Line; MAX_COLUMNS],
     presets_title: Line,
     acronyms: Vec<Vec<Line>>,
@@ -263,6 +268,10 @@ impl ModPanelView {
                 after: line(""),
             }),
             effect_for: None,
+            changed: [false; CHIP_COUNT],
+            roll: EffectRoll::default(),
+            chips: ChipShapes::default(),
+            accordion: Accordion::default(),
             column_titles: std::array::from_fn(|i| line(&labels.mod_column_titles[i])),
             presets_title: line(&panel.presets),
             acronyms: per_tile(&|c, i| line(labels.mod_columns[c][i])),
@@ -486,6 +495,7 @@ impl ModPanelView {
     }
 
     /// Lays out the texts that follow the state, where it changed.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn refresh(
         &mut self,
         ts: &mut Typesetter,
@@ -493,6 +503,8 @@ impl ModPanelView {
         presets: &Arc<[PresetEntry]>,
         skin_in_use: Option<&Arc<str>>,
         layout: &ModSelectLayout,
+        theme: &Theme,
+        now_ns: u64,
     ) {
         let Some(faces) = &self.faces else {
             return;
@@ -567,14 +579,18 @@ impl ModPanelView {
             self.search.text.push_str(snapshot.search.as_str());
             ts.lay_out_face(&mut self.search, faces.search);
         }
-        let effect_key = (snapshot.effect, snapshot.total_multiplier.to_bits());
+        // The numbers count towards what the selection makes of them.
+        let (shown, multiplier) = self.roll.update(
+            now_ns,
+            &snapshot.effect,
+            snapshot.total_multiplier,
+            !snapshot.open,
+            theme,
+        );
+        let effect_key = effect_key(&snapshot.effect, &shown, multiplier);
         if self.effect_for != Some(effect_key) {
             self.effect_for = Some(effect_key);
-            write_effect(
-                &mut self.effect,
-                &snapshot.effect,
-                snapshot.total_multiplier,
-            );
+            self.changed = write_effect(&mut self.effect, &snapshot.effect, &shown, multiplier);
             for chip in &mut self.effect {
                 ts.lay_out_face(&mut chip.before, faces.value_small);
                 ts.lay_out_face(&mut chip.after, faces.value);
@@ -707,12 +723,26 @@ impl ModPanelView {
         now_ns: u64,
     ) {
         self.anim.update(now_ns, snapshot, theme);
-        self.draw_at(p, snapshot, presets, layout, theme, back);
+        self.chips.update(
+            now_ns,
+            self.chip_widths(layout, theme),
+            self.changed,
+            !snapshot.open,
+            theme,
+        );
+        // Drawn with the settings part of the way open or closed.
+        let flow = self
+            .accordion
+            .flow(now_ns, &snapshot.flow, !snapshot.open, theme);
+        let drawn = ModSelectSnapshot { flow, ..*snapshot };
+        self.draw_at(p, &drawn, presets, layout, theme, back, now_ns);
     }
 
     /// The panel is not drawn: its blocks rise in again when it next opens.
     pub(super) fn rest(&mut self) {
         self.anim.rest();
+        self.chips = ChipShapes::default();
+        self.accordion = Accordion::default();
     }
 
     /// How far below its place the panel is, `back` of the way in.
@@ -720,6 +750,20 @@ impl ModPanelView {
         (1.0 - back.clamp(0.0, 1.0)) * (layout.panel.height + layout.panel.y * 0.25)
     }
 
+    /// Each effect chip's width for its texts.
+    fn chip_widths(&self, layout: &ModSelectLayout, theme: &Theme) -> [f32; CHIP_COUNT] {
+        let pad = theme.mod_mock.effect_pad * layout.scale;
+        std::array::from_fn(|i| {
+            let chip = &self.effect[i];
+            let mut value = chip.after.layout.width();
+            if self.changed[i] {
+                value += chip.before.layout.width() + 4.0 * layout.scale;
+            }
+            2.0 * pad + value.max(chip.caption.layout.width())
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn draw_at(
         &self,
         p: &mut Painter<'_>,
@@ -728,6 +772,7 @@ impl ModPanelView {
         layout: &ModSelectLayout,
         theme: &Theme,
         back: f32,
+        now_ns: u64,
     ) {
         let m = &theme.mod_mock;
         let s = layout.scale;
@@ -754,7 +799,7 @@ impl ModPanelView {
         let title_y = layout.title.y + layout.title.height / 2.0;
         (p.text)(&self.title, layout.title.x, title_y, theme.text);
         self.draw_search(p, snapshot, layout, theme, dim);
-        self.draw_effect(p, snapshot, layout, theme, dim);
+        self.draw_effect(p, snapshot, layout, theme, dim, now_ns);
         // The columns; their blocks rise in as the settings' groups do (ADR-0242): the
         // first block of a column one step after the column on its left.
         let mut slot = 0;
@@ -764,7 +809,9 @@ impl ModPanelView {
                 continue;
             }
             slot += 1;
-            self.draw_column(p, snapshot, layout, theme, column, slot, dim, dimmer);
+            self.draw_column(
+                p, snapshot, layout, theme, column, slot, dim, dimmer, now_ns,
+            );
         }
         p.layer.set(1.0);
         // The bottom row.
@@ -948,6 +995,7 @@ impl ModPanelView {
         layout: &ModSelectLayout,
         theme: &Theme,
         dim: Color,
+        now_ns: u64,
     ) {
         let m = &theme.mod_mock;
         let s = layout.scale;
@@ -959,12 +1007,7 @@ impl ModPanelView {
         let chips = if snapshot.effect.shown { 5 } else { 1 };
         for i in (5 - chips..5).rev() {
             let chip = &self.effect[i];
-            let value_width = if chip.before.text.is_empty() {
-                chip.after.layout.width()
-            } else {
-                chip.before.layout.width() + 4.0 * s + chip.after.layout.width()
-            };
-            let width = 2.0 * pad + value_width.max(chip.caption.layout.width());
+            let width = self.chips.width(i);
             let area = Rect {
                 x: right - width,
                 y,
@@ -981,14 +1024,29 @@ impl ModPanelView {
                 if score { theme.primary } else { theme.bg[2] },
                 Look::Radius(m.effect_radius),
             );
+            // A short pulse when the value moves, tinted by the direction.
+            let (pulse, harder) = self.roll.pulse(i, now_ns, theme);
+            if pulse > 0.0 {
+                let tint = if harder {
+                    theme.mod_multiplier_up
+                } else {
+                    theme.mod_multiplier_down
+                };
+                (p.rect)(
+                    &area,
+                    faded(tint, PULSE_ALPHA * pulse),
+                    Look::Radius(m.effect_radius),
+                );
+            }
             let caption_y = area.y + height * 0.3;
             let value_y = area.y + height * 0.66;
             let caption_ink = if score { faded(theme.text, 0.85) } else { dim };
             (p.text)(&chip.caption, area.x + pad, caption_y, caption_ink);
             let mut x = area.x + pad;
-            if !chip.before.text.is_empty() {
-                (p.text)(&chip.before, x, value_y, faded(theme.text, 0.42));
-                x += chip.before.layout.width() + 4.0 * s;
+            let before = self.chips.before(i);
+            if before > 0.0 && !chip.before.text.is_empty() {
+                (p.text)(&chip.before, x, value_y, faded(theme.text, 0.42 * before));
+                x += (chip.before.layout.width() + 4.0 * s) * before;
             }
             let ink = if score {
                 theme.text
@@ -1413,6 +1471,7 @@ impl ModPanelView {
         slot: usize,
         dim: Color,
         dimmer: Color,
+        now_ns: u64,
     ) {
         let m = &theme.mod_mock;
         let s = layout.scale;
@@ -1427,14 +1486,15 @@ impl ModPanelView {
         let mut block = slot;
         let clip = down(layout.column_clip(column));
         let from = (p.mark)();
-        let open = snapshot.customise.open_tile();
+        // The tile whose settings' rows the snapshot holds: open, or just closed.
+        let rows_of = snapshot.customise.tile;
         for index in 0..layout.count(column) {
             let Some(tile) = layout.tile_rect(column, index, flow).map(down) else {
                 continue;
             };
             if tile.y > clip.y + clip.height || tile.y + tile.height < clip.y {
                 // Out of the column's view; the settings under it may still show.
-                if open != Some((column, index)) {
+                if flow_under(flow, column, index) <= 0.0 {
                     continue;
                 }
             }
@@ -1442,10 +1502,7 @@ impl ModPanelView {
             let blocked = snapshot.flow.blocked[column] >> index & 1 != 0;
             let hovered = matches!(snapshot.hover, ModHover::Tile(c, i) | ModHover::Gear(c, i) if (c, i) == (column, index));
             let configurable = snapshot.configurable[column] >> index & 1 != 0;
-            let settings = layout
-                .settings_rect(flow)
-                .map(down)
-                .filter(|_| open == Some((column, index)));
+            let settings = layout.under_rect(column, index, flow).map(down);
             // An incompatible tile that is off is dimmed whole (ADR-0242).
             let faded_by = if blocked && !on { 0.38 } else { 1.0 };
             let base = p.layer.get();
@@ -1562,7 +1619,10 @@ impl ModPanelView {
             }
             if configurable {
                 let gear = layout.gear_rect(&tile);
-                let glow = if settings.is_some() {
+                let glow = if flow
+                    .settings
+                    .is_some_and(|(c, i, _)| (c, i) == (column, index))
+                {
                     1.0
                 } else {
                     self.anim.gear(column, index)
@@ -1625,8 +1685,16 @@ impl ModPanelView {
                     1.0,
                 );
             }
-            if let Some(area) = settings {
+            if let Some(area) = settings
+                && rows_of == (column, index)
+            {
+                let rows_from = (p.mark)();
+                let lit = self.accordion.fade(rows_of, now_ns, theme);
+                let base_layer = p.layer.get();
+                p.layer.set(base_layer * lit);
                 self.draw_settings(p, snapshot, layout, theme, area, tint, dim);
+                p.layer.set(base_layer);
+                (p.clip)(rows_from, area.y, area.y + area.height);
             }
             block += 1;
             self.rise_in(p, tile_from, block, theme, s);
@@ -1881,23 +1949,69 @@ fn effect_tone(theme: &Theme, effect: &ModEffect, index: usize) -> Color {
     }
 }
 
+/// What the chips' texts depend on, by bits (so a value not known does not count as new).
+fn effect_key(effect: &ModEffect, shown: &ModEffect, multiplier: f64) -> [u64; 16] {
+    let pairs = |e: &ModEffect| {
+        [
+            e.stars[1],
+            e.approach_rate[1],
+            e.overall_difficulty[1],
+            e.circle_size[1],
+            e.drain_rate[1],
+            e.bpm[1],
+            e.length_ms[1],
+        ]
+    };
+    let mut key = [0; 16];
+    let befores = [
+        effect.stars[0],
+        effect.approach_rate[0],
+        effect.overall_difficulty[0],
+        effect.circle_size[0],
+        effect.drain_rate[0],
+        effect.bpm[0],
+        effect.length_ms[0],
+    ];
+    for (slot, value) in key
+        .iter_mut()
+        .zip(befores.into_iter().chain(pairs(shown)).chain([multiplier]))
+    {
+        *slot = value.to_bits();
+    }
+    // Whether the targets differ from the beatmap decides which values before show.
+    for (i, (before, after)) in befores.into_iter().zip(pairs(effect)).enumerate() {
+        key[15] |= u64::from(!after.is_nan() && (after - before).abs() >= 0.005) << i;
+    }
+    key[15] |= u64::from(effect.shown) << 8;
+    key
+}
+
 /// Writes the effect chips' values: "2.42 →" before and "4.10" after, the AR / OD and CS /
-/// HP pairs, the BPM and length after the speed, the score multiplier.
-fn write_effect(chips: &mut [EffectChip; 5], effect: &ModEffect, multiplier: f64) {
+/// HP pairs, the BPM and length after the speed, the score multiplier. The numbers after are
+/// `shown`'s (on their way to `effect`'s). Returns which chips show their value before.
+fn write_effect(
+    chips: &mut [EffectChip; 5],
+    effect: &ModEffect,
+    shown: &ModEffect,
+    multiplier: f64,
+) -> [bool; CHIP_COUNT] {
+    let changed = |pair: [f64; 2]| !pair[1].is_nan() && (pair[1] - pair[0]).abs() >= 0.005;
+    let mut with_before = [false; CHIP_COUNT];
     for chip in chips.iter_mut() {
-        chip.before.text.clear();
         chip.after.text.clear();
     }
-    let changed = |pair: [f64; 2]| !pair[1].is_nan() && (pair[1] - pair[0]).abs() >= 0.005;
     let [stars, pairs_ar, pairs_cs, bpm, score] = chips;
     // Stars.
-    let after = if effect.stars[1].is_nan() {
+    let after = if shown.stars[1].is_nan() {
         effect.stars[0]
     } else {
-        effect.stars[1]
+        shown.stars[1]
     };
+    // A value before stays written while its chip hides it, so that it fades out whole.
     if changed(effect.stars) {
+        stars.before.text.clear();
         let _ = write!(stars.before.text, "{:.2} \u{2192}", effect.stars[0]);
+        with_before[0] = true;
     }
     if after.is_nan() {
         stars.after.text.push('\u{2013}');
@@ -1905,30 +2019,45 @@ fn write_effect(chips: &mut [EffectChip; 5], effect: &ModEffect, multiplier: f64
         let _ = write!(stars.after.text, "{after:.2}");
     }
     // AR / OD and CS / HP: the first value's change is shown, as on the mockup.
-    for (chip, first, second) in [
-        (pairs_ar, effect.approach_rate, effect.overall_difficulty),
-        (pairs_cs, effect.circle_size, effect.drain_rate),
+    for (at, chip, first, second, now) in [
+        (
+            1,
+            pairs_ar,
+            effect.approach_rate,
+            effect.overall_difficulty,
+            [shown.approach_rate[1], shown.overall_difficulty[1]],
+        ),
+        (
+            2,
+            pairs_cs,
+            effect.circle_size,
+            effect.drain_rate,
+            [shown.circle_size[1], shown.drain_rate[1]],
+        ),
     ] {
         if changed(first) || changed(second) {
+            chip.before.text.clear();
             push_number(&mut chip.before.text, first[0]);
             chip.before.text.push_str(" \u{2192}");
+            with_before[at] = true;
         }
-        push_number(&mut chip.after.text, first[1]);
+        push_number(&mut chip.after.text, now[0]);
         chip.after.text.push_str(" / ");
-        push_number(&mut chip.after.text, second[1]);
+        push_number(&mut chip.after.text, now[1]);
     }
     // Not known until the beatmap's statistics are read.
-    if effect.bpm[1].is_nan() || effect.length_ms[1].is_nan() {
+    if shown.bpm[1].is_nan() || shown.length_ms[1].is_nan() {
         bpm.after.text.push('\u{2013}');
     } else {
-        let _ = write!(bpm.after.text, "{:.0}", effect.bpm[1].round());
+        let _ = write!(bpm.after.text, "{:.0}", shown.bpm[1].round());
         bpm.after.text.push_str(" \u{b7} ");
-        let seconds = (effect.length_ms[1].max(0.0) / 1000.0).round() as u64;
+        let seconds = (shown.length_ms[1].max(0.0) / 1000.0).round() as u64;
         let _ = write!(bpm.after.text, "{}:{:02}", seconds / 60, seconds % 60);
     }
     score.after.text.push('\u{d7}');
     push_multiplier(&mut score.after.text, multiplier);
     score.after.text.pop();
+    with_before
 }
 
 /// A difficulty value with one decimal, without a trailing ".0".
@@ -1939,6 +2068,19 @@ fn push_number(text: &mut String, value: f64) {
     } else {
         let _ = write!(text, "{:.1}", tenths / 10.0);
     }
+}
+
+/// The opacity of an effect chip's pulse at its strongest.
+const PULSE_ALPHA: f32 = 0.45;
+
+/// The height of the settings open or closing under a tile of the drawn flow.
+fn flow_under(flow: &Flow, column: usize, index: usize) -> f32 {
+    [flow.settings, flow.closing]
+        .into_iter()
+        .flatten()
+        .filter(|&(c, i, _)| (c, i) == (column, index))
+        .map(|(_, _, height)| height)
+        .sum()
 }
 
 /// How wide the bar at the left edge of a selected tile or preset is, in mockup units.

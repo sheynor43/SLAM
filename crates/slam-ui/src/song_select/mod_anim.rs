@@ -5,9 +5,11 @@
 //! Without the effects every amount jumps to its target.
 
 use super::mod_select::{
-    MAX_COLUMN_MODS, MAX_COLUMNS, MAX_PRESETS, ModHover, ModSelectSnapshot, TileFlags,
+    Flow, MAX_COLUMN_MODS, MAX_COLUMNS, MAX_PRESETS, ModEffect, ModHover, ModSelectSnapshot,
+    TileFlags,
 };
-use crate::theme::Theme;
+use crate::anim::{Towards, progress};
+use crate::theme::{Animations, Theme};
 
 /// The panel's buttons with a hover and a press: the search box, "deselect all", "random
 /// mods" and the "save" row.
@@ -87,6 +89,297 @@ const PRESS_SHRINK: f32 = 0.035;
 const POP_SHRINK: f32 = 0.05;
 /// How long a toggled tile's pop and the change of its colours take.
 const TOGGLE_MS: f32 = 220.0;
+
+/// The effect chips: stars, AR / OD, CS / HP, BPM · length, score.
+pub(super) const CHIP_COUNT: usize = 5;
+/// The numbers that count: the stars, AR, OD, CS, HP, BPM and length after the mods, and the
+/// score multiplier.
+const VALUES: usize = 8;
+/// The values each chip shows; the first that moves gives the pulse its direction.
+const CHIP_VALUES: [[usize; 2]; CHIP_COUNT] = [[0, 0], [1, 2], [3, 4], [5, 6], [7, 7]];
+
+/// Slow, fast, slow.
+fn ease_in_out_cubic(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
+fn values(effect: &ModEffect, multiplier: f64) -> [f64; VALUES] {
+    [
+        effect.stars[1],
+        effect.approach_rate[1],
+        effect.overall_difficulty[1],
+        effect.circle_size[1],
+        effect.drain_rate[1],
+        effect.bpm[1],
+        effect.length_ms[1],
+        multiplier,
+    ]
+}
+
+/// The values before the mods: another beatmap has other ones, and nothing counts then.
+fn beatmap_of(effect: &ModEffect) -> [u64; 7] {
+    [
+        effect.stars[0],
+        effect.approach_rate[0],
+        effect.overall_difficulty[0],
+        effect.circle_size[0],
+        effect.drain_rate[0],
+        effect.bpm[0],
+        effect.length_ms[0],
+    ]
+    .map(f64::to_bits)
+}
+
+/// The score multiplier and the values of the effect chips counting from what they showed to
+/// what the selection makes them, each chip with a short pulse tinted by the direction
+/// (ADR-0242). With the animations reduced only the pulse's fade stays.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct EffectRoll {
+    from: [f64; VALUES],
+    to: [f64; VALUES],
+    since: [u64; VALUES],
+    pulse_since: [Option<u64>; CHIP_COUNT],
+    harder: [bool; CHIP_COUNT],
+    beatmap: Option<[u64; 7]>,
+}
+
+impl EffectRoll {
+    fn value(&self, i: usize, now_ns: u64, duration_ns: u64) -> f64 {
+        let t = f64::from(ease_in_out_cubic(progress(
+            self.since[i],
+            now_ns,
+            duration_ns,
+        )));
+        self.from[i] + (self.to[i] - self.from[i]) * t
+    }
+
+    fn count_ns(theme: &Theme) -> u64 {
+        match theme.animations {
+            Animations::Full => Theme::ns(theme.mod_effect_ms),
+            Animations::Reduced | Animations::Off => 0,
+        }
+    }
+
+    /// The effect and the multiplier as shown at `now_ns`, on the way to `effect` and
+    /// `multiplier`; `snap` jumps there (a closed panel). A value not known yet keeps the
+    /// one shown until it is. Does not allocate.
+    pub fn update(
+        &mut self,
+        now_ns: u64,
+        effect: &ModEffect,
+        multiplier: f64,
+        snap: bool,
+        theme: &Theme,
+    ) -> (ModEffect, f64) {
+        let duration = Self::count_ns(theme);
+        let beatmap = effect.shown.then(|| beatmap_of(effect));
+        let fresh = snap || self.beatmap != beatmap;
+        self.beatmap = beatmap;
+        let target = values(effect, multiplier);
+        let mut moved = [false; VALUES];
+        let mut up = [false; VALUES];
+        for i in 0..VALUES {
+            let to = target[i];
+            if fresh {
+                (self.from[i], self.to[i], self.since[i]) = (to, to, now_ns);
+            } else if to.is_nan() || to == self.to[i] {
+                continue;
+            } else if self.to[i].is_nan() {
+                (self.from[i], self.to[i], self.since[i]) = (to, to, now_ns);
+            } else {
+                moved[i] = (to - self.to[i]).abs() >= 1.0e-6;
+                up[i] = to > self.to[i];
+                self.from[i] = self.value(i, now_ns, duration);
+                self.to[i] = to;
+                self.since[i] = now_ns;
+            }
+        }
+        for (chip, pair) in CHIP_VALUES.iter().enumerate() {
+            if fresh {
+                self.pulse_since[chip] = None;
+            } else if let Some(&i) = pair.iter().find(|&&i| moved[i]) {
+                self.pulse_since[chip] = Some(now_ns);
+                self.harder[chip] = up[i];
+            }
+        }
+        let at = |i: usize| self.value(i, now_ns, duration);
+        let mut shown = *effect;
+        shown.stars[1] = at(0);
+        shown.approach_rate[1] = at(1);
+        shown.overall_difficulty[1] = at(2);
+        shown.circle_size[1] = at(3);
+        shown.drain_rate[1] = at(4);
+        shown.bpm[1] = at(5);
+        shown.length_ms[1] = at(6);
+        (shown, at(7))
+    }
+
+    /// Chip `chip`'s pulse, 0 to 1 and back, and whether it got harder.
+    pub fn pulse(&self, chip: usize, now_ns: u64, theme: &Theme) -> (f32, bool) {
+        let level = self.pulse_since[chip].map_or(0.0, |at| {
+            let t = progress(at, now_ns, Theme::ns(theme.mod_effect_pulse_ms));
+            (t * std::f32::consts::PI).sin().max(0.0) * f32::from(t < 1.0)
+        });
+        (level, self.harder[chip])
+    }
+}
+
+/// The eased shape of the effect chips: each one's width and how much of its value before
+/// the mods shows.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct ChipShapes {
+    width: [Towards; CHIP_COUNT],
+    before: [Towards; CHIP_COUNT],
+    widths: [f32; CHIP_COUNT],
+    befores: [f32; CHIP_COUNT],
+    started: bool,
+}
+
+impl ChipShapes {
+    pub fn update(
+        &mut self,
+        now_ns: u64,
+        widths: [f32; CHIP_COUNT],
+        befores: [bool; CHIP_COUNT],
+        snap: bool,
+        theme: &Theme,
+    ) {
+        let fade = Theme::ns(theme.mod_effect_ms);
+        let grow = EffectRoll::count_ns(theme).max(1);
+        for i in 0..CHIP_COUNT {
+            let before = f32::from(u8::from(befores[i]));
+            if snap || !self.started {
+                self.width[i] = Towards::rest(widths[i], now_ns);
+                self.before[i] = Towards::rest(before, now_ns);
+            } else {
+                self.width[i].aim(widths[i], now_ns, grow, ease_in_out_cubic);
+                self.before[i].aim(before, now_ns, fade, ease_in_out_cubic);
+            }
+            self.widths[i] = self.width[i].at(now_ns, grow, ease_in_out_cubic);
+            self.befores[i] = self.before[i].at(now_ns, fade, ease_in_out_cubic);
+        }
+        self.started = !snap;
+    }
+
+    pub fn width(&self, chip: usize) -> f32 {
+        self.widths[chip]
+    }
+
+    pub fn before(&self, chip: usize) -> f32 {
+        self.befores[chip]
+    }
+}
+
+/// The settings under a tile opening and closing: their height grows and shrinks and their
+/// rows fade, and the column's scroll that the closing moves follows (ADR-0242). One tile's
+/// settings may still close while another's open.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Accordion {
+    open: Option<(usize, usize)>,
+    height: Towards,
+    fade: Towards,
+    closing: Option<(usize, usize)>,
+    closing_height: Towards,
+    closing_fade: Towards,
+    scroll: [Towards; MAX_COLUMNS + 1],
+    since_ns: u64,
+    started: bool,
+}
+
+impl Accordion {
+    /// The flow as drawn at `now_ns`: the target `flow` with the settings part of the way.
+    /// `snap` jumps there. Does not allocate.
+    pub fn flow(&mut self, now_ns: u64, flow: &Flow, snap: bool, theme: &Theme) -> Flow {
+        let fade_ns = Theme::ns(theme.mod_settings_ms);
+        let move_ns = match theme.animations {
+            Animations::Full => fade_ns,
+            Animations::Reduced | Animations::Off => 1,
+        };
+        let ease = ease_in_out_cubic;
+        let target = flow.settings.map(|(c, i, h)| ((c, i), h));
+        let fresh = snap || !self.started;
+        if fresh {
+            self.open = target.map(|t| t.0);
+            self.height = Towards::rest(target.map_or(0.0, |t| t.1), now_ns);
+            self.fade = Towards::rest(1.0, now_ns);
+            self.closing = None;
+            self.since_ns = 0;
+        } else if target.map(|t| t.0) != self.open {
+            let shown = self.height.at(now_ns, move_ns, ease);
+            let lit = self.fade.at(now_ns, fade_ns, ease);
+            let next = target.map(|t| t.0);
+            // Back to the tile that is still closing: it opens from where it is.
+            let (from, lit_from) = if next.is_some() && next == self.closing {
+                (
+                    self.closing_height.at(now_ns, move_ns, ease),
+                    self.closing_fade.at(now_ns, fade_ns, ease),
+                )
+            } else {
+                (0.0, 0.0)
+            };
+            if let Some(open) = self.open {
+                self.closing = Some(open);
+                self.closing_height = Towards::rest(shown, now_ns);
+                self.closing_height.aim(0.0, now_ns, move_ns, ease);
+                self.closing_fade = Towards::rest(lit, now_ns);
+                self.closing_fade.aim(0.0, now_ns, fade_ns, ease);
+            } else if next == self.closing {
+                self.closing = None;
+            }
+            self.open = next;
+            self.height = Towards::rest(from, now_ns);
+            self.height
+                .aim(target.map_or(0.0, |t| t.1), now_ns, move_ns, ease);
+            self.fade = Towards::rest(lit_from, now_ns);
+            self.fade.aim(1.0, now_ns, fade_ns, ease);
+            self.since_ns = now_ns;
+        } else if let Some((_, h)) = target {
+            self.height.aim(h, now_ns, move_ns, ease);
+        }
+        let moving = !fresh && now_ns.saturating_sub(self.since_ns) < move_ns && self.since_ns > 0;
+        let mut out = *flow;
+        for (i, scroll) in self.scroll.iter_mut().enumerate() {
+            let to = flow.scroll[i];
+            if moving {
+                scroll.aim(to, now_ns, move_ns, ease);
+                out.scroll[i] = scroll.at(now_ns, move_ns, ease);
+            } else {
+                *scroll = Towards::rest(to, now_ns);
+            }
+        }
+        out.settings = self
+            .open
+            .map(|(c, i)| (c, i, self.height.at(now_ns, move_ns, ease)));
+        out.closing = None;
+        if let Some((c, i)) = self.closing {
+            let left = self.closing_height.at(now_ns, move_ns, ease);
+            if left > 0.0 {
+                out.closing = Some((c, i, left));
+            } else {
+                self.closing = None;
+            }
+        }
+        self.started = !snap;
+        out
+    }
+
+    /// How much the rows under `tile` show, 0 to 1.
+    pub fn fade(&self, tile: (usize, usize), now_ns: u64, theme: &Theme) -> f32 {
+        let fade_ns = Theme::ns(theme.mod_settings_ms);
+        if self.open == Some(tile) {
+            self.fade.at(now_ns, fade_ns, ease_in_out_cubic)
+        } else if self.closing == Some(tile) {
+            self.closing_fade.at(now_ns, fade_ns, ease_in_out_cubic)
+        } else {
+            0.0
+        }
+    }
+}
 
 /// The panel's feedback state.
 #[derive(Clone, Copy, Debug)]
@@ -289,6 +582,120 @@ mod tests {
         let mut panel = ModSelect::new([&["EZ", "NF"], &["HR"], &[], &[], &[]]);
         panel.open();
         panel.snapshot()
+    }
+
+    fn effect(stars: f64, ar: f64) -> ModEffect {
+        ModEffect {
+            shown: true,
+            stars: [5.0, stars],
+            approach_rate: [9.0, ar],
+            overall_difficulty: [8.0, 8.0],
+            circle_size: [4.0, 4.0],
+            drain_rate: [5.0, 5.0],
+            bpm: [180.0, 180.0],
+            length_ms: [90_000.0, 90_000.0],
+        }
+    }
+
+    #[test]
+    fn the_effect_counts_to_new_values_and_goes_on_from_the_shown_one() {
+        let theme = Theme::default();
+        let mut roll = EffectRoll::default();
+        let d = Theme::ns(theme.mod_effect_ms);
+        roll.update(0, &effect(5.0, 9.0), 1.0, false, &theme);
+        roll.update(MS, &effect(7.0, 10.0), 1.06, false, &theme);
+        let (early, _) = roll.update(MS + d / 10, &effect(7.0, 10.0), 1.06, false, &theme);
+        let (mid, multiplier) = roll.update(MS + d / 2, &effect(7.0, 10.0), 1.06, false, &theme);
+        // Slow at first, half way at half the time.
+        assert!(early.stars[1] - 5.0 < 0.1, "{}", early.stars[1]);
+        assert!((mid.stars[1] - 6.0).abs() < 1e-3);
+        assert!((multiplier - 1.03).abs() < 1e-3);
+        assert!(roll.pulse(0, MS + d / 3, &theme).0 > 0.0);
+        assert!(roll.pulse(0, MS + d / 3, &theme).1, "harder");
+        assert_eq!(roll.pulse(2, MS + d / 3, &theme).0, 0.0, "nothing moved");
+        // Changed again half way: it goes on from the shown value, easier now.
+        let (turn, _) = roll.update(MS + d / 2, &effect(4.0, 9.0), 1.0, false, &theme);
+        assert!((turn.stars[1] - mid.stars[1]).abs() < 1e-6);
+        assert!(!roll.pulse(0, MS + d, &theme).1);
+        let (done, _) = roll.update(MS + 2 * d, &effect(4.0, 9.0), 1.0, false, &theme);
+        assert_eq!(done.stars[1], 4.0);
+        // A rating still being calculated keeps the shown one.
+        let (waiting, _) = roll.update(MS + 3 * d, &effect(f64::NAN, 9.0), 1.0, false, &theme);
+        assert_eq!(waiting.stars[1], 4.0);
+        // Another beatmap shows at once.
+        let mut other = effect(2.0, 5.0);
+        other.stars[0] = 2.0;
+        let (at_once, _) = roll.update(MS + 4 * d, &other, 1.0, false, &theme);
+        assert_eq!(at_once.stars[1], 2.0);
+    }
+
+    #[test]
+    fn the_effect_does_not_count_with_reduced_or_no_animations() {
+        for mode in [Animations::Reduced, Animations::Off] {
+            let theme = Theme::default().with_animations(mode, 1.0);
+            let mut roll = EffectRoll::default();
+            roll.update(0, &effect(5.0, 9.0), 1.0, false, &theme);
+            let (shown, multiplier) = roll.update(MS, &effect(7.0, 10.0), 1.06, false, &theme);
+            assert_eq!(shown.stars[1], 7.0, "{mode:?}");
+            assert_eq!(multiplier, 1.06);
+            // Reduced keeps the pulse's short fade; off has none.
+            assert_eq!(
+                roll.pulse(0, 20 * MS, &theme).0 > 0.0,
+                mode == Animations::Reduced
+            );
+        }
+    }
+
+    fn with_settings(tile: Option<(usize, usize)>) -> Flow {
+        Flow {
+            settings: tile.map(|(c, i)| (c, i, 100.0)),
+            ..Flow::default()
+        }
+    }
+
+    #[test]
+    fn the_settings_grow_shrink_and_swap_without_jumping() {
+        let theme = Theme::default();
+        let d = Theme::ns(theme.mod_settings_ms);
+        let mut a = Accordion::default();
+        a.flow(0, &with_settings(None), false, &theme);
+        let start = a.flow(MS, &with_settings(Some((0, 1))), false, &theme);
+        assert_eq!(start.settings, Some((0, 1, 0.0)));
+        let mid = a.flow(MS + d / 2, &with_settings(Some((0, 1))), false, &theme);
+        let grown = mid.settings.unwrap().2;
+        assert!(grown > 40.0 && grown < 60.0, "{grown}");
+        assert!(a.fade((0, 1), MS + d / 2, &theme) < 1.0);
+        // Another tile's open while this one's are still growing: both move.
+        let swap = a.flow(MS + d / 2, &with_settings(Some((2, 0))), false, &theme);
+        assert_eq!(swap.closing, Some((0, 1, grown)));
+        assert_eq!(swap.settings, Some((2, 0, 0.0)));
+        let done = a.flow(2 * d, &with_settings(Some((2, 0))), false, &theme);
+        assert_eq!((done.settings, done.closing), (Some((2, 0, 100.0)), None));
+        // Closing shrinks, and the scroll the closing clamps follows.
+        let mut before = with_settings(Some((2, 0)));
+        before.scroll[2] = 80.0;
+        a.flow(3 * d, &before, false, &theme);
+        a.flow(3 * d + MS, &with_settings(None), false, &theme);
+        let closing = a.flow(3 * d + d / 2, &with_settings(None), false, &theme);
+        assert!(closing.closing.is_some_and(|c| c.2 > 0.0 && c.2 < 100.0));
+        assert!(closing.scroll[2] > 0.0 && closing.scroll[2] < 80.0);
+        let end = a.flow(5 * d, &with_settings(None), false, &theme);
+        assert_eq!(
+            (end.settings, end.closing, end.scroll[2]),
+            (None, None, 0.0)
+        );
+    }
+
+    #[test]
+    fn reduced_settings_stand_at_once_and_only_fade() {
+        let theme = Theme::default().with_animations(Animations::Reduced, 1.0);
+        let mut a = Accordion::default();
+        a.flow(0, &with_settings(None), false, &theme);
+        a.flow(MS, &with_settings(Some((0, 0))), false, &theme);
+        let flow = a.flow(2 * MS, &with_settings(Some((0, 0))), false, &theme);
+        assert_eq!(flow.settings, Some((0, 0, 100.0)));
+        let fade = a.fade((0, 0), 2 * MS, &theme);
+        assert!(fade > 0.0 && fade < 1.0, "{fade}");
     }
 
     #[test]

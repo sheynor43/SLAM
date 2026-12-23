@@ -115,6 +115,9 @@ pub struct Flow {
     pub blocked: TileFlags,
     /// The tile the settings hang under, and their height in [`ModMock`] units.
     pub settings: Option<(usize, usize, f32)>,
+    /// The settings still closing under another tile, and their height; only the drawn
+    /// flow has them.
+    pub closing: Option<(usize, usize, f32)>,
     /// Pixels each column is scrolled by: the mod columns, then the presets
     /// ([`PRESETS_COLUMN`]).
     pub scroll: [f32; MAX_COLUMNS + 1],
@@ -132,11 +135,24 @@ impl Default for Flow {
             visible: [u16::MAX; MAX_COLUMNS],
             blocked: [0; MAX_COLUMNS],
             settings: None,
+            closing: None,
             scroll: [0.0; MAX_COLUMNS + 1],
             presets: 0,
             preset_skins: 0,
             save_form: false,
         }
+    }
+}
+
+impl Flow {
+    /// The height, in [`ModMock`] units, of the settings open or closing under a tile.
+    fn under(&self, column: usize, index: usize) -> f32 {
+        [self.settings, self.closing]
+            .into_iter()
+            .flatten()
+            .filter(|&(c, i, _)| (c, i) == (column, index))
+            .map(|(_, _, height)| height)
+            .sum()
     }
 }
 
@@ -386,11 +402,7 @@ impl ModSelectLayout {
             }
             any = true;
             height += self.tile_height(column, index, flow.blocked[column] >> index & 1 != 0);
-            if let Some((c, i, settings)) = flow.settings
-                && (c, i) == (column, index)
-            {
-                height += self.px(settings);
-            }
+            height += self.px(flow.under(column, index));
         }
         height
     }
@@ -436,11 +448,7 @@ impl ModSelectLayout {
             }
             y += self.tile_height(column, i, flow.blocked[column] >> i & 1 != 0)
                 + self.px(m.tile_gap);
-            if let Some((c, at, settings)) = flow.settings
-                && (c, at) == (column, i)
-            {
-                y += self.px(settings);
-            }
+            y += self.px(flow.under(column, i));
         }
         let pad = self.px(m.column_pad);
         Some(Rect {
@@ -454,6 +462,20 @@ impl ModSelectLayout {
     /// The open settings' area, right under their tile.
     pub fn settings_rect(&self, flow: &Flow) -> Option<Rect> {
         let (column, index, height) = flow.settings?;
+        let tile = self.tile_rect(column, index, flow)?;
+        Some(Rect {
+            y: tile.y + tile.height,
+            height: self.px(height),
+            ..tile
+        })
+    }
+
+    /// The area under tile `index` of `column` that open or closing settings take.
+    pub fn under_rect(&self, column: usize, index: usize, flow: &Flow) -> Option<Rect> {
+        let height = flow.under(column, index);
+        if height <= 0.0 {
+            return None;
+        }
         let tile = self.tile_rect(column, index, flow)?;
         Some(Rect {
             y: tile.y + tile.height,

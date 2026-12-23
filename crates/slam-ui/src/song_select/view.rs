@@ -1100,6 +1100,8 @@ impl SongSelectView {
             &snapshot.presets,
             snapshot.skin_in_use.as_ref(),
             &self.layout.mods,
+            &self.theme,
+            thumbs.now_ns,
         );
         if self.filters.refresh(
             &mut self.type_setter,

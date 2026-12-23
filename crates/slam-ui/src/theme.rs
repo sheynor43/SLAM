@@ -1816,6 +1816,11 @@ pub struct Theme {
     pub volume_spark_speed: f32,
     pub volume_spark_size: f32,
     pub volume_sparks: u32,
+    /// The mod panel's motion: the effect chips' numbers counting to new values and their
+    /// pulse, and the settings under a tile opening and closing.
+    pub mod_effect_ms: f32,
+    pub mod_effect_pulse_ms: f32,
+    pub mod_settings_ms: f32,
 }
 
 /// The extras of SLAM's menu cursor, each switched in the settings (ADR-0136).
@@ -2596,6 +2601,9 @@ impl Theme {
             volume_spark_speed: 150.0,
             volume_spark_size: 4.0,
             volume_sparks: 12,
+            mod_effect_ms: 420.0,
+            mod_effect_pulse_ms: 420.0,
+            mod_settings_ms: 240.0,
         }
     }
 
@@ -2762,6 +2770,9 @@ impl Theme {
             hold_cancel_ms,
             tooltip_fade_ms,
             ui_scale_ms,
+            mod_effect_ms,
+            mod_effect_pulse_ms,
+            mod_settings_ms,
         );
         if mode != Animations::Full {
             t.type_slide = 0.0;
