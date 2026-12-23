@@ -18,6 +18,9 @@ use crate::menu::view::{Face, Line, Typesetter};
 use crate::song_select::filter::QUERY_CAPACITY;
 use crate::theme::{Theme, faded};
 
+/// How strong the band behind selected text is: a plain light wash, not the accent.
+const SELECTION_ALPHA: f32 = 0.24;
+
 /// How many boundaries a line has at most: one per byte and the end.
 pub const MAX_STOPS: usize = QUERY_CAPACITY + 1;
 
@@ -208,7 +211,7 @@ impl EditLineView {
                         width: b - a,
                         height,
                     },
-                    faded(theme.accent, 0.38 * opacity),
+                    faded(theme.text, SELECTION_ALPHA * opacity),
                     Look::Radius(3.0),
                     theme,
                     scale,

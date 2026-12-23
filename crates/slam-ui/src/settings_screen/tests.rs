@@ -2632,11 +2632,17 @@ fn a_status_row_draws_its_badge_and_a_different_option_draws_another() {
     );
     let mut s = SettingsScreen::new(&rows, 1);
     let (shapes0, _, _) = push_view_split(&mut view, &s.snapshot());
+    // Halfway through the change both badges are drawn, then the new one alone.
     s.set_status(0, 1);
-    let (shapes1, _, _) = push_view_split(&mut view, &s.snapshot());
+    let change = Theme::ns(theme().status_change_ms);
+    push_view_at(&mut view, &s.snapshot(), 1);
+    let (both, _, _) = push_view_at(&mut view, &s.snapshot(), 1 + change / 2);
+    assert_eq!(both, shapes0 + 1);
+    let (shapes1, _, _) = push_view_at(&mut view, &s.snapshot(), 1 + change);
     assert_eq!(shapes0, shapes1);
     s.set_status(0, 7);
-    let (shapes2, _, _) = push_view_split(&mut view, &s.snapshot());
+    push_view_at(&mut view, &s.snapshot(), 2 + change);
+    let (shapes2, _, _) = push_view_at(&mut view, &s.snapshot(), 2 + 2 * change);
     assert_eq!(shapes2 + 1, shapes0);
 }
 
@@ -2754,4 +2760,33 @@ fn long_notes_wrap_and_reserve_room_for_every_line() {
     assert!(lines.len() > 2, "{lines:?}");
     assert!(lines.last().unwrap().trim_end().ends_with("dragging."));
     assert!(measured[0].label > 0);
+}
+
+#[test]
+fn an_untitled_group_leaves_no_room_for_a_title() {
+    let rows = [toggle(0, false)];
+    let mut s = SettingsScreen::new(&rows, 1);
+    assert_eq!(s.snapshot().heads[0], GROUP_HEAD_CELLS);
+    let slot = s.slot(0);
+    s.set_untitled([0, u16::MAX, u16::MAX]);
+    assert_eq!(s.snapshot().heads[0], 1);
+    assert_eq!(s.slot(0) + usize::from(GROUP_HEAD_CELLS) - 1, slot);
+}
+
+#[test]
+fn a_busy_row_shows_a_moment_after_a_quick_answer_and_then_not() {
+    let rows = [toggle(0, false), toggle(0, false)];
+    let theme = theme();
+    let layout = SettingsLayout::new(500.0, 900.0, &theme);
+    let mut s = SettingsScreen::new(&rows, 1);
+    s.tick(1_000, &layout);
+    s.set_busy(1, true);
+    // Told twice: still one entry.
+    s.set_busy(1, true);
+    assert_eq!(s.snapshot().busy, [Some(1), None]);
+    s.set_busy(1, false);
+    s.set_busy(0, false);
+    assert_eq!(s.snapshot().busy, [Some(1), None]);
+    s.tick(1_000 + BUSY_SHOWN_NS, &layout);
+    assert_eq!(s.snapshot().busy, [None, None]);
 }

@@ -778,6 +778,9 @@ impl std::fmt::Debug for SliderView {
     }
 }
 
+/// The least room between two rates named under the track.
+const RATE_LABEL_GAP: f32 = 12.0;
+
 impl SliderView {
     /// `decimals` digits after the point and `unit` (localised, may be empty; shown after
     /// the number as given, so include a leading space if wanted). Lays the texts out once:
@@ -1001,7 +1004,7 @@ impl SliderView {
                 let centre = layout.track.x + layout.track.width * scale.fraction_of(*hz) as f32;
                 (centre - w / 2.0).clamp(layout.bounds.x, layout.bounds.x + layout.bounds.width - w)
             };
-            if x + w + 4.0 * s > next_left {
+            if x + w + RATE_LABEL_GAP * s > next_left {
                 continue;
             }
             next_left = x;

@@ -230,6 +230,7 @@ impl UpdatesSection {
         let off = busy || self.updater.is_none() || matches!(self.state, State::Unavailable);
         if let Some(i) = index(Row::UpdatesStatus) {
             screen.set_disabled(i, off);
+            screen.set_busy(i, busy);
         }
     }
 }
