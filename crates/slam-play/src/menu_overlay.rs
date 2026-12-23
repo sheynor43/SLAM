@@ -2109,6 +2109,8 @@ pub(crate) mod tests {
         );
         assert_eq!(menu.selected(), Some(0));
         key(&mut menu, MenuKey::SelectNext, 1);
+        assert_eq!(menu.selected(), Some(1));
+        key(&mut menu, MenuKey::SelectNext, 1);
         assert_eq!(menu.selected(), Some(2));
         assert_eq!(
             key(&mut menu, MenuKey::Select, 2),
@@ -2118,16 +2120,21 @@ pub(crate) mod tests {
         assert_eq!(key(&mut menu, MenuKey::SaveReplay, 3), (None, true));
         key(&mut menu, MenuKey::SelectNext, 4);
         key(&mut menu, MenuKey::SelectNext, 5);
+        key(&mut menu, MenuKey::SelectNext, 5);
         assert_eq!(menu.selected(), Some(3));
         assert_eq!(
             key(&mut menu, MenuKey::Select, 6),
             (Some(MenuButton::Quit), true)
         );
+        // The saved replay's button takes no more presses.
         let layout = MenuLayout::of(SIZE[0], SIZE[1], &menu.snapshot());
-        let (at, size) = layout.button(1);
+        let (at, size) = layout.button(2);
         move_to(&mut menu, [at[0] + size[0] / 2.0, at[1] + size[1] / 2.0], 7);
         assert_eq!(mouse(&mut menu, button(true), 8), (None, true));
         assert_eq!(mouse(&mut menu, button(false), 9), (None, true));
+        // Without practice (`gameplay.practice` off) its button is not there.
+        menu.set_practice_allowed(false);
+        assert!(!menu.snapshot().buttons().contains(&MenuButton::Practice));
     }
 
     #[test]
