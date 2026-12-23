@@ -37,7 +37,7 @@ pub use settings::{render_player, render_settings};
 pub use song_select::{render_song_select, render_song_select_variants};
 
 pub const USAGE: &str = "usage: slam-app screenshot MAP.osu --time MS [--time MS ...] \
-                         [--skin DIR] [--scores DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--skip slam|lazer|skin] [--hud BUILTIN_ID] [--game-scale FACTOR] [--layouts] [--fail] [--language LANG] [--out DIR] [--any-renderer]";
+                         [--skin DIR] [--scores DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--skip slam|lazer|skin] [--hud BUILTIN_ID] [--game-scale FACTOR] [--layouts] [--fail] [--breaks slam|section] [--practice] [--language LANG] [--out DIR] [--any-renderer]";
 
 /// The renderer the references are drawn with.
 pub const REFERENCE_RENDERER: &str = "llvmpipe";
@@ -119,6 +119,8 @@ pub struct Shots {
     pub pause: Option<slam_play::menu_overlay::MenuStyle>,
     /// Miss every object to capture the fail menu.
     pub fail: bool,
+    /// Bring the practice bar out (ADR-0265).
+    pub practice: bool,
     /// Language of the HUD and menus.
     pub language: String,
 }
@@ -217,6 +219,10 @@ fn draw_on(device: &mut GlDevice<SdlGlSurface>, shots: &Shots) -> Result<Vec<Fra
             250
         };
         play.pause_at_each(&shots.times, lead_ms);
+    }
+    play.set_service_options(scene.service_options());
+    if shots.practice {
+        play.show_practice();
     }
     if shots.fail {
         play.set_menu_style(slam_play::menu_overlay::MenuStyle::Slam, [[0.0; 2]; 3]);
@@ -396,6 +402,7 @@ impl Options {
         let mut any_renderer = false;
         let mut pause = None;
         let mut fail = false;
+        let mut practice = false;
         let mut layouts = false;
         let mut language = slam_ui::i18n::FALLBACK_LANGUAGE.to_owned();
         let mut hud = None;
@@ -425,6 +432,15 @@ impl Options {
                 "--out" => out = value()?.into(),
                 "--any-renderer" => any_renderer = true,
                 "--fail" => fail = true,
+                "--practice" => practice = true,
+                "--breaks" => {
+                    use slam_play::service::BreakDisplay;
+                    settings.service.break_display = match value()?.as_str() {
+                        "slam" => BreakDisplay::Slam,
+                        "section" => BreakDisplay::Section,
+                        other => return Err(format!("bad --breaks {other}")),
+                    };
+                }
                 "--layouts" => layouts = true,
                 "--language" => language = value()?,
                 "--game-scale" => {
@@ -490,6 +506,7 @@ impl Options {
             any_renderer,
             pause,
             fail,
+            practice,
             language,
         };
         check(&shots)?;

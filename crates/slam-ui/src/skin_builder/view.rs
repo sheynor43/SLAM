@@ -848,15 +848,20 @@ impl Draw<'_> {
                     pen.shapes.clip_x_from(first, r.x, r.x + r.width * held);
                 }
             }
-            let x = r.x + (r.width - 24.0 * s - label.layout.width()) / 2.0;
+            // The sign and the word stand in the middle together, by the sign's ink: a plus is
+            // far narrower than its box.
+            let size = 18.0 * s;
+            let [left, wide] = crate::widgets::icon_ink(icon).map(|v| v / 24.0 * size);
+            let gap = 8.0 * s;
+            let x = r.x + (r.width - wide - gap - label.layout.width()) / 2.0;
             let cy = r.centre()[1];
             let grown = if on == Hover::Delete {
                 1.0 + 0.3 * moves.held
             } else {
                 1.0
             };
-            pen.icon(icon, [x + 8.0 * s, cy], 15.0 * s * grown, ink);
-            pen.left(label, x + 24.0 * s, cy, ink);
+            pen.icon(icon, [x - left + size / 2.0, cy], size * grown, ink);
+            pen.left(label, x + wide + gap, cy, ink);
         }
         pen.alpha = alpha;
         if frame.profile.is_none() {

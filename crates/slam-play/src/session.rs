@@ -1396,7 +1396,8 @@ impl PlaySession {
         let mut menu_restart = std::mem::take(&mut self.menu_restart);
         let practice_ended = std::mem::take(&mut self.practice_ending);
         if practice_ended {
-            self.practice = None;
+            // Put away: the new attempt counts.
+            self.practice = Some(Practice::new(self.playable, false, now_ns));
             self.practice_seek = None;
             self.set_practice_speed(1.0);
             menu_restart = true;
@@ -1416,7 +1417,7 @@ impl PlaySession {
         self.sounds.update_pause_loop(now_ns, sink);
 
         // In practice a retry goes back to where the player practises, and so does the end.
-        if let Some(practice) = &self.practice
+        if let Some(practice) = self.practice.as_ref().filter(|p| p.is_used())
             && self.phase != Phase::Exited
             && self.practice_seek.is_none()
         {
@@ -1425,7 +1426,7 @@ impl PlaySession {
                 self.practice_seek = Some(practice.from());
             }
         }
-        if self.practice.is_some() {
+        if self.practising() {
             restart = false;
             menu_restart = false;
         }
@@ -1567,9 +1568,11 @@ impl PlaySession {
         if let Some(practice) = &mut self.practice {
             let size = self.input.layout().window_size();
             let standing = matches!(self.phase, Phase::Paused);
-            practice.follow(self.pointer, size, standing, now_ns);
+            let playing = matches!(self.phase, Phase::Playing | Phase::Paused | Phase::Resuming);
+            practice.follow(self.pointer, size, playing, standing, now_ns);
         }
-        self.menu.set_practising(self.practice.is_some());
+        let bar = self.practice.as_ref().is_some_and(|p| p.state().open);
+        self.menu.set_practising(bar);
         snapshot.practice = self
             .practice
             .as_ref()
@@ -1781,7 +1784,7 @@ impl PlaySession {
         // The health processor is a frame-stable component ahead of the playfield: it drains
         // first, then takes the step's judgements as they come.
         // In practice health stands: nothing fails, and a seek is no time to drain over.
-        let practising = self.practice.is_some();
+        let practising = self.practising();
         if !practising {
             self.health.update(step.time);
         }
@@ -2011,7 +2014,7 @@ impl PlaySession {
         // step's time passes one step earlier.
         if self.phase == Phase::Playing
             && !self.restart_on_fail
-            && self.practice.is_none()
+            && !self.practising()
             && self.score.has_completed(step_time)
         {
             self.phase = Phase::Passed {
@@ -2266,51 +2269,85 @@ impl PlaySession {
     pub fn set_practice_allowed(&mut self, allowed: bool) {
         self.practice_allowed = allowed;
         self.menu.set_practice_allowed(allowed);
+        if !allowed && !self.practising() {
+            self.practice = None;
+        }
     }
 
     /// Whether practice is under way, and not asked to end.
     pub fn is_practising(&self) -> bool {
-        self.practice.is_some() && !self.practice_ending
+        self.practising() && !self.practice_ending
     }
 
-    /// The practice key: starts practising from where the play is; in practice, ends it and
-    /// starts the play over, as an attempt that counts. The next tick does it.
+    /// Whether the attempt is practice: the bar was used.
+    fn practising(&self) -> bool {
+        self.practice.as_ref().is_some_and(Practice::is_used)
+    }
+
+    /// The practice key: brings the bar out or puts it away. The attempt goes on as it is;
+    /// it becomes practice when the bar is used. Over the fail menu it practises from the
+    /// fail at once.
     pub fn toggle_practice(&mut self, now_ns: u64) {
-        if !matches!(self.phase, Phase::Playing | Phase::Paused | Phase::Failed) {
-            return;
-        }
-        if self.practice.is_some() {
-            // Pressed twice before a tick, it changes nothing.
-            self.practice_ending = !self.practice_ending;
-        } else {
-            let at = self.fail.map_or(self.last_time, |fail| fail.time);
-            self.start_practice(at, now_ns);
+        match self.phase {
+            Phase::Failed => {
+                let at = self.fail.map_or(self.last_time, |fail| fail.time);
+                self.start_practice(at - PRACTICE_LEAD_MS, now_ns);
+            }
+            Phase::Playing | Phase::Paused | Phase::Resuming => match &mut self.practice {
+                Some(practice) => practice.show(!practice.is_shown()),
+                None if self.practice_allowed => {
+                    self.practice = Some(Practice::new(self.playable, true, now_ns));
+                }
+                None => {}
+            },
+            _ => {}
         }
     }
 
-    /// In practice, goes to `time` with the next tick.
+    /// Puts the bar away; a practice ends with it, and the play starts over as an attempt
+    /// that counts. The next tick does it.
+    pub fn end_practice(&mut self) {
+        self.practice_ending = self.practising();
+        if let Some(practice) = &mut self.practice {
+            practice.show(false);
+        }
+    }
+
+    /// Goes to `time` with the next tick, if the bar is there: from then on the attempt is
+    /// practice.
     pub fn seek_practice(&mut self, time: f64) {
+        self.begin_practice(time);
         if let Some(practice) = &mut self.practice {
             practice.went(time);
             self.practice_seek = Some(time);
         }
     }
 
-    /// Whether it started.
+    /// The attempt is practice from here on, if it was not: what was played before is kept
+    /// for the offset only.
+    fn begin_practice(&mut self, from: f64) {
+        if let Some(practice) = &mut self.practice
+            && !practice.is_used()
+        {
+            practice.begin(from);
+            self.timed = self.timing();
+            self.practised = true;
+        }
+    }
+
+    /// Practises from `from` with the bar out. Whether it started.
     fn start_practice(&mut self, from: f64, now_ns: u64) -> bool {
-        if !self.practice_allowed || self.practice.is_some() {
+        if !self.practice_allowed || self.practising() {
             return false;
         }
-        self.practice = Some(Practice::new(self.playable, from, now_ns));
-        self.timed = self.timing();
-        self.practised = true;
-        self.practice_seek = Some(from);
+        self.practice = Some(Practice::new(self.playable, true, now_ns));
+        self.seek_practice(from);
         true
     }
 
     /// Gives `event` to the practice, if on. Whether it took it.
     fn takes_practice(&mut self, event: &InputEvent) -> bool {
-        if !matches!(self.phase, Phase::Playing | Phase::Paused) {
+        if !matches!(self.phase, Phase::Playing | Phase::Paused | Phase::Resuming) {
             if let Some(practice) = &mut self.practice {
                 practice.let_go();
             }
@@ -2329,10 +2366,21 @@ impl PlaySession {
         let Some(practice) = &mut self.practice else {
             return false;
         };
+        let used = practice.is_used();
         let (taken, action) = practice.on_event(event, at, size, time);
+        if !used && practice.is_used() {
+            // A part to repeat was marked.
+            practice.went(time);
+            self.timed = self.timing();
+            self.practised = true;
+        }
         match action {
             Some(PracticeAction::Seek(to)) => self.seek_practice(to),
-            Some(PracticeAction::Speed(speed)) => self.set_practice_speed(speed),
+            Some(PracticeAction::Speed(speed)) => {
+                self.begin_practice(time);
+                self.set_practice_speed(speed);
+            }
+            Some(PracticeAction::End) => self.end_practice(),
             None => {}
         }
         taken
@@ -2420,7 +2468,7 @@ impl PlaySession {
         self.judged.restart();
         self.aim_targets.restart();
         self.hit_events.restart();
-        self.practised = self.practice.is_some();
+        self.practised = self.practising();
         self.failed_at = None;
         self.last_pause_time = None;
         self.last_time = self.start_time;
@@ -2485,6 +2533,7 @@ impl PlaySession {
             self.hotkeys.on_event(event);
         }
         snapshot.state = PlayState::Waiting;
+        snapshot.practice = PracticeState::default();
         snapshot.time = self.start_time;
         snapshot.clock = None;
         // The automation mods move the cursor (ADR-0153).

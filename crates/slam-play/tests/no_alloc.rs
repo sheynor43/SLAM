@@ -146,7 +146,6 @@ fn the_break_countdown_does_not_allocate() {
         combo: 1312,
         misses: 2,
     };
-    let next = Some([300.0, 200.0]);
     let state = ServiceState {
         break_period: Some(period),
         break_display: BreakDisplay::Slam,
@@ -161,16 +160,15 @@ fn the_break_countdown_does_not_allocate() {
             shapes.clear();
             text.clear();
             view.update(1920.0, 1080.0, &state, time, stats);
-            view.push_shapes(
-                &mut shapes,
+            view.push_shapes(&mut shapes, &state, time, white, Default::default(), true);
+            view.push_text(
+                &mut text,
                 &state,
                 time,
-                next,
-                white,
+                &mut glyphs,
                 Default::default(),
                 true,
             );
-            view.push_text(&mut text, &state, time, &mut glyphs, Default::default());
             drawn |= shapes.len();
         }
     });
@@ -200,10 +198,12 @@ fn the_practice_bar_does_not_allocate() {
     let labels = PracticeLabels {
         title: "Практика".into(),
         note: "реплей не сохранится".into(),
+        hint: "click the bar to go there".into(),
         back: "5 с".into(),
         repeat: "Повтор A–B".into(),
         speed: "Скорость".into(),
         reset: "Сброс".into(),
+        end: "Finish".into(),
     };
     let mut view = PracticeView::new(registry, &labels, PracticeStrip::new(&beatmap()));
     view.request_glyphs(&mut glyphs, 1920.0, 1080.0);

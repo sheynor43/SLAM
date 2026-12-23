@@ -753,6 +753,8 @@ impl ModPanelView {
     /// The panel is not drawn: its blocks rise in again when it next opens.
     pub(super) fn rest(&mut self) {
         self.anim.rest();
+        // Opened again, the values stand: they do not count up from the last beatmap's.
+        self.roll = EffectRoll::default();
         self.chips = ChipShapes::default();
         self.accordion = Accordion::default();
         self.lifted = None;
@@ -840,11 +842,8 @@ impl ModPanelView {
             );
         }
         p.layer.set(1.0);
-        // The effect chips at the top right come last.
-        let chips_from = (p.mark)();
-        p.layer.set(1.0);
+        // The effect chips are the title's row: they come with it, not on their own.
         self.draw_effect(p, snapshot, layout, theme, dim, now_ns);
-        self.rise_in(p, chips_from, slot + CHIPS_AFTER, theme, s);
         // The bottom row.
         self.draw_bar(p, layout, theme, dim);
         let rise = Self::rise(layout, back);
@@ -2156,9 +2155,6 @@ fn push_number(text: &mut String, value: f64) {
 
 /// The opacity of an effect chip's pulse at its strongest.
 const PULSE_ALPHA: f32 = 0.45;
-
-/// How many steps of the opening wave after the last column the effect chips rise.
-const CHIPS_AFTER: usize = 2;
 
 /// Most lines a mod's description wraps to in its tooltip.
 const TIP_DESC_LINES: u32 = 8;

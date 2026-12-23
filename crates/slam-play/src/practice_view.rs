@@ -1,6 +1,5 @@
 //! The practice bar as it is drawn (ADR-0262): where the notes are over the whole beatmap,
-//! the marked part, the place of the play and the buttons. Closed it is a thin line at the
-//! bottom. The geometry is [`BarLayout`]'s, which also takes the pointer.
+//! the marked part, the place of the play and the buttons. Put away it is not there. The geometry is [`BarLayout`]'s, which also takes the pointer.
 
 use std::sync::Arc;
 
@@ -16,7 +15,7 @@ use slam_text::{
 use slam_ui::anim::{ease_in_out_cubic, progress};
 use slam_ui::theme::{ColourScheme, Theme, typography};
 
-use crate::practice::{BarLayout, PracticePart, PracticeState};
+use crate::practice::{BUTTONS, BarLayout, PracticePart, PracticeState};
 
 /// Bars of the strip.
 pub const STRIP_BARS: usize = 150;
@@ -45,9 +44,6 @@ const PART_REACH: f32 = 6.0;
 const PART_RADIUS: f32 = 7.0;
 const PLACE_REACH: f32 = 8.0;
 const EDGE: f32 = 3.0;
-/// The closed line: its height and its distance from the window's bottom.
-const LINE: f32 = 3.0;
-const LINE_UP: f32 = 4.0;
 /// Half of the capitals' height in an em.
 const CAP_HALF: f32 = 0.35;
 /// The characters of the times and the speed.
@@ -58,12 +54,15 @@ const WARM: &str = "0123456789.:×";
 pub struct PracticeLabels {
     pub title: String,
     pub note: String,
+    /// What the bar is for, until it is used.
+    pub hint: String,
     /// Five seconds back, without the arrow.
     pub back: String,
     pub repeat: String,
     /// Before the speed.
     pub speed: String,
     pub reset: String,
+    pub end: String,
 }
 
 /// Where the notes are over the beatmap: worked out once when the play is prepared.
@@ -123,7 +122,7 @@ impl PracticeStrip {
     }
 }
 
-/// How far the bar is open, on its way between the line (0) and the whole bar (1).
+/// How far the bar is open, on its way between away (0) and the whole bar (1).
 #[derive(Debug, Clone, Copy)]
 struct Opening {
     from: f32,
@@ -146,9 +145,10 @@ pub struct PracticeView {
     labels: PracticeLabels,
     strip: PracticeStrip,
     title: Layout,
-    note: Layout,
-    /// Back, repeat, speed (with its value) and reset.
-    buttons: [Layout; 4],
+    /// What the bar is for, and that nothing is saved.
+    notes: [Layout; 2],
+    /// Those of [`BUTTONS`]; the speed with its value.
+    buttons: [Layout; BUTTONS.len()],
     times: [Layout; 2],
     text: String,
     /// What the fixed and the changing texts were laid out for.
@@ -223,7 +223,7 @@ impl PracticeView {
             labels,
             strip,
             title: Layout::new(),
-            note: Layout::new(),
+            notes: std::array::from_fn(|_| Layout::new()),
             buttons: std::array::from_fn(|_| Layout::new()),
             times: std::array::from_fn(|_| Layout::new()),
             text: String::with_capacity(96),
@@ -264,9 +264,11 @@ impl PracticeView {
         self.fixed_unit = unit;
         let (context, registry, family) = (&mut self.context, &*self.registry, self.family);
         let labels = &self.labels;
+        let [hint, note] = &mut self.notes;
         for (text, size, weight, layout) in [
             (&labels.title, TITLE_SIZE, typography::CAPS, &mut self.title),
-            (&labels.note, NOTE_SIZE, typography::BODY, &mut self.note),
+            (&labels.hint, NOTE_SIZE, typography::BODY, hint),
+            (&labels.note, NOTE_SIZE, typography::BODY, note),
         ] {
             Self::lay_out(
                 context,
@@ -279,11 +281,12 @@ impl PracticeView {
         }
         self.title
             .track_heading(&self.labels.title, TITLE_TRACKING * unit);
-        let [back, repeat, _, reset] = &mut self.buttons;
+        let [back, repeat, _, reset, end] = &mut self.buttons;
         for (text, layout) in [
             (&labels.back, back),
             (&labels.repeat, repeat),
             (&labels.reset, reset),
+            (&labels.end, end),
         ] {
             let face = (BUTTON_SIZE * unit, typography::STRONG);
             Self::lay_out(context, registry, family, face, text, layout);
@@ -337,7 +340,10 @@ impl PracticeView {
                 .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), slam_text::Glyph::Pending))
                 .count();
         };
-        for layout in [&self.title, &self.note].into_iter().chain(&self.buttons) {
+        for layout in std::iter::once(&self.title)
+            .chain(&self.notes)
+            .chain(&self.buttons)
+        {
             count(layout);
         }
         for size in [BUTTON_SIZE, TIME_SIZE] {
@@ -427,7 +433,7 @@ impl PracticeView {
         ((time - first) / (last - first).max(1.0)).clamp(0.0, 1.0) as f32
     }
 
-    /// Writes the bar, or its line, for `state` at game time `time`. Allocation-free once
+    /// Writes the bar for `state` at game time `time`. Allocation-free once
     /// `batch` has room for [`MAX_PRACTICE_SHAPES`].
     pub fn push_shapes(
         &self,
@@ -450,35 +456,6 @@ impl PracticeView {
             });
         };
         let at = Self::place(state, time);
-        let line = 1.0 - self.amount;
-        if line > 0.0 {
-            // Faint enough not to disturb: the track, the part and the place.
-            let [x, _, w, _] = bar.plate;
-            let y = self.height - LINE_UP * u;
-            let h = (LINE * u).max(1.0);
-            rect(batch, [x, y, w, h], h / 2.0, faded(theme.text, 0.10 * line));
-            rect(
-                batch,
-                [x, y, w * at, h],
-                h / 2.0,
-                faded(theme.primary, 0.40 * line),
-            );
-            if let Some((from, to)) = state.part {
-                let (from, to) = (Self::place(state, from), Self::place(state, to));
-                rect(
-                    batch,
-                    [x + w * from, y - h / 2.0, w * (to - from), 2.0 * h],
-                    h,
-                    faded(theme.primary_light, 0.35 * line),
-                );
-            }
-            rect(
-                batch,
-                [x + w * at - h / 2.0, y - h, h, 3.0 * h],
-                h / 2.0,
-                faded(theme.text, 0.55 * line),
-            );
-        }
         let alpha = self.amount;
         if alpha <= 0.0 {
             return;
@@ -506,14 +483,8 @@ impl PracticeView {
         });
         rect(batch, plate, RADIUS * u, faded(theme.bg[0], 0.9 * alpha));
         for (i, button) in bar.buttons.into_iter().enumerate() {
-            let part = [
-                PracticePart::Back,
-                PracticePart::Loop,
-                PracticePart::Speed,
-                PracticePart::Reset,
-            ][i];
-            let hover = state.hover == Some(part);
-            let fill = if i == 1 && state.looping {
+            let hover = state.hover == Some(BUTTONS[i]);
+            let fill = if BUTTONS[i] == PracticePart::Loop && state.looping {
                 mix(theme.primary, theme.text, if hover { 0.15 } else { 0.0 })
             } else if hover {
                 theme.bg[4]
@@ -638,11 +609,12 @@ impl PracticeView {
         let title_top = optical_top(&self.title, TITLE_SIZE * u, centre);
         push(&self.title, [left, title_top], theme.primary_light);
         // The note on the title's baseline.
+        let note = &self.notes[usize::from(state.used)];
         push(
-            &self.note,
+            note,
             [
                 left + self.title.width() + TITLE_GAP * u,
-                title_top + baseline(&self.title) - baseline(&self.note),
+                title_top + baseline(&self.title) - baseline(note),
             ],
             theme.notice_detail,
         );

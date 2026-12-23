@@ -4537,29 +4537,78 @@ fn a_scores_mods_are_taken_with_the_speed_it_was_played_at() {
 
 #[test]
 fn the_practice_key_and_setting_reach_the_running_play() {
-    const KEY_F6: u16 = 63;
     let mut fixture = host("practice", true);
     let (mut s, mut snap) = listing(&fixture);
     s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
     let now = advance_until(&mut fixture, &mut s, SETTLE_NS + 1, |_, s| s.playing());
     let practising =
         |fixture: &HostFixture| fixture.host.game.as_ref().unwrap().session.is_practising();
+    let at = |scancode, down, ms: u64| InputEvent {
+        time_ns: now + ms * 1_000_000,
+        kind: InputKind::Key { scancode, down },
+    };
+    let keys = |s: &mut ShellState, events: &[InputEvent]| {
+        for event in events {
+            s.follow_pointer(std::slice::from_ref(event));
+            s.watch_hotkeys(std::slice::from_ref(event), now);
+        }
+        let asked = s.take_practice_toggle();
+        assert!(!s.take_practice_toggle(), "once");
+        asked
+    };
 
-    // The window's keys ask the host for it, once.
-    s.watch_hotkeys(&[key(KEY_F6)], now);
-    assert!(s.take_practice_toggle());
-    assert!(!s.take_practice_toggle());
+    // Shift tapped alone asks the host for the bar, the right one too, whatever is hit
+    // meanwhile.
+    for shift in [KEY_LEFT_SHIFT, KEY_RIGHT_SHIFT] {
+        assert!(!keys(&mut s, &[at(shift, true, 0), at(29, true, 20)]));
+        assert!(keys(&mut s, &[at(29, false, 60), at(shift, false, 90)]));
+    }
+    // The right one hits: it is no hotkey, the left one still is.
+    let bindings = s.settings.input.bindings;
+    let mut hits = bindings.as_slice().to_vec();
+    hits[0].input = Input::Key(KEY_RIGHT_SHIFT);
+    s.settings.input.bindings = slam_play::Bindings::new(&hits);
+    let tap = |key| [at(key, true, 0), at(key, false, 80)];
+    assert!(!keys(&mut s, &tap(KEY_RIGHT_SHIFT)));
+    assert!(keys(&mut s, &tap(KEY_LEFT_SHIFT)));
+    s.settings.input.bindings = bindings;
+    // Not held, not in a combination, not with a press of the mouse.
+    let (ctrl, shift) = (KEY_LEFT_CTRL, KEY_LEFT_SHIFT);
+    assert!(!keys(&mut s, &[at(shift, true, 0), at(shift, false, 900)]));
+    let combination = [
+        at(ctrl, true, 0),
+        at(shift, true, 10),
+        at(shift, false, 50),
+        at(ctrl, false, 60),
+    ];
+    assert!(!keys(&mut s, &combination));
+    let click = InputEvent {
+        time_ns: now + 10_000_000,
+        kind: InputKind::MouseButton {
+            button: MouseButton::Left,
+            down: true,
+        },
+    };
+    assert!(!keys(
+        &mut s,
+        &[at(shift, true, 0), click, at(shift, false, 50)]
+    ));
 
-    // Switched off in the settings, the key starts nothing, at once.
+    // The bar alone is no practice; going somewhere with it is.
+    let seek = |fixture: &mut HostFixture| {
+        let session = &mut fixture.host.game.as_mut().unwrap().session;
+        session.seek_practice(0.0);
+    };
     let mut settings = Settings::default();
     settings.gameplay.practice = false;
     fixture.host.apply_settings(&settings, false);
     fixture.host.toggle_practice(now);
-    assert!(!practising(&fixture));
+    seek(&mut fixture);
+    assert!(!practising(&fixture), "switched off in the settings");
     settings.gameplay.practice = true;
     fixture.host.apply_settings(&settings, false);
     fixture.host.toggle_practice(now);
-    assert!(practising(&fixture));
-    fixture.host.toggle_practice(now);
     assert!(!practising(&fixture));
+    seek(&mut fixture);
+    assert!(practising(&fixture));
 }

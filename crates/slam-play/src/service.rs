@@ -216,9 +216,6 @@ pub struct ServiceState {
     /// period (ending [`BREAK_FADE_DURATION`] before the break), kept while it fades out.
     pub break_period: Option<Period>,
     pub break_display: BreakDisplay,
-    /// Where the object after the break is, in osu!pixels, while [`Self::break_period`] is
-    /// set.
-    pub break_next: Option<slam_osu::Vec2>,
 }
 
 /// A sound of the service elements to play.
@@ -236,8 +233,6 @@ pub struct ServiceTracker {
     countdown: Option<Countdown>,
     /// Start times of the objects, sorted.
     starts: Vec<f64>,
-    /// Where the objects start, in the order of `starts`.
-    positions: Vec<slam_osu::Vec2>,
     /// End times of the objects, in the order of `starts`.
     ends: Vec<f64>,
     /// The latest end of any object.
@@ -269,7 +264,6 @@ impl ServiceTracker {
         ServiceTracker {
             countdown: Countdown::of_beatmap(beatmap, clock_start),
             starts: objects.iter().map(|o| o.start_time).collect(),
-            positions: objects.iter().map(|o| o.stacked_position()).collect(),
             ends: objects.iter().map(|o| o.end_time()).collect(),
             last_end: objects
                 .iter()
@@ -357,10 +351,6 @@ impl ServiceTracker {
                 section,
                 break_period,
                 break_display: self.options.break_display,
-                break_next: break_period.and_then(|p| {
-                    let next = self.starts.partition_point(|start| *start <= p.start);
-                    self.positions.get(next).copied()
-                }),
             },
             sounds,
         )

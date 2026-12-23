@@ -2177,9 +2177,10 @@ pub struct Hotkeys {
     /// Tab). Always written, an empty name when unbound: left out it would come back as Tab.
     #[serde(serialize_with = "serialize_combo")]
     pub toggle_leaderboard: Option<Combo>,
-    /// Starts or ends practice in a play (ADR-0262), F6. Always written, an empty name when
-    /// unbound: left out it would come back as F6.
-    #[serde(serialize_with = "serialize_combo")]
+    /// Brings the practice bar out in a play or puts it away (ADR-0265), Shift: a modifier
+    /// alone counts when it is tapped. Always written, an empty name when unbound: left out it
+    /// would come back as Shift.
+    #[serde(rename = "practice_bar", serialize_with = "serialize_combo")]
     pub practice: Option<Combo>,
 }
 
@@ -2225,7 +2226,7 @@ impl Default for Hotkeys {
             }),
             screenshot: Some(Combo::plain(Input::Key(KEY_F12))),
             toggle_leaderboard: Some(Combo::plain(Input::Key(KEY_TAB))),
-            practice: Some(Combo::plain(Input::Key(KEY_F6))),
+            practice: Some(Combo::plain(Input::Key(KEY_LEFT_SHIFT))),
         }
     }
 }
@@ -2248,7 +2249,7 @@ const KEY_F11: u16 = 68;
 /// The default of the screenshot hotkey (ADR-0206).
 const KEY_F12: u16 = 69;
 /// The default of the practice key.
-const KEY_F6: u16 = 63;
+const KEY_LEFT_SHIFT: u16 = 225;
 
 /// A key the settings screen edits: a gameplay binding slot or a hotkey.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2302,7 +2303,7 @@ impl KeySlot {
         ("random_skin", KeySlot::RandomSkin),
         ("screenshot", KeySlot::Screenshot),
         ("toggle_leaderboard", KeySlot::ToggleLeaderboard),
-        ("practice", KeySlot::Practice),
+        ("practice_bar", KeySlot::Practice),
     ];
 
     /// Whether it is a hotkey, which takes modifiers.

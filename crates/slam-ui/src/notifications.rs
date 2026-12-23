@@ -26,9 +26,10 @@ mod motion;
 pub use motion::{CardVisual, GroupVisual, MAX_MOTION_CARDS};
 use motion::{GROUPS, ListMotion};
 
-// The approved 1080p mockup's dimensions, expressed in the theme's 768-high units.
+// The approved 1080p mockup's dimensions, expressed in the theme's 768-high units and brought
+// to the size of the settings' text beside them.
 const fn units(px: f32) -> f32 {
-    typography::units(px)
+    typography::units(px * typography::NOTICE_SCALE)
 }
 const WIDTH: f32 = units(372.0);
 /// The panel's padding on every side.
@@ -1859,7 +1860,7 @@ mod tests {
         assert!(!content.items[2].first && content.items[1].first);
         assert!(row(3).y > row(2).y + row(2).height);
         // The mockup's row, at least 56 px at 1080p.
-        assert!((row(1).height / content.scale / typography::units(1.0) - 56.0).abs() < 1.0);
+        assert!((row(1).height / content.scale / units(1.0) - 56.0).abs() < 1.0);
     }
 
     #[test]

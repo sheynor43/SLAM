@@ -630,6 +630,9 @@ mod tests {
             Some(Path::new("first.osr"))
         );
         let [x, y] = state.toolbar_input_layout().notifications.centre();
+        // The toast lies over the toolbar while it is there (ADR-0265).
+        assert!(state.toast_layout().rect.contains(x, y));
+        state.toast.dismiss(510_000_000);
         let events = [
             InputEvent {
                 time_ns: 0,

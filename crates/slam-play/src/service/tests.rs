@@ -427,10 +427,6 @@ fn the_time_left_shows_the_break_period_until_it_has_faded_out() {
     let (state, _) = tracker.update(5_000.0, 1.0, false, Some(period));
     assert_eq!(state.break_period, Some(period));
     assert_eq!(state.break_display, BreakDisplay::Slam);
-    // The ring closes on the object after the break.
-    let map = break_map();
-    let next = map.hit_objects.iter().find(|o| o.start_time > period.start);
-    assert_eq!(state.break_next, next.map(|o| o.stacked_position()));
     // No section with the time left.
     assert_eq!(state.section, None);
     // The tracker has left the period; it shows while fading out.

@@ -715,6 +715,8 @@ pub struct ShellState {
     toast_path: Option<PathBuf>,
     /// The practice key was pressed over the play (ADR-0262).
     practice_toggle: bool,
+    /// A modifier went down alone over the play, and when: let go soon, it is a tap.
+    modifier_tap: Option<(u16, u64)>,
     notifications: notifications::NotificationSide,
     /// What the skin toast says, and the xorshift that picks the random skin (ADR-0201).
     toast_text: slam_ui::toast::ToastText,
@@ -1008,6 +1010,7 @@ impl ShellState {
             toast: slam_ui::toast::Toast::new(&theme),
             toast_path: None,
             practice_toggle: false,
+            modifier_tap: None,
             notifications: notifications::NotificationSide::default(),
             toast_text: slam_ui::toast::ToastText::default(),
             skin_rng: now_ns() | 1,
@@ -2557,6 +2560,25 @@ impl ShellState {
                     at(350.0),
                 ))
             }
+            // Out of a play or its results the logo comes in from beyond its corner, once the
+            // list has begun to gather (ADR-0260).
+            (ScreenKind::Play | ScreenKind::Results, ScreenKind::SongSelect, _) => {
+                let beyond = LogoPlace {
+                    centre: [
+                        corner.centre[0] + corner.size * 0.45,
+                        corner.centre[1] + corner.size * 0.45,
+                    ],
+                    size: corner.size * 0.6,
+                    opacity: 0.0,
+                };
+                Some(LogoFlight::new(
+                    in_flight.unwrap_or(beyond),
+                    corner,
+                    now_ns + at(wait(120.0)),
+                    0,
+                    at(520.0),
+                ))
+            }
             // Back from the screen before play: the logo flies home to the corner.
             (ScreenKind::Loader, ScreenKind::SongSelect, _) => Some(LogoFlight::new(
                 in_flight.or(held).unwrap_or(corner),
@@ -2622,7 +2644,8 @@ impl ShellState {
     /// reach the play too, which has no binding on them (ADR-0060).
     pub fn watch_hotkeys(&mut self, events: &[InputEvent], now_ns: u64) {
         for event in events {
-            match self.hotkey(event.kind) {
+            let tapped = self.tapped_modifier(event);
+            match self.hotkey(event.kind).or(tapped) {
                 Some(KeySlot::ToggleFps) => self.toggle_fps(),
                 Some(KeySlot::Screenshot) => self.request_screenshot(),
                 Some(KeySlot::ToggleLeaderboard) => self.toggle_leaderboard(),
@@ -2637,6 +2660,52 @@ impl ShellState {
                 }
                 None => {}
             }
+        }
+    }
+
+    /// The hotkey of a modifier key tapped alone: up again soon, with no other modifier and
+    /// no mouse button meanwhile (those make it a combination or a drag on the practice bar).
+    /// The right key counts as the left one.
+    fn tapped_modifier(&mut self, event: &InputEvent) -> Option<KeySlot> {
+        match event.kind {
+            InputKind::Key {
+                scancode,
+                down: true,
+            } if let Some(bit) = modifier_bit(scancode) => {
+                let alone = self.modifiers & !bit == 0;
+                self.modifier_tap = alone.then_some((scancode, event.time_ns));
+                None
+            }
+            InputKind::MouseButton { down: true, .. } => {
+                self.modifier_tap = None;
+                None
+            }
+            InputKind::Key {
+                scancode,
+                down: false,
+            } => {
+                let (key, since) = self.modifier_tap.take_if(|(key, _)| *key == scancode)?;
+                if event.time_ns.saturating_sub(since) > MODIFIER_TAP_NS {
+                    return None;
+                }
+                let left = match key {
+                    KEY_RIGHT_CTRL => KEY_LEFT_CTRL,
+                    KEY_RIGHT_SHIFT => KEY_LEFT_SHIFT,
+                    KEY_RIGHT_ALT => KEY_LEFT_ALT,
+                    key => key,
+                };
+                let bound = |key| self.settings.hotkey(Combo::plain(Input::Key(key)));
+                // A key that hits is not a hotkey, though its twin is one.
+                let hits = self
+                    .settings
+                    .input
+                    .bindings
+                    .as_slice()
+                    .iter()
+                    .any(|b| b.input == Input::Key(key));
+                bound(key).or_else(|| bound(left).filter(|_| !hits))
+            }
+            _ => None,
         }
     }
 
@@ -5434,6 +5503,9 @@ fn mods_of(modifiers: u8) -> Mods {
     }
     mods
 }
+
+/// How long a modifier key may be down to count as tapped.
+const MODIFIER_TAP_NS: u64 = 400_000_000;
 
 /// The skin switch a hotkey slot makes, if it is one of the skin keys.
 fn skin_switch_of(slot: KeySlot) -> Option<skin_keys::SkinSwitch> {

@@ -21,10 +21,12 @@ fn view(strip: PracticeStrip) -> PracticeView {
     let labels = PracticeLabels {
         title: "Practice".into(),
         note: "nothing is saved".into(),
+        hint: "click to go there".into(),
         back: "5 s".into(),
         repeat: "Repeat A–B".into(),
         speed: "Speed".into(),
         reset: "Reset".into(),
+        end: "Finish".into(),
     };
     PracticeView::new(Arc::new(FontRegistry::with_builtin()), &labels, strip)
 }
@@ -80,7 +82,7 @@ fn the_bar_opens_slow_at_both_ends_and_turns_round_on_the_way() {
 }
 
 #[test]
-fn closed_it_is_a_line_at_the_bottom_and_open_the_whole_bar() {
+fn put_away_it_is_not_there_and_out_it_is_the_whole_bar() {
     let mut view = view(PracticeStrip {
         bars: [0.5; STRIP_BARS],
     });
@@ -103,8 +105,7 @@ fn closed_it_is_a_line_at_the_bottom_and_open_the_whole_bar() {
             .fold(f32::MAX, f32::min);
         (batch.len(), top)
     };
-    let (closed, top) = shapes(&mut view, state(false, 0));
-    assert!(closed <= 4 && top > 1060.0, "{closed} {top}");
+    assert_eq!(shapes(&mut view, state(false, 0)).0, 0);
     let (open, top) = shapes(&mut view, state(true, 0));
     assert!(open > STRIP_BARS && open <= MAX_PRACTICE_SHAPES && top < 930.0);
     // Off, nothing.

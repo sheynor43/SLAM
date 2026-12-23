@@ -21,19 +21,26 @@ use crate::theme::{Animations, Shadow, Theme, faded, typography};
 use crate::toolbar::surfaces;
 use crate::widgets::{Look, optical_top};
 
+/// The mockup's sizes, brought to the size of the settings' text (as the notifications').
+const fn units(px: f32) -> f32 {
+    typography::units(px * typography::NOTICE_SCALE)
+}
+
 /// The mockup's paddings beside [`Theme::toast_pad`] on the left, and its type.
-const PAD_RIGHT: f32 = typography::units(10.0);
+const PAD_RIGHT: f32 = units(10.0);
 /// Room above the title's capitals and below the detail's baseline.
-const PAD_INK: f32 = typography::units(13.5);
-const TITLE_SIZE: f32 = typography::units(14.5);
-const DETAIL_SIZE: f32 = typography::units(12.5);
-const ACTION_SIZE: f32 = typography::units(13.0);
-const ACTION_PAD: f32 = typography::units(11.0);
-const ACTION_PAD_Y: f32 = typography::units(7.0);
-const ACTION_MAX: f32 = typography::units(160.0);
-const ACTION_RADIUS: f32 = typography::units(8.0);
-const RADIUS: f32 = typography::units(12.0);
-const LINE_GAP: f32 = typography::units(1.0);
+const PAD_INK: f32 = units(13.5);
+const TITLE_SIZE: f32 = units(14.5);
+const DETAIL_SIZE: f32 = units(12.5);
+const ACTION_SIZE: f32 = units(13.0);
+const ACTION_PAD: f32 = units(11.0);
+const ACTION_PAD_Y: f32 = units(7.0);
+const ACTION_MAX: f32 = units(160.0);
+const ACTION_RADIUS: f32 = units(8.0);
+const RADIUS: f32 = units(12.0);
+const LINE_GAP: f32 = units(1.0);
+/// From the window's top and right edges: high enough to lie on the toolbar, not across it.
+const EDGE: f32 = units(8.0);
 /// Half of the capitals' height in an em (see [`optical_top`]).
 const CAP_HALF: f32 = 0.35;
 
@@ -134,14 +141,14 @@ pub struct ToastText {
 /// The variant of the replay toast; the others are notices of the app (ADR-0169).
 pub const REPLAY_SAVED: u8 = 0;
 
-/// Where the toast is: the window's upper right corner, below the toolbar.
+/// Where the toast is: the window's upper right corner, over the toolbar.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToastLayout {
     pub rect: Rect,
     /// The action button's plate, inside `rect`; `None` for a toast without one.
     pub action: Option<Rect>,
     pub scale: f32,
-    /// False while its entrance crosses the toolbar, so clicks still reach toolbar controls.
+    /// False in its first moment, so that a click already under way reaches the toolbar.
     pub pointer_enabled: bool,
 }
 
@@ -163,19 +170,16 @@ impl ToastLayout {
         geometry: ToastGeometry,
     ) -> ToastLayout {
         let h = theme.toast_height.max(f32::from(geometry.height));
-        // Keep the whole card below the toolbar on short windows too.
-        let [toolbar_top, _, toolbar_bottom, _] = theme.toolbar_margins();
-        let toolbar = toolbar_top + theme.toolbar_height + toolbar_bottom;
-        let toolbar_px = toolbar * theme.scale(height);
         let scale = theme
             .scale(height)
             .min(width / (theme.toast_width + 2.0 * theme.song_margin))
-            .min((height - toolbar_px).max(0.0) / (h + 2.0 * theme.song_margin));
-        let margin = theme.song_margin * scale;
+            .min(height / (h + 2.0 * theme.song_margin));
+        let margin = EDGE * scale;
         let (w, h) = (theme.toast_width * scale, h * scale);
         let rect = Rect {
             x: width - margin - w,
-            y: toolbar_px + margin,
+            // Over the toolbar: for its few seconds it is what matters there.
+            y: margin,
             width: w,
             height: h,
         };
@@ -1076,11 +1080,11 @@ mod tests {
     }
 
     #[test]
-    fn it_sits_below_the_toolbar_in_the_upper_right_corner() {
+    fn it_covers_the_toolbar_in_the_upper_right_corner() {
         let theme = Theme::default();
         let layout = ToastLayout::new(1280.0, 720.0, &theme);
         assert!(layout.rect.x + layout.rect.width < 1280.0);
-        assert!(layout.rect.y >= theme.toolbar_height * layout.scale);
+        assert!(layout.rect.y > 0.0 && layout.rect.y < theme.toolbar_height * layout.scale);
         assert!(layout.rect.y + layout.rect.height < 720.0);
         assert!(layout.rect.x > 640.0 && layout.rect.y < 240.0);
     }
@@ -1254,9 +1258,9 @@ mod tests {
     #[test]
     fn the_mockup_toast_is_56_by_372_and_grows_for_a_long_detail() {
         let theme = Theme::default();
-        let px = 1.0 / typography::units(1.0);
+        let px = 1.0 / units(1.0);
         let layout = ToastLayout::new(1920.0, 1080.0, &theme);
-        assert!((layout.rect.width - 372.0 * layout.scale * typography::units(1.0)).abs() < 0.1);
+        assert!((layout.rect.width - 372.0 * layout.scale * units(1.0)).abs() < 0.1);
         let registry = Arc::new(FontRegistry::with_builtin());
         let short = geometry(
             Arc::clone(&registry),
@@ -1327,13 +1331,13 @@ mod tests {
     }
 
     #[test]
-    fn full_entrance_starts_at_the_toolbar_edge_and_does_not_capture_there() {
+    fn full_entrance_comes_from_above_and_does_not_capture_at_its_start() {
         let theme = Theme::default();
         let mut toast = Toast::new(&theme);
         toast.show(MS);
         let layout = toast.layout_at(1280.0, 720.0, &theme, MS);
-        let toolbar_bottom = theme.toolbar_extent() * theme.scale(720.0);
-        assert!((layout.rect.y - toolbar_bottom).abs() < 0.1);
+        let place = toast.layout(1280.0, 720.0, &theme).rect.y;
+        assert!(layout.rect.y < place - 1.0, "it comes from above");
         assert!(!layout.pointer_enabled);
         assert!(
             toast

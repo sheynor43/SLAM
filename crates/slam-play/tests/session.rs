@@ -3350,8 +3350,9 @@ fn practising_with(map: &Beatmap, at: f64, profile: RulesProfile) -> Driver {
     d.run_to(at);
     let now = d.now;
     d.session.toggle_practice(now);
+    d.session.seek_practice(at);
     d.run(50);
-    assert!(d.snapshot.practice.on);
+    assert!(d.snapshot.practice.used && d.snapshot.practice.open);
     d
 }
 
@@ -3400,10 +3401,9 @@ fn practice_goes_round_and_ends_with_a_new_attempt() {
         last = d.snapshot.time;
     }
     assert!(went_back);
-    let now = d.now;
-    d.session.toggle_practice(now);
+    d.session.end_practice();
     d.run(50);
-    assert!(!d.snapshot.practice.on);
+    assert!(!d.snapshot.practice.used && !d.snapshot.practice.open);
     assert!(d.snapshot.time < 0.0 || d.snapshot.time < from);
 }
 
@@ -3435,24 +3435,72 @@ fn practice_ended_at_the_end_of_the_beatmap_saves_nothing() {
         .fold(0.0, f64::max);
     let mut d = practising(&map, -500.0);
     d.run_to(end + 200.0);
-    let now = d.now;
-    d.session.toggle_practice(now);
+    d.session.end_practice();
     for _ in 0..50 {
         d.tick(&[]);
         assert_ne!(d.state(), PlayState::Passed);
     }
-    assert!(!d.snapshot.practice.on);
+    assert!(!d.snapshot.practice.used);
     assert!(d.snapshot.time < 0.0, "{}", d.snapshot.time);
     assert!(d.session.take_finished_attempt().is_none());
-    // Pressed twice between ticks, practice goes on where it was.
-    let now = d.now;
-    d.session.toggle_practice(now);
-    d.run(50);
-    let time = d.snapshot.time;
+}
+
+/// The bar brought out and put away changes nothing: the attempt passes and is kept. A press
+/// on it goes there, and from then on the attempt is practice.
+#[test]
+fn the_bar_alone_does_not_make_the_attempt_practice() {
+    let map = beatmap();
+    let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+    d.session.set_practice_allowed(true);
+    d.run_to(500.0);
     d.session.toggle_practice(d.now);
+    d.run(20);
+    assert!(d.snapshot.practice.open && !d.snapshot.practice.used);
+    assert!(!d.session.is_practising());
+    // It stays, however long.
+    d.run_to(4_000.0);
+    assert!(d.snapshot.practice.open);
     d.session.toggle_practice(d.now);
-    d.run(50);
-    assert!(d.snapshot.practice.on && d.snapshot.time > time);
+    d.run(5);
+    assert!(!d.snapshot.practice.open);
+    d.session.toggle_practice(d.now);
+    d.run_until(20_000, |s| s.state == PlayState::Passed);
+    assert!(!d.snapshot.practice.open, "not over the results");
+    assert!(d.session.take_finished_attempt().is_some());
+
+    let mut d = Driver::new(&map, ModSet::default());
+    d.session.set_practice_allowed(true);
+    d.run_to(500.0);
+    d.session.toggle_practice(d.now);
+    d.run(5);
+    let bar = slam_play::practice::BarLayout::new(640.0, 480.0);
+    let [x, y, w, h] = bar.strip;
+    let press_at = [
+        press(
+            d.now,
+            InputKind::MouseMove {
+                x: x + w * 0.5,
+                y: y + h * 0.5,
+            },
+        ),
+        press(
+            d.now,
+            InputKind::MouseButton {
+                button: MouseButton::Left,
+                down: true,
+            },
+        ),
+    ];
+    d.tick(&press_at);
+    d.run(20);
+    assert!(d.snapshot.practice.used && d.session.is_practising());
+    let (first, last) = d.snapshot.practice.range;
+    let middle = (first + last) / 2.0;
+    assert!(
+        (d.snapshot.time - middle).abs() < 100.0,
+        "{}",
+        d.snapshot.time
+    );
 }
 
 /// Autoplay goes on from where practice seeks to, without playing what is before.
@@ -3589,11 +3637,11 @@ fn a_held_retry_waits_in_practice() {
     let down = [d.key(GRAVE, true)];
     d.tick(&down);
     d.run(400);
-    d.session.toggle_practice(d.now);
+    d.session.end_practice();
     d.run(50);
     let held = d.snapshot.time;
     d.run(200);
-    assert_eq!((d.snapshot.time, d.snapshot.practice.on), (held, false));
+    assert_eq!((d.snapshot.time, d.snapshot.practice.used), (held, false));
 }
 
 /// A long attempt is what the offset is matched to after a retry and after practice, not the
@@ -3649,6 +3697,8 @@ fn the_practice_speed_is_on_top_of_the_mods() {
     d.session.set_practice_allowed(true);
     d.run_to(2_000.0);
     d.session.toggle_practice(d.now);
+    // The test's track takes a new tempo from its last seek on.
+    d.session.seek_practice(2_000.0);
     d.run(50);
     for _ in 0..10 {
         d.tap(78);

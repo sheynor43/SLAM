@@ -40,40 +40,51 @@ fn the_ring_runs_from_full_to_empty() {
 }
 
 #[test]
-fn it_opens_stands_and_closes_on_the_next_object() {
-    assert_eq!(at(1_000.0).alpha, 0.0);
+fn it_draws_itself_stands_and_goes_where_it_is() {
+    let first = at(1_000.0);
+    assert_eq!(
+        (first.alpha, first.sweep, first.plates),
+        (0.0, 0.0, [0.0; 3])
+    );
+    // The plates come one after another.
+    let coming = at(1_400.0);
+    assert!(coming.plates[0] > coming.plates[1] && coming.plates[1] > coming.plates[2]);
+    assert!(coming.sweep > 0.0 && coming.sweep < 1.0);
     let standing = at(5_000.0);
     assert_eq!(
-        (
-            standing.alpha,
-            standing.text,
-            standing.radius,
-            standing.closing
-        ),
-        (1.0, 1.0, 1.0, 0.0)
+        (standing.alpha, standing.sweep, standing.plates),
+        (1.0, 1.0, [1.0; 3])
     );
-    // The texts are gone while the ring is still on its way.
-    let closing = at(10_650.0);
-    assert!(closing.closing > 0.3 && closing.closing < 1.0);
-    assert!(closing.text < closing.alpha && closing.radius < 1.0);
+    assert!((standing.scale - 1.0).abs() < 1e-6);
     let last = at(10_999.9);
-    assert!(last.closing > 0.99 && last.alpha < 0.01);
-    assert!((last.radius - CLOSED).abs() < 0.01);
+    assert!(last.alpha < 0.01 && last.scale > 1.0 && last.scale < 1.1);
 }
 
 #[test]
-fn the_shortest_break_opens_and_closes() {
+fn every_second_beats_once() {
+    // The break ends at 11 000: the number changes on whole seconds before it.
+    assert_eq!((at(5_000.0).seconds, at(5_000.0).pop()), (6, 1.0));
+    assert!(at(5_100.0).pop() < at(5_020.0).pop());
+    assert_eq!(at(5_400.0).pop(), 0.0);
+    assert_eq!(at(5_999.0).seconds, 6);
+    assert_eq!((at(6_000.0).seconds, at(6_000.0).pop()), (5, 1.0));
+    // Without motion nothing beats.
+    assert_eq!(at(6_000.0).still().pop(), 0.0);
+}
+
+#[test]
+fn the_shortest_break_opens_and_goes() {
     // A 650 ms break: its period is as long as the fade.
     let p = Period {
         start: 0.0,
         end: BREAK_FADE_DURATION,
     };
-    let mut last = 0.0;
+    let mut most = 0.0_f32;
     for ms in 0..650 {
         let pose = BreakPose::of(p, f64::from(ms)).unwrap();
-        assert!((0.0..=1.0).contains(&pose.alpha) && pose.radius > 0.0);
-        assert!(pose.closing >= last);
-        last = pose.closing;
+        assert!((0.0..=1.0).contains(&pose.alpha) && pose.scale > 0.0);
+        most = most.max(pose.alpha);
     }
-    assert!(last > 0.95);
+    assert_eq!(most, 1.0);
+    assert!(BreakPose::of(p, 649.0).unwrap().alpha < 0.05);
 }

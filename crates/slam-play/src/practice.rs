@@ -1,6 +1,7 @@
-//! Practice (ADR-0262): the beatmap played from any place, slower or faster, a part of it
-//! over and over. Nothing fails and nothing is saved. A bar along the bottom shows where the
-//! notes are; this module holds the state, the bar's geometry and its input, the session does
+//! Practice (ADR-0262, ADR-0265): the beatmap played from any place, slower or faster, a part
+//! of it over and over. A bar along the bottom shows where the notes are. Until the player
+//! goes somewhere with it the attempt is a normal one; from then on nothing fails and nothing
+//! is saved. This module holds the state, the bar's geometry and its input, the session does
 //! the seeks.
 
 use slam_input::{InputEvent, InputKind, MouseButton};
@@ -43,6 +44,8 @@ pub enum PracticeAction {
     Seek(f64),
     /// Play at this many times the play's rate.
     Speed(f64),
+    /// Put the bar away, and end the practice if it began.
+    End,
 }
 
 /// The bar's parts that take the pointer.
@@ -52,8 +55,18 @@ pub enum PracticePart {
     Loop,
     Speed,
     Reset,
+    End,
     Strip,
 }
+
+/// The bar's buttons, left to right.
+pub const BUTTONS: [PracticePart; 5] = [
+    PracticePart::Back,
+    PracticePart::Loop,
+    PracticePart::Speed,
+    PracticePart::Reset,
+    PracticePart::End,
+];
 
 /// Where the bar is on a window of `width` × `height` (in any unit).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -63,8 +76,8 @@ pub struct BarLayout {
     /// `x, y, width, height`.
     pub plate: [f32; 4],
     pub strip: [f32; 4],
-    /// Back, loop, speed, reset.
-    pub buttons: [[f32; 4]; 4],
+    /// The parts of [`BUTTONS`].
+    pub buttons: [[f32; 4]; BUTTONS.len()],
     /// The line under the strip with the times.
     pub times_y: f32,
 }
@@ -79,8 +92,12 @@ impl BarLayout {
         let pad = 22.0 * unit;
         let row = plate[1] + 16.0 * unit;
         let mut right = plate[0] + w - pad;
-        let mut buttons = [[0.0; 4]; 4];
-        for (i, button) in [84.0, 128.0, 160.0, 92.0].into_iter().enumerate().rev() {
+        let mut buttons = [[0.0; 4]; BUTTONS.len()];
+        for (i, button) in [84.0, 128.0, 160.0, 92.0, 116.0]
+            .into_iter()
+            .enumerate()
+            .rev()
+        {
             let button_w = button * unit;
             buttons[i] = [right - button_w, row, button_w, 34.0 * unit];
             right -= button_w + 9.0 * unit;
@@ -101,12 +118,6 @@ impl BarLayout {
     }
 
     fn part_at(&self, at: Vec2) -> Option<PracticePart> {
-        const BUTTONS: [PracticePart; 4] = [
-            PracticePart::Back,
-            PracticePart::Loop,
-            PracticePart::Speed,
-            PracticePart::Reset,
-        ];
         let inside =
             |[x, y, w, h]: [f32; 4]| at.x >= x && at.x < x + w && at.y >= y && at.y < y + h;
         // The strip takes the pointer a little above and below its bars.
@@ -115,7 +126,7 @@ impl BarLayout {
         if inside([x, y - room, w, h + 2.0 * room]) {
             return Some(PracticePart::Strip);
         }
-        (0..4)
+        (0..BUTTONS.len())
             .find(|i| inside(self.buttons[*i]))
             .map(|i| BUTTONS[i])
     }
@@ -130,6 +141,8 @@ impl BarLayout {
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PracticeState {
     pub on: bool,
+    /// Whether it was used: the attempt is practice.
+    pub used: bool,
     /// Times the play's own rate.
     pub speed: f64,
     /// The marked part, and whether it repeats.
@@ -137,7 +150,7 @@ pub struct PracticeState {
     pub looping: bool,
     /// The first and last time of the bar.
     pub range: (f64, f64),
-    /// The whole bar shows (paused, or the pointer is at it), else only its thin line.
+    /// The bar shows; it stays until the player puts it away.
     pub open: bool,
     pub hover: Option<PracticePart>,
     /// Since when `open` is what it is, engine time.
@@ -152,27 +165,50 @@ pub struct Practice {
     from: f64,
     /// The time under the pointer where a part is being marked.
     marking: Option<f64>,
+    /// The player has the bar out.
+    shown: bool,
     /// The modifiers held, a bit each from [`MODIFIERS`].
     held: u8,
 }
 
 impl Practice {
-    /// Practice of a beatmap whose objects last over `range`, starting from `from`.
-    pub fn new(range: (f64, f64), from: f64, now_ns: u64) -> Practice {
-        let mut practice = Practice {
+    /// The bar of a beatmap whose objects last over `range`, `shown` or away since `now_ns`,
+    /// not used yet.
+    pub fn new(range: (f64, f64), shown: bool, now_ns: u64) -> Practice {
+        Practice {
             state: PracticeState {
                 on: true,
                 speed: 1.0,
                 range,
+                open: shown,
                 open_since_ns: now_ns,
                 ..PracticeState::default()
             },
-            from,
+            from: range.0,
             marking: None,
+            shown,
             held: 0,
-        };
-        practice.went(from);
-        practice
+        }
+    }
+
+    /// Whether the attempt is practice: the player went somewhere, or changed its speed.
+    pub fn is_used(&self) -> bool {
+        self.state.used
+    }
+
+    /// The attempt is practice from here on, from `from`.
+    pub fn begin(&mut self, from: f64) {
+        self.state.used = true;
+        self.went(from);
+    }
+
+    /// Brings the bar out or puts it away.
+    pub fn show(&mut self, shown: bool) {
+        self.shown = shown;
+    }
+
+    pub fn is_shown(&self) -> bool {
+        self.shown
     }
 
     pub fn state(&self) -> PracticeState {
@@ -224,14 +260,18 @@ impl Practice {
         }
     }
 
-    /// Opens or closes the bar: it is open while the play stands (`standing`) and while the
-    /// pointer `at` is on it or at the window's bottom.
-    pub fn follow(&mut self, at: Option<Vec2>, size: [f32; 2], standing: bool, now_ns: u64) {
+    /// The bar is open while the player has it out, and in the pause of a practice
+    /// (`standing`); not outside of the play itself (`playing`). `at` is the pointer.
+    pub fn follow(
+        &mut self,
+        at: Option<Vec2>,
+        size: [f32; 2],
+        playing: bool,
+        standing: bool,
+        now_ns: u64,
+    ) {
         let layout = BarLayout::new(size[0], size[1]);
-        let near = at.is_some_and(|at| {
-            at.y >= size[1] - 40.0 * layout.unit || self.state.open && layout.holds(at)
-        });
-        let open = standing || near || self.marking.is_some();
+        let open = playing && (self.shown || standing && self.state.used);
         if open != self.state.open {
             self.state.open = open;
             self.state.open_since_ns = now_ns;
@@ -250,6 +290,8 @@ impl Practice {
         let (from, to) = (a.min(b), a.max(b));
         self.state.part = (to - from >= MIN_LOOP_MS).then_some((from, to));
         self.state.looping = self.state.part.is_some();
+        // A repeated part goes back sooner or later.
+        self.state.used |= self.state.looping;
     }
 
     fn change_speed(&mut self, steps: f64) -> PracticeAction {
@@ -267,6 +309,10 @@ impl Practice {
         size: [f32; 2],
         time: f64,
     ) -> (bool, Option<PracticeAction>) {
+        // Put away and never used, it is not there.
+        if !self.state.open && !self.state.used {
+            return (false, None);
+        }
         let layout = BarLayout::new(size[0], size[1]);
         match event.kind {
             // Alt with the arrows picks a volume, Ctrl and Shift with them a skin.
@@ -357,6 +403,9 @@ impl Practice {
                         self.state.speed = next;
                         Some(PracticeAction::Speed(next))
                     }
+                    Some(PracticePart::End) => Some(PracticeAction::End),
+                    // Never used, there is nothing to reset, and the attempt stays one.
+                    Some(PracticePart::Reset) if !self.state.used => None,
                     Some(PracticePart::Reset) => {
                         self.state.part = None;
                         self.state.looping = false;
@@ -384,7 +433,9 @@ mod tests {
     const SIZE: [f32; 2] = [1920.0, 1080.0];
 
     fn practice() -> Practice {
-        Practice::new((1_000.0, 61_000.0), 20_000.0, 0)
+        let mut p = Practice::new((1_000.0, 61_000.0), true, 0);
+        p.begin(20_000.0);
+        p
     }
 
     fn event(kind: InputKind) -> InputEvent {
@@ -430,10 +481,13 @@ mod tests {
         let mut p = practice();
         let l = BarLayout::new(SIZE[0], SIZE[1]);
         let on_strip = |t: f32| Vec2::new(l.strip[0] + l.strip[2] * t, l.strip[1] + 5.0);
-        // Closed, the bar takes nothing: the press is the play's.
+        // Put away, the bar takes nothing: the press is the play's.
+        p.show(false);
+        p.follow(None, SIZE, true, false, 0);
         let (taken, _) = p.on_event(&button(true), Some(on_strip(0.5)), SIZE, 0.0);
         assert!(!taken);
-        p.follow(Some(on_strip(0.5)), SIZE, true, 1);
+        p.show(true);
+        p.follow(Some(on_strip(0.5)), SIZE, true, false, 1);
         assert_eq!(p.state().hover, Some(PracticePart::Strip));
         let (taken, action) = p.on_event(&button(true), Some(on_strip(0.5)), SIZE, 0.0);
         assert!(taken);
@@ -484,7 +538,8 @@ mod tests {
         p.went(60_900.0);
         assert_eq!(p.from(), 56_000.0);
         // A beatmap shorter than that starts over.
-        let mut p = Practice::new((1_000.0, 3_000.0), 2_500.0, 0);
+        let mut p = Practice::new((1_000.0, 3_000.0), true, 0);
+        p.begin(2_500.0);
         assert_eq!(p.from(), 1_000.0);
         p.went(500.0);
         assert_eq!(p.from(), 500.0);
@@ -510,7 +565,7 @@ mod tests {
         let mut p = practice();
         let l = BarLayout::new(SIZE[0], SIZE[1]);
         let at = Vec2::new(l.strip[0] + l.strip[2] * 0.5, l.strip[1] + 5.0);
-        p.follow(Some(at), SIZE, true, 1);
+        p.follow(Some(at), SIZE, true, false, 1);
         p.follow_modifiers(&key(LSHIFT));
         p.on_event(&button(true), Some(at), SIZE, 0.0);
         p.let_go();
@@ -535,15 +590,57 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_opens_at_the_bottom_and_stays_under_the_pointer() {
-        let mut p = practice();
-        p.follow(Some(Vec2::new(900.0, 500.0)), SIZE, false, 1);
+    fn the_bar_stays_until_it_is_put_away() {
+        let away = Some(Vec2::new(900.0, 100.0));
+        let mut p = Practice::new((1_000.0, 61_000.0), true, 0);
+        p.follow(away, SIZE, true, false, 60_000_000_000);
+        assert!(p.state().open && p.state().open_since_ns == 0);
+        p.show(false);
+        p.follow(away, SIZE, true, false, 7);
+        assert!(!p.state().open && p.state().open_since_ns == 7);
+        // At the bottom of the window it does not come by itself.
+        p.follow(Some(Vec2::new(900.0, 1_070.0)), SIZE, true, false, 8);
         assert!(!p.state().open);
-        p.follow(Some(Vec2::new(900.0, 1070.0)), SIZE, false, 2);
-        assert!(p.state().open && p.state().open_since_ns == 2);
-        p.follow(Some(Vec2::new(900.0, 930.0)), SIZE, false, 3);
+        // Nor in the pause, unless the attempt is practice.
+        p.follow(away, SIZE, true, true, 9);
+        assert!(!p.state().open);
+        p.begin(5_000.0);
+        p.follow(away, SIZE, true, true, 10);
         assert!(p.state().open);
-        p.follow(Some(Vec2::new(900.0, 500.0)), SIZE, false, 4);
+        // Not over a fail or the results.
+        p.show(true);
+        p.follow(away, SIZE, false, false, 11);
         assert!(!p.state().open);
+    }
+
+    #[test]
+    fn only_using_the_bar_makes_the_attempt_practice() {
+        let mut p = Practice::new((1_000.0, 61_000.0), true, 0);
+        let l = BarLayout::new(SIZE[0], SIZE[1]);
+        // The plate beside its parts takes the press and does nothing.
+        let plate = Vec2::new(l.plate[0] + 5.0, l.plate[1] + 5.0);
+        assert_eq!(
+            p.on_event(&button(true), Some(plate), SIZE, 0.0),
+            (true, None)
+        );
+        assert!(!p.is_used());
+        let [x, y, w, h] = l.buttons[3];
+        let reset = Vec2::new(x + w / 2.0, y + h / 2.0);
+        assert_eq!(
+            p.on_event(&button(true), Some(reset), SIZE, 0.0),
+            (true, None)
+        );
+        let [x, y, w, h] = l.buttons[4];
+        let end = Vec2::new(x + w / 2.0, y + h / 2.0);
+        assert_eq!(
+            p.on_event(&button(true), Some(end), SIZE, 0.0),
+            (true, Some(PracticeAction::End))
+        );
+        // A part marked by the keys repeats: that is practice.
+        p.on_event(&key(LEFT_BRACKET), None, SIZE, 5_000.0);
+        assert!(p.is_used());
+        // Put away unused, its keys are the player's.
+        let mut p = Practice::new((1_000.0, 61_000.0), false, 0);
+        assert_eq!(p.on_event(&key(RIGHT), None, SIZE, 0.0), (false, None));
     }
 }

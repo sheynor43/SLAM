@@ -330,6 +330,17 @@ impl OfflinePlay {
         }
     }
 
+    /// Which service elements the play shows (ADR-0142).
+    pub fn set_service_options(&mut self, options: slam_play::service::ServiceOptions) {
+        self.session.set_service_options(options);
+    }
+
+    /// Brings the practice bar out from the start (ADR-0265).
+    pub fn show_practice(&mut self) {
+        self.session.set_practice_allowed(true);
+        self.session.toggle_practice(0);
+    }
+
     /// Engine time of the last tick.
     pub fn now_ns(&self) -> u64 {
         self.now_ns

@@ -357,10 +357,12 @@ pub fn hud_labels(localizer: &Localizer) -> HudLabels {
         practice: slam_play::practice_view::PracticeLabels {
             title: text("play-practice-title"),
             note: text("play-practice-note"),
+            hint: text("play-practice-hint"),
             back: text("play-practice-back"),
             repeat: text("play-practice-repeat"),
             speed: text("play-practice-speed"),
             reset: text("play-practice-reset"),
+            end: text("play-practice-end"),
         },
         skip: text("play-skip-button"),
         skip_hint: text("key-space"),
@@ -1720,10 +1722,6 @@ impl PlayScene {
                 &mut self.menu_shapes,
                 &snapshot.service,
                 time,
-                snapshot.service.break_next.map(|at| {
-                    let at = layout.to_window(at);
-                    [at.x, at.y]
-                }),
                 white,
                 snapshot.menu.scheme,
                 snapshot.menu.full_motion,
@@ -1735,6 +1733,7 @@ impl PlayScene {
             time,
             &mut self.glyphs,
             snapshot.menu.scheme,
+            snapshot.menu.full_motion,
         );
         // Under the pause menu the countdown is gone: its texts would lie over the buttons.
         let paused = snapshot.menu.alpha.value_at(now_ns).clamp(0.0, 1.0);
@@ -1922,6 +1921,17 @@ impl PlayScene {
                 .shape_renderer
                 .draw(device, &self.cover_shapes, &projection, texture);
         }
+        // Without the pause or fail menu the cursor is over the break's ring and the practice
+        // bar: the player points at the bar with it.
+        let over_play = paused <= 0.0;
+        if over_play && !self.menu_shapes.is_empty() {
+            let _ = r
+                .shape_renderer
+                .draw(device, &self.menu_shapes, &projection, texture);
+            let _ = r
+                .text_renderer
+                .draw(device, &self.menu_text, &projection, texture);
+        }
         let _ = r.renderer.draw(device, &self.cursor, &projection, texture);
         if !self.cursor_shapes.is_empty() {
             let _ = r
@@ -1931,7 +1941,7 @@ impl PlayScene {
         if through && let Some(backdrop) = &mut r.pause_backdrop {
             backdrop.composite(device, surface, radius, amount, self.gamma);
         }
-        if !self.menu_shapes.is_empty() {
+        if !over_play && !self.menu_shapes.is_empty() {
             let _ = r
                 .shape_renderer
                 .draw(device, &self.menu_shapes, &projection, texture);
