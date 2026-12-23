@@ -18,6 +18,15 @@ use crate::widgets::{ButtonIcon, ButtonLayout, ButtonView, push_left};
 
 const ICONS: [Icon; 3] = [Icon::Pen, Icon::Export, Icon::Trash];
 
+/// The room between the buttons and the line under them, and under that line, cells.
+const CAPTION_GAP_CELLS: f32 = 0.75;
+const BOTTOM_CELLS: f32 = 1.0;
+
+/// Where the line under the `button`s starts.
+fn caption_top(button: &Rect, cell: f32) -> f32 {
+    button.y + button.height + CAPTION_GAP_CELLS * cell
+}
+
 pub(super) struct SkinActionsView {
     buttons: [ButtonView; 3],
     caption: Line,
@@ -92,13 +101,24 @@ impl SkinActionsView {
         for button in &view.buttons {
             text_height = text_height.max(button.label_height());
         }
+        let value = ((text_height + cell - rects[0].height) / cell)
+            .ceil()
+            .max(0.0) as u8;
+        // The row holds the buttons, the line under them and the room any row keeps
+        // before the next name.
+        let buttons = layout.skin_buttons_g(
+            0,
+            Grow {
+                value,
+                ..Grow::default()
+            },
+        )[0];
+        let end = caption_top(&buttons, cell) + view.caption.layout.height() + BOTTOM_CELLS * cell;
+        let room = f32::from(super::SKIN_ACTIONS_CELLS + u16::from(value)) * cell;
+        let top = layout.row_cells(0, super::SKIN_ACTIONS_CELLS).y;
         Grow {
-            value: ((text_height + cell - rects[0].height) / cell)
-                .ceil()
-                .max(0.0) as u8,
-            hint: ((view.caption.layout.height() - 2.5 * cell) / cell)
-                .ceil()
-                .max(0.0) as u8,
+            value,
+            hint: ((end - top - room) / cell).ceil().max(0.0) as u8,
             ..Grow::default()
         }
     }
@@ -159,8 +179,8 @@ impl SkinActionsView {
             );
         }
         let below = Rect {
-            y: rects[0].y + rects[0].height + layout.cell() * 1.5,
-            height: layout.cell() * (2.5 + f32::from(grow.hint)),
+            y: caption_top(&rects[0], layout.cell()),
+            height: self.caption.layout.height(),
             ..inner
         };
         push_left(
@@ -172,5 +192,31 @@ impl SkinActionsView {
             glyphs,
             theme,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_under_the_buttons_keeps_its_room_before_the_next_row() {
+        let theme = Theme::default().settings();
+        let layout = SettingsLayout::new(1920.0, 1080.0, &theme);
+        let registry = Arc::new(FontRegistry::with_builtin());
+        let labels = RowLabels {
+            subtitle: "The skin goes to the system trash; the selection moves on. ".repeat(3),
+            options: vec!["Rename".into(), "Export".into(), "Delete".into()],
+            ..RowLabels::default()
+        };
+        let grow = SkinActionsView::measure(Arc::clone(&registry), &layout, &labels);
+        let mut view = SkinActionsView::new(registry, theme, &labels);
+        view.lay_out_for(&layout);
+        let buttons = layout.skin_buttons_g(0, grow)[0];
+        let cell = layout.cell();
+        let row = layout.row_cells(0, super::super::SKIN_ACTIONS_CELLS + grow.total());
+        let end = caption_top(&buttons, cell) + view.caption.layout.height();
+        assert!(row.y + row.height - end >= BOTTOM_CELLS * cell - 0.01);
+        assert!(row.y + row.height - end < (BOTTOM_CELLS + 1.0) * cell + 2.0 * cell);
     }
 }

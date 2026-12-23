@@ -453,7 +453,10 @@ fn a_single_plate_row_names_itself_up_to_its_plate() {
     let (_, single) = view.shown_label(2).unwrap();
     assert_eq!(view.label_lines(0).count(), 2);
     assert_eq!(view.label_lines(2).count(), 2);
-    // The name starts a pad in and ends before the first plate of its line.
+    // The name is flush with its group's title.
+    let name = super::view::bind_name(&layout, 0, pair);
+    assert_eq!(name.x, layout.group_title(0).x);
+    // It ends before the first plate of its line.
     let first_plate = layout.plate(0, 2).x - inner.x;
     let only_plate = layout.plate(0, 1).x - inner.x;
     assert!(pair + pad <= first_plate, "{pair} past {first_plate}");

@@ -22,7 +22,7 @@ use super::{
     SettingsScreen, SettingsSnapshot, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS,
     TOGGLE_SHORT_HINT_CELLS, UNBIND_CELLS, icons,
 };
-use super::{SKIN_ACTIONS_CELLS, rename_cells};
+use super::{DIALOG_CARD_GAP, DIALOG_CARD_PAD, DIALOG_GAP, SKIN_ACTIONS_CELLS, rename_cells};
 use crate::anim::{
     Towards, ease_in_out_cubic, ease_out_back, ease_out_cubic, ease_swift, linear, progress,
 };
@@ -893,6 +893,17 @@ fn rate_extra(snapshot: &SettingsSnapshot, row: usize) -> u16 {
     match &snapshot.widgets[row] {
         RowWidget::Slider(slider) => slider.rate_extra_cells(),
         _ => 0,
+    }
+}
+
+/// Where a binding row's name goes, `room` wide: flush with its group's title, as every
+/// row's name.
+pub(super) fn bind_name(layout: &SettingsLayout, slot: usize, room: f32) -> Rect {
+    let inner = layout.inner(slot, TOGGLE_CELLS);
+    Rect {
+        width: room,
+        height: layout.row_cells(slot, TOGGLE_CELLS).height,
+        ..inner
     }
 }
 
@@ -2699,19 +2710,17 @@ impl SettingsView {
             }
         }
         let dialog_scale = self.layout.dialog_scale();
-        let dialog_body = self
-            .theme
-            .regular_face(crate::theme::typography::BASE * dialog_scale);
-        let dialog_caption = self
-            .theme
-            .regular_face(crate::theme::typography::SM * dialog_scale);
+        // The cards speak as the rows do: the name as a row's, its caption as a hint.
+        let dialog_body = self.theme.caption_face(dialog_scale);
+        let dialog_caption = self.theme.note_face(dialog_scale);
         let dialog_heading = self
             .theme
             .semibold_face(crate::theme::typography::XL * dialog_scale);
         let dialog_button = self
             .theme
             .semibold_face(crate::theme::typography::BASE * dialog_scale);
-        let room = self.layout.dialog_row(2).width - 18.0 * dialog_scale;
+        let room =
+            self.layout.dialog_row(2).width - 2.0 * self.theme.settings_card_pad * dialog_scale;
         self.type_setter.lay_out_wrapped(
             &mut self.keys.title,
             dialog_heading,
@@ -2760,10 +2769,9 @@ impl SettingsView {
             let cells = view_cells(view, false, false);
             let inner = self.layout.inner(0, cells).width;
             // The name stands left of the first plate of its line, a gap short of it
-            // (the name starts a pad into the row; the plates are a pad apart).
+            // (the plates are a pad apart).
             let count = f32::from(self.plate_count.get(i).copied().unwrap_or(1));
-            let plates =
-                count * super::PLATE_CELLS as f32 * self.layout.cell() + (count + 1.0) * pad;
+            let plates = count * super::PLATE_CELLS as f32 * self.layout.cell() + count * pad;
             let nav = (NAV_CELLS as f32 + 6.0) * self.layout.cell();
             let mut room = match view {
                 RowView::Toggle(_) => inner - toggle_room,
@@ -5125,7 +5133,6 @@ impl SettingsView {
         let column = snapshot.columns[i];
         let pad = theme.widget_pad * scale;
         let pointer = snapshot.pointer;
-        let row = layout.row_cells(slot, TOGGLE_CELLS);
         if column != 1 {
             if let Some(fill) = mark {
                 push_row_state(
@@ -5140,13 +5147,7 @@ impl SettingsView {
                     scale,
                 );
             }
-            let inner = layout.inner(slot, TOGGLE_CELLS);
-            let name = Rect {
-                x: inner.x + pad,
-                width: self.label_room[i],
-                height: row.height,
-                ..inner
-            };
+            let name = bind_name(layout, slot, self.label_room[i]);
             push_marks(
                 shapes,
                 white,
@@ -5265,8 +5266,8 @@ impl SettingsView {
             .any(|r| matches!(&snapshot.widgets[*r], RowWidget::Key(k) if k.is_listening()));
         let line = layout.key_hint_line(slot);
         let indent = Rect {
-            x: line.x + pad * 2.0,
-            width: (line.width - pad * 2.0).max(0.0),
+            x: line.x + pad,
+            width: (line.width - pad).max(0.0),
             ..line
         };
         let note_colour = faded(theme.disabled_text, opacity);
@@ -5534,7 +5535,7 @@ impl SettingsView {
     ) {
         let theme = &self.theme;
         let scale = layout.dialog_scale();
-        let pad = 9.0 * scale;
+        let pad = DIALOG_GAP * scale;
         let colour = faded(theme.text, opacity);
         let muted = faded(theme.text, opacity * 0.70);
         // The panel remains visible under the darkened modal surface.
@@ -5552,16 +5553,42 @@ impl SettingsView {
             theme,
             scale,
         );
+        // The cards are as high as their text. What they differ by from the layout's
+        // height moves the parts above them, so the buttons stay where input expects them.
+        let cards = [
+            (2, conflict.other, &self.keys.current),
+            (3, Some(conflict.row), &self.keys.new),
+        ]
+        .map(|(index, target, caption)| {
+            let name = target.and_then(|row| self.dialog_targets.get(row));
+            let nominal = layout.dialog_row(index).height;
+            let height = name.map_or(-DIALOG_GAP * scale, |name| {
+                caption.layout.height()
+                    + name.layout.height()
+                    + (2.0 * DIALOG_CARD_PAD + DIALOG_CARD_GAP) * scale
+            });
+            (name, caption, height, height - nominal)
+        });
+        let cards_grown = cards[1].3;
+        let grown = cards[0].3 + cards_grown;
+        let lifted = |rect: Rect, by: f32| Rect {
+            y: rect.y - by,
+            ..rect
+        };
+        let frame = lifted(layout.dialog(), grown);
         draw(
             shapes,
             white,
-            &layout.dialog(),
+            &Rect {
+                height: frame.height + grown,
+                ..frame
+            },
             faded(theme.bg[0], opacity),
             Look::Panel,
             theme,
             scale,
         );
-        let heading = layout.dialog_row(0);
+        let heading = lifted(layout.dialog_row(0), grown);
         let icon = Rect {
             x: heading.x,
             y: heading.y + (heading.height - 36.0 * scale) / 2.0,
@@ -5595,7 +5622,7 @@ impl SettingsView {
             glyphs,
             theme,
         );
-        let key = layout.dialog_row(1);
+        let key = lifted(layout.dialog_row(1), grown);
         draw(
             shapes,
             white,
@@ -5614,16 +5641,18 @@ impl SettingsView {
             glyphs,
             theme,
         );
-        // Show the existing binding (if the conflicting action is exposed in the menu),
-        // followed by the binding receiving this key. Names are wrapped at the card width.
-        for (index, target, caption) in [
-            (2, conflict.other, &self.keys.current),
-            (3, Some(conflict.row), &self.keys.new),
-        ] {
-            let Some(name) = target.and_then(|row| self.dialog_targets.get(row)) else {
+        // The existing binding (if the conflicting action is exposed in the menu),
+        // followed by the binding receiving this key. Names wrap at the card width.
+        let inset = theme.settings_card_pad * scale;
+        for (i, (name, caption, height, _)) in cards.into_iter().enumerate() {
+            let Some(name) = name else {
                 continue;
             };
-            let rect = layout.dialog_row(index);
+            let up = if i == 0 { grown } else { cards_grown };
+            let rect = Rect {
+                height,
+                ..lifted(layout.dialog_row(2 + i), up)
+            };
             draw(
                 shapes,
                 white,
@@ -5633,36 +5662,18 @@ impl SettingsView {
                 theme,
                 scale,
             );
-            let title_height = caption.layout.height();
-            let name_height = name.layout.height();
-            let gap = 4.0 * scale;
-            let top = rect.y + (rect.height - title_height - name_height - gap) / 2.0;
-            push_left(
-                text,
-                caption,
-                &Rect {
-                    y: top,
-                    height: title_height,
-                    ..rect
-                },
-                pad,
-                muted,
-                glyphs,
-                theme,
-            );
-            push_left(
-                text,
-                name,
-                &Rect {
-                    y: top + title_height + gap,
-                    height: name_height,
-                    ..rect
-                },
-                pad,
-                colour,
-                glyphs,
-                theme,
-            );
+            let title = Rect {
+                y: rect.y + DIALOG_CARD_PAD * scale,
+                height: caption.layout.height(),
+                ..rect
+            };
+            push_left(text, caption, &title, inset, muted, glyphs, theme);
+            let below = Rect {
+                y: title.y + title.height + DIALOG_CARD_GAP * scale,
+                height: name.layout.height(),
+                ..rect
+            };
+            push_left(text, name, &below, inset, colour, glyphs, theme);
         }
         let [keep, apply] = layout.conflict_buttons();
         for (rect, line, chosen, primary) in [
