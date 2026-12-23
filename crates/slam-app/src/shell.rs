@@ -6082,6 +6082,8 @@ impl PlayHost {
         }
         let options = PlayOptions {
             mods: loaded_with.mods.clone(),
+            // Another profile is for the next play: this one goes on by its rules.
+            rules: loaded_with.rules,
             ..state.play_options()
         };
         if options == *loaded_with {

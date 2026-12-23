@@ -131,6 +131,25 @@ fn settle(link: &PreviewLink, pictures: &mut Pictures<Fake>, device: &mut Fake, 
     }
 }
 
+/// The textures alive once none came or went for a second: on a busy machine the pictures are
+/// in before their last images are.
+fn steady_textures(pictures: &mut Pictures<Fake>, device: &mut Fake) -> usize {
+    let start = Instant::now();
+    let (mut count, mut since) = (device.live_textures.len(), Instant::now());
+    while since.elapsed() < Duration::from_secs(1) {
+        assert!(start.elapsed() < Duration::from_secs(60), "never steady");
+        device.log.clear();
+        // Far ahead of the frames of `settle`: nothing is waited for any more.
+        let now_ns = 100_000_000_000 + start.elapsed().as_nanos() as u64;
+        pictures.frame(device, wanted(0), now_ns);
+        if device.live_textures.len() != count {
+            (count, since) = (device.live_textures.len(), Instant::now());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    count
+}
+
 #[test]
 fn the_draw_side_keeps_no_textures_of_replaced_huds() {
     let root = std::env::temp_dir().join(format!("slam-hud-pictures-{}", std::process::id()));
@@ -151,7 +170,7 @@ fn the_draw_side_keeps_no_textures_of_replaced_huds() {
     let layouts = ["builtin:stable", own.as_str()];
     link.show(job(&layouts));
     settle(&link, &mut pictures, &mut device, 2);
-    let live = device.live_textures.len();
+    let live = steady_textures(&mut pictures, &mut device);
     assert!(live > 0);
     // The layouts change twice: only their HUDs are made again.
     for revision in 1..3 {
@@ -160,7 +179,7 @@ fn the_draw_side_keeps_no_textures_of_replaced_huds() {
             ..job(&layouts)
         });
         settle(&link, &mut pictures, &mut device, 2);
-        assert_eq!(device.live_textures.len(), live);
+        assert_eq!(steady_textures(&mut pictures, &mut device), live);
     }
     // Closed, everything goes; open again, it comes back.
     link.clear();

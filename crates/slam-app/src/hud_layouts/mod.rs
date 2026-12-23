@@ -341,7 +341,7 @@ impl LayoutStore {
             copy_tree(&src, &own)?;
         } else {
             // The names stay: undo and the clipboard hold them too.
-            Self::copy_folders(&self.staged_dir(), &own, folders)?;
+            Self::copy_folders(&self.staged_dir(), &own, folders, false)?;
             for element in &mut layout.gameplay {
                 if element
                     .sprite
@@ -492,12 +492,15 @@ impl LayoutStore {
     }
 
     /// Copies the sprite folders `names` from `from` into `to` under their names; those not
-    /// there, or there already, are left out.
-    fn copy_folders(from: &Path, to: &Path, names: &[String]) -> Result<()> {
+    /// there are left out, and those there already unless they are to be `replaced`.
+    fn copy_folders(from: &Path, to: &Path, names: &[String], replaced: bool) -> Result<()> {
         for name in names {
             let plain = Path::new(name).file_name() == Some(name.as_ref());
             let (source, target) = (from.join(name), to.join(name));
             let there = std::fs::symlink_metadata(&source).is_ok_and(|m| m.is_dir());
+            if plain && there && replaced && target.exists() {
+                io(&target, std::fs::remove_dir_all(&target))?;
+            }
             if plain && there && !target.exists() {
                 io(&target, std::fs::create_dir_all(&target))?;
                 copy_tree(&source, &target)?;
@@ -510,7 +513,8 @@ impl LayoutStore {
     /// undo may bring back, come along.
     pub fn stage(&self, id: &LayoutId, names: &[String]) -> Result<()> {
         match self.sprites_dir(id) {
-            Some(own) => Self::copy_folders(&own, &self.staged_dir(), names),
+            // What is there under these names is of a layout edited before.
+            Some(own) => Self::copy_folders(&own, &self.staged_dir(), names, true),
             None => Ok(()),
         }
     }

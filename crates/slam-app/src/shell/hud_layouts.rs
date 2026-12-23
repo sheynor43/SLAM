@@ -239,6 +239,8 @@ impl ShellState {
     /// The settings of a play with the skin the layouts are shown with.
     pub(super) fn shown_options(&self) -> PlayOptions {
         let mut options = self.play_options();
+        // The stable layout is shown as it plays, whichever is active.
+        options.meter_scale = self.live_settings().hud.stable_meter_scale;
         if let Some(skin) = &self.layouts.shown_skin {
             options.skin = crate::settings::skins::skin_path(
                 self.settings.paths.songs.as_deref(),
@@ -508,7 +510,7 @@ impl ShellState {
         (
             self.skin_generation,
             live.general.game_scale.to_bits(),
-            live.hud.meter_scale().to_bits(),
+            live.hud.stable_meter_scale.to_bits(),
         )
     }
 

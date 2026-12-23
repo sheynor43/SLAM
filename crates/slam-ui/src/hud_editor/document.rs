@@ -123,6 +123,7 @@ pub struct Document {
     clipboard_ids: Vec<u32>,
     /// Whether `clipboard` came from another layout.
     clipboard_foreign: bool,
+    copies: u64,
 }
 
 fn add(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
@@ -183,6 +184,7 @@ impl Document {
             clipboard: Vec::new(),
             clipboard_ids: Vec::new(),
             clipboard_foreign: false,
+            copies: 0,
         }
     }
 
@@ -1085,7 +1087,13 @@ impl Document {
             self.clipboard = chosen.iter().map(|&i| self.elements[i].clone()).collect();
             self.clipboard_ids = chosen.iter().map(|&i| self.ids[i]).collect();
             self.clipboard_foreign = false;
+            self.copies += 1;
         }
+    }
+
+    /// Goes up with every copy.
+    pub fn copies(&self) -> u64 {
+        self.copies
     }
 
     /// Every sprite folder that undo, redo or a paste may bring back.

@@ -66,6 +66,8 @@ pub struct EditorSide {
     /// What was copied, with the layout and the skin it is of: it outlives the editor, so
     /// that elements can be taken to another layout or skin, as in lazer.
     clipboard: Option<Clipboard>,
+    /// The skin shown at the last copy.
+    copied_with: Option<SkinRef>,
     /// The components of the list, for their pictures.
     palette: Option<crate::hud_preview::Palette>,
     /// The element the player is choosing a file for.
@@ -76,6 +78,8 @@ pub struct EditorSide {
 struct Clipboard {
     id: LayoutId,
     skin: SkinRef,
+    /// The skin its images were seen with as it was copied.
+    shown: SkinRef,
     elements: Vec<LayoutElement>,
 }
 
@@ -461,7 +465,12 @@ impl ShellState {
         else {
             return;
         };
-        if let Some(event) = screen.input(input, layout, now_ns) {
+        let copies = screen.document().copies();
+        let event = screen.input(input, layout, now_ns);
+        if screen.document().copies() != copies {
+            self.editor.copied_with = Some(self.skin_ref());
+        }
+        if let Some(event) = event {
             self.editor_event(event, now_ns);
         }
     }
@@ -471,6 +480,7 @@ impl ShellState {
             EditorEvent::Save(to) => self.save_edited(to),
             EditorEvent::Leave => {
                 self.keep_clipboard();
+                self.editor.held_ms = None;
                 self.ui_sounds.push(crate::menu_sounds::MenuSound::Back);
                 self.navigate_screens(Nav::Pop, now_ns);
                 // The layouts screen shows the layouts as they are now.
@@ -578,6 +588,7 @@ impl ShellState {
             self.editor.clipboard = Some(Clipboard {
                 id,
                 skin: self.editor.skin.clone(),
+                shown: self.editor.copied_with.clone().unwrap_or_default(),
                 elements: elements.to_vec(),
             });
         }
@@ -603,7 +614,7 @@ impl ShellState {
                     id: id.clone(),
                     number: doc.id(index),
                     element: Box::new(element.clone()),
-                    skin: clipboard.skin.clone(),
+                    skin: clipboard.shown.clone(),
                 });
             } else if let Some(folder) = &element.sprite {
                 self.layouts_link.send(Request::CopySprites {

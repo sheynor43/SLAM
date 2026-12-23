@@ -212,3 +212,21 @@ fn a_copy_name_is_numbered_only_when_taken() {
         "Mine (copy 3)"
     );
 }
+
+#[test]
+fn another_layouts_folders_replace_those_staged_before() {
+    let root = std::env::temp_dir().join(format!("slam-stage-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let store = LayoutStore::new(root.clone());
+    let names = ["score".to_owned()];
+    for text in ["one", "two"] {
+        let id = LayoutId::parse(text).unwrap();
+        let own = store.sprites_dir(&id).unwrap().join("score");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("a.txt"), text).unwrap();
+        store.stage(&id, &names).unwrap();
+        let staged = store.staged_dir().join("score/a.txt");
+        assert_eq!(std::fs::read_to_string(staged).unwrap(), text);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

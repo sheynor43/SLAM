@@ -486,7 +486,7 @@ fn is_aim_meter(kind: &ComponentKind) -> bool {
 }
 
 /// Whether `kind` is lazer's `LegacyRankDisplay`.
-fn is_rank(kind: &ComponentKind) -> bool {
+pub fn is_rank(kind: &ComponentKind) -> bool {
     matches!(kind, ComponentKind::Unknown(name) if name.rsplit('.').next() == Some("LegacyRankDisplay"))
 }
 

@@ -153,7 +153,8 @@ pub(crate) fn entries(snapshot: &Snapshot, kind: MenuKind) -> Vec<Entry> {
         MenuKind::File => vec![
             entry("hud-editor-menu-save", C::Key(K::Save)).keys("Ctrl+S"),
             entry("hud-editor-menu-save-new", C::SaveAs),
-            entry("hud-editor-menu-export", C::Export),
+            // The file is made of the layout as it is saved.
+            entry("hud-editor-menu-export", C::Export).when(!snapshot.changed),
             entry("hud-editor-menu-revert", C::Revert)
                 .when(snapshot.changed)
                 .after_line(),

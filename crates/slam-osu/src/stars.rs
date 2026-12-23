@@ -329,6 +329,8 @@ pub struct TimedPerformance {
     attributes: Vec<rosu_pp::osu::OsuDifficultyAttributes>,
     difficulty: rosu_pp::Difficulty,
     lazer: bool,
+    /// Slider heads are judged as large ticks (Classic's "no slider head accuracy").
+    heads_are_ticks: bool,
 }
 
 impl TimedPerformance {
@@ -349,7 +351,8 @@ impl TimedPerformance {
         }
         let map = checked_map(bytes)?;
         let lazer = profile == RulesProfile::Lazer;
-        let difficulty = rating_difficulty(&RatingMods::of(mods), lazer);
+        let rated = RatingMods::of(mods);
+        let difficulty = rating_difficulty(&rated, lazer);
         let gradual = rosu_pp::osu::OsuGradualDifficulty::new(difficulty.clone(), &map)
             .map_err(io::Error::other)?;
         let mut attributes = Vec::with_capacity(map.hit_objects.len());
@@ -363,6 +366,8 @@ impl TimedPerformance {
             attributes,
             difficulty,
             lazer,
+            heads_are_ticks: rated.flags & RatingMods::CLASSIC != 0
+                && rated.flags & RatingMods::CLASSIC_HEAD_ACCURACY == 0,
         }))
     }
 
@@ -387,6 +392,12 @@ impl TimedPerformance {
         if self.lazer {
             attributes.n_large_ticks =
                 count(HitResult::LargeTickHit) + count(HitResult::LargeTickMiss);
+            // The calculator adds those heads itself.
+            if self.heads_are_ticks {
+                attributes.n_large_ticks = attributes
+                    .n_large_ticks
+                    .saturating_sub(attributes.n_sliders);
+            }
         }
         let pp = rosu_pp::osu::OsuPerformance::new(attributes)
             .difficulty(self.difficulty.clone())
@@ -473,6 +484,37 @@ mod tests {
         let cancelled =
             TimedPerformance::new(map, &ModSet::default(), RulesProfile::Lazer, &|| true);
         assert!(cancelled.unwrap().is_none());
+    }
+
+    #[test]
+    fn the_heads_classic_counts_as_ticks_are_not_taken_for_missed_ones() {
+        use crate::mods::ClassicSettings;
+        let map: &[u8] = include_bytes!("../tests/data/slider-samples.osu");
+        let mods = ModSet::new(vec![Mod::Classic(ClassicSettings::default())]).unwrap();
+        let timed = TimedPerformance::new(map, &mods, RulesProfile::Lazer, &|| false)
+            .unwrap()
+            .unwrap();
+        let last = timed.attributes.len() - 1;
+        let attributes = timed.attributes[last].clone();
+        assert!(attributes.n_sliders > 0);
+        let mut perfect = Statistics::default();
+        let heads_and_ticks = attributes.n_sliders + attributes.n_large_ticks;
+        for (result, count) in [
+            (HitResult::Great, last as u32 + 1),
+            (HitResult::LargeTickHit, heads_and_ticks),
+            (HitResult::SmallTickHit, attributes.n_sliders),
+        ] {
+            for _ in 0..count {
+                perfect.apply(result);
+            }
+        }
+        perfect.max_combo = attributes.max_combo;
+        let full = rosu_pp::osu::OsuPerformance::new(attributes)
+            .difficulty(timed.difficulty.clone())
+            .calculate()
+            .unwrap();
+        let shown = timed.at(last, &perfect).unwrap();
+        assert!((shown - full.pp).abs() < 1e-6, "{shown} vs {}", full.pp);
     }
 
     const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/");

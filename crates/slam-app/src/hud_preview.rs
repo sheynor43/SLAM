@@ -117,6 +117,8 @@ struct Recorder {
     mods: slam_osu::ModSet,
     /// In use while a play is on.
     sounds: Option<slam_play::GameplaySounds>,
+    /// The difficulty at every object, once it was needed; `Some(None)`: it has none.
+    pp: Option<Option<Arc<slam_osu::stars::TimedPerformance>>>,
 }
 
 /// What the thread made last.
@@ -605,6 +607,7 @@ impl Worker {
             bytes: beatmap_bytes,
             mods,
             sounds: Some(sounds),
+            pp: None,
         };
         let stale = || self.wanted.load(Ordering::Relaxed) != number;
         let stretch = recorded(&mut self.recorded, job, &mut recorder, &stale)?;
@@ -638,6 +641,7 @@ fn recorded(
         bytes,
         mods,
         sounds,
+        pp,
     } = recorder;
     let mut span = stretch(beatmap, job.start_ms);
     if job.follows && job.start_ms < span[0] {
@@ -646,7 +650,11 @@ fn recorded(
     let layout = slam_play::PlayfieldLayout::new(1024.0, 768.0);
     let own = sounds.take().ok_or("no sounds")?;
     let mut play = OfflinePlay::replay(beatmap, mods, profile, own, layout, None);
-    play.set_live_pp(crate::play::live_pp::at_once(bytes, mods));
+    if pp.is_none() {
+        *pp = Some(crate::play::live_pp::timed(bytes, mods));
+    }
+    let timed = pp.iter().flatten().next();
+    play.set_live_pp(timed.map(|t| crate::play::live_pp::with(Arc::clone(t))));
     let frames = record(&mut play, span, span[0], mods.true_gameplay_rate(), stale);
     *sounds = Some(play.into_sounds());
     if stale() {
@@ -657,7 +665,7 @@ fn recorded(
     }
     let stretch = Stretch {
         frames: Arc::new(frames),
-        length_ms: beatmap.hit_objects.last().map_or(0.0, |o| o.end_time()),
+        length_ms: last_end(beatmap),
     };
     *known = Some((job.map.clone(), job.start_ms, profile, stretch.clone()));
     Ok(Some(stretch))
@@ -687,11 +695,17 @@ fn elements(
     }
 }
 
+/// When the last object to end does.
+fn last_end(beatmap: &slam_osu::Beatmap) -> f64 {
+    let ends = beatmap.hit_objects.iter().map(|o| o.end_time());
+    ends.reduce(f64::max).unwrap_or(0.0)
+}
+
 /// The part of `beatmap` to play, from `start_ms` or, when negative, from two fifths of the
 /// way; moved back when the beatmap ends in it.
 fn stretch(beatmap: &slam_osu::Beatmap, start_ms: f64) -> [f64; 2] {
     let first = beatmap.hit_objects.first().map_or(0.0, |o| o.start_time);
-    let last = beatmap.hit_objects.last().map_or(0.0, |o| o.end_time());
+    let last = last_end(beatmap);
     let wish = if start_ms < 0.0 {
         first + 0.4 * (last - first)
     } else {

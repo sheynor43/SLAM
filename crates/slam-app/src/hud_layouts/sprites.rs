@@ -40,13 +40,22 @@ fn draws_skin(e: &LayoutElement) -> bool {
     if is_sprite(&e.component) {
         return text(SPRITE_NAME).is_some_and(|name| !name.is_empty());
     }
+    // Digits chosen from the skin and its ranks are not copied: they stay the skin's.
+    let digits = text(slam_play::hud::DIGITS_PROPERTY).is_some_and(|d| !d.is_empty());
+    if digits || slam_play::hud::is_rank(&e.component) {
+        return true;
+    }
     let own_look = matches!(text("style"), Some("argon" | "triangles" | "text"));
     HudLayers::takes(&e.component) && !own_look
 }
 
 /// Whether nothing of `layout` changes with the skin.
 pub fn independent(layout: &[LayoutElement]) -> bool {
-    layout.iter().all(|e| e.sprite.is_some() || !draws_skin(e))
+    layout.iter().all(|e| {
+        let kept =
+            e.sprite.is_some() && !e.properties.contains_key(slam_play::hud::DIGITS_PROPERTY);
+        kept || !draws_skin(e)
+    })
 }
 
 /// The name of the folder for the sprites of `kind`; `None` for kinds without any.

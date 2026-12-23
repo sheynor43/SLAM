@@ -241,15 +241,29 @@ impl HudValues {
     }
 }
 
-/// The last object that has ended once `judgement` is made: its own, or the one before the
-/// slider or spinner it is a part of. The difficulty of a slider counts from its end on.
+/// The object whose difficulty counts once `judgement` is made: the last one that ends no
+/// later than what was judged; `ends` are the objects' end times. A part of a slider counts by
+/// when it was judged.
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/PerformancePointsCounter.cs (getAttributeAtTime)
-fn ended_object(judgement: &Judgement) -> u32 {
+fn ended_object(judgement: &Judgement, ends: &[f64]) -> u32 {
     let object = judgement.object;
-    match object.nested {
-        Some(_) => object.index.saturating_sub(1),
-        None => object.index,
+    let own = ends.get(object.index as usize).copied();
+    let end = match object.nested {
+        Some(_) => judgement.time,
+        None => own.unwrap_or(judgement.time),
+    };
+    // .NET's `List.BinarySearch`, step for step: objects that overlap are not in the order of
+    // their ends.
+    let (mut low, mut high) = (0i64, ends.len() as i64 - 1);
+    while low <= high {
+        let middle = low + ((high - low) >> 1);
+        match ends[middle as usize].partial_cmp(&end) {
+            Some(std::cmp::Ordering::Less) => low = middle + 1,
+            Some(std::cmp::Ordering::Equal) => return middle as u32,
+            _ => high = middle - 1,
+        }
     }
+    (low - 1).max(0) as u32
 }
 
 /// The most presses the clicks per second counts.
@@ -731,6 +745,8 @@ pub struct PlaySession {
     key_counts: [u32; SLOTS],
     key_presses_seen: [u32; SLOTS],
     auto_keys: AutoKeys,
+    /// When the objects end, for the live pp.
+    ends: Vec<f64>,
     /// The last presses, for the clicks per second.
     clicks: ClickTimes,
     live_pp: Option<Box<dyn LivePp>>,
@@ -943,6 +959,7 @@ impl PlaySession {
             key_counts: [0; SLOTS],
             key_presses_seen: [0; SLOTS],
             auto_keys: AutoKeys::default(),
+            ends: beatmap.hit_objects.iter().map(|o| o.end_time()).collect(),
             clicks: ClickTimes::default(),
             live_pp: None,
             timing: beatmap.control_points.timing_points().into(),
@@ -1676,7 +1693,7 @@ impl PlaySession {
         if let Some(pp) = &mut self.live_pp {
             match self.log.events().last() {
                 Some(last) if self.applied < self.log.events().len() => {
-                    let object = ended_object(last);
+                    let object = ended_object(last, &self.ends);
                     pp.judged(self.restarts, object, self.score.statistics());
                 }
                 _ => pp.retry(),
@@ -2254,7 +2271,11 @@ impl PlaySession {
     pub fn set_live_pp(&mut self, mut pp: Option<Box<dyn LivePp>>) {
         // One that comes in the middle of a play starts from what is judged already.
         if let (Some(pp), Some(last)) = (&mut pp, self.log.events().last()) {
-            pp.judged(self.restarts, ended_object(last), self.score.statistics());
+            pp.judged(
+                self.restarts,
+                ended_object(last, &self.ends),
+                self.score.statistics(),
+            );
         }
         self.live_pp = pp;
     }
@@ -4057,6 +4078,29 @@ pub fn cursor_position(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pp_counts_the_object_that_ended_last_not_the_one_judged() {
+        let judged = |index, nested, time| Judgement {
+            object: slam_osu::judgement::ObjectRef { index, nested },
+            time,
+            result: HitResult::Great,
+            max_result: HitResult::Great,
+            keeps_combo: false,
+        };
+        // A slider until 3000 over three circles.
+        let ends = [500.0, 3000.0, 1500.0, 2000.0, 2500.0];
+        assert_eq!(ended_object(&judged(0, None, 510.0), &ends), 0);
+        assert_eq!(ended_object(&judged(4, None, 2490.0), &ends), 4);
+        // The slider's own end does not go back to its place.
+        assert_eq!(ended_object(&judged(1, None, 3000.0), &ends), 4);
+        // Its head comes while only the first has ended.
+        assert_eq!(
+            ended_object(&judged(1, Some(0), 1000.0), &[500.0, 3000.0]),
+            0
+        );
+        assert_eq!(ended_object(&judged(0, Some(0), 100.0), &ends), 0);
+    }
 
     #[test]
     fn objects_are_kiai_by_the_effect_point_a_millisecond_after_their_start() {

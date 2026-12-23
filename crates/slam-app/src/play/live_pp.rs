@@ -112,7 +112,7 @@ pub fn spawn(bytes: Vec<u8>, mods: ModSet, profile: RulesProfile) -> Option<Box<
 /// Calculates on the caller's thread: for plays off real time (screenshots).
 #[derive(Debug)]
 struct AtOnce {
-    timed: TimedPerformance,
+    timed: Arc<TimedPerformance>,
     shown: (u32, u32),
 }
 
@@ -133,13 +133,22 @@ impl LivePp for AtOnce {
 
 /// The pp of a play off real time by lazer's rules.
 pub fn at_once(bytes: &[u8], mods: &ModSet) -> Option<Box<dyn LivePp>> {
-    let timed = TimedPerformance::new(bytes, mods, RulesProfile::Lazer, &|| false)
+    timed(bytes, mods).map(with)
+}
+
+/// What [`with`] needs of a beatmap: it takes a while, so keep it for the next play of it.
+pub fn timed(bytes: &[u8], mods: &ModSet) -> Option<Arc<TimedPerformance>> {
+    TimedPerformance::new(bytes, mods, RulesProfile::Lazer, &|| false)
         .inspect_err(|e| tracing::warn!("live pp: {e}"))
-        .ok()??;
-    Some(Box::new(AtOnce {
+        .ok()?
+        .map(Arc::new)
+}
+
+pub fn with(timed: Arc<TimedPerformance>) -> Box<dyn LivePp> {
+    Box::new(AtOnce {
         timed,
         shown: (0, 0),
-    }))
+    })
 }
 
 #[cfg(test)]
