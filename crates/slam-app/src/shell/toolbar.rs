@@ -11,6 +11,8 @@ use slam_ui::toolbar::{
     ToolbarVisibility, TrackRef,
 };
 
+use slam_ui::widgets::{EditKey, Move};
+
 use super::*;
 use crate::menu_sounds::MenuSound;
 
@@ -33,6 +35,23 @@ pub struct MusicCommands {
     pub seek_ms: Option<f64>,
     /// Fades the music out and in again at this place, ms of the track.
     pub turn_ms: Option<f64>,
+}
+
+/// The keys of a text box that a playlist's name takes.
+fn name_key(scancode: u16, mods: Mods) -> Option<EditKey> {
+    let (ctrl, extend) = (mods.contains(Mods::CTRL), mods.contains(Mods::SHIFT));
+    let by = match scancode {
+        KEY_LEFT if ctrl => Move::WordLeft,
+        KEY_RIGHT if ctrl => Move::WordRight,
+        KEY_LEFT => Move::Left,
+        KEY_RIGHT => Move::Right,
+        KEY_HOME => Move::Home,
+        KEY_END => Move::End,
+        KEY_DELETE => return Some(EditKey::Delete { word: ctrl }),
+        KEY_A if ctrl => return Some(EditKey::SelectAll),
+        _ => return None,
+    };
+    Some(EditKey::Move { by, extend })
 }
 
 impl ShellState {
@@ -858,6 +877,17 @@ impl ShellState {
                     SettingsInput::Erase
                 };
                 self.toolbar.key(erase, &layout)
+            }
+            // A playlist's name: the caret, the selection and Delete.
+            InputKind::Key {
+                scancode,
+                down: true,
+            }
+            | InputKind::KeyRepeat { scancode }
+                if self.toolbar.is_renaming()
+                    && let Some(key) = name_key(scancode, self.mods()) =>
+            {
+                self.toolbar.key(SettingsInput::Edit(key), &layout)
             }
             // Arrows step a popup's slider, held ones repeat.
             InputKind::Key {
