@@ -430,8 +430,9 @@ fn mod_panel_input_does_not_allocate() {
     put(&mut screen, list_of(10));
     *screen.mods_mut() = slam_ui::song_select::ModSelect::new(MOD_COLUMNS);
     let flow = slam_ui::song_select::Flow::default();
-    let [x, y] = layout.mods.tile_rect(1, 1, &flow).unwrap().centre();
-    let [sx, sy] = layout.mods.search.centre();
+    let at = layout.mods.arranged(&flow);
+    let [x, y] = at.tile_rect(1, 1, &flow).unwrap().centre();
+    let [sx, sy] = at.search.centre();
     assert_no_alloc(|| {
         for input in [
             SongSelectInput::ToggleMods,
@@ -611,10 +612,12 @@ fn settings_panel_input_does_not_allocate() {
     screen.mods_mut().set_active(1, 1, true);
     screen.mods_mut().set_setting_rows(&rows);
     screen.mods_mut().open_settings(1, 1);
-    let settings = layout.mods.settings_layout(screen.mods().flow()).unwrap();
+    let at = layout.mods.arranged(screen.mods().flow());
+    let settings = at.settings_layout(screen.mods().flow()).unwrap();
     let track = settings.slider(&settings.row_rect(&rows, 1)).hit;
     let [tx, ty] = layout
         .mods
+        .arranged(screen.mods().flow())
         .tile_rect(1, 1, screen.mods().flow())
         .unwrap()
         .centre();

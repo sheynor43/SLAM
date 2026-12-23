@@ -88,10 +88,6 @@ pub enum ModSelectAction {
 /// that hit testing and drawing agree.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TileMeasure {
-    /// Height of each tile's name and wrapped description, in pixels.
-    pub text: [[f32; MAX_COLUMN_MODS]; MAX_COLUMNS],
-    /// Height of the line that names what a tile is incompatible with.
-    pub reason: f32,
     /// Width of the title, which the search box follows.
     pub title: f32,
     /// Widths of the bottom row's buttons: "deselect all" (with its key) and "random mods".
@@ -101,8 +97,6 @@ pub struct TileMeasure {
 impl Default for TileMeasure {
     fn default() -> TileMeasure {
         TileMeasure {
-            text: [[0.0; MAX_COLUMN_MODS]; MAX_COLUMNS],
-            reason: 0.0,
             title: 0.0,
             buttons: [0.0; 2],
         }
@@ -158,6 +152,9 @@ impl Flow {
     }
 }
 
+/// The narrowest a column of two tiles is drawn, as a part of its widest.
+const WIDE_LEAST: f32 = 0.85;
+
 /// Where the panel's parts are: a function of the window size, the theme, which columns have
 /// mods ([`ModSelectLayout::place`]) and the texts' measures ([`ModSelectLayout::fit`]),
 /// shared by hit testing (update) and drawing. Tiles depend on the [`Flow`] too.
@@ -176,8 +173,11 @@ pub struct ModSelectLayout {
     pub hint: Rect,
     /// The presets column's plate, header to the bottom of the room the columns have.
     pub presets: Rect,
-    /// The mod columns' left edges and width, which show.
+    /// The mod columns' left edges, widths and tiles side by side, which show; and the
+    /// width of a column of one tile.
     column_x: [f32; MAX_COLUMNS],
+    widths: [f32; MAX_COLUMNS],
+    cells: [usize; MAX_COLUMNS],
     pub column_width: f32,
     shown: [bool; MAX_COLUMNS],
     counts: [usize; MAX_COLUMNS],
@@ -237,6 +237,8 @@ impl ModSelectLayout {
             },
             presets: Rect::default(),
             column_x: [0.0; MAX_COLUMNS],
+            widths: [0.0; MAX_COLUMNS],
+            cells: [1; MAX_COLUMNS],
             column_width: 0.0,
             shown: [true; MAX_COLUMNS],
             counts: [1; MAX_COLUMNS],
@@ -255,7 +257,7 @@ impl ModSelectLayout {
     }
 
     /// Takes the measures of the texts: the search box follows the title, the buttons are as
-    /// wide as their texts, the tiles as tall as theirs.
+    /// wide as their texts.
     pub fn fit(&mut self, measure: &TileMeasure) {
         let s = self.scale;
         let m = self.mock;
@@ -263,29 +265,24 @@ impl ModSelectLayout {
         self.title.width = measure.title;
         let search_height = m.search_height * s;
         self.search = Rect {
-            x: self.title.x + measure.title + m.title_gap * s,
+            x: 0.0,
             y: self.title.y + (self.title.height - search_height) / 2.0,
             width: m.search_width * s,
             height: search_height,
         };
-        let effect_x = self.search.x + self.search.width + m.title_gap * s;
-        self.effect = Rect {
-            x: effect_x,
-            y: self.title.y,
-            width: (self.width - self.margin - effect_x).max(0.0),
-            height: self.title.height,
-        };
         let button = |text: f32| text + 2.0 * m.bar_pad * s;
         self.deselect.width = button(measure.buttons[0]);
         self.random = Rect {
-            x: self.deselect.x + self.deselect.width + m.bar_gap * s,
             width: button(measure.buttons[1]),
             ..self.deselect
         };
+        self.align();
     }
 
-    /// Shows the columns with tiles (`counts` per column) right of the presets, as wide as
-    /// the window lets them, the group centred. Does not allocate.
+    /// Shows the columns with tiles (`counts` per column) right of the presets, the group
+    /// centred. A column of many mods is two tiles wide while the window has the room for
+    /// it (a little narrower than at its widest at least); else every column is one tile
+    /// wide and as wide as the window lets it. Does not allocate.
     pub fn place(&mut self, counts: [usize; MAX_COLUMNS]) {
         let s = self.scale;
         let m = self.mock;
@@ -294,12 +291,35 @@ impl ModSelectLayout {
         let gap = m.column_gap * s;
         let preset_width = m.preset_width * s;
         let room = (self.width - 2.0 * self.margin - preset_width - gap * shown as f32).max(0.0);
-        self.column_width = if shown == 0 {
+        let wide = |count: usize| count > ModMock::WIDE_ABOVE;
+        let wanted: f32 = counts
+            .iter()
+            .filter(|&&n| n > 0)
+            .map(|&n| if wide(n) { m.column_wide } else { m.column_max } * s)
+            .sum();
+        let squeeze = if wanted > 0.0 { room / wanted } else { 1.0 };
+        let two = squeeze >= WIDE_LEAST;
+        self.column_width = if two {
+            m.column_max * s * squeeze.min(1.0)
+        } else if shown == 0 {
             m.column_max * s
         } else {
             (room / shown as f32).min(m.column_max * s)
         };
-        let total = preset_width + shown as f32 * (self.column_width + gap);
+        for (column, &count) in counts.iter().enumerate() {
+            self.shown[column] = count > 0;
+            self.cells[column] = if two && wide(count) { 2 } else { 1 };
+            self.widths[column] = if self.cells[column] == 2 {
+                m.column_wide * s * squeeze.min(1.0)
+            } else {
+                self.column_width
+            };
+        }
+        let total = preset_width
+            + (0..MAX_COLUMNS)
+                .filter(|&c| self.shown[c])
+                .map(|c| self.widths[c] + gap)
+                .sum::<f32>();
         let left = ((self.width - total) / 2.0).max(self.margin.min(self.width - total));
         self.presets = Rect {
             x: left,
@@ -308,15 +328,94 @@ impl ModSelectLayout {
             height: self.columns_bottom - self.columns_top,
         };
         let mut x = left + preset_width + gap;
-        for (column, &count) in counts.iter().enumerate() {
-            self.shown[column] = count > 0;
-            if count == 0 {
+        for column in 0..MAX_COLUMNS {
+            if !self.shown[column] {
                 self.column_x[column] = 0.0;
                 continue;
             }
             self.column_x[column] = x;
-            x += self.column_width + gap;
+            x += self.widths[column] + gap;
         }
+        self.align();
+    }
+
+    /// Puts the title row and the bottom row over and under the columns' edges.
+    fn align(&mut self) {
+        let s = self.scale;
+        let m = self.mock;
+        let left = self.presets.x.max(self.margin.min(self.presets.x));
+        let right = (0..MAX_COLUMNS)
+            .filter(|&c| self.shown[c])
+            .map(|c| self.column_x[c] + self.widths[c])
+            .fold(0.0_f32, f32::max)
+            .max(self.width - left);
+        let left = if self.presets.width > 0.0 {
+            left
+        } else {
+            self.margin
+        };
+        self.title.x = left;
+        self.search.x = left + self.title.width + m.title_gap * s;
+        let effect_x = self.search.x + self.search.width + m.title_gap * s;
+        self.effect = Rect {
+            x: effect_x,
+            y: self.title.y,
+            width: (right - effect_x).max(0.0),
+            height: self.title.height,
+        };
+        self.deselect.x = left;
+        self.random.x = left + self.deselect.width + m.bar_gap * s;
+        self.hint.x = left;
+        self.hint.width = (right - left).max(0.0);
+    }
+
+    /// How far below its highest place the panel's top stands: it is as high as its
+    /// content, all the mods (searched or not), the open settings and the presets.
+    pub fn lift(&self, flow: &Flow) -> f32 {
+        let all = Flow {
+            visible: [u16::MAX; MAX_COLUMNS],
+            ..*flow
+        };
+        let content = (0..MAX_COLUMNS)
+            .filter(|&c| self.is_shown(c))
+            .chain([PRESETS_COLUMN])
+            .map(|c| self.content_height(c, &all))
+            .fold(0.0_f32, f32::max);
+        let needed = self.px(self.mock.column_header) + content;
+        (self.columns_bottom - self.columns_top - needed).max(0.0)
+    }
+
+    /// The layout with the panel's top `dy` lower: the title row and the columns move, the
+    /// bottom row stays.
+    pub fn lifted(&self, dy: f32) -> ModSelectLayout {
+        let down = |r: Rect| Rect { y: r.y + dy, ..r };
+        ModSelectLayout {
+            panel: Rect {
+                y: self.panel.y + dy,
+                height: (self.panel.height - dy).max(0.0),
+                ..self.panel
+            },
+            title: down(self.title),
+            search: down(self.search),
+            effect: down(self.effect),
+            presets: Rect {
+                y: self.presets.y + dy,
+                height: (self.presets.height - dy).max(0.0),
+                ..self.presets
+            },
+            columns_top: self.columns_top + dy,
+            ..*self
+        }
+    }
+
+    /// The layout as `flow` has it: what hit testing and drawing place things by.
+    pub fn arranged(&self, flow: &Flow) -> ModSelectLayout {
+        self.lifted(self.lift(flow))
+    }
+
+    /// How many tiles stand side by side in `column`.
+    pub fn cells(&self, column: usize) -> usize {
+        self.cells.get(column).copied().unwrap_or(1)
     }
 
     /// Whether `column` is shown.
@@ -341,7 +440,7 @@ impl ModSelectLayout {
         Rect {
             x: self.column_x[column.min(MAX_COLUMNS - 1)],
             y: self.columns_top,
-            width: self.column_width,
+            width: self.widths[column.min(MAX_COLUMNS - 1)],
             height: self.columns_bottom - self.columns_top,
         }
     }
@@ -378,22 +477,40 @@ impl ModSelectLayout {
         }
     }
 
-    /// The height of the tile `index` of `column`, with the incompatibility line or not.
-    pub fn tile_height(&self, column: usize, index: usize, blocked: bool) -> f32 {
-        let m = &self.mock;
-        let text = self
-            .measure
-            .text
-            .get(column)
-            .and_then(|c| c.get(index))
-            .copied()
-            .unwrap_or(0.0);
-        let reason = if blocked {
-            self.px(m.tile_row_gap) + self.measure.reason
-        } else {
-            0.0
-        };
-        self.px(2.0 * m.tile_pad_y) + (text + reason).max(self.px(m.tile_square))
+    /// A tile's height: one line.
+    pub fn tile_height(&self) -> f32 {
+        self.px(self.mock.tile_height)
+    }
+
+    /// The tiles the flow shows in `column`, in order.
+    fn visible_tiles<'a>(&'a self, column: usize, flow: &'a Flow) -> impl Iterator<Item = usize> {
+        (0..self.count(column)).filter(move |&i| flow.visible[column] >> i & 1 != 0)
+    }
+
+    /// Where each row of the column's tiles starts below the first and how tall it is with
+    /// the settings under one of its tiles: `(row, top, height)` in order.
+    fn rows_of<'a>(
+        &'a self,
+        column: usize,
+        flow: &'a Flow,
+    ) -> impl Iterator<Item = (usize, f32, f32)> {
+        let cells = self.cells(column);
+        let mut tiles = self.visible_tiles(column, flow).peekable();
+        let mut top = 0.0;
+        let mut row = 0;
+        std::iter::from_fn(move || {
+            tiles.peek()?;
+            let under = tiles
+                .by_ref()
+                .take(cells)
+                .map(|i| flow.under(column, i))
+                .fold(0.0_f32, f32::max);
+            let height = self.tile_height() + self.px(under);
+            let found = (row, top, height);
+            top += height + self.px(self.mock.tile_gap);
+            row += 1;
+            Some(found)
+        })
     }
 
     /// The height of the column's content as the flow stands: its tiles, their gaps, the
@@ -406,20 +523,11 @@ impl ModSelectLayout {
                 + self.save_row_height(flow)
                 + self.px(m.column_pad_bottom);
         }
-        let mut height = self.px(m.column_pad_top + m.column_pad_bottom);
-        let mut any = false;
-        for index in 0..self.count(column) {
-            if flow.visible[column] >> index & 1 == 0 {
-                continue;
-            }
-            if any {
-                height += self.px(m.tile_gap);
-            }
-            any = true;
-            height += self.tile_height(column, index, flow.blocked[column] >> index & 1 != 0);
-            height += self.px(flow.under(column, index));
-        }
-        height
+        let rows = self
+            .rows_of(column, flow)
+            .last()
+            .map_or(0.0, |(_, top, height)| top + height);
+        self.px(m.column_pad_top + m.column_pad_bottom) + rows
     }
 
     /// The farthest the column scrolls: its content past its room.
@@ -456,21 +564,20 @@ impl ModSelectLayout {
         }
         let m = &self.mock;
         let clip = self.column_clip(column);
-        let mut y = clip.y + self.px(m.column_pad_top) - flow.scroll[column];
-        for i in 0..index {
-            if flow.visible[column] >> i & 1 == 0 {
-                continue;
-            }
-            y += self.tile_height(column, i, flow.blocked[column] >> i & 1 != 0)
-                + self.px(m.tile_gap);
-            y += self.px(flow.under(column, i));
-        }
         let pad = self.px(m.column_pad);
+        let cells = self.cells(column);
+        let at = self
+            .visible_tiles(column, flow)
+            .take_while(|&i| i < index)
+            .count();
+        let (_, top, _) = self.rows_of(column, flow).nth(at / cells)?;
+        let gap = self.px(m.cell_gap);
+        let width = ((clip.width - 2.0 * pad - (cells - 1) as f32 * gap) / cells as f32).max(0.0);
         Some(Rect {
-            x: clip.x + pad,
-            y,
-            width: (clip.width - 2.0 * pad).max(0.0),
-            height: self.tile_height(column, index, flow.blocked[column] >> index & 1 != 0),
+            x: clip.x + pad + (at % cells) as f32 * (width + gap),
+            y: clip.y + self.px(m.column_pad_top) - flow.scroll[column] + top,
+            width,
+            height: self.tile_height(),
         })
     }
 
@@ -505,13 +612,12 @@ impl ModSelectLayout {
             .map(|area| CustomisationLayout::new(area, &self.mock, self.scale))
     }
 
-    /// The gear of a tile with settings, in its top right corner.
+    /// The gear of a tile with settings, at its right end.
     pub fn gear_rect(&self, tile: &Rect) -> Rect {
         let size = self.px(self.mock.gear_size);
-        let inset = self.px(self.mock.gear_inset);
         Rect {
-            x: tile.x + tile.width - inset - size,
-            y: tile.y + inset,
+            x: tile.x + tile.width - self.px(self.mock.tile_pad_x) * 0.5 - size,
+            y: tile.y + (tile.height - size) / 2.0,
             width: size,
             height: size,
         }
@@ -520,20 +626,35 @@ impl ModSelectLayout {
     /// The acronym square of a tile.
     pub fn square_rect(&self, tile: &Rect) -> Rect {
         let m = &self.mock;
+        let height = self.px(m.tile_square_height);
         Rect {
             x: tile.x + self.px(m.tile_pad_x),
-            y: tile.y + self.px(m.tile_pad_y),
+            y: tile.y + (tile.height - height) / 2.0,
             width: self.px(m.tile_square),
-            height: self.px(m.tile_square),
+            height,
         }
     }
 
-    /// The width a tile's description wraps at: right of the square, less the hotkey's room.
-    pub fn text_width(&self, hotkey: bool) -> f32 {
+    /// The width a tile's name has, between the square and the multiplier (with the hotkey's
+    /// badge where `hotkey`).
+    pub fn name_width(&self, column: usize, hotkey: bool) -> f32 {
         let m = &self.mock;
-        let inner = self.column_width - 2.0 * self.px(m.column_pad);
-        let room = if hotkey { self.px(m.hotkey_room) } else { 0.0 };
-        (inner - self.px(2.0 * m.tile_pad_x + m.tile_square + m.tile_text_gap) - room).max(0.0)
+        let cells = self.cells(column);
+        let cell = (self.column_room(column).width - (cells - 1) as f32 * self.px(m.cell_gap))
+            / cells as f32;
+        let key = if hotkey {
+            m.tile_key_width + m.tile_pad_x
+        } else {
+            0.0
+        };
+        (cell
+            - self.px(2.0 * m.tile_pad_x
+                + m.tile_square
+                + m.tile_text_gap
+                + m.tile_multiplier_width
+                + m.gear_size
+                + key))
+        .max(0.0)
     }
 
     /// The height of preset row `index`: two lines when it keeps a skin.
@@ -1785,6 +1906,8 @@ impl ModSelect {
         layout: &ModSelectLayout,
     ) -> Option<ModSelectAction> {
         use SongSelectInput as I;
+        // The panel is as high as its content.
+        let layout = &layout.arranged(&self.flow);
         // An open preset menu takes the keys first: only Esc acts while it is open.
         if let Some(taken) = self.menu_key(input) {
             return taken;
@@ -1843,7 +1966,7 @@ impl ModSelect {
                 if let Some((x, y)) = self.pointer
                     && let Some(column) = layout.column_at(x, y, &self.flow)
                 {
-                    let step = layout.px(self.mock.tile_square + self.mock.tile_gap);
+                    let step = layout.px(self.mock.tile_height + self.mock.tile_gap);
                     self.flow.scroll[column] += lines * step;
                 }
                 None

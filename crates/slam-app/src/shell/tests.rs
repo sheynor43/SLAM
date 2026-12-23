@@ -3665,6 +3665,7 @@ fn presets_of(s: &ShellState) -> Vec<&str> {
 fn tile_centre(s: &ShellState, column: usize, index: usize) -> [f32; 2] {
     s.song_layout
         .mods
+        .arranged(s.song_select.mods().flow())
         .tile_rect(column, index, s.song_select.mods().flow())
         .expect("the tile is shown")
         .centre()
@@ -3693,6 +3694,7 @@ fn preset_click(
     let [x, y] = s
         .song_layout
         .mods
+        .arranged(s.song_select.mods().flow())
         .preset_rect(row, s.song_select.mods().flow())
         .expect("the row is shown")
         .centre();
@@ -3781,7 +3783,8 @@ fn the_preset_menu_edits_drops_the_skin_and_updates_the_mods() {
     let pick = |s: &mut ShellState, snap: &mut ShellSnapshot, n: u64, item: MenuItem| {
         preset_click(s, snap, n, 0, MouseButton::Right);
         let menu = song_view(snap).mods.menu.expect("the menu is open");
-        let [x, y] = s.song_layout.mods.menu_row(menu.at, item).centre();
+        let at_flow = s.song_layout.mods.arranged(s.song_select.mods().flow());
+        let [x, y] = at_flow.menu_row(menu.at, item).centre();
         s.tick(
             at(n),
             &[

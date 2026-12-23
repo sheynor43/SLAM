@@ -1261,7 +1261,8 @@ impl SongSelectView {
             };
             // The selected difficulty's statistics and local scores, on the left; they give
             // way to the mod panel, whose multiplier stands over them (ADR-0152).
-            layer.set(1.0 - panel_back);
+            // They stay seen above the mod panel, dimmed by its backdrop.
+            layer.set(1.0);
             let panel_from = mark();
             self.info.push_shapes(
                 &mut self.type_setter,
@@ -2539,10 +2540,19 @@ impl SongSelectView {
                 panel_back,
                 now_ns,
             );
-            // A preset's menu over the panel, in a layer of its own (ADR-0242).
-            if snapshot.mods.menu.is_some() {
+            // A tile's tooltip or a preset's menu over the panel, in a layer of its own
+            // (ADR-0242).
+            if snapshot.mods.menu.is_some() || self.mod_panel.has_tooltip(now_ns, theme) {
                 let (shapes, texts) = (painter.mark)();
                 popup_split = Some((shapes as u32, texts as u32));
+                self.mod_panel.draw_tooltip(
+                    &mut painter,
+                    &snapshot.mods,
+                    &layout.mods,
+                    theme,
+                    panel_back,
+                    now_ns,
+                );
                 self.mod_panel.draw_menu_layer(
                     &mut painter,
                     &snapshot.mods,

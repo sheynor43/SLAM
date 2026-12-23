@@ -854,6 +854,7 @@ fn open_mod_panel(
             let flow = *screen.mods().flow();
             let row = layout
                 .mods
+                .arranged(&flow)
                 .preset_rect(flow.presets, &flow)
                 .expect("the save row is shown");
             let [x, y] = row.centre();
@@ -867,6 +868,7 @@ fn open_mod_panel(
             let flow = *screen.mods().flow();
             let row = layout
                 .mods
+                .arranged(&flow)
                 .preset_rect(0, &flow)
                 .expect("the first preset is shown");
             let [x, y] = row.centre();
@@ -874,6 +876,7 @@ fn open_mod_panel(
             let menu = screen.mods().snapshot().menu.expect("the menu is open");
             let edit = layout
                 .mods
+                .arranged(&flow)
                 .menu_row(menu.at, slam_ui::song_select::MenuItem::Edit);
             let [x, y] = edit.centre();
             screen.input(SongSelectInput::PointerMove { x, y }, &layout);
