@@ -1118,6 +1118,7 @@ impl ShellState {
         state.follow_results_section();
         state.song_select.mods_mut().set_theme(&state.theme);
         state.sync_mod_tiles();
+        state.name_hint_key();
         state
     }
 
@@ -1619,6 +1620,8 @@ impl ShellState {
             .set_filter_choice(&self.settings.song_select.filter_choice());
         // The mod panel's multipliers, before a mod is first picked.
         self.sync_mod_flags();
+        // Named here, not on the first tick.
+        self.name_hint_key();
         self
     }
 
@@ -3319,14 +3322,19 @@ impl ShellState {
             && !self.toolbar.player_open()
     }
 
-    /// What the line of key hints says now.
-    fn hints_frame(&mut self, now_ns: u64) -> slam_ui::key_hints::HintsFrame {
+    /// Follows the key bound to the settings with its name. Allocates, on a new key only.
+    fn name_hint_key(&mut self) {
         let combo = self.settings.hotkeys.toggle_settings;
         if self.hint_key.0 != combo {
-            // Rare: the key was bound anew.
             let name = combo.map(crate::settings::keys::combo_name);
             self.hint_key = (combo, Arc::from(name.unwrap_or_default()));
         }
+    }
+
+    /// What the line of key hints says now.
+    fn hints_frame(&mut self, now_ns: u64) -> slam_ui::key_hints::HintsFrame {
+        // Rare: the key was bound anew.
+        self.name_hint_key();
         slam_ui::key_hints::HintsFrame {
             context: self.hint_context(now_ns),
             settings_key: Arc::clone(&self.hint_key.1),

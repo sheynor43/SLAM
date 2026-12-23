@@ -51,6 +51,14 @@ pub(crate) mod pins {
     pub const VALUE: f32 = 12.5;
 }
 
+/// The practice bar's sizes, in the pixels of its mockup: the bar scales them itself.
+pub mod practice {
+    pub const TITLE: f32 = 12.0;
+    pub const NOTE: f32 = 14.0;
+    pub const BUTTON: f32 = 14.0;
+    pub const TIME: f32 = 13.0;
+}
+
 /// Display figures have their own sizes, independent of the menu's heading steps.
 pub mod display {
     use super::units;

@@ -31,12 +31,12 @@ const LOWEST: f32 = 0.06;
 const RADIUS: f32 = 18.0;
 const PAD: f32 = 22.0;
 const BUTTON_RADIUS: f32 = 9.0;
-const TITLE_SIZE: f32 = 12.0;
+const TITLE_SIZE: f32 = typography::practice::TITLE;
 const TITLE_TRACKING: f32 = 1.3;
 const TITLE_GAP: f32 = 9.0;
-const NOTE_SIZE: f32 = 14.0;
-const BUTTON_SIZE: f32 = 14.0;
-const TIME_SIZE: f32 = 13.0;
+const NOTE_SIZE: f32 = typography::practice::NOTE;
+const BUTTON_SIZE: f32 = typography::practice::BUTTON;
+const TIME_SIZE: f32 = typography::practice::TIME;
 /// The back button's triangle and its room before the text.
 const ARROW: [f32; 2] = [7.0, 9.0];
 const ARROW_GAP: f32 = 5.0;

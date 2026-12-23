@@ -131,12 +131,17 @@ fn settle(link: &PreviewLink, pictures: &mut Pictures<Fake>, device: &mut Fake, 
     }
 }
 
-/// The textures alive once none came or went for a second: on a busy machine the pictures are
-/// in before their last images are.
+/// The textures alive once the images of the HUD shown are in and none came or went for a second: on a busy
+/// machine the pictures are shown before their last images are, and those may take longer than
+/// that second.
 fn steady_textures(pictures: &mut Pictures<Fake>, device: &mut Fake) -> usize {
     let start = Instant::now();
     let (mut count, mut since) = (device.live_textures.len(), Instant::now());
-    while since.elapsed() < Duration::from_secs(1) {
+    let loaded = |pictures: &Pictures<Fake>| {
+        let held = pictures.held.as_ref().expect("a scene");
+        held.stage.scene.loaded()
+    };
+    while since.elapsed() < Duration::from_secs(1) || !loaded(pictures) {
         assert!(start.elapsed() < Duration::from_secs(60), "never steady");
         device.log.clear();
         // Far ahead of the frames of `settle`: nothing is waited for any more.
