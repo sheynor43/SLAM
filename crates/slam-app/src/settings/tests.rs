@@ -2000,15 +2000,19 @@ fn the_service_element_settings_default_and_round_trip() {
     assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
     let g = &loaded.settings.gameplay;
     assert!(!g.warning_arrows && !g.countdown && !g.service_sounds);
-    assert_eq!(g.break_display, BreakDisplay::Lazer);
+    // Choices of older versions read as SLAM's.
+    assert_eq!(g.break_display, BreakDisplay::Slam);
+    assert_eq!(BreakDisplay::from_name("off"), Some(BreakDisplay::Slam));
     for display in BreakDisplay::ALL {
         assert_eq!(BreakDisplay::from_name(display.name()), Some(display));
     }
     let mut settings = Settings::default();
-    settings.gameplay.break_display = BreakDisplay::Off;
+    settings.gameplay.break_display = BreakDisplay::Slam;
     settings.gameplay.countdown = false;
+    assert!(!settings.gameplay.skip_breaks);
+    settings.gameplay.skip_breaks = true;
     let text = file::to_toml_string(&settings).unwrap();
-    assert!(text.contains("break_display = \"off\""), "{text}");
+    assert!(text.contains("break_display = \"slam\""), "{text}");
     assert_eq!(file::from_toml_str(&text).settings, settings);
     let bad = file::from_toml_str("[gameplay]\nbreak_display = \"fancy\"\n");
     assert_eq!(bad.status, LoadStatus::Recovered);

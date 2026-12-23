@@ -18,16 +18,31 @@ pub enum ColourScheme {
     /// SLAM's violet (ADR-0210); the default for new profiles.
     #[default]
     Slam,
+    // The palettes known from editors and desktops, with their own text colour.
+    Gruvbox,
+    TokyoNight,
+    Catppuccin,
+    Nord,
+    Dracula,
+    RosePine,
+    Everforest,
 }
 
 impl ColourScheme {
-    pub const ALL: [ColourScheme; 6] = [
+    pub const ALL: [ColourScheme; 13] = [
         ColourScheme::Slam,
         ColourScheme::Pink,
         ColourScheme::Blue,
         ColourScheme::Green,
         ColourScheme::Orange,
         ColourScheme::Mono,
+        ColourScheme::Gruvbox,
+        ColourScheme::TokyoNight,
+        ColourScheme::Catppuccin,
+        ColourScheme::Nord,
+        ColourScheme::Dracula,
+        ColourScheme::RosePine,
+        ColourScheme::Everforest,
     ];
 
     /// The name in settings files.
@@ -39,6 +54,13 @@ impl ColourScheme {
             ColourScheme::Orange => "orange",
             ColourScheme::Mono => "mono",
             ColourScheme::Slam => "slam",
+            ColourScheme::Gruvbox => "gruvbox",
+            ColourScheme::TokyoNight => "tokyo_night",
+            ColourScheme::Catppuccin => "catppuccin",
+            ColourScheme::Nord => "nord",
+            ColourScheme::Dracula => "dracula",
+            ColourScheme::RosePine => "rose_pine",
+            ColourScheme::Everforest => "everforest",
         }
     }
 
@@ -55,6 +77,13 @@ impl ColourScheme {
             ColourScheme::Orange => "settings-general-colour-scheme-orange",
             ColourScheme::Mono => "settings-general-colour-scheme-mono",
             ColourScheme::Slam => "settings-general-colour-scheme-slam",
+            ColourScheme::Gruvbox => "settings-general-colour-scheme-gruvbox",
+            ColourScheme::TokyoNight => "settings-general-colour-scheme-tokyo-night",
+            ColourScheme::Catppuccin => "settings-general-colour-scheme-catppuccin",
+            ColourScheme::Nord => "settings-general-colour-scheme-nord",
+            ColourScheme::Dracula => "settings-general-colour-scheme-dracula",
+            ColourScheme::RosePine => "settings-general-colour-scheme-rose-pine",
+            ColourScheme::Everforest => "settings-general-colour-scheme-everforest",
         }
     }
 
@@ -127,6 +156,97 @@ impl ColourScheme {
                 control_accent: hex(0xffffff),
                 highlight: hex(0xff9a5c),
             },
+            ColourScheme::Gruvbox => Palette {
+                bg: [
+                    hex(0x1d2021),
+                    hex(0x242423),
+                    hex(0x2e2c2a),
+                    hex(0x3c3836),
+                    hex(0x504945),
+                ],
+                primary: hex(0xfe8019),
+                primary_light: hex(0xffc48a),
+                control_accent: hex(0x8ec07c),
+                highlight: hex(0xfabd2f),
+            },
+            ColourScheme::TokyoNight => Palette {
+                bg: [
+                    hex(0x16161e),
+                    hex(0x1a1b26),
+                    hex(0x1f2335),
+                    hex(0x292e42),
+                    hex(0x3b4261),
+                ],
+                primary: hex(0x7aa2f7),
+                primary_light: hex(0xbccffb),
+                control_accent: hex(0xbb9af7),
+                highlight: hex(0xff9e64),
+            },
+            ColourScheme::Catppuccin => Palette {
+                bg: [
+                    hex(0x11111b),
+                    hex(0x181825),
+                    hex(0x1e1e2e),
+                    hex(0x313244),
+                    hex(0x45475a),
+                ],
+                primary: hex(0xcba6f7),
+                primary_light: hex(0xe5d3fb),
+                control_accent: hex(0xf5c2e7),
+                highlight: hex(0xfab387),
+            },
+            ColourScheme::Nord => Palette {
+                bg: [
+                    hex(0x242933),
+                    hex(0x2a2f3a),
+                    hex(0x323846),
+                    hex(0x3b4252),
+                    hex(0x4c566a),
+                ],
+                primary: hex(0x88c0d0),
+                primary_light: hex(0xc4e0e8),
+                control_accent: hex(0xb48ead),
+                highlight: hex(0xebcb8b),
+            },
+            ColourScheme::Dracula => Palette {
+                bg: [
+                    hex(0x191a21),
+                    hex(0x21222c),
+                    hex(0x282a36),
+                    hex(0x343746),
+                    hex(0x44475a),
+                ],
+                primary: hex(0xbd93f9),
+                primary_light: hex(0xdec9fc),
+                control_accent: hex(0xff79c6),
+                highlight: hex(0xffb86c),
+            },
+            ColourScheme::RosePine => Palette {
+                bg: [
+                    hex(0x191724),
+                    hex(0x1f1d2e),
+                    hex(0x26233a),
+                    hex(0x322e49),
+                    hex(0x403d52),
+                ],
+                primary: hex(0xc4a7e7),
+                primary_light: hex(0xe1d3f3),
+                control_accent: hex(0xebbcba),
+                highlight: hex(0xf6c177),
+            },
+            ColourScheme::Everforest => Palette {
+                bg: [
+                    hex(0x232a2e),
+                    hex(0x272e33),
+                    hex(0x2e383c),
+                    hex(0x374145),
+                    hex(0x465258),
+                ],
+                primary: hex(0xa7c080),
+                primary_light: hex(0xd3dfbf),
+                control_accent: hex(0x7fbbb3),
+                highlight: hex(0xe69875),
+            },
             // ADR-0210: violet with its light shade, pink for the controls, coral for matches.
             ColourScheme::Slam => Palette {
                 bg: [
@@ -142,6 +262,20 @@ impl ColourScheme {
                 highlight: hex(0xff9a5c),
             },
         }
+    }
+
+    /// The colour of the texts: white in SLAM's own schemes, the palette's in the known ones.
+    fn text(self) -> Option<Color> {
+        Some(match self {
+            ColourScheme::Gruvbox => hex(0xfbf1c7),
+            ColourScheme::TokyoNight => hex(0xd3daf8),
+            ColourScheme::Catppuccin => hex(0xcdd6f4),
+            ColourScheme::Nord => hex(0xeceff4),
+            ColourScheme::Dracula => hex(0xf8f8f2),
+            ColourScheme::RosePine => hex(0xe0def4),
+            ColourScheme::Everforest => hex(0xe6dcc2),
+            _ => return None,
+        })
     }
 
     /// The main menu's buttons (play, settings, exit), after lazer's purple, grey and pink
@@ -1458,6 +1592,12 @@ pub struct Theme {
     pub settings_dim_fill: Color,
     /// How long the settings panel slides in or out, in milliseconds.
     pub settings_panel_ms: f32,
+    /// How far the head's lines and the section icons trail the panel as it opens, each a
+    /// little after the one before it, in reference pixels, and that delay, ms.
+    pub settings_trail: f32,
+    pub settings_trail_stagger_ms: f32,
+    /// How long the exit hold's window fades in, ms (ADR-0245).
+    pub exit_fade_ms: f32,
     /// The song select's footer bar (ADR-0175): its height, fill, the buttons' height share
     /// (of the bar), their widths (back and reset, mods, a preset, the pin), the gap between
     /// them, and how long the bar takes to slide in.
@@ -2061,13 +2201,8 @@ impl Theme {
             // A step lighter than the idle fill, not the accent: the accent is the selected
             // button's wash and outline (ADR-0136).
             button_hover_fill: alpha(lighter(p.raised(), 0.10), 0.85),
-            text: Color::WHITE,
-            disabled_text: Color {
-                r: 1.0,
-                g: 1.0,
-                b: 1.0,
-                a: 0.35,
-            },
+            text: scheme.text().unwrap_or(Color::WHITE),
+            disabled_text: alpha(scheme.text().unwrap_or(Color::WHITE), 0.35),
             reference_height: REFERENCE_HEIGHT,
             font_weight: typography::BODY,
             heading_weight: typography::STRONG,
@@ -2078,7 +2213,7 @@ impl Theme {
             erase_pop: 3.0,
             caret: Color {
                 a: 0.6,
-                ..Color::WHITE
+                ..scheme.text().unwrap_or(Color::WHITE)
             },
             caret_width: 1.25,
             caret_height: 0.8,
@@ -2355,7 +2490,10 @@ impl Theme {
                 b: 0.0,
                 a: 0.5,
             },
-            settings_panel_ms: 250.0,
+            settings_panel_ms: 420.0,
+            settings_trail: 44.0,
+            settings_trail_stagger_ms: 28.0,
+            exit_fade_ms: 250.0,
             footer_height: 50.0,
             footer_fill: Color {
                 r: 0.04,
@@ -2692,6 +2830,8 @@ impl Theme {
             mod_panel_out_ms,
             mod_column_stagger_ms,
             settings_panel_ms,
+            settings_trail_stagger_ms,
+            exit_fade_ms,
             footer_slide_ms,
             footer_hover_ms,
             footer_press_ms,
@@ -2788,6 +2928,7 @@ impl Theme {
             t.settings_badge_from = 1.0;
             t.settings_badge_bump = 0.0;
             t.settings_wave_rise = 0.0;
+            t.settings_trail = 0.0;
             t.settings_results_rise = 0.0;
             t.loader_card_from = 1.0;
             t.volume_select_scale = 1.0;
@@ -2962,6 +3103,18 @@ mod tests {
                 luma(theme.primary) < luma(theme.primary_light),
                 "{scheme:?}"
             );
+            // The texts read on every step (WCAG's 4.5 with its rough linear luminance).
+            let linear = |c: Color| {
+                luma(Color {
+                    r: c.r.powf(2.2),
+                    g: c.g.powf(2.2),
+                    b: c.b.powf(2.2),
+                    a: 1.0,
+                })
+            };
+            let contrast = (linear(theme.text) + 0.05) / (linear(theme.bg[4]) + 0.05);
+            assert!(contrast > 4.5, "{scheme:?} {contrast}");
+            assert_eq!(ColourScheme::from_name(scheme.name()), Some(scheme));
             assert_eq!(
                 [theme.success, theme.warning, theme.error, theme.info],
                 [slam.success, slam.warning, slam.error, slam.info]

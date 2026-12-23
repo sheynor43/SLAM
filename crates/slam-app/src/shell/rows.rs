@@ -634,6 +634,8 @@ pub enum Row {
     AlwaysPlayFirstComboBreak,
     /// Shows the skin's warning arrows before a break ends (ADR-0142).
     WarningArrows,
+    /// Breaks can be skipped as the intro can.
+    SkipBreaks,
     /// Shows the skin's countdown before the first object (ADR-0142).
     Countdown,
     /// Plays the countdown's and the sections' sounds (ADR-0142).
@@ -688,7 +690,7 @@ const _: () = assert!(
 );
 
 impl Row {
-    pub const ALL: [Row; 183] = [
+    pub const ALL: [Row; 184] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -846,6 +848,7 @@ impl Row {
         Row::SongSelectSelectedPattern,
         Row::AlwaysPlayFirstComboBreak,
         Row::WarningArrows,
+        Row::SkipBreaks,
         Row::Countdown,
         Row::ServiceSounds,
         Row::BreakDisplay,
@@ -1043,6 +1046,7 @@ impl Row {
             Row::SongSelectInfoAutoWidth => Some("settings-song-select-info-auto-width-hint"),
             Row::SongSelectModHotkeys => Some("settings-song-select-mod-hotkeys-hint"),
             Row::BreakDisplay => Some("settings-gameplay-break-display-hint"),
+            Row::SkipBreaks => Some("settings-gameplay-skip-breaks-hint"),
             Row::AlwaysPlayFirstComboBreak => {
                 Some("settings-gameplay-always-play-first-combo-break-hint")
             }
@@ -1089,7 +1093,7 @@ impl Row {
             Row::UpdatesStatus => Icon::Reset,
             Row::UpdatesInstall => Icon::Plus,
             Row::UpdatesRestart => Icon::Power,
-            Row::UpdatesPage => Icon::Feedback,
+            Row::UpdatesPage => Icon::External,
             Row::ResetKeys | Row::ResetAll | Row::ToolbarResetLayout | Row::MenuSoundsReset => {
                 Icon::Reset
             }
@@ -1132,7 +1136,6 @@ impl Row {
                 | Row::MenuBackground
                 | Row::PauseMenuStyle
                 | Row::FpsMode
-                | Row::BreakDisplay
                 | Row::KeyOverlayAnimation
                 | Row::UpdatesChannel
                 | Row::SongSelectDifficultyInfo
@@ -1287,6 +1290,7 @@ impl Row {
             | Row::SongSelectSelectedPattern => "settings-group-song-select",
             Row::AlwaysPlayFirstComboBreak
             | Row::WarningArrows
+            | Row::SkipBreaks
             | Row::Countdown
             | Row::ServiceSounds
             | Row::BreakDisplay
@@ -1469,6 +1473,7 @@ impl Row {
             | Row::PlayerLoader
             | Row::AlwaysPlayFirstComboBreak
             | Row::WarningArrows
+            | Row::SkipBreaks
             | Row::Countdown
             | Row::ServiceSounds
             | Row::BreakDisplay
@@ -1632,6 +1637,7 @@ impl Row {
             Row::BeatmapHitsounds => "settings-gameplay-beatmap-hitsounds",
             Row::AlwaysPlayFirstComboBreak => "settings-gameplay-always-play-first-combo-break",
             Row::WarningArrows => "settings-gameplay-warning-arrows",
+            Row::SkipBreaks => "settings-gameplay-skip-breaks",
             Row::Countdown => "settings-gameplay-countdown",
             Row::ServiceSounds => "settings-gameplay-service-sounds",
             Row::BreakDisplay => "settings-gameplay-break-display",
@@ -1903,9 +1909,7 @@ fn pause_menu_style_key(style: PauseMenuStyle) -> &'static str {
 fn break_display_key(display: BreakDisplay) -> &'static str {
     match display {
         BreakDisplay::Section => "settings-option-break-display-section",
-        BreakDisplay::Lazer => "settings-option-break-display-lazer",
         BreakDisplay::Slam => "settings-option-break-display-slam",
-        BreakDisplay::Off => "settings-option-break-display-off",
     }
 }
 
@@ -2997,6 +3001,9 @@ impl Rows {
             Row::WarningArrows => RowKind::Toggle {
                 value: s.gameplay.warning_arrows,
             },
+            Row::SkipBreaks => RowKind::Toggle {
+                value: s.gameplay.skip_breaks,
+            },
             Row::Countdown => RowKind::Toggle {
                 value: s.gameplay.countdown,
             },
@@ -3214,6 +3221,7 @@ impl Rows {
                 settings.gameplay.always_play_first_combo_break = v
             }
             (Row::WarningArrows, RowValue::Toggle(v)) => settings.gameplay.warning_arrows = v,
+            (Row::SkipBreaks, RowValue::Toggle(v)) => settings.gameplay.skip_breaks = v,
             (Row::Countdown, RowValue::Toggle(v)) => settings.gameplay.countdown = v,
             (Row::ServiceSounds, RowValue::Toggle(v)) => settings.gameplay.service_sounds = v,
             (Row::BreakDisplay, RowValue::Choice(i)) => {
@@ -4774,6 +4782,7 @@ mod tests {
             (Row::Effects, true),
             (Row::AlwaysPlayFirstComboBreak, true),
             (Row::WarningArrows, true),
+            (Row::SkipBreaks, false),
             (Row::Countdown, true),
             (Row::ServiceSounds, true),
             (Row::DisableWinKey, true),
@@ -5007,13 +5016,13 @@ mod tests {
         assert_eq!(
             choice_kind(specs[index(Row::ColourScheme)].kind),
             RowKind::Dropdown {
-                options: 6,
+                options: ColourScheme::ALL.len(),
                 selected: 0
             }
         );
         rows.apply(&mut s, index(Row::ColourScheme), RowValue::Choice(5));
         assert_eq!(s.general.colour_scheme, ColourScheme::Mono);
-        rows.apply(&mut s, index(Row::ColourScheme), RowValue::Choice(9));
+        rows.apply(&mut s, index(Row::ColourScheme), RowValue::Choice(99));
         assert_eq!(s.general.colour_scheme, ColourScheme::Mono);
         assert_eq!(
             choice_kind(rows.specs(&s)[index(Row::VolumeOverlay)].kind),
@@ -5030,7 +5039,7 @@ mod tests {
         rows.apply(&mut s, index(Row::GameScale), RowValue::Slider(10.0));
         assert_eq!(s.general.menu_scale, 1.25);
         assert_eq!(s.general.game_scale, 0.75);
-        rows.apply(&mut s, index(Row::BreakDisplay), RowValue::Choice(2));
+        rows.apply(&mut s, index(Row::BreakDisplay), RowValue::Choice(1));
         assert_eq!(s.gameplay.break_display, BreakDisplay::Slam);
         rows.apply(&mut s, index(Row::Rules), RowValue::Choice(1));
         assert_eq!(s.gameplay.rules, RulesProfile::Stable);

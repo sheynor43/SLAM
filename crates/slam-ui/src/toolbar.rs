@@ -1483,7 +1483,7 @@ impl Toolbar {
         let dropdown = matches!(self.active_widget(), Some(RowWidget::Dropdown(d)) if d.is_open());
         let taken = match input {
             SettingsInput::Activate => slider || dropdown,
-            SettingsInput::Up | SettingsInput::Down => dropdown,
+            SettingsInput::Up | SettingsInput::Down => dropdown || self.is_editing(),
             SettingsInput::Left | SettingsInput::Right => slider && !self.is_editing(),
             SettingsInput::Type(_) | SettingsInput::Erase | SettingsInput::EraseWord => {
                 self.is_editing()
@@ -1607,9 +1607,12 @@ impl Toolbar {
             return false;
         }
         if let Some(menu) = &mut self.pin_menu {
-            let open_dropdown = menu.active.is_some_and(
-                |pin| matches!(menu.widgets[pin], Some(RowWidget::Dropdown(d)) if d.is_open()),
-            );
+            let open_dropdown = menu.active.is_some_and(|pin| match &menu.widgets[pin] {
+                Some(RowWidget::Dropdown(d)) => d.is_open(),
+                // The wheel steps a value being typed instead of the menu's rows.
+                Some(RowWidget::Slider(s)) => s.is_editing(),
+                _ => false,
+            });
             if !open_dropdown && lines != 0.0 {
                 let max = self.pin_count.saturating_sub(layout.menu_visible());
                 let step = (lines.abs().ceil() as usize).min(MAX_PINS);

@@ -1276,6 +1276,12 @@ impl MenuView {
                 .sum::<usize>()
     }
 
+    /// How far SLAM's menu has gone after the player left the play, 0 to 1: each of its parts
+    /// leaves its own way. The other styles are faded by the scene.
+    pub fn set_exit(&mut self, exit: f32) {
+        self.slam.set_exit(exit);
+    }
+
     /// Sets the localized beatmap title, difficulty and mod summary off the hot path.
     pub fn set_song_details(&mut self, text: &str) {
         self.slam.set_song_details(text);

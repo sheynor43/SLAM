@@ -1513,6 +1513,8 @@ pub struct Gameplay {
     pub always_play_first_combo_break: bool,
     /// Shows the skin's warning arrows before a break ends (ADR-0142).
     pub warning_arrows: bool,
+    /// The skip keys and button skip breaks too.
+    pub skip_breaks: bool,
     /// Shows the skin's countdown before the first object, with its sounds (ADR-0142).
     pub countdown: bool,
     /// Plays the countdown's and the sections' sounds (ADR-0142).
@@ -1617,6 +1619,7 @@ impl Default for Gameplay {
             beatmap_hitsounds: true,
             always_play_first_combo_break: true,
             warning_arrows: true,
+            skip_breaks: false,
             countdown: true,
             service_sounds: true,
             break_display: BreakDisplay::default(),
@@ -1841,34 +1844,27 @@ pub enum BreakDisplay {
     /// The skin's section pass or fail (stable), the default.
     #[default]
     Section,
-    /// The time left, as lazer's break overlay shows it.
-    Lazer,
-    /// The time left, on a panel of SLAM's theme.
+    /// SLAM's ring with the time left.
     Slam,
-    /// Nothing.
-    Off,
 }
 
 impl BreakDisplay {
-    pub const ALL: [BreakDisplay; 4] = [
-        BreakDisplay::Section,
-        BreakDisplay::Lazer,
-        BreakDisplay::Slam,
-        BreakDisplay::Off,
-    ];
+    pub const ALL: [BreakDisplay; 2] = [BreakDisplay::Section, BreakDisplay::Slam];
 
     /// The name in the settings file.
     pub fn name(self) -> &'static str {
         match self {
             BreakDisplay::Section => "section",
-            BreakDisplay::Lazer => "lazer",
             BreakDisplay::Slam => "slam",
-            BreakDisplay::Off => "off",
         }
     }
 
     /// The value called `name`.
     pub fn from_name(name: &str) -> Option<BreakDisplay> {
+        // Files from before 0.2.0: lazer's countdown and nothing are gone.
+        if matches!(name, "lazer" | "off") {
+            return Some(BreakDisplay::Slam);
+        }
         BreakDisplay::ALL.into_iter().find(|d| d.name() == name)
     }
 }

@@ -1014,6 +1014,8 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
     let (scene_tx, scenes) = rtrb::RingBuffer::new(2);
     let (preview_tx, _previews) = rtrb::RingBuffer::new(2);
     let host = PlayHost {
+        last_play: Box::default(),
+        last_until_ns: 0,
         audio_feed: AudioFeed::new(Arc::default()),
         audio,
         output: None,

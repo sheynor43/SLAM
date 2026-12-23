@@ -179,6 +179,9 @@ pub enum SliderInput {
     Back,
     /// An arrow, Delete, selecting or placing the caret while typing.
     Edit(EditKey),
+    /// One step up or down while typing (the Up and Down arrows and the wheel): takes the
+    /// number typed so far, steps from it and applies the result at once.
+    EditStep { up: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -394,6 +397,7 @@ impl Slider {
                 | SliderInput::IncreaseCoarse
                 | SliderInput::DecreaseUnit
                 | SliderInput::IncreaseUnit
+                | SliderInput::EditStep { .. }
                 | SliderInput::Activate
         );
         self.fill = Towards::rest(from, now_ns);
@@ -574,6 +578,27 @@ impl Slider {
         self.change(typed)
     }
 
+    /// Steps the value being typed; the new one stands in the field, still being typed. A
+    /// text that is no number, or one out of range, steps from the slider's value.
+    fn step_edit(&mut self, up: bool) -> Option<SliderAction> {
+        let before = self.value;
+        let typed = self.edit.as_ref().and_then(ValueEdit::parse);
+        self.edit = None;
+        self.invalid = false;
+        if let Some(typed) = typed.filter(|v| (self.min..=self.max).contains(v)) {
+            self.set(typed);
+        }
+        let none = SliderLayout::new(Rect::default(), &Theme::default(), 1.0);
+        let step = if up {
+            SliderInput::Increase
+        } else {
+            SliderInput::Decrease
+        };
+        self.input(step, &none);
+        self.edit = Some(ValueEdit::of_value(self.value, self.decimals()));
+        (self.value != before).then_some(SliderAction::Changed(self.value))
+    }
+
     /// Applies `input`; `layout` places the track for pointer input. Does not allocate.
     pub fn input(&mut self, input: SliderInput, layout: &SliderLayout) -> Option<SliderAction> {
         if let Some(edit) = &mut self.edit {
@@ -604,6 +629,7 @@ impl Slider {
                     return None;
                 }
                 SliderInput::Activate => return self.commit_edit(),
+                SliderInput::EditStep { up } => return self.step_edit(up),
                 // A press on the value text keeps typing; elsewhere it ends the typing and
                 // goes on as a press.
                 SliderInput::PointerPress { x, y } => {
@@ -636,6 +662,7 @@ impl Slider {
             | SliderInput::Erase
             | SliderInput::EraseWord
             | SliderInput::Edit(_)
+            | SliderInput::EditStep { .. }
             | SliderInput::Back => None,
             // A rate slider's arrows go from notch to notch, Shift by one hertz.
             SliderInput::Decrease | SliderInput::Increase if self.rate.is_some() => {
@@ -782,6 +809,15 @@ impl std::fmt::Debug for SliderView {
 const RATE_LABEL_GAP: f32 = 12.0;
 
 impl SliderView {
+    /// Goes on with the motion of the view this one takes the place of.
+    pub(crate) fn carry_motion(&mut self, old: &SliderView) {
+        self.grab = old.grab;
+        self.released_ns = old.released_ns;
+        self.last_fill = old.last_fill;
+        self.speed = old.speed;
+        self.was_dragging = old.was_dragging;
+    }
+
     /// `decimals` digits after the point and `unit` (localised, may be empty; shown after
     /// the number as given, so include a leading space if wanted). Lays the texts out once:
     /// call it off the hot paths.

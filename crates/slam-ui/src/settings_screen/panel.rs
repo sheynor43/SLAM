@@ -6,7 +6,7 @@ use slam_render::atlas::AtlasRegion;
 use slam_render::shape::ShapeBatch;
 
 use super::SettingsLayout;
-use crate::anim::{ease_out_cubic, progress};
+use crate::anim::{ease_swift, progress};
 use crate::menu::Rect;
 use crate::screen::Pose;
 use crate::theme::{Theme, faded};
@@ -29,30 +29,38 @@ pub fn panel_layout(width: f32, height: f32, theme: &Theme) -> SettingsLayout {
     SettingsLayout::new(width_in(width, height, &settings), height, &settings)
 }
 
-/// How far the panel is in: 0 out of sight, 1 fully in. Eased out, from where it was when
-/// it last turned, so a close half-way slides back from there.
+/// The share of the opening's time a panel takes to leave.
+const CLOSE_SHARE: f64 = 0.7;
+
+/// How far the panel is in: 0 out of sight, 1 fully in. It gathers way, goes fast and lands
+/// softly ([`ease_swift`]), from where it was when it last turned, so a close half-way slides
+/// back from there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PanelMotion {
     from: f32,
     to: f32,
     start_ns: u64,
     duration_ns: u64,
+    /// How long it takes to open whole.
+    whole_ns: u64,
 }
 
 impl PanelMotion {
     /// A panel that starts sliding in at `now_ns`, for the theme's duration.
     pub fn opening(now_ns: u64, theme: &Theme) -> PanelMotion {
+        let whole_ns = (f64::from(theme.settings_panel_ms.max(0.0)) * 1e6) as u64;
         PanelMotion {
             from: 0.0,
             to: 1.0,
             start_ns: now_ns,
-            duration_ns: (f64::from(theme.settings_panel_ms.max(0.0)) * 1e6) as u64,
+            duration_ns: whole_ns,
+            whole_ns,
         }
     }
 
     /// How far in it is at `now_ns`.
     pub fn openness(&self, now_ns: u64) -> f32 {
-        let t = ease_out_cubic(progress(self.start_ns, now_ns, self.duration_ns));
+        let t = ease_swift(progress(self.start_ns, now_ns, self.duration_ns));
         self.from + (self.to - self.from) * t
     }
 
@@ -72,12 +80,13 @@ impl PanelMotion {
         }
         let from = self.openness(now_ns);
         // The rest of the way takes its share of the time, at the same pace.
-        let share = (to - from).abs();
+        let share = f64::from((to - from).abs()) * if to < from { CLOSE_SHARE } else { 1.0 };
         *self = PanelMotion {
             from,
             to,
             start_ns: now_ns,
-            duration_ns: (self.duration_ns as f64 * f64::from(share)) as u64,
+            duration_ns: (self.whole_ns as f64 * share) as u64,
+            whole_ns: self.whole_ns,
         };
     }
 
@@ -191,27 +200,31 @@ mod tests {
         let theme = Theme::default();
         let mut motion = PanelMotion::opening(1000 * MS, &theme);
         assert_eq!(motion.openness(1000 * MS), 0.0);
-        let early = motion.openness(1050 * MS);
-        // Eased out: a fifth of the time goes much more than a fifth of the way.
-        assert!(early > 0.4 && early < 1.0, "{early}");
-        assert_eq!(motion.openness(1250 * MS), 1.0);
+        let whole = theme.settings_panel_ms as u64;
+        let at_share = |share: u64| motion.openness((1000 + whole * share / 100) * MS);
+        // It gathers way, is most of the way in by the middle and lands softly.
+        assert!(at_share(10) > 0.0 && at_share(10) < 0.1, "{}", at_share(10));
+        assert!(at_share(50) > 0.7 && at_share(50) < 0.9);
+        assert!(at_share(95) > 0.99);
+        assert_eq!(at_share(100), 1.0);
         assert!(motion.is_open());
-        assert!(!motion.is_gone(1250 * MS));
-        // Closed half-way back: from where it is, in its share of the time.
+        assert!(!motion.is_gone(9000 * MS));
+        // Closed half-way back: from where it is, in its share of the time and quicker.
         let mut half = PanelMotion::opening(0, &theme);
-        let at = half.openness(50 * MS);
-        half.close(50 * MS);
-        assert_eq!(half.openness(50 * MS), at);
+        let turn = whole / 2 * MS;
+        let at = half.openness(turn);
+        half.close(turn);
+        assert_eq!(half.openness(turn), at);
         assert!(!half.is_open());
-        let end = 50 * MS + (250.0 * f64::from(at)) as u64 * MS;
-        assert!(half.is_gone(end + MS));
-        assert!(!half.is_gone(50 * MS));
+        let end = turn + (whole as f64 * f64::from(at) * CLOSE_SHARE) as u64 * MS;
+        assert!(half.is_gone(end + 2 * MS));
+        assert!(!half.is_gone(turn));
         // Opened again before it left.
-        half.reopen(60 * MS);
+        half.reopen(turn + 10 * MS);
         assert!(half.is_open());
-        assert_eq!(half.openness(1000 * MS), 1.0);
+        assert_eq!(half.openness(3000 * MS), 1.0);
         motion.close(2000 * MS);
-        assert!(motion.is_gone(2250 * MS));
+        assert!(motion.is_gone((2000 + whole) * MS));
     }
 
     #[test]

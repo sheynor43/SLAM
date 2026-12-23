@@ -1281,8 +1281,14 @@ impl PlayScene {
         }
         let mut textures = Textures::with_capacity(MAX_TEXTURES);
         let deadline = Instant::now() + glyph_wait;
+        let window = device.begin_pass(None, None);
         while self.hud.request_glyphs(&mut self.glyphs)
             + self.menu.request_glyphs(&mut self.glyphs)
+            + self.break_countdown.request_glyphs(
+                &mut self.glyphs,
+                window.width as f32,
+                window.height as f32,
+            )
             + fps.map_or(0, |overlay| overlay.request_glyphs(&mut self.glyphs))
             > 0
             && Instant::now() < deadline
@@ -1538,6 +1544,10 @@ impl PlayScene {
         let (risen, hud) = self.reveal;
         // Leaving, the HUD goes first.
         let exit = self.exit;
+        let scatters = snapshot.menu.style == slam_play::menu_overlay::MenuStyle::Slam
+            && snapshot.menu.full_motion
+            && snapshot.menu.alpha.value_at(now_ns) > 0.0;
+        self.menu.set_exit(if scatters { exit } else { 0.0 });
         let hud = hud * (1.0 - (exit * 3.0).min(1.0));
         if hud < 1.0 {
             // The HUD fades in as the play opens (ADR-0246).
@@ -1571,7 +1581,12 @@ impl PlayScene {
             // Leaving, it darkens as the song select comes over it (ADR-0249).
             let cover = slam_play::restart::cover_alpha(snapshot, now_ns)
                 .max(1.0 - risen)
-                .max(0.55 * (1.0 - (1.0 - exit) * (1.0 - exit)));
+                .max(if scatters {
+                    // SLAM's menu flies apart over the picture as it is.
+                    0.0
+                } else {
+                    0.55 * (1.0 - (1.0 - exit) * (1.0 - exit))
+                });
             if cover > 0.0 {
                 self.cover_shapes.push_shape(&black(cover));
             }
@@ -1630,16 +1645,25 @@ impl PlayScene {
         let cycles = (now_ns as f64 / 1e9 * speed).rem_euclid(1024.0);
         self.menu_shapes.set_drift(cycles as f32);
         // The time left in a break, under the menus (ADR-0142).
+        let stats = slam_play::break_countdown::BreakStats {
+            accuracy: snapshot.hud.accuracy,
+            combo: snapshot.hud.combo,
+            misses: snapshot.hud.counts[3],
+        };
         self.break_countdown
-            .update(width, height, &snapshot.service, time);
+            .update(width, height, &snapshot.service, time, stats);
         if let Some(white) = textures.white {
             self.break_countdown.push_shapes(
                 &mut self.menu_shapes,
                 &snapshot.service,
                 time,
+                snapshot.service.break_next.map(|at| {
+                    let at = layout.to_window(at);
+                    [at.x, at.y]
+                }),
                 white,
                 snapshot.menu.scheme,
-                snapshot.menu.effects,
+                snapshot.menu.full_motion,
             );
         }
         self.break_countdown.push_text(
@@ -1649,6 +1673,13 @@ impl PlayScene {
             &mut self.glyphs,
             snapshot.menu.scheme,
         );
+        // Under the pause menu the countdown is gone: its texts would lie over the buttons.
+        let paused = snapshot.menu.alpha.value_at(now_ns).clamp(0.0, 1.0);
+        if paused > 0.0 {
+            let tint = [1.0, 1.0, 1.0, 1.0 - paused];
+            self.menu_shapes.transform_from(0, &Affine::IDENTITY, tint);
+            self.menu_text.transform_from(0, &Affine::IDENTITY, tint);
+        }
         if let Some(white) = textures.white {
             self.menu.push_shapes(
                 &mut self.menu_shapes,
@@ -1664,6 +1695,12 @@ impl PlayScene {
             now_ns,
             &mut self.glyphs,
         );
+        // What the exit fades as a whole: all of the menu, but for the one that flies apart.
+        let faded = if scatters {
+            (self.menu_shapes.len(), self.menu_text.len())
+        } else {
+            (0, 0)
+        };
         // Last: the counter is on top of the menus.
         if let Some(view) = fps {
             if let Some(white) = textures.white {
@@ -1676,8 +1713,8 @@ impl PlayScene {
             let k = slam_ui::anim::ease_out_cubic((exit * 1.6).min(1.0));
             let map = Affine::about([width / 2.0, height / 2.0], 1.0 - 0.08 * k, 0.0, [0.0, 0.0]);
             let tint = [1.0, 1.0, 1.0, 1.0 - k];
-            self.menu_shapes.transform_from(0, &map, tint);
-            self.menu_text.transform_from(0, &map, tint);
+            self.menu_shapes.transform_from(faded.0, &map, tint);
+            self.menu_text.transform_from(faded.1, &map, tint);
         }
         r.renderer.begin_frame();
         r.text_renderer.begin_frame();
@@ -1959,6 +1996,12 @@ impl PlayScene {
         }
         self.hud.request_glyphs(&mut self.glyphs);
         self.menu.request_glyphs(&mut self.glyphs);
+        let window = device.begin_pass(None, None);
+        self.break_countdown.request_glyphs(
+            &mut self.glyphs,
+            window.width as f32,
+            window.height as f32,
+        );
         self.glyphs.process(device, &mut r.textures);
     }
 

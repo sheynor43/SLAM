@@ -638,6 +638,32 @@ struct Initial {
     skip: IntroSkip,
 }
 
+/// The skips of `beatmap`'s breaks: as the intro's, to a second before the next object
+/// starts to show. One too short for that is not offered. A file may put a break anywhere,
+/// over objects too: the skip goes by the objects, from where the last one before it can
+/// no longer be judged, never past one that is still to come.
+fn break_skips(beatmap: &Beatmap) -> Vec<(f64, f64, IntroSkip)> {
+    let mut skips: Vec<_> = beatmap
+        .breaks
+        .iter()
+        .filter(|b| b.end - b.start >= slam_osu::breaks::MIN_BREAK_DURATION)
+        .filter_map(|b| {
+            let objects = &beatmap.hit_objects;
+            let next = objects.iter().find(|o| o.start_time > b.start)?;
+            let judged = objects
+                .iter()
+                .filter(|o| o.start_time <= b.start)
+                .map(|o| o.end_time() + slam_osu::hit_windows::MISS_WINDOW)
+                .fold(b.start, f64::max);
+            let shows = next.start_time - next.defaults.time_preempt;
+            let skip = IntroSkip::new(shows, judged, judged);
+            (next.start_time > judged).then_some((judged, next.start_time, skip))
+        })
+        .collect();
+    skips.sort_by(|a, b| a.0.total_cmp(&b.0));
+    skips
+}
+
 /// The update side of a play.
 #[derive(Debug)]
 pub struct PlaySession {
@@ -659,6 +685,9 @@ pub struct PlaySession {
     service: ServiceTracker,
     service_state: ServiceState,
     skip: IntroSkip,
+    /// Each break of the beatmap with its skip, in order, and whether they are offered.
+    break_skips: Vec<(f64, f64, IntroSkip)>,
+    skip_breaks: bool,
     /// The skip button's layout element and `play-skip` frame size (ADR-0141); `None`: only
     /// the skip keys skip.
     skip_button: Option<(LayoutElement, Option<[f32; 2]>)>,
@@ -855,6 +884,7 @@ impl PlaySession {
         // The skip overlay appears with the clock at the start.
         let skip = IntroSkip::new(gameplay_start_time, start_time, start_time);
         let breaks = BreakTracker::new(&beatmap.breaks, gameplay_start_time);
+        let break_skips = break_skips(beatmap);
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Beatmaps/IBeatmap.cs (CalculatePlayableBounds)
         let playable = match beatmap.hit_objects.first() {
             Some(first) => (
@@ -902,6 +932,8 @@ impl PlaySession {
             service: ServiceTracker::new(beatmap, start_time),
             service_state: ServiceState::default(),
             skip,
+            break_skips,
+            skip_breaks: false,
             skip_button: None,
             pointer: None,
             auto_skip: false,
@@ -1357,15 +1389,15 @@ impl PlaySession {
             // by the previous frame, which differs only on the period's last millisecond.
             if (skip_requested || self.auto_skip)
                 && self.skip_dip.is_none()
-                && let Some(target) = self.skip.target(current, false)
+                && let Some(target) = self.skip_at(current).target(current, false)
             {
                 if self.auto_skip || target - current < crate::skip::DIP_MIN_LEAD_MS {
                     // A quick restart's skip is at once: the restart is the transition. So
                     // is a skip too near its target for the dip to end before it: the
                     // seek must not go back in time.
                     // Lazer stops the samples by disabling their playback around the seek.
-                    // Nothing loops before gameplay starts; a stop that did not queue is
-                    // not retried.
+                    // Nothing loops before gameplay starts or in a break; a stop that did not
+                    // queue is not retried.
                     self.sounds.stop_all(sink);
                     self.pending_seek = Some(target);
                 } else {
@@ -1384,8 +1416,13 @@ impl PlaySession {
             self.fade(track, volume, duration_ns);
         }
         if let Some(mut dip) = self.skip_dip {
-            if self.phase == Phase::Exited || restart || menu_restart {
-                // Cut short: the music comes back at once.
+            let over = matches!(
+                self.phase,
+                Phase::Exited | Phase::Failing { .. } | Phase::Failed
+            );
+            if over || restart || menu_restart {
+                // Cut short: the music comes back at once. A miss from before a break can
+                // still fail the play while the skip dips.
                 self.skip_dip = None;
                 self.fade(track, 1.0, 0);
             } else if dip.seek_due(now_ns) {
@@ -1445,8 +1482,8 @@ impl PlaySession {
             && !seek_sent
             && self.skip_dip.is_none()
             && !self.clock.is_seeking()
-            && self.skip.is_available(current);
-        snapshot.skip_progress = self.skip.progress(current) as f32;
+            && self.skip_at(current).is_available(current);
+        snapshot.skip_progress = self.skip_at(current).progress(current) as f32;
         snapshot.skip_hover = snapshot.skip_available && self.pointer_on_skip_button();
         snapshot.is_break_time = self.is_break_time(self.last_time);
         snapshot.offset_panel = self.offset_panel;
@@ -1519,13 +1556,32 @@ impl PlaySession {
         self.skip_style = style;
     }
 
+    /// The skip of the moment: that of the break `time` is in, when breaks can be skipped,
+    /// else the intro's.
+    fn skip_at(&self, time: f64) -> &IntroSkip {
+        // Before the play starts the skip is the intro's, whatever breaks the file has there.
+        if self.skip_breaks && time >= self.gameplay_start_time {
+            let after = self
+                .break_skips
+                .partition_point(|(start, ..)| *start <= time);
+            if let Some((_, end, skip)) = after.checked_sub(1).map(|i| &self.break_skips[i])
+                && time < *end
+            {
+                return skip;
+            }
+        }
+        &self.skip
+    }
+
     /// Whether `event` presses the skip button: a press of the left or right mouse button,
     /// or of an input bound to a gameplay button, with the pointer over it, while the intro
     /// can be skipped (ADR-0141). Unlike McOsu, any press counts (not only the first of
     /// several held keys) and the mouse buttons count with gameplay's mouse buttons off.
     // Ported from McOsu db2add2: src/App/Osu/Osu.cpp (update: m_bSkipScheduled), src/App/Osu/OsuHUD.cpp (getSkipClickRect)
     fn presses_skip_button(&self, event: &InputEvent) -> bool {
-        if self.phase != Phase::Playing || !self.skip.is_available(self.last_time) {
+        if self.phase != Phase::Playing
+            || !self.skip_at(self.last_time).is_available(self.last_time)
+        {
             return false;
         }
         let input = match event.kind {
@@ -1577,6 +1633,7 @@ impl PlaySession {
     /// Turns the countdown, warning arrows, their sounds and the break display on and off
     /// (ADR-0142).
     pub fn set_service_options(&mut self, options: crate::service::ServiceOptions) {
+        self.skip_breaks = options.skip_breaks;
         self.service.set_options(options);
     }
 
@@ -1954,7 +2011,9 @@ impl PlaySession {
             MenuButton::Quit => self.perform_exit(sink),
         }
         self.menu.note_press(button);
-        self.menu.hide(now_ns);
+        if self.phase != Phase::Exited {
+            self.menu.hide(now_ns);
+        }
         self.sounds.hide_pause_loop(now_ns);
     }
 
@@ -2085,8 +2144,7 @@ impl PlaySession {
         self.sounds.stop_fail(sink);
         self.track_effects = TrackEffects::Neutral;
         self.input.suspend();
-        // The player screen goes with its menu.
-        self.menu.reset();
+        // The menu stays as it is: the draw side has it leave with the play's last picture.
     }
 
     /// Starts the play over from its start time. Allocates: the rules, health and mods are

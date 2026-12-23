@@ -398,6 +398,37 @@ pub struct SongSelectView {
     search_edit: crate::widgets::edit_line::EditLineView,
 }
 
+impl SongSelectView {
+    /// Goes on with the motion of `old`, the view this one takes the place of (a new colour
+    /// scheme, card height or toolbar): without it every step of a slider that changes the
+    /// interface would play the cards' and texts' entrance again (ADR-0230). Does not
+    /// allocate.
+    pub fn carry_motion(&mut self, old: &mut SongSelectView) {
+        self.footer_since = old.footer_since;
+        self.footer_anim = old.footer_anim;
+        self.last_push = old.last_push;
+        self.fades = old.fades;
+        self.fade_next = old.fade_next;
+        self.expansion = old.expansion;
+        std::mem::swap(&mut self.row_motion, &mut old.row_motion);
+        std::mem::swap(&mut self.height_motion, &mut old.height_motion);
+        std::mem::swap(&mut self.presence_motion, &mut old.presence_motion);
+        std::mem::swap(&mut self.star_motion, &mut old.star_motion);
+        std::mem::swap(&mut self.lit_motion, &mut old.lit_motion);
+        std::mem::swap(&mut self.pp_motion, &mut old.pp_motion);
+        std::mem::swap(&mut self.shift, &mut old.shift);
+        self.mods_slide = old.mods_slide;
+        self.mod_panel.carry_motion(&old.mod_panel);
+        self.thumbs_on = old.thumbs_on;
+        self.bar_look = old.bar_look;
+        self.list_open = old.list_open;
+        self.list_level = old.list_level;
+        self.list_clock = old.list_clock;
+        self.list_hl = old.list_hl;
+        self.info.carry_motion(&old.info);
+    }
+}
+
 impl std::fmt::Debug for SongSelectView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SongSelectView")

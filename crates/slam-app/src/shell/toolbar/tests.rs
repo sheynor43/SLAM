@@ -1994,7 +1994,8 @@ fn the_miniature_places_an_item_freely_with_parting_and_snapping() {
         s.settings.general.toolbar_grid_size = 16.0;
         let mut snap = ShellSnapshot::default();
         s.toolbar_event(ToolbarEvent::EditPins, LATER);
-        let now = LATER + TRANSITION_NS;
+        // The panel is all the way in.
+        let now = LATER + 2 * TRANSITION_NS;
         s.tick(now, &[], &mut snap);
         let editor = s.editor_layout(now).expect("editor revealed");
         let [x, y] = editor.bar.home.centre();

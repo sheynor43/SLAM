@@ -1570,3 +1570,30 @@ mod second_pass_tests {
         assert_eq!(chip_settled, 0.0);
     }
 }
+
+#[test]
+fn the_arrows_and_the_wheel_step_a_value_being_typed() {
+    let mut s = Slider::new(0.0, 100.0, 5.0, 50.0);
+    let layout = SliderLayout::new(BOUNDS, &theme(), 1.0);
+    // Not while nothing is typed.
+    assert_eq!(s.input(SliderInput::EditStep { up: true }, &layout), None);
+    s.begin_edit();
+    assert_eq!(
+        s.input(SliderInput::EditStep { up: true }, &layout),
+        Some(SliderAction::Changed(55.0))
+    );
+    assert_eq!(s.edit_text(), Some("55"));
+    // It goes on from the number typed so far, and the next digit replaces the text.
+    s.input(SliderInput::Type('2'), &layout);
+    s.input(SliderInput::Type('0'), &layout);
+    assert_eq!(
+        s.input(SliderInput::EditStep { up: false }, &layout),
+        Some(SliderAction::Changed(15.0))
+    );
+    assert!(s.is_editing());
+    // At the end of the range there is nothing to change.
+    s.input(SliderInput::Type('0'), &layout);
+    s.input(SliderInput::EditStep { up: false }, &layout);
+    assert_eq!(s.value(), 0.0);
+    assert_eq!(s.input(SliderInput::EditStep { up: false }, &layout), None);
+}

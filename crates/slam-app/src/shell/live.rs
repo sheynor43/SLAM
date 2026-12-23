@@ -177,10 +177,9 @@ fn service_options(gameplay: &crate::settings::Gameplay) -> slam_play::service::
         sounds: gameplay.service_sounds,
         break_display: match gameplay.break_display {
             Setting::Section => BreakDisplay::Section,
-            Setting::Lazer => BreakDisplay::Lazer,
             Setting::Slam => BreakDisplay::Slam,
-            Setting::Off => BreakDisplay::Off,
         },
+        skip_breaks: gameplay.skip_breaks,
     }
 }
 
@@ -427,6 +426,7 @@ mod tests {
         settings.gameplay.beatmap_hitsounds = false;
         settings.gameplay.always_play_first_combo_break = false;
         settings.gameplay.warning_arrows = false;
+        settings.gameplay.skip_breaks = true;
         settings.gameplay.service_sounds = false;
         settings.gameplay.break_display = crate::settings::BreakDisplay::Slam;
         settings.hud.layout = "my-hud".into();
@@ -459,6 +459,7 @@ mod tests {
                     countdown: true,
                     sounds: false,
                     break_display: slam_play::service::BreakDisplay::Slam,
+                    skip_breaks: true,
                 },
                 snaking_in: true,
                 snaking_out: true,

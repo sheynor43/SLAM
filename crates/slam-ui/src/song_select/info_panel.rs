@@ -462,6 +462,11 @@ struct InfoMotion {
 }
 
 impl InfoPanel {
+    /// Goes on with the motion of the panel this one takes the place of.
+    pub(super) fn carry_motion(&mut self, old: &InfoPanel) {
+        self.motion = old.motion;
+    }
+
     /// How many rows the chips laid out now take in `layout`'s card, counted as
     /// [`measure_chip_rows`] counts them. Does not allocate.
     pub(super) fn chip_rows(&self, theme: &Theme, layout: &SongSelectLayout) -> usize {

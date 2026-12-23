@@ -3283,6 +3283,96 @@ fn with_break() -> Beatmap {
     map
 }
 
+/// The skip goes by the objects, not by where the file puts the break: none is jumped over,
+/// and the one before the break is judged first.
+#[test]
+fn a_break_over_objects_is_not_skipped_past_them() {
+    let mut map = beatmap();
+    let first = map.hit_objects[0].clone();
+    let at = |ms: f64| {
+        let mut object = first.clone();
+        object.start_time = ms;
+        object
+    };
+    map.hit_objects.extend([at(15_000.0), at(30_000.0)]);
+    map.breaks.push(slam_osu::breaks::Break {
+        start: 8_000.0,
+        end: 29_000.0,
+    });
+    let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+    d.session
+        .set_service_options(slam_play::service::ServiceOptions {
+            skip_breaks: true,
+            ..Default::default()
+        });
+    d.run_to(9_000.0);
+    assert!(d.snapshot.skip_available);
+    d.tap(44);
+    for _ in 0..150 {
+        d.tick(&[]);
+    }
+    assert!(d.snapshot.time < 15_000.0, "{}", d.snapshot.time);
+}
+
+/// The menu the player leaves by stays in the snapshot: the draw side has it fly apart.
+#[test]
+fn the_menu_stays_in_the_last_snapshot_after_quitting_from_it() {
+    let map = beatmap();
+    let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+    d.run_to(2_000.0);
+    d.tap(ESCAPE);
+    assert_eq!(d.state(), PlayState::Paused);
+    for _ in 0..400 {
+        d.tick(&[]);
+    }
+    // Up from Continue wraps round to Quit.
+    d.tap(82);
+    d.tap(40);
+    assert_eq!(d.state(), PlayState::Exited);
+    assert!(d.snapshot.menu.visible);
+    assert!(d.snapshot.menu.alpha.value_at(d.now + 5_000 * MS) > 0.9);
+}
+
+/// With `gameplay.skip_breaks` the skip works in a break as in the intro, to a second before
+/// the next object shows; without it Space does nothing there.
+#[test]
+fn a_break_is_skipped_only_when_the_setting_is_on() {
+    let mut map = beatmap();
+    let mut late = map.hit_objects[0].clone();
+    late.start_time = 30_000.0;
+    let shows = late.start_time - late.defaults.time_preempt;
+    map.hit_objects.push(late);
+    map.breaks.push(slam_osu::breaks::Break {
+        start: 8_000.0,
+        end: 29_000.0,
+    });
+    for on in [false, true] {
+        let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+        d.session
+            .set_service_options(slam_play::service::ServiceOptions {
+                skip_breaks: on,
+                ..Default::default()
+            });
+        d.run_to(7_900.0);
+        assert!(!d.snapshot.skip_available, "before the break");
+        d.run_to(10_000.0);
+        assert_eq!(d.snapshot.skip_available, on);
+        d.tap(44);
+        // The dip before the seek takes 100 ms.
+        for _ in 0..150 {
+            d.tick(&[]);
+        }
+        if on {
+            let time = d.snapshot.time;
+            let past = time - (shows - 1_000.0);
+            assert!((0.0..100.0).contains(&past), "{time} for {shows}");
+            assert!(!d.snapshot.skip_available);
+        } else {
+            assert!(d.snapshot.time < 10_300.0);
+        }
+    }
+}
+
 #[test]
 fn a_break_mid_play_pauses_without_cooldown_and_resumes_at_once() {
     let map = with_break();
@@ -3918,7 +4008,7 @@ fn continue_and_the_resume_click_in_one_tick_go_on_playing() {
 }
 
 #[test]
-fn quick_retry_and_quick_exit_take_the_menu_away() {
+fn quick_retry_takes_the_menu_away_and_quick_exit_leaves_with_it() {
     let map = beatmap();
     let mut d = Driver::new(&map, ModSet::default());
     d.run_to(500.0);
@@ -3933,7 +4023,8 @@ fn quick_retry_and_quick_exit_take_the_menu_away() {
     assert!(d.snapshot.menu.visible);
     d.hold(Some(LCTRL), GRAVE, 200);
     assert_eq!(d.state(), PlayState::Exited);
-    assert!(!d.snapshot.menu.visible);
+    // It goes with the play's last picture (ADR-0260).
+    assert!(d.snapshot.menu.visible);
     // Keys after quitting press nothing.
     d.tap(DOWN);
     d.tap(ENTER);

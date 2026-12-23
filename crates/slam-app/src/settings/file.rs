@@ -1147,6 +1147,13 @@ fn from_table(mut table: Table) -> Loaded {
     cx.field(
         &mut gameplay,
         "gameplay",
+        "skip_breaks",
+        &mut settings.gameplay.skip_breaks,
+        |_| Ok(()),
+    );
+    cx.field(
+        &mut gameplay,
+        "gameplay",
         "countdown",
         &mut settings.gameplay.countdown,
         |_| Ok(()),

@@ -572,6 +572,15 @@ impl ButtonView {
         }
     }
 
+    /// Goes on with the motion of the view this one takes the place of.
+    pub(crate) fn carry_motion(&mut self, old: &ButtonView) {
+        self.hover = old.hover;
+        self.turn_from = old.turn_from;
+        self.turn_until = old.turn_until;
+        self.label_new = old.label_new;
+        self.label_since = old.label_since;
+    }
+
     /// What the button started is under way: its icon turns until it is over and then to the
     /// end of the turn. Each turn starts and ends gently.
     pub fn set_busy(&mut self, busy: bool, now_ns: u64) {
