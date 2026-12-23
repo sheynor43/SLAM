@@ -28,7 +28,7 @@ use crate::menu::Rect;
 use crate::menu::view::{Face, Frame, Line, Typesetter};
 use crate::screen::Pose;
 use crate::settings_screen::icons::Icon;
-use crate::theme::{Theme, faded};
+use crate::theme::{SongMock, Theme, faded};
 use crate::widgets::Look;
 
 pub(super) const ELLIPSIS: char = '\u{2026}';
@@ -1943,8 +1943,8 @@ impl SongSelectView {
                         let overhang = (m.card_width - m.arc_reach).max(0.0) * scale;
                         let right = (area.x + area.width).min(layout.window_right + overhang);
                         if !pp_line.text.is_empty() {
-                            let pp_y =
-                                y + m.difficulty_pp_top * scale + pp_line.layout.height() / 2.0;
+                            // On the pill's line: the same size, so the same baseline.
+                            let pp_y = difficulty_line_y(y, m, scale, pp_line.layout.height());
                             left(
                                 pp_line,
                                 right - m.difficulty_pp_right * scale - pp_line.layout.width()
@@ -1963,7 +1963,7 @@ impl SongSelectView {
                                 + icon_size
                                 + m.pill_icon_gap * scale;
                             let pill_h = line.layout.height() + 2.0 * m.pill_pad_y * scale;
-                            let pill_y = y + m.difficulty_pill_top * scale + pill_h / 2.0;
+                            let pill_y = difficulty_line_y(y, m, scale, line.layout.height());
                             let pill_x =
                                 right - m.difficulty_pill_right * scale - width + lean_at(pill_y);
                             rect(
@@ -2687,6 +2687,12 @@ impl PanelSlide {
             self.from * (1.0 - crate::anim::ease_out_cubic(part(ms * self.from)))
         }
     }
+}
+
+/// The centre line of a difficulty card's performance and star pill, for a card at `y` and
+/// a text `line_height` tall.
+fn difficulty_line_y(y: f32, mock: &SongMock, scale: f32, line_height: f32) -> f32 {
+    y + (mock.difficulty_pill_top + mock.pill_pad_y) * scale + line_height / 2.0
 }
 
 /// How far a difficulty card's name and star row sit lower than the mockup's, in its
@@ -3448,6 +3454,24 @@ pub(super) mod tests {
         slot.pp.text.clear();
         super::super::push_pp(&mut slot.pp.text, d.pp.unwrap(), "pp");
         slot.rolled_pp = d.pp.unwrap().round() as i32;
+    }
+
+    #[test]
+    fn a_difficulty_cards_performance_stands_on_the_baseline_of_its_star_pill() {
+        let (mut ts, theme, layout, mut slot) = roll_rig();
+        fill_slot(&mut slot, &rated(7.83, 667.0));
+        let m = &theme.song_mock;
+        ts.lay_out_face(
+            &mut slot.secondary,
+            theme.heading_face(m.pill_font * layout.scale),
+        );
+        ts.lay_out_face(&mut slot.pp, theme.semibold_face(m.pp_font * layout.scale));
+        // One centre line and one baseline in it, so the digits stand on one line.
+        let centre = |line: &Line| difficulty_line_y(100.0, m, layout.scale, line.layout.height());
+        let baseline =
+            |line: &Line| centre(line) - line.layout.height() / 2.0 + line.layout.glyphs()[0].y;
+        assert!((baseline(&slot.pp) - baseline(&slot.secondary)).abs() < 0.01);
+        assert!((centre(&slot.pp) - centre(&slot.secondary)).abs() < 0.01);
     }
 
     #[test]
