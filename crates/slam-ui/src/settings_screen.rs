@@ -126,6 +126,13 @@ pub const fn rename_cells(error: bool) -> u16 {
 pub const TILE_CELLS: u16 = 9;
 /// Space between the subtitle and search, and between search and the list.
 const SEARCH_GAP_CELLS: f32 = 1.5;
+/// Rows whose buttons can show at once that their work is under way.
+pub const MAX_BUSY: usize = 2;
+/// How long a button shows it after the answer came: longer than a frame, so that the draw
+/// side always sees it start. It ends the turn of its icon by itself.
+const BUSY_SHOWN_NS: u64 = 50_000_000;
+/// Groups without a title at most ([`SettingsScreen::set_untitled`]).
+pub const MAX_UNTITLED: usize = 3;
 /// Cells one wheel line scrolls the list.
 pub const WHEEL_CELLS: f32 = 6.0;
 
@@ -1242,7 +1249,8 @@ impl SettingsLayout {
         let pad = self.card_pad();
         Rect {
             x: self.content.x + pad,
-            y: self.top(first.saturating_sub(usize::from(GROUP_HEAD_CELLS))) + self.cell,
+            // The room over the title is about that between it and the first row's text.
+            y: self.top(first.saturating_sub(usize::from(GROUP_HEAD_CELLS))) + 1.5 * self.cell,
             width: (self.content.width - 2.0 * pad).max(0.0),
             height: 2.0 * self.cell,
         }
@@ -1284,17 +1292,13 @@ impl SettingsLayout {
                 ..inner
             };
         }
+        // What is seen of the row, the name's capitals to the widget's bottom, has the same
+        // room above and below.
         Rect {
-            y: inner.y + self.cell,
+            y: inner.y + 0.75 * self.cell,
             height: (3.0 + f32::from(grow.label)) * self.cell,
             ..inner
         }
-    }
-
-    /// Where the reset button of the row at `slot` of `cells` cells is: at the right end of
-    /// the name's line, left of the track on a toggle's row (`toggle`).
-    pub fn reset_button(&self, slot: usize, cells: u16, toggle: bool) -> Rect {
-        self.reset_button_for(slot, cells, toggle, cells != TOGGLE_CELLS)
     }
 
     /// The room the reset button takes off the width of the name of a row, counted from the
@@ -1303,32 +1307,6 @@ impl SettingsLayout {
     pub fn reset_reserve(&self, _toggle: bool) -> f32 {
         // The reset pill stands outside the card: the name keeps the whole line.
         0.0
-    }
-
-    /// [`SettingsLayout::reset_button`] of a row whose hint shows when `hinted`: on a toggle's
-    /// row without one the button is centred on the name, however many lines it wraps to.
-    pub fn reset_button_for(&self, slot: usize, cells: u16, toggle: bool, hinted: bool) -> Rect {
-        if self.single {
-            return Rect::default();
-        }
-        let inner = self.inner(slot, cells);
-        let side = 3.0 * self.cell;
-        let track = if toggle {
-            (self.theme.widget_toggle_width + 1.5 * self.theme.widget_pad) * self.scale
-        } else {
-            0.0
-        };
-        let y = if toggle && !hinted {
-            inner.y + (inner.height - side) / 2.0
-        } else {
-            inner.y + self.cell
-        };
-        Rect {
-            x: inner.x + inner.width - track - side,
-            y,
-            width: side,
-            height: side,
-        }
     }
 
     /// The reset pill of the row at `slot` of `cells` cells: as high as the row's band, flush
@@ -1392,7 +1370,7 @@ impl SettingsLayout {
         let height = (self.theme.widget_height * self.scale).min(5.0 * self.cell)
             + f32::from(grow.value) * self.cell;
         Rect {
-            y: inner.y + (5.0 + f32::from(grow.label)) * self.cell,
+            y: inner.y + (4.5 + f32::from(grow.label)) * self.cell,
             height,
             ..inner
         }
@@ -1645,6 +1623,8 @@ pub struct SettingsSnapshot {
     pub guests: (u16, u16),
     /// Per chip row: where it is in its line and how wide, in cells.
     pub chip_box: [[f32; 2]; MAX_ROWS],
+    /// The rows whose button turns its icon: what they started is under way.
+    pub busy: [Option<u16>; MAX_BUSY],
     /// Per row that starts a group: the cells above it (its title's room).
     pub heads: [u16; MAX_ROWS],
     /// Per key row of the page: the text of its conflict ("D is also Right hit"), empty
@@ -1789,6 +1769,9 @@ pub struct SettingsScreen {
     /// The width of a card's inside in cells, which the chips wrap at.
     chip_room: f32,
     /// Per row that starts a group: the cells above it.
+    /// The rows whose work is under way, each until when it shows (`u64::MAX`: until told).
+    busy: [(u16, u64); MAX_BUSY],
+    untitled: [u16; MAX_UNTITLED],
     heads: [u16; MAX_ROWS],
     /// Per row: the lowercased names of its key, which the page's search looks in as well
     /// ([`SettingsScreen::set_key_texts`]).
@@ -2141,6 +2124,8 @@ impl SettingsScreen {
             chip_w: [0.0; MAX_ROWS],
             chip_box: [[0.0; 2]; MAX_ROWS],
             chip_room: tablet::panel_inner_cells(),
+            busy: [(0, 0); MAX_BUSY],
+            untitled: [u16::MAX; MAX_UNTITLED],
             heads: [GROUP_HEAD_CELLS; MAX_ROWS],
             key_texts: Arc::from([]),
             key_conflicts: Arc::from([]),
@@ -2350,6 +2335,9 @@ impl SettingsScreen {
             order: self.order,
             guests: self.guests,
             chip_box: self.chip_box,
+            busy: self
+                .busy
+                .map(|(row, until)| (until > self.now_ns).then_some(row)),
             heads: self.heads,
             key_conflicts: Arc::clone(&self.key_conflicts),
             scroll: self.shown,
@@ -3027,6 +3015,38 @@ impl SettingsScreen {
         }
     }
 
+    /// Tells which groups have no title: their cards leave no room for one.
+    pub fn set_untitled(&mut self, groups: [u16; MAX_UNTITLED]) {
+        if self.untitled != groups {
+            self.untitled = groups;
+            self.recompute_slots();
+        }
+    }
+
+    /// What the button of row `row` started is under way (or over): its icon turns
+    /// meanwhile, for one turn at least, so that a quick answer is seen too. More than
+    /// [`MAX_BUSY`] rows at once are not shown.
+    pub fn set_busy(&mut self, row: usize, busy: bool) {
+        let now = self.now_ns;
+        let row = row as u16;
+        let place = self
+            .busy
+            .iter()
+            .position(|(r, until)| *r == row && *until > now);
+        match (place, busy) {
+            (Some(at), true) => self.busy[at].1 = u64::MAX,
+            (Some(at), false) if self.busy[at].1 == u64::MAX => {
+                self.busy[at].1 = now + BUSY_SHOWN_NS;
+            }
+            (None, true) => {
+                if let Some(free) = self.busy.iter_mut().find(|(_, until)| *until <= now) {
+                    *free = (row, u64::MAX);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Marks row `row` as differing from its default (or not): the draw side shows a dot by
     /// its name, and a reset button while it holds the focus.
     pub fn set_changed(&mut self, row: usize, changed: bool) {
@@ -3274,6 +3294,7 @@ impl SettingsScreen {
                         RowWidget::Slots(s) if s.kind == SlotKind::Unsaved => 0,
                         RowWidget::Slots(s) if s.kind == SlotKind::Device => 1,
                         RowWidget::Hero => 1,
+                        _ if self.untitled.contains(&self.group_of(row)) => 1,
                         _ => GROUP_HEAD_CELLS,
                     };
                     self.heads[row] = head;

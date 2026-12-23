@@ -1344,6 +1344,10 @@ pub struct Theme {
     pub toggle_stretch: f32,
     pub row_fade_ms: f32,
     pub changed_dot_ms: f32,
+    /// A status badge or a button's text giving way to a new one, and one turn of the icon of
+    /// a button whose work is under way.
+    pub status_change_ms: f32,
+    pub busy_turn_ms: f32,
     /// The result counts on the settings strip's icons: they pop in over `settings_badge_ms`
     /// from `settings_badge_from` of their size (1 when reduced: a fade only), bump by
     /// `settings_badge_bump` of it when the count changes, and fade out when the search ends.
@@ -2293,6 +2297,8 @@ impl Theme {
             toggle_stretch: 0.35,
             row_fade_ms: 120.0,
             changed_dot_ms: 150.0,
+            status_change_ms: 320.0,
+            busy_turn_ms: 850.0,
             settings_badge_ms: 220.0,
             settings_badge_from: 0.6,
             settings_badge_bump: 0.25,
@@ -2755,6 +2761,8 @@ impl Theme {
             toggle_ms,
             row_fade_ms,
             changed_dot_ms,
+            status_change_ms,
+            busy_turn_ms,
             settings_badge_ms,
             notification_badge_pulse_ms,
             slider_grab_ms,

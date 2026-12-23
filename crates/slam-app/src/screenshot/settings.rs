@@ -58,6 +58,25 @@ const HOVER_AT: (f32, f32) = (440.0, 790.0);
 /// Where the update rate's help mark is on the Frame rates frame.
 const HELP_AT: (f32, f32) = (243.0, 326.0);
 
+/// Whether the frame `name` is asked for: `SLAM_SHOTS` holds comma-separated prefixes of the
+/// names, all frames without it. The states are walked through in full either way; only the
+/// drawing, which is nearly all of the time, is left out.
+fn wanted(name: &str) -> bool {
+    static ONLY: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    ONLY.get_or_init(|| std::env::var("SLAM_SHOTS").ok().filter(|v| !v.is_empty()))
+        .as_ref()
+        .is_none_or(|only| only.split(',').any(|prefix| name.starts_with(prefix)))
+}
+
+/// Whether a whole walk of its own (`shadows`, `motion`...) is asked for: by `+name` when
+/// `SLAM_SHOTS` is set.
+fn wanted_walk(name: &str) -> bool {
+    std::env::var("SLAM_SHOTS")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .is_none_or(|only| only.split(',').any(|w| w.strip_prefix('+') == Some(name)))
+}
+
 /// Draws the settings panel over a plain background at each of its states, on a `size`
 /// window, in English. Opens SDL video: one call at a time in a process, on its main thread.
 /// `any_renderer` as in [`super::Shots`].
@@ -434,7 +453,9 @@ fn draw_on(
     let mut gpu = Gpu::new(device)?;
     let mut frames = states(device, &mut gpu, &mut scene, &mut driver, size);
     // The same panel at the user's menu scale of 0.8: it is smaller by as much.
-    if let Ok(frames) = &mut frames {
+    if wanted("audio-0.8")
+        && let Ok(frames) = &mut frames
+    {
         let small = Theme::new(ColourScheme::default(), 0.8);
         match build(device, small, size).and_then(|(mut scene, mut driver)| {
             audio(device, &mut gpu, &mut scene, &mut driver, size)
@@ -451,6 +472,9 @@ fn draw_on(
         let sections = [0, 1, 3, 4, 5, 6, 7, 9].into_iter().map(Some);
         for tab in sections.chain([None]) {
             let name = tab.map_or_else(|| "ru-slider-off".to_owned(), |tab| format!("ru-{tab}"));
+            if !wanted(&name) {
+                continue;
+            }
             match russian_frame(device, &mut gpu, theme, size, tab) {
                 Ok(frame) => frames.push((name, frame)),
                 Err(e) => {
@@ -463,6 +487,9 @@ fn draw_on(
     // The tablet page in Russian: its top and the empty state.
     if let Ok(frames) = &mut frames {
         for (name, empty) in [("ru-tablet-top", false), ("ru-tablet-empty", true)] {
+            if !wanted(name) {
+                continue;
+            }
             match build_in(device, theme, size, "ru").and_then(|(mut scene, mut driver)| {
                 let mut snapshot = std::mem::take(&mut scene.snapshot);
                 driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
@@ -493,7 +520,9 @@ fn draw_on(
         }
     }
     // The skin row's action buttons in Russian, whose labels are the longest.
-    if let Ok(frames) = &mut frames {
+    if wanted("ru-skin-actions")
+        && let Ok(frames) = &mut frames
+    {
         match build_in(device, theme, size, "ru").and_then(|(mut scene, mut driver)| {
             let mut snapshot = std::mem::take(&mut scene.snapshot);
             driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
@@ -513,7 +542,9 @@ fn draw_on(
     }
     // The panel's text fields: long text, a selection, the highlight of a search's words.
     for language in ["en", "ru"] {
-        if let Ok(frames) = &mut frames {
+        if wanted_walk("editing")
+            && let Ok(frames) = &mut frames
+        {
             match editing(device, &mut gpu, theme, size, language) {
                 Ok(more) => frames.extend(more),
                 Err(e) => {
@@ -524,7 +555,9 @@ fn draw_on(
         }
     }
     // The shadows, close up: at 1.0 and at a UI scale that is not a whole number.
-    if let Ok(frames) = &mut frames {
+    if wanted_walk("shadows")
+        && let Ok(frames) = &mut frames
+    {
         for ui in [1.0, 1.25] {
             match shadows(device, &mut gpu, size, ui) {
                 Ok(more) => frames.extend(more),
@@ -536,7 +569,9 @@ fn draw_on(
         }
     }
     // The controls' and the panel's motion, at fixed times after the input that starts it.
-    if let Ok(frames) = &mut frames {
+    if wanted_walk("motion")
+        && let Ok(frames) = &mut frames
+    {
         match motion(device, &mut gpu, size) {
             Ok(more) => frames.extend(more),
             Err(e) => {
@@ -546,7 +581,9 @@ fn draw_on(
         }
     }
     // The toolbar's quick settings: a slider and a toggle, in the toolbar's own scale.
-    if let Ok(frames) = &mut frames {
+    if wanted_walk("toolbar")
+        && let Ok(frames) = &mut frames
+    {
         for (name, row, kind) in [
             (
                 "toolbar-slider",
@@ -575,7 +612,9 @@ fn draw_on(
             }
         }
     }
-    if let Ok(frames) = &mut frames {
+    if wanted_walk("toolbar")
+        && let Ok(frames) = &mut frames
+    {
         for language in ["en", "ru"] {
             let shot =
                 build_in(device, theme, size, language).and_then(|(mut scene, mut driver)| {
@@ -2371,6 +2410,9 @@ fn states(
         }
         // What the update side eased from its own clock has ended on the draw clock too.
         scene.clock = scene.clock.max(driver.now);
+        if !wanted(name) {
+            return Ok(());
+        }
         scene.snapshot = std::mem::take(snapshot);
         let frame = shoot_frame(device, gpu, scene, size).map_err(|e| format!("{name}: {e}"));
         *snapshot = std::mem::take(&mut scene.snapshot);

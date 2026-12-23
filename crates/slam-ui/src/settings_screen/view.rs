@@ -23,7 +23,7 @@ use super::{
     TOGGLE_SHORT_HINT_CELLS, UNBIND_CELLS, icons,
 };
 use super::{SKIN_ACTIONS_CELLS, rename_cells};
-use crate::anim::{Towards, ease_out_back, ease_out_cubic, linear, progress};
+use crate::anim::{Towards, ease_in_out_cubic, ease_out_back, ease_out_cubic, linear, progress};
 
 /// Quintic ease-out: fast at first, long and soft at the end (the reset pill's slide).
 fn ease_out_quint(t: f32) -> f32 {
@@ -450,7 +450,7 @@ pub(super) const SEARCH_GAP: f32 = 10.0;
 /// counter (reference pixels): text never runs under it.
 pub(super) const SEARCH_COUNTER_ROOM: f32 = 86.0;
 /// Lines a toggle's hint wraps to before it is cut.
-const TOGGLE_HINT_LINES: u32 = 2;
+const TOGGLE_HINT_LINES: u32 = 3;
 /// Lines a slider's description wraps to below its track.
 const SLIDER_HINT_LINES: u32 = 2;
 /// How long without a frame makes the next one an opening panel's (the list rises again).
@@ -526,6 +526,9 @@ pub(super) fn push_row_state(
         );
     }
 }
+
+/// The room between a toggle's name and the hint under it, in cells.
+const HINT_GAP: f32 = 0.35;
 
 /// The pinned row's give (ADR-0233): everything the row drew since `first` (its shapes and
 /// its texts: the focus band, the label, the control) moves as one about the row's centre.
@@ -767,6 +770,86 @@ struct ValueButton {
 const VALUE_CAPACITY: usize = 512;
 const ELLIPSIS: char = '\u{2026}';
 
+/// The badge of a status row. A new status takes the old one's place: the old badge leaves
+/// upwards, the new one comes from below, each fading.
+struct StatusView {
+    badges: Vec<BadgeView>,
+    /// The status shown and the one before it, and since when.
+    shown: Option<usize>,
+    before: Option<usize>,
+    since_ns: u64,
+}
+
+/// How far a badge moves as it comes or goes, in its heights.
+const STATUS_SHIFT: f32 = 0.55;
+
+impl StatusView {
+    fn new(badges: Vec<BadgeView>) -> StatusView {
+        StatusView {
+            badges,
+            shown: None,
+            before: None,
+            since_ns: 0,
+        }
+    }
+
+    /// Draws the badge of status `shown` at the right end of `row`.
+    #[allow(clippy::too_many_arguments)]
+    fn push(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        row: &Rect,
+        shown: usize,
+        theme: &Theme,
+        scale: f32,
+        opacity: f32,
+        white: AtlasRegion,
+        now_ns: u64,
+    ) {
+        if self.shown != Some(shown) {
+            // The first one shown is there at once.
+            self.before = self.shown;
+            self.shown = Some(shown);
+            self.since_ns = now_ns;
+        }
+        let t = if self.before.is_none() {
+            1.0
+        } else {
+            ease_in_out_cubic(progress(
+                self.since_ns,
+                now_ns,
+                Theme::ns(theme.status_change_ms),
+            ))
+        };
+        if t >= 1.0 {
+            self.before = None;
+        }
+        let shift = if theme.animations == Animations::Full {
+            STATUS_SHIFT
+        } else {
+            0.0
+        };
+        for (at, alpha, dy) in [(self.before, 1.0 - t, -t), (self.shown, t, 1.0 - t)] {
+            let Some(badge) = at.and_then(|at| self.badges.get_mut(at)) else {
+                continue;
+            };
+            let [width, height] = badge.size(scale);
+            badge.push(
+                shapes,
+                text,
+                glyphs,
+                row.x + row.width - width,
+                row.y + (row.height - height) / 2.0 + dy * shift * height,
+                scale,
+                opacity * alpha,
+                white,
+            );
+        }
+    }
+}
+
 // The views are built once and live in a `Vec`; boxing them would only add a hop per frame.
 #[allow(clippy::large_enum_variant)]
 enum RowView {
@@ -780,7 +863,7 @@ enum RowView {
     /// the danger colour.
     Nav(NavLines),
     /// The badges of a status row, one per option.
-    Status(Vec<BadgeView>),
+    Status(StatusView),
     Toggle(ToggleView),
     Slider(SliderView),
     Dropdown(DropdownView),
@@ -1551,7 +1634,7 @@ impl SettingsView {
                             line
                         },
                     }),
-                    RowKind::Status { tones, .. } => RowView::Status(
+                    RowKind::Status { tones, .. } => RowView::Status(StatusView::new(
                         tones
                             .iter()
                             .zip(&row.options)
@@ -1559,7 +1642,7 @@ impl SettingsView {
                                 BadgeView::new(Arc::clone(&registry), theme, *kind, text)
                             })
                             .collect(),
-                    ),
+                    )),
                     RowKind::Toggle { .. } => RowView::Toggle(ToggleView::new(theme)),
                     RowKind::Rate { scale, .. } => {
                         let view =
@@ -2199,8 +2282,14 @@ impl SettingsView {
         let toggle = matches!(view, Some(RowView::Toggle(_)));
         let area = if toggle {
             let track = (self.theme.widget_toggle_width + self.theme.widget_pad) * scale;
+            // The name and the hint under it are one block in the middle of the row, as the
+            // track is.
             let (y, height) = if hinted {
-                (inner.y + cell, (3.0 + f32::from(grow.label)) * cell)
+                let name = self.labels.get(row).map_or(0.0, |l| l.layout.height());
+                let hint = self.hints.get(row).map_or(0.0, |lines| {
+                    lines.iter().map(|l| l.layout.height()).sum::<f32>() + HINT_GAP * cell
+                });
+                (inner.y + (inner.height - name - hint) / 2.0, name)
             } else {
                 (inner.y, inner.height)
             };
@@ -2263,7 +2352,7 @@ impl SettingsView {
         let mut hints = [Rect::default(); MAX_HINT_LINES];
         if let Some(lines) = self.hints.get(row) {
             if toggle {
-                let mut y = inner.y + (4.0 + f32::from(grow.label)) * cell;
+                let mut y = area.y + area.height + HINT_GAP * cell;
                 for (slot, line) in hints.iter_mut().zip(lines) {
                     let height = line.layout.height();
                     *slot = Rect {
@@ -2843,8 +2932,8 @@ impl SettingsView {
                         .flat_map(|line| line.layout.glyphs())
                         .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
                         .count(),
-                    RowView::Status(badges) => {
-                        badges.iter().map(|b| b.request_glyphs(glyphs)).sum()
+                    RowView::Status(status) => {
+                        status.badges.iter().map(|b| b.request_glyphs(glyphs)).sum()
                     }
                     RowView::Segmented(v) => v.request_glyphs(glyphs),
                     RowView::Action(v) => v.request_glyphs(glyphs),
@@ -4146,7 +4235,7 @@ impl SettingsView {
                 );
                 continue;
             }
-            if let RowView::Status(badges) = &mut self.views[i] {
+            if let RowView::Status(status) = &mut self.views[i] {
                 // The line at the left, the badge at the right end, centred on the line.
                 push_left(
                     text,
@@ -4160,19 +4249,18 @@ impl SettingsView {
                 let RowWidget::Status(shown) = snapshot.widgets[i] else {
                     continue;
                 };
-                if let Some(badge) = badges.get_mut(shown) {
-                    let [width, height] = badge.size(scale);
-                    badge.push(
-                        shapes,
-                        text,
-                        glyphs,
-                        boxes.inner.x + boxes.inner.width - width,
-                        boxes.inner.y + (boxes.inner.height - height) / 2.0,
-                        scale,
-                        opacity,
-                        white,
-                    );
-                }
+                status.push(
+                    shapes,
+                    text,
+                    glyphs,
+                    &boxes.inner,
+                    shown,
+                    &theme,
+                    scale,
+                    opacity,
+                    white,
+                    now_ns,
+                );
                 continue;
             }
             if matches!(self.views[i], RowView::Bind) {
@@ -4213,6 +4301,7 @@ impl SettingsView {
                     }
                     state.set_focused(focused);
                     view.set_theme(&self.theme);
+                    view.set_busy(snapshot.busy.contains(&Some(i as u16)), now_ns);
                     view.push(
                         shapes, text, glyphs, &state, &bounds, opacity, white, now_ns,
                     );
@@ -5344,11 +5433,17 @@ impl SettingsView {
             theme,
         );
         if !nav.danger.text.is_empty() {
+            // The layout drops the trailing space: put its width back.
+            let space = if summary.text.ends_with(' ') {
+                0.26 * theme.caption_size * scale
+            } else {
+                0.0
+            };
             push_left(
                 text,
                 &nav.danger,
                 &sub,
-                summary.layout.width(),
+                summary.layout.width() + space,
                 faded(theme.error, opacity),
                 glyphs,
                 theme,
