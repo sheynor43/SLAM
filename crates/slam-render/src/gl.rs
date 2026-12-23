@@ -382,6 +382,10 @@ impl<S: GlSurface> GlDevice<S> {
                     gl.enable(glow::BLEND);
                     gl.blend_func_separate(glow::SRC_ALPHA, glow::ONE, glow::ONE, glow::ONE);
                 }
+                Blend::Erase => {
+                    gl.enable(glow::BLEND);
+                    gl.blend_func(glow::ZERO, glow::ONE_MINUS_SRC_ALPHA);
+                }
             }
         }
         self.state.blend = blend;

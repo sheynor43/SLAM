@@ -745,7 +745,7 @@ pub struct SpriteRenderer<D: Device> {
     stride: u64,
 }
 
-const BLEND_MODES: usize = 5;
+const BLEND_MODES: usize = 6;
 
 const fn blend_index(blend: Blend) -> usize {
     match blend {
@@ -754,6 +754,7 @@ const fn blend_index(blend: Blend) -> usize {
         Blend::Premultiplied => 2,
         Blend::Additive => 3,
         Blend::Max => 4,
+        Blend::Erase => 5,
     }
 }
 
@@ -845,6 +846,7 @@ impl<D: Device> SpriteRenderer<D> {
             Blend::Premultiplied,
             Blend::Additive,
             Blend::Max,
+            Blend::Erase,
         ] {
             debug_assert_eq!(blend_index(blend), pipelines.len());
             pipelines.push(device.create_pipeline(&PipelineDesc {

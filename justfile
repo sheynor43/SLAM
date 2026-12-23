@@ -76,6 +76,10 @@ song-select-shots:
 player-shots:
     {{lp}} cargo test -p slam-app --test player_shots -- --ignored
 
+# Заставка при запуске на экранах разных форм и в другой теме: PNG в target/tmp/intro-shots (без эталонов)
+intro-shots:
+    {{lp}} cargo test -p slam-app --test intro_shots -- --ignored
+
 # Перезаписать эталоны скриншотов; каждый изменённый эталон просмотреть перед коммитом
 screenshots-update:
     SLAM_UPDATE_SCREENSHOTS=1 {{lp}} cargo test -p slam-app --test screenshots -- --ignored

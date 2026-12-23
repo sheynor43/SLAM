@@ -436,6 +436,9 @@ pub enum Blend {
     /// Per-channel `max(src, dst)`, as osu-framework's path prepass (`One`/`One` with
     /// `BlendingEquation.Max`, ADR-0041).
     Max,
+    /// Takes the target away: `dst * (1 - src.a)`, colour and alpha alike; `src.rgb` is
+    /// ignored. Opens a window's picture to what is behind the window (ADR-0256).
+    Erase,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

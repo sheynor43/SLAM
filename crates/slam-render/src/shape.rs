@@ -599,6 +599,32 @@ impl ShapeBatch {
         }
     }
 
+    /// Records a plain quad with corners `corners` (target pixels), in order around it, and
+    /// its own colour at each; all of it samples the middle of `uv` (the white texel).
+    /// Repeating a corner makes a triangle. Its edges are not smoothed.
+    pub fn push_quad_colours(
+        &mut self,
+        texture: TextureId,
+        uv: UvRect,
+        blend: Blend,
+        corners: [[f32; 2]; 4],
+        colours: [Color; 4],
+    ) {
+        self.extend(texture, blend, 1);
+        let uv = [(uv.u0 + uv.u1) / 2.0, (uv.v0 + uv.v1) / 2.0];
+        for (position, Color { r, g, b, a }) in corners.into_iter().zip(colours) {
+            // Inside the shape everywhere, as in `push`.
+            self.vertices.push(ShapeVertex {
+                position,
+                colour: [r, g, b, a],
+                uv,
+                local: [0.0, 0.0],
+                half_size: [2.0, 2.0],
+                params: [0.0; 4],
+            });
+        }
+    }
+
     fn extend(&mut self, texture: TextureId, blend: Blend, quads: u32) {
         let quad = self.len() as u32;
         extend_batches(&mut self.batches, quad, texture, blend, quads);

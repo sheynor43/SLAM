@@ -489,6 +489,7 @@ settings-input-high-precision-warning =
 settings-input-sensitivity-hint = Включите высокоточную мышь, чтобы менять чувствительность
 settings-layout-language = Язык
 settings-general-intro = Заставка при запуске
+settings-general-intro-voice = Голос в заставке
 settings-general-colour-scheme = Цветовая схема
 settings-general-volume-overlay = Оверлей громкости
 settings-general-volume-overlay-rings = Кольца

@@ -49,10 +49,10 @@ const KEY_ENTER: u16 = 40;
 const KEY_ESCAPE: u16 = 41;
 const KEY_SPACE: u16 = 44;
 
-/// The walk, in ms since the first tick: the intro's explosion, the settings, the main menu
+/// The walk, in ms since the first tick: the intro's impact, the settings, the main menu
 /// alone and open, the song select and its mods, then a play watched by Autoplay.
 pub const SCRIPT: &[(u64, Step)] = &[
-    (2_150, Step::Capture("intro")),
+    (2_640, Step::Capture("intro")),
     (4_500, Step::Keys(&[CTRL, KEY_O])),
     (6_000, Step::Capture("settings")),
     (6_200, Step::Keys(&[KEY_ESCAPE])),

@@ -119,8 +119,11 @@ pub struct General {
     /// Tag of a built-in interface language; `None` is English. Applied at start.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
-    /// Whether the startup intro plays (ADR-0114). Read at start.
+    /// Whether the startup intro plays (ADR-0256); off, the menu comes out of black. Read
+    /// at start.
     pub intro: bool,
+    /// Whether the intro speaks its words (ADR-0256). Read at start.
+    pub intro_voice: bool,
     /// Whether the interface effects (glow, motion) are on (ADR-0123). Applies live.
     pub effects: bool,
     /// Whether the menus' parallax is on (ADR-0136). Applies live, whatever `effects` says.
@@ -280,6 +283,7 @@ impl Default for General {
         General {
             language: None,
             intro: true,
+            intro_voice: true,
             effects: true,
             parallax_enabled: true,
             parallax: 1.0,

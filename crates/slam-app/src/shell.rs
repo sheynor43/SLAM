@@ -44,7 +44,7 @@ use slam_text::{FontRegistry, GlyphAtlasConfig, GlyphCache, glyph_atlas};
 use slam_ui::choreography::{LogoFlight, LogoPlace};
 use slam_ui::cursor::CursorStyle;
 use slam_ui::i18n::Localizer;
-use slam_ui::intro::{Intro, IntroSnapshot, IntroView};
+use slam_ui::intro::{Intro, IntroFrame, IntroKind, IntroSnapshot, IntroView};
 use slam_ui::menu::{MainMenu, MenuInput, MenuLayout, MenuSnapshot, MenuView};
 use slam_ui::results::stable::StableArt;
 use slam_ui::results::{
@@ -93,7 +93,6 @@ use crate::settings::{Combo, Dirs, InputSettings, KeySlot, MenuBackground, Mods,
 use crate::songs::{FolderChange, SkinViews, SongFiles, SongsLink};
 
 mod draw_rate;
-mod intro_sound;
 pub(crate) mod live;
 pub use live::play_options;
 
@@ -169,8 +168,9 @@ const MAX_TEXTURES: usize = 16
 /// Rectangles of one frame: the buttons or rows of up to two layers (each a few layers deep,
 /// ADR-0136), the FPS counter's
 /// box, two backgrounds of each layer and the intro's
-/// black (ADR-0114).
+/// rifts and sparks (ADR-0256).
 const MAX_SHAPES: usize = 1024
+    + 800
     + crate::play::fps::MAX_FPS_SHAPES
     + 1
     + 2 * MAX_LAYERS
@@ -1053,11 +1053,11 @@ impl ShellState {
         state
     }
 
-    /// A shell that opens with the startup intro over the menu (ADR-0114); its clock
-    /// starts on the first tick after `gate` is set, by the draw thread once it has shown
-    /// a frame.
-    pub fn with_intro(mut self, gate: Arc<AtomicBool>) -> ShellState {
-        self.intro = Some(Intro::new());
+    /// A shell that opens with the startup intro over the menu, or with the menu coming out
+    /// of black (ADR-0256); its clock starts on the first tick after `gate` is set, by the
+    /// draw thread once it has shown a frame.
+    pub fn with_intro(mut self, kind: IntroKind, gate: Arc<AtomicBool>) -> ShellState {
+        self.intro = Some(Intro::new(kind));
         self.intro_gate = gate;
         self
     }
@@ -1078,6 +1078,10 @@ impl ShellState {
         let Some(intro) = &mut self.intro else {
             return false;
         };
+        // Out of black the menu takes input from the start.
+        if intro.kind() == IntroKind::FadeIn {
+            return false;
+        }
         // The rest of the skipping tick's events go too: the text of the key that
         // skipped, say.
         if intro.skipped_at().is_some_and(|at| at != now_ns) {
@@ -4553,7 +4557,7 @@ impl ShellState {
             && self.intro_gate.load(Ordering::Acquire)
         {
             intro.start(now_ns);
-            self.intro_events.started = true;
+            self.intro_events.started = intro.kind() == IntroKind::Rifts;
         }
         self.receive_songs();
         self.receive_imports(now_ns);
@@ -5644,11 +5648,11 @@ struct PlayHost {
     beatmap_offsets: HashMap<PathBuf, f64>,
     /// Formats the texts of a play's results, which hold numbers.
     localizer: Arc<Localizer>,
-    /// The startup intro's sound (ADR-0114); `None` with the intro off. Kept for good, so
-    /// that the audio thread never drops the last reference.
-    intro_sound: Option<Arc<Sample>>,
-    /// The voice playing `intro_sound`, or [`VoiceId::NONE`].
-    intro_voice: VoiceId,
+    /// The startup intro's effects and its speech (ADR-0256); `None` with either off. Kept
+    /// for good, so that the audio thread never drops the last reference.
+    intro_sounds: [Option<Arc<Sample>>; 2],
+    /// The voices playing `intro_sounds`, or [`VoiceId::NONE`].
+    intro_voices: [VoiceId; 2],
     /// The pause and fail menus' style, scale and colour scheme (ADR-0122).
     pause_menu: (
         crate::settings::PauseMenuStyle,
@@ -6360,7 +6364,7 @@ impl PlayHost {
         // The new preview decks play at the speed of a new player.
         self.preview_speed = None;
         // Voice ids count anew in the new mixer.
-        self.intro_voice = VoiceId::NONE;
+        self.intro_voices = [VoiceId::NONE; 2];
         // The new decks start from nothing: the menu music starts over.
         self.menu_music = MenuMusic::default();
         if let Err(Request::Retire(old)) = link.request(Request::Retire(new)) {
@@ -6375,25 +6379,24 @@ impl PlayHost {
         if self.no_output {
             return;
         }
-        if events.started
-            && let Some(sample) = &self.intro_sound
-        {
-            let params = VoiceParams {
-                group: VoiceGroup::Effects,
-                ..VoiceParams::default()
-            };
-            self.intro_voice = self
-                .audio
-                .mixer
-                .play_voice(sample, params)
-                .unwrap_or(VoiceId::NONE);
-        }
-        if events.skipped && self.intro_voice != VoiceId::NONE {
-            let ramp_ms = slam_ui::intro::SKIP_NS as f64 / 1e6;
-            let _ = self
-                .audio
-                .mixer
-                .set_voice_gain(self.intro_voice, 0.0, ramp_ms);
+        for (sample, voice) in self.intro_sounds.iter().zip(&mut self.intro_voices) {
+            if events.started
+                && let Some(sample) = sample
+            {
+                let params = VoiceParams {
+                    group: VoiceGroup::Effects,
+                    ..VoiceParams::default()
+                };
+                *voice = self
+                    .audio
+                    .mixer
+                    .play_voice(sample, params)
+                    .unwrap_or(VoiceId::NONE);
+            }
+            if events.skipped && *voice != VoiceId::NONE {
+                let ramp_ms = slam_ui::intro::SKIP_NS as f64 / 1e6;
+                let _ = self.audio.mixer.set_voice_gain(*voice, 0.0, ramp_ms);
+            }
         }
     }
 
@@ -7330,9 +7333,9 @@ struct View<B: render::Backend> {
     device_views: Option<DeviceViews>,
     shapes: ShapeBatch,
     text: SpriteBatch,
-    /// The startup intro's view, with the intro on (ADR-0114). Kept after the intro: it is
-    /// small, and freeing it would allocate in a frame.
-    intro: Option<IntroView>,
+    /// The startup intro's view (ADR-0256). Kept after the intro: it is small, and freeing
+    /// it would allocate in a frame.
+    intro: IntroView,
     /// Outlined glyphs, drawn last with the MSDF outline shader (ADR-0114).
     outlines: SpriteBatch,
     /// Set once a frame is shown: the intro starts then (ADR-0114).
@@ -8860,11 +8863,10 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             layers += 1;
         }
         let overlay_from = (self.shapes.len() as u32, self.text.len() as u32);
-        // Over every screen and the panel, under the FPS counter; its
-        // outlines are drawn last, over them, while the letters are outlined.
-        if let (Some(view), Some(intro)) = (&self.intro, &snapshot.intro) {
+        // Over every screen and the panel, under the FPS counter.
+        if let Some(intro) = &snapshot.intro {
             // Settling on the menu's logo, whichever its style (ADR-0186).
-            let target = snapshot
+            let logo = snapshot
                 .layers
                 .iter()
                 .flatten()
@@ -8872,14 +8874,19 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     ScreenView::Menu(menu) => Some((menu.logo_centre, menu.logo_size)),
                     _ => None,
                 });
-            view.push(
+            self.intro.push(
                 &mut self.shapes,
-                width,
-                height,
+                &mut self.text,
+                &mut self.glyphs,
                 intro,
-                r.white,
-                r.logo.as_ref(),
-                target,
+                &IntroFrame {
+                    width,
+                    height,
+                    white: r.white,
+                    art: r.logo.as_ref(),
+                    logo,
+                    over_desktop: false,
+                },
             );
         }
         if let Some(pin) = snapshot.toolbar.thrown_pin {
@@ -9681,16 +9688,16 @@ fn run_with<B: render::Backend>(
         .with_pointer(window.pointer())
         .with_clipboard(window.clipboard());
     state.set_localizer(Arc::clone(&localizer));
-    // The intro flies into the menu's title, in the language the menu opens in (ADR-0114).
-    let intro_title = settings
-        .general
-        .intro
-        .then(|| localizer.format("menu-title", None).into_owned());
     let shown = Arc::new(AtomicBool::new(false));
-    if intro_title.is_some() {
-        state = state.with_intro(Arc::clone(&shown));
-    }
-    let intro_view = intro_title.as_deref().map(|_| IntroView::new(theme));
+    let intro_kind = if settings.general.intro
+        && settings.general.animations != slam_ui::theme::Animations::Off
+    {
+        IntroKind::Rifts
+    } else {
+        IntroKind::FadeIn
+    };
+    state = state.with_intro(intro_kind, Arc::clone(&shown));
+    let intro_view = IntroView::new(&registry, theme);
     // Laid out again in another language by the `slam-language` thread (ADR-0091).
     let language::InterfaceViews {
         menu,
@@ -10209,14 +10216,20 @@ fn run_with<B: render::Backend>(
             input: PlayInput::new(&settings),
             beatmap_offsets: HashMap::new(),
             localizer: Arc::clone(&localizer),
-            intro_sound: intro_view.as_ref().and_then(|view| {
-                let data = intro_sound::render(view.letters(), audio_rate);
-                Sample::from_interleaved(data, audio_rate, CHANNELS)
-                    .inspect_err(|e| tracing::warn!("intro: no sound: {e}"))
-                    .ok()
-                    .map(Arc::new)
-            }),
-            intro_voice: VoiceId::NONE,
+            intro_sounds: if intro_kind == IntroKind::Rifts {
+                crate::menu_sounds::load_intro(settings.general.intro_voice, audio_rate).map(
+                    |sample| {
+                        sample
+                            .inspect_err(|e| tracing::warn!("intro: no sound: {e}"))
+                            .ok()
+                            .flatten()
+                            .map(Arc::new)
+                    },
+                )
+            } else {
+                [None, None]
+            },
+            intro_voices: [VoiceId::NONE; 2],
             pause_menu: (
                 settings.gameplay.pause_menu_style,
                 settings.gameplay.pause_menu_scale,

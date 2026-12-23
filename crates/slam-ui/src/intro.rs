@@ -1,97 +1,87 @@
-//! The startup intro (ADR-0186, timing and sound of ADR-0114): the four pieces of the
-//! logo's mark fly in on black one by one in a shuffled order, blinking, gather into the
-//! mark, and on the impact the disc lights up under them; the logo then settles into the
-//! main menu's logo while the black fades out. A pure function of time: [`piece_pose`],
-//! [`logo_pose`] and [`backdrop`] for the picture, [`cues`] for the sound, so that both
-//! agree. [`Intro`] is the update thread's state; [`IntroView`] draws a snapshot.
+//! The startup intro (ADR-0256): four cuts, one per word of "Stable. Lazer. Always.
+//! Mythical.", each staying as a glowing rift with the main menu behind it; the rifts widen
+//! with every word, merge, and the logo lands in its place in the menu. Or, with the intro
+//! off, the menu coming out of black. A pure function of time: [`rift_half_width`],
+//! [`word_pose`], [`dim`] and the rest, drawn by [`IntroView`]; the sound is a recording made
+//! to the same times (`tools/intro-sounds/generate.py`). [`Intro`] is the update thread's
+//! state.
 //!
-//! The lengths are constants of this module rather than theme tokens:
-//! the intro is a branded animation, not a transition (ADR-0114).
+//! The lengths are constants of this module rather than theme tokens: the intro is a branded
+//! animation, not a transition (ADR-0114).
 
+mod poly;
 mod view;
 
-pub use view::IntroView;
+pub use view::{IntroFrame, IntroView};
 
+use crate::anim::{ease_in_cubic, ease_out_cubic, ease_out_quint};
+
+/// How many words, and cuts, there are.
+pub const WORDS: usize = 4;
+/// The words. Not translated: they are what the name stands for.
+pub const WORD_TEXTS: [&str; WORDS] = ["STABLE", "LAZER", "ALWAYS", "MYTHICAL"];
+/// When each cut falls and its word appears, in seconds.
+pub const CUTS_S: [f32; WORDS] = [0.35, 0.83, 1.31, 1.79];
+/// The rifts start to merge.
+pub const MERGE_S: f32 = 2.27;
+/// The impact: only the menu is left and the logo lands.
+pub const IMPACT_S: f32 = 2.53;
+/// [`IMPACT_S`] in nanoseconds.
+pub const IMPACT_NS: u64 = 2_530_000_000;
+/// The logo has settled: from here on the menu draws it.
+const HANDOVER_NS: u64 = 2_980_000_000;
 /// Length of the whole intro.
-pub const LENGTH_NS: u64 = 2_600_000_000;
-/// The impact: the mark is whole and the disc lights up.
-pub const IMPACT_NS: u64 = 2_000_000_000;
+pub const LENGTH_NS: u64 = 3_780_000_000;
+/// The menu's toolbar slides in from here on (ADR-0178).
+pub const REVEAL_NS: u64 = IMPACT_NS;
 /// Fade-out after a skip.
 pub const SKIP_NS: u64 = 200_000_000;
+/// The menu comes out of black this long with the intro off.
+pub const FADE_IN_NS: u64 = 1_000_000_000;
 
-/// Every piece is lit from here on and they gather, and the riser starts, in seconds.
-pub const GATHER_S: f32 = 1.4;
-/// [`IMPACT_NS`] in seconds.
-pub const IMPACT_S: f32 = 2.0;
-/// [`LENGTH_NS`] in seconds.
-pub const END_S: f32 = 2.6;
-/// The black starts fading out.
-const BACKDROP_FADE_S: f32 = 2.2;
-/// The menu starts to show under the fading black, and its toolbar slides in (ADR-0178).
-pub const REVEAL_NS: u64 = 2_200_000_000;
+/// What plays at the start.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IntroKind {
+    /// The rifts.
+    #[default]
+    Rifts,
+    /// The intro is off: the menu comes out of black.
+    FadeIn,
+}
 
-/// When the first letter appears: the glyphs are generated meanwhile.
-const FIRST_APPEAR_S: f32 = 0.15;
-/// Every letter appears within this long after the first.
-const APPEAR_SPAN_S: f32 = 0.9;
-/// Longest gap between two letters appearing.
-const MAX_APPEAR_STEP_S: f32 = 0.22;
-/// When a letter is lit after it appears, in seconds: on from the first time of each pair
-/// to the second. Each switch on is a blip.
-const FLICKER: [(f32, f32); 3] = [(0.0, 0.05), (0.10, 0.14), (0.22, f32::INFINITY)];
-/// A lit letter goes out once more, for [`GLITCH_S`], this long (plus up to
-/// [`GLITCH_JITTER_S`]) after it appears, unless that runs into the gathering.
-const GLITCH_AFTER_S: f32 = 0.42;
-const GLITCH_JITTER_S: f32 = 0.1;
-const GLITCH_S: f32 = 0.05;
-
-/// Pieces of the mark (frame, play, facet, accent), as many as the cues' letters.
-pub const PIECES: usize = 4;
-/// Size of the logo until the impact, relative to the menu's (lazer's intro: 1.2).
-pub const BIG_SCALE: f32 = 1.25;
-/// Where each piece flies in from (degrees, y down) and how much it is turned while apart.
-const PIECE_FROM: [f32; PIECES] = [200.0, 340.0, 100.0, 300.0];
-const PIECE_TURN: [f32; PIECES] = [-0.35, 0.3, 0.45, -0.6];
-/// How far the pieces fly from, and where they wait apart, as parts of the logo's size.
-const FLY_FROM: f32 = 1.6;
-const APART: f32 = 0.28;
-/// How long a piece flies in.
-const FLY_S: f32 = 0.3;
-/// Shakes: a blip's kick and the charge's tremble at its peak, and the impact's jolt, as
-/// parts of the logo's size; how fast kicks die away.
-const BLIP_SHAKE: f32 = 0.025;
-const CHARGE_SHAKE: f32 = 0.014;
-const IMPACT_SHAKE: f32 = 0.09;
-const SHAKE_DECAY_S: f32 = 0.06;
-const IMPACT_SHAKE_DECAY_S: f32 = 0.16;
-/// How fast a blip's coloured split closes.
-const SPLIT_DECAY_S: f32 = 0.08;
-/// The explosion: the window's white flash and its decay, the shock waves' and the burst's
-/// lengths, and how many triangles burst out.
-const BLAST_FLASH: f32 = 0.85;
-const BLAST_FLASH_S: f32 = 0.12;
-const WAVE_S: f32 = 0.55;
-const BURST_S: f32 = 0.6;
-pub const BURST_TRIANGLES: usize = 24;
-/// The white flash on the impact: strength and length.
-const IMPACT_FLASH: f32 = 0.6;
-const IMPACT_FLASH_S: f32 = 0.5;
-/// Seed of the fixed choreography.
-const SEED: u32 = 0x5_1A_4D;
-
-/// The intro's state on the update thread: it starts on the first tick and may be
-/// skipped.
+/// The intro's state on the update thread: it starts once a frame shows and may be skipped.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Intro {
+    kind: IntroKind,
     start_ns: Option<u64>,
     skip_ns: Option<u64>,
 }
 
 impl Intro {
-    pub const fn new() -> Intro {
+    pub const fn new(kind: IntroKind) -> Intro {
         Intro {
+            kind,
             start_ns: None,
             skip_ns: None,
+        }
+    }
+
+    pub fn kind(&self) -> IntroKind {
+        self.kind
+    }
+
+    fn length_ns(&self) -> u64 {
+        match self.kind {
+            IntroKind::Rifts => LENGTH_NS,
+            IntroKind::FadeIn => FADE_IN_NS,
+        }
+    }
+
+    /// When the menu takes over, after the start.
+    fn reveal_ns(&self) -> u64 {
+        match self.kind {
+            IntroKind::Rifts => REVEAL_NS,
+            IntroKind::FadeIn => 0,
         }
     }
 
@@ -104,10 +94,14 @@ impl Intro {
         self.start_ns.is_some()
     }
 
-    /// Fades the intro out over [`SKIP_NS`] from `now_ns`. Does nothing before the start,
-    /// once skipped or once over.
+    /// Fades the rifts out over [`SKIP_NS`] from `now_ns`. Does nothing before the start,
+    /// once skipped or once over; the fade out of black is not skipped.
     pub fn skip(&mut self, now_ns: u64) {
-        if self.start_ns.is_some() && self.skip_ns.is_none() && !self.is_done(now_ns) {
+        if self.kind == IntroKind::Rifts
+            && self.start_ns.is_some()
+            && self.skip_ns.is_none()
+            && !self.is_done(now_ns)
+        {
             self.skip_ns = Some(now_ns);
         }
     }
@@ -129,25 +123,20 @@ impl Intro {
         let skipped = self
             .skip_ns
             .is_some_and(|skip| now_ns >= skip.saturating_add(SKIP_NS));
-        skipped || now_ns >= start.saturating_add(LENGTH_NS)
+        skipped || now_ns >= start.saturating_add(self.length_ns())
     }
 
-    /// When the menu starts to show under the intro: its black starts fading out, or the
-    /// intro was skipped. `None` before the start.
+    /// When the menu takes over: its toolbar slides in from here on. At the impact, at a
+    /// skip, or at once out of black. `None` before the start.
     pub fn reveal_at(&self) -> Option<u64> {
-        let start = self.start_ns?;
-        Some(
-            self.skip_ns
-                .map_or(start.saturating_add(REVEAL_NS), |skip| {
-                    skip.min(start.saturating_add(REVEAL_NS))
-                }),
-        )
+        let reveal = self.start_ns?.saturating_add(self.reveal_ns());
+        Some(self.skip_ns.map_or(reveal, |skip| skip.min(reveal)))
     }
 
     /// Whether the menu's music may start: from the impact, or once skipped.
     pub fn music_due(&self, now_ns: u64) -> bool {
         self.start_ns
-            .is_some_and(|start| self.skip_ns.is_some() || now_ns >= start + IMPACT_NS)
+            .is_some_and(|start| self.skip_ns.is_some() || now_ns >= start + self.reveal_ns())
     }
 
     /// What the draw thread shows at `now_ns`; `None` once over.
@@ -160,6 +149,7 @@ impl Intro {
             .skip_ns
             .map_or(0.0, |skip| crate::anim::progress(skip, now_ns, SKIP_NS));
         Some(IntroSnapshot {
+            kind: self.kind,
             elapsed_ns,
             exit,
             skipped: self.skip_ns.is_some(),
@@ -170,6 +160,7 @@ impl Intro {
 /// The intro at one moment, for the draw thread.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IntroSnapshot {
+    pub kind: IntroKind,
     /// Since the start.
     pub elapsed_ns: u64,
     /// How far the fade-out after a skip is, 0 ..= 1.
@@ -179,479 +170,403 @@ pub struct IntroSnapshot {
 }
 
 impl IntroSnapshot {
-    /// Whether the menu leaves its logo to the intro.
+    /// Whether the menu leaves its logo to the intro: until it has landed and settled.
     pub fn hides_menu_logo(&self) -> bool {
-        !self.skipped
+        self.kind == IntroKind::Rifts && !self.skipped && self.elapsed_ns < HANDOVER_NS
+    }
+
+    /// Whether the menu alone fills the window, so that nothing behind it can be seen: from
+    /// the impact, once a skip has faded, or at once out of black.
+    pub fn is_opaque(&self) -> bool {
+        self.kind == IntroKind::FadeIn || self.elapsed_ns >= IMPACT_NS || self.exit >= 1.0
     }
 }
 
-/// Where one piece of the mark is and how it shows.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PiecePose {
-    /// Away from its place in the mark, as a part of the logo's size.
-    pub offset: [f32; 2],
-    /// Turn in radians.
-    pub rotation: f32,
-    /// Opacity, 0 ..= 1: the piece blinks before the gathering.
-    pub alpha: f32,
+/// How far `t` is through `length` seconds from `from`, 0 ..= 1.
+fn part(t: f32, from: f32, length: f32) -> f32 {
+    ((t - from) / length).clamp(0.0, 1.0)
 }
 
-/// The pose of piece `index` at `t` seconds since the start: dark until it appears, then
-/// flying in from its side to wait apart, blinking; from the gathering on it slides into
-/// its place by the impact.
-pub fn piece_pose(index: usize, t: f32) -> PiecePose {
-    let index = index.min(PIECES - 1);
-    let appear = appear_s(index, PIECES);
-    let fly = crate::anim::ease_out_expo(((t - appear) / FLY_S).clamp(0.0, 1.0));
-    let gather = ease_in_out_cubic((t - GATHER_S) / (IMPACT_S - GATHER_S));
-    let distance = (FLY_FROM + (APART - FLY_FROM) * fly) * (1.0 - gather);
-    let (sin, cos) = PIECE_FROM[index].to_radians().sin_cos();
-    PiecePose {
-        offset: [cos * distance, sin * distance],
-        rotation: PIECE_TURN[index] * (1.0 - fly * 0.5) * (1.0 - gather),
-        alpha: if is_lit(index, PIECES, t) { 1.0 } else { 0.0 },
-    }
-}
-
-/// The whole logo at one moment.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LogoPose {
-    /// Size relative to the menu's logo.
-    pub scale: f32,
-    /// Opacity of the disc under the mark.
-    pub disc: f32,
-    /// White over the logo.
-    pub flash: f32,
-}
-
-/// The logo at `t` seconds: big until the impact, when the disc lights up with a flash,
-/// then settling to the menu's size by the end.
-pub fn logo_pose(t: f32) -> LogoPose {
-    let settle = ease_in_out_cubic((t - IMPACT_S) / (END_S - IMPACT_S));
-    let since = t - IMPACT_S;
-    LogoPose {
-        scale: BIG_SCALE + (1.0 - BIG_SCALE) * settle,
-        disc: smoothstep(IMPACT_S - 0.05, IMPACT_S + 0.08, t),
-        flash: if since >= 0.0 {
-            IMPACT_FLASH * (1.0 - since / IMPACT_FLASH_S).max(0.0)
-        } else {
-            0.0
-        },
-    }
-}
-
-/// How hard the picture shakes at `t` seconds, and where to: an offset as a part of the
-/// logo's size. Each blip kicks it, the charge before the impact trembles it more and more,
-/// and the impact jolts it hardest; the direction is noise, the same every time.
-pub fn shake(t: f32) -> [f32; 2] {
-    let mut amount = 0.0f32;
-    for index in 0..PIECES {
-        let appear = appear_s(index, PIECES);
-        for (on, _) in FLICKER {
-            let since = t - (appear + on);
-            if since >= 0.0 {
-                amount += BLIP_SHAKE * (-since / SHAKE_DECAY_S).exp();
-            }
-        }
-    }
-    amount += CHARGE_SHAKE * charge(t);
-    let since = t - IMPACT_S;
-    if since >= 0.0 {
-        amount += IMPACT_SHAKE * (-since / IMPACT_SHAKE_DECAY_S).exp();
-    }
-    // A new direction every 1/60 s.
-    let tick = (t * 60.0).floor() as i32 as u32;
-    let angle = unit01(hash(SEED ^ tick)) * std::f32::consts::TAU;
-    [angle.cos() * amount, angle.sin() * amount]
-}
-
-/// How much the pieces split into coloured copies at `t`, 0 ..= 1: a glitch on each blip.
-pub fn split(t: f32) -> f32 {
-    let mut most = 0.0f32;
-    for index in 0..PIECES {
-        let appear = appear_s(index, PIECES);
-        for (on, _) in FLICKER {
-            let since = t - (appear + on);
-            if since >= 0.0 {
-                most = most.max((-since / SPLIT_DECAY_S).exp());
-            }
-        }
-    }
-    most + 0.6 * charge(t) * (1.0 - smoothstep(IMPACT_S, IMPACT_S + 0.1, t))
-}
-
-/// The charge before the impact, 0 ..= 1: the beams close in and the core glows.
-pub fn charge(t: f32) -> f32 {
-    if t >= IMPACT_S {
-        return 0.0;
-    }
-    smoothstep(GATHER_S, IMPACT_S, t)
-}
-
-/// The explosion on the impact.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Blast {
-    /// White over the whole window.
-    pub flash: f32,
-    /// The shock waves' progress, 0 ..= 1 (the second follows the first), and opacity.
-    pub wave: f32,
-    pub wave_alpha: f32,
-    /// The burst of triangles' progress, 0 ..= 1 (0 before the impact).
-    pub burst: f32,
-}
-
-/// The explosion at `t` seconds.
-pub fn blast(t: f32) -> Blast {
-    let since = t - IMPACT_S;
-    if since < 0.0 {
-        return Blast {
-            flash: 0.0,
-            wave: 0.0,
-            wave_alpha: 0.0,
-            burst: 0.0,
-        };
-    }
-    let wave = (since / WAVE_S).min(1.0);
-    Blast {
-        flash: BLAST_FLASH * (-since / BLAST_FLASH_S).exp(),
-        wave: crate::anim::ease_out_expo(wave),
-        wave_alpha: 1.0 - wave,
-        burst: (since / BURST_S).min(1.0),
-    }
-}
-
-/// Where burst triangle `index` flies (radians, y down), how far (a part of the logo's
-/// size at the end) and how big it is.
-pub fn burst_triangle(index: usize) -> (f32, f32, f32) {
-    let h = |k: u32| unit01(hash(SEED ^ 0xB1A5 ^ (index as u32) << 4 ^ k));
-    (
-        (index as f32 + 0.6 * h(1)) / BURST_TRIANGLES as f32 * std::f32::consts::TAU,
-        1.0 + 1.6 * h(2),
-        0.05 + 0.1 * h(3),
-    )
-}
-
-/// How much of the theme's colour the logo has at `t`, 0 ..= 1: the intro is white on
-/// black, and the colour comes in only as the black fades out, so the logo lands as the
-/// menu's.
-pub fn colour(t: f32) -> f32 {
-    smoothstep(BACKDROP_FADE_S, END_S, t)
-}
-
-/// Opacity of the black over the menu at `t` seconds.
-pub fn backdrop(t: f32) -> f32 {
-    1.0 - smoothstep(BACKDROP_FADE_S, END_S, t)
-}
-
-/// What the sound plays.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum CueKind {
-    /// A letter lights up; `rank` is its place in the order the letters appear, `step`
-    /// counts its switches on.
-    Blip { rank: u32, step: u32 },
-    /// A rising sweep lasting `length_s`, up to the impact.
-    Sweep { length_s: f32 },
-    /// The letters stand in a row.
-    Impact,
-}
-
-/// One sound at `at_s` seconds since the start.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Cue {
-    pub at_s: f32,
-    pub kind: CueKind,
-}
-
-/// The sounds of the intro of a `count`-letter title, in time order, into `out` (cleared
-/// first).
-pub fn cues(count: usize, out: &mut Vec<Cue>) {
-    out.clear();
-    for index in 0..count {
-        let rank = rank(index, count) as u32;
-        let appear = appear_s(index, count);
-        let mut step = 0;
-        for (on, _) in FLICKER {
-            out.push(Cue {
-                at_s: appear + on,
-                kind: CueKind::Blip { rank, step },
-            });
-            step += 1;
-        }
-        if let Some((_, end)) = glitch(index, count) {
-            out.push(Cue {
-                at_s: end,
-                kind: CueKind::Blip { rank, step },
-            });
-        }
-    }
-    out.push(Cue {
-        at_s: GATHER_S,
-        kind: CueKind::Sweep {
-            length_s: IMPACT_S - GATHER_S,
-        },
-    });
-    out.push(Cue {
-        at_s: IMPACT_S,
-        kind: CueKind::Impact,
-    });
-    out.sort_by(|a, b| a.at_s.total_cmp(&b.at_s));
-}
-
-/// Whether letter `index` is lit at `t`.
-fn is_lit(index: usize, count: usize, t: f32) -> bool {
-    let appear = appear_s(index, count);
-    if t < appear {
-        return false;
-    }
-    if t >= GATHER_S {
-        return true;
-    }
-    if glitch(index, count).is_some_and(|(from, to)| (from..to).contains(&t)) {
-        return false;
-    }
-    let since = t - appear;
-    FLICKER.iter().any(|&(on, off)| since >= on && since < off)
-}
-
-/// When letter `index` goes out once more, if before the gathering.
-fn glitch(index: usize, count: usize) -> Option<(f32, f32)> {
-    let from = appear_s(index, count)
-        + GLITCH_AFTER_S
-        + GLITCH_JITTER_S * unit01(hash(SEED ^ 0x9E37 ^ index as u32));
-    let to = from + GLITCH_S;
-    (to <= GATHER_S).then_some((from, to))
-}
-
-/// When letter `index` first lights up.
-fn appear_s(index: usize, count: usize) -> f32 {
-    let step = (APPEAR_SPAN_S / count.saturating_sub(1).max(1) as f32).min(MAX_APPEAR_STEP_S);
-    FIRST_APPEAR_S + rank(index, count) as f32 * step
-}
-
-/// Place of letter `index` in the shuffled order the letters appear in.
-fn rank(index: usize, count: usize) -> usize {
-    let key = |i: usize| (hash(SEED ^ i as u32), i);
-    let own = key(index);
-    (0..count).filter(|&i| key(i) < own).count()
-}
-
-/// A well-mixed 32-bit hash (lowbias32).
-fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7FEB_352D);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846C_A68B);
-    x ^= x >> 16;
-    x
-}
-
-/// `h` mapped to `0 ..= 1`.
-fn unit01(h: u32) -> f32 {
-    (h >> 8) as f32 / ((1 << 24) - 1) as f32
-}
-
-/// 0 below `from`, 1 above `to`, smooth (Hermite) in between.
-fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
-    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-/// Cubic ease-in-out; `t` is clamped to `0 ..= 1`.
 fn ease_in_out_cubic(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
     if t < 0.5 {
         4.0 * t * t * t
     } else {
-        let u = -2.0 * t + 2.0;
-        1.0 - u * u * u / 2.0
+        1.0 - (2.0 - 2.0 * t).powi(3) / 2.0
     }
+}
+
+/// The black over the menu out of black, `t` seconds in.
+pub fn fade_in_black(t: f32) -> f32 {
+    1.0 - ease_in_out_cubic(part(t, 0.0, FADE_IN_NS as f32 / 1e9))
+}
+
+/// How dark what the rifts have not opened yet is: darker with every cut.
+pub fn dim(t: f32) -> f32 {
+    let first = 0.3 * ease_in_out_cubic(part(t, 0.0, 0.25));
+    CUTS_S.iter().fold(first, |dim, &cut| {
+        dim + 0.14 * ease_out_cubic(part(t, cut, 0.12))
+    })
+}
+
+/// Where the intro puts things on a window: units of 1/1080 of its shorter side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stage {
+    /// Pixels per unit.
+    pub unit: f32,
+    /// The window in units.
+    pub size: [f32; 2],
+}
+
+impl Stage {
+    pub fn new(width: f32, height: f32) -> Stage {
+        let unit = (width.min(height) / 1080.0).max(1e-3);
+        Stage {
+            unit,
+            size: [width / unit, height / unit],
+        }
+    }
+
+    /// Places follow the width, up to a third wider than 16:9, so that on an ultrawide the
+    /// words stay near the middle.
+    fn spread(&self) -> [f32; 2] {
+        [
+            (self.size[0] / 1920.0).min(1.35),
+            (self.size[1] / 1080.0).min(1.45),
+        ]
+    }
+
+    /// The window's diagonal, in units.
+    pub fn diagonal(&self) -> f32 {
+        self.size[0].hypot(self.size[1])
+    }
+
+    /// The point of rift `index` nearest the middle, from the window's middle in units, and
+    /// the rift's direction in radians.
+    pub fn rift(&self, index: usize) -> ([f32; 2], f32) {
+        const RIFTS: [([f32; 2], f32); WORDS] = [
+            ([-330.0, 0.0], 1.95),
+            ([60.0, 190.0], -0.16),
+            ([390.0, -20.0], 1.12),
+            ([0.0, -60.0], -0.62),
+        ];
+        let ([x, y], angle) = RIFTS[index];
+        let [sx, sy] = self.spread();
+        ([x * sx, y * sy], angle)
+    }
+}
+
+/// Half the width of rift `index` at `t`, in units of `stage`: a step wider at each cut, then
+/// over the whole window at the impact.
+pub fn rift_half_width(index: usize, t: f32, stage: &Stage) -> f32 {
+    let opened = part(t, CUTS_S[index] + 0.05, 0.17);
+    if opened <= 0.0 {
+        return 0.0;
+    }
+    let steps = CUTS_S[index + 1..]
+        .iter()
+        .fold(15.0 * ease_out_cubic(opened), |width, &cut| {
+            width + 13.0 * ease_out_cubic(part(t, cut, 0.17))
+        });
+    steps + 0.59 * stage.diagonal() * ease_in_cubic(part(t, MERGE_S, IMPACT_S - MERGE_S))
+}
+
+/// How a word shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WordPose {
+    /// The word's middle from the window's, in units.
+    pub centre: [f32; 2],
+    /// Height of its capitals and its largest width, in units.
+    pub height: f32,
+    pub max_width: f32,
+    pub scale: f32,
+    pub alpha: f32,
+    /// White on arrival, 0 ..= 1: only the last word, which has colours of its own.
+    pub white: f32,
+    /// How far its accent bar has run, 0 ..= 1; the last word has none.
+    pub bar: f32,
+    /// The next cut chops it: how far its halves are apart, 0 ..= 1.
+    pub split: f32,
+    /// The last word is drawn into the logo: how far, 0 ..= 1.
+    pub drawn_in: f32,
+}
+
+/// Word `index` at `t`, or `None` while it does not show.
+pub fn word_pose(index: usize, t: f32, stage: &Stage) -> Option<WordPose> {
+    struct Place {
+        centre: [f32; 2],
+        height: f32,
+        from: f32,
+    }
+    const PLACES: [Place; WORDS] = [
+        Place {
+            centre: [-400.0, -240.0],
+            height: 120.0,
+            from: -200.0,
+        },
+        Place {
+            centre: [330.0, 180.0],
+            height: 190.0,
+            from: 260.0,
+        },
+        Place {
+            centre: [-320.0, 230.0],
+            height: 150.0,
+            from: -220.0,
+        },
+        Place {
+            centre: [0.0, 0.0],
+            height: 330.0,
+            from: 0.0,
+        },
+    ];
+    let last = index == WORDS - 1;
+    let cut = CUTS_S[index];
+    let (end, leaving) = if last {
+        (IMPACT_S - 0.17, 0.17)
+    } else {
+        (CUTS_S[index + 1] + 0.02, 0.2)
+    };
+    if t < cut || t >= end + leaving {
+        return None;
+    }
+    let left = part(t, end, leaving);
+    // Held as it was once it starts to leave.
+    let t = t.min(end);
+    let place = &PLACES[index];
+    let arrived = ease_out_quint(part(t, cut, 0.12));
+    let [sx, sy] = stage.spread();
+    let size = (stage.size[0] / 1920.0).min(1.15);
+    let from = if last { 1.9 } else { 1.25 };
+    Some(WordPose {
+        centre: [
+            place.centre[0] * sx + place.from * (1.0 - arrived),
+            place.centre[1] * sy,
+        ],
+        height: place.height * size.max(0.8),
+        max_width: if last {
+            (1720.0 * size).min(stage.size[0] * 0.9)
+        } else {
+            1050.0 * size
+        },
+        scale: (from + (1.0 - from) * arrived) * (1.0 + 0.035 * part(t, cut, 0.74)),
+        alpha: part(t, cut, 0.045),
+        white: if last { 1.0 - part(t, cut, 0.15) } else { 0.0 },
+        bar: if last {
+            0.0
+        } else {
+            ease_out_cubic(part(t, cut + 0.04, 0.18))
+        },
+        split: if last { 0.0 } else { left },
+        drawn_in: if last { left } else { 0.0 },
+    })
+}
+
+/// The landing logo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LogoPose {
+    /// Of the menu's logo.
+    pub scale: f32,
+    pub alpha: f32,
+}
+
+/// The logo at `t`: falling in just before the impact, squashed by it, then settling.
+pub fn logo_pose(t: f32) -> LogoPose {
+    const FALL_S: f32 = 0.11;
+    if t < IMPACT_S {
+        let q = part(t, IMPACT_S - FALL_S, FALL_S);
+        LogoPose {
+            scale: 3.2 + (0.93 - 3.2) * ease_in_cubic(q),
+            alpha: q,
+        }
+    } else {
+        let e = t - IMPACT_S;
+        LogoPose {
+            scale: 1.0 - 0.07 * (-9.0 * e).exp() * (26.0 * e).cos(),
+            alpha: 1.0,
+        }
+    }
+}
+
+/// Offset of the whole picture in units: a jolt at every cut, the strongest at the impact.
+pub fn shake(t: f32) -> [f32; 2] {
+    let mut offset = [0.0; 2];
+    let jolts = [
+        (CUTS_S[0], 7.0, 0.2),
+        (CUTS_S[1], 11.0, 0.2),
+        (CUTS_S[2], 15.0, 0.2),
+        (CUTS_S[3], 19.0, 0.2),
+        (IMPACT_S, 32.0, 0.46),
+    ];
+    for (at, strength, length) in jolts {
+        let e = t - at;
+        if (0.0..length).contains(&e) {
+            let k = strength * (1.0 - e / length).powi(2);
+            offset[0] += (e * 110.0).sin() * k;
+            offset[1] += (e * 145.0).cos() * k;
+        }
+    }
+    offset
+}
+
+/// White over everything: a blink at every cut, brighter each time, and the impact's flash.
+pub fn flash(t: f32) -> f32 {
+    let mut white = 0.0f32;
+    for (index, &cut) in CUTS_S.iter().enumerate() {
+        if t >= cut + 0.025 {
+            white += (0.16 + 0.07 * index as f32) * (1.0 - part(t, cut + 0.025, 0.11));
+        }
+    }
+    if t >= IMPACT_S {
+        white += 0.8 * (1.0 - part(t, IMPACT_S, 0.22));
+    }
+    white.min(1.0)
+}
+
+/// How many triangles the impact throws.
+pub const BURST_TRIANGLES: usize = 40;
+
+/// Triangle `index` of the burst: its direction in radians, how far it flies and its side,
+/// both in units, and its turn in radians.
+pub fn burst_triangle(index: usize) -> (f32, f32, f32, f32) {
+    // The golden angle spreads them evenly without a pattern showing.
+    let angle = index as f32 * 2.399_963;
+    let vary = |step: usize| (index * step % 17) as f32 / 16.0;
+    (
+        angle,
+        880.0 * (0.3 + vary(7)),
+        10.0 + 26.0 * vary(5),
+        8.0 * (vary(11) - 0.5),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const MS: u64 = 1_000_000;
+    const S: u64 = 1_000_000_000;
+
+    fn wide() -> Stage {
+        Stage::new(1920.0, 1080.0)
+    }
 
     #[test]
-    fn letters_appear_in_a_shuffled_order_each_once() {
-        for count in 1..=8 {
-            let mut ranks: Vec<usize> = (0..count).map(|i| rank(i, count)).collect();
-            ranks.sort_unstable();
-            assert_eq!(ranks, (0..count).collect::<Vec<_>>(), "{count}");
+    fn every_cut_brings_its_word_and_the_next_one_takes_it() {
+        let stage = wide();
+        for (index, cut) in CUTS_S.into_iter().enumerate() {
+            assert_eq!(word_pose(index, cut - 0.001, &stage), None);
+            let shown = word_pose(index, cut + 0.2, &stage).expect("shown");
+            assert_eq!((shown.alpha, shown.split, shown.drawn_in), (1.0, 0.0, 0.0));
         }
-        // Not left to right for the four letters of "SLAM".
-        let order: Vec<usize> = (0..4).map(|i| rank(i, 4)).collect();
-        assert_ne!(order, vec![0, 1, 2, 3]);
-        assert_ne!(order, vec![3, 2, 1, 0]);
+        let chopped = word_pose(0, CUTS_S[1] + 0.1, &stage).expect("in halves");
+        assert!(chopped.split > 0.0);
+        assert_eq!(word_pose(0, CUTS_S[1] + 0.25, &stage), None);
+        let drawn = word_pose(3, IMPACT_S - 0.05, &stage).expect("on its way");
+        assert!(drawn.drawn_in > 0.5 && drawn.split == 0.0);
+        assert_eq!(word_pose(3, IMPACT_S, &stage), None);
     }
 
     #[test]
-    fn letters_are_dark_before_appearing_and_blink_after() {
-        for i in 0..4 {
-            let appear = appear_s(i, 4);
-            assert!(appear >= FIRST_APPEAR_S);
-            assert!(appear <= FIRST_APPEAR_S + APPEAR_SPAN_S);
-            assert!(!is_lit(i, 4, appear - 0.001));
-            assert!(is_lit(i, 4, appear + 0.01));
-            // The first gap of the flicker.
-            assert!(!is_lit(i, 4, appear + 0.07));
-            assert!(is_lit(i, 4, appear + 0.12));
-        }
-        // Black at the start, every letter lit from the gathering on.
-        assert!((0..4).all(|i| !is_lit(i, 4, 0.0)));
-        for t in [GATHER_S, IMPACT_S, END_S] {
-            assert!((0..4).all(|i| is_lit(i, 4, t)));
-        }
-    }
-
-    #[test]
-    fn pieces_fly_in_wait_apart_and_gather_by_the_impact() {
-        for i in 0..PIECES {
-            let appear = appear_s(i, PIECES);
-            let far = piece_pose(i, appear);
-            let apart = piece_pose(i, appear + FLY_S);
-            let length = |p: PiecePose| p.offset[0].hypot(p.offset[1]);
-            assert!((length(far) - FLY_FROM).abs() < 1e-3, "{i}");
-            assert!((length(apart) - APART).abs() < 0.01, "{i}");
-            let whole = piece_pose(i, IMPACT_S);
-            assert!(length(whole) < 1e-6 && whole.rotation.abs() < 1e-6);
-            assert_eq!(whole.alpha, 1.0);
-            assert_eq!(piece_pose(i, 0.0).alpha, 0.0);
-        }
-    }
-
-    #[test]
-    fn the_picture_shakes_on_blips_and_hardest_on_the_impact() {
-        let length = |v: [f32; 2]| v[0].hypot(v[1]);
-        assert_eq!(length(shake(0.0)), 0.0);
-        let first = appear_s((0..PIECES).find(|&i| rank(i, PIECES) == 0).unwrap(), PIECES);
-        assert!(length(shake(first + 0.01)) > 0.01);
-        assert!(length(shake(IMPACT_S + 0.01)) > length(shake(first + 0.01)));
-        assert!(length(shake(END_S)) < 0.01);
-        assert!(split(first + 0.001) > 0.9);
-        assert!(charge(1.8) > 0.0 && charge(IMPACT_S) == 0.0);
-        assert_eq!(blast(1.0).flash, 0.0);
-        let boom = blast(IMPACT_S + 0.01);
-        assert!(boom.flash > 0.5 && boom.wave_alpha > 0.9);
-        assert!(blast(END_S).burst > 0.99);
-        assert_eq!(colour(IMPACT_S), 0.0);
-        assert_eq!(colour(END_S), 1.0);
-    }
-
-    #[test]
-    fn the_logo_lights_up_on_the_impact_and_settles_to_the_menu() {
-        assert_eq!(logo_pose(1.0).disc, 0.0);
-        assert_eq!(logo_pose(1.0).scale, BIG_SCALE);
-        let impact = logo_pose(IMPACT_S + 0.1);
-        assert_eq!(impact.disc, 1.0);
-        assert!(impact.flash > 0.0);
-        let end = logo_pose(END_S);
-        assert_eq!((end.scale, end.flash), (1.0, 0.0));
-    }
-
-    #[test]
-    fn backdrop_is_black_until_it_fades_out_at_the_end() {
-        assert_eq!(backdrop(0.0), 1.0);
-        assert_eq!(backdrop(IMPACT_S), 1.0);
-        assert!(backdrop(2.4) > 0.0 && backdrop(2.4) < 1.0);
-        assert_eq!(backdrop(END_S), 0.0);
-    }
-
-    #[test]
-    fn cues_follow_the_blinks_then_sweep_and_impact() {
-        let mut out = Vec::new();
-        cues(4, &mut out);
-        assert!(out.windows(2).all(|w| w[0].at_s <= w[1].at_s));
-        // Each blip is a letter lighting up.
-        for cue in &out {
-            if let CueKind::Blip { rank: r, .. } = cue.kind {
-                let index = (0..4).find(|&i| rank(i, 4) as u32 == r).unwrap();
-                assert!(!is_lit(index, 4, cue.at_s - 0.001), "{cue:?}");
-                assert!(is_lit(index, 4, cue.at_s + 0.001), "{cue:?}");
+    fn the_rifts_widen_with_every_word_and_end_over_the_whole_window() {
+        for (w, h) in [
+            (1920.0, 1080.0),
+            (3840.0, 1080.0),
+            (1440.0, 1080.0),
+            (1080.0, 1920.0),
+        ] {
+            let stage = Stage::new(w, h);
+            assert_eq!(rift_half_width(1, CUTS_S[1], &stage), 0.0);
+            let mut before = 0.0;
+            for cut in CUTS_S {
+                let now = rift_half_width(0, cut + 0.3, &stage);
+                assert!(now > before);
+                before = now;
             }
+            // Together they hide what was behind before the flash.
+            let widest = (0..WORDS)
+                .map(|i| rift_half_width(i, IMPACT_S, &stage))
+                .fold(0.0, f32::max);
+            assert!(widest > stage.diagonal() / 2.0);
         }
-        let blips = out
-            .iter()
-            .filter(|c| matches!(c.kind, CueKind::Blip { .. }))
-            .count();
-        assert!(blips >= 4 * FLICKER.len());
-        assert_eq!(
-            out[out.len() - 2],
-            Cue {
-                at_s: GATHER_S,
-                kind: CueKind::Sweep {
-                    length_s: IMPACT_S - GATHER_S
-                }
-            }
-        );
-        assert_eq!(
-            out.last(),
-            Some(&Cue {
-                at_s: IMPACT_S,
-                kind: CueKind::Impact
-            })
-        );
-        // The same every time.
-        let mut again = Vec::new();
-        cues(4, &mut again);
-        assert_eq!(out, again);
     }
 
     #[test]
-    fn intro_runs_from_the_first_tick_to_its_length() {
-        let mut intro = Intro::new();
-        assert!(!intro.is_done(5 * LENGTH_NS));
-        assert!(!intro.music_due(5 * LENGTH_NS));
-        intro.start(1_000 * MS);
-        intro.start(1_500 * MS);
-        let snap = intro.snapshot(1_500 * MS).unwrap();
-        assert_eq!(snap.elapsed_ns, 500 * MS);
-        assert_eq!(snap.exit, 0.0);
-        assert!(snap.hides_menu_logo());
-        assert!(!intro.music_due(1_000 * MS + IMPACT_NS - 1));
-        assert!(intro.music_due(1_000 * MS + IMPACT_NS));
-        assert!(!intro.is_done(1_000 * MS + LENGTH_NS - 1));
-        assert!(intro.is_done(1_000 * MS + LENGTH_NS));
-        assert_eq!(intro.snapshot(1_000 * MS + LENGTH_NS), None);
+    fn places_stay_near_the_middle_of_an_ultrawide_and_inside_a_narrow_window() {
+        let ultra = Stage::new(3840.0, 1080.0);
+        let word = word_pose(1, CUTS_S[1] + 0.3, &ultra).unwrap();
+        assert!(word.centre[0] < 330.0 * 1.36);
+        let tall = Stage::new(1080.0, 1920.0);
+        let last = word_pose(3, CUTS_S[3] + 0.3, &tall).unwrap();
+        assert!(last.max_width <= 1080.0 * 0.9);
     }
 
     #[test]
-    fn skip_fades_out_and_hands_the_logo_back() {
-        let mut intro = Intro::new();
+    fn the_times_agree() {
+        assert_eq!((IMPACT_NS as f64 / 1e9) as f32, IMPACT_S);
+        let ordered = [
+            CUTS_S[0], CUTS_S[1], CUTS_S[2], CUTS_S[3], MERGE_S, IMPACT_S,
+        ];
+        assert!(ordered.is_sorted());
+        const { assert!(IMPACT_NS < HANDOVER_NS && HANDOVER_NS < LENGTH_NS) };
+    }
+
+    #[test]
+    fn it_darkens_step_by_step_and_never_fully() {
+        let steps: Vec<f32> = [0.0, 0.3, 0.8, 1.25, 1.7, 2.2].map(dim).to_vec();
+        assert!(steps.is_sorted() && steps[0] == 0.0);
+        assert!(*steps.last().unwrap() < 0.9);
+    }
+
+    #[test]
+    fn the_logo_settles_at_its_own_size() {
+        assert_eq!(logo_pose(IMPACT_S - 0.2).alpha, 0.0);
+        assert!(logo_pose(IMPACT_S).scale < 1.0);
+        let settled = logo_pose(HANDOVER_NS as f32 / 1e9);
+        assert!((settled.scale - 1.0).abs() < 0.002 && settled.alpha == 1.0);
+        assert_eq!(shake(3.5), [0.0; 2]);
+        assert_eq!(flash(3.5), 0.0);
+    }
+
+    #[test]
+    fn a_skip_fades_and_ends() {
+        let mut intro = Intro::new(IntroKind::Rifts);
         intro.skip(0);
-        assert!(!intro.is_skipped());
-        intro.start(0);
-        intro.skip(300 * MS);
-        assert!(intro.music_due(300 * MS));
-        let snap = intro.snapshot(400 * MS).unwrap();
-        assert!((snap.exit - 0.5).abs() < 1e-6);
-        assert!(!snap.hides_menu_logo());
-        // A second skip does not restart the fade.
-        intro.skip(450 * MS);
-        assert!(intro.is_done(500 * MS));
-        // Skipping a finished intro does nothing.
-        let mut over = Intro::new();
-        over.start(0);
-        over.skip(LENGTH_NS);
-        assert!(!over.is_skipped());
+        assert!(!intro.is_skipped(), "nothing to skip before the start");
+        intro.start(S);
+        intro.start(2 * S);
+        assert!(!intro.music_due(S));
+        intro.skip(S + 100);
+        assert!(intro.music_due(S + 100));
+        assert_eq!(intro.reveal_at(), Some(S + 100));
+        let half = intro.snapshot(S + 100 + SKIP_NS / 2).unwrap();
+        assert!((half.exit - 0.5).abs() < 1e-3 && !half.hides_menu_logo());
+        assert_eq!(intro.snapshot(S + 100 + SKIP_NS), None);
     }
 
     #[test]
-    fn the_menu_is_revealed_when_the_black_starts_to_fade_or_at_a_skip() {
-        let mut intro = Intro::new();
-        assert_eq!(intro.reveal_at(), None);
-        intro.start(1_000);
-        assert_eq!(intro.reveal_at(), Some(1_000 + REVEAL_NS));
-        // The black starts fading exactly then.
-        assert!(backdrop(REVEAL_NS as f32 / 1e9 - 0.001) >= 1.0 - 1e-6);
-        assert!(backdrop(REVEAL_NS as f32 / 1e9 + 0.05) < 1.0);
-        // A skip reveals at once, and a late one does not push it later.
-        intro.skip(1_000 + 300 * MS);
-        assert_eq!(intro.reveal_at(), Some(1_000 + 300 * MS));
-        let mut late = Intro::new();
-        late.start(0);
-        late.skip(REVEAL_NS + 50 * MS);
-        assert_eq!(late.reveal_at(), Some(REVEAL_NS));
+    fn the_menu_gets_its_logo_back_once_it_has_landed() {
+        let mut intro = Intro::new(IntroKind::Rifts);
+        assert!(intro.snapshot(5).unwrap().hides_menu_logo());
+        intro.start(0);
+        assert!(!intro.snapshot(IMPACT_NS - 1).unwrap().is_opaque());
+        let landed = intro.snapshot(IMPACT_NS).unwrap();
+        assert!(landed.is_opaque() && landed.hides_menu_logo());
+        assert!(!intro.snapshot(HANDOVER_NS).unwrap().hides_menu_logo());
+        assert!(intro.is_done(LENGTH_NS));
+    }
+
+    #[test]
+    fn off_it_comes_out_of_black_in_a_second() {
+        let mut intro = Intro::new(IntroKind::FadeIn);
+        assert!(!intro.music_due(0));
+        intro.start(0);
+        assert!(intro.music_due(0));
+        assert_eq!(intro.reveal_at(), Some(0));
+        intro.skip(10);
+        assert!(!intro.is_skipped());
+        let snapshot = intro.snapshot(0).unwrap();
+        assert!(snapshot.is_opaque() && !snapshot.hides_menu_logo());
+        assert_eq!(fade_in_black(0.0), 1.0);
+        assert_eq!(fade_in_black(1.0), 0.0);
+        assert_eq!(intro.snapshot(FADE_IN_NS), None);
     }
 }

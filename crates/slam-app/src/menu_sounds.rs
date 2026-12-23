@@ -308,6 +308,21 @@ impl MenuSound {
     }
 }
 
+/// The startup intro's recordings at `rate` Hz, in stereo: its cuts and impact, and its voice
+/// (ADR-0256, `tools/intro-sounds`). Both start with the intro. Decodes: call it off the hot
+/// paths.
+pub fn load_intro(voice: bool, rate: u32) -> [Result<Option<Sample>, SampleError>; 2] {
+    let load = |bytes: &[u8]| Sample::load(bytes, Some("ogg"), rate, 2).map(Some);
+    [
+        load(include_bytes!("../../../assets/intro/effects.ogg")),
+        if voice {
+            load(include_bytes!("../../../assets/intro/voice.ogg"))
+        } else {
+            Ok(None)
+        },
+    ]
+}
+
 /// SLAM's own sound for `sound` at `rate` Hz, in stereo. Decodes: call it off the hot paths.
 pub fn load(sound: MenuSound, rate: u32) -> Result<Sample, SampleError> {
     let sample = Sample::load(sound.file(), Some("ogg"), rate, 2)?;

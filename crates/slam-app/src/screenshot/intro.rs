@@ -14,10 +14,10 @@ use slam_render::textures::Textures;
 use slam_render::{Color, Device, Extent, TextureFormat, shaders};
 use slam_text::{FontRegistry, GlyphAtlasConfig, GlyphCache, glyph_atlas};
 use slam_ui::i18n::Localizer;
-use slam_ui::intro::{IntroSnapshot, IntroView};
+use slam_ui::intro::{IntroFrame, IntroKind, IntroSnapshot, IntroView};
 use slam_ui::menu::{MainMenu, MenuLabels, MenuLayout, MenuView};
 use slam_ui::screen::Pose;
-use slam_ui::theme::Theme;
+use slam_ui::theme::{ColourScheme, Theme};
 
 use super::{Frame, LOAD_TIMEOUT, REFERENCE_RENDERER};
 use crate::panel_layers::PanelLayer;
@@ -25,17 +25,18 @@ use crate::panel_layers::PanelLayer;
 pub(crate) type Gl = GlDevice<SdlGlSurface>;
 
 /// Draws the intro over the menu at each of `times_ms` since its start, on a
-/// `size` window, in English. Opens SDL video: one call at a time in a process, on its
+/// `size` window, in English and in the colours of `scheme`. Opens SDL video: one call at a time in a process, on its
 /// main thread. `any_renderer` as in [`super::Shots`].
 pub fn render_intro(
     times_ms: &[u64],
     size: (u32, u32),
+    scheme: ColourScheme,
     any_renderer: bool,
 ) -> Result<Vec<Frame>, String> {
     let times = times_ms.to_vec();
     let extent = Extent::new(size.0, size.1);
     with_headless_gl(size, move |device| {
-        draw_on(device, &times, extent, any_renderer)
+        draw_on(device, &times, extent, scheme, any_renderer)
     })
 }
 
@@ -141,6 +142,7 @@ fn draw_on(
     device: &mut Gl,
     times: &[u64],
     size: Extent,
+    scheme: ColourScheme,
     any_renderer: bool,
 ) -> Result<Vec<Frame>, String> {
     let driver = device.driver_info();
@@ -149,7 +151,7 @@ fn draw_on(
             "the references are drawn on {REFERENCE_RENDERER}, not {driver}"
         ));
     }
-    let theme = Theme::default();
+    let theme = Theme::new(scheme, 1.0);
     let registry = Arc::new(FontRegistry::with_builtin());
     let localizer = Localizer::builtin().map_err(|e| e.to_string())?;
     let text = |key: &str| localizer.format(key, None).into_owned();
@@ -172,7 +174,7 @@ fn draw_on(
         )
         .map_err(|e| e.to_string())?,
         menu: MenuView::new(Arc::clone(&registry), theme, &labels),
-        intro: IntroView::new(theme),
+        intro: IntroView::new(&registry, theme),
         shapes: ShapeBatch::with_capacity(64),
         text: SpriteBatch::with_capacity(64),
         outlines: SpriteBatch::with_capacity(64),
@@ -182,6 +184,7 @@ fn draw_on(
         .iter()
         .map(|&ms| {
             let snapshot = IntroSnapshot {
+                kind: IntroKind::Rifts,
                 elapsed_ns: ms * 1_000_000,
                 exit: 0.0,
                 skipped: false,
@@ -367,12 +370,17 @@ fn draw_frame(
     let menu = (views.shapes.len() as u32, views.text.len() as u32);
     views.intro.push(
         &mut views.shapes,
-        width,
-        height,
+        &mut views.text,
+        &mut views.glyphs,
         snapshot,
-        gpu.white,
-        gpu.logo.as_ref(),
-        None,
+        &IntroFrame {
+            width,
+            height,
+            white: gpu.white,
+            art: gpu.logo.as_ref(),
+            logo: None,
+            over_desktop: false,
+        },
     );
     for renderer in [&mut gpu.shapes, &mut gpu.text, &mut gpu.outlines] {
         renderer.begin_frame();

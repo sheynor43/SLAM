@@ -481,6 +481,7 @@ settings-input-high-precision-warning =
 settings-input-sensitivity-hint = Enable high precision mouse to adjust sensitivity
 settings-layout-language = Language
 settings-general-intro = Startup intro
+settings-general-intro-voice = Intro voice
 settings-general-colour-scheme = Colour scheme
 settings-general-volume-overlay = Volume overlay
 settings-general-volume-overlay-rings = Rings

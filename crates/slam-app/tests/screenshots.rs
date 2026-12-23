@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use slam_app::play::scene::PlaySettings;
 use slam_app::screenshot::check::{self, Checker};
 use slam_app::screenshot::{DEFAULT_SIZE, Shots, render, render_intro};
+use slam_ui::theme::ColourScheme;
 
 /// One beatmap and skin, shot at several times.
 struct Case {
@@ -32,9 +33,9 @@ const CASES: &[Case] = &[Case {
     times: &[900.0, 1700.0, 3900.0, 6450.0],
 }];
 
-/// The startup intro over the menu (ADR-0114), in milliseconds since its start: black,
-/// letters blinking in outline, drifting, gathered, on the impact, flying in, landed.
-const INTRO_TIMES: &[u64] = &[100, 700, 1_200, 1_800, 2_000, 2_300, 2_599];
+/// The startup intro over the menu (ADR-0256), in milliseconds since its start: before the
+/// first cut, each of the four words, the rifts merging, the impact, the landed logo.
+const INTRO_TIMES: &[u64] = &[200, 550, 1_050, 1_500, 2_100, 2_460, 2_640, 3_100];
 
 fn data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/screenshots")
@@ -106,8 +107,8 @@ fn skins_draw_as_the_references() {
     };
     let (plain, bright) = (gamma(1.0), gamma(2.0));
     assert!(bright > plain * 1.3, "gamma 2: {bright} against {plain}");
-    let frames =
-        render_intro(INTRO_TIMES, DEFAULT_SIZE, false).unwrap_or_else(|e| panic!("intro: {e}"));
+    let frames = render_intro(INTRO_TIMES, DEFAULT_SIZE, ColourScheme::default(), false)
+        .unwrap_or_else(|e| panic!("intro: {e}"));
     for (frame, ms) in frames.iter().zip(INTRO_TIMES) {
         checker.check(&format!("intro-{ms}"), frame);
     }
