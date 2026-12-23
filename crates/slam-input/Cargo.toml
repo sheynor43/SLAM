@@ -18,6 +18,12 @@ sdl3-sys.workspace = true
 [target.'cfg(any(target_os = "linux", all(windows, target_env = "msvc")))'.dependencies]
 sdl3-sys = { workspace = true, features = ["build-from-source-static", "no-default-subsystems", "sdl-video", "sdl-dialog"] }
 
+# The intro's see-through surface (ADR-0256).
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client.workspace = true
+wayland-backend.workspace = true
+wayland-protocols-wlr.workspace = true
+
 # Windows GNU (the cross clippy check from Linux, which has no C cross compiler): link
 # against an SDL3 found by pkg-config, else by name.
 [target.'cfg(all(windows, not(target_env = "msvc")))'.dependencies]

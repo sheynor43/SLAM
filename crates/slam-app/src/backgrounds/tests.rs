@@ -128,6 +128,24 @@ fn asks_once_the_selection_settles() {
 }
 
 #[test]
+fn a_hurried_picker_asks_at_once_and_is_settled_when_the_picture_shows() {
+    let mut rig = Rig::new();
+    let handle = handles(&mut requests(), 1)[0];
+    assert!(!rig.picker.is_settled(), "nothing was looked at yet");
+    rig.picker.set_hurried(true);
+    rig.tick(0, None);
+    assert!(rig.picker.is_settled(), "no beatmap: the default shows");
+    rig.tick(1, Some((0, 0)));
+    assert_eq!(rig.sent().0, [(1, 0, 0)]);
+    assert!(!rig.picker.is_settled(), "being loaded");
+    rig.reply(1, Some(handle));
+    rig.tick(2, Some((0, 0)));
+    assert!(!rig.picker.is_settled(), "not on screen yet");
+    rig.shown.store(1, Ordering::Release);
+    assert!(rig.picker.is_settled());
+}
+
+#[test]
 fn difficulties_sharing_a_background_do_not_reload_it() {
     let mut rig = Rig::new();
     rig.tick(0, Some((0, 0)));

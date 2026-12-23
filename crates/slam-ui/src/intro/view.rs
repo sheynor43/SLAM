@@ -141,7 +141,7 @@ impl IntroView {
                 shapes,
                 frame,
                 faded(self.theme.intro_backdrop, black),
-                Blend::Alpha,
+                Blend::Over,
             );
             return;
         }
@@ -172,7 +172,7 @@ impl IntroView {
         self.push_blast(shapes, frame, &screen, t, fade);
         let white = flash(t) * fade;
         if white > 0.0 {
-            whole(shapes, frame, faded(Color::WHITE, white), Blend::Alpha);
+            whole(shapes, frame, faded(Color::WHITE, white), Blend::Over);
         }
     }
 
@@ -231,7 +231,7 @@ impl IntroView {
             count *= 2;
         }
         let covers = [
-            (Some(faded(self.theme.intro_backdrop, fade)), Blend::Alpha),
+            (Some(faded(self.theme.intro_backdrop, fade)), Blend::Over),
             // Then the desktop comes through the black, but for the dimming.
             (
                 frame
@@ -425,7 +425,7 @@ impl IntroView {
                 pieces(quad, &mut |quad| {
                     text.push_quad_colours(
                         region.texture,
-                        Blend::Alpha,
+                        Blend::Over,
                         quad.map(|c| c.at),
                         quad.map(|c| c.uv),
                         quad.map(|c| mix(colours[0], colours[1], c.shade.clamp(0.0, 1.0))),
@@ -446,7 +446,7 @@ impl IntroView {
                 shapes.push_quad_colours(
                     frame.white.texture,
                     frame.white.uv,
-                    Blend::Alpha,
+                    Blend::Over,
                     quad.map(|c| c.at),
                     [colour; 4],
                 );
@@ -491,7 +491,7 @@ impl IntroView {
                 0.0,
                 colours,
                 pose.alpha,
-                Blend::Alpha,
+                Blend::Over,
             );
         }
     }
@@ -550,6 +550,7 @@ impl IntroView {
             sprite.origin = [side / 2.0, side / 2.0];
             sprite.rotation = angle + turn * q;
             sprite.colour = faded(palette[index % palette.len()], (1.0 - q) * fade);
+            sprite.blend = Blend::Over;
             shapes.push(&sprite);
         }
     }
@@ -626,7 +627,7 @@ fn line(
             shapes.push_quad_colours(
                 white.texture,
                 white.uv,
-                Blend::Alpha,
+                Blend::Over,
                 [off(a, from), off(b, from), off(b, to), off(a, to)],
                 [inner, inner, outer, outer],
             );

@@ -6,11 +6,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use sdl3_sys::events::{
     SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED, SDL_EVENT_DISPLAY_FIRST, SDL_EVENT_DISPLAY_LAST,
     SDL_EVENT_DROP_FILE, SDL_EVENT_KEY_DOWN, SDL_EVENT_MOUSE_MOTION, SDL_EVENT_QUIT,
-    SDL_EVENT_WINDOW_DISPLAY_CHANGED, SDL_EVENT_WINDOW_ENTER_FULLSCREEN,
-    SDL_EVENT_WINDOW_FOCUS_GAINED, SDL_EVENT_WINDOW_FOCUS_LOST, SDL_EVENT_WINDOW_LEAVE_FULLSCREEN,
-    SDL_EVENT_WINDOW_MOUSE_ENTER, SDL_EVENT_WINDOW_MOUSE_LEAVE, SDL_EVENT_WINDOW_MOVED,
-    SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, SDL_EVENT_WINDOW_RESIZED, SDL_Event, SDL_EventType,
-    SDL_HasEvents, SDL_PushEvent, SDL_QuitEvent, SDL_RegisterEvents, SDL_UserEvent, SDL_WaitEvent,
+    SDL_EVENT_WINDOW_DISPLAY_CHANGED, SDL_EVENT_WINDOW_ENTER_FULLSCREEN, SDL_EVENT_WINDOW_FIRST,
+    SDL_EVENT_WINDOW_FOCUS_GAINED, SDL_EVENT_WINDOW_FOCUS_LOST, SDL_EVENT_WINDOW_LAST,
+    SDL_EVENT_WINDOW_LEAVE_FULLSCREEN, SDL_EVENT_WINDOW_MOUSE_ENTER, SDL_EVENT_WINDOW_MOUSE_LEAVE,
+    SDL_EVENT_WINDOW_MOVED, SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, SDL_EVENT_WINDOW_RESIZED,
+    SDL_Event, SDL_EventType, SDL_HasEvents, SDL_PushEvent, SDL_QuitEvent, SDL_RegisterEvents,
+    SDL_UserEvent, SDL_WaitEvent, SDL_WaitEventTimeout,
 };
 use sdl3_sys::hints::{
     SDL_HINT_INVALID_PARAM_CHECKS, SDL_HINT_MOUSE_AUTO_CAPTURE, SDL_HINT_OVERRIDE,
@@ -25,10 +26,10 @@ use sdl3_sys::mouse::{
 use sdl3_sys::timer::SDL_GetTicksNS;
 use sdl3_sys::video::{
     SDL_CreateWindow, SDL_DestroyWindow, SDL_DisplayID, SDL_GetCurrentVideoDriver,
-    SDL_GetDisplayForWindow, SDL_GetWindowBordersSize, SDL_GetWindowFlags, SDL_GetWindowPosition,
-    SDL_GetWindowSize, SDL_GetWindowSizeInPixels, SDL_RaiseWindow, SDL_RestoreWindow,
-    SDL_SetWindowFullscreen, SDL_ShowWindow, SDL_WINDOW_FULLSCREEN, SDL_WINDOW_HIDDEN,
-    SDL_WINDOW_HIGH_PIXEL_DENSITY, SDL_WINDOW_INPUT_FOCUS, SDL_WINDOW_MAXIMIZED,
+    SDL_GetDisplayForWindow, SDL_GetWindowBordersSize, SDL_GetWindowFlags, SDL_GetWindowID,
+    SDL_GetWindowPosition, SDL_GetWindowSize, SDL_GetWindowSizeInPixels, SDL_RaiseWindow,
+    SDL_RestoreWindow, SDL_SetWindowFullscreen, SDL_ShowWindow, SDL_WINDOW_FULLSCREEN,
+    SDL_WINDOW_HIDDEN, SDL_WINDOW_HIGH_PIXEL_DENSITY, SDL_WINDOW_INPUT_FOCUS, SDL_WINDOW_MAXIMIZED,
     SDL_WINDOW_MINIMIZED, SDL_WINDOW_MOUSE_FOCUS, SDL_WINDOW_OPENGL, SDL_WINDOW_RESIZABLE,
     SDL_Window, SDL_WindowFlags,
 };
@@ -44,12 +45,20 @@ use crate::mode::{
 };
 #[cfg(windows)]
 use crate::native::NativeHandle;
+use crate::overlay::{Overlay, Step};
 use crate::relative::{Change, MouseSettings, RelativeMouse};
 use crate::video_driver as choice;
 use crate::win_key::{WinKeyBlock, WinKeyHook, should_hook};
 use crate::{
     EventSink, InputCounters, InputEvent, InputKind, TickMapper, convert, convert_text, windowing,
 };
+
+/// The longest the intro's surface stays over the desktop: its wait for the menu, its length
+/// and the hand-over take under 6 s. It covers everything and holds the keyboard, so a
+/// stalled thread must not keep it there (ADR-0256).
+const OVERLAY_MAX_NS: u64 = 12_000_000_000;
+/// How often the window's thread looks after it without events.
+const OVERLAY_POLL_MS: i32 = 100;
 
 /// SDL supports a single initialisation per process at a time.
 static SDL_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -92,6 +101,11 @@ pub struct InputWindow {
     /// alive.
     size: Arc<PixelSize>,
     counters: Arc<InputCounters>,
+    /// The intro's see-through surface, while the window is hidden behind it (ADR-0256).
+    /// Dropped before the window and SDL.
+    overlay: Option<Overlay>,
+    /// The overlay left the screen before the draw thread was done with it.
+    overlay_gave_up: bool,
     /// Whether [`QuitHandle`]s may push events; cleared when the window is dropped,
     /// before `SDL_Quit`.
     alive: Arc<Mutex<bool>>,
@@ -307,7 +321,107 @@ impl InputWindow {
         Self::create_in(title, state, position, SDL_WindowFlags(0))
     }
 
+    /// Like [`InputWindow::new_opengl_in`], but the window opens unseen behind a picture over
+    /// the desktop (ADR-0256): its [`GlContext`] first draws into a see-through surface
+    /// covering the display, until [`GlContext::cover`] hands over to the window. A windowed
+    /// window, and any where there is no such surface, is shown at once.
+    pub fn new_opengl_behind_intro(
+        title: &str,
+        state: WindowState,
+        position: [f32; 2],
+    ) -> Result<Self, WindowError> {
+        let mut window = Self::create_hidden(title, state, position, SDL_WINDOW_OPENGL)?;
+        if window.wayland && state.mode != WindowMode::Windowed {
+            // SAFETY: `window` is valid and this is the thread that initialised SDL.
+            let display = unsafe { SDL_GetDisplayForWindow(window.window) };
+            let display = (display.0 != 0).then_some(display);
+            match Overlay::open(display, Arc::clone(&window.alive), window.wake_event) {
+                Ok(overlay) => {
+                    window.overlay = Some(overlay);
+                    return Ok(window);
+                }
+                Err(e) => tracing::info!("intro: inside the window: {e}"),
+            }
+        }
+        window.show()?;
+        Ok(window)
+    }
+
     fn create_in(
+        title: &str,
+        state: WindowState,
+        position: [f32; 2],
+        extra: SDL_WindowFlags,
+    ) -> Result<Self, WindowError> {
+        let mut window = Self::create_hidden(title, state, position, extra)?;
+        window.show()?;
+        Ok(window)
+    }
+
+    fn show(&mut self) -> Result<(), WindowError> {
+        // SAFETY: `window` is valid and this is the thread that initialised SDL.
+        if unsafe { SDL_ShowWindow(self.window) } {
+            Ok(())
+        } else {
+            Err(WindowError::CreateWindow(sdl_error()))
+        }
+    }
+
+    /// Does what the draw thread waits for to hand over from the overlay to the window. Past
+    /// `deadline_ns` (SDL ticks), or once the compositor has closed it, the overlay leaves
+    /// the screen and the keyboard whatever the other threads do.
+    fn apply_overlay(&mut self, deadline_ns: u64) -> Result<(), WindowError> {
+        let Some(overlay) = &mut self.overlay else {
+            return Ok(());
+        };
+        // SAFETY: SDL is initialised.
+        let late = unsafe { SDL_GetTicksNS() } >= deadline_ns;
+        if late {
+            overlay.take_off();
+        }
+        if (late || !overlay.poll()) && !self.overlay_gave_up {
+            tracing::warn!("intro: its surface is gone, showing the window");
+            self.overlay_gave_up = true;
+            self.show()?;
+        }
+        match self.overlay.as_ref().and_then(Overlay::step) {
+            Some(Step::ShowWindow) => {
+                self.show()?;
+                if let Some(overlay) = &self.overlay {
+                    overlay.window_shown();
+                }
+                self.store_scale();
+                self.store_title_bar();
+            }
+            Some(Step::Close) => self.overlay = None,
+            None => {}
+        }
+        Ok(())
+    }
+
+    /// Whether `event` is about another window than this one: the overlay's, or one already
+    /// gone whose events were still queued. Only the overlay's size matters; its keys and
+    /// buttons are the window's.
+    fn is_foreign_window_event(&self, event: &SDL_Event) -> bool {
+        // SAFETY: `type` is the common prefix of every SDL_Event variant.
+        let kind = unsafe { event.r#type };
+        if !(SDL_EVENT_WINDOW_FIRST.0..=SDL_EVENT_WINDOW_LAST.0).contains(&kind) {
+            return false;
+        }
+        // SAFETY: the event type says this is a window event; `window` is valid.
+        let (id, own) = unsafe { (event.window.windowID, SDL_GetWindowID(self.window)) };
+        if id == own {
+            return false;
+        }
+        if kind == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED.0
+            && let Some(overlay) = self.overlay.as_ref().filter(|o| o.id() == id)
+        {
+            overlay.store_size();
+        }
+        true
+    }
+
+    fn create_hidden(
         title: &str,
         state: WindowState,
         position: [f32; 2],
@@ -321,10 +435,6 @@ impl InputWindow {
         // centred on its display too.
         window.state_applied = !window.window_settings.word();
         window.apply_window_state();
-        // SAFETY: `window` is valid and this is the thread that initialised SDL.
-        if !unsafe { SDL_ShowWindow(window.window) } {
-            return Err(WindowError::CreateWindow(sdl_error()));
-        }
         Ok(window)
     }
 
@@ -439,6 +549,8 @@ impl InputWindow {
             window,
             opengl,
             size,
+            overlay: None,
+            overlay_gave_up: false,
             counters: Arc::default(),
             alive,
             cursor_hidden: Arc::default(),
@@ -493,8 +605,17 @@ impl InputWindow {
         }
         // SAFETY: `window` is valid, was created with SDL_WINDOW_OPENGL, and this is
         // the thread that initialised SDL.
-        unsafe { GlContext::create(self.window, Arc::clone(&self.size), request) }
-            .map_err(WindowError::GlContext)
+        let mut context =
+            unsafe { GlContext::create(self.window, Arc::clone(&self.size), request) }
+                .map_err(WindowError::GlContext)?;
+        if let Some(overlay) = &self.overlay
+            && let Err(e) = context.start_in(overlay.cover())
+        {
+            tracing::warn!("intro: inside the window: {e}");
+            self.overlay = None;
+            self.show()?;
+        }
+        Ok(context)
     }
 
     /// The native handle of a window created without OpenGL, for the draw thread's
@@ -1070,12 +1191,15 @@ impl InputWindow {
             self.publish_origin();
         }
         let mut event = SDL_Event::default();
+        // SAFETY: SDL is initialised.
+        let overlay_deadline_ns = unsafe { SDL_GetTicksNS() }.saturating_add(OVERLAY_MAX_NS);
         loop {
             self.apply_cursor();
             self.apply_win_key();
             self.apply_text_input();
             self.apply_mouse();
             self.apply_window_state();
+            self.apply_overlay(overlay_deadline_ns)?;
             // One list for a burst: a display plugged in sends several events at once.
             // SAFETY: SDL is initialised on this thread.
             if self.displays_changed
@@ -1087,8 +1211,14 @@ impl InputWindow {
                 // the window to another display or sending a window event.
                 self.publish_origin();
             }
+            if self.overlay.is_some() {
+                // Looks at the overlay now and then, whatever the OS sends.
+                // SAFETY: as below.
+                if !unsafe { SDL_WaitEventTimeout(&mut event, OVERLAY_POLL_MS) } {
+                    continue;
+                }
             // SAFETY: SDL is initialised on this thread; `event` is a valid out pointer.
-            if !unsafe { SDL_WaitEvent(&mut event) } {
+            } else if !unsafe { SDL_WaitEvent(&mut event) } {
                 return Err(WindowError::WaitEvent(sdl_error()));
             }
             self.counters.record_poll();
@@ -1117,6 +1247,9 @@ impl InputWindow {
                         SDL_RaiseWindow(self.window);
                     }
                 }
+                continue;
+            }
+            if self.is_foreign_window_event(&event) {
                 continue;
             }
             // SAFETY: `type` is the common prefix of every SDL_Event variant.
@@ -1246,7 +1379,10 @@ impl Drop for InputWindow {
         if Arc::get_mut(&mut self.size).is_none() {
             // A GlContext (possibly current on the draw thread) or a native handle (a
             // swapchain) still points at the window: leak the window and SDL rather
-            // than destroy them under it.
+            // than destroy them under it, but leave nothing over the desktop.
+            if let Some(overlay) = self.overlay.take() {
+                overlay.abandon();
+            }
             return;
         }
         // Leave the OS cursor where the game's was, as osu-framework's `Window.Exited`.
@@ -1257,6 +1393,7 @@ impl Drop for InputWindow {
         if self.dialog_event != 0 {
             unsafe { dialog::fail_queued(self.dialog_event) };
         }
+        self.overlay = None;
         // SAFETY: `window` was created by `new` and is destroyed exactly once, on the
         // thread that owns SDL.
         unsafe {

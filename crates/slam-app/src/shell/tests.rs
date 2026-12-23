@@ -122,6 +122,60 @@ fn intro_waits_for_the_first_shown_frame() {
 }
 
 #[test]
+fn the_intro_waits_for_the_menus_background_but_not_for_long() {
+    let start = |known: bool| {
+        let (producer, link) = crate::songs::link();
+        let mut s = state()
+            .with_songs(link)
+            .with_intro(IntroKind::Rifts, Arc::new(AtomicBool::new(true)));
+        let mut snap = ShellSnapshot::default();
+        s.tick(1_000, &[], &mut snap);
+        assert!(!s.wants_first_track(), "nothing to pick from yet");
+        assert!(!s.take_intro_events().started);
+        s.first_track_known = known;
+        s.tick(2_000, &[], &mut snap);
+        let started = s.take_intro_events().started;
+        s.tick(1_000 + INTRO_MAX_WAIT_NS, &[], &mut snap);
+        drop(producer);
+        (started, s.take_intro_events().started)
+    };
+    // The track is picked and its background is there; or the library takes too long.
+    assert_eq!(start(true), (true, false));
+    assert_eq!(start(false), (false, true));
+}
+
+#[test]
+fn the_first_track_is_picked_under_the_intro_and_then_plays() {
+    let mut fixture = host("intro-track", false);
+    let (mut producer, link) = crate::songs::link();
+    let mut s = state()
+        .with_songs(link)
+        .with_intro(IntroKind::Rifts, Arc::new(AtomicBool::new(true)));
+    let mut snap = ShellSnapshot::default();
+    let mut sets = songs(&[("a", &["Easy"]), ("b", &["Hard"]), ("c", &["Insane"])]);
+    for difficulty in sets.iter_mut().flat_map(|set| &mut set.difficulties) {
+        difficulty.audio = "song.mp3".into();
+    }
+    let published = crate::songs::publish(&sets, SongSelectStatus::Ready, Arc::from(""));
+    producer.push(published).unwrap();
+    s.tick(0, &[], &mut snap);
+    assert!(s.wants_first_track() && s.intro_holds_music(0));
+    fixture.host.advance(1, &mut s);
+    let shown = fixture.host.music_at;
+    assert!(shown.is_some());
+    assert_eq!(fixture.host.first_track.as_ref().map(|t| t.at), shown);
+    assert!(!s.wants_first_track(), "once only");
+    s.tick(2, &[], &mut snap);
+    s.tick(3 + slam_ui::intro::IMPACT_NS, &[], &mut snap);
+    fixture.host.advance(3 + slam_ui::intro::IMPACT_NS, &mut s);
+    assert_eq!(
+        fixture.host.music_at, shown,
+        "the track shown is the one played"
+    );
+    assert!(fixture.host.first_track.is_none());
+}
+
+#[test]
 fn a_press_skips_the_intro_without_reaching_the_menu() {
     let mut s = state().with_intro(IntroKind::Rifts, Arc::new(AtomicBool::new(true)));
     let mut snap = ShellSnapshot::default();
@@ -984,6 +1038,7 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         localizer: Arc::new(Localizer::builtin().unwrap()),
         intro_sounds: [None, None],
         intro_voices: [VoiceId::NONE; 2],
+        first_track: None,
         pause_menu: (
             crate::settings::PauseMenuStyle::Slam,
             1.0,

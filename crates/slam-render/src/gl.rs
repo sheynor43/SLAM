@@ -294,6 +294,11 @@ impl<S: GlSurface> GlDevice<S> {
         unsafe { self.gl.finish() };
     }
 
+    /// The surface drawn into. Its context must stay current on this thread.
+    pub fn surface_mut(&mut self) -> &mut S {
+        &mut self.surface
+    }
+
     /// Detaches the context from this thread and returns the surface. Resources not
     /// destroyed by then are freed with the context.
     pub fn into_surface(self) -> Result<S, DeviceError> {
@@ -372,6 +377,15 @@ impl<S: GlSurface> GlDevice<S> {
                         glow::ONE_MINUS_SRC_ALPHA,
                         glow::ONE,
                         glow::ONE,
+                    );
+                }
+                Blend::Over => {
+                    gl.enable(glow::BLEND);
+                    gl.blend_func_separate(
+                        glow::SRC_ALPHA,
+                        glow::ONE_MINUS_SRC_ALPHA,
+                        glow::ONE,
+                        glow::ONE_MINUS_SRC_ALPHA,
                     );
                 }
                 Blend::Premultiplied => {

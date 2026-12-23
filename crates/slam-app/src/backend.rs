@@ -75,6 +75,14 @@ pub trait Backend: Send + Sized + 'static {
     /// the window thread); a D3D11 swapchain goes with the device.
     fn release(device: Self::Device) -> Result<Option<Self>, DeviceError>;
 
+    /// Picks where the next frame goes while the startup intro is over the desktop
+    /// (ADR-0256); `opaque`: the frame hides everything behind it. Returns whether it is
+    /// drawn over the desktop, so that the desktop shows where it is see-through.
+    fn cover(device: &mut Self::Device, opaque: bool, now_ns: u64) -> bool {
+        let _ = (device, opaque, now_ns);
+        false
+    }
+
     /// Adapter and API version for reports. Allocates.
     fn driver_info(device: &Self::Device) -> String;
 
@@ -131,6 +139,10 @@ impl Backend for SdlGlSurface {
 
     fn release(device: Self::Device) -> Result<Option<Self>, DeviceError> {
         device.into_surface().map(Some)
+    }
+
+    fn cover(device: &mut Self::Device, opaque: bool, now_ns: u64) -> bool {
+        device.surface_mut().0.cover(opaque, now_ns)
     }
 
     fn driver_info(device: &Self::Device) -> String {

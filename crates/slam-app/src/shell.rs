@@ -184,6 +184,8 @@ const MAX_SHAPES: usize = 1024
     + 256;
 /// Outlined glyphs of the startup intro's title (ADR-0114).
 const MAX_INTRO_OUTLINES: usize = 64;
+/// The longest the startup intro waits for the menu's background (ADR-0256).
+const INTRO_MAX_WAIT_NS: u64 = 1_500_000_000;
 /// Glyph sprites of one frame: the texts of up to two layers and the FPS counter.
 const MAX_GLYPH_SPRITES: usize = 8192 + MAX_FPS_GLYPHS + MAX_VOLUME_GLYPHS + 4096;
 /// How long the draw thread waits for the glyphs before the first frame.
@@ -852,6 +854,11 @@ pub struct ShellState {
     /// Set by the draw thread once it has shown a frame: the intro's clock starts then,
     /// not while the draw thread still prepares its device and glyphs.
     intro_gate: Arc<AtomicBool>,
+    /// When the first frame was seen shown: the intro waits a little for the menu's
+    /// background from then on (ADR-0256).
+    intro_waits_from: Option<u64>,
+    /// The play host has picked the menu's first track, or there is none to pick.
+    first_track_known: bool,
     /// The intro started or was skipped since the play host last asked: it plays or fades
     /// out the intro's sound.
     intro_events: IntroEvents,
@@ -1044,6 +1051,8 @@ impl ShellState {
             details: None,
             intro: None,
             intro_gate: Arc::new(AtomicBool::new(false)),
+            intro_waits_from: None,
+            first_track_known: false,
             intro_events: IntroEvents::default(),
         };
         // The default layout's results section, so that the first ticks do not read it.
@@ -1070,6 +1079,52 @@ impl ShellState {
     /// Whether the intro holds the menu's music back: until its impact (ADR-0114).
     pub fn intro_holds_music(&self, now_ns: u64) -> bool {
         self.intro.is_some_and(|intro| !intro.music_due(now_ns))
+    }
+
+    /// Whether the menu's first track may be picked now, though the intro still holds the
+    /// music: its beatmap's background shows through the rifts (ADR-0256).
+    fn wants_first_track(&self) -> bool {
+        !self.first_track_known && !(self.files.is_empty() && self.is_scanning())
+    }
+
+    /// Whether the intro has begun, or is over.
+    fn intro_began(&self) -> bool {
+        self.intro.is_none_or(|intro| intro.is_started())
+    }
+
+    fn is_scanning(&self) -> bool {
+        matches!(self.library_status, SongSelectStatus::Scanning { .. })
+    }
+
+    /// Whether what the rifts open onto is there: the menu with its background.
+    fn is_menu_complete(&self) -> bool {
+        if self.live_settings().general.menu_background == MenuBackground::None {
+            return true;
+        }
+        // Without a library nothing picks a track.
+        (self.songs.is_none() || self.first_track_known)
+            && self
+                .backgrounds
+                .as_ref()
+                .is_none_or(BackgroundPicker::is_settled)
+    }
+
+    /// Starts the intro once a frame has been shown and the menu is complete, or after
+    /// [`INTRO_MAX_WAIT_NS`]: a large library or a slow disk must not hold it for long.
+    fn start_intro(&mut self, now_ns: u64) {
+        if self.intro.is_none_or(|intro| intro.is_started())
+            || !self.intro_gate.load(Ordering::Acquire)
+        {
+            return;
+        }
+        let since = *self.intro_waits_from.get_or_insert(now_ns);
+        if !self.is_menu_complete() && now_ns.saturating_sub(since) < INTRO_MAX_WAIT_NS {
+            return;
+        }
+        if let Some(intro) = &mut self.intro {
+            intro.start(now_ns);
+            self.intro_events.started = intro.kind() == IntroKind::Rifts;
+        }
     }
 
     /// Whether the intro takes `kind`: while it plays, a press skips it and nothing else
@@ -4552,13 +4607,7 @@ impl ShellState {
     ) -> Navigated {
         self.stack.tick(now_ns);
         self.follow_skins();
-        if let Some(intro) = &mut self.intro
-            && !intro.is_started()
-            && self.intro_gate.load(Ordering::Acquire)
-        {
-            intro.start(now_ns);
-            self.intro_events.started = intro.kind() == IntroKind::Rifts;
-        }
+        self.start_intro(now_ns);
         self.receive_songs();
         self.receive_imports(now_ns);
         self.tick_skin_manage(now_ns);
@@ -4747,6 +4796,7 @@ impl ShellState {
                 selected,
                 skin.as_ref().and_then(Option::as_ref),
             );
+            backgrounds.set_hurried(self.intro.is_some_and(|intro| !intro.is_started()));
             snapshot.background = backgrounds.tick_source(now_ns, source);
         }
         self.tick_thumbnails(&mut snapshot.thumbnails);
@@ -5653,6 +5703,8 @@ struct PlayHost {
     intro_sounds: [Option<Arc<Sample>>; 2],
     /// The voices playing `intro_sounds`, or [`VoiceId::NONE`].
     intro_voices: [VoiceId; 2],
+    /// The menu's first track, picked while the intro still holds the music (ADR-0256).
+    first_track: Option<Picked>,
     /// The pause and fail menus' style, scale and colour scheme (ADR-0122).
     pause_menu: (
         crate::settings::PauseMenuStyle,
@@ -6410,6 +6462,7 @@ impl PlayHost {
     ) {
         // Without an output nothing takes the decks' commands: they would only fill up.
         if self.no_output {
+            state.first_track_known = true;
             return;
         }
         for deck in 0..2 {
@@ -6462,6 +6515,17 @@ impl PlayHost {
                 }
             }
         };
+        if state.wants_first_track() {
+            state.first_track_known = true;
+            if state.live_settings().audio.menu_music {
+                let files: &SongFiles = &state.files;
+                self.first_track = state
+                    .next_track
+                    .pick(files, &mut state.rng, None, |rng| random_track(rng, files));
+                state.next_track.commit_pick();
+                self.music_at = self.first_track.as_ref().map(|picked| picked.at);
+            }
+        }
         // The background behind the menu follows the music (ADR-0119).
         if matches!(want, Want::Preview { .. }) {
             self.music_at = selected;
@@ -6478,11 +6542,17 @@ impl PlayHost {
         let files: &SongFiles = &state.files;
         let next_track = &mut state.next_track;
         let rng = &mut state.rng;
+        let first_track = &mut self.first_track;
         let mut picked_at = None;
         let started = self
             .menu_music
             .tick(now_ns, want, &mut self.audio.previews, |ended| {
-                let picked = next_track.pick(files, rng, ended, |rng| random_track(rng, files));
+                // The one shown since the start, unless the library has changed under it.
+                let first = first_track.take().filter(|first| {
+                    next_track::picked_at(files, first.at).is_some_and(|at| at.path == first.path)
+                });
+                let picked = first
+                    .or_else(|| next_track.pick(files, rng, ended, |rng| random_track(rng, files)));
                 picked_at = picked.as_ref().map(|picked| picked.at);
                 picked
             });
@@ -7062,7 +7132,7 @@ impl Update for Shell {
         // The tour's keys join the player's (a developer tool: it allocates).
         let toured;
         let events: &[InputEvent] = match &mut self.tour {
-            Some(tour) => {
+            Some(tour) if self.state.intro_began() => {
                 let step = tour.tick(now);
                 let mut joined = std::mem::take(&mut self.tour_events);
                 joined.clear();
@@ -7084,7 +7154,7 @@ impl Update for Shell {
                 toured = joined;
                 &toured
             }
-            None => events,
+            _ => events,
         };
         // The mouse side buttons do nothing while they are off: not in the menus, not as
         // gameplay bindings (ADR-0167).
@@ -7336,6 +7406,8 @@ struct View<B: render::Backend> {
     /// The startup intro's view (ADR-0256). Kept after the intro: it is small, and freeing
     /// it would allocate in a frame.
     intro: IntroView,
+    /// A snapshot with the intro has come: every start has one (ADR-0256).
+    intro_seen: bool,
     /// Outlined glyphs, drawn last with the MSDF outline shader (ADR-0114).
     outlines: SpriteBatch,
     /// Set once a frame is shown: the intro starts then (ADR-0114).
@@ -7653,6 +7725,15 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         } else {
             self.theme.background
         };
+        // Until the update thread's first snapshot there is nothing to show, and it must not
+        // cover the desktop (ADR-0256).
+        self.intro_seen |= snapshot.intro.is_some();
+        if !self.intro_seen {
+            return;
+        }
+        // Before the frame: it may go to another surface (ADR-0256).
+        let opaque = snapshot.intro.is_none_or(|intro| intro.is_opaque());
+        let over_desktop = B::cover(&mut r.device, opaque, info.wait.woke_ns) && !opaque;
         let size = r.device.begin_frame(clear);
         if let Some(scenes) = &mut self.scenes
             && let Ok((id, mut scene)) = scenes.pop()
@@ -8031,6 +8112,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         if let Some((uploads, fade)) = &mut self.backgrounds {
             uploads.process(&mut r.device, &mut r.textures);
             fade.set_dim(snapshot.background_dim);
+            fade.set_instant(snapshot.intro.is_some_and(|intro| intro.elapsed_ns == 0));
             fade.advance(snapshot.background, info.wait.woke_ns, |h| uploads.get(h));
             // Only where a background shows, and not in a minimised window.
             let shows_background = snapshot
@@ -8885,7 +8967,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     white: r.white,
                     art: r.logo.as_ref(),
                     logo,
-                    over_desktop: false,
+                    over_desktop,
                 },
             );
         }
@@ -9544,7 +9626,7 @@ pub fn run(settings: Settings, open: Vec<PathBuf>) -> Result<(), String> {
     let (state, position) = (settings.window.state(), settings.window.windowed_position);
     let window = |kind| {
         match kind {
-            WindowKind::OpenGl => InputWindow::new_opengl_in("SLAM", state, position),
+            WindowKind::OpenGl => InputWindow::new_opengl_behind_intro("SLAM", state, position),
             WindowKind::Native => InputWindow::new_native_in("SLAM", state, position),
         }
         .map_err(|e| e.to_string())
@@ -10230,6 +10312,7 @@ fn run_with<B: render::Backend>(
                 [None, None]
             },
             intro_voices: [VoiceId::NONE; 2],
+            first_track: None,
             pause_menu: (
                 settings.gameplay.pause_menu_style,
                 settings.gameplay.pause_menu_scale,
@@ -10322,6 +10405,7 @@ fn run_with<B: render::Backend>(
         shapes: ShapeBatch::with_capacity(MAX_SHAPES),
         text: SpriteBatch::with_capacity(MAX_GLYPH_SPRITES),
         intro: intro_view,
+        intro_seen: false,
         outlines: SpriteBatch::with_capacity(MAX_INTRO_OUTLINES),
         shown,
         scenes: Some(scene_rx),

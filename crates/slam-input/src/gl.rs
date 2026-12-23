@@ -17,6 +17,7 @@ use sdl3_sys::video::{
     SDL_GLContext, SDL_Window,
 };
 
+use crate::overlay::{Cover, Target};
 use crate::window::sdl_error;
 
 /// Drawable size in pixels, written by the event loop and read by the draw thread.
@@ -403,6 +404,13 @@ pub struct GlContext {
     window: *mut SDL_Window,
     context: SDL_GLContext,
     size: Arc<PixelSize>,
+    /// The intro's surface, until the window takes over (ADR-0256).
+    cover: Option<Cover>,
+    /// The window the context is drawn into: [`Self::target`], unless switching to it
+    /// failed and is tried again.
+    bound: *mut SDL_Window,
+    /// The last frame reached `bound`.
+    presented: bool,
     /// The thread the context is current on, if any.
     current_on: Option<ThreadId>,
     priority: PriorityOutcome,
@@ -411,7 +419,8 @@ pub struct GlContext {
 // SAFETY: the context is current on at most one thread (`current_on`, checked by
 // `make_current` and `Drop`), and SDL's GL calls used here keep no thread-bound state
 // besides the current context (ADR-0018). The window pointer stays valid while `size`
-// is shared with the window, whose Drop leaks the window in that case.
+// is shared with the window, whose Drop leaks the window in that case, and the intro's
+// window with it.
 unsafe impl Send for GlContext {}
 
 impl GlContext {
@@ -454,10 +463,67 @@ impl GlContext {
                 window,
                 context,
                 size,
+                cover: None,
+                bound: window,
+                presented: false,
                 current_on: None,
                 priority,
             })
         }
+    }
+
+    /// Draws into `cover`'s surface first. Called before the context is first made current.
+    /// Checks that it can: on an error the context draws into the window, as without it.
+    pub(crate) fn start_in(&mut self, cover: Cover) -> Result<(), String> {
+        self.bound = cover.window;
+        self.cover = Some(cover);
+        let tried = self.make_current().and_then(|()| self.release_current());
+        if tried.is_err() {
+            self.cover = None;
+            self.bound = self.window;
+        }
+        tried
+    }
+
+    /// The window drawn into now.
+    fn target(&self) -> *mut SDL_Window {
+        match &self.cover {
+            Some(cover) if cover.target() == Target::Overlay => cover.window,
+            _ => self.window,
+        }
+    }
+
+    /// Picks where the next frame goes while the intro is over the desktop (ADR-0256): call
+    /// before each frame, on the thread the context is current on. `opaque`: the frame
+    /// hides everything behind it, so that the window may open underneath. Returns whether
+    /// the frame is drawn over the desktop. Free once the window has taken over.
+    pub fn cover(&mut self, opaque: bool, now_ns: u64) -> bool {
+        let settled = self.bound == self.target() && self.presented;
+        let Some(cover) = &mut self.cover else {
+            return false;
+        };
+        // On only from a frame that reached its surface: the overlay must not go before the
+        // window shows a picture.
+        if settled || cover.target() == Target::Overlay {
+            cover.advance(opaque, now_ns);
+        }
+        if cover.is_done() {
+            self.cover = None;
+        }
+        let target = self.target();
+        if target != self.bound {
+            self.presented = false;
+            // SAFETY: both windows are valid: the main thread keeps the overlay until
+            // `advance` says it is done, when the context has left it; the context is
+            // current on this thread, as the caller promises.
+            if unsafe { SDL_GL_MakeCurrent(target, self.context) } {
+                self.bound = target;
+            } else {
+                // Tried again with the next frame (ADR-0105).
+                tracing::warn!("moving the GL context to another surface: {}", sdl_error());
+            }
+        }
+        self.bound != self.window
     }
 
     /// Makes the context current on the calling thread. Fails if it is current on
@@ -474,7 +540,7 @@ impl GlContext {
             Some(_) => return Err("GL context is current on another thread".into()),
             None => {}
         }
-        let (window, context) = (self.window, self.context);
+        let (window, context) = (self.bound, self.context);
         retry(
             "making the GL context current",
             &MAKE_CURRENT_PAUSES,
@@ -502,7 +568,7 @@ impl GlContext {
         {
             return Err("GL context is current on another thread".into());
         }
-        let window = self.window;
+        let window = self.bound;
         // Retried like `make_current` (ADR-0105): a context left current on a thread
         // that ends can be neither destroyed nor made current again.
         retry(
@@ -534,7 +600,8 @@ impl GlContext {
     /// Presents the back buffer. Swap interval is 0, so it does not wait for vsync.
     pub fn swap(&mut self) -> Result<(), String> {
         // SAFETY: the window is valid and the context is current on this thread.
-        if unsafe { SDL_GL_SwapWindow(self.window) } {
+        self.presented = unsafe { SDL_GL_SwapWindow(self.bound) };
+        if self.presented {
             Ok(())
         } else {
             Err(sdl_error())
@@ -548,7 +615,10 @@ impl GlContext {
 
     /// Drawable size in pixels as last reported by the event loop. Lock-free.
     pub fn size_in_pixels(&self) -> (u32, u32) {
-        self.size.load()
+        match &self.cover {
+            Some(cover) if cover.has_overlay_size() => cover.size.load(),
+            _ => self.size.load(),
+        }
     }
 }
 
@@ -738,6 +808,9 @@ mod tests {
             window: std::ptr::null_mut(),
             context: std::ptr::null_mut(),
             size: Arc::clone(&size),
+            cover: None,
+            bound: std::ptr::null_mut(),
+            presented: false,
             current_on: Some(other),
             priority: PriorityOutcome::Unsupported,
         });

@@ -26,6 +26,7 @@ mod message_box;
 mod mode;
 #[cfg(windows)]
 mod native;
+mod overlay;
 mod pointer;
 mod relative;
 mod ring;

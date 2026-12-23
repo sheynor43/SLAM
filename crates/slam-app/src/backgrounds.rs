@@ -220,6 +220,8 @@ pub struct BackgroundPicker {
     /// When the selection first moved away from the one asked for: the longest wait runs
     /// from there, so one change after a long rest still waits the debounce.
     unsettled_ns: Option<u64>,
+    /// Ask for a new selection at once: see [`BackgroundPicker::set_hurried`].
+    hurried: bool,
 }
 
 impl BackgroundPicker {
@@ -240,7 +242,24 @@ impl BackgroundPicker {
             seen_ns: 0,
             asked: None,
             unsettled_ns: None,
+            hurried: false,
         }
+    }
+
+    /// Whether to ask for a new selection's background without waiting for the selection to
+    /// settle: at the start, when nobody is choosing (ADR-0256).
+    pub fn set_hurried(&mut self, hurried: bool) {
+        self.hurried = hurried;
+    }
+
+    /// Whether the draw thread shows the background of the newest selection whole.
+    pub fn is_settled(&self) -> bool {
+        let seen = self.seen.as_ref().and_then(Selected::background);
+        let asked = self.asked.as_ref().and_then(Selected::background);
+        self.seen.is_some()
+            && seen == asked
+            && self.target.generation == self.generation
+            && self.shown.load(Ordering::Acquire) == self.generation
     }
 
     /// Follows the selection `selected` of `files` at `now_ns` and returns the background
@@ -302,7 +321,7 @@ impl BackgroundPicker {
         let overdue = self
             .unsettled_ns
             .is_some_and(|since| now_ns.saturating_sub(since) >= SELECTION_MAX_WAIT_NS);
-        if settled || overdue {
+        if settled || overdue || self.hurried {
             self.ask(now_at.is_some());
         }
         self.target
@@ -510,6 +529,8 @@ pub struct BackgroundFade {
     fade_from_ns: Option<u64>,
     /// How dark the background is, 0 ..= 1 (ADR-0098).
     dim: f32,
+    /// New backgrounds show whole at once.
+    instant: bool,
 }
 
 /// One sprite of a background: its texture and opacity.
@@ -528,7 +549,14 @@ impl BackgroundFade {
             incoming: None,
             fade_from_ns: None,
             dim: 0.0,
+            instant: false,
         }
+    }
+
+    /// Whether new backgrounds show whole at once instead of fading in: while the startup
+    /// intro has not begun, nobody sees them (ADR-0256).
+    pub fn set_instant(&mut self, instant: bool) {
+        self.instant = instant;
     }
 
     /// Sets how dark the background is, 0 ..= 1; the next frame draws it so.
@@ -590,7 +618,9 @@ impl BackgroundFade {
             return;
         }
         let from = *self.fade_from_ns.get_or_insert(now_ns);
-        let length = if image.is_some() {
+        let length = if self.instant {
+            0
+        } else if image.is_some() {
             FADE_IN_NS
         } else {
             FADE_OUT_NS
