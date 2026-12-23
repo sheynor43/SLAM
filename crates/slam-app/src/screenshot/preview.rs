@@ -1361,15 +1361,7 @@ fn sample_notifications(
         }));
     }
     let height = size.height as f32;
-    NotificationContent::prepare(
-        items,
-        labels,
-        registry,
-        theme,
-        size.width as f32,
-        height,
-        theme.toolbar_height * theme.scale(height),
-    )
+    NotificationContent::prepare(items, labels, registry, theme, size.width as f32, height)
 }
 
 /// The skin's ranking images of the folder `dir` over the default skin, uploaded: blocks

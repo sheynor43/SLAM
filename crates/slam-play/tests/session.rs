@@ -3349,7 +3349,7 @@ fn practising_with(map: &Beatmap, at: f64, profile: RulesProfile) -> Driver {
     d.session.set_practice_allowed(true);
     d.run_to(at);
     let now = d.now;
-    d.session.toggle_practice(now);
+    d.session.hold_practice(true, now);
     d.session.seek_practice(at);
     d.run(50);
     assert!(d.snapshot.practice.used && d.snapshot.practice.open);
@@ -3453,17 +3453,17 @@ fn the_bar_alone_does_not_make_the_attempt_practice() {
     let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
     d.session.set_practice_allowed(true);
     d.run_to(500.0);
-    d.session.toggle_practice(d.now);
-    d.run(20);
+    d.session.hold_practice(true, d.now);
+    d.tick(&[]);
+    d.tick(&[]);
     assert!(d.snapshot.practice.open && !d.snapshot.practice.used);
     assert!(!d.session.is_practising());
-    // It stays, however long.
-    d.run_to(4_000.0);
-    assert!(d.snapshot.practice.open);
-    d.session.toggle_practice(d.now);
-    d.run(5);
+    d.run_to(6_000.0);
+    assert!(d.snapshot.practice.open, "as long as the key is held");
+    d.session.hold_practice(false, d.now);
+    d.run(2);
     assert!(!d.snapshot.practice.open);
-    d.session.toggle_practice(d.now);
+    d.session.hold_practice(true, d.now);
     d.run_until(20_000, |s| s.state == PlayState::Passed);
     assert!(!d.snapshot.practice.open, "not over the results");
     assert!(d.session.take_finished_attempt().is_some());
@@ -3471,7 +3471,7 @@ fn the_bar_alone_does_not_make_the_attempt_practice() {
     let mut d = Driver::new(&map, ModSet::default());
     d.session.set_practice_allowed(true);
     d.run_to(500.0);
-    d.session.toggle_practice(d.now);
+    d.session.hold_practice(true, d.now);
     d.run(5);
     let bar = slam_play::practice::BarLayout::new(640.0, 480.0);
     let [x, y, w, h] = bar.strip;
@@ -3503,6 +3503,31 @@ fn the_bar_alone_does_not_make_the_attempt_practice() {
     );
 }
 
+/// Shift held for the bar leaves the play's keys as they are; let go, it is a modifier again.
+#[test]
+fn the_plays_keys_work_while_the_bar_is_held_out() {
+    const SHIFT: u16 = 225;
+    let map = delayed(20_000.0);
+    let mut d = Driver::new(&map, ModSet::default());
+    d.session.set_practice_allowed(true);
+    d.run_to(2_000.0);
+    let down = [d.key(SHIFT, true)];
+    d.tick(&down);
+    d.session.hold_practice(true, d.now);
+    d.run(5);
+    d.tap(ESCAPE);
+    assert_eq!(d.state(), PlayState::Paused);
+    let up = [d.key(SHIFT, false)];
+    d.tick(&up);
+    d.session.hold_practice(false, d.now);
+    d.tick(&[]);
+    // Without the bar Shift+Escape is another combination.
+    let down = [d.key(SHIFT, true)];
+    d.tick(&down);
+    d.tap(ESCAPE);
+    assert_eq!(d.state(), PlayState::Paused);
+}
+
 /// Autoplay goes on from where practice seeks to, without playing what is before.
 #[test]
 fn autoplay_seeks_in_practice_without_playing_the_way() {
@@ -3511,7 +3536,7 @@ fn autoplay_seeks_in_practice_without_playing_the_way() {
     let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::Autoplay]));
     d.session.set_practice_allowed(true);
     d.run_to(100.0);
-    d.session.toggle_practice(d.now);
+    d.session.hold_practice(true, d.now);
     d.run(20);
     // Into the slider at 5000, and right on its start: its press is still played.
     for (to, first) in [(5_120.0, 6_400.0), (5_000.0, 5_000.0)] {
@@ -3531,7 +3556,7 @@ fn practice_not_allowed_does_not_start() {
     let map = beatmap();
     let mut d = Driver::new(&map, ModSet::default());
     d.run_to(500.0);
-    d.session.toggle_practice(d.now);
+    d.session.hold_practice(true, d.now);
     d.run(20);
     assert!(!d.snapshot.practice.on && !d.snapshot.menu.practice_allowed);
 }
@@ -3668,7 +3693,7 @@ fn the_timing_of_a_long_attempt_outlives_a_retry_and_practice() {
     let mut d = Driver::new(&map, autoplay());
     d.session.set_practice_allowed(true);
     d.run_to(8_000.0);
-    d.session.toggle_practice(d.now);
+    d.session.hold_practice(true, d.now);
     let kept = d.session.timing().unwrap().0.hits;
     assert!(kept >= 65);
     d.session.seek_practice(1_000.0);
@@ -3696,7 +3721,7 @@ fn the_practice_speed_is_on_top_of_the_mods() {
     let mut d = Driver::new(&map, rate_mod("DT"));
     d.session.set_practice_allowed(true);
     d.run_to(2_000.0);
-    d.session.toggle_practice(d.now);
+    d.session.hold_practice(true, d.now);
     // The test's track takes a new tempo from its last seek on.
     d.session.seek_practice(2_000.0);
     d.run(50);

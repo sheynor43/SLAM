@@ -405,6 +405,7 @@ impl PracticeView {
             self.lay_out_fixed(bar.unit);
         }
         let seconds = |ms: f64| (ms.max(0.0) / 1000.0) as i64;
+        let time = state.scrub.unwrap_or(time);
         let (first, last) = state.range;
         let shown = (
             bar.unit,
@@ -455,7 +456,7 @@ impl PracticeView {
                 ..Shape::new(white.texture, white.uv, [x, y], [w, h], colour)
             });
         };
-        let at = Self::place(state, time);
+        let at = Self::place(state, state.scrub.unwrap_or(time));
         let alpha = self.amount;
         if alpha <= 0.0 {
             return;

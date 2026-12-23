@@ -2178,7 +2178,7 @@ pub struct Hotkeys {
     #[serde(serialize_with = "serialize_combo")]
     pub toggle_leaderboard: Option<Combo>,
     /// Brings the practice bar out in a play or puts it away (ADR-0265), Shift: a modifier
-    /// alone counts when it is tapped. Always written, an empty name when unbound: left out it
+    /// alone counts as it goes down with no other held. Always written, an empty name when unbound: left out it
     /// would come back as Shift.
     #[serde(rename = "practice_bar", serialize_with = "serialize_combo")]
     pub practice: Option<Combo>,

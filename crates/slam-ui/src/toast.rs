@@ -39,8 +39,6 @@ const ACTION_MAX: f32 = units(160.0);
 const ACTION_RADIUS: f32 = units(8.0);
 const RADIUS: f32 = units(12.0);
 const LINE_GAP: f32 = units(1.0);
-/// From the window's top and right edges: high enough to lie on the toolbar, not across it.
-const EDGE: f32 = units(8.0);
 /// Half of the capitals' height in an em (see [`optical_top`]).
 const CAP_HALF: f32 = 0.35;
 
@@ -141,14 +139,14 @@ pub struct ToastText {
 /// The variant of the replay toast; the others are notices of the app (ADR-0169).
 pub const REPLAY_SAVED: u8 = 0;
 
-/// Where the toast is: the window's upper right corner, over the toolbar.
+/// Where the toast is: the window's upper right corner, below the toolbar.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToastLayout {
     pub rect: Rect,
     /// The action button's plate, inside `rect`; `None` for a toast without one.
     pub action: Option<Rect>,
     pub scale: f32,
-    /// False in its first moment, so that a click already under way reaches the toolbar.
+    /// False while its entrance crosses the toolbar, so clicks still reach toolbar controls.
     pub pointer_enabled: bool,
 }
 
@@ -170,16 +168,19 @@ impl ToastLayout {
         geometry: ToastGeometry,
     ) -> ToastLayout {
         let h = theme.toast_height.max(f32::from(geometry.height));
+        // Keep the whole card below the toolbar on short windows too.
+        let [toolbar_top, _, toolbar_bottom, _] = theme.toolbar_margins();
+        let toolbar = toolbar_top + theme.toolbar_height + toolbar_bottom;
+        let toolbar_px = toolbar * theme.scale(height);
         let scale = theme
             .scale(height)
             .min(width / (theme.toast_width + 2.0 * theme.song_margin))
-            .min(height / (h + 2.0 * theme.song_margin));
-        let margin = EDGE * scale;
+            .min((height - toolbar_px).max(0.0) / (h + 2.0 * theme.song_margin));
+        let margin = theme.song_margin * scale;
         let (w, h) = (theme.toast_width * scale, h * scale);
         let rect = Rect {
             x: width - margin - w,
-            // Over the toolbar: for its few seconds it is what matters there.
-            y: margin,
+            y: toolbar_px + margin,
             width: w,
             height: h,
         };
@@ -1080,11 +1081,11 @@ mod tests {
     }
 
     #[test]
-    fn it_covers_the_toolbar_in_the_upper_right_corner() {
+    fn it_sits_below_the_toolbar_in_the_upper_right_corner() {
         let theme = Theme::default();
         let layout = ToastLayout::new(1280.0, 720.0, &theme);
         assert!(layout.rect.x + layout.rect.width < 1280.0);
-        assert!(layout.rect.y > 0.0 && layout.rect.y < theme.toolbar_height * layout.scale);
+        assert!(layout.rect.y >= theme.toolbar_height * layout.scale);
         assert!(layout.rect.y + layout.rect.height < 720.0);
         assert!(layout.rect.x > 640.0 && layout.rect.y < 240.0);
     }
@@ -1331,13 +1332,13 @@ mod tests {
     }
 
     #[test]
-    fn full_entrance_comes_from_above_and_does_not_capture_at_its_start() {
+    fn full_entrance_starts_at_the_toolbar_edge_and_does_not_capture_there() {
         let theme = Theme::default();
         let mut toast = Toast::new(&theme);
         toast.show(MS);
         let layout = toast.layout_at(1280.0, 720.0, &theme, MS);
-        let place = toast.layout(1280.0, 720.0, &theme).rect.y;
-        assert!(layout.rect.y < place - 1.0, "it comes from above");
+        let toolbar_bottom = theme.toolbar_extent() * theme.scale(720.0);
+        assert!((layout.rect.y - toolbar_bottom).abs() < 0.1);
         assert!(!layout.pointer_enabled);
         assert!(
             toast

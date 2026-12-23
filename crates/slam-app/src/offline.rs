@@ -338,7 +338,7 @@ impl OfflinePlay {
     /// Brings the practice bar out from the start (ADR-0265).
     pub fn show_practice(&mut self) {
         self.session.set_practice_allowed(true);
-        self.session.toggle_practice(0);
+        self.session.hold_practice(true, 0);
     }
 
     /// Engine time of the last tick.

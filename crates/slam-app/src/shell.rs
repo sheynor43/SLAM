@@ -713,10 +713,8 @@ pub struct ShellState {
     /// The toast of the last saved replay and its file (ADR-0154).
     toast: slam_ui::toast::Toast,
     toast_path: Option<PathBuf>,
-    /// The practice key was pressed over the play (ADR-0262).
-    practice_toggle: bool,
-    /// A modifier went down alone over the play, and when: let go soon, it is a tap.
-    modifier_tap: Option<(u16, u64)>,
+    /// The practice key while it is held over the play (ADR-0265).
+    practice_key: Option<Input>,
     notifications: notifications::NotificationSide,
     /// What the skin toast says, and the xorshift that picks the random skin (ADR-0201).
     toast_text: slam_ui::toast::ToastText,
@@ -1009,8 +1007,7 @@ impl ShellState {
             volume: VolumeMixer::new(),
             toast: slam_ui::toast::Toast::new(&theme),
             toast_path: None,
-            practice_toggle: false,
-            modifier_tap: None,
+            practice_key: None,
             notifications: notifications::NotificationSide::default(),
             toast_text: slam_ui::toast::ToastText::default(),
             skin_rng: now_ns() | 1,
@@ -2644,13 +2641,35 @@ impl ShellState {
     /// reach the play too, which has no binding on them (ADR-0060).
     pub fn watch_hotkeys(&mut self, events: &[InputEvent], now_ns: u64) {
         for event in events {
-            let tapped = self.tapped_modifier(event);
-            match self.hotkey(event.kind).or(tapped) {
+            let up = match event.kind {
+                InputKind::Key {
+                    scancode,
+                    down: false,
+                } => Some(Input::Key(scancode)),
+                InputKind::MouseButton {
+                    button,
+                    down: false,
+                } => Some(Input::Mouse(button)),
+                _ => None,
+            };
+            if up.is_some() && up == self.practice_key {
+                self.practice_key = None;
+            }
+            let slot = self
+                .hotkey(event.kind)
+                .or_else(|| self.lone_modifier(event));
+            match slot {
                 Some(KeySlot::ToggleFps) => self.toggle_fps(),
                 Some(KeySlot::Screenshot) => self.request_screenshot(),
                 Some(KeySlot::ToggleLeaderboard) => self.toggle_leaderboard(),
                 // The play is the host's: it asks for this after its tick.
-                Some(KeySlot::Practice) => self.practice_toggle = true,
+                Some(KeySlot::Practice) => {
+                    self.practice_key = match event.kind {
+                        InputKind::Key { scancode, .. } => Some(Input::Key(scancode)),
+                        InputKind::MouseButton { button, .. } => Some(Input::Mouse(button)),
+                        _ => None,
+                    };
+                }
                 // Not while a key row listens: the open panel takes the input then, and
                 // this is only called over the play itself.
                 Some(slot) => {
@@ -2663,55 +2682,46 @@ impl ShellState {
         }
     }
 
-    /// The hotkey of a modifier key tapped alone: up again soon, with no other modifier and
-    /// no mouse button meanwhile (those make it a combination or a drag on the practice bar).
-    /// The right key counts as the left one.
-    fn tapped_modifier(&mut self, event: &InputEvent) -> Option<KeySlot> {
-        match event.kind {
-            InputKind::Key {
-                scancode,
-                down: true,
-            } if let Some(bit) = modifier_bit(scancode) => {
-                let alone = self.modifiers & !bit == 0;
-                self.modifier_tap = alone.then_some((scancode, event.time_ns));
-                None
-            }
-            InputKind::MouseButton { down: true, .. } => {
-                self.modifier_tap = None;
-                None
-            }
-            InputKind::Key {
-                scancode,
-                down: false,
-            } => {
-                let (key, since) = self.modifier_tap.take_if(|(key, _)| *key == scancode)?;
-                if event.time_ns.saturating_sub(since) > MODIFIER_TAP_NS {
-                    return None;
-                }
-                let left = match key {
-                    KEY_RIGHT_CTRL => KEY_LEFT_CTRL,
-                    KEY_RIGHT_SHIFT => KEY_LEFT_SHIFT,
-                    KEY_RIGHT_ALT => KEY_LEFT_ALT,
-                    key => key,
-                };
-                let bound = |key| self.settings.hotkey(Combo::plain(Input::Key(key)));
-                // A key that hits is not a hotkey, though its twin is one.
-                let hits = self
-                    .settings
-                    .input
-                    .bindings
-                    .as_slice()
-                    .iter()
-                    .any(|b| b.input == Input::Key(key));
-                bound(key).or_else(|| bound(left).filter(|_| !hits))
-            }
-            _ => None,
+    /// The hotkey of a modifier key pressed alone, at once as it goes down: with another
+    /// modifier held it is a combination. The right key counts as the left one.
+    fn lone_modifier(&self, event: &InputEvent) -> Option<KeySlot> {
+        let InputKind::Key {
+            scancode: key,
+            down: true,
+        } = event.kind
+        else {
+            return None;
+        };
+        if self.modifiers & !modifier_bit(key)? != 0 {
+            return None;
         }
+        let left = match key {
+            KEY_RIGHT_CTRL => KEY_LEFT_CTRL,
+            KEY_RIGHT_SHIFT => KEY_LEFT_SHIFT,
+            KEY_RIGHT_ALT => KEY_LEFT_ALT,
+            key => key,
+        };
+        let bound = |key| self.settings.hotkey(Combo::plain(Input::Key(key)));
+        // A key that hits is not a hotkey, though its twin is one.
+        let hits = self
+            .settings
+            .input
+            .bindings
+            .as_slice()
+            .iter()
+            .any(|b| b.input == Input::Key(key));
+        bound(key).or_else(|| bound(left).filter(|_| !hits))
     }
 
-    /// Whether the practice key was pressed over the play since the last call.
-    pub fn take_practice_toggle(&mut self) -> bool {
-        std::mem::take(&mut self.practice_toggle)
+    /// Whether the practice key is held over the play.
+    pub fn practice_held(&self) -> bool {
+        self.practice_key.is_some()
+    }
+
+    /// Lets the practice key go: its release will not be seen here (another screen or the
+    /// settings panel takes the input).
+    pub fn drop_practice_key(&mut self) {
+        self.practice_key = None;
     }
 
     /// Sets whether the play shows its pause or fail menu, over which the settings panel
@@ -5504,9 +5514,6 @@ fn mods_of(modifiers: u8) -> Mods {
     mods
 }
 
-/// How long a modifier key may be down to count as tapped.
-const MODIFIER_TAP_NS: u64 = 400_000_000;
-
 /// The skin switch a hotkey slot makes, if it is one of the skin keys.
 fn skin_switch_of(slot: KeySlot) -> Option<skin_keys::SkinSwitch> {
     match slot {
@@ -6132,14 +6139,14 @@ impl PlayHost {
         snapshot.menu_cues
     }
 
-    /// The practice key over the play (ADR-0262).
-    fn toggle_practice(&mut self, now_ns: u64) {
+    /// The practice key over the play goes down or up (ADR-0265).
+    fn hold_practice(&mut self, down: bool, now_ns: u64) {
         if let Some(game) = self
             .game
             .as_mut()
             .filter(|game| game.ending == Ending::Playing)
         {
-            game.session.toggle_practice(now_ns);
+            game.session.hold_practice(down, now_ns);
         }
     }
 
@@ -7670,14 +7677,19 @@ impl Update for Shell {
                 let cues = host.tick_game(now, play_events, &mut snapshot.play);
                 self.state.note_menu_cues(cues);
                 self.state.follow_pointer(events);
+                let held = self.state.practice_held();
                 self.state.watch_hotkeys(events, now);
-                if self.state.take_practice_toggle() {
-                    host.toggle_practice(now);
+                if self.state.practice_held() != held {
+                    host.hold_practice(!held, now);
                 }
                 self.state.watch_volume(events, now);
                 self.state.tick(now, &[], snapshot)
             }
             Some(host) if playing => {
+                if self.state.practice_held() {
+                    self.state.drop_practice_key();
+                    host.hold_practice(false, now);
+                }
                 // The play still follows the keys held, or one released over the panel
                 // stays held after it (#324). First, as a release goes before a hold fires
                 // on the play's own ticks.
@@ -7686,7 +7698,10 @@ impl Update for Shell {
                 self.state.note_menu_cues(cues);
                 self.state.tick(now, events, snapshot)
             }
-            _ => self.state.tick(now, events, snapshot),
+            _ => {
+                self.state.drop_practice_key();
+                self.state.tick(now, events, snapshot)
+            }
         };
         if navigated == Navigated::Exit || self.state.take_quit_request() || leave {
             self.leave(now);
@@ -9679,7 +9694,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 layers += 1;
             }
         }
-        // The notification centre covers the screens, keeping the toolbar above its backdrop.
+        // The notification centre covers the screens and the toolbar.
         if let Some(content) = &snapshot.notifications {
             slam_ui::notifications::NotificationView::new(self.theme).push(
                 &mut self.shapes,

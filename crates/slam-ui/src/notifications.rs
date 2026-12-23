@@ -323,18 +323,16 @@ impl NotificationContent {
         theme: &Theme,
         width: f32,
         height: f32,
-        top: f32,
     ) -> Self {
         // Fit the panel even in a very narrow window at the largest menu zoom.
         let scale = theme.scale(height).min(width / WIDTH).max(0.01);
         let panel_width = (WIDTH * scale).min(width).max(0.0);
-        // Under the toolbar, down to the window's bottom edge.
-        let top = top.clamp(0.0, height);
+        // Over the toolbar, the window's whole height, as the settings panel.
         let panel = Rect {
             x: width - panel_width,
-            y: top,
+            y: 0.0,
             width: panel_width,
-            height: height - top,
+            height,
         };
         let pad = PAD * scale;
         let inner = (panel.width - 2.0 * pad).max(0.0);
@@ -1565,16 +1563,15 @@ mod tests {
             theme,
             1280.0,
             720.0,
-            40.0,
         )
     }
 
     #[test]
-    fn the_panel_hangs_under_the_toolbar_with_header_chips_and_list_in_order() {
+    fn the_panel_covers_the_toolbar_with_header_chips_and_list_in_order() {
         let theme = Theme::default();
         let content = content(0, &theme);
-        assert_eq!(content.panel.y, 40.0);
-        assert_eq!(content.panel.height, 680.0);
+        assert_eq!(content.panel.y, 0.0);
+        assert_eq!(content.panel.height, 720.0);
         assert!((content.panel.width - WIDTH * content.scale).abs() < 0.01);
         assert!(content.header.y > content.panel.y);
         assert!(content.chips[0].y > content.header.y + content.header.height);
@@ -1843,7 +1840,6 @@ mod tests {
             theme,
             1920.0,
             1080.0,
-            44.0,
         )
     }
 

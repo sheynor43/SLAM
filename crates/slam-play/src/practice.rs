@@ -16,6 +16,10 @@ pub const STEP_MS: f64 = 5_000.0;
 pub const LOOP_LEAD_MS: f64 = 800.0;
 /// The shortest part repeated.
 pub const MIN_LOOP_MS: f64 = 500.0;
+/// How long the bar shows after a key of the practice, or its start from the fail menu.
+pub const STAY_NS: u64 = 3_000_000_000;
+/// How far the pointer goes, in the bar's units, for a press to become a drag.
+const DRAG: f32 = 4.0;
 /// How long after the last object the practice goes back.
 const END_MS: f64 = 1_000.0;
 /// The end goes back at least this far before the last object: a practice of its last moment
@@ -32,9 +36,7 @@ const RIGHT: u16 = 79;
 const LEFT: u16 = 80;
 // The modifiers: Ctrl, Shift, Alt and Super, the left ones then the right.
 const MODIFIERS: std::ops::RangeInclusive<u16> = 224..=231;
-#[cfg(test)]
-const LSHIFT: u16 = 225;
-/// The bits of both Shifts in [`Practice::held`].
+/// The bits of both Shifts in [`Practice::held`]: they do not keep the keys from the practice.
 const SHIFTS: u8 = 0b0010_0010;
 
 /// What the player asked of the practice.
@@ -150,11 +152,22 @@ pub struct PracticeState {
     pub looping: bool,
     /// The first and last time of the bar.
     pub range: (f64, f64),
-    /// The bar shows; it stays until the player puts it away.
+    /// The bar shows: while its key is held, as McOsu's.
     pub open: bool,
     pub hover: Option<PracticePart>,
+    /// Where the pointer drags the place of the play to.
+    pub scrub: Option<f64>,
     /// Since when `open` is what it is, engine time.
     pub open_since_ns: u64,
+}
+
+/// A press on the strip that is still down.
+#[derive(Debug, Clone, Copy)]
+enum Drag {
+    /// The left button, down at this place of the window: goes somewhere.
+    Scrub(f32),
+    /// The right button, down at this place: marks a part once it is dragged.
+    Mark { from: f32, moved: bool },
 }
 
 /// The update side.
@@ -163,30 +176,30 @@ pub struct Practice {
     state: PracticeState,
     /// Where the last seek went: what a retry and the end of the beatmap go back to.
     from: f64,
-    /// The time under the pointer where a part is being marked.
-    marking: Option<f64>,
-    /// The player has the bar out.
-    shown: bool,
+    drag: Option<Drag>,
+    /// The practice key is held.
+    key: bool,
+    /// The bar shows until then without the key.
+    until_ns: u64,
     /// The modifiers held, a bit each from [`MODIFIERS`].
     held: u8,
 }
 
 impl Practice {
-    /// The bar of a beatmap whose objects last over `range`, `shown` or away since `now_ns`,
-    /// not used yet.
-    pub fn new(range: (f64, f64), shown: bool, now_ns: u64) -> Practice {
+    /// The bar of a beatmap whose objects last over `range`, away and not used yet.
+    pub fn new(range: (f64, f64), now_ns: u64) -> Practice {
         Practice {
             state: PracticeState {
                 on: true,
                 speed: 1.0,
                 range,
-                open: shown,
                 open_since_ns: now_ns,
                 ..PracticeState::default()
             },
             from: range.0,
-            marking: None,
-            shown,
+            drag: None,
+            key: false,
+            until_ns: 0,
             held: 0,
         }
     }
@@ -202,13 +215,21 @@ impl Practice {
         self.went(from);
     }
 
-    /// Brings the bar out or puts it away.
-    pub fn show(&mut self, shown: bool) {
-        self.shown = shown;
+    /// The practice key goes down or up: the bar shows while it is held.
+    pub fn hold(&mut self, down: bool) {
+        self.key = down;
+        if !down {
+            self.until_ns = 0;
+        }
     }
 
-    pub fn is_shown(&self) -> bool {
-        self.shown
+    /// Shows the bar for a moment from `now_ns` on, without the key.
+    pub fn flash(&mut self, now_ns: u64) {
+        self.until_ns = now_ns.saturating_add(STAY_NS);
+    }
+
+    fn is_on_bar(&self, at: Option<Vec2>, size: [f32; 2]) -> bool {
+        self.state.open && at.is_some_and(|at| BarLayout::new(size[0], size[1]).holds(at))
     }
 
     pub fn state(&self) -> PracticeState {
@@ -245,7 +266,8 @@ impl Practice {
 
     /// Drops a part being marked: the release will not come here.
     pub fn let_go(&mut self) {
-        self.marking = None;
+        self.drag = None;
+        self.state.scrub = None;
     }
 
     /// Whether the play at `time` has to go back: past the marked part, or past the end.
@@ -260,8 +282,9 @@ impl Practice {
         }
     }
 
-    /// The bar is open while the player has it out, and in the pause of a practice
-    /// (`standing`); not outside of the play itself (`playing`). `at` is the pointer.
+    /// The bar is open while its key is held or a drag on it goes on, for a moment after a
+    /// key of the practice, and in the pause of a practice (`standing`); not outside of the
+    /// play itself (`playing`). `at` is the pointer.
     pub fn follow(
         &mut self,
         at: Option<Vec2>,
@@ -271,7 +294,14 @@ impl Practice {
         now_ns: u64,
     ) {
         let layout = BarLayout::new(size[0], size[1]);
-        let open = playing && (self.shown || standing && self.state.used);
+        if now_ns < self.until_ns && self.is_on_bar(at, size) {
+            self.flash(now_ns);
+        }
+        let open = playing
+            && (self.key
+                || self.drag.is_some()
+                || now_ns < self.until_ns
+                || standing && self.state.used);
         if open != self.state.open {
             self.state.open = open;
             self.state.open_since_ns = now_ns;
@@ -349,37 +379,69 @@ impl Practice {
                     }
                     _ => return (false, None),
                 };
+                // To show where the key went.
+                self.flash(event.time_ns);
                 (true, action)
             }
-            InputKind::MouseMove { x, .. } if self.marking.is_some() => {
-                let start = self.marking.unwrap_or(time);
-                let to = self.time_at(&layout, x);
-                self.mark(start, to);
+            InputKind::MouseMove { x, .. } => {
+                match self.drag {
+                    Some(Drag::Mark { from, moved })
+                        if moved || (x - from).abs() > DRAG * layout.unit =>
+                    {
+                        self.drag = Some(Drag::Mark { from, moved: true });
+                        let (a, b) = (self.time_at(&layout, from), self.time_at(&layout, x));
+                        self.mark(a, b);
+                    }
+                    Some(Drag::Scrub(from))
+                        if self.state.scrub.is_some() || (x - from).abs() > DRAG * layout.unit =>
+                    {
+                        self.state.scrub = Some(self.time_at(&layout, x));
+                    }
+                    _ => {}
+                }
                 (false, None)
             }
             InputKind::MouseButton {
-                button: MouseButton::Left,
+                button,
                 down: false,
-            } if self.marking.take().is_some() => (
-                true,
-                self.state.part.map(|_| PracticeAction::Seek(self.from())),
-            ),
+            } => match (self.drag, button) {
+                (Some(Drag::Scrub(_)), MouseButton::Left) => {
+                    self.drag = None;
+                    // A click went there as it went down.
+                    (true, self.state.scrub.take().map(PracticeAction::Seek))
+                }
+                (Some(Drag::Mark { moved, .. }), MouseButton::Right) => {
+                    self.drag = None;
+                    let part = self.state.part.filter(|_| moved);
+                    (true, part.map(|_| PracticeAction::Seek(self.from())))
+                }
+                _ => (false, None),
+            },
             InputKind::MouseButton {
-                button: MouseButton::Left,
+                button: button @ (MouseButton::Left | MouseButton::Right),
                 down: true,
             } if self.state.open => {
                 let Some(at) = at.filter(|at| layout.holds(*at)) else {
                     return (false, None);
                 };
+                // One button at a time: the other does nothing until the first is up.
+                if self.drag.is_some() {
+                    return (true, None);
+                }
+                if button == MouseButton::Right {
+                    if layout.part_at(at) == Some(PracticePart::Strip) {
+                        self.drag = Some(Drag::Mark {
+                            from: at.x,
+                            moved: false,
+                        });
+                    }
+                    return (true, None);
+                }
                 let action = match layout.part_at(at) {
                     Some(PracticePart::Strip) => {
                         let to = self.time_at(&layout, at.x);
-                        if self.held & SHIFTS != 0 {
-                            self.marking = Some(to);
-                            None
-                        } else {
-                            Some(PracticeAction::Seek(to))
-                        }
+                        self.drag = Some(Drag::Scrub(at.x));
+                        Some(PracticeAction::Seek(to))
                     }
                     Some(PracticePart::Back) => Some(PracticeAction::Seek(time - STEP_MS)),
                     Some(PracticePart::Loop) => {
@@ -433,8 +495,10 @@ mod tests {
     const SIZE: [f32; 2] = [1920.0, 1080.0];
 
     fn practice() -> Practice {
-        let mut p = Practice::new((1_000.0, 61_000.0), true, 0);
+        let mut p = Practice::new((1_000.0, 61_000.0), 0);
         p.begin(20_000.0);
+        p.hold(true);
+        p.follow(None, SIZE, true, false, 0);
         p
     }
 
@@ -454,6 +518,17 @@ mod tests {
             button: MouseButton::Left,
             down,
         })
+    }
+
+    fn right(down: bool) -> InputEvent {
+        event(InputKind::MouseButton {
+            button: MouseButton::Right,
+            down,
+        })
+    }
+
+    fn moved(x: f32) -> InputEvent {
+        event(InputKind::MouseMove { x, y: 0.0 })
     }
 
     #[test]
@@ -477,16 +552,16 @@ mod tests {
     }
 
     #[test]
-    fn a_press_on_the_strip_goes_there_and_shift_marks_a_part() {
+    fn a_press_goes_there_a_drag_too_and_the_right_button_marks_a_part() {
         let mut p = practice();
         let l = BarLayout::new(SIZE[0], SIZE[1]);
         let on_strip = |t: f32| Vec2::new(l.strip[0] + l.strip[2] * t, l.strip[1] + 5.0);
         // Put away, the bar takes nothing: the press is the play's.
-        p.show(false);
+        p.hold(false);
         p.follow(None, SIZE, true, false, 0);
         let (taken, _) = p.on_event(&button(true), Some(on_strip(0.5)), SIZE, 0.0);
         assert!(!taken);
-        p.show(true);
+        p.hold(true);
         p.follow(Some(on_strip(0.5)), SIZE, true, false, 1);
         assert_eq!(p.state().hover, Some(PracticePart::Strip));
         let (taken, action) = p.on_event(&button(true), Some(on_strip(0.5)), SIZE, 0.0);
@@ -495,12 +570,41 @@ mod tests {
             panic!("{action:?}");
         };
         assert!((to - 31_000.0).abs() < 50.0, "{to}");
-        // Shift and a drag.
-        p.follow_modifiers(&key(LSHIFT));
+        // Let go where it was, that is all; dragged, it goes where it is let go.
+        assert_eq!(p.on_event(&button(false), None, SIZE, 0.0), (true, None));
         p.on_event(&button(true), Some(on_strip(0.5)), SIZE, 0.0);
-        let x = on_strip(0.25).x;
-        p.on_event(&event(InputKind::MouseMove { x, y: 0.0 }), None, SIZE, 0.0);
-        let (taken, action) = p.on_event(&button(false), None, SIZE, 0.0);
+        p.on_event(&moved(on_strip(0.75).x), None, SIZE, 0.0);
+        assert!((p.state().scrub.unwrap() - 46_000.0).abs() < 50.0);
+        let (_, action) = p.on_event(&button(false), None, SIZE, 0.0);
+        let Some(PracticeAction::Seek(to)) = action else {
+            panic!("{action:?}");
+        };
+        assert!((to - 46_000.0).abs() < 50.0 && p.state().scrub.is_none());
+        assert_eq!(p.state().part, None);
+        // The other button during a drag does nothing, and nothing of it stays.
+        p.on_event(&button(true), Some(on_strip(0.5)), SIZE, 0.0);
+        p.on_event(&moved(on_strip(0.75).x), None, SIZE, 0.0);
+        assert_eq!(
+            p.on_event(&right(true), Some(on_strip(0.2)), SIZE, 0.0),
+            (true, None)
+        );
+        assert_eq!(p.on_event(&right(false), None, SIZE, 0.0), (false, None));
+        p.on_event(&button(false), None, SIZE, 0.0);
+        p.on_event(&button(true), Some(on_strip(0.1)), SIZE, 0.0);
+        assert_eq!(p.on_event(&button(false), None, SIZE, 0.0), (true, None));
+        // The right button clicked without a drag marks nothing.
+        p.on_event(&right(true), Some(on_strip(0.5)), SIZE, 0.0);
+        p.on_event(&moved(on_strip(0.5).x + 1.0), None, SIZE, 0.0);
+        assert_eq!(p.on_event(&right(false), None, SIZE, 0.0), (true, None));
+        assert_eq!(p.state().part, None);
+        // The right button and a drag.
+        p.on_event(&right(true), Some(on_strip(0.5)), SIZE, 0.0);
+        p.on_event(&moved(on_strip(0.25).x), None, SIZE, 0.0);
+        // The key let go meanwhile, the drag goes on.
+        p.hold(false);
+        p.follow(None, SIZE, true, false, 2);
+        assert!(p.state().open);
+        let (taken, action) = p.on_event(&right(false), None, SIZE, 0.0);
         assert!(taken);
         let (from, to) = p.state().part.unwrap();
         assert!((from - 16_000.0).abs() < 50.0 && (to - 31_000.0).abs() < 50.0);
@@ -538,7 +642,7 @@ mod tests {
         p.went(60_900.0);
         assert_eq!(p.from(), 56_000.0);
         // A beatmap shorter than that starts over.
-        let mut p = Practice::new((1_000.0, 3_000.0), true, 0);
+        let mut p = Practice::new((1_000.0, 3_000.0), 0);
         p.begin(2_500.0);
         assert_eq!(p.from(), 1_000.0);
         p.went(500.0);
@@ -565,14 +669,13 @@ mod tests {
         let mut p = practice();
         let l = BarLayout::new(SIZE[0], SIZE[1]);
         let at = Vec2::new(l.strip[0] + l.strip[2] * 0.5, l.strip[1] + 5.0);
+        p.hold(true);
         p.follow(Some(at), SIZE, true, false, 1);
-        p.follow_modifiers(&key(LSHIFT));
-        p.on_event(&button(true), Some(at), SIZE, 0.0);
+        p.on_event(&right(true), Some(at), SIZE, 0.0);
         p.let_go();
-        let x = l.strip[0];
-        p.on_event(&event(InputKind::MouseMove { x, y: 0.0 }), None, SIZE, 0.0);
+        p.on_event(&moved(l.strip[0]), None, SIZE, 0.0);
         assert_eq!(p.state().part, None);
-        assert!(!p.on_event(&button(false), None, SIZE, 0.0).0);
+        assert!(!p.on_event(&right(false), None, SIZE, 0.0).0);
     }
 
     #[test]
@@ -590,32 +693,45 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_stays_until_it_is_put_away() {
+    fn the_bar_shows_while_its_key_is_held() {
         let away = Some(Vec2::new(900.0, 100.0));
-        let mut p = Practice::new((1_000.0, 61_000.0), true, 0);
-        p.follow(away, SIZE, true, false, 60_000_000_000);
-        assert!(p.state().open && p.state().open_since_ns == 0);
-        p.show(false);
-        p.follow(away, SIZE, true, false, 7);
-        assert!(!p.state().open && p.state().open_since_ns == 7);
-        // At the bottom of the window it does not come by itself.
-        p.follow(Some(Vec2::new(900.0, 1_070.0)), SIZE, true, false, 8);
+        let on = Some(Vec2::new(900.0, 1_000.0));
+        let mut p = Practice::new((1_000.0, 61_000.0), 0);
+        // At the bottom of the window it does not come by itself, nor in the pause.
+        p.follow(on, SIZE, true, false, 1);
+        p.follow(away, SIZE, true, true, 2);
         assert!(!p.state().open);
-        // Nor in the pause, unless the attempt is practice.
-        p.follow(away, SIZE, true, true, 9);
-        assert!(!p.state().open);
-        p.begin(5_000.0);
-        p.follow(away, SIZE, true, true, 10);
+        p.hold(true);
+        p.follow(away, SIZE, true, false, 3);
+        assert!(p.state().open && p.state().open_since_ns == 3);
+        p.follow(away, SIZE, true, false, 60 * STAY_NS);
         assert!(p.state().open);
         // Not over a fail or the results.
-        p.show(true);
-        p.follow(away, SIZE, false, false, 11);
+        p.follow(away, SIZE, false, false, 60 * STAY_NS);
+        assert!(!p.state().open);
+        p.hold(false);
+        p.follow(on, SIZE, true, false, 61 * STAY_NS);
+        assert!(!p.state().open);
+        // In the pause of a practice it shows without the key.
+        p.begin(5_000.0);
+        p.follow(away, SIZE, true, true, 62 * STAY_NS);
+        assert!(p.state().open);
+        // For a moment after a start or a key, longer with the pointer on it.
+        p.flash(70 * STAY_NS);
+        p.follow(away, SIZE, true, false, 71 * STAY_NS - 1);
+        assert!(p.state().open);
+        p.follow(on, SIZE, true, false, 71 * STAY_NS - 1);
+        p.follow(away, SIZE, true, false, 71 * STAY_NS + 1);
+        assert!(p.state().open);
+        p.follow(away, SIZE, true, false, 72 * STAY_NS);
         assert!(!p.state().open);
     }
 
     #[test]
     fn only_using_the_bar_makes_the_attempt_practice() {
-        let mut p = Practice::new((1_000.0, 61_000.0), true, 0);
+        let mut p = Practice::new((1_000.0, 61_000.0), 0);
+        p.hold(true);
+        p.follow(None, SIZE, true, false, 0);
         let l = BarLayout::new(SIZE[0], SIZE[1]);
         // The plate beside its parts takes the press and does nothing.
         let plate = Vec2::new(l.plate[0] + 5.0, l.plate[1] + 5.0);
@@ -640,7 +756,7 @@ mod tests {
         p.on_event(&key(LEFT_BRACKET), None, SIZE, 5_000.0);
         assert!(p.is_used());
         // Put away unused, its keys are the player's.
-        let mut p = Practice::new((1_000.0, 61_000.0), false, 0);
+        let mut p = Practice::new((1_000.0, 61_000.0), 0);
         assert_eq!(p.on_event(&key(RIGHT), None, SIZE, 0.0), (false, None));
     }
 }

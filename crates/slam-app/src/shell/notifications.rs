@@ -33,7 +33,6 @@ struct PreparedFor {
     revision: u64,
     language: u64,
     size: [f32; 2],
-    top: f32,
     theme: Theme,
     layout_offer: bool,
     assoc_offer: bool,
@@ -313,12 +312,10 @@ impl ShellState {
             }
             self.notifications.clock_at_ns = now_ns.saturating_add(1_000_000_000);
         }
-        let top = self.toolbar_layout().height();
         let key = PreparedFor {
             revision: self.notifications.history.revision(),
             language: localizer.generation(),
             size: self.size,
-            top,
             theme: self.theme,
             layout_offer: self.notification_layout_offer(),
             assoc_offer: self.notification_assoc_offer(),
@@ -434,7 +431,6 @@ impl ShellState {
             &self.theme,
             self.size[0],
             self.size[1],
-            top,
         ));
         self.notifications.panel.replace_content(
             self.notifications.content.as_deref(),
@@ -630,9 +626,6 @@ mod tests {
             Some(Path::new("first.osr"))
         );
         let [x, y] = state.toolbar_input_layout().notifications.centre();
-        // The toast lies over the toolbar while it is there (ADR-0265).
-        assert!(state.toast_layout().rect.contains(x, y));
-        state.toast.dismiss(510_000_000);
         let events = [
             InputEvent {
                 time_ns: 0,

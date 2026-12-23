@@ -1397,7 +1397,7 @@ impl PlaySession {
         let practice_ended = std::mem::take(&mut self.practice_ending);
         if practice_ended {
             // Put away: the new attempt counts.
-            self.practice = Some(Practice::new(self.playable, false, now_ns));
+            self.practice = Some(Practice::new(self.playable, now_ns));
             self.practice_seek = None;
             self.set_practice_speed(1.0);
             menu_restart = true;
@@ -2284,24 +2284,18 @@ impl PlaySession {
         self.practice.as_ref().is_some_and(Practice::is_used)
     }
 
-    /// The practice key: brings the bar out or puts it away. The attempt goes on as it is;
-    /// it becomes practice when the bar is used. Over the fail menu it practises from the
-    /// fail at once.
-    pub fn toggle_practice(&mut self, now_ns: u64) {
-        match self.phase {
-            Phase::Failed => {
-                let at = self.fail.map_or(self.last_time, |fail| fail.time);
-                self.start_practice(at - PRACTICE_LEAD_MS, now_ns);
-            }
-            Phase::Playing | Phase::Paused | Phase::Resuming => match &mut self.practice {
-                Some(practice) => practice.show(!practice.is_shown()),
-                None if self.practice_allowed => {
-                    self.practice = Some(Practice::new(self.playable, true, now_ns));
-                }
-                None => {}
-            },
-            _ => {}
+    /// The practice key goes down or up (`down`): the bar shows while it is held. The attempt
+    /// goes on as it is; it becomes practice when the bar is used.
+    pub fn hold_practice(&mut self, down: bool, now_ns: u64) {
+        let playing = matches!(self.phase, Phase::Playing | Phase::Paused | Phase::Resuming);
+        if down && self.practice.is_none() && self.practice_allowed && playing {
+            self.practice = Some(Practice::new(self.playable, now_ns));
         }
+        if let Some(practice) = &mut self.practice {
+            practice.hold(down);
+        }
+        // Holding Shift for the bar keeps Escape, Space and the retry as they are.
+        self.hotkeys.set_shift_free(down && self.practice.is_some());
     }
 
     /// Puts the bar away; a practice ends with it, and the play starts over as an attempt
@@ -2309,7 +2303,7 @@ impl PlaySession {
     pub fn end_practice(&mut self) {
         self.practice_ending = self.practising();
         if let Some(practice) = &mut self.practice {
-            practice.show(false);
+            practice.hold(false);
         }
     }
 
@@ -2335,12 +2329,14 @@ impl PlaySession {
         }
     }
 
-    /// Practises from `from` with the bar out. Whether it started.
+    /// Practises from `from`, the bar out for a moment. Whether it started.
     fn start_practice(&mut self, from: f64, now_ns: u64) -> bool {
         if !self.practice_allowed || self.practising() {
             return false;
         }
-        self.practice = Some(Practice::new(self.playable, true, now_ns));
+        let mut practice = Practice::new(self.playable, now_ns);
+        practice.flash(now_ns);
+        self.practice = Some(practice);
         self.seek_practice(from);
         true
     }

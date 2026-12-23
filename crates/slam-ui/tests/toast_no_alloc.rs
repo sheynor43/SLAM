@@ -126,8 +126,7 @@ fn prepared_notification_cards_draw_and_scroll_without_allocating() {
             progress: None,
         })
         .collect();
-    let content =
-        NotificationContent::prepare(items, labels, registry, &theme, 1280.0, 720.0, 40.0);
+    let content = NotificationContent::prepare(items, labels, registry, &theme, 1280.0, 720.0);
     let mut panel = NotificationPanel::new();
     panel.open(1, &theme);
     panel.replace_content(None, &content, 1, &theme);
