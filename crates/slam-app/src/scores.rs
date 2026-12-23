@@ -16,7 +16,9 @@ use serde::{Deserialize, Serialize};
 use slam_osu::RulesProfile;
 use slam_osu::scoring::ScoreRank;
 use slam_ui::results::StatKind;
-use slam_ui::song_select::{LocalScores, MAX_LOCAL_SCORES, ScoreMods, ScorePlayer, ScoreRow};
+use slam_ui::song_select::{
+    LocalScores, MAX_LOCAL_SCORES, ScoreExtra, ScoreMods, ScorePlayer, ScoreRow,
+};
 
 pub(crate) mod analysis;
 use analysis::Analysis;
@@ -191,6 +193,22 @@ pub fn load_top(dir: &Path, hash: &str, count: usize, profile: RulesProfile) -> 
     scores
 }
 
+/// The replay file's name of the score of `date` and `total` among the records of the
+/// beatmap file `map`; `None` when the record or its replay is not there.
+pub fn replay_of(
+    dir: &Path,
+    map: &Path,
+    profile: RulesProfile,
+    date: i64,
+    total: i64,
+) -> Option<String> {
+    let bytes = std::fs::read(map).ok()?;
+    load_top(dir, &crate::replays::md5_hex(&bytes), usize::MAX, profile)
+        .into_iter()
+        .find(|r| r.date == date && r.total_score == total)?
+        .replay
+}
+
 /// How many of `kind` the counts name `statistics` hold.
 fn count_in(statistics: &BTreeMap<String, u32>, result: slam_osu::judgement::HitResult) -> u32 {
     statistics
@@ -202,11 +220,13 @@ fn count_in(statistics: &BTreeMap<String, u32>, result: slam_osu::judgement::Hit
 /// The song select's rows for `records`, best first.
 pub fn rows_of(records: &[Record]) -> LocalScores {
     let mut scores = LocalScores::default();
-    for (slot, r) in scores
+    for ((slot, extra), r) in scores
         .rows
         .iter_mut()
+        .zip(&mut scores.extra)
         .zip(records.iter().take(MAX_LOCAL_SCORES))
     {
+        *extra = extra_of(r);
         let mut rank = [0; 2];
         for (to, from) in rank.iter_mut().zip(r.rank.bytes()) {
             *to = from;
@@ -226,6 +246,22 @@ pub fn rows_of(records: &[Record]) -> LocalScores {
         });
     }
     scores
+}
+
+/// What the song select's card of `r` shows beyond its row: only what the record has.
+fn extra_of(r: &Record) -> ScoreExtra {
+    let analysis = r.analysis.as_ref();
+    let seconds = r.date.div_euclid(1000);
+    ScoreExtra {
+        local: Some((
+            crate::local_time::day_at(seconds),
+            crate::local_time::minute_at(seconds),
+        )),
+        pp: analysis.and_then(|a| a.pp.as_ref()).map(|p| p.total as f32),
+        unstable_rate: analysis.and_then(|a| a.unstable_rate).map(|v| v as f32),
+        rate: analysis.map(|a| a.rate as f32),
+        replay: r.replay.is_some(),
+    }
 }
 
 /// Whether a play with `mods` keeps its replay and score: not Autoplay's (ADR-0153).

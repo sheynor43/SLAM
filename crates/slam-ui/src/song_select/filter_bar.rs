@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use crate::menu::Rect;
+use crate::theme::SongMock;
 use crate::widgets::dropdown::{Dropdown, DropdownAction, DropdownInput, DropdownLayout};
 use crate::widgets::value_edit::ValueEdit;
 
@@ -191,6 +192,22 @@ pub enum Handle {
     Max,
 }
 
+/// The widths of the three boxes and, where they are measured, of their open lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FilterWidths {
+    pub boxes: [f32; 3],
+    pub lists: [f32; 3],
+}
+
+impl From<[f32; 3]> for FilterWidths {
+    fn from(boxes: [f32; 3]) -> FilterWidths {
+        FilterWidths {
+            boxes,
+            lists: [0.0; 3],
+        }
+    }
+}
+
 /// Where the row's parts are.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FilterLayout {
@@ -216,6 +233,8 @@ pub struct FilterLayout {
     /// How far the star range's plate runs on past the row's right end, as the search line's
     /// does: the texts and the track keep to the row.
     pub bleed: f32,
+    /// The widths the open lists take for their texts (0: as wide as the box).
+    list_widths: [f32; 3],
     /// The star range is on a second line (the row is too narrow for one), and the boxes'
     /// least widths.
     wrapped: bool,
@@ -255,7 +274,14 @@ impl FilterLayout {
     /// least width ([`FilterLayout::with_wrap`]): when they do not leave the star range its
     /// least width, the collection box gives way first, then the group, then the sort. A
     /// wrapped row has the star range on a line of its own, under the boxes.
-    pub fn fit(&mut self, widths: [f32; 3]) {
+    pub fn fit(&mut self, widths: impl Into<FilterWidths>) {
+        let FilterWidths {
+            boxes: widths,
+            lists,
+        } = widths.into();
+        if lists.iter().any(|&w| w > 0.0) {
+            self.list_widths = lists;
+        }
         let row = self.row;
         let gap = self.gap;
         let line = if self.wrapped {
@@ -359,13 +385,21 @@ impl FilterLayout {
 
     /// Where `menu`'s list is when it holds `count` options, `scroll` of them scrolled off.
     pub fn dropdown(&self, menu: Menu, count: usize, scroll: usize) -> DropdownLayout {
+        let m = SongMock::DEFAULT;
+        let s = self.scale;
         let bounds = self.menu_box(menu);
-        let wide = Rect {
-            width: bounds.width.max(self.scale * 220.0),
-            ..bounds
+        let index = match menu {
+            Menu::Sort => 0,
+            Menu::Group => 1,
+            Menu::Collection => 2,
         };
-        DropdownLayout::new(wide, count, self.scale)
-            .capped(self.scale * 8.0 * bounds.height)
+        // As wide as its texts, never narrower than its box; kept inside the row.
+        let width = self.list_widths[index].max(bounds.width);
+        let right = self.row.x + self.row.width + self.bleed;
+        let x = bounds.x.min(right - width).max(self.row.x);
+        DropdownLayout::new(bounds, count, s)
+            .padded_list(x, width, m.list_pitch * s, m.list_gap * s, m.list_pad * s)
+            .capped(8.0 * m.list_pitch * s)
             .below(self.window_height)
             .scrolled(scroll)
     }

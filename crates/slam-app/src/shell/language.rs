@@ -56,6 +56,20 @@ pub struct InterfaceViews {
     pub language: String,
 }
 
+/// The local year now.
+fn current_year() -> i64 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let day = crate::local_time::day_at(now);
+    // Close enough for choosing whether a date shows its year.
+    crate::local_time::format_seconds(day * 86_400)
+        .split('-')
+        .next()
+        .and_then(|year| year.parse().ok())
+        .unwrap_or(1970)
+}
+
 /// The beatmap card's texts in `localizer`'s language: the draw side lays them out and the
 /// update thread measures the chips' rows from them (ADR-0237).
 pub fn detail_labels(localizer: &Localizer) -> DetailLabels {
@@ -77,6 +91,15 @@ pub fn detail_labels(localizer: &Localizer) -> DetailLabels {
         no_scores: text("song-select-no-scores"),
         accuracy: text("song-select-score-accuracy"),
         combo: text("song-select-score-combo"),
+        unstable_rate: text("song-select-score-unstable-rate"),
+        misses: text("song-select-score-misses"),
+        speed: text("song-select-score-speed"),
+        use_mods: text("song-select-score-use-mods"),
+        show_file: text("song-select-score-show-file"),
+        pp_suffix: text("song-select-pp-suffix"),
+        months: std::array::from_fn(|i| text(&format!("month-short-{}", i + 1))),
+        months_long: std::array::from_fn(|i| text(&format!("month-long-{}", i + 1))),
+        current_year: current_year(),
     }
 }
 

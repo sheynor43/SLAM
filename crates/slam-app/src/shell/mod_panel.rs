@@ -5,9 +5,9 @@
 use std::sync::Arc;
 
 use slam_osu::Difficulty;
-use slam_osu::mods::{GameplayMod as _, Mod, ModSet};
+use slam_osu::mods::{GameplayMod as _, Mod, ModSet, SettingState};
 use slam_ui::song_select::mod_select::{HOTKEY_COLUMNS, MAX_COLUMNS};
-use slam_ui::song_select::{ModEffect, ModSelect, TileFlags};
+use slam_ui::song_select::{ModEffect, ModSelect, ScoreMods, TileFlags};
 
 use super::{CLASSIC_MOD_HOTKEYS, MOD_HOTKEY_ROWS, ShellState, language};
 use crate::settings::model::ModHotkeyStyle;
@@ -183,6 +183,39 @@ impl ShellState {
             return;
         }
         self.selected_mods.apply_selection(&picked);
+        self.sync_mod_flags();
+    }
+
+    /// Selects the mods of a listed score (the score menu's "use mods"), the speed it was
+    /// played at included: the only setting a record keeps. Not while a play loads.
+    pub(super) fn use_score_mods(&mut self, mods: ScoreMods, rate: Option<f32>) {
+        if self.loading {
+            return;
+        }
+        self.mod_buffer.clear();
+        for acronym in mods.iter() {
+            let found = self
+                .mod_templates
+                .iter()
+                .flatten()
+                .find(|m| slam_osu::GameplayMod::acronym(*m) == acronym);
+            self.mod_buffer.extend(found.cloned());
+        }
+        self.selected_mods.apply_selection(&self.mod_buffer);
+        if let Some(rate) = rate.filter(|r| (r - 1.0).abs() > 0.001) {
+            // To the two decimals the settings step by.
+            let rate = (f64::from(rate) * 100.0).round() / 100.0;
+            for acronym in ["DT", "NC", "HT", "DC"] {
+                if self.selected_mods.get(acronym).is_some() {
+                    self.selected_mods.set_setting_state(
+                        acronym,
+                        "speed_change",
+                        SettingState::Number(Some(rate)),
+                        &mut self.slider_bounds,
+                    );
+                }
+            }
+        }
         self.sync_mod_flags();
     }
 

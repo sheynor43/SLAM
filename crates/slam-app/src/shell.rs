@@ -236,6 +236,9 @@ const KEY_BACKSPACE: u16 = 42;
 const KEY_F1: u16 = 58;
 const KEY_F2: u16 = 59;
 const KEY_F3: u16 = 60;
+/// F10, with Shift the menu key's chord; and the menu key itself.
+const KEY_F10: u16 = 67;
+const KEY_APPLICATION: u16 = 101;
 const KEY_F4: u16 = 61;
 const KEY_F5: u16 = 62;
 const KEY_TAB: u16 = 43;
@@ -1927,6 +1930,37 @@ impl ShellState {
         Some(Nav::Push(AppScreen::Results(screen)))
     }
 
+    /// Shows the replay file of the listed score `row` in the file manager: a thread reads
+    /// the beatmap and its scores for the file's name.
+    fn show_score_replay(&mut self, row: &ScoreRow) {
+        let Some(dirs) = Dirs::detect() else {
+            return;
+        };
+        let Some(map) = self
+            .song_select
+            .selected()
+            .and_then(|(set, difficulty)| self.file(set, difficulty).cloned())
+        else {
+            return;
+        };
+        let (scores, replays, profile) = (dirs.scores(), dirs.replays(), self.rules);
+        let (date, total) = (
+            row.date_ms,
+            i64::try_from(row.total_score).unwrap_or(i64::MAX),
+        );
+        let started = std::thread::Builder::new()
+            .name("slam-reveal-score".to_owned())
+            .spawn(
+                move || match crate::scores::replay_of(&scores, &map, profile, date, total) {
+                    Some(name) => crate::reveal::reveal(replays.join(name)),
+                    None => tracing::warn!("scores: the score's replay is not known any more"),
+                },
+            );
+        if let Err(e) = started {
+            tracing::warn!("scores: cannot start the thread: {e}");
+        }
+    }
+
     /// Asks for the results detail of the saved score `row` of `set`, `difficulty`
     /// (ADR-0248): a thread reads its record and the beatmap and sends it back.
     fn request_score_detail(&mut self, id: u64, row: &ScoreRow, set: usize, difficulty: usize) {
@@ -3588,6 +3622,10 @@ impl ShellState {
                 KEY_BACKSPACE => SongSelectInput::DeselectMods,
                 KEY_TAB if song_select => SongSelectInput::ToggleCustomisation,
                 KEY_DELETE if song_select => SongSelectInput::ResetSetting,
+                KEY_APPLICATION if song_select => SongSelectInput::ScoreMenu,
+                KEY_F10 if song_select && self.mods().contains(Mods::SHIFT) => {
+                    SongSelectInput::ScoreMenu
+                }
                 KEY_SPACE if song_select => SongSelectInput::Space,
                 // Shift+Tab walks the settings' sections back.
                 KEY_TAB if self.settings_open() && self.mods().contains(Mods::SHIFT) => {
@@ -4560,6 +4598,17 @@ impl ShellState {
                             None
                         }
                         Some(SongSelectAction::OpenScore { row }) => self.open_score(&row, now_ns),
+                        Some(SongSelectAction::UseScoreMods { mods, rate }) => {
+                            self.ui_sounds
+                                .push(crate::menu_sounds::MenuSound::ClickSoft);
+                            self.use_score_mods(mods, rate);
+                            None
+                        }
+                        Some(SongSelectAction::ShowScoreReplay { row }) => {
+                            self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                            self.show_score_replay(&row);
+                            None
+                        }
                         Some(SongSelectAction::Play { set, difficulty }) => {
                             if let Some(file) = self.file(set, difficulty) {
                                 self.last_file = Some(file.clone());

@@ -606,3 +606,49 @@ fn a_number_is_typed_into_a_label_committed_with_enter_and_dropped_with_escape()
     s.input(I::Activate, &l);
     assert_eq!(s.filter_choice().star_max, 3.25);
 }
+
+#[test]
+fn an_open_list_is_a_card_under_its_box_as_wide_as_its_texts() {
+    let l = SongSelectLayout::new(1920.0, 1080.0, &Theme::default());
+    let mut filters = l.filters;
+    filters.fit(FilterWidths {
+        boxes: [120.0, 130.0, 150.0],
+        lists: [260.0, 0.0, 900.0],
+    });
+    let m = crate::theme::SongMock::DEFAULT;
+    let dl = filters.dropdown(Menu::Sort, SortMode::ALL.len(), 0);
+    let (list, first, last) = (dl.list(), dl.option(0), dl.option(3));
+    let s = filters.scale;
+    // A gap under the box, the padding round the rows, the width of its texts.
+    assert!((list.y - (filters.sort.y + filters.sort.height + m.list_gap * s)).abs() < 1e-3);
+    assert!((list.width - 260.0).abs() < 1e-3 && (list.x - filters.sort.x).abs() < 1e-3);
+    assert!((first.y - list.y - m.list_pad * s).abs() < 1e-3);
+    assert!((list.y + list.height - (last.y + last.height) - m.list_pad * s).abs() < 1e-3);
+    // The padding and the gap pick nothing; a row picks itself.
+    assert_eq!(dl.option_at(list.x + 2.0, list.y + 1.0), None);
+    let [x, y] = last.centre();
+    assert_eq!(dl.option_at(x, y), Some(3));
+    // A list wider than the room left stays inside the row.
+    let wide = filters.dropdown(Menu::Collection, 2, 0).list();
+    assert!(wide.x >= filters.row.x - 1e-3);
+    // A list without a measured width is as wide as its box.
+    let narrow = filters.dropdown(Menu::Group, 3, 0).list();
+    assert!((narrow.width - filters.group.width).abs() < 1e-3);
+}
+
+#[test]
+fn a_list_grows_and_its_rows_follow_one_another_unless_motion_is_reduced() {
+    use super::filter_view::ListLevel;
+    let (start, mid, open) = (
+        ListLevel::new(0.0, false),
+        ListLevel::new(0.5, false),
+        ListLevel::new(1.0, false),
+    );
+    assert!(start.height < mid.height && mid.height < open.height);
+    assert_eq!((open.height, open.alpha), (1.0, 1.0));
+    assert!(mid.row(0) > mid.row(3), "the rows come one after another");
+    assert!((open.row(0) - 1.0).abs() < 1e-6 && (open.row(8) - 1.0).abs() < 1e-4);
+    let reduced = ListLevel::new(0.5, true);
+    assert_eq!(reduced.height, 1.0);
+    assert_eq!(reduced.row(3), reduced.row(0));
+}

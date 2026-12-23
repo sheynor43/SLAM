@@ -8,7 +8,8 @@ use slam_render::Color;
 use slam_text::{GlyphCache, GlyphKey};
 
 use super::filter_bar::{
-    CollectionSet, FilterLayout, FilterSnapshot, GroupMode, Menu, Part, STAR_MAX, SortMode,
+    CollectionSet, FilterLayout, FilterSnapshot, FilterWidths, GroupMode, Menu, Part, STAR_MAX,
+    SortMode,
 };
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
@@ -118,13 +119,16 @@ pub fn measure_filter_boxes(
     labels: &FilterLabels,
     layout: &super::SongSelectLayout,
     snapshot: &FilterSnapshot,
-) -> [f32; 3] {
+) -> FilterWidths {
     let theme = theme.song_select();
     let mut type_setter = Typesetter::new(registry, theme.font_weight);
     let mut view = FilterView::new(labels);
     view.lay_out(&mut type_setter, &theme, &layout.filters);
     view.refresh(&mut type_setter, &theme, &layout.filters, snapshot);
-    view.fitted(&theme, layout.scale, snapshot)
+    FilterWidths {
+        boxes: view.fitted(&theme, layout.scale, snapshot),
+        lists: view.list_widths(&theme, layout.scale, snapshot),
+    }
 }
 
 /// Texts of the filter row.
@@ -255,8 +259,8 @@ impl FilterView {
         type_setter.lay_out_face(&mut probe, face);
         self.ellipsis = probe.layout.width();
         let pad = m.filter_pad * layout.scale;
-        // A collection's name has at most this much room in its box, or in a list.
-        self.option_room = (layout.scale * 220.0 - 2.0 * pad).max(0.0);
+        // A collection's name has at most this much room in a list.
+        self.option_room = (LIST_NAME_ROOM * layout.scale).max(0.0);
         let others = (m.filter_widths[0] + m.filter_widths[1]) * layout.scale;
         let chrome =
             2.0 * pad + (m.filter_chevron + 2.0 * m.filter_gap + m.filter_chevron) * layout.scale;
@@ -299,6 +303,29 @@ impl FilterView {
             *width = 2.0 * pad + inner + 1.0;
         }
         widths
+    }
+
+    /// The widths the open lists take round their widest texts.
+    pub(super) fn list_widths(
+        &self,
+        theme: &Theme,
+        scale: f32,
+        snapshot: &FilterSnapshot,
+    ) -> [f32; 3] {
+        let m = &theme.song_mock;
+        let chrome = (2.0 * (m.list_pad + m.list_row_pad)
+            + m.list_icon
+            + 2.0 * m.list_icon_gap
+            + m.list_check)
+            * scale;
+        [Menu::Sort, Menu::Group, Menu::Collection].map(|menu| {
+            let count = option_count(menu, snapshot);
+            let widest = (0..count)
+                .filter_map(|i| self.option(menu, i))
+                .map(|line| line.layout.width())
+                .fold(0.0_f32, f32::max);
+            widest + chrome
+        })
     }
 
     /// Lays the count and the collections' names out again when they changed.
@@ -428,6 +455,7 @@ impl FilterView {
         rect: &mut impl FnMut(&Rect, Color, Look),
         left: &mut impl FnMut(&Line, f32, f32, Color),
         icon: &mut impl FnMut(&Rect, Color, Icon),
+        chevrons: &mut impl FnMut(Menu, &Rect, Color),
     ) {
         let m = &theme.song_mock;
         let scale = layout.scale;
@@ -456,11 +484,7 @@ impl FilterView {
                 width: size,
                 height: bounds.height,
             };
-            icon(
-                &chevron,
-                dim,
-                if open { Icon::ChevronUp } else { Icon::Chevron },
-            );
+            chevrons(menu, &chevron, dim);
             let mut x = bounds.x + pad;
             if menu == Menu::Collection {
                 let mark = Rect {
@@ -616,58 +640,231 @@ impl FilterView {
         }
     }
 
-    /// Draws the open list over the content: an opaque card with a shadow, the options
-    /// within it, the chosen one marked.
+    /// Draws the open list over the content: an opaque card with a shadow, a gap under its
+    /// box, a row of an icon and a name for each option, the chosen one on a soft fill with
+    /// a check mark. `level` is how far the list is open, 0 to 1: the card grows and the
+    /// rows come in one a little after another; `rows_from` marks where the rows start so
+    /// that the caller clips them to the returned band.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn push_list(
         &self,
         layout: &FilterLayout,
         theme: &Theme,
         snapshot: &FilterSnapshot,
         (menu, scroll, highlight): (Menu, usize, f32),
+        level: ListLevel,
+        panel: &mut impl FnMut(&Rect, f32, Color, &[crate::theme::Shadow]),
         rect: &mut impl FnMut(&Rect, Color, Look),
         left: &mut impl FnMut(&Line, f32, f32, Color),
-    ) {
-        let count = match menu {
-            Menu::Sort => SortMode::ALL.len(),
-            Menu::Group => GroupMode::ALL.len(),
-            Menu::Collection => snapshot.collections.len() + 1,
-        };
+        icon: &mut impl FnMut(&Rect, Color, Icon),
+        layer: &std::cell::Cell<f32>,
+        rows_from: &mut impl FnMut(),
+    ) -> (f32, f32) {
+        let m = &theme.song_mock;
+        let s = layout.scale;
+        let count = option_count(menu, snapshot);
         let dl: DropdownLayout = layout.dropdown(menu, count, scroll);
-        let list = dl.list();
-        let card = Color {
-            a: 1.0,
-            ..theme.widget_popup_fill
+        let full = dl.list();
+        let list = Rect {
+            height: full.height * level.height,
+            ..full
         };
-        rect(&list, card, Look::Panel);
-        let pad = theme.song_mock.filter_pad * layout.scale;
+        let base = layer.get();
+        layer.set(base * level.alpha);
+        let radius = m.list_radius * s;
+        // A thin light edge round the card.
+        let edge = s.max(1.0);
+        panel(
+            &list,
+            radius,
+            mix(Color::WHITE, theme.bg[2], 0.05),
+            &[m.shadow_list],
+        );
+        panel(
+            &Rect {
+                x: list.x + edge,
+                y: list.y + edge,
+                width: (list.width - 2.0 * edge).max(0.0),
+                height: (list.height - 2.0 * edge).max(0.0),
+            },
+            (radius - edge).max(0.0),
+            Color {
+                a: 1.0,
+                ..theme.bg[2]
+            },
+            &[],
+        );
+        rows_from();
         let chosen = match menu {
             Menu::Sort => SortMode::ALL.iter().position(|m| *m == snapshot.sort),
             Menu::Group => GroupMode::ALL.iter().position(|m| *m == snapshot.group),
             Menu::Collection => Some(snapshot.collection),
         };
-        // The highlight glides between the rows (`highlight` is a position among them).
-        let last = (dl.first() + dl.visible()).min(count).saturating_sub(1);
-        let at = highlight.clamp(dl.first() as f32, last as f32);
+        let first = dl.first();
+        let shown = (first + dl.visible()).min(count);
+        // The hover's fill glides between the rows (`highlight` is a position among them).
+        let last = shown.saturating_sub(1);
+        let at = highlight.clamp(first as f32, last as f32);
         let (below, frac) = (at.floor() as usize, at.fract());
         let (a, b) = (dl.option(below), dl.option((below + 1).min(last)));
+        layer.set(base * level.alpha * level.row(below - first));
         rect(
             &Rect {
                 y: a.y + (b.y - a.y) * frac,
                 ..a
             },
-            theme.row_hover_fill,
-            Look::Radius(7.0),
+            faded(Color::WHITE, 0.05),
+            Look::Radius(m.list_row_radius),
         );
-        for index in dl.first()..(dl.first() + dl.visible()).min(count) {
+        for index in first..shown {
             let row = dl.option(index);
+            let selected = Some(index) == chosen;
+            layer.set(base * level.alpha * level.row(index - first));
+            if selected {
+                rect(
+                    &row,
+                    faded(theme.primary, 0.16),
+                    Look::Radius(m.list_row_radius),
+                );
+            }
+            // How far the hover is on this row.
+            let lit = (1.0 - (at - index as f32).abs()).max(0.0);
+            let ink = if selected {
+                theme.text
+            } else {
+                mix(theme.text, dim(theme), lit)
+            };
+            let centre = row.y + row.height / 2.0;
+            let side = m.list_icon * s / ICON_SHARE;
+            let icon_x = row.x + m.list_row_pad * s;
+            let mark = Rect {
+                x: icon_x + (m.list_icon * s - side) / 2.0,
+                y: centre - side / 2.0,
+                width: side,
+                height: side,
+            };
+            let mark_ink = if selected {
+                theme.primary
+            } else {
+                faded(theme.text, 0.42)
+            };
+            icon(&mark, mark_ink, option_icon(menu, index));
             if let Some(line) = self.option(menu, index) {
-                let colour = if Some(index) == chosen {
-                    theme.accent
-                } else {
-                    theme.text
-                };
-                left(line, row.x + pad, row.y + row.height / 2.0, colour);
+                left(
+                    line,
+                    icon_x + (m.list_icon + m.list_icon_gap) * s,
+                    centre,
+                    ink,
+                );
+            }
+            if selected {
+                let side = m.list_check * s / ICON_SHARE;
+                let x = row.x + row.width - m.list_row_pad * s - m.list_check * s;
+                icon(
+                    &Rect {
+                        x: x + (m.list_check * s - side) / 2.0,
+                        y: centre - side / 2.0,
+                        width: side,
+                        height: side,
+                    },
+                    theme.primary,
+                    Icon::Check,
+                );
             }
         }
+        layer.set(base);
+        (list.y, list.y + list.height)
+    }
+}
+
+/// How far an open filter list is: its card's height as a part of the whole, its opacity,
+/// and how far the rows' stagger has run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct ListLevel {
+    pub height: f32,
+    pub alpha: f32,
+    stagger: f32,
+}
+
+impl ListLevel {
+    /// The list `t` of the way open (linear); with `reduced` only its opacity moves.
+    pub(super) fn new(t: f32, reduced: bool) -> ListLevel {
+        let t = t.clamp(0.0, 1.0);
+        let eased = crate::anim::ease_in_out_cubic(t);
+        if reduced {
+            ListLevel {
+                height: 1.0,
+                alpha: eased,
+                stagger: 1.0,
+            }
+        } else {
+            ListLevel {
+                height: LIST_START + (1.0 - LIST_START) * eased,
+                alpha: eased,
+                stagger: t,
+            }
+        }
+    }
+
+    /// How visible the `n`th row is: each starts a little after the one above.
+    pub(super) fn row(&self, n: usize) -> f32 {
+        let start = (n.min(8) as f32) * ROW_STAGGER;
+        crate::anim::ease_out_cubic(
+            ((self.stagger - start) / (1.0 - 8.0 * ROW_STAGGER)).clamp(0.0, 1.0),
+        )
+    }
+}
+
+/// The part of its height an opening list starts at, and how much later each row starts.
+const LIST_START: f32 = 0.4;
+const ROW_STAGGER: f32 = 0.06;
+
+/// The widest a collection's name is in the list, mockup pixels.
+const LIST_NAME_ROOM: f32 = crate::theme::typography::units(240.0);
+
+/// How much of its box an icon fills, as the screen draws them.
+const ICON_SHARE: f32 = 0.85;
+
+fn option_count(menu: Menu, snapshot: &FilterSnapshot) -> usize {
+    match menu {
+        Menu::Sort => SortMode::ALL.len(),
+        Menu::Group => GroupMode::ALL.len(),
+        Menu::Collection => snapshot.collections.len() + 1,
+    }
+}
+
+/// The icon before option `index` of `menu`.
+fn option_icon(menu: Menu, index: usize) -> Icon {
+    match menu {
+        Menu::Sort => match SortMode::ALL.get(index) {
+            Some(SortMode::Artist) => Icon::User,
+            Some(SortMode::Title) => Icon::Title,
+            Some(SortMode::Mapper) => Icon::Pen,
+            _ => Icon::Star,
+        },
+        Menu::Group => match GroupMode::ALL.get(index) {
+            Some(GroupMode::Artist) => Icon::User,
+            Some(GroupMode::None) | None => Icon::Queue,
+            _ => Icon::Star,
+        },
+        Menu::Collection => {
+            if index == 0 {
+                Icon::Queue
+            } else {
+                Icon::Library
+            }
+        }
+    }
+}
+
+/// `to` mixed into `from` by `t`.
+fn mix(to: Color, from: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    let step = |a: f32, b: f32| a + (b - a) * t;
+    Color {
+        r: step(from.r, to.r),
+        g: step(from.g, to.g),
+        b: step(from.b, to.b),
+        a: step(from.a, to.a),
     }
 }
