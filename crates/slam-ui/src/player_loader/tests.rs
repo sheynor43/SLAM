@@ -245,7 +245,7 @@ fn arrows_step_the_slider_under_the_pointer() {
 }
 
 #[test]
-fn back_and_the_back_button_leave_and_nothing_is_taken_once_it_goes() {
+fn back_and_the_back_button_leave_and_only_they_are_taken_once_it_goes() {
     let l = layout();
     let mut s = open();
     assert_eq!(s.key(SettingsInput::Back, &l), Some(LoaderEvent::Back));
@@ -254,9 +254,12 @@ fn back_and_the_back_button_leave_and_nothing_is_taken_once_it_goes() {
     assert!(s.frame().back_hover);
     assert_eq!(s.press(bx, by, &l), Some(LoaderEvent::Back));
     s.leave(1);
-    assert_eq!(s.key(SettingsInput::Back, &l), None);
     let [x, y] = centre(l.slots[1]);
     assert_eq!(s.press(x, y, &l), None);
+    assert_eq!(s.key(SettingsInput::Right, &l), None);
+    // Until the play is there, it can still be called off.
+    assert_eq!(s.key(SettingsInput::Back, &l), Some(LoaderEvent::Back));
+    assert_eq!(s.press(bx, by, &l), Some(LoaderEvent::Back));
 }
 
 #[test]
