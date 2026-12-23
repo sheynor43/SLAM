@@ -19,6 +19,7 @@ pub mod screen;
 pub mod scrollbar;
 pub mod settings_screen;
 pub mod skin_builder;
+pub mod skin_osd;
 pub mod song_select;
 pub mod star_colour;
 pub mod text;

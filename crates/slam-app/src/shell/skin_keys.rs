@@ -1,6 +1,11 @@
 //! The skin keys (ADR-0201): previous, next and random skin of the settings' skin list,
 //! on any screen the scope allows.
 
+use std::sync::Arc;
+
+use slam_ui::i18n::FluentArgs;
+use slam_ui::skin_osd::SkinOsdWords;
+
 use crate::settings::model::SkinHotkeyScope;
 
 use super::{ShellState, rows};
@@ -54,7 +59,7 @@ pub(super) fn allowed(scope: SkinHotkeyScope, playing: bool, play_menu: bool) ->
 impl ShellState {
     /// Switches the skin by `switch` when the scope allows it: sets the skin (a preset
     /// belongs to its skin and goes, ADR-0194), saves the settings, has a running play
-    /// prepared again (ADR-0096) and, if the settings ask, shows the skin's name in a toast
+    /// prepared again (ADR-0096) and, if the settings ask, shows the window of the change
     /// (ADR-0201). An open settings panel shows the new choice. Allocates: a rare action
     /// of the player.
     pub(super) fn switch_skin(&mut self, switch: SkinSwitch, now_ns: u64) {
@@ -76,14 +81,41 @@ impl ShellState {
             .cloned();
         self.select_skin(name.clone());
         if self.settings.skin.hotkey_toast {
-            let shown = name.unwrap_or_else(|| {
-                self.localizer
-                    .as_ref()
-                    .map(|l| l.format("settings-option-default-skin", None).into_owned())
-                    .unwrap_or_default()
-            });
-            self.show_dynamic_notice(crate::import::TOAST_SKIN, shown, now_ns);
+            let step = match switch {
+                SkinSwitch::Previous => -1,
+                SkinSwitch::Next | SkinSwitch::Random => 1,
+            };
+            self.show_skin_osd(next, step, now_ns);
         }
+    }
+
+    /// Shows the window of a skin change for entry `at` of the skin list (the default
+    /// skin, then the folders), `step` the way the list was walked. Allocates its texts.
+    pub(super) fn show_skin_osd(&mut self, at: usize, step: i8, now_ns: u64) {
+        let count = self.rows.skins().len() + 1;
+        let format = |key: &str, args: Option<&FluentArgs<'_>>| {
+            self.localizer
+                .as_ref()
+                .map_or_else(String::new, |l| l.format(key, args).into_owned())
+        };
+        let name = |i: usize| {
+            i.checked_sub(1)
+                .and_then(|i| self.rows.skins().get(i))
+                .cloned()
+                .unwrap_or_else(|| format("settings-option-default-skin", None))
+        };
+        let mut place = FluentArgs::new();
+        place.set("number", at + 1);
+        place.set("count", count);
+        let mut around = FluentArgs::new();
+        around.set("previous", name((at + count - 1) % count));
+        around.set("next", name((at + 1) % count));
+        let words = SkinOsdWords {
+            title: Arc::from(format("skin-osd-title", Some(&place))),
+            name: Arc::from(name(at)),
+            neighbours: Arc::from(format("skin-osd-neighbours", Some(&around))),
+        };
+        self.skin_osd.show(words, step, now_ns, &self.theme);
     }
 
     /// Makes `name` (`None`: the default skin) the skin in use: sets it on the settings

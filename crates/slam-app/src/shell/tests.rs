@@ -3862,7 +3862,7 @@ fn the_current_preset_follows_the_mods_and_the_skin() {
     // A preset with another skin switches to it and says so.
     preset_click(&mut s, &mut snap, 2, 0, MouseButton::Left);
     assert_eq!(s.settings.skin.name.as_deref(), Some("Rafis"));
-    assert_eq!(snap.toast.variant, crate::import::TOAST_SKIN);
+    assert_eq!(&*snap.skin_osd.words.name, "Rafis");
     assert_eq!(song_view(&snap).mods.current_preset, Some(0));
     // Another mod: no preset is current.
     s.tick(at(3), &[key(KEY_A)], &mut snap);

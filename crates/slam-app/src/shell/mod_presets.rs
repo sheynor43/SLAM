@@ -233,8 +233,9 @@ impl ShellState {
             if self.rows.skins().contains(&skin) {
                 if self.settings.skin.name.as_deref() != Some(skin.as_str()) {
                     self.select_skin(Some(skin.clone()));
-                    // The skin changed with the mods: the toast of a skin key says so.
-                    self.show_dynamic_notice(crate::import::TOAST_SKIN, skin, now_ns);
+                    // The skin changed with the mods: the window of a skin key says so.
+                    let (_, at) = self.rows.skin_choice(&self.settings);
+                    self.show_skin_osd(at, 1, now_ns);
                 }
             } else {
                 self.show_dynamic_notice(crate::import::TOAST_PRESET_SKIN, skin, now_ns);

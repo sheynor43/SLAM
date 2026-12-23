@@ -38,6 +38,8 @@ pub struct InterfaceViews {
     pub volume: VolumeView,
     /// The replay toast (ADR-0154).
     pub toast: slam_ui::toast::ToastView,
+    /// The window of a skin change.
+    pub skin_osd: slam_ui::skin_osd::SkinOsdView,
     /// The menus' toolbar (ADR-0168).
     pub toolbar: slam_ui::toolbar::ToolbarView,
     /// The screen before play (ADR-0190).
@@ -294,6 +296,7 @@ pub fn interface_views(
                 panel: slam_ui::toolbar::PanelLabels::from_localizer(localizer),
             },
         ),
+        skin_osd: slam_ui::skin_osd::SkinOsdView::new(Arc::clone(registry), theme),
         loader: slam_ui::player_loader::PlayerLoaderView::new(
             Arc::clone(registry),
             theme,

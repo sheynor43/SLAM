@@ -491,6 +491,8 @@ pub struct ShellSnapshot {
     pub toast: slam_ui::toast::ToastFrame,
     /// The text of a toast that carries its own (ADR-0201).
     pub toast_text: slam_ui::toast::ToastText,
+    /// The window of a skin change.
+    pub skin_osd: slam_ui::skin_osd::SkinOsdFrame,
     /// The notification centre (ADR-0210), with shared prepared card geometry.
     pub notifications: Option<Arc<slam_ui::notifications::NotificationContent>>,
     pub notifications_frame: slam_ui::notifications::NotificationPanelFrame,
@@ -706,6 +708,7 @@ pub struct ShellState {
     /// What the skin toast says, and the xorshift that picks the random skin (ADR-0201).
     toast_text: slam_ui::toast::ToastText,
     skin_rng: u64,
+    skin_osd: slam_ui::skin_osd::SkinOsd,
     /// The menus' toolbar (ADR-0168), whether its popup edits a copy of the settings
     /// (`editing`) to commit on closing, and the clock it shows: minutes into the local day,
     /// read again at `clock_at_ns`.
@@ -988,6 +991,7 @@ impl ShellState {
             notifications: notifications::NotificationSide::default(),
             toast_text: slam_ui::toast::ToastText::default(),
             skin_rng: now_ns() | 1,
+            skin_osd: slam_ui::skin_osd::SkinOsd::default(),
             toolbar: slam_ui::toolbar::Toolbar::new(),
             toolbar_chip_text: slam_ui::toolbar::ChipTextWidths::default(),
             toolbar_drag: None,
@@ -4881,9 +4885,12 @@ impl ShellState {
             }
             None => Default::default(),
         };
-        // The skin preview strip's images, while the settings panel is open (ADR-0210).
-        let preview_wish = self.panel.is_some().then(|| self.skin_preview_wish());
-        if self.panel.is_none() {
+        // The skin preview strip's images, while the settings panel is open (ADR-0210),
+        // and the circle of the window of a skin change while it shows.
+        let shows_skin = self.panel.is_some() || self.skin_osd.visible(now_ns, &self.theme);
+        let preview_wish = shows_skin.then(|| self.skin_preview_wish());
+        snapshot.skin_osd = self.skin_osd.frame();
+        if !shows_skin {
             self.preview_wish = None;
         }
         if let Some(link) = &mut self.preview_link {
@@ -7592,6 +7599,8 @@ struct View<B: render::Backend> {
     volume: VolumeView,
     /// The replay toast over every screen (ADR-0154).
     toast: slam_ui::toast::ToastView,
+    /// The window of a skin change.
+    skin_osd: slam_ui::skin_osd::SkinOsdView,
     /// The menus' toolbar (ADR-0168).
     toolbar: slam_ui::toolbar::ToolbarView,
     /// The screen before play (ADR-0190).
@@ -8260,6 +8269,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             self.fps.swap_view(&mut views.fps);
             std::mem::swap(&mut self.volume, &mut views.volume);
             std::mem::swap(&mut self.toast, &mut views.toast);
+            std::mem::swap(&mut self.skin_osd, &mut views.skin_osd);
             std::mem::swap(&mut self.toolbar, &mut views.toolbar);
             std::mem::swap(&mut self.loader, &mut views.loader);
             std::mem::swap(&mut self.builder, &mut views.builder);
@@ -8286,6 +8296,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             self.settings.set_ui_scale(ui_scale);
             self.volume.set_ui_scale(ui_scale);
             self.toast.set_ui_scale(ui_scale);
+            self.skin_osd.set_ui_scale(ui_scale);
             self.toolbar.set_ui_scale(ui_scale);
             self.loader.set_ui_scale(ui_scale);
             self.builder.set_ui_scale(ui_scale);
@@ -9255,6 +9266,18 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             info.wait.woke_ns,
             r.white,
         );
+        // The window of a skin change, over every screen and the play.
+        self.skin_osd.push(
+            &mut self.shapes,
+            &mut self.text,
+            &mut self.glyphs,
+            &snapshot.skin_osd,
+            width,
+            height,
+            info.wait.woke_ns,
+            r.white,
+            &mut |shapes, at| self.skin_preview.push_circle(shapes, &at),
+        );
         self.fps.push(
             &mut self.shapes,
             &self.theme,
@@ -10089,6 +10112,7 @@ fn run_with<B: render::Backend>(
         fps: fps_view,
         volume: mut volume_view,
         toast: mut toast_view,
+        skin_osd: skin_osd_view,
         toolbar: mut toolbar_view,
         loader: loader_view,
         builder: builder_view,
@@ -10747,6 +10771,7 @@ fn run_with<B: render::Backend>(
         ),
         volume: volume_view,
         toast: toast_view,
+        skin_osd: skin_osd_view,
         toolbar: toolbar_view,
         loader: loader_view,
         builder: builder_view,
