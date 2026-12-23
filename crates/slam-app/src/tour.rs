@@ -49,10 +49,14 @@ const KEY_ENTER: u16 = 40;
 const KEY_ESCAPE: u16 = 41;
 const KEY_SPACE: u16 = 44;
 
-/// The walk, in ms since the first tick: the intro's explosion, the settings, the main menu
+/// The walk, in ms since the intro began: its rifts and impact, the settings, the main menu
 /// alone and open, the song select and its mods, then a play watched by Autoplay.
 pub const SCRIPT: &[(u64, Step)] = &[
-    (2_150, Step::Capture("intro")),
+    (2_200, Step::Capture("intro-rifts")),
+    (2_640, Step::Capture("intro")),
+    // Either side of the menu taking its logo back: it must not move.
+    (2_950, Step::Capture("intro-landed")),
+    (3_020, Step::Capture("intro-menu")),
     (4_500, Step::Keys(&[CTRL, KEY_O])),
     (6_000, Step::Capture("settings")),
     (6_200, Step::Keys(&[KEY_ESCAPE])),
@@ -429,9 +433,9 @@ mod tests {
         let start = 1_000 * MS;
         assert!(tour.tick(start).events.is_empty());
         assert_eq!(tour.capture(), (0, ""));
-        let tick = tour.tick(start + 2_200 * MS);
+        let tick = tour.tick(start + 2_300 * MS);
         assert!(tick.events.is_empty());
-        assert_eq!(tour.capture(), (1, "intro"));
+        assert_eq!(tour.capture(), (1, "intro-rifts"));
         let keys: Vec<_> = tour
             .tick(start + 4_600 * MS)
             .events

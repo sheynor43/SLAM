@@ -1,13 +1,18 @@
 //! The intro does not touch the allocator once warm: its state on the update side and
-//! `IntroView::push` on the draw side (ADR-0114, ADR-0186).
+//! `IntroView::push` on the draw side (ADR-0114, ADR-0256).
+
+use std::sync::Arc;
 
 use slam_render::Extent;
 use slam_render::Origin;
 use slam_render::atlas::{AtlasRegion, UvRect};
+use slam_render::hal::Limits;
 use slam_render::shape::ShapeBatch;
+use slam_render::sprite::SpriteBatch;
 use slam_render::textures::TextureId;
 use slam_testkit::assert_no_alloc;
-use slam_ui::intro::{Intro, IntroView, LENGTH_NS};
+use slam_text::{FontRegistry, GlyphAtlasConfig, glyph_atlas};
+use slam_ui::intro::{Intro, IntroFrame, IntroKind, IntroView, LENGTH_NS};
 use slam_ui::menu::LogoArt;
 use slam_ui::theme::Theme;
 
@@ -17,7 +22,7 @@ const FRAME_NS: u64 = 16_000_000;
 
 #[test]
 fn intro_state_does_not_allocate() {
-    let mut intro = Intro::new();
+    let mut intro = Intro::new(IntroKind::Rifts);
     assert_no_alloc(|| {
         intro.start(0);
         let mut now = 0;
@@ -32,7 +37,15 @@ fn intro_state_does_not_allocate() {
 
 #[test]
 fn view_pushes_without_allocating_once_warm() {
-    let view = IntroView::new(Theme::default());
+    const LIMITS: Limits = Limits {
+        max_texture_size: 4096,
+        max_uniform_block_size: 16384,
+        max_uniform_buffer_slots: 12,
+        max_texture_slots: 16,
+    };
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
+    let view = IntroView::new(&registry, Theme::default());
     let white = AtlasRegion {
         texture: TextureId(0),
         origin: Origin::new(0, 0),
@@ -46,31 +59,37 @@ fn view_pushes_without_allocating_once_warm() {
     };
     let art = LogoArt::all(white);
     let mut shapes = ShapeBatch::with_capacity(16);
-    let mut intro = Intro::new();
+    let mut text = SpriteBatch::with_capacity(16);
+    let mut intro = Intro::new(IntroKind::Rifts);
     intro.start(0);
     let mut most = 0;
     let mut play = || {
         let mut now = 0;
-        while now < LENGTH_NS {
+        while let Some(snapshot) = intro.snapshot(now) {
             shapes.clear();
-            if let Some(snapshot) = intro.snapshot(now) {
-                view.push(
-                    &mut shapes,
-                    1280.0,
-                    720.0,
-                    &snapshot,
+            text.clear();
+            view.push(
+                &mut shapes,
+                &mut text,
+                &mut glyphs,
+                &snapshot,
+                &IntroFrame {
+                    width: 1280.0,
+                    height: 720.0,
                     white,
-                    Some(&art),
-                    None,
-                );
-            }
+                    art: Some(&art),
+                    logo: None,
+                    over_desktop: true,
+                },
+            );
             most = most.max(shapes.len());
             now += FRAME_NS;
         }
     };
-    // Warm: the first run grows the batch to the explosion's size.
+    // Warm: the first run grows the batches and asks for the glyphs.
     play();
     assert_no_alloc(play);
-    // Black, glow, beams, the logo with its glitch copies, waves, burst and flash.
-    assert!(most > 30, "{most}");
+    // The rifts, their glow and the sparks of a cut; the shell's batch must hold them.
+    assert!(most > 200, "{most}");
+    println!("at most {most} quads");
 }

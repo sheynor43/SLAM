@@ -745,7 +745,7 @@ pub struct SpriteRenderer<D: Device> {
     stride: u64,
 }
 
-const BLEND_MODES: usize = 5;
+const BLEND_MODES: usize = 7;
 
 const fn blend_index(blend: Blend) -> usize {
     match blend {
@@ -754,6 +754,8 @@ const fn blend_index(blend: Blend) -> usize {
         Blend::Premultiplied => 2,
         Blend::Additive => 3,
         Blend::Max => 4,
+        Blend::Erase => 5,
+        Blend::Over => 6,
     }
 }
 
@@ -845,6 +847,8 @@ impl<D: Device> SpriteRenderer<D> {
             Blend::Premultiplied,
             Blend::Additive,
             Blend::Max,
+            Blend::Erase,
+            Blend::Over,
         ] {
             debug_assert_eq!(blend_index(blend), pipelines.len());
             pipelines.push(device.create_pipeline(&PipelineDesc {
@@ -1965,13 +1969,13 @@ mod tests {
 
     #[test]
     fn failed_creation_frees_what_was_made() {
-        // 5 pipelines, the index buffer and 3 uniform buffers.
-        for fail_after in 0..9 {
+        // 7 pipelines, the index buffer and 3 uniform buffers.
+        for fail_after in 0..11 {
             let mut d = Fake::failing_after(fail_after);
             assert!(SpriteRenderer::new(&mut d, 3).is_err());
             assert!(d.is_empty(), "fail after {fail_after}");
         }
-        let mut d = Fake::failing_after(9);
+        let mut d = Fake::failing_after(11);
         let mut r = SpriteRenderer::new(&mut d, 3).expect("renderer");
         // A failed buffer growth leaves the slot empty, to be made on the next draw.
         let mut batch = SpriteBatch::new();

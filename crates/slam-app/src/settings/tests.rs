@@ -1336,7 +1336,7 @@ fn language_reads_built_in_tags_and_falls_back_to_english() {
 
 #[test]
 fn intro_defaults_on_and_reads_a_bool() {
-    assert!(Settings::default().general.intro);
+    assert!(Settings::default().general.intro && Settings::default().general.intro_voice);
     let missing = file::from_toml_str("[general]\nlanguage = \"en\"\n");
     assert_eq!(missing.status, LoadStatus::Ok, "{:?}", missing.warnings);
     assert!(missing.settings.general.intro);
@@ -1349,6 +1349,7 @@ fn intro_defaults_on_and_reads_a_bool() {
     assert!(bad.warnings.iter().any(|w| w.starts_with("general.intro")));
     let mut settings = Settings::default();
     settings.general.intro = false;
+    settings.general.intro_voice = false;
     let text = file::to_toml_string(&settings).unwrap();
     assert_eq!(file::from_toml_str(&text).settings, settings);
 }

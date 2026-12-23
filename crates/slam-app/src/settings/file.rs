@@ -338,6 +338,13 @@ fn from_table(mut table: Table) -> Loaded {
     cx.field(
         &mut general,
         "general",
+        "intro_voice",
+        &mut settings.general.intro_voice,
+        |_| Ok(()),
+    );
+    cx.field(
+        &mut general,
+        "general",
         "effects",
         &mut settings.general.effects,
         |_| Ok(()),

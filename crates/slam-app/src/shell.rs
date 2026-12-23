@@ -44,7 +44,7 @@ use slam_text::{FontRegistry, GlyphAtlasConfig, GlyphCache, glyph_atlas};
 use slam_ui::choreography::{LogoFlight, LogoPlace};
 use slam_ui::cursor::CursorStyle;
 use slam_ui::i18n::Localizer;
-use slam_ui::intro::{Intro, IntroSnapshot, IntroView};
+use slam_ui::intro::{Intro, IntroFrame, IntroKind, IntroSnapshot, IntroView};
 use slam_ui::menu::{MainMenu, MenuInput, MenuLayout, MenuSnapshot, MenuView};
 use slam_ui::results::stable::StableArt;
 use slam_ui::results::{
@@ -93,7 +93,6 @@ use crate::settings::{Combo, Dirs, InputSettings, KeySlot, MenuBackground, Mods,
 use crate::songs::{FolderChange, SkinViews, SongFiles, SongsLink};
 
 mod draw_rate;
-mod intro_sound;
 pub(crate) mod live;
 pub use live::play_options;
 
@@ -169,8 +168,9 @@ const MAX_TEXTURES: usize = 16
 /// Rectangles of one frame: the buttons or rows of up to two layers (each a few layers deep,
 /// ADR-0136), the FPS counter's
 /// box, two backgrounds of each layer and the intro's
-/// black (ADR-0114).
+/// rifts and sparks (ADR-0256).
 const MAX_SHAPES: usize = 1024
+    + 800
     + crate::play::fps::MAX_FPS_SHAPES
     + 1
     + 2 * MAX_LAYERS
@@ -184,6 +184,37 @@ const MAX_SHAPES: usize = 1024
     + 256;
 /// Outlined glyphs of the startup intro's title (ADR-0114).
 const MAX_INTRO_OUTLINES: usize = 64;
+/// How long the music fades at the exit (ADR-0257).
+const LEAVE_MUSIC_MS: f64 = 1_200.0;
+/// Where the main menu draws its logo now, centre and size: moved with the pointer and
+/// beating, so that the intro hands it over and the exit takes it without a jump.
+fn shown_logo(menu: &slam_ui::menu::MenuSnapshot, map: &Affine) -> ([f32; 2], f32) {
+    (
+        map.apply(menu.logo_centre),
+        menu.logo_size * menu.logo.scale,
+    )
+}
+
+/// Where the difficulty at `at` of `old` is in `new`, by its file: a new list may have it
+/// under another number. `None` once it is gone.
+fn moved_to(old: &SongFiles, new: &SongFiles, at: (usize, usize)) -> Option<(usize, usize)> {
+    let path = &old.get(at.0)?.get(at.1)?.path;
+    let is = |at: (usize, usize)| {
+        new.get(at.0)
+            .and_then(|set| set.get(at.1))
+            .is_some_and(|file| file.path == *path)
+    };
+    if is(at) {
+        return Some(at);
+    }
+    new.iter().enumerate().find_map(|(set, files)| {
+        let difficulty = files.iter().position(|file| file.path == *path)?;
+        Some((set, difficulty))
+    })
+}
+
+/// The longest the startup intro waits for the menu's background (ADR-0256).
+const INTRO_MAX_WAIT_NS: u64 = 1_500_000_000;
 /// Glyph sprites of one frame: the texts of up to two layers and the FPS counter.
 const MAX_GLYPH_SPRITES: usize = 8192 + MAX_FPS_GLYPHS + MAX_VOLUME_GLYPHS + 4096;
 /// How long the draw thread waits for the glyphs before the first frame.
@@ -442,6 +473,8 @@ pub struct ShellSnapshot {
     pub panel: Option<PanelView>,
     /// The startup intro over everything, while it shows (ADR-0114).
     pub intro: Option<IntroSnapshot>,
+    /// How long the exit has been playing (ADR-0257).
+    pub leaving_ns: Option<u64>,
     /// The menu cursor drawn over everything (ADR-0124).
     pub menu_cursor: crate::menu_cursor::MenuCursorFrame,
     /// The menu skin's results screen images (ADR-0158) and the tick that made them.
@@ -852,6 +885,11 @@ pub struct ShellState {
     /// Set by the draw thread once it has shown a frame: the intro's clock starts then,
     /// not while the draw thread still prepares its device and glyphs.
     intro_gate: Arc<AtomicBool>,
+    /// When the first frame was seen shown: the intro waits a little for the menu's
+    /// background from then on (ADR-0256).
+    intro_waits_from: Option<u64>,
+    /// The play host has picked the menu's first track, or there is none to pick.
+    first_track_known: bool,
     /// The intro started or was skipped since the play host last asked: it plays or fades
     /// out the intro's sound.
     intro_events: IntroEvents,
@@ -1044,6 +1082,8 @@ impl ShellState {
             details: None,
             intro: None,
             intro_gate: Arc::new(AtomicBool::new(false)),
+            intro_waits_from: None,
+            first_track_known: false,
             intro_events: IntroEvents::default(),
         };
         // The default layout's results section, so that the first ticks do not read it.
@@ -1053,11 +1093,11 @@ impl ShellState {
         state
     }
 
-    /// A shell that opens with the startup intro over the menu (ADR-0114); its clock
-    /// starts on the first tick after `gate` is set, by the draw thread once it has shown
-    /// a frame.
-    pub fn with_intro(mut self, gate: Arc<AtomicBool>) -> ShellState {
-        self.intro = Some(Intro::new());
+    /// A shell that opens with the startup intro over the menu, or with the menu coming out
+    /// of black (ADR-0256); its clock starts on the first tick after `gate` is set, by the
+    /// draw thread once it has shown a frame.
+    pub fn with_intro(mut self, kind: IntroKind, gate: Arc<AtomicBool>) -> ShellState {
+        self.intro = Some(Intro::new(kind));
         self.intro_gate = gate;
         self
     }
@@ -1072,12 +1112,62 @@ impl ShellState {
         self.intro.is_some_and(|intro| !intro.music_due(now_ns))
     }
 
+    /// Whether the menu's first track may be picked now, though the intro still holds the
+    /// music: its beatmap's background shows through the rifts (ADR-0256).
+    fn wants_first_track(&self) -> bool {
+        !self.first_track_known && !(self.files.is_empty() && self.is_scanning())
+    }
+
+    /// Whether the intro has begun, or is over.
+    fn intro_began(&self) -> bool {
+        self.intro.is_none_or(|intro| intro.is_started())
+    }
+
+    fn is_scanning(&self) -> bool {
+        matches!(self.library_status, SongSelectStatus::Scanning { .. })
+    }
+
+    /// Whether what the rifts open onto is there: the menu with its background.
+    fn is_menu_complete(&self) -> bool {
+        if self.live_settings().general.menu_background == MenuBackground::None {
+            return true;
+        }
+        // Without a library nothing picks a track.
+        (self.songs.is_none() || self.first_track_known)
+            && self
+                .backgrounds
+                .as_ref()
+                .is_none_or(BackgroundPicker::is_settled)
+    }
+
+    /// Starts the intro once a frame has been shown and the menu is complete, or after
+    /// [`INTRO_MAX_WAIT_NS`]: a large library or a slow disk must not hold it for long.
+    fn start_intro(&mut self, now_ns: u64) {
+        if self.intro.is_none_or(|intro| intro.is_started())
+            || !self.intro_gate.load(Ordering::Acquire)
+        {
+            return;
+        }
+        let since = *self.intro_waits_from.get_or_insert(now_ns);
+        if !self.is_menu_complete() && now_ns.saturating_sub(since) < INTRO_MAX_WAIT_NS {
+            return;
+        }
+        if let Some(intro) = &mut self.intro {
+            intro.start(now_ns);
+            self.intro_events.started = intro.kind() == IntroKind::Rifts;
+        }
+    }
+
     /// Whether the intro takes `kind`: while it plays, a press skips it and nothing else
     /// reaches the screens. Once skipped, the menu shows and takes input again.
     fn intro_input(&mut self, kind: InputKind, now_ns: u64) -> bool {
         let Some(intro) = &mut self.intro else {
             return false;
         };
+        // Out of black the menu takes input from the start.
+        if intro.kind() == IntroKind::FadeIn {
+            return false;
+        }
         // The rest of the skipping tick's events go too: the text of the key that
         // skipped, say.
         if intro.skipped_at().is_some_and(|at| at != now_ns) {
@@ -4548,13 +4638,7 @@ impl ShellState {
     ) -> Navigated {
         self.stack.tick(now_ns);
         self.follow_skins();
-        if let Some(intro) = &mut self.intro
-            && !intro.is_started()
-            && self.intro_gate.load(Ordering::Acquire)
-        {
-            intro.start(now_ns);
-            self.intro_events.started = true;
-        }
+        self.start_intro(now_ns);
         self.receive_songs();
         self.receive_imports(now_ns);
         self.tick_skin_manage(now_ns);
@@ -4743,6 +4827,7 @@ impl ShellState {
                 selected,
                 skin.as_ref().and_then(Option::as_ref),
             );
+            backgrounds.set_hurried(self.intro.is_some_and(|intro| !intro.is_started()));
             snapshot.background = backgrounds.tick_source(now_ns, source);
         }
         self.tick_thumbnails(&mut snapshot.thumbnails);
@@ -5605,6 +5690,8 @@ struct PlayHost {
     selection: (Option<(usize, usize)>, u64),
     /// The beatmap whose music plays in the menus, by set and difficulty (ADR-0119).
     music_at: Option<(usize, usize)>,
+    /// The list `music_at` counts in.
+    music_files: Arc<SongFiles>,
     /// Where the menu music was last heard, ms: the player keeps showing it for the few
     /// milliseconds a seek leaves the position unknown (ADR-0178).
     player_ms: f64,
@@ -5644,11 +5731,15 @@ struct PlayHost {
     beatmap_offsets: HashMap<PathBuf, f64>,
     /// Formats the texts of a play's results, which hold numbers.
     localizer: Arc<Localizer>,
-    /// The startup intro's sound (ADR-0114); `None` with the intro off. Kept for good, so
-    /// that the audio thread never drops the last reference.
-    intro_sound: Option<Arc<Sample>>,
-    /// The voice playing `intro_sound`, or [`VoiceId::NONE`].
-    intro_voice: VoiceId,
+    /// The startup intro's effects and its speech (ADR-0256); `None` with either off. Kept
+    /// for good, so that the audio thread never drops the last reference.
+    intro_sounds: [Option<Arc<Sample>>; 2],
+    /// The voices playing `intro_sounds`, or [`VoiceId::NONE`].
+    intro_voices: [VoiceId; 2],
+    /// The menu's first track, picked while the intro still holds the music (ADR-0256).
+    first_track: Option<Picked>,
+    /// What the voice says at the exit; `None` with it off (ADR-0257). Kept for good.
+    goodbye: Option<Arc<Sample>>,
     /// The pause and fail menus' style, scale and colour scheme (ADR-0122).
     pause_menu: (
         crate::settings::PauseMenuStyle,
@@ -6360,7 +6451,7 @@ impl PlayHost {
         // The new preview decks play at the speed of a new player.
         self.preview_speed = None;
         // Voice ids count anew in the new mixer.
-        self.intro_voice = VoiceId::NONE;
+        self.intro_voices = [VoiceId::NONE; 2];
         // The new decks start from nothing: the menu music starts over.
         self.menu_music = MenuMusic::default();
         if let Err(Request::Retire(old)) = link.request(Request::Retire(new)) {
@@ -6375,26 +6466,63 @@ impl PlayHost {
         if self.no_output {
             return;
         }
-        if events.started
-            && let Some(sample) = &self.intro_sound
+        for (sample, voice) in self.intro_sounds.iter().zip(&mut self.intro_voices) {
+            if events.started
+                && let Some(sample) = sample
+            {
+                let params = VoiceParams {
+                    group: VoiceGroup::Effects,
+                    ..VoiceParams::default()
+                };
+                *voice = self
+                    .audio
+                    .mixer
+                    .play_voice(sample, params)
+                    .unwrap_or(VoiceId::NONE);
+            }
+            if events.skipped && *voice != VoiceId::NONE {
+                let ramp_ms = slam_ui::intro::SKIP_NS as f64 / 1e6;
+                let _ = self.audio.mixer.set_voice_gain(*voice, 0.0, ramp_ms);
+            }
+        }
+    }
+
+    /// Finds the tracks' beatmaps again in a new list: while the library is read it is
+    /// published several times, each time in another order.
+    fn follow_files(&mut self, files: &Arc<SongFiles>) {
+        if Arc::ptr_eq(&self.music_files, files) {
+            return;
+        }
+        // The library thread frees the old one.
+        let old = std::mem::replace(&mut self.music_files, Arc::clone(files));
+        self.music_at = self.music_at.and_then(|at| moved_to(&old, files, at));
+        if let Some(first) = &mut self.first_track
+            && let Some(at) = moved_to(&old, files, first.at)
         {
-            let params = VoiceParams {
-                group: VoiceGroup::Effects,
-                ..VoiceParams::default()
-            };
-            self.intro_voice = self
-                .audio
-                .mixer
-                .play_voice(sample, params)
-                .unwrap_or(VoiceId::NONE);
+            first.at = at;
         }
-        if events.skipped && self.intro_voice != VoiceId::NONE {
-            let ramp_ms = slam_ui::intro::SKIP_NS as f64 / 1e6;
-            let _ = self
-                .audio
-                .mixer
-                .set_voice_gain(self.intro_voice, 0.0, ramp_ms);
+    }
+
+    /// Fades every track out and says goodbye (ADR-0257). Returns how long the voice speaks.
+    fn say_goodbye(&mut self) -> Duration {
+        if self.no_output {
+            return Duration::ZERO;
         }
+        for player in std::iter::once(&mut self.audio.player).chain(&mut self.audio.previews) {
+            menu_music::Deck::fade(player, 0.0, 0.0, LEAVE_MUSIC_MS, slam_audio::Easing::Out);
+        }
+        let Some(sample) = &self.goodbye else {
+            return Duration::ZERO;
+        };
+        let params = VoiceParams {
+            group: VoiceGroup::Effects,
+            ..VoiceParams::default()
+        };
+        if self.audio.mixer.play_voice(sample, params).is_err() {
+            return Duration::ZERO;
+        }
+        let frames = sample.data().len() / usize::from(CHANNELS);
+        Duration::from_secs_f64(frames as f64 / f64::from(self.audio.sample_rate))
     }
 
     /// Plays the menus' music the screens call for (ADR-0090). Allocates only when another
@@ -6407,6 +6535,7 @@ impl PlayHost {
     ) {
         // Without an output nothing takes the decks' commands: they would only fill up.
         if self.no_output {
+            state.first_track_known = true;
             return;
         }
         for deck in 0..2 {
@@ -6459,6 +6588,18 @@ impl PlayHost {
                 }
             }
         };
+        self.follow_files(&state.files);
+        if state.wants_first_track() {
+            state.first_track_known = true;
+            if state.live_settings().audio.menu_music {
+                let files: &SongFiles = &state.files;
+                self.first_track = state
+                    .next_track
+                    .pick(files, &mut state.rng, None, |rng| random_track(rng, files));
+                state.next_track.commit_pick();
+                self.music_at = self.first_track.as_ref().map(|picked| picked.at);
+            }
+        }
         // The background behind the menu follows the music (ADR-0119).
         if matches!(want, Want::Preview { .. }) {
             self.music_at = selected;
@@ -6475,11 +6616,17 @@ impl PlayHost {
         let files: &SongFiles = &state.files;
         let next_track = &mut state.next_track;
         let rng = &mut state.rng;
+        let first_track = &mut self.first_track;
         let mut picked_at = None;
         let started = self
             .menu_music
             .tick(now_ns, want, &mut self.audio.previews, |ended| {
-                let picked = next_track.pick(files, rng, ended, |rng| random_track(rng, files));
+                // The one shown since the start, unless the library has changed under it.
+                let first = first_track.take().filter(|first| {
+                    next_track::picked_at(files, first.at).is_some_and(|at| at.path == first.path)
+                });
+                let picked = first
+                    .or_else(|| next_track.pick(files, rng, ended, |rng| random_track(rng, files)));
                 picked_at = picked.as_ref().map(|picked| picked.at);
                 picked
             });
@@ -6821,6 +6968,12 @@ struct Shell {
     pixels_per_point: f32,
     /// Set when the menu quits; the window closes then.
     exited: Arc<AtomicBool>,
+    /// The window was asked to close (ADR-0257).
+    close: slam_input::CloseRequest,
+    /// When the game began to go black.
+    leaving_since: Option<u64>,
+    /// When the goodbye has been said.
+    goodbye_until: Option<Instant>,
     /// Hides the OS cursor while a cursor of our own is shown (ADR-0124).
     os_cursor: CursorVisibility,
     /// Changes the draw thread's rate (ADR-0047).
@@ -7043,6 +7196,27 @@ fn without_side_buttons<'a>(
     scratch
 }
 
+impl Shell {
+    /// Begins to leave: the logo takes its leave, the music fades and the voice says goodbye
+    /// (ADR-0257). At once without animations, and while the intro is over the desktop.
+    fn leave(&mut self, now_ns: u64) {
+        if self.leaving_since.is_some() || self.exited.load(Ordering::Relaxed) {
+            return;
+        }
+        let animated =
+            self.state.live_settings().general.animations != slam_ui::theme::Animations::Off;
+        if !animated || self.state.intro.is_some() {
+            self.exited.store(true, Ordering::Relaxed);
+            return;
+        }
+        self.leaving_since = Some(now_ns);
+        self.os_cursor.set_hidden(true);
+        if let Some(host) = &mut self.host {
+            self.goodbye_until = Some(Instant::now() + host.say_goodbye());
+        }
+    }
+}
+
 impl Update for Shell {
     type Snapshot = ShellSnapshot;
 
@@ -7051,15 +7225,32 @@ impl Update for Shell {
         // later this tick shows on the next.
         snapshot.language_switch = self.language.switches();
         self.follow_surface();
-        // Between the exit and the window closing, input no longer navigates.
-        if self.exited.load(Ordering::Relaxed) {
+        let now = info.now_ns;
+        if self.close.is_asked() {
+            self.leave(now);
+        }
+        snapshot.leaving_ns = self.leaving_since.map(|since| now.saturating_sub(since));
+        if snapshot
+            .leaving_ns
+            .is_some_and(|ns| ns >= slam_ui::outro::LENGTH_NS)
+        {
+            self.exited.store(true, Ordering::Relaxed);
+        }
+        // From the exit on input no longer navigates: the picture goes black as it is.
+        if self.leaving_since.is_some() || self.exited.load(Ordering::Relaxed) {
+            // Asked again until the mixer has taken every stop.
+            if let Some(host) = &mut self.host
+                && let Some(game) = &mut host.game
+            {
+                game.session.stop_sounds(&mut host.audio.mixer);
+            }
             return;
         }
-        let now = info.now_ns;
         // The tour's keys join the player's (a developer tool: it allocates).
         let toured;
+        let mut leave = false;
         let events: &[InputEvent] = match &mut self.tour {
-            Some(tour) => {
+            Some(tour) if self.state.intro_began() => {
                 let step = tour.tick(now);
                 let mut joined = std::mem::take(&mut self.tour_events);
                 joined.clear();
@@ -7075,13 +7266,13 @@ impl Update for Shell {
                     self.state.builder_request = true;
                 }
                 if step.exit {
-                    self.exited.store(true, Ordering::Relaxed);
+                    leave = true;
                 }
                 snapshot.tour = tour.capture();
                 toured = joined;
                 &toured
             }
-            None => events,
+            _ => events,
         };
         // The mouse side buttons do nothing while they are off: not in the menus, not as
         // gameplay bindings (ADR-0167).
@@ -7123,14 +7314,16 @@ impl Update for Shell {
             }
             _ => self.state.tick(now, events, snapshot),
         };
-        if navigated == Navigated::Exit || self.state.take_quit_request() {
-            self.exited.store(true, Ordering::Relaxed);
+        if navigated == Navigated::Exit || self.state.take_quit_request() || leave {
+            self.leave(now);
             return;
         }
         match &mut self.host {
             Some(host) => host.advance(now, &mut self.state),
             // Nothing plays without an audio output: the song select says so (#317).
             None => {
+                // The menu has no track to wait for (ADR-0256).
+                self.state.first_track_known = true;
                 // The queue and the playlists need no output: they are managed, and a play
                 // asked for does nothing (they are saved when an output exists).
                 self.state.update_player(now);
@@ -7330,9 +7523,11 @@ struct View<B: render::Backend> {
     device_views: Option<DeviceViews>,
     shapes: ShapeBatch,
     text: SpriteBatch,
-    /// The startup intro's view, with the intro on (ADR-0114). Kept after the intro: it is
-    /// small, and freeing it would allocate in a frame.
-    intro: Option<IntroView>,
+    /// The startup intro's view (ADR-0256). Kept after the intro: it is small, and freeing
+    /// it would allocate in a frame.
+    intro: IntroView,
+    /// A snapshot with the intro has come: every start has one (ADR-0256).
+    intro_seen: bool,
     /// Outlined glyphs, drawn last with the MSDF outline shader (ADR-0114).
     outlines: SpriteBatch,
     /// Set once a frame is shown: the intro starts then (ADR-0114).
@@ -7650,6 +7845,15 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         } else {
             self.theme.background
         };
+        // Until the update thread's first snapshot there is nothing to show, and it must not
+        // cover the desktop (ADR-0256).
+        self.intro_seen |= snapshot.intro.is_some();
+        if !self.intro_seen {
+            return;
+        }
+        // Before the frame: it may go to another surface (ADR-0256).
+        let opaque = snapshot.intro.is_none_or(|intro| intro.is_opaque());
+        let over_desktop = B::cover(&mut r.device, opaque, info.wait.woke_ns) && !opaque;
         let size = r.device.begin_frame(clear);
         if let Some(scenes) = &mut self.scenes
             && let Ok((id, mut scene)) = scenes.pop()
@@ -8028,6 +8232,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         if let Some((uploads, fade)) = &mut self.backgrounds {
             uploads.process(&mut r.device, &mut r.textures);
             fade.set_dim(snapshot.background_dim);
+            fade.set_instant(snapshot.intro.is_some_and(|intro| intro.elapsed_ns == 0));
             fade.advance(snapshot.background, info.wait.woke_ns, |h| uploads.get(h));
             // Only where a background shows, and not in a minimised window.
             let shows_background = snapshot
@@ -8860,26 +9065,32 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             layers += 1;
         }
         let overlay_from = (self.shapes.len() as u32, self.text.len() as u32);
-        // Over every screen and the panel, under the FPS counter; its
-        // outlines are drawn last, over them, while the letters are outlined.
-        if let (Some(view), Some(intro)) = (&self.intro, &snapshot.intro) {
+        // Where the exit's black is: over the texts too.
+        let mut leaving_from = None;
+        // Over every screen and the panel, under the FPS counter.
+        if let Some(intro) = &snapshot.intro {
             // Settling on the menu's logo, whichever its style (ADR-0186).
-            let target = snapshot
+            let logo = snapshot
                 .layers
                 .iter()
                 .flatten()
                 .find_map(|layer| match &layer.view {
-                    ScreenView::Menu(menu) => Some((menu.logo_centre, menu.logo_size)),
+                    ScreenView::Menu(menu) => Some(shown_logo(menu, &menu_map)),
                     _ => None,
                 });
-            view.push(
+            self.intro.push(
                 &mut self.shapes,
-                width,
-                height,
+                &mut self.text,
+                &mut self.glyphs,
                 intro,
-                r.white,
-                r.logo.as_ref(),
-                target,
+                &IntroFrame {
+                    width,
+                    height,
+                    white: r.white,
+                    art: r.logo.as_ref(),
+                    logo,
+                    over_desktop,
+                },
             );
         }
         if let Some(pin) = snapshot.toolbar.thrown_pin {
@@ -8935,6 +9146,27 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             info.wait.woke_ns,
             &cursor,
         );
+        if let Some(elapsed_ns) = snapshot.leaving_ns {
+            leaving_from = Some(self.shapes.len() as u32);
+            let logo = snapshot
+                .layers
+                .iter()
+                .flatten()
+                .find_map(|layer| match &layer.view {
+                    ScreenView::Menu(menu) => Some(shown_logo(menu, &menu_map)),
+                    _ => None,
+                });
+            slam_ui::outro::push_outro(
+                &mut self.shapes,
+                &self.theme,
+                r.white,
+                r.logo.as_ref(),
+                logo,
+                width,
+                height,
+                elapsed_ns,
+            );
+        }
         if let Some((start, length)) = self.text_refresh {
             let shown = slam_ui::anim::progress(start, info.wait.woke_ns, length);
             if shown >= 1.0 {
@@ -9072,7 +9304,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 &mut r.device,
                 uploaded,
                 &self.shapes,
-                overlay_from.0..self.shapes.len() as u32,
+                overlay_from.0..leaving_from.unwrap_or(self.shapes.len() as u32),
                 texture,
             );
         }
@@ -9082,6 +9314,15 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 uploaded,
                 &self.text,
                 overlay_from.1..self.text.len() as u32,
+                texture,
+            );
+        }
+        if let (Some(from), Ok(uploaded)) = (leaving_from, &shapes) {
+            let _ = r.renderer.draw_range(
+                &mut r.device,
+                uploaded,
+                &self.shapes,
+                from..self.shapes.len() as u32,
                 texture,
             );
         }
@@ -9537,7 +9778,7 @@ pub fn run(settings: Settings, open: Vec<PathBuf>) -> Result<(), String> {
     let (state, position) = (settings.window.state(), settings.window.windowed_position);
     let window = |kind| {
         match kind {
-            WindowKind::OpenGl => InputWindow::new_opengl_in("SLAM", state, position),
+            WindowKind::OpenGl => InputWindow::new_opengl_behind_intro("SLAM", state, position),
             WindowKind::Native => InputWindow::new_native_in("SLAM", state, position),
         }
         .map_err(|e| e.to_string())
@@ -9681,16 +9922,16 @@ fn run_with<B: render::Backend>(
         .with_pointer(window.pointer())
         .with_clipboard(window.clipboard());
     state.set_localizer(Arc::clone(&localizer));
-    // The intro flies into the menu's title, in the language the menu opens in (ADR-0114).
-    let intro_title = settings
-        .general
-        .intro
-        .then(|| localizer.format("menu-title", None).into_owned());
     let shown = Arc::new(AtomicBool::new(false));
-    if intro_title.is_some() {
-        state = state.with_intro(Arc::clone(&shown));
-    }
-    let intro_view = intro_title.as_deref().map(|_| IntroView::new(theme));
+    let intro_kind = if settings.general.intro
+        && settings.general.animations != slam_ui::theme::Animations::Off
+    {
+        IntroKind::Rifts
+    } else {
+        IntroKind::FadeIn
+    };
+    state = state.with_intro(intro_kind, Arc::clone(&shown));
+    let intro_view = IntroView::new(&registry, theme);
     // Laid out again in another language by the `slam-language` thread (ADR-0091).
     let language::InterfaceViews {
         menu,
@@ -10184,6 +10425,7 @@ fn run_with<B: render::Backend>(
             play_on_menu: false,
             selection: (None, 0),
             music_at: None,
+            music_files: Arc::default(),
             player_ms: 0.0,
             preview_speed: None,
             ui_sounds: ui_sounds::UiSoundPlayer::new(
@@ -10209,14 +10451,31 @@ fn run_with<B: render::Backend>(
             input: PlayInput::new(&settings),
             beatmap_offsets: HashMap::new(),
             localizer: Arc::clone(&localizer),
-            intro_sound: intro_view.as_ref().and_then(|view| {
-                let data = intro_sound::render(view.letters(), audio_rate);
-                Sample::from_interleaved(data, audio_rate, CHANNELS)
-                    .inspect_err(|e| tracing::warn!("intro: no sound: {e}"))
-                    .ok()
-                    .map(Arc::new)
-            }),
-            intro_voice: VoiceId::NONE,
+            intro_sounds: if intro_kind == IntroKind::Rifts {
+                crate::menu_sounds::load_intro(settings.general.intro_voice, audio_rate).map(
+                    |sample| {
+                        sample
+                            .inspect_err(|e| tracing::warn!("intro: no sound: {e}"))
+                            .ok()
+                            .flatten()
+                            .map(Arc::new)
+                    },
+                )
+            } else {
+                [None, None]
+            },
+            intro_voices: [VoiceId::NONE; 2],
+            first_track: None,
+            goodbye: settings
+                .general
+                .intro_voice
+                .then(|| crate::menu_sounds::load_goodbye(audio_rate))
+                .and_then(|sample| {
+                    sample
+                        .inspect_err(|e| tracing::warn!("exit: no voice: {e}"))
+                        .ok()
+                })
+                .map(Arc::new),
             pause_menu: (
                 settings.gameplay.pause_menu_style,
                 settings.gameplay.pause_menu_scale,
@@ -10262,6 +10521,9 @@ fn run_with<B: render::Backend>(
         scale,
         pixels_per_point,
         exited: Arc::clone(&exited),
+        close: window.defer_close(),
+        leaving_since: None,
+        goodbye_until: None,
         text_input: window.text_input(),
         side_filtered: Vec::with_capacity(SIDE_FILTER_CAPACITY),
         mouse: {
@@ -10309,6 +10571,7 @@ fn run_with<B: render::Backend>(
         shapes: ShapeBatch::with_capacity(MAX_SHAPES),
         text: SpriteBatch::with_capacity(MAX_GLYPH_SPRITES),
         intro: intro_view,
+        intro_seen: false,
         outlines: SpriteBatch::with_capacity(MAX_INTRO_OUTLINES),
         shown,
         scenes: Some(scene_rx),
@@ -10405,30 +10668,17 @@ fn run_with<B: render::Backend>(
     let ran = window.run(&mut sink, &mut mapper);
     closed.store(true, Ordering::Relaxed);
     let _ = watcher.join();
+    // Not kept waiting by a thread that may not answer.
+    if window.closed_at_once() {
+        window.hide();
+    }
 
     let slam_engine::Stopped {
         update: mut shell,
         draw,
         ..
     } = engine.shutdown();
-    // The surface goes before the window.
-    drop(draw);
-    // The grabber went with the view: the saver finishes the PNG it writes and ends.
-    if let Some(thread) = screenshot_saver {
-        let _ = thread.join();
-    }
-    // A play still on: its sounds stop before the output closes.
-    if let Some(host) = &mut shell.host
-        && let Some(game) = &mut host.game
-    {
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while !game.session.stop_sounds(&mut host.audio.mixer) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-    drop(output_thread);
-    // After the engine: the update thread no longer asks it for anything.
-    drop(thumb_worker);
+    // First of all: nothing that comes after may cost the player their changes.
     // A place the window was given just before closing waits no longer.
     if shell.window_save_at.take().is_some() {
         shell.state.save_settings();
@@ -10455,6 +10705,46 @@ fn run_with<B: render::Backend>(
     // revisions finish on the saver first, so an older write cannot replace this one.
     shell.state.finish_notification_removals(0, true);
     let notification_save = shell.state.notifications.history.take_save();
+    if let Some(thread) = saver_thread {
+        thread.finish();
+    }
+    if let Some((path, bytes)) = notification_save
+        && let Err(e) = crate::atomic_file::write(&path, &bytes)
+    {
+        tracing::warn!("{}: not saved: {e}", path.display());
+    }
+    // The surface goes before the window; what it ended in dissolves over the desktop.
+    let mut draw = draw;
+    if let Some(surface) = draw.surface.take()
+        && shell.leaving_since.is_some()
+    {
+        surface.farewell(&mut window);
+    }
+    drop(draw);
+    // Gone while the voice finishes and the threads end.
+    window.hide();
+    // The grabber went with the view: the saver finishes the PNG it writes and ends.
+    if let Some(thread) = screenshot_saver {
+        let _ = thread.join();
+    }
+    // A play still on: its sounds stop before the output closes.
+    if let Some(host) = &mut shell.host
+        && let Some(game) = &mut host.game
+    {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !game.session.stop_sounds(&mut host.audio.mixer) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    // The voice finishes its sentence.
+    if let Some(until) = shell.goodbye_until
+        && !window.closed_at_once()
+    {
+        std::thread::sleep(until.saturating_duration_since(Instant::now()));
+    }
+    drop(output_thread);
+    // After the engine: the update thread no longer asks it for anything.
+    drop(thumb_worker);
     // Dropping the update state dropped the cursor link, which ends the loader thread.
     drop(shell);
     if let Some(thread) = cursor_thread {
@@ -10468,14 +10758,6 @@ fn run_with<B: render::Backend>(
     }
     if let Some(thread) = builder_thread {
         let _ = thread.join();
-    }
-    if let Some(thread) = saver_thread {
-        thread.finish();
-    }
-    if let Some((path, bytes)) = notification_save
-        && let Err(e) = crate::atomic_file::write(&path, &bytes)
-    {
-        tracing::warn!("{}: not saved: {e}", path.display());
     }
     drop(window);
     // An install asked for the new build to start.

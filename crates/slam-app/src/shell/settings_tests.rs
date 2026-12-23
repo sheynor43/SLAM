@@ -212,6 +212,9 @@ pub(super) fn shell_with(link: crate::settings::saver::SaveLink) -> Shell {
         scale: slam_input::WindowScale::default(),
         pixels_per_point: 1.0,
         exited: Arc::new(AtomicBool::new(false)),
+        close: slam_input::CloseRequest::default(),
+        leaving_since: None,
+        goodbye_until: None,
         os_cursor: slam_input::CursorVisibility::default(),
         draw_rate: DrawRateControl::new(),
         rate_switch: DrawRateSwitch::new(LimiterMode::Hz(1000.0)),
@@ -1502,6 +1505,50 @@ fn the_snapshot_carries_the_song_select_dim() {
     s.editing.as_mut().unwrap().song_select.background_dim = 0.25;
     s.tick(t, &[], &mut snap);
     assert!((snap.background_dim - 0.25).abs() < 1e-6);
+}
+
+/// Ticks a shell asked to quit at `LATER`, `after` ns later; how long it has been leaving and whether the
+/// window may close.
+fn quitting(shell: &mut Shell, after: u64) -> (Option<u64>, bool) {
+    let info = slam_engine::TickInfo {
+        now_ns: LATER + after,
+        deadline_ns: LATER + after,
+        by_input: false,
+    };
+    let mut snap = ShellSnapshot::default();
+    slam_engine::Update::tick(shell, &info, &[], &mut snap);
+    (snap.leaving_ns, shell.exited.load(Ordering::Relaxed))
+}
+
+#[test]
+fn the_picture_goes_black_before_the_window_closes() {
+    let (link, _taken) = crate::settings::saver::detached(1);
+    let mut shell = shell_with(link);
+    shell.state.quit_request = true;
+    quitting(&mut shell, 0);
+    let end = slam_ui::outro::LENGTH_NS;
+    assert_eq!(quitting(&mut shell, end / 2), (Some(end / 2), false));
+    assert_eq!(quitting(&mut shell, end), (Some(end), true));
+    // Whatever slot is shown last, it is black.
+    assert_eq!(quitting(&mut shell, 2 * end), (Some(2 * end), true));
+}
+
+#[test]
+fn without_animations_or_during_the_intro_the_window_closes_at_once() {
+    let (link, _taken) = crate::settings::saver::detached(1);
+    let mut shell = shell_with(link);
+    shell.state.settings.general.animations = slam_ui::theme::Animations::Off;
+    shell.state.quit_request = true;
+    assert_eq!(quitting(&mut shell, 0), (None, true));
+
+    let (link, _taken) = crate::settings::saver::detached(1);
+    let mut shell = shell_with(link);
+    shell.state = state().with_intro(
+        slam_ui::intro::IntroKind::Rifts,
+        Arc::new(AtomicBool::new(true)),
+    );
+    shell.state.quit_request = true;
+    assert_eq!(quitting(&mut shell, 0), (None, true));
 }
 
 #[test]

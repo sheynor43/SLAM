@@ -719,6 +719,14 @@ fn blend_desc(blend: Blend) -> D3D11_BLEND_DESC {
             D3D11_BLEND_ONE,
             D3D11_BLEND_OP_ADD,
         ),
+        Blend::Over => (
+            true,
+            D3D11_BLEND_SRC_ALPHA,
+            D3D11_BLEND_INV_SRC_ALPHA,
+            D3D11_BLEND_ONE,
+            D3D11_BLEND_INV_SRC_ALPHA,
+            D3D11_BLEND_OP_ADD,
+        ),
         Blend::Premultiplied => (
             true,
             D3D11_BLEND_ONE,
@@ -743,6 +751,14 @@ fn blend_desc(blend: Blend) -> D3D11_BLEND_DESC {
             D3D11_BLEND_ONE,
             D3D11_BLEND_ONE,
             D3D11_BLEND_OP_MAX,
+        ),
+        Blend::Erase => (
+            true,
+            D3D11_BLEND_ZERO,
+            D3D11_BLEND_INV_SRC_ALPHA,
+            D3D11_BLEND_ZERO,
+            D3D11_BLEND_INV_SRC_ALPHA,
+            D3D11_BLEND_OP_ADD,
         ),
     };
     let mut desc = D3D11_BLEND_DESC::default();

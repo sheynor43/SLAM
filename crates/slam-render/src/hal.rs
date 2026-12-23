@@ -429,6 +429,9 @@ pub enum Blend {
     /// Straight alpha: `src.rgb * src.a + dst.rgb * (1 - src.a)`; alpha
     /// `src.a + dst.a`, as osu-framework's `BlendingParameters.Mixture`.
     Alpha,
+    /// [`Blend::Alpha`] with the exact alpha, `src.a + dst.a * (1 - src.a)`: for a picture
+    /// that is itself see-through (ADR-0256). On an opaque target the two are the same.
+    Over,
     /// Premultiplied alpha: `src + dst * (1 - src.a)`.
     Premultiplied,
     /// `src.rgb * src.a + dst.rgb`; alpha `src.a + dst.a`.
@@ -436,6 +439,9 @@ pub enum Blend {
     /// Per-channel `max(src, dst)`, as osu-framework's path prepass (`One`/`One` with
     /// `BlendingEquation.Max`, ADR-0041).
     Max,
+    /// Takes the target away: `dst * (1 - src.a)`, colour and alpha alike; `src.rgb` is
+    /// ignored. Opens a window's picture to what is behind the window (ADR-0256).
+    Erase,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

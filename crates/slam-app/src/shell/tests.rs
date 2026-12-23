@@ -72,7 +72,7 @@ fn enter_on_play_pushes_song_select_and_escape_returns() {
 
 #[test]
 fn intro_shows_over_the_menu_from_the_first_tick_to_its_end() {
-    let mut s = state().with_intro(Arc::new(AtomicBool::new(true)));
+    let mut s = state().with_intro(IntroKind::Rifts, Arc::new(AtomicBool::new(true)));
     let mut snap = ShellSnapshot::default();
     s.tick(1_000, &[], &mut snap);
     let intro = snap.intro.expect("intro shows");
@@ -106,7 +106,7 @@ fn intro_shows_over_the_menu_from_the_first_tick_to_its_end() {
 #[test]
 fn intro_waits_for_the_first_shown_frame() {
     let gate = Arc::new(AtomicBool::new(false));
-    let mut s = state().with_intro(Arc::clone(&gate));
+    let mut s = state().with_intro(IntroKind::Rifts, Arc::clone(&gate));
     let mut snap = ShellSnapshot::default();
     s.tick(0, &[], &mut snap);
     // Black meanwhile, the menu's title left to the intro, the music held.
@@ -122,8 +122,71 @@ fn intro_waits_for_the_first_shown_frame() {
 }
 
 #[test]
+fn the_intro_waits_for_the_menus_background_but_not_for_long() {
+    let start = |known: bool| {
+        let (producer, link) = crate::songs::link();
+        let mut s = state()
+            .with_songs(link)
+            .with_intro(IntroKind::Rifts, Arc::new(AtomicBool::new(true)));
+        let mut snap = ShellSnapshot::default();
+        s.tick(1_000, &[], &mut snap);
+        assert!(!s.wants_first_track(), "nothing to pick from yet");
+        assert!(!s.take_intro_events().started);
+        s.first_track_known = known;
+        s.tick(2_000, &[], &mut snap);
+        let started = s.take_intro_events().started;
+        s.tick(1_000 + INTRO_MAX_WAIT_NS, &[], &mut snap);
+        drop(producer);
+        (started, s.take_intro_events().started)
+    };
+    // The track is picked and its background is there; or the library takes too long.
+    assert_eq!(start(true), (true, false));
+    assert_eq!(start(false), (false, true));
+}
+
+#[test]
+fn the_first_track_is_picked_under_the_intro_and_then_plays() {
+    let mut fixture = host("intro-track", false);
+    let (mut producer, link) = crate::songs::link();
+    let mut s = state()
+        .with_songs(link)
+        .with_intro(IntroKind::Rifts, Arc::new(AtomicBool::new(true)));
+    let mut snap = ShellSnapshot::default();
+    let mut sets = songs(&[("a", &["Easy"]), ("b", &["Hard"]), ("c", &["Insane"])]);
+    for difficulty in sets.iter_mut().flat_map(|set| &mut set.difficulties) {
+        difficulty.audio = "song.mp3".into();
+    }
+    let published = crate::songs::publish(&sets, SongSelectStatus::Ready, Arc::from(""));
+    producer.push(published).unwrap();
+    s.tick(0, &[], &mut snap);
+    assert!(s.wants_first_track() && s.intro_holds_music(0));
+    fixture.host.advance(1, &mut s);
+    let shown = fixture.host.music_at;
+    assert!(shown.is_some());
+    assert_eq!(fixture.host.first_track.as_ref().map(|t| t.at), shown);
+    assert!(!s.wants_first_track(), "once only");
+    // The library goes on being read: the same beatmap has another number.
+    let file = s.files[shown.unwrap().0][0].path.clone();
+    sets.insert(0, songs(&[("new", &["Normal"])]).remove(0));
+    let published = crate::songs::publish(&sets, SongSelectStatus::Ready, Arc::from(""));
+    producer.push(published).unwrap();
+    s.tick(2, &[], &mut snap);
+    fixture.host.advance(2, &mut s);
+    let shown = fixture.host.music_at;
+    let (set, difficulty) = shown.expect("still there");
+    assert_eq!(s.files[set][difficulty].path, file);
+    s.tick(3 + slam_ui::intro::IMPACT_NS, &[], &mut snap);
+    fixture.host.advance(3 + slam_ui::intro::IMPACT_NS, &mut s);
+    assert_eq!(
+        fixture.host.music_at, shown,
+        "the track shown is the one played"
+    );
+    assert!(fixture.host.first_track.is_none());
+}
+
+#[test]
 fn a_press_skips_the_intro_without_reaching_the_menu() {
-    let mut s = state().with_intro(Arc::new(AtomicBool::new(true)));
+    let mut s = state().with_intro(IntroKind::Rifts, Arc::new(AtomicBool::new(true)));
     let mut snap = ShellSnapshot::default();
     s.tick(0, &[], &mut snap);
     s.take_intro_events();
@@ -165,7 +228,7 @@ fn a_press_skips_the_intro_without_reaching_the_menu() {
 
 #[test]
 fn a_click_skips_the_intro_and_without_it_the_menu_shows_at_once() {
-    let mut s = state().with_intro(Arc::new(AtomicBool::new(true)));
+    let mut s = state().with_intro(IntroKind::Rifts, Arc::new(AtomicBool::new(true)));
     let mut snap = ShellSnapshot::default();
     s.tick(0, &[], &mut snap);
     s.tick(
@@ -182,6 +245,20 @@ fn a_click_skips_the_intro_and_without_it_the_menu_shows_at_once() {
     assert_eq!(snap.intro, None);
     assert_eq!(plain.take_intro_events(), IntroEvents::default());
     assert!(!plain.intro_holds_music(0));
+}
+
+#[test]
+fn with_the_intro_off_the_menu_comes_out_of_black_and_takes_input_at_once() {
+    let mut s = state().with_intro(IntroKind::FadeIn, Arc::new(AtomicBool::new(true)));
+    let mut snap = ShellSnapshot::default();
+    s.tick(0, &[], &mut snap);
+    assert!(!snap.intro.unwrap().hides_menu_logo());
+    assert_eq!(s.take_intro_events(), IntroEvents::default());
+    assert!(!s.intro_holds_music(0));
+    s.tick(100, &[key(KEY_ENTER)], &mut snap);
+    assert_eq!(*s.stack().top(), AppScreen::SongSelect);
+    s.tick(slam_ui::intro::FADE_IN_NS, &[], &mut snap);
+    assert_eq!(snap.intro, None);
 }
 
 #[test]
@@ -949,6 +1026,7 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         play_on_menu: false,
         selection: (None, 0),
         music_at: None,
+        music_files: Arc::default(),
         player_ms: 0.0,
         preview_speed: None,
         ui_sounds: ui_sounds::UiSoundPlayer::new(SAMPLE_RATE, None),
@@ -968,8 +1046,10 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         input: PlayInput::new(&Settings::default()),
         beatmap_offsets: HashMap::new(),
         localizer: Arc::new(Localizer::builtin().unwrap()),
-        intro_sound: None,
-        intro_voice: VoiceId::NONE,
+        intro_sounds: [None, None],
+        intro_voices: [VoiceId::NONE; 2],
+        first_track: None,
+        goodbye: None,
         pause_menu: (
             crate::settings::PauseMenuStyle::Slam,
             1.0,
@@ -1190,26 +1270,26 @@ fn the_windows_key_is_blocked_only_while_playing() {
 #[test]
 fn the_host_plays_the_intro_sound_when_the_intro_starts() {
     let mut fixture = host("intro", false);
-    let data = intro_sound::render(4, SAMPLE_RATE);
-    fixture.host.intro_sound = Some(Arc::new(
-        Sample::from_interleaved(data, SAMPLE_RATE, CHANNELS).unwrap(),
-    ));
-    let mut s = state().with_intro(Arc::new(AtomicBool::new(true)));
+    fixture.host.intro_sounds = crate::menu_sounds::load_intro(true, SAMPLE_RATE)
+        .map(|sample| sample.expect("decodes").map(Arc::new));
+    assert!(fixture.host.intro_sounds.iter().all(Option::is_some));
+    let mut s = state().with_intro(IntroKind::Rifts, Arc::new(AtomicBool::new(true)));
     let mut snap = ShellSnapshot::default();
     let plays = fixture.host.audio.mixer.queued_plays();
     s.tick(0, &[], &mut snap);
     fixture.host.advance(1, &mut s);
-    assert_eq!(fixture.host.audio.mixer.queued_plays(), plays + 1);
-    assert_ne!(fixture.host.intro_voice, VoiceId::NONE);
+    // The effects and the speech.
+    assert_eq!(fixture.host.audio.mixer.queued_plays(), plays + 2);
+    assert!(!fixture.host.intro_voices.contains(&VoiceId::NONE));
     // Once only.
     fixture.host.advance(2, &mut s);
-    assert_eq!(fixture.host.audio.mixer.queued_plays(), plays + 1);
+    assert_eq!(fixture.host.audio.mixer.queued_plays(), plays + 2);
 }
 
 #[test]
 fn without_its_sound_the_intro_plays_nothing() {
     let mut fixture = host("intro-silent", false);
-    let mut s = state().with_intro(Arc::new(AtomicBool::new(true)));
+    let mut s = state().with_intro(IntroKind::Rifts, Arc::new(AtomicBool::new(true)));
     let mut snap = ShellSnapshot::default();
     let plays = fixture.host.audio.mixer.queued_plays();
     s.tick(0, &[], &mut snap);
@@ -1219,7 +1299,7 @@ fn without_its_sound_the_intro_plays_nothing() {
     fixture.host.advance(3, &mut s);
     // The press that skips it is heard, as any other (ADR-0254).
     assert_eq!(fixture.host.audio.mixer.queued_plays(), plays + 1);
-    assert_eq!(fixture.host.intro_voice, VoiceId::NONE);
+    assert_eq!(fixture.host.intro_voices, [VoiceId::NONE; 2]);
 }
 
 #[test]
@@ -4055,32 +4135,31 @@ fn the_results_start_at_the_top_without_the_toolbars_offset() {
 #[test]
 fn the_toolbar_is_there_as_the_menu_shows_after_the_intro() {
     use slam_ui::intro::{LENGTH_NS, REVEAL_NS};
-    let mut s = state().with_intro(Arc::new(AtomicBool::new(true)));
+    let mut s = state().with_intro(IntroKind::Rifts, Arc::new(AtomicBool::new(true)));
     let mut snap = ShellSnapshot::default();
     let t0 = 1_000;
     s.tick(t0, &[], &mut snap);
-    // Under the intro's black nothing of the bar moves yet.
+    // Behind the rifts nothing of the bar moves yet.
     s.tick(t0 + REVEAL_NS - 1, &[], &mut snap);
     assert_eq!(snap.toolbar.slide, 0.0);
     assert!(!snap.toolbar.visible);
-    // As the black starts to fade the bar starts sliding in with the menu.
+    // From the impact on the bar starts sliding in with the menu.
     s.tick(t0 + REVEAL_NS, &[], &mut snap);
     assert!(snap.toolbar.visible);
     let ms = (s.theme.toolbar_slide_ms * 1e6) as u64;
     s.tick(t0 + REVEAL_NS + ms / 2, &[], &mut snap);
     assert!(snap.toolbar.slide > 0.0 && snap.toolbar.slide < 1.0);
-    // The intro ends before the bar is in, and it goes on rather than popping.
-    assert!(t0 + LENGTH_NS < t0 + REVEAL_NS + ms);
+    // It is in before the last sparks of the intro are gone, and stays.
+    s.tick(t0 + REVEAL_NS + ms, &[], &mut snap);
+    assert_eq!(snap.toolbar.slide, 1.0);
     s.tick(t0 + LENGTH_NS, &[], &mut snap);
     assert_eq!(snap.intro, None);
-    assert!(snap.toolbar.slide > 0.0 && snap.toolbar.slide < 1.0);
-    s.tick(t0 + REVEAL_NS + ms, &[], &mut snap);
     assert_eq!(snap.toolbar.slide, 1.0);
 }
 
 #[test]
 fn a_skipped_intro_brings_the_toolbar_with_the_menu() {
-    let mut s = state().with_intro(Arc::new(AtomicBool::new(true)));
+    let mut s = state().with_intro(IntroKind::Rifts, Arc::new(AtomicBool::new(true)));
     let mut snap = ShellSnapshot::default();
     s.tick(1_000, &[], &mut snap);
     s.tick(1_000_000, &[key(KEY_ENTER)], &mut snap);

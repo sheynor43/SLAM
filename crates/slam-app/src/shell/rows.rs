@@ -458,6 +458,8 @@ pub enum Row {
     Renderer,
     /// Whether the startup intro plays; read at start (ADR-0114).
     Intro,
+    /// Whether the startup intro speaks its words; read at start (ADR-0256).
+    IntroVoice,
     /// Opens the interface's design settings page (ADR-0219).
     Design,
     /// How the main menu's buttons come out (ADR-0186).
@@ -686,7 +688,7 @@ const _: () = assert!(
 );
 
 impl Row {
-    pub const ALL: [Row; 182] = [
+    pub const ALL: [Row; 183] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -742,6 +744,7 @@ impl Row {
         Row::VideoDriver,
         Row::Renderer,
         Row::Intro,
+        Row::IntroVoice,
         Row::Design,
         Row::MenuStyle,
         Row::ColourScheme,
@@ -1193,9 +1196,11 @@ impl Row {
             | Row::WindowedSize
             | Row::MinimiseOnFocusLoss => "settings-group-window",
             Row::VideoDriver | Row::Renderer => "settings-group-renderer",
-            Row::Intro | Row::MenuStyle | Row::ColourScheme | Row::VolumeOverlay => {
-                "settings-group-menu"
-            }
+            Row::Intro
+            | Row::IntroVoice
+            | Row::MenuStyle
+            | Row::ColourScheme
+            | Row::VolumeOverlay => "settings-group-menu",
             Row::ToolbarEditorHelp
             | Row::ToolbarEditor
             | Row::ToolbarGridSnap
@@ -1361,6 +1366,7 @@ impl Row {
             | Row::VideoDriver
             | Row::Renderer
             | Row::Intro
+            | Row::IntroVoice
             | Row::Design
             | Row::GameScale => section::LAYOUT,
             Row::MenuStyle
@@ -1540,6 +1546,7 @@ impl Row {
             Row::ResetKeys => "settings-keys-reset",
             Row::Language => "settings-layout-language",
             Row::Intro => "settings-general-intro",
+            Row::IntroVoice => "settings-general-intro-voice",
             Row::ColourScheme => "settings-general-colour-scheme",
             Row::VolumeOverlay => "settings-general-volume-overlay",
             Row::ToolbarStyle => "settings-general-toolbar-style",
@@ -1686,7 +1693,10 @@ impl Row {
     /// output reopened (ADR-0089), the language as it is picked (ADR-0091); the offset,
     /// mouse buttons and background from the next play (ADR-0048).
     pub fn restart_required(self) -> bool {
-        matches!(self, Row::VideoDriver | Row::Renderer | Row::Intro)
+        matches!(
+            self,
+            Row::VideoDriver | Row::Renderer | Row::Intro | Row::IntroVoice
+        )
     }
 }
 
@@ -2749,6 +2759,9 @@ impl Rows {
             Row::Intro => RowKind::Toggle {
                 value: s.general.intro,
             },
+            Row::IntroVoice => RowKind::Toggle {
+                value: s.general.intro_voice,
+            },
             Row::Effects => RowKind::Toggle {
                 value: s.general.effects,
             },
@@ -3372,6 +3385,7 @@ impl Rows {
                 settings.hud.stable_meter_scale = (percent / 100.0) as f32;
             }
             (Row::Intro, RowValue::Toggle(v)) => settings.general.intro = v,
+            (Row::IntroVoice, RowValue::Toggle(v)) => settings.general.intro_voice = v,
             (Row::DiscordPresence, RowValue::Toggle(v)) => settings.general.discord_presence = v,
             (Row::FileAssociations, RowValue::Toggle(v)) => settings.general.file_associations = v,
             (Row::UpdatesCheck, RowValue::Toggle(v)) => settings.updates.check = v,
@@ -4754,6 +4768,7 @@ mod tests {
             (Row::HudAnimations, true),
             (Row::RestartAnimation, true),
             (Row::Intro, true),
+            (Row::IntroVoice, true),
             (Row::DiscordPresence, true),
             (Row::FileAssociations, false),
             (Row::Effects, true),
@@ -4806,7 +4821,10 @@ mod tests {
     #[test]
     fn only_the_video_driver_renderer_and_intro_rows_wait_for_a_restart() {
         for row in Row::ALL {
-            let waits = matches!(row, Row::VideoDriver | Row::Renderer | Row::Intro);
+            let waits = matches!(
+                row,
+                Row::VideoDriver | Row::Renderer | Row::Intro | Row::IntroVoice
+            );
             assert_eq!(row.restart_required(), waits, "{row:?}");
         }
         let (rows, s) = rows();
@@ -5114,6 +5132,7 @@ mod tests {
             RowValue::Toggle(false),
         );
         rows.apply(&mut s, index(Row::Intro), RowValue::Toggle(false));
+        rows.apply(&mut s, index(Row::IntroVoice), RowValue::Toggle(false));
         rows.apply(&mut s, index(Row::CursorTrail), RowValue::Toggle(false));
         rows.apply(&mut s, index(Row::CursorRipple), RowValue::Toggle(true));
         rows.apply(
@@ -5183,7 +5202,7 @@ mod tests {
         assert_eq!(s.gameplay.key_overlay_animation, KeyOverlayAnimation::Lazer);
         assert!(!s.gameplay.hud_animations);
         assert!(!s.gameplay.restart_animation);
-        assert!(!s.general.intro);
+        assert!(!s.general.intro && !s.general.intro_voice);
         assert!(!s.gameplay.cursor_trail);
         assert!(s.gameplay.cursor_ripple);
         assert!(!s.gameplay.beatmap_hitsounds);
