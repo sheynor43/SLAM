@@ -80,6 +80,7 @@ fn views_push_without_allocating_once_warm() {
     };
     let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(limits)).unwrap();
     let labels = MenuLabels {
+        links: Default::default(),
         title: "SLAM".into(),
         idle_hint: "Click the logo or press Enter".into(),
         exit_hold: "Hold Esc to exit".into(),

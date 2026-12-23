@@ -326,3 +326,96 @@ fn reduced_menu_fades_without_springing_the_buttons() {
         end.buttons[0].rect
     );
 }
+
+#[test]
+fn the_links_take_turns_and_hold_under_the_pointer() {
+    let theme = Theme::default();
+    let period = theme.menu_links_period_ms as u64;
+    let audio = LogoAudio::default();
+    let mut menu = menu(MenuStyle::Slam);
+    let shown = |menu: &MainMenu, ms: u64| menu.snapshot(&layout(), ms * MS).links.unwrap();
+    menu.tick(0, &audio, false);
+    menu.tick((period - 1) * MS, &audio, false);
+    assert_eq!(shown(&menu, period - 1).shown, MenuLink::Site);
+    menu.tick(period * MS, &audio, false);
+    let turned = shown(&menu, period);
+    assert_eq!(
+        (turned.shown, turned.from),
+        (MenuLink::Github, MenuLink::Site)
+    );
+    assert_eq!(turned.turn, 0.0);
+    assert_eq!(shown(&menu, period + 1000).turn, 1.0);
+    // Pointed at: it lifts and stays.
+    let [x, y] = layout().links.centre();
+    press(&mut menu, MenuInput::PointerMove { x, y }, period + 1000);
+    assert!(menu.links_hovered());
+    for k in 1..=4 {
+        menu.tick((period + 1000 + k * period) * MS, &audio, false);
+    }
+    let held = shown(&menu, 6 * period);
+    assert_eq!(held.shown, MenuLink::Github);
+    assert!(held.rect.y < layout().links.y, "lifted");
+    // Left, it has a whole turn again.
+    press(
+        &mut menu,
+        MenuInput::PointerMove { x: 600.0, y: 100.0 },
+        6 * period,
+    );
+    menu.tick((6 * period + period / 2) * MS, &audio, false);
+    assert_eq!(shown(&menu, 7 * period).shown, MenuLink::Github);
+}
+
+#[test]
+fn a_click_opens_the_link_shown_and_the_wheel_and_dots_change_it() {
+    let tile = layout().links;
+    let mut menu = menu(MenuStyle::Slam);
+    let [x, y] = tile.centre();
+    assert_eq!(
+        press(&mut menu, MenuInput::PointerPress { x, y }, 0),
+        Some(MenuAction::Link(MenuLink::Site))
+    );
+    assert!(!menu.is_open(), "the click is the tile's");
+    // The wheel only over it.
+    press(&mut menu, MenuInput::Wheel { notches: 1.0 }, 1);
+    assert_eq!(
+        menu.snapshot(&layout(), MS).links.unwrap().shown,
+        MenuLink::Site
+    );
+    press(&mut menu, MenuInput::PointerMove { x, y }, 2);
+    press(&mut menu, MenuInput::Wheel { notches: 0.5 }, 3);
+    press(&mut menu, MenuInput::Wheel { notches: 0.5 }, 4);
+    assert_eq!(
+        menu.snapshot(&layout(), 4 * MS).links.unwrap().shown,
+        MenuLink::Github
+    );
+    assert_eq!(
+        press(&mut menu, MenuInput::PointerPress { x, y }, 5),
+        Some(MenuAction::Link(MenuLink::Github))
+    );
+    let [x, y] = links::dot_cell(&tile, 0).centre();
+    assert_eq!(press(&mut menu, MenuInput::PointerPress { x, y }, 6), None);
+    assert_eq!(
+        menu.snapshot(&layout(), 6 * MS).links.unwrap().shown,
+        MenuLink::Site
+    );
+}
+
+#[test]
+fn off_there_is_no_tile_and_it_keeps_clear_of_the_edges_and_the_hint() {
+    let mut menu = menu(MenuStyle::Slam);
+    menu.set_links(false);
+    let [x, y] = layout().links.centre();
+    assert!(menu.snapshot(&layout(), 0).links.is_none());
+    assert_ne!(
+        press(&mut menu, MenuInput::PointerPress { x, y }, 0),
+        Some(MenuAction::Link(MenuLink::Site))
+    );
+    for (w, h) in [(1024.0, 768.0), (800.0, 600.0), (1920.0, 1080.0)] {
+        for ui in [0.8, 1.0, 1.5] {
+            let theme = Theme::default().with_ui_scale(ui);
+            let tile = MenuLayout::new(w, h, &theme).links;
+            assert!(tile.x > 0.0 && tile.y + tile.height < h, "{w} {h} {ui}");
+            assert!(tile.x + tile.width < w * 0.4, "{w} {h} {ui}: {tile:?}");
+        }
+    }
+}

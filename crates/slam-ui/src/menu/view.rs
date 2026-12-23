@@ -2,6 +2,7 @@
 //! side flashes, and the buttons of either style. Text is laid out again only when the
 //! window size changes; once warm, `push` does not allocate.
 
+use super::links::{LinksSnapshot, MenuLink};
 use std::sync::Arc;
 
 use slam_render::atlas::AtlasRegion;
@@ -27,6 +28,8 @@ use crate::widgets::{HoldShape, HoldView};
 /// The menu's localised texts, already formatted.
 #[derive(Clone, Debug)]
 pub struct MenuLabels {
+    /// The tile of links, in [`MenuLink::ALL`] order: the name and the address of each.
+    pub links: [(String, String); MenuLink::ALL.len()],
     pub title: String,
     pub idle_hint: String,
     pub exit_hold: String,
@@ -467,6 +470,8 @@ pub fn push_logo(
 
 /// The icon of each item, in [`MenuItem::ALL`] order.
 const ICONS: [Icon; MenuItem::ALL.len()] = [Icon::Play, Icon::Gear, Icon::Power, Icon::Pen];
+/// The icons of the tile of links.
+const LINK_ICONS: [Icon; 2] = [Icon::Globe, Icon::Github];
 
 fn bar_tint(theme: &Theme, i: usize) -> Color {
     match MenuItem::ALL[i] {
@@ -487,6 +492,8 @@ pub struct MenuView {
     /// Button labels in the A3 bar, separate from the stable column.
     small: [Line; MenuItem::ALL.len()],
     hint: Line,
+    /// The tile of links: each link's name and address.
+    links: [[Line; 2]; MenuLink::ALL.len()],
     exit: [Line; 2],
     bar_scale: f32,
     /// The startup intro draws the logo meanwhile (ADR-0186).
@@ -511,6 +518,10 @@ impl MenuView {
             buttons: labels.buttons.each_ref().map(|text| Line::new(text)),
             small: labels.buttons.each_ref().map(|text| Line::new(text)),
             hint: Line::new(&labels.idle_hint),
+            links: labels
+                .links
+                .each_ref()
+                .map(|(name, address)| [Line::new(name), Line::new(address)]),
             exit: [
                 Line::new(&labels.exit_hold),
                 Line::new(&labels.exit_release),
@@ -567,6 +578,21 @@ impl MenuView {
                 (super::BUTTON_WIDTH - 12.0) * self.bar_scale,
             );
         }
+        let tile = MenuLayout::new(self.frame.width, self.frame.height, &self.theme).links;
+        let unit = tile.height / super::links::HEIGHT;
+        for [name, address] in &mut self.links {
+            let room = tile.width - (LINK_TEXT_X + LINK_PAD) * unit;
+            self.type_setter.lay_out_wrapped(
+                name,
+                self.theme.heading_face(typography::units(15.0) * unit),
+                room,
+            );
+            self.type_setter.lay_out_wrapped(
+                address,
+                self.theme.regular_face(typography::units(12.5) * unit),
+                room,
+            );
+        }
         self.type_setter.lay_out_wrapped(
             &mut self.hint,
             self.theme.regular_face(typography::MD * self.bar_scale),
@@ -594,6 +620,7 @@ impl MenuView {
     pub fn request_glyphs(&self, glyphs: &mut GlyphCache) -> usize {
         let icons = ICONS
             .iter()
+            .chain(&LINK_ICONS)
             .filter(|&&icon| matches!(glyphs.glyph(GlyphKey::icon(icon, false)), Glyph::Pending))
             .count();
         icons
@@ -602,6 +629,7 @@ impl MenuView {
                 .iter()
                 .chain(&self.small)
                 .chain(std::iter::once(&self.hint))
+                .chain(self.links.iter().flatten())
                 .chain(&self.exit)
                 .flat_map(|line| line.layout.glyphs())
                 .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
@@ -921,6 +949,13 @@ impl MenuView {
                 theme,
             );
         }
+        if let Some(links) = &snapshot.links {
+            // It leaves to the left with the buttons' flight, and comes back the same way.
+            let (away, _) = crate::choreography::menu_away(pose.stage, 0, count);
+            let mut links = *links;
+            links.rect.x += shift - away * (links.rect.x + links.rect.width);
+            self.push_links(shapes, text, glyphs, &links, opacity, white, art);
+        }
         if !self.logo_hidden
             && let Some(art) = art
         {
@@ -939,6 +974,180 @@ impl MenuView {
         }
     }
 }
+
+impl MenuView {
+    /// The tile of links: a plate running from the accent into the card's colour, the
+    /// faint logo drifting at its right, the link's icon, name and address, and a dot
+    /// for each link.
+    #[allow(clippy::too_many_arguments)]
+    fn push_links(
+        &self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        links: &LinksSnapshot,
+        opacity: f32,
+        white: AtlasRegion,
+        art: Option<&LogoArt>,
+    ) {
+        let theme = &self.theme;
+        let tile = links.rect;
+        let unit = tile.height / super::links::HEIGHT;
+        let radius = typography::units(14.0) * unit;
+        let base = theme.bg[1];
+        let tint = |amount: f32| Color {
+            r: base.r + (theme.primary.r - base.r) * amount,
+            g: base.g + (theme.primary.g - base.g) * amount,
+            b: base.b + (theme.primary.b - base.b) * amount,
+            a: 0.97,
+        };
+        let mut plate = Shape::new(
+            white.texture,
+            white.uv,
+            [tile.x, tile.y],
+            [tile.width, tile.height],
+            faded(tint(0.30 + 0.10 * links.lit), opacity),
+        );
+        plate.radius = radius;
+        plate.gradient = Some(Gradient::Horizontal(faded(
+            tint(0.04 + 0.08 * links.lit),
+            opacity,
+        )));
+        crate::widgets::push_shadow(shapes, &plate, theme, unit, opacity);
+        shapes.push_shape(&plate);
+        if let Some(art) = art {
+            let first = shapes.len();
+            let size = typography::units(112.0) * unit;
+            let (sin, cos) = (links.drift * std::f32::consts::TAU).sin_cos();
+            let drift = typography::units(5.0) * unit;
+            let centre = [
+                tile.x + tile.width - typography::units(44.0) * unit + cos * drift,
+                tile.y + tile.height * 0.45 + sin * drift,
+            ];
+            push_whole(
+                shapes,
+                art.layers(size),
+                &theme.logo,
+                centre,
+                size,
+                0.22 * opacity,
+            );
+            // Kept off the rounded corners.
+            shapes.clip_y_from(first, tile.y + 1.0, tile.y + tile.height - 1.0);
+            shapes.clip_x_from(first, tile.x, tile.x + tile.width - radius * 0.3);
+        }
+        // Each link slides across the tile, the old one out as the new one comes.
+        let first = (shapes.len(), text.len());
+        let travel = links.way * tile.width;
+        let pair = [
+            (links.shown, travel * (1.0 - links.turn), links.turn),
+            (links.from, -travel * links.turn, 1.0 - links.turn),
+        ];
+        for (link, dx, seen) in pair {
+            // With nothing to slide, one fades out before the other fades in.
+            let seen = if links.way == 0.0 {
+                (2.0 * seen - 1.0).max(0.0)
+            } else {
+                seen
+            };
+            if seen <= 0.0 {
+                continue;
+            }
+            let alpha = opacity * seen;
+            let side = typography::units(44.0) * unit;
+            let plate = Rect {
+                x: tile.x + LINK_PAD * unit + dx,
+                y: tile.y + (tile.height - side) / 2.0,
+                width: side,
+                height: side,
+            };
+            let mut square = Shape::new(
+                white.texture,
+                white.uv,
+                [plate.x, plate.y],
+                [plate.width, plate.height],
+                faded(theme.primary, 0.28 * alpha),
+            );
+            square.radius = typography::units(11.0) * unit;
+            shapes.push_shape(&square);
+            let glyph = typography::units(23.0) * unit;
+            let [cx, cy] = plate.centre();
+            let icon = match link {
+                MenuLink::Site => Icon::Globe,
+                MenuLink::Github => Icon::Github,
+            };
+            crate::text::push_icon(
+                text,
+                glyphs,
+                icon,
+                [cx - glyph / 2.0, cy - glyph / 2.0],
+                glyph,
+                faded(theme.text, alpha),
+                theme,
+            );
+            let at = MenuLink::ALL.iter().position(|l| *l == link).unwrap_or(0);
+            let [name, address] = &self.links[at];
+            let x = tile.x + LINK_TEXT_X * unit + dx;
+            let y = tile.y + (tile.height - name.layout.height() - address.layout.height()) / 2.0;
+            crate::text::push_text(
+                text,
+                &name.layout,
+                [x, y],
+                faded(theme.text, alpha),
+                glyphs,
+                theme,
+            );
+            crate::text::push_text(
+                text,
+                &address.layout,
+                [x, y + name.layout.height()],
+                faded(theme.text, 0.65 * alpha),
+                glyphs,
+                theme,
+            );
+        }
+        shapes.clip_x_from(first.0, tile.x, tile.x + tile.width);
+        text.clip_x_from(first.1, tile.x, tile.x + tile.width);
+        // The dots: a long one for the link shown.
+        let height = typography::units(5.0) * unit;
+        let gap = height;
+        let long = typography::units(18.0) * unit;
+        let mut x = tile.x + tile.width - typography::units(12.0) * unit;
+        let y = tile.y + tile.height - typography::units(9.0) * unit - height;
+        for link in MenuLink::ALL.into_iter().rev() {
+            let part = if link == links.shown {
+                links.turn
+            } else if link == links.from {
+                1.0 - links.turn
+            } else {
+                0.0
+            };
+            let width = height + (long - height) * part;
+            x -= width;
+            let off = theme.bg[4];
+            let colour = Color {
+                r: off.r + (theme.primary.r - off.r) * part,
+                g: off.g + (theme.primary.g - off.g) * part,
+                b: off.b + (theme.primary.b - off.b) * part,
+                a: 1.0,
+            };
+            let mut dot = Shape::new(
+                white.texture,
+                white.uv,
+                [x, y],
+                [width, height],
+                faded(colour, opacity),
+            );
+            dot.radius = height / 2.0;
+            shapes.push_shape(&dot);
+            x -= gap;
+        }
+    }
+}
+
+/// Where the tile's icon and texts start, mockup pixels as points.
+const LINK_PAD: f32 = typography::units(16.0);
+const LINK_TEXT_X: f32 = typography::units(73.0);
 
 #[cfg(test)]
 mod tests {
@@ -978,6 +1187,10 @@ mod tests {
         let labels = MenuLabels {
             title: "SLAM".into(),
             idle_hint: "Click the logo or press Enter".into(),
+            links: [
+                ("SLAM website".into(), "sheynor-slam.pages.dev".into()),
+                ("SLAM on GitHub".into(), "github.com/sheynor43/SLAM".into()),
+            ],
             exit_hold: "Hold Esc to exit".into(),
             exit_release: "Release to stay".into(),
             buttons: [

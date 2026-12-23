@@ -473,6 +473,7 @@ pub enum Row {
     Design,
     /// How the main menu's buttons come out (ADR-0186).
     MenuStyle,
+    MenuLinks,
     /// The interface colour scheme (ADR-0117).
     ColourScheme,
     /// The volume overlay layout (ADR-0210).
@@ -703,7 +704,7 @@ const _: () = assert!(
 );
 
 impl Row {
-    pub const ALL: [Row; 194] = [
+    pub const ALL: [Row; 195] = [
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -770,6 +771,7 @@ impl Row {
         Row::IntroVoice,
         Row::Design,
         Row::MenuStyle,
+        Row::MenuLinks,
         Row::ColourScheme,
         Row::VolumeOverlay,
         Row::ToolbarEditorHelp,
@@ -1058,6 +1060,7 @@ impl Row {
             Row::GameScale => Some("settings-general-game-scale-hint"),
             Row::MenuBackground => Some("settings-general-menu-background-hint"),
             Row::MenuStyle => Some("settings-general-menu-style-hint"),
+            Row::MenuLinks => Some("settings-general-menu-links-hint"),
             Row::ScreenMode => Some("settings-layout-screen-mode-hint"),
             Row::VideoDriver => Some("settings-layout-video-driver-hint"),
             Row::Renderer => Some("settings-layout-renderer-hint"),
@@ -1236,6 +1239,7 @@ impl Row {
             Row::Intro
             | Row::IntroVoice
             | Row::MenuStyle
+            | Row::MenuLinks
             | Row::ColourScheme
             | Row::VolumeOverlay => "settings-group-menu",
             Row::ToolbarEditorHelp
@@ -1418,6 +1422,7 @@ impl Row {
             | Row::Design
             | Row::GameScale => section::LAYOUT,
             Row::MenuStyle
+            | Row::MenuLinks
             | Row::ToolbarStyle
             | Row::ToolbarVisibility
             | Row::PinnedStyle
@@ -1715,6 +1720,7 @@ impl Row {
             Row::ResultsStyle => "settings-general-results-style",
             Row::ResultsToolbar => "settings-general-results-toolbar",
             Row::MenuStyle => "settings-general-menu-style",
+            Row::MenuLinks => "settings-general-menu-links",
             Row::PauseMenuScale => "settings-gameplay-pause-menu-scale",
             Row::HoldToConfirm => "settings-gameplay-hold-to-confirm",
             Row::RestartAnimation => "settings-gameplay-restart-animation",
@@ -2877,6 +2883,9 @@ impl Rows {
                     .iter()
                     .position(|p| *p == s.gameplay.skip_button),
             ),
+            Row::MenuLinks => RowKind::Toggle {
+                value: s.general.menu_links,
+            },
             Row::MenuStyle => choice(
                 MenuStyle::ALL.len(),
                 MenuStyle::ALL
@@ -3358,6 +3367,7 @@ impl Rows {
                     settings.gameplay.skip_button = *style;
                 }
             }
+            (Row::MenuLinks, RowValue::Toggle(v)) => settings.general.menu_links = v,
             (Row::MenuStyle, RowValue::Choice(i)) => {
                 if let Some(style) = MenuStyle::ALL.get(i) {
                     settings.general.menu_style = *style;

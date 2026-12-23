@@ -383,3 +383,31 @@ fn the_default_skin_alone_gives_a_full_set_of_images() {
     assert!(skin.combo.iter().all(|c| c[3] == 1.0));
     assert_eq!(skin.handles().count(), skin.images().count());
 }
+
+#[test]
+fn the_circle_alone_stands_at_its_place_with_the_approach_circle_round_it() {
+    let images = Resolved {
+        circle: ready(128.0),
+        overlay: ready(128.0),
+        approach: ready(128.0),
+        digits: [ready(40.0), ready(40.0)],
+        judgements: [ready(10.0); 4],
+        cursor: ready(10.0),
+        ..Resolved::default()
+    };
+    let at = CirclePlace {
+        centre: [300.0, 400.0],
+        diameter: 64.0,
+        approach: 1.5,
+        approach_alpha: 1.0,
+        opacity: 1.0,
+    };
+    let mut shapes = ShapeBatch::with_capacity(16);
+    draw_circle(&mut shapes, &at, &PreviewSkin::default(), &images, 1.0);
+    // Circle, overlay, the number 1 and the approach circle: nothing of the strip's rest.
+    assert_eq!(shapes.len(), 4);
+    let xs = shapes.vertices().iter().map(|v| v.position[0]);
+    let (left, right) = xs.fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
+    assert!((left - (300.0 - 48.0)).abs() < 0.5, "{left}");
+    assert!((right - (300.0 + 48.0)).abs() < 0.5, "{right}");
+}

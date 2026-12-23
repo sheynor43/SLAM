@@ -44,12 +44,14 @@ struct Variant {
     /// Without the card and the column (`gameplay.player_loader` off).
     direct: bool,
     /// The groups folded.
-    collapsed: [bool; 3],
+    collapsed: [bool; 4],
     /// The play prepared and the pointer on the quick settings: «Loading paused».
     held: bool,
     hints: bool,
     /// Long title and artist, and many mods.
     long: bool,
+    /// A last play of the beatmap to match its offset to.
+    matching: bool,
 }
 
 const fn variant(name: &'static str, language: &'static str) -> Variant {
@@ -61,10 +63,15 @@ const fn variant(name: &'static str, language: &'static str) -> Variant {
         held: false,
         hints: true,
         long: false,
+        matching: false,
     }
 }
 
-const VARIANTS: [Variant; 7] = [
+const VARIANTS: [Variant; 8] = [
+    Variant {
+        matching: true,
+        ..variant("loader-offset", "en")
+    },
     variant("loader", "en"),
     variant("loader-ru", "ru"),
     Variant {
@@ -72,11 +79,11 @@ const VARIANTS: [Variant; 7] = [
         ..variant("loader-held", "en")
     },
     Variant {
-        collapsed: [false, false, false],
+        collapsed: [false, false, false, false],
         ..variant("loader-open", "en")
     },
     Variant {
-        collapsed: [true, true, true],
+        collapsed: [true, true, true, true],
         hints: false,
         ..variant("loader-folded", "ru")
     },
@@ -149,7 +156,7 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
     let mut screen = if variant.direct {
         PlayerLoader::direct(0.5, 0)
     } else {
-        let quick = crate::shell::player_loader::quick_rows(&rows, &settings);
+        let quick = crate::shell::player_loader::quick_rows(&rows, &settings, 0.0);
         PlayerLoader::new(&quick, variant.collapsed, 0)
     };
     if variant.held {
@@ -179,6 +186,9 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
     } else {
         ("Cat Loving", "Akina")
     };
+    if variant.matching {
+        screen.set_suggestion(Some(-4.0));
+    }
     let card = LoaderCard {
         key: 1,
         title: Arc::from(title),
@@ -188,6 +198,7 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
         stats: [3.4, 5.5, 4.5, 4.0],
         mods,
         mod_kinds,
+        offset: offset_texts(&localizer, variant.matching),
     };
     let config = TextureLoaderConfig {
         max_textures: 8,
@@ -321,6 +332,27 @@ impl State {
             },
         ];
         draw_clipped_layers(device, gpu, &self.shapes, &self.text, size, &layers)
+    }
+}
+
+/// The offset card's texts, as after a play that was 4 ms late, or before any.
+fn offset_texts(localizer: &Localizer, matching: bool) -> slam_ui::player_loader::LoaderOffset {
+    let format = |key: &str, ms: i64| {
+        let mut args = slam_ui::i18n::FluentArgs::new();
+        args.set("ms", ms);
+        Arc::from(localizer.format(key, Some(&args)).into_owned())
+    };
+    if matching {
+        slam_ui::player_loader::LoaderOffset {
+            button: format("player-loader-offset-match", -4),
+            matched: format("player-loader-offset-matched", -4),
+            note: format("player-loader-offset-late", 4),
+        }
+    } else {
+        slam_ui::player_loader::LoaderOffset {
+            note: format("player-loader-offset-none", 0),
+            ..Default::default()
+        }
     }
 }
 

@@ -498,6 +498,10 @@ pub struct ShellSnapshot {
     pub toast: slam_ui::toast::ToastFrame,
     /// The text of a toast that carries its own (ADR-0201).
     pub toast_text: slam_ui::toast::ToastText,
+    /// The window of a skin change.
+    pub skin_osd: slam_ui::skin_osd::SkinOsdFrame,
+    /// The line of key hints at the bottom of the screen.
+    pub hints: slam_ui::key_hints::HintsFrame,
     /// The notification centre (ADR-0210), with shared prepared card geometry.
     pub notifications: Option<Arc<slam_ui::notifications::NotificationContent>>,
     pub notifications_frame: slam_ui::notifications::NotificationPanelFrame,
@@ -715,6 +719,9 @@ pub struct ShellState {
     /// What the skin toast says, and the xorshift that picks the random skin (ADR-0201).
     toast_text: slam_ui::toast::ToastText,
     skin_rng: u64,
+    skin_osd: slam_ui::skin_osd::SkinOsd,
+    /// The key bound to the settings and its name, for the key hints.
+    hint_key: (Option<crate::settings::model::Combo>, Arc<str>),
     /// The menus' toolbar (ADR-0168), whether its popup edits a copy of the settings
     /// (`editing`) to commit on closing, and the clock it shows: minutes into the local day,
     /// read again at `clock_at_ns`.
@@ -740,7 +747,13 @@ pub struct ShellState {
     loader_card: slam_ui::player_loader::LoaderCard,
     loader_key: u64,
     /// Its groups folded to their headers, kept until the game closes (ADR-0246).
-    loader_collapsed: [bool; 3],
+    loader_collapsed: [bool; slam_ui::player_loader::GROUPS],
+    /// Beatmap offsets by beatmap file, until the app quits (stored with the library in
+    /// #175), and the last play of each that its offset can be matched to.
+    beatmap_offsets: HashMap<PathBuf, f64>,
+    last_plays: HashMap<PathBuf, player_loader::LastPlay>,
+    /// The beatmap file of the screen before play.
+    loader_map: Option<PathBuf>,
     /// The difficulty last played from the song select.
     last_play: Option<(usize, usize)>,
     /// The play about to start, or started, out of the screen before play in its intro:
@@ -998,6 +1011,8 @@ impl ShellState {
             notifications: notifications::NotificationSide::default(),
             toast_text: slam_ui::toast::ToastText::default(),
             skin_rng: now_ns() | 1,
+            skin_osd: slam_ui::skin_osd::SkinOsd::default(),
+            hint_key: (None, Arc::from("")),
             toolbar: slam_ui::toolbar::Toolbar::new(),
             toolbar_chip_text: slam_ui::toolbar::ChipTextWidths::default(),
             toolbar_drag: None,
@@ -1014,6 +1029,9 @@ impl ShellState {
             loader_card: slam_ui::player_loader::LoaderCard::default(),
             loader_key: 0,
             loader_collapsed: slam_ui::player_loader::DEFAULT_COLLAPSED,
+            beatmap_offsets: HashMap::new(),
+            last_plays: HashMap::new(),
+            loader_map: None,
             last_play: None,
             soft_start: None,
             clock: slam_ui::toolbar::NO_CLOCK,
@@ -3109,6 +3127,17 @@ impl ShellState {
             }
             // A horizontal wheel has no volume to change.
             InputKind::MouseWheel { y: 0.0, .. } => false,
+            // Over the main menu's tile of links the wheel changes the link: down to the
+            // next one.
+            InputKind::MouseWheel { y, .. }
+                if !self.mods().contains(Mods::ALT) && self.on_menu_links() =>
+            {
+                let layout = self.layout;
+                if let AppScreen::Menu(menu) = self.stack.top_mut() {
+                    menu.input(MenuInput::Wheel { notches: -y }, &layout, now_ns);
+                }
+                true
+            }
             InputKind::MouseWheel { y, .. } => {
                 let amount = f64::from(y);
                 // Whole notches from a wheel, fractions from a touchpad.
@@ -3198,6 +3227,61 @@ impl ShellState {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Whether the pointer is on the main menu's tile of links, with nothing over it.
+    fn on_menu_links(&self) -> bool {
+        matches!(self.stack.top(), AppScreen::Menu(menu) if menu.links_hovered())
+            && !self.settings_open()
+            && !self.notifications.panel.is_open()
+            && !self.toolbar.popup_open()
+            && !self.toolbar.pin_menu_open()
+            && !self.toolbar.player_open()
+    }
+
+    /// What the line of key hints says now.
+    fn hints_frame(&mut self, now_ns: u64) -> slam_ui::key_hints::HintsFrame {
+        let combo = self.settings.hotkeys.toggle_settings;
+        if self.hint_key.0 != combo {
+            // Rare: the key was bound anew.
+            let name = combo.map(crate::settings::keys::combo_name);
+            self.hint_key = (combo, Arc::from(name.unwrap_or_default()));
+        }
+        slam_ui::key_hints::HintsFrame {
+            context: self.hint_context(now_ns),
+            settings_key: Arc::clone(&self.hint_key.1),
+        }
+    }
+
+    /// The screen and state the key hints are for; `None` while something lies over the
+    /// screen (it has its own), in a transition and on screens without the line.
+    fn hint_context(&self, now_ns: u64) -> Option<slam_ui::key_hints::HintContext> {
+        use slam_ui::key_hints::HintContext;
+        if self.intro.is_some()
+            || self.stack.in_transition(now_ns)
+            || self.panel.is_some()
+            || self.notifications.panel.is_open()
+            || self.toolbar.popup_open()
+            || self.toolbar.pin_menu_open()
+            || self.toolbar.player_open()
+        {
+            return None;
+        }
+        match self.stack.top() {
+            AppScreen::Menu(menu) if menu.exit_progress(now_ns) > 0.0 => None,
+            AppScreen::Menu(menu) if menu.is_open() => Some(HintContext::MenuOpen),
+            AppScreen::Menu(_) => Some(HintContext::MenuClosed {
+                hold: self.settings.general.menu_style.ui() == slam_ui::menu::MenuStyle::Slam,
+            }),
+            AppScreen::SongSelect if self.song_select.mods().is_open() => None,
+            AppScreen::SongSelect if !self.song_select.query().is_empty() => {
+                Some(HintContext::SongSearch)
+            }
+            AppScreen::SongSelect => Some(HintContext::SongSelect),
+            AppScreen::Results(results) if results.browsing() => Some(HintContext::ResultsMisses),
+            AppScreen::Results(_) => Some(HintContext::Results),
+            _ => None,
         }
     }
 
@@ -4829,8 +4913,10 @@ impl ShellState {
         let spectrum = self.menu_spectrum_known.then_some(&self.menu_spectrum[..]);
         let timing = self.beat_timing;
         let menu_style = self.live_settings().general.menu_style.ui();
+        let menu_links = self.live_settings().general.menu_links;
         if let AppScreen::Menu(menu) = self.stack.top_mut() {
             menu.set_style(menu_style);
+            menu.set_links(menu_links);
             menu.set_motion(&self.theme);
             menu.set_hold_ns(Theme::ns(self.theme.hold_confirm_ms));
             let audio = slam_ui::menu::LogoAudio {
@@ -4950,9 +5036,13 @@ impl ShellState {
             }
             None => Default::default(),
         };
-        // The skin preview strip's images, while the settings panel is open (ADR-0210).
-        let preview_wish = self.panel.is_some().then(|| self.skin_preview_wish());
-        if self.panel.is_none() {
+        // The skin preview strip's images, while the settings panel is open (ADR-0210),
+        // and the circle of the window of a skin change while it shows.
+        let shows_skin = self.panel.is_some() || self.skin_osd.visible(now_ns, &self.theme);
+        let preview_wish = shows_skin.then(|| self.skin_preview_wish());
+        snapshot.skin_osd = self.skin_osd.frame();
+        snapshot.hints = self.hints_frame(now_ns);
+        if !shows_skin {
             self.preview_wish = None;
         }
         if let Some(link) = &mut self.preview_link {
@@ -5815,9 +5905,6 @@ struct PlayHost {
     /// Where the play's own area starts, in the points of `points` (ADR-0261).
     play_origin: [f32; 2],
     input: PlayInput,
-    /// Beatmap offsets the hotkeys set, by beatmap file, until the app quits (stored
-    /// with the library in #175).
-    beatmap_offsets: HashMap<PathBuf, f64>,
     /// Formats the texts of a play's results, which hold numbers.
     localizer: Arc<Localizer>,
     /// The startup intro's effects and its speech (ADR-0256); `None` with either off. Kept
@@ -5868,7 +5955,7 @@ impl PlayInput {
             mouse_buttons: settings.gameplay.mouse_buttons,
             offsets: Offsets {
                 global_ms: settings.timing.global_offset_ms,
-                // Each play takes its beatmap's ([`PlayHost::beatmap_offsets`]).
+                // Each play takes its beatmap's ([`ShellState::beatmap_offset`]).
                 beatmap_ms: 0.0,
             },
             disable_win_key: settings.gameplay.disable_win_key,
@@ -6486,8 +6573,14 @@ impl PlayHost {
             // `Player.OnExiting` resets it (ADR-0055).
             self.track_reset = results.is_none();
             if let Some(map) = game.map.take() {
-                self.beatmap_offsets
-                    .insert(map, game.session.beatmap_offset());
+                let offset = game.session.beatmap_offset();
+                // The hits must be the player's: with Autopilot they are.
+                let judged = !game
+                    .mods
+                    .iter()
+                    .any(|m| matches!(m.as_str(), "AT" | "RX" | "CN"));
+                let timing = judged.then(|| game.session.timing()).flatten();
+                state.note_play_end(map, offset, timing);
             }
             state.leave_play(now_ns, results);
             // Two quits in a row on a stuck mixer: the older session goes anyway.
@@ -6948,7 +7041,8 @@ impl PlayHost {
             // In the play's own area, as its events come (ADR-0261).
             let [x, y] = state.cursor_points();
             let pointer = [x - self.play_origin[0], y - self.play_origin[1]];
-            self.start(id, *prepared, title, info, map, pointer);
+            let offset = map.as_ref().map_or(0.0, |map| state.beatmap_offset(map));
+            self.start(id, *prepared, title, info, (map, offset), pointer);
             state.finish_loading(now_ns, Some(id));
         }
     }
@@ -6971,7 +7065,7 @@ impl PlayHost {
         prepared: Prepared,
         title: String,
         info: results::PlayInfo,
-        map: Option<PathBuf>,
+        (map, beatmap_offset): (Option<PathBuf>, f64),
         pointer: [f32; 2],
     ) {
         let Prepared {
@@ -7013,11 +7107,7 @@ impl PlayHost {
             input,
             sounds,
             Offsets {
-                beatmap_ms: map
-                    .as_ref()
-                    .and_then(|map| self.beatmap_offsets.get(map))
-                    .copied()
-                    .unwrap_or(0.0),
+                beatmap_ms: beatmap_offset,
                 ..self.input.offsets
             },
         ));
@@ -7793,6 +7883,10 @@ struct View<B: render::Backend> {
     volume: VolumeView,
     /// The replay toast over every screen (ADR-0154).
     toast: slam_ui::toast::ToastView,
+    /// The window of a skin change.
+    skin_osd: slam_ui::skin_osd::SkinOsdView,
+    /// The line of key hints.
+    key_hints: slam_ui::key_hints::KeyHintsView,
     /// The menus' toolbar (ADR-0168).
     toolbar: slam_ui::toolbar::ToolbarView,
     /// The screen before play (ADR-0190).
@@ -7829,6 +7923,36 @@ struct View<B: render::Backend> {
     /// The pointer's smoothed place for the parallax (ADR-0132).
     parallax: crate::parallax::Parallax,
     _quit: crate::bench::QuitOnDrop,
+}
+
+/// Where the key hints go on the screen on top, and whether they are centred there: at the
+/// bottom of the main menu between its tile of links and as far from the other edge, and in
+/// the free part of the footer of the song select and of the results. `None` without a line.
+fn hint_room(
+    snapshot: &ShellSnapshot,
+    theme: &Theme,
+    width: f32,
+    height: f32,
+) -> Option<(slam_ui::menu::Rect, bool)> {
+    use slam_ui::key_hints::HintContext;
+    let context = snapshot.hints.context?;
+    let top = &snapshot.layers.iter().flatten().last()?.view;
+    match (context, top) {
+        (HintContext::MenuClosed { .. } | HintContext::MenuOpen, ScreenView::Menu(menu)) => {
+            let layout = slam_ui::menu::MenuLayout::new(width, height, theme);
+            Some((layout.hint_room(menu.links.is_some()), true))
+        }
+        (HintContext::SongSelect | HintContext::SongSearch, ScreenView::SongSelect(screen)) => {
+            Some((screen.footer_room(width, height, theme), false))
+        }
+        (HintContext::Results | HintContext::ResultsMisses, ScreenView::Results(_))
+            if !snapshot.ranking.stable() =>
+        {
+            let board = slam_ui::results::board::BoardLayout::new(width, height, theme);
+            Some((board.bar_room(), false))
+        }
+        _ => None,
+    }
 }
 
 /// Whether a layer of `snapshot` shows the play `id`.
@@ -8475,6 +8599,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             self.fps.swap_view(&mut views.fps);
             std::mem::swap(&mut self.volume, &mut views.volume);
             std::mem::swap(&mut self.toast, &mut views.toast);
+            std::mem::swap(&mut self.skin_osd, &mut views.skin_osd);
+            std::mem::swap(&mut self.key_hints, &mut views.key_hints);
             std::mem::swap(&mut self.toolbar, &mut views.toolbar);
             std::mem::swap(&mut self.loader, &mut views.loader);
             std::mem::swap(&mut self.builder, &mut views.builder);
@@ -8501,6 +8627,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             self.settings.set_ui_scale(ui_scale);
             self.volume.set_ui_scale(ui_scale);
             self.toast.set_ui_scale(ui_scale);
+            self.skin_osd.set_ui_scale(ui_scale);
+            self.key_hints.set_ui_scale(ui_scale);
             self.toolbar.set_ui_scale(ui_scale);
             self.loader.set_ui_scale(ui_scale);
             self.builder.set_ui_scale(ui_scale);
@@ -9509,6 +9637,20 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 r.white,
             );
         }
+        // The key hints of the screen, under the overlays.
+        if let Some((room, centred)) = hint_room(snapshot, &self.theme, width, height) {
+            self.key_hints.push(
+                &mut self.shapes,
+                &mut self.text,
+                &mut self.glyphs,
+                &snapshot.hints,
+                room,
+                centred,
+                height,
+                info.wait.woke_ns,
+                r.white,
+            );
+        }
         self.volume.push(
             &mut self.shapes,
             &mut self.text,
@@ -9530,6 +9672,18 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             height,
             info.wait.woke_ns,
             r.white,
+        );
+        // The window of a skin change, over every screen and the play.
+        self.skin_osd.push(
+            &mut self.shapes,
+            &mut self.text,
+            &mut self.glyphs,
+            &snapshot.skin_osd,
+            width,
+            height,
+            info.wait.woke_ns,
+            r.white,
+            &mut |shapes, at| self.skin_preview.push_circle(shapes, &at),
         );
         self.fps.push(
             &mut self.shapes,
@@ -10414,6 +10568,8 @@ fn run_with<B: render::Backend>(
         fps: fps_view,
         volume: mut volume_view,
         toast: mut toast_view,
+        skin_osd: skin_osd_view,
+        key_hints: key_hints_view,
         toolbar: mut toolbar_view,
         loader: loader_view,
         builder: builder_view,
@@ -10925,7 +11081,6 @@ fn run_with<B: render::Backend>(
             ],
             play_origin: [0.0; 2],
             input: PlayInput::new(&settings),
-            beatmap_offsets: HashMap::new(),
             localizer: Arc::clone(&localizer),
             intro_sounds: if intro_kind == IntroKind::Rifts {
                 crate::menu_sounds::load_intro(settings.general.intro_voice, audio_rate).map(
@@ -11080,6 +11235,8 @@ fn run_with<B: render::Backend>(
         ),
         volume: volume_view,
         toast: toast_view,
+        skin_osd: skin_osd_view,
+        key_hints: key_hints_view,
         toolbar: toolbar_view,
         loader: loader_view,
         builder: builder_view,

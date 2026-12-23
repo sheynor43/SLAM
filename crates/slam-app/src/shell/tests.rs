@@ -1047,7 +1047,6 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         points: [1280.0, 720.0],
         play_origin: [0.0; 2],
         input: PlayInput::new(&Settings::default()),
-        beatmap_offsets: HashMap::new(),
         localizer: Arc::new(Localizer::builtin().unwrap()),
         intro_sounds: [None, None],
         intro_voices: [VoiceId::NONE; 2],
@@ -1184,19 +1183,21 @@ fn a_play_that_ends_resets_the_track_once_its_queue_takes_it() {
 fn a_play_takes_its_beatmap_offset_and_keeps_it_when_it_ends() {
     let mut fixture = host("beatmap-offset", true);
     let map = fixture.dir.join("map.osu");
-    fixture.host.beatmap_offsets.insert(map.clone(), -7.0);
     let (mut s, mut snap) = listing(&fixture);
+    s.beatmap_offsets.insert(map.clone(), -7.0);
     s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
     let now = advance_until(&mut fixture, &mut s, SETTLE_NS + 1, |_, s| s.playing());
     let game = fixture.host.game.as_mut().unwrap();
     assert_eq!(game.session.beatmap_offset(), -7.0);
 
     // The play's offset goes back when it ends.
-    fixture.host.beatmap_offsets.clear();
+    s.beatmap_offsets.clear();
     fixture.host.game.as_mut().unwrap().ending = Ending::Sounds;
     fixture.host.advance(now + 1, &mut s);
     assert!(fixture.host.game.is_none());
-    assert_eq!(fixture.host.beatmap_offsets.get(&map), Some(&-7.0));
+    assert_eq!(s.beatmap_offsets.get(&map), Some(&-7.0));
+    // Too short a play to match the offset to.
+    assert!(s.last_plays.is_empty());
 }
 
 #[test]
@@ -3877,7 +3878,7 @@ fn the_current_preset_follows_the_mods_and_the_skin() {
     // A preset with another skin switches to it and says so.
     preset_click(&mut s, &mut snap, 2, 0, MouseButton::Left);
     assert_eq!(s.settings.skin.name.as_deref(), Some("Rafis"));
-    assert_eq!(snap.toast.variant, crate::import::TOAST_SKIN);
+    assert_eq!(&*snap.skin_osd.words.name, "Rafis");
     assert_eq!(song_view(&snap).mods.current_preset, Some(0));
     // Another mod: no preset is current.
     s.tick(at(3), &[key(KEY_A)], &mut snap);

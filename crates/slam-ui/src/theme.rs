@@ -2064,6 +2064,42 @@ pub struct Theme {
     pub loader_card_fade_ms: f32,
     pub loader_held_fade_ms: f32,
     pub loader_resume_ms: f32,
+    /// The offset card's button under the beatmap offset, `loader_offset_gap` below the
+    /// slider and `loader_offset_button` tall, its line `loader_offset_line` a line; the
+    /// wheel scrolls a column that does not fit by `loader_scroll_step`. Points.
+    pub loader_offset_gap: f32,
+    pub loader_offset_button: f32,
+    pub loader_offset_line: f32,
+    pub loader_scroll_step: f32,
+    /// The window of a skin change ([`crate::skin_osd`]): it fades in over
+    /// `skin_osd_in_ms` rising `skin_osd_rise`, stays `skin_osd_hold_ms` from the last
+    /// press and goes over `skin_osd_out_ms`; a new name takes the old one's place over
+    /// `skin_osd_slide_ms`, and the approach circle closes once per
+    /// `skin_osd_approach_ms`. `skin_osd_width` by `skin_osd_height` points, more when its
+    /// names wrap, corners `skin_osd_radius`, filled with the card's background at
+    /// `skin_osd_alpha`.
+    pub skin_osd_in_ms: f32,
+    pub skin_osd_hold_ms: f32,
+    pub skin_osd_out_ms: f32,
+    pub skin_osd_slide_ms: f32,
+    pub skin_osd_approach_ms: f32,
+    pub skin_osd_rise: f32,
+    pub skin_osd_width: f32,
+    pub skin_osd_height: f32,
+    pub skin_osd_radius: f32,
+    pub skin_osd_alpha: f32,
+    pub skin_osd_name_size: f32,
+    /// The main menu's tile of links: a link has `menu_links_period_ms`, the next takes
+    /// its place over `menu_links_slide_ms`; under the pointer the tile lifts
+    /// `menu_links_lift` over `menu_links_hover_ms`, and its faint logo goes round once
+    /// per `menu_links_drift_ms`.
+    pub menu_links_period_ms: f32,
+    pub menu_links_slide_ms: f32,
+    pub menu_links_hover_ms: f32,
+    pub menu_links_drift_ms: f32,
+    pub menu_links_lift: f32,
+    /// The line of key hints fades in over this when what it says changes.
+    pub key_hints_fade_ms: f32,
     /// The mod panel's motion: the effect chips' numbers counting to new values and their
     /// pulse, and the settings under a tile opening and closing.
     pub mod_effect_ms: f32,
@@ -2879,6 +2915,27 @@ impl Theme {
             loader_card_fade_ms: 300.0,
             loader_held_fade_ms: 200.0,
             loader_resume_ms: 500.0,
+            loader_offset_gap: 4.0,
+            loader_offset_button: 26.0,
+            loader_offset_line: 17.0,
+            loader_scroll_step: 48.0,
+            skin_osd_in_ms: 300.0,
+            skin_osd_hold_ms: 1500.0,
+            skin_osd_out_ms: 700.0,
+            skin_osd_slide_ms: 250.0,
+            skin_osd_approach_ms: 900.0,
+            skin_osd_rise: typography::units(14.0),
+            skin_osd_width: typography::units(460.0),
+            skin_osd_height: typography::units(150.0),
+            skin_osd_radius: typography::units(20.0),
+            skin_osd_alpha: 1.0,
+            skin_osd_name_size: typography::units(24.0),
+            menu_links_period_ms: 8000.0,
+            menu_links_slide_ms: 500.0,
+            menu_links_hover_ms: 220.0,
+            menu_links_drift_ms: 14_000.0,
+            menu_links_lift: typography::units(5.0),
+            key_hints_fade_ms: 200.0,
             mod_effect_ms: 420.0,
             mod_effect_pulse_ms: 420.0,
             mod_settings_ms: 240.0,
@@ -3010,6 +3067,12 @@ impl Theme {
             loader_fold_ms,
             loader_card_fade_ms,
             loader_held_fade_ms,
+            skin_osd_in_ms,
+            skin_osd_out_ms,
+            skin_osd_slide_ms,
+            menu_links_slide_ms,
+            menu_links_hover_ms,
+            key_hints_fade_ms,
             volume_in_ms,
             volume_out_ms,
             volume_value_ms,

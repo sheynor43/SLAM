@@ -28,6 +28,7 @@ use slam_render::upload::{
 use slam_skin::{AnimationOptions, Skin, SkinChain, SkinSource};
 use slam_ui::menu::Rect;
 use slam_ui::settings_screen::StripPlacement;
+use slam_ui::skin_osd::CirclePlace;
 
 use crate::menu_cursor::{CursorShown, SkinImage, cursor_files, reached};
 use crate::ranking_skin::read_image;
@@ -611,6 +612,22 @@ impl PreviewView {
         }
     }
 
+    /// Writes the first hit circle alone, with its number and approach circle, at `at`:
+    /// the window of a skin change. A change of the skin crossfades. Does not allocate
+    /// once the batch has room.
+    pub fn push_circle(&self, shapes: &mut ShapeBatch, at: &CirclePlace) {
+        let active = self.motion.active;
+        let mix = self.motion.mix;
+        if active.loaded && mix < 1.0 {
+            let images = self.resolve(&active);
+            draw_circle(shapes, at, &active, &images, at.opacity * (1.0 - mix));
+        }
+        if let Some((incoming, _)) = self.motion.incoming.filter(|_| mix > 0.0) {
+            let images = self.resolve(&incoming);
+            draw_circle(shapes, at, &incoming, &images, at.opacity * mix);
+        }
+    }
+
     /// Writes both sets in the list's clip. Does not allocate once the batch has room.
     pub fn push(&self, shapes: &mut ShapeBatch, strip: &StripPlacement) {
         let active = self.motion.active;
@@ -630,6 +647,52 @@ impl PreviewView {
             draw(shapes, &placement, &incoming, &self.resolve(&incoming));
         }
     }
+}
+
+/// The sprites of [`PreviewView::push_circle`].
+fn draw_circle(
+    shapes: &mut ShapeBatch,
+    at: &CirclePlace,
+    skin: &PreviewSkin,
+    images: &Resolved,
+    opacity: f32,
+) {
+    // A 128-unit circle texture fills the diameter.
+    let k = at.diameter / 128.0;
+    let mut piece = |image: &Option<Ready>, size: f32, colour: [f32; 4], alpha: f32| {
+        let Some(image) = image else { return };
+        let size = image.size.map(|s| s * k * size);
+        shapes.push(&Sprite {
+            position: at.centre,
+            size,
+            origin: [size[0] / 2.0, size[1] / 2.0],
+            rotation: 0.0,
+            colour: Color {
+                r: colour[0],
+                g: colour[1],
+                b: colour[2],
+                a: colour[3] * alpha * opacity,
+            },
+            texture: image.texture,
+            uv: image.uv,
+            blend: Blend::Alpha,
+        });
+    };
+    let white = [1.0; 4];
+    piece(&images.circle, 1.0, skin.combo[0], 1.0);
+    if !skin.overlay_above_number {
+        piece(&images.overlay, 1.0, white, 1.0);
+    }
+    piece(&images.digits[0], 1.0, white, 1.0);
+    if skin.overlay_above_number {
+        piece(&images.overlay, 1.0, white, 1.0);
+    }
+    piece(
+        &images.approach,
+        at.approach,
+        skin.combo[0],
+        at.approach_alpha,
+    );
 }
 
 /// Writes the sprites of `images` over `strip`; the drawing of [`PreviewView::push`].

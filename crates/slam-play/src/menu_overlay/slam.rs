@@ -7,6 +7,7 @@ use slam_render::shape::Shape;
 use slam_render::sprite::Affine;
 use slam_text::{Align, Icon, push_icon};
 use slam_ui::anim::ease_in_cubic;
+use slam_ui::key_hints::{self, HintPlace, MAX_HINTS};
 use slam_ui::theme::typography as type_scale;
 
 const BUTTON_RADIUS: f32 = 11.0;
@@ -111,7 +112,8 @@ pub(super) struct SlamView {
     buttons: [Text; 5],
     save: [Text; 3],
     unavailable: Text,
-    hints: [Text; 2],
+    /// The line of key hints of the pause and of the fail menu: each key and its label.
+    hints: [Vec<(Text, Text)>; 2],
     details: Text,
     key_hints: [Text; 5],
     /// Pause: retries, accuracy, current combo and misses. Fail: accuracy, max combo and misses.
@@ -172,7 +174,11 @@ impl SlamView {
                 Text::new(&labels.replay_unavailable),
             ],
             unavailable: Text::new(&labels.practice_hint),
-            hints: [Text::new(&labels.pause_hint), Text::new(&labels.fail_hint)],
+            hints: [&labels.pause_keys, &labels.fail_keys].map(|line| {
+                line.iter()
+                    .map(|(key, label)| (Text::new(key), Text::new(label)))
+                    .collect()
+            }),
             details: Text::new(""),
             key_hints: [
                 Text::new("Esc"),
@@ -303,7 +309,7 @@ impl SlamView {
             .iter()
             .chain(&self.buttons)
             .chain(&self.save)
-            .chain(&self.hints)
+            .chain(self.hints.iter().flatten().flat_map(|(k, l)| [k, l]))
             .chain(&self.key_hints)
             .chain([&self.unavailable, &self.details])
             .map(|text| text.source.len())
@@ -323,7 +329,7 @@ impl SlamView {
             .iter()
             .chain(&self.buttons)
             .chain(&self.save)
-            .chain(&self.hints)
+            .chain(self.hints.iter().flatten().flat_map(|(k, l)| [k, l]))
             .chain(&self.key_hints)
             .chain([&self.unavailable, &self.details, &self.subtitle, &self.time]);
         let missing = texts
@@ -465,11 +471,11 @@ impl SlamView {
         for hint in &mut self.key_hints {
             hint.shape(&mut self.context, &self.registry, &small);
         }
-        let mut hint_style = TextStyle::new(self.family, INFO_WEIGHT, type_scale::BASE * scale);
-        hint_style.max_width = Some(width * 0.9);
-        hint_style.align = Align::Center;
-        for hint in &mut self.hints {
-            hint.shape(&mut self.context, &self.registry, &hint_style);
+        let key = TextStyle::new(self.family, BOLD, key_hints::KEY_SIZE * scale);
+        let label = TextStyle::new(self.family, INFO_WEIGHT, key_hints::LABEL_SIZE * scale);
+        for (name, what) in self.hints.iter_mut().flatten() {
+            name.shape(&mut self.context, &self.registry, &key);
+            what.shape(&mut self.context, &self.registry, &label);
         }
     }
 
@@ -798,6 +804,51 @@ impl SlamView {
                 batch.transform_from(first, &map, tint);
             }
         }
+        if menu.hotkey_hints && !menu.practising {
+            let (places, count, [left, mid]) = self.hint_line(menu.kind, layout);
+            let first = batch.len();
+            for place in &places[..count] {
+                batch.push_shape(&Shape {
+                    radius: key_hints::PLATE_RADIUS * s,
+                    ..Shape::new(
+                        white.texture,
+                        white.uv,
+                        [
+                            left + place.plate_x,
+                            mid - key_hints::PLATE_HEIGHT * s / 2.0,
+                        ],
+                        [place.plate_width, key_hints::PLATE_HEIGHT * s],
+                        at_alpha(theme.bg[3], alpha),
+                    )
+                });
+            }
+            if let Some((map, tint)) = self.leaving(Leaving::Hints, [0.0; 2], height) {
+                batch.transform_from(first, &map, tint);
+            }
+        }
+    }
+
+    /// The line of key hints of `kind`: each hint's place, how many fit, the line's left
+    /// edge and its middle.
+    fn hint_line(
+        &self,
+        kind: MenuKind,
+        layout: &MenuLayout,
+    ) -> ([HintPlace; MAX_HINTS], usize, [f32; 2]) {
+        let s = layout.scale;
+        let line = &self.hints[usize::from(kind == MenuKind::Fail)];
+        let mut widths = [[0.0; 2]; MAX_HINTS];
+        for (slot, (key, label)) in widths.iter_mut().zip(line) {
+            *slot = [key.layout.width(), label.layout.width()];
+        }
+        let n = line.len().min(MAX_HINTS);
+        let mut places = [HintPlace::default(); MAX_HINTS];
+        let (count, width) = key_hints::place(&widths[..n], s, layout.window[0] * 0.9, &mut places);
+        let at = [
+            (layout.window[0] - width) / 2.0,
+            layout.window[1] - 24.0 * s - key_hints::PLATE_HEIGHT * s / 2.0,
+        ];
+        (places, count, at)
     }
 
     fn key_hint(&self, kind: MenuKind, button: MenuButton) -> Option<&Layout> {
@@ -986,18 +1037,30 @@ impl SlamView {
             }
         }
         if menu.hotkey_hints && !menu.practising {
-            let hint = &self.hints[usize::from(menu.kind == MenuKind::Fail)].layout;
+            let (places, count, [left, mid]) = self.hint_line(menu.kind, layout);
+            let line = &self.hints[usize::from(menu.kind == MenuKind::Fail)];
             let first = batch.len();
-            text(
-                hint,
-                [
-                    layout.window[0] * 0.05,
-                    layout.window[1] - 24.0 * s - hint.height(),
-                ],
-                at_alpha(muted, alpha),
-                glyphs,
-                batch,
-            );
+            for (place, (key, label)) in places[..count].iter().zip(line) {
+                let key = &key.layout;
+                text(
+                    key,
+                    [
+                        left + place.plate_x + (place.plate_width - key.width()) / 2.0,
+                        mid - key.height() / 2.0,
+                    ],
+                    at_alpha(theme.text, alpha),
+                    glyphs,
+                    batch,
+                );
+                let label = &label.layout;
+                text(
+                    label,
+                    [left + place.label_x, mid - label.height() / 2.0],
+                    at_alpha(theme.text, key_hints::LABEL_ALPHA * alpha),
+                    glyphs,
+                    batch,
+                );
+            }
             if let Some((map, tint)) = self.leaving(Leaving::Hints, [0.0; 2], height) {
                 batch.transform_from(first, &map, tint);
             }

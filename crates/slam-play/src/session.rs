@@ -642,6 +642,9 @@ struct Initial {
     skip: IntroSkip,
 }
 
+/// The timed hits an attempt needs for its offset to be matched, as lazer's
+/// `BeatmapOffsetControl`.
+pub const TIMED_HITS: usize = 50;
 /// Practice from a fail starts this long before it, ms.
 const PRACTICE_LEAD_MS: f64 = 2_500.0;
 
@@ -810,6 +813,11 @@ pub struct PlaySession {
     speed_set: bool,
     /// Practice under way (ADR-0262), whether it may start at all, and where it is to go.
     practice: Option<Practice>,
+    /// Practice was used since the last restart: the attempt's hit errors tell nothing.
+    practised: bool,
+    /// The hit errors of the last attempt long enough to judge the timing by that this play
+    /// started over from, and its beatmap offset.
+    timed: Option<(HitErrorSummary, f64)>,
     practice_allowed: bool,
     practice_seek: Option<f64>,
     /// Practice ends with this tick, as the play starts over: what is played until then is
@@ -951,6 +959,8 @@ impl PlaySession {
             break_skips,
             skip_breaks: false,
             practice: None,
+            practised: false,
+            timed: None,
             practice_allowed: false,
             practice_seek: None,
             practice_ending: false,
@@ -1164,6 +1174,17 @@ impl PlaySession {
     /// The hit offsets of the attempt in judgement order, ms, negative when early.
     pub fn hit_offsets(&self) -> &[f64] {
         self.hit_events.offsets()
+    }
+
+    /// The hit errors the beatmap's offset can be matched to, with the offset they were made
+    /// at: this attempt's, or with under [`TIMED_HITS`] hits those of the last one longer than
+    /// that. Practice does not count. Allocates for the median.
+    pub fn timing(&self) -> Option<(HitErrorSummary, f64)> {
+        let now = (!self.practised)
+            .then(|| self.hit_events.summary())
+            .filter(|errors| errors.hits >= TIMED_HITS);
+        now.map(|errors| (errors, self.offsets.beatmap_ms))
+            .or(self.timed)
     }
 
     /// The hit error statistics of the attempt so far, passed or not. Allocates for the
@@ -2281,6 +2302,8 @@ impl PlaySession {
             return false;
         }
         self.practice = Some(Practice::new(self.playable, from, now_ns));
+        self.timed = self.timing();
+        self.practised = true;
         self.practice_seek = Some(from);
         true
     }
@@ -2347,6 +2370,7 @@ impl PlaySession {
     /// copied from their initial state.
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/Player.cs (Restart, StartGameplay)
     fn restart(&mut self, sink: &mut impl VoiceSink, quick: bool) {
+        self.timed = self.timing();
         self.rules = self.initial.rules.clone();
         self.spm.reset();
         self.expand.reset();
@@ -2396,6 +2420,7 @@ impl PlaySession {
         self.judged.restart();
         self.aim_targets.restart();
         self.hit_events.restart();
+        self.practised = self.practice.is_some();
         self.failed_at = None;
         self.last_pause_time = None;
         self.last_time = self.start_time;

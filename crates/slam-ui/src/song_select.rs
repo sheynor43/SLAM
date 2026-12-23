@@ -936,6 +936,29 @@ pub(crate) fn push_pp(text: &mut String, pp: f32, suffix: &str) {
 }
 
 impl SongSelectSnapshot {
+    /// The free part of the footer in a `width` × `height` window: from its last button to
+    /// the corner logo. The key hints go there.
+    pub fn footer_room(&self, width: f32, height: f32, theme: &Theme) -> Rect {
+        let theme = theme.song_select();
+        let layout = SongSelectLayout::new(width, height, &theme);
+        let b = layout.footer.buttons(self.footer);
+        let end = [b.back, b.mods, b.random, b.options]
+            .into_iter()
+            .chain(b.presets.into_iter().take(b.preset_count))
+            .chain(b.pin)
+            .chain(b.reset)
+            .map(|r| r.x + r.width)
+            .fold(0.0, f32::max);
+        let gap = b.back.height / 2.0;
+        let logo = layout.logo_centre[0] - layout.logo_size / 2.0;
+        Rect {
+            x: end + gap,
+            y: b.back.y,
+            width: (logo - end - 2.0 * gap).max(0.0),
+            height: b.back.height,
+        }
+    }
+
     /// The star rating of the selected difficulty, if calculated (ADR-0134).
     pub fn selected_stars(&self) -> Option<f32> {
         let (set, difficulty) = self.selected?;

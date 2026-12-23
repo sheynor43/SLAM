@@ -1782,22 +1782,31 @@ fn the_skin_keys_do_nothing_with_one_skin() {
 }
 
 #[test]
-fn the_skin_toast_names_the_skin_and_follows_its_setting() {
+fn the_window_of_a_skin_change_names_the_skin_and_follows_its_setting() {
     let (mut s, mut snap) = with_skins(&["A", "B"]);
+    s.localizer = Some(Arc::new(slam_ui::i18n::Localizer::builtin().unwrap()));
     skin_key(&mut s, &mut snap, KEY_RIGHT, LATER);
-    assert!(snap.toast.visible && snap.toast.dynamic);
-    assert_eq!(snap.toast.variant, crate::import::TOAST_SKIN);
-    assert_eq!(&*snap.toast_text.text, "A");
-    let key = snap.toast_text.key;
+    assert!(!snap.toast.visible, "no notification");
+    assert_eq!(&*snap.skin_osd.words.name, "A");
+    let title = snap
+        .skin_osd
+        .words
+        .title
+        .replace(['\u{2068}', '\u{2069}'], "");
+    assert_eq!(title, "SKIN · 2 OF 3");
+    assert!(snap.skin_osd.words.neighbours.contains('B'));
+    // Several presses: only the last one shows.
     skin_key(&mut s, &mut snap, KEY_RIGHT, LATER + 1);
-    assert_eq!(&*snap.toast_text.text, "B");
-    assert_ne!(snap.toast_text.key, key);
+    skin_key(&mut s, &mut snap, KEY_RIGHT, LATER + 2);
+    skin_key(&mut s, &mut snap, KEY_LEFT, LATER + 3);
+    assert_eq!(&*snap.skin_osd.words.name, "B");
+    assert_eq!(snap.skin_osd.step, -1);
 
     let (mut s, mut snap) = with_skins(&["A", "B"]);
     s.settings.skin.hotkey_toast = false;
     skin_key(&mut s, &mut snap, KEY_RIGHT, LATER);
     assert_eq!(s.settings().skin.name.as_deref(), Some("A"));
-    assert!(!snap.toast.visible);
+    assert_eq!(snap.skin_osd.pressed_ns, None);
 }
 
 #[test]
@@ -2633,6 +2642,25 @@ fn the_list_stays_where_it_was_as_the_panel_closes() {
     assert!(!s.settings_open());
     s.tick(2 * LATER + PANEL_NS / 2, &[], &mut snap);
     assert_eq!(snap.panel.as_ref().unwrap().settings.scroll, scroll);
+}
+
+#[test]
+fn the_key_hints_follow_the_screen_and_the_bound_key() {
+    use slam_ui::key_hints::HintContext;
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    s.tick(LATER, &[], &mut snap);
+    assert_eq!(
+        snap.hints.context,
+        Some(HintContext::MenuClosed { hold: true })
+    );
+    assert_eq!(&*snap.hints.settings_key, "Ctrl+O");
+    s.settings.hotkeys.toggle_settings = None;
+    s.tick(LATER + 1, &[], &mut snap);
+    assert!(snap.hints.settings_key.is_empty());
+    s.open_settings(LATER + 2);
+    s.tick(LATER + 3, &[], &mut snap);
+    assert_eq!(snap.hints.context, None, "the panel lies over the menu");
 }
 
 #[test]

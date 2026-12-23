@@ -890,8 +890,8 @@ fn labels() -> HudLabels {
             max_combo: format!("Макс. комбо: {OFFSET_PLACEHOLDER}"),
             misses: format!("Промахи: {OFFSET_PLACEHOLDER}"),
             fail_progress: format!("{OFFSET_PLACEHOLDER} карты"),
-            pause_hint: "↑↓ выбор · Enter подтвердить · Esc продолжить".into(),
-            fail_hint: "↑↓ выбор · Enter подтвердить · F1 сохранить · Esc выйти".into(),
+            pause_keys: vec![("Esc".into(), "продолжить".into())],
+            fail_keys: vec![("Esc".into(), "выйти".into())],
         },
         fps: FpsLabels {
             frame_time: format!("{OFFSET_PLACEHOLDER} мс"),
@@ -3594,6 +3594,38 @@ fn a_held_retry_waits_in_practice() {
     let held = d.snapshot.time;
     d.run(200);
     assert_eq!((d.snapshot.time, d.snapshot.practice.on), (held, false));
+}
+
+/// A long attempt is what the offset is matched to after a retry and after practice, not the
+/// few hits since.
+#[test]
+fn the_timing_of_a_long_attempt_outlives_a_retry_and_practice() {
+    let (head, _) = common::MAP.split_once("[HitObjects]\n").unwrap();
+    let mut text = format!("{head}[HitObjects]\n");
+    for i in 0..100 {
+        text.push_str(&format!("{},192,{},1,0\n", 100 + i, 1_000 + 100 * i));
+    }
+    let map = Beatmap::decode(text.as_bytes()).unwrap();
+    let autoplay = || mods(vec![slam_osu::mods::Mod::Autoplay]);
+    let mut d = Driver::new(&map, autoplay());
+    d.run_to(3_000.0);
+    assert!(d.session.timing().is_none(), "too few hits");
+    d.run_to(8_000.0);
+    let hits = d.session.timing().unwrap().0.hits;
+    assert!(hits >= 65, "{hits}");
+    d.hold(None, GRAVE, 200);
+    d.run(100);
+    assert!(d.session.timing().unwrap().0.hits >= hits);
+    // Practice counts for nothing, what was played before it does.
+    let mut d = Driver::new(&map, autoplay());
+    d.session.set_practice_allowed(true);
+    d.run_to(8_000.0);
+    d.session.toggle_practice(d.now);
+    let kept = d.session.timing().unwrap().0.hits;
+    assert!(kept >= 65);
+    d.session.seek_practice(1_000.0);
+    d.run(8_500);
+    assert_eq!(d.session.timing().unwrap().0.hits, kept);
 }
 
 /// A seek from the pause goes there and plays: no second action to go on.

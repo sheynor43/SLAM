@@ -1,6 +1,6 @@
 //! Routes main menu actions to the shell.
 
-use slam_ui::menu::MenuAction;
+use slam_ui::menu::{MenuAction, MenuLink};
 
 use super::{AppScreen, Nav, Navigated, ShellState};
 
@@ -24,6 +24,13 @@ impl ShellState {
                 Navigated::Stay
             }
             MenuAction::Exit => Navigated::Exit,
+            MenuAction::Link(link) => {
+                self.feedback_request = Some(match link {
+                    MenuLink::Site => crate::feedback::Kind::Website,
+                    MenuLink::Github => crate::feedback::Kind::Github,
+                });
+                Navigated::Stay
+            }
         }
     }
 }

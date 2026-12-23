@@ -684,6 +684,10 @@ pub enum Icon {
     EyeOff,
     /// Chevron pointing right (a submenu).
     ChevronRight,
+    /// A globe: a web site.
+    Globe,
+    /// GitHub's cat: the sources.
+    Github,
     /// Head and shoulders.
     User,
     /// A capital T: a title.
@@ -694,7 +698,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, by glyph id.
-    pub const ALL: [Icon; 67] = [
+    pub const ALL: [Icon; 69] = [
         Icon::Audio,
         Icon::Offset,
         Icon::Keys,
@@ -759,6 +763,8 @@ impl Icon {
         Icon::Eye,
         Icon::EyeOff,
         Icon::ChevronRight,
+        Icon::Globe,
+        Icon::Github,
         Icon::User,
         Icon::Title,
         Icon::Star,
@@ -872,6 +878,21 @@ impl Icon {
             Icon::Playlist => {
                 c.path("M3 6h12M3 11h12M3 16h6M19 6v11");
                 c.ring(16.5, 17.0, 2.5);
+            }
+            Icon::Globe => {
+                c.path("M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0z");
+                c.path(
+                    "M3 12h18M12 3c3 3 3.5 6 3.5 9c0 3-.5 6-3.5 9c-3-3-3.5-6-3.5-9c0-3 .5-6 3.5-9z",
+                );
+            }
+            Icon::Github => {
+                c.path("M9 19c-4.5 1.5-4.5-2.2-6-2.7");
+                c.path(concat!(
+                    "M15 21v-3.4c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.7 4.7 0 0 0-1.3-3.2",
+                    "a4.3 4.3 0 0 0-.1-3.2c0 0-1.1-.3-3.5 1.3a12 12 0 0 0-6.2 0",
+                    "C6.5 2.9 5.4 3.2 5.4 3.2a4.3 4.3 0 0 0-.1 3.2A4.7 4.7 0 0 0 4 9.6",
+                    "c0 4.6 2.7 5.7 5.5 6c-.6.6-.6 1.2-.5 2V21"
+                ));
             }
             Icon::Handle => c.path("M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"),
             Icon::AudioMuted => {

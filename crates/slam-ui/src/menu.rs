@@ -7,9 +7,11 @@ use crate::anim::{ease_out_elastic, ease_out_expo, ease_out_quint};
 use crate::theme::{Animations, Theme};
 use crate::widgets::{HoldConfirm, HoldInput, HoldLayout};
 
+pub mod links;
 pub mod logo;
 pub mod view;
 
+pub use links::{LinksSnapshot, MenuLink};
 pub use logo::{LogoAudio, LogoMotion, LogoSnapshot};
 pub use view::{LogoArt, MenuLabels, MenuView};
 
@@ -37,6 +39,10 @@ pub enum MenuInput {
     /// A button's key, as lazer's (P play, O or S settings, Q exit): play opens the
     /// buttons first, the others act only while the buttons are out.
     Hotkey(MenuItem),
+    /// The wheel turned over the links' tile: positive towards the next link.
+    Wheel {
+        notches: f32,
+    },
 }
 
 /// What the menu asks the application to do.
@@ -46,6 +52,8 @@ pub enum MenuAction {
     Settings,
     Exit,
     Skins,
+    /// Open a link of the tile at the bottom left.
+    Link(MenuLink),
 }
 
 /// A sound the menu asks for: the buttons opened or closed, or the logo was clicked.
@@ -157,6 +165,7 @@ const STABLE_HOVER: f32 = 0.06;
 /// last ones it was given, see [`MainMenu::set_motion`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct MenuMotion {
+    links: links::LinkTimes,
     hover: f64,
     expand: f64,
     expand_delay: f64,
@@ -198,6 +207,7 @@ impl MenuMotion {
             } else {
                 Theme::ns(theme.exit_fade_ms)
             },
+            links: links::LinkTimes::new(theme),
             animations: theme.animations,
         }
     }
@@ -213,6 +223,8 @@ pub struct MenuLayout {
     pub scale: f32,
     /// The toolbar's occupied height, in window pixels.
     pub toolbar: f32,
+    /// The tile of links.
+    pub links: Rect,
 }
 
 impl MenuLayout {
@@ -222,6 +234,24 @@ impl MenuLayout {
             height,
             scale: theme.scale(height),
             toolbar: theme.toolbar_extent() * theme.scale(height),
+            links: links::place(width, height, theme.scale(height)),
+        }
+    }
+
+    /// Where the key hints go: centred at the bottom, and with the tile of links shown
+    /// kept as far from both edges as the tile reaches.
+    pub fn hint_room(&self, links: bool) -> Rect {
+        let side = if links {
+            self.links.x * 1.5 + self.links.width
+        } else {
+            0.0
+        };
+        let tall = crate::key_hints::PLATE_HEIGHT * self.scale;
+        Rect {
+            x: side,
+            y: self.height - 2.0 * tall,
+            width: (self.width - 2.0 * side).max(0.0),
+            height: tall,
         }
     }
 
@@ -282,6 +312,8 @@ pub struct MenuSnapshot {
     /// Press animation progress, when Play has been clicked.
     pub play_press: Option<f32>,
     pub exit_hold: Option<ExitHoldSnapshot>,
+    /// The tile of links; `None` when it is off.
+    pub links: Option<LinksSnapshot>,
 }
 
 impl Default for MenuSnapshot {
@@ -296,6 +328,7 @@ impl Default for MenuSnapshot {
             bar_alpha: 0.0,
             play_press: None,
             exit_hold: None,
+            links: None,
         }
     }
 }
@@ -376,6 +409,7 @@ pub struct MainMenu {
     play_press: Option<u64>,
     exit_hold: Option<(HoldConfirm, u64)>,
     hold_ns: u64,
+    links: links::Carousel,
 }
 
 impl Default for MainMenu {
@@ -396,6 +430,7 @@ impl Default for MainMenu {
             play_press: None,
             exit_hold: None,
             hold_ns: Theme::ns(Theme::default().hold_confirm_ms),
+            links: links::Carousel::default(),
         }
     }
 }
@@ -489,6 +524,16 @@ impl MainMenu {
 
     /// Takes the animation lengths of `theme` (ADR-0210), for the movements that start
     /// from now on, the logo's too.
+    /// Shows or hides the tile of links (`general.menu_links`).
+    pub fn set_links(&mut self, shown: bool) {
+        self.links.hidden = !shown;
+    }
+
+    /// Whether the pointer is on the tile of links: the wheel is its then.
+    pub fn links_hovered(&self) -> bool {
+        self.links.hovered()
+    }
+
     pub fn set_motion(&mut self, theme: &Theme) {
         self.motion = MenuMotion::from_theme(theme);
         self.logo.set_motion(theme);
@@ -503,6 +548,7 @@ impl MainMenu {
     /// has been left alone a while.
     pub fn tick(&mut self, now_ns: u64, audio: &LogoAudio<'_>, effects: bool) {
         self.logo.tick(now_ns, audio, effects);
+        self.links.tick(now_ns, self.motion.links.period_ms);
         if self.press_progress(now_ns).is_none() {
             self.play_press = None;
         }
@@ -736,6 +782,9 @@ impl MainMenu {
             buttons,
             bar_alpha,
             play_press: self.press_progress(now_ns),
+            links: self
+                .links
+                .snapshot(layout.links, now_ns, &self.motion.links),
             exit_hold: self.exit_hold.map(|(hold, started)| ExitHoldSnapshot {
                 hold,
                 now_ns,
@@ -852,13 +901,37 @@ impl MainMenu {
                     self.open(now_ns);
                 }
             }
+            MenuInput::Wheel { notches } => {
+                if self.links.hovered() {
+                    self.links.wheel(notches, now_ns);
+                }
+            }
             MenuInput::PointerMove { x, y } => {
+                self.links.hover(
+                    layout.links.contains(x, y),
+                    now_ns,
+                    self.motion.links.hover_ms,
+                );
                 let (centre, size) = self.logo_at(layout, now_ns);
                 self.logo
                     .set_hovered(logo_contains(centre, size, x, y), now_ns);
                 self.set_hovered(self.item_at(layout, now_ns, x, y), now_ns);
             }
             MenuInput::PointerPress { x, y } => {
+                if !self.links.hidden && layout.links.contains(x, y) {
+                    let dot = (0..MenuLink::ALL.len())
+                        .find(|&i| links::dot_cell(&layout.links, i).contains(x, y));
+                    let Some(dot) = dot else {
+                        return Some(MenuAction::Link(self.links.link()));
+                    };
+                    let now = MenuLink::ALL
+                        .iter()
+                        .position(|l| *l == self.links.link())
+                        .unwrap_or(0);
+                    let way = if dot < now { -1.0 } else { 1.0 };
+                    self.links.show(dot, way, now_ns);
+                    return None;
+                }
                 let (centre, size) = self.logo_at(layout, now_ns);
                 if logo_contains(centre, size, x, y) {
                     self.logo.click(now_ns);

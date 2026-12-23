@@ -38,6 +38,10 @@ pub struct InterfaceViews {
     pub volume: VolumeView,
     /// The replay toast (ADR-0154).
     pub toast: slam_ui::toast::ToastView,
+    /// The window of a skin change.
+    pub skin_osd: slam_ui::skin_osd::SkinOsdView,
+    /// The line of key hints.
+    pub key_hints: slam_ui::key_hints::KeyHintsView,
     /// The menus' toolbar (ADR-0168).
     pub toolbar: slam_ui::toolbar::ToolbarView,
     /// The screen before play (ADR-0190).
@@ -244,6 +248,16 @@ pub fn interface_views(
     let menu = MenuLabels {
         title: text("menu-title"),
         idle_hint: text("menu-idle-hint"),
+        links: [
+            (
+                text("menu-links-site"),
+                shown_address(crate::feedback::SITE_URL),
+            ),
+            (
+                text("menu-links-github"),
+                shown_address(crate::feedback::REPO_URL),
+            ),
+        ],
         exit_hold: text("menu-exit-hold"),
         exit_release: text("menu-exit-release"),
         buttons: [
@@ -317,6 +331,12 @@ pub fn interface_views(
                 panel: slam_ui::toolbar::PanelLabels::from_localizer(localizer),
             },
         ),
+        skin_osd: slam_ui::skin_osd::SkinOsdView::new(Arc::clone(registry), theme),
+        key_hints: slam_ui::key_hints::KeyHintsView::new(
+            Arc::clone(registry),
+            theme,
+            &slam_ui::key_hints::HintLabel::ALL.map(|label| text(label.key())),
+        ),
         loader: slam_ui::player_loader::PlayerLoaderView::new(
             Arc::clone(registry),
             theme,
@@ -324,6 +344,7 @@ pub fn interface_views(
                 groups: [
                     text("player-loader-group-visual"),
                     text("player-loader-group-audio"),
+                    text("player-loader-group-offset"),
                     text("player-loader-group-input"),
                 ],
                 hint_before: text("player-loader-hint-before"),
@@ -331,6 +352,8 @@ pub fn interface_views(
                 hint_after: text("player-loader-hint-after"),
                 held: text("player-loader-held"),
                 back: text("player-loader-back"),
+                beatmap_offset: text("player-loader-beatmap-offset"),
+                offset_unit: text("settings-unit-ms"),
                 stats: [
                     text("song-select-details-circle-size"),
                     text("song-select-details-approach-rate"),
@@ -691,6 +714,13 @@ impl AppliedLanguage {
         }
         switched
     }
+}
+
+/// A URL as the menu's tile shows it: without the scheme and the last slash.
+fn shown_address(url: &str) -> String {
+    url.trim_start_matches("https://")
+        .trim_end_matches('/')
+        .to_owned()
 }
 
 #[cfg(test)]
