@@ -106,7 +106,9 @@ fn service_elements_do_not_allocate() {
 #[test]
 fn the_break_countdown_does_not_allocate() {
     use slam_osu::breaks::Period;
-    use slam_play::break_countdown::{BreakCountdownView, MAX_BREAK_GLYPHS, MAX_BREAK_SHAPES};
+    use slam_play::break_countdown::{
+        BreakCountdownView, BreakStats, MAX_BREAK_GLYPHS, MAX_BREAK_SHAPES,
+    };
     use slam_play::service::{BreakDisplay, ServiceState};
     use std::sync::Arc;
 
@@ -139,26 +141,38 @@ fn the_break_countdown_does_not_allocate() {
         start: 1_000.0,
         end: 20_000.0,
     };
-    for display in [BreakDisplay::Lazer, BreakDisplay::Slam] {
-        let state = ServiceState {
-            break_period: Some(period),
-            break_display: display,
-            ..ServiceState::default()
-        };
-        // The first frame lays out the first number.
-        view.update(1920.0, 1080.0, &state, 1_000.0);
-        let mut drawn = 0;
-        assert_no_alloc(|| {
-            for ms in (1_000..20_300).step_by(5) {
-                let time = f64::from(ms);
-                shapes.clear();
-                text.clear();
-                view.update(1920.0, 1080.0, &state, time);
-                view.push_shapes(&mut shapes, &state, time, white, Default::default(), true);
-                view.push_text(&mut text, &state, time, &mut glyphs, Default::default());
-                drawn |= shapes.len();
-            }
-        });
-        assert!(drawn > 0);
-    }
+    let stats = BreakStats {
+        accuracy: 0.9742,
+        combo: 1312,
+        misses: 2,
+    };
+    let next = Some([300.0, 200.0]);
+    let state = ServiceState {
+        break_period: Some(period),
+        break_display: BreakDisplay::Slam,
+        ..ServiceState::default()
+    };
+    // The first frame lays out the first number.
+    view.update(1920.0, 1080.0, &state, 1_000.0, stats);
+    let mut drawn = 0;
+    assert_no_alloc(|| {
+        for ms in (1_000..20_300).step_by(5) {
+            let time = f64::from(ms);
+            shapes.clear();
+            text.clear();
+            view.update(1920.0, 1080.0, &state, time, stats);
+            view.push_shapes(
+                &mut shapes,
+                &state,
+                time,
+                next,
+                white,
+                Default::default(),
+                true,
+            );
+            view.push_text(&mut text, &state, time, &mut glyphs, Default::default());
+            drawn |= shapes.len();
+        }
+    });
+    assert!(drawn > 0);
 }

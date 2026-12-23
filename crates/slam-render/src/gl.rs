@@ -147,6 +147,8 @@ struct State {
     enabled_attributes: u32,
     /// Size of the target of the current pass, to cut scissor rectangles to it.
     pass_size: Extent,
+    /// Where the draws of the pass go in the target, from its row 0.
+    origin: [u32; 2],
     /// `GL_SCISSOR_TEST` is on.
     scissor: bool,
 }
@@ -164,6 +166,8 @@ pub struct GlDevice<S: GlSurface> {
     surface: S,
     limits: Limits,
     vertex_array: glow::VertexArray,
+    /// The part of the window drawn into ([`Device::set_surface_area`]).
+    area: Option<ScissorRect>,
     state: State,
 }
 
@@ -225,6 +229,7 @@ impl<S: GlSurface> GlDevice<S> {
             surface,
             limits,
             vertex_array,
+            area: None,
             state: State {
                 target: None,
                 programs: None,
@@ -235,6 +240,7 @@ impl<S: GlSurface> GlDevice<S> {
                 layout_dirty: false,
                 enabled_attributes: 0,
                 pass_size: Extent::new(0, 0),
+                origin: [0, 0],
                 scissor: false,
             },
         })
@@ -874,19 +880,47 @@ impl<S: GlSurface> crate::hal::Device for GlDevice<S> {
     }
 
     fn begin_frame(&mut self, clear: Color) -> Extent {
-        self.begin_pass(None, Some(clear))
+        // The clear covers the whole window, whatever part of it the draws go to.
+        let area = self.area.take();
+        let size = self.begin_pass(None, Some(clear));
+        self.area = area;
+        size
+    }
+
+    fn set_surface_area(&mut self, area: Option<ScissorRect>) {
+        self.area = area;
+        if self.state.target.is_none() {
+            self.begin_pass(None, None);
+        }
     }
 
     fn begin_pass(&mut self, target: Option<&GlRenderTarget>, clear: Option<Color>) -> Extent {
-        let size = match target {
-            Some(t) => t.size(),
-            None => self.surface.size_in_pixels(),
+        // Where in the target the draws go: the origin counted from the target's own row 0,
+        // which is the bottom one of the window and the top one of a render target.
+        let (origin, size) = match target {
+            Some(t) => ([0, 0], t.size()),
+            None => {
+                let whole = self.surface.size_in_pixels();
+                match self.area.map(|area| area.within(whole)) {
+                    Some(r) => (
+                        [r.x, whole.height - r.y - r.height],
+                        Extent::new(r.width, r.height),
+                    ),
+                    None => ([0, 0], whole),
+                }
+            }
         };
         self.bind_target(target.map(|t| t.framebuffer));
+        self.state.origin = origin;
         let gl = &self.gl;
         // SAFETY: the context is current; state calls with valid enums.
         unsafe {
-            gl.viewport(0, 0, size.width as i32, size.height as i32);
+            gl.viewport(
+                origin[0] as i32,
+                origin[1] as i32,
+                size.width as i32,
+                size.height as i32,
+            );
             if self.state.scissor {
                 gl.disable(glow::SCISSOR_TEST);
             }
@@ -920,13 +954,19 @@ impl<S: GlSurface> crate::hal::Device for GlDevice<S> {
                 } else {
                     size.height - r.y - r.height
                 };
+                let [left, bottom] = self.state.origin;
                 // SAFETY: the context is current; the box is inside the target, whose
                 // sides are at most `max_texture_size`, so every value fits an `i32`.
                 unsafe {
                     if !self.state.scissor {
                         gl.enable(glow::SCISSOR_TEST);
                     }
-                    gl.scissor(r.x as i32, y as i32, r.width as i32, r.height as i32);
+                    gl.scissor(
+                        (left + r.x) as i32,
+                        (bottom + y) as i32,
+                        r.width as i32,
+                        r.height as i32,
+                    );
                 }
                 self.state.scissor = true;
             }

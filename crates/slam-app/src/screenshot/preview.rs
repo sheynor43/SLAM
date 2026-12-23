@@ -529,7 +529,7 @@ struct State {
     notifications_empty: slam_ui::notifications::NotificationContent,
     notifications_long: slam_ui::notifications::NotificationContent,
     toast_long: slam_ui::toast::ToastText,
-    toast_long_height: u16,
+    toast_long_geometry: slam_ui::toast::ToastGeometry,
 }
 
 impl State {
@@ -571,11 +571,12 @@ impl State {
                 "slam-screenshot-with-a-very-long-beatmap-name-and-difficulty-2026-12-18_09-45-20.jpg",
             ),
         };
-        let toast_long_height = slam_ui::toast::content_height(
+        let toast_long_geometry = slam_ui::toast::geometry(
             Arc::clone(&registry),
             &theme,
             &localizer.format("toast-screenshot-saved", None),
             &toast_long.text,
+            Some(&localizer.format("toast-show-in-folder", None)),
         );
         let glyphs = glyph_atlas(registry, &GlyphAtlasConfig::new(device.limits()))
             .map_err(|e| e.to_string())?;
@@ -597,7 +598,7 @@ impl State {
             notifications_empty,
             notifications_long,
             toast_long,
-            toast_long_height,
+            toast_long_geometry,
         })
     }
 
@@ -769,7 +770,16 @@ impl State {
                     dynamic: long,
                     action: long,
                     success: true,
-                    content_height: if long { self.toast_long_height } else { 0 },
+                    content_height: if long {
+                        self.toast_long_geometry.height
+                    } else {
+                        0
+                    },
+                    action_size: if long {
+                        self.toast_long_geometry.action
+                    } else {
+                        [0, 0]
+                    },
                     icon: long.then_some(slam_text::Icon::Monitor),
                     ..Default::default()
                 };
@@ -1078,17 +1088,27 @@ fn sample_notifications(
         empty: t("notification-empty"),
         groups: [
             t("notification-in-progress"),
-            t("notification-today"),
-            t("notification-earlier"),
+            t("notification-screenshots"),
+            t("notification-import"),
+            t("notification-system"),
+        ],
+        filters: [
+            t("notification-filter-all"),
+            t("notification-filter-downloads"),
+            t("notification-screenshots"),
+            t("notification-system"),
         ],
     };
+    let yesterday = t("notification-yesterday");
+    let count = "812 / 1284";
     let examples = [
-        (Group::InProgress, Kind::Info, "notification-importing", "812 / 1284".to_owned(), "", None, true, Some(0.64)),
-        (Group::Today, Kind::Success, "toast-screenshot-saved", "slam-2026-12-06_12-51-11.jpg".into(), "12:51", Some("toast-show-in-folder"), false, None),
-        (Group::Today, Kind::Warning, "update-toast-ready", t("update-toast-ready-hint"), "12:40", Some("settings-updates-restart-button"), false, None),
-        (Group::Today, Kind::Error, "skin-action-failed", "An extremely long file name — my favourite skin with an extended edition and all the variations.osk".into(), "12:12", None, false, None),
-        (Group::Earlier, Kind::Success, "import-skin-imported", "Rafis 2024".into(), "2026-12-05", None, true, None),
-        (Group::Earlier, Kind::Success, "toast-replay-saved", "Akina — Cat Loving [Normal] · S 95.14%".into(), "2026-12-04", Some("toast-show-in-folder"), true, None),
+        (Group::InProgress, Kind::Info, "notification-importing", String::new(), count, None, true, Some(0.64)),
+        (Group::Screenshots, Kind::Success, "toast-screenshot-saved", "slam-2026-12-23_09-21-33.jpg".into(), "09:21", Some("toast-show-in-folder"), false, None),
+        (Group::Screenshots, Kind::Success, "toast-screenshot-saved", "slam-2026-12-23_09-14-02.jpg".into(), "09:14", Some("toast-show-in-folder"), true, None),
+        (Group::Screenshots, Kind::Success, "toast-screenshot-saved", "slam-2026-12-22_23-40-11.jpg".into(), yesterday.as_str(), Some("toast-show-in-folder"), true, None),
+        (Group::Import, Kind::Success, "import-beatmap-imported", "Akina — Cat Loving".into(), "08:55", None, true, None),
+        (Group::Import, Kind::Error, "import-failed", "An extremely long file name — my favourite skin with an extended edition and all the variations.osk".into(), "08:54", None, true, None),
+        (Group::System, Kind::Warning, "update-toast-ready", t("update-toast-ready-hint"), "08:40", Some("settings-updates-restart-button"), true, None),
     ];
     let mut items: Vec<_> = if empty {
         Vec::new()

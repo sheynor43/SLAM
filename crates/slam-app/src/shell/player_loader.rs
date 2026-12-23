@@ -150,6 +150,10 @@ impl ShellState {
                 let key = match input {
                     SongSelectInput::Left => SettingsInput::Left,
                     SongSelectInput::Right => SettingsInput::Right,
+                    // They step a value being typed.
+                    SongSelectInput::Up => SettingsInput::Up,
+                    SongSelectInput::Down => SettingsInput::Down,
+                    SongSelectInput::Scroll { lines } => SettingsInput::Scroll { lines },
                     SongSelectInput::Activate => SettingsInput::Activate,
                     SongSelectInput::Back => SettingsInput::Back,
                     SongSelectInput::DeselectMods | SongSelectInput::Erase => SettingsInput::Erase,
@@ -218,6 +222,7 @@ impl ShellState {
         let AppScreen::Loader(loader) = self.stack.top_mut() else {
             return;
         };
+        loader.advance(now_ns, &theme);
         if !loader.may_leave(now_ns, &theme) {
             return;
         }

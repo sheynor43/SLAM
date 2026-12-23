@@ -111,7 +111,7 @@ pub const SLIDER_HINT_CELLS: u16 = 10;
 /// Cells of a segmented control with no name above it.
 pub const SEGMENT_BARE_CELLS: u16 = 6;
 /// Cells a row of the skin's action buttons takes: the buttons and the line under them.
-pub const SKIN_ACTIONS_CELLS: u16 = BUTTON_CELLS + 4;
+pub const SKIN_ACTIONS_CELLS: u16 = BUTTON_CELLS + 5;
 /// Cells a dropdown row grows by while its text is renamed: a gap and the line of key hints
 /// under the field.
 pub const RENAME_CELLS: u16 = 5;
@@ -1947,6 +1947,12 @@ pub(crate) fn route_slider(
         SettingsInput::EraseWord => SliderInput::EraseWord,
         SettingsInput::Back => SliderInput::Back,
         SettingsInput::Edit(key) => SliderInput::Edit(key),
+        // Only while a value is typed; the wheel's lines count downwards.
+        SettingsInput::Up => SliderInput::EditStep { up: true },
+        SettingsInput::Down => SliderInput::EditStep { up: false },
+        SettingsInput::Scroll { lines } | SettingsInput::FineScroll { lines } if lines != 0.0 => {
+            SliderInput::EditStep { up: lines < 0.0 }
+        }
         SettingsInput::PointerPress { x, y } => SliderInput::PointerPress { x, y },
         SettingsInput::PointerMove { x, y } => SliderInput::PointerMove { x, y },
         SettingsInput::PointerRelease => SliderInput::PointerRelease,
@@ -4695,6 +4701,13 @@ impl SettingsScreen {
         }
     }
 
+    /// Whether a slider of the list is dragged.
+    pub fn is_dragging(&self) -> bool {
+        self.widgets[..self.len]
+            .iter()
+            .any(|w| matches!(w, RowWidget::Slider(s) if s.is_dragging()))
+    }
+
     /// The slider row whose value is being typed (ADR-0173).
     pub fn editing_row(&self) -> Option<usize> {
         (0..self.len).find(|row| {
@@ -4705,8 +4718,9 @@ impl SettingsScreen {
 
     /// Input while the value of slider row `row` is typed: keys type, Enter commits, Escape
     /// drops the text (it does not close the screen), a press outside the value commits (a
-    /// commit that changed the value takes the press; otherwise the press goes on), the
-    /// wheel scrolls. The rest waits.
+    /// commit that changed the value takes the press; otherwise the press goes on). Up, Down
+    /// and the wheel over a slider's row step its value; elsewhere the wheel scrolls. The
+    /// rest waits.
     fn edit_value(
         &mut self,
         row: usize,
@@ -4747,6 +4761,18 @@ impl SettingsScreen {
                     return committed;
                 }
                 self.input_scrolled(input, layout)
+            }
+            // The arrows and the wheel over the row step a slider's value being typed.
+            SettingsInput::Up | SettingsInput::Down
+                if matches!(self.widgets[row], RowWidget::Slider(_)) =>
+            {
+                self.route_widget(row, input, layout)
+            }
+            SettingsInput::Scroll { .. } | SettingsInput::FineScroll { .. }
+                if matches!(self.widgets[row], RowWidget::Slider(_))
+                    && self.row_at(layout, self.pointer[0], self.pointer[1]) == Some(row) =>
+            {
+                self.route_widget(row, input, layout)
             }
             SettingsInput::Scroll { lines } => {
                 self.scroll += lines * WHEEL_CELLS;

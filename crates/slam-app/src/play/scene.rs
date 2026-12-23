@@ -381,8 +381,8 @@ pub fn hud_labels(localizer: &Localizer) -> HudLabels {
             retry_count: text("play-menu-retry-count"),
             song_progress: text("play-menu-song-progress"),
             accuracy: text("play-menu-accuracy"),
-            watch_replay: text("play-menu-watch-replay"),
-            watch_unavailable: text("play-menu-watch-unavailable"),
+            practice_button: text("play-menu-practice"),
+            practice_hint: text("play-menu-practice-hint"),
             combo: text("play-menu-combo"),
             max_combo: text("play-menu-max-combo"),
             misses: text("play-menu-misses"),
@@ -902,6 +902,10 @@ pub fn prepare_with_huds(
         gamma: settings.gamma as f32,
         reveal: (1.0, 1.0),
         exit: 0.0,
+        border: crate::settings::PlayfieldBorder::None,
+        object_radius: beatmap.hit_objects.first().map_or(32.0, |object| {
+            slam_osu::objects::OBJECT_RADIUS * object.defaults.scale
+        }),
         skip_element,
         own_sprites: None,
         skip_style: settings.skip_style,
@@ -1163,6 +1167,10 @@ pub struct PlayScene {
     /// How far the play has gone out, 0 to 1, after the player left it from its menu
     /// (ADR-0249): the menu and the HUD go, the picture goes to black.
     exit: f32,
+    /// The line round the playfield (ADR-0261), and the radius of the beatmap's circles, which
+    /// it keeps clear of.
+    border: crate::settings::PlayfieldBorder,
+    object_radius: f32,
 }
 
 /// What the last frame drew of the playfield batch (background, objects, HUD shapes).
@@ -1281,8 +1289,14 @@ impl PlayScene {
         }
         let mut textures = Textures::with_capacity(MAX_TEXTURES);
         let deadline = Instant::now() + glyph_wait;
+        let window = device.begin_pass(None, None);
         while self.hud.request_glyphs(&mut self.glyphs)
             + self.menu.request_glyphs(&mut self.glyphs)
+            + self.break_countdown.request_glyphs(
+                &mut self.glyphs,
+                window.width as f32,
+                window.height as f32,
+            )
             + fps.map_or(0, |overlay| overlay.request_glyphs(&mut self.glyphs))
             > 0
             && Instant::now() < deadline
@@ -1310,6 +1324,11 @@ impl PlayScene {
     /// each `0.0..=1.0`, as the play opens (ADR-0246).
     pub fn set_reveal(&mut self, scene: f32, hud: f32) {
         self.reveal = (scene.clamp(0.0, 1.0), hud.clamp(0.0, 1.0));
+    }
+
+    /// Sets the line round the playfield.
+    pub fn set_border(&mut self, border: crate::settings::PlayfieldBorder) {
+        self.border = border;
     }
 
     /// How far the play has gone out after the player left it (ADR-0249), 0 to 1.
@@ -1509,6 +1528,15 @@ impl PlayScene {
                 self.batch.push(&black);
             }
         }
+        if let Some(white) = textures.white {
+            push_border(
+                &mut self.batch,
+                white,
+                &layout,
+                self.border,
+                self.object_radius,
+            );
+        }
         self.view.push(
             &mut self.batch,
             &mut self.bodies,
@@ -1538,6 +1566,10 @@ impl PlayScene {
         let (risen, hud) = self.reveal;
         // Leaving, the HUD goes first.
         let exit = self.exit;
+        let scatters = snapshot.menu.style == slam_play::menu_overlay::MenuStyle::Slam
+            && snapshot.menu.full_motion
+            && snapshot.menu.alpha.value_at(now_ns) > 0.0;
+        self.menu.set_exit(if scatters { exit } else { 0.0 });
         let hud = hud * (1.0 - (exit * 3.0).min(1.0));
         if hud < 1.0 {
             // The HUD fades in as the play opens (ADR-0246).
@@ -1571,7 +1603,12 @@ impl PlayScene {
             // Leaving, it darkens as the song select comes over it (ADR-0249).
             let cover = slam_play::restart::cover_alpha(snapshot, now_ns)
                 .max(1.0 - risen)
-                .max(0.55 * (1.0 - (1.0 - exit) * (1.0 - exit)));
+                .max(if scatters {
+                    // SLAM's menu flies apart over the picture as it is.
+                    0.0
+                } else {
+                    0.55 * (1.0 - (1.0 - exit) * (1.0 - exit))
+                });
             if cover > 0.0 {
                 self.cover_shapes.push_shape(&black(cover));
             }
@@ -1630,16 +1667,25 @@ impl PlayScene {
         let cycles = (now_ns as f64 / 1e9 * speed).rem_euclid(1024.0);
         self.menu_shapes.set_drift(cycles as f32);
         // The time left in a break, under the menus (ADR-0142).
+        let stats = slam_play::break_countdown::BreakStats {
+            accuracy: snapshot.hud.accuracy,
+            combo: snapshot.hud.combo,
+            misses: snapshot.hud.counts[3],
+        };
         self.break_countdown
-            .update(width, height, &snapshot.service, time);
+            .update(width, height, &snapshot.service, time, stats);
         if let Some(white) = textures.white {
             self.break_countdown.push_shapes(
                 &mut self.menu_shapes,
                 &snapshot.service,
                 time,
+                snapshot.service.break_next.map(|at| {
+                    let at = layout.to_window(at);
+                    [at.x, at.y]
+                }),
                 white,
                 snapshot.menu.scheme,
-                snapshot.menu.effects,
+                snapshot.menu.full_motion,
             );
         }
         self.break_countdown.push_text(
@@ -1649,6 +1695,13 @@ impl PlayScene {
             &mut self.glyphs,
             snapshot.menu.scheme,
         );
+        // Under the pause menu the countdown is gone: its texts would lie over the buttons.
+        let paused = snapshot.menu.alpha.value_at(now_ns).clamp(0.0, 1.0);
+        if paused > 0.0 {
+            let tint = [1.0, 1.0, 1.0, 1.0 - paused];
+            self.menu_shapes.transform_from(0, &Affine::IDENTITY, tint);
+            self.menu_text.transform_from(0, &Affine::IDENTITY, tint);
+        }
         if let Some(white) = textures.white {
             self.menu.push_shapes(
                 &mut self.menu_shapes,
@@ -1664,6 +1717,12 @@ impl PlayScene {
             now_ns,
             &mut self.glyphs,
         );
+        // What the exit fades as a whole: all of the menu, but for the one that flies apart.
+        let faded = if scatters {
+            (self.menu_shapes.len(), self.menu_text.len())
+        } else {
+            (0, 0)
+        };
         // Last: the counter is on top of the menus.
         if let Some(view) = fps {
             if let Some(white) = textures.white {
@@ -1676,8 +1735,8 @@ impl PlayScene {
             let k = slam_ui::anim::ease_out_cubic((exit * 1.6).min(1.0));
             let map = Affine::about([width / 2.0, height / 2.0], 1.0 - 0.08 * k, 0.0, [0.0, 0.0]);
             let tint = [1.0, 1.0, 1.0, 1.0 - k];
-            self.menu_shapes.transform_from(0, &map, tint);
-            self.menu_text.transform_from(0, &map, tint);
+            self.menu_shapes.transform_from(faded.0, &map, tint);
+            self.menu_text.transform_from(faded.1, &map, tint);
         }
         r.renderer.begin_frame();
         r.text_renderer.begin_frame();
@@ -1959,6 +2018,12 @@ impl PlayScene {
         }
         self.hud.request_glyphs(&mut self.glyphs);
         self.menu.request_glyphs(&mut self.glyphs);
+        let window = device.begin_pass(None, None);
+        self.break_countdown.request_glyphs(
+            &mut self.glyphs,
+            window.width as f32,
+            window.height as f32,
+        );
         self.glyphs.process(device, &mut r.textures);
     }
 
@@ -1977,6 +2042,47 @@ impl PlayScene {
     /// What the last [`PlayScene::draw`] drew of the playfield batch.
     pub fn stats(&self) -> PlayfieldStats {
         self.stats
+    }
+}
+
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/UI/PlayfieldBorder.cs (corner_length, corner_thickness, updateStyle)
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/UI/OsuPlayfield.cs (borderContainer's padding)
+/// Writes the border `style` of the playfield: white lines two lazer pixels thick, as far out
+/// as a circle of `radius` osu!pixels at the playfield's edge reaches. At corners each runs a
+/// twentieth of its side.
+fn push_border(
+    batch: &mut SpriteBatch,
+    white: slam_render::atlas::AtlasRegion,
+    layout: &PlayfieldLayout,
+    style: crate::settings::PlayfieldBorder,
+    radius: f32,
+) {
+    use crate::settings::PlayfieldBorder;
+    let share = match style {
+        PlayfieldBorder::None => return,
+        PlayfieldBorder::Corners => 0.05,
+        PlayfieldBorder::Full => 0.5,
+    };
+    let from = layout.to_window(Vec2::new(-radius, -radius));
+    let to = layout.to_window(Vec2::new(512.0 + radius, 384.0 + radius));
+    let (w, h) = (to.x - from.x, to.y - from.y);
+    let [_, window] = layout.window_size();
+    let thick = (2.0 * window / 768.0).max(1.0);
+    let mut line = |x: f32, y: f32, width: f32, height: f32| {
+        batch.push(&Sprite::new(
+            white.texture,
+            white.uv,
+            [x, y],
+            [width, height],
+        ));
+    };
+    for y in [from.y, to.y - thick] {
+        line(from.x, y, w * share, thick);
+        line(to.x - w * share, y, w * share, thick);
+    }
+    for x in [from.x, to.x - thick] {
+        line(x, from.y, thick, h * share);
+        line(x, to.y - h * share, thick, h * share);
     }
 }
 

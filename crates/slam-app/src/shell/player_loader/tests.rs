@@ -188,6 +188,9 @@ fn a_quick_setting_applies_and_the_play_is_prepared_again_with_it_body() {
         unreachable!()
     };
     assert_eq!(loader.collapsed(), [false; 3]);
+    // The card has unfolded.
+    let fold = Theme::ns(Theme::default().loader_fold_ms);
+    s.tick(now + fold, &[], &mut snap);
     // The input toggle (mouse buttons) is the last row.
     let layout = s.loader_layout().unwrap();
     let AppScreen::Loader(loader) = s.stack().top() else {
@@ -198,7 +201,7 @@ fn a_quick_setting_applies_and_the_play_is_prepared_again_with_it_body() {
     let [x, y] = toggle.centre();
     let before = s.live_settings().gameplay.mouse_buttons;
     s.tick(
-        now + 1,
+        now + fold + 1,
         &[
             at(x, y),
             InputEvent {
@@ -303,4 +306,39 @@ fn the_logo_flies_to_the_card_stays_with_the_arc_and_flies_home_on_escape_body()
     let flying = snap.logo_flight.expect("on its way home");
     assert!(flying.centre[1] > held.centre[1]);
     assert!(snap.logo_arc.is_none());
+}
+
+#[test]
+fn a_card_folds_and_the_play_resumes_on_the_ticks_time() {
+    on_big_stack(a_card_folds_and_the_play_resumes_on_the_ticks_time_body);
+}
+
+fn a_card_folds_and_the_play_resumes_on_the_ticks_time_body() {
+    let (mut s, mut snap, now) = entered();
+    s.set_play_prepared(0, false);
+    let later = now + 2 * delay();
+    let column = s.loader_layout().unwrap().column();
+    // Held from the start of the look on the cards.
+    s.tick(now + 1, &[at(column.x + 5.0, column.y + 5.0)], &mut snap);
+    s.tick(later, &[], &mut snap);
+    let full = s.loader_layout().unwrap().column().height;
+    let header = s
+        .loader_layout()
+        .unwrap()
+        .header(QuickGroup::Visual)
+        .centre();
+    s.tick(later + 1, &click(header), &mut snap);
+    let fold = Theme::ns(Theme::default().loader_fold_ms);
+    s.tick(later + fold / 2, &[], &mut snap);
+    let half = s.loader_layout().unwrap().column().height;
+    assert!(half < full, "{half} {full}");
+    s.tick(later + 2 * fold, &[], &mut snap);
+    assert!(s.loader_layout().unwrap().column().height < half);
+    // Left: play goes on a moment later.
+    let left = later + 3 * fold;
+    s.tick(left, &[at(10.0, 10.0)], &mut snap);
+    assert!(!s.play_may_start(left + out()));
+    let resume = Theme::default().loader_resume_ms as u64 * MS;
+    s.tick(left + resume + MS, &[], &mut snap);
+    assert!(s.play_may_start(left + resume + MS + out()));
 }

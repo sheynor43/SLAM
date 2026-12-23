@@ -934,3 +934,17 @@ fn a_long_title_and_subtitle_grow_the_popup_down_instead_of_out_of_its_top() {
         assert!(b.title.y + b.title.height - 3.0 * title_h >= top - 0.5 * title_h);
     }
 }
+
+#[test]
+fn the_title_wraps_before_the_header_add_button_in_both_views() {
+    use crate::toolbar::ToolbarPlayer;
+    for player in [ToolbarPlayer::Button, ToolbarPlayer::Pill] {
+        let theme = view_theme(player);
+        for (w, h) in [(1920.0, 1080.0), (960.0, 540.0)] {
+            let layout = ToolbarLayout::new(w, h, &theme, 2).with_player_text([380.0, 80.0]);
+            let title = layout.player_rects(0.0).title;
+            let plus = layout.header_add();
+            assert!(title.x + title.width + layout.scale <= plus.x);
+        }
+    }
+}

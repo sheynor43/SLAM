@@ -381,7 +381,8 @@ fn options_turn_the_elements_off() {
         warning_arrows: false,
         countdown: false,
         sounds: true,
-        break_display: BreakDisplay::Off,
+        break_display: BreakDisplay::Slam,
+        ..ServiceOptions::default()
     };
     let mut tracker = ServiceTracker::with_options(&map, 0.0, off);
     let (state, sounds) = tracker.update(7_500.0, 1.0, false, None);
@@ -414,18 +415,22 @@ fn without_sounds_the_images_stay() {
 
 #[test]
 fn the_time_left_shows_the_break_period_until_it_has_faded_out() {
-    let lazer = ServiceOptions {
-        break_display: BreakDisplay::Lazer,
+    let slam = ServiceOptions {
+        break_display: BreakDisplay::Slam,
         ..ServiceOptions::default()
     };
-    let mut tracker = ServiceTracker::with_options(&break_map(), 0.0, lazer);
+    let mut tracker = ServiceTracker::with_options(&break_map(), 0.0, slam);
     let period = Period {
         start: 1_500.0,
         end: 10_500.0 - BREAK_FADE_DURATION,
     };
     let (state, _) = tracker.update(5_000.0, 1.0, false, Some(period));
     assert_eq!(state.break_period, Some(period));
-    assert_eq!(state.break_display, BreakDisplay::Lazer);
+    assert_eq!(state.break_display, BreakDisplay::Slam);
+    // The ring closes on the object after the break.
+    let map = break_map();
+    let next = map.hit_objects.iter().find(|o| o.start_time > period.start);
+    assert_eq!(state.break_next, next.map(|o| o.stacked_position()));
     // No section with the time left.
     assert_eq!(state.section, None);
     // The tracker has left the period; it shows while fading out.
@@ -456,11 +461,11 @@ fn the_time_left_shows_the_break_period_until_it_has_faded_out() {
 
 #[test]
 fn a_section_turned_on_mid_break_does_not_sound_late() {
-    let lazer = ServiceOptions {
-        break_display: BreakDisplay::Lazer,
+    let slam = ServiceOptions {
+        break_display: BreakDisplay::Slam,
         ..ServiceOptions::default()
     };
-    let mut tracker = ServiceTracker::with_options(&break_map(), 0.0, lazer);
+    let mut tracker = ServiceTracker::with_options(&break_map(), 0.0, slam);
     // The pass sound comes due at 6020 while the time left shows: silent.
     assert_eq!(tracker.update(6_050.0, 1.0, false, None).1, [None, None]);
     tracker.set_options(ServiceOptions::default());

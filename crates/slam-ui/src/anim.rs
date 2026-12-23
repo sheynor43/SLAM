@@ -29,6 +29,13 @@ pub fn ease_in_out_cubic(t: f32) -> f32 {
     }
 }
 
+/// The curve of what crosses a good part of the screen (panels): it gathers way for a
+/// moment, goes fast and lands softly. As [`ease_in_out_cubic`] with the fast part nearer
+/// the start, so that the answer to a key is seen at once. `t` is clamped to `0 ..= 1`.
+pub fn ease_swift(t: f32) -> f32 {
+    ease_in_out_cubic(t.clamp(0.0, 1.0).powf(0.7))
+}
+
 /// Quadratic ease-out. `t` is clamped to `0 ..= 1`.
 pub fn ease_out_quad(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
@@ -145,6 +152,19 @@ impl Towards {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_in_out_curves_start_and_end_gently() {
+        for ease in [ease_in_out_cubic, ease_swift] {
+            assert_eq!(ease(0.0), 0.0);
+            assert_eq!(ease(1.0), 1.0);
+            // Both ends go slower than the middle.
+            let slope = |t: f32| (ease(t + 0.02) - ease(t)) / 0.02;
+            assert!(slope(0.0) < 0.5 && slope(0.98) < 0.1, "{}", slope(0.0));
+            assert!(slope(0.4) > 1.5);
+        }
+        assert!(ease_swift(0.5) > 0.7);
+    }
 
     #[test]
     fn ease_out_cubic_ends_and_shape() {

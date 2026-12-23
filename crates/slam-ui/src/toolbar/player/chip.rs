@@ -8,7 +8,7 @@ use slam_render::shape::{Shape, ShapeBatch};
 use slam_render::sprite::{Affine, SpriteBatch};
 use slam_text::{Clip, GlyphCache};
 
-use super::anim::approach;
+use super::anim::{approach, ease_in_out, fade_ms};
 use super::layout::design;
 use super::snapshot::PlayerArt;
 use super::view::PlayerView;
@@ -49,7 +49,7 @@ impl PlayerView {
             &theme,
             words,
             [rects.title.width, rects.artist.width, rects.title.height],
-            frame.player.is_some(),
+            frame.player.is_some() && theme.animations != Animations::Off,
         );
         let cover = art.playing().filter(|_| now.available);
         self.step_chip(cover, now_ns, &theme);
@@ -62,7 +62,7 @@ impl PlayerView {
             self.plate_down,
             f32::from(frame.player_pressed),
             dt,
-            theme.player_press_ms,
+            fade_ms(&theme, theme.player_press_ms),
         );
         let lit_target = f32::from(
             (frame.drag.is_none() && frame.hover == Some(Target::Player)) || frame.player.is_some(),
@@ -70,17 +70,21 @@ impl PlayerView {
         self.plate_lit = if theme.animations == Animations::Off {
             lit_target
         } else {
-            approach(self.plate_lit, lit_target, dt, theme.player_hover_ms)
+            approach(
+                self.plate_lit,
+                lit_target,
+                dt,
+                fade_ms(&theme, theme.player_hover_ms),
+            )
         };
         if layout.is_pill() {
             self.push_pill(shapes, text, glyphs, layout, rect, frame, now_ns, white);
         } else {
-            let hovered = frame.drag.is_none() && frame.hover == Some(Target::Player);
             let active = frame.player.is_some();
             let parts = layout.chip_parts_in(rect);
             let bar = layout.player_bar_scale();
-            let compact = pin_theme(&theme);
-            let mark = shapes.len();
+            let mut compact = pin_theme(&theme);
+            let mark = (shapes.len(), text.len());
             if theme.toolbar_style == ToolbarStyle::Fade {
                 if self.plate_lit > 0.0 {
                     push_pin_plate(
@@ -90,23 +94,18 @@ impl PlayerView {
                         &compact,
                         bar,
                         false,
-                        hovered || active,
-                        self.plate_lit,
+                        true,
+                        ease_out_cubic(self.plate_lit),
                     );
                 }
             } else {
-                push_pin_plate(
-                    shapes,
-                    white,
-                    parts.plate,
-                    &compact,
-                    bar,
-                    active,
-                    hovered,
-                    1.0,
+                compact.button_hover_fill = mix_colour(
+                    compact.bg[2],
+                    compact.button_hover_fill,
+                    ease_out_cubic(self.plate_lit),
                 );
+                push_pin_plate(shapes, white, parts.plate, &compact, bar, active, true, 1.0);
             }
-            self.press_plate(shapes, mark, &parts.plate, &theme);
             self.push_thumb(
                 shapes,
                 text,
@@ -121,17 +120,26 @@ impl PlayerView {
                 self.push_bars(shapes, &parts.bars, now, &theme, now_ns, white);
             }
             self.push_texts(text, glyphs, &parts.text, now.available, &theme, bar);
+            self.press_plate(shapes, text, mark, &parts.plate, &theme);
         }
     }
 
     /// Shrinks the plate drawn since `mark` about its centre while it is held down.
-    fn press_plate(&self, shapes: &mut ShapeBatch, mark: usize, plate: &Rect, theme: &Theme) {
-        if self.plate_down <= 0.0 {
+    fn press_plate(
+        &self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        mark: (usize, usize),
+        plate: &Rect,
+        theme: &Theme,
+    ) {
+        if self.plate_down <= 0.0 || theme.animations != Animations::Full {
             return;
         }
-        let size = 1.0 - (1.0 - theme.player_press_scale) * self.plate_down;
+        let size = 1.0 - (1.0 - theme.player_press_scale) * ease_in_out(self.plate_down);
         let map = Affine::about(plate.centre(), size, 0.0, [0.0, 0.0]);
-        shapes.transform_from(mark, &map, [1.0; 4]);
+        shapes.transform_from(mark.0, &map, [1.0; 4]);
+        text.transform_from(mark.1, &map, [1.0; 4]);
     }
 
     /// Steps the cross-fades of the bar's texts and cover (ADR-0233): a new track's title,
@@ -152,8 +160,18 @@ impl PlayerView {
             self.chip_swap = 1.0;
             self.chip_cover_mix = 1.0;
         } else {
-            self.chip_swap = approach(self.chip_swap, 1.0, dt, theme.player_swap_ms);
-            self.chip_cover_mix = approach(self.chip_cover_mix, 1.0, dt, theme.player_cover_ms);
+            self.chip_swap = approach(
+                self.chip_swap,
+                1.0,
+                dt,
+                fade_ms(theme, theme.player_swap_ms),
+            );
+            self.chip_cover_mix = approach(
+                self.chip_cover_mix,
+                1.0,
+                dt,
+                fade_ms(theme, theme.player_cover_ms),
+            );
         }
         if self.chip_swap >= 1.0 {
             self.has_old_chip = false;
@@ -167,7 +185,16 @@ impl PlayerView {
     pub(super) fn push_covers(&self, shapes: &mut ShapeBatch, plate: &Shape, mix: f32) {
         let mix = ease_out_cubic(mix);
         if let Some(old) = self.chip_old_cover.filter(|_| mix < 1.0) {
-            push_cover(shapes, old, plate, 1.0);
+            push_cover(
+                shapes,
+                old,
+                plate,
+                if self.chip_cover.is_some() {
+                    1.0
+                } else {
+                    1.0 - mix
+                },
+            );
         }
         if let Some(region) = self.chip_cover {
             push_cover(shapes, region, plate, mix);
@@ -199,17 +226,17 @@ impl PlayerView {
             )
         };
         shapes.push_shape(&plate);
-        match self.chip_cover.filter(|_| available) {
-            Some(_) => self.push_covers(shapes, &plate, self.chip_cover_mix),
-            None => icons::push_icon(
+        self.push_covers(shapes, &plate, self.chip_cover_mix);
+        if !available || self.chip_cover.is_none() {
+            icons::push_icon(
                 text,
                 glyphs,
                 rect,
                 0.62,
-                faded(theme.text, 0.6),
+                faded(theme.text, 0.6 * ease_out_cubic(self.chip_cover_mix)),
                 icons::NOTE,
                 theme,
-            ),
+            );
         }
     }
 
@@ -228,7 +255,7 @@ impl PlayerView {
         let step = rect.width / (2.0 * n - 1.0);
         let seconds = (now_ns as f64 / 1e9) as f32;
         for (i, weight) in BAR_WEIGHTS.iter().enumerate() {
-            let level = if !now.available || now.paused {
+            let level = if !now.available || now.paused || theme.animations != Animations::Full {
                 0.22
             } else {
                 match now.beat {
@@ -322,8 +349,8 @@ impl PlayerView {
         let now = &frame.now_playing;
         let bar = layout.player_bar_scale();
         let parts = layout.pill_parts_in(rect);
-        let hovered = frame.drag.is_none() && frame.hover == Some(Target::Player);
         let active = frame.player.is_some();
+        let lit = ease_out_cubic(self.plate_lit);
         let plate = Shape {
             radius: parts.plate.height / 2.0,
             ..Shape::new(
@@ -331,17 +358,12 @@ impl PlayerView {
                 white.uv,
                 [parts.plate.x, parts.plate.y],
                 [parts.plate.width, parts.plate.height],
-                if active || hovered {
-                    theme.button_hover_fill
-                } else {
-                    theme.bg[2]
-                },
+                mix_colour(theme.bg[2], theme.button_hover_fill, lit),
             )
         };
-        let mark = shapes.len();
+        let mark = (shapes.len(), text.len());
         if theme.toolbar_style == ToolbarStyle::Fade {
             // Plain text on the fade: the plate comes with the pointer only.
-            let lit = self.plate_lit;
             if lit > 0.0 {
                 let plate = Shape {
                     colour: faded(theme.button_hover_fill, lit),
@@ -360,11 +382,10 @@ impl PlayerView {
                 });
             }
         }
-        self.press_plate(shapes, mark, &parts.plate, &theme);
         self.disc.step(
             now_ns,
-            now.available && !now.paused && theme.animations != Animations::Off,
-            theme.player_disc_turn_ms,
+            now.available && !now.paused && theme.animations == Animations::Full,
+            theme.player_disc_turn_ms / theme.animation_speed,
         );
         if parts.disc.width > 0.0 {
             self.push_disc(
@@ -380,7 +401,7 @@ impl PlayerView {
         }
         self.push_texts(text, glyphs, &parts.text, now.available, &theme, bar);
         // The beat dot: it flashes on the beat.
-        let dot_alpha = if now.available && !now.paused {
+        let dot_alpha = if now.available && !now.paused && theme.animations == Animations::Full {
             0.35 + 0.65 * now.beat.unwrap_or(0.6).clamp(0.0, 1.0)
         } else {
             0.25
@@ -401,24 +422,39 @@ impl PlayerView {
         let dt = self
             .pill_ns
             .map_or(0, |last| now_ns.saturating_sub(last).min(100_000_000));
+        if self.pill_ns.is_none() {
+            self.pill_play = f32::from(now.paused);
+        }
         self.pill_ns = Some(now_ns);
         for (i, lit) in self.pill_lit.iter_mut().enumerate() {
             let want = f32::from(frame.pill_hover == Some(i as u8));
-            *lit = approach(*lit, want, dt, theme.player_hover_ms);
+            *lit = approach(*lit, want, dt, fade_ms(&theme, theme.player_hover_ms));
         }
         for (i, down) in self.pill_down.iter_mut().enumerate() {
             let want = f32::from(frame.pill_pressed == Some(i as u8));
-            *down = approach(*down, want, dt, theme.player_press_ms);
+            *down = approach(*down, want, dt, fade_ms(&theme, theme.player_press_ms));
         }
+        self.pill_play = approach(
+            self.pill_play,
+            f32::from(now.paused),
+            dt,
+            fade_ms(&theme, theme.player_swap_ms),
+        );
         let live = if now.available { 1.0 } else { 0.35 };
         for (i, button) in parts.buttons.iter().enumerate() {
             if button.width <= 0.0 {
                 continue;
             }
             let queue_on = i == 3 && frame.queue_open;
-            let lit = self.pill_lit[i];
+            let lit = ease_out_cubic(self.pill_lit[i]);
             // A held button shrinks about its centre and comes back (ADR-0233).
-            let size = 1.0 - (1.0 - theme.player_press_scale) * self.pill_down[i];
+            let size = 1.0
+                - (1.0 - theme.player_press_scale)
+                    * if theme.animations == Animations::Full {
+                        ease_in_out(self.pill_down[i])
+                    } else {
+                        0.0
+                    };
             let [cx, cy] = button.centre();
             let button = &Rect {
                 x: cx - button.width * size / 2.0,
@@ -443,15 +479,40 @@ impl PlayerView {
                 });
             }
             let ink = faded(if queue_on { theme.accent } else { theme.text }, live);
+            if i == 1 {
+                let swap = ease_out_cubic(self.pill_play);
+                if swap < 1.0 {
+                    icons::push_icon(
+                        text,
+                        glyphs,
+                        button,
+                        0.62,
+                        faded(ink, 1.0 - swap),
+                        icons::PAUSE,
+                        &theme,
+                    );
+                }
+                if swap > 0.0 {
+                    icons::push_icon(
+                        text,
+                        glyphs,
+                        button,
+                        0.62,
+                        faded(ink, swap),
+                        icons::PLAY,
+                        &theme,
+                    );
+                }
+                continue;
+            }
             let icon = match i {
                 0 => icons::PREV,
-                1 if now.paused => icons::PLAY,
-                1 => icons::PAUSE,
                 2 => icons::NEXT,
                 _ => icons::QUEUE,
             };
             icons::push_icon(text, glyphs, button, 0.62, ink, icon, &theme);
         }
+        self.press_plate(shapes, text, mark, &parts.plate, &theme);
     }
 
     /// A round cover with a groove ring and a hole in the middle, turned by the disc's
@@ -483,7 +544,12 @@ impl PlayerView {
         // The new picture fades in over the old one.
         let mix = ease_out_cubic(mix);
         if let Some(old) = old.filter(|_| mix < 1.0) {
-            push_cover(shapes, old, &plate, 1.0);
+            push_cover(
+                shapes,
+                old,
+                &plate,
+                if cover.is_some() { 1.0 } else { 1.0 - mix },
+            );
         }
         if let Some(region) = cover {
             push_cover(shapes, region, &plate, mix);
@@ -512,5 +578,14 @@ impl PlayerView {
             let map = Affine::about([cx, cy], 1.0, self.disc.angle, [0.0, 0.0]);
             shapes.transform_from(first, &map, [1.0; 4]);
         }
+    }
+}
+
+fn mix_colour(a: Color, b: Color, t: f32) -> Color {
+    Color {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
     }
 }

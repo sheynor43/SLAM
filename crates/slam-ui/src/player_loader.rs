@@ -21,12 +21,13 @@
 
 use std::sync::Arc;
 
+use slam_render::Color;
 use slam_render::atlas::AtlasRegion;
 use slam_render::shape::ShapeBatch;
 use slam_render::sprite::{Affine, SpriteBatch};
 use slam_text::{FontRegistry, GlyphCache, Icon};
 
-use crate::anim::{ease_out_cubic, ease_out_quint, progress};
+use crate::anim::{Towards, ease_in_out_cubic, ease_out_cubic, ease_out_quint, progress};
 use crate::choreography::LogoPlace;
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter, push_centred};
@@ -35,7 +36,7 @@ use crate::settings_screen::{
     RowValue, RowWidget, SettingsInput, SettingsLayout, SettingsView, route_value,
 };
 use crate::song_select::ScoreMods;
-use crate::theme::{Theme, faded};
+use crate::theme::{Animations, SETTINGS_SCALE, Theme, faded};
 use crate::widgets::{Look, draw, push_left};
 
 /// The most quick settings the column holds.
@@ -67,6 +68,33 @@ const CONTROL_SCALE: f32 = 1.0;
 
 /// How far the quick settings move in from the right as they fade in, in points.
 const COLUMN_SLIDE: f32 = 40.0;
+
+/// How far open a card is at `now_ns`, 0 to 1.
+fn opened(fold: &Towards, now_ns: u64, theme: &Theme) -> f32 {
+    fold.at(now_ns, Theme::ns(theme.loader_fold_ms), ease_in_out_cubic)
+}
+
+/// The share of its rows' height a card as far open as `opened` has. With reduced
+/// animations it only fades: the card stands at its full height until it has closed.
+fn height_share(opened: f32, theme: &Theme) -> f32 {
+    if theme.animations == Animations::Reduced && opened > 0.0 {
+        1.0
+    } else {
+        opened
+    }
+}
+
+/// The opacity of the `row`th of `rows` rows of a card as far open as `opened`: each
+/// starts `stagger` of the way after the one above and all end together.
+fn row_alpha(opened: f32, row: usize, rows: usize, stagger: f32) -> f32 {
+    let last = rows.saturating_sub(1) as f32;
+    let stagger = stagger.clamp(0.0, 0.5 / last.max(1.0));
+    ((opened - row as f32 * stagger) / (1.0 - last * stagger)).clamp(0.0, 1.0)
+}
+
+fn shown(folded: [bool; 3]) -> [f32; 3] {
+    folded.map(|c| if c { 0.0 } else { 1.0 })
+}
 
 /// Which groups are folded to their headers: «Ввод» by default (ADR-0246).
 pub const DEFAULT_COLLAPSED: [bool; 3] = [false, false, true];
@@ -110,6 +138,8 @@ pub struct LoaderLayout {
     /// Each group's plate and header; empty when the group has no rows. A folded group's
     /// plate is its header.
     groups: [Rect; 3],
+    /// Groups folded or folding: their rows take no input.
+    collapsed: [bool; 3],
     headers: [Rect; 3],
     /// The button at the right of each header that folds the group.
     folds: [Rect; 3],
@@ -127,6 +157,19 @@ impl LoaderLayout {
         theme: &Theme,
         rows: &[QuickRow],
         collapsed: [bool; 3],
+    ) -> LoaderLayout {
+        LoaderLayout::at_heights(width, height, theme, rows, collapsed, shown(collapsed))
+    }
+
+    /// The layout while cards fold: `heights` of each group's rows showing, 0 to 1. The
+    /// rows keep their places under the header, and the plate cuts them off.
+    fn at_heights(
+        width: f32,
+        height: f32,
+        theme: &Theme,
+        rows: &[QuickRow],
+        collapsed: [bool; 3],
+        heights: [f32; 3],
     ) -> LoaderLayout {
         let scale = theme.scale(height);
         let column_width = theme.loader_column_width * scale;
@@ -165,7 +208,8 @@ impl LoaderLayout {
                 height: side,
             };
             y = top + pad / 2.0 + header;
-            if !collapsed[g] {
+            if heights[g] > 0.0 {
+                let open_top = y;
                 for (i, _) in members {
                     let tall = if stacked[i] {
                         theme.loader_slider_row
@@ -181,6 +225,7 @@ impl LoaderLayout {
                     };
                     y += row_height;
                 }
+                y = open_top + (y - open_top) * heights[g].min(1.0);
             }
             y += pad / 2.0;
             groups[g] = Rect {
@@ -212,6 +257,7 @@ impl LoaderLayout {
             slots,
             stacked,
             groups,
+            collapsed,
             headers,
             folds,
             column,
@@ -234,11 +280,17 @@ impl LoaderLayout {
     /// writes the names itself.
     pub fn row(&self, i: usize) -> SettingsLayout {
         let slot = self.slots.get(i).copied().unwrap_or_default();
-        // The controls are the settings panel's, at its size: fills, corners, toggles, the
-        // slider's knob, track and value chip, the value's text.
+        SettingsLayout::stacked(slot, self.window[1], &self.row_theme())
+    }
+
+    /// The theme of the rows' controls: the settings panel's, at its size (fills, corners,
+    /// toggles, the slider's knob, track and value chip), except that the value's text is
+    /// a step under the row's name, not the panel's larger one.
+    fn row_theme(&self) -> Theme {
         let mut theme = self.theme.settings();
+        theme.value_text_size = self.theme.value_text_size / SETTINGS_SCALE;
         theme.ui_scale *= CONTROL_SCALE;
-        SettingsLayout::stacked(slot, self.window[1], &theme)
+        theme
     }
 
     /// All the quick settings: the pointer on it holds play back.
@@ -309,6 +361,18 @@ pub struct PlayerLoader {
     dim: f32,
     /// How dark the scene goes going to play: black (1) unless the play starts lighter.
     out_dim: f32,
+    /// The update side's time, as of the last tick.
+    now_ns: u64,
+    /// How far open each card is.
+    folds: [Towards; 3],
+    /// How lit each card is, and the card under the pointer.
+    lit: [Towards; 3],
+    hover_card: Option<usize>,
+    /// How visible the line saying that the start is paused is.
+    held_fade: Towards,
+    /// Something held the start at the last look, and when it last stopped holding it.
+    was_held: bool,
+    released: Option<u64>,
 }
 
 /// How long the screen takes to go: twice as long into a play that starts in its intro,
@@ -340,6 +404,13 @@ impl PlayerLoader {
             direct: false,
             dim: 0.0,
             out_dim: 1.0,
+            now_ns,
+            folds: shown(collapsed).map(|to| Towards::rest(to, now_ns)),
+            lit: [Towards::default(); 3],
+            hover_card: None,
+            held_fade: Towards::default(),
+            was_held: false,
+            released: None,
         }
     }
 
@@ -378,7 +449,54 @@ impl PlayerLoader {
             return LoaderLayout::direct(width, height, theme);
         }
         let (rows, count) = self.row_list();
-        LoaderLayout::new(width, height, theme, &rows[..count], self.collapsed)
+        let heights = self
+            .folds
+            .map(|f| height_share(opened(&f, self.now_ns, theme), theme));
+        LoaderLayout::at_heights(
+            width,
+            height,
+            theme,
+            &rows[..count],
+            self.collapsed,
+            heights,
+        )
+    }
+
+    /// The tick's time: what the layout shows and what input starts from.
+    pub fn advance(&mut self, now_ns: u64, theme: &Theme) {
+        self.now_ns = now_ns;
+        self.settle(theme);
+    }
+
+    /// Aims the cards' light and the paused line at what the pointer and the controls
+    /// are doing now.
+    fn settle(&mut self, theme: &Theme) {
+        if self.leaving_since.is_some() {
+            return;
+        }
+        let now_ns = self.now_ns;
+        let fade = Theme::ns(theme.loader_card_fade_ms);
+        for group in QuickGroup::ALL {
+            let g = group.index();
+            let used = self.rows().any(|r| r.group == group && uses(&r.widget));
+            let to = if used || self.hover_card == Some(g) {
+                1.0
+            } else {
+                0.0
+            };
+            self.lit[g].aim(to, now_ns, fade, ease_in_out_cubic);
+        }
+        let held = self.holds();
+        if self.was_held && !held {
+            self.released = Some(now_ns);
+        }
+        self.was_held = held;
+        self.held_fade.aim(
+            f32::from(u8::from(held)),
+            now_ns,
+            Theme::ns(theme.loader_held_fade_ms),
+            ease_in_out_cubic,
+        );
     }
 
     /// The quick settings, in order.
@@ -427,17 +545,12 @@ impl PlayerLoader {
     /// Whether something on the screen holds play back: the pointer on the quick settings,
     /// a slider dragged or typed into, a list open.
     pub fn holds(&self) -> bool {
-        self.over_column
-            || self.rows().any(|r| match r.widget {
-                RowWidget::Slider(s) => s.is_dragging() || s.is_editing(),
-                RowWidget::Dropdown(d) => d.is_open(),
-                _ => false,
-            })
+        self.over_column || self.rows().any(|r| uses(&r.widget))
     }
 
     /// Whether the screen may start going to play at `now_ns`: prepared, shown long
-    /// enough, nothing holding it, not going already. Without the card, as soon as it is
-    /// prepared.
+    /// enough, nothing holding it (nor just let go, [`Theme::loader_resume_ms`]), not going
+    /// already. Without the card, as soon as it is prepared.
     pub fn may_leave(&self, now_ns: u64, theme: &Theme) -> bool {
         let delay = if self.direct {
             0
@@ -448,6 +561,10 @@ impl PlayerLoader {
             && self.prepared.is_some()
             && now_ns >= self.since_ns.saturating_add(delay)
             && !self.holds()
+            && self.released.is_none_or(|at| {
+                let resume = (f64::from(theme.loader_resume_ms.max(0.0)) * 1e6) as u64;
+                now_ns >= at.saturating_add(resume)
+            })
     }
 
     /// Starts going to play.
@@ -482,7 +599,10 @@ impl PlayerLoader {
             leaving_since: self.leaving_since,
             prepared_since: self.prepared,
             loading: self.prepared.is_none(),
-            held: self.prepared.is_some() && self.holds() && self.leaving_since.is_none(),
+            held: self.holds() && self.leaving_since.is_none(),
+            held_fade: self.held_fade,
+            folds: self.folds,
+            lit: self.lit,
             over_column: self.over_column,
             back_hover: self.back_hover,
             collapsed: self.collapsed,
@@ -494,8 +614,16 @@ impl PlayerLoader {
         }
     }
 
+    /// The row at `x`, `y`; not one a folding card cuts off or is closing over.
     fn slot_at(&self, x: f32, y: f32, layout: &LoaderLayout) -> Option<usize> {
-        (0..self.count).find(|&i| layout.slots[i].contains(x, y))
+        (0..self.count).find(|&i| {
+            let Some(row) = &self.rows[i] else {
+                return false;
+            };
+            let g = row.group.index();
+            let plate = layout.groups[g];
+            !layout.collapsed[g] && y < plate.y + plate.height && layout.slots[i].contains(x, y)
+        })
     }
 
     fn open_dropdown(&self) -> Option<usize> {
@@ -526,6 +654,12 @@ impl PlayerLoader {
 
     /// The pointer moved to `x`, `y`: the hover, and a slider's drag or a list's highlight.
     pub fn pointer(&mut self, x: f32, y: f32, layout: &LoaderLayout) -> Option<LoaderEvent> {
+        let event = self.pointer_moved(x, y, layout);
+        self.settle(&layout.theme);
+        event
+    }
+
+    fn pointer_moved(&mut self, x: f32, y: f32, layout: &LoaderLayout) -> Option<LoaderEvent> {
         if self.leaving_since.is_some() {
             return None;
         }
@@ -540,6 +674,7 @@ impl PlayerLoader {
             None
         };
         self.back_hover = layout.back.contains(x, y);
+        self.hover_card = layout.groups.iter().position(|g| g.contains(x, y));
         let input = SettingsInput::PointerMove { x, y };
         if let Some(i) = self.open_dropdown() {
             return self.route(i, input, layout);
@@ -552,6 +687,12 @@ impl PlayerLoader {
 
     /// A press of the primary button at `x`, `y`.
     pub fn press(&mut self, x: f32, y: f32, layout: &LoaderLayout) -> Option<LoaderEvent> {
+        let event = self.pressed(x, y, layout);
+        self.settle(&layout.theme);
+        event
+    }
+
+    fn pressed(&mut self, x: f32, y: f32, layout: &LoaderLayout) -> Option<LoaderEvent> {
         if self.leaving_since.is_some() {
             return None;
         }
@@ -570,6 +711,10 @@ impl PlayerLoader {
             let g = group.index();
             self.collapsed[g] = !self.collapsed[g];
             self.hover_row = None;
+            // From where the card stands now, so a press mid-way turns it back.
+            let to = if self.collapsed[g] { 0.0 } else { 1.0 };
+            let fold = Theme::ns(layout.theme.loader_fold_ms);
+            self.folds[g].aim(to, self.now_ns, fold, ease_in_out_cubic);
             return Some(LoaderEvent::Folded {
                 collapsed: self.collapsed,
             });
@@ -594,6 +739,7 @@ impl PlayerLoader {
                     .or(event);
             }
         }
+        self.settle(&layout.theme);
         event
     }
 
@@ -601,6 +747,12 @@ impl PlayerLoader {
     /// starts and commits typing a slider's value, typing edits it; Back leaves the typing
     /// or the list first, then the screen.
     pub fn key(&mut self, input: SettingsInput, layout: &LoaderLayout) -> Option<LoaderEvent> {
+        let event = self.keyed(input, layout);
+        self.settle(&layout.theme);
+        event
+    }
+
+    fn keyed(&mut self, input: SettingsInput, layout: &LoaderLayout) -> Option<LoaderEvent> {
         if self.leaving_since.is_some() {
             return None;
         }
@@ -618,6 +770,15 @@ impl PlayerLoader {
     }
 }
 
+/// Whether a control is being used: dragged, typed into or with its list open.
+fn uses(widget: &RowWidget) -> bool {
+    match widget {
+        RowWidget::Slider(s) => s.is_dragging() || s.is_editing(),
+        RowWidget::Dropdown(d) => d.is_open(),
+        _ => false,
+    }
+}
+
 /// The screen as the draw side sees it; `Copy`.
 #[derive(Clone, Copy, Debug)]
 pub struct LoaderFrame {
@@ -627,8 +788,11 @@ pub struct LoaderFrame {
     pub prepared_since: Option<u64>,
     /// The play is still being prepared.
     pub loading: bool,
-    /// Prepared, but held back by the pointer on the quick settings.
+    /// The start is held back by the pointer on the quick settings or a control in use.
     pub held: bool,
+    held_fade: Towards,
+    folds: [Towards; 3],
+    lit: [Towards; 3],
     /// The pointer is on the quick settings.
     pub over_column: bool,
     /// The pointer is on the back button.
@@ -659,6 +823,24 @@ impl LoaderFrame {
                 self.collapsed,
             )
         }
+    }
+
+    /// The layout as it stands at `now_ns`, while cards fold.
+    fn layout_at(&self, width: f32, height: f32, theme: &Theme, now_ns: u64) -> LoaderLayout {
+        if self.direct {
+            return LoaderLayout::direct(width, height, theme);
+        }
+        let heights = self
+            .folds
+            .map(|f| height_share(opened(&f, now_ns, theme), theme));
+        LoaderLayout::at_heights(
+            width,
+            height,
+            theme,
+            &self.rows[..self.count],
+            self.collapsed,
+            heights,
+        )
     }
 
     /// How far the screen has gone out at `now_ns`, 0 to 1; 1 at once without effects.
@@ -904,7 +1086,7 @@ impl PlayerLoaderView {
         white: AtlasRegion,
     ) {
         let theme = self.theme;
-        let layout = frame.layout(width, height, &theme);
+        let layout = frame.layout_at(width, height, &theme, now_ns);
         let scale = layout.scale;
         self.lay_out(card, scale);
         let ms = |ms: f32| (f64::from(ms.max(0.0)) * 1e6) as u64;
@@ -1175,7 +1357,7 @@ impl PlayerLoaderView {
                     width: w,
                     height,
                 };
-                shadow(shapes, white, &pill, &theme, scale);
+                shadow(shapes, white, &pill, &theme, scale, 1.0);
                 draw(
                     shapes,
                     white,
@@ -1210,7 +1392,15 @@ impl PlayerLoaderView {
         let [cx, _] = layout.card_centre();
         let gap = theme.widget_pad * scale;
         let dim = faded(theme.text, 0.7);
-        if frame.held {
+        // The hint and the line saying the start is paused take turns in one place: one
+        // fades out before the other fades in.
+        let turn = frame.held_fade.at(
+            now_ns,
+            Theme::ns(theme.loader_held_fade_ms),
+            ease_in_out_cubic,
+        );
+        let held = (2.0 * turn - 1.0).max(0.0);
+        if held > 0.0 {
             // As lazer's blocking layer: breathing between 0.6 and 1.
             let seconds = (now_ns as f64 / 1e9) as f32;
             let wave = 0.5 + 0.5 * (seconds * std::f32::consts::TAU).sin();
@@ -1218,11 +1408,15 @@ impl PlayerLoaderView {
                 text,
                 &self.held,
                 [cx, mid],
-                faded(theme.text, 0.6 + 0.4 * wave),
+                faded(theme.text, (0.6 + 0.4 * wave) * held),
                 glyphs,
                 &theme,
             );
-        } else {
+        }
+        let hint = (1.0 - 2.0 * turn).max(0.0);
+        if hint > 0.0 {
+            let first = (shapes.len(), text.len());
+            let dim = faded(dim, hint);
             let chip_w = self.hint_key.layout.width() + 2.0 * gap;
             let chip_h = self.hint_key.layout.height() * 1.7;
             let total = self.hint_before.layout.width()
@@ -1246,7 +1440,7 @@ impl PlayerLoaderView {
                 width: chip_w,
                 height: chip_h,
             };
-            shadow(shapes, white, &chip, &theme, scale);
+            shadow(shapes, white, &chip, &theme, scale, 1.0);
             draw(
                 shapes,
                 white,
@@ -1260,7 +1454,7 @@ impl PlayerLoaderView {
                 text,
                 &self.hint_key,
                 chip.centre(),
-                theme.text,
+                faded(theme.text, hint),
                 glyphs,
                 &theme,
             );
@@ -1273,6 +1467,8 @@ impl PlayerLoaderView {
                 glyphs,
                 &theme,
             );
+            // The key's chip fades with the words.
+            shapes.transform_from(first.0, &Affine::IDENTITY, [1.0, 1.0, 1.0, hint]);
         }
         // Back: a chevron and its word on a plate, the key's chip after them with hints on.
         let fill = if frame.back_hover {
@@ -1291,7 +1487,7 @@ impl PlayerLoaderView {
             side + gap + self.back.layout.width() + if hints { gap + chip_w } else { 0.0 };
         let width = back.width.max(content + 3.0 * gap);
         let plate = Rect { width, ..back };
-        shadow(shapes, white, &plate, &theme, scale);
+        shadow(shapes, white, &plate, &theme, scale, 1.0);
         draw(shapes, white, &plate, fill, Look::Round, &theme, scale);
         let mut x = plate.x + (plate.width - content) / 2.0;
         crate::text::push_icon(
@@ -1349,22 +1545,18 @@ impl PlayerLoaderView {
         let theme = self.theme;
         let scale = layout.scale;
         let [width, height] = layout.window;
+        let fade = Theme::ns(theme.loader_card_fade_ms);
         for group in QuickGroup::ALL {
             let i = group.index();
             let plate = layout.groups[i];
             if plate.height <= 0.0 {
                 continue;
             }
-            shadow(shapes, white, &plate, &theme, scale);
-            draw(
-                shapes,
-                white,
-                &plate,
-                theme.widget_popup_fill,
-                Look::Round,
-                &theme,
-                scale,
-            );
+            // Half transparent until pointed at, as lazer's cards: then its full fill.
+            let lit = frame.lit[i].at(now_ns, fade, ease_in_out_cubic);
+            let fill = mix(theme.loader_card_idle, theme.widget_popup_fill, lit);
+            shadow(shapes, white, &plate, &theme, scale, lit);
+            draw(shapes, white, &plate, fill, Look::Round, &theme, scale);
             push_left(
                 text,
                 &self.groups[i],
@@ -1374,28 +1566,30 @@ impl PlayerLoaderView {
                 glyphs,
                 &theme,
             );
-            // The fold button: up while the group is open, down while it is folded.
+            // The fold button, flat: its arrow points up while the group is open and turns
+            // to point down as it folds.
             let fold = layout.folds[i];
-            shadow(shapes, white, &fold, &theme, scale);
             draw(
                 shapes,
                 white,
                 &fold,
-                faded(theme.bg[3], 0.8),
+                faded(theme.bg[3], 0.8 * (0.4 + 0.6 * lit)),
                 Look::Round,
                 &theme,
                 scale,
             );
-            let side = fold.height * 0.55;
-            let icon = if frame.collapsed[i] {
-                Icon::Chevron
+            let open = opened(&frame.folds[i], now_ns, &theme);
+            let turned = if theme.animations == Animations::Reduced {
+                f32::from(u8::from(frame.collapsed[i]))
             } else {
-                Icon::ChevronUp
+                1.0 - open
             };
+            let side = fold.height * 0.55;
+            let first = text.len();
             crate::text::push_icon(
                 text,
                 glyphs,
-                icon,
+                Icon::ChevronUp,
                 [
                     fold.x + (fold.width - side) / 2.0,
                     fold.y + (fold.height - side) / 2.0,
@@ -1404,28 +1598,44 @@ impl PlayerLoaderView {
                 faded(theme.text, 0.8),
                 &theme,
             );
-        }
-        for (i, row) in frame.rows[..frame.count].iter().enumerate() {
-            if layout.slots[i].height <= 0.0 {
-                continue;
+            if turned > 0.0 {
+                let map = Affine::about(
+                    fold.centre(),
+                    1.0,
+                    turned * std::f32::consts::PI,
+                    [0.0, 0.0],
+                );
+                text.transform_from(first, &map, [1.0; 4]);
             }
-            {
+            let mine = || {
+                frame.rows[..frame.count]
+                    .iter()
+                    .enumerate()
+                    .filter(move |(_, r)| r.group == group)
+            };
+            let members = mine().count();
+            let first = (shapes.len(), text.len());
+            for (k, (r, row)) in mine().enumerate() {
+                let alpha = row_alpha(open, k, members, theme.loader_fold_stagger);
+                if layout.slots[r].height <= 0.0 || alpha <= 0.0 {
+                    continue;
+                }
                 // The name on a slider's top line, the track and the value's chip under
                 // it (drawn by the row); on any other row, left of its control.
                 let name = rows
                     .shown_label(usize::from(row.row))
                     .map_or("", |(t, _)| t);
-                let line = &mut self.row_labels[i];
-                if line.text != name || self.row_label_scale[i] != scale {
+                let line = &mut self.row_labels[r];
+                if line.text != name || self.row_label_scale[r] != scale {
                     line.text.clear();
                     line.text.push_str(name);
                     // The settings menu's row names (ADR-0246).
                     self.type_setter
                         .lay_out_face(line, theme.caption_face(scale));
-                    self.row_label_scale[i] = scale;
+                    self.row_label_scale[r] = scale;
                 }
-                let slot = layout.slots[i];
-                let top = if layout.stacked[i] {
+                let slot = layout.slots[r];
+                let top = if layout.stacked[r] {
                     Rect {
                         height: slot.height * crate::settings_screen::STACKED_LINE,
                         ..slot
@@ -1433,28 +1643,61 @@ impl PlayerLoaderView {
                 } else {
                     slot
                 };
-                push_left(text, line, &top, 0.0, theme.text, glyphs, &theme);
+                push_left(
+                    text,
+                    line,
+                    &top,
+                    0.0,
+                    faded(theme.text, alpha),
+                    glyphs,
+                    &theme,
+                );
+                rows.push_row(
+                    shapes,
+                    text,
+                    glyphs,
+                    &layout.row(r),
+                    panel_width(width, height, &theme),
+                    height,
+                    usize::from(row.row),
+                    &row.widget,
+                    alpha,
+                    white,
+                    now_ns,
+                );
             }
-            rows.push_row(
-                shapes,
-                text,
-                glyphs,
-                &layout.row(i),
-                panel_width(width, height, &theme),
-                height,
-                usize::from(row.row),
-                &row.widget,
-                1.0,
-                white,
-                now_ns,
-            );
+            // The card cuts its rows off while it folds.
+            if open < 1.0 {
+                let top = layout.headers[i].y + layout.headers[i].height;
+                let bottom = (plate.y + plate.height).max(top);
+                shapes.clip_y_from(first.0, top, bottom);
+                text.clip_y_from(first.1, top, bottom);
+            }
         }
+    }
+}
+
+/// `from` turned into `to` by `t`, 0 to 1.
+fn mix(from: Color, to: Color, t: f32) -> Color {
+    let at = |a: f32, b: f32| a + (b - a) * t;
+    Color {
+        r: at(from.r, to.r),
+        g: at(from.g, to.g),
+        b: at(from.b, to.b),
+        a: at(from.a, to.a),
     }
 }
 
 /// The soft shadow under a plate drawn with [`Look::Round`], as the rest of the
 /// interface casts (ADR-0210).
-fn shadow(shapes: &mut ShapeBatch, white: AtlasRegion, rect: &Rect, theme: &Theme, scale: f32) {
+fn shadow(
+    shapes: &mut ShapeBatch,
+    white: AtlasRegion,
+    rect: &Rect,
+    theme: &Theme,
+    scale: f32,
+    strength: f32,
+) {
     let plate = slam_render::shape::Shape {
         radius: theme.button_radius * scale,
         ..slam_render::shape::Shape::new(
@@ -1465,7 +1708,7 @@ fn shadow(shapes: &mut ShapeBatch, white: AtlasRegion, rect: &Rect, theme: &Them
             theme.widget_popup_fill,
         )
     };
-    crate::widgets::push_shadow(shapes, &plate, theme, scale, 1.0);
+    crate::widgets::push_shadow(shapes, &plate, theme, scale, strength);
 }
 
 impl Default for LoaderFrame {

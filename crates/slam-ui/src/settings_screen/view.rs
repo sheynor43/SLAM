@@ -23,7 +23,9 @@ use super::{
     TOGGLE_SHORT_HINT_CELLS, UNBIND_CELLS, icons,
 };
 use super::{SKIN_ACTIONS_CELLS, rename_cells};
-use crate::anim::{Towards, ease_in_out_cubic, ease_out_back, ease_out_cubic, linear, progress};
+use crate::anim::{
+    Towards, ease_in_out_cubic, ease_out_back, ease_out_cubic, ease_swift, linear, progress,
+};
 
 /// Quintic ease-out: fast at first, long and soft at the end (the reset pill's slide).
 fn ease_out_quint(t: f32) -> f32 {
@@ -2126,6 +2128,38 @@ impl SettingsView {
         self.tab_lit = old.tab_lit;
         self.tab_bar = old.tab_bar;
         self.tab_marker = old.tab_marker;
+        self.badge_show = old.badge_show;
+        self.badge_count = old.badge_count;
+        self.badge_bump_ns = old.badge_bump_ns;
+        self.indicator = old.indicator;
+        self.indicator_drawn = old.indicator_drawn;
+        self.band_fade = old.band_fade;
+        self.band_keys = old.band_keys;
+        self.seen_hidden = old.seen_hidden;
+        self.row_in_ns = old.row_in_ns;
+        self.seen_searching = old.seen_searching;
+        self.bar_look = old.bar_look;
+        self.reset_fade = old.reset_fade;
+        self.reset_last = old.reset_last;
+        // The rows are the same ones: the views are made for the same screen.
+        for (dot, old) in self.dots.iter_mut().zip(&old.dots) {
+            *dot = *old;
+        }
+        for (flash, old) in self.flash.iter_mut().zip(&old.flash) {
+            *flash = *old;
+        }
+        for (view, old) in self.views.iter_mut().zip(&old.views) {
+            match (view, old) {
+                (RowView::Action(view), RowView::Action(old)) => view.carry_motion(old),
+                (RowView::Status(view), RowView::Status(old)) => {
+                    view.shown = old.shown;
+                    view.before = old.before;
+                    view.since_ns = old.since_ns;
+                }
+                (RowView::Slider(view), RowView::Slider(old)) => view.carry_motion(old),
+                _ => {}
+            }
+        }
         self.toolbar_editor.carry_motion(&old.toolbar_editor);
         std::mem::swap(&mut self.prev, &mut old.prev);
         std::mem::swap(&mut self.ghost, &mut old.ghost);
@@ -3141,11 +3175,27 @@ impl SettingsView {
         };
         self.search
             .sync(&mut self.type_setter, search_face, snapshot.search.as_str());
-        let layout = self
+        let mut layout = self
             .layout
             .shifted(pose.offset * width)
             .scrolled(snapshot.scroll);
         let (theme, opacity) = (self.theme, pose.opacity);
+        // As the panel comes in its head and the section icons trail it, one after another.
+        if self.wave_on && theme.settings_trail > 0.0 {
+            let trail = |n: usize| {
+                let start =
+                    self.wave_start_ns + n as u64 * Theme::ns(theme.settings_trail_stagger_ms);
+                let t = progress(start, now_ns, Theme::ns(theme.settings_panel_ms));
+                (1.0 - ease_swift(t)) * theme.settings_trail * layout.scale
+            };
+            let head = [trail(1), trail(3), trail(5)];
+            for (n, tab) in layout.tabs.iter_mut().enumerate() {
+                tab.x -= trail(n);
+            }
+            layout.title.x -= head[0];
+            layout.subtitle.x -= head[1];
+            layout.search_box.x -= head[2];
+        }
         let scale = layout.scale;
         let pad = theme.widget_pad * scale;
 
@@ -3794,7 +3844,8 @@ impl SettingsView {
         let pointer = snapshot.pointer;
         // The groups rise into place and fade in one after another as the panel opens
         // ([`Theme::settings_wave_ms`]); a live list only.
-        let wave_start = self.wave_start_ns;
+        // The panel brings the list in first: the wave starts once a good part of it shows.
+        let wave_start = self.wave_start_ns + Theme::ns(theme.settings_panel_ms) / 4;
         let wave_on = self.wave_on && theme.animations != Animations::Off;
         let wave_ns = Theme::ns(theme.settings_wave_ms);
         let stagger = Theme::ns(theme.settings_wave_stagger_ms);

@@ -196,7 +196,7 @@ impl MenuMotion {
             exit_fade_ns: if theme.animations == Animations::Off {
                 0
             } else {
-                Theme::ns(theme.settings_panel_ms)
+                Theme::ns(theme.exit_fade_ms)
             },
             animations: theme.animations,
         }

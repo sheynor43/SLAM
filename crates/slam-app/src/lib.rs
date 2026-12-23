@@ -38,6 +38,7 @@ pub mod replays;
 pub mod results_detail;
 pub mod reveal;
 pub mod scores;
+pub mod screen_scaling;
 pub mod screenshot;
 pub mod screenshots;
 pub mod settings;

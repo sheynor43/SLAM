@@ -1619,3 +1619,39 @@ fn a_closing_sets_rows_fade_out_and_are_gone_after_the_duration() {
     rig.frame(&again);
     assert_no_alloc(|| rig.frame(&again));
 }
+
+/// A slider that changes the interface has the views made again at each step: the new view
+/// goes on from what the old one showed instead of playing the cards' entrance again.
+#[test]
+fn a_view_that_takes_the_place_of_another_shows_the_same_at_once() {
+    let mut rig = Rig::new();
+    let mut screen = SongSelect::new();
+    put(&mut screen, list_of(5));
+    let snapshot = screen.snapshot();
+    for _ in 0..200 {
+        rig.now_ns += 16_000_000;
+        rig.frame(&snapshot);
+    }
+    let settled = format!("{:?}", rig.shapes);
+    let made = || {
+        SongSelectView::new(
+            Arc::new(FontRegistry::with_builtin()),
+            Theme {
+                song_difficulty_info: slam_ui::song_select::DifficultyInfo::StarsAndPp,
+                ..Theme::default()
+            },
+            &labels(),
+        )
+    };
+    let mut old = std::mem::replace(&mut rig.view, made());
+    rig.view.carry_motion(&mut old);
+    rig.frame(&snapshot);
+    assert!(
+        settled == format!("{:?}", rig.shapes),
+        "the cards moved or faded"
+    );
+    // Without it they come in anew, which is what this guards against.
+    rig.view = made();
+    rig.frame(&snapshot);
+    assert!(settled != format!("{:?}", rig.shapes));
+}

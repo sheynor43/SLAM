@@ -241,6 +241,11 @@ fn line(text: &str) -> Line {
 }
 
 impl ModPanelView {
+    /// Goes on with the motion of the panel this one takes the place of.
+    pub(super) fn carry_motion(&mut self, old: &ModPanelView) {
+        self.anim = old.anim;
+    }
+
     pub(super) fn new(labels: &super::SongSelectLabels) -> ModPanelView {
         let panel = &labels.mod_panel;
         let per_tile = |f: &dyn Fn(usize, usize) -> Line| -> Vec<Vec<Line>> {
