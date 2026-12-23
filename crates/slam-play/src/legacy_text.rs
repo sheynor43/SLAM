@@ -1,5 +1,5 @@
 //! Numbers in a legacy skin font (`LegacySpriteText`): one texture per character,
-//! `{prefix}-0` to `{prefix}-9` and `{prefix}-comma`, `-dot`, `-percent`, `-x`, laid out side
+//! `{prefix}-0` to `{prefix}-9` and `{prefix}-comma`, `-dot`, `-percent`, `-x`, `-pp`, laid out side
 //! by side with the font's overlap. The score and accuracy counters lay their digits out at a
 //! fixed width (`FixedWidth`), the width of `5`.
 
@@ -11,15 +11,20 @@ use crate::circles::SkinSprite;
 
 /// The characters of a legacy font beside the digits, in [`FontSprites::symbols`] order.
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacySpriteText.cs (getLookupName)
-pub const SYMBOLS: [(u8, &str); 4] = [
+pub const SYMBOLS: [(u8, &str); 5] = [
     (b',', "comma"),
     (b'.', "dot"),
     (b'%', "percent"),
     (b'x', "x"),
+    // Lazer's `PP_SUFFIX_CHAR`.
+    (b'p', "pp"),
 ];
 
+/// The characters of a font: the digits and [`SYMBOLS`].
+pub const GLYPHS: usize = 10 + SYMBOLS.len();
+
 /// No symbols: for fonts that draw digits only.
-pub const NO_SYMBOLS: [Option<SkinSprite>; 4] = [None; 4];
+pub const NO_SYMBOLS: [Option<SkinSprite>; 5] = [None; 5];
 
 /// The texture names of a font with `prefix`: the digits, then [`SYMBOLS`].
 pub fn glyph_names(prefix: &str) -> impl Iterator<Item = String> + '_ {
@@ -66,7 +71,7 @@ impl Digits {
 pub struct FontSprites {
     pub digits: [Option<SkinSprite>; 10],
     /// The characters of [`SYMBOLS`].
-    pub symbols: [Option<SkinSprite>; 4],
+    pub symbols: [Option<SkinSprite>; 5],
     /// The font's overlap (`ScoreOverlap`, `ComboOverlap`).
     pub overlap: f32,
     /// Whether every texture the skins have for the font is uploaded (or failed): a
@@ -92,7 +97,7 @@ impl FontSprites {
 pub struct LegacyFont<'a> {
     pub digits: &'a [Option<SkinSprite>; 10],
     /// The characters of [`SYMBOLS`]; [`NO_SYMBOLS`] for fonts of digits only.
-    pub symbols: &'a [Option<SkinSprite>; 4],
+    pub symbols: &'a [Option<SkinSprite>; 5],
     /// Positive values bring characters closer together: the spacing is its negation.
     pub overlap: f32,
     /// Whether digits take the width of `5`, centred in it; the symbols keep their own.
@@ -225,12 +230,19 @@ mod tests {
 
     #[test]
     fn glyph_names_follow_the_prefix() {
+        assert_eq!(glyph_names("score").count(), GLYPHS);
         let names: Vec<String> = glyph_names("score").collect();
         assert_eq!(names[0], "score-0");
         assert_eq!(names[9], "score-9");
         assert_eq!(
             names[10..],
-            ["score-comma", "score-dot", "score-percent", "score-x"]
+            [
+                "score-comma",
+                "score-dot",
+                "score-percent",
+                "score-x",
+                "score-pp"
+            ]
         );
     }
 

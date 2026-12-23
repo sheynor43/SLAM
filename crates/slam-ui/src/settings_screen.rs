@@ -3788,7 +3788,9 @@ impl SettingsScreen {
             self.recompute_slots();
         }
         self.reveal_open_list(&layout);
+        // The list stays where it is as the panel slides out.
         if !was_editing
+            && action != Some(SettingsAction::Close)
             && matches!(
                 input,
                 SettingsInput::Up

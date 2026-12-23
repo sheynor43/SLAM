@@ -108,6 +108,8 @@ pub struct BackgroundView {
     /// Starts at its dimmed grey and fully shown, without lazer's fade from white: the
     /// play came in out of the black of the screen before play (ADR-0191).
     settled: bool,
+    /// Always at the dim of the moment and fully shown: the picture's time jumps.
+    held: bool,
     /// The first frame's time: a settled background ready then shows whole at once.
     started_ns: Option<u64>,
 }
@@ -119,6 +121,7 @@ impl BackgroundView {
             fade: None,
             appeared_ns: None,
             settled: false,
+            held: false,
             started_ns: None,
         }
     }
@@ -128,6 +131,12 @@ impl BackgroundView {
         self.settled = true;
     }
 
+    /// The view without any fades, for a picture whose time jumps to and fro (the HUD
+    /// layouts' pictures, ADR-0252).
+    pub fn hold(&mut self) {
+        self.held = true;
+    }
+
     pub fn settings(&self) -> BackgroundSettings {
         self.settings
     }
@@ -135,6 +144,9 @@ impl BackgroundView {
     /// The background's grey level at `now_ns`, after taking the snapshot's break state.
     pub fn update(&mut self, snapshot: &PlaySnapshot, now_ns: u64) -> f32 {
         let is_break_time = snapshot.is_break_time;
+        if self.held {
+            return 1.0 - self.settings.dim_level(is_break_time);
+        }
         self.started_ns.get_or_insert(now_ns);
         let current = match self.fade {
             Some((fade, _)) => fade.value_at(now_ns),
@@ -181,7 +193,7 @@ impl BackgroundView {
         }
         // Settled and ready on the first frame: whole at once; a texture that comes later
         // fades in as usual.
-        let alpha = if self.settled && self.started_ns == Some(appeared) {
+        let alpha = if self.held || (self.settled && self.started_ns == Some(appeared)) {
             1.0
         } else {
             fade_in(now_ns.saturating_sub(appeared) as f64 / NS_PER_MS)
@@ -602,6 +614,26 @@ mod tests {
             false,
         );
         assert_eq!(batch.vertices()[0].colour[3], 0.0);
+    }
+
+    #[test]
+    fn a_held_background_is_whole_whenever_it_is_drawn() {
+        let mut view = BackgroundView::new(BackgroundSettings::default());
+        view.hold();
+        for (now, is_break, grey) in [(900 * MS, false, 0.3), (0, true, 0.6), (5, false, 0.3)] {
+            let mut batch = SpriteBatch::with_capacity(4);
+            let shot = snapshot(is_break);
+            view.push(
+                &mut batch,
+                [800.0, 600.0],
+                &shot,
+                now,
+                Some(region(1)),
+                false,
+            );
+            assert!(close(batch.vertices()[0].colour[0], grey));
+            assert_eq!(batch.vertices()[0].colour[3], 1.0);
+        }
     }
 
     #[test]

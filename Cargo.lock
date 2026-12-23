@@ -2159,6 +2159,7 @@ dependencies = [
 name = "slam-play"
 version = "0.1.5-alpha"
 dependencies = [
+ "serde_json",
  "slam-audio",
  "slam-input",
  "slam-osu",

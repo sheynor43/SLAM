@@ -550,7 +550,7 @@ fn placement_with(f: impl FnOnce(&mut ResultsPlacement)) -> ResultsPlacement {
 #[test]
 fn the_stock_layouts_place_nothing() {
     use crate::hud_layout::Builtin;
-    for builtin in [Builtin::Stable, Builtin::Lazer, Builtin::Slam] {
+    for builtin in Builtin::ALL {
         assert_eq!(
             ResultsPlacement::from_section(&builtin.layout().results),
             ResultsPlacement::default()

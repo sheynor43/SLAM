@@ -17,7 +17,7 @@ use slam_render::Limits;
 use slam_text::FontRegistry;
 use slam_ui::i18n::Localizer;
 
-use crate::hud_layouts::migrate::resolve;
+use crate::hud_layouts::migrate::{resolve, scale_hit_error_meters};
 use crate::hud_layouts::{LayoutId, LayoutStore};
 use crate::play::scene::{PlayScene, PlaySettings, Prepared, prepare};
 use crate::replays::{ReplayBeatmap, ReplayJob};
@@ -83,6 +83,10 @@ pub struct PlayOptions {
     pub positional_hitsounds_level: f32,
     /// Id of the active HUD layout (ADR-0109); resolved on the loader thread.
     pub hud_layout: String,
+    /// The factor of the hit error meters' size ([`crate::settings::HudSettings`]).
+    pub meter_scale: f32,
+    /// The rules the play's pp goes by.
+    pub rules: slam_osu::RulesProfile,
     /// The in-game interface scale of the HUD (ADR-0118).
     pub game_scale: f32,
     /// The chosen skin's folder (ADR-0051); `None` plays on the default skin.
@@ -226,6 +230,7 @@ fn log_hit_errors(session: &PlaySession) {
 }
 
 /// What the loader needs to prepare a play.
+#[derive(Clone)]
 pub struct LoaderConfig {
     /// Each request's [`PlayOptions`] replace the fields they name.
     pub settings: PlaySettings,
@@ -353,7 +358,7 @@ impl Drop for LoaderThread {
 
 /// Sets the loader's play settings from `options` and `sample_rate`, as a play of them is
 /// prepared.
-fn apply_options(config: &mut LoaderConfig, options: PlayOptions, sample_rate: u32) {
+pub(crate) fn apply_options(config: &mut LoaderConfig, options: PlayOptions, sample_rate: u32) {
     config.settings.sample_rate = sample_rate;
     config.settings.dim = options.dim;
     config.settings.gamma = options.gamma;
@@ -362,7 +367,12 @@ fn apply_options(config: &mut LoaderConfig, options: PlayOptions, sample_rate: u
     config.settings.beatmap_hitsounds = options.beatmap_hitsounds;
     config.settings.always_play_first_combo_break = options.always_play_first_combo_break;
     config.settings.service = options.service;
-    let layout = resolve(config.hud_layouts.as_ref(), &options.hud_layout);
+    let store = config
+        .hud_layouts
+        .as_ref()
+        .map(|store| store.with_skin(options.skin.clone()));
+    let mut layout = resolve(store.as_ref(), &options.hud_layout);
+    scale_hit_error_meters(&mut layout, f64::from(options.meter_scale));
     config.settings.hud_layout = layout.gameplay;
     config.settings.pause_layout = layout.pause;
     config.settings.hud_sprites = config
@@ -370,6 +380,8 @@ fn apply_options(config: &mut LoaderConfig, options: PlayOptions, sample_rate: u
         .as_ref()
         .and_then(|store| store.sprites_dir(&LayoutId::parse(&options.hud_layout)?));
     config.settings.game_scale = options.game_scale;
+    config.settings.scores.clone_from(&config.scores);
+    config.settings.scores_profile = options.rules;
     config.settings.snaking = options.snaking();
     config.settings.hit_lighting = options.hit_lighting;
     config.settings.combo_bursts = options.combo_bursts;
@@ -509,6 +521,7 @@ pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTras
                     }) = request_rx.pop()
                 {
                     idle = false;
+                    let rules = options.rules;
                     apply_options(&mut config, options, sample_rate);
                     // The generation first: a switch while laying out shows next time.
                     let current = config.localizer.generation();
@@ -523,7 +536,16 @@ pub fn spawn(mut config: LoaderConfig) -> std::io::Result<(LoaderLink, SceneTras
                         Arc::clone(&config.registry),
                         &hud_labels,
                     )
-                    .map(Box::new)
+                    .map(|mut prepared| {
+                        if prepared.shows_pp {
+                            prepared.live_pp = crate::play::live_pp::spawn(
+                                prepared.beatmap_bytes.clone(),
+                                prepared.mods.clone(),
+                                rules,
+                            );
+                        }
+                        Box::new(prepared)
+                    })
                     .inspect_err(|e| tracing::warn!("{e}"));
                     // A slot was free and this thread is the only producer.
                     let _ = result_tx.push(LoadResult { id, result });
@@ -619,6 +641,8 @@ mod tests {
             cursor_scheme: slam_ui::theme::ColourScheme::default(),
             positional_hitsounds_level: 0.2,
             hud_layout: "builtin:stable".into(),
+            meter_scale: 1.0,
+            rules: slam_osu::RulesProfile::Lazer,
             game_scale: 1.0,
             skin: None,
             skin_profile: None,
@@ -655,6 +679,39 @@ mod tests {
             assert!(Instant::now() < deadline, "the loader did not answer");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn the_skins_own_layout_follows_the_skin() {
+        let root = std::env::temp_dir().join(format!("slam-loader-hud-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let skin = |name: &str, x: f32| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let json = format!(
+                r#"{{"Version":1,"DrawableInfo":{{"osu":[],"global":[
+                {{"Type":"osu.Game.Screens.Play.HUD.BPMCounter","Position":{{"x":{x},"y":0}}}}]}}}}"#
+            );
+            std::fs::write(dir.join("MainHUDComponents.json"), json).unwrap();
+            dir
+        };
+        let (a, b) = (skin("a", 16.0), skin("b", 32.0));
+        let mut config = config();
+        config.hud_layouts = Some(crate::hud_layouts::LayoutStore::new(root.join("layouts")));
+        let mut x_with = |skin: Option<PathBuf>| {
+            let options = PlayOptions {
+                hud_layout: "builtin:skin".into(),
+                skin,
+                ..options()
+            };
+            apply_options(&mut config, options, 48_000);
+            config.settings.hud_layout[0].position[0]
+        };
+        assert_eq!(x_with(Some(a)), 10.0);
+        assert_eq!(x_with(Some(b)), 20.0);
+        // The default skin has no layout of its own: the stable one.
+        assert_eq!(x_with(None), 0.0);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

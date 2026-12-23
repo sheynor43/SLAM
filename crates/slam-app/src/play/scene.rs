@@ -14,6 +14,7 @@ use slam_play::cursor::{CursorScale, CursorView, MAX_CURSOR_SPRITES};
 use slam_play::fail::FailFrame;
 use slam_play::gameplay_sounds::DEFAULT_POSITIONAL_LEVEL;
 use slam_play::hud::OFFSET_PLACEHOLDER;
+use slam_play::hud_info::{ATTRIBUTES, BeatmapTexts};
 use slam_play::judgements::JudgementView;
 use slam_play::resume::MAX_TARGET_SPRITES;
 use slam_play::slider_body::Snaking;
@@ -55,8 +56,8 @@ pub(crate) const CHANNELS: u16 = 2;
 /// Sprites of one frame: every live circle's pieces, numbers and approach circle (a ring
 /// of `RING_QUADS` quads), slider ticks (up to `MAX_LIVE_NESTED`) and repeats, and judgement
 /// popups: up to `MAX_POPUPS`, of 150 particles and three sprites each. The worst case is
-/// about 28k with the rings; past the capacity the batch would allocate in the frame.
-const MAX_SPRITES: usize = 40960;
+/// about 28k with the rings, and the HUD's own maximum about 9k; past the capacity the batch would allocate in the frame.
+const MAX_SPRITES: usize = 49152;
 const _: () = assert!(slam_play::hud::MAX_HUD_SHAPES < MAX_SPRITES / 4);
 /// Room in the texture loader's queue for every texture of a play at once: a skin with
 /// nearly every element requests about 260, and a full queue fails the preparation if the
@@ -99,6 +100,10 @@ pub struct PlaySettings {
     pub hud_layout: Vec<LayoutElement>,
     /// The pause and fail menus' section of the active HUD layout (ADR-0199).
     pub pause_layout: Vec<LayoutElement>,
+    /// Where the local scores are, for the table of them; `None` shows the play's own alone.
+    pub scores: Option<PathBuf>,
+    /// The profile whose scores they are.
+    pub scores_profile: slam_osu::RulesProfile,
     /// The active layout's `sprites/` folder; `None` for built-in layouts (ADR-0196).
     pub hud_sprites: Option<PathBuf>,
     /// The in-game interface scale the HUD's elements take (ADR-0118).
@@ -148,6 +153,8 @@ impl Default for PlaySettings {
             dim: BackgroundSettings::default().dim_level,
             gamma: 1.0,
             hud_layout: Builtin::Stable.layout().gameplay,
+            scores: None,
+            scores_profile: slam_osu::RulesProfile::default(),
             pause_layout: Builtin::Stable.layout().pause,
             hud_sprites: None,
             game_scale: 1.0,
@@ -186,9 +193,68 @@ pub(crate) struct Loaded {
     /// Original map bytes, kept with the play for post-attempt performance calculation.
     pub beatmap_bytes: Vec<u8>,
     pub song_details: String,
+    /// The values of the HUD's beatmap texts (ADR-0252).
+    pub attributes: [String; ATTRIBUTES],
 }
 
-pub(crate) fn load(map: &Path, settings: &PlaySettings) -> Result<Loaded, String> {
+/// The values of lazer's `BeatmapAttribute` for the beatmap `file` of `bytes` played with
+/// `mods`. The star rating and the most pp take a calculation: only with `rating`.
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/Components/BeatmapAttributeText.cs (getValueString)
+fn beatmap_attributes(
+    metadata: &slam_formats::osu::Metadata,
+    beatmap: &Beatmap,
+    mods: &ModSet,
+    bytes: &[u8],
+    rating: bool,
+) -> [String; ATTRIBUTES] {
+    use slam_osu::statistics as stats;
+    let rate = mods.rate().rate;
+    let difficulty = stats::adjusted_display_difficulty(beatmap.difficulty_without_mods, mods);
+    // `0.##`.
+    let short = |v: f32| {
+        // .NET rounds a float's 7 significant digits, halves away from zero.
+        let digits: f64 = format!("{v:.6e}").parse().unwrap_or_default();
+        let text = format!(
+            "{:.2}",
+            slam_play::hud_info::round_shown(digits * 100.0) / 100.0
+        );
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    };
+    // `Math.Round(ms).ToFormattedDuration()`.
+    let ms = (stats::playable_length(&beatmap.hit_objects) / rate).round_ties_even();
+    let seconds = (ms / 1000.0) as u64;
+    let length = match seconds / 3600 {
+        0 => format!("{:02}:{:02}", seconds / 60, seconds % 60),
+        hours => format!("{hours:02}:{:02}:{:02}", seconds / 60 % 60, seconds % 60),
+    };
+    let bpm = 60_000.0 / stats::most_common_beat_length(beatmap);
+    let rating = rating.then(|| {
+        slam_osu::stars::rating_from_bytes(bytes, &slam_osu::stars::RatingMods::of(mods))
+            .inspect_err(|e| tracing::warn!("hud: star rating: {e}"))
+            .ok()
+    });
+    let (stars, pp) = rating.flatten().map_or((0.0, 0.0), |r| (r.stars, r.pp));
+    [
+        short(difficulty.circle_size),
+        short(difficulty.drain_rate),
+        short(difficulty.overall_difficulty),
+        short(difficulty.approach_rate),
+        // Never rounded up to the next whole star.
+        format!("{:.2}", (f64::from(stars) * 100.0).floor() / 100.0),
+        metadata.title.clone(),
+        metadata.artist.clone(),
+        metadata.version.clone(),
+        metadata.creator.clone(),
+        length,
+        // Not known here.
+        String::new(),
+        stats::round_bpm(bpm, rate).to_string(),
+        metadata.source.clone(),
+        format!("{:.0}", pp.round()),
+    ]
+}
+
+pub(crate) fn load(map: &Path, settings: &PlaySettings, rating: bool) -> Result<Loaded, String> {
     let bytes = std::fs::read(map).map_err(|e| format!("{}: {e}", map.display()))?;
     let file = slam_formats::osu::decode(&bytes)
         .map_err(|e| format!("{}: {e}", map.display()))?
@@ -214,9 +280,17 @@ pub(crate) fn load(map: &Path, settings: &PlaySettings) -> Result<Loaded, String
             song_details.push_str(m.acronym());
         }
     }
+    let metadata = file.metadata.clone();
     let beatmap = mods
         .playable_beatmap(file)
         .map_err(|e| format!("{}: {e}", map.display()))?;
+    let attributes = beatmap_attributes(
+        &metadata,
+        &beatmap,
+        &mods,
+        &bytes,
+        rating || slam_play::hud_info::needs_rating(&settings.hud_layout),
+    );
     let beatmap_skin = Skin::load_beatmap(dir, &bytes).map_err(|e| format!("beatmap skin: {e}"))?;
     let default_dir = crate::default_skin::dir()?;
     let default = Skin::load_default(&default_dir)
@@ -242,6 +316,7 @@ pub(crate) fn load(map: &Path, settings: &PlaySettings) -> Result<Loaded, String
         beatmap_hash: crate::replays::md5_hex(&bytes),
         beatmap_bytes: bytes,
         song_details,
+        attributes,
     })
 }
 
@@ -258,6 +333,10 @@ pub struct Prepared {
     /// MD5 of the beatmap file, lowercase hex.
     pub beatmap_hash: String,
     pub beatmap_bytes: Vec<u8>,
+    /// Whether the HUD shows the pp of the play.
+    pub shows_pp: bool,
+    /// Its calculator ([`super::live_pp`]), which the loader starts.
+    pub live_pp: Option<Box<dyn slam_play::LivePp>>,
 }
 
 /// The HUD's texts in the language of `localizer`.
@@ -274,6 +353,22 @@ pub fn hud_labels(localizer: &Localizer) -> HudLabels {
         offset_zero: text("play-offset"),
         offset_earlier: text("play-offset-earlier"),
         offset_later: text("play-offset-later"),
+        attributes: [
+            text("hud-attribute-circle-size"),
+            text("hud-attribute-hp-drain"),
+            text("hud-attribute-accuracy"),
+            text("hud-attribute-approach-rate"),
+            text("hud-attribute-star-rating"),
+            text("hud-attribute-title"),
+            text("hud-attribute-artist"),
+            text("hud-attribute-difficulty"),
+            text("hud-attribute-creator"),
+            text("hud-attribute-length"),
+            text("hud-attribute-status"),
+            text("hud-attribute-bpm"),
+            text("hud-attribute-source"),
+            text("hud-attribute-max-pp"),
+        ],
         menu: MenuLabels {
             paused: text("play-menu-paused"),
             failed: text("play-menu-failed"),
@@ -324,6 +419,24 @@ fn hud_layers(
     let mut layers = slam_play::session::HudLayers::default();
     let mut tried: Vec<&ComponentKind> = Vec::new();
     for element in layout {
+        layers.circle_digits |= slam_play::hud::takes_circle_digits(element);
+        if slam_play::hud::is_sprite(&element.component) {
+            let name = element.properties.get(slam_play::hud::SPRITE_NAME);
+            let name = name.and_then(|v| v.as_str()).unwrap_or_default();
+            let own = element
+                .sprite
+                .as_ref()
+                .zip(sprites)
+                .and_then(|(folder, root)| {
+                    let dir = root.join(folder);
+                    slam_skin::Skin::load(&dir)
+                        .inspect_err(|e| tracing::warn!("hud: image folder {}: {e}", dir.display()))
+                        .ok()
+                });
+            let own = own.map(|skin| skin.with_image_check(check.clone()));
+            layers.add_sprite(name.to_owned(), own);
+            continue;
+        }
         let Some(name) = &element.sprite else {
             continue;
         };
@@ -354,6 +467,196 @@ fn hud_layers(
     layers
 }
 
+/// The saved scores of the beatmap `hash` for the table of them. Read even if the layout has
+/// none: the editor's maker may be given one later.
+fn board_scores(settings: &PlaySettings, hash: &str) -> Vec<slam_play::hud_info::BoardScore> {
+    let Some(dir) = &settings.scores else {
+        return Vec::new();
+    };
+    // One more tells the table that there are others.
+    let count = slam_play::hud_info::MAX_BOARD_SCORES + 1;
+    crate::scores::load_top(dir, hash, count, settings.scores_profile)
+        .into_iter()
+        .map(|r| slam_play::hud_info::BoardScore {
+            player: r.player,
+            score: r.total_score,
+            accuracy: r.accuracy,
+            max_combo: r.max_combo,
+        })
+        .collect()
+}
+
+/// `mods` as the HUD shows them.
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/OsuColour.cs (ForModType)
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModRateAdjust.cs (ExtendedIconInformation)
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDifficultyAdjust.cs (ExtendedIconInformation)
+fn hud_mods(mods: &ModSet) -> Vec<slam_play::hud_info::HudMod> {
+    use slam_osu::mods::{GameplayMod, Mod, ModType};
+    mods.ordered()
+        .map(|m| {
+            let [r, g, b] = match m.mod_type() {
+                ModType::DifficultyReduction => [0xb2, 0xff, 0x66],
+                ModType::DifficultyIncrease => [0xff, 0x66, 0x66],
+                ModType::Conversion => [0x8c, 0x66, 0xff],
+                ModType::Automation => [0x66, 0xcc, 0xff],
+                ModType::Fun => [0xff, 0x66, 0xab],
+                ModType::System => [0xff, 0xcc, 0x22],
+            }
+            .map(|c: u8| f32::from(c) / 255.0);
+            let extended = match m {
+                Mod::DifficultyAdjust(d) => {
+                    let mut set = [
+                        ("CS", d.circle_size),
+                        ("AR", d.approach_rate),
+                        ("OD", d.overall_difficulty),
+                        ("HP", d.drain_rate),
+                    ]
+                    .into_iter()
+                    .filter_map(|(name, value)| Some((name, value?)));
+                    match (set.next(), set.next()) {
+                        (Some((name, value)), None) => format!("{name}{value}"),
+                        _ => String::new(),
+                    }
+                }
+                _ => match (m.rate(), Mod::from_acronym(m.acronym()).rate()) {
+                    (Some(rate), default) if default.map(|d| d.rate) != Some(rate.rate) => {
+                        format!("{:.2}x", rate.rate)
+                    }
+                    _ => String::new(),
+                },
+            };
+            slam_play::hud_info::HudMod {
+                acronym: m.acronym().to_owned(),
+                colour: Color::rgb(r, g, b),
+                extended,
+            }
+        })
+        .collect()
+}
+
+/// The HUD of one layout for a play's scene: [`PlayScene::swap_hud`] puts it in place of
+/// another, so a preview changes layouts without a new scene (ADR-0252).
+pub struct HudPart {
+    hud: HudView,
+    /// The layout's skip button as drawn, for clicks on the update side (ADR-0141).
+    skip_element: Option<LayoutElement>,
+    /// The layout's own sprites with their loader; `None` draws the scene's skin.
+    sprites: Option<OwnSprites>,
+}
+
+struct OwnSprites {
+    requests: TextureRequests,
+    uploads: TextureUploads,
+    sprites: slam_play::session::HudSprites,
+}
+
+impl HudPart {
+    /// Destroys the textures its own sprites took in `gpu`, the resources of the scene it
+    /// was drawn on. Before it is dropped, off the scene.
+    pub fn release<D: Device>(&self, gpu: &mut SceneGpu<D>, device: &mut D) {
+        if let Some(own) = &self.sprites {
+            own.uploads.destroy(device, &mut gpu.textures);
+        }
+    }
+}
+
+/// Makes the [`HudPart`]s of a beatmap and skin, off the hot paths.
+pub struct HudMaker {
+    registry: Arc<FontRegistry>,
+    skins: SkinChain,
+    windows: slam_osu::hit_windows::HitWindows,
+    meter_hiding: slam_play::hit_error::SpinnerHiding,
+    song_progress: slam_play::song_progress::SongProgress,
+    beatmap: BeatmapTexts,
+    key_overlay: Option<slam_play::key_overlay::KeyStyle>,
+    interface_scale: f32,
+    animations: bool,
+    config: TextureLoaderConfig,
+}
+
+impl HudMaker {
+    /// The view of `layout`, and its skip button.
+    fn view(
+        &self,
+        layout: &[LayoutElement],
+        labels: &HudLabels,
+    ) -> (HudView, Option<LayoutElement>) {
+        // Each element grows about its anchor (ADR-0118).
+        let layout: Vec<LayoutElement> = layout
+            .iter()
+            .map(|element| element.scaled_by(self.interface_scale))
+            .collect();
+        let hud = HudView::new(
+            Arc::clone(&self.registry),
+            labels,
+            HudSetup {
+                layout: &layout,
+                windows: &self.windows,
+                meter_hiding: &self.meter_hiding,
+                song_progress: self.song_progress,
+                key_overlay: self.key_overlay,
+                beatmap: &self.beatmap,
+                interface_scale: self.interface_scale,
+                animations: self.animations,
+            },
+        );
+        let skip = layout
+            .into_iter()
+            .find(|e| e.component == ComponentKind::SkipButton);
+        (hud, skip)
+    }
+
+    /// The HUD of `layout`, whose own sprites are in `sprites` (ADR-0196). A layout whose
+    /// sprites cannot be requested draws from the skin.
+    pub fn part(
+        &self,
+        layout: &[LayoutElement],
+        sprites: Option<&Path>,
+        labels: &HudLabels,
+    ) -> HudPart {
+        let (hud, skip_element) = self.view(layout, labels);
+        let sprites = layout
+            .iter()
+            .any(|e| {
+                e.sprite.is_some()
+                    || slam_play::hud::is_sprite(&e.component)
+                    || slam_play::hud::takes_circle_digits(e)
+            })
+            .then(|| self.own_sprites(layout, sprites))
+            .and_then(|own| {
+                own.inspect_err(|e| tracing::warn!("hud: own sprites: {e}"))
+                    .ok()
+            });
+        HudPart {
+            hud,
+            skip_element,
+            sprites,
+        }
+    }
+
+    fn own_sprites(
+        &self,
+        layout: &[LayoutElement],
+        sprites: Option<&Path>,
+    ) -> Result<OwnSprites, String> {
+        let limits = self.config.image_limits();
+        let layers = hud_layers(
+            layout,
+            sprites,
+            slam_play::session::skin_image_check(limits),
+        );
+        let (mut requests, uploads) = texture_loader(&self.config).map_err(|e| e.to_string())?;
+        let sprites =
+            slam_play::session::HudSprites::request(&self.skins, &layers, &mut requests, limits)
+                .map_err(|e| e.to_string())?;
+        Ok(OwnSprites {
+            requests,
+            uploads,
+            sprites,
+        })
+    }
+}
+
 /// Reads and builds a play of `map`: beatmap, skins, hitsounds, visuals, slider meshes, and
 /// a texture loader of its own that starts loading the play's images. Call it off the hot
 /// paths; `limits` are the draw device's.
@@ -364,11 +667,24 @@ pub fn prepare(
     registry: Arc<FontRegistry>,
     labels: &HudLabels,
 ) -> Result<Prepared, String> {
+    prepare_with_huds(map, settings, limits, registry, labels, false).map(|(play, _)| play)
+}
+
+/// [`prepare`], with the maker of other layouts' HUDs for its scene. `rating` calculates
+/// the star rating even when the settings' layout does not show it.
+pub fn prepare_with_huds(
+    map: &Path,
+    settings: &PlaySettings,
+    limits: Limits,
+    registry: Arc<FontRegistry>,
+    labels: &HudLabels,
+    rating: bool,
+) -> Result<(Prepared, HudMaker), String> {
     let config = TextureLoaderConfig {
         request_capacity: TEXTURE_REQUEST_CAPACITY,
         ..TextureLoaderConfig::new(limits)
     };
-    let mut loaded = load(map, settings)?;
+    let mut loaded = load(map, settings, rating)?;
     // Images that do not decode are missing to every lookup below (ADR-0110).
     // `beatmap_skin` itself only gives combo colours and samples.
     loaded
@@ -510,28 +826,30 @@ pub fn prepare(
     let mut menu = MenuView::new(Arc::clone(&registry), &labels.menu);
     menu.set_song_details(&loaded.song_details);
     let menu_glyphs = menu.max_glyphs();
-    // Each element grows about its anchor (ADR-0118).
-    let hud_layout: Vec<LayoutElement> = settings
-        .hud_layout
-        .iter()
-        .map(|element| element.scaled_by(settings.game_scale))
-        .collect();
     let break_countdown =
         slam_play::break_countdown::BreakCountdownView::new(Arc::clone(&registry));
-    let hud = HudView::new(
+    let maker = HudMaker {
         registry,
-        labels,
-        HudSetup {
-            layout: &hud_layout,
-            windows: &windows,
-            meter_hiding: &slam_play::hit_error::SpinnerHiding::new(beatmap),
-            song_progress: slam_play::song_progress::SongProgress::new(beatmap),
-            key_overlay: settings.key_overlay,
-            animations: settings.hud_animations,
+        windows,
+        meter_hiding: slam_play::hit_error::SpinnerHiding::new(beatmap),
+        song_progress: slam_play::song_progress::SongProgress::new(beatmap),
+        beatmap: BeatmapTexts {
+            labels: labels.attributes.clone(),
+            values: loaded.attributes,
+            mods: hud_mods(&loaded.mods),
+            player: crate::replays::PLAYER_NAME.to_owned(),
+            scores: board_scores(settings, &loaded.beatmap_hash),
+            watched: loaded.mods.get("AT").is_some(),
         },
-    );
+        key_overlay: settings.key_overlay,
+        interface_scale: settings.game_scale,
+        animations: settings.hud_animations,
+        skins: loaded.skins,
+        config,
+    };
+    let (hud, skip_element) = maker.view(&settings.hud_layout, labels);
     // The layout decides how much text the HUD draws.
-    let text = SpriteBatch::with_capacity(MAX_GLYPH_SPRITES.max(hud.max_glyphs()));
+    let text_room = MAX_GLYPH_SPRITES.max(hud.max_glyphs());
     let scene = PlayScene {
         requests,
         uploads,
@@ -553,7 +871,8 @@ pub fn prepare(
         bodies: SliderBodies::new(),
         meshes: SliderVisuals::meshes(beatmap),
         objects: beatmap.hit_objects.len(),
-        text,
+        text: SpriteBatch::with_capacity(text_room),
+        text_room,
         cursor: SpriteBatch::with_capacity(
             MAX_CURSOR_SPRITES
                 + MAX_TARGET_SPRITES
@@ -578,20 +897,19 @@ pub fn prepare(
         ),
         stats: PlayfieldStats::default(),
         break_countdown,
+        hud_textures: slam_play::hud::HudTextures::default(),
         service: settings.service,
         gamma: settings.gamma as f32,
         reveal: (1.0, 1.0),
         exit: 0.0,
-        skip_element: hud_layout
-            .iter()
-            .find(|e| e.component == ComponentKind::SkipButton)
-            .cloned(),
+        skip_element,
+        own_sprites: None,
         skip_style: settings.skip_style,
         menu_placement: slam_play::menu_overlay::MenuPlacement::from_section(
             &settings.pause_layout,
         ),
     };
-    Ok(Prepared {
+    let prepared = Prepared {
         audio: loaded.audio,
         sounds,
         scene,
@@ -600,7 +918,13 @@ pub fn prepare(
         mods: loaded.mods,
         beatmap_hash: loaded.beatmap_hash,
         beatmap_bytes: loaded.beatmap_bytes,
-    })
+        shows_pp: settings
+            .hud_layout
+            .iter()
+            .any(|e| e.component == ComponentKind::PpCounter),
+        live_pp: None,
+    };
+    Ok((prepared, maker))
 }
 
 /// The SLAM overlay blurs the actual composed gameplay scene, including slider bodies
@@ -693,9 +1017,16 @@ impl<D: Device> PauseBackdrop<D> {
         }
     }
 
-    /// Draws the target's picture on the surface, blurred by `radius` crossfaded by
+    /// Draws the target's picture on `surface` (`None`: the window's), blurred by `radius` crossfaded by
     /// `amount`, at `gamma` (ADR-0246).
-    fn composite(&mut self, device: &mut D, radius: f32, amount: f32, gamma: f32) {
+    fn composite(
+        &mut self,
+        device: &mut D,
+        surface: Option<&D::RenderTarget>,
+        radius: f32,
+        amount: f32,
+        gamma: f32,
+    ) {
         let Some(target) = &self.target else { return };
         let source = device.render_target_texture(target);
         let blurred = radius > 0.0
@@ -709,7 +1040,7 @@ impl<D: Device> PauseBackdrop<D> {
                     radius / 4.0,
                 )
                 .is_ok();
-        device.begin_pass(None, None);
+        device.begin_pass(surface, None);
         let softened = blurred
             .then(|| self.blur.result(device))
             .flatten()
@@ -790,6 +1121,8 @@ pub struct PlayScene {
     objects: usize,
     /// The HUD's text.
     text: SpriteBatch,
+    /// The quads `text` has room for.
+    text_room: usize,
     /// The cursor, on top of the HUD.
     cursor: SpriteBatch,
     /// SLAM's cursors, drawn over `cursor` with the cursor style `slam` (ADR-0124).
@@ -810,12 +1143,16 @@ pub struct PlayScene {
     stats: PlayfieldStats,
     /// The layout's skip button as drawn, for clicks on the update side (ADR-0141).
     skip_element: Option<LayoutElement>,
+    /// The sprites of a layout put in by [`PlayScene::swap_hud`]; `None`: `textures`' own.
+    own_sprites: Option<OwnSprites>,
     /// How the skip button looks, as set (ADR-0160).
     skip_style: slam_play::skip::SkipStyle,
     /// Where the layout puts the pause and fail menus' parts (ADR-0199).
     menu_placement: slam_play::menu_overlay::MenuPlacement,
     /// The time left in a break (ADR-0142).
     break_countdown: slam_play::break_countdown::BreakCountdownView,
+    /// The HUD's textures of the last draw, for [`PlayScene::drawn_hud`].
+    hud_textures: slam_play::hud::HudTextures,
     /// Which service elements the play shows (ADR-0142).
     service: slam_play::service::ServiceOptions,
     /// Gamma of the play's picture (ADR-0246), applied to it whole once it is drawn.
@@ -839,6 +1176,57 @@ impl PlayScene {
     /// The background starts at its dim, without the fade from white (ADR-0191).
     pub(crate) fn settle_background(&mut self) {
         self.background_view.settle();
+    }
+
+    /// The background shows whole at any time, without fades: the scene is drawn at times
+    /// that jump.
+    pub(crate) fn hold_background(&mut self) {
+        self.background_view.hold();
+    }
+
+    /// Loads `part`'s images and glyphs behind the HUD shown; whether they are all in.
+    pub fn warm_hud<D: Device>(
+        &mut self,
+        part: &mut HudPart,
+        r: &mut SceneGpu<D>,
+        device: &mut D,
+    ) -> bool {
+        let sprites = part.sprites.as_mut().is_none_or(|own| {
+            own.uploads.process(device, &mut r.textures);
+            own.requests.all_finished(&own.uploads)
+        });
+        let glyphs = part.hud.request_glyphs(&mut self.glyphs);
+        self.glyphs.process(device, &mut r.textures);
+        sprites && glyphs == 0
+    }
+
+    /// Takes the places of the elements of `layout`, the one the HUD was made of, at the
+    /// interface scale `factor` ([`HudView::place`]).
+    pub fn place_hud(&mut self, layout: &[LayoutElement], factor: f32) {
+        self.hud.place(layout, factor);
+    }
+
+    /// Where the HUD's elements were drawn last.
+    pub fn drawn_hud(&self) -> impl Iterator<Item = slam_play::hud::DrawnElement> + '_ {
+        self.hud.drawn(&self.hud_textures)
+    }
+
+    /// Swaps the HUD with `part`'s: the scene shows it from the next draw, and `part` keeps
+    /// the one before. Navigation: may grow the text batch.
+    pub fn swap_hud(&mut self, part: &mut HudPart) {
+        std::mem::swap(&mut self.hud, &mut part.hud);
+        std::mem::swap(&mut self.skip_element, &mut part.skip_element);
+        std::mem::swap(&mut self.own_sprites, &mut part.sprites);
+        self.hud.settle();
+        if self.hud.max_glyphs() > self.text_room {
+            self.text_room = self.hud.max_glyphs();
+            self.text = SpriteBatch::with_capacity(self.text_room);
+        }
+    }
+
+    /// Shows or hides the table of scores.
+    pub fn show_leaderboard(&mut self, show: bool) {
+        self.hud.show_leaderboard(show);
     }
 
     /// The HUD goes on from the play's state instead of animating in (ADR-0202).
@@ -945,20 +1333,146 @@ impl PlayScene {
         fps: Option<&FpsView>,
         over_layer: bool,
     ) {
+        self.draw_on(
+            r, device, None, size, now_ns, snapshot, pointer, fps, over_layer,
+        );
+    }
+
+    /// Draws the whole play, HUD included, into `target` of `size` pixels as it would fill
+    /// a window of that size, and targets the surface again: the HUD layouts' pictures
+    /// (ADR-0252).
+    pub fn draw_into<D: Device>(
+        &mut self,
+        r: &mut SceneGpu<D>,
+        device: &mut D,
+        target: &D::RenderTarget,
+        size: Extent,
+        now_ns: u64,
+        snapshot: &PlaySnapshot,
+    ) {
+        device.begin_pass(Some(target), Some(Color::BLACK));
+        self.draw_on(
+            r,
+            device,
+            Some(target),
+            size,
+            now_ns,
+            snapshot,
+            None,
+            None,
+            false,
+        );
+        device.begin_pass(None, None);
+    }
+
+    /// Takes the textures and glyphs that came in, and lays the HUD out for a window of
+    /// `size`.
+    fn resolve_hud<D: Device>(
+        &mut self,
+        r: &mut SceneGpu<D>,
+        device: &mut D,
+        size: Extent,
+        now_ns: u64,
+        snapshot: &PlaySnapshot,
+        skip: slam_play::skip::SkipStyle,
+    ) -> slam_play::session::FrameTextures {
         self.uploads.process(device, &mut r.textures);
         self.glyphs.process(device, &mut r.textures);
-        let textures = self.textures.resolve(&self.uploads);
-        let (width, height) = (size.width as f32, size.height as f32);
-        let layout = PlayfieldLayout::new(width, height);
+        let mut textures = self.textures.resolve(&self.uploads);
+        if let Some(own) = &mut self.own_sprites {
+            own.uploads.process(device, &mut r.textures);
+            own.sprites.resolve_into(&own.uploads, &mut textures);
+        }
+        self.hud_textures = textures.hud;
         // Resolve before any HUD drawing, including the first frame after a reskin.
-        self.hud.set_skip_style(self.skip_style());
+        self.hud.set_skip_style(skip);
         self.hud.update(
-            width,
-            height,
+            size.width as f32,
+            size.height as f32,
             &snapshot.hud,
             snapshot.offset_panel.offset_ms,
         );
         self.hud.animate(snapshot, now_ns);
+        textures
+    }
+
+    /// Lays the HUD out without drawing it, for [`PlayScene::drawn_hud`].
+    pub(crate) fn lay_out_hud<D: Device>(
+        &mut self,
+        r: &mut SceneGpu<D>,
+        device: &mut D,
+        size: Extent,
+        now_ns: u64,
+        snapshot: &PlaySnapshot,
+    ) {
+        let skip = slam_play::skip::SkipStyle::Skin;
+        self.resolve_hud(r, device, size, now_ns, snapshot, skip);
+    }
+
+    /// Draws the HUD and nothing else into `target`, over `clear` or what is there, and
+    /// targets the surface again.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_hud_alone<D: Device>(
+        &mut self,
+        r: &mut SceneGpu<D>,
+        device: &mut D,
+        target: &D::RenderTarget,
+        clear: Option<Color>,
+        size: Extent,
+        now_ns: u64,
+        snapshot: &PlaySnapshot,
+    ) {
+        // The other styles have a place of their own on the screen, whatever the element's.
+        let skip = slam_play::skip::SkipStyle::Skin;
+        let textures = self.resolve_hud(r, device, size, now_ns, snapshot, skip);
+        self.batch.clear();
+        self.text.clear();
+        self.hud.push_shapes(
+            &mut self.batch,
+            snapshot,
+            now_ns,
+            textures.white,
+            textures.meter.as_ref(),
+            &textures.hud,
+        );
+        self.hud.push_text(
+            &mut self.text,
+            snapshot,
+            now_ns,
+            &mut self.glyphs,
+            &textures.hud,
+        );
+        r.renderer.begin_frame();
+        r.text_renderer.begin_frame();
+        let gpu_textures = &r.textures;
+        let texture = |id| gpu_textures.get(id);
+        let projection = Projection::pixels(size);
+        device.begin_pass(Some(target), clear);
+        // A failed draw loses a picture of the list.
+        let _ = r.renderer.draw(device, &self.batch, &projection, texture);
+        let _ = r
+            .text_renderer
+            .draw(device, &self.text, &projection, texture);
+        device.begin_pass(None, None);
+    }
+
+    /// [`PlayScene::draw`] on `surface`: a target whose pass has begun, or the window's.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_on<D: Device>(
+        &mut self,
+        r: &mut SceneGpu<D>,
+        device: &mut D,
+        surface: Option<&D::RenderTarget>,
+        size: Extent,
+        now_ns: u64,
+        snapshot: &PlaySnapshot,
+        pointer: Option<[f32; 2]>,
+        fps: Option<&FpsView>,
+        over_layer: bool,
+    ) {
+        let textures = self.resolve_hud(r, device, size, now_ns, snapshot, self.skip_style());
+        let (width, height) = (size.width as f32, size.height as f32);
+        let layout = PlayfieldLayout::new(width, height);
         self.menu.update(width, height, &snapshot.menu);
         self.batch.clear();
         self.text.clear();
@@ -1183,12 +1697,19 @@ impl PlayScene {
         } else {
             0.0
         };
-        if let Some(backdrop) = &mut r.pause_backdrop {
-            backdrop.resize(device, size);
-        }
         // The play's picture goes through the backdrop's target when the pause blurs it or
         // when it takes a gamma (ADR-0246): the composite raises the finished picture.
         let graded = self.gamma != 1.0;
+        // Another target's size stays out of the backdrop unless it needs it: a resize
+        // makes targets again, and begins passes.
+        if let Some(backdrop) = &mut r.pause_backdrop
+            && (surface.is_none() || radius > 0.0 || graded)
+        {
+            backdrop.resize(device, size);
+            if surface.is_some() {
+                device.begin_pass(surface, None);
+            }
+        }
         let target = r.pause_backdrop.as_ref().and_then(|backdrop| {
             if radius > 0.0 || graded {
                 backdrop.target.as_ref()
@@ -1199,6 +1720,8 @@ impl PlayScene {
         if let Some(target) = target {
             device.begin_pass(Some(target), Some(Color::BLACK));
         }
+        let through = target.is_some();
+        let target = target.or(surface);
         self.stats = PlayfieldStats::default();
         // The playfield's sprites in parts, with the slider bodies between them.
         if let Ok(uploaded) = r.renderer.upload(device, &self.batch, &projection, texture) {
@@ -1268,10 +1791,8 @@ impl PlayScene {
                 .shape_renderer
                 .draw(device, &self.cursor_shapes, &projection, texture);
         }
-        if target.is_some()
-            && let Some(backdrop) = &mut r.pause_backdrop
-        {
-            backdrop.composite(device, radius, amount, self.gamma);
+        if through && let Some(backdrop) = &mut r.pause_backdrop {
+            backdrop.composite(device, surface, radius, amount, self.gamma);
         }
         if !self.menu_shapes.is_empty() {
             let _ = r
@@ -1412,7 +1933,7 @@ impl PlayScene {
     /// `play-skip` is lazer's.
     pub fn skip_style(&self) -> slam_play::skip::SkipStyle {
         use slam_play::skip::SkipStyle;
-        match (self.skip_style, self.textures.skip_size()) {
+        match (self.skip_style, self.skip_button().1) {
             (SkipStyle::Skin, None) => SkipStyle::Lazer,
             (style, _) => style,
         }
@@ -1421,7 +1942,11 @@ impl PlayScene {
     /// The skip button's layout element (with the game scale) and `play-skip` frame size,
     /// for [`slam_play::session::PlaySession::set_skip_button`] (ADR-0141).
     pub fn skip_button(&self) -> (Option<&LayoutElement>, Option<[f32; 2]>) {
-        (self.skip_element.as_ref(), self.textures.skip_size())
+        let size = match &self.own_sprites {
+            Some(own) => own.sprites.skip_size(),
+            None => self.textures.skip_size(),
+        };
+        (self.skip_element.as_ref(), size)
     }
 
     /// Uploads what has been decoded and asks for the HUD's and menu's glyphs, without
@@ -1429,6 +1954,9 @@ impl PlayScene {
     /// ([`PlayScene::loaded`], ADR-0202). Allocates only as uploads and glyphs come in.
     pub fn load<D: Device>(&mut self, r: &mut SceneGpu<D>, device: &mut D) {
         self.uploads.process(device, &mut r.textures);
+        if let Some(own) = &mut self.own_sprites {
+            own.uploads.process(device, &mut r.textures);
+        }
         self.hud.request_glyphs(&mut self.glyphs);
         self.menu.request_glyphs(&mut self.glyphs);
         self.glyphs.process(device, &mut r.textures);
@@ -1438,7 +1966,12 @@ impl PlayScene {
     /// is ready: the next frame draws everything the scene has. For screenshots; walks the
     /// handles and glyphs.
     pub fn loaded(&self) -> bool {
-        self.requests.all_finished(&self.uploads) && self.glyphs.all_ready()
+        self.requests.all_finished(&self.uploads)
+            && self
+                .own_sprites
+                .as_ref()
+                .is_none_or(|own| own.requests.all_finished(&own.uploads))
+            && self.glyphs.all_ready()
     }
 
     /// What the last [`PlayScene::draw`] drew of the playfield batch.
@@ -1505,6 +2038,39 @@ mod tests {
             sprite: sprite.map(str::to_owned),
             ..LayoutElement::new(kind, Anchor::TopLeft, [0.0, 0.0])
         }
+    }
+
+    #[test]
+    fn the_table_of_scores_takes_those_of_the_profile() {
+        let dir = std::env::temp_dir().join(format!("slam-board-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let hash = "0123456789abcdef0123456789abcdef";
+        let record = |score: i64, rules: &str| {
+            serde_json::json!({
+                "date": 1, "total_score": score, "accuracy": 0.5, "max_combo": 7, "rank": "A",
+                "mods": [], "statistics": {}, "player": "p", "replay": null, "rules": rules,
+            })
+        };
+        let lazer = slam_osu::RulesProfile::Lazer.name();
+        let stable = slam_osu::RulesProfile::Stable.name();
+        let scores = [record(10, lazer), record(30, stable), record(20, lazer)];
+        let file = serde_json::json!({"version": crate::scores::VERSION, "scores": scores});
+        std::fs::write(dir.join(format!("{hash}.json")), file.to_string()).unwrap();
+        let mut settings = PlaySettings::default();
+        assert!(board_scores(&settings, hash).is_empty());
+        settings.scores = Some(dir.clone());
+        settings.scores_profile = slam_osu::RulesProfile::Lazer;
+        let found = board_scores(&settings, hash);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found.iter().map(|s| s.score).collect::<Vec<_>>(), [20, 10]);
+        assert_eq!(
+            (
+                found[0].player.as_str(),
+                found[0].accuracy,
+                found[0].max_combo
+            ),
+            ("p", 0.5, 7)
+        );
     }
 
     #[test]

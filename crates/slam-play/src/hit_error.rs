@@ -25,7 +25,9 @@ use slam_render::image::Image;
 use slam_render::sprite::{Affine, Sprite, SpriteBatch};
 use slam_render::{Blend, Color};
 
+use crate::aim_error::{AimErrorRing, AimErrorView, AimLook, MAX_AIM_METER_SPRITES};
 use crate::circles::{Easing, value_at};
+use crate::colour_hit_error::{ColourErrorView, ColourLook, JudgedRing, MAX_DOTS};
 use crate::legacy_hit_error::{LegacyHitErrorView, MAX_LEGACY_METER_SPRITES};
 use crate::ring::EventRing;
 
@@ -68,6 +70,11 @@ impl HitErrorTargets {
         }
     }
 
+    /// Whether `judgement` is a circle's or a slider head's.
+    pub fn has_windows(&self, judgement: &Judgement) -> bool {
+        self.targets.offset(judgement).is_some()
+    }
+
     /// What the meter shows of `judgement`, if anything.
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/HitErrorMeters/BarHitErrorMeter.cs (OnNewJudgement)
     pub fn error(&self, judgement: &Judgement) -> Option<HitError> {
@@ -93,6 +100,10 @@ pub enum HitErrorStyle {
     Legacy,
     /// Lazer's `BarHitErrorMeter`: [`HitErrorView`].
     Bar,
+    /// Lazer's `AimErrorMeter`: [`AimErrorView`].
+    Aim,
+    /// Lazer's `ColourHitErrorMeter`: [`ColourErrorView`].
+    Colour,
 }
 
 /// The meter of a play in its style.
@@ -100,6 +111,8 @@ pub enum HitErrorStyle {
 pub enum HitErrorMeter {
     Legacy(Box<LegacyHitErrorView>),
     Bar(Box<HitErrorView>),
+    Aim(Box<AimErrorView>),
+    Colour(Box<ColourErrorView>),
 }
 
 impl HitErrorMeter {
@@ -110,6 +123,12 @@ impl HitErrorMeter {
                 HitErrorMeter::Legacy(Box::new(LegacyHitErrorView::new(windows)))
             }
             HitErrorStyle::Bar => HitErrorMeter::Bar(Box::new(HitErrorView::new(windows))),
+            HitErrorStyle::Aim => {
+                HitErrorMeter::Aim(Box::new(AimErrorView::new(AimLook::default())))
+            }
+            HitErrorStyle::Colour => {
+                HitErrorMeter::Colour(Box::new(ColourErrorView::new(ColourLook::default())))
+            }
         }
     }
 
@@ -118,6 +137,8 @@ impl HitErrorMeter {
         match self {
             HitErrorMeter::Legacy(view) => view.size(scale),
             HitErrorMeter::Bar(_) => HitErrorView::size(scale),
+            HitErrorMeter::Aim(_) => AimErrorView::size(scale),
+            HitErrorMeter::Colour(view) => view.size(scale),
         }
     }
 
@@ -125,6 +146,8 @@ impl HitErrorMeter {
         match self {
             HitErrorMeter::Legacy(_) => HitErrorStyle::Legacy,
             HitErrorMeter::Bar(_) => HitErrorStyle::Bar,
+            HitErrorMeter::Aim(_) => HitErrorStyle::Aim,
+            HitErrorMeter::Colour(_) => HitErrorStyle::Colour,
         }
     }
 
@@ -133,24 +156,52 @@ impl HitErrorMeter {
         match self {
             HitErrorMeter::Legacy(view) => view.clear(),
             HitErrorMeter::Bar(view) => view.clear(),
+            HitErrorMeter::Aim(view) => view.clear(),
+            HitErrorMeter::Colour(view) => view.clear(),
         }
     }
 
-    /// Takes the new judgements of `ring` and drops what expired by game `time`.
-    pub fn update(&mut self, ring: &HitErrorRing, restarts: u32, time: f64) {
+    /// Takes the new judgements of `ring`, `aim` or `judged`, whichever it shows, and drops what expired by game `time`.
+    pub fn update(
+        &mut self,
+        ring: &HitErrorRing,
+        aim: &AimErrorRing,
+        judged: &JudgedRing,
+        restarts: u32,
+        time: f64,
+    ) {
         match self {
             HitErrorMeter::Legacy(view) => view.update(ring, restarts, time),
             HitErrorMeter::Bar(view) => view.update(ring, restarts, time),
+            HitErrorMeter::Aim(view) => view.update(aim, restarts, time),
+            HitErrorMeter::Colour(view) => view.update(judged, restarts, time),
         }
     }
 
     /// Writes the meter at game `time` in its box ([`HitErrorMeter::size`]) with the top-left
     /// corner at (0, 0), at `scale` window pixels per lazer HUD pixel. Allocation-free once
     /// `batch` has room for [`MAX_HIT_ERROR_SPRITES`].
-    pub fn push(&self, batch: &mut SpriteBatch, scale: f32, time: f64, textures: &MeterTextures) {
+    ///
+    /// `map` takes the box to the window after: the element's own scale and turn.
+    pub fn push(
+        &self,
+        batch: &mut SpriteBatch,
+        scale: f32,
+        map: &Affine,
+        time: f64,
+        textures: &MeterTextures,
+    ) {
         match self {
             HitErrorMeter::Legacy(view) => view.push(batch, scale, time, textures),
-            HitErrorMeter::Bar(view) => view.push(batch, scale, time, textures),
+            HitErrorMeter::Bar(view) => {
+                // The map to the window only turns and scales.
+                // Lazer's edges take the mean of the two axes (`sh_Masking.h`).
+                let shrunk = |x: f32, y: f32| x.hypot(y).max(1e-3).recip();
+                let pixel = (shrunk(map.a, map.b) + shrunk(map.c, map.d)) / 2.0;
+                view.push(batch, scale, pixel, time, textures);
+            }
+            HitErrorMeter::Aim(view) => view.push(batch, scale, map, time, textures),
+            HitErrorMeter::Colour(view) => view.push(batch, scale, time, textures),
         }
     }
 }
@@ -233,6 +284,8 @@ pub const MAX_HIT_ERROR_SPRITES: usize = if MAX_METER_SPRITES > MAX_LEGACY_METER
 } else {
     MAX_LEGACY_METER_SPRITES
 };
+const _: () = assert!(MAX_AIM_METER_SPRITES <= MAX_HIT_ERROR_SPRITES);
+const _: () = assert!(MAX_DOTS <= MAX_HIT_ERROR_SPRITES);
 
 /// The most judgement lines alive at once; beyond it the oldest goes.
 pub const MAX_LINES: usize = 128;
@@ -242,6 +295,8 @@ const JUDGEMENT_LINE_WIDTH: f32 = 14.0;
 const JUDGEMENT_LINE_THICKNESS: f32 = 4.0;
 const MAX_CONCURRENT_JUDGEMENTS: usize = 50;
 const CENTRE_MARKER_SIZE: f32 = 8.0;
+/// The colour left around the front of the centre line.
+const CENTRE_LINE_BORDER: f32 = 1.5;
 const BAR_HEIGHT: f32 = 200.0;
 const BAR_WIDTH: f32 = 2.0;
 const CHEVRON_SIZE: f32 = 8.0;
@@ -260,7 +315,7 @@ const METER_WIDTH: f32 = CHEVRON_SIZE + JUDGEMENT_LINE_WIDTH;
 /// Lazer's HUD pixels per 640x480 screen unit: lazer lays its HUD out in 1024x768.
 pub const LAZER_PIXELS_PER_UNIT: f32 = 1024.0 / 640.0;
 
-const fn hex(rgb: u32) -> Color {
+pub(crate) const fn hex(rgb: u32) -> Color {
     Color::rgb(
         ((rgb >> 16) & 0xff) as f32 / 255.0,
         ((rgb >> 8) & 0xff) as f32 / 255.0,
@@ -443,11 +498,44 @@ pub struct MeterTextures {
     /// A white triangle pointing down, from
     /// [`triangle_image`](crate::legacy_hit_error::triangle_image).
     pub triangle: AtlasRegion,
+    /// The aim meter's border, from [`outline_image`](crate::aim_error::outline_image).
+    pub outline: AtlasRegion,
+}
+
+/// What marks the middle of the bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CentreMarker {
+    None,
+    #[default]
+    Circle,
+    Line,
+}
+
+/// The player's choices for the bar meter (lazer's settings of it).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BarLook {
+    pub line_thickness: f32,
+    pub colour_bar: bool,
+    /// The arrow at the moving average.
+    pub average: bool,
+    pub centre: CentreMarker,
+}
+
+impl Default for BarLook {
+    fn default() -> Self {
+        BarLook {
+            line_thickness: JUDGEMENT_LINE_THICKNESS,
+            colour_bar: true,
+            average: true,
+            centre: CentreMarker::default(),
+        }
+    }
 }
 
 /// The meter of a play on the draw side.
 #[derive(Debug, Clone)]
 pub struct HitErrorView {
+    look: BarLook,
     /// The colour zones from the outside in: Meh, Ok, Great with their windows.
     windows: [(HitResult, f64); 3],
     max_window: f64,
@@ -471,6 +559,7 @@ impl HitErrorView {
         let windows = [HitResult::Meh, HitResult::Ok, HitResult::Great]
             .map(|result| (result, windows.window_for(result)));
         HitErrorView {
+            look: BarLook::default(),
             windows,
             max_window: windows[0].1.max(1.0),
             lines: [JudgementLine::EMPTY; MAX_LINES],
@@ -481,6 +570,11 @@ impl HitErrorView {
             floating_average: 0.0,
             arrow: ArrowMove::CENTRE,
         }
+    }
+
+    /// The same meter with `look`.
+    pub fn with_look(self, look: BarLook) -> Self {
+        HitErrorView { look, ..self }
     }
 
     /// The meter's box in window pixels at `scale` window pixels per lazer HUD pixel:
@@ -584,9 +678,16 @@ impl HitErrorView {
     /// corner at (0, 0), at `scale` window pixels per lazer HUD pixel. Allocation-free once
     /// `batch` has room for [`MAX_METER_SPRITES`].
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/HitErrorMeters/BarHitErrorMeter.cs (load, createColourBars, recreateCentreMarker)
-    pub fn push(&self, batch: &mut SpriteBatch, scale: f32, time: f64, textures: &MeterTextures) {
+    pub fn push(
+        &self,
+        batch: &mut SpriteBatch,
+        scale: f32,
+        pixel: f32,
+        time: f64,
+        textures: &MeterTextures,
+    ) {
         let first = batch.len();
-        self.push_turned(batch, Placement { scale }, time, textures);
+        self.push_turned(batch, Placement { scale }, pixel, time, textures);
         // Drawn with the bar running left to right (the gradient image fades along u);
         // swapping the axes stands it up as lazer's.
         let transpose = Affine {
@@ -604,12 +705,14 @@ impl HitErrorView {
         &self,
         batch: &mut SpriteBatch,
         place: Placement,
+        pixel: f32,
         time: f64,
         textures: &MeterTextures,
     ) {
         let mut draw = Draw {
             batch,
             place,
+            pixel,
             textures,
         };
         // The colour axis' centre line, in the meter's (vertical) units.
@@ -617,9 +720,21 @@ impl HitErrorView {
         let middle = BAR_HEIGHT / 2.0;
         let great = colour_for(self.windows[2].0);
 
-        draw.disc([axis, middle], [CENTRE_MARKER_SIZE; 2], great, Blend::Alpha);
+        let line = [JUDGEMENT_LINE_WIDTH, CENTRE_MARKER_SIZE / 3.0];
+        match self.look.centre {
+            CentreMarker::None => {}
+            CentreMarker::Circle => {
+                draw.disc([axis, middle], [CENTRE_MARKER_SIZE; 2], great, Blend::Alpha);
+            }
+            CentreMarker::Line => draw.rect([axis, middle], line, great),
+        }
         // The early bars grow up from the middle, the late ones down.
-        for direction in [-1.0, 1.0] {
+        let sides: &[f32] = if self.look.colour_bar {
+            &[-1.0, 1.0]
+        } else {
+            &[]
+        };
+        for &direction in sides {
             for (i, &(result, window)) in self.windows.iter().enumerate() {
                 let colour = colour_for(result);
                 let length = (window / self.max_window) as f32 * middle;
@@ -651,25 +766,36 @@ impl HitErrorView {
             let colour = colour_for(line.result);
             draw.capsule(
                 [axis, line.position * BAR_HEIGHT],
-                [JUDGEMENT_LINE_WIDTH * pose.width, JUDGEMENT_LINE_THICKNESS],
+                [JUDGEMENT_LINE_WIDTH * pose.width, self.look.line_thickness],
                 Color {
                     a: colour.a * pose.alpha,
                     ..colour
                 },
             );
         }
-        draw.disc(
-            [axis, middle],
-            [CENTRE_MARKER_SIZE / 2.0; 2],
-            darken(great, 0.3),
-            Blend::Alpha,
-        );
-        draw.chevron([CHEVRON_SIZE / 2.0, self.arrow.at(time) * BAR_HEIGHT]);
+        let front = darken(great, 0.3);
+        match self.look.centre {
+            CentreMarker::None => {}
+            CentreMarker::Circle => draw.disc(
+                [axis, middle],
+                [CENTRE_MARKER_SIZE / 2.0; 2],
+                front,
+                Blend::Alpha,
+            ),
+            CentreMarker::Line => draw.rect(
+                [axis, middle],
+                line.map(|side| side - CENTRE_LINE_BORDER),
+                front,
+            ),
+        }
+        if self.look.average {
+            draw.chevron([CHEVRON_SIZE / 2.0, self.arrow.at(time) * BAR_HEIGHT]);
+        }
     }
 }
 
 /// The most sprites [`HitErrorView::push`] writes.
-pub const MAX_METER_SPRITES: usize = 2 + 2 * 4 + 3 * MAX_LINES + 2;
+pub const MAX_METER_SPRITES: usize = 2 + 2 * 4 + 5 * MAX_LINES + 2;
 
 /// How the meter's own units (lazer's vertical meter: x across, y along the bar from the
 /// early end) land in pixels before [`HitErrorView::push`] stands them up: turned so that y
@@ -696,6 +822,7 @@ impl Placement {
 struct Draw<'a> {
     batch: &'a mut SpriteBatch,
     place: Placement,
+    pixel: f32,
     textures: &'a MeterTextures,
 }
 
@@ -725,6 +852,12 @@ impl Draw<'_> {
         let disc = self.textures.disc;
         let (centre, size) = (self.place.point(centre), self.place.size(size));
         self.sprite(&disc, disc.uv, centre, size, colour, blend);
+    }
+
+    fn rect(&mut self, centre: [f32; 2], size: [f32; 2], colour: Color) {
+        let white = self.textures.white;
+        let (centre, size) = (self.place.point(centre), self.place.size(size));
+        self.sprite(&white, white.uv, centre, size, colour, Blend::Alpha);
     }
 
     /// A colour bar `BAR_WIDTH` wide on the axis at `x`, from `start` to `start + length` away
@@ -767,50 +900,54 @@ impl Draw<'_> {
     }
 
     /// A rectangle with fully rounded ends (osu-framework's `Circle`), drawn additively as
-    /// the judgement lines are: two half discs and the straight part between them.
+    /// the judgement lines are: two half discs and the straight part between them, whose long
+    /// edges fade over a window pixel as those of a masked container do
+    /// (`MaskingSmoothness`), so that a line looks a pixel thinner than it is.
     fn capsule(&mut self, centre: [f32; 2], size: [f32; 2], colour: Color) {
-        let disc = self.textures.disc;
-        let white = self.textures.white;
+        let (disc, white, gradient) = (
+            self.textures.disc,
+            self.textures.white,
+            self.textures.gradient,
+        );
         let (centre, size) = (self.place.point(centre), self.place.size(size));
         let blend = Blend::Additive;
-        let uv = disc.uv;
-        // Along the long side: `along` is 0 for x, 1 for y.
-        let along = usize::from(size[1] > size[0]);
-        let radius = size[1 - along] / 2.0;
-        let straight = size[along] - 2.0 * radius;
-        let mut offset = [0.0; 2];
-        let mut cap = [0.0; 2];
-        cap[along] = radius;
-        cap[1 - along] = size[1 - along];
-        offset[along] = straight / 2.0 + radius / 2.0;
-        let (first, second) = if along == 0 {
-            let mid = (uv.u0 + uv.u1) / 2.0;
-            (UvRect { u1: mid, ..uv }, UvRect { u0: mid, ..uv })
-        } else {
-            let mid = (uv.v0 + uv.v1) / 2.0;
-            (UvRect { v1: mid, ..uv }, UvRect { v0: mid, ..uv })
+        // Along the bar the line is thin: x. Its length runs across: y.
+        let [thick, long] = size;
+        let edge = self.pixel.min(thick / 2.0);
+        // Under two pixels the two edges overlap in lazer: brighter than one after another.
+        let colour = Color {
+            a: colour.a * (2.0 - thick / (2.0 * self.pixel)).max(1.0),
+            ..colour
         };
-        self.sprite(
-            &disc,
-            first,
-            [centre[0] - offset[0], centre[1] - offset[1]],
-            cap,
-            colour,
-            blend,
-        );
-        if straight > 0.0 {
-            let mut middle = size;
-            middle[along] = straight;
-            self.sprite(&white, white.uv, centre, middle, colour, blend);
+        let cap = (thick - edge).min(long);
+        let uv = disc.uv;
+        let mid = (uv.v0 + uv.v1) / 2.0;
+        let straight = long - cap;
+        for (side, half) in [
+            (-1.0, UvRect { v1: mid, ..uv }),
+            (1.0, UvRect { v0: mid, ..uv }),
+        ] {
+            let at = [centre[0], centre[1] + side * (straight / 2.0 + cap / 4.0)];
+            self.sprite(&disc, half, at, [cap, cap / 2.0], colour, blend);
         }
-        self.sprite(
-            &disc,
-            second,
-            [centre[0] + offset[0], centre[1] + offset[1]],
-            cap,
-            colour,
-            blend,
-        );
+        if straight <= 0.0 {
+            return;
+        }
+        let core = thick - 2.0 * edge;
+        if core > 0.0 {
+            self.sprite(&white, white.uv, centre, [core, straight], colour, blend);
+        }
+        // The gradient is opaque at `u0`.
+        let out = gradient.uv;
+        let back = UvRect {
+            u0: out.u1,
+            u1: out.u0,
+            ..out
+        };
+        for (side, uv) in [(-1.0, back), (1.0, out)] {
+            let at = [centre[0] + side * (core + edge) / 2.0, centre[1]];
+            self.sprite(&gradient, uv, at, [edge, straight], colour, blend);
+        }
     }
 
     /// The average arrow: a chevron `CHEVRON_SIZE` across centred on `centre`, pointing at the

@@ -10,15 +10,27 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 
-use slam_input::{InputEvent, InputKind};
+use slam_input::{InputEvent, InputKind, MouseButton, TextChunk};
 
 /// What the script does at a moment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
     /// Presses and releases these keys (scancodes), in order: held ones first.
     Keys(&'static [u16]),
     /// Selects this mod alone (an acronym), for a play the tour can watch.
     Mod(&'static str),
+    /// Types this text.
+    Text(&'static str),
+    /// Moves the pointer here, window points.
+    Move(f32, f32),
+    /// A mouse button goes down, or up.
+    Button(MouseButton, bool),
+    /// Turns the wheel by this many notches.
+    Wheel(f32),
+    /// Opens the HUD layouts screen, as its button in the settings does.
+    Layouts,
+    /// Opens the skin builder, as its button does.
+    Builder,
     /// Saves the frame as `<name>.png`.
     Capture(&'static str),
     /// Closes the game.
@@ -26,6 +38,10 @@ pub enum Step {
 }
 
 const CTRL: u16 = 224;
+const KEY_A: u16 = 4;
+const KEY_H: u16 = 11;
+const KEY_S: u16 = 22;
+const KEY_Z: u16 = 29;
 const KEY_O: u16 = 18;
 const KEY_P: u16 = 19;
 const KEY_F1: u16 = 58;
@@ -55,9 +71,128 @@ pub const SCRIPT: &[(u64, Step)] = &[
     (35_000, Step::Exit),
 ];
 
+/// The HUD layouts screen (`SLAM_TOUR_SCRIPT=layouts`): over the settings, its way in and out
+/// frame by frame, and its picture playing.
+pub const LAYOUTS: &[(u64, Step)] = &[
+    (5_000, Step::Keys(&[CTRL, KEY_O])),
+    (7_000, Step::Capture("a-settings")),
+    (7_100, Step::Layouts),
+    (7_200, Step::Capture("b-in-100")),
+    (7_300, Step::Capture("b-in-200")),
+    (7_420, Step::Capture("b-in-320")),
+    (9_900, Step::Capture("c-00")),
+    (13_000, Step::Capture("c-01")),
+    (13_300, Step::Capture("c-02")),
+    (13_600, Step::Capture("c-03")),
+    (13_900, Step::Capture("c-04")),
+    (14_200, Step::Capture("c-05")),
+    (14_500, Step::Capture("c-06")),
+    (14_800, Step::Capture("c-07")),
+    (15_100, Step::Capture("c-08")),
+    (16_000, Step::Keys(&[KEY_ENTER])),
+    (16_050, Step::Capture("d-press")),
+    (17_000, Step::Keys(&[KEY_ESCAPE])),
+    (17_120, Step::Capture("e-out-120")),
+    (17_240, Step::Capture("e-out-240")),
+    (18_500, Step::Capture("f-back")),
+    (19_000, Step::Exit),
+];
+
+/// The skin builder (`SLAM_TOUR_SCRIPT=builder`), in a window 1920 points wide and with a
+/// data folder of its own: a preset made, a source chosen, the modes, the searches.
+pub const BUILDER: &[(u64, Step)] = &[
+    (5_000, Step::Builder),
+    (5_140, Step::Capture("a-in-140")),
+    (5_300, Step::Capture("a-in-300")),
+    (6_500, Step::Capture("b-empty")),
+    (6_600, Step::Keys(&[KEY_ENTER])),
+    (13_000, Step::Capture("c-new")),
+    (13_100, Step::Move(900.0, 288.0)),
+    (13_150, Step::Button(MouseButton::Left, true)),
+    (13_190, Step::Capture("d-press")),
+    (13_200, Step::Button(MouseButton::Left, false)),
+    (13_280, Step::Capture("d-glide")),
+    (19_000, Step::Capture("e-chosen")),
+    (19_100, Step::Move(1_770.0, 521.0)),
+    (19_150, Step::Button(MouseButton::Left, true)),
+    (19_200, Step::Button(MouseButton::Left, false)),
+    (20_500, Step::Capture("f-whole")),
+    (20_600, Step::Move(1_570.0, 521.0)),
+    (20_650, Step::Button(MouseButton::Left, true)),
+    (20_700, Step::Button(MouseButton::Left, false)),
+    (21_300, Step::Capture("g-element")),
+    (21_400, Step::Move(440.0, 158.0)),
+    (21_450, Step::Button(MouseButton::Left, true)),
+    (21_500, Step::Button(MouseButton::Left, false)),
+    (21_600, Step::Text("c")),
+    (22_600, Step::Capture("h-search")),
+    (22_700, Step::Keys(&[KEY_ESCAPE])),
+    (22_800, Step::Move(400.0, 75.0)),
+    (22_850, Step::Button(MouseButton::Left, true)),
+    (22_900, Step::Button(MouseButton::Left, false)),
+    (22_980, Step::Capture("i-opening")),
+    (23_300, Step::Capture("i-presets")),
+    (23_400, Step::Keys(&[KEY_ESCAPE])),
+    (23_600, Step::Keys(&[KEY_ESCAPE])),
+    (23_740, Step::Capture("j-out")),
+    (25_000, Step::Exit),
+];
+
+/// The HUD layout editor (`SLAM_TOUR_SCRIPT=editor`), in a window 1920 points wide: the way
+/// in, an element dragged, the menus, the layers, the ways to save and the way out.
+pub const EDITOR: &[(u64, Step)] = &[
+    (5_000, Step::Layouts),
+    (11_000, Step::Text("e")),
+    (11_140, Step::Capture("a-in-080")),
+    (11_260, Step::Capture("a-in-200")),
+    (11_380, Step::Capture("a-in-320")),
+    (12_600, Step::Capture("b-open")),
+    (13_000, Step::Move(1_408.0, 129.0)),
+    (13_050, Step::Button(MouseButton::Left, true)),
+    (13_100, Step::Button(MouseButton::Left, false)),
+    (13_700, Step::Capture("c-selected")),
+    (13_800, Step::Button(MouseButton::Left, true)),
+    (13_900, Step::Move(1_300.0, 260.0)),
+    (14_000, Step::Move(1_100.0, 420.0)),
+    (14_300, Step::Capture("d-dragged")),
+    (14_400, Step::Button(MouseButton::Left, false)),
+    (14_600, Step::Button(MouseButton::Right, true)),
+    (14_650, Step::Button(MouseButton::Right, false)),
+    (15_000, Step::Move(1_160.0, 440.0)),
+    (15_500, Step::Capture("e-menu")),
+    (15_600, Step::Keys(&[KEY_ESCAPE])),
+    (15_650, Step::Move(110.0, 600.0)),
+    (15_660, Step::Wheel(-26.0)),
+    (16_200, Step::Capture("e-list")),
+    (16_300, Step::Move(170.0, 66.0)),
+    (16_320, Step::Button(MouseButton::Left, true)),
+    (16_340, Step::Button(MouseButton::Left, false)),
+    (16_360, Step::Keys(&[CTRL, KEY_A])),
+    (16_600, Step::Capture("f-layers")),
+    (16_700, Step::Keys(&[CTRL, KEY_S])),
+    (17_300, Step::Capture("g-save")),
+    (17_400, Step::Keys(&[KEY_ESCAPE])),
+    (17_500, Step::Move(944.0, 130.0)),
+    (17_550, Step::Button(MouseButton::Left, true)),
+    (17_600, Step::Button(MouseButton::Left, false)),
+    (17_750, Step::Capture("g-text")),
+    (17_800, Step::Keys(&[KEY_H])),
+    (18_600, Step::Capture("h-hidden")),
+    (18_700, Step::Keys(&[KEY_H])),
+    (19_300, Step::Keys(&[CTRL, KEY_Z])),
+    (19_600, Step::Capture("i-undone")),
+    (19_800, Step::Keys(&[KEY_ESCAPE])),
+    (20_000, Step::Keys(&[KEY_ESCAPE])),
+    (20_140, Step::Capture("j-out-080")),
+    (20_280, Step::Capture("j-out-220")),
+    (21_500, Step::Capture("k-layouts")),
+    (22_000, Step::Exit),
+];
+
 /// The update thread's side: where in the script it is.
 #[derive(Debug)]
 pub struct Tour {
+    script: &'static [(u64, Step)],
     start_ns: Option<u64>,
     next: usize,
     /// Counts the captures asked for; the draw thread saves each new one.
@@ -72,6 +207,10 @@ pub struct TourTick<'a> {
     pub events: &'a [InputEvent],
     /// A mod to select alone.
     pub select_mod: Option<&'static str>,
+    /// Open the HUD layouts screen.
+    pub layouts: bool,
+    /// Open the skin builder.
+    pub builder: bool,
     /// Close the game.
     pub exit: bool,
 }
@@ -88,6 +227,12 @@ impl Tour {
         tracing::info!("tour: saving screens to {}", dir.display());
         Some((
             Tour {
+                script: match std::env::var("SLAM_TOUR_SCRIPT").as_deref() {
+                    Ok("layouts") => LAYOUTS,
+                    Ok("editor") => EDITOR,
+                    Ok("builder") => BUILDER,
+                    _ => SCRIPT,
+                },
                 start_ns: None,
                 next: 0,
                 seq: 0,
@@ -99,7 +244,7 @@ impl Tour {
 
     /// The capture asked for last: its count and name, for the snapshot.
     pub fn capture(&self) -> (u32, &'static str) {
-        let name = SCRIPT[..self.next]
+        let name = self.script[..self.next]
             .iter()
             .rev()
             .find_map(|(_, step)| match step {
@@ -116,8 +261,10 @@ impl Tour {
         let elapsed_ms = now_ns.saturating_sub(start) / 1_000_000;
         self.events.clear();
         let mut select_mod = None;
+        let mut layouts = false;
+        let mut builder = false;
         let mut exit = false;
-        while let Some(&(at, step)) = SCRIPT.get(self.next) {
+        while let Some(&(at, step)) = self.script.get(self.next) {
             if at > elapsed_ms {
                 break;
             }
@@ -132,6 +279,28 @@ impl Tour {
                     self.events
                         .extend(keys.iter().rev().map(|&k| key(k, false)));
                 }
+                Step::Layouts => layouts = true,
+                Step::Builder => builder = true,
+                Step::Text(text) => {
+                    let chunks = TextChunk::split(text).map(InputKind::Text);
+                    let event = |kind| InputEvent {
+                        time_ns: now_ns,
+                        kind,
+                    };
+                    self.events.extend(chunks.map(event));
+                }
+                Step::Move(x, y) => self.events.push(InputEvent {
+                    time_ns: now_ns,
+                    kind: InputKind::MouseMove { x, y },
+                }),
+                Step::Button(button, down) => self.events.push(InputEvent {
+                    time_ns: now_ns,
+                    kind: InputKind::MouseButton { button, down },
+                }),
+                Step::Wheel(y) => self.events.push(InputEvent {
+                    time_ns: now_ns,
+                    kind: InputKind::MouseWheel { x: 0.0, y },
+                }),
                 Step::Mod(acronym) => select_mod = Some(acronym),
                 Step::Capture(name) => {
                     self.seq += 1;
@@ -143,6 +312,8 @@ impl Tour {
         TourTick {
             events: &self.events,
             select_mod,
+            layouts,
+            builder,
             exit,
         }
     }
@@ -236,6 +407,7 @@ mod tests {
 
     fn tour() -> Tour {
         Tour {
+            script: SCRIPT,
             start_ns: None,
             next: 0,
             seq: 0,
@@ -245,8 +417,10 @@ mod tests {
 
     #[test]
     fn the_script_runs_in_time_order_and_ends() {
-        assert!(SCRIPT.windows(2).all(|w| w[0].0 < w[1].0));
-        assert_eq!(SCRIPT.last().map(|s| s.1), Some(Step::Exit));
+        for script in [SCRIPT, LAYOUTS, EDITOR] {
+            assert!(script.windows(2).all(|w| w[0].0 < w[1].0));
+            assert_eq!(script.last().map(|s| s.1), Some(Step::Exit));
+        }
     }
 
     #[test]

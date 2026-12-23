@@ -21,8 +21,9 @@ pub use msdf::{
     generate_glyph,
 };
 pub use registry::{
-    FALLBACK_FAMILY, FamilyId, FontError, FontId, FontRegistry, HEADING_FAMILY, NORMAL_WIDTH,
-    ResolvedFace, UI_FAMILY, match_weight,
+    COMFORTAA_FAMILY, FALLBACK_FAMILY, FamilyId, FontError, FontId, FontRegistry, HEADING_FAMILY,
+    INTER_FAMILY, MICHROMA_FAMILY, NORMAL_WIDTH, NUNITO_FAMILY, ResolvedFace, UI_FAMILY,
+    match_weight,
 };
 pub use render::{
     Clip, TextStats, push_icon, push_layout, push_layout_clipped, push_layout_styled,

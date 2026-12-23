@@ -7,6 +7,7 @@
 pub mod check;
 pub mod compare;
 pub mod corpus;
+mod hud_layouts;
 mod intro;
 mod loader;
 
@@ -36,7 +37,7 @@ pub use settings::{render_player, render_settings};
 pub use song_select::{render_song_select, render_song_select_variants};
 
 pub const USAGE: &str = "usage: slam-app screenshot MAP.osu --time MS [--time MS ...] \
-                         [--skin DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--skip slam|lazer|skin] [--fail] [--language LANG] [--out DIR] [--any-renderer]";
+                         [--skin DIR] [--scores DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--skip slam|lazer|skin] [--hud BUILTIN_ID] [--game-scale FACTOR] [--layouts] [--fail] [--language LANG] [--out DIR] [--any-renderer]";
 
 /// The renderer the references are drawn with.
 pub const REFERENCE_RENDERER: &str = "llvmpipe";
@@ -184,6 +185,8 @@ fn draw_on(device: &mut GlDevice<SdlGlSurface>, shots: &Shots) -> Result<Vec<Fra
         mods,
         sounds,
         mut scene,
+        beatmap_bytes,
+        shows_pp,
         ..
     } = scene::prepare(
         &shots.map,
@@ -195,6 +198,9 @@ fn draw_on(device: &mut GlDevice<SdlGlSurface>, shots: &Shots) -> Result<Vec<Fra
     // The offscreen driver has one pixel per point.
     let layout = PlayfieldLayout::new(size.width as f32, size.height as f32);
     let mut play = OfflinePlay::new(&beatmap, &mods, sounds, layout);
+    if shows_pp {
+        play.set_live_pp(crate::play::live_pp::at_once(&beatmap_bytes, &mods));
+    }
     let mut gpu = scene.start(device, GLYPH_WARM_TIMEOUT, None);
     if let Some(style) = shots.pause {
         let stable = scene.stable_pause_sizes();
@@ -373,6 +379,8 @@ fn check(shots: &Shots) -> Result<(), String> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Options {
     pub shots: Shots,
+    /// Draw the HUD layouts screen on the beatmap instead of the play.
+    pub layouts: bool,
     /// Folder the PNGs go to, named `<map>-<time>.png`.
     pub out: PathBuf,
 }
@@ -388,7 +396,9 @@ impl Options {
         let mut any_renderer = false;
         let mut pause = None;
         let mut fail = false;
+        let mut layouts = false;
         let mut language = slam_ui::i18n::FALLBACK_LANGUAGE.to_owned();
+        let mut hud = None;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -402,6 +412,7 @@ impl Options {
                     times.push(time);
                 }
                 "--skin" => settings.skin = Some(value()?.into()),
+                "--scores" => settings.scores = Some(value()?.into()),
                 "--size" => size = parse_size(&value()?)?,
                 "--dim" => {
                     let v = value()?;
@@ -414,7 +425,23 @@ impl Options {
                 "--out" => out = value()?.into(),
                 "--any-renderer" => any_renderer = true,
                 "--fail" => fail = true,
+                "--layouts" => layouts = true,
                 "--language" => language = value()?,
+                "--game-scale" => {
+                    let v = value()?;
+                    settings.game_scale = v
+                        .parse()
+                        .ok()
+                        .filter(|s| (0.5..=2.0).contains(s))
+                        .ok_or_else(|| format!("bad --game-scale {v}"))?;
+                }
+                "--hud" => {
+                    let id = value()?;
+                    hud = Some(
+                        slam_ui::hud_layout::Builtin::from_id(&id)
+                            .ok_or_else(|| format!("bad --hud {id}, expected a built-in id"))?,
+                    );
+                }
                 "--skip" => {
                     let name = value()?;
                     settings.skip_style = crate::settings::SkipButtonStyle::from_name(&name)
@@ -436,6 +463,17 @@ impl Options {
             }
         }
         let map = map.ok_or("no beatmap given")?;
+        if let Some(hud) = hud {
+            // The skin's own layout needs the skin, which may come after the option.
+            let store = crate::hud_layouts::LayoutStore::new(PathBuf::new())
+                .with_skin(settings.skin.clone());
+            let layout = crate::hud_layouts::migrate::resolve(Some(&store), hud.id());
+            settings.hud_layout = layout.gameplay;
+            settings.pause_layout = layout.pause;
+        }
+        if layouts && times.is_empty() {
+            times.push(-1.0);
+        }
         if times.is_empty() {
             return Err("no --time given".to_owned());
         }
@@ -455,7 +493,11 @@ impl Options {
             language,
         };
         check(&shots)?;
-        Ok(Self { shots, out })
+        Ok(Self {
+            shots,
+            layouts,
+            out,
+        })
     }
 }
 
@@ -471,6 +513,16 @@ pub(crate) fn parse_size(v: &str) -> Result<(u32, u32), String> {
 
 /// Draws the screenshots and writes them to `options.out`.
 pub fn run(options: &Options) -> Result<(), String> {
+    if options.layouts {
+        std::fs::create_dir_all(&options.out)
+            .map_err(|e| format!("{}: {e}", options.out.display()))?;
+        for (name, frame) in hud_layouts::render(&options.shots)? {
+            let path = options.out.join(format!("{name}.png"));
+            frame.write_png(&path)?;
+            println!("{}", path.display());
+        }
+        return Ok(());
+    }
     let frames = render(&options.shots)?;
     let stem = options
         .shots
@@ -520,6 +572,20 @@ mod tests {
         assert!(parse(&["map.osu", "--time", "1", "--size", "640"]).is_err());
         assert!(parse(&["map.osu", "--time", "1", "--dim", "101"]).is_err());
         assert!(parse(&["map.osu", "--time", "1", "--frobnicate"]).is_err());
+        assert!(parse(&["map.osu", "--time", "1", "--hud", "mine"]).is_err());
+        let hud = parse(&[
+            "map.osu",
+            "--time",
+            "1",
+            "--hud",
+            "builtin:skin",
+            "--skin",
+            "skins/a",
+        ]);
+        assert_eq!(
+            hud.unwrap().shots.settings.hud_layout,
+            slam_ui::hud_layout::Builtin::Skin.layout().gameplay
+        );
         assert!(
             parse(&["map.osu", "--time", "2", "--time", "1"]).is_err(),
             "times out of order"

@@ -31,6 +31,7 @@ use crate::backend::{self as render, Opened, Renderer, WindowKind, WithBackend};
 use crate::bench::number;
 
 pub mod fps;
+pub mod live_pp;
 mod perf;
 pub mod scene;
 use perf::{DrawFigures, FramePerf, ReportSources, SharedFrameTimes};
@@ -937,7 +938,7 @@ mod tests {
             let mut args = vec![map.as_str()];
             args.extend_from_slice(mods);
             let options = parse(&args).unwrap();
-            let loaded = scene::load(&options.map, &options.settings()).unwrap();
+            let loaded = scene::load(&options.map, &options.settings(), false).unwrap();
             assert_eq!(loaded.mods, options.mods);
             loaded
         };

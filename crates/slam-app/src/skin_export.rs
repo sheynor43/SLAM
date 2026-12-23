@@ -34,6 +34,42 @@ pub fn export(profile: &SkinProfile, name: &str, dirs: &ExportDirs<'_>) -> io::R
     result.map(|()| folder)
 }
 
+/// A copy of the skin folder `from` in `root`, named `name`; the folder. Fails with
+/// [`io::ErrorKind::AlreadyExists`] when there is one of that name.
+pub fn copy_skin(from: &Path, root: &Path, name: &str) -> io::Result<PathBuf> {
+    let target = root.join(name);
+    std::fs::create_dir_all(root)?;
+    // Claimed without a race, and never over another skin.
+    std::fs::create_dir(&target)?;
+    let copied =
+        crate::skin_manage::copy_dir(from, &target).and_then(|()| rename_in_ini(&target, name));
+    if let Err(e) = copied {
+        let _ = std::fs::remove_dir_all(&target);
+        return Err(e);
+    }
+    Ok(target)
+}
+
+/// Sets `Name` in the `skin.ini` of the skin in `dir`, whatever the file's case and encoding;
+/// a skin without the file gets one that changes nothing else.
+fn rename_in_ini(dir: &Path, name: &str) -> io::Result<()> {
+    let path = std::fs::read_dir(dir)?
+        .flatten()
+        .find(|e| e.file_name().eq_ignore_ascii_case("skin.ini"))
+        .map(|e| e.path());
+    let Some(path) = path else {
+        // Without the file a skin is of the latest version, with one that has none of 1.0.
+        let text = format!("[General]\nName: {name}\nVersion: latest\n");
+        return std::fs::write(dir.join("skin.ini"), text);
+    };
+    // Each byte as a character: what is not UTF-8 comes out as it went in.
+    let wide = |bytes: &[u8]| -> String { bytes.iter().map(|&b| char::from(b)).collect() };
+    let text = wide(&std::fs::read(&path)?);
+    let text = set_ini(&text, "General", "Name", Some(&wide(name.as_bytes())));
+    let bytes: Vec<u8> = text.chars().map(|c| c as u8).collect();
+    std::fs::write(path, bytes)
+}
+
 fn export_into(
     profile: &SkinProfile,
     base_dir: &Path,
@@ -113,7 +149,7 @@ fn free_name(root: &Path, name: &str) -> String {
 }
 
 /// The files under `dir`, as paths relative to it with `/` between folders.
-fn files_of(dir: &Path) -> Vec<String> {
+pub(crate) fn files_of(dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![PathBuf::new()];
     while let Some(rel) = stack.pop() {

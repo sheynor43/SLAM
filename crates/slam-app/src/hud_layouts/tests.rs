@@ -22,7 +22,7 @@ fn no_root_lists_only_builtins() {
     let (store, root) = temp_store("empty");
     let list = store.list();
     let ids: Vec<_> = list.iter().map(|e| e.id.as_str()).collect();
-    assert_eq!(ids, ["builtin:stable", "builtin:lazer", "builtin:slam"]);
+    assert_eq!(ids, ["builtin:stable", "builtin:skin"]);
     assert!(list.iter().all(|e| e.builtin));
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -30,16 +30,16 @@ fn no_root_lists_only_builtins() {
 #[test]
 fn duplicating_a_builtin_makes_an_editable_copy() {
     let (store, root) = temp_store("dup");
-    let new = store.duplicate(&id("builtin:lazer"), "My HUD!").unwrap();
+    let new = store.duplicate(&id("builtin:skin"), "My HUD!").unwrap();
     assert_eq!(new.as_str(), "my-hud");
     assert!(store.sprites_dir(&new).unwrap().is_dir());
     let list = store.list();
-    assert_eq!(list.len(), 4);
-    assert_eq!(list[3].id, new);
-    assert!(!list[3].builtin);
+    assert_eq!(list.len(), 3);
+    assert_eq!(list[2].id, new);
+    assert!(!list[2].builtin);
     let mut copy = store.load(&new).unwrap();
     assert_eq!(copy.name, "My HUD!");
-    let mut original = Builtin::Lazer.layout();
+    let mut original = Builtin::Skin.layout();
     copy.name.clear();
     original.name.clear();
     assert_eq!(copy, original);
@@ -103,10 +103,10 @@ fn rename_keeps_the_id_and_delete_removes() {
     let a = store.duplicate(&id("builtin:stable"), "old").unwrap();
     store.rename(&a, "New name").unwrap();
     let list = store.list();
-    assert_eq!(list[3].id, a);
-    assert_eq!(list[3].name, "New name");
+    assert_eq!(list[2].id, a);
+    assert_eq!(list[2].name, "New name");
     store.delete(&a).unwrap();
-    assert_eq!(store.list().len(), 3);
+    assert_eq!(store.list().len(), 2);
     assert!(matches!(store.delete(&a), Err(StoreError::NotFound(_))));
     assert!(matches!(store.load(&a), Err(StoreError::NotFound(_))));
     let _ = std::fs::remove_dir_all(&root);
@@ -139,8 +139,8 @@ fn list_skips_broken_and_badly_named_folders() {
     std::fs::create_dir_all(store.root.join("Bad Id")).unwrap();
     std::fs::create_dir_all(store.root.join("empty")).unwrap();
     let list = store.list();
-    assert_eq!(list.len(), 4);
-    assert_eq!(list[3].id, a);
+    assert_eq!(list.len(), 3);
+    assert_eq!(list[2].id, a);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -149,7 +149,7 @@ fn user_layouts_sort_by_name_ignoring_case() {
     let (store, root) = temp_store("sort");
     store.duplicate(&id("builtin:stable"), "b").unwrap();
     store.duplicate(&id("builtin:stable"), "A").unwrap();
-    let names: Vec<_> = store.list().into_iter().skip(3).map(|e| e.name).collect();
+    let names: Vec<_> = store.list().into_iter().skip(2).map(|e| e.name).collect();
     assert_eq!(names, ["A", "b"]);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -211,4 +211,22 @@ fn a_copy_name_is_numbered_only_when_taken() {
         unique_copy_name(name, |n| taken.contains(&n)),
         "Mine (copy 3)"
     );
+}
+
+#[test]
+fn another_layouts_folders_replace_those_staged_before() {
+    let root = std::env::temp_dir().join(format!("slam-stage-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let store = LayoutStore::new(root.clone());
+    let names = ["score".to_owned()];
+    for text in ["one", "two"] {
+        let id = LayoutId::parse(text).unwrap();
+        let own = store.sprites_dir(&id).unwrap().join("score");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("a.txt"), text).unwrap();
+        store.stage(&id, &names).unwrap();
+        let staged = store.staged_dir().join("score/a.txt");
+        assert_eq!(std::fs::read_to_string(staged).unwrap(), text);
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }

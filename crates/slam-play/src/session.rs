@@ -12,6 +12,7 @@ use slam_audio::{
 };
 use slam_input::{InputEvent, InputKind, MouseButton};
 use slam_osu::breaks::BreakTracker;
+use slam_osu::control_points::{TimingPoint, active_point};
 use slam_osu::hit_events::{HitErrorSummary, HitEvents};
 use slam_osu::hit_windows::HitWindows;
 use slam_osu::judgement::{HitResult, Judgement, JudgementLog, Statistics};
@@ -34,11 +35,13 @@ use slam_skin::{
 };
 use slam_ui::hud_layout::{ComponentKind, LayoutElement};
 
+use crate::aim_error::{AimErrorRing, AimErrorTargets, outline_image};
 use crate::attempt_trace::{AttemptTrace, TimedHit};
 use crate::auto::{AutoInput, AutoMode};
 use crate::circles::{
     CircleTextures, HitCircles, LiveCircles, OBJECT_SIZE, PieceTextures, SkinSprite,
 };
+use crate::colour_hit_error::{Judged, JudgedRing};
 use crate::combo_burst::{ComboBurstTextures, ComboBursts};
 use crate::cursor::{
     CursorFrame, CursorPath, CursorSkinConfig, CursorSources, CursorTextures, CursorView,
@@ -50,13 +53,15 @@ use crate::gameplay_sounds::{GameplaySounds, VoiceSink};
 use crate::health_bar::{HealthTextures, MAX_FILL_FRAMES, MarkerTextures};
 use crate::hit_error::{HitErrorRing, HitErrorTargets, MeterTextures, disc_image, gradient_image};
 use crate::hotkeys::{GlobalAction, Hotkeys};
-use crate::hud::{HudTextures, MAX_SKIP_FRAMES, SkipTextures};
+use crate::hud::{
+    HudTextures, MAX_HUD_SPRITES, MAX_SKIP_FRAMES, RANK_NAMES, RANKS, SkipTextures, is_sprite,
+};
 use crate::input::{ClockTime, GameTime, Input, LiveInput, MAX_LIVE_STEP_EVENTS};
 use crate::judgements::{
     JudgementRing, JudgementTextures, JudgementView, MAX_JUDGEMENT_FRAMES, PIECE_SLOTS, PieceKind,
     PieceSprites, PopupTargets, piece_sources,
 };
-use crate::key_overlay::{KeyOverlayTextures, KeyValues, SLOTS};
+use crate::key_overlay::{AutoKeys, KeyOverlayTextures, KeyValues, SLOTS};
 use crate::legacy_hit_error::triangle_image;
 use crate::legacy_text::{self, FontSprites};
 use crate::menu_overlay::{
@@ -163,9 +168,37 @@ pub struct HudValues {
     pub accuracy: f64,
     /// Current combo (`Combo`).
     pub combo: u32,
+    /// The highest combo so far (`HighestCombo`).
+    pub max_combo: u32,
     /// Judgements that are hits, ignored hits aside: each flashes the health bar's marker
     /// (`HealthDisplay.onNewJudgement`).
     pub hits: u32,
+    /// Judgements that are Great, Ok, Meh and Miss.
+    pub counts: [u32; 4],
+    /// The rank so far.
+    pub rank: ScoreRank,
+    /// The unstable rate; `None` before the first hit.
+    pub unstable_rate: Option<f64>,
+    /// The beats per minute now, at the play's rate.
+    pub bpm: f64,
+    /// Presses of the last second.
+    pub clicks_per_second: u32,
+    /// Whether every object is judged (`HasCompleted`).
+    pub completed: bool,
+    /// The pp so far; `None` until it is known.
+    pub pp: Option<u32>,
+}
+
+/// Where the pp of a play is calculated: off the update thread ([`PlaySession::set_live_pp`]).
+/// Neither call may block or allocate.
+pub trait LivePp: Send + std::fmt::Debug {
+    /// Something was judged in the attempt `attempt`, with `statistics` after it; `object` is
+    /// the last object that has ended by then.
+    fn judged(&mut self, attempt: u32, object: u32, statistics: &Statistics);
+    /// Called every step: what could not be sent before goes now.
+    fn retry(&mut self) {}
+    /// The last pp known of the attempt `attempt`.
+    fn shown(&self, attempt: u32) -> Option<u32>;
 }
 
 impl Default for HudValues {
@@ -174,20 +207,96 @@ impl Default for HudValues {
             score: 0,
             accuracy: 1.0,
             combo: 0,
+            max_combo: 0,
             hits: 0,
+            counts: [0; 4],
+            rank: ScoreRank::X,
+            unstable_rate: None,
+            bpm: 0.0,
+            clicks_per_second: 0,
+            completed: false,
+            pp: None,
         }
     }
 }
 
 impl HudValues {
-    /// The values of `score` now.
+    /// The values of `score` now; the rest are the session's.
     pub fn of(score: &ScoreProcessor) -> HudValues {
         HudValues {
             score: score.total_score(),
             accuracy: score.accuracy(),
             combo: score.statistics().combo,
+            max_combo: score.statistics().max_combo,
             hits: hits(score.statistics()),
+            counts: [
+                HitResult::Great,
+                HitResult::Ok,
+                HitResult::Meh,
+                HitResult::Miss,
+            ]
+            .map(|r| score.statistics().count(r)),
+            ..HudValues::default()
         }
+    }
+}
+
+/// The object whose difficulty counts once `judgement` is made: the last one that ends no
+/// later than what was judged; `ends` are the objects' end times. A part of a slider counts by
+/// when it was judged.
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/PerformancePointsCounter.cs (getAttributeAtTime)
+fn ended_object(judgement: &Judgement, ends: &[f64]) -> u32 {
+    let object = judgement.object;
+    let own = ends.get(object.index as usize).copied();
+    let end = match object.nested {
+        Some(_) => judgement.time,
+        None => own.unwrap_or(judgement.time),
+    };
+    // .NET's `List.BinarySearch`, step for step: objects that overlap are not in the order of
+    // their ends.
+    let (mut low, mut high) = (0i64, ends.len() as i64 - 1);
+    while low <= high {
+        let middle = low + ((high - low) >> 1);
+        match ends[middle as usize].partial_cmp(&end) {
+            Some(std::cmp::Ordering::Less) => low = middle + 1,
+            Some(std::cmp::Ordering::Equal) => return middle as u32,
+            _ => high = middle - 1,
+        }
+    }
+    (low - 1).max(0) as u32
+}
+
+/// The most presses the clicks per second counts.
+const CLICK_TIMES: usize = 64;
+
+/// The gameplay times of the last presses.
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/ClicksPerSecond/ClicksPerSecondController.cs
+#[derive(Debug, Clone, Copy)]
+struct ClickTimes {
+    times: [f64; CLICK_TIMES],
+    next: usize,
+}
+
+impl Default for ClickTimes {
+    fn default() -> Self {
+        ClickTimes {
+            times: [f64::NEG_INFINITY; CLICK_TIMES],
+            next: 0,
+        }
+    }
+}
+
+impl ClickTimes {
+    fn push(&mut self, time: f64) {
+        self.times[self.next] = time;
+        self.next = (self.next + 1) % CLICK_TIMES;
+    }
+
+    /// The presses of the second of real time before `now` at gameplay `rate`.
+    fn count(&self, now: f64, rate: f64) -> u32 {
+        let earliest = now - 1000.0 * rate;
+        let valid = |t: &&f64| **t >= earliest && **t <= now;
+        self.times.iter().filter(valid).count() as u32
     }
 }
 
@@ -388,6 +497,10 @@ pub struct PlaySnapshot {
     pub judgements: JudgementRing,
     /// The judgements the hit error meter shows.
     pub hit_errors: HitErrorRing,
+    /// Where the circles were hit, for the aim meter.
+    pub aim_errors: AimErrorRing,
+    /// The scored judgements, for the colour meter.
+    pub judged: JudgedRing,
     /// Whether the intro can be skipped now.
     pub skip_available: bool,
     /// Engine time the player's skip was pressed while its dip runs (ADR-0160).
@@ -459,6 +572,8 @@ impl Default for PlaySnapshot {
             combo_bursts: ComboBursts::default(),
             judgements: JudgementRing::default(),
             hit_errors: HitErrorRing::default(),
+            aim_errors: AimErrorRing::default(),
+            judged: JudgedRing::default(),
             skip_available: false,
             skip_dip_ns: None,
             skip_progress: 0.0,
@@ -598,6 +713,9 @@ pub struct PlaySession {
     hit_error_targets: HitErrorTargets,
     /// The judgements the meter showed, for the draw side; kept across restarts.
     hit_errors: HitErrorRing,
+    aim_targets: AimErrorTargets,
+    judged: JudgedRing,
+    aim_errors: AimErrorRing,
     /// The hit errors the play counts, for the results (ADR-0074).
     hit_events: HitEvents,
     attempt_trace: AttemptTrace,
@@ -626,6 +744,15 @@ pub struct PlaySession {
     /// The overlay keys' presses counted this attempt, and the presses of the input seen.
     key_counts: [u32; SLOTS],
     key_presses_seen: [u32; SLOTS],
+    auto_keys: AutoKeys,
+    /// When the objects end, for the live pp.
+    ends: Vec<f64>,
+    /// The last presses, for the clicks per second.
+    clicks: ClickTimes,
+    live_pp: Option<Box<dyn LivePp>>,
+    /// The beatmap's timing points and the play's rate, for the BPM.
+    timing: Box<[TimingPoint]>,
+    rate: f64,
     /// The pause or fail menu.
     menu: GameplayMenu,
     /// Percent bins of counted misses, used by the pause progress bar.
@@ -810,7 +937,10 @@ impl PlaySession {
             shakes: ObjectShakes::default(),
             popups_seen: 0,
             hit_error_targets: HitErrorTargets::new(beatmap),
+            aim_targets: AimErrorTargets::new(beatmap),
             hit_errors: HitErrorRing::default(),
+            aim_errors: AimErrorRing::default(),
+            judged: JudgedRing::default(),
             hit_events: HitEvents::new(beatmap, mods.true_gameplay_rate()),
             attempt_trace,
             health,
@@ -828,6 +958,12 @@ impl PlaySession {
             restarts: 0,
             key_counts: [0; SLOTS],
             key_presses_seen: [0; SLOTS],
+            auto_keys: AutoKeys::default(),
+            ends: beatmap.hit_objects.iter().map(|o| o.end_time()).collect(),
+            clicks: ClickTimes::default(),
+            live_pp: None,
+            timing: beatmap.control_points.timing_points().into(),
+            rate: mods.true_gameplay_rate(),
             menu: GameplayMenu::default(),
             menu_miss_progress: [0; 2],
             menu_restart: false,
@@ -843,6 +979,11 @@ impl PlaySession {
             failed_replay_saved: false,
             recorder,
         }
+    }
+
+    /// The sounds the session was made with, for another one of the same beatmap.
+    pub fn into_sounds(self) -> GameplaySounds {
+        self.sounds
     }
 
     /// Plays `frames` back instead of the player's input: the session becomes a replay of
@@ -1502,6 +1643,16 @@ impl PlaySession {
             if let Some(error) = self.hit_error_targets.error(judgement) {
                 self.hit_errors.push(error);
             }
+            if let Some(judged) = Judged::of(judgement) {
+                self.judged.push(judged);
+            }
+            let press = self.rules.closest_press(judgement.object.index);
+            if let Some(error) = self
+                .aim_targets
+                .error(judgement, &self.hit_error_targets, press)
+            {
+                self.aim_errors.push(error);
+            }
         }
         self.popups_seen = self.log.events().len();
         // Per step, as lazer's frame-stable processors: drain, then the step's judgements.
@@ -1537,6 +1688,15 @@ impl PlaySession {
             // The judgement that fails still counts; later ones are `FailedAtJudgement`.
             if self.failed_at.is_none() && self.health.has_failed() {
                 self.failed_at = Some(index + 1);
+            }
+        }
+        if let Some(pp) = &mut self.live_pp {
+            match self.log.events().last() {
+                Some(last) if self.applied < self.log.events().len() => {
+                    let object = ended_object(last, &self.ends);
+                    pp.judged(self.restarts, object, self.score.statistics());
+                }
+                _ => pp.retry(),
             }
         }
         self.applied = self.log.events().len();
@@ -1578,6 +1738,7 @@ impl PlaySession {
                         // Frame by frame up to the step's time, as lazer's frame-stable
                         // replay playback.
                         while let Some(step) = auto.next_step(step_time) {
+                            self.auto_keys.take(&step);
                             self.rules_step(&step, sink);
                         }
                     }
@@ -1587,6 +1748,7 @@ impl PlaySession {
                     }
                     AutoMode::Relax => {
                         let step = auto.relax(&live, &self.rules);
+                        self.auto_keys.take(&step);
                         self.rules_step(&step, sink);
                     }
                 }
@@ -1604,7 +1766,7 @@ impl PlaySession {
         // before the first object included) and the skippable intro (McOsu's
         // `m_bIsInSkippableSection`), to the tick: a step's presses go by the state at the
         // previous step's time, the one the break tracker was last asked about (ADR-0113).
-        let (presses, _) = self.input.keys();
+        let (presses, _) = self.keys();
         let counting = self.phase == Phase::Playing
             && !self.skip.is_available(self.last_time)
             && !self.is_break_time(self.last_time);
@@ -1616,6 +1778,18 @@ impl PlaySession {
                 .zip(&self.key_presses_seen)
             {
                 *count = count.wrapping_add(now.wrapping_sub(*seen));
+            }
+        }
+        if self.phase == Phase::Playing {
+            // By action: the other slots count the same presses by key.
+            let actions = crate::key_overlay::ACTION_SLOTS..;
+            for (&now, seen) in presses[actions.clone()]
+                .iter()
+                .zip(&self.key_presses_seen[actions])
+            {
+                for _ in 0..now.wrapping_sub(*seen).min(CLICK_TIMES as u32) {
+                    self.clicks.push(step_time);
+                }
             }
         }
         self.key_presses_seen = presses;
@@ -1964,6 +2138,9 @@ impl PlaySession {
         self.popups.restart();
         self.shakes.clear();
         self.hit_errors.restart();
+        self.aim_errors.restart();
+        self.judged.restart();
+        self.aim_targets.restart();
         self.hit_events.restart();
         self.failed_at = None;
         self.last_pause_time = None;
@@ -1976,6 +2153,8 @@ impl PlaySession {
         self.restarts += 1;
         self.key_counts = [0; SLOTS];
         self.key_presses_seen = [0; SLOTS];
+        self.auto_keys = AutoKeys::default();
+        self.clicks = ClickTimes::default();
         // A new player shows no panel and no menu.
         self.offset_panel.reset();
         self.menu.reset();
@@ -2050,8 +2229,8 @@ impl PlaySession {
         snapshot.is_break_time = self.is_break_time(self.start_time);
         snapshot.health = self.health.health();
         snapshot.service = ServiceState::default();
-        snapshot.hud = HudValues::of(&self.score);
-        let (presses, held) = self.input.keys();
+        snapshot.hud = self.hud_values();
+        let (presses, held) = self.keys();
         snapshot.keys = KeyValues {
             presses,
             counts: self.key_counts,
@@ -2078,6 +2257,8 @@ impl PlaySession {
         snapshot.ripples.clone_from(&self.ripples);
         snapshot.combo_bursts = self.sounds.combo_bursts();
         snapshot.hit_errors.clone_from(&self.hit_errors);
+        snapshot.aim_errors.clone_from(&self.aim_errors);
+        snapshot.judged.clone_from(&self.judged);
         snapshot.circles.clear();
         snapshot.sliders.clear();
         snapshot.spinners.clear();
@@ -2086,12 +2267,62 @@ impl PlaySession {
         snapshot.buttons = self.expand.buttons();
     }
 
+    /// Has the pp of the HUD calculated by `pp`; without it the HUD shows none.
+    pub fn set_live_pp(&mut self, mut pp: Option<Box<dyn LivePp>>) {
+        // One that comes in the middle of a play starts from what is judged already.
+        if let (Some(pp), Some(last)) = (&mut pp, self.log.events().last()) {
+            pp.judged(
+                self.restarts,
+                ended_object(last, &self.ends),
+                self.score.statistics(),
+            );
+        }
+        self.live_pp = pp;
+    }
+
+    pub fn has_live_pp(&self) -> bool {
+        self.live_pp.is_some()
+    }
+
+    /// The overlay keys' presses so far and whether each is held: the player's, or those of
+    /// the automation that presses in their place.
+    fn keys(&self) -> ([u32; SLOTS], [bool; SLOTS]) {
+        match self.auto.as_deref().map(AutoInput::mode) {
+            Some(AutoMode::Autoplay) => self.auto_keys.keys(),
+            Some(AutoMode::Relax) => {
+                // The smoke is still the player's (`AllowGameplayInputs` blocks the hits).
+                let smoke = crate::key_overlay::ACTION_SLOTS + 2;
+                let (mut presses, mut held) = self.auto_keys.keys();
+                let (own_presses, own_held) = self.input.keys();
+                (presses[smoke], held[smoke]) = (own_presses[smoke], own_held[smoke]);
+                (presses, held)
+            }
+            Some(AutoMode::Autopilot) | None => self.input.keys(),
+        }
+    }
+
+    /// The HUD's numbers now. Allocation-free.
+    fn hud_values(&self) -> HudValues {
+        // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/BPMCounter.cs (Update)
+        let point = active_point(&self.timing, self.last_time).or(self.timing.first());
+        let beat_length = point.map_or(TimingPoint::DEFAULT_BEAT_LENGTH, |p| p.beat_length);
+        HudValues {
+            rank: self.score.rank(&self.mods),
+            unstable_rate: self.hit_events.unstable_rate(),
+            bpm: 60_000.0 / beat_length * self.rate,
+            clicks_per_second: self.clicks.count(self.last_time, self.rate),
+            completed: self.score.has_completed(self.last_time),
+            pp: self.live_pp.as_ref().and_then(|pp| pp.shown(self.restarts)),
+            ..HudValues::of(&self.score)
+        }
+    }
+
     /// Fills the fields every gameplay tick writes alike.
     fn fill(&self, snapshot: &mut PlaySnapshot, now_ns: u64) {
         snapshot.health = self.health.health();
         snapshot.service = self.service_state;
-        snapshot.hud = HudValues::of(&self.score);
-        let (presses, held) = self.input.keys();
+        snapshot.hud = self.hud_values();
+        let (presses, held) = self.keys();
         snapshot.keys = KeyValues {
             presses,
             counts: self.key_counts,
@@ -2116,6 +2347,8 @@ impl PlaySession {
         snapshot.ripples.clone_from(&self.ripples);
         snapshot.combo_bursts = self.sounds.combo_bursts();
         snapshot.hit_errors.clone_from(&self.hit_errors);
+        snapshot.aim_errors.clone_from(&self.aim_errors);
+        snapshot.judged.clone_from(&self.judged);
         snapshot.circles.capture(&self.rules);
         snapshot.sliders.capture(&self.rules);
         snapshot.spinners.capture(&self.rules, &self.spm);
@@ -2400,6 +2633,7 @@ pub struct PlayTextures {
     disc: TextureHandle,
     gradient: TextureHandle,
     triangle: TextureHandle,
+    outline: TextureHandle,
     /// Whether slider heads use `sliderstartcircle` rather than the hit circle's textures.
     head_prefix: bool,
     /// Whether slider tails use `sliderendcircle` rather than the hit circle's textures.
@@ -2649,6 +2883,7 @@ impl PlayTextures {
         let disc = requests.load_pixels(disc_image(), TextureKind::Atlas)?;
         let gradient = requests.load_pixels(gradient_image(), TextureKind::Atlas)?;
         let triangle = requests.load_pixels(triangle_image(), TextureKind::Atlas)?;
+        let outline = requests.load_pixels(outline_image(), TextureKind::Atlas)?;
         let ring = requests.load_pixels(ring_image(), TextureKind::Atlas)?;
         let hud = HudRequests::request(skins, layers, requests, limits)?;
         let mut pause = [None; PAUSE_IMAGES.len()];
@@ -2702,6 +2937,7 @@ impl PlayTextures {
             disc,
             gradient,
             triangle,
+            outline,
             head_prefix,
             tail_prefix,
             ball,
@@ -2749,17 +2985,20 @@ impl PlayTextures {
             TextureState::Ready(disc),
             TextureState::Ready(gradient),
             TextureState::Ready(triangle),
+            TextureState::Ready(outline),
         ) = (
             frame.white,
             uploads.get(self.disc),
             uploads.get(self.gradient),
             uploads.get(self.triangle),
+            uploads.get(self.outline),
         ) {
             frame.meter = Some(MeterTextures {
                 white,
                 disc,
                 gradient,
                 triangle,
+                outline,
             });
         }
         for (requested, element) in self.requested.iter().zip(ELEMENTS) {
@@ -2962,7 +3201,7 @@ impl PlayTextures {
 #[derive(Debug, Clone, Default)]
 struct FontRequests {
     /// The digits, then the characters of [`legacy_text::SYMBOLS`].
-    glyphs: [Option<Requested>; 14],
+    glyphs: [Option<Requested>; legacy_text::GLYPHS],
     overlap: f32,
 }
 
@@ -2976,7 +3215,7 @@ impl FontRequests {
         prefix: &str,
         overlap: f32,
     ) -> Result<FontRequests, RequestError> {
-        let mut glyphs = [None; 14];
+        let mut glyphs = [None; legacy_text::GLYPHS];
         for (slot, name) in glyphs.iter_mut().zip(legacy_text::glyph_names(prefix)) {
             if let Some(found) = skins.texture(&name) {
                 *slot = Some(request_file(requests, &found.value)?);
@@ -3175,7 +3414,49 @@ struct HudRequests {
     /// `None` when the combo font is the score font.
     combo: Option<FontRequests>,
     combo_overlap: f32,
+    /// The numbers of the hit circles, for the counters that take them.
+    circle: Option<FontRequests>,
     health: HealthRequests,
+    sprites: Vec<Option<Requested>>,
+    /// `ranking-X-small` and the others, by [`ScoreRank`].
+    ranks: [Option<Requested>; RANKS],
+}
+
+/// The `skin.ini` key of a layout's sprite folder that holds all its element had when it was
+/// copied from a skin: what it lacks is not looked for in another skin (ADR-0252).
+pub const WHOLE_KEY: &str = "SlamWhole";
+
+/// The HUD's skin textures requested apart from a play's others: a layout with sprites of
+/// its own takes them along when it replaces another on a scene (ADR-0252).
+#[derive(Debug, Clone)]
+pub struct HudSprites(HudRequests);
+
+impl HudSprites {
+    /// As [`PlayTextures::request`], for the HUD's textures only. Does file I/O.
+    pub fn request(
+        skins: &SkinChain,
+        layers: &HudLayers,
+        requests: &mut TextureRequests,
+        limits: ImageLimits,
+    ) -> Result<HudSprites, RequestError> {
+        HudRequests::request(skins, layers, requests, limits).map(HudSprites)
+    }
+
+    /// Puts the textures uploaded so far in place of the HUD's in `frame`; the images every
+    /// HUD shares stay.
+    pub fn resolve_into(&self, uploads: &TextureUploads, frame: &mut FrameTextures) {
+        frame.hud = HudTextures {
+            disc: frame.hud.disc,
+            ring: frame.hud.ring,
+            ..self.0.resolve(uploads)
+        };
+        frame.spinners.score_digits = frame.hud.score.digits;
+    }
+
+    /// The display size of the first `play-skip` frame, if it decodes.
+    pub fn skip_size(&self) -> Option<[f32; 2]> {
+        self.0.skip_size
+    }
 }
 
 /// The own sprite folders of a HUD layout's elements, loaded as skins (ADR-0196): each is
@@ -3188,27 +3469,38 @@ pub struct HudLayers {
     health: Option<Skin>,
     keys: Option<Skin>,
     skip: Option<Skin>,
+    /// Whether an element takes the numbers of the hit circles for its digits.
+    pub circle_digits: bool,
+    /// The names of the layout's images ([`is_sprite`]), each with its own folder, if any.
+    sprites: Vec<(String, Option<Skin>)>,
 }
 
 impl HudLayers {
+    /// Adds the next image of the layout: `name` in the folder `own`, or in the skin.
+    pub fn add_sprite(&mut self, name: String, own: Option<Skin>) {
+        self.sprites.push((name, own));
+    }
+
     /// Whether elements of `kind` draw skin textures that a sprite folder can replace.
     pub fn takes(kind: &ComponentKind) -> bool {
         matches!(
             kind,
             ComponentKind::Score
+                | ComponentKind::PpCounter
                 | ComponentKind::Accuracy
                 | ComponentKind::Combo
                 | ComponentKind::Health
                 | ComponentKind::KeyCounter
                 | ComponentKind::SkipButton
-        )
+        ) || is_sprite(kind)
     }
 
     /// Gives elements of `kind` the folder `skin` unless they already have one; returns
     /// whether it was taken ([`HudLayers::takes`] and the first for its kind).
     pub fn set(&mut self, kind: &ComponentKind, skin: Skin) -> bool {
         let slot = match kind {
-            ComponentKind::Score => &mut self.score,
+            // The pp counter draws in the score font.
+            ComponentKind::Score | ComponentKind::PpCounter => &mut self.score,
             ComponentKind::Accuracy => &mut self.accuracy,
             ComponentKind::Combo => &mut self.combo,
             ComponentKind::Health => &mut self.health,
@@ -3230,7 +3522,7 @@ impl HudLayers {
 
     fn get(&self, kind: &ComponentKind) -> Option<&Skin> {
         match kind {
-            ComponentKind::Score => self.score.as_ref(),
+            ComponentKind::Score | ComponentKind::PpCounter => self.score.as_ref(),
             ComponentKind::Accuracy => self.accuracy.as_ref(),
             ComponentKind::Combo => self.combo.as_ref(),
             ComponentKind::Health => self.health.as_ref(),
@@ -3304,6 +3596,17 @@ impl HudRequests {
                 combo_overlap,
             )?)
         };
+        let numbers = skins.element("combo-numbers");
+        let circle = layers
+            .circle_digits
+            .then(|| {
+                let prefix = setting(numbers, "HitCirclePrefix", "default");
+                let overlap = numbers
+                    .config(|s| s.setting_f32("HitCircleOverlap"))
+                    .map_or(-2.0, |f| f.value);
+                FontRequests::request(numbers, requests, &prefix, overlap)
+            })
+            .transpose()?;
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacyKeyCounterDisplay.cs (load)
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacySkin.cs (InputOverlayText)
         let keys_layer = layer(ComponentKind::KeyCounter);
@@ -3332,7 +3635,13 @@ impl HudRequests {
         let skip_animation = skins
             .for_texture("play-skip")
             .with_layer(layer(ComponentKind::SkipButton))
-            .animation("play-skip", skip_options);
+            .animation("play-skip", skip_options)
+            // A folder that says it is whole has no skip button of its own to show.
+            .filter(|found| {
+                found.source == slam_skin::SkinSource::Layout
+                    || layer(ComponentKind::SkipButton)
+                        .is_none_or(|own| own.setting_bool(WHOLE_KEY) != Some(true))
+            });
         let skip_frame_length = skip_animation
             .as_ref()
             .map_or(SIXTY_FRAME_TIME, |a| a.value.frame_length_ms);
@@ -3344,7 +3653,30 @@ impl HudRequests {
             .take(MAX_SKIP_FRAMES)
             .map(|f| request_file(requests, f))
             .collect::<Result<Vec<_>, _>>()?;
+        let sprites = layers
+            .sprites
+            .iter()
+            .take(MAX_HUD_SPRITES)
+            .map(|(name, own)| {
+                skins
+                    .for_texture(name)
+                    .with_layer(own.as_ref())
+                    .texture(name)
+                    .map(|found| request_file(requests, &found.value))
+                    .transpose()
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacyRankDisplay.cs (updateRank)
+        let mut ranks = [None; RANKS];
+        for (out, name) in ranks.iter_mut().zip(RANK_NAMES) {
+            let name = format!("ranking-{name}-small");
+            if let Some(found) = skins.texture(&name) {
+                *out = Some(request_file(requests, &found.value)?);
+            }
+        }
         Ok(HudRequests {
+            sprites,
+            ranks,
             key_background,
             key,
             key_text,
@@ -3355,6 +3687,7 @@ impl HudRequests {
             accuracy,
             combo,
             combo_overlap,
+            circle,
             health: HealthRequests::request(
                 skins
                     .element("health-bar")
@@ -3377,6 +3710,8 @@ impl HudRequests {
                 ..score
             },
         };
+        let circle = self.circle.as_ref();
+        let circle = circle.map_or(score, |circle| circle.resolve(uploads));
         let sprite = |r: &Option<Requested>| {
             let r = r.as_ref()?;
             match uploads.get(r.handle) {
@@ -3395,10 +3730,15 @@ impl HudRequests {
             ready &= out.is_some();
         }
         skip.count = if ready { self.skip.len() } else { 0 };
+        let mut sprites = [None; MAX_HUD_SPRITES];
+        for (out, r) in sprites.iter_mut().zip(&self.sprites) {
+            *out = sprite(r);
+        }
         HudTextures {
             score,
             accuracy,
             combo,
+            circle,
             health: self.health.resolve(uploads),
             keys: KeyOverlayTextures {
                 background: sprite(&self.key_background),
@@ -3406,6 +3746,8 @@ impl HudRequests {
             },
             key_text: self.key_text,
             skip,
+            sprites,
+            ranks: self.ranks.map(|r| sprite(&r)),
             ..HudTextures::default()
         }
     }
@@ -3417,6 +3759,7 @@ impl HudRequests {
             + self.score.found()
             + self.accuracy.as_ref().map_or(0, FontRequests::found)
             + self.combo.as_ref().map_or(0, FontRequests::found)
+            + self.circle.as_ref().map_or(0, FontRequests::found)
             + self.health.found()
     }
 }
@@ -3735,6 +4078,29 @@ pub fn cursor_position(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pp_counts_the_object_that_ended_last_not_the_one_judged() {
+        let judged = |index, nested, time| Judgement {
+            object: slam_osu::judgement::ObjectRef { index, nested },
+            time,
+            result: HitResult::Great,
+            max_result: HitResult::Great,
+            keeps_combo: false,
+        };
+        // A slider until 3000 over three circles.
+        let ends = [500.0, 3000.0, 1500.0, 2000.0, 2500.0];
+        assert_eq!(ended_object(&judged(0, None, 510.0), &ends), 0);
+        assert_eq!(ended_object(&judged(4, None, 2490.0), &ends), 4);
+        // The slider's own end does not go back to its place.
+        assert_eq!(ended_object(&judged(1, None, 3000.0), &ends), 4);
+        // Its head comes while only the first has ended.
+        assert_eq!(
+            ended_object(&judged(1, Some(0), 1000.0), &[500.0, 3000.0]),
+            0
+        );
+        assert_eq!(ended_object(&judged(0, Some(0), 100.0), &ends), 0);
+    }
 
     #[test]
     fn objects_are_kiai_by_the_effect_point_a_millisecond_after_their_start() {

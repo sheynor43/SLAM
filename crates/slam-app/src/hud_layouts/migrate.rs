@@ -8,15 +8,16 @@ use super::{LayoutId, LayoutStore};
 use crate::settings::Settings;
 
 /// The layout `id` names; the stable preset when the id is unusable or the layout cannot be
-/// read. Cold path: a play calls it while it loads.
+/// read. The skin's own layout comes from the store's skin (ADR-0252). Cold path: a play
+/// calls it while it loads.
 pub fn resolve(store: Option<&LayoutStore>, id: &str) -> HudLayout {
     let Some(parsed) = LayoutId::parse(id) else {
         tracing::warn!("hud: `{id}` is not a layout id, using the stable layout");
         return Builtin::Stable.layout();
     };
     let loaded = match (store, parsed.builtin()) {
-        (_, Some(builtin)) => Ok(builtin.layout()),
-        (Some(store), None) => store.load(&parsed),
+        (Some(store), _) => store.load(&parsed),
+        (None, Some(builtin)) => Ok(builtin.layout()),
         (None, None) => Err(super::StoreError::NotFound(parsed)),
     };
     loaded.unwrap_or_else(|e| {
@@ -98,7 +99,7 @@ pub fn migrate_hit_error_scale(
     }
 }
 
-/// The gameplay section of the stable and slam presets before the attached elements of
+/// The gameplay section of the stable preset (and the retired slam one) before the attached elements of
 /// ADR-0112: copies made from them by [`migrate_hit_error_scale`] still have it.
 const PRESET_GAMEPLAY_V1: &str = r#"[
     {"component": "health", "anchor": "top_left", "origin": "top_left", "position": [0, 0]},
@@ -135,8 +136,7 @@ pub fn refresh_migrated_copies(store: &LayoutStore) -> usize {
         if untouched.gameplay != layout.gameplay {
             continue;
         }
-        // The slam preset's gameplay section is the stable one's (a test in `slam-ui` keeps
-        // them the same), so a copy of either takes it.
+        // The retired slam preset had the stable one's gameplay section.
         layout.gameplay = Builtin::Stable.layout().gameplay;
         scale_hit_error_meters(&mut layout, scale);
         match store.save(&entry.id, &layout) {

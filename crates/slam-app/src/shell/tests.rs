@@ -442,12 +442,12 @@ fn songs_flag_and_files() {
 /// A shell in the song select at rest over two published sets.
 pub(super) fn in_song_select() -> (
     ShellState,
-    ShellSnapshot,
+    Box<ShellSnapshot>,
     rtrb::Producer<crate::songs::Published>,
 ) {
     let (mut producer, link) = crate::songs::link();
     let mut s = state().with_songs(link);
-    let mut snap = ShellSnapshot::default();
+    let mut snap = Box::<ShellSnapshot>::default();
     let sets = songs(&[("a", &["Easy", "Hard"]), ("b", &["Insane"])]);
     producer
         .push(crate::songs::publish(
@@ -459,6 +459,21 @@ pub(super) fn in_song_select() -> (
     s.tick(0, &[key(KEY_ENTER)], &mut snap);
     s.tick(SETTLE_NS, &[], &mut snap);
     (s, snap, producer)
+}
+
+#[test]
+fn play_opens_on_the_beatmap_the_menu_plays() {
+    let (mut s, mut snap, _producer) = in_song_select();
+    s.tick(SETTLE_NS + 1, &[key(KEY_ESCAPE)], &mut snap);
+    s.set_menu_track(Some((1, 0)));
+    s.tick(3 * SETTLE_NS, &[key(KEY_ENTER)], &mut snap);
+    assert_eq!(*s.stack().top(), AppScreen::SongSelect);
+    assert_eq!(s.song_select().selected(), Some((1, 0)));
+    // Without music the selection stays.
+    s.tick(4 * SETTLE_NS, &[key(KEY_ESCAPE)], &mut snap);
+    s.set_menu_track(None);
+    s.tick(6 * SETTLE_NS, &[key(KEY_ENTER)], &mut snap);
+    assert_eq!(s.song_select().selected(), Some((1, 0)));
 }
 
 #[test]
@@ -604,7 +619,7 @@ fn results_data(id: u64) -> ResultsData {
 /// difficulty `Hard` as the last play.
 fn in_results() -> (
     ShellState,
-    ShellSnapshot,
+    Box<ShellSnapshot>,
     rtrb::Producer<crate::songs::Published>,
     u64,
 ) {

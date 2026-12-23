@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use harfrust::Font;
+use skrifa::instance::{LocationRef, Size};
 use skrifa::raw::{FileRef, types::NameId};
 use skrifa::{FontRef, MetadataProvider, Tag};
 
@@ -14,6 +15,11 @@ pub const UI_FAMILY: &str = "Onest";
 pub const FALLBACK_FAMILY: &str = "Nunito Sans";
 /// Family name of the built-in heading font (Exo 2).
 pub const HEADING_FAMILY: &str = "Exo 2";
+// The families of HUD layouts only (ADR-0252); the interface does not use them.
+pub const COMFORTAA_FAMILY: &str = "Comfortaa";
+pub const NUNITO_FAMILY: &str = "Nunito";
+pub const INTER_FAMILY: &str = "Inter";
+pub const MICHROMA_FAMILY: &str = "Michroma";
 
 static ONEST: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -26,6 +32,22 @@ static NUNITO_SANS: &[u8] = include_bytes!(concat!(
 static EXO2: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../assets/fonts/exo2/Exo2-VariableFont.ttf"
+));
+static COMFORTAA: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/fonts/comfortaa/Comfortaa-VariableFont.ttf"
+));
+static NUNITO: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/fonts/nunito/Nunito-VariableFont.ttf"
+));
+static INTER: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/fonts/inter/Inter-VariableFont.ttf"
+));
+static MICHROMA: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/fonts/michroma/Michroma-Regular.ttf"
 ));
 
 const WGHT: Tag = Tag::new(b"wght");
@@ -164,7 +186,7 @@ impl FontRegistry {
     }
 
     /// Registry with the built-in fonts ([`UI_FAMILY`], [`FALLBACK_FAMILY`],
-    /// [`HEADING_FAMILY`]); the fallback chain is `[UI_FAMILY, FALLBACK_FAMILY]`.
+    /// [`HEADING_FAMILY`] and those of HUD layouts); the fallback chain is `[UI_FAMILY, FALLBACK_FAMILY]`.
     pub fn with_builtin() -> Self {
         let mut reg = Self::new();
         // The built-in fonts are validated by tests; a failure here would only
@@ -172,6 +194,9 @@ impl FontRegistry {
         let _ = reg.add_static_font(ONEST);
         let _ = reg.add_static_font(NUNITO_SANS);
         let _ = reg.add_static_font(EXO2);
+        for font in [COMFORTAA, NUNITO, INTER, MICHROMA] {
+            let _ = reg.add_static_font(font);
+        }
         reg.fallback = [UI_FAMILY, FALLBACK_FAMILY]
             .into_iter()
             .filter_map(|name| reg.family(name))
@@ -324,6 +349,16 @@ impl FontRegistry {
             weight: self.faces[best.0 as usize].weight,
             width: NORMAL_WIDTH,
         })
+    }
+
+    /// The height of the capitals of `family`'s first face, in ems, if the font tells it.
+    pub fn cap_height(&self, family: FamilyId) -> Option<f32> {
+        let font = *self.families.get(family.0 as usize)?.faces.first()?;
+        let (data, index) = self.face_data(font)?;
+        let face = FontRef::from_index(data, index).ok()?;
+        let metrics = face.metrics(Size::unscaled(), LocationRef::default());
+        let height = metrics.cap_height? / f32::from(metrics.units_per_em);
+        (height > 0.0).then_some(height)
     }
 
     /// Raw bytes and collection index of a face (for glyph outline extraction).

@@ -42,9 +42,15 @@ const RING_SIDE: u32 = 128;
 /// A white ring on transparent, its border [`RING_BORDER`] of [`SIZE`] wide, anti-aliased
 /// over a pixel.
 pub fn ring_image() -> Image {
-    let side = RING_SIDE as usize;
-    let outer = RING_SIDE as f32 / 2.0;
-    let inner = outer * (1.0 - 2.0 * RING_BORDER / SIZE);
+    ring_of(RING_SIDE, RING_BORDER / SIZE)
+}
+
+/// A white ring on transparent in an image of `size` pixels, its border `border` of that
+/// wide, anti-aliased over a pixel.
+pub(crate) fn ring_of(size: u32, border: f32) -> Image {
+    let side = size as usize;
+    let outer = size as f32 / 2.0;
+    let inner = outer * (1.0 - 2.0 * border);
     let mut pixels = Vec::with_capacity(side * side * 4);
     for y in 0..side {
         for x in 0..side {
@@ -60,7 +66,7 @@ pub fn ring_image() -> Image {
         }
     }
     Image {
-        size: Extent::new(RING_SIDE, RING_SIDE),
+        size: Extent::new(size, size),
         pixels,
     }
 }
@@ -102,6 +108,16 @@ impl SongProgress {
                 ((current - self.first) / duration, false)
             }
         }
+    }
+
+    /// How long the first object is past at gameplay `time` and how far the last one is, in
+    /// milliseconds; both stop at the last object.
+    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/SongProgressInfo.cs (Update)
+    pub fn times(&self, time: f64) -> [f64; 2] {
+        let length = self.last - self.first;
+        // Lazer's texts keep what they showed before the end.
+        let passed = (time - self.first).min((length - 1.0).max(0.0));
+        [passed, length - passed]
     }
 
     /// Writes the progress at gameplay `time` with the box's top left at (0, 0), each lazer

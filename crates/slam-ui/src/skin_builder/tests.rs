@@ -258,7 +258,7 @@ fn pointer_hit_testing() {
     );
     assert_eq!(b.column(), Column::Category);
     // An element row.
-    let n = b.frame().element_count();
+    let n = b.frame().listed_elements().count();
     if n > 1 {
         let second = element_of(3, 1).unwrap().1.id;
         assert_eq!(
@@ -294,7 +294,7 @@ fn lists_open_pick_and_close() {
     );
     assert!(b.open_list().is_none());
     // The base box is read-only.
-    assert_eq!(click(&mut b, l.base_box, T0), None);
+    assert_eq!(click(&mut b, l.base, T0), None);
     assert!(b.open_list().is_none());
     assert_eq!(b.frame().hover, Hover::None);
 }
@@ -346,10 +346,10 @@ fn sample_preview_click_plays() {
 #[test]
 fn wheel_scrolls_the_column_under_the_pointer() {
     let mut b = builder();
-    let mut theme = Theme::default();
-    theme.widget_height *= 2.5;
-    let mut small = BuilderLayout::new(1280.0, 720.0, &theme);
-    let rows = small.visible_rows();
+    // Low and wide: few rows fit.
+    let mut small = BuilderLayout::new(1280.0, 400.0, &Theme::default());
+    small.columns[0].height = 5.0 * small.row_heights[0];
+    let rows = small.visible_rows(0);
     assert!(rows < BUILDER_CATEGORIES.len());
     let (x, y) = centre(small.columns[0]);
     b.input(SettingsInput::PointerMove { x, y }, &small, T0);
@@ -392,6 +392,24 @@ fn every_label_key_exists_in_en_and_ru() {
         "skin-builder-play-sample".to_owned(),
         "skin-builder-no-image".to_owned(),
         "skin-builder-name-taken".to_owned(),
+        "skin-builder-column-category".to_owned(),
+        "skin-builder-column-element".to_owned(),
+        "skin-builder-column-source".to_owned(),
+        "skin-builder-column-preview".to_owned(),
+        "skin-builder-search-element".to_owned(),
+        "skin-builder-search-source".to_owned(),
+        "skin-builder-as-base".to_owned(),
+        "skin-builder-no-files".to_owned(),
+        "skin-builder-drop-own".to_owned(),
+        "skin-builder-mode-play".to_owned(),
+        "skin-builder-mode-element".to_owned(),
+        "skin-builder-mode-whole".to_owned(),
+        "skin-builder-changed".to_owned(),
+        "skin-builder-key-column".to_owned(),
+        "skin-builder-key-choose".to_owned(),
+        "skin-builder-key-apply".to_owned(),
+        "skin-builder-key-back".to_owned(),
+        "skin-builder-no-play".to_owned(),
     ];
     for c in BUILDER_CATEGORIES {
         keys.push(format!("skin-category-{}", c.key()));
@@ -405,4 +423,104 @@ fn every_label_key_exists_in_en_and_ru() {
         .filter(|k| loc.format_every_language(k).len() < languages)
         .collect();
     assert!(missing.is_empty(), "missing in some language: {missing:?}");
+}
+
+#[test]
+fn a_search_lists_matches_of_every_category_and_back_ends_it() {
+    let mut b = builder();
+    let loc = Localizer::builtin().unwrap();
+    let names: Arc<[String]> = ELEMENTS
+        .iter()
+        .map(|e| {
+            loc.format(&format!("skin-element-{}", e.id), None)
+                .into_owned()
+        })
+        .collect();
+    let last = ELEMENTS
+        .iter()
+        .rposition(|e| BUILDER_CATEGORIES.contains(&e.category))
+        .unwrap();
+    b.set_element_names(Arc::clone(&names));
+    for c in names[last].to_uppercase().chars() {
+        assert_eq!(key(&mut b, SettingsInput::Type(c)), None);
+    }
+    let listed: Vec<usize> = b.frame().listed_elements().collect();
+    assert!(listed.contains(&last), "{listed:?}");
+    let row = listed.iter().position(|i| *i == last).unwrap();
+    assert_eq!(
+        click(&mut b, layout().row_rect(1, row, 0), T0),
+        Some(BuilderEvent::ElementShown(ELEMENTS[last].id))
+    );
+    // Its category comes with it once the search is over.
+    assert_eq!(BUILDER_CATEGORIES[b.category()], ELEMENTS[last].category);
+    assert_eq!(key(&mut b, SettingsInput::Back), None);
+    assert!(b.frame().queries[0].is_blank());
+    assert_eq!(key(&mut b, SettingsInput::Back), Some(BuilderEvent::Back));
+}
+
+#[test]
+fn a_search_over_the_sources_leaves_the_skins_that_match() {
+    let mut b = builder();
+    b.set_skins(names(&["Rafis", "monkvax", "Monko"]));
+    to_sources(&mut b);
+    for c in "monk".chars() {
+        key(&mut b, SettingsInput::Type(c));
+    }
+    assert_eq!(b.frame().listed_sources().collect::<Vec<_>>(), [3, 4]);
+    assert_eq!(
+        key(&mut b, SettingsInput::Down),
+        Some(BuilderEvent::Candidate(Some(SourceChoice::Skin(1))))
+    );
+    key(&mut b, SettingsInput::EraseWord);
+    assert_eq!(b.frame().listed_sources().count(), 6);
+}
+
+#[test]
+fn the_picture_has_three_modes() {
+    let mut b = builder();
+    assert_eq!(b.mode(), PreviewMode::Play);
+    for (i, mode) in PreviewMode::ALL.into_iter().enumerate().rev() {
+        assert_eq!(click(&mut b, layout().modes[i], T0), None);
+        assert_eq!(b.mode(), mode);
+    }
+}
+
+#[test]
+fn everything_is_in_the_window_and_apart() {
+    for (w, h) in [
+        (1920.0, 1080.0),
+        (1280.0, 720.0),
+        (1024.0, 768.0),
+        (2560.0, 1080.0),
+    ] {
+        let l = BuilderLayout::new(w, h, &Theme::default());
+        let inside = |r: &Rect| {
+            r.x >= 0.0 && r.y >= 0.0 && r.x + r.width <= w + 0.5 && r.y + r.height <= h + 0.5
+        };
+        let apart = |a: &Rect, b: &Rect| {
+            a.x + a.width <= b.x + 0.5
+                || b.x + b.width <= a.x + 0.5
+                || a.y + a.height <= b.y + 0.5
+                || b.y + b.height <= a.y + 0.5
+        };
+        let bar = [
+            l.back_button,
+            l.title,
+            l.profile_box,
+            l.new_button,
+            l.rename_button,
+            l.save_button,
+            l.delete_button,
+        ];
+        let right = [l.picture, l.modes[0], l.modes[2], l.cards[0], l.cards[1]];
+        for group in [&bar[..], &l.panels[..], &right[..]] {
+            for (i, a) in group.iter().enumerate() {
+                assert!(inside(a), "{w}x{h}: {a:?}");
+                for b in &group[i + 1..] {
+                    assert!(apart(a, b), "{w}x{h}: {a:?} {b:?}");
+                }
+            }
+        }
+        assert!(l.picture.height > 0.0 && l.base.width > 0.0);
+    }
 }

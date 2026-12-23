@@ -187,6 +187,9 @@ pub struct MenuMusic {
     load_at_ns: u64,
     /// The menu's track ended: the next comes in from its start.
     menu_next: bool,
+    /// Where the active track goes on once it has faded out, and when.
+    /// With its deck and generation.
+    turn: Option<(f64, u64, (usize, u32))>,
     /// The player paused the music: nothing resumes it but the player (ADR-0178).
     user_paused: bool,
     /// The tracks the menu played before the current one, oldest first.
@@ -199,6 +202,9 @@ pub struct MenuMusic {
     /// The track that just played to its end, for repeat-one; gone once another starts.
     ended: Option<Picked>,
 }
+
+/// How long a track takes to fade out, and then in, as it goes elsewhere by itself.
+const TURN_MS: f64 = 500.0;
 
 /// What the player's Previous button did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,6 +226,7 @@ impl Default for MenuMusic {
             retry_at_ns: 0,
             load_at_ns: 0,
             menu_next: false,
+            turn: None,
             user_paused: false,
             history: VecDeque::with_capacity(HISTORY),
             current: None,
@@ -248,6 +255,7 @@ impl MenuMusic {
         let mut started = false;
         self.finish_stops(now_ns, decks);
         self.loop_or_next(now_ns, want, decks);
+        self.finish_turn(now_ns, decks);
         let active = self.active;
         match want {
             Want::Silence => self.stop(active, now_ns, decks),
@@ -480,6 +488,31 @@ impl MenuMusic {
         }
     }
 
+    /// Fades the track out and in again at `ms`: the HUD pictures' beatmap is over.
+    pub fn turn_to<D: Deck>(&mut self, now_ns: u64, ms: f64, decks: &mut [D; 2]) {
+        let slot = &self.slots[self.active];
+        if slot.phase == Phase::Playing && self.turn.is_none() {
+            decks[self.active].fade(0.0, 0.0, TURN_MS, Easing::None);
+            let at = now_ns.saturating_add((TURN_MS * 1e6) as u64);
+            self.turn = Some((ms, at, (self.active, slot.generation)));
+        }
+    }
+
+    fn finish_turn<D: Deck>(&mut self, now_ns: u64, decks: &mut [D; 2]) {
+        let Some((ms, at, of)) = self.turn else {
+            return;
+        };
+        let slot = &self.slots[self.active];
+        // Another track, or a pause, has its own fades.
+        if (self.active, slot.generation) != of || slot.phase != Phase::Playing {
+            self.turn = None;
+        } else if now_ns >= at {
+            self.turn = None;
+            self.seek_ms(ms, decks);
+            decks[self.active].fade(1.0, 0.0, TURN_MS, Easing::None);
+        }
+    }
+
     /// The player's seek bar: the active track to `ms`.
     pub fn seek_ms<D: Deck>(&mut self, ms: f64, decks: &mut [D; 2]) {
         let slot = &self.slots[self.active];
@@ -493,6 +526,10 @@ impl MenuMusic {
         let frames_per_ms = f64::from(d.sample_rate()) / 1_000.0;
         let last = slot.length.map(|l| l.saturating_sub(1));
         d.seek(clamp_frame(ms.max(0.0) * frames_per_ms, last));
+        // The player goes elsewhere while it was fading out.
+        if self.turn.take().is_some() && slot.phase == Phase::Playing {
+            d.fade(1.0, 0.0, 100.0, Easing::None);
+        }
     }
 
     /// The player's Next on the main menu: another random track, from its start. Returns

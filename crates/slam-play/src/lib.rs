@@ -1,11 +1,13 @@
 //! Gameplay presentation: playfield layout, hit object and cursor drawables, live input, hitsounds, gameplay screen.
 
+pub mod aim_error;
 mod attempt_trace;
 pub use attempt_trace::{MAX_MISSES, TimedHit};
 pub mod auto;
 pub mod background;
 pub mod break_countdown;
 pub mod circles;
+pub mod colour_hit_error;
 pub mod combo_burst;
 pub mod combo_counter;
 pub mod cursor;
@@ -21,6 +23,7 @@ pub mod hit_error;
 pub mod hitsounds;
 pub mod hotkeys;
 pub mod hud;
+pub mod hud_info;
 pub mod input;
 pub mod judgements;
 pub mod key_overlay;
@@ -61,7 +64,7 @@ pub use input::{Binding, Bindings, ClockTime, GameTime, Input, LiveInput};
 pub use menu_overlay::{MenuLabels, MenuView};
 pub use playfield::PlayfieldLayout;
 pub use session::{
-    FinishedAttempt, FrameTextures, HudValues, PlayResults, PlaySession, PlaySnapshot, PlayState,
-    PlayTextures, PlayView,
+    FinishedAttempt, FrameTextures, HudValues, LivePp, PlayResults, PlaySession, PlaySnapshot,
+    PlayState, PlayTextures, PlayView,
 };
 pub use time::{Offsets, game_time, track_time_for};

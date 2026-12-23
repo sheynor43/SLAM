@@ -3,8 +3,9 @@
 pub mod anim;
 pub mod choreography;
 pub mod cursor;
+pub mod hud_editor;
 pub mod hud_layout;
-pub mod hud_layouts_screen;
+pub mod hud_screen;
 pub mod i18n;
 pub mod intro;
 pub mod layout_swap;

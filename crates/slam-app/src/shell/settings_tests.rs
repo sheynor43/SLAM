@@ -2042,7 +2042,7 @@ fn the_list_has_the_button_and_the_page_has_the_bindings() {
     assert!(on_page.contains(&Row::ScreenshotKey) && on_page.contains(&Row::ResetKeys));
     // The summary counts the actions (a line of two plates is one).
     let labels = settings_screen(&s).dynamic_labels();
-    assert_eq!(&*labels[Row::KeyBindings as usize], "14 actions");
+    assert_eq!(&*labels[Row::KeyBindings as usize], "15 actions");
 }
 
 #[test]
@@ -2085,7 +2085,7 @@ fn a_shared_key_is_marked_and_unbinding_there_takes_it_from_the_other_action() {
     let labels = settings_screen(&s).dynamic_labels();
     assert_eq!(
         &*labels[Row::KeyBindings as usize],
-        "14 actions \u{b7} \n1 conflict"
+        "15 actions \u{b7} \n1 conflict"
     );
     s.tick(LATER, &[key(KEY_ENTER)], &mut snap);
     focus_page_row(&mut s, &mut snap, Row::ToggleFpsKey);
@@ -2121,7 +2121,7 @@ fn a_shared_key_is_marked_and_unbinding_there_takes_it_from_the_other_action() {
     assert!(screen.key_conflict(Row::ToggleFpsKey as usize).is_empty());
     assert_eq!(
         &*screen.dynamic_labels()[Row::KeyBindings as usize],
-        "14 actions"
+        "15 actions"
     );
 }
 
@@ -2512,4 +2512,28 @@ fn a_paste_goes_to_the_editor_that_asked_for_it() {
     s.tick(LATER, &[], &mut snap);
     assert_eq!(settings_screen(&s).search().as_str(), "");
     assert_eq!(s.paste_target, PasteTarget::None);
+}
+
+#[test]
+fn the_list_stays_where_it_was_as_the_panel_closes() {
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    s.tick(0, &[key(KEY_LCTRL)], &mut snap);
+    tap(&mut s, &mut snap, 1, KEY_O);
+    let mouse = |kind| InputEvent { time_ns: 0, kind };
+    s.tick(
+        LATER,
+        &[
+            mouse(InputKind::MouseMove { x: 200.0, y: 400.0 }),
+            mouse(InputKind::MouseWheel { x: 0.0, y: -20.0 }),
+        ],
+        &mut snap,
+    );
+    s.tick(2 * LATER, &[], &mut snap);
+    let scroll = snap.panel.as_ref().unwrap().settings.scroll;
+    assert!(scroll > 50.0);
+    tap(&mut s, &mut snap, 2 * LATER, KEY_ESCAPE);
+    assert!(!s.settings_open());
+    s.tick(2 * LATER + PANEL_NS / 2, &[], &mut snap);
+    assert_eq!(snap.panel.as_ref().unwrap().settings.scroll, scroll);
 }

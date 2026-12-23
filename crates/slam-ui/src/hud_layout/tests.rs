@@ -25,15 +25,12 @@ fn builtin_ids_are_unique_and_round_trip() {
     assert_eq!(Builtin::from_id("builtin:nope"), None);
     ids.sort_unstable();
     ids.dedup();
-    assert_eq!(ids.len(), 3);
+    assert_eq!(ids.len(), Builtin::ALL.len());
 }
 
 #[test]
 fn lazer_has_two_hit_error_meters() {
-    assert_eq!(
-        count(&Builtin::Lazer.layout(), &ComponentKind::HitErrorMeter),
-        2
-    );
+    assert_eq!(count(&argon_defaults(), &ComponentKind::HitErrorMeter), 2);
     assert_eq!(
         count(&Builtin::Stable.layout(), &ComponentKind::HitErrorMeter),
         1
@@ -232,7 +229,7 @@ fn attach_is_read_and_written() {
 
 #[test]
 fn stable_hangs_the_accuracy_and_the_progress_off_the_score() {
-    for b in [Builtin::Stable, Builtin::Slam] {
+    for b in Builtin::ALL {
         let layout = b.layout();
         let attach = |kind: ComponentKind| {
             layout
@@ -257,7 +254,7 @@ fn stable_hangs_the_accuracy_and_the_progress_off_the_score() {
 /// stable and lazer place the score).
 #[test]
 fn stable_score_keeps_lazers_margin() {
-    for b in [Builtin::Stable, Builtin::Slam] {
+    for b in Builtin::ALL {
         let layout = b.layout();
         let score = layout
             .gameplay
@@ -281,17 +278,6 @@ fn transform_from_places_the_origin_at_the_point_plus_the_offset() {
     assert!(close(map.apply([40.0, 20.0]), [480.0, 100.0]));
 }
 
-/// Migrated copies of either preset are brought up to the stable one's gameplay section
-/// (`slam-app`'s `refresh_migrated_copies`): the two must stay the same until the slam
-/// preset gets its own components (ADR-0109).
-#[test]
-fn stable_and_slam_share_their_gameplay_section() {
-    assert_eq!(
-        Builtin::Stable.layout().gameplay,
-        Builtin::Slam.layout().gameplay
-    );
-}
-
 #[test]
 fn the_game_scale_grows_an_element_about_its_anchor() {
     let element = LayoutElement {
@@ -312,7 +298,7 @@ fn the_game_scale_grows_an_element_about_its_anchor() {
 
 #[test]
 fn builtins_fill_the_pause_and_results_sections() {
-    for builtin in [Builtin::Stable, Builtin::Lazer, Builtin::Slam] {
+    for builtin in Builtin::ALL {
         let layout = builtin.layout();
         let pause: Vec<_> = layout.pause.iter().map(|e| e.component.clone()).collect();
         assert_eq!(

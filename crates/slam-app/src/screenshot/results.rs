@@ -667,7 +667,7 @@ impl State {
                 &self.text,
                 size,
                 &[layer(at), layer(end)],
-                picture,
+                picture.as_slice(),
             ),
             None => draw_clipped_layers(device, gpu, &self.shapes, &self.text, size, &[layer(end)]),
         }

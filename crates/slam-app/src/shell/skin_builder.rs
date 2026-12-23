@@ -6,13 +6,22 @@ use std::sync::Arc;
 use slam_skin::profile::ElementSource;
 use slam_ui::screen::Nav;
 use slam_ui::settings_screen::SettingsInput;
-use slam_ui::skin_builder::{BuilderEvent, Preview as UiPreview, SkinBuilder, SourceChoice};
+use slam_ui::skin_builder::{
+    BuilderEvent, PlayPicture, Preview as UiPreview, SkinBuilder, SourceChoice, Thumb, ThumbShows,
+    Thumbs,
+};
 
 use super::{AppScreen, ScreenInput, ShellState, settings_input};
-use crate::skin_builder::{BuilderState, Failure, Preview, Reply, Request};
+use crate::skin_builder::{BuilderState, Failure, Preview, Reply, Request, ThumbKey};
 
 /// The images of the two previews, for the draw thread to resolve.
 pub type PreviewImages = [Option<crate::menu_cursor::SkinImage>; 2];
+
+/// A small picture of the lists: asked for, or there with the source's own files.
+struct HeldThumb {
+    key: ThumbKey,
+    shown: Option<(Preview, Arc<str>)>,
+}
 
 /// The update side's view of the builder: the last state from the thread and the previews
 /// whose textures it holds.
@@ -23,6 +32,24 @@ pub struct BuilderSide {
     pub(super) candidate: Option<Preview>,
     /// The element shown, for the requests that name it.
     pub(super) shown: Option<&'static str>,
+    /// Goes up when the open profile or its files change otherwise than by a source.
+    epoch: u32,
+    /// Goes up with every change of the profile, for the play's picture.
+    revision: u64,
+    thumbs: Vec<HeldThumb>,
+    /// What the small pictures were last listed for.
+    listed: u64,
+    /// The images of [`slam_ui::skin_builder::Thumbs`], by their number.
+    pub(super) images: Arc<[crate::menu_cursor::SkinImage]>,
+    /// The revision and the beatmap of the play's picture asked for.
+    picture_of: Option<u64>,
+}
+
+impl BuilderSide {
+    /// Another beatmap: the picture is asked for anew.
+    pub(super) fn forget_picture(&mut self) {
+        self.picture_of = None;
+    }
 }
 
 /// The thread's source of a screen choice; `None` when the skin is no longer listed.
@@ -73,6 +100,16 @@ impl ShellState {
         };
         let mut builder = SkinBuilder::new();
         builder.set_hold_ns((self.settings.gameplay.hold_to_confirm_ms * 1e6) as u64);
+        if let Some(l) = &self.localizer {
+            let names = slam_skin::registry::ELEMENTS
+                .iter()
+                .map(|e| {
+                    l.format(&format!("skin-element-{}", e.id), None)
+                        .into_owned()
+                })
+                .collect();
+            builder.set_element_names(names);
+        }
         self.builder = BuilderSide::default();
         self.builder_link.send(Request::Open {
             profiles_dir: dirs.skin_profiles(),
@@ -80,8 +117,8 @@ impl ShellState {
             skin: self.settings.skin.name.clone(),
             selected: self.settings.skin.profile.clone(),
         });
-        self.stack
-            .navigate(Nav::Push(AppScreen::SkinBuilder(Box::new(builder))), now_ns);
+        let screen = AppScreen::SkinBuilder(Box::new(builder));
+        self.navigate_screens(Nav::Push(screen), now_ns);
     }
 
     /// The builder's input; the navigation it asks for.
@@ -161,7 +198,10 @@ impl ShellState {
                     Some(choice) => Some(source_of(choice, &skins)?),
                 };
                 self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
-                Request::SetSource { element, source }
+                self.builder_link
+                    .send(Request::SetSource { element, source });
+                // The current source is another one now.
+                Request::Show(element)
             }
             // No path plays a file from the update thread yet (ADR-0193).
             BuilderEvent::PlaySample(_) => return None,
@@ -185,6 +225,11 @@ impl ShellState {
     /// The builder goes: its previews and the thread's skin cache too.
     fn leave_skin_builder(&mut self) {
         self.retire_previews(true, true);
+        for thumb in std::mem::take(&mut self.builder.thumbs) {
+            if let Some((preview, _)) = thumb.shown {
+                self.builder_link.retire(&preview);
+            }
+        }
         self.builder.shown = None;
         self.builder_link.send(Request::Close);
     }
@@ -247,6 +292,15 @@ impl ShellState {
                     self.retire_previews(false, true);
                     self.builder.candidate = Some(preview);
                 }
+                Reply::Thumb(thumb) => {
+                    let (key, preview, files) = *thumb;
+                    match self.builder.thumbs.iter_mut().find(|t| t.key == key) {
+                        Some(held) if held.shown.is_none() => held.shown = Some((preview, files)),
+                        // Scrolled away meanwhile.
+                        _ => self.builder_link.retire(&preview),
+                    }
+                    self.builder.listed = 0;
+                }
                 Reply::Failed(failure) => {
                     if let AppScreen::SkinBuilder(builder) = self.stack.top_mut() {
                         builder.set_name_taken(failure == Failure::NameTaken);
@@ -256,10 +310,17 @@ impl ShellState {
             if let AppScreen::SkinBuilder(builder) = self.stack.top_mut() {
                 builder.set_previews(
                     ui_preview(self.builder.now.as_ref()),
-                    ui_preview(self.builder.candidate.as_ref()),
+                    // Until another source is looked at, the current one is chosen.
+                    ui_preview(
+                        self.builder
+                            .candidate
+                            .as_ref()
+                            .or(self.builder.now.as_ref()),
+                    ),
                 );
             }
         }
+        self.follow_thumbs();
         let event = match self.stack.top_mut() {
             AppScreen::SkinBuilder(builder) => builder.poll(now_ns),
             _ => None,
@@ -270,7 +331,197 @@ impl ShellState {
         seq
     }
 
+    /// Asks for the small pictures of the rows in view and lets those out of it go.
+    /// Allocates only when the rows or the profile change.
+    fn follow_thumbs(&mut self) {
+        let layout = self.builder_layout;
+        let AppScreen::SkinBuilder(screen) = self.stack.top() else {
+            return;
+        };
+        if !screen.has_profile() {
+            return;
+        }
+        let shown = screen.shown().map(|e| e.id);
+        // FNV over what the pictures depend on.
+        let mut seen = 0xcbf2_9ce4_8422_2325u64;
+        let mut note = |v: u64| seen = (seen ^ (v + 1)).wrapping_mul(0x100_0000_01b3);
+        let (elements, sources) = screen.in_view(&layout);
+        elements.for_each(|i| note(i as u64));
+        note(u64::MAX - 1);
+        sources.for_each(|i| note(i as u64));
+        note(self.builder.revision);
+        shown
+            .into_iter()
+            .flat_map(str::bytes)
+            .for_each(|b| note(b.into()));
+        let seen = seen.max(1);
+        if self.builder.listed == seen {
+            return;
+        }
+        self.builder.listed = seen;
+
+        let epoch = self.builder.epoch;
+        let state = &self.builder.state;
+        let own = |id: &str| {
+            let (_, profile) = state.open.as_ref()?;
+            profile.source(id).cloned()
+        };
+        let (elements, sources) = screen.in_view(&layout);
+        let elements: Vec<(usize, ThumbKey)> = elements
+            .map(|i| {
+                let element = slam_skin::registry::ELEMENTS[i].id;
+                let source = own(element);
+                (
+                    i,
+                    ThumbKey {
+                        element,
+                        source,
+                        epoch,
+                    },
+                )
+            })
+            .collect();
+        let sources: Vec<(usize, ThumbKey)> = sources
+            .filter_map(|entry| {
+                let source = match screen.choice_at(entry) {
+                    None => None,
+                    Some(choice) => Some(source_of(choice, &state.skins)?),
+                };
+                let key = ThumbKey {
+                    element: shown?,
+                    source,
+                    epoch,
+                };
+                Some((entry, key))
+            })
+            .collect();
+        let wanted = || elements.iter().chain(&sources).map(|(_, key)| key);
+
+        let mut kept = Vec::with_capacity(self.builder.thumbs.len());
+        for held in std::mem::take(&mut self.builder.thumbs) {
+            if wanted().any(|key| *key == held.key) {
+                kept.push(held);
+            } else if let Some((preview, _)) = &held.shown {
+                self.builder_link.retire(preview);
+            }
+        }
+        let mut missing: Vec<ThumbKey> = Vec::new();
+        for key in wanted() {
+            let room = kept.len() < crate::skin_builder::MAX_THUMBS;
+            if room && !kept.iter().any(|t| t.key == *key) {
+                kept.push(HeldThumb {
+                    key: key.clone(),
+                    shown: None,
+                });
+                missing.push(key.clone());
+            }
+        }
+        let mut images = Vec::new();
+        let mut thumbs = Thumbs::default();
+        let lists = [
+            (&elements, &mut thumbs.elements),
+            (&sources, &mut thumbs.sources),
+        ];
+        for (keys, out) in lists {
+            for (at, key) in keys {
+                let held = kept.iter().find(|t| t.key == *key);
+                let (shows, files) = match held.and_then(|t| t.shown.as_ref()) {
+                    None => (ThumbShows::Pending, Arc::from("")),
+                    Some((Preview::None, files)) => (ThumbShows::Nothing, Arc::clone(files)),
+                    Some((Preview::Sample(_), files)) => (ThumbShows::Sound, Arc::clone(files)),
+                    Some((Preview::Image(image), files)) => {
+                        images.push(*image);
+                        (ThumbShows::Image(images.len() - 1), Arc::clone(files))
+                    }
+                };
+                out.push((*at, Thumb { shows, files }));
+            }
+        }
+        self.builder.thumbs = kept;
+        self.builder.images = images.into();
+        if !missing.is_empty() {
+            self.builder_link.send(Request::Thumbs(missing));
+        }
+        if let AppScreen::SkinBuilder(screen) = self.stack.top_mut() {
+            screen.set_thumbs(Arc::new(thumbs));
+        }
+    }
+
+    /// Keeps the picture of a play with the open profile. The thread that draws the HUD
+    /// layouts' pictures makes it (ADR-0252).
+    pub(super) fn follow_builder_picture(&mut self, now_ns: u64) {
+        use crate::hud_preview::{Job, Shown, Stand};
+        let start = self.preview_start(now_ns);
+        let follows = self.preview_music(now_ns).is_some();
+        let Some((name, profile)) = &self.builder.state.open else {
+            self.layouts.preview.clear();
+            self.builder.picture_of = None;
+            return;
+        };
+        if self.builder.picture_of != Some(self.builder.revision)
+            && let Some(start_ms) = start
+            && let Some((map, _)) = self.layouts.preview_map.clone()
+            && let Some(dirs) = crate::settings::Dirs::detect()
+        {
+            self.builder.picture_of = Some(self.builder.revision);
+            let songs = self.settings.paths.songs.as_deref();
+            let options = crate::loader::PlayOptions {
+                hud_layout: slam_ui::hud_layout::Builtin::Stable.id().to_owned(),
+                skin: crate::settings::skins::skin_path(songs, profile.base.as_deref()),
+                skin_profile: songs.and_then(crate::settings::skins::skins_root).map(
+                    |skins_root| crate::skin_profiles::ProfileChoice {
+                        file: crate::skin_profiles::profile_file(&dirs.skin_profiles(), name),
+                        skins_root,
+                        beatmap_first: false,
+                    },
+                ),
+                // The beatmap's own skin would hide what is chosen.
+                beatmap_skins: false,
+                skin_generation: self.builder.revision,
+                ..super::play_options(&self.settings)
+            };
+            self.layouts.preview.show(Job {
+                map,
+                start_ms,
+                follows,
+                palette: Default::default(),
+                options,
+                sample_rate: slam_audio::DEFAULT_SAMPLE_RATE,
+                // In the order of the modes: without the HUD and with it.
+                layouts: vec![
+                    Shown::Edited(Vec::new().into(), None),
+                    Shown::Stored(
+                        crate::hud_layouts::LayoutId::parse(
+                            slam_ui::hud_layout::Builtin::Stable.id(),
+                        )
+                        .expect("a built-in id"),
+                    ),
+                ],
+                revision: 0,
+            });
+        }
+        let picture = match self.layouts.preview.stand() {
+            Stand::Nothing => PlayPicture::None,
+            Stand::Working => PlayPicture::Loading,
+            Stand::Ready(_) => PlayPicture::Ready,
+        };
+        if let AppScreen::SkinBuilder(screen) = self.stack.top_mut() {
+            screen.set_picture(picture);
+        }
+    }
+
     fn take_builder_state(&mut self, state: BuilderState) {
+        // A source changed gives its own key; anything else may change every picture.
+        let sources_only = match (&state.open, &self.builder.state.open) {
+            (Some((name, new)), Some((was, old))) => {
+                name == was && new.base == old.base && new.overrides != old.overrides
+            }
+            _ => false,
+        };
+        if !sources_only {
+            self.builder.epoch = self.builder.epoch.wrapping_add(1);
+        }
+        self.builder.revision += 1;
         // The open profile is the one plays use (ADR-0193).
         let open = state.open.as_ref().map(|(name, _)| name.clone());
         if *state.profiles != *self.rows.profiles() {
@@ -338,7 +589,11 @@ impl ShellState {
             Some(Preview::Image(image)) => Some(*image),
             _ => None,
         };
-        [image(&self.builder.now), image(&self.builder.candidate)]
+        let candidate = match &self.builder.candidate {
+            None => &self.builder.now,
+            candidate => candidate,
+        };
+        [image(&self.builder.now), image(candidate)]
     }
 }
 

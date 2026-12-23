@@ -206,7 +206,7 @@ impl ShellState {
                 if self.notification_layout_offer()
                     && self.notifications.layout_offer_id == Some(record.id) =>
             {
-                Some("notification-import-layout")
+                Some("notification-use-skin-layout")
             }
             import::TOAST_ASSOC_OFFER if self.notification_assoc_offer() => {
                 Some("notification-enable-associations")

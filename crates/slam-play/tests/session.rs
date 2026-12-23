@@ -752,6 +752,7 @@ fn ticks_and_frames_do_not_allocate() {
         disc: WHITE,
         gradient: WHITE,
         triangle: WHITE,
+        outline: WHITE,
     });
     textures.disc = Some(WHITE);
     let mut batch = SpriteBatch::with_capacity(
@@ -770,7 +771,7 @@ fn ticks_and_frames_do_not_allocate() {
     // The HUD's glyphs are only requested here: without a device they stay pending.
     let registry = Arc::new(FontRegistry::with_builtin());
     let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
-    let lazer = Builtin::Lazer.layout();
+    let lazer = slam_ui::hud_layout::argon_defaults();
     let mut hud = hud_view(registry, &map, &lazer.gameplay);
     hud.request_glyphs(&mut glyphs);
     let mut text = SpriteBatch::with_capacity(256);
@@ -869,6 +870,7 @@ fn labels() -> HudLabels {
         offset_zero: format!("{OFFSET_PLACEHOLDER} мс"),
         offset_earlier: format!("{OFFSET_PLACEHOLDER} мс (объекты появляются раньше)"),
         offset_later: format!("{OFFSET_PLACEHOLDER} мс (объекты появляются позже)"),
+        attributes: Default::default(),
         menu: MenuLabels {
             paused: "пауза".to_owned(),
             failed: "провал".to_owned(),
@@ -934,7 +936,7 @@ fn the_hud_shows_the_score_of_the_play() {
     let mut seen = 0;
     let (session, _, _) = run(&map, MS, end, |s| {
         seen += 1;
-        if first_judged.is_none() && s.hud != HudValues::default() {
+        if first_judged.is_none() && s.hud.counts != [0; 4] {
             first_judged = Some(s.hud);
         }
     });
@@ -942,7 +944,17 @@ fn the_hud_shows_the_score_of_the_play() {
     let events = session.log().events();
     assert!(!events.is_empty());
     let first = first_judged.expect("the play scores");
-    assert_eq!(first, scored(&map, &events[..1]));
+    // The session adds what the score alone does not know.
+    assert!(first.bpm > 0.0);
+    let of_the_score = |hud: HudValues| HudValues {
+        score: hud.score,
+        accuracy: hud.accuracy,
+        combo: hud.combo,
+        hits: hud.hits,
+        counts: hud.counts,
+        ..HudValues::default()
+    };
+    assert_eq!(of_the_score(first), scored(&map, &events[..1]));
     let last = HudValues::of(session.score());
     assert_eq!(last, scored(&map, events));
     assert!(last.score > 0);
@@ -961,6 +973,24 @@ fn hud_view(registry: Arc<FontRegistry>, map: &Beatmap, layout: &[LayoutElement]
             meter_hiding: &slam_play::hit_error::SpinnerHiding::new(map),
             song_progress: slam_play::song_progress::SongProgress::new(map),
             key_overlay: Some(slam_play::key_overlay::KeyAnimation::Stable.into()),
+            beatmap: &slam_play::hud_info::BeatmapTexts {
+                mods: vec![slam_play::hud_info::HudMod {
+                    acronym: "DT".into(),
+                    colour: slam_render::Color::WHITE,
+                    extended: "1.30x".into(),
+                }],
+                player: "Guest".into(),
+                scores: (0..15)
+                    .map(|i| slam_play::hud_info::BoardScore {
+                        player: format!("Player {i}"),
+                        score: i64::from(400 - 25 * i) * 1234,
+                        accuracy: 0.95,
+                        max_combo: 300,
+                    })
+                    .collect(),
+                ..Default::default()
+            },
+            interface_scale: 1.0,
             animations: true,
         },
     )
@@ -2028,6 +2058,11 @@ fn hits_reach_the_meter_and_a_quick_retry_starts_it_over() {
     let errors: Vec<_> = d.snapshot.hit_errors.since(0).copied().collect();
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert_eq!(errors[0].result, HitResult::Great);
+    // Pressed on the middle.
+    let aims: Vec<_> = d.snapshot.aim_errors.since(0).copied().collect();
+    assert_eq!(aims.len(), 1, "{aims:?}");
+    assert_eq!(aims[0].time, errors[0].time);
+    assert!(aims[0].absolute.iter().all(|v| v.abs() < 0.02), "{aims:?}");
     assert!((errors[0].offset - (errors[0].time - circle.start_time)).abs() < 1e-9);
     // About 10 ms early: pressed between two ticks.
     assert!((-12.0..=-8.0).contains(&errors[0].offset), "{errors:?}");
@@ -2045,6 +2080,7 @@ fn hits_reach_the_meter_and_a_quick_retry_starts_it_over() {
     d.hold(None, GRAVE, 200);
     assert_eq!(d.snapshot.restarts, 1);
     assert_eq!(d.snapshot.hit_errors.since(0).count(), 0);
+    assert_eq!(d.snapshot.aim_errors.since(0).count(), 0);
 }
 
 #[test]
@@ -2294,7 +2330,11 @@ fn holding_quick_retry_restarts_from_the_start() {
     assert_eq!(d.snapshot.retry_progress, 0.0);
     assert_eq!(d.snapshot.restarts, 1);
     assert!(d.session.log().events().is_empty());
-    assert_eq!(d.snapshot.hud, HudValues::default());
+    let fresh = HudValues {
+        bpm: d.snapshot.hud.bpm,
+        ..HudValues::default()
+    };
+    assert_eq!(d.snapshot.hud, fresh);
     let seek = d
         .track
         .commands
@@ -2747,6 +2787,7 @@ fn skinned_hud() -> HudTextures {
         score: font,
         accuracy: font,
         combo: font,
+        circle: font,
         health,
         disc: Some(WHITE),
         ring: Some(WHITE),
@@ -2762,17 +2803,92 @@ fn skinned_hud() -> HudTextures {
             skip.count = 2;
             skip
         },
+        ranks: std::array::from_fn(|i| sprite(40 + i as u32, 34.0, 40.0)),
+        sprites: std::array::from_fn(|i| sprite(20 + i as u32, 64.0, 32.0)),
     }
+}
+
+/// A layout of `kinds` in a corner, each with its look.
+fn of_kinds(kinds: &[(ComponentKind, &str)]) -> Vec<LayoutElement> {
+    kinds
+        .iter()
+        .map(|(kind, style)| {
+            let mut e = LayoutElement::new(kind.clone(), Anchor::TopLeft, [0.0, 0.0]);
+            if !style.is_empty() {
+                e.properties.insert("style".into(), (*style).into());
+            }
+            e
+        })
+        .collect()
 }
 
 #[test]
 fn a_skinned_hud_animates_and_draws_without_allocating() {
+    use ComponentKind as K;
+    let class = |name: &str| (K::Unknown(format!("osu.Game.{name}")), "");
+    let mut stable = Builtin::Stable.layout().gameplay;
+    // Lazer's text elements beside them (ADR-0252).
+    stable.extend(of_kinds(&[
+        class("TextElement"),
+        class("BeatmapAttributeText"),
+        class("JudgementCounterDisplay"),
+        class("DefaultRankDisplay"),
+        class("BPMCounter"),
+        class("ClicksPerSecondCounter"),
+        class("BoxElement"),
+        class("LongestComboCounter"),
+        class("AimErrorMeter"),
+        class("SkinnableSprite"),
+        class("LegacyRankDisplay"),
+        (K::UnstableRate, ""),
+        (K::PpCounter, ""),
+        (K::SongProgress, "argon"),
+    ]));
+    draws_without_allocating(&stable);
+    draws_without_allocating(&of_kinds(&[
+        (K::Score, "argon"),
+        (K::Accuracy, "argon"),
+        (K::Combo, "argon"),
+        (K::PpCounter, "argon"),
+        (K::UnstableRate, "argon"),
+        (K::Health, "argon"),
+        (K::KeyCounter, "argon"),
+        class("ArgonJudgementCounterDisplay"),
+        class("ArgonWedgePiece"),
+        (K::ModDisplay, ""),
+        class("PlayerName"),
+        class("DrawableGameplayLeaderboard"),
+    ]));
+    draws_without_allocating(&of_kinds(&[
+        (K::Score, "triangles"),
+        (K::Accuracy, "triangles"),
+        (K::Combo, "triangles"),
+        (K::Health, "triangles"),
+        (K::KeyCounter, "triangles"),
+        (K::SongProgress, "triangles"),
+        (K::PpCounter, "text"),
+        (K::HitErrorMeter, "colour"),
+        class("BigBlackBox"),
+        class("PlayerAvatar"),
+        class("PlayerFlag"),
+    ]));
+}
+
+fn draws_without_allocating(layout: &[LayoutElement]) {
     let registry = Arc::new(FontRegistry::with_builtin());
-    let stable = Builtin::Stable.layout();
     let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
-    let mut hud = hud_view(registry, &beatmap(), &stable.gameplay);
+    let mut hud = hud_view(registry, &beatmap(), layout);
     hud.request_glyphs(&mut glyphs);
+    let meter = slam_play::hit_error::MeterTextures {
+        white: WHITE,
+        disc: WHITE,
+        gradient: WHITE,
+        triangle: WHITE,
+        outline: WHITE,
+    };
     let textures = skinned_hud();
+    // Every one of them is drawn, not left out by a limit.
+    assert_eq!(hud.drawn(&textures).count(), layout.len());
     let mut batch = SpriteBatch::with_capacity(MAX_HUD_SHAPES);
     let mut text = SpriteBatch::with_capacity(hud.max_glyphs());
     let mut snapshot = PlaySnapshot::default();
@@ -2790,7 +2906,18 @@ fn a_skinned_hud_animates_and_draws_without_allocating() {
                 score: i64::from(frame) * 1234,
                 accuracy: 1.0 - f64::from(frame) / 1000.0,
                 combo,
+                max_combo: frame,
                 hits: frame / 3,
+                counts: [frame, frame / 2, frame / 50, frame / 90],
+                rank: {
+                    use slam_osu::scoring::ScoreRank::{A, D, X};
+                    [X, A, D][frame as usize / 150]
+                },
+                unstable_rate: (frame > 20).then(|| f64::from(frame) * 0.7),
+                bpm: 120.0 + f64::from(frame / 40),
+                clicks_per_second: frame % 13,
+                completed: frame > 390,
+                pp: (frame > 10).then_some(frame * 3),
             };
             snapshot.health = (f64::from(frame % 100) / 100.0).max(0.1);
             snapshot.keys.presses[frame as usize % 4] += u32::from(frame % 3 == 0);
@@ -2805,13 +2932,32 @@ fn a_skinned_hud_animates_and_draws_without_allocating() {
                 false,
             ];
             snapshot.skip_available = frame < 50;
+            snapshot.is_break_time = (100..200).contains(&frame);
+            snapshot.state = PlayState::Playing;
             if frame == 300 {
                 snapshot.restarts += 1;
             }
+            snapshot.time = f64::from(frame) * 8.0;
+            snapshot.aim_errors.push(slam_play::aim_error::AimError {
+                time: snapshot.time,
+                absolute: [0.1, 0.2],
+                normalised: [0.2, 0.1],
+            });
+            snapshot.judged.push(slam_play::colour_hit_error::Judged {
+                time: snapshot.time,
+                result: HitResult::Great,
+            });
             hud.update(1280.0, 720.0, &snapshot.hud, 0.0);
             hud.animate(&snapshot, now);
             batch.clear();
-            hud.push_shapes(&mut batch, &snapshot, now, Some(WHITE), None, &textures);
+            hud.push_shapes(
+                &mut batch,
+                &snapshot,
+                now,
+                Some(WHITE),
+                Some(&meter),
+                &textures,
+            );
             most = most.max(batch.len());
             text.clear();
             hud.push_text(&mut text, &snapshot, now, &mut glyphs, &textures);
@@ -2840,6 +2986,7 @@ fn accuracy_draws_in_its_own_font() {
             accuracy: 0.5,
             combo: 0,
             hits: 1,
+            ..HudValues::default()
         },
         ..PlaySnapshot::default()
     };
@@ -2889,18 +3036,21 @@ fn hud_updates_and_frames_do_not_allocate() {
             accuracy: 0.987_65,
             combo: 1234,
             hits: 5,
+            ..HudValues::default()
         },
         HudValues {
             score: i64::MAX,
             accuracy: f64::NAN,
             combo: u32::MAX,
             hits: 2,
+            ..HudValues::default()
         },
         HudValues {
             score: -1,
             accuracy: 0.0,
             combo: 0,
             hits: 0,
+            ..HudValues::default()
         },
     ];
     let offsets = [0.0, -1.0, 12.5, 50.0, -50.0];
@@ -3988,6 +4138,7 @@ fn the_hit_error_meter_hides_during_a_spinner_and_keeps_its_lines() {
             disc: WHITE,
             gradient: WHITE,
             triangle: WHITE,
+            outline: WHITE,
         }),
         ..FrameTextures::default()
     };
@@ -4031,7 +4182,7 @@ fn a_layout_with_two_meters_draws_without_allocating() {
     let registry = Arc::new(FontRegistry::with_builtin());
     let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
     let map = beatmap();
-    let lazer = Builtin::Lazer.layout();
+    let lazer = slam_ui::hud_layout::argon_defaults();
     let mut hud = hud_view(registry, &map, &lazer.gameplay);
     assert_eq!(hud.meters().len(), 2);
     hud.request_glyphs(&mut glyphs);
@@ -4040,6 +4191,7 @@ fn a_layout_with_two_meters_draws_without_allocating() {
         disc: WHITE,
         gradient: WHITE,
         triangle: WHITE,
+        outline: WHITE,
     };
     let mut snapshot = PlaySnapshot {
         skip_available: true,
@@ -4635,8 +4787,11 @@ fn overlay_keys_count_while_playing_and_start_over_on_a_retry() {
     let released = d.key(Z, false);
     d.tick(&[released]);
     assert_eq!(d.snapshot.keys.counts, [2, 0, 0, 0, 2, 0, 0]);
+    // Each press is one click, although the overlay counts it by key and by action.
+    assert_eq!(d.snapshot.hud.clicks_per_second, 2);
     d.hold(None, GRAVE, 300);
     assert_eq!(d.snapshot.restarts, 1);
+    assert_eq!(d.snapshot.hud.clicks_per_second, 0);
     assert_eq!(
         d.snapshot.keys,
         slam_play::key_overlay::KeyValues::default()
@@ -4887,9 +5042,15 @@ fn autoplay_plays_the_map_perfectly_without_input() {
         );
         let end = end_ns(&map, session.start_time());
         let mut cursors = Vec::new();
+        let (mut held, mut keys) = (false, Default::default());
         let (session, _, _) = run_events(&[], session, track, step_ns, end, |s| {
             cursors.push(s.cursor);
+            held |= s.keys.held[0];
+            keys = s.keys;
         });
+        // The key overlay shows its presses, as lazer's.
+        assert!(held);
+        assert!(keys.counts[0] > 0 && keys.counts[0] == keys.counts[4]);
         let log = session.log().events();
         assert!(!log.is_empty());
         let short: Vec<_> = log
@@ -5095,4 +5256,47 @@ fn a_restart_marks_its_cover_only_with_the_animation_on() {
     assert_eq!(d.snapshot.restarts, 2);
     assert_eq!(d.snapshot.restart_ns, None);
     assert_eq!(slam_play::restart::cover_alpha(&d.snapshot, at), 0.0);
+}
+
+/// A calculator that keeps what it is told.
+#[derive(Debug, Default, Clone)]
+struct Told(std::sync::Arc<std::sync::Mutex<Vec<(u32, u32, u32)>>>);
+
+impl slam_play::LivePp for Told {
+    fn judged(&mut self, attempt: u32, object: u32, statistics: &slam_osu::judgement::Statistics) {
+        let judged = statistics.count(HitResult::Great) + statistics.count(HitResult::Miss);
+        self.0.lock().unwrap().push((attempt, object, judged));
+    }
+
+    fn shown(&self, attempt: u32) -> Option<u32> {
+        (attempt == 0).then_some(77)
+    }
+}
+
+#[test]
+fn the_pp_calculator_hears_every_judgement_and_the_hud_shows_its_answer() {
+    let map = beatmap();
+    let mut d = Driver::new(&map, ModSet::default());
+    let told = Told::default();
+    d.session.set_live_pp(Some(Box::new(told.clone())));
+    assert!(d.session.has_live_pp());
+    d.run_to(2500.0);
+    assert_eq!(d.snapshot.hud.pp, Some(77));
+    let heard = told.0.lock().unwrap().clone();
+    assert!(!heard.is_empty());
+    // Forward through the beatmap, all of the first attempt.
+    assert!(
+        heard
+            .windows(2)
+            .all(|w| w[0].1 <= w[1].1 && w[0].2 <= w[1].2)
+    );
+    assert!(heard.iter().all(|h| h.0 == 0));
+    // One that comes later starts from what is judged already.
+    let late = Told::default();
+    d.session.set_live_pp(Some(Box::new(late.clone())));
+    assert_eq!(late.0.lock().unwrap().last(), heard.last());
+    // A new attempt has no answer yet.
+    d.hold(None, GRAVE, 300);
+    assert_eq!(d.snapshot.restarts, 1);
+    assert_eq!(d.snapshot.hud.pp, None);
 }

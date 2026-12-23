@@ -426,7 +426,8 @@ pub const TOAST_PIN_FULL: u8 = 8;
 /// The toast of an exported HUD layout: a press shows the file (ADR-0197).
 pub const TOAST_LAYOUT_EXPORTED: u8 = 11;
 pub const TOAST_LAYOUT_IMPORTED: u8 = 12;
-/// The toast offering a chosen skin's lazer HUD layout: a press imports it (ADR-0198).
+/// The toast offering a chosen skin's lazer HUD layout: a press turns on the
+/// layout that follows the skin's (ADR-0252).
 pub const TOAST_LAYOUT_OFFER: u8 = 13;
 /// The toast of a skin switched by a key; its hint line is the skin's name (ADR-0201).
 pub const TOAST_SKIN: u8 = 14;

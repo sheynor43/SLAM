@@ -279,13 +279,23 @@ fn hud_layout_defaults_to_stable_and_round_trips() {
     assert_eq!(missing.settings.hud.layout, "builtin:stable");
     let mut s = Settings::default();
     s.hud.layout = "my-hud".into();
+    s.hud.stable_meter_scale = 1.35;
     let text = file::to_toml_string(&s).unwrap();
     assert!(text.contains("[hud]\nlayout = \"my-hud\""), "{text}");
     let loaded = file::from_toml_str(&text);
     assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
     assert_eq!(loaded.settings, s);
-    let builtin = file::from_toml_str("[hud]\nlayout = \"builtin:lazer\"\n");
-    assert_eq!(builtin.settings.hud.layout, "builtin:lazer");
+    let builtin = file::from_toml_str("[hud]\nlayout = \"builtin:skin\"\n");
+    assert_eq!(builtin.settings.hud.layout, "builtin:skin");
+    // Presets that are gone read as what plays instead (ADR-0252).
+    for (old, now) in [
+        ("builtin:lazer", "builtin:skin"),
+        ("builtin:slam", "builtin:stable"),
+    ] {
+        let loaded = file::from_toml_str(&format!("[hud]\nlayout = \"{old}\"\n"));
+        assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+        assert_eq!(loaded.settings.hud.layout, now);
+    }
 }
 
 #[test]
@@ -2811,6 +2821,24 @@ fn a_file_without_the_screenshot_key_keeps_its_own_f12_hotkey() {
     let h = loaded.settings.hotkeys;
     assert_eq!(h.toggle_fps, Some(plain("F12")));
     assert!(h.screenshot.is_none());
+}
+
+#[test]
+fn tab_shows_the_leaderboard_unless_the_player_has_it_elsewhere() {
+    let slot = KeySlot::ToggleLeaderboard;
+    let s = Settings::default();
+    assert_eq!(s.key(slot), Some(plain("Tab")));
+    assert!(Settings::key_allowed(slot, plain("Tab")));
+    assert!(!Settings::key_allowed(KeySlot::ToggleFps, plain("Tab")));
+    let loaded = file::from_toml_str("[hud]\nleaderboard = false\n");
+    assert_eq!(loaded.status, LoadStatus::Ok);
+    assert!(!loaded.settings.hud.leaderboard);
+    assert_eq!(loaded.settings.key(slot), Some(plain("Tab")));
+    // A file from before the key, with Tab in the bindings of a play.
+    let old = "[input]\nbindings = [{ input = \"Tab\", action = \"left\" }]\n";
+    let loaded = file::from_toml_str(old);
+    assert_eq!(loaded.status, LoadStatus::Ok);
+    assert_eq!(loaded.settings.key(slot), None);
 }
 
 #[test]

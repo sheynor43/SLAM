@@ -224,7 +224,8 @@ pub fn move_to_trash(skin: &Path, trash: &Path) -> io::Result<PathBuf> {
     Ok(target)
 }
 
-fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
+/// Copies the folder `from` with everything in it into `to`.
+pub(crate) fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;

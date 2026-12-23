@@ -5,6 +5,7 @@ slam_testkit::install_counting_allocator!();
 
 use slam_osu::hit_windows::HitWindows;
 use slam_osu::judgement::HitResult;
+use slam_play::aim_error::AimErrorRing;
 use slam_play::hit_error::{
     HitError, HitErrorMeter, HitErrorRing, HitErrorStyle, MAX_HIT_ERROR_SPRITES, MeterTextures,
     colour_for,
@@ -65,6 +66,7 @@ fn textures() -> MeterTextures {
         disc: region(TextureId(2)),
         gradient: region(TextureId(3)),
         triangle: region(TRIANGLE),
+        outline: region(TRIANGLE),
     }
 }
 
@@ -323,13 +325,31 @@ fn drawing_the_most_ticks_does_not_allocate() {
     let mut ring = HitErrorRing::default();
     for i in 0..MAX_TICKS as u32 {
         ring.push(hit(1000.0, f64::from(i) - 128.0, HitResult::Great));
-        meter.update(&ring, 0, 1000.0);
+        meter.update(
+            &ring,
+            &AimErrorRing::default(),
+            &Default::default(),
+            0,
+            1000.0,
+        );
     }
     let textures = textures();
     let mut batch = SpriteBatch::with_capacity(MAX_HIT_ERROR_SPRITES);
     slam_testkit::assert_no_alloc(|| {
-        meter.update(&ring, 0, 1050.0);
-        meter.push(&mut batch, 1080.0 / 768.0, 1050.0, &textures);
+        meter.update(
+            &ring,
+            &AimErrorRing::default(),
+            &Default::default(),
+            0,
+            1050.0,
+        );
+        meter.push(
+            &mut batch,
+            1080.0 / 768.0,
+            &Affine::IDENTITY,
+            1050.0,
+            &textures,
+        );
     });
     assert_eq!(batch.len(), MAX_LEGACY_METER_SPRITES);
 }
@@ -341,10 +361,16 @@ fn a_clear_empties_either_style() {
     ring.push(hit(1000.0, 10.0, HitResult::Great));
     for style in [HitErrorStyle::Legacy, HitErrorStyle::Bar] {
         let mut meter = HitErrorMeter::new(style, &windows);
-        meter.update(&ring, 0, 1000.0);
+        meter.update(
+            &ring,
+            &AimErrorRing::default(),
+            &Default::default(),
+            0,
+            1000.0,
+        );
         meter.clear();
         let mut batch = SpriteBatch::with_capacity(MAX_HIT_ERROR_SPRITES);
-        meter.push(&mut batch, 1.0, 1000.0, &textures());
+        meter.push(&mut batch, 1.0, &Affine::IDENTITY, 1000.0, &textures());
         // No additive sprites: the ticks and lines are the only ones.
         assert!(
             quads(&batch).iter().all(|q| q.blend != Blend::Additive),

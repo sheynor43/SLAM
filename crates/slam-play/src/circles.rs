@@ -323,7 +323,9 @@ pub(crate) enum Easing {
     /// osu-framework's `Easing.Out` (quadratic).
     Out,
     OutQuint,
+    OutQuart,
     InQuint,
+    OutElastic,
     OutElasticHalf,
     InSine,
     OutSine,
@@ -343,7 +345,16 @@ impl Easing {
                 let t = t - 1.0;
                 t * t * t * t * t + 1.0
             }
+            Easing::OutQuart => {
+                let t = t - 1.0;
+                1.0 - t * t * t * t
+            }
             Easing::InQuint => t * t * t * t * t,
+            Easing::OutElastic => {
+                let offset = 2f64.powi(-10) * ((1.0 - ELASTIC_CONST2) * ELASTIC_CONST).sin();
+                2f64.powf(-10.0 * t) * ((t - ELASTIC_CONST2) * ELASTIC_CONST).sin() + 1.0
+                    - offset * t
+            }
             Easing::OutElasticHalf => {
                 let offset = 2f64.powi(-10) * ((0.5 - ELASTIC_CONST2) * ELASTIC_CONST).sin();
                 2f64.powf(-10.0 * t) * ((0.5 * t - ELASTIC_CONST2) * ELASTIC_CONST).sin() + 1.0

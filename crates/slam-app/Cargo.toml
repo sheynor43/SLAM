@@ -57,5 +57,6 @@ workspace = true
 
 [dev-dependencies]
 cargo_metadata = "0.23.1"
+slam-render = { path = "../slam-render", features = ["fake-device"] }
 slam-testkit = { path = "../slam-testkit" }
 zune-jpeg.workspace = true
