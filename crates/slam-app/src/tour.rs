@@ -54,6 +54,9 @@ const KEY_SPACE: u16 = 44;
 pub const SCRIPT: &[(u64, Step)] = &[
     (2_200, Step::Capture("intro-rifts")),
     (2_640, Step::Capture("intro")),
+    // Either side of the menu taking its logo back: it must not move.
+    (2_950, Step::Capture("intro-landed")),
+    (3_020, Step::Capture("intro-menu")),
     (4_500, Step::Keys(&[CTRL, KEY_O])),
     (6_000, Step::Capture("settings")),
     (6_200, Step::Keys(&[KEY_ESCAPE])),

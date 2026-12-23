@@ -186,6 +186,33 @@ const MAX_SHAPES: usize = 1024
 const MAX_INTRO_OUTLINES: usize = 64;
 /// How long the music fades at the exit (ADR-0257).
 const LEAVE_MUSIC_MS: f64 = 1_200.0;
+/// Where the main menu draws its logo now, centre and size: moved with the pointer and
+/// beating, so that the intro hands it over and the exit takes it without a jump.
+fn shown_logo(menu: &slam_ui::menu::MenuSnapshot, map: &Affine) -> ([f32; 2], f32) {
+    (
+        map.apply(menu.logo_centre),
+        menu.logo_size * menu.logo.scale,
+    )
+}
+
+/// Where the difficulty at `at` of `old` is in `new`, by its file: a new list may have it
+/// under another number. `None` once it is gone.
+fn moved_to(old: &SongFiles, new: &SongFiles, at: (usize, usize)) -> Option<(usize, usize)> {
+    let path = &old.get(at.0)?.get(at.1)?.path;
+    let is = |at: (usize, usize)| {
+        new.get(at.0)
+            .and_then(|set| set.get(at.1))
+            .is_some_and(|file| file.path == *path)
+    };
+    if is(at) {
+        return Some(at);
+    }
+    new.iter().enumerate().find_map(|(set, files)| {
+        let difficulty = files.iter().position(|file| file.path == *path)?;
+        Some((set, difficulty))
+    })
+}
+
 /// The longest the startup intro waits for the menu's background (ADR-0256).
 const INTRO_MAX_WAIT_NS: u64 = 1_500_000_000;
 /// Glyph sprites of one frame: the texts of up to two layers and the FPS counter.
@@ -5663,6 +5690,8 @@ struct PlayHost {
     selection: (Option<(usize, usize)>, u64),
     /// The beatmap whose music plays in the menus, by set and difficulty (ADR-0119).
     music_at: Option<(usize, usize)>,
+    /// The list `music_at` counts in.
+    music_files: Arc<SongFiles>,
     /// Where the menu music was last heard, ms: the player keeps showing it for the few
     /// milliseconds a seek leaves the position unknown (ADR-0178).
     player_ms: f64,
@@ -6458,6 +6487,22 @@ impl PlayHost {
         }
     }
 
+    /// Finds the tracks' beatmaps again in a new list: while the library is read it is
+    /// published several times, each time in another order.
+    fn follow_files(&mut self, files: &Arc<SongFiles>) {
+        if Arc::ptr_eq(&self.music_files, files) {
+            return;
+        }
+        // The library thread frees the old one.
+        let old = std::mem::replace(&mut self.music_files, Arc::clone(files));
+        self.music_at = self.music_at.and_then(|at| moved_to(&old, files, at));
+        if let Some(first) = &mut self.first_track
+            && let Some(at) = moved_to(&old, files, first.at)
+        {
+            first.at = at;
+        }
+    }
+
     /// Fades every track out and says goodbye (ADR-0257). Returns how long the voice speaks.
     fn say_goodbye(&mut self) -> Duration {
         if self.no_output {
@@ -6543,6 +6588,7 @@ impl PlayHost {
                 }
             }
         };
+        self.follow_files(&state.files);
         if state.wants_first_track() {
             state.first_track_known = true;
             if state.live_settings().audio.menu_music {
@@ -9029,7 +9075,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 .iter()
                 .flatten()
                 .find_map(|layer| match &layer.view {
-                    ScreenView::Menu(menu) => Some((menu.logo_centre, menu.logo_size)),
+                    ScreenView::Menu(menu) => Some(shown_logo(menu, &menu_map)),
                     _ => None,
                 });
             self.intro.push(
@@ -9107,7 +9153,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 .iter()
                 .flatten()
                 .find_map(|layer| match &layer.view {
-                    ScreenView::Menu(menu) => Some((menu.logo_centre, menu.logo_size)),
+                    ScreenView::Menu(menu) => Some(shown_logo(menu, &menu_map)),
                     _ => None,
                 });
             slam_ui::outro::push_outro(
@@ -10379,6 +10425,7 @@ fn run_with<B: render::Backend>(
             play_on_menu: false,
             selection: (None, 0),
             music_at: None,
+            music_files: Arc::default(),
             player_ms: 0.0,
             preview_speed: None,
             ui_sounds: ui_sounds::UiSoundPlayer::new(

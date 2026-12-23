@@ -165,7 +165,16 @@ fn the_first_track_is_picked_under_the_intro_and_then_plays() {
     assert!(shown.is_some());
     assert_eq!(fixture.host.first_track.as_ref().map(|t| t.at), shown);
     assert!(!s.wants_first_track(), "once only");
+    // The library goes on being read: the same beatmap has another number.
+    let file = s.files[shown.unwrap().0][0].path.clone();
+    sets.insert(0, songs(&[("new", &["Normal"])]).remove(0));
+    let published = crate::songs::publish(&sets, SongSelectStatus::Ready, Arc::from(""));
+    producer.push(published).unwrap();
     s.tick(2, &[], &mut snap);
+    fixture.host.advance(2, &mut s);
+    let shown = fixture.host.music_at;
+    let (set, difficulty) = shown.expect("still there");
+    assert_eq!(s.files[set][difficulty].path, file);
     s.tick(3 + slam_ui::intro::IMPACT_NS, &[], &mut snap);
     fixture.host.advance(3 + slam_ui::intro::IMPACT_NS, &mut s);
     assert_eq!(
@@ -1017,6 +1026,7 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         play_on_menu: false,
         selection: (None, 0),
         music_at: None,
+        music_files: Arc::default(),
         player_ms: 0.0,
         preview_speed: None,
         ui_sounds: ui_sounds::UiSoundPlayer::new(SAMPLE_RATE, None),
