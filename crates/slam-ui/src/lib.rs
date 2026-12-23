@@ -8,6 +8,7 @@ pub mod hud_layout;
 pub mod hud_screen;
 pub mod i18n;
 pub mod intro;
+pub mod key_hints;
 pub mod layout_swap;
 pub mod menu;
 pub mod notifications;

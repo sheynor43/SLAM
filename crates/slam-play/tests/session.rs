@@ -889,8 +889,8 @@ fn labels() -> HudLabels {
             max_combo: format!("Макс. комбо: {OFFSET_PLACEHOLDER}"),
             misses: format!("Промахи: {OFFSET_PLACEHOLDER}"),
             fail_progress: format!("{OFFSET_PLACEHOLDER} карты"),
-            pause_hint: "↑↓ выбор · Enter подтвердить · Esc продолжить".into(),
-            fail_hint: "↑↓ выбор · Enter подтвердить · F1 сохранить · Esc выйти".into(),
+            pause_keys: vec![("Esc".into(), "продолжить".into())],
+            fail_keys: vec![("Esc".into(), "выйти".into())],
         },
         fps: FpsLabels {
             frame_time: format!("{OFFSET_PLACEHOLDER} мс"),

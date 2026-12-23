@@ -2599,3 +2599,22 @@ fn the_list_stays_where_it_was_as_the_panel_closes() {
     s.tick(2 * LATER + PANEL_NS / 2, &[], &mut snap);
     assert_eq!(snap.panel.as_ref().unwrap().settings.scroll, scroll);
 }
+
+#[test]
+fn the_key_hints_follow_the_screen_and_the_bound_key() {
+    use slam_ui::key_hints::HintContext;
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    s.tick(LATER, &[], &mut snap);
+    assert_eq!(
+        snap.hints.context,
+        Some(HintContext::MenuClosed { hold: true })
+    );
+    assert_eq!(&*snap.hints.settings_key, "Ctrl+O");
+    s.settings.hotkeys.toggle_settings = None;
+    s.tick(LATER + 1, &[], &mut snap);
+    assert!(snap.hints.settings_key.is_empty());
+    s.open_settings(LATER + 2);
+    s.tick(LATER + 3, &[], &mut snap);
+    assert_eq!(snap.hints.context, None, "the panel lies over the menu");
+}

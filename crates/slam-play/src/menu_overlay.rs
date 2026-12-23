@@ -1153,8 +1153,9 @@ pub struct MenuLabels {
     pub max_combo: String,
     pub misses: String,
     pub fail_progress: String,
-    pub pause_hint: String,
-    pub fail_hint: String,
+    /// The line of key hints of the SLAM look: each key and what it does.
+    pub pause_keys: Vec<(String, String)>,
+    pub fail_keys: Vec<(String, String)>,
 }
 
 /// Every character a number below the buttons has, as long as the longest.
@@ -1789,8 +1790,8 @@ pub(crate) mod tests {
             max_combo: format!("Max combo {placeholder}"),
             misses: format!("Misses {placeholder}"),
             fail_progress: format!("{placeholder} of the map"),
-            pause_hint: "↑↓ choose · Enter confirm · Esc continue".into(),
-            fail_hint: "↑↓ choose · Enter confirm · Esc quit".into(),
+            pause_keys: vec![("Esc".into(), "continue".into())],
+            fail_keys: vec![("Esc".into(), "quit".into())],
         }
     }
 

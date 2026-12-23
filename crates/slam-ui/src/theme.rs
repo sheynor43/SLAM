@@ -1999,6 +1999,8 @@ pub struct Theme {
     pub menu_links_hover_ms: f32,
     pub menu_links_drift_ms: f32,
     pub menu_links_lift: f32,
+    /// The line of key hints fades in over this when what it says changes.
+    pub key_hints_fade_ms: f32,
     /// The mod panel's motion: the effect chips' numbers counting to new values and their
     /// pulse, and the settings under a tile opening and closing.
     pub mod_effect_ms: f32,
@@ -2824,6 +2826,7 @@ impl Theme {
             menu_links_hover_ms: 220.0,
             menu_links_drift_ms: 14_000.0,
             menu_links_lift: typography::units(5.0),
+            key_hints_fade_ms: 200.0,
             mod_effect_ms: 420.0,
             mod_effect_pulse_ms: 420.0,
             mod_settings_ms: 240.0,
@@ -2959,6 +2962,7 @@ impl Theme {
             skin_osd_slide_ms,
             menu_links_slide_ms,
             menu_links_hover_ms,
+            key_hints_fade_ms,
             volume_in_ms,
             volume_out_ms,
             volume_value_ms,

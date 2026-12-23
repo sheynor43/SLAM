@@ -742,6 +742,63 @@ impl State {
         Ok(())
     }
 
+    /// The key hints the shell would draw over `scene`'s screen.
+    fn key_hints(
+        &mut self,
+        scene: Scene,
+        [width, height]: [f32; 2],
+        white: slam_render::atlas::AtlasRegion,
+    ) {
+        use slam_ui::key_hints::HintContext;
+        let theme = self.views.theme;
+        let (context, room, centred) = match scene {
+            Scene::Menu { style, state } => {
+                let context = match state {
+                    MenuPreview::Idle => HintContext::MenuClosed {
+                        hold: style == MenuStyle::Slam,
+                    },
+                    MenuPreview::Open | MenuPreview::Pressed => HintContext::MenuOpen,
+                    MenuPreview::HeldExit { .. } => return,
+                };
+                let layout = MenuLayout::new(width, height, &theme);
+                (context, layout.hint_room(true), true)
+            }
+            Scene::SongSelect { .. } => {
+                let room = self
+                    .song_select
+                    .snapshot()
+                    .footer_room(width, height, &theme);
+                (HintContext::SongSelect, room, false)
+            }
+            Scene::Results { .. } => {
+                let board = slam_ui::results::board::BoardLayout::new(width, height, &theme);
+                (HintContext::Results, board.bar_room(), false)
+            }
+            _ => return,
+        };
+        let frame = slam_ui::key_hints::HintsFrame {
+            context: Some(context),
+            settings_key: Arc::from("Ctrl+O"),
+        };
+        // Twice: the line fades in from when it is first drawn.
+        for now_ns in [0, NOW_NS] {
+            let mut shapes = ShapeBatch::with_capacity(16);
+            let mut text = SpriteBatch::with_capacity(256);
+            let last = now_ns == NOW_NS;
+            self.views.key_hints.push(
+                if last { &mut self.shapes } else { &mut shapes },
+                if last { &mut self.text } else { &mut text },
+                &mut self.glyphs,
+                &frame,
+                room,
+                centred,
+                height,
+                now_ns,
+                white,
+            );
+        }
+    }
+
     fn draw(
         &mut self,
         device: &mut Gl,
@@ -1228,6 +1285,7 @@ impl State {
                 }
             }
         }
+        self.key_hints(scene, [width, height], white);
         draw_layers(device, gpu, &self.shapes, &self.text, size, split)
     }
 }

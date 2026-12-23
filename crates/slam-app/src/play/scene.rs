@@ -347,6 +347,12 @@ pub fn hud_labels(localizer: &Localizer) -> HudLabels {
         args.set("value", OFFSET_PLACEHOLDER);
         localizer.format(key, Some(&args)).into_owned()
     };
+    // A line of key hints: each key as written on it and what it does.
+    let keys = |line: &[(&str, &str)]| {
+        line.iter()
+            .map(|&(key, label)| (key.to_owned(), text(label)))
+            .collect()
+    };
     HudLabels {
         skip: text("play-skip-button"),
         skip_hint: text("key-space"),
@@ -387,8 +393,19 @@ pub fn hud_labels(localizer: &Localizer) -> HudLabels {
             max_combo: text("play-menu-max-combo"),
             misses: text("play-menu-misses"),
             fail_progress: text("play-menu-fail-progress"),
-            pause_hint: text("play-menu-pause-hint"),
-            fail_hint: text("play-menu-fail-hint"),
+            pause_keys: keys(&[
+                ("Esc", "key-hint-continue"),
+                ("\u{2191}\u{2193}", "key-hint-choose"),
+                ("Enter", "key-hint-confirm"),
+                ("`", "key-hint-hold-retry"),
+            ]),
+            fail_keys: keys(&[
+                ("Esc", "key-hint-quit"),
+                ("\u{2191}\u{2193}", "key-hint-choose"),
+                ("Enter", "key-hint-confirm"),
+                ("F1", "key-hint-save"),
+                ("`", "key-hint-hold-retry"),
+            ]),
         },
         fps: FpsLabels {
             frame_time: text("fps-counter-frame-time"),

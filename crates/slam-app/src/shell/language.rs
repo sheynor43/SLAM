@@ -40,6 +40,8 @@ pub struct InterfaceViews {
     pub toast: slam_ui::toast::ToastView,
     /// The window of a skin change.
     pub skin_osd: slam_ui::skin_osd::SkinOsdView,
+    /// The line of key hints.
+    pub key_hints: slam_ui::key_hints::KeyHintsView,
     /// The menus' toolbar (ADR-0168).
     pub toolbar: slam_ui::toolbar::ToolbarView,
     /// The screen before play (ADR-0190).
@@ -307,6 +309,11 @@ pub fn interface_views(
             },
         ),
         skin_osd: slam_ui::skin_osd::SkinOsdView::new(Arc::clone(registry), theme),
+        key_hints: slam_ui::key_hints::KeyHintsView::new(
+            Arc::clone(registry),
+            theme,
+            &slam_ui::key_hints::HintLabel::ALL.map(|label| text(label.key())),
+        ),
         loader: slam_ui::player_loader::PlayerLoaderView::new(
             Arc::clone(registry),
             theme,

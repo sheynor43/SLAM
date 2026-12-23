@@ -471,6 +471,22 @@ pub fn toolbar_band(height: f32, theme: &Theme) -> f32 {
 }
 
 impl BoardLayout {
+    /// The free part of the bottom bar, right of its buttons: the key hints go there.
+    pub fn bar_room(&self) -> Rect {
+        let end = self
+            .buttons
+            .iter()
+            .map(|r| r.x + r.width)
+            .fold(0.0, f32::max);
+        let gap = 24.0 * self.scale;
+        Rect {
+            x: end + gap,
+            y: self.bar.y,
+            width: (self.bar.x + self.bar.width - end - 2.0 * gap).max(0.0),
+            height: self.bar.height,
+        }
+    }
+
     pub fn new(width: f32, height: f32, theme: &Theme) -> BoardLayout {
         let s = mockup_scale(width, height, theme);
         let margin = 40.0 * s;

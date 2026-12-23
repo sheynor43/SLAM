@@ -497,6 +497,8 @@ pub struct ShellSnapshot {
     pub toast_text: slam_ui::toast::ToastText,
     /// The window of a skin change.
     pub skin_osd: slam_ui::skin_osd::SkinOsdFrame,
+    /// The line of key hints at the bottom of the screen.
+    pub hints: slam_ui::key_hints::HintsFrame,
     /// The notification centre (ADR-0210), with shared prepared card geometry.
     pub notifications: Option<Arc<slam_ui::notifications::NotificationContent>>,
     pub notifications_frame: slam_ui::notifications::NotificationPanelFrame,
@@ -713,6 +715,8 @@ pub struct ShellState {
     toast_text: slam_ui::toast::ToastText,
     skin_rng: u64,
     skin_osd: slam_ui::skin_osd::SkinOsd,
+    /// The key bound to the settings and its name, for the key hints.
+    hint_key: (Option<crate::settings::model::Combo>, Arc<str>),
     /// The menus' toolbar (ADR-0168), whether its popup edits a copy of the settings
     /// (`editing`) to commit on closing, and the clock it shows: minutes into the local day,
     /// read again at `clock_at_ns`.
@@ -996,6 +1000,7 @@ impl ShellState {
             toast_text: slam_ui::toast::ToastText::default(),
             skin_rng: now_ns() | 1,
             skin_osd: slam_ui::skin_osd::SkinOsd::default(),
+            hint_key: (None, Arc::from("")),
             toolbar: slam_ui::toolbar::Toolbar::new(),
             toolbar_chip_text: slam_ui::toolbar::ChipTextWidths::default(),
             toolbar_drag: None,
@@ -3180,6 +3185,51 @@ impl ShellState {
             && !self.toolbar.player_open()
     }
 
+    /// What the line of key hints says now.
+    fn hints_frame(&mut self, now_ns: u64) -> slam_ui::key_hints::HintsFrame {
+        let combo = self.settings.hotkeys.toggle_settings;
+        if self.hint_key.0 != combo {
+            // Rare: the key was bound anew.
+            let name = combo.map(crate::settings::keys::combo_name);
+            self.hint_key = (combo, Arc::from(name.unwrap_or_default()));
+        }
+        slam_ui::key_hints::HintsFrame {
+            context: self.hint_context(now_ns),
+            settings_key: Arc::clone(&self.hint_key.1),
+        }
+    }
+
+    /// The screen and state the key hints are for; `None` while something lies over the
+    /// screen (it has its own), in a transition and on screens without the line.
+    fn hint_context(&self, now_ns: u64) -> Option<slam_ui::key_hints::HintContext> {
+        use slam_ui::key_hints::HintContext;
+        if self.intro.is_some()
+            || self.stack.in_transition(now_ns)
+            || self.panel.is_some()
+            || self.notifications.panel.is_open()
+            || self.toolbar.popup_open()
+            || self.toolbar.pin_menu_open()
+            || self.toolbar.player_open()
+        {
+            return None;
+        }
+        match self.stack.top() {
+            AppScreen::Menu(menu) if menu.exit_progress(now_ns) > 0.0 => None,
+            AppScreen::Menu(menu) if menu.is_open() => Some(HintContext::MenuOpen),
+            AppScreen::Menu(_) => Some(HintContext::MenuClosed {
+                hold: self.settings.general.menu_style.ui() == slam_ui::menu::MenuStyle::Slam,
+            }),
+            AppScreen::SongSelect if self.song_select.mods().is_open() => None,
+            AppScreen::SongSelect if !self.song_select.query().is_empty() => {
+                Some(HintContext::SongSearch)
+            }
+            AppScreen::SongSelect => Some(HintContext::SongSelect),
+            AppScreen::Results(results) if results.browsing() => Some(HintContext::ResultsMisses),
+            AppScreen::Results(_) => Some(HintContext::Results),
+            _ => None,
+        }
+    }
+
     /// Notes a modifier key going down or up.
     fn track_modifiers(&mut self, kind: InputKind) {
         track(&mut self.modifiers, kind);
@@ -4917,6 +4967,7 @@ impl ShellState {
         let shows_skin = self.panel.is_some() || self.skin_osd.visible(now_ns, &self.theme);
         let preview_wish = shows_skin.then(|| self.skin_preview_wish());
         snapshot.skin_osd = self.skin_osd.frame();
+        snapshot.hints = self.hints_frame(now_ns);
         if !shows_skin {
             self.preview_wish = None;
         }
@@ -7727,6 +7778,8 @@ struct View<B: render::Backend> {
     toast: slam_ui::toast::ToastView,
     /// The window of a skin change.
     skin_osd: slam_ui::skin_osd::SkinOsdView,
+    /// The line of key hints.
+    key_hints: slam_ui::key_hints::KeyHintsView,
     /// The menus' toolbar (ADR-0168).
     toolbar: slam_ui::toolbar::ToolbarView,
     /// The screen before play (ADR-0190).
@@ -7763,6 +7816,36 @@ struct View<B: render::Backend> {
     /// The pointer's smoothed place for the parallax (ADR-0132).
     parallax: crate::parallax::Parallax,
     _quit: crate::bench::QuitOnDrop,
+}
+
+/// Where the key hints go on the screen on top, and whether they are centred there: at the
+/// bottom of the main menu between its tile of links and as far from the other edge, and in
+/// the free part of the footer of the song select and of the results. `None` without a line.
+fn hint_room(
+    snapshot: &ShellSnapshot,
+    theme: &Theme,
+    width: f32,
+    height: f32,
+) -> Option<(slam_ui::menu::Rect, bool)> {
+    use slam_ui::key_hints::HintContext;
+    let context = snapshot.hints.context?;
+    let top = &snapshot.layers.iter().flatten().last()?.view;
+    match (context, top) {
+        (HintContext::MenuClosed { .. } | HintContext::MenuOpen, ScreenView::Menu(menu)) => {
+            let layout = slam_ui::menu::MenuLayout::new(width, height, theme);
+            Some((layout.hint_room(menu.links.is_some()), true))
+        }
+        (HintContext::SongSelect | HintContext::SongSearch, ScreenView::SongSelect(screen)) => {
+            Some((screen.footer_room(width, height, theme), false))
+        }
+        (HintContext::Results | HintContext::ResultsMisses, ScreenView::Results(_))
+            if !snapshot.ranking.stable() =>
+        {
+            let board = slam_ui::results::board::BoardLayout::new(width, height, theme);
+            Some((board.bar_room(), false))
+        }
+        _ => None,
+    }
 }
 
 /// Whether a layer of `snapshot` shows the play `id`.
@@ -8408,6 +8491,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             std::mem::swap(&mut self.volume, &mut views.volume);
             std::mem::swap(&mut self.toast, &mut views.toast);
             std::mem::swap(&mut self.skin_osd, &mut views.skin_osd);
+            std::mem::swap(&mut self.key_hints, &mut views.key_hints);
             std::mem::swap(&mut self.toolbar, &mut views.toolbar);
             std::mem::swap(&mut self.loader, &mut views.loader);
             std::mem::swap(&mut self.builder, &mut views.builder);
@@ -8435,6 +8519,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             self.volume.set_ui_scale(ui_scale);
             self.toast.set_ui_scale(ui_scale);
             self.skin_osd.set_ui_scale(ui_scale);
+            self.key_hints.set_ui_scale(ui_scale);
             self.toolbar.set_ui_scale(ui_scale);
             self.loader.set_ui_scale(ui_scale);
             self.builder.set_ui_scale(ui_scale);
@@ -9421,6 +9506,20 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 r.white,
             );
         }
+        // The key hints of the screen, under the overlays.
+        if let Some((room, centred)) = hint_room(snapshot, &self.theme, width, height) {
+            self.key_hints.push(
+                &mut self.shapes,
+                &mut self.text,
+                &mut self.glyphs,
+                &snapshot.hints,
+                room,
+                centred,
+                height,
+                info.wait.woke_ns,
+                r.white,
+            );
+        }
         self.volume.push(
             &mut self.shapes,
             &mut self.text,
@@ -10328,6 +10427,7 @@ fn run_with<B: render::Backend>(
         volume: mut volume_view,
         toast: mut toast_view,
         skin_osd: skin_osd_view,
+        key_hints: key_hints_view,
         toolbar: mut toolbar_view,
         loader: loader_view,
         builder: builder_view,
@@ -10993,6 +11093,7 @@ fn run_with<B: render::Backend>(
         volume: volume_view,
         toast: toast_view,
         skin_osd: skin_osd_view,
+        key_hints: key_hints_view,
         toolbar: toolbar_view,
         loader: loader_view,
         builder: builder_view,

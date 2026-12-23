@@ -238,6 +238,23 @@ impl MenuLayout {
         }
     }
 
+    /// Where the key hints go: centred at the bottom, and with the tile of links shown
+    /// kept as far from both edges as the tile reaches.
+    pub fn hint_room(&self, links: bool) -> Rect {
+        let side = if links {
+            self.links.x * 1.5 + self.links.width
+        } else {
+            0.0
+        };
+        let tall = crate::key_hints::PLATE_HEIGHT * self.scale;
+        Rect {
+            x: side,
+            y: self.height - 2.0 * tall,
+            width: (self.width - 2.0 * side).max(0.0),
+            height: tall,
+        }
+    }
+
     /// The A3 bar fits within the window even at a narrow aspect ratio or high menu scale.
     pub(crate) fn bar_scale(&self) -> f32 {
         self.scale.min(self.width / MAX_BAR_WIDTH)
