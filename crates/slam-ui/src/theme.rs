@@ -2028,6 +2028,8 @@ pub struct Theme {
     pub mod_effect_ms: f32,
     pub mod_effect_pulse_ms: f32,
     pub mod_settings_ms: f32,
+    /// How far below its place a block of the mod panel starts its rise, reference units.
+    pub mod_wave_rise: f32,
     /// The notices (the toast and the notification centre): the detail and the faint inks,
     /// the soft shadows of the toast, the centre's cards and its panel, and the change of
     /// category.
@@ -2458,8 +2460,8 @@ impl Theme {
             mod_panel_in_ms: 400.0,
             mod_panel_out_ms: 200.0,
             mod_column_stagger_ms: 30.0,
-            mod_wave_ms: 180.0,
-            mod_wave_stagger_ms: 18.0,
+            mod_wave_ms: 320.0,
+            mod_wave_stagger_ms: 40.0,
             mod_panel_distance: 700.0,
             results_margin: 24.0,
             results_title_size: typography::XXXL,
@@ -2835,6 +2837,7 @@ impl Theme {
             mod_effect_ms: 420.0,
             mod_effect_pulse_ms: 420.0,
             mod_settings_ms: 240.0,
+            mod_wave_rise: 40.0,
         }
     }
 
@@ -3028,6 +3031,7 @@ impl Theme {
             t.settings_badge_from = 1.0;
             t.settings_badge_bump = 0.0;
             t.settings_wave_rise = 0.0;
+            t.mod_wave_rise = 0.0;
             t.settings_trail = 0.0;
             t.settings_results_rise = 0.0;
             t.loader_card_from = 1.0;

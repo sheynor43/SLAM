@@ -2793,16 +2793,28 @@ impl PanelSlide {
                 (elapsed / duration).clamp(0.0, 1.0)
             }
         };
-        // Eased out over its time, the rest of the way taking its share of it.
-        let ms = theme.mod_panel_out_ms;
+        // Slow, fast, slow, the rest of the way taking its share of the time; leaving is
+        // quicker than coming. Without full animations both take the short time.
+        let full = theme.animations == crate::theme::Animations::Full;
+        let (open_ms, close_ms) = if full {
+            (
+                theme.mod_panel_in_ms,
+                theme.mod_panel_in_ms * PANEL_CLOSE_PART,
+            )
+        } else {
+            (theme.mod_panel_out_ms, theme.mod_panel_out_ms)
+        };
         if self.open {
-            let t = crate::anim::ease_out_cubic(part(ms * (1.0 - self.from)));
+            let t = crate::anim::ease_swift(part(open_ms * (1.0 - self.from)));
             self.from + (1.0 - self.from) * t
         } else {
-            self.from * (1.0 - crate::anim::ease_out_cubic(part(ms * self.from)))
+            self.from * (1.0 - crate::anim::ease_swift(part(close_ms * self.from)))
         }
     }
 }
+
+/// The time the mod panel takes to leave, as a part of the time it takes to come.
+const PANEL_CLOSE_PART: f32 = 0.7;
 
 /// The centre line of a difficulty card's performance and star pill, for a card at `y` and
 /// a text `line_height` tall.
@@ -3844,9 +3856,12 @@ pub(super) mod tests {
         slide.follow(true, 1000 * ms, &theme);
         let at = |slide: &PanelSlide, t: u64, delay: f32| slide.visibility(t * ms, delay, &theme);
         assert_eq!(at(&slide, 1000, 0.0), 0.0);
-        // OutQuint: most of the way early; a later column lags behind.
+        // Slow at first, fast in the middle, slow at the end; a later column lags behind.
         let early = at(&slide, 1100, 0.0);
-        assert!(early > 0.7 && early < 1.0, "{early}");
+        let middle = at(&slide, 1200, 0.0);
+        assert!(early > 0.1 && early < 0.3, "{early}");
+        assert!(middle - early > early, "{early} {middle}");
+        assert!(at(&slide, 1360, 0.0) > 0.98);
         assert!(at(&slide, 1100, 30.0) < early);
         assert_eq!(at(&slide, 1000 + theme.mod_panel_in_ms as u64, 0.0), 1.0);
         assert_eq!(
@@ -3856,10 +3871,18 @@ pub(super) mod tests {
         // Closing half way through opening goes on from where the panel is.
         let mut turn = slide;
         let now = at(&turn, 1050, 0.0);
+        let close = (theme.mod_panel_in_ms * PANEL_CLOSE_PART) as u64;
         turn.follow(false, 1050 * ms, &theme);
         assert!((at(&turn, 1050, 0.0) - now).abs() < 1e-6);
         assert!(at(&turn, 1100, 0.0) < now);
-        assert_eq!(at(&turn, 1050 + theme.mod_panel_out_ms as u64, 0.0), 0.0);
+        assert_eq!(at(&turn, 1050 + close, 0.0), 0.0);
+        // With reduced animations both ways take the short time.
+        let reduced = theme.with_animations(crate::theme::Animations::Reduced, 1.0);
+        let mut short = PanelSlide::default();
+        short.follow(false, 0, &reduced);
+        short.follow(true, 1000 * ms, &reduced);
+        let done = 1000 * ms + reduced.mod_panel_out_ms as u64 * ms;
+        assert_eq!(short.visibility(done, 0.0, &reduced), 1.0);
         // Following the same state again changes nothing.
         let before = at(&slide, 1200, 0.0);
         slide.follow(true, 1200 * ms, &theme);

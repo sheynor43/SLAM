@@ -819,7 +819,6 @@ impl ModPanelView {
         let title_y = layout.title.y + layout.title.height / 2.0;
         (p.text)(&self.title, layout.title.x, title_y, theme.text);
         self.draw_search(p, snapshot, layout, theme, dim, now_ns);
-        self.draw_effect(p, snapshot, layout, theme, dim, now_ns);
         // The columns; their blocks rise in as the settings' groups do (ADR-0242): the
         // first block of a column one step after the column on its left.
         let mut slot = 0;
@@ -834,6 +833,11 @@ impl ModPanelView {
             );
         }
         p.layer.set(1.0);
+        // The effect chips at the top right come last.
+        let chips_from = (p.mark)();
+        p.layer.set(1.0);
+        self.draw_effect(p, snapshot, layout, theme, dim, now_ns);
+        self.rise_in(p, chips_from, slot + CHIPS_AFTER, theme, s);
         // The bottom row.
         self.draw_bar(p, layout, theme, dim);
         let rise = Self::rise(layout, back);
@@ -2145,6 +2149,9 @@ fn push_number(text: &mut String, value: f64) {
 
 /// The opacity of an effect chip's pulse at its strongest.
 const PULSE_ALPHA: f32 = 0.45;
+
+/// How many steps of the opening wave after the last column the effect chips rise.
+const CHIPS_AFTER: usize = 2;
 
 /// Most lines a mod's description wraps to in its tooltip.
 const TIP_DESC_LINES: u32 = 8;

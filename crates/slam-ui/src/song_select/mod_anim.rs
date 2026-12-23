@@ -537,8 +537,7 @@ impl ModPanelAnim {
         self.current.get(index).copied().unwrap_or(0.0)
     }
 
-    /// The `n`th block's rise as the panel opens, as the settings' groups rise but quicker
-    /// (`mod_wave_*`, the height of `settings_wave_rise`): how far below its place it is, in
+    /// The `n`th block's rise as the panel opens, one a little after another (`mod_wave_*`): how far below its place it is, in
     /// reference units, and its opacity. Blocks past [`WAVE_BLOCKS`] rise with the last.
     pub fn wave(&self, n: usize, theme: &Theme) -> (f32, f32) {
         let Some(start) = self.opened_at.filter(|_| self.waves) else {
@@ -550,10 +549,8 @@ impl ModPanelAnim {
             self.now_ns,
             Theme::ns(theme.mod_wave_ms),
         );
-        (
-            (1.0 - crate::anim::ease_out_back(t)) * theme.settings_wave_rise,
-            crate::anim::ease_out_cubic(t),
-        )
+        let eased = crate::anim::ease_swift(t);
+        ((1.0 - eased) * theme.mod_wave_rise, eased)
     }
 
     pub fn button(&self, button: Button) -> Feel {
@@ -726,7 +723,7 @@ mod tests {
         assert_eq!(anim.wave(0, &theme), (0.0, 1.0));
         snap.open = true;
         anim.update(MS, &snap, &theme);
-        anim.update(21 * MS, &snap, &theme);
+        anim.update(121 * MS, &snap, &theme);
         let (first_dy, first_alpha) = anim.wave(0, &theme);
         let (later_dy, later_alpha) = anim.wave(3, &theme);
         assert!(first_alpha > later_alpha, "{first_alpha} {later_alpha}");
