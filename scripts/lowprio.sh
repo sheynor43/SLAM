@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Runs a command (usually cargo) so that the machine stays usable:
-# two hardware threads stay free, memory is capped below the total,
-# CPU and disk get the lowest priority. Override the number of free
-# threads with SLAM_FREE_THREADS; disable all limits with SLAM_LOWPRIO=0.
+# at most four jobs, memory capped at half of the total with little swap,
+# CPU and disk at the lowest priority. Override the number of jobs with
+# SLAM_JOBS; disable all limits with SLAM_LOWPRIO=0.
 # Only one wrapped command runs at a time on the machine (a shared lock file), so two
 # working copies never build at once; the second waits. SLAM_BUILD_LOCK=0 skips the lock
 # (for running an already built binary).
@@ -21,9 +21,10 @@ if [[ "${SLAM_LOWPRIO:-1}" == "0" ]]; then
   exec "$@"
 fi
 
-threads=$(nproc)
-free=${SLAM_FREE_THREADS:-2}
-jobs=$((threads - free))
+# More linkers at once fill the memory and the whole machine stalls.
+jobs=${SLAM_JOBS:-4}
+half=$(($(nproc) / 2))
+((jobs > half)) && jobs=$half
 ((jobs < 1)) && jobs=1
 
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$jobs}
@@ -37,7 +38,7 @@ if command -v systemd-run &>/dev/null &&
   systemd-run --user --scope --quiet true &>/dev/null; then
   exec systemd-run --user --scope --quiet \
     -p "CPUQuota=$((jobs * 100))%" \
-    -p MemoryHigh=75% -p MemoryMax=85% \
+    -p MemoryHigh=40% -p MemoryMax=50% -p MemorySwapMax=2G -p IOWeight=10 \
     "${prio[@]}" "$@"
 fi
 exec "${prio[@]}" "$@"
