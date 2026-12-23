@@ -11,6 +11,7 @@ use super::snapshot::PlayerSnapshot;
 use super::{PlayerAction, ToolbarEvent, ToolbarLayout};
 use crate::menu::Rect;
 use crate::toolbar::Toolbar;
+use crate::widgets::edit::{EditBuffer, EditKey, Selection};
 use crate::widgets::hold::{HoldAction, HoldConfirm, HoldInput, HoldLayout};
 
 /// The longest playlist name the field takes, in bytes.
@@ -25,8 +26,8 @@ const EDGE_ROWS_PER_SECOND: f32 = 6.0;
 pub struct EditBuf {
     len: u8,
     bytes: [u8; EDIT_MAX],
-    /// The text is all selected: the first character typed replaces it.
-    pub fresh: bool,
+    /// The caret and the selection (typing replaces it).
+    sel: Selection,
 }
 
 impl Default for EditBuf {
@@ -34,7 +35,7 @@ impl Default for EditBuf {
         EditBuf {
             len: 0,
             bytes: [0; EDIT_MAX],
-            fresh: false,
+            sel: Selection::default(),
         }
     }
 }
@@ -42,6 +43,24 @@ impl Default for EditBuf {
 impl std::fmt::Debug for EditBuf {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("EditBuf").field(&self.as_str()).finish()
+    }
+}
+
+impl EditBuffer for EditBuf {
+    fn text(&self) -> &str {
+        self.as_str()
+    }
+
+    fn replace(&mut self, from: usize, to: usize, with: &str) -> bool {
+        let len = usize::from(self.len);
+        let new = len - (to - from) + with.len();
+        if new > EDIT_MAX {
+            return false;
+        }
+        self.bytes.copy_within(to..len, from + with.len());
+        self.bytes[from..from + with.len()].copy_from_slice(with.as_bytes());
+        self.len = new as u8;
+        true
     }
 }
 
@@ -55,7 +74,7 @@ impl EditBuf {
         }
         buf.bytes[..end].copy_from_slice(&text.as_bytes()[..end]);
         buf.len = end as u8;
-        buf.fresh = true;
+        buf.key(EditKey::SelectAll);
         buf
     }
 
@@ -67,48 +86,35 @@ impl EditBuf {
         self.len == 0
     }
 
-    /// Types `c`; the first character replaces a selected text. Whether it fitted.
+    pub fn selection(&self) -> &Selection {
+        &self.sel
+    }
+
+    /// Types `c` over the selection. Whether it fitted.
     pub fn push(&mut self, c: char) -> bool {
         if c.is_control() {
             return false;
         }
-        if self.fresh {
-            self.len = 0;
-            self.fresh = false;
-        }
         let mut utf8 = [0u8; 4];
-        let bytes = c.encode_utf8(&mut utf8).as_bytes();
-        let at = usize::from(self.len);
-        if at + bytes.len() > EDIT_MAX {
-            return false;
-        }
-        self.bytes[at..at + bytes.len()].copy_from_slice(bytes);
-        self.len += bytes.len() as u8;
-        true
+        let mut sel = self.sel;
+        let did = sel.insert(self, c.encode_utf8(&mut utf8));
+        self.sel = sel;
+        did
     }
 
-    /// Backspace: the last character, or everything while selected.
-    pub fn erase(&mut self) {
-        if self.fresh {
-            self.len = 0;
-            self.fresh = false;
-            return;
-        }
-        let text = self.as_str();
-        if let Some((at, _)) = text.char_indices().next_back() {
-            self.len = at as u8;
-        }
+    /// Backspace: the selection, or the character (`word` for Ctrl: the word) before the
+    /// caret.
+    pub fn erase(&mut self, word: bool) {
+        let mut sel = self.sel;
+        sel.erase(self, true, word);
+        self.sel = sel;
     }
 
-    /// Ctrl+Backspace: the last word.
-    pub fn erase_word(&mut self) {
-        if self.fresh {
-            self.erase();
-            return;
-        }
-        let text = self.as_str().trim_end();
-        let end = text.rfind(char::is_whitespace).map_or(0, |at| at + 1);
-        self.len = end as u8;
+    /// A key that moves the caret, selects or deletes.
+    pub fn key(&mut self, key: EditKey) {
+        let mut sel = self.sel;
+        key.apply(&mut sel, self);
+        self.sel = sel;
     }
 }
 
@@ -1122,11 +1128,18 @@ impl Toolbar {
     pub(in crate::toolbar) fn panel_erase(&mut self, word: bool) -> bool {
         match &mut self.panel.frame.rename {
             Some((_, buf)) => {
-                if word {
-                    buf.erase_word();
-                } else {
-                    buf.erase();
-                }
+                buf.erase(word);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// A key that moves the caret or selects while a playlist is renamed.
+    pub(in crate::toolbar) fn panel_edit(&mut self, key: EditKey) -> bool {
+        match &mut self.panel.frame.rename {
+            Some((_, buf)) => {
+                buf.key(key);
                 true
             }
             None => false,

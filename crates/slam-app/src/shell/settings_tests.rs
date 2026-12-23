@@ -202,6 +202,12 @@ use slam_ui::settings_screen::RowKind;
 
 pub(super) fn shell_with(link: crate::settings::saver::SaveLink) -> Shell {
     Shell {
+        scaling: Default::default(),
+        area_events: Vec::new(),
+        play_events: Vec::new(),
+        area_origin: [0.0; 2],
+        play_origin: [0.0; 2],
+        laid_out_for: None,
         tour: None,
         tour_events: Vec::new(),
         discord: crate::discord::Discord::disabled(),
@@ -235,6 +241,50 @@ pub(super) fn shell_with(link: crate::settings::saver::SaveLink) -> Shell {
             Theme::default(),
             slam_osu::RulesProfile::default(),
         ),
+    }
+}
+
+/// The screens are laid out for their area of the window and the play for its own, and the
+/// pointer is counted from there (ADR-0261).
+#[test]
+fn the_layouts_follow_the_scaled_area() {
+    use crate::settings::{Scaling, ScalingMode};
+    let size = |width: u64, height: u64| width << 32 | height;
+    for (mode, screens, area, play) in [
+        (ScalingMode::Off, [1920.0, 1080.0], [0.0; 2], [0.0; 2]),
+        (
+            ScalingMode::Everything,
+            [960.0, 540.0],
+            [480.0, 270.0],
+            [0.0; 2],
+        ),
+        (
+            ScalingMode::Gameplay,
+            [1920.0, 1080.0],
+            [0.0; 2],
+            [480.0, 270.0],
+        ),
+    ] {
+        let (link, _taken) = crate::settings::saver::detached(1);
+        let mut shell = shell_with(link);
+        let mut settings = shell.state.settings().clone();
+        settings.scaling = Scaling {
+            mode,
+            width: 0.5,
+            height: 0.5,
+            x: 0.5,
+            y: 0.5,
+            ..Scaling::default()
+        };
+        shell.scaling.follow(&settings.scaling, false, 0, 100);
+        shell.surface.store(size(1920, 1080), Ordering::Relaxed);
+        shell.follow_surface();
+        assert_eq!(shell.state.size, screens, "{mode:?}");
+        assert_eq!((shell.area_origin, shell.play_origin), (area, play));
+        // Minimised, the last layout stays.
+        shell.surface.store(0, Ordering::Relaxed);
+        shell.follow_surface();
+        assert_eq!(shell.state.size, screens);
     }
 }
 
@@ -2583,4 +2633,18 @@ fn the_list_stays_where_it_was_as_the_panel_closes() {
     assert!(!s.settings_open());
     s.tick(2 * LATER + PANEL_NS / 2, &[], &mut snap);
     assert_eq!(snap.panel.as_ref().unwrap().settings.scroll, scroll);
+}
+
+#[test]
+fn shift_and_tab_walk_the_sections_back() {
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    opened(&mut s, &mut snap);
+    let section = |s: &ShellState| settings_screen(s).section();
+    let start = section(&s);
+    s.tick(LATER, &[key(KEY_TAB), key(KEY_TAB)], &mut snap);
+    let ahead = section(&s);
+    assert!(ahead > start);
+    s.tick(LATER + 1, &[key(KEY_LSHIFT), key(KEY_TAB)], &mut snap);
+    assert_eq!(section(&s), ahead - 1);
 }

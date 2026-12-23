@@ -276,6 +276,26 @@ fn draws_through_buffers_pipelines_and_targets() {
         d.set_scissor(None);
         d.draw(0..3).expect("draw");
         assert_near(pixel(&d, 8, 16, true), [255, 0, 0, 255]);
+        // An area of the window (ADR-0261), its top right quarter here: draws go into it, a
+        // render target knows nothing of it, and lifted, they cover the window again.
+        d.begin_pass(None, Some(Color::BLACK));
+        d.set_surface_area(Some(ScissorRect {
+            x: 32,
+            y: 0,
+            width: 32,
+            height: 32,
+        }));
+        d.draw(0..3).expect("draw");
+        assert_near(pixel(&d, 48, 48, true), [255, 0, 0, 255]);
+        assert_near(pixel(&d, 16, 48, true), [0, 0, 0, 255]);
+        assert_near(pixel(&d, 48, 16, true), [0, 0, 0, 255]);
+        d.begin_pass(Some(&target), Some(Color::BLACK));
+        d.draw(0..3).expect("draw");
+        assert_near(pixel(&d, 2, 12, false), [255, 0, 0, 255]);
+        assert_eq!(d.begin_pass(None, None), Extent::new(32, 32));
+        d.set_surface_area(None);
+        d.draw(0..3).expect("draw");
+        assert_near(pixel(&d, 16, 16, true), [255, 0, 0, 255]);
 
         // Straight alpha over blue, from the second triangle (vertex buffer offset).
         d.write_buffer(&tint, 0, &floats(&[1.0, 1.0, 1.0, 1.0]))

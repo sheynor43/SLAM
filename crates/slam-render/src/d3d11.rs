@@ -197,6 +197,8 @@ struct State {
     surface_size: Extent,
     /// Size of the target of the current pass, the scissor rectangle when none is set.
     pass_size: Extent,
+    /// Where the draws of the pass go in the target.
+    origin: [u32; 2],
     /// Raw pointer of the set pipeline's vertex shader, and its vertex stride.
     pipeline: Option<(*mut c_void, u32)>,
     blend: *mut c_void,
@@ -227,6 +229,8 @@ pub struct D3d11Device<S: D3d11Surface> {
     finish_query: ID3D11Query,
     surface: S,
     limits: Limits,
+    /// The part of the window drawn into ([`Device::set_surface_area`]).
+    area: Option<ScissorRect>,
     state: State,
 }
 
@@ -343,6 +347,7 @@ impl<S: D3d11Surface> D3d11Device<S> {
             finish_query: finish_query.ok_or_else(|| DeviceError::Backend("event query".into()))?,
             surface,
             limits,
+            area: None,
             state: State {
                 target: Bound::Nothing,
                 target_texture: None,
@@ -350,6 +355,7 @@ impl<S: D3d11Surface> D3d11Device<S> {
                 surface: None,
                 surface_size: Extent::default(),
                 pass_size: Extent::default(),
+                origin: [0, 0],
                 pipeline: None,
                 blend: std::ptr::null_mut(),
                 vertex: None,
@@ -1224,7 +1230,17 @@ impl<S: D3d11Surface> crate::hal::Device for D3d11Device<S> {
         };
         self.state.surface = view;
         self.state.surface_size = size;
-        self.begin_pass(None, Some(clear))
+        let area = self.area.take();
+        let size = self.begin_pass(None, Some(clear));
+        self.area = area;
+        size
+    }
+
+    fn set_surface_area(&mut self, area: Option<ScissorRect>) {
+        self.area = area;
+        if matches!(self.state.target, Bound::Surface) {
+            self.begin_pass(None, None);
+        }
     }
 
     fn begin_pass(&mut self, target: Option<&D3d11RenderTarget>, clear: Option<Color>) -> Extent {
@@ -1239,9 +1255,18 @@ impl<S: D3d11Surface> crate::hal::Device for D3d11Device<S> {
             }
             None => (self.bind_surface(), self.state.surface.as_ref()),
         };
+        // Where in the target the draws go.
+        let (origin, size) = match self.area.filter(|_| target.is_none()) {
+            Some(area) => {
+                let r = area.within(size);
+                ([r.x, r.y], Extent::new(r.width, r.height))
+            }
+            None => ([0, 0], size),
+        };
+        self.state.origin = origin;
         let viewport = D3D11_VIEWPORT {
-            TopLeftX: 0.0,
-            TopLeftY: 0.0,
+            TopLeftX: origin[0] as f32,
+            TopLeftY: origin[1] as f32,
             Width: size.width as f32,
             Height: size.height as f32,
             MinDepth: 0.0,
@@ -1270,12 +1295,13 @@ impl<S: D3d11Surface> crate::hal::Device for D3d11Device<S> {
                 height: size.height,
             })
             .within(size);
+        let [left, top] = self.state.origin;
         // Inside the target, whose sides are at most `max_texture_size`: fits an `i32`.
         let rect = RECT {
-            left: r.x as i32,
-            top: r.y as i32,
-            right: (r.x + r.width) as i32,
-            bottom: (r.y + r.height) as i32,
+            left: (left + r.x) as i32,
+            top: (top + r.y) as i32,
+            right: (left + r.x + r.width) as i32,
+            bottom: (top + r.y + r.height) as i32,
         };
         // SAFETY: a plain state call on the device's own immediate context.
         unsafe { self.context.RSSetScissorRects(Some(&[rect])) };

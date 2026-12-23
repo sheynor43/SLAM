@@ -919,6 +919,10 @@ pub fn prepare_with_huds(
         gamma: settings.gamma as f32,
         reveal: (1.0, 1.0),
         exit: 0.0,
+        border: crate::settings::PlayfieldBorder::None,
+        object_radius: beatmap.hit_objects.first().map_or(32.0, |object| {
+            slam_osu::objects::OBJECT_RADIUS * object.defaults.scale
+        }),
         skip_element,
         own_sprites: None,
         skip_style: settings.skip_style,
@@ -1182,6 +1186,10 @@ pub struct PlayScene {
     /// How far the play has gone out, 0 to 1, after the player left it from its menu
     /// (ADR-0249): the menu and the HUD go, the picture goes to black.
     exit: f32,
+    /// The line round the playfield (ADR-0261), and the radius of the beatmap's circles, which
+    /// it keeps clear of.
+    border: crate::settings::PlayfieldBorder,
+    object_radius: f32,
 }
 
 /// What the last frame drew of the playfield batch (background, objects, HUD shapes).
@@ -1340,6 +1348,11 @@ impl PlayScene {
     /// each `0.0..=1.0`, as the play opens (ADR-0246).
     pub fn set_reveal(&mut self, scene: f32, hud: f32) {
         self.reveal = (scene.clamp(0.0, 1.0), hud.clamp(0.0, 1.0));
+    }
+
+    /// Sets the line round the playfield.
+    pub fn set_border(&mut self, border: crate::settings::PlayfieldBorder) {
+        self.border = border;
     }
 
     /// How far the play has gone out after the player left it (ADR-0249), 0 to 1.
@@ -1538,6 +1551,15 @@ impl PlayScene {
                 black.colour = Color::BLACK;
                 self.batch.push(&black);
             }
+        }
+        if let Some(white) = textures.white {
+            push_border(
+                &mut self.batch,
+                white,
+                &layout,
+                self.border,
+                self.object_radius,
+            );
         }
         self.view.push(
             &mut self.batch,
@@ -2081,6 +2103,47 @@ impl PlayScene {
     /// What the last [`PlayScene::draw`] drew of the playfield batch.
     pub fn stats(&self) -> PlayfieldStats {
         self.stats
+    }
+}
+
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/UI/PlayfieldBorder.cs (corner_length, corner_thickness, updateStyle)
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/UI/OsuPlayfield.cs (borderContainer's padding)
+/// Writes the border `style` of the playfield: white lines two lazer pixels thick, as far out
+/// as a circle of `radius` osu!pixels at the playfield's edge reaches. At corners each runs a
+/// twentieth of its side.
+fn push_border(
+    batch: &mut SpriteBatch,
+    white: slam_render::atlas::AtlasRegion,
+    layout: &PlayfieldLayout,
+    style: crate::settings::PlayfieldBorder,
+    radius: f32,
+) {
+    use crate::settings::PlayfieldBorder;
+    let share = match style {
+        PlayfieldBorder::None => return,
+        PlayfieldBorder::Corners => 0.05,
+        PlayfieldBorder::Full => 0.5,
+    };
+    let from = layout.to_window(Vec2::new(-radius, -radius));
+    let to = layout.to_window(Vec2::new(512.0 + radius, 384.0 + radius));
+    let (w, h) = (to.x - from.x, to.y - from.y);
+    let [_, window] = layout.window_size();
+    let thick = (2.0 * window / 768.0).max(1.0);
+    let mut line = |x: f32, y: f32, width: f32, height: f32| {
+        batch.push(&Sprite::new(
+            white.texture,
+            white.uv,
+            [x, y],
+            [width, height],
+        ));
+    };
+    for y in [from.y, to.y - thick] {
+        line(from.x, y, w * share, thick);
+        line(to.x - w * share, y, w * share, thick);
+    }
+    for x in [from.x, to.x - thick] {
+        line(x, from.y, thick, h * share);
+        line(x, to.y - h * share, thick, h * share);
     }
 }
 

@@ -119,7 +119,6 @@ pub enum MenuButton {
     Quit,
     /// Save a failed replay. A row in the SLAM style, a footer elsewhere.
     SaveReplay,
-    /// Watch the failed attempt in the SLAM menu.
     /// Goes on from the fail in practice (ADR-0262).
     Practice,
 }
@@ -755,7 +754,7 @@ impl Default for MenuSnapshot {
             pressed: None,
             press_fill: Tween::at(0.0),
             replay_save: ReplaySave::Available,
-            practice_allowed: true,
+            practice_allowed: false,
             practice_ns: 220_000_000,
             practising: false,
             save_hovered: false,
@@ -2143,6 +2142,7 @@ pub(crate) mod tests {
     fn slam_fail_rows_keep_the_saved_action_and_skip_unavailable_actions() {
         let mut menu = GameplayMenu::default();
         menu.set_style(MenuStyle::Slam, ColourScheme::Slam, [[0.0; 2]; 3]);
+        menu.set_practice_allowed(true);
         menu.show(MenuKind::Fail, info(), 0, SIZE);
         assert_eq!(
             menu.snapshot().buttons(),
@@ -2155,6 +2155,8 @@ pub(crate) mod tests {
         );
         assert_eq!(menu.selected(), Some(0));
         key(&mut menu, MenuKey::SelectNext, 1);
+        assert_eq!(menu.selected(), Some(1));
+        key(&mut menu, MenuKey::SelectNext, 1);
         assert_eq!(menu.selected(), Some(2));
         assert_eq!(
             key(&mut menu, MenuKey::Select, 2),
@@ -2164,16 +2166,21 @@ pub(crate) mod tests {
         assert_eq!(key(&mut menu, MenuKey::SaveReplay, 3), (None, true));
         key(&mut menu, MenuKey::SelectNext, 4);
         key(&mut menu, MenuKey::SelectNext, 5);
+        key(&mut menu, MenuKey::SelectNext, 5);
         assert_eq!(menu.selected(), Some(3));
         assert_eq!(
             key(&mut menu, MenuKey::Select, 6),
             (Some(MenuButton::Quit), true)
         );
+        // The saved replay's button takes no more presses.
         let layout = MenuLayout::of(SIZE[0], SIZE[1], &menu.snapshot());
-        let (at, size) = layout.button(1);
+        let (at, size) = layout.button(2);
         move_to(&mut menu, [at[0] + size[0] / 2.0, at[1] + size[1] / 2.0], 7);
         assert_eq!(mouse(&mut menu, button(true), 8), (None, true));
         assert_eq!(mouse(&mut menu, button(false), 9), (None, true));
+        // Without practice (`gameplay.practice` off) its button is not there.
+        menu.set_practice_allowed(false);
+        assert!(!menu.snapshot().buttons().contains(&MenuButton::Practice));
     }
 
     #[test]

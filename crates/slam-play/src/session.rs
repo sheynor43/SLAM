@@ -812,6 +812,11 @@ pub struct PlaySession {
     practice: Option<Practice>,
     practice_allowed: bool,
     practice_seek: Option<f64>,
+    /// Practice ends with this tick, as the play starts over: what is played until then is
+    /// still practice.
+    practice_ending: bool,
+    /// How many of `restarts` were practice going somewhere, not tries.
+    practice_seeks: u32,
     /// When the play failed.
     fail: Option<FailView>,
     /// The play's input as replay frames, until it passes or its fail is saved.
@@ -948,6 +953,8 @@ impl PlaySession {
             practice: None,
             practice_allowed: false,
             practice_seek: None,
+            practice_ending: false,
+            practice_seeks: 0,
             skip_button: None,
             pointer: None,
             auto_skip: false,
@@ -1238,7 +1245,7 @@ impl PlaySession {
         };
         // A seek in the track is heard one output latency later; until then time is the old
         // position, which must not reach the rules (a restart would miss every object).
-        let seeking = self.clock.is_seeking();
+        let seeking = self.clock.is_seeking() || self.pending_seek.is_some();
 
         // Global actions take effect between the events around them: the events before go
         // to gameplay (or are followed while it is suspended), those after see the new state.
@@ -1249,6 +1256,9 @@ impl PlaySession {
             // prioritised `GlobalActionContainer` gets them before `RulesetInputManager`.
             let action = self.hotkeys.on_event(event);
             self.menu.follow_pointer(event);
+            if let Some(practice) = &mut self.practice {
+                practice.follow_shift(event);
+            }
             if let InputKind::MouseMove { x, y } = event.kind {
                 self.pointer = Some(Vec2::new(x, y));
             }
@@ -1362,7 +1372,14 @@ impl PlaySession {
         }
 
         let mut restart = std::mem::take(&mut self.restart_on_fail);
-        let menu_restart = std::mem::take(&mut self.menu_restart);
+        let mut menu_restart = std::mem::take(&mut self.menu_restart);
+        let practice_ended = std::mem::take(&mut self.practice_ending);
+        if practice_ended {
+            self.practice = None;
+            self.practice_seek = None;
+            self.set_practice_speed(1.0);
+            menu_restart = true;
+        }
         match self.hotkeys.fire(now_ns) {
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/Player.cs (HotkeyRetryOverlay, HotkeyExitOverlay)
             Some(GlobalAction::QuickRetry) => restart = true,
@@ -1389,12 +1406,20 @@ impl PlaySession {
         }
         if self.practice.is_some() {
             restart = false;
+            menu_restart = false;
         }
-        let menu_restart = menu_restart && self.practice.is_none();
+        let mut sought = false;
         if let Some(target) = self.practice_seek.take()
             && self.phase != Phase::Exited
         {
             self.go_to(target, sink);
+            sought = true;
+            // Whatever the seek is from: the picture is black while the key is held.
+            if self.hotkeys.retry_held() {
+                // As a retry of a play does (ADR-0246).
+                self.held_restart = true;
+                self.run = false;
+            }
         } else if (restart || menu_restart) && self.phase != Phase::Exited {
             // Lazer's quick restarts skip the intro (`AutomaticallySkipIntro`); the menu's
             // retry does not.
@@ -1404,7 +1429,7 @@ impl PlaySession {
                 self.restart_ns = Some(now_ns);
                 self.sounds.play_restart(sink);
             }
-            if restart && self.hotkeys.retry_held() {
+            if (restart || practice_ended) && self.hotkeys.retry_held() {
                 // Still held: the new play waits under the black for the release, its
                 // clock stopped at the start (ADR-0246).
                 self.held_restart = true;
@@ -1460,7 +1485,7 @@ impl PlaySession {
                 self.phase,
                 Phase::Exited | Phase::Failing { .. } | Phase::Failed
             );
-            if over || restart || menu_restart {
+            if over || restart || menu_restart || sought {
                 // Cut short: the music comes back at once. A miss from before a break can
                 // still fail the play while the skip dips.
                 self.skip_dip = None;
@@ -1568,9 +1593,15 @@ impl PlaySession {
     /// Allocation-free.
     pub fn follow_covered(&mut self, events: &[InputEvent]) {
         let size = self.input.layout().window_size();
+        if let Some(practice) = &mut self.practice {
+            practice.let_go();
+        }
         for event in events {
             self.hotkeys.follow(event);
             self.menu.follow_pointer(event);
+            if let Some(practice) = &mut self.practice {
+                practice.follow_shift(event);
+            }
             // Hover follows the pointer, as osu-framework finds it again once the panel
             // is gone; nothing else reaches the menu.
             if matches!(event.kind, slam_input::InputKind::MouseMove { .. }) {
@@ -2064,7 +2095,9 @@ impl PlaySession {
             }
             MenuButton::Practice => {
                 let at = self.fail.map_or(self.last_time, |fail| fail.time);
-                self.start_practice(at - PRACTICE_LEAD_MS, now_ns);
+                if !self.start_practice(at - PRACTICE_LEAD_MS, now_ns) {
+                    return;
+                }
             }
             MenuButton::Continue => self.resume(),
             MenuButton::Retry => self.menu_restart = true,
@@ -2082,7 +2115,8 @@ impl PlaySession {
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/GameplayMenuOverlay.cs (updateInfoText)
     fn menu_info(&self) -> MenuInfo {
         MenuInfo {
-            retries: self.restarts,
+            // Going somewhere in practice is no retry.
+            retries: self.restarts - self.practice_seeks,
             progress: song_progress(self.last_time, self.playable.0, self.playable.1),
             accuracy: self.score.accuracy(),
         }
@@ -2214,50 +2248,68 @@ impl PlaySession {
         self.menu.set_practice_allowed(allowed);
     }
 
-    /// Whether practice is under way.
+    /// Whether practice is under way, and not asked to end.
     pub fn is_practising(&self) -> bool {
-        self.practice.is_some()
+        self.practice.is_some() && !self.practice_ending
     }
 
     /// The practice key: starts practising from where the play is; in practice, ends it and
-    /// starts the play over, as an attempt that counts.
+    /// starts the play over, as an attempt that counts. The next tick does it.
     pub fn toggle_practice(&mut self, now_ns: u64) {
         if !matches!(self.phase, Phase::Playing | Phase::Paused | Phase::Failed) {
             return;
         }
-        if self.practice.take().is_some() {
-            self.set_practice_speed(1.0);
-            self.menu_restart = true;
+        if self.practice.is_some() {
+            // Pressed twice before a tick, it changes nothing.
+            self.practice_ending = !self.practice_ending;
         } else {
             let at = self.fail.map_or(self.last_time, |fail| fail.time);
             self.start_practice(at, now_ns);
         }
     }
 
-    fn start_practice(&mut self, from: f64, now_ns: u64) {
+    /// In practice, goes to `time` with the next tick.
+    pub fn seek_practice(&mut self, time: f64) {
+        if let Some(practice) = &mut self.practice {
+            practice.went(time);
+            self.practice_seek = Some(time);
+        }
+    }
+
+    /// Whether it started.
+    fn start_practice(&mut self, from: f64, now_ns: u64) -> bool {
         if !self.practice_allowed || self.practice.is_some() {
-            return;
+            return false;
         }
         self.practice = Some(Practice::new(self.playable, from, now_ns));
         self.practice_seek = Some(from);
+        true
     }
 
     /// Gives `event` to the practice, if on. Whether it took it.
     fn takes_practice(&mut self, event: &InputEvent) -> bool {
         if !matches!(self.phase, Phase::Playing | Phase::Paused) {
+            if let Some(practice) = &mut self.practice {
+                practice.let_go();
+            }
+            return false;
+        }
+        // The keys that play stay the player's.
+        if let InputKind::Key { scancode, .. } | InputKind::KeyRepeat { scancode } = event.kind
+            && self.input.bindings().actions_of(Input::Key(scancode)) != Actions::NONE
+        {
             return false;
         }
         let size = self.input.layout().window_size();
-        let (at, time) = (self.pointer, self.last_time);
+        // From where the seeks of this tick go already.
+        let time = self.practice_seek.unwrap_or(self.last_time);
+        let at = self.pointer;
         let Some(practice) = &mut self.practice else {
             return false;
         };
         let (taken, action) = practice.on_event(event, at, size, time);
         match action {
-            Some(PracticeAction::Seek(to)) => {
-                practice.went(to);
-                self.practice_seek = Some(to);
-            }
+            Some(PracticeAction::Seek(to)) => self.seek_practice(to),
             Some(PracticeAction::Speed(speed)) => self.set_practice_speed(speed),
             None => {}
         }
@@ -2276,12 +2328,18 @@ impl PlaySession {
         self.speed_set = false;
     }
 
-    /// Starts the attempt over at `target`: the rules count the objects before it as gone,
+    /// Starts the attempt over at `wanted`, within the beatmap: the rules count the objects before it as gone,
     /// without a judgement. Allocates as [`PlaySession::restart`] does.
-    fn go_to(&mut self, target: f64, sink: &mut impl VoiceSink) {
+    fn go_to(&mut self, wanted: f64, sink: &mut impl VoiceSink) {
         let (_, last) = self.playable;
-        let target = target.clamp(self.start_time, last.max(self.start_time));
+        let target = wanted.clamp(self.start_time, last.max(self.start_time));
         self.restart(sink, false);
+        self.practice_seeks += 1;
+        // Past the last object, that one is gone too.
+        self.rules.start_at(wanted.max(target));
+        if let Some(auto) = &mut self.auto {
+            auto.seek(target);
+        }
         self.pending_seek = Some(target);
         self.last_time = target;
     }

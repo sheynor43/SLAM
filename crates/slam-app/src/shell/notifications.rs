@@ -70,9 +70,9 @@ fn kind(variant: u8) -> NotificationKind {
         | import::TOAST_PRESET_EXISTS
         | import::TOAST_SOUND_REFUSED
         | import::TOAST_SCREENSHOT_UNSUPPORTED
-        | import::TOAST_ASSOC_OFFER
-        | updates::TOAST_READY => NotificationKind::Warning,
+        | import::TOAST_ASSOC_OFFER => NotificationKind::Warning,
         updates::TOAST_AVAILABLE
+        | updates::TOAST_READY
         | import::TOAST_LAYOUT_OFFER
         | import::TOAST_SKIN
         | import::TOAST_PINNED
