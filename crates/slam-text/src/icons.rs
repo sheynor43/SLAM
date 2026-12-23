@@ -564,17 +564,17 @@ pub enum Icon {
     Keys,
     /// Monitor.
     Layout,
-    /// Palette.
+    /// Brush.
     Skin,
-    /// Gauge.
+    /// Lightning bolt.
     Frame,
-    /// Target.
+    /// Gamepad.
     Gameplay,
     /// Folder.
     Library,
     /// Tablet with a pen.
     Tablet,
-    /// Linked nodes.
+    /// Speech bubble.
     Feedback,
     /// Cog.
     Gear,
@@ -772,12 +772,12 @@ impl Icon {
             Icon::Offset => clock(&mut c),
             Icon::Keys => keyboard(&mut c),
             Icon::Layout => monitor(&mut c),
-            Icon::Skin => palette(&mut c),
-            Icon::Frame => gauge(&mut c),
-            Icon::Gameplay => target(&mut c),
+            Icon::Skin => brush(&mut c),
+            Icon::Frame => bolt(&mut c),
+            Icon::Gameplay => gamepad(&mut c),
             Icon::Library => folder(&mut c),
             Icon::Tablet => tablet(&mut c),
-            Icon::Feedback => network(&mut c),
+            Icon::Feedback => speech(&mut c),
             Icon::Gear => gear(&mut c),
             Icon::Home => home(&mut c),
             Icon::Note => note(&mut c),
@@ -957,36 +957,29 @@ fn monitor(c: &mut Canvas) {
     c.path("M8 20h8M12 16v4");
 }
 
-fn palette(c: &mut Canvas) {
-    c.path(
-        "M12 3a9 9 0 1 0 0 18c1.2 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.3A4.7 4.7 0 0 0 21 9.7C21 5.9 17 3 12 3z",
-    );
-    // The mockup's circles of radius 1 stroked 2 wide: discs of radius 2.
-    c.dot(7.5, 11.0, 2.0);
-    c.dot(10.0, 7.0, 2.0);
-    c.dot(15.0, 7.0, 2.0);
+fn brush(c: &mut Canvas) {
+    c.path("M14.5 4.5l5 5-8.5 8.5-5-5z");
+    c.path("M6 13c-2.5 1-1.5 4.5-4 6 3 1.5 7.5 1 9-1");
 }
 
-fn gauge(c: &mut Canvas) {
-    c.path("M4.9 18a9 9 0 1 1 14.2 0");
-    c.path("M12 13l4-4");
+fn bolt(c: &mut Canvas) {
+    c.path("M13 2.5L4.5 13.5H11l-1 8 8.5-11H12z");
 }
 
-fn target(c: &mut Canvas) {
-    c.ring(12.0, 12.0, 9.0);
-    c.ring(12.0, 12.0, 5.0);
-    c.ring(12.0, 12.0, 1.0);
+fn gamepad(c: &mut Canvas) {
+    c.path("M7 6h10a5 5 0 0 1 4.9 4.2l.8 4.6a2.6 2.6 0 0 1-4.5 2.1L16 14.5H8l-2.2 2.4a2.6 2.6 0 0 1-4.5-2.1l.8-4.6A5 5 0 0 1 7 6z");
+    c.path("M8 8.8v3M6.5 10.3h3");
+    c.dot(15.3, 9.3, 1.15);
+    c.dot(17.7, 11.3, 1.15);
 }
 
 fn folder(c: &mut Canvas) {
     c.path("M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z");
 }
 
-fn network(c: &mut Canvas) {
-    c.ring(12.0, 5.0, 2.0);
-    c.ring(5.0, 18.0, 2.0);
-    c.ring(19.0, 18.0, 2.0);
-    c.path("M12 6.95v4.05M11.94 11.06l-5.94 5.44M12.06 11.06l5.94 5.44");
+fn speech(c: &mut Canvas) {
+    c.path("M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-8l-5 4v-4H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z");
+    c.path("M8 9.5h8M8 12.7h5");
 }
 
 fn tablet(c: &mut Canvas) {
@@ -1191,12 +1184,10 @@ mod tests {
         assert!(inside(Icon::Random, 12.0, 12.0));
         assert!(!inside(Icon::Random, 6.0, 12.0));
         assert!(!inside(Icon::Random, 0.5, 12.0));
-        // Target: ring, gap, ring, gap, dot.
-        assert!(inside(Icon::Gameplay, 12.0, 3.0));
-        assert!(!inside(Icon::Gameplay, 12.0, 5.0));
-        assert!(inside(Icon::Gameplay, 12.0, 7.0));
-        assert!(!inside(Icon::Gameplay, 12.0, 9.0));
-        assert!(inside(Icon::Gameplay, 12.0, 12.0));
+        // Gamepad: the shell's edge and the cross are filled, the shell between is not.
+        assert!(inside(Icon::Gameplay, 12.0, 6.0));
+        assert!(inside(Icon::Gameplay, 8.0, 10.3));
+        assert!(!inside(Icon::Gameplay, 12.0, 10.3));
         // Clock: the rim and a hand, the face is empty.
         assert!(inside(Icon::Offset, 3.0, 12.0));
         assert!(inside(Icon::Offset, 12.0, 9.0));
