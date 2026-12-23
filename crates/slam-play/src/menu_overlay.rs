@@ -119,7 +119,8 @@ pub enum MenuButton {
     /// Save a failed replay. A row in the SLAM style, a footer elsewhere.
     SaveReplay,
     /// Watch the failed attempt in the SLAM menu.
-    WatchReplay,
+    /// Goes on from the fail in practice (ADR-0262).
+    Practice,
 }
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/SaveFailedScoreButton.cs (load)
@@ -175,7 +176,7 @@ impl MenuButton {
             MenuButton::Continue => GREEN,
             MenuButton::Retry => YELLOW_DARK,
             MenuButton::Quit => QUIT_RED,
-            MenuButton::SaveReplay | MenuButton::WatchReplay => GRAY4,
+            MenuButton::SaveReplay | MenuButton::Practice => GRAY4,
         }
     }
 }
@@ -653,6 +654,8 @@ pub struct MenuSnapshot {
     pub press_fill: Tween,
     /// The fail menu's save button.
     pub replay_save: ReplaySave,
+    /// The fail menu offers practice (`gameplay.practice`).
+    pub practice_allowed: bool,
     /// The mouse is over the save button.
     pub save_hovered: bool,
     /// Multiplies the scale the menu fits the window with: the pause menu scale setting
@@ -676,12 +679,16 @@ pub struct MenuSnapshot {
 impl MenuSnapshot {
     fn buttons(&self) -> &'static [MenuButton] {
         if self.style == MenuStyle::Slam && self.kind == MenuKind::Fail {
-            &[
-                MenuButton::Retry,
-                MenuButton::WatchReplay,
-                MenuButton::SaveReplay,
-                MenuButton::Quit,
-            ]
+            if self.practice_allowed {
+                &[
+                    MenuButton::Retry,
+                    MenuButton::Practice,
+                    MenuButton::SaveReplay,
+                    MenuButton::Quit,
+                ]
+            } else {
+                &[MenuButton::Retry, MenuButton::SaveReplay, MenuButton::Quit]
+            }
         } else {
             self.kind.buttons()
         }
@@ -689,7 +696,7 @@ impl MenuSnapshot {
 
     fn enabled(&self, button: MenuButton) -> bool {
         match button {
-            MenuButton::WatchReplay => false,
+            MenuButton::Practice => self.practice_allowed,
             MenuButton::SaveReplay => self.replay_save == ReplaySave::Available,
             _ => true,
         }
@@ -714,6 +721,7 @@ impl Default for MenuSnapshot {
             pressed: None,
             press_fill: Tween::at(0.0),
             replay_save: ReplaySave::Available,
+            practice_allowed: true,
             save_hovered: false,
             ui_scale: 1.0,
             style: MenuStyle::default(),
@@ -743,10 +751,8 @@ impl MenuCues {
     /// Notes the press of `button`.
     pub fn press(&mut self, button: MenuButton) {
         match button {
-            MenuButton::Continue | MenuButton::Retry => self.confirm = true,
-            MenuButton::Quit | MenuButton::SaveReplay | MenuButton::WatchReplay => {
-                self.click = true
-            }
+            MenuButton::Continue | MenuButton::Retry | MenuButton::Practice => self.confirm = true,
+            MenuButton::Quit | MenuButton::SaveReplay => self.click = true,
         }
     }
 }
@@ -942,6 +948,7 @@ impl GameplayMenu {
             placement: self.state.placement,
             hotkey_hints: self.state.hotkey_hints,
             full_motion: self.state.full_motion,
+            practice_allowed: self.state.practice_allowed,
             ..Default::default()
         };
         *self = GameplayMenu {
@@ -952,6 +959,11 @@ impl GameplayMenu {
             state,
             ..GameplayMenu::default()
         };
+    }
+
+    /// Whether the fail menu offers practice.
+    pub fn set_practice_allowed(&mut self, allowed: bool) {
+        self.state.practice_allowed = allowed;
     }
 
     /// Notes the press of `button`: the session acts on it, the host sounds it.
@@ -1135,8 +1147,8 @@ pub struct MenuLabels {
     pub song_progress: String,
     /// The accuracy, with the placeholder for the percentage.
     pub accuracy: String,
-    pub watch_replay: String,
-    pub watch_unavailable: String,
+    pub practice_button: String,
+    pub practice_hint: String,
     pub combo: String,
     pub max_combo: String,
     pub misses: String,
@@ -1771,8 +1783,8 @@ pub(crate) mod tests {
             retry_count: format!("Retry count: {placeholder}"),
             song_progress: format!("Song progress: {placeholder}"),
             accuracy: format!("Accuracy: {placeholder}"),
-            watch_replay: "Watch replay".into(),
-            watch_unavailable: "Replay viewing unavailable".into(),
+            practice_button: "Practise from here".into(),
+            practice_hint: "Nothing is saved".into(),
             combo: format!("Combo {placeholder}"),
             max_combo: format!("Max combo {placeholder}"),
             misses: format!("Misses {placeholder}"),
@@ -2090,12 +2102,14 @@ pub(crate) mod tests {
             menu.snapshot().buttons(),
             &[
                 MenuButton::Retry,
-                MenuButton::WatchReplay,
+                MenuButton::Practice,
                 MenuButton::SaveReplay,
                 MenuButton::Quit
             ]
         );
         assert_eq!(menu.selected(), Some(0));
+        key(&mut menu, MenuKey::SelectNext, 1);
+        assert_eq!(menu.selected(), Some(1));
         key(&mut menu, MenuKey::SelectNext, 1);
         assert_eq!(menu.selected(), Some(2));
         assert_eq!(
@@ -2106,16 +2120,21 @@ pub(crate) mod tests {
         assert_eq!(key(&mut menu, MenuKey::SaveReplay, 3), (None, true));
         key(&mut menu, MenuKey::SelectNext, 4);
         key(&mut menu, MenuKey::SelectNext, 5);
+        key(&mut menu, MenuKey::SelectNext, 5);
         assert_eq!(menu.selected(), Some(3));
         assert_eq!(
             key(&mut menu, MenuKey::Select, 6),
             (Some(MenuButton::Quit), true)
         );
+        // The saved replay's button takes no more presses.
         let layout = MenuLayout::of(SIZE[0], SIZE[1], &menu.snapshot());
-        let (at, size) = layout.button(1);
+        let (at, size) = layout.button(2);
         move_to(&mut menu, [at[0] + size[0] / 2.0, at[1] + size[1] / 2.0], 7);
         assert_eq!(mouse(&mut menu, button(true), 8), (None, true));
         assert_eq!(mouse(&mut menu, button(false), 9), (None, true));
+        // Without practice (`gameplay.practice` off) its button is not there.
+        menu.set_practice_allowed(false);
+        assert!(!menu.snapshot().buttons().contains(&MenuButton::Practice));
     }
 
     #[test]

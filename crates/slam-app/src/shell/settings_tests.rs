@@ -202,6 +202,12 @@ use slam_ui::settings_screen::RowKind;
 
 pub(super) fn shell_with(link: crate::settings::saver::SaveLink) -> Shell {
     Shell {
+        scaling: Default::default(),
+        area_events: Vec::new(),
+        play_events: Vec::new(),
+        area_origin: [0.0; 2],
+        play_origin: [0.0; 2],
+        laid_out_for: None,
         tour: None,
         tour_events: Vec::new(),
         discord: crate::discord::Discord::disabled(),
