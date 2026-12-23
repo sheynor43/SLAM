@@ -11,8 +11,8 @@
 | M0, M1 | закрыты |
 | M2 | закрыт, выпущен как [v0.1.0-alpha](https://github.com/sheynor43/SLAM/releases/tag/v0.1.0-alpha) |
 | M3 | закрыт, выйдет в `0.2.0-alpha` после дизайна и доводки ([ADR-0253](adr/0253-release-0-2-0-after-polish.md)) |
-| Дизайн (стиль slam) | текущий, milestone «UI redesign» |
-| Доводка и рефакторинг | после дизайна |
+| Дизайн (стиль slam) | закрыт, milestone «UI redesign» |
+| Доводка и рефакторинг | текущий, milestone «Polish and refactoring» |
 | M4 | после доводки |
 | Вид stable | отдельная линия, milestone «Stable look» |
 

@@ -2607,7 +2607,8 @@ impl Theme {
             settings_subtitle_size: typography::BASE,
             settings_search_size: typography::BASE,
             settings_section_icon: 32.0,
-            settings_button_height: 54.0,
+            // 50 px at 1080p in the settings panel; its fields are 46.
+            settings_button_height: 43.3,
             settings_panel_width: 560.0,
             settings_screen_shift: 0.05,
             settings_panel_fill: alpha(p.background(), 0.9),

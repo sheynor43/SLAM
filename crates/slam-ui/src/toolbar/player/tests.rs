@@ -948,3 +948,26 @@ fn the_title_wraps_before_the_header_add_button_in_both_views() {
         }
     }
 }
+
+#[test]
+fn the_cards_artist_sits_under_the_title_and_clear_of_the_bar() {
+    use crate::toolbar::ToolbarPlayer;
+    let theme = view_theme(ToolbarPlayer::Button);
+    // One, two and three lines of title.
+    for width in [100.0, 450.0, 2400.0] {
+        let layout = ToolbarLayout::new(W, H, &theme, 2).with_player_text([width, 60.0]);
+        let r = layout.player_rects(0.0);
+        let scale = layout.scale;
+        assert!(
+            (r.title.y + r.title.height - r.artist.y).abs() < 0.01,
+            "{width}"
+        );
+        assert!(r.bar.y - (r.artist.y + r.artist.height) >= 5.0 * scale - 0.01);
+        assert!(r.title.y >= r.popup.y, "{width}");
+    }
+    // With room to spare the bar stands further off and the card is no taller.
+    let layout = ToolbarLayout::new(W, H, &theme, 2).with_player_text([100.0, 60.0]);
+    let r = layout.player_rects(0.0);
+    assert!(r.bar.y - (r.artist.y + r.artist.height) > 7.0 * layout.scale);
+    assert_eq!(r.popup.height, theme.player_height * layout.scale);
+}

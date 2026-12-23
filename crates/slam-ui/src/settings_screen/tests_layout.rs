@@ -346,8 +346,67 @@ fn a_slider_row_is_dense_and_nothing_in_it_overlaps() {
     assert!(row.y + row.height - (widget.y + widget.height) >= 0.5 * l.cell() - 0.01);
     // The chip and the knob stay in the control's box at both ends.
     let layout = l.slider_for_test(s.slot(0), grow);
+    // The name is nearer its own track than the track of the row above it.
+    let own = centre_y(&layout.track) - centre_y(&label);
+    let above = row.height - own;
+    assert!(own * 1.3 < above, "{own} {above}");
+    // The line is drawn from the name's left edge to its mirror; the knob travels inside.
+    let groove = layout.groove();
+    assert_eq!(groove.x, label.x);
+    assert!(layout.track.x > groove.x);
+    let left = layout.track.x - groove.x;
+    let right = groove.x + groove.width - (layout.track.x + layout.track.width);
+    assert!((left - right).abs() < 0.01, "{left} {right}");
     assert!(inside(&layout.value, &widget));
     assert!(inside(&layout.track, &widget));
     // About 66 px at 1080p (cells of 8 px), as the toggles' rows are padded.
     assert!(row.height <= 68.0 * l.scale / (1080.0 / 1080.0) + 0.01 || row.height <= 70.0);
+}
+
+fn centre_y(r: &Rect) -> f32 {
+    r.y + r.height / 2.0
+}
+
+#[test]
+fn a_stacked_sliders_name_is_nearer_its_own_track() {
+    let theme = Theme::new(ColourScheme::default(), 1.0).settings();
+    let row = Rect {
+        x: 40.0,
+        y: 100.0,
+        width: 390.0,
+        height: 65.0,
+    };
+    let l = SettingsLayout::stacked(row, 1080.0, &theme);
+    let slider = l.slider(0, Grow::default());
+    let name = row.y + row.height * super::STACKED_LINE / 2.0;
+    let own = centre_y(&slider.track) - name;
+    let above = row.height - own;
+    assert!((own - 26.3).abs() < 1.0, "{own}");
+    assert!((above - 38.7).abs() < 1.0, "{above}");
+    assert!(inside(&slider.value, &row) && inside(&slider.track, &row));
+    assert_eq!(slider.groove().x, row.x);
+}
+
+#[test]
+fn a_button_is_50_px_at_1080p() {
+    let theme = Theme::new(ColourScheme::default(), 1.0).settings();
+    let l = SettingsLayout::new(1920.0, 1080.0, &theme);
+    assert!(
+        (l.button(0).height - 50.0).abs() < 0.2,
+        "{}",
+        l.button(0).height
+    );
+}
+
+#[test]
+fn the_conflict_dialog_has_the_same_padding_on_all_sides() {
+    let theme = Theme::new(ColourScheme::default(), 1.0).settings();
+    let l = SettingsLayout::new(1920.0, 1080.0, &theme);
+    let (frame, heading) = (l.dialog(), l.dialog_row(0));
+    let apply = l.dialog_row(5);
+    let pad = heading.x - frame.x;
+    let near = |a: f32| assert!((a - pad).abs() < 0.01, "{a} {pad}");
+    near(heading.y - frame.y);
+    near(frame.x + frame.width - (heading.x + heading.width));
+    near(frame.y + frame.height - (apply.y + apply.height));
 }

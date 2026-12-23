@@ -102,7 +102,7 @@ pub const TOGGLE_HINT_CELLS: u16 = 9;
 /// Cells of a toggle row whose hint is a single line.
 pub const TOGGLE_SHORT_HINT_CELLS: u16 = 7;
 /// Cells of a big button (a button row: no name above it, ADR-0210) and of a row of link tiles.
-pub const BUTTON_CELLS: u16 = 8;
+pub const BUTTON_CELLS: u16 = 7;
 /// Cells of a slider row: the name, a small gap and the track with its value, the padding of
 /// a toggle's row above and below (ADR-0210).
 pub const SLIDER_CELLS: u16 = 8;
@@ -111,7 +111,7 @@ pub const SLIDER_HINT_CELLS: u16 = 10;
 /// Cells of a segmented control with no name above it.
 pub const SEGMENT_BARE_CELLS: u16 = 6;
 /// Cells a row of the skin's action buttons takes: the buttons and the line under them.
-pub const SKIN_ACTIONS_CELLS: u16 = BUTTON_CELLS + 5;
+pub const SKIN_ACTIONS_CELLS: u16 = BUTTON_CELLS + 6;
 /// Cells a dropdown row grows by while its text is renamed: a gap and the line of key hints
 /// under the field.
 pub const RENAME_CELLS: u16 = 5;
@@ -194,6 +194,15 @@ const LAZER_PANEL_UNITS: f32 = 460.0;
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Overlays/Settings/SettingsDropdown.cs
 /// The most an open dropdown list is high, in lazer units (`DropdownControl`'s `MaxHeight`).
 const DROPDOWN_MAX_UNITS: f32 = 200.0;
+
+/// The conflict dialog's padding on all four sides and the gap between its parts.
+pub(crate) const DIALOG_PAD: f32 = 17.0;
+pub(crate) const DIALOG_GAP: f32 = 8.0;
+/// The room over and under the text of a binding card, and between its two lines.
+pub(crate) const DIALOG_CARD_PAD: f32 = 8.0;
+pub(crate) const DIALOG_CARD_GAP: f32 = 4.0;
+/// A text line's height over its size.
+const DIALOG_LINE: f32 = 1.27;
 
 /// Cells one more line of wrapped text takes.
 pub const LINE_CELLS: u8 = 2;
@@ -749,6 +758,9 @@ pub struct SettingsLayout {
 /// The share of a stacked row its name's line takes (ADR-0246); the track and the value's
 /// chip share the rest.
 pub(crate) const STACKED_LINE: f32 = 0.4;
+/// Where the control of a stacked row starts, as a share of the row: it reaches up under
+/// the name's line, so that a track is nearer its own name than the next row's.
+const STACKED_CONTROL_TOP: f32 = 0.307;
 
 /// A layout for inputs that do not look at it.
 fn layout_none() -> SliderLayout {
@@ -1287,7 +1299,8 @@ impl SettingsLayout {
         let inner = self.inner(slot, FIELD_CELLS);
         if grow.tight {
             return Rect {
-                y: inner.y + 0.5 * self.cell,
+                // The name is nearer its own track (3.25 cells) than the track above it.
+                y: inner.y + 0.75 * self.cell,
                 height: (2.5 + f32::from(grow.label)) * self.cell,
                 ..inner
             };
@@ -1339,7 +1352,7 @@ impl SettingsLayout {
             let row = self.row(slot);
             let line = self.stacked_line(slot);
             return Rect {
-                y: line.y + line.height,
+                y: row.y + row.height * STACKED_CONTROL_TOP,
                 height: (row.height - line.height).max(0.0),
                 ..row
             };
@@ -1396,7 +1409,8 @@ impl SettingsLayout {
     pub fn dialog(&self) -> Rect {
         let scale = self.dialog_scale();
         let width = (400.0 * scale).min((self.width - 24.0 * scale).max(0.0));
-        let height = 374.0 * scale;
+        let rows: f32 = self.dialog_heights().iter().sum();
+        let height = (rows + 5.0 * DIALOG_GAP + 2.0 * DIALOG_PAD) * scale;
         Rect {
             x: (self.width - width) / 2.0,
             y: (self.window_height - height) / 2.0,
@@ -1405,17 +1419,26 @@ impl SettingsLayout {
         }
     }
 
+    /// The heights of the dialog's parts, in its reference units. The two binding cards
+    /// are as high as a caption line and a name line with their padding; a name that
+    /// wraps grows the dialog upwards (the view's doing), so the buttons stay put.
+    fn dialog_heights(&self) -> [f32; 6] {
+        let lines = (self.theme.note_size + self.theme.caption_size) * DIALOG_LINE;
+        let card = 2.0 * DIALOG_CARD_PAD + lines + DIALOG_CARD_GAP;
+        [36.0, 40.0, card, card, 38.0, 38.0]
+    }
+
     /// Title, key, current binding, new binding, keep and apply, top to bottom.
     pub fn dialog_row(&self, i: usize) -> Rect {
         let scale = self.dialog_scale();
         let frame = self.dialog();
-        let heights = [52.0, 40.0, 66.0, 66.0, 38.0, 38.0];
+        let heights = self.dialog_heights();
         let i = i.min(heights.len() - 1);
-        let y = heights[..i].iter().sum::<f32>() + i as f32 * 8.0;
+        let y = heights[..i].iter().sum::<f32>() + i as f32 * DIALOG_GAP;
         Rect {
-            x: frame.x + 17.0 * scale,
-            y: frame.y + (17.0 + y) * scale,
-            width: (frame.width - 34.0 * scale).max(0.0),
+            x: frame.x + DIALOG_PAD * scale,
+            y: frame.y + (DIALOG_PAD + y) * scale,
+            width: (frame.width - 2.0 * DIALOG_PAD * scale).max(0.0),
             height: heights[i] * scale,
         }
     }
@@ -3245,6 +3268,7 @@ impl SettingsScreen {
                     ..set
                 },
                 RowWidget::Key(key) if key.compact => Grow::default(),
+                RowWidget::SkinActions(_) => set,
                 RowWidget::Dropdown(d) => Grow {
                     hint: 0,
                     // The box is as tall as the option it shows needs.
