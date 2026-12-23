@@ -964,7 +964,7 @@ fn panel_steady_state(player: ToolbarPlayer) {
             let g = geom(&bar, &words.model);
             let rect = match from {
                 0 => g.queue_row(row_of(&g, &words.model, 1)).add,
-                1 => g.queue_row(g.now_row).add,
+                1 => g.playing_row(true).add,
                 _ => layout.header_add(),
             };
             let [x, y] = rect.centre();
