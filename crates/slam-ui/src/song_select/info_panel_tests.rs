@@ -29,6 +29,8 @@ fn labels() -> DetailLabels {
         unstable_rate: "UR".into(),
         misses: "Miss".into(),
         speed: "speed".into(),
+        use_mods: "Use mods".into(),
+        show_file: "Show file".into(),
         pp_suffix: "pp".into(),
         months: [
             "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",

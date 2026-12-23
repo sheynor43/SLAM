@@ -1553,7 +1553,7 @@ pub(super) fn local_day(row: &ScoreRow, extra: &ScoreExtra) -> i64 {
 }
 
 /// `1,234,567`.
-fn push_grouped(text: &mut String, value: u64) {
+pub(super) fn push_grouped(text: &mut String, value: u64) {
     let mut digits = [0u8; 20];
     let mut n = 0;
     let mut rest = value;
@@ -1574,7 +1574,7 @@ fn push_grouped(text: &mut String, value: u64) {
 }
 
 /// `98.45%`: cut, not rounded, to two decimals, so that 99.996% does not read 100.00%.
-fn push_accuracy(text: &mut String, accuracy: f64) {
+pub(super) fn push_accuracy(text: &mut String, accuracy: f64) {
     let hundredths = (accuracy.clamp(0.0, 1.0) * 10_000.0 + 1e-7).floor() as u32;
     let _ = write!(text, "{}.{:02}%", hundredths / 100, hundredths % 100);
 }

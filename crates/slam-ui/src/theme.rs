@@ -719,6 +719,29 @@ pub struct SongMock {
     pub list_check: f32,
     pub list_font: f32,
     pub shadow_list: Shadow,
+    /// The menu of a listed score: its width (its rows are the filter lists').
+    pub score_menu_width: f32,
+    /// The card that comes up beside a listed score: the wait before it (a delay, not
+    /// motion), its width, padding, radius and gap from the row, the rank's tile, the gap
+    /// under the header, between boxes and above the mods' line, that line's height, a
+    /// box's padding, the text sizes and the shadow.
+    pub score_card_delay_ms: f32,
+    pub score_card_width: f32,
+    pub score_card_pad: f32,
+    pub score_card_radius: f32,
+    pub score_card_gap: f32,
+    pub score_card_tile: f32,
+    pub score_card_head_gap: f32,
+    pub score_card_box_gap: f32,
+    pub score_card_mods_gap: f32,
+    pub score_card_mods_height: f32,
+    pub score_card_box_pad_x: f32,
+    pub score_card_box_pad_y: f32,
+    pub score_card_score_font: f32,
+    pub score_card_pp_font: f32,
+    pub score_card_caption_font: f32,
+    pub score_card_value_font: f32,
+    pub shadow_card_hover: Shadow,
 }
 
 impl SongMock {
@@ -930,6 +953,24 @@ impl SongMock {
         list_check: units(16.0),
         list_font: units(14.5),
         shadow_list: Shadow::px(36.0, 14.0, 0.6),
+        score_menu_width: units(270.0),
+        score_card_delay_ms: 200.0,
+        score_card_width: units(400.0),
+        score_card_pad: units(16.0),
+        score_card_radius: units(16.0),
+        score_card_gap: units(14.0),
+        score_card_tile: units(52.0),
+        score_card_head_gap: units(14.0),
+        score_card_box_gap: units(7.0),
+        score_card_mods_gap: units(13.0),
+        score_card_mods_height: units(19.0),
+        score_card_box_pad_x: units(10.0),
+        score_card_box_pad_y: units(8.0),
+        score_card_score_font: units(18.0),
+        score_card_pp_font: units(20.0),
+        score_card_caption_font: units(11.5),
+        score_card_value_font: units(16.0),
+        shadow_card_hover: Shadow::px(50.0, 20.0, 0.65),
     };
 }
 

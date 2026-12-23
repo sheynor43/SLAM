@@ -94,6 +94,8 @@ pub fn detail_labels(localizer: &Localizer) -> DetailLabels {
         unstable_rate: text("song-select-score-unstable-rate"),
         misses: text("song-select-score-misses"),
         speed: text("song-select-score-speed"),
+        use_mods: text("song-select-score-use-mods"),
+        show_file: text("song-select-score-show-file"),
         pp_suffix: text("song-select-pp-suffix"),
         months: std::array::from_fn(|i| text(&format!("month-short-{}", i + 1))),
         months_long: std::array::from_fn(|i| text(&format!("month-long-{}", i + 1))),

@@ -193,6 +193,22 @@ pub fn load_top(dir: &Path, hash: &str, count: usize, profile: RulesProfile) -> 
     scores
 }
 
+/// The replay file's name of the score of `date` and `total` among the records of the
+/// beatmap file `map`; `None` when the record or its replay is not there.
+pub fn replay_of(
+    dir: &Path,
+    map: &Path,
+    profile: RulesProfile,
+    date: i64,
+    total: i64,
+) -> Option<String> {
+    let bytes = std::fs::read(map).ok()?;
+    load_top(dir, &crate::replays::md5_hex(&bytes), usize::MAX, profile)
+        .into_iter()
+        .find(|r| r.date == date && r.total_score == total)?
+        .replay
+}
+
 /// How many of `kind` the counts name `statistics` hold.
 fn count_in(statistics: &BTreeMap<String, u32>, result: slam_osu::judgement::HitResult) -> u32 {
     statistics

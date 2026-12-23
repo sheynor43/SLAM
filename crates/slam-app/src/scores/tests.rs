@@ -285,3 +285,17 @@ fn a_rows_card_shows_only_what_its_record_has() {
     };
     assert!(!rows_of(&[none]).extra[0].replay);
 }
+
+#[test]
+fn a_scores_replay_is_found_by_its_beatmap_date_and_total() {
+    let t = TempDir::new("replay-of");
+    std::fs::create_dir_all(&t.0).unwrap();
+    let map = t.0.join("map.osu");
+    std::fs::write(&map, b"map").unwrap();
+    let hash = crate::replays::md5_hex(b"map");
+    let scores = t.0.join("scores");
+    append(&scores, &hash, record(5)).unwrap();
+    let find = |total| replay_of(&scores, &map, RulesProfile::Lazer, record(5).date, total);
+    assert_eq!(find(5).as_deref(), Some("map (1).osr"));
+    assert_eq!(find(6), None);
+}

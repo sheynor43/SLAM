@@ -4501,3 +4501,23 @@ fn the_left_button_coming_up_ends_a_drag_on_the_results() {
         Some(ResultsInput::PointerRelease)
     );
 }
+
+#[test]
+fn a_scores_mods_are_taken_with_the_speed_it_was_played_at() {
+    use slam_ui::song_select::ScoreMods;
+    let (mut s, mut snap, _producer) = in_song_select();
+    s.use_score_mods(ScoreMods::from_acronyms(["HD", "DT"]), Some(1.25));
+    s.tick(at(1), &[], &mut snap);
+    let mods = s.selected_mods.to_api();
+    let acronyms: Vec<_> = mods.iter().map(|m| m.acronym.as_str()).collect();
+    assert_eq!(acronyms, ["HD", "DT"]);
+    assert_eq!(
+        mods.iter()
+            .find(|m| m.acronym == "DT")
+            .map(|m| m.settings.len()),
+        Some(1)
+    );
+    // A score without mods clears the selection.
+    s.use_score_mods(ScoreMods::default(), Some(1.0));
+    assert!(s.selected_mods.to_api().is_empty());
+}

@@ -20,6 +20,7 @@ use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
 use super::info_panel::InfoPanel;
 use super::mod_select::{MAX_COLUMNS, TileDetail, TileDetails, push_multiplier};
+use super::score_card::{CardPainter, ScoreOverlay};
 use super::{
     FooterButton, FooterState, MAX_VISIBLE_ROWS, ModColumns, ModSelectSnapshot, Row, SearchQuery,
     SongList, SongSelectLayout, SongSelectSnapshot, SongSelectStatus, Thumbs, can_choose_folder,
@@ -160,6 +161,9 @@ pub struct DetailLabels {
     pub unstable_rate: String,
     pub misses: String,
     pub speed: String,
+    /// The items of a score's menu.
+    pub use_mods: String,
+    pub show_file: String,
     /// Follows a score's performance: "pp" in "312pp".
     pub pp_suffix: String,
     /// The months' names as a date writes them, short ("Dec") and in a full date
@@ -372,6 +376,7 @@ pub struct SongSelectView {
     ellipsis: [f32; 4],
     /// The statistics and local scores on the left.
     info: InfoPanel,
+    score_overlay: ScoreOverlay,
     /// When each thumbnail seen was first drawn; replaced round-robin.
     fades: [Option<(TextureHandle, u64)>; FADES],
     fade_next: usize,
@@ -682,6 +687,7 @@ impl SongSelectView {
             slots: Vec::new(),
             ellipsis: [0.0; 4],
             info: InfoPanel::new(&labels.details),
+            score_overlay: ScoreOverlay::new(&labels.details),
             fades: [None; FADES],
             expansion: Expansion::default(),
             row_motion: RowMotion::default(),
@@ -883,7 +889,8 @@ impl SongSelectView {
             .chain(&self.rank_lines)
             .chain(&self.plus_lines)
             .chain(&self.presets)
-            .chain(self.info.lines());
+            .chain(self.info.lines())
+            .chain(self.score_overlay.lines());
         let rows = self
             .slots
             .iter()
@@ -2622,6 +2629,36 @@ impl SongSelectView {
             let from = rows.get();
             shape_target.borrow_mut().clip_y_from(from.0, top, bottom);
             target.borrow_mut().0.clip_y_from(from.1, top, bottom);
+        }
+        // A listed score's card and menu, over everything but the panel and the lists
+        // (ADR-0237).
+        let scores = snapshot.details.and_then(|d| d.scores);
+        let free = !panel && !list_open;
+        if self.score_overlay.update(
+            &mut self.type_setter,
+            theme,
+            &self.layout,
+            snapshot.score_hovered.filter(|_| free),
+            snapshot.score_menu.filter(|_| free),
+            scores.as_ref(),
+            now_ns,
+        ) && free
+        {
+            layer.set(1.0);
+            popup_split = Some((
+                shape_target.borrow().len() as u32,
+                target.borrow().0.len() as u32,
+            ));
+            let mut painter = CardPainter {
+                panel: |area: &Rect, radius: f32, fill: Color, shadows: &[crate::theme::Shadow]| {
+                    super::card::push_panel(&mut skewed, white, area, radius, fill, shadows, scale);
+                },
+                rect: &mut rect,
+                text: &mut left,
+                icon: &mut icon,
+                layer: &layer,
+            };
+            self.score_overlay.push(&mut painter, layout, theme, now_ns);
         }
         Splits {
             logo: logo_split,

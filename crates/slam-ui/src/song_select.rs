@@ -33,6 +33,7 @@ mod mod_anim;
 pub mod mod_select;
 mod mod_view;
 pub mod query;
+mod score_card;
 mod search_edit;
 pub mod view;
 
@@ -63,6 +64,7 @@ pub use mod_select::{
     push_multiplier,
 };
 pub use mod_view::{ModPanelLabels, measure_mod_select};
+pub use score_card::{ScoreItem, ScoreMenu};
 pub use search_edit::SearchMeasure;
 pub use view::{DetailLabels, SongSelectLabels, SongSelectView};
 
@@ -250,6 +252,8 @@ pub enum SongSelectInput {
         x: f32,
         y: f32,
     },
+    /// The menu key or Shift+F10: the menu of the score the pointer rests on.
+    ScoreMenu,
     /// The primary button went down: starts a click or a drag of the list.
     PointerPress {
         x: f32,
@@ -318,6 +322,15 @@ pub enum SongSelectAction {
     ChooseFolder,
     /// A listed local score was clicked: the application shows its results.
     OpenScore {
+        row: ScoreRow,
+    },
+    /// A score's menu: select its mods, at the speed it was played where the record says.
+    UseScoreMods {
+        mods: ScoreMods,
+        rate: Option<f32>,
+    },
+    /// A score's menu: show its replay's file.
+    ShowScoreReplay {
         row: ScoreRow,
     },
     /// The filter row's sort, group, collection or star range changed: the application saves
@@ -825,6 +838,8 @@ pub struct SongSelectSnapshot {
     pub folder_hovered: bool,
     /// The pointer is over this listed local score.
     pub score_hovered: Option<usize>,
+    /// The open menu of a listed score.
+    pub score_menu: Option<ScoreMenu>,
     pub status: SongSelectStatus,
     /// The localised "scanning" message, made by the application; the view re-lays it
     /// out when the `Arc` changes (by identity).
@@ -1127,6 +1142,8 @@ pub struct SongSelect {
     folder_hovered: bool,
     /// The listed local score under the pointer.
     score_hovered: Option<usize>,
+    /// The open menu of a listed score.
+    score_menu: Option<ScoreMenu>,
     /// The list dragged with the primary button and flung (ADR-0093).
     drag: ListDrag,
     /// What the held press went down on: the row, or the "choose folder" button.
@@ -1201,6 +1218,7 @@ impl SongSelect {
             rehover: false,
             folder_hovered: false,
             score_hovered: None,
+            score_menu: None,
             drag: ListDrag::default(),
             pressed: None,
             status: SongSelectStatus::default(),
@@ -1362,6 +1380,7 @@ impl SongSelect {
     /// Sets the selected difficulty's details for the next snapshots.
     pub fn set_details(&mut self, details: Option<BeatmapDetails>) {
         self.details = details;
+        self.check_score_menu();
     }
 
     /// The selected difficulty's statistics, if known.
@@ -1729,7 +1748,8 @@ impl SongSelect {
             geometry: self.geometry(),
             hovered: self.hovered,
             folder_hovered: self.folder_hovered,
-            score_hovered: self.score_hovered,
+            score_hovered: self.score_menu.map(|m| m.row).or(self.score_hovered),
+            score_menu: self.score_menu,
             status: self.status,
             scanning_text: Arc::clone(&self.scanning_text),
             generation: self.generation,
@@ -1940,6 +1960,10 @@ impl SongSelect {
             });
         }
         let loading = self.status == SongSelectStatus::Loading;
+        if !loading && let Some(done) = self.score_menu_input(input, layout, &Theme::default()) {
+            self.update_hover(layout);
+            return done;
+        }
         if input == I::Back {
             if self.filters.back() {
                 return None;
@@ -2003,7 +2027,8 @@ impl SongSelect {
             | I::Edit(_)
             | I::Copy
             | I::Cut
-            | I::SecondaryPress { .. } => moved = false,
+            | I::SecondaryPress { .. }
+            | I::ScoreMenu => moved = false,
             I::Type(c) => {
                 self.type_char(c);
                 moved = false;

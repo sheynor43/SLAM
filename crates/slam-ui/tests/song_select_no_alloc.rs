@@ -251,6 +251,8 @@ fn labels() -> SongSelectLabels {
             unstable_rate: "UR".into(),
             misses: "Miss".into(),
             speed: "speed".into(),
+            use_mods: "Use mods".into(),
+            show_file: "Show file".into(),
             pp_suffix: "pp".into(),
             months: [
                 "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -1666,4 +1668,63 @@ fn deselect_all_is_sized_by_what_it_shows() {
     };
     // The key's chip takes its room only while it is shown.
     assert!(width(true) > width(false) + 30.0, "{}", width(true));
+}
+
+#[test]
+fn a_scores_card_and_menu_do_not_allocate_once_warm() {
+    use slam_ui::song_select::{BeatmapDetails, LocalScores, ScoreExtra, ScoreMods, ScoreRow};
+    let mut rig = Rig::new();
+    let mut screen = SongSelect::new();
+    put(&mut screen, list_of(10));
+    screen.set_status(SongSelectStatus::Ready);
+    let mut scores = LocalScores::default();
+    for i in 0..3 {
+        scores.rows[i] = Some(ScoreRow {
+            total_score: 900_000 - i as u64,
+            accuracy: 0.98,
+            max_combo: 300,
+            rank: *b"A\0",
+            mods: ScoreMods::from_acronyms(["HD", "DT"]),
+            date_ms: 1_700_000_000_000,
+            ..Default::default()
+        });
+        scores.extra[i] = ScoreExtra {
+            pp: Some(200.0),
+            unstable_rate: Some(101.5),
+            rate: Some(1.25),
+            replay: true,
+            ..Default::default()
+        };
+    }
+    screen.set_details(Some(BeatmapDetails {
+        circle_size: 4.0,
+        approach_rate: 9.0,
+        overall_difficulty: 8.0,
+        drain_rate: 5.0,
+        stats: None,
+        scores: Some(scores),
+    }));
+    let layout = SongSelectLayout::new(1280.0, 720.0, &Theme::default());
+    let states: Vec<_> = (0..3)
+        .map(|i| {
+            let [x, y] = layout.info_parts.rows[i % 2].centre();
+            screen.input(SongSelectInput::PointerMove { x, y }, &layout);
+            if i == 2 {
+                screen.input(SongSelectInput::SecondaryPress { x, y }, &layout);
+                assert!(screen.score_menu().is_some());
+            }
+            screen.snapshot()
+        })
+        .collect();
+    let run = |rig: &mut Rig| {
+        for snapshot in &states {
+            for _ in 0..8 {
+                rig.now_ns += 60_000_000;
+                rig.frame(snapshot);
+            }
+        }
+    };
+    run(&mut rig);
+    run(&mut rig);
+    assert_no_alloc(|| run(&mut rig));
 }
