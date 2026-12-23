@@ -290,6 +290,7 @@ results-hint = R: retry · Esc: back
 ## Results screen B and the miss browser (ADR-0248)
 results-b-mapped-by = mapped by { $mapper }
 results-b-played-by = played by { $player } · { $date }
+results-b-practice = practice, not saved
 results-b-personal-best = Personal best: { $score } ({ $rank }) ·
 results-b-accuracy = Accuracy
 results-b-max-combo = Max combo

@@ -3382,25 +3382,43 @@ fn practice_seeks_without_judging_and_does_not_fail() {
     assert!(d.session.take_finished_attempt().is_none());
 }
 
-/// The end of the beatmap goes back to where the practice started, and its key ends it with a
-/// new attempt from the start.
+/// Played to the end of the beatmap, practice shows the results of what was played; the
+/// attempt is marked, so that nothing of it is saved.
 #[test]
-fn practice_goes_round_and_ends_with_a_new_attempt() {
+fn practice_shows_the_results_at_the_end_of_the_beatmap() {
     let map = beatmap();
     let mut d = practising(&map, 2_000.0);
-    let from = d.snapshot.time;
-    let mut last = from;
-    let mut went_back = false;
-    for _ in 0..60_000 {
+    d.run_until(20_000, |s| s.state == PlayState::Results);
+    assert!(!d.snapshot.practice.open);
+    let results = d.session.results().expect("the results show");
+    assert!(d.session.practised() && results.accuracy < 1.0);
+    assert!(d.session.take_finished_attempt().unwrap().practised());
+    // An attempt after it is a normal one again.
+    let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+    d.run_until(20_000, |s| s.state == PlayState::Results);
+    assert!(!d.session.take_finished_attempt().unwrap().practised());
+}
+
+/// A part repeated at the very end goes round, and the end of practice is a new attempt.
+#[test]
+fn a_repeated_part_at_the_end_goes_round_and_practice_ends_with_a_new_attempt() {
+    let map = beatmap();
+    let mut d = practising(&map, 2_000.0);
+    d.session.seek_practice(5_000.0);
+    d.run(20);
+    // A part from here to the end.
+    d.tap(47);
+    assert!(d.snapshot.practice.looping);
+    let mut last = d.snapshot.time;
+    let mut rounds = 0;
+    for _ in 0..12_000 {
         d.tick(&[]);
-        assert_ne!(d.state(), PlayState::Passed);
-        if d.snapshot.time < last - 500.0 {
-            went_back = true;
-            break;
-        }
+        assert_eq!(d.state(), PlayState::Playing);
+        rounds += u32::from(d.snapshot.time < last - 500.0);
         last = d.snapshot.time;
     }
-    assert!(went_back);
+    assert!(rounds >= 2, "{rounds}");
+    let from = d.snapshot.time;
     d.session.end_practice();
     d.run(50);
     assert!(!d.snapshot.practice.used && !d.snapshot.practice.open);
@@ -3501,6 +3519,38 @@ fn the_bar_alone_does_not_make_the_attempt_practice() {
         "{}",
         d.snapshot.time
     );
+}
+
+/// Escape before the clock has a position calls the start off: nothing has played yet.
+#[test]
+fn escape_while_the_play_waits_for_its_clock_leaves() {
+    let map = beatmap();
+    let mut track = Track::default();
+    let mut session = session(&map, &track);
+    let mut sink = Sink::default();
+    let mut snapshot = PlaySnapshot::default();
+    let mut tick = |now: u64, events: &[InputEvent]| {
+        session.tick(
+            now,
+            events,
+            None,
+            None,
+            &mut track,
+            &mut sink,
+            &mut snapshot,
+        );
+        snapshot.state
+    };
+    assert_eq!(tick(T0, &[]), PlayState::Waiting);
+    let escape = press(
+        T0 + MS,
+        InputKind::Key {
+            scancode: ESCAPE,
+            down: true,
+        },
+    );
+    assert_eq!(tick(T0 + MS, &[escape]), PlayState::Exited);
+    assert_eq!(tick(T0 + 2 * MS, &[]), PlayState::Exited);
 }
 
 /// Shift held for the bar leaves the play's keys as they are; let go, it is a modifier again.

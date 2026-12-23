@@ -297,6 +297,7 @@ results-hint = R: заново · Esc: назад
 ## Results screen B and the miss browser (ADR-0248)
 results-b-mapped-by = карта { $mapper }
 results-b-played-by = сыграл { $player } · { $date }
+results-b-practice = практика, не сохраняется
 results-b-personal-best = Личный рекорд: { $score } ({ $rank }) ·
 results-b-accuracy = Точность
 results-b-max-combo = Макс. комбо

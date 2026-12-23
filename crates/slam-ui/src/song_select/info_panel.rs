@@ -408,6 +408,12 @@ pub(super) struct InfoPanel {
     /// The chips' words and values: length, BPM, circles, sliders, spinners.
     chip_labels: [Line; CHIPS],
     chip_values: [Line; CHIPS],
+    /// The values on their way to those, as drawn, and the numbers they are laid out for.
+    chip_rolled: [Line; CHIPS],
+    chip_numbers: Option<DetailStats>,
+    /// The statistics the chips go to; those of the last selection until the next ones are
+    /// read.
+    chip_stats: Option<DetailStats>,
     /// The scores card's tabs.
     tab_local: Line,
     tab_replays: Line,
@@ -437,6 +443,24 @@ pub(super) struct InfoPanel {
     motion: InfoMotion,
 }
 
+/// The numbers of the chips: the length in seconds, the BPM's least, most and most common,
+/// the circles, sliders and spinners.
+const CHIP_NUMBERS: usize = 7;
+/// How long the last selection's chips stay while the next one's statistics are read.
+const CHIPS_WAIT_NS: u64 = 400_000_000;
+
+fn chip_numbers(s: &DetailStats) -> [f32; CHIP_NUMBERS] {
+    [
+        (s.length_ms / 1000) as f32,
+        s.bpm_minimum as f32,
+        s.bpm_maximum as f32,
+        s.bpm_most_common as f32,
+        s.circles as f32,
+        s.sliders as f32,
+        s.spinners as f32,
+    ]
+}
+
 /// The info panel's animation state, kept by the draw side with the frame's time.
 #[derive(Clone, Copy, Debug, Default)]
 struct InfoMotion {
@@ -459,6 +483,13 @@ struct InfoMotion {
     width: Towards,
     /// Whether the width had a value to start from.
     sized: bool,
+    /// The chips' numbers and widths on their way to the selection's, whether they had some
+    /// to start from, how far the chips are in, and since when there is nothing to show.
+    chips: [Towards; CHIP_NUMBERS],
+    chip_widths: [Towards; CHIPS],
+    chips_started: bool,
+    chips_in: Towards,
+    chips_unknown: Option<u64>,
     /// How many rows of chips the card makes room for, easing between one and two so the
     /// card (and the scores card under it) grows and shrinks smoothly; whether it had a
     /// value to start from.
@@ -530,6 +561,9 @@ impl InfoPanel {
                 Line::new(&labels.spinners),
             ],
             chip_values: std::array::from_fn(|_| line()),
+            chip_rolled: std::array::from_fn(|_| line()),
+            chip_numbers: None,
+            chip_stats: None,
             tab_local: Line::new(&labels.tab_local),
             tab_replays: Line::new(&labels.tab_replays),
             name_for: None,
@@ -574,6 +608,7 @@ impl InfoPanel {
         type_setter.lay_out(&mut self.tab_replays, detail);
         self.name_for = None;
         self.details_for = None;
+        self.chip_numbers = None;
         self.scores_for = None;
     }
 
@@ -599,6 +634,7 @@ impl InfoPanel {
             ])
             .chain(&self.chip_labels)
             .chain(&self.chip_values)
+            .chain(&self.chip_rolled)
             .chain(self.scores.iter().flat_map(ScoreLines::lines))
     }
 
@@ -727,11 +763,12 @@ impl InfoPanel {
         for line in &mut self.values {
             line.text.clear();
         }
-        for line in &mut self.chip_values {
-            line.text.clear();
-        }
         let Some(d) = details else { return };
         if let Some(s) = d.stats {
+            for line in &mut self.chip_values {
+                line.text.clear();
+            }
+            self.chip_stats = Some(s);
             write_length_bpm(&mut self.stats.text, &self.labels, &s);
             write_counts(&mut self.counts.text, &self.labels, &s);
             let [length, bpm, circles, sliders, spinners] = &mut self.chip_values;
@@ -804,6 +841,89 @@ impl InfoPanel {
                 }
             }
         }
+    }
+
+    /// Moves the chips' numbers and widths to the selection's statistics `stats`, as the bars
+    /// move, and lays out the values that changed. The last selection's stay for
+    /// [`CHIPS_WAIT_NS`] while the next one's are read, then the chips fade. Returns each
+    /// chip's width of its value, and how far the chips are in. Does not allocate once the
+    /// texts have their room.
+    fn roll_chips(
+        &mut self,
+        type_setter: &mut Typesetter,
+        theme: &Theme,
+        scale: f32,
+        stats: Option<DetailStats>,
+        now_ns: u64,
+        (move_ns, fade_ns): (u64, u64),
+    ) -> ([f32; CHIPS], f32) {
+        let motion = &mut self.motion;
+        let widths: [f32; CHIPS] = std::array::from_fn(|i| self.chip_values[i].layout.width());
+        let shown = |motion: &InfoMotion| {
+            motion
+                .chips
+                .map(|n| n.at(now_ns, move_ns, ease_out_quint).round().max(0.0))
+        };
+        if stats.is_some() {
+            motion.chips_unknown = None;
+        }
+        let known = stats.is_some()
+            || now_ns.saturating_sub(*motion.chips_unknown.get_or_insert(now_ns)) < CHIPS_WAIT_NS;
+        let Some(target) = self.chip_stats else {
+            return ([0.0; CHIPS], 0.0);
+        };
+        let numbers = chip_numbers(&target);
+        if motion.chips_started {
+            for (n, to) in motion.chips.iter_mut().zip(numbers) {
+                n.aim(to, now_ns, move_ns, ease_out_quint);
+            }
+            for (w, to) in motion.chip_widths.iter_mut().zip(widths) {
+                w.aim(to, now_ns, move_ns, ease_out_quint);
+            }
+            let to = f32::from(u8::from(known));
+            motion.chips_in.aim(to, now_ns, fade_ns, ease_out_quint);
+        } else {
+            motion.chips = numbers.map(|n| Towards::rest(n, now_ns));
+            motion.chip_widths = widths.map(|w| Towards::rest(w, now_ns));
+            motion.chips_in = Towards::rest(1.0, now_ns);
+            motion.chips_started = true;
+        }
+        let alpha = motion.chips_in.at(now_ns, fade_ns, ease_out_quint);
+        if !known && alpha <= 0.0 {
+            // Gone: the next ones start from themselves.
+            motion.chips_started = false;
+            self.chip_stats = None;
+            self.chip_numbers = None;
+            for line in self.chip_values.iter_mut().chain(&mut self.chip_rolled) {
+                line.text.clear();
+            }
+            return ([0.0; CHIPS], 0.0);
+        }
+        let [seconds, least, most, common, circles, sliders, spinners] = shown(motion);
+        let now = DetailStats {
+            length_ms: seconds as u64 * 1000,
+            bpm_minimum: least as i32,
+            bpm_maximum: most as i32,
+            bpm_most_common: common as i32,
+            circles: circles as u32,
+            sliders: sliders as u32,
+            spinners: spinners as u32,
+        };
+        if self.chip_numbers != Some(now) {
+            self.chip_numbers = Some(now);
+            for line in &mut self.chip_rolled {
+                line.text.clear();
+            }
+            write_chip_values(self.chip_rolled.each_mut().map(|line| &mut line.text), &now);
+            let face = theme.semibold_face(theme.song_mock.info_detail_font * scale);
+            for line in &mut self.chip_rolled {
+                type_setter.lay_out_face(line, face);
+            }
+        }
+        let widths = motion
+            .chip_widths
+            .map(|w| w.at(now_ns, move_ns, ease_out_quint));
+        (widths, alpha)
     }
 
     /// Lays the difficulty's name out cut to `room` when it does not fit there (its row
@@ -1085,6 +1205,14 @@ impl InfoPanel {
                 .zip(fractions)
                 .map(|(raw, target)| (raw, shown_bars, target)),
         );
+        let (chip_widths, chips_in) = self.roll_chips(
+            type_setter,
+            theme,
+            scale,
+            snapshot.details.and_then(|d| d.stats),
+            now_ns,
+            (move_ns, fade_ns),
+        );
         let ink = |colour: Color| faded(colour, texts);
         // `rect` fades the fill with the layer; the outline is the look's, faded here, so it
         // leaves with the screen.
@@ -1265,14 +1393,16 @@ impl InfoPanel {
             let rows = [&parts.stats, &parts.counts];
             let mut row = 0;
             let mut x = rows[0].x;
-            for (label, value) in self.chip_labels.iter().zip(&self.chip_values) {
+            for ((label, value), wide) in self
+                .chip_labels
+                .iter()
+                .zip(&self.chip_rolled)
+                .zip(chip_widths)
+            {
                 if value.text.is_empty() {
                     continue;
                 }
-                let width = label.layout.width()
-                    + m.chip_label_gap * scale
-                    + value.layout.width()
-                    + 2.0 * pad;
+                let width = label.layout.width() + m.chip_label_gap * scale + wide + 2.0 * pad;
                 if layout.chip_rows >= 2
                     && x + width > rows[row].x + rows[row].width
                     && x > rows[row].x
@@ -1298,10 +1428,11 @@ impl InfoPanel {
                         width,
                         height,
                     },
-                    faded(theme.bg[3], texts * row_alpha),
+                    faded(theme.bg[3], chips_in * row_alpha),
                     Look::Radius(m.info_chip_radius),
                 );
-                let chip_ink = |colour: Color| faded(ink(colour), row_alpha);
+                // The numbers move: the chips do not fade with another selection's texts.
+                let chip_ink = |colour: Color| faded(colour, chips_in * row_alpha);
                 left(label, x + pad, y, chip_ink(dim));
                 left(
                     value,

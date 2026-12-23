@@ -264,6 +264,25 @@ fn off_a_dark_scene_with_the_logo_stands_in_until_the_play_is_prepared_body() {
 }
 
 #[test]
+fn escape_calls_the_play_off_while_the_screen_goes_out() {
+    on_big_stack(escape_calls_the_play_off_while_the_screen_goes_out_body);
+}
+
+fn escape_calls_the_play_off_while_the_screen_goes_out_body() {
+    let (mut s, mut snap, now) = entered();
+    s.set_play_prepared(0, false);
+    let AppScreen::Loader(loader) = s.stack.top_mut() else {
+        panic!("the screen before play");
+    };
+    loader.leave(now + 1);
+    // Prepared and on its way out, the play is not there yet.
+    assert!(!s.play_may_start(now + 2) && s.is_loading());
+    s.tick(now + 2, &[key(KEY_ESCAPE)], &mut snap);
+    assert_eq!(*s.stack().top(), AppScreen::SongSelect);
+    assert!(!s.is_loading(), "the host frees what was prepared");
+}
+
+#[test]
 fn folded_groups_are_kept_for_the_next_time() {
     on_big_stack(folded_groups_are_kept_for_the_next_time_body);
 }

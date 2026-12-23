@@ -330,6 +330,7 @@ pub struct FinishedAttempt {
     miss_progress: [u64; 2],
     hit_windows: HitWindows,
     key_counts: [u32; SLOTS],
+    practised: bool,
 }
 
 impl FinishedAttempt {
@@ -358,7 +359,13 @@ impl FinishedAttempt {
             miss_progress: [0; 2],
             hit_windows,
             key_counts: [0; SLOTS],
+            practised: false,
         }
+    }
+
+    /// Whether it was practice: for the results only, nothing of it is saved.
+    pub fn practised(&self) -> bool {
+        self.practised
     }
 
     /// The attempt's input as replay frames; `None` if the recording overflowed its buffer.
@@ -1176,6 +1183,11 @@ impl PlaySession {
         self.hit_events.offsets()
     }
 
+    /// Whether the attempt is practice.
+    pub fn practised(&self) -> bool {
+        self.practised
+    }
+
     /// The hit errors the beatmap's offset can be matched to, with the offset they were made
     /// at: this attempt's, or with under [`TIMED_HITS`] hits those of the last one longer than
     /// that. Practice does not count. Allocates for the median.
@@ -1255,9 +1267,9 @@ impl PlaySession {
                     Err(_) => self.clock_errors += 1,
                 }
                 self.sync_track(track);
-                return self.waiting(events, snapshot);
+                return self.waiting(events, sink, snapshot);
             }
-            None => return self.waiting(events, snapshot),
+            None => return self.waiting(events, sink, snapshot),
         };
 
         let mut time = ClockTime {
@@ -1422,8 +1434,17 @@ impl PlaySession {
             && self.practice_seek.is_none()
         {
             let over = self.phase == Phase::Playing && !seeking && practice.is_over(current);
-            if restart || menu_restart || over {
-                self.practice_seek = Some(practice.from());
+            let from = practice.from();
+            if over && !practice.state().looping && !self.log.events().is_empty() {
+                // Played to the beatmap's end: the results of what was played, and nothing
+                // of it is saved. A repeated part goes round, as does an end sought to.
+                self.phase = Phase::Passed {
+                    results_at_ns: now_ns,
+                };
+                self.passed = true;
+                self.keep_attempt();
+            } else if restart || menu_restart || over {
+                self.practice_seek = Some(from);
             }
         }
         if self.practising() {
@@ -2037,6 +2058,7 @@ impl PlaySession {
         attempt.health_graph.clone_from(&self.health_graph);
         attempt.miss_progress = self.menu_miss_progress;
         attempt.key_counts = self.key_counts;
+        attempt.practised = self.practised;
         attempt.score = self.score.total_score();
         attempt.score_without_mods = self.score.total_score_without_mods();
         attempt.accuracy = self.score.accuracy();
@@ -2523,12 +2545,26 @@ impl PlaySession {
         }
     }
 
-    fn waiting(&mut self, events: &[InputEvent], snapshot: &mut PlaySnapshot) {
-        // The modifiers held count once the play starts; actions do nothing yet.
+    fn waiting(
+        &mut self,
+        events: &[InputEvent],
+        sink: &mut impl VoiceSink,
+        snapshot: &mut PlaySnapshot,
+    ) {
+        // The modifiers held count once the play starts. Nothing plays yet: Escape calls the
+        // start off, the other actions do nothing.
+        let mut back = false;
         for event in events {
-            self.hotkeys.on_event(event);
+            back |= self.hotkeys.on_event(event) == Some(GlobalAction::Back);
         }
-        snapshot.state = PlayState::Waiting;
+        if back {
+            self.exit(sink);
+        }
+        snapshot.state = if self.phase == Phase::Exited {
+            PlayState::Exited
+        } else {
+            PlayState::Waiting
+        };
         snapshot.practice = PracticeState::default();
         snapshot.time = self.start_time;
         snapshot.clock = None;

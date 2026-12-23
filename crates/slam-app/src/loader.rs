@@ -152,7 +152,8 @@ fn log(
     match trash {
         Trash::Session(session, _beatmap) => log_hit_errors(&session),
         Trash::Replay(job) => {
-            let kept = crate::scores::is_kept_play(job.attempt.mods());
+            // Practice shows its results and leaves nothing behind (ADR-0265).
+            let kept = crate::scores::is_kept_play(job.attempt.mods()) && !job.attempt.practised();
             let passed = crate::scores::is_kept(job.attempt.rank());
             // Only a passed attempt keeps a score or shows the results (ADR-0247, ADR-0248).
             let analysis = passed.then(|| crate::scores::analysis::Analysis::of(&job));
@@ -970,5 +971,61 @@ mod tests {
             assert_eq!(link.saved_replay(), Some(PathBuf::from(name)));
         }
         assert_eq!(link.saved_replay(), None);
+    }
+
+    /// Practice shows its results and leaves nothing on the disk; a normal attempt on the
+    /// same beatmap leaves its replay and its score.
+    #[test]
+    fn practice_saves_neither_a_replay_nor_a_score() {
+        use slam_play::hitsounds::{Hitsounds, SampleCache, SampleSkins};
+        use slam_play::{GameplaySounds, PlayfieldLayout, SoundSettings};
+        let bytes = include_bytes!("../tests/data/screenshots/maps/scene/scene.osu");
+        let map = slam_osu::Beatmap::decode(bytes).unwrap();
+        let mods = slam_osu::ModSet::default();
+        let root = std::env::temp_dir().join(format!("slam-practice-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (replays, scores) = (root.join("replays"), root.join("scores"));
+        let files = |dir: &Path| std::fs::read_dir(dir).map_or(0, |entries| entries.count());
+        let skin = root.join("skin");
+        std::fs::create_dir_all(&skin).unwrap();
+        let chain = slam_skin::SkinChain::new(None, slam_skin::Skin::load(&skin).unwrap());
+        for (practice, expected) in [(true, 0), (false, 1)] {
+            let hitsounds = Hitsounds::new(
+                &map,
+                SampleSkins {
+                    beatmap: None,
+                    chain: &chain,
+                },
+                &mut SampleCache::new(48_000, 2),
+            );
+            let sounds = GameplaySounds::new(&map, hitsounds, SoundSettings::for_mods(&mods));
+            let layout = PlayfieldLayout::new(640.0, 480.0);
+            let mut play = crate::offline::OfflinePlay::new(&map, &mods, sounds, layout);
+            if practice {
+                play.practise_from(0.0);
+            }
+            let end = play.target_ns(12_000.0);
+            play.run_to(end, |_| {});
+            let attempt = play.take_finished_attempt().expect("played to the end");
+            assert_eq!(attempt.practised(), practice);
+            let job = ReplayJob {
+                attempt,
+                beatmap: Arc::new(ReplayBeatmap {
+                    hash: "0123456789abcdef0123456789abcdef".to_owned(),
+                    map: map.clone(),
+                    bytes: bytes.to_vec(),
+                    name: "scene".to_owned(),
+                }),
+                ended: std::time::SystemTime::now(),
+                play_id: 7,
+            };
+            let (to, details) = std::sync::mpsc::channel();
+            let saved = log(Trash::Replay(job), Some(&replays), Some(&scores), Some(&to));
+            assert_eq!(saved.is_none(), practice);
+            assert_eq!((files(&replays), files(&scores)), (expected, expected));
+            let detail = details.try_recv().expect("the results show either way");
+            assert_eq!(detail.replay.is_none(), practice);
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

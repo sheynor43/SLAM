@@ -6638,7 +6638,18 @@ impl PlayHost {
                         game.session.hit_offsets(),
                         &self.localizer,
                     ),
-                    results::header(&game.info, crate::replays::PLAYER_NAME, &date, &game.mods),
+                    results::header(
+                        &game.info,
+                        crate::replays::PLAYER_NAME,
+                        &if game.session.practised() {
+                            self.localizer
+                                .format("results-b-practice", None)
+                                .into_owned()
+                        } else {
+                            date.clone()
+                        },
+                        &game.mods,
+                    ),
                 )
             });
             // The track plays on under the results, as in lazer; a failed command leaves it

@@ -844,7 +844,8 @@ impl PlayerLoader {
 
     fn pressed(&mut self, x: f32, y: f32, layout: &LoaderLayout) -> Option<LoaderEvent> {
         if self.leaving_since.is_some() {
-            return None;
+            // Until the play is there, it can still be called off.
+            return layout.back.contains(x, y).then_some(LoaderEvent::Back);
         }
         let input = SettingsInput::PointerPress { x, y };
         if let Some(i) = self.editing().or_else(|| self.open_dropdown()) {
@@ -908,7 +909,7 @@ impl PlayerLoader {
 
     fn keyed(&mut self, input: SettingsInput, layout: &LoaderLayout) -> Option<LoaderEvent> {
         if self.leaving_since.is_some() {
-            return None;
+            return (input == SettingsInput::Back).then_some(LoaderEvent::Back);
         }
         if let Some(i) = self.editing().or_else(|| self.open_dropdown()) {
             return self.route(i, input, layout).or(Some(LoaderEvent::Absorbed));

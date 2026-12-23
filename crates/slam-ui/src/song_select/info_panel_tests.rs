@@ -1509,3 +1509,45 @@ fn a_score_rows_sub_line_never_runs_over_its_points() {
         }
     }
 }
+
+/// The chips' numbers count from the last selection's to the new one's, and stay while its
+/// statistics are still being read.
+#[test]
+fn the_chips_count_to_the_next_selection() {
+    const MS: u64 = 1_000_000;
+    let mut rig = Rig::new();
+    let layout = SongSelectLayout::new(1280.0, 768.0, &rig.theme);
+    let first = details(None);
+    let mut second = first;
+    let stats = second.stats.as_mut().unwrap();
+    (stats.bpm_minimum, stats.bpm_maximum, stats.circles) = (100, 100, 12);
+    let mut reading = first;
+    reading.stats = None;
+    let mut at = |details: BeatmapDetails, now_ns: u64| -> Vec<String> {
+        rig.show(details);
+        rig.panel.push(
+            &mut rig.type_setter,
+            &layout,
+            &rig.theme,
+            &rig.screen.snapshot(),
+            1.0,
+            now_ns,
+            &mut |_, _, _| {},
+            &mut |_, _, _, _| {},
+        );
+        let rolled = &rig.panel.chip_rolled;
+        rolled.iter().map(|l| l.text.clone()).collect()
+    };
+    assert_eq!(at(first, 0)[1..3], ["180", "512"]);
+    // Read in a moment: the old ones stay, then move.
+    assert_eq!(at(reading, 1_000 * MS)[1..3], ["180", "512"]);
+    at(second, 1_100 * MS);
+    let half = at(second, 1_140 * MS);
+    let circles: u32 = half[2].parse().unwrap();
+    assert!(circles > 12 && circles < 512, "{half:?}");
+    assert_eq!(at(second, 3_000 * MS)[1..3], ["100", "12"]);
+    // Never read, they go.
+    at(reading, 4_000 * MS);
+    at(reading, 4_500 * MS);
+    assert!(at(reading, 9_000 * MS).iter().all(String::is_empty));
+}
