@@ -247,8 +247,9 @@ struct ScoreLines {
     /// The total score at the card's right, and the performance under it.
     score: Line,
     pp: Line,
-    /// "Accuracy · combo · date" under the name.
+    /// "Accuracy · combo · date" under the name, and the width it is laid out in.
     sub: Line,
+    sub_room: f32,
     /// The mods, a badge after the name.
     extra: Line,
 }
@@ -267,6 +268,7 @@ impl ScoreLines {
             score: line(),
             pp: line(),
             sub: line(),
+            sub_room: f32::INFINITY,
             extra: line(),
         }
     }
@@ -287,6 +289,9 @@ impl ScoreLines {
 /// The middle of a score card's two lines, as parts of its height.
 const SCORE_TOP_LINE: f32 = 0.34;
 const SCORE_BOTTOM_LINE: f32 = 0.69;
+/// The name's middle and the middle of the figures' two lines where they wrap.
+const SCORE_TOP_LINE_WRAPPED: f32 = 0.22;
+const SCORE_BOTTOM_LINE_WRAPPED: f32 = 0.65;
 
 /// Between the figures of a score's second line.
 const DOT: &str = " \u{b7} ";
@@ -695,6 +700,7 @@ impl InfoPanel {
                 type_setter.lay_out_face(&mut lines.score, theme.semibold_face(sizes.score));
                 type_setter.lay_out(&mut lines.pp, sizes.caption);
                 type_setter.lay_out(&mut lines.sub, sizes.caption);
+                lines.sub_room = f32::INFINITY;
                 // The mods take what the name leaves before the score.
                 let lead = (m.score_pad_left + m.score_place + m.score_pad) * scale;
                 let column = (parts.rows[0].width
@@ -1366,7 +1372,7 @@ impl InfoPanel {
             .rows
             .iter()
             .zip(&scores.rows)
-            .zip(&self.scores)
+            .zip(&mut self.scores)
             .take(parts.row_count)
             .enumerate()
         {
@@ -1454,6 +1460,30 @@ impl InfoPanel {
                 );
             }
             let x = tile_x + side + m.score_gap * scale;
+            // The date is never dropped: where the figures do not fit left of the
+            // performance, they wrap to a second line and the name moves up.
+            let taken = match lines.pp.text.is_empty() {
+                true => 0.0,
+                false => lines.pp.layout.width() + m.score_gap * scale,
+            };
+            let room = (right - taken - x).max(0.0);
+            if (lines.sub_room - room).abs() > 0.5 {
+                lines.sub_room = room;
+                type_setter.lay_out_ellipsis(
+                    &mut lines.sub,
+                    theme.regular_face(sizes.caption),
+                    room,
+                    2,
+                );
+            }
+            let (top, bottom) = if lines.sub.layout.lines().len() > 1 {
+                (
+                    area.y + area.height * SCORE_TOP_LINE_WRAPPED,
+                    area.y + area.height * SCORE_BOTTOM_LINE_WRAPPED,
+                )
+            } else {
+                (top, bottom)
+            };
             left(&lines.name, x, top, fade(theme.text));
             left(&lines.sub, x, bottom, fade(dim));
             if !lines.extra.text.is_empty() {

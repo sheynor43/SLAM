@@ -318,6 +318,27 @@ fn the_panel_fits_and_keeps_clear_of_the_list_at_common_sizes() {
 }
 
 #[test]
+fn a_scores_date_stays_in_a_narrow_panel_on_a_second_line() {
+    let mut scores = LocalScores::default();
+    scores.rows[0] = Some(row(1_234_567));
+    scores.extra[0] = ScoreExtra {
+        pp: Some(312.0),
+        local: Some((19_000, 0)),
+        ..Default::default()
+    };
+    let listed = details(Some(scores));
+    for (width, lines) in [(1.0, 1), (0.5, 2)] {
+        let mut rig = Rig::new();
+        rig.theme.song_info_width_mult = width;
+        rig.show(listed);
+        rig.drawn(listed);
+        let sub = &rig.panel.scores[0].sub;
+        assert_eq!(sub.layout.lines().len(), lines, "{width}");
+        assert!(sub.text.ends_with("8 Jan 2022"), "{}", sub.text);
+    }
+}
+
+#[test]
 fn numbers_dates_and_accuracy_are_formatted() {
     let grouped = |n| {
         let mut s = String::new();
