@@ -509,7 +509,7 @@ impl PlayerView {
                 push_title(
                     text,
                     &self.old_sub,
-                    &rects.artist,
+                    &artist_box(pill, rects.artist, self.old_sub.layout.height()),
                     faded(theme.text, 0.75 * (1.0 - swap)),
                     glyphs,
                     &theme,
@@ -526,7 +526,7 @@ impl PlayerView {
             push_title(
                 text,
                 &self.sub,
-                &rects.artist,
+                &artist_box(pill, rects.artist, self.sub.layout.height()),
                 faded(theme.text, 0.75 * swap),
                 glyphs,
                 &theme,
@@ -910,6 +910,20 @@ pub(super) fn repeat_icon(repeat: Repeat) -> slam_text::Icon {
 }
 
 /// A wrapped text, its last line on the bottom of `rect`.
+/// Where an artist line `height` high goes in its `rect`: the card's right under the
+/// title's last line, with the spare room below it; the pill's at the bottom, so that its
+/// block stays centred on the disc.
+fn artist_box(pill: bool, rect: Rect, height: f32) -> Rect {
+    if pill {
+        rect
+    } else {
+        Rect {
+            height: height.min(rect.height),
+            ..rect
+        }
+    }
+}
+
 fn push_title(
     text: &mut SpriteBatch,
     line: &Line,

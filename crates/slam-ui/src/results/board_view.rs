@@ -91,6 +91,11 @@ pub struct BoardLabels {
     pub reasons: [String; MissReason::COUNT],
 }
 
+/// The accuracy, combo and performance tiles: their height in mockup pixels and the room
+/// between a tile's label and value, in label sizes.
+const TILE_HEIGHT: f32 = 66.0;
+const TILE_GAP: f32 = 0.75;
+
 fn line() -> Line {
     Line::with_capacity(CAPACITY, 2)
 }
@@ -981,7 +986,10 @@ impl BoardView {
             x += crate::song_select::info_panel::star_pill_width(&self.stars, &t, ps) + 10.0 * s;
         }
         pen.left(&self.version, x, mid, t.text);
-        x += self.version.layout.width() + 10.0 * s;
+        // Without a name the chips start at the column's edge, as the ring under them.
+        if !self.version.text.is_empty() {
+            x += self.version.layout.width() + 10.0 * s;
+        }
         for i in 0..self.mod_count {
             let line = &self.mods[i];
             let w = line.layout.width() + 22.0 * s;
@@ -1079,7 +1087,7 @@ impl BoardView {
         // Tiles.
         let gap = 10.0 * s;
         let tile_w = (x1 - x0 - 2.0 * gap) / 3.0;
-        let tile_h = 62.0 * s;
+        let tile_h = TILE_HEIGHT * s;
         for (i, row) in self.tiles.iter().enumerate() {
             let tile = Rect {
                 x: x0 + i as f32 * (tile_w + gap),
@@ -1088,11 +1096,12 @@ impl BoardView {
                 height: tile_h,
             };
             pen.rect(&tile, t.bg[2], 12.0);
-            let base = pen.pair(
+            let base = pen.pair_spaced(
                 &tile,
                 tile.x + 12.0 * s,
                 (&row.label, dim),
                 (&row.value, t.text),
+                TILE_GAP,
             );
             if i == 1 {
                 let vx = tile.x + 12.0 * s + row.value.layout.width() + 5.0 * s;
@@ -1713,5 +1722,32 @@ impl BoardView {
             pen.left(&self.notice, r.x + 12.0 * s, r.y + h / 2.0, t.text);
             pen.alpha = alpha;
         }
+    }
+}
+
+#[cfg(test)]
+mod tile_tests {
+    use super::*;
+    use crate::results::pen::pair_baselines;
+
+    #[test]
+    fn a_tiles_label_stands_clear_of_its_value_with_equal_padding() {
+        // 1080p: the label is 12 px, the value 22 mockup pixels at the screen's text scale.
+        let (label, value) = (12.0, super::super::board::text(22.0));
+        let tile = Rect {
+            x: 0.0,
+            y: 100.0,
+            width: 180.0,
+            height: TILE_HEIGHT,
+        };
+        let [top, bottom] = pair_baselines(&tile, label, value, TILE_GAP);
+        let gap = bottom - 0.72 * value - top;
+        assert!(gap >= 6.0, "{gap}");
+        let above = top - 0.72 * label - tile.y;
+        let below = tile.y + tile.height - bottom;
+        assert!(
+            (above - below).abs() < 0.01 && above >= 12.0,
+            "{above} {below}"
+        );
     }
 }
