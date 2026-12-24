@@ -9,8 +9,8 @@ use slam_text::{FontRegistry, Icon, NORMAL_WIDTH};
 
 use super::scenes::{ASPECT, Scene};
 use super::{
-    Badge, Block, Camera, Choice, Fact, Feature, Hit, Id, MAX_BLOCKS, MAX_CONTROLS, Mark, Page,
-    STEPS, Setting, Swatch, Value,
+    Action, Badge, Block, Camera, Choice, Fact, Feature, Frame, Hit, Id, MAX_BLOCKS, MAX_CONTROLS,
+    Mark, Page, PathState, Setting, Stage, Swatch, Tone, Value,
 };
 use crate::menu::Rect;
 use crate::menu::view::{Face, Line, Typesetter};
@@ -19,6 +19,7 @@ use crate::widgets::{icon_centring, optical_top};
 
 mod cards;
 mod guide;
+mod installer;
 mod pen;
 
 pub(super) use pen::{Align, Pen};
@@ -56,6 +57,13 @@ pub(super) enum Ink {
     Wash,
     GoodWash,
     QuietWash,
+    /// The danger's colour as text on a dark plate, and its washes.
+    ErrorText,
+    ErrorWash,
+    ErrorFaint,
+    Warning,
+    /// A thin line between rows.
+    Line,
     /// Nothing until the pointer is on it.
     Clear,
     /// The sky behind the guide's pictures.
@@ -145,6 +153,29 @@ pub(super) enum Piece {
         rect: Rect,
         ink: Ink,
     },
+    /// The edge of a plate, `width` pixels.
+    Outline {
+        rect: Rect,
+        radius: f32,
+        width: f32,
+        ink: Ink,
+    },
+    /// The fill of a progress bar, as far as its control.
+    Fill {
+        rect: Rect,
+        control: usize,
+    },
+    /// The fill of the main button's hold.
+    Hold {
+        rect: Rect,
+        radius: f32,
+    },
+    /// A soft light round a disc (effects on).
+    Glow {
+        centre: [f32; 2],
+        size: f32,
+        blur: f32,
+    },
     Logo {
         at: [f32; 2],
         size: f32,
@@ -181,6 +212,10 @@ pub(super) struct Part {
 /// A page laid out.
 pub struct WelcomeContent {
     pub(super) step: usize,
+    /// How many steps the rail has.
+    pub(super) steps: usize,
+    pub(super) frame: Frame,
+    pub(super) action: Action,
     /// The whole of the application's window, which it dims.
     pub(super) screen: [f32; 2],
     pub(super) window: Rect,
@@ -215,23 +250,48 @@ impl WelcomeContent {
         width: f32,
         height: f32,
     ) -> WelcomeContent {
+        let installer = page.frame == Frame::Installer;
         let wanted = theme.scale(height) * typography::units(1.0) / MOCKUP_SCALE;
         // Smaller in a window it does not fit in.
-        let unit = wanted
-            .min(width / (WIDTH + 2.0 * AROUND))
-            .min(height / (HEIGHT + 2.0 * AROUND))
-            .max(0.05);
-        let window = Rect {
-            x: (width - WIDTH * unit) / 2.0,
-            y: (height - HEIGHT * unit) / 2.0,
-            width: WIDTH * unit,
-            height: HEIGHT * unit,
+        let unit = if installer {
+            (width / installer::WIDTH).min(height / installer::HEIGHT)
+        } else {
+            wanted
+                .min(width / (WIDTH + 2.0 * AROUND))
+                .min(height / (HEIGHT + 2.0 * AROUND))
+        }
+        .max(0.05);
+        let [own_width, own_height] = if installer {
+            [installer::WIDTH, installer::HEIGHT]
+        } else {
+            [WIDTH, HEIGHT]
+        };
+        let origin = [
+            (width - own_width * unit) / 2.0,
+            (height - own_height * unit) / 2.0,
+        ];
+        // The installer's window is all there is.
+        let window = if installer {
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width,
+                height,
+            }
+        } else {
+            Rect {
+                x: origin[0],
+                y: origin[1],
+                width: WIDTH * unit,
+                height: HEIGHT * unit,
+            }
         };
         let mut pen = Pen {
             set: Typesetter::new(registry, theme.font_weight),
             strong: theme.semibold_weight,
             body: theme.font_weight,
-            origin: [window.x, window.y],
+            origin,
+            installer,
             unit,
             parts: Vec::with_capacity(256),
             lines: Vec::with_capacity(96),
@@ -242,8 +302,13 @@ impl WelcomeContent {
             block: None,
             alpha: 1.0,
         };
-        pen.rail(page);
-        pen.page(page);
+        if installer {
+            pen.installer_rail(page, window);
+            pen.installer_page(page);
+        } else {
+            pen.rail(page);
+            pen.page(page);
+        }
         let mut keys = [0; MAX_BLOCKS];
         for (key, block) in keys.iter_mut().zip(&page.blocks) {
             *key = texts_of(block);
@@ -274,6 +339,9 @@ impl WelcomeContent {
         } = pen;
         WelcomeContent {
             step: page.step,
+            steps: page.steps.len(),
+            frame: page.frame,
+            action: page.action,
             screen: [width, height],
             window,
             unit,
@@ -360,6 +428,12 @@ impl WelcomeContent {
             .map(|(_, hit)| *hit)
     }
 
+    /// Where what `hit` names takes the pointer.
+    pub(super) fn area_of(&self, hit: Hit) -> Option<Rect> {
+        let (rect, _) = self.hits.iter().find(|(_, h)| *h == hit)?;
+        Some(*rect)
+    }
+
     /// The middle of what `hit` names, for tests and the first pointer.
     pub fn place_of(&self, hit: Hit) -> Option<[f32; 2]> {
         let (rect, _) = self.hits.iter().find(|(_, h)| *h == hit)?;
@@ -418,6 +492,23 @@ fn texts_of(block: &Block) -> u64 {
                 f.title.hash(&mut h);
             }
         }
+        Block::Options(items) => choices(items, &mut h),
+        Block::Path(path) => (&path.text, path.state, &path.button).hash(&mut h),
+        Block::Status(status) => {
+            status.text.hash(&mut h);
+            if let Badge::Good(text) | Badge::Quiet(text) | Badge::New(text) = &status.badge {
+                text.hash(&mut h);
+            }
+        }
+        Block::Message { tone, title, note } => (tone, title, note).hash(&mut h),
+        Block::Button(_, text) | Block::Note(text) => text.hash(&mut h),
+        // The card stays as the work goes on.
+        Block::Progress(progress) => {
+            for (_, name) in &progress.stages {
+                name.hash(&mut h);
+            }
+        }
+        Block::Finale { title, lines } => (title, lines).hash(&mut h),
     }
     h.finish()
 }

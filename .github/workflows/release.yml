@@ -79,7 +79,11 @@ jobs:
           cp LICENSE THIRD_PARTY_NOTICES "$app/usr/share/doc/slam/"
           cp packaging/release-notes.md "$app/usr/share/doc/slam/README.md"
           ./scripts/release-check.sh "$app"
-          ./appimagetool --runtime-file runtime --no-appstream "$app" "SLAM-${GITHUB_REF_NAME//\//-}-x86_64.AppImage"
+          ./appimagetool --runtime-file runtime --no-appstream "$app" SLAM-x86_64.AppImage
+          # The installer is the game under another name (ADR-0284). The name with the version
+          # is what the releases up to 0.1.5-alpha look for when they update themselves.
+          cp SLAM-x86_64.AppImage SLAM-Setup-x86_64.AppImage
+          cp SLAM-x86_64.AppImage "SLAM-${GITHUB_REF_NAME//\//-}-x86_64.AppImage"
       - uses: actions/upload-artifact@v7
         with:
           name: linux
@@ -99,7 +103,7 @@ jobs:
       - name: Pack
         shell: bash
         run: |
-          dir="SLAM-${GITHUB_REF_NAME//\//-}-windows-x64"
+          dir="SLAM"
           mkdir "$dir"
           cp target/release/slam.exe "$dir/"
           # Symbols for the panic backtraces in logs/slam.log (ADR-0143).
@@ -107,7 +111,9 @@ jobs:
           cp LICENSE THIRD_PARTY_NOTICES "$dir/"
           cp packaging/release-notes.md "$dir/README.md"
           ./scripts/release-check.sh "$dir"
-          7z a -tzip "$dir.zip" "$dir"
+          7z a -tzip SLAM-windows-x64.zip "$dir"
+          # The name the releases up to 0.1.5-alpha look for when they update themselves.
+          cp SLAM-windows-x64.zip "SLAM-${GITHUB_REF_NAME//\//-}-windows-x64.zip"
       - uses: actions/upload-artifact@v7
         with:
           name: windows

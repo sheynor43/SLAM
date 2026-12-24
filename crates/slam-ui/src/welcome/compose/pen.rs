@@ -25,6 +25,8 @@ pub(in crate::welcome) struct Pen {
     pub(super) words: Option<(u8, usize)>,
     pub(super) block: Option<u8>,
     pub(super) alpha: f32,
+    /// Laid out in the installer's frame.
+    pub(super) installer: bool,
 }
 
 /// Where a text stands on its line.
@@ -215,6 +217,7 @@ impl Pen {
             Badge::None => return 0.0,
             Badge::Good(text) => (text, Ink::GoodWash, Ink::Good),
             Badge::Quiet(text) => (text, Ink::QuietWash, Ink::Dim),
+            Badge::New(text) => (text, Ink::Wash, Ink::PrimaryLight),
         };
         let text = text.to_uppercase();
         let width = self.width_of(&text, 11.0, CAPS) + 16.0;
@@ -247,11 +250,14 @@ impl Pen {
         let (top, pitch) = (118.0, 56.0);
         let row = [20.0, top, 260.0, 52.0];
         let first = self.rect(row);
-        self.put(Piece::RailPlate {
-            first,
-            pitch: pitch * self.unit,
-        });
-        for i in 0..STEPS {
+        let going = page.step < page.steps.len();
+        if going {
+            self.put(Piece::RailPlate {
+                first,
+                pitch: pitch * self.unit,
+            });
+        }
+        for i in 0..page.steps.len() {
             let y = top + i as f32 * pitch;
             let hit = Some(Hit::Step(i as u8));
             self.plate([20.0, y, 260.0, 52.0], 10.0, Ink::Clear, hit);
@@ -263,10 +269,12 @@ impl Pen {
             );
         }
         let square = self.rect([34.0, top + 11.0, 30.0, 30.0]);
-        self.put(Piece::RailSquare {
-            first: square,
-            pitch: pitch * self.unit,
-        });
+        if going {
+            self.put(Piece::RailSquare {
+                first: square,
+                pitch: pitch * self.unit,
+            });
+        }
         for (i, name) in page.steps.iter().enumerate() {
             let centre = top + i as f32 * pitch + 26.0;
             if i < page.step {
@@ -348,6 +356,24 @@ impl Pen {
     /// Lays `block` out at `at` in `room`; returns the height it takes with its gap.
     pub(super) fn block(&mut self, block: &Block, [x, y]: [f32; 2], room: f32, bottom: f32) -> f32 {
         match block {
+            Block::Settings(cards) if self.installer => self.toggles(cards, [x, y], room),
+            Block::Document { .. } if self.installer => {
+                self.installer_document(block, [x, y], room, bottom)
+            }
+            Block::Caption(text, badge) if self.installer => {
+                self.installer_caption(text, badge, [x, y])
+            }
+            Block::Options(items) => self.options_list(items, [x, y], room),
+            Block::Path(path) => self.path(path, [x, y], room),
+            Block::Status(status) => self.status(status, [x, y], room),
+            Block::Message { tone, title, note } => self.message(*tone, title, note, [x, y], room),
+            Block::Button(id, text) => self.block_button(*id, text, [x, y], room),
+            Block::Note(text) => {
+                let body = self.body;
+                self.paragraph(text, (14.0, body), [x, y - 4.0], room, Ink::Dim) + 12.0
+            }
+            Block::Progress(progress) => self.progress(progress, [x, y], room),
+            Block::Finale { title, lines } => self.finale(title, lines, [x, y], room, bottom),
             Block::Caption(text, badge) => {
                 let width = self.caption(text, [x, y + 9.0]);
                 if *badge != Badge::None {
@@ -442,7 +468,7 @@ impl Pen {
     pub(super) fn badge_width(&mut self, badge: &Badge) -> f32 {
         match badge {
             Badge::None => 0.0,
-            Badge::Good(text) | Badge::Quiet(text) => {
+            Badge::Good(text) | Badge::Quiet(text) | Badge::New(text) => {
                 self.width_of(&text.to_uppercase(), 11.0, CAPS) + 16.0
             }
         }
