@@ -69,8 +69,14 @@ pub struct SkinChain {
 }
 
 impl SkinChain {
-    /// Creates a chain without a beatmap skin.
+    /// Creates a chain without a beatmap skin. Without a skin of the user's the default one is
+    /// the choice, and comes with its own settings (ADR-0272).
     pub fn new(user: Option<Skin>, default: Skin) -> Self {
+        let default = if user.is_none() {
+            default.with_own_settings()
+        } else {
+            default
+        };
         Self {
             beatmap: None,
             user,

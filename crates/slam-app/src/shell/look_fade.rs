@@ -246,24 +246,26 @@ impl<D: Device> LookFade<D> {
         }
     }
 
-    /// Puts the picture over what is in `shapes`; returns its place there. One that was
-    /// fading as this one is taken goes before it, into the new picture.
+    /// Puts the picture over what is in `shapes`; returns its place there, after the place of
+    /// the one that was fading as this one is taken (the same without one): that goes into
+    /// the new picture, over all else.
     pub(super) fn push(
         &self,
         shapes: &mut ShapeBatch,
         size: Extent,
         now_ns: u64,
         theme: &Theme,
-    ) -> Option<u32> {
+    ) -> Option<(u32, u32)> {
         if !self.shows() {
             return None;
         }
+        let first = shapes.len() as u32;
         if let Some(alpha) = self.under {
             self.push_slot(shapes, 1 - self.current, size, alpha);
         }
         let at = shapes.len() as u32;
         self.push_slot(shapes, self.current, size, self.alpha(now_ns, theme));
-        Some(at)
+        Some((first, at))
     }
 
     fn push_slot(&self, shapes: &mut ShapeBatch, slot: usize, size: Extent, alpha: f32) {

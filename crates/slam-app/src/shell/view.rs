@@ -2057,6 +2057,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 &self.shapes,
                 overlay_from.0
                     ..look_from
+                        .map(|(under, _)| under)
                         .or(leaving_from)
                         .unwrap_or(self.shapes.len() as u32),
                 texture,
@@ -2071,7 +2072,18 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 texture,
             );
         }
-        if let Some(look_from) = look_from {
+        if let Some((under, look_from)) = look_from {
+            if under < look_from
+                && let Ok(uploaded) = &shapes
+            {
+                let _ = r.renderer.draw_range(
+                    &mut r.device,
+                    uploaded,
+                    &self.shapes,
+                    under..look_from,
+                    texture,
+                );
+            }
             if self.look.target().is_some() {
                 r.device.begin_pass(None, None);
                 self.look.took();

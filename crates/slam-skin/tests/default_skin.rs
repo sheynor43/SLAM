@@ -54,9 +54,9 @@ const REQUIRED: &[&str] = &[
     "hit300k@2x.png",
     "sliderendmiss@2x.png",
     "slidertickmiss@2x.png",
-    "combobreak.mp3",
-    // Licence and attribution.
-    "LICENCE.md",
+    "combobreak.wav",
+    // Its settings, licence and origin.
+    "skin.ini",
     "README.md",
 ];
 

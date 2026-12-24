@@ -173,7 +173,11 @@ fn the_cards_below_ease_with_the_chip_rows() {
 
 #[test]
 fn the_star_range_reaches_the_plate_edge_and_its_texts_stay_in_the_row() {
-    let theme = Theme::default();
+    // At a larger scale the range has a line of its own.
+    let theme = Theme {
+        ui_scale: 0.8,
+        ..Theme::default()
+    };
     let l = SongSelectLayout::new(1920.0, 1080.0, &theme);
     let f = &l.filters;
     assert!(!f.is_wrapped());
@@ -212,7 +216,11 @@ fn a_narrow_row_wraps_the_range_to_a_second_line_and_the_boxes_never_vanish() {
     // The list stands under the second line.
     assert!(l.list.y >= f.bottom());
     // A wide window does not wrap, and the boxes keep a usable width however long the texts.
-    let wide = SongSelectLayout::new(1920.0, 1080.0, &theme);
+    let small = Theme {
+        ui_scale: 0.8,
+        ..theme
+    };
+    let wide = SongSelectLayout::new(1920.0, 1080.0, &small);
     assert!(!wide.filters.is_wrapped());
     let mut w = wide.filters;
     w.fit([10_000.0, 10_000.0, 10_000.0]);
@@ -546,4 +554,22 @@ fn the_difficulty_name_sits_lower_and_closer_to_its_stars_with_the_pair_centred(
         "{} vs {middle}",
         (top + bottom) / 2.0
     );
+}
+
+#[test]
+fn the_filter_boxes_are_never_squeezed_under_their_words() {
+    for ui_scale in [0.8, 0.9, 1.0, 1.2, 1.4] {
+        let theme = Theme {
+            ui_scale,
+            ..Theme::default()
+        };
+        let l = SongSelectLayout::new(1920.0, 1080.0, &theme);
+        let f = l.filters;
+        let words = theme.song_select().song_mock.filter_widths;
+        for (b, words) in [f.sort, f.group, f.collection].into_iter().zip(words) {
+            assert!(b.width >= words * l.scale - 1e-3, "{ui_scale}: {b:?}");
+        }
+        let track = 100.0 * (768.0 / 1080.0) * l.scale;
+        assert!(f.track.width >= track, "{ui_scale}: {}", f.track.width);
+    }
 }

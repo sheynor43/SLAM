@@ -451,7 +451,7 @@ const INFO_LEFT_PART: f32 = 0.5;
 const INFO_WIDTH_FACTOR: f32 = 1.2;
 
 /// How far the filter row's boxes may give way, as a part of the mockup's widths.
-const FILTER_LEAST_PART: f32 = 0.75;
+const FILTER_LEAST_PART: f32 = 1.15;
 
 impl SongSelectLayout {
     /// The layout with the mod select panel showing only the columns of `columns` that have

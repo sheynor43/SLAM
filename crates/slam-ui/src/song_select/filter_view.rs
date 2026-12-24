@@ -264,9 +264,13 @@ impl FilterView {
         let others = (m.filter_widths[0] + m.filter_widths[1]) * layout.scale;
         let chrome =
             2.0 * pad + (m.filter_chevron + 2.0 * m.filter_gap + m.filter_chevron) * layout.scale;
-        self.box_room =
-            (layout.row.width - 3.0 * layout.gap - m.range_min * layout.scale - others - chrome)
-                .max(0.0);
+        // On a line of its own the range takes nothing from the boxes.
+        let range = if layout.is_wrapped() {
+            0.0
+        } else {
+            layout.gap + m.range_min * layout.scale
+        };
+        self.box_room = (layout.row.width - 2.0 * layout.gap - range - others - chrome).max(0.0);
         // The count's size, the collections' names again for this scale.
         type_setter.lay_out_face(
             &mut self.count,

@@ -7,8 +7,8 @@ use std::io;
 use slam_render::atlas::AtlasRegion;
 use slam_render::textures::Textures;
 use slam_render::upload::{
-    TextureHandle, TextureKind, TextureLoaderConfig, TextureRequests, TextureState, TextureUploads,
-    texture_loader,
+    ReleaseError, TextureHandle, TextureKind, TextureLoaderConfig, TextureRequests, TextureState,
+    TextureUploads, texture_loader,
 };
 use slam_render::{Device, Limits};
 use slam_ui::welcome::Scene;
@@ -52,33 +52,45 @@ pub fn picture_of(handles: &Handles, scene: Scene) -> Option<TextureHandle> {
 pub struct PictureLink {
     requests: TextureRequests,
     shown: Handles,
+    /// Handles the full queue would not take back yet.
+    owed: Vec<TextureHandle>,
     language: String,
 }
 
 impl PictureLink {
-    /// Asks for the pictures in `language`, if they are not there. Allocates: a page opens.
+    /// Asks for the pictures in `language`, those that are not there. Allocates: a page opens.
     pub fn show(&mut self, language: &str) -> Handles {
-        if self.language != language || self.shown.iter().all(Option::is_none) {
+        if self.language != language {
             self.hide();
             self.language = language.to_owned();
+        }
+        self.settle();
+        // What is still to be let go has the places first.
+        if self.owed.is_empty() {
             for (handle, (name, bytes)) in self.shown.iter_mut().zip(files(language)) {
-                *handle = self
-                    .requests
-                    .load(bytes.to_vec(), TextureKind::Standalone)
-                    .inspect_err(|e| tracing::warn!("guide: {name}: {e}"))
-                    .ok();
+                if handle.is_none() {
+                    *handle = self
+                        .requests
+                        .load(bytes.to_vec(), TextureKind::Standalone)
+                        .inspect_err(|e| tracing::warn!("guide: {name}: {e}"))
+                        .ok();
+                }
             }
         }
         self.shown
     }
 
-    /// Lets the pictures go. A full queue keeps the rest for the next time.
+    /// Lets the pictures go; what a full queue does not take goes with the next call.
     pub fn hide(&mut self) {
-        for handle in &mut self.shown {
-            if handle.is_some_and(|handle| self.requests.release(handle).is_ok()) {
-                *handle = None;
-            }
-        }
+        self.owed
+            .extend(self.shown.iter_mut().filter_map(Option::take));
+        self.settle();
+    }
+
+    fn settle(&mut self) {
+        let requests = &mut self.requests;
+        self.owed
+            .retain(|handle| matches!(requests.release(*handle), Err(ReleaseError::QueueFull)));
     }
 }
 
@@ -96,6 +108,7 @@ pub fn spawn(limits: Limits) -> io::Result<(PictureLink, TextureUploads)> {
     let link = PictureLink {
         requests,
         shown: [None; FILES],
+        owed: Vec::new(),
         language: String::new(),
     };
     Ok((link, uploads))

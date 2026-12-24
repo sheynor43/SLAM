@@ -143,10 +143,15 @@ fn plain(path: &Path) -> PathBuf {
 fn copy_link(from: &Path, to: &Path, path: &Path) -> io::Result<()> {
     let link = from.join(path);
     let target = fs::read_link(&link)?;
-    let whole = plain(&link.parent().unwrap_or(from).join(&target));
-    let target = match whole.strip_prefix(from) {
+    let joined = link.parent().unwrap_or(from).join(&target);
+    // Where it leads, with every link on the way followed; one that leads nowhere by its words.
+    let whole = fs::canonicalize(&joined).unwrap_or_else(|_| plain(&joined));
+    let root = fs::canonicalize(from)?;
+    let target = match whole.strip_prefix(&root) {
         Ok(_) if target.is_relative() => target,
         Ok(inside) => to.join(inside),
+        // As the player wrote it, unless it counts from a folder that goes.
+        Err(_) if target.is_absolute() => target,
         Err(_) => whole,
     };
     let new = to.join(path);
@@ -216,8 +221,24 @@ fn copy(from: &Path, to: &Path, made: &mut Made, progress: &dyn Fn(f32)) -> io::
     Ok(())
 }
 
+/// Whether the way to `path` in `root` goes through a link: what is behind it is not the
+/// move's.
+fn through_link(root: &Path, path: &Path) -> bool {
+    path.ancestors()
+        .skip(1)
+        .filter(|part| !part.as_os_str().is_empty())
+        .any(|part| {
+            fs::symlink_metadata(root.join(part)).is_ok_and(|meta| meta.file_type().is_symlink())
+        })
+}
+
 fn copy_entry(from: &Path, to: &Path, entry: &Entry, made: &mut Made) -> io::Result<()> {
     let path = &entry.path;
+    if through_link(to, path) {
+        return Err(io::Error::other(
+            "a link stands in its way in the new folder",
+        ));
+    }
     let (source, target) = (from.join(path), to.join(path));
     if path.to_str().is_none_or(|text| text.contains(['\n', '\r'])) {
         return Err(io::Error::other("its name cannot be noted"));
@@ -270,7 +291,7 @@ fn remove(path: &Path) -> io::Result<()> {
 
 /// Takes back from `to` what the move made there; what others put in stays, with its folder.
 fn clean(to: &Path, made: &Made) {
-    for path in made.iter().rev() {
+    for path in made.iter().rev().filter(|path| !through_link(to, path)) {
         if let Err(e) = remove(&to.join(path)) {
             tracing::warn!("data folder: {} stays: {e}", to.join(path).display());
         }
@@ -455,6 +476,13 @@ fn finish_in(usual: &Dirs) -> Option<Report> {
 /// Copies what changed since the game copied the data, takes out what it deleted since, and
 /// points at the new folder.
 fn switch(usual: &Dirs, pending: &mut Pending) -> io::Result<()> {
+    // What is new is noted before it is made: stopped half way, the next start goes on.
+    for entry in list(&pending.from)? {
+        if fs::symlink_metadata(pending.to.join(&entry.path)).is_err() {
+            pending.made.insert(entry.path);
+        }
+    }
+    pending.write(&usual.config.join(PENDING))?;
     let Pending { from, to, made } = pending;
     copy(from, to, made, &|_| {})?;
     let gone: Vec<PathBuf> = made
@@ -464,17 +492,23 @@ fn switch(usual: &Dirs, pending: &mut Pending) -> io::Result<()> {
         .cloned()
         .collect();
     for path in gone {
-        remove(&to.join(&path))?;
+        if !through_link(to, &path) {
+            remove(&to.join(&path))?;
+        }
         made.remove(&path);
     }
     settle(to, made)?;
     let pointer = usual.config.join(POINTER);
+    let before = fs::read(&pointer).ok();
     write(&pointer, format!("{}\n", to.display()).as_bytes())?;
     if cfg!(unix)
         && let Err(e) = fs::File::open(&usual.config).and_then(|dir| dir.sync_all())
     {
         // Not known to be on the disk: the old files must be the ones in use.
-        let _ = fs::remove_file(&pointer);
+        let _ = match before {
+            Some(before) => write(&pointer, &before),
+            None => fs::remove_file(&pointer),
+        };
         return Err(e);
     }
     Ok(())

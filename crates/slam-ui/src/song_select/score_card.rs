@@ -711,7 +711,7 @@ impl ScoreOverlay {
         if !self.mods.is_empty() {
             let height = m.score_card_mods_height * s;
             let centre = y - gap + m.score_card_mods_gap * s + height / 2.0;
-            let end = push_signs(p, &self.mods, area.x + pad, centre, theme, s);
+            let end = push_signs(p, &self.mods, area.x + pad, f32::INFINITY, centre, theme, s);
             if !self.speed.text.is_empty() {
                 (p.text)(&self.speed, end + m.score_badge_gap * s, centre, dim);
             }
@@ -768,9 +768,11 @@ impl ScoreOverlay {
             );
             (p.text)(label, x + (m.list_icon + m.list_icon_gap) * s, centre, ink);
             if item == ScoreItem::UseMods && !self.menu_mods.is_empty() {
-                let width = self.menu_mods.width();
+                // Beside the words; those without room are left out, the card has them all.
+                let end = x + (m.list_icon + m.list_icon_gap) * s + label.layout.width();
                 let right = row.x + row.width - m.list_row_pad * s;
-                push_signs(p, &self.menu_mods, right - width, centre, theme, s);
+                let from = (right - self.menu_mods.width()).max(end + m.score_badge_gap * s);
+                push_signs(p, &self.menu_mods, from, right, centre, theme, s);
             }
         }
     }
@@ -827,11 +829,13 @@ fn push_plate<P, R, L, I>(
     );
 }
 
-/// The mods' signs with their left edge at `x`; returns where they end.
+/// The mods' signs with their left edge at `x`, those that fit before `limit`; returns where
+/// they end.
 fn push_signs<P, R, L, I>(
     p: &mut CardPainter<'_, P, R, L, I>,
     signs: &ModSigns,
     x: f32,
+    limit: f32,
     centre: f32,
     theme: &Theme,
     scale: f32,
@@ -842,7 +846,7 @@ where
     L: FnMut(&Line, f32, f32, Color),
     I: FnMut(&Rect, Color, Icon),
 {
-    signs.place(x, centre, f32::INFINITY, |line, rect, column| {
+    signs.place(x, centre, limit, |line, rect, column| {
         let radius = mod_sign::radius(rect.height) / scale;
         (p.rect)(&rect, mod_sign::plate(theme, column), Look::Radius(radius));
         let left = rect.x + (rect.width - line.layout.width()) / 2.0;

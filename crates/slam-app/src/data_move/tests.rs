@@ -276,3 +276,56 @@ fn a_folder_with_a_space_at_its_end_is_found_again() {
     finish_in(&dirs).unwrap();
     assert_eq!(read_pointer(&dirs), Some(to));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_link_put_in_the_new_folder_is_not_followed() {
+    let temp = filled("swapped");
+    let dirs = temp.dirs();
+    let to = plan(&dirs, &temp.0.join("disk")).unwrap();
+    begin(&dirs, &to, &|_| {}).unwrap();
+    // The copy of a folder gives way to a link to one of the player's.
+    temp.write("mine/a.json", "mine");
+    fs::remove_dir_all(to.join("scores")).unwrap();
+    std::os::unix::fs::symlink(temp.0.join("mine"), to.join("scores")).unwrap();
+    fs::remove_file(temp.0.join("old/scores/a.json")).unwrap();
+    temp.write("old/scores/b.json", "new");
+    let _ = finish_in(&dirs);
+    assert_eq!(temp.read("mine/a.json").as_deref(), Some("mine"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_out_of_the_data_leads_where_it_led() {
+    use std::os::unix::fs::symlink;
+    let temp = filled("outer");
+    let dirs = temp.dirs();
+    temp.write("drive/library/x", "");
+    temp.write("drive/songs/map", "map");
+    symlink(temp.0.join("drive/library"), temp.0.join("alias")).unwrap();
+    // `alias/..` is the drive, whatever the words say.
+    symlink("../alias/../songs", temp.0.join("old/songs")).unwrap();
+    let to = plan(&dirs, &temp.0.join("disk")).unwrap();
+    begin(&dirs, &to, &|_| {}).unwrap();
+    finish_in(&dirs).unwrap();
+    assert_eq!(temp.read("disk/songs/map").as_deref(), Some("map"));
+}
+
+#[test]
+fn stopped_while_finishing_it_goes_on_with_what_was_new() {
+    let temp = filled("again");
+    let dirs = temp.dirs();
+    let to = plan(&dirs, &temp.0.join("disk")).unwrap();
+    begin(&dirs, &to, &|_| {}).unwrap();
+    temp.write("old/scores/new.json", "new score");
+    // The first try got as far as half of the new file.
+    let mut pending = Pending::read(&dirs.config.join(PENDING)).unwrap();
+    pending.made.insert("scores/new.json".into());
+    pending.write(&dirs.config.join(PENDING)).unwrap();
+    temp.write("disk/scores/new.json", "new");
+    assert_eq!(finish_in(&dirs), Some(Report::Moved(to)));
+    assert_eq!(
+        temp.read("disk/scores/new.json").as_deref(),
+        Some("new score")
+    );
+}

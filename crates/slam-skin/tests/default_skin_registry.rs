@@ -1,9 +1,9 @@
-//! The bundled classic skin provides what the registry says it does, through the loader.
+//! The bundled default skin provides what the registry says it does, through the loader.
 
 use std::path::{Path, PathBuf};
 
 use slam_formats::skin_ini::{DEFAULT_COMBO_COLOURS, Rgba, SkinVersion};
-use slam_skin::{AnimationOptions, Skin, registry};
+use slam_skin::{AnimationOptions, Skin, SkinChain, SkinSource, registry};
 
 fn default_skin_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/default-skin")
@@ -81,7 +81,24 @@ fn default_skin_configuration() {
             },
         )
         .unwrap();
-    assert_eq!(ball.frames.len(), 10);
+    assert_eq!(ball.frames.len(), 1);
+}
+
+#[test]
+fn its_own_settings_are_only_for_who_chose_it() {
+    let load = || Skin::load_default(default_skin_dir()).unwrap();
+    let chosen = SkinChain::new(None, load());
+    assert_ne!(
+        chosen.skin(SkinSource::Default).combo_colours(),
+        DEFAULT_COMBO_COLOURS
+    );
+    assert!(!chosen.skin(SkinSource::Default).allow_slider_ball_tint());
+    // Another skin that says nothing of its colours keeps the classic ones.
+    let other = SkinChain::new(Some(load()), load());
+    assert_eq!(
+        other.skin(SkinSource::Default).combo_colours(),
+        DEFAULT_COMBO_COLOURS
+    );
 }
 
 #[test]

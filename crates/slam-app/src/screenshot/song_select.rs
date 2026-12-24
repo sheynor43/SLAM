@@ -127,7 +127,7 @@ const fn entering(name: &'static str, ms: f32) -> Variant {
     )
 }
 
-const VARIANTS: [Variant; 30] = [
+const VARIANTS: [Variant; 32] = [
     // Next to `docs/design/mockups/songselect.png` pixel for pixel.
     Variant {
         name: "mockup-scale",
@@ -138,6 +138,18 @@ const VARIANTS: [Variant; 30] = [
     Variant {
         name: "ui-0.8",
         ui_scale: 0.8,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "ru-0.8",
+        language: "ru",
+        ui_scale: 0.8,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "ru-1.2",
+        language: "ru",
+        ui_scale: 1.2,
         ..staged("", Stage::Rest)
     },
     Variant {

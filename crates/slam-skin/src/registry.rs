@@ -5,7 +5,7 @@
 //! menu elements that are not drawn during gameplay (listed so their files count as known).
 //! Names are the union of osu!lazer's legacy skin code
 //! (`osu.Game.Rulesets.Osu/Skinning/Legacy/*`, `osu.Game/Skinning/LegacySkin.cs`) and
-//! McOsu's `OsuSkin.cpp`, checked against the bundled classic skin.
+//! McOsu's `OsuSkin.cpp`, checked against the bundled default skin.
 //!
 //! # Version-dependent rules
 //!
@@ -119,7 +119,7 @@ pub struct TextureDef {
     pub animation: Option<&'static str>,
     /// The glyph set when `name` is a font pattern.
     pub glyphs: Option<Glyphs>,
-    /// Whether the bundled classic skin has this image.
+    /// Whether the bundled default skin has this image.
     pub in_default_skin: bool,
 }
 
@@ -179,7 +179,7 @@ impl TextureDef {
 pub struct SampleDef {
     /// Sample name without extension.
     pub name: &'static str,
-    /// Whether the bundled classic skin has this sample.
+    /// Whether the bundled default skin has this sample.
     pub in_default_skin: bool,
 }
 
@@ -271,10 +271,7 @@ pub const ELEMENTS: &[ElementDef] = &[
     ElementDef {
         id: "slider-end-circle",
         category: Category::HitCircle,
-        textures: &[
-            t("sliderendcircle").missing_in_default(),
-            anim("sliderendcircleoverlay").missing_in_default(),
-        ],
+        textures: &[t("sliderendcircle"), anim("sliderendcircleoverlay")],
         samples: &[],
         ini_keys: &[],
         depends_on: &["hitcircle"],
@@ -314,8 +311,8 @@ pub const ELEMENTS: &[ElementDef] = &[
         category: Category::Slider,
         textures: &[
             TextureDef::animated("sliderb", ""),
-            t("sliderb-nd"),
-            t("sliderb-spec"),
+            t("sliderb-nd").missing_in_default(),
+            t("sliderb-spec").missing_in_default(),
         ],
         samples: &[],
         ini_keys: &["SliderBall", "AllowSliderBallTint", "SliderBallFlip"],
@@ -717,7 +714,7 @@ pub const ELEMENTS: &[ElementDef] = &[
     ElementDef {
         id: "combo-burst",
         category: Category::Effects,
-        textures: &[anim("comboburst")],
+        textures: &[anim("comboburst").missing_in_default()],
         samples: &[s("comboburst").missing_in_default()],
         ini_keys: &["ComboBurstRandom", "CustomComboBurstSounds"],
         depends_on: &[],
@@ -842,7 +839,10 @@ pub const ELEMENTS: &[ElementDef] = &[
     ElementDef {
         id: "legacy-lighting",
         category: Category::Interface,
-        textures: &[anim("lightingL"), t("lightingN")],
+        textures: &[
+            anim("lightingL").missing_in_default(),
+            t("lightingN").missing_in_default(),
+        ],
         samples: &[],
         ini_keys: &[],
         depends_on: &[],
