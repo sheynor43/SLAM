@@ -27,7 +27,8 @@ permissions:
 jobs:
   linux:
     name: AppImage
-    runs-on: ubuntu-24.04
+    # The oldest glibc the game starts on is the one it is built with (ADR-0284).
+    runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -70,6 +71,9 @@ jobs:
             echo "slam links libpipewire directly" >&2
             exit 1
           fi
+          for file in "$app/usr/bin/slam" "$app/usr/bin/libslam_audio_pw.so"; do
+            echo "$file needs $(objdump -T "$file" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1)"
+          done
           cp packaging/linux/slam.desktop "$app/slam.desktop"
           cp packaging/linux/slam-mime.xml "$app/usr/share/mime/packages/slam.xml"
           cp packaging/linux/AppRun "$app/AppRun"
